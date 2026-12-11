@@ -940,6 +940,29 @@
   box-shadow: var(--v2-field-inset);
 }
 
+/* Custom text inputs that predate the shared .input class take the same
+   well; their page-local focus affordances layer on top of it. */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-commit-textarea,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-new-branch-input,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tools-tab input,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tools-tab textarea,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-other-input,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .elicit-input,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-feedback-input {
+  background-color: var(--v2-field-fill);
+  border-color: var(--v2-glass-border);
+  box-shadow: var(--v2-field-inset);
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-commit-textarea:focus,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-new-branch-input:focus,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-other-input:focus,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-feedback-input:focus {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--v2-glass-border));
+  box-shadow:
+    var(--v2-field-inset),
+    0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
 /* The transcript drawers themselves stay paper (their scroller must never
    sit under a backdrop-filter); only the header buttons are controls. */
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-overlay-back:hover,
