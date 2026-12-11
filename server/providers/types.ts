@@ -3,7 +3,7 @@ import type { HistoryEntry, HistoryPage, HistoryReadResult } from '../history-re
 import type { SessionMeta } from '../persistence.js'
 import type { ResumableSession } from '../session-types.js'
 import type { PluginLoadError, SessionMemorySettings, ThinkingSetting } from '../../shared/session-info.js'
-import type { MemoryStoreSnapshot } from '../../shared/memory-store.js'
+import type { MemoryExternalStore, MemoryStoreSnapshot } from '../../shared/memory-store.js'
 import type { TaskOutputDelta } from '../../shared/task-output.js'
 import type { ProviderProfile } from '../config.js'
 import type { StructuredRunRequest, StructuredRunResult } from '../../shared/structured.js'
@@ -342,7 +342,7 @@ export interface ProviderSessionHandle {
    *  override the core's write-isolation guard rejected (symlink/junction aliases
    *  included) never grants a silent write allowance. Providers without a
    *  host-managed memory store omit it (the exemption stays inert). */
-  getAutoMemoryRoots?(): { ownDir: string; claudeDir: string | null } | null
+  getAutoMemoryRoots?(): { ownDir: string; external: MemoryExternalStore[] } | null
   /** Read-only audit snapshot of the host-managed auto-memory store (native).
    *  Null when the roots never settled (a failed seed / no live session). The
    *  settings panel renders it as a file list; there is no write counterpart. */
@@ -351,7 +351,7 @@ export interface ProviderSessionHandle {
    *  Null when the file is absent; a name with separators, an absolute path or
    *  a non-`.md` suffix is a 400, and a realpath outside the root is also
    *  refused before any bytes are returned. `bytes` is the real file size. */
-  readMemoryFileAudit?(source: 'own' | 'claude', filename: string): Promise<{ content: string; truncated: boolean; bytes: number } | null>
+  readMemoryFileAudit?(source: 'own' | string, filename: string): Promise<{ content: string; truncated: boolean; bytes: number } | null>
   /** Durable raw-user → skill-instruction pairs for compaction-only history
    *  projection. The manager anchors each canonical body to the original user
    *  UUID without exposing the instruction in UI history or search. */

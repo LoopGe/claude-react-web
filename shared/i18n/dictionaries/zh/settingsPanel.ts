@@ -5,7 +5,6 @@ export const zh = {
   'memory.own': '本应用',
   'memory.truncated': '预览已在 64 KB 处截断（共 {total}）—— 请直接打开文件查看其余内容。',
   'memory.empty': '（空文件）',
-  'memory.claudeReadOnly': 'Claude Code · 只读',
   'memory.loading': '正在读取记忆文件…',
   'memory.noLiveSession': '没有活动会话 —— 恢复该会话后才能查看它的记忆存储。',
   'memory.noStore': '当前提供方没有本应用托管的记忆存储。',

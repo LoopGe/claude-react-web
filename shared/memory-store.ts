@@ -2,9 +2,24 @@
 //
 // The session Settings → Memory panel lists what the auto-memory store actually
 // contains: the MEMORY.md index stats and one entry per topic file, with the
-// source root (this app's writable store vs the read-only Claude Code compat
-// root), frontmatter type and size. Reads are strictly bounded and read-only —
-// there is no write route behind this surface.
+// source root (this app's writable store or a plugin-provided read-only store),
+// frontmatter type and size. Reads are strictly bounded and read-only — there
+// is no write route behind this surface.
+//
+// External stores are contributed by App Plugins (`contributes.memoryStores`);
+// core only knows their opaque id, display title and resolved directory.
+
+import type { LocalizedText } from './app-plugins/localized-text.js'
+
+/** One plugin-provided read-only memory store, resolved for a session cwd. */
+export interface MemoryExternalStore {
+  /** Qualified store id (`<pluginId>.<local>`); opaque to core. */
+  id: string
+  /** Display title from the plugin manifest. */
+  title: LocalizedText
+  /** Absolute on-disk directory. */
+  dir: string
+}
 
 export interface MemoryFileEntry {
   /** Root-relative path with POSIX separators (single level today: the audit
@@ -12,7 +27,8 @@ export interface MemoryFileEntry {
   filename: string
   /** Absolute fs path (display only — never accepted as a read argument). */
   path: string
-  source: 'own' | 'claude'
+  /** `own` or a plugin-provided store id. */
+  source: 'own' | string
   bytes: number
   mtimeMs: number
   description: string | null
@@ -29,7 +45,7 @@ export interface MemoryStoreIndex {
 
 export interface MemoryStoreSnapshot {
   ownDir: string
-  claudeDir: string | null
+  externalStores: MemoryExternalStore[]
   index: MemoryStoreIndex | null
   files: MemoryFileEntry[]
 }
@@ -40,9 +56,9 @@ export type MemoryStoreResponse =
   | ({ available: true } & MemoryStoreSnapshot)
   | { available: false; reason: 'dormant' | 'unsupported' }
 
-/** GET /sessions/:id/memory/file?source=own|claude&name=<filename>. */
+/** GET /sessions/:id/memory/file?source=own|<storeId>&name=<filename>. */
 export interface MemoryFileResponse {
-  source: 'own' | 'claude'
+  source: 'own' | string
   name: string
   content: string
   truncated: boolean

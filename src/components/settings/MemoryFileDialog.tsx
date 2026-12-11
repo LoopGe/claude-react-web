@@ -9,16 +9,18 @@ import { formatBytes } from '../../utils/format'
 import { Overlay } from '../Overlay'
 import { IconX } from '../icons/ToolIcons'
 import { useT } from '../../i18n/useT'
-import { CLAUDE_CODE_NAME } from './settings-copy'
 
 export function MemoryFileDialog({
   sessionId,
   source,
+  sourceLabel,
   name,
   onClose,
 }: {
   sessionId: string
-  source: 'own' | 'claude'
+  source: 'own' | string
+  /** External store display title; absent for the own store. */
+  sourceLabel?: string
   name: string
   onClose: () => void
 }) {
@@ -56,7 +58,7 @@ export function MemoryFileDialog({
       <div className="modal-header">
         <div className="memory-file-title">
           <span className="memory-file-name">{name}</span>
-          <span className="memory-badge">{source === 'own' ? t('memory.own') : CLAUDE_CODE_NAME}</span>
+          <span className="memory-badge">{source === 'own' ? t('memory.own') : (sourceLabel ?? source)}</span>
           {data && <span className="memory-file-size">{formatBytes(data.bytes)}</span>}
         </div>
         <button className="btn-icon" aria-label={t('action.close')} onClick={onClose}>

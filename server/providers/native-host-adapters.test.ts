@@ -258,7 +258,7 @@ describe('host adapters aggregate', () => {
     expect(existsSync(join(dir, 'native-memory', 'dream-state.json'))).toBe(false)
     const roots = await ports.autoMemory.resolve('D:\\codes\\repo')
     expect(roots.ownDir).toBe(join(dir, 'native-memory', 'D--codes-repo'))
-    expect(roots.claudeDir).toBeNull()
+    expect(roots.external).toEqual([])
     expect(existsSync(roots.ownDir)).toBe(false)
   })
 

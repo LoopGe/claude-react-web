@@ -9,8 +9,8 @@
 // SECURITY: containment is REALPATH-based — deliberately stronger than the
 // lexical checks elsewhere in the broker — so a symlink/junction inside a root
 // cannot turn the allowance into an escape. Write isolation: a write is exempt
-// ONLY inside `own`; the claude compat root NEVER grants a write exemption (the
-// write helper does not even look at it). Fail-closed: any resolution failure
+// ONLY inside `own`; plugin-provided read-only stores NEVER grant a write
+// exemption (the write helper does not even look at them). Fail-closed: any resolution failure
 // (absent root, unresolvable path) returns false → the normal permission chain
 // runs and the tool layer surfaces the real error.
 
@@ -22,13 +22,14 @@ import { createLogger } from './log.js'
 const log = createLogger('memory-permission')
 
 /** The session's resolved auto-memory roots (`Session.memoryRoots`, produced
- *  by `resolveMemoryRoots`). `own` is the CRW-managed writable store; `claude`
- *  is the CLI-managed read-only compat dir (null when absent). `sessionLogs` is
- *  the native session-log tree — the dream consolidation's read-only source
- *  material; it is a READ root only and never grants a write exemption. */
+ *  by `resolveMemoryRoots`). `own` is the CRW-managed writable store;
+ *  `external` are plugin-provided read-only stores (may be empty).
+ *  `sessionLogs` is the native session-log tree — the dream consolidation's
+ *  read-only source material; it is a READ root only and never grants a write
+ *  exemption. */
 export interface MemoryRoots {
   own: string
-  claude: string | null
+  external: string[]
   sessionLogs?: string | null
 }
 
@@ -114,7 +115,7 @@ function errMessage(err: unknown): string {
 
 /** Whether a file-editing tool call (Edit/Write/MultiEdit/NotebookEdit) targets
  *  a path inside the session's OWN memory root, by realpath containment. The
- *  claude compat root is deliberately never consulted — write isolation holds
+ *  external-store root is deliberately never consulted — write isolation holds
  *  by construction. A new (absent) target under an existing root is exempt; an
  *  absent root or a symlink escape is not. `cwd` is the session working
  *  directory: relative path fields are anchored against it (the base the tool
@@ -153,7 +154,7 @@ export async function isMemoryRootWrite(
 }
 
 /** Whether a read tool call (Read/Glob/Grep/LS) targets a path inside the
- *  session's own OR claude memory root OR the native session-log tree, by
+ *  session's own OR a plugin-provided read-only store OR the native session-log tree, by
  *  realpath containment. Reads are read-only, so all three roots are exempt;
  *  the target must exist (a read of an absent path is not exempt — the tool
  *  layer reports it). An absent path field (cwd-scoped search) is not
@@ -175,7 +176,7 @@ export async function isMemoryRootRead(
   if (!raw) return false
   const target = targetPath(raw, cwd)
   if (!target) return false
-  for (const root of [roots.own, roots.claude, roots.sessionLogs]) {
+  for (const root of [roots.own, ...roots.external, roots.sessionLogs]) {
     if (!root) continue
     try {
       const realRoot = await realpath(root)

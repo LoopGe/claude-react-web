@@ -36,6 +36,18 @@ export function claudeConfigDir(env = process.env, home = homedir()) {
   return raw.normalize('NFC')
 }
 
+/** The Claude CLI projects-dir slug (sanitized cwd, 200-char cap + base36
+ *  hash suffix). Mirrors shared/project-slug.ts without importing it. */
+export function projectSlug(cwd) {
+  const base = cwd.replace(/[/\\]+$/, '').replace(/[^a-zA-Z0-9]/g, '-')
+  if (base.length <= 200) return base
+  let h = 0
+  for (let i = 0; i < cwd.length; i++) {
+    h = ((h << 5) - h + cwd.charCodeAt(i)) | 0
+  }
+  return `${base.slice(0, 200)}-${Math.abs(h).toString(36)}`
+}
+
 /** ENOENT/ENOTDIR are the expected absent states (skip silently). */
 function isAbsent(err) {
   const code = err && err.code
@@ -221,6 +233,14 @@ const service = {
     ctx.memory.register('claude-md', {
       read: ({ cwd }) => reader.read(cwd),
     })
+    // The CLI's project auto-memory store: read-only, provided to the host's
+    // audit panel. The plugin owns both the path convention and the title;
+    // core only sees an external store id.
+    if (ctx.memoryStores) {
+      ctx.memoryStores.register('claude', {
+        resolve: (cwd) => join(claudeConfigDir(), 'projects', projectSlug(cwd), 'memory'),
+      })
+    }
   },
 }
 

@@ -11,7 +11,9 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { HttpError } from '../errors.js'
-import { claudeProjectSlug, createAutoMemoryPort, resolveMemoryRoots } from './native-host-auto-memory.js'
+import { createAutoMemoryPort, resolveMemoryRoots } from './native-host-auto-memory.js'
+import { MemoryStoreRegistry } from '../memory-stores/registry.js'
+import { projectSlug } from '../../shared/project-slug.js'
 import { NativeSessionLog } from './native/session-log/log.js'
 import { nativeSessionLogPath } from './native/session-log/paths.js'
 import { createUserMessage } from './native/vocabulary/message.js'
@@ -28,6 +30,18 @@ async function tempDir(prefix = 'native-auto-memory-'): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix))
   dirs.push(dir)
   return dir
+}
+
+/** A fake plugin-provided store mirroring the Claude projects memory dir. */
+function claudeStoreRegistry(configDir: string): MemoryStoreRegistry {
+  const registry = new MemoryStoreRegistry()
+  registry.register({
+    id: 'test.claude',
+    pluginId: 'test',
+    title: 'Claude Code',
+    resolve: (cwd) => join(configDir, 'projects', projectSlug(cwd), 'memory'),
+  })
+  return registry
 }
 
 function expectHttp400(fn: () => unknown): void {
@@ -52,64 +66,58 @@ async function expectHttp400Async(fn: () => Promise<unknown>): Promise<void> {
   throw new Error('expected HttpError 400')
 }
 
-describe('claudeProjectSlug', () => {
+describe('projectSlug', () => {
   it('encodes drive colon and separators like the CLI projects dir', () => {
-    expect(claudeProjectSlug('D:\\codes\\claude-react-web')).toBe('D--codes-claude-react-web')
+    expect(projectSlug('D:\\codes\\claude-react-web')).toBe('D--codes-claude-react-web')
   })
 
   it('replaces ALL non-alphanumerics, not just separators', () => {
-    expect(claudeProjectSlug('C:\\Users\\Ge Zelin\\my.project')).toBe('C--Users-Ge-Zelin-my-project')
-    expect(claudeProjectSlug('D:\\my_repo+v2')).toBe('D--my-repo-v2')
+    expect(projectSlug('C:\\Users\\Ge Zelin\\my.project')).toBe('C--Users-Ge-Zelin-my-project')
+    expect(projectSlug('D:\\my_repo+v2')).toBe('D--my-repo-v2')
   })
 
   it('strips trailing separators before encoding', () => {
-    expect(claudeProjectSlug('D:\\codes\\repo\\')).toBe('D--codes-repo')
-    expect(claudeProjectSlug('D:/codes/repo//')).toBe('D--codes-repo')
+    expect(projectSlug('D:\\codes\\repo\\')).toBe('D--codes-repo')
+    expect(projectSlug('D:/codes/repo//')).toBe('D--codes-repo')
   })
 
   it('truncates a 250-char cwd to 200 chars plus the base36 hash of the ORIGINAL cwd', () => {
     const cwd = 'D:\\' + 'x'.repeat(247)
     // Hash suffix computed independently (h = (h<<5) - h + charCodeAt | 0).
-    expect(claudeProjectSlug(cwd)).toBe('D--' + 'x'.repeat(197) + '-8g0v72')
+    expect(projectSlug(cwd)).toBe('D--' + 'x'.repeat(197) + '-8g0v72')
   })
 
   it('leaves a 200-char slug untouched and truncates at 201', () => {
-    expect(claudeProjectSlug('a'.repeat(200))).toBe('a'.repeat(200))
-    expect(claudeProjectSlug('a'.repeat(201))).toBe('a'.repeat(200) + '-rkvsv5')
+    expect(projectSlug('a'.repeat(200))).toBe('a'.repeat(200))
+    expect(projectSlug('a'.repeat(201))).toBe('a'.repeat(200) + '-rkvsv5')
   })
 })
 
 describe('resolveMemoryRoots (lexical variant)', () => {
   let configDir: string
-  let previousEnv: string | undefined
+  let registry: MemoryStoreRegistry
 
   beforeEach(async () => {
     configDir = await tempDir('claude-config-')
-    previousEnv = process.env.CLAUDE_CONFIG_DIR
-    process.env.CLAUDE_CONFIG_DIR = configDir
+    registry = claudeStoreRegistry(configDir)
   })
 
-  afterEach(() => {
-    if (previousEnv === undefined) delete process.env.CLAUDE_CONFIG_DIR
-    else process.env.CLAUDE_CONFIG_DIR = previousEnv
-  })
-
-  it('defaults own to the stateDir slug root and claude to the config projects memory dir', () => {
-    const roots = resolveMemoryRoots('D:\\codes\\repo', 'D:\\state')
+  it('defaults own to the stateDir slug root and exposes the plugin store dir', () => {
+    const roots = resolveMemoryRoots('D:\\codes\\repo', 'D:\\state', undefined, registry)
     expect(roots.own).toBe(join('D:\\state', 'native-memory', 'D--codes-repo'))
-    expect(roots.claude).toBe(join(configDir, 'projects', 'D--codes-repo', 'memory'))
+    expect(roots.external).toEqual([join(configDir, 'projects', 'D--codes-repo', 'memory')])
     // The dream's read-only consolidation source rides the broker roots.
     expect(roots.sessionLogs).toBe(join('D:\\state', 'native-sessions'))
   })
 
-  it('override replaces own only; the claude compat root is unchanged', () => {
+  it('override replaces own only; the external store root is unchanged', () => {
     // resolve() makes the override absolute on every platform — a bare Windows
     // path like D:\custom\memory is RELATIVE on POSIX, where resolveMemoryRoots
     // would absolutize it against cwd and the equality below would fail on CI.
     const override = resolve('D:\\custom', 'memory')
-    const roots = resolveMemoryRoots('D:\\codes\\repo', 'D:\\state', override)
+    const roots = resolveMemoryRoots('D:\\codes\\repo', 'D:\\state', override, registry)
     expect(roots.own).toBe(override)
-    expect(roots.claude).toBe(join(configDir, 'projects', 'D--codes-repo', 'memory'))
+    expect(roots.external).toEqual([join(configDir, 'projects', 'D--codes-repo', 'memory')])
   })
 
   it('expands a ~/ prefix against the home directory', () => {
@@ -121,8 +129,13 @@ describe('resolveMemoryRoots (lexical variant)', () => {
     expectHttp400(() => resolveMemoryRoots('D:\\codes\\repo', 'D:\\state', 'D:\\state\\a\\..\\b'))
   })
 
-  it('rejects an override lexically inside the claude config dir', () => {
-    expectHttp400(() => resolveMemoryRoots('D:\\codes\\repo', 'D:\\state', join(configDir, 'projects', 'x', 'memory')))
+  it('rejects an override lexically inside a read-only store', () => {
+    expectHttp400(() => resolveMemoryRoots(
+      'D:\\codes\\repo',
+      'D:\\state',
+      join(configDir, 'projects', projectSlug('D:\\codes\\repo'), 'memory', 'sub'),
+      registry,
+    ))
   })
 })
 
@@ -133,14 +146,14 @@ describe('createAutoMemoryPort.resolve', () => {
     const configDir = join(root, 'claude-config')
     await mkdir(stateDir, { recursive: true })
     await mkdir(configDir, { recursive: true })
-    return { root, stateDir, configDir, port: createAutoMemoryPort({ stateDir, configDir }) }
+    return { root, stateDir, configDir, port: createAutoMemoryPort({ stateDir, memoryStores: claudeStoreRegistry(configDir) }) }
   }
 
   it('creates the default ownDir with an empty MEMORY.md; absent claude dir is null', async () => {
     const { port, stateDir } = await fixture()
     const res = await port.resolve('D:\\codes\\repo')
     expect(res.ownDir).toBe(join(stateDir, 'native-memory', 'D--codes-repo'))
-    expect(res.claudeDir).toBeNull()
+    expect(res.external).toEqual([])
     expect(await readFile(join(res.ownDir, 'MEMORY.md'), 'utf8')).toBe('')
   })
 
@@ -149,7 +162,7 @@ describe('createAutoMemoryPort.resolve', () => {
     const claudeDir = join(configDir, 'projects', 'D--codes-repo', 'memory')
     await mkdir(claudeDir, { recursive: true })
     const res = await port.resolve('D:\\codes\\repo')
-    expect(res.claudeDir).toBe(claudeDir)
+    expect(res.external.map((store) => store.dir)).toEqual([claudeDir])
   })
 
   it('preserves an existing MEMORY.md index', async () => {
@@ -166,20 +179,21 @@ describe('createAutoMemoryPort.resolve', () => {
     const override = join(root, 'custom-memory')
     const res = await port.resolve('D:\\codes\\repo', override)
     expect(res.ownDir).toBe(override)
-    expect(res.claudeDir).toBeNull()
+    expect(res.external).toEqual([])
     expect(await readFile(join(override, 'MEMORY.md'), 'utf8')).toBe('')
   })
 
-  it('rejects an override inside the claude config dir with 400 and creates nothing', async () => {
+  it('rejects an override inside a read-only store with 400 and creates nothing', async () => {
     const { port, configDir } = await fixture()
-    const override = join(configDir, 'projects', 'x', 'memory')
+    const storeDir = join(configDir, 'projects', projectSlug('D:\\codes\\repo'), 'memory')
+    const override = join(storeDir, 'sub')
     await expectHttp400Async(() => port.resolve('D:\\codes\\repo', override))
     expect(existsSync(override)).toBe(false)
   })
 
-  it('rejects a symlink alias pointing into the claude config dir (realpath check)', async () => {
+  it('rejects a symlink alias pointing into a read-only store (realpath check)', async () => {
     const { port, root, configDir } = await fixture()
-    const target = join(configDir, 'mem-target')
+    const target = join(configDir, 'projects', projectSlug('D:\\codes\\repo'), 'memory', 'mem-target')
     await mkdir(target, { recursive: true })
     const alias = join(root, 'alias')
     await symlink(target, alias, process.platform === 'win32' ? 'junction' : 'dir')
@@ -188,7 +202,7 @@ describe('createAutoMemoryPort.resolve', () => {
 
   it('rejects a nonexistent override under a symlinked parent BEFORE creating it', async () => {
     const { port, root, configDir } = await fixture()
-    const target = join(configDir, 'mem-target')
+    const target = join(configDir, 'projects', projectSlug('D:\\codes\\repo'), 'memory', 'mem-target')
     await mkdir(target, { recursive: true })
     const alias = join(root, 'alias')
     await symlink(target, alias, process.platform === 'win32' ? 'junction' : 'dir')
@@ -199,15 +213,16 @@ describe('createAutoMemoryPort.resolve', () => {
 
   it('rejects a DANGLING symlink/junction override and creates nothing at its target', async () => {
     const { port, root, configDir } = await fixture()
-    // The override is itself a dangling link → configDir/planted (absent). The
+    // The override is itself a dangling link → <store>/planted (absent). The
     // old lexical-tail re-append passed the guard, then mkdir followed the link
-    // and created the directory INSIDE the config dir. Fail closed instead.
+    // and created the directory INSIDE the store. Fail closed instead.
     // 'junction' is ignored as a type on posix (dangling dir symlink); on win32
     // junction creation does not require the target to exist.
     const alias = join(root, 'dangling')
-    await symlink(join(configDir, 'planted'), alias, 'junction')
+    const planted = join(configDir, 'projects', projectSlug('D:\\codes\\repo'), 'memory', 'planted')
+    await symlink(planted, alias, 'junction')
     await expect(port.resolve('D:\\codes\\repo', alias)).rejects.toThrow(/dangling symlink/)
-    expect(existsSync(join(configDir, 'planted'))).toBe(false)
+    expect(existsSync(planted)).toBe(false)
   })
 
   it('rejects an override with raw .. segments', async () => {
@@ -425,10 +440,11 @@ describe('createAutoMemoryPort.readStore', () => {
     await writeFile(join(claudeDir, 'beta.md'), '---\ndescription: Beta fact\nmetadata:\n  type: project\n---\n')
 
     const port = createAutoMemoryPort({ stateDir: dir })
-    const store = await port.readStore({ ownDir, claudeDir })
+    const external = { id: 'claude', title: 'Claude Code', dir: claudeDir }
+    const store = await port.readStore({ ownDir, external: [external] })
 
     expect(store.ownDir).toBe(ownDir)
-    expect(store.claudeDir).toBe(claudeDir)
+    expect(store.externalStores).toEqual([external])
     expect(store.index).toEqual({
       path: join(ownDir, 'MEMORY.md'),
       bytes: Buffer.byteLength(index),
@@ -447,8 +463,8 @@ describe('createAutoMemoryPort.readStore', () => {
     const dir = await tempDir('memory-store-absent-')
     const ownDir = join(dir, 'own')
     const port = createAutoMemoryPort({ stateDir: dir })
-    const store = await port.readStore({ ownDir, claudeDir: null })
-    expect(store).toEqual({ ownDir, claudeDir: null, index: null, files: [] })
+    const store = await port.readStore({ ownDir, external: [] })
+    expect(store).toEqual({ ownDir, externalStores: [], index: null, files: [] })
   })
 
   it('flags an oversized index as truncated while reporting the real size', async () => {
@@ -457,7 +473,7 @@ describe('createAutoMemoryPort.readStore', () => {
     await mkdir(ownDir, { recursive: true })
     await writeFile(join(ownDir, 'MEMORY.md'), 'x'.repeat(30_000))
     const port = createAutoMemoryPort({ stateDir: dir })
-    const store = await port.readStore({ ownDir, claudeDir: null })
+    const store = await port.readStore({ ownDir, external: [] })
     expect(store.index).toMatchObject({ bytes: 30_000, truncated: true })
     expect(store.index!.lines).toBe(1)
   })

@@ -228,6 +228,16 @@ export interface PluginMemorySourceContribution {
   description?: LocalizedText
 }
 
+/** A plugin-provided READ-ONLY memory store root. The plugin resolves the
+ *  directory for a session cwd; the host owns the audit/read surface and never
+ *  grants a write exemption inside it. */
+export interface PluginMemoryStoreContribution {
+  /** Local id, e.g. `claude` → registered as `<pluginId>.claude`. */
+  id: string
+  title: LocalizedText
+  description?: LocalizedText
+}
+
 /** A per-plugin configuration page rendered by the host inside the Plugin
  *  Center (code, not the declarative `configuration` form). */
 export interface PluginSettingsPageContribution {
@@ -284,6 +294,7 @@ export interface PluginContributions {
   headerChips?: PluginHeaderChipContribution[]
   transcriptImporters?: PluginTranscriptImporterContribution[]
   memorySources?: PluginMemorySourceContribution[]
+  memoryStores?: PluginMemoryStoreContribution[]
   settingsPages?: PluginSettingsPageContribution[]
   toolServers?: PluginToolServerContribution[]
   contributionSources?: PluginContributionSourceContribution[]
@@ -305,6 +316,7 @@ export interface ResolvedPluginContributions {
   headerChips: PluginHeaderChipContribution[]
   transcriptImporters: PluginTranscriptImporterContribution[]
   memorySources: PluginMemorySourceContribution[]
+  memoryStores: PluginMemoryStoreContribution[]
   settingsPages: PluginSettingsPageContribution[]
   toolServers: PluginToolServerContribution[]
   contributionSources: PluginContributionSourceContribution[]

@@ -322,12 +322,12 @@ export function makeNativePorts(deps: NativeHostPortsDeps = {}): NativeHostPorts
         ...ports.autoMemory,
         resolve: async (cwd, override) => {
           const roots = resolveMemoryRoots(cwd, resolveNativeStateDir(deps.stateDir), override)
-          return { ownDir: roots.own, claudeDir: null }
+          return { ownDir: roots.own, external: [] }
         },
         listCandidates: async () => [],
         readIndex: async () => null,
         readMemoryFile: async () => ({ content: '', truncated: false, bytes: 0 }),
-        readStore: async (roots) => ({ ownDir: roots.ownDir, claudeDir: roots.claudeDir, index: null, files: [] }),
+        readStore: async (roots) => ({ ownDir: roots.ownDir, externalStores: roots.external, index: null, files: [] }),
         readDreamState: async () => ({}),
         claimDream: async () => false,
         releaseDream: async () => {},

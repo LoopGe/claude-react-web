@@ -5,9 +5,6 @@
 // test (which rejects a zh value equal to its en value) would call them a
 // missing translation. Constants here stay next to the usage they belong to.
 
-/** The CLI this app drives. A product name, never translated. */
-export const CLAUDE_CODE_NAME = 'Claude Code'
-
 /** This app itself — shown as the "Project" row on the About tab and inside
  *  the version-switcher confirmation. A package name, never translated. */
 export const CLAUDE_REACT_WEB_NAME = 'claude-react-web'

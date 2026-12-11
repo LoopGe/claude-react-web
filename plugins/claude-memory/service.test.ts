@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import service, { claudeConfigDir, createClaudeMemoryReader } from './dist/service.mjs'
+import { projectSlug } from '../../shared/project-slug.js'
 
 const dirs: string[] = []
 
@@ -245,6 +246,7 @@ describe('service.activate', () => {
     write(configDir, 'CLAUDE.md', 'U')
     vi.stubEnv('CLAUDE_CONFIG_DIR', configDir)
     const registered: Array<{ id: string; read: (p: { cwd: string }) => Promise<{ files: Array<{ content: string }> }> }> = []
+    const stores: Array<{ id: string; resolve: (cwd: string) => string | null }> = []
     service.activate({
       log: { warn: () => {} },
       memory: {
@@ -253,8 +255,16 @@ describe('service.activate', () => {
           return { dispose() {} }
         },
       },
+      memoryStores: {
+        register: (id, handler) => {
+          stores.push({ id, resolve: handler.resolve })
+          return { dispose() {} }
+        },
+      },
     })
     expect(registered.map((r) => r.id)).toEqual(['claude-md'])
+    expect(stores.map((s) => s.id)).toEqual(['claude'])
+    expect(stores[0].resolve(root)).toBe(join(configDir, 'projects', projectSlug(root), 'memory'))
     // No fsRoot here (the real service), so only the fixture files are pinned.
     const result = await registered[0].read({ cwd: root })
     expect(result.files.map((f) => f.content).slice(0, 2)).toEqual(['U', 'R'])

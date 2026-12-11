@@ -1524,12 +1524,12 @@ describe('memory-root exemption', () => {
     return { base, own, claude, outside }
   }
 
-  function nativeSession(roots: { own: string; claude: string | null }, mode: string, cwd: string, memory?: Session['memory']): Session {
+  function nativeSession(roots: { own: string; external: string[] }, mode: string, cwd: string, memory?: Session['memory']): Session {
     const session = makeFakeSession({ provider: 'native', permissionMode: mode as Session['permissionMode'], cwd, memoryRoots: roots, memory })
     // The exemption requires the core's realpath-validated roots to have settled
     // (handle.getAutoMemoryRoots). The fake handle reports the same roots the
     // lexical fixture uses — a real native session's seed validates these.
-    session.handle.getAutoMemoryRoots = () => ({ ownDir: roots.own, claudeDir: roots.claude })
+    session.handle.getAutoMemoryRoots = () => ({ ownDir: roots.own, external: roots.external.map((dir) => ({ id: 'test.claude', title: 'Test', dir })) })
     return session
   }
 
@@ -1544,7 +1544,7 @@ describe('memory-root exemption', () => {
 
   it('default mode: Write inside ownDir is allowed without a prompt', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'default', outside)
+    const session = nativeSession({ own, external: [claude] }, 'default', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const input = { file_path: join(own, 'existing.md'), content: 'x' }
     const result = await canUseTool('Write', input, ctx('tu-own'))
@@ -1554,7 +1554,7 @@ describe('memory-root exemption', () => {
 
   it('default mode: Write to a NEW file inside ownDir is allowed (first-time save)', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'default', outside)
+    const session = nativeSession({ own, external: [claude] }, 'default', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const result = await canUseTool('Write', { file_path: join(own, 'new.md'), content: 'x' }, ctx('tu-new'))
     expect(result.behavior).toBe('allow')
@@ -1563,7 +1563,7 @@ describe('memory-root exemption', () => {
 
   it('default mode: Write inside claudeDir still prompts (write isolation)', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'default', outside)
+    const session = nativeSession({ own, external: [claude] }, 'default', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(claude, 'existing.md'), content: 'x' }, ctx('tu-claude'))
     // The realpath exemption checks are async, so the pending request lands
@@ -1574,7 +1574,7 @@ describe('memory-root exemption', () => {
 
   it('default mode: Write outside cwd and both roots still prompts', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'default', outside)
+    const session = nativeSession({ own, external: [claude] }, 'default', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(outside, 'elsewhere.md'), content: 'x' }, ctx('tu-out'))
     await vi.waitFor(() => expect(session.pending.size).toBe(1))
@@ -1582,7 +1582,7 @@ describe('memory-root exemption', () => {
 
   it('default mode: Read inside claudeDir is allowed', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'default', outside)
+    const session = nativeSession({ own, external: [claude] }, 'default', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const input = { file_path: join(claude, 'existing.md') }
     const result = await canUseTool('Read', input, ctx('tu-read'))
@@ -1592,7 +1592,7 @@ describe('memory-root exemption', () => {
 
   it('default mode: Read inside ownDir is allowed', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'default', outside)
+    const session = nativeSession({ own, external: [claude] }, 'default', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const result = await canUseTool('Read', { file_path: join(own, 'existing.md') }, ctx('tu-read-own'))
     expect(result.behavior).toBe('allow')
@@ -1601,7 +1601,7 @@ describe('memory-root exemption', () => {
 
   it('default mode: Write inside ownDir is allowed', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'default', outside)
+    const session = nativeSession({ own, external: [claude] }, 'default', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const result = await canUseTool('Write', { file_path: join(own, 'existing.md'), content: 'x' }, ctx('tu-plan'))
     expect(result.behavior).toBe('allow')
@@ -1610,7 +1610,7 @@ describe('memory-root exemption', () => {
 
   it('dontAsk mode: Write inside ownDir is DENIED (restrictive posture unchanged)', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'dontAsk', outside)
+    const session = nativeSession({ own, external: [claude] }, 'dontAsk', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const result = await canUseTool('Write', { file_path: join(own, 'existing.md'), content: 'x' }, ctx('tu-dontask'))
     expect(result.behavior).toBe('deny')
@@ -1619,7 +1619,7 @@ describe('memory-root exemption', () => {
 
   it('acceptEdits mode: Write inside ownDir is allowed', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'acceptEdits', outside)
+    const session = nativeSession({ own, external: [claude] }, 'acceptEdits', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const result = await canUseTool('Write', { file_path: join(own, 'existing.md'), content: 'x' }, ctx('tu-accept'))
     expect(result.behavior).toBe('allow')
@@ -1628,7 +1628,7 @@ describe('memory-root exemption', () => {
 
   it('acceptEdits mode: Write inside claudeDir still prompts (write isolation)', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'acceptEdits', outside)
+    const session = nativeSession({ own, external: [claude] }, 'acceptEdits', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(claude, 'existing.md'), content: 'x' }, ctx('tu-accept-claude'))
     await vi.waitFor(() => expect(session.pending.size).toBe(1))
@@ -1636,7 +1636,7 @@ describe('memory-root exemption', () => {
 
   it('bypassPermissions mode: Write inside ownDir is allowed', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'bypassPermissions', outside)
+    const session = nativeSession({ own, external: [claude] }, 'bypassPermissions', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const result = await canUseTool('Write', { file_path: join(own, 'existing.md'), content: 'x' }, ctx('tu-bypass'))
     expect(result.behavior).toBe('allow')
@@ -1659,7 +1659,7 @@ describe('memory-root exemption', () => {
     const { base, own, claude } = await memoryLayout()
     const proj = join(base, 'proj')
     await mkdir(proj)
-    const session = nativeSession({ own, claude }, 'default', proj)
+    const session = nativeSession({ own, external: [claude] }, 'default', proj)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const prevCwd = process.cwd()
     process.chdir(base)
@@ -1678,7 +1678,7 @@ describe('memory-root exemption', () => {
     const { base, own, claude } = await memoryLayout()
     const proj = join(base, 'proj')
     await mkdir(proj)
-    const session = nativeSession({ own, claude }, 'default', proj)
+    const session = nativeSession({ own, external: [claude] }, 'default', proj)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const prevCwd = process.cwd()
     process.chdir(base)
@@ -1701,7 +1701,7 @@ describe('memory-root exemption', () => {
   // missing → the normal permission chain runs (no silent allowance).
   it('disabled auto-memory: Write inside ownDir prompts (no exemption)', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'default', outside, { autoMemoryEnabled: false })
+    const session = nativeSession({ own, external: [claude] }, 'default', outside, { autoMemoryEnabled: false })
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(own, 'existing.md'), content: 'x' }, ctx('tu-disabled'))
     await vi.waitFor(() => expect(session.pending.size).toBe(1))
@@ -1709,7 +1709,7 @@ describe('memory-root exemption', () => {
 
   it('disabled auto-memory: Read inside ownDir prompts too (whole exemption gated)', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'default', outside, { autoMemoryEnabled: false })
+    const session = nativeSession({ own, external: [claude] }, 'default', outside, { autoMemoryEnabled: false })
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Read', { file_path: join(own, 'existing.md') }, ctx('tu-disabled-read'))
     await vi.waitFor(() => expect(session.pending.size).toBe(1))
@@ -1717,7 +1717,7 @@ describe('memory-root exemption', () => {
 
   it('core roots not settled (getAutoMemoryRoots null): Write inside ownDir prompts', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'default', outside)
+    const session = nativeSession({ own, external: [claude] }, 'default', outside)
     // A rejected override never settles the seed — the broker must not exempt
     // against the lexical roots the core refused.
     session.handle.getAutoMemoryRoots = () => null
@@ -1728,7 +1728,7 @@ describe('memory-root exemption', () => {
 
   it('sensitive file under the own root (.git/config) still prompts by default', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'default', outside)
+    const session = nativeSession({ own, external: [claude] }, 'default', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(own, '.git', 'config'), content: 'x' }, ctx('tu-sensitive'))
     await vi.waitFor(() => expect(session.pending.size).toBe(1))
@@ -1736,7 +1736,7 @@ describe('memory-root exemption', () => {
 
   it('sensitive basename under the own root (.bashrc) still prompts by default', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'default', outside)
+    const session = nativeSession({ own, external: [claude] }, 'default', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(own, '.bashrc'), content: 'x' }, ctx('tu-sensitive-basename'))
     await vi.waitFor(() => expect(session.pending.size).toBe(1))
@@ -1745,7 +1745,7 @@ describe('memory-root exemption', () => {
   it('allowSensitivePathEdits opt-in: a sensitive file under the own root is exempt', async () => {
     __setConfigForTest({ allowSensitivePathEdits: true })
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, claude }, 'default', outside)
+    const session = nativeSession({ own, external: [claude] }, 'default', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const result = await canUseTool('Write', { file_path: join(own, '.git', 'config'), content: 'x' }, ctx('tu-sensitive-optin'))
     expect(result.behavior).toBe('allow')

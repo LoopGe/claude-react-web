@@ -9,7 +9,6 @@ export const en = {
   'memory.truncated':
     'Preview truncated at 64 KB ({total} total) — open the file directly to read the rest.',
   'memory.empty': '(empty file)',
-  'memory.claudeReadOnly': 'Claude Code · read-only',
   'memory.loading': 'Loading memory files…',
   'memory.noLiveSession': 'No live session — resume this session to inspect its memory store.',
   'memory.noStore': 'This provider has no app-managed memory store.',

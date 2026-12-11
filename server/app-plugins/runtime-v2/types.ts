@@ -131,6 +131,13 @@ export interface PluginCtx extends PluginEffectHost {
   memory: {
     register(localId: string, handler: PluginMemorySourceHandler): { dispose(): void }
   }
+  /** Register a read-only memory store declared in `contributes.memoryStores`
+   *  (needs `memory.files.read`). `resolve(cwd)` returns an absolute directory
+   *  or null; the host owns the audit/read surface. The lease is released when
+   *  the plugin deactivates. */
+  memoryStores: {
+    register(localId: string, handler: { resolve(cwd: string): string | null }): { dispose(): void }
+  }
   /** Register session-contribution sources declared in
    *  `contributes.contributionSources` (needs `agent.contributions`). Source
    *  ids must be prefixed `<pluginId>:<family>:<key>`; trust/priority/kinds

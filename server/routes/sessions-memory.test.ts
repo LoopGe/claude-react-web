@@ -12,14 +12,14 @@ function makeApp() {
     getMemoryStore: vi.fn(async (): Promise<MemoryStoreResponse> => ({
       available: true,
       ownDir: '/state/native-memory/proj',
-      claudeDir: null,
+      externalStores: [],
       index: { path: '/state/native-memory/proj/MEMORY.md', bytes: 10, lines: 1, truncated: false, mtimeMs: 1 },
       files: [
         { filename: 'alpha.md', path: '/state/native-memory/proj/alpha.md', source: 'own', bytes: 20, mtimeMs: 1, description: 'A', memoryType: 'user' },
       ],
     })),
     readMemoryFile: vi.fn(
-      async (_id: string, source: 'own' | 'claude', name: string): Promise<MemoryFileResponse | null> => ({
+      async (_id: string, source: 'own' | string, name: string): Promise<MemoryFileResponse | null> => ({
         source, name, content: 'body', truncated: false, bytes: 4,
       }),
     ),
@@ -64,9 +64,9 @@ describe('GET /sessions/:id/memory/file', () => {
     expect(sm.readMemoryFile).toHaveBeenCalledWith('s1', 'own', 'alpha.md')
   })
 
-  it('rejects a bad source, a missing name and a path-shaped name with 400', async () => {
+  it('rejects a missing source, a missing name and a path-shaped name with 400', async () => {
     const { app, sm } = makeApp()
-    const badSource = await app.request('/sessions/s1/memory/file?source=other&name=alpha.md')
+    const badSource = await app.request('/sessions/s1/memory/file?source=&name=alpha.md')
     expect(badSource.status).toBe(400)
     const noName = await app.request('/sessions/s1/memory/file?source=own')
     expect(noName.status).toBe(400)

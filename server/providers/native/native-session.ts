@@ -27,7 +27,7 @@
 import { createPushable, type Pushable } from '../../pushable.js'
 import { createLogger } from '../../log.js'
 import type { ProviderProfile } from '../../../shared/profile.js'
-import type { MemoryStoreSnapshot } from '../../../shared/memory-store.js'
+import type { MemoryExternalStore, MemoryStoreSnapshot } from '../../../shared/memory-store.js'
 import type { TaskOutputDelta } from '../../../shared/task-output.js'
 import type { TaskOutputStore } from '../../task-output-store.js'
 import { resolveModelCapabilities, type ModelCapabilities } from '../../../shared/model-capability.js'
@@ -861,9 +861,10 @@ export class NativeSession implements NativeSessionCore {
   private memorySettings: SessionMemorySettings
   /** The validated auto-memory roots from the spawn/settings seed — null until
    *  the seed settles. `ownDir` is the writable CRW-managed store (default or
-   *  the validated override); `claudeDir` the read-only CLI compat root when it
-   *  exists. Stored for the session's live use (the prompt section / recall). */
-  private resolvedMemoryRoots: { ownDir: string; claudeDir: string | null } | null = null
+   *  the validated override); `external` the plugin-provided read-only stores
+   *  whose directories exist. Stored for the session's live use (the prompt
+   *  section / recall). */
+  private resolvedMemoryRoots: { ownDir: string; external: MemoryExternalStore[] } | null = null
   /** Additional working directories (absolute, spawn-time). Combined with the
    *  memory roots into the tool-layer `extraRoots` so Read/Write/Edit and the
    *  search tools may reach them without leaving the cwd-only default for
@@ -1395,7 +1396,7 @@ export class NativeSession implements NativeSessionCore {
   /** Resolve the effective auto-memory directory (default or the live override)
    *  through the host port's realpath write-isolation guard and store the roots.
    *  The port throws HttpError(400) for an override that resolves inside the
-   *  claude config dir (symlink aliases included); the core never imports
+   *  external store (symlink aliases included); the core never imports
    *  HttpError — it just awaits the port and lets the rejection propagate. A
    *  live settings change supersedes an in-flight seed: the roots are stored
    *  only when the directory this seed resolved is still the live one (the
@@ -1852,8 +1853,8 @@ export class NativeSession implements NativeSessionCore {
   /** The validated auto-memory roots (null until the spawn/settings seed
    *  settles). The neutral read surface for the per-turn memory consumers:
    *  `ownDir` is the writable store the prompt section names and recall scans;
-   *  `claudeDir` the read-only CLI compat root when present. */
-  get autoMemoryRoots(): { ownDir: string; claudeDir: string | null } | null {
+   *  `external` the plugin-provided read-only stores present on disk. */
+  get autoMemoryRoots(): { ownDir: string; external: MemoryExternalStore[] } | null {
     return this.resolvedMemoryRoots
   }
 
@@ -1871,7 +1872,7 @@ export class NativeSession implements NativeSessionCore {
       write: [...extra, ...(memory ? [memory.ownDir] : [])],
       read: [
         ...extra,
-        ...(memory ? [memory.ownDir, memory.claudeDir].filter((dir): dir is string => dir !== null) : []),
+        ...(memory ? [memory.ownDir, ...memory.external.map((store) => store.dir)] : []),
       ],
     }
   }
@@ -1927,10 +1928,10 @@ export class NativeSession implements NativeSessionCore {
   }
 
   /** Bounded read of ONE topic file by bare filename (the audit preview).
-   *  A malformed name is a 400 (never a path probe), an absent file / missing
-   *  claude root is null, and a realpath escape is the port's 400. */
+   *  A malformed name is a 400 (never a path probe), an absent file / unknown
+   *  store is null, and a realpath escape is the port's 400. */
   async readMemoryFileAudit(
-    source: 'own' | 'claude',
+    source: 'own' | string,
     filename: string,
   ): Promise<{ content: string; truncated: boolean; bytes: number } | null> {
     const roots = this.resolvedMemoryRoots
@@ -1938,7 +1939,9 @@ export class NativeSession implements NativeSessionCore {
     if (!MEMORY_FILE_NAME_RE.test(filename)) {
       throw new HttpError(400, 'memory file name must be a single .md filename')
     }
-    const root = source === 'own' ? roots.ownDir : roots.claudeDir
+    const root = source === 'own'
+      ? roots.ownDir
+      : roots.external.find((store) => store.id === source)?.dir
     if (!root) return null
     try {
       return await this.opts.ports.autoMemory.readMemoryFile(join(root, filename), MEMORY_AUDIT_MAX_BYTES, Infinity)
@@ -4136,7 +4139,7 @@ export class NativeSession implements NativeSessionCore {
     // subagent paths keep whatever snapshot the last main turn left.
     await this.refreshAutoMemorySnapshot()
     try {
-      const dirs = [roots.ownDir, roots.claudeDir].filter((dir): dir is string => dir !== null)
+      const dirs = [roots.ownDir, ...roots.external.map((store) => store.dir)]
       const candidates = await this.opts.ports.autoMemory.listCandidates(dirs)
       const eligible = excludeCandidates(candidates, this.recallState, this.opts.readState.readPaths())
       if (eligible.length === 0) return
@@ -5260,7 +5263,7 @@ export class NativeSession implements NativeSessionCore {
     // Auto-memory intent: boolean|null for the two switches, string|null for the
     // directory. The directory is validated through the auto-memory port's
     // realpath resolve — the SAME write-isolation guard as the spawn seed — so an
-    // override resolving inside the claude config dir (symlink aliases included)
+    // override resolving inside an external store (symlink aliases included)
     // rejects with the port's HttpError(400), which propagates to the route. That
     // resolve also provisions the root (mkdir + MEMORY.md), so it runs AFTER every
     // other key's validation below — a call that fails hooks/plugin/agent
@@ -5342,7 +5345,7 @@ export class NativeSession implements NativeSessionCore {
     // override dir + MEMORY.md). Placing it after the hooks/plugin/agent fences
     // keeps a rejected call from leaving a created directory behind; placing it
     // before the mutations below keeps the stored roots the ones just validated.
-    let nextMemoryRoots: { ownDir: string; claudeDir: string | null } | undefined
+    let nextMemoryRoots: { ownDir: string; external: MemoryExternalStore[] } | undefined
     if (memoryDirectory !== undefined) {
       nextMemoryRoots = await this.opts.ports.autoMemory.resolve(this.opts.cwd, memoryDirectory ?? undefined)
     }

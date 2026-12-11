@@ -362,9 +362,9 @@ export class PermissionBroker {
       // covers it and every "save what I learned" write would prompt (a
       // background dream run would stall on a permission decision). Auto-allow
       // ONLY targets whose REALPATH lands inside the session's resolved memory
-      // roots: writes inside ownDir, reads inside ownDir, the claude compat
-      // dir, or the native session-log tree (the dream's consolidation source).
-      // claudeDir NEVER gets a write exemption (write-isolation invariant —
+      // roots: writes inside ownDir, reads inside ownDir, a plugin-provided
+      // read-only store, or the native session-log tree (the dream's consolidation source).
+      // Read-only stores NEVER get a write exemption (write-isolation invariant —
       // the write helper checks own only). Realpath, not lexical, so a symlink
       // inside a root cannot escape it. Gated off dontAsk (CI lockdown keeps its
       // restrictive posture); bypassPermissions is unaffected. Inert when
@@ -377,7 +377,7 @@ export class PermissionBroker {
       // non-null) AND the user has not disabled auto-memory (§5.4 — the exemption
       // is justified by the explicit opt-in switch). A rejected override never
       // settles the seed, so the broker never exempts against roots the core
-      // refused — a cwd-internal junction into the claude config dir passes the
+      // refused — a cwd-internal junction into a read-only store passes the
       // lexical root resolve and the tool's lexical cwd check, but the core's
       // realpath guard rejects it and this gate keeps the write prompting.
       if (session.memoryRoots && session.memory?.autoMemoryEnabled !== false && mode !== 'dontAsk') {
@@ -385,7 +385,7 @@ export class PermissionBroker {
         if (validated) {
           const roots: MemoryRoots = {
             own: validated.ownDir,
-            claude: validated.claudeDir,
+            external: validated.external.map((store) => store.dir),
             sessionLogs: session.memoryRoots.sessionLogs,
           }
           // session.cwd anchors relative path fields against the same base the

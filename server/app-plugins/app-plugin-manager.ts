@@ -1178,6 +1178,7 @@ function emptyContributions(): ResolvedPluginContributions {
     headerChips: [],
     transcriptImporters: [],
     memorySources: [],
+    memoryStores: [],
     settingsPages: [],
     toolServers: [],
     contributionSources: [],

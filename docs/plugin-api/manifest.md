@@ -65,6 +65,8 @@ match, so the manifest is reported as `incompatible`.
 | `configuration` | `{ properties: [...] }` | Declarative settings form |
 | `statusIndicators` | see `shared/app-plugins/contributions.ts` | Working-indicator replacement |
 | `mentionSources` | see `shared/app-plugins/contributions.ts` | `@prefix` mention family |
+| `memorySources` | `{ id, title, description? }` | Read-only instruction files merged into the prompt (`ctx.memory.register`) |
+| `memoryStores` | `{ id, title, description? }` | Read-only memory store root merged into the auto-memory audit (`ctx.memoryStores.register`) |
 | `transcriptImporters` | `{ id, title, format, roots }` | Resume-source provider |
 | `contributionSources` | `{ id, title, kinds, priority? }` | Session-contribution family registered through `ctx.contributions` (needs `agent.contributions` + `runtime.service`) |
 

@@ -1371,8 +1371,8 @@ export function buildSessionRouter(
   app.get('/sessions/:id/memory/file', async (c) => {
     const source = c.req.query('source')
     const rawName = c.req.query('name')
-    if (source !== 'own' && source !== 'claude') {
-      return c.json({ error: 'source must be "own" or "claude"' }, 400)
+    if (typeof source !== 'string' || source.trim() === '' || source.length > 200) {
+      return c.json({ error: 'source is required' }, 400)
     }
     if (!rawName) return c.json({ error: 'name is required' }, 400)
     // Decode ONCE before validating: `%2F` must not slip an encoded separator

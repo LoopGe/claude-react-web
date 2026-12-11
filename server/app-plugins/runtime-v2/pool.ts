@@ -15,8 +15,10 @@ import { createHostServices } from './host-services.js'
 import { buildHostToolContext } from './host-tool-context.js'
 import { createTranscriptsService } from './transcripts.js'
 import { createMemoryService } from './memory.js'
+import { createMemoryStoresService } from './memory-stores.js'
 import { createContributionService } from './contributions.js'
 import { memorySourceRegistry, type MemorySourceRegistry } from '../../memory-sources/registry.js'
+import { memoryStoreRegistry, type MemoryStoreRegistry } from '../../memory-stores/registry.js'
 import { sessionContributionRegistry, type ContributionRegistry } from '../../session-contributions/registry.js'
 import { InProcessPluginRuntime } from './runner.js'
 import { toolServerRegistry, defineTool } from '../../tool-servers/registry.js'
@@ -43,6 +45,8 @@ export interface RuntimePoolOptions {
   toolServers?: ToolServerRegistry
   /** Defaults to the process-wide memory-source registry. */
   memorySources?: MemorySourceRegistry
+  /** Defaults to the process-wide memory-store registry. */
+  memoryStores?: MemoryStoreRegistry
   /** Defaults to the process-wide session-contribution registry. */
   sessionContributions?: ContributionRegistry
   onActivated: (pluginId: string) => void
@@ -217,6 +221,16 @@ export class InProcessRuntimePool {
         registry: this.opts.memorySources ?? memorySourceRegistry,
         checker,
       })
+      const declaredMemoryStores = manifest.contributes?.memoryStores ?? []
+      const qualifiedMemoryStores = declaredMemoryStores.length > 0
+        ? resolvePluginContributions(record.id, manifest.contributes ?? {}, process.platform === 'win32').memoryStores
+        : []
+      const memoryStores: ReturnType<typeof createMemoryStoresService> = createMemoryStoresService({
+        pluginId: record.id,
+        declared: qualifiedMemoryStores,
+        registry: this.opts.memoryStores ?? memoryStoreRegistry,
+        checker,
+      })
       const runtime = new InProcessPluginRuntime({
         pluginId: record.id,
         servicePath,
@@ -264,6 +278,15 @@ export class InProcessRuntimePool {
                 return { dispose() {} }
               }
               return memory.register(localId, handler)
+            },
+          },
+          memoryStores: {
+            register(localId, handler) {
+              if (scope.closed) {
+                log.warn(`[${record.id}] memory store '${localId}' registered after teardown; ignored`)
+                return { dispose() {} }
+              }
+              return memoryStores.register(localId, handler)
             },
           },
           contributions: {
@@ -316,6 +339,7 @@ export class InProcessRuntimePool {
           for (const lease of leases.splice(0)) lease.dispose()
           transcripts.dispose()
           memory.dispose()
+          memoryStores.dispose()
           contributions.dispose()
         },
       })

@@ -24,6 +24,7 @@ import type {
   PluginStatusIndicatorContribution,
   PluginTranscriptImporterContribution,
   PluginMemorySourceContribution,
+  PluginMemoryStoreContribution,
   PluginToolServerContribution,
   PluginWidgetContribution,
   PluginContributionSourceContribution,
@@ -83,9 +84,9 @@ const ACTION_LOCATIONS = new Set(['chat.header', 'chat.composer', 'sidebar.foote
 const WIDGET_LOCATIONS = new Set(['global.bottomLeft'])
 const WIDGET_KINDS = new Set(['stat-grid'])
 const PANEL_LOCATIONS = new Set(['chat.overlay', 'session.side'])
-const V2_CONTRIBUTION_KEYS = ['panels', 'headerChips', 'transcriptImporters', 'memorySources', 'settingsPages', 'contributionSources'] as const
+const V2_CONTRIBUTION_KEYS = ['panels', 'headerChips', 'transcriptImporters', 'memorySources', 'memoryStores', 'settingsPages', 'contributionSources'] as const
 /** V2 points that run server-side only; they do not need a client module. */
-const SERVER_ONLY_V2_CONTRIBUTION_KEYS = new Set<string>(['transcriptImporters', 'memorySources', 'contributionSources'])
+const SERVER_ONLY_V2_CONTRIBUTION_KEYS = new Set<string>(['transcriptImporters', 'memorySources', 'memoryStores', 'contributionSources'])
 const TRANSCRIPT_ROOT_SET = new Set<string>(TRANSCRIPT_ROOT_IDS)
 
 /** Validate a parsed manifest object. Never throws — bad shapes produce
@@ -256,6 +257,16 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
     }
   }
 
+  // Read-only memory stores expose directories the host audits: a service
+  // entry and the read permission are both mandatory.
+  const declaredMemoryStores = (contributes as PluginContributions | undefined)?.memoryStores
+  if (Array.isArray(declaredMemoryStores) && declaredMemoryStores.length > 0) {
+    if (typeof service !== 'string') errors.push('contributes.memoryStores requires runtime.service')
+    if (!hasPermission(permissions, 'memory.files.read')) {
+      errors.push("contributes.memoryStores requires permission 'memory.files.read'")
+    }
+  }
+
   // contribution sources change what the agent sees (skills/commands/agents/
   // hooks/MCP): a service entry and the dedicated permission are mandatory.
   const declaredSourceFamilies = (contributes as PluginContributions | undefined)?.contributionSources
@@ -315,6 +326,7 @@ function packageContributions(c: ContributionResolution): ResolvedPluginContribu
     headerChips: c.headerChips,
     transcriptImporters: c.transcriptImporters,
     memorySources: c.memorySources,
+    memoryStores: c.memoryStores,
     settingsPages: c.settingsPages,
     toolServers: c.toolServers,
     contributionSources: c.contributionSources,
@@ -336,6 +348,7 @@ interface ContributionResolution {
   headerChips: PluginHeaderChipContribution[]
   transcriptImporters: PluginTranscriptImporterContribution[]
   memorySources: PluginMemorySourceContribution[]
+  memoryStores: PluginMemoryStoreContribution[]
   settingsPages: PluginSettingsPageContribution[]
   toolServers: PluginToolServerContribution[]
   contributionSources: PluginContributionSourceContribution[]
@@ -359,6 +372,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
   const headerChips: PluginHeaderChipContribution[] = []
   const transcriptImporters: PluginTranscriptImporterContribution[] = []
   const memorySources: PluginMemorySourceContribution[] = []
+  const memoryStores: PluginMemoryStoreContribution[] = []
   const settingsPages: PluginSettingsPageContribution[] = []
   const toolServers: PluginToolServerContribution[] = []
   const contributionSources: PluginContributionSourceContribution[] = []
@@ -621,6 +635,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
   }
 
   const seenMemoryIds = new Set<string>()
+  const seenMemoryStoreIds = new Set<string>()
   for (const source of c.memorySources ?? []) {
     if (!isLocalContributionId(source.id)) {
       diagnostics.push(`memorySource id must be a lowercase slug (got ${JSON.stringify(source.id)})`)
@@ -636,6 +651,24 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
       id: qualify(source.id),
       title: source.title,
       ...(source.description !== undefined ? { description: source.description } : {}),
+    })
+  }
+
+  for (const store of c.memoryStores ?? []) {
+    if (!isLocalContributionId(store.id)) {
+      diagnostics.push(`memoryStore id must be a lowercase slug (got ${JSON.stringify(store.id)})`)
+      continue
+    }
+    if (seenMemoryStoreIds.has(store.id)) {
+      diagnostics.push(`memoryStore id '${store.id}' is duplicated`)
+      continue
+    }
+    if (!checkLabel(store.title, `memoryStore '${store.id}' title is required`)) continue
+    seenMemoryStoreIds.add(store.id)
+    memoryStores.push({
+      id: qualify(store.id),
+      title: store.title,
+      ...(store.description !== undefined ? { description: store.description } : {}),
     })
   }
 
@@ -728,6 +761,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     headerChips,
     transcriptImporters,
     memorySources,
+    memoryStores,
     settingsPages,
     toolServers,
     contributionSources,

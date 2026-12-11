@@ -35,7 +35,7 @@ async function layout(): Promise<{ roots: MemoryRoots; base: string; own: string
   await writeFile(join(own, 'existing.md'), 'own')
   await writeFile(join(claude, 'existing.md'), 'claude')
   await writeFile(join(outside, 'secret.md'), 'outside')
-  return { roots: { own, claude }, base, own, claude, outside }
+  return { roots: { own, external: [claude] }, base, own, claude, outside }
 }
 
 describe('isMemoryRootWrite', () => {
@@ -81,7 +81,7 @@ describe('isMemoryRootWrite', () => {
 
   it('returns false when the own root is absent (fail-closed)', async () => {
     const base = await tempDir()
-    const roots: MemoryRoots = { own: join(base, 'does-not-exist'), claude: null }
+    const roots: MemoryRoots = { own: join(base, 'does-not-exist'), external: [] }
     expect(await isMemoryRootWrite('Write', { file_path: join(roots.own, 'x.md') }, roots)).toBe(false)
   })
 
@@ -121,7 +121,7 @@ describe('isMemoryRootWrite', () => {
     // ancestor must not flag every memory write — only segments below own count.
     const own = join(base, '.claude', 'mem')
     await mkdir(own, { recursive: true })
-    const roots: MemoryRoots = { own, claude: null }
+    const roots: MemoryRoots = { own, external: [] }
     expect(await isMemoryRootWrite('Write', { file_path: join(own, 'fact.md') }, roots)).toBe(true)
     // A sensitive area UNDER the root still prompts (default opt-out).
     expect(await isMemoryRootWrite('Write', { file_path: join(own, '.git', 'config') }, roots)).toBe(false)
@@ -183,7 +183,7 @@ describe('isMemoryRootRead', () => {
 
   it('returns false when the claude root is null and the target is outside own', async () => {
     const { roots, outside } = await layout()
-    expect(await isMemoryRootRead('Read', { file_path: join(outside, 'secret.md') }, { own: roots.own, claude: null })).toBe(false)
+    expect(await isMemoryRootRead('Read', { file_path: join(outside, 'secret.md') }, { own: roots.own, external: [] })).toBe(false)
   })
 
   it('rejects a junction inside own whose real target escapes', async () => {
@@ -208,7 +208,7 @@ describe('session-log read root (dream consolidation source)', () => {
     await writeFile(join(own, 'existing.md'), 'own')
     await writeFile(join(logs, 'sess-a', 'session.v1.jsonl'), '{"type":"session/header"}\n')
     await writeFile(join(outside, 'secret.md'), 'outside')
-    return { roots: { own, claude: null, sessionLogs: logs }, logs, own, outside }
+    return { roots: { own, external: [], sessionLogs: logs }, logs, own, outside }
   }
 
   it('exempts a Read of a session log inside the session-log root', async () => {
@@ -229,7 +229,7 @@ describe('session-log read root (dream consolidation source)', () => {
 
   it('grants no session-log exemption when the root is absent', async () => {
     const { roots, logs } = await logLayout()
-    const without: MemoryRoots = { own: roots.own, claude: null }
+    const without: MemoryRoots = { own: roots.own, external: [] }
     expect(await isMemoryRootRead('Read', { file_path: join(logs, 'sess-a', 'session.v1.jsonl') }, without)).toBe(false)
   })
 })

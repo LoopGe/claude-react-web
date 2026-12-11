@@ -11,7 +11,9 @@ import { z } from 'zod'
 import { NativeProvider, TASK_MANAGEMENT_GUIDANCE } from './native-provider.js'
 import { AuxUsageTracker } from '../../aux-usage.js'
 import { makeNativePorts as makeHostPorts } from '../native-host-adapters.js'
-import { createAutoMemoryPort, claudeProjectSlug } from '../native-host-auto-memory.js'
+import { createAutoMemoryPort } from '../native-host-auto-memory.js'
+import { MemoryStoreRegistry } from '../../memory-stores/registry.js'
+import { projectSlug } from '../../../shared/project-slug.js'
 import type { NativeHostPortsDeps } from '../native-host-adapters.js'
 import type { NativeAuxLlmPort, NativeHostPorts, NativeMemoryPort, NativeMemoryReadResult } from './ports.js'
 import type { NativeMcpConnections, NativeMcpServerInstance } from './mcp/connections.js'
@@ -69,6 +71,17 @@ import { createClaudeMarketplaceSource } from '../../../plugins/claude-plugins/s
 import type { NativeContributionPort } from './ports.js'
 import { ALL_CONTRIBUTION_KINDS, type ContributionSource, type SourcePayload } from '../../../shared/session-contributions/types.js'
 import type { SkillRecord } from '../../../shared/skills.js'
+
+function memoryStoresFor(configDir: string): MemoryStoreRegistry {
+  const registry = new MemoryStoreRegistry()
+  registry.register({
+    id: 'test.claude',
+    pluginId: 'test',
+    title: 'Claude Code',
+    resolve: (cwd) => join(configDir, 'projects', projectSlug(cwd), 'memory'),
+  })
+  return registry
+}
 
 /** A port over hand-written payloads (no disk): one source per payload. */
 function contributionPortFromPayloads(items: Array<{ key: string; payload: SourcePayload }>): NativeContributionPort {
@@ -8455,13 +8468,14 @@ describe('NativeSession', () => {
      *  roots the spawn/settings seed stores. Structural cast (the core seam). */
     type MemoryCore = {
       memorySettings: { autoMemoryEnabled?: boolean; autoMemoryDirectory?: string; autoDreamEnabled?: boolean }
-      autoMemoryRoots: { ownDir: string; claudeDir: string | null } | null
+      autoMemoryRoots: { ownDir: string; external: unknown[] } | null
     }
     const memoryCoreOf = (handle: unknown): MemoryCore => coreOf(handle) as unknown as MemoryCore
 
-    /** A provider wired with the REAL auto-memory port (configDir seam) so the
-     *  realpath write-isolation guard runs; the CLAUDE.md memory reader stays the
-     *  hermetic empty stub. stateDir/configDir are real temp dirs. */
+    /** A provider wired with the REAL auto-memory port (a test store registry
+     *  anchored at configDir) so the realpath write-isolation guard runs; the
+     *  CLAUDE.md memory reader stays the hermetic empty stub. stateDir/configDir
+     *  are real temp dirs. */
     async function memoryFixture(): Promise<{ root: string; stateDir: string; configDir: string; provider: NativeProvider }> {
       const root = await tempDir('native-auto-memory-')
       const stateDir = join(root, 'state')
@@ -8470,7 +8484,7 @@ describe('NativeSession', () => {
       await mkdir(configDir, { recursive: true })
       const provider = new NativeProvider({
         stateDir,
-        ports: makeNativePorts({ stateDir, autoMemory: createAutoMemoryPort({ stateDir, configDir }) }),
+        ports: makeNativePorts({ stateDir, autoMemory: createAutoMemoryPort({ stateDir, memoryStores: memoryStoresFor(configDir) }) }),
       })
       return { root, stateDir, configDir, provider }
     }
@@ -8518,12 +8532,12 @@ describe('NativeSession', () => {
       }
     })
 
-    it('rejects an override inside the claude config dir with the port HttpError, before mutating', async () => {
+    it('rejects an override inside a read-only store with the port HttpError, before mutating', async () => {
       const { root, configDir, provider } = await memoryFixture()
       const session = provider.createSession({ id: 'mem-bad-dir', cwd: root })
       try {
         await session.applyFlagSettings?.({ autoMemoryEnabled: true })
-        const bad = join(configDir, 'projects', 'x', 'memory')
+        const bad = join(configDir, 'projects', projectSlug(root), 'memory')
         let caught: unknown
         try {
           await session.applyFlagSettings?.({ autoMemoryEnabled: false, autoMemoryDirectory: bad })
@@ -8532,7 +8546,7 @@ describe('NativeSession', () => {
         }
         expect(caught).toBeInstanceOf(HttpError)
         expect((caught as HttpError).status).toBe(400)
-        expect((caught as Error).message).toMatch(/Claude config directory/)
+        expect((caught as Error).message).toMatch(/read-only memory store/)
         // Validate-all-before-mutate: the combined call changed nothing.
         const core = memoryCoreOf(session)
         expect(core.memorySettings.autoMemoryEnabled).toBe(true)
@@ -8542,15 +8556,15 @@ describe('NativeSession', () => {
       }
     })
 
-    it('rejects a symlink alias whose realpath lands inside the claude config dir', async () => {
+    it('rejects a symlink alias whose realpath lands inside a read-only store', async () => {
       const { root, configDir, provider } = await memoryFixture()
-      const target = join(configDir, 'mem-target')
+      const target = join(configDir, 'projects', projectSlug(root), 'memory', 'mem-target')
       await mkdir(target, { recursive: true })
       const alias = join(root, 'alias')
       await symlink(target, alias, process.platform === 'win32' ? 'junction' : 'dir')
       const session = provider.createSession({ id: 'mem-symlink', cwd: root })
       try {
-        await expect(session.applyFlagSettings?.({ autoMemoryDirectory: alias })).rejects.toThrow(/Claude config directory/)
+        await expect(session.applyFlagSettings?.({ autoMemoryDirectory: alias })).rejects.toThrow(/read-only memory store/)
         expect(memoryCoreOf(session).memorySettings.autoMemoryDirectory).toBeUndefined()
       } finally {
         await session.destroy()
@@ -8611,9 +8625,9 @@ describe('NativeSession', () => {
       streamAnthropicMessagesMock.mockImplementation(async function* () {
         for (const ev of textTurn('ok')) yield ev
       })
-      // A symlink alias whose realpath lands inside the claude config dir: the
+      // A symlink alias whose realpath lands inside a read-only store: the
       // manager's lexical roots would pass it; the port's realpath guard rejects.
-      const target = join(configDir, 'mem-target')
+      const target = join(configDir, 'projects', projectSlug(root), 'memory', 'mem-target')
       await mkdir(target, { recursive: true })
       const alias = join(root, 'alias')
       await symlink(target, alias, process.platform === 'win32' ? 'junction' : 'dir')
@@ -8626,7 +8640,7 @@ describe('NativeSession', () => {
         await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1))
         const first = frames.filter((f) => f.type === 'result')[0]
         expect(first.is_error).toBe(true)
-        expect(String(first.result)).toMatch(/Claude config directory/)
+        expect(String(first.result)).toMatch(/read-only memory store/)
         // No model round and no tool dispatch happened under the bad override.
         expect(frames.filter((f) => f.type === 'assistant')).toHaveLength(0)
         expect(frames.filter((f) => f.type === 'stream_event')).toHaveLength(0)
@@ -8653,7 +8667,7 @@ describe('NativeSession', () => {
       streamAnthropicMessagesMock.mockImplementation(async function* () {
         for (const ev of textTurn('ok')) yield ev
       })
-      const target = join(configDir, 'mem-target')
+      const target = join(configDir, 'projects', projectSlug(root), 'memory', 'mem-target')
       await mkdir(target, { recursive: true })
       const alias = join(root, 'alias')
       await symlink(target, alias, process.platform === 'win32' ? 'junction' : 'dir')
@@ -8817,7 +8831,7 @@ describe('dream turn-end trigger (Task 11)', () => {
     const configDir = join(stateDir, 'claude-config')
     await mkdir(configDir, { recursive: true })
     const autoMemory = over.autoMemory ?? (() => {
-      const base = createAutoMemoryPort({ stateDir, configDir })
+      const base = createAutoMemoryPort({ stateDir, memoryStores: memoryStoresFor(configDir) })
       const touched = over.touched ?? [ROW_A, ROW_B]
       return { ...base, listSessionsTouchedSince: async () => touched }
     })()
@@ -8928,7 +8942,7 @@ describe('dream turn-end trigger (Task 11)', () => {
     const stateDir = await tempDir('native-dream-two-state-')
     const configDir = join(stateDir, 'claude-config')
     await mkdir(configDir, { recursive: true })
-    const base = createAutoMemoryPort({ stateDir, configDir })
+    const base = createAutoMemoryPort({ stateDir, memoryStores: memoryStoresFor(configDir) })
     const autoMemory = { ...base, listSessionsTouchedSince: async () => [ROW_A, ROW_B] }
     const provider = new NativeProvider({ stateDir, ports: makeNativePorts({ stateDir, autoMemory }) })
     // The dream round blocks until released, so session A holds the lease while
@@ -9429,14 +9443,14 @@ describe('auto-memory prompt section (Task 5)', () => {
   /** The live core fields Task 5 adds: the session-level index snapshot. */
   type MemoryCore = {
     memorySettings: { autoMemoryEnabled?: boolean; autoMemoryDirectory?: string }
-    autoMemoryRoots: { ownDir: string; claudeDir: string | null } | null
+    autoMemoryRoots: { ownDir: string; external: unknown[] } | null
     autoMemorySnapshot: { ownDir: string; index: string | null } | null
   }
   const memoryCoreOf = (handle: unknown): MemoryCore => coreOf(handle) as unknown as MemoryCore
 
-  /** Real auto-memory port (configDir seam) so resolve provisions the root and
-   *  readIndex reads the real MEMORY.md; the CLAUDE.md chain stays the hermetic
-   *  empty stub. */
+  /** Real auto-memory port (a test store registry anchored at configDir) so
+   *  resolve provisions the root and readIndex reads the real MEMORY.md; the
+   *  CLAUDE.md chain stays the hermetic empty stub. */
   async function fixture(): Promise<{ root: string; provider: NativeProvider }> {
     const root = await tempDir('native-auto-mem-section-')
     const stateDir = join(root, 'state')
@@ -9445,7 +9459,7 @@ describe('auto-memory prompt section (Task 5)', () => {
     await mkdir(configDir, { recursive: true })
     const provider = new NativeProvider({
       stateDir,
-      ports: makeNativePorts({ stateDir, autoMemory: createAutoMemoryPort({ stateDir, configDir }) }),
+      ports: makeNativePorts({ stateDir, autoMemory: createAutoMemoryPort({ stateDir, memoryStores: memoryStoresFor(configDir) }) }),
     })
     return { root, provider }
   }
@@ -10919,13 +10933,13 @@ describe('turn-start memory recall (Task 7)', () => {
     const configDir = join(root, 'claude-config')
     await mkdir(stateDir, { recursive: true })
     await mkdir(configDir, { recursive: true })
-    const autoMemory = createAutoMemoryPort({ stateDir, configDir })
+    const autoMemory = createAutoMemoryPort({ stateDir, memoryStores: memoryStoresFor(configDir) })
     const provider = new NativeProvider({
       stateDir,
       ports: { ...makeNativePorts({ stateDir, autoMemory }), auxLlm: aux },
     })
     const ownDir = join(root, 'mem')
-    const claudeDir = join(configDir, 'projects', claudeProjectSlug(root), 'memory')
+    const claudeDir = join(configDir, 'projects', projectSlug(root), 'memory')
     return { root, ownDir, claudeDir, provider, autoMemory }
   }
 

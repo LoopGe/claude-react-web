@@ -121,6 +121,13 @@ export interface PluginToolServerContribution {
   requiresCwd: boolean
 }
 
+/** A plugin-provided read-only memory store root. */
+export interface PluginMemoryStoreContribution {
+  id: string
+  title: string
+  description?: string
+}
+
 /** A declared family of session-contribution sources. Registration requires
  *  the `agent.contributions` permission; the host takes trust, priority and
  *  the kind allowlist from this declaration. */
@@ -159,6 +166,7 @@ export interface PluginContributions {
   headerChips?: PluginHeaderChipContribution[]
   toolServers?: PluginToolServerContribution[]
   settingsPages?: PluginSettingsPageContribution[]
+  memoryStores?: PluginMemoryStoreContribution[]
   contributionSources?: PluginContributionSourceContribution[]
   widgets?: PluginWidgetContribution[]
   configuration?: { properties: Array<Record<string, unknown>> }
@@ -462,6 +470,12 @@ export interface PluginCtx extends PluginEffectHost {
           | Promise<{ files: Array<{ path: string; scope: 'user' | 'project' | 'local'; content: string }>; isGitRepo?: boolean }>
       },
     ): { dispose(): void }
+  }
+  /** Read-only memory stores declared in `contributes.memoryStores` (needs
+   *  `memory.files.read`). `resolve(cwd)` returns an absolute directory or
+   *  null; the host owns the audit/read surface. */
+  memoryStores: {
+    register(localId: string, handler: { resolve(cwd: string): string | null }): { dispose(): void }
   }
   /** Register session-contribution sources declared in
    *  `contributes.contributionSources` (needs `agent.contributions`). The

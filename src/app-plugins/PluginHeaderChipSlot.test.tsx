@@ -22,6 +22,7 @@ function withChip(panelId = 'git'): ResolvedPluginContributions {
     memorySources: [],
     settingsPages: [],
     contributionSources: [],
+    memoryStores: [],
     toolServers: [],
     diagnostics: [],
   }

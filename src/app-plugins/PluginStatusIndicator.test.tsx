@@ -22,6 +22,7 @@ function withIndicator(order?: number, asset = 'working.gif'): ResolvedPluginCon
     memorySources: [],
     settingsPages: [],
     contributionSources: [],
+    memoryStores: [],
     toolServers: [],
     diagnostics: [],
   }

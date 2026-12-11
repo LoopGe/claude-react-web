@@ -7390,12 +7390,11 @@ describe('SessionManager', () => {
       expect(liveRoots(native.id)?.own).toBe(override)
     })
 
-    it('native spawn fails closed on an override inside the claude config dir (no exemption roots)', async () => {
-      const roots = resolveMemoryRoots(TEST_CWD, store.getDir())
-      // roots.claude is inside the claude config dir — an override there is
-      // rejected by resolveMemoryRoots, so the spawn must not crash and must
-      // leave memoryRoots undefined (every memory tool call then prompts).
-      const badOverride = roots.claude!
+    it('native spawn fails closed on an invalid override (no exemption roots)', async () => {
+      // A `..` override is rejected by resolveMemoryRoots, so the spawn must
+      // not crash and must leave memoryRoots undefined (every memory tool call
+      // then prompts).
+      const badOverride = join(store.getDir(), 'a', '..', 'b')
       const native = await sm.create({
         provider: 'native', cwd: TEST_CWD, model: 'test-model',
         memory: { autoMemoryDirectory: badOverride },

@@ -21,7 +21,9 @@ import { SessionManager } from '../../session-manager.js'
 import { ProviderRegistry } from '../registry.js'
 import { NativeProvider } from './native-provider.js'
 import { makeNativePorts } from '../native-host-adapters.js'
-import { createAutoMemoryPort, claudeProjectSlug } from '../native-host-auto-memory.js'
+import { createAutoMemoryPort } from '../native-host-auto-memory.js'
+import { MemoryStoreRegistry } from '../../memory-stores/registry.js'
+import { projectSlug } from '../../../shared/project-slug.js'
 import { PREFILTER_POOL } from './memory-prefilter.js'
 import { nativeCoreOf } from '../native-host-frame-adapter.js'
 import { nativeSessionLogPath } from './session-log/paths.js'
@@ -104,6 +106,17 @@ interface Fixture {
 const managers: SessionManager[] = []
 const sessionIds: Array<{ sm: SessionManager; id: string }> = []
 const dirs: string[] = []
+
+function memoryStoresFor(configDir: string): MemoryStoreRegistry {
+  const registry = new MemoryStoreRegistry()
+  registry.register({
+    id: 'test.claude',
+    pluginId: 'test',
+    title: 'Claude Code',
+    resolve: (cwd) => join(configDir, 'projects', projectSlug(cwd), 'memory'),
+  })
+  return registry
+}
 let previousConfigDir: string | undefined
 const originalConfig = { ...config }
 
@@ -143,12 +156,12 @@ async function makeFixture(): Promise<Fixture> {
   await mkdir(configDir, { recursive: true })
   process.env.CLAUDE_CONFIG_DIR = configDir
 
-  const ownDir = join(stateDir, 'native-memory', claudeProjectSlug(project))
-  const claudeDir = join(configDir, 'projects', claudeProjectSlug(project), 'memory')
+  const ownDir = join(stateDir, 'native-memory', projectSlug(project))
+  const claudeDir = join(configDir, 'projects', projectSlug(project), 'memory')
 
   // REAL host port (fs, slug, resolve guard, enumeration, bounded reads, dream
   // state + lease + touched scan). configDir seam matches the exported env.
-  const autoMemory = createAutoMemoryPort({ stateDir, configDir })
+  const autoMemory = createAutoMemoryPort({ stateDir, memoryStores: memoryStoresFor(configDir) })
   const fx: Fixture = {
     sm: null as unknown as SessionManager,
     provider: null as unknown as NativeProvider,
@@ -525,7 +538,7 @@ describe('native auto-memory full chain', () => {
     await fx.sm.shutdown()
     const store2 = new SessionStore({ stateDir: fx.stateDir })
     await store2.load()
-    const provider2 = new NativeProvider({ stateDir: fx.stateDir, ports: makeNativePorts({ stateDir: fx.stateDir, autoMemory: createAutoMemoryPort({ stateDir: fx.stateDir, configDir: fx.configDir }) }) })
+    const provider2 = new NativeProvider({ stateDir: fx.stateDir, ports: makeNativePorts({ stateDir: fx.stateDir, autoMemory: createAutoMemoryPort({ stateDir: fx.stateDir, memoryStores: memoryStoresFor(fx.configDir) }) }) })
     provider2._testStream = (async function* () { for (const ev of textTurn('cold')) yield ev }) as unknown as NativeProvider['_testStream']
     const registry2 = new ProviderRegistry()
     registry2.register(provider2)
@@ -554,18 +567,18 @@ describe('native auto-memory full chain', () => {
     const id = await createSession(fx)
     expect(fx.sm.list().find((s) => s.id === id)?.memory).toBeUndefined()
 
-    // Direct path into the claude compat store → the port's realpath guard throws
+    // Direct path into the plugin-provided store → the port's guard throws
     // HttpError 400 through applyFlagSettings; the manager never mutates memory.
     await expect(fx.sm.setMemorySettings(id, { autoMemoryDirectory: fx.claudeDir }))
       .rejects.toMatchObject({ status: 400 })
     expect(fx.sm.list().find((s) => s.id === id)?.memory).toBeUndefined()
 
-    // A nested path under the claude config dir is refused too.
-    await expect(fx.sm.setMemorySettings(id, { autoMemoryDirectory: join(fx.configDir, 'projects', 'anything', 'memory') }))
+    // A nested path under the store is refused too.
+    await expect(fx.sm.setMemorySettings(id, { autoMemoryDirectory: join(fx.claudeDir, 'nested') }))
       .rejects.toBeInstanceOf(HttpError)
     expect(fx.sm.list().find((s) => s.id === id)?.memory).toBeUndefined()
 
-    // Contrast: a VALID override outside the config dir is accepted and recorded.
+    // Contrast: a VALID override outside the store is accepted and recorded.
     const validDir = join(fx.project, 'my-memory')
     const info = await fx.sm.setMemorySettings(id, { autoMemoryDirectory: validDir })
     expect(info.memory?.autoMemoryDirectory).toBe(validDir)
@@ -573,19 +586,20 @@ describe('native auto-memory full chain', () => {
   }, 30000)
 
   // Write-isolation boundary gap: a cwd-internal junction override into the
-  // claude config dir passes the LEXICAL root resolve and the Write tool's
-  // lexical cwd check, but the core's realpath guard rejects it. With memory
-  // DISABLED the spawn seed's rejection is never awaited (the turn runs), so the
-  // broker must not silently exempt the write against the lexical roots — the
-  // exemption is gated on the opt-in switch AND the core's validated roots.
-  it('junction override into the config dir + disabled memory: a cwd-internal Write prompts, claude dir untouched', async () => {
+  // plugin-provided read-only store passes the LEXICAL root resolve and the
+  // Write tool's lexical cwd check, but the core's realpath guard rejects it.
+  // With memory DISABLED the spawn seed's rejection is never awaited (the turn
+  // runs), so the broker must not silently exempt the write against the lexical
+  // roots — the exemption is gated on the opt-in switch AND the core's
+  // validated roots.
+  it('junction override into the store + disabled memory: a cwd-internal Write prompts, store untouched', async () => {
     const fx = await makeFixture()
     await mkdir(fx.claudeDir, { recursive: true })
     await writeFile(join(fx.claudeDir, 'seed.md'), '---\ndescription: seed\n---\n\nSEED\n', 'utf8')
     const before = await dirSnapshot(fx.configDir)
-    // <project>/link → configDir (junction on win32, dir symlink on posix).
+    // <project>/link → the read-only store (junction on win32, dir symlink on posix).
     const link = join(fx.project, 'link')
-    await symlink(fx.configDir, link, 'junction')
+    await symlink(fx.claudeDir, link, 'junction')
 
     const id = await createSession(fx, {
       // Creation defaults to Auto now; this case asserts the ASK boundary, so

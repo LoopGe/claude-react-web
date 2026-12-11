@@ -17,8 +17,21 @@ import { ProviderRegistry } from '../registry.js'
 import { NativeProvider } from './native-provider.js'
 import { makeNativePorts } from '../native-host-adapters.js'
 import { createAutoMemoryPort } from '../native-host-auto-memory.js'
+import { MemoryStoreRegistry } from '../../memory-stores/registry.js'
+import { projectSlug } from '../../../shared/project-slug.js'
 import type { NativeAuxLlmPort } from './ports.js'
 import type { CanonicalEvent } from './canonical.js'
+
+function memoryStoresFor(configDir: string): MemoryStoreRegistry {
+  const registry = new MemoryStoreRegistry()
+  registry.register({
+    id: 'test.claude',
+    pluginId: 'test',
+    title: 'Claude Code',
+    resolve: (cwd) => join(configDir, 'projects', projectSlug(cwd), 'memory'),
+  })
+  return registry
+}
 
 function textTurn(text: string): CanonicalEvent[] {
   return [
@@ -130,7 +143,7 @@ describe('native provider through SessionManager', () => {
       activeProfileId: 'rp',
     })
 
-    const autoMemory = createAutoMemoryPort({ stateDir, configDir })
+    const autoMemory = createAutoMemoryPort({ stateDir, memoryStores: memoryStoresFor(configDir) })
     const auxLlm: NativeAuxLlmPort = { call: async () => JSON.stringify({ selected_memories: ['a.md'] }) }
     const store = new SessionStore({ stateDir })
     await store.load()

@@ -36,6 +36,7 @@ function baseCtx(
     mentions: { register: registerMention as PluginCtx['mentions']['register'] },
     transcripts: { register: deny },
     memory: { register: deny },
+    memoryStores: { register: deny },
     contributions: {
       register: deny,
       getSessionSelection: () => undefined,

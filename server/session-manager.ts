@@ -7197,7 +7197,7 @@ export class SessionManager {
 
   /** Read-only memory audit for the session Settings panel: the MEMORY.md
    *  stats plus one entry per topic file under the writable own root and the
-   *  read-only claude compat root. Unknown ids 404 through `require`; a
+   *  plugin-provided read-only store. Unknown ids 404 through `require`; a
    *  dormant session (no live handle) or a provider without a host-managed
    *  store answers `available:false` — this NEVER creates or writes a store. */
   async getMemoryStore(id: string): Promise<MemoryStoreResponse> {
@@ -7213,7 +7213,7 @@ export class SessionManager {
   }
 
   /** Read-only ONE-file audit read. Null = absent file or no audit surface. */
-  async readMemoryFile(id: string, source: 'own' | 'claude', name: string): Promise<MemoryFileResponse | null> {
+  async readMemoryFile(id: string, source: 'own' | string, name: string): Promise<MemoryFileResponse | null> {
     const s = this.require(id)
     const handle = s.handle as ProviderSessionHandle | undefined
     const file = await handle?.readMemoryFileAudit?.(source, name)
@@ -7267,7 +7267,7 @@ export class SessionManager {
    *  isolation guard rejected never grants a silent allowance (see the broker).
    *
    *  Fail-closed: a cwd-less session, a provider without the capability, or an
-   *  override that fails lexical validation (inside the claude config dir, raw
+   *  override that fails lexical validation (inside an external store, raw
    *  `..` segments) leaves the roots undefined → no exemption, every memory tool
    *  call prompts. The override is independently rejected by the native port's
    *  realpath resolve at settings time; this guard keeps a bad create-body /

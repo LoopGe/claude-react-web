@@ -9,15 +9,16 @@ import { api } from '../../hooks/useApi'
 import { formatBytes, formatRelativeFromMs } from '../../utils/format'
 import { MemoryFileDialog } from './MemoryFileDialog'
 import { useT } from '../../i18n/useT'
-import { CLAUDE_CODE_NAME, MEMORY_INDEX_NAME } from './settings-copy'
+import { useLocalizedText } from '../../i18n/localizedText'
+import { MEMORY_INDEX_NAME } from './settings-copy'
 
-function MemoryRow({ file, onOpen }: { file: MemoryFileEntry; onOpen: () => void }) {
+function MemoryRow({ file, sourceLabel, onOpen }: { file: MemoryFileEntry; sourceLabel: string; onOpen: () => void }) {
   const t = useT('settingsPanel')
   return (
     <button type="button" className="memory-row" onClick={onOpen}>
       <span className="memory-row-name">{file.filename}</span>
       {file.memoryType && <span className="memory-badge">{file.memoryType}</span>}
-      <span className="memory-badge muted">{file.source === 'own' ? t('memory.own') : CLAUDE_CODE_NAME}</span>
+      <span className="memory-badge muted">{file.source === 'own' ? t('memory.own') : sourceLabel}</span>
       {file.description && <span className="memory-row-desc">{file.description}</span>}
       <span className="memory-row-meta">
         {formatBytes(file.bytes)} · {formatRelativeFromMs(file.mtimeMs)}
@@ -41,9 +42,10 @@ export function MemoryStoreList({
   locked: boolean
 }) {
   const t = useT('settingsPanel')
+  const text = useLocalizedText()
   const [store, setStore] = useState<MemoryStoreResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [selected, setSelected] = useState<{ source: 'own' | 'claude'; name: string } | null>(null)
+  const [selected, setSelected] = useState<{ source: 'own' | string; name: string; label?: string } | null>(null)
 
   useEffect(() => {
     if (locked) return
@@ -105,12 +107,12 @@ export function MemoryStoreList({
         <span>
           <span className="memory-badge muted">{t('memory.own')}</span> <code>{store.ownDir}</code>
         </span>
-        {store.claudeDir && (
-          <span>
-            <span className="memory-badge muted">{t('memory.claudeReadOnly')}</span>{' '}
-            <code>{store.claudeDir}</code>
+        {store.externalStores.map((external) => (
+          <span key={external.id}>
+            <span className="memory-badge muted">{text(external.title)}</span>{' '}
+            <code>{external.dir}</code>
           </span>
-        )}
+        ))}
       </div>
 
       {store.index ? (
@@ -128,13 +130,21 @@ export function MemoryStoreList({
         <div className="memory-store-empty">{t('memory.noTopics')}</div>
       ) : (
         <div className="memory-store-files">
-          {store.files.map((file) => (
-            <MemoryRow
-              key={`${file.source}:${file.filename}`}
-              file={file}
-              onOpen={() => setSelected({ source: file.source, name: file.filename })}
-            />
-          ))}
+          {store.files.map((file) => {
+            const external = store.externalStores.find((candidate) => candidate.id === file.source)
+            return (
+              <MemoryRow
+                key={`${file.source}:${file.filename}`}
+                file={file}
+                sourceLabel={external ? (text(external.title) ?? external.id) : file.source}
+                onOpen={() => setSelected({
+                  source: file.source,
+                  name: file.filename,
+                  ...(external ? { label: text(external.title) ?? external.id } : {}),
+                })}
+              />
+            )
+          })}
         </div>
       )}
 
@@ -142,6 +152,7 @@ export function MemoryStoreList({
         <MemoryFileDialog
           sessionId={sessionId}
           source={selected.source}
+          sourceLabel={selected.label}
           name={selected.name}
           onClose={() => setSelected(null)}
         />

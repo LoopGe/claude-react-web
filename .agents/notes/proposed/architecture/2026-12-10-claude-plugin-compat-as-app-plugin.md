@@ -60,6 +60,16 @@ plugin; `crw marketplace` was removed without the generic
 `crw plugin command` replacement; and the `@plugin:` envelope block uses the
 descriptor's identity/description/MCP names (no per-plugin skills/ships scan).
 
+The Claude read-only auto-memory store follows the same rule: core's auto-memory
+port resolves the writable own store plus every plugin-provided
+`contributes.memoryStores` directory, and the audit panel renders each store's
+manifest title. The bundled `claude-memory` plugin supplies
+`~/.claude/projects/<slug>/memory` and its localized title. Core no longer
+imports `claudeConfigDir` or a Claude-named slug for memory; the shared
+`projectSlug` names the encoding neutrally, and the override write-isolation
+guard rejects any external store directory rather than a Claude config dir.
+Disabling the plugin removes the store row; the own store and AGENTS.md remain.
+
 ## Alternatives considered
 
 **Keep compatibility in core but hide it behind a setting.** Rejected: the

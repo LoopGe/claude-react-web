@@ -5,27 +5,28 @@
 // neutral core receives paths and text only (the native-host-memory.ts
 // precedent).
 //
-// Two roots per cwd:
-//   own    <stateDir>/native-memory/<slug>            CRW-managed, writable
-//   claude <claudeConfigDir()>/projects/<slug>/memory CLI-managed, read-only
-// The slug is the CLI's sanitized-cwd encoding, so a user can line the two
-// stores up by eye. Write isolation: an override whose realpath lands inside
-// the claude config dir is rejected with HttpError 400 (symlink aliases
-// included) BEFORE anything is created; the default root is physically
+// One writable root plus every plugin-provided read-only store per cwd:
+//   own      <stateDir>/native-memory/<projectSlug(cwd)>  CRW-managed, writable
+//   external <plugin resolve(cwd)>                        read-only
+// The slug uses the shared project encoding, so a user can line the app store
+// and an external store up by eye. Write isolation: an override whose realpath
+// lands inside any external store is rejected with HttpError 400 (symlink
+// aliases included) BEFORE anything is created; the default root is physically
 // separate under the CRW state dir.
 
 import { lstat, mkdir, open, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { claudeConfigDir } from '../claude-config-dir.js'
 import { HttpError } from '../errors.js'
 import { writeAtomic } from '../json-file-store.js'
 import { createLogger } from '../log.js'
+import { memoryStoreRegistry, type MemoryStoreRegistry } from '../memory-stores/registry.js'
+import { projectSlug } from '../../shared/project-slug.js'
 import { listNativeResumableRows } from './native-resumable-listing.js'
 import { nativeSessionLogPath, nativeSessionsDir } from './native/session-log/paths.js'
 import type { MemoryCandidate, NativeAutoMemoryPort } from './native/ports.js'
-import type { MemoryFileEntry, MemoryStoreIndex, MemoryStoreSnapshot } from '../../shared/memory-store.js'
+import type { MemoryExternalStore, MemoryFileEntry, MemoryStoreIndex, MemoryStoreSnapshot } from '../../shared/memory-store.js'
 
 const log = createLogger('native-auto-memory')
 
@@ -57,10 +58,6 @@ function bodyExcerpt(content: string): string {
  *  half-parsed. */
 const FRONTMATTER_MAX_BYTES = 8192
 
-/** The CLI's projects-dir slug cap: longer encodings keep the first 200
- *  characters plus a base36 hash suffix of the original cwd. */
-const SLUG_MAX_LENGTH = 200
-
 const INDEX_FILE = 'MEMORY.md'
 
 /** ENOENT/ENOTDIR are the expected absent states; anything else is a real
@@ -83,20 +80,6 @@ function isAtOrBelow(dir: string, base: string): boolean {
   return d === b || d.startsWith(b.endsWith(sep) ? b : b + sep)
 }
 
-/** The CLI's sanitized-cwd slug (CLI-verified, RS §2.2): trailing separators
- *  stripped, EVERY non-alphanumeric replaced with '-', and over 200 characters
- *  the first 200 plus '-' + the base36 absolute value of a 31-multiplier hash
- *  over the ORIGINAL cwd. */
-export function claudeProjectSlug(cwd: string): string {
-  const base = cwd.replace(/[/\\]+$/, '').replace(/[^a-zA-Z0-9]/g, '-')
-  if (base.length <= SLUG_MAX_LENGTH) return base
-  let h = 0
-  for (let i = 0; i < cwd.length; i++) {
-    h = ((h << 5) - h + cwd.charCodeAt(i)) | 0
-  }
-  return `${base.slice(0, SLUG_MAX_LENGTH)}-${Math.abs(h).toString(36)}`
-}
-
 /** `~/` expansion for override paths (the SDK autoMemoryDirectory contract). */
 function expandHome(p: string): string {
   if (p === '~') return homedir()
@@ -105,37 +88,48 @@ function expandHome(p: string): string {
 }
 
 /** Lexical override validation shared by both resolve variants: raw `..`
- *  segments and any location inside the claude config dir are refused. The
- *  realpath guard in the async resolve additionally catches symlink aliases. */
-function lexicalOverrideRoot(override: string, configDir: string): string {
+ *  segments and any location inside a plugin-provided read-only store are
+ *  refused. The realpath guard in the async resolve additionally catches
+ *  symlink aliases. */
+function lexicalOverrideRoot(override: string, externalDirs: readonly string[]): string {
   if (override.split(/[/\\]/).includes('..')) {
     throw new HttpError(400, 'autoMemoryDirectory must not contain ".." segments')
   }
   const root = resolve(expandHome(override))
-  if (isAtOrBelow(root, configDir)) {
-    throw new HttpError(400, 'autoMemoryDirectory must not be inside the Claude config directory')
+  for (const dir of externalDirs) {
+    if (isAtOrBelow(root, dir)) {
+      throw new HttpError(400, 'autoMemoryDirectory must not be inside a read-only memory store')
+    }
   }
   return root
 }
 
-function memoryRoots(cwd: string, stateDir: string, configDir: string, override?: string): { own: string; claude: string } {
-  const slug = claudeProjectSlug(cwd)
-  const own = override
-    ? lexicalOverrideRoot(override, configDir)
-    : join(stateDir, 'native-memory', slug)
-  return { own, claude: join(configDir, 'projects', slug, 'memory') }
+function ownRoot(cwd: string, stateDir: string, override: string | undefined, externalDirs: readonly string[]): string {
+  return override
+    ? lexicalOverrideRoot(override, externalDirs)
+    : join(stateDir, 'native-memory', projectSlug(cwd))
 }
 
 /** Sync lexical root resolution — the permission broker's containment roots.
- *  No fs: the claude root is reported as a path whether or not it exists (a
- *  read exemption must not depend on the directory being there yet), and the
- *  override gets the lexical guards only. `resolve` on the port is the async
- *  variant that adds the realpath guard, creation and the existence report.
- *  `sessionLogs` is the native session-log tree — a READ-only root for the
- *  dream consolidation (never a write root); the broker exempts reads there so
- *  a background dream never stalls on an interactive prompt. */
-export function resolveMemoryRoots(cwd: string, stateDir: string, override?: string): { own: string; claude: string | null; sessionLogs: string } {
-  return { ...memoryRoots(cwd, stateDir, claudeConfigDir(), override), sessionLogs: nativeSessionsDir(stateDir) }
+ *  No fs: external roots are reported whether or not their directories exist
+ *  (a read exemption must not depend on the directory being there yet), and
+ *  the override gets the lexical guards only. `resolve` on the port is the
+ *  async variant that adds the realpath guard, creation and the existence
+ *  report. `sessionLogs` is the native session-log tree — a READ-only root for
+ *  the dream consolidation (never a write root); the broker exempts reads
+ *  there so a background dream never stalls on an interactive prompt. */
+export function resolveMemoryRoots(
+  cwd: string,
+  stateDir: string,
+  override?: string,
+  registry: MemoryStoreRegistry = memoryStoreRegistry,
+): { own: string; external: string[]; sessionLogs: string } {
+  const stores = registry.resolve(cwd)
+  return {
+    own: ownRoot(cwd, stateDir, override, stores.map((store) => store.dir)),
+    external: stores.map((store) => store.dir),
+    sessionLogs: nativeSessionsDir(stateDir),
+  }
 }
 
 /** realpath of the nearest existing ancestor, with the not-yet-existing tail
@@ -347,10 +341,14 @@ async function collectStoreEntries(
   }
 }
 
-/** Build the real auto-memory port for one provider. `configDir` is a test
- *  seam (the createMemoryReader precedent); absent = the live claudeConfigDir()
- *  resolution, read per call so a runtime CLAUDE_CONFIG_DIR change is picked up. */
-export function createAutoMemoryPort(deps: { stateDir: string; configDir?: string }): NativeAutoMemoryPort {
+/** Build the real auto-memory port for one provider. `memoryStores` is a test
+ *  seam (the createMemoryReader precedent); absent = the process-wide registry,
+ *  read per call so a plugin enabled at runtime contributes its store. */
+export function createAutoMemoryPort(deps: {
+  stateDir: string
+  /** Test seam; defaults to the process-wide memory-store registry. */
+  memoryStores?: MemoryStoreRegistry
+}): NativeAutoMemoryPort {
   const { stateDir } = deps
 
   // Dream consolidation state: one file beside the per-cwd memory roots,
@@ -408,29 +406,33 @@ export function createAutoMemoryPort(deps: { stateDir: string; configDir?: strin
   }
 
   return {
-    async resolve(cwd: string, override?: string): Promise<{ ownDir: string; claudeDir: string | null }> {
-      const configDir = deps.configDir ?? claudeConfigDir()
-      const roots = memoryRoots(cwd, stateDir, configDir, override)
-      // Guard BEFORE mkdir: creating first could land a directory inside the
-      // config dir through a symlinked parent before the check rejects it.
-      const realOwn = await realpathNearestExisting(roots.own)
-      const realConfig = await realpathNearestExisting(configDir)
-      if (isAtOrBelow(realOwn, realConfig)) {
-        throw new HttpError(400, 'autoMemoryDirectory must not resolve inside the Claude config directory')
+    async resolve(cwd: string, override?: string): Promise<{ ownDir: string; external: MemoryExternalStore[] }> {
+      const stores = (deps.memoryStores ?? memoryStoreRegistry).resolve(cwd)
+      const own = ownRoot(cwd, stateDir, override, stores.map((store) => store.dir))
+      // Guard BEFORE mkdir: creating first could land a directory inside a
+      // read-only store through a symlinked parent before the check rejects it.
+      const realOwn = await realpathNearestExisting(own)
+      for (const store of stores) {
+        const realStore = await realpathNearestExisting(store.dir)
+        if (isAtOrBelow(realOwn, realStore)) {
+          throw new HttpError(400, 'autoMemoryDirectory must not resolve inside a read-only memory store')
+        }
       }
-      await mkdir(roots.own, { recursive: true })
+      await mkdir(own, { recursive: true })
       try {
-        await writeFile(join(roots.own, INDEX_FILE), '', { flag: 'wx' })
+        await writeFile(join(own, INDEX_FILE), '', { flag: 'wx' })
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
       }
-      let claudeDir: string | null = null
-      try {
-        if ((await stat(roots.claude)).isDirectory()) claudeDir = roots.claude
-      } catch (err) {
-        if (!isAbsent(err)) throw err
+      const external: MemoryExternalStore[] = []
+      for (const store of stores) {
+        try {
+          if ((await stat(store.dir)).isDirectory()) external.push(store)
+        } catch (err) {
+          if (!isAbsent(err)) throw err
+        }
       }
-      return { ownDir: roots.own, claudeDir }
+      return { ownDir: own, external }
     },
 
     async listCandidates(dirs: readonly string[]): Promise<MemoryCandidate[]> {
@@ -476,18 +478,24 @@ export function createAutoMemoryPort(deps: { stateDir: string; configDir?: strin
       })()
     },
 
-    async readStore(roots: { ownDir: string; claudeDir: string | null }): Promise<MemoryStoreSnapshot> {
+    async readStore(roots: { ownDir: string; external: MemoryExternalStore[] }): Promise<MemoryStoreSnapshot> {
       const index = await readIndexEntry(roots.ownDir)
       const files: MemoryFileEntry[] = []
       await collectStoreEntries(roots.ownDir, 'own', files)
-      if (roots.claudeDir) await collectStoreEntries(roots.claudeDir, 'claude', files)
-      // Own files first (the writable store), then filename — a stable order
-      // for a list that refreshes after every settings change.
+      for (const store of roots.external) {
+        await collectStoreEntries(store.dir, store.id, files)
+      }
+      // Own files first (the writable store), then by source id and filename —
+      // a stable order for a list that refreshes after every settings change.
       files.sort((a, b) => {
-        if (a.source !== b.source) return a.source === 'own' ? -1 : 1
+        if (a.source !== b.source) {
+          if (a.source === 'own') return -1
+          if (b.source === 'own') return 1
+          return a.source < b.source ? -1 : 1
+        }
         return a.filename < b.filename ? -1 : a.filename > b.filename ? 1 : 0
       })
-      return { ownDir: roots.ownDir, claudeDir: roots.claudeDir, index, files }
+      return { ownDir: roots.ownDir, externalStores: roots.external, index, files }
     },
 
     async listSessionsTouchedSince(cwd: string, sinceMs: number): Promise<Array<{ id: string; logPath: string }>> {

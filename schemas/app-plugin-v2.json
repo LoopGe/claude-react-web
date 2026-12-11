@@ -132,6 +132,7 @@
         "headerChips": { "type": "array", "items": { "$ref": "#/$defs/headerChip" } },
         "toolServers": { "type": "array", "items": { "$ref": "#/$defs/toolServer" } },
         "settingsPages": { "type": "array", "items": { "$ref": "#/$defs/settingsPage" } },
+        "memoryStores": { "type": "array", "items": { "$ref": "#/$defs/memoryStore" } },
         "contributionSources": { "type": "array", "items": { "$ref": "#/$defs/contributionSource" } },
         "widgets": { "type": "array", "items": { "$ref": "#/$defs/widget" } },
         "configuration": { "type": "object", "required": ["properties"] },
@@ -257,6 +258,16 @@
           "minimum": 0,
           "description": "Collision priority; lower wins. Defaults to 1000 (third-party)."
         }
+      }
+    },
+    "memoryStore": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title"],
+      "properties": {
+        "id": { "$ref": "#/$defs/idLocal" },
+        "title": { "type": "string" },
+        "description": { "type": "string" }
       }
     },
     "settingsPage": {
