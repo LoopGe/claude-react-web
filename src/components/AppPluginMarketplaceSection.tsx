@@ -22,7 +22,7 @@ import {
 } from './icons/ToolIcons'
 import type { ContextMenuItem } from './ContextMenu'
 import { HoverHint } from './HoverHint'
-import { RowMenu } from './PluginCenter/RowMenu'
+import { RowMenu } from './RowMenu'
 import type {
   AppPluginMarketplaceInfo,
   AppPluginMarketplacePlugin,

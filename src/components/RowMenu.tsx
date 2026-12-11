@@ -1,12 +1,12 @@
-// Ghost ⋯ trigger + portalled row menu shared by every Plugin Center row.
-// Owns the trigger ref, anchor and focus-return policy so the installed list
-// and the marketplace list cannot drift apart. Item clicks close the menu
-// before running the action.
+// Ghost ⋯ trigger + portalled row menu shared by row surfaces (Plugin Center
+// rows, task rows). Owns the trigger ref, anchor and focus-return policy so
+// each list cannot drift from the others. Item clicks close the menu before
+// running the action.
 import { useCallback, useRef, useState } from 'react'
-import type { FloatingDismissReason } from '../../hooks/floating-surface-registry'
-import { ContextMenu, type ContextMenuItem } from '../ContextMenu'
-import { HoverHint } from '../HoverHint'
-import { IconMore } from '../icons/ToolIcons'
+import type { FloatingDismissReason } from '../hooks/floating-surface-registry'
+import { ContextMenu, type ContextMenuItem } from './ContextMenu'
+import { HoverHint } from './HoverHint'
+import { IconMore } from './icons/ToolIcons'
 
 export function RowMenu({
   label,

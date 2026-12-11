@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { parseTaskResource } from '../../shared/resource-address'
 import type { TaskRecordUi } from '../types'
 import { clearResizeObserverStub, fireResize, stubResizeObserver } from '../test/resize-observer-stub'
@@ -24,8 +24,10 @@ vi.mock('../session-store/selectors', () => ({
   useSessionField: () => tasksRef.current,
   useSessionTaskCounts: () => countsRef.current,
 }))
-vi.mock('../hooks/useApi', () => ({ api: { post: vi.fn() } }))
-vi.mock('../hooks/useToast', () => ({ useToast: () => ({ error: vi.fn() }) }))
+const apiPostMock = vi.hoisted(() => vi.fn())
+vi.mock('../hooks/useApi', () => ({ api: { post: apiPostMock } }))
+const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }))
+vi.mock('../hooks/useToast', () => ({ useToast: () => toastMock }))
 // Record the element each scrollbar ref receives: the DOM shape alone can't
 // prove where the ref is attached (see the scroll-region test below).
 const scrollbarRefEls = vi.hoisted(() => [] as Array<HTMLElement | null>)
@@ -34,13 +36,25 @@ vi.mock('../hooks/useOverlayScrollbar', () => ({
 }))
 vi.mock('./SubagentTranscriptDialog', () => ({ SubagentTranscriptDialog: () => null }))
 // The pane body owns a WS subscription and a paged read; the panel tests only
-// exercise the toggle and what it mounts, so the hook is swapped for a fixed
-// window. `importActual` keeps the REAL `renderTaskOutput` — the pane formats
-// chunks through it, and a hand-rolled copy here would drift from the wire.
+// exercise the detail page and what it mounts, so the hook is swapped for a
+// fixed window. `importActual` keeps the REAL `renderTaskOutput` — the pane
+// formats chunks through it, and a hand-rolled copy here would drift from the
+// wire.
 const outputRef = vi.hoisted(() => ({
   current: { state: {} as Record<string, unknown>, loadEarlier: () => {} },
 }))
 const loadEarlierMock = vi.fn()
+// Partial results make TaskResultView call the paging hook. The first page is
+// enough here: this suite is about WHERE the body renders, not paging itself.
+const resultStateMock = vi.hoisted(() => ({
+  page: null,
+  loading: false,
+  error: null,
+  loadPrevious: vi.fn(),
+  loadNext: vi.fn(),
+  retry: vi.fn(),
+}))
+vi.mock('../hooks/useTaskResult', () => ({ useTaskResult: () => resultStateMock }))
 const tailState = (over: Record<string, unknown> = {}) => ({
   chunks: [{ at: 0, bytes: 19, channel: 'stdout' as const, text: 'hello from the tail' }],
   headAt: 0,
@@ -80,11 +94,40 @@ function renderTasks(tasks: TaskRecordUi[]) {
   return render(<TasksPanel sessionId="s1" onClose={() => {}} />)
 }
 
+// One row locator that is LOUD on both failure modes: a duplicate description
+// would otherwise silently keep only the last row, and a missing one would
+// surface as an opaque "cannot read properties of undefined".
+function rowByDesc(container: HTMLElement, desc: string): HTMLElement {
+  const matches = [...container.querySelectorAll<HTMLElement>('.tasks-row')]
+    .filter((row) => row.querySelector('.tasks-row-desc')?.textContent === desc)
+  if (matches.length !== 1) {
+    throw new Error(`expected exactly 1 row described "${desc}", found ${matches.length}`)
+  }
+  return matches[0]!
+}
+
+function openDetail(container: HTMLElement, desc: string): void {
+  const row = rowByDesc(container, desc)
+  const view = row.querySelector<HTMLButtonElement>('.tasks-row-view-link')
+  if (!view) throw new Error(`row "${desc}" has no View control`)
+  fireEvent.click(view)
+}
+
+beforeEach(() => {
+  apiPostMock.mockReset()
+  toastMock.error.mockReset()
+  toastMock.success.mockReset()
+  // Terminal shell detail pages mount the output pane. Give every test a
+  // settled default window; the output-lane suite overrides it page by page.
+  outputRef.current = { state: tailState(), loadEarlier: loadEarlierMock }
+})
+
 describe('TasksPanel task preview entry', () => {
-  it('opens the task resource from a row', () => {
+  it('opens the task resource from the detail page', () => {
     mockOpenResource.mockClear()
-    renderTasks([task({ taskId: 't1', description: 'build', status: 'running', taskType: 'shell' })])
-    fireEvent.click(screen.getByRole('button', { name: 'Open task preview' }))
+    const { container } = renderTasks([task({ taskId: 't1', description: 'build', status: 'completed', taskType: 'shell' })])
+    openDetail(container, 'build')
+    fireEvent.click(screen.getByRole('button', { name: 'Open in preview' }))
     expect(mockOpenResource).toHaveBeenCalledTimes(1)
     const [sessionId, address] = mockOpenResource.mock.calls[0]
     expect(sessionId).toBe('s1')
@@ -122,6 +165,7 @@ describe('TasksPanel header count', () => {
     ])
     const header = container.querySelector('.tasks-panel-count')!
     expect(header.textContent).toContain('1 running')
+    expect(header.textContent).toContain('1 finished')
     // All three non-terminal tasks are still LISTED.
     expect(container.querySelectorAll('.tasks-row').length).toBe(4)
   })
@@ -153,18 +197,8 @@ describe('TasksPanel header count', () => {
 })
 
 describe('TasksPanel status icons', () => {
-  // The single row locator for both tests below. Keyed by the rendered
-  // description (the row markup carries no data-task-id), and LOUD on both
-  // failure modes: a duplicate description would otherwise silently keep only
-  // the last row, and a missing one would surface as an opaque
-  // "cannot read properties of undefined" rather than naming the row.
-  function svgByDesc(container: HTMLElement, desc: string): Element {
-    const matches = [...container.querySelectorAll('.tasks-row')]
-      .filter((row) => row.querySelector('.tasks-row-desc')?.textContent === desc)
-    if (matches.length !== 1) {
-      throw new Error(`expected exactly 1 row described "${desc}", found ${matches.length}`)
-    }
-    const svg = matches[0].querySelector('.tasks-row-icon svg')
+  const svgByDesc = (container: HTMLElement, desc: string): Element => {
+    const svg = rowByDesc(container, desc).querySelector('.tasks-row-icon svg')
     if (!svg) throw new Error(`row "${desc}" has no status icon`)
     return svg
   }
@@ -206,44 +240,160 @@ describe('TasksPanel status icons', () => {
   })
 })
 
-describe('TasksPanel result block', () => {
-  it('renders an expand toggle for a terminal task with a result, and the body only after expanding', () => {
-    const tasks = [{
-      taskId: 't1', toolUseId: 'tu1', description: 'bg command',
-      status: 'completed', result: 'THE-OUTPUT-BODY', updatedAt: 1,
-      startedAt: 0, endedAt: 5,
-    }] as TaskRecordUi[]
-    const { container, getByRole } = renderTasks(tasks)
-    // Before expanding: the body must not be in the DOM at all.
-    expect(container.textContent).not.toContain('THE-OUTPUT-BODY')
-    fireEvent.click(getByRole('button', { name: /show output/i }))
-    expect(container.textContent).toContain('THE-OUTPUT-BODY')
-    fireEvent.click(getByRole('button', { name: /hide output/i }))
-    expect(container.textContent).not.toContain('THE-OUTPUT-BODY')
+describe('TasksPanel compact roster', () => {
+  it('shows the first result line as the finished-row preview', () => {
+    const { container } = renderTasks([
+      task({ taskId: 't1', description: 'done one', status: 'completed', result: 'All green\nmore detail' }),
+    ])
+    expect(rowByDesc(container, 'done one').querySelector('.tasks-row-summary')?.textContent).toBe('All green')
   })
 
-  it('renders no toggle when result is empty or absent', () => {
-    const tasks = [
-      { taskId: 't1', description: 'a', status: 'completed', updatedAt: 1 },
-      { taskId: 't2', description: 'b', status: 'completed', result: '', updatedAt: 1 },
-    ] as TaskRecordUi[]
-    const { queryByRole } = renderTasks(tasks)
-    expect(queryByRole('button', { name: /show output/i })).toBeNull()
+  it('keeps the live progress as the running-row preview', () => {
+    const { container } = renderTasks([
+      task({ taskId: 't1', description: 'live one', status: 'running', progressSummary: 'Checking the anchor wiring' }),
+    ])
+    expect(rowByDesc(container, 'live one').querySelector('.tasks-row-summary')?.textContent).toBe('Checking the anchor wiring')
   })
 
-  it('renders no toggle for a still-running task', () => {
-    const tasks = [{ taskId: 't1', description: 'a', status: 'running', result: 'X', updatedAt: 1 }] as TaskRecordUi[]
-    const { queryByRole } = renderTasks(tasks)
-    expect(queryByRole('button', { name: /show output/i })).toBeNull()
+  it('offers one View target and a ⋯ menu instead of four row icons', () => {
+    const { container } = renderTasks([
+      task({ taskId: 't1', description: 'build', status: 'running', taskType: 'shell' }),
+    ])
+    const row = rowByDesc(container, 'build')
+    expect(row.querySelectorAll('.tasks-row-view-link')).toHaveLength(1)
+    expect(row.querySelector('[aria-label="Task actions"]')).not.toBeNull()
+    expect(row.querySelector('[aria-label="Show output"]')).toBeNull()
+    expect(row.querySelector('[aria-label="View subagent transcript"]')).toBeNull()
   })
 
-  it('shows the red error styling for a failed task whose result is empty', () => {
-    // Review focus #2: a failed task with no result must still be visible as a
-    // failed row (it is now the ONLY signal — the transcript no longer shows it).
-    const tasks = [{ taskId: 't1', description: 'a', status: 'failed', updatedAt: 1 }] as TaskRecordUi[]
-    const { container, queryByRole } = renderTasks(tasks)
-    expect(container.querySelector('.tasks-icon-err')).toBeTruthy()
-    expect(queryByRole('button', { name: /show output/i })).toBeNull()
+  it('moves the row context actions into the ⋯ menu', () => {
+    const { container } = renderTasks([
+      task({ taskId: 't1', description: 'build', status: 'completed', taskType: 'shell', result: 'done' }),
+    ])
+    fireEvent.click(rowByDesc(container, 'build').querySelector('[aria-label="Task actions"]')!)
+    expect(screen.getByRole('menuitem', { name: /Copy result/ })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: /Open in preview/ })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: /Stop task/ })).toBeNull()
+  })
+})
+
+describe('TasksPanel master-detail', () => {
+  it('opens a task detail page and returns to an untouched roster', () => {
+    const { container } = renderTasks([
+      task({ taskId: 't1', description: 'build', status: 'completed', result: 'RESULT-BODY' }),
+    ])
+    expect(container.querySelector('.tasks-detail')).toBeNull()
+    openDetail(container, 'build')
+    expect(container.querySelector('.tasks-detail')).not.toBeNull()
+    expect(screen.getByRole('region', { name: 'Task details: build' })).toBeTruthy()
+    expect(container.querySelectorAll('.tasks-row')).toHaveLength(0)
+    expect(container.textContent).toContain('RESULT-BODY')
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the task list' }))
+    expect(container.querySelector('.tasks-detail')).toBeNull()
+    expect(rowByDesc(container, 'build')).toBeTruthy()
+  })
+
+  it('opens the page from the whole row head, not just the View button', () => {
+    const { container } = renderTasks([task({ taskId: 't1', description: 'build' })])
+    fireEvent.click(rowByDesc(container, 'build').querySelector('.tasks-row-head')!)
+    expect(container.querySelector('.tasks-detail')).not.toBeNull()
+  })
+
+  it('shows a running note with live progress and a stop control', () => {
+    const { container } = renderTasks([
+      task({ taskId: 't1', description: 'build', status: 'running', progressSummary: 'Running 51 test files…' }),
+    ])
+    openDetail(container, 'build')
+    expect(container.querySelector('.tasks-detail-running')?.textContent).toContain('Running 51 test files…')
+    fireEvent.click(screen.getByRole('button', { name: 'Stop task' }))
+    expect(apiPostMock).toHaveBeenCalledWith('/sessions/s1/tasks/t1/stop', {})
+  })
+
+  it('renders a full subagent report as markdown', () => {
+    const { container } = renderTasks([
+      task({
+        taskId: 't1',
+        description: 'review',
+        status: 'completed',
+        subagentType: 'general-purpose',
+        result: '## Verdict\n\nNo hard violations.',
+      }),
+    ])
+    openDetail(container, 'review')
+    expect(screen.getByRole('heading', { name: 'Verdict' })).toBeTruthy()
+    expect(container.querySelector('.tasks-detail-card')).not.toBeNull()
+  })
+
+  it('keeps paged results on the pre-based viewer', () => {
+    const { container } = renderTasks([
+      task({
+        taskId: 't1',
+        description: 'review',
+        status: 'completed',
+        subagentType: 'general-purpose',
+        result: undefined,
+        resultRef: { totalChars: 1000, hasResult: true, isError: false, projection: 'partial', resultVersion: 1 },
+      }),
+    ])
+    openDetail(container, 'review')
+    expect(container.querySelector('.tasks-detail-md')).toBeNull()
+    expect(container.querySelector('.tasks-detail-card-body .tasks-row-result')).not.toBeNull()
+  })
+
+  it('short-circuits the empty state for a terminal task with no result', () => {
+    const { container } = renderTasks([
+      task({ taskId: 't1', description: 'empty', status: 'stopped' }),
+    ])
+    openDetail(container, 'empty')
+    expect(container.querySelector('.tasks-detail-empty')?.textContent).toContain('No result was recorded.')
+  })
+
+  it('copies the full result from the detail footer', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const { container } = renderTasks([
+      task({ taskId: 't1', description: 'build', status: 'completed', result: 'RESULT-BODY' }),
+    ])
+    openDetail(container, 'build')
+    fireEvent.click(screen.getByRole('button', { name: 'Copy result' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('RESULT-BODY'))
+    expect(toastMock.success).toHaveBeenCalled()
+  })
+})
+
+describe('TasksPanel filters and finished fold', () => {
+  it('filters the roster to running or finished without losing the sections', () => {
+    renderTasks([
+      task({ taskId: 'live', description: 'live one', status: 'running' }),
+      task({ taskId: 'done', description: 'done one', status: 'completed' }),
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Finished' }))
+    expect(screen.queryByText('live one')).toBeNull()
+    expect(screen.getByText('done one')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Running' }))
+    expect(screen.getByText('live one')).toBeTruthy()
+    expect(screen.queryByText('done one')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    expect(screen.getByText('live one')).toBeTruthy()
+    expect(screen.getByText('done one')).toBeTruthy()
+  })
+
+  it('folds the finished section without touching the live section', () => {
+    renderTasks([
+      task({ taskId: 'live', description: 'live one', status: 'running' }),
+      task({ taskId: 'done', description: 'done one', status: 'completed' }),
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle finished tasks' }))
+    expect(screen.queryByText('done one')).toBeNull()
+    expect(screen.getByText('live one')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle finished tasks' }))
+    expect(screen.getByText('done one')).toBeTruthy()
+  })
+
+  it('explains an empty filter instead of showing a blank pane', () => {
+    renderTasks([task({ taskId: 'live', description: 'live one', status: 'running' })])
+    fireEvent.click(screen.getByRole('button', { name: 'Finished' }))
+    expect(screen.getByText('No finished tasks.')).toBeTruthy()
   })
 })
 
@@ -299,39 +449,34 @@ describe('TasksPanel output lane', () => {
     outputRef.current = { state: tailState({ live: true }), loadEarlier: loadEarlierMock }
   })
 
-  it('watches a running shell row live and hides it again', () => {
-    renderTasks([task({ taskId: 't1', description: 'build', status: 'running', taskType: 'shell' })])
-    const toggle = screen.getByRole('button', { name: 'Show output' })
-    // Icon-only ghost button: state rides aria-pressed, never button text.
-    expect(toggle.getAttribute('aria-pressed')).toBe('false')
-    expect(toggle.classList.contains('icon-btn')).toBe(true)
-    fireEvent.click(toggle)
+  it('watches a running shell row live on its detail page', () => {
+    const { container } = renderTasks([task({ taskId: 't1', description: 'build', status: 'running', taskType: 'shell' })])
+    expect(screen.queryByText('hello from the tail')).toBeNull()
+    openDetail(container, 'build')
     expect(screen.getByText('hello from the tail')).toBeTruthy()
     expect(screen.getByLabelText('Streaming')).toBeTruthy()
-    const hide = screen.getByRole('button', { name: 'Hide output' })
-    expect(hide.getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(hide)
-    expect(screen.queryByText('hello from the tail')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Copy output' })).toBeTruthy()
   })
 
   it('hides the output lane when the provider has no byte lane', () => {
-    tasksRef.current = [task({ taskId: 't1', status: 'running', taskType: 'shell' })]
+    tasksRef.current = [task({ taskId: 't1', description: 'build', status: 'running', taskType: 'shell' })]
     countsRef.current = countTaskActivity(tasksRef.current)
-    render(<TasksPanel sessionId="s1" liveOutputSupported={false} onClose={() => {}} />)
-    expect(screen.queryByRole('button', { name: 'Show output' })).toBeNull()
+    const { container } = render(<TasksPanel sessionId="s1" liveOutputSupported={false} onClose={() => {}} />)
+    openDetail(container, 'build')
+    expect(screen.queryByText('hello from the tail')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copy output' })).toBeNull()
   })
 
-  it('replaces the capped result toggle with the output pane on a terminal shell row', () => {
+  it('replaces the capped result with the output pane on a terminal shell row', () => {
     // The spool is the richer surface and the capped model string already rides
-    // the transcript's completion injection, so the row offers ONE toggle.
+    // the transcript's completion injection, so the detail offers ONE body.
     // The run's final frame already closed the stream, so the window is static.
     outputRef.current = { state: tailState({ live: false }), loadEarlier: loadEarlierMock }
     const { container } = renderTasks([{
       taskId: 't1', description: 'build', status: 'completed', taskType: 'shell',
       exitCode: 2, result: 'THE-CAPPED-RESULT', updatedAt: 1, startedAt: 0, endedAt: 5,
     }] as TaskRecordUi[])
-    expect(screen.getAllByRole('button', { name: 'Show output' })).toHaveLength(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Show output' }))
+    openDetail(container, 'build')
     expect(container.textContent).toContain('hello from the tail')
     expect(container.textContent).toContain('exit 2')
     expect(container.textContent).not.toContain('THE-CAPPED-RESULT')
@@ -341,8 +486,8 @@ describe('TasksPanel output lane', () => {
 
   it('offers Load earlier only when the window starts past byte 0', () => {
     outputRef.current = { state: tailState({ headAt: 100, total: 200 }), loadEarlier: loadEarlierMock }
-    renderTasks([task({ taskId: 't1', description: 'build', status: 'running', taskType: 'shell' })])
-    fireEvent.click(screen.getByRole('button', { name: 'Show output' }))
+    const { container } = renderTasks([task({ taskId: 't1', description: 'build', status: 'running', taskType: 'shell' })])
+    openDetail(container, 'build')
     fireEvent.click(screen.getByRole('button', { name: 'Load earlier' }))
     expect(loadEarlierMock).toHaveBeenCalledTimes(1)
   })
@@ -350,8 +495,8 @@ describe('TasksPanel output lane', () => {
   it('drops the Load earlier button at the run start, at the pane cap and once exhausted', () => {
     for (const state of [tailState(), tailState({ headAt: 5, capReached: true, exhausted: true })]) {
       outputRef.current = { state, loadEarlier: loadEarlierMock }
-      const { unmount } = renderTasks([task({ taskId: 't1', status: 'running', taskType: 'shell' })])
-      fireEvent.click(screen.getByRole('button', { name: 'Show output' }))
+      const { container, unmount } = renderTasks([task({ taskId: 't1', description: 'build', status: 'running', taskType: 'shell' })])
+      openDetail(container, 'build')
       expect(screen.queryByRole('button', { name: 'Load earlier' })).toBeNull()
       unmount()
     }
@@ -362,8 +507,8 @@ describe('TasksPanel output lane', () => {
       state: tailState({ truncatedHead: true, pruned: true, exhausted: true, capReached: true, error: 'ENOSPC' }),
       loadEarlier: loadEarlierMock,
     }
-    const { container } = renderTasks([task({ taskId: 't1', status: 'running', taskType: 'shell' })])
-    fireEvent.click(screen.getByRole('button', { name: 'Show output' }))
+    const { container } = renderTasks([task({ taskId: 't1', description: 'build', status: 'running', taskType: 'shell' })])
+    openDetail(container, 'build')
     expect(container.textContent).toContain('The head of this view was dropped to keep it bounded.')
     expect(container.textContent).toContain('Earlier output was dropped to keep the run bounded.')
     expect(container.textContent).toContain('Older output not loaded — the pane keeps 1 MiB.')
@@ -372,16 +517,42 @@ describe('TasksPanel output lane', () => {
 
   it('shows the empty state that matches the run lifecycle', () => {
     outputRef.current = { state: tailState({ chunks: [], live: true }), loadEarlier: loadEarlierMock }
-    const live = renderTasks([task({ taskId: 't1', status: 'running', taskType: 'shell' })])
-    fireEvent.click(live.getByRole('button', { name: 'Show output' }))
+    const live = renderTasks([task({ taskId: 't1', description: 'build', status: 'running', taskType: 'shell' })])
+    openDetail(live.container, 'build')
     expect(live.getByText('Waiting for output…')).toBeTruthy()
     live.unmount()
 
     outputRef.current = { state: tailState({ chunks: [], live: false }), loadEarlier: loadEarlierMock }
-    const done = renderTasks([task({ taskId: 't2', status: 'completed', taskType: 'monitor' })])
-    fireEvent.click(done.getByRole('button', { name: 'Show output' }))
+    const done = renderTasks([task({ taskId: 't2', description: 'watch', status: 'completed', taskType: 'monitor' })])
+    openDetail(done.container, 'watch')
     expect(done.getByText('No output was captured.')).toBeTruthy()
     done.unmount()
+  })
+
+  it('renders ANSI output through AnsiText instead of leaking escape codes', () => {
+    outputRef.current = {
+      state: tailState({ chunks: [{ at: 0, bytes: 18, channel: 'stdout', text: '\u001b[31mred\u001b[0m' }] }),
+      loadEarlier: loadEarlierMock,
+    }
+    const { container } = renderTasks([task({ taskId: 't1', description: 'build', status: 'running', taskType: 'shell' })])
+    openDetail(container, 'build')
+    expect(container.textContent).toContain('red')
+    expect(container.textContent).not.toContain('\u001b')
+    expect(container.querySelector('.task-output-text span')).not.toBeNull()
+  })
+
+  it('shows the saved result when a settled run never delivers a live window', () => {
+    // A saved run from an earlier process can leave the channel open with no
+    // reset frame. A terminal record must not sit on "live / waiting" forever.
+    outputRef.current = { state: tailState({ chunks: [], live: true }), loadEarlier: loadEarlierMock }
+    const { container } = renderTasks([task({
+      taskId: 't1', description: 'build', status: 'completed', taskType: 'shell', result: 'SAVED-RESULT',
+    })])
+    openDetail(container, 'build')
+    expect(container.textContent).toContain('SAVED-RESULT')
+    expect(container.textContent).toContain('Showing the saved result')
+    expect(screen.queryByLabelText('Streaming')).toBeNull()
+    expect(screen.queryByText('Waiting for output…')).toBeNull()
   })
 
   it('explains a refused live channel and shows the fallback body', () => {
@@ -391,8 +562,8 @@ describe('TasksPanel output lane', () => {
       state: tailState({ live: false, channelDown: true, channelReason: 'task-not-live', source: 'spool' }),
       loadEarlier: loadEarlierMock,
     }
-    const saved = renderTasks([task({ taskId: 't1', status: 'completed', taskType: 'shell' })])
-    fireEvent.click(saved.getByRole('button', { name: 'Show output' }))
+    const saved = renderTasks([task({ taskId: 't1', description: 'build', status: 'completed', taskType: 'shell' })])
+    openDetail(saved.container, 'build')
     expect(saved.getByText('hello from the tail')).toBeTruthy()
     expect(saved.getByText('Live output is unavailable; showing the saved run output.')).toBeTruthy()
     expect(saved.queryByLabelText('Streaming')).toBeNull()
@@ -405,8 +576,8 @@ describe('TasksPanel output lane', () => {
       }),
       loadEarlier: loadEarlierMock,
     }
-    const capped = renderTasks([task({ taskId: 't2', status: 'completed', taskType: 'shell' })])
-    fireEvent.click(capped.getByRole('button', { name: 'Show output' }))
+    const capped = renderTasks([task({ taskId: 't2', description: 'timeout', status: 'completed', taskType: 'shell' })])
+    openDetail(capped.container, 'timeout')
     expect(capped.container.textContent).toContain('command timed out after 120000ms')
     expect(capped.container.textContent).toContain('200')
     expect(capped.getByText('Live output is unavailable; showing the task result (may be truncated).')).toBeTruthy()
@@ -416,8 +587,8 @@ describe('TasksPanel output lane', () => {
       state: tailState({ chunks: [], live: false, channelDown: true, channelReason: 'session-dormant', source: 'none' }),
       loadEarlier: loadEarlierMock,
     }
-    const gone = renderTasks([task({ taskId: 't3', status: 'completed', taskType: 'shell' })])
-    fireEvent.click(gone.getByRole('button', { name: 'Show output' }))
+    const gone = renderTasks([task({ taskId: 't3', description: 'asleep', status: 'completed', taskType: 'shell' })])
+    openDetail(gone.container, 'asleep')
     expect(gone.getByText(/The session is asleep — live output is unavailable/)).toBeTruthy()
     gone.unmount()
 
@@ -427,21 +598,23 @@ describe('TasksPanel output lane', () => {
       state: tailState({ chunks: [], live: false, channelDown: true, channelReason: 'task-not-live', source: 'spool' }),
       loadEarlier: loadEarlierMock,
     }
-    const emptyRuns = renderTasks([task({ taskId: 't4', status: 'completed', taskType: 'shell' })])
-    fireEvent.click(emptyRuns.getByRole('button', { name: 'Show output' }))
+    const emptyRuns = renderTasks([task({ taskId: 't4', description: 'empty shell', status: 'completed', taskType: 'shell' })])
+    openDetail(emptyRuns.container, 'empty shell')
     expect(emptyRuns.getByText('No output was captured.')).toBeTruthy()
     emptyRuns.unmount()
   })
 
-  it('opens a RUNNING subagent transcript when the provider streams live frames', () => {
-    renderTasks([task({ taskId: 'a1', status: 'running', taskType: 'subagent', subagentType: 'Explore' })])
-    expect(screen.getByRole('button', { name: 'View subagent transcript' })).toBeTruthy()
+  it('opens a RUNNING subagent transcript from the detail footer when live frames exist', () => {
+    const { container } = renderTasks([task({ taskId: 'a1', description: 'explore', status: 'running', taskType: 'subagent', subagentType: 'Explore' })])
+    openDetail(container, 'explore')
+    expect(screen.getByRole('button', { name: 'View transcript' })).toBeTruthy()
   })
 
   it('keeps the subagent transcript closed for a running row without live frames', () => {
-    tasksRef.current = [task({ taskId: 'a1', status: 'running', taskType: 'subagent' })]
+    tasksRef.current = [task({ taskId: 'a1', description: 'explore', status: 'running', taskType: 'subagent' })]
     countsRef.current = countTaskActivity(tasksRef.current)
-    render(<TasksPanel sessionId="s1" liveOutputSupported={false} onClose={() => {}} />)
-    expect(screen.queryByRole('button', { name: 'View subagent transcript' })).toBeNull()
+    const { container } = render(<TasksPanel sessionId="s1" liveOutputSupported={false} onClose={() => {}} />)
+    openDetail(container, 'explore')
+    expect(screen.queryByRole('button', { name: 'View transcript' })).toBeNull()
   })
 })

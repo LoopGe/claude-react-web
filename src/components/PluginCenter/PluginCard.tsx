@@ -8,7 +8,7 @@ import { Switch } from '../Switch'
 import { IconInfo, IconLayers, IconTrash } from '../icons/ToolIcons'
 import { useLocalizedText } from '../../i18n/localizedText'
 import { useT } from '../../i18n/useT'
-import { RowMenu } from './RowMenu'
+import { RowMenu } from '../RowMenu'
 import { sourceLabel } from './plugin-labels'
 
 export function PluginCard({

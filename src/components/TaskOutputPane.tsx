@@ -1,25 +1,32 @@
 //
 // Output body of one background shell / monitor run inside the Tasks panel.
-// Mounted only while a row's output fold is open, and only for a run with a
-// byte lane (`shell` / `monitor` on the native provider) — the subscription
-// itself lives in `useTaskOutputStore`, and the paging read is what lets the
-// pane walk backwards past the live tail into the run's durable spool.
+// Mounted only on the task's detail page, and only for a run with a byte lane
+// (`shell` / `monitor` on the native provider) — the subscription itself lives
+// in `useTaskOutputStore`, and the paging read is what lets the pane walk
+// backwards past the live tail into the run's durable spool.
 //
-// Rendering stays deliberately plain: a monospace pre, an `exit N` chip, a
-// live dot, and notes wherever the view had to stop (pruned head, render cap,
-// write error, a refused live channel). Colour comes from theme tokens so the
-// text reads as terminal output without hardcoding a palette.
+// Rendering stays deliberately plain: a monospace pre fed through the shared
+// AnsiText renderer, an `exit N` chip, a live dot, and notes wherever the view
+// had to stop (pruned head, render cap, write error, a refused live channel).
+// Colour comes from theme tokens so the text reads as terminal output without
+// hardcoding a palette.
 //
 
 import { renderTaskOutput, useTaskOutputStore } from '../hooks/useTaskOutputStore'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
+import { useCopy } from '../hooks/useCopy'
 import { useT } from '../i18n/useT'
+import { AnsiText } from './AnsiText'
+import { stripAnsi } from '../utils/ansi'
+import { IconCopy } from './icons/ToolIcons'
 
 export function TaskOutputPane({
   sessionId,
   taskId,
   exitCode,
   enabled,
+  settled = false,
+  fallbackResult,
 }: {
   sessionId: string
   taskId: string
@@ -29,11 +36,24 @@ export function TaskOutputPane({
   /** False when the panel is hidden — unmounts the subscription without
    *  losing the row's expand state. */
   enabled: boolean
+  /** The task record itself is terminal. A live channel that never emits a
+   *  reset (a saved run from an earlier process) must not leave the pane
+   *  claiming "live / waiting"; `fallbackResult` is the saved truth then. */
+  settled?: boolean
+  /** The capped model-facing result — shown only when a settled run has no
+   *  live window and no result-fallback body of its own. */
+  fallbackResult?: string
 }) {
   const t = useT('tasks')
   const { state, loadEarlier } = useTaskOutputStore(sessionId, taskId, enabled)
   const setOutputOs = useOverlayScrollbar({ autoHide: 'leave' })
+  const { copied, copy } = useCopy()
   const text = renderTaskOutput(state.chunks)
+  const savedFallback = settled && !state.channelDown && state.chunks.length === 0 && state.resultText === null
+    ? (fallbackResult ?? '')
+    : ''
+  const bodyText = state.resultText ?? (text || savedFallback)
+  const usingSavedFallback = savedFallback.length > 0 && bodyText === savedFallback
   // `headAt > 0` is the only truthful "there may be more" signal the pane has:
   // byte 0 means the window already reaches the run's first byte.
   const canLoadEarlier = state.headAt > 0 && !state.exhausted && !state.capReached
@@ -55,7 +75,7 @@ export function TaskOutputPane({
           </span>
         )}
         <div className="task-output-head-tools">
-          {state.live && (
+          {state.live && !settled && (
             <span className="task-output-live" aria-label={t('output.streamingAria')}>
               {t('output.live')}
             </span>
@@ -70,22 +90,32 @@ export function TaskOutputPane({
               {state.loadingEarlier ? t('state.loading') : t('output.loadEarlier')}
             </button>
           )}
+          {bodyText && (
+            <button
+              type="button"
+              className={`icon-btn${copied ? ' copied' : ''}`}
+              aria-label={copied ? t('action.copiedConfirmation') : t('row.copyOutput')}
+              title={copied ? t('action.copiedConfirmation') : t('row.copyOutput')}
+              onClick={() => void copy(() => stripAnsi(bodyText))}
+            >
+              <IconCopy size={12} aria-hidden />
+            </button>
+          )}
         </div>
       </div>
-      {state.resultText !== null ? (
+      {bodyText ? (
         <div className="task-output" ref={setOutputOs}>
-          <pre className="task-output-text">{state.resultText}</pre>
+          <pre className="task-output-text"><AnsiText text={bodyText} /></pre>
         </div>
-      ) : state.chunks.length === 0 ? (
+      ) : (
         <div className="task-output-note">
           {state.channelDown && state.source !== 'spool' && unavailableText
             ? unavailableText
-            : state.live ? t('output.waiting') : t('output.none')}
+            : state.live && !settled ? t('output.waiting') : t('output.none')}
         </div>
-      ) : (
-        <div className="task-output" ref={setOutputOs}>
-          <pre className="task-output-text">{text}</pre>
-        </div>
+      )}
+      {usingSavedFallback && (
+        <div className="task-output-note">{t('output.savedFallback')}</div>
       )}
       {state.channelDown && state.source === 'spool' && state.chunks.length > 0 && (
         <div className="task-output-note">{t('output.spoolFallback')}</div>

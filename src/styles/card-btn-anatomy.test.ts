@@ -9,10 +9,10 @@ import { parseBlocks, readCss } from './contrast-test-utils'
  *  In-card actions share two anatomy bases in controls.css — `.icon-btn`
  *  (26×26 ghost square, the archetype: the tool card's copy button) and
  *  `.action-btn` (26px ghost text pill, the archetype: the code-fence copy).
- *  Members (`tool-copy-btn`, `tasks-panel-icon-btn`, `tasks-row-stop`,
- *  `tool-card-bg-btn`, `code-block-copy`) compose the base in the DOM and
- *  keep ONLY semantic deltas: the stop button's danger hover, the code
- *  fence's opacity reveal. The background verb is icon-only now — an
+ *  Members (`tool-copy-btn`, `tasks-panel-icon-btn`, `tool-card-bg-btn`,
+ *  `code-block-copy`) compose the base in the DOM and keep ONLY semantic
+ *  deltas: the code fence's opacity reveal. The background verb is icon-only
+ *  now — an
  *  `.icon-btn` member with zero rules, the copy button's exact twin. Focus
  *  rings come from the global :focus-visible rule — a bespoke outline in
  *  this family is itself a violation. */
@@ -20,11 +20,6 @@ import { parseBlocks, readCss } from './contrast-test-utils'
 const ICON_MEMBERS = [
   'tool-copy-btn',
   'tasks-panel-icon-btn',
-  'tasks-row-stop',
-  'tasks-row-output-toggle',
-  'tasks-row-result-toggle',
-  'tasks-row-open',
-  'tasks-row-view',
   'tool-card-filepath-open',
   'code-block-wrap',
   'tool-card-bg-btn',
@@ -222,10 +217,11 @@ describe('ghost button bases (controls.css)', () => {
     expect(shared.slice(titleStart, nextExport)).not.toContain('tool-card-filepath-open')
   })
 
-  it('semantic deltas survived: stop=danger fill; the verb and code copy have NONE left', () => {
-    const stop = bySel(memberSheets, '.tasks-row-stop:hover:not(:disabled)')
-    expect(stop[0]!.decls['background']).toBe('var(--danger)')
-    expect(stop[0]!.decls['color']).toBe('var(--bg)')
+  it('semantic deltas survived: stop=danger ink; the verb and code copy have NONE left', () => {
+    // Stop left the ghost icon family with the compact rows: it is the
+    // detail page's labelled .btn, and danger stays ink (not a solid fill).
+    const stop = bySel(memberSheets, '.tasks-detail-stop')
+    expect(stop[0]!.decls['color']).toBe('var(--danger-text)')
     // The background verb is the copy button's twin — no member rules at all
     // (its former accent hover was the last visible difference and dropped).
     expect(ruleBlocks(memberSheets, 'tool-card-bg-btn')).toHaveLength(0)
