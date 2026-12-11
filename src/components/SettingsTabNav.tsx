@@ -57,16 +57,16 @@ function SettingsTabNavInner<K extends string>({ groups, active, onSelect }: Set
 
   const groupsRef = useRef<HTMLDivElement>(null)
   const leavesRef = useRef<HTMLDivElement>(null)
-  const groupLens = useSlidingLens(groupsRef, '.settings-tab-group.active', 2, 3)
-  const leafLens = useSlidingLens(leavesRef, '.global-settings-tab.active', 2, 4)
+  const { lensRef: groupLensRef, ready: groupLensReady } = useSlidingLens(groupsRef, '.settings-tab-group.active', 2, 3)
+  const { lensRef: leafLensRef, ready: leafLensReady } = useSlidingLens(leavesRef, '.global-settings-tab.active', 2, 4)
 
   return (
     <div className="global-settings-tabs settings-tabs-grouped">
       <div className="settings-tab-groups" role="group" aria-label={t('nav.sections')} ref={groupsRef}>
         <span
           className="settings-group-lens"
-          ref={groupLens.lensRef}
-          data-ready={groupLens.ready ? 'true' : undefined}
+          ref={groupLensRef}
+          data-ready={groupLensReady ? 'true' : undefined}
           aria-hidden="true"
         />
         {populated.map((g) => (
@@ -88,8 +88,8 @@ function SettingsTabNavInner<K extends string>({ groups, active, onSelect }: Set
       >
         <span
           className="settings-leaf-lens"
-          ref={leafLens.lensRef}
-          data-ready={leafLens.ready ? 'true' : undefined}
+          ref={leafLensRef}
+          data-ready={leafLensReady ? 'true' : undefined}
           aria-hidden="true"
         />
         {activeGroup.tabs.map((t) => (

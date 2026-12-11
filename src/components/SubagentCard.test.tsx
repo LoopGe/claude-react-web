@@ -218,17 +218,17 @@ describe('SubagentCard background action', () => {
   it('backgrounds a synchronous running subagent by tool id', () => {
     const backgroundTool = vi.fn()
     renderCard(base({ status: 'running', isAsync: false }), backgroundTool)
-    fireEvent.click(screen.getByRole('button', { name: 'Background this subagent' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Background this task' }))
     expect(backgroundTool).toHaveBeenCalledExactlyOnceWith('tu_sa')
   })
 
   it('hides the action for async or already-background subagents', () => {
     renderCard(base({ status: 'background', isAsync: true }), vi.fn())
-    expect(screen.queryByRole('button', { name: 'Background this subagent' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Background this task' })).toBeNull()
   })
 
   it('hides the action when the host does not provide backgrounding', () => {
     renderCard(base({ status: 'running', isAsync: false }))
-    expect(screen.queryByRole('button', { name: 'Background this subagent' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Background this task' })).toBeNull()
   })
 })

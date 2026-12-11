@@ -379,7 +379,7 @@ describe('ChatPanel Delete confirmation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     expect(onDelete).toHaveBeenCalledWith(mainSession.id)
-    expect((screen.getByRole('button', { name: 'Working...' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Working…' }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(dialog.isConnected).toBe(true)
 

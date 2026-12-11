@@ -67,7 +67,7 @@ describe('DialogHosts confirmation lifecycle', () => {
     const dialog = openConfirmation()
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
-    const working = screen.getByRole('button', { name: 'Working...' }) as HTMLButtonElement
+    const working = screen.getByRole('button', { name: 'Working…' }) as HTMLButtonElement
     const cancel = screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement
     expect(working.disabled).toBe(true)
     expect(cancel.disabled).toBe(true)
