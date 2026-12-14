@@ -636,6 +636,12 @@ export interface NativeSessionOptions {
    *  surfaces them on the session's pluginErrors channel. Absent in unit
    *  sessions without a host manager. */
   onPluginErrors?: (errors: PluginLoadError[]) => void
+  /** The host consumes this session's terminal `result` frames through the
+   *  session pump and acks each one (noteHostTurnSettled). Armed only when the
+   *  host opts in: the ack holds an injection-only turn until the host has
+   *  materialized queued user prompts, so user input wins the idle window.
+   *  Direct core unit sessions have no pump and leave this unset. */
+  hostSettlesTurn?: boolean
   /** Host MCP elicitation callback (the manager's broker). Absent → the
    *  connections layer advertises no elicitation capability. */
   onElicitation?: (
@@ -870,6 +876,13 @@ export class NativeSession implements NativeSessionCore {
    *  Null when no main turn is running; the turn loop owns a local reference,
    *  so a stale holder is never read. */
   private activeTurnMode: { mode: string } | null = null
+  /** The host's turn-terminal ack (see opts.hostSettlesTurn): armed when a
+   *  terminal result frame is emitted, resolved by noteHostTurnSettled after
+   *  the host processed it and settled the queued-prompt materialization.
+   *  The pump loop awaits it before choosing an injection-only turn, so a
+   *  prompt queued mid-turn reaches the input first (T23). Null = no pending
+   *  terminal (or the host does not ack). */
+  private hostTurnSettle: { promise: Promise<void>; resolve: () => void } | null = null
   /** Live extended-thinking config, read when the next request is built.
    *  `undefined` = no explicit choice (API/model default). */
   private thinking: ThinkingSetting | undefined
@@ -2564,6 +2577,7 @@ export class NativeSession implements NativeSessionCore {
    *  wrapNativeCore, never here. */
   private emitFrame(frame: NativeLoopFrame, parentToolUseId: string | null): void {
     if (this.isOperationalFrame(frame)) {
+      if (frame.type === 'result') this.armHostTurnSettle()
       this.output.push(frame)
       return
     }
@@ -2968,6 +2982,20 @@ export class NativeSession implements NativeSessionCore {
 
   private async pumpLoop(): Promise<void> {
     while (!this._closed && (this.pendingDurableInitial !== null || this.input.length > 0 || this.systemInjections.length > 0)) {
+      // Host turn-terminal barrier (T23): a prompt the user sent mid-turn is
+      // still host-queued (queued-not-published) when the turn ends. The host
+      // materializes it while processing the terminal frame just emitted; wait
+      // for that drain before an injection-only turn can take the idle window,
+      // so the queued user prompt always wins. Null for hosts that do not ack.
+      const hostTurnSettle = this.hostTurnSettle
+      if (hostTurnSettle) {
+        // Keep the holder visible to noteHostTurnSettled while awaiting: the
+        // host may not have processed the terminal yet. Clear only after the
+        // await, so an ack that lands early still gates this iteration.
+        await hostTurnSettle.promise
+        if (this.hostTurnSettle === hostTurnSettle) this.hostTurnSettle = null
+        if (this._closed) break
+      }
       // A new turn supersedes any in-flight suggestion. This covers the drain
       // path (input queued mid-turn, consumed here without a fresh enqueue) as
       // well as the ordinary next-message path; enqueue aborts too, but a fork
@@ -3237,7 +3265,7 @@ export class NativeSession implements NativeSessionCore {
             this.onUserMessageConsumed?.(next)
             this.receivedAt.delete(next.id!)
             const reason = promptDecision.block?.reason ?? ''
-            this.output.push({
+            this.emitFrame({
               type: 'result',
               sessionId: this.opts.id,
               uuid: this.ctx.uuid(),
@@ -3248,7 +3276,7 @@ export class NativeSession implements NativeSessionCore {
               durationMs: 0,
               isError: true,
               fastMode: this.fastMode,
-            })
+            }, this.ctx.parentToolUseId ?? null)
             // Exactly one turn/end per turn; the shared post-try emission is
             // skipped by the continue, so emit it here (a flush failure logs,
             // never lands in the catch as a second terminal frame).
@@ -3416,7 +3444,7 @@ export class NativeSession implements NativeSessionCore {
           if (controlPromptMessage) {
             this.history.push(...initialMessages.filter((m) => m !== controlPromptMessage))
           }
-          this.output.push({
+          this.emitFrame({
             type: 'result',
             sessionId: this.opts.id,
             uuid: this.ctx.uuid(),
@@ -3429,7 +3457,7 @@ export class NativeSession implements NativeSessionCore {
             reason: 'completed',
             fastMode: this.fastMode,
             localCommand: 'compact',
-          })
+          }, this.ctx.parentToolUseId ?? null)
           endReason = 'completed'
         } else {
           // MCP discovery is awaited per turn, not at spawn: a slow server never
@@ -3586,7 +3614,7 @@ export class NativeSession implements NativeSessionCore {
         const interrupted = turnAbort.signal.aborted && !this.sessionAbort.signal.aborted
         if (interrupted) log.info(`[${this.opts.id}] turn interrupted by user`)
         else log.error(`[${this.opts.id}] turn failed:`, err)
-        this.output.push({
+        this.emitFrame({
           type: 'result',
           sessionId: this.opts.id,
           uuid: this.ctx.uuid(),
@@ -3605,7 +3633,7 @@ export class NativeSession implements NativeSessionCore {
           // NEXT round, after the loop's live phase flipped back to streaming.
           ...(interrupted ? { abortPhase: turnStats.abortPhase ?? turnStats.phase } : {}),
           fastMode: this.fastMode,
-        })
+        }, this.ctx.parentToolUseId ?? null)
         endReason = interrupted ? 'interrupted' : 'error'
         // StopFailure seam (RS §3, §9.1): fire-and-forget on a real turn error.
         // The error result above is already final — the hook's output AND exit
@@ -4114,6 +4142,27 @@ export class NativeSession implements NativeSessionCore {
    *  into. */
   noteTurnSettled(): void {
     this.steeringOpen = false
+  }
+
+  /** Arm the host-terminal ack on a terminal result (no-op without a host). */
+  private armHostTurnSettle(): void {
+    if (this.opts.hostSettlesTurn !== true) return
+    let resolve!: () => void
+    const promise = new Promise<void>((r) => { resolve = r })
+    this.hostTurnSettle = { promise, resolve }
+  }
+
+  /** In-process host ack (opts.hostSettlesTurn): the session pump processed a
+   *  terminal result. `drain` is the queued-prompt materialization the terminal
+   *  started; the pump loop holds an injection-only turn until it settles. */
+  noteHostTurnSettled(drain?: Promise<unknown>): void {
+    const settle = this.hostTurnSettle
+    if (!settle) return
+    // Resolve only AFTER the drain enqueues the prompt; the pump loop awaits
+    // the promise and clears the holder itself. Clearing the holder here would
+    // let the loop skip an ack that arrived before its next iteration and run
+    // the injection turn over an empty input.
+    void Promise.resolve(drain).catch(() => {}).then(settle.resolve)
   }
 
   /** Remove and return undelivered supplements — the manager's turn-end and
@@ -5592,6 +5641,10 @@ export class NativeSession implements NativeSessionCore {
   async destroy(): Promise<void> {
     if (this._closed) return
     this._closed = true
+    // Release a pump parked on the host-terminal ack: teardown ends the stream,
+    // so no host result processing will arrive to resolve it.
+    this.hostTurnSettle?.resolve()
+    this.hostTurnSettle = null
     this.opts.readState.clear()
     this.sessionAbort.abort(new Error('destroyed'))
     // Turn-end suggestion: abort the in-flight fork, then give it a bounded

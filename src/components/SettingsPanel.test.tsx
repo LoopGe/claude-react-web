@@ -927,7 +927,7 @@ describe('SettingsPanel plugins tab — per-session enabled state', () => {
       return Promise.resolve({})
     })
     ;(api.post as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url.endsWith('/plugins/reload')) {
+      if (url.endsWith('/contribution-sources/reload')) {
         return Promise.resolve({
           result: {
             plugins: [

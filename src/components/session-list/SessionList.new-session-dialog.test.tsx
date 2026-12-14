@@ -25,7 +25,7 @@ vi.mock('../../hooks/useApi', () => ({
   api: {
     get: vi.fn(async (url: string) => {
       if (url === '/mcp-config') return { servers: [] }
-      if (url === '/mp/enabled-plugins') return { plugins: [] }
+      if (url === '/contribution-sources') return { sources: [] }
       if (url === '/agent-definitions') return { agents: [] }
       return {}
     }),

@@ -420,7 +420,7 @@ describe('native mid-turn Monitor/task-notification delivery', () => {
       // Let the final round finish → the parent turn settles with BOTH the
       // notification and the user input pending.
       releaseFinal()
-      await vi.waitFor(() => expect(topLevelResults(frames).length).toBeGreaterThanOrEqual(2), { timeout: 5000 }); await new Promise((r) => setTimeout(r, 500)); console.log('PROBE-RESULTS', JSON.stringify(topLevelResults(frames).map((r) => r.result))); for (const [i, req] of fx.requests.entries()) { const m = JSON.stringify(req.messages); console.log('PROBE-REQ', i, 'user2:', m.includes('USER-SECOND'), 'notif:', m.includes('<task-notification>'), 'msgs:', req.messages.length); }
+      await vi.waitFor(() => expect(topLevelResults(frames)).toHaveLength(2), { timeout: 5000 })
 
       // Idle priority: the pump selects the USER turn first (not an injection-
       // only turn). The user prompt leads the next request; the pending

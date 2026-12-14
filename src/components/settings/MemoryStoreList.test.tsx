@@ -10,7 +10,9 @@ import { MemoryStoreList } from './MemoryStoreList'
 const STORE = {
   available: true,
   ownDir: '/state/native-memory/proj',
-  claudeDir: '/home/.claude/projects/proj/memory',
+  externalStores: [
+    { id: 'test.claude', title: 'Claude Code', dir: '/home/.claude/projects/proj/memory' },
+  ],
   index: { path: '/state/native-memory/proj/MEMORY.md', bytes: 42, lines: 3, truncated: false, mtimeMs: Date.now() },
   files: [
     {
@@ -25,7 +27,7 @@ const STORE = {
     {
       filename: 'beta.md',
       path: '/home/.claude/projects/proj/memory/beta.md',
-      source: 'claude',
+      source: 'test.claude',
       bytes: 80,
       mtimeMs: Date.now(),
       description: 'Beta fact',
@@ -49,7 +51,7 @@ describe('MemoryStoreList', () => {
     expect(screen.getByText('alpha.md')).toBeTruthy()
     expect(screen.getByText('beta.md')).toBeTruthy()
     expect(screen.getAllByText('This app').length).toBeGreaterThanOrEqual(2)
-    expect(screen.getByText(/Claude Code · read-only/)).toBeTruthy()
+    expect(screen.getAllByText('Claude Code').length).toBeGreaterThanOrEqual(2)
     expect(api.get).toHaveBeenCalledWith('/sessions/s1/memory')
   })
 

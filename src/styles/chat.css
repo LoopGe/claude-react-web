@@ -614,7 +614,7 @@
    popping to full size, so the flex-centered empty-state stack re-centers
    CONTINUOUSLY while the row appears — both on first mount and when the
    Plugins row lands late (enabledPlugins === undefined defers it to the
-   /mp/enabled-plugins round trip). A max-height keyframe with fill-mode
+   /contribution-sources round trip). A max-height keyframe with fill-mode
    `both` would pin its cap on the element forever, and wrapped chip rows
    have no predictable ceiling — 0fr→1fr animates to the content's own height
    with nothing left behind. The flex

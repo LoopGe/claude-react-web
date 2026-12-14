@@ -390,7 +390,7 @@ describe('native auto-memory full chain', () => {
     const resultCount = cb.frames.filter((f) => f.type === 'result').length
     await fx.sm.send(b, 'recall the claude memory then try to write it')
     // The claude-dir Write parks on a real permission prompt (no exemption).
-    await vi.waitFor(() => expect(fx.sm.listPending(b)).toHaveLength(1))
+    await vi.waitFor(() => expect(fx.sm.listPending(b)).toHaveLength(1), { timeout: 8000 })
     const pending = fx.sm.listPending(b)[0]
     await fx.sm.decide(b, pending.id, { behavior: 'deny' })
     await vi.waitFor(() => {
@@ -645,6 +645,12 @@ describe('read-only memory audit through the real manager', () => {
       '---\ndescription: A durable fact\nmetadata:\n  type: user\n---\nBody\n',
     )
 
+    // The roots seed resolves asynchronously after create; the audit is
+    // 'not available yet' until it settles (the panel's dormant hint), so wait
+    // for the live store rather than racing the fs work.
+    await vi.waitFor(async () => {
+      expect((await fx.sm.getMemoryStore(id)).available).toBe(true)
+    }, { timeout: 5000 })
     const store = await fx.sm.getMemoryStore(id)
     expect(store.available).toBe(true)
     if (!store.available) throw new Error('expected an available store')

@@ -91,6 +91,13 @@ export interface CreateSessionOptions {
    *  to (and including) this assistant message uuid. Without it the CLI
    *  doesn't know where to cut and the fork subprocess hangs. SDK option. */
   resumeSessionAt?: string
+  /** The host consumes this session's terminal `result` frames through the
+   *  session pump and resolves the per-turn ack (handle.noteHostTurnSettled)
+   *  after processing them. In-process cores use the ack to hold an
+   *  injection-only turn until the host has materialized any queued user
+   *  prompts — user input always wins the idle window (T23). Providers whose
+   *  runtime is a separate process ignore it. */
+  hostSettlesTurn?: boolean
   onUserMessageConsumed?: (message: AgentUserMessage) => void
   /** Native raw-user persistence outcome. The host converts an attachment
    * deletion lease to a log reference on append, or releases it for an
@@ -216,6 +223,11 @@ export interface ProviderSessionHandle {
    *  (stranded supplement, pendingTurns pinned at 1). Optional like the other
    *  steering members — a provider without steering omits it. */
   noteTurnSettled?(): void
+  /** In-process cores only: the host processed this turn's terminal `result`
+   *  frame. `drain` is the queued-prompt materialization the terminal started
+   *  (absent = nothing queued). The core holds an injection-only turn until it
+   *  settles, so a prompt that was queued mid-turn reaches the input first. */
+  noteHostTurnSettled?(drain?: Promise<unknown>): void
   /** RUNTIME steering state for THIS spawn (distinct from the provider-level
    *  `supportsSteering` capability): true when the spawn's version gate
    *  passed and a supplement session exists; false on an old CLI where

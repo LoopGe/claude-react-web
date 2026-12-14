@@ -150,6 +150,11 @@ export interface NativeSessionCore {
   enqueueSupplement?(entry: { uuid: string; text: string }): boolean
   drainSupplements?(): Array<{ uuid: string }>
   noteTurnSettled?(): void
+  /** In-process host ack: the session pump processed this turn's terminal
+   *  frame; `drain` is the queued-prompt materialization it started. The core
+   *  waits for it before an injection-only turn so queued user input wins the
+   *  idle window (T23). Only armed when opts.hostSettlesTurn is set. */
+  noteHostTurnSettled?(drain?: Promise<unknown>): void
   readonly steeringActive?: boolean
 
   /** Neutral-typed control reads / switches. */

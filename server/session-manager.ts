@@ -3771,6 +3771,10 @@ export class SessionManager {
       env: customEnv,
       mcpServers: fullOpts.mcpServers as Record<string, unknown> | undefined,
       enabledPlugins: (fullOpts as { enabledPlugins?: string[] }).enabledPlugins ?? existingMeta?.enabledPlugins,
+      // The session pump acks every terminal result (buildPumpDeps), so an
+      // in-process core can hold an injection-only turn until queued user
+      // prompts are materialized — user input wins the idle window (T23).
+      hostSettlesTurn: true,
       includePartialMessages: fullOpts.includePartialMessages,
       includeHookEvents: true,
       inProcessHookForward: (_sid, event) => this.recordHookRun(id, event),
@@ -12531,11 +12535,16 @@ export class SessionManager {
           // intact. Failures are logged, never thrown (Task 6 re-materializes).
           const writer = this.writerFor(s.id)
           const materialized = settlesTurn ? writer.queuedCount : 0
-          if (materialized > 0) {
-            void writer.materializeQueued().catch((err) => {
+          const drain = materialized > 0 ? writer.materializeQueued() : undefined
+          if (drain) {
+            void drain.catch((err) => {
               log.warn(`[session ${s.id}] queued materialization failed: ${(err as Error).message ?? err}`)
             })
           }
+          // In-process cores hold an injection-only turn until this terminal's
+          // queued-prompt drain settles, so a prompt queued mid-turn reaches the
+          // input before a notification-only turn can take the idle window.
+          s.handle.noteHostTurnSettled?.(drain)
           // Native in-place compact trigger. Deferred to the next macrotask
           // so the pump has finished clearing `turnActive` / `pendingTurns` /
           // `workingSince` — phaseOf must read 'idle'. A `/compact` control

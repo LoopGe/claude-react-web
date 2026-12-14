@@ -17,7 +17,7 @@ import { useT } from '../i18n/useT'
 //
 // Plugin semantics mirror the spawn contract:
 //   - `undefined` = "all enabled" — only resolvable against the global
-//     enabled list (/mp/enabled-plugins), so the row defers until it lands
+//     enabled list (/contribution-sources), so the row defers until it lands
 //     and stays hidden if the lookup fails;
 //   - `[]` = deliberately none — row hidden, lookup skipped;
 //   - explicit keys render immediately (raw `key@marketplace` form), then

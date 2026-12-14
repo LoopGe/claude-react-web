@@ -209,7 +209,7 @@ describe('POST /sessions/:id/title — context prefix never becomes the subject'
       body: JSON.stringify({ description }),
     })
     expect(res.status).toBe(200)
-    expect(autoGenerateTitle).toHaveBeenCalledWith('s1', 'ask about pricing', [])
+    expect(autoGenerateTitle).toHaveBeenCalledWith('s1', 'ask about pricing', [], { force: false })
   })
 })
 

@@ -8,7 +8,7 @@ import type { Options, SDKMessage } from '../shared/sdk-shapes/index.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync, chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import * as nodeFs from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
 import { SUBSCRIBER_QUEUE_CAP } from './async-subscription.js'
@@ -7411,7 +7411,9 @@ describe('SessionManager', () => {
       // A `..` override is rejected by resolveMemoryRoots, so the spawn must
       // not crash and must leave memoryRoots undefined (every memory tool call
       // then prompts).
-      const badOverride = join(store.getDir(), 'a', '..', 'b')
+      // A raw `..` segment (not path.join, which normalizes it away) is the
+      // lexical shape resolveMemoryRoots refuses.
+      const badOverride = `${store.getDir()}${sep}a${sep}..${sep}b`
       const native = await sm.create({
         provider: 'native', cwd: TEST_CWD, model: 'test-model',
         memory: { autoMemoryDirectory: badOverride },
@@ -8246,7 +8248,7 @@ describe('SessionManager', () => {
   })
 
   it.each(['bypassPermissions', 'acceptEdits'] as const)(
-    'keeps an in-flight default permission prompt when next-turn mode becomes %s',
+    'keeps an in-flight default permission prompt when the mode becomes %s mid-turn',
     async (nextMode) => {
       const info = await sm.create({ provider: 'native', cwd: TEST_CWD, permissionMode: 'default' })
       const provider = (sm as unknown as { providers: { get(name: string): NativeProvider } }).providers.get('native')
@@ -8255,7 +8257,6 @@ describe('SessionManager', () => {
       provider._testStream = async function* () {
         requests++
         if (requests === 1) {
-          await sm.setPermissionMode(info.id, nextMode)
           for (const event of nativeWriteTurn('write-current', filePath)) yield event
         } else if (requests === 2) {
           for (const event of nativeTextTurn('current-done')) yield event
@@ -8268,6 +8269,11 @@ describe('SessionManager', () => {
 
       await sm.send(info.id, 'current')
       await waitFor(() => sm.listPending(info.id).length === 1)
+      // The chip switch lands while the ask is on screen: the pending prompt
+      // survives (the user still answers it), and the NEXT tool call binds the
+      // new mode — the write in 'next' is auto-allowed, no second ask.
+      await sm.setPermissionMode(info.id, nextMode)
+      expect(sm.listPending(info.id)).toHaveLength(1)
       await sm.decide(info.id, sm.listPending(info.id)[0].id, { behavior: 'allow' })
       await waitFor(() => requests === 2 && sm.get(info.id).phase === 'idle')
 

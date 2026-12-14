@@ -25,7 +25,7 @@ const { execFileMock, spawnMock, platformMock, extractIconMock } = vi.hoisted(()
 }))
 
 vi.mock('node:child_process', () => ({ execFile: execFileMock, spawn: spawnMock }))
-vi.mock('node:os', () => ({ platform: platformMock, homedir: () => '/home/test-user' }))
+vi.mock('node:os', () => ({ platform: platformMock, homedir: () => '/home/test-user', hostname: () => 'test-host' }))
 // The extractors run real subprocesses on the host; the route tests mock the
 // module boundary and exercise cache/404/gating behavior instead.
 vi.mock('../open-path-icons.js', () => ({

@@ -49,7 +49,9 @@ function mockLookups(
   tools: BuiltInToolFixture[] = [],
 ) {
   getMock.mockImplementation((url: string) => {
-    if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins })
+    if (url === '/contribution-sources') {
+      return Promise.resolve({ sources: plugins.map((p) => ({ selectionKey: p.key, name: p.name })) })
+    }
     if (url.startsWith('/sessions/') && url.endsWith('/mcp-status')) return Promise.resolve({ mcp: statuses })
     if (url.startsWith('/sessions/') && url.includes('/tools')) return Promise.resolve({ tools })
     return Promise.resolve({})
@@ -184,7 +186,7 @@ describe('ChatEmptyStateEnv display (static tier)', () => {
 
   it('hides only Built-in and reports its lookup failure', async () => {
     getMock.mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       if (url.includes('/tools')) return Promise.reject(new Error('tools unavailable'))
       return Promise.resolve({ mcp: [] })
     })
@@ -200,7 +202,7 @@ describe('ChatEmptyStateEnv display (static tier)', () => {
   it('clears previous built-ins during session changes and skips lookups without a session id', async () => {
     let releaseSecond!: (value: { tools: BuiltInToolFixture[] }) => void
     getMock.mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       if (url === '/sessions/s1/tools?summary=1') return Promise.resolve({ tools: [builtInTool('git-tools')] })
       if (url === '/sessions/s2/tools?summary=1') return new Promise((resolve) => { releaseSecond = resolve })
       return Promise.resolve({ mcp: [] })
@@ -222,7 +224,7 @@ describe('ChatEmptyStateEnv display (static tier)', () => {
   it('refreshes built-ins when the server-stamped injection revision changes', async () => {
     let toolsCalls = 0
     getMock.mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       if (url === '/sessions/s1/tools?summary=1') {
         toolsCalls += 1
         return Promise.resolve({ tools: [builtInTool(toolsCalls === 1 ? 'git-tools' : 'appdebug')] })

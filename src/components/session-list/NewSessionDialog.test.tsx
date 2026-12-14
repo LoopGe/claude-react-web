@@ -47,11 +47,11 @@ describe('NewSessionDialog plugin picker', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') {
+      if (url === '/contribution-sources') {
         return Promise.resolve({
-          plugins: [
-            { key: 'plugA@mp1', name: 'plugA', marketplace: 'mp1' },
-            { key: 'plugB@mp1', name: 'plugB', marketplace: 'mp1' },
+          sources: [
+            { selectionKey: 'plugA@mp1', name: 'plugA' },
+            { selectionKey: 'plugB@mp1', name: 'plugB' },
           ],
         })
       }
@@ -163,7 +163,7 @@ describe('NewSessionDialog first-party tools picker', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       return Promise.resolve({})
     })
@@ -243,7 +243,7 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
     vi.clearAllMocks()
     window.localStorage.clear()
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       return Promise.resolve({})
     })
@@ -585,7 +585,7 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
 
   it('renders Agent / Effort / Thinking as field pickers', async () => {
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       if (url === '/agent-definitions') {
         return Promise.resolve({
@@ -621,7 +621,7 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
 
   it('resets agent prefills when the agent is deselected', async () => {
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       if (url === '/agent-definitions') {
         return Promise.resolve({
@@ -673,7 +673,7 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
 
   it('keeps a manual model pick when the agent is later deselected', async () => {
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       if (url === '/agent-definitions') {
         return Promise.resolve({
@@ -732,7 +732,7 @@ describe('NewSessionDialog worktree isolation', () => {
     vi.clearAllMocks()
     window.localStorage.clear()
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       return Promise.resolve({})
     })
@@ -781,7 +781,7 @@ describe('NewSessionDialog project prefill', () => {
     vi.clearAllMocks()
     window.localStorage.clear()
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       return Promise.resolve({})
     })
@@ -847,7 +847,7 @@ describe('NewSessionDialog auto-compact window', () => {
     vi.clearAllMocks()
     window.localStorage.clear()
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       return Promise.resolve({})
     })
@@ -965,7 +965,7 @@ describe('NewSessionDialog synchronous Create double-write', () => {
     vi.clearAllMocks()
     window.localStorage.clear()
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       return Promise.resolve({})
     })
@@ -1021,7 +1021,7 @@ describe('NewSessionDialog height animation', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       return Promise.resolve({})
     })
@@ -1071,7 +1071,7 @@ describe('NewSessionDialog overlay scrollbar', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       return Promise.resolve({})
     })

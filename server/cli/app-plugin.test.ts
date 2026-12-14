@@ -17,6 +17,9 @@ vi.mock('../git-clone.js', async () => {
   return {
     assertHttpsUrl: (url: string) => { if (!url.startsWith('https://')) throw new HttpError(400, `bad url: ${url}`) },
     gitClone: vi.fn(async (_url: string, dest: string) => { mkdirSync(dest, { recursive: true }) }),
+    gitCloneBare: vi.fn(async (_url: string, dest: string) => { mkdirSync(dest, { recursive: true }) }),
+    gitHasCommit: vi.fn(async () => true),
+    gitLocalCloneCheckout: vi.fn(async (_bareDir: string, dest: string) => { mkdirSync(dest, { recursive: true }) }),
     gitGetHeadSha: vi.fn(async () => 'a'.repeat(40)),
     gitBranchName: vi.fn(async () => 'main'),
     gitPull: vi.fn(async () => ({ updated: false, newSha: 'a'.repeat(40) })),

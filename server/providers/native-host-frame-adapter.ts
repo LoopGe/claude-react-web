@@ -990,6 +990,9 @@ export function wrapNativeCore(
   if (core.enqueueSupplement) handle.enqueueSupplement = (entry) => core.enqueueSupplement!(entry)
   if (core.drainSupplements) handle.drainSupplements = () => core.drainSupplements!()
   if (core.noteTurnSettled) handle.noteTurnSettled = () => core.noteTurnSettled!()
+  if (core.noteHostTurnSettled) {
+    handle.noteHostTurnSettled = (drain?: Promise<unknown>) => core.noteHostTurnSettled!(drain)
+  }
   if (core.interrupt) {
     handle.interrupt = async (opts): Promise<ProviderInterruptReceipt | void> => {
       const receipt = await core.interrupt!(opts)

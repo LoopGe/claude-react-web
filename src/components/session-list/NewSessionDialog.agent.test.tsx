@@ -45,7 +45,7 @@ describe('NewSessionDialog custom agent', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
       if (url === '/agent-definitions') return Promise.resolve({ agents: agentDefs })
       return Promise.resolve({})
