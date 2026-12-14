@@ -168,6 +168,7 @@ describe('POST /sessions with a preset', () => {
     expect(body.agent).toBe('helper')
     expect(body.preset).toBe('reviewer')
     expect(body.presetRevision).toBe(store.getPreset('reviewer')?.hash)
+    expect(body.enabledMcpServers).toEqual(['github'])
   })
 
   it('rejects an unknown preset with diagnostics', async () => {

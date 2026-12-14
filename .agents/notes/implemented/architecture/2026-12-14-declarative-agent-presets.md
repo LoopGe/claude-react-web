@@ -31,10 +31,13 @@ an existing hand-named file is repaired in place rather than duplicated.
 `PresetStore` implements the existing `AgentStoreReadSurface`. Every valid
 record is compiled by `compileAgentPreset` (`shared/agent-preset.ts`) into a
 `StoredAgentDefinition`, with the preset-only `composition` block stripped.
-Broken, disabled, duplicate and shadowed records are listable/editable in
-settings but excluded from `get` / `list` / `getEnabledDefinitions`; the native
-provider, its prompt roster and `POST /sessions` validation therefore keep
-consuming the same compiled surface they always did.
+A valid disabled preset still compiles: `get` and `list` return it with
+`enabled: false`, and only `getEnabledDefinitions` filters disabled presets (it
+also strips `hooks`). Records that cannot compile — broken YAML, an unresolvable
+`extends`, a duplicate-name loser, a shadowed built-in — are excluded from
+`get` / `list` / `getEnabledDefinitions` and therefore from the native provider,
+its prompt roster and `POST /sessions` validation; the `/api/presets` catalog
+still lists them so the settings UI can show their diagnostics.
 
 `extends` is resolved at read time: agent fields replace wholesale,
 `composition.toolServers` merges per key, and `contributionSources`,
@@ -88,8 +91,13 @@ resolved selection per session", not "one plugin installation per session".
 Custom presets beat built-ins. A shadowed built-in stays listable as an inactive
 record with a warning; two custom files declaring the same name keep the first
 in sorted scan order, and the loser stays listable with a duplicate-name
-warning. Broken files are listable and their raw YAML is editable so the settings
-editor can repair them.
+warning. `GET /api/presets` collapses each name onto its active winner and folds
+every loser's diagnostics into that row; `GET /api/presets/:name` also resolves
+the active winner first, so `PUT` / `DELETE` act on the winning record (or are
+refused when it is built-in). Shadowed and duplicate losers are therefore
+list-only via the API and must be repaired or deleted on disk. A broken file
+whose name has no active winner is addressable by name, and its raw YAML stays
+editable so the settings editor can repair that case in place.
 
 ### Migration
 
@@ -108,10 +116,13 @@ JSON coercion rules are unchanged.
   references a name which is later removed from the global catalog fails
   resolution for new sessions (existing sessions keep their snapshot).
 - **Duplicate/shadow repair.** A broken custom file whose name collides with a
-  healthy built-in makes that name resolve to the built-in; the API refuses to
-  edit it as built-in, so the broken file must be deleted on disk before the
-  name can be recreated. The same applies to inspecting the losing duplicate via
-  `/presets/:name`, which returns the first inactive record for the name.
+  healthy built-in makes that name resolve to the built-in: `/presets/:name`
+  returns the built-in, `PUT` / `DELETE` answer 403, and `GET /api/presets`
+  folds the broken file's diagnostics into the built-in's row. A losing
+  duplicate is likewise list-only — `/presets/:name`, `PUT` and `DELETE` all
+  resolve the active winner. Both cases must be repaired or deleted on disk;
+  only a name with no active winner (for example, the only file for that name
+  is broken) resolves to the inactive record so its raw YAML stays editable.
 - **No live drift detection.** `presetRevision` records what the YAML looked like
   at create time. A later edit does not mark the session as stale; the composer
   badge shows the live persona and the preset name as provenance, not a diff.
