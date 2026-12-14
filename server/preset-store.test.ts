@@ -348,6 +348,15 @@ describe('PresetStore write path', () => {
 })
 
 describe('PresetStore read surface', () => {
+  it('returns a valid disabled preset from get/list but not from getEnabledDefinitions', async () => {
+    const { dir, store } = makeStore()
+    writePreset(dir, 'off.yml', `version: 1\nname: off\nenabled: false\ndescription: O\nprompt: P\n`)
+    await store.load()
+    expect(store.get('off')).toMatchObject({ name: 'off', enabled: false })
+    expect(store.list().map((def) => def.name).sort()).toEqual(['builtin-review', 'off'])
+    expect(store.getEnabledDefinitions()).not.toHaveProperty('off')
+  })
+
   it('satisfies the native agent read surface', async () => {
     const { store } = makeStore()
     await store.load()

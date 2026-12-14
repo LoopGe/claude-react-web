@@ -33,7 +33,7 @@ record is compiled by `compileAgentPreset` (`shared/agent-preset.ts`) into a
 `StoredAgentDefinition`, with the preset-only `composition` block stripped.
 A valid disabled preset still compiles: `get` and `list` return it with
 `enabled: false`, and only `getEnabledDefinitions` filters disabled presets (it
-also strips `hooks`). Records that cannot compile — broken YAML, an unresolvable
+also strips `hooks`). Records outside the compiled surface — broken YAML, an unresolvable
 `extends`, a duplicate-name loser, a shadowed built-in — are excluded from
 `get` / `list` / `getEnabledDefinitions` and therefore from the native provider,
 its prompt roster and `POST /sessions` validation; the `/api/presets` catalog
@@ -41,8 +41,9 @@ still lists them so the settings UI can show their diagnostics.
 
 `extends` is resolved at read time: agent fields replace wholesale,
 `composition.toolServers` merges per key, and `contributionSources`,
-`mcpServers` and `thinking` replace wholesale. Chains are capped at 8 hops with
-cycle detection, and an unresolvable parent makes the child invalid.
+`mcpServers` and `thinking` replace wholesale. Chains hold at most 8 preset levels (7
+`extends` edges), with cycle detection, and an unresolvable parent makes the
+child invalid.
 
 ### Create-time composition
 
