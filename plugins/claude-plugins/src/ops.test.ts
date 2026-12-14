@@ -53,6 +53,18 @@ describe('addMarketplaceByUrl', () => {
   it('rejects non-https urls before cloning', async () => {
     await expect(addMarketplaceByUrl(store, { url: 'git@github.com:acme/plugins.git' })).rejects.toThrow(/bad url/)
   })
+
+  it('serializes concurrent adds from two store instances', async () => {
+    const other = new MpStore({ stateDir: dir })
+    await other.load()
+    await Promise.all([
+      addMarketplaceByUrl(store, { url: 'https://github.com/acme/a.git' }),
+      addMarketplaceByUrl(other, { url: 'https://github.com/acme/b.git' }),
+    ])
+    const reloaded = new MpStore({ stateDir: dir })
+    await reloaded.load()
+    expect(reloaded.list().map((entry) => entry.id).sort()).toEqual(['a', 'b'])
+  })
 })
 
 function entry(over: Partial<MpEntry> = {}): MpEntry {
@@ -93,13 +105,17 @@ describe('mp-ops', () => {
   })
 
 it('404s for an unknown marketplace and refuses unsafe ids without removing anything', async () => {
-    const store = {
-      has: () => false,
-      removeEntry: vi.fn(async () => {}),
-    } as unknown as MpStore
+    const dir = tempDir('mp-ops-remove')
+    try {
+      const real = new MpStore({ stateDir: dir })
+      await real.load()
+      const removeSpy = vi.spyOn(real, 'removeEntry')
 
-    await expect(removeMarketplace(store, 'nope')).rejects.toThrow(/not found/)
-    await expect(removeMarketplace(store, '../evil')).rejects.toThrow()
-    expect(store.removeEntry).not.toHaveBeenCalled()
+      await expect(removeMarketplace(real, 'nope')).rejects.toThrow(/not found/)
+      await expect(removeMarketplace(real, '../evil')).rejects.toThrow()
+      expect(removeSpy).not.toHaveBeenCalled()
+    } finally {
+      rmRf(dir)
+    }
   })
 })

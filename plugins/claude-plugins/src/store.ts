@@ -99,6 +99,21 @@ export class MpStore extends JsonFileStore<MpEntry> {
    *  `markDirty()` which wraps the base class's debounce timer. */
   private enabled = new Map<string, boolean>()
 
+  /** Enable/disable intents this process made since the last successful
+   *  flush. `true` = enabled locally, `false` = disabled locally. */
+  private enabledLocal = new Map<string, boolean>()
+  /** This process asked for clearAll; a remote enabled map must not return. */
+  private enabledClearAll = false
+  private pendingEnabledLocal: Map<string, boolean> | null = null
+  private pendingEnabledClearAll = false
+
+  /** `marketplaces.json` and its clone caches are shared by the web and
+   *  desktop hosts. Flush takes `<file>.lock` and merges the other host's
+   *  entries instead of replacing the whole document. */
+  protected override get sharedAcrossProcesses(): boolean {
+    return true
+  }
+
   /** Subdir under `dir` where cloned repos live. Each marketplace gets its
    *  own folder name by its slug. */
   readonly cacheDir: string
@@ -138,16 +153,10 @@ export class MpStore extends JsonFileStore<MpEntry> {
       return []
     }
     const obj = parsed as Partial<MpFileShape>
-    // Pull enabledPlugins straight off the parsed object ?load() reads
-    // both halves, but only entries[] flows back through the base class
-    // template. Overwrite our side state in place rather than via a
-    // separate hook so we don't add a second template method.
-    if (obj.enabledPlugins && typeof obj.enabledPlugins === 'object' && !Array.isArray(obj.enabledPlugins)) {
-      this.enabled.clear()
-      for (const [k, v] of Object.entries(obj.enabledPlugins)) {
-        if (typeof v === 'boolean') this.enabled.set(k, v)
-      }
-    }
+    // enabledPlugins is side state: load() reads it explicitly and flush
+    // merges it. Keeping it out of parseItems matters because the base
+    // cross-process merge re-parses the remote file on every flush; a side
+    // effect here would overwrite local enable/disable intents.
     const entries: MpEntry[] = []
     if (obj.marketplaces && typeof obj.marketplaces === 'object' && !Array.isArray(obj.marketplaces)) {
       for (const [id, value] of Object.entries(obj.marketplaces)) {
@@ -156,6 +165,96 @@ export class MpStore extends JsonFileStore<MpEntry> {
       }
     }
     return entries
+  }
+
+  /** Read the enabled side map from the persisted document. */
+  private loadEnabled(raw: string): void {
+    this.enabled.clear()
+    this.enabledLocal.clear()
+    this.enabledClearAll = false
+    try {
+      const parsed = JSON.parse(raw) as Partial<MpFileShape>
+      const map = parsed.enabledPlugins
+      if (map && typeof map === 'object' && !Array.isArray(map)) {
+        for (const [key, value] of Object.entries(map)) {
+          if (value === true) this.enabled.set(key, true)
+        }
+      }
+    } catch {
+      /* parseItems already reported the corrupt document */
+    }
+  }
+
+  /** Read the other host's enabled flags. null = unreadable document; keep
+   *  the local map and write it as the least destructive recovery. */
+  private async readRemoteEnabled(): Promise<Map<string, boolean> | null> {
+    let raw: string
+    try {
+      raw = await fs.readFile(this.file, 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return new Map()
+      throw err
+    }
+    try {
+      const parsed = JSON.parse(raw) as Partial<MpFileShape>
+      const out = new Map<string, boolean>()
+      const map = parsed.enabledPlugins
+      if (map && typeof map === 'object' && !Array.isArray(map)) {
+        for (const [key, value] of Object.entries(map)) {
+          if (value === true) out.set(key, true)
+        }
+      }
+      return out
+    } catch {
+      return null
+    }
+  }
+
+  /** Merge the other host's enabled flags into this flush. The base merge
+   *  only covers marketplace entries; serializeForWrite reads this side map,
+   *  so a plain local write would drop the other host's flags. */
+  protected override async prepareSnapshot(): Promise<void> {
+    await super.prepareSnapshot()
+    const remote = this.enabledClearAll ? new Map<string, boolean>() : await this.readRemoteEnabled()
+    if (remote !== null) this.enabled = remote
+    for (const [key, on] of this.enabledLocal) {
+      if (on) this.enabled.set(key, true)
+      else this.enabled.delete(key)
+    }
+    this.pendingEnabledLocal = new Map(this.enabledLocal)
+    this.pendingEnabledClearAll = this.enabledClearAll
+  }
+
+  protected override afterWrite(items: MpEntry[]): void {
+    super.afterWrite(items)
+    if (this.pendingEnabledLocal) {
+      // Keep an intent that changed while the write was in flight; the next
+      // debounced flush owns it.
+      for (const [key, on] of this.pendingEnabledLocal) {
+        if (this.enabledLocal.get(key) === on) this.enabledLocal.delete(key)
+      }
+    }
+    if (this.pendingEnabledClearAll && this.enabledClearAll) this.enabledClearAll = false
+    this.pendingEnabledLocal = null
+    this.pendingEnabledClearAll = false
+  }
+
+  /** Read-only adoption for the service poll: pick up the other host's
+   *  enable/disable changes without writing. Local pending intents win.
+   *  Returns whether the in-memory map changed. */
+  async syncEnabledFromDisk(): Promise<boolean> {
+    if (!this.sharedAcrossProcesses || this.writeBusy) return false
+    const remote = await this.readRemoteEnabled()
+    if (remote === null) return false
+    const next = new Map(remote)
+    for (const [key, on] of this.enabledLocal) {
+      if (on) next.set(key, true)
+      else next.delete(key)
+    }
+    if (this.enabledClearAll) next.clear()
+    if (sameEnabledMap(this.enabled, next)) return false
+    this.enabled = next
+    return true
   }
 
   protected serializeForWrite(items: MpEntry[]): unknown {
@@ -182,6 +281,7 @@ export class MpStore extends JsonFileStore<MpEntry> {
     try {
       const raw = await fs.readFile(this.file, 'utf8')
       const entries = this.parseItems(raw)
+      this.loadEnabled(raw)
       this.initEntries(entries)
       if (!opts.readOnly) await this.reparseCachedManifests(entries)
       return this.list()
@@ -225,6 +325,8 @@ export class MpStore extends JsonFileStore<MpEntry> {
     const cloneDirs = Array.from(this.index.values()).map((e) => e.cloneDir)
     // Clear enabled before super.clearAll() so its flush serialises both maps empty.
     this.enabled.clear()
+    this.enabledLocal.clear()
+    this.enabledClearAll = true
     await super.clearAll()
     await Promise.all([
       ...cloneDirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {})),
@@ -242,7 +344,10 @@ export class MpStore extends JsonFileStore<MpEntry> {
     this.remove(id)
     // Strip every enabledPlugin keyed `<x>@<id>`.
     for (const key of Array.from(this.enabled.keys())) {
-      if (key.endsWith(`@${id}`)) this.enabled.delete(key)
+      if (key.endsWith(`@${id}`)) {
+        this.enabled.delete(key)
+        this.enabledLocal.set(key, false)
+      }
     }
     await this.flush()
     if (entry?.cloneDir) {
@@ -279,6 +384,8 @@ export class MpStore extends JsonFileStore<MpEntry> {
       // (default off).
       this.enabled.delete(key)
     }
+    this.enabledLocal.set(key, enabled)
+    this.enabledClearAll = false
     // The JsonFileStore base class only schedules flushes on
     // upsert/remove of items in `index`. Side-state mutations need a
     // manual nudge ?re-upserting is the cheapest way to set dirty
@@ -624,4 +731,12 @@ function coerceMpEntry(raw: unknown, fallbackId: string): MpEntry | null {
 
 function sameManifest(current: MarketplaceManifest, next: MarketplaceManifest): boolean {
   return JSON.stringify(current) === JSON.stringify(next)
+}
+
+function sameEnabledMap(a: Map<string, boolean>, b: Map<string, boolean>): boolean {
+  if (a.size !== b.size) return false
+  for (const [key, value] of a) {
+    if (b.get(key) !== value) return false
+  }
+  return true
 }

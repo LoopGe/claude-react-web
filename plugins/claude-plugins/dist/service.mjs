@@ -1,12 +1,12 @@
 // src/store.ts
 import { promises as fs3, existsSync as existsSync2 } from "node:fs";
 import { rm } from "node:fs/promises";
-import { resolve as resolvePath2, join as join3 } from "node:path";
-import { createHash } from "node:crypto";
+import { resolve as resolvePath2, join as join4 } from "node:path";
+import { createHash as createHash2 } from "node:crypto";
 
 // ../../server/json-file-store.ts
 import { promises as fs } from "node:fs";
-import { join, resolve as resolvePath } from "node:path";
+import { join as join2, resolve as resolvePath } from "node:path";
 import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
 
@@ -156,7 +156,506 @@ var COMMAND_PREVIEW_CAP = 80;
 // ../../shared/transcript-format.ts
 var DEFAULT_DIR_NAME = ".claude-react-web";
 
+// ../../server/file-lease.ts
+import { createHash, randomUUID } from "node:crypto";
+import {
+  closeSync,
+  fstatSync,
+  ftruncateSync,
+  mkdirSync as mkdirSync2,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  writeSync
+} from "node:fs";
+import { createRequire } from "node:module";
+import { hostname } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+var log = createLogger("file-lease");
+var GATE_VERSION = 1;
+var GATE_GRACE_MS = 5e3;
+var LOCK_EX = 2;
+var LOCK_NB = 4;
+var WAIT_OBJECT_0 = 0;
+var WAIT_TIMEOUT = 258;
+var SELF_HOSTNAME = hostname();
+var entries = /* @__PURE__ */ new Map();
+var testHooks;
+var koffiState = { status: "unknown" };
+var kernelBinding;
+function isErrno(error, code) {
+  return error?.code === code;
+}
+function currentTime() {
+  return testHooks?.now ? testHooks.now() : Date.now();
+}
+function isFresh(mtimeMs, now) {
+  return now - mtimeMs < GATE_GRACE_MS;
+}
+function canonicalPath(requested) {
+  const directory = dirname(requested);
+  mkdirSync2(directory, { recursive: true, mode: 448 });
+  let canonicalDir;
+  try {
+    canonicalDir = realpathSync.native(directory);
+  } catch {
+    canonicalDir = resolve(directory);
+  }
+  return join(canonicalDir, basename(requested));
+}
+function leaseKey(lockPath) {
+  return process.platform === "win32" ? lockPath.toLowerCase() : lockPath;
+}
+function parseGate(raw) {
+  let value;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return { kind: "invalid" };
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { kind: "invalid" };
+  const obj = value;
+  if (typeof obj.v !== "number" || !Number.isInteger(obj.v)) return { kind: "invalid" };
+  if (obj.v !== GATE_VERSION) return { kind: "unsupported", version: obj.v };
+  const { pid, hostname: host, token, mechanism, createdAt, released } = obj;
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return { kind: "invalid" };
+  if (typeof host !== "string" || host === "") return { kind: "invalid" };
+  if (typeof token !== "string" || token === "") return { kind: "invalid" };
+  if (mechanism !== "pidfile" && mechanism !== "kernel") return { kind: "invalid" };
+  if (typeof createdAt !== "number" || !Number.isFinite(createdAt)) return { kind: "invalid" };
+  if (released !== void 0 && typeof released !== "boolean") return { kind: "invalid" };
+  return {
+    kind: "valid",
+    record: {
+      v: GATE_VERSION,
+      pid,
+      hostname: host,
+      token,
+      mechanism,
+      createdAt,
+      ...released === true ? { released: true } : {}
+    }
+  };
+}
+function readGate(lockPath) {
+  let raw;
+  let mtimeMs;
+  try {
+    raw = readFileSync(lockPath, "utf8");
+    mtimeMs = statSync(lockPath).mtimeMs;
+  } catch (error) {
+    if (isErrno(error, "ENOENT")) return { kind: "missing" };
+    throw error;
+  }
+  const parsed = parseGate(raw);
+  if (parsed.kind === "unsupported") return { ...parsed, mtimeMs };
+  if (parsed.kind === "invalid") return { kind: "invalid", mtimeMs };
+  return { kind: "valid", record: parsed.record, mtimeMs };
+}
+function tryCreateGate(lockPath, now) {
+  let fd;
+  try {
+    fd = openSync(lockPath, "wx", 384);
+  } catch (error) {
+    if (isErrno(error, "EEXIST")) return void 0;
+    throw error;
+  }
+  const record = {
+    v: GATE_VERSION,
+    pid: process.pid,
+    hostname: SELF_HOSTNAME,
+    token: randomUUID(),
+    mechanism: "pidfile",
+    createdAt: now
+  };
+  try {
+    writeSync(fd, JSON.stringify(record));
+  } catch (error) {
+    try {
+      closeSync(fd);
+    } catch {
+    }
+    try {
+      rmSync(lockPath, { force: true });
+    } catch {
+    }
+    throw error;
+  }
+  if (process.platform === "win32") {
+    try {
+      closeSync(fd);
+    } catch {
+    }
+    return { record, fd: null };
+  }
+  return { record, fd };
+}
+function writeGateRecord(lockPath, fd, record) {
+  const json2 = JSON.stringify(record);
+  if (fd !== null) {
+    try {
+      ftruncateSync(fd, 0);
+      writeSync(fd, json2, 0);
+    } catch (error) {
+      log.warn(`could not rewrite session lock gate ${lockPath}:`, error);
+    }
+    return;
+  }
+  try {
+    const current = readGate(lockPath);
+    if (current.kind !== "valid" || current.record.token !== record.token) return;
+    writeFileSync(lockPath, json2);
+  } catch (error) {
+    log.warn(`could not rewrite session lock gate ${lockPath}:`, error);
+  }
+}
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (pid === process.pid) return true;
+  if (testHooks?.pidAlive) return testHooks.pidAlive(pid);
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+}
+function koffi() {
+  if (koffiState.status === "ok") return koffiState.api;
+  if (koffiState.status === "failed") return void 0;
+  try {
+    const require2 = createRequire(import.meta.url);
+    const api = require2("koffi");
+    if (!api || typeof api.load !== "function") throw new Error("koffi has no load()");
+    koffiState = { status: "ok", api };
+    return api;
+  } catch (error) {
+    koffiState = {
+      status: "failed",
+      reason: error instanceof Error ? error.message : String(error)
+    };
+    log.warn(
+      `cross-process session locking: koffi unavailable, using the pidfile gate (${koffiState.reason})`
+    );
+    return void 0;
+  }
+}
+function win32Function(library, name, result, args) {
+  return library.func("__stdcall", name, result, [...args]);
+}
+function kernelBindingOf() {
+  if (testHooks?.forcePidfile) return { kind: "unavailable", reason: "forced pidfile" };
+  if (kernelBinding) return kernelBinding;
+  const api = koffi();
+  if (!api) {
+    kernelBinding = { kind: "unavailable", reason: "koffi unavailable" };
+    return kernelBinding;
+  }
+  if (process.platform === "win32") {
+    try {
+      const kernel32 = api.load("kernel32.dll");
+      kernelBinding = {
+        kind: "win32",
+        createSemaphore: win32Function(kernel32, "CreateSemaphoreW", "intptr", ["void*", "int", "int", "str16"]),
+        wait: win32Function(kernel32, "WaitForSingleObject", "uint", ["intptr", "uint"]),
+        releaseSemaphore: win32Function(kernel32, "ReleaseSemaphore", "int", ["intptr", "int", "void*"]),
+        closeHandle: win32Function(kernel32, "CloseHandle", "int", ["intptr"])
+      };
+      return kernelBinding;
+    } catch (error) {
+      kernelBinding = {
+        kind: "unavailable",
+        reason: error instanceof Error ? error.message : String(error)
+      };
+      log.warn(`cross-process session locking: win32 kernel lock unavailable (${kernelBinding.reason})`);
+      return kernelBinding;
+    }
+  }
+  const candidates = process.platform === "darwin" ? ["libc.dylib", "/usr/lib/libSystem.B.dylib"] : ["libc.so.6", "libc.musl-x86_64.so.1", "libc.so"];
+  for (const candidate of candidates) {
+    try {
+      const libc = api.load(candidate);
+      kernelBinding = {
+        kind: "posix",
+        flock: libc.func("int", "flock", ["int", "int"])
+      };
+      return kernelBinding;
+    } catch {
+    }
+  }
+  kernelBinding = { kind: "unavailable", reason: "no libc flock binding" };
+  log.warn(`cross-process session locking: POSIX kernel lock unavailable (${kernelBinding.reason})`);
+  return kernelBinding;
+}
+function acquireKernel(lockPath) {
+  if (testHooks?.forcePidfile) return { status: "unavailable" };
+  if (testHooks?.kernelAcquire) return testHooks.kernelAcquire(lockPath);
+  const binding = kernelBindingOf();
+  if (binding.kind === "unavailable") return { status: "unavailable" };
+  try {
+    if (binding.kind === "posix") {
+      let fd;
+      try {
+        fd = openSync(lockPath, "r");
+      } catch (error) {
+        if (isErrno(error, "ENOENT")) return { status: "unavailable" };
+        throw error;
+      }
+      if (binding.flock(fd, LOCK_EX | LOCK_NB) !== 0) {
+        try {
+          closeSync(fd);
+        } catch {
+        }
+        return { status: "contended" };
+      }
+      let released = false;
+      return {
+        status: "acquired",
+        release: () => {
+          if (released) return;
+          released = true;
+          try {
+            closeSync(fd);
+          } catch (error) {
+            log.warn("session lock fd close failed:", error);
+          }
+        }
+      };
+    }
+    const name = `Local\\claude-react-web-session-lock-v1-${createHash("sha256").update(lockPath.toLowerCase()).digest("hex")}`;
+    const handle = Number(binding.createSemaphore(null, 1, 1, name));
+    if (handle === 0) return { status: "unavailable" };
+    const wait = Number(binding.wait(handle, 0));
+    if (wait === WAIT_OBJECT_0) {
+      let released = false;
+      return {
+        status: "acquired",
+        release: () => {
+          if (released) return;
+          released = true;
+          try {
+            binding.releaseSemaphore(handle, 1, null);
+          } catch (error) {
+            log.warn("session lock semaphore release failed:", error);
+          }
+          try {
+            binding.closeHandle(handle);
+          } catch (error) {
+            log.warn("session lock semaphore close failed:", error);
+          }
+        }
+      };
+    }
+    try {
+      binding.closeHandle(handle);
+    } catch {
+    }
+    if (wait === WAIT_TIMEOUT) return { status: "contended" };
+    return { status: "unavailable" };
+  } catch (error) {
+    log.warn(
+      `cross-process session lock backend failed, keeping the gate only: ${error instanceof Error ? error.message : String(error)}`
+    );
+    return { status: "unavailable" };
+  }
+}
+function classifyGate(read, lockPath, now) {
+  if (read.kind === "missing") return "stale";
+  if (read.kind === "invalid") return isFresh(read.mtimeMs, now) ? "held" : "stale";
+  if (read.kind === "unsupported") {
+    return "held";
+  }
+  const record = read.record;
+  if (record.released === true) return "stale";
+  if (record.hostname !== SELF_HOSTNAME) return "held";
+  if (record.pid === process.pid) return "stale";
+  if (!isPidAlive(record.pid)) return "stale";
+  if (record.mechanism === "pidfile") return "held";
+  const kernelAvailable = testHooks?.kernelAcquire !== void 0 || kernelBindingOf().kind !== "unavailable";
+  if (!kernelAvailable) return "held";
+  const probe = acquireKernel(lockPath);
+  if (probe.status === "acquired") {
+    probe.release();
+    return isFresh(read.mtimeMs, now) ? "held" : "stale";
+  }
+  return "held";
+}
+function reapGate(lockPath) {
+  const stale = `${lockPath}.stale-${randomUUID()}`;
+  try {
+    renameSync(lockPath, stale);
+  } catch (error) {
+    if (isErrno(error, "ENOENT")) return "missing";
+    if (isErrno(error, "EPERM") || isErrno(error, "EBUSY") || isErrno(error, "EACCES")) {
+      return "blocked";
+    }
+    throw error;
+  }
+  try {
+    rmSync(stale, { force: true });
+  } catch (error) {
+    log.warn(`could not remove stale session lock ${stale}:`, error);
+  }
+  return "reaped";
+}
+var GateLease = class {
+  constructor(lockPath, fd, record, releaseKernel) {
+    this.lockPath = lockPath;
+    this.fd = fd;
+    this.record = record;
+    this.releaseKernel = releaseKernel;
+  }
+  released = false;
+  release() {
+    if (this.released) return;
+    this.released = true;
+    this.markReleased();
+    this.unlinkIfOurs();
+    if (this.releaseKernel) {
+      try {
+        this.releaseKernel();
+      } catch (error) {
+        log.warn("session lock release failed:", error);
+      }
+    }
+    if (this.fd !== null) {
+      try {
+        closeSync(this.fd);
+      } catch (error) {
+        log.warn("session lock gate close failed:", error);
+      }
+    }
+  }
+  /** Leave a durable released tombstone so a failed unlink (or a slow
+   *  successor reader) cannot mistake a live PID for an active writer. POSIX
+   *  writes through the held fd, which cannot hit a successor's replacement. */
+  markReleased() {
+    const record = { ...this.record, released: true };
+    if (this.fd !== null) {
+      try {
+        ftruncateSync(this.fd, 0);
+        writeSync(this.fd, JSON.stringify(record), 0);
+      } catch (error) {
+        log.warn(`could not mark session lock ${this.lockPath} released:`, error);
+      }
+      return;
+    }
+    try {
+      const current = readGate(this.lockPath);
+      if (current.kind !== "valid" || current.record.token !== this.record.token) return;
+      writeFileSync(this.lockPath, JSON.stringify(record));
+    } catch (error) {
+      log.warn(`could not mark session lock ${this.lockPath} released:`, error);
+    }
+  }
+  unlinkIfOurs() {
+    if (this.fd !== null) {
+      try {
+        const held = fstatSync(this.fd, { bigint: true });
+        const current = statSync(this.lockPath, { bigint: true });
+        if (held.ino !== current.ino || held.dev !== current.dev) return;
+      } catch (error) {
+        if (isErrno(error, "ENOENT")) return;
+        log.warn(`could not verify session lock inode ${this.lockPath}:`, error);
+        return;
+      }
+      try {
+        rmSync(this.lockPath, { force: true });
+      } catch (error) {
+        log.warn(`could not remove session lock ${this.lockPath}:`, error);
+      }
+      return;
+    }
+    try {
+      const current = readGate(this.lockPath);
+      if (current.kind !== "valid" || current.record.token !== this.record.token) return;
+      rmSync(this.lockPath, { force: true });
+    } catch (error) {
+      log.warn(`could not remove session lock ${this.lockPath}:`, error);
+    }
+  }
+};
+function acquireFresh(lockPath, onHeld) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const now = currentTime();
+    const created = tryCreateGate(lockPath, now);
+    if (created) {
+      const kernel = acquireKernel(lockPath);
+      if (kernel.status === "contended") {
+        new GateLease(lockPath, created.fd, created.record, null).release();
+        throw onHeld("kernel lock is held");
+      }
+      if (kernel.status === "acquired") {
+        const current2 = readGate(lockPath);
+        if (current2.kind !== "valid" || current2.record.token !== created.record.token) {
+          kernel.release();
+          new GateLease(lockPath, created.fd, created.record, null).release();
+          continue;
+        }
+        const record = { ...created.record, mechanism: "kernel" };
+        writeGateRecord(lockPath, created.fd, record);
+        return new GateLease(lockPath, created.fd, record, kernel.release);
+      }
+      return new GateLease(lockPath, created.fd, created.record, null);
+    }
+    const current = readGate(lockPath);
+    const decision = classifyGate(current, lockPath, now);
+    if (decision === "held") {
+      throw onHeld("another process holds the gate");
+    }
+    const reaped = reapGate(lockPath);
+    if (reaped === "blocked") {
+      throw onHeld("stale gate could not be reclaimed");
+    }
+  }
+  throw onHeld("gate contention after retries");
+}
+function handleFor(key) {
+  let released = false;
+  return {
+    get lockPath() {
+      return entries.get(key)?.lease.lockPath ?? "";
+    },
+    release: () => {
+      if (released) return;
+      released = true;
+      const entry = entries.get(key);
+      if (!entry) return;
+      entry.refs -= 1;
+      if (entry.refs > 0) return;
+      entries.delete(key);
+      entry.lease.release();
+    }
+  };
+}
+function acquireLeaseAt(lockPath, onHeld, exclusive) {
+  const key = leaseKey(lockPath);
+  const existing = entries.get(key);
+  if (existing) {
+    if (exclusive) throw onHeld("a writer is active in this process");
+    if (existing.exclusive) throw onHeld("an exclusive operation is in progress");
+    existing.refs += 1;
+    return handleFor(key);
+  }
+  const lease = acquireFresh(lockPath, onHeld);
+  entries.set(key, { refs: 1, exclusive, lease });
+  return handleFor(key);
+}
+function acquireFileWriteLease(lockPath, onHeld) {
+  return acquireLeaseAt(canonicalPath(lockPath), onHeld, false);
+}
+
 // ../../server/json-file-store.ts
+var StoreFileLockedError = class extends Error {
+  constructor(message2 = "store file is locked by another process") {
+    super(message2);
+    this.name = "StoreFileLockedError";
+  }
+};
 var JsonFileStore = class {
   dir;
   file;
@@ -172,11 +671,43 @@ var JsonFileStore = class {
   label;
   /** Scope logger created from `this.label`. */
   storeLog;
+  /** Merge bookkeeping, used only when `sharedAcrossProcesses` is true. */
+  base = /* @__PURE__ */ new Map();
+  localUpserts = /* @__PURE__ */ new Set();
+  localRemoves = /* @__PURE__ */ new Set();
+  clearAllRequested = false;
+  orderDirty = false;
+  pendingBase = null;
+  pendingUpserts = /* @__PURE__ */ new Set();
+  pendingRemoves = /* @__PURE__ */ new Set();
+  pendingOrderDirty = false;
+  /** Number of flush operations currently chained (including one waiting for
+   *  an earlier write). A read-only sync uses this to avoid observing a file
+   *  while a local write is about to replace it. */
+  activeWrites = 0;
+  /** Remote changes adopted by a local flush's merge, waiting for the host's
+   *  poller to broadcast them. A local flush can adopt the other host's rows
+   *  before the read-only poll sees them; this queue preserves that diff. */
+  adoptedRemote = { created: [], updated: [], removed: [] };
   constructor(opts, fileName, defaultDirName = DEFAULT_DIR_NAME, label) {
-    this.dir = resolvePath(opts.stateDir ?? join(homedir(), defaultDirName));
-    this.file = join(this.dir, fileName);
+    this.dir = resolvePath(opts.stateDir ?? join2(homedir(), defaultDirName));
+    this.file = join2(this.dir, fileName);
     this.label = label ?? fileName;
     this.storeLog = createLogger(this.label);
+  }
+  /** Whether this store's file is shared by multiple host processes. Opt-in
+   *  subclasses get the cross-process lock and read-merge-write behavior. */
+  get sharedAcrossProcesses() {
+    return false;
+  }
+  /** True while local changes are unflushed or a flush is in flight. */
+  get writeBusy() {
+    return this.dirty || this.activeWrites > 0;
+  }
+  /** Whether a local flush should queue the remote rows it adopted for a host
+   *  broadcaster. Only the session index has a live consumer today. */
+  get tracksRemoteChanges() {
+    return false;
   }
   // ─── Shared concrete methods ─────────────────────────────────────
   list() {
@@ -202,7 +733,13 @@ var JsonFileStore = class {
   }
   /** Insert or replace an entry. Triggers a debounced flush. */
   upsert(item) {
-    this.index.set(this.getKey(item), { ...item });
+    const key = this.getKey(item);
+    this.index.set(key, { ...item });
+    if (this.sharedAcrossProcesses) {
+      this.clearAllRequested = false;
+      this.localUpserts.add(key);
+      this.localRemoves.delete(key);
+    }
     this.schedule();
   }
   /** Merge `partial` into the CURRENT entry for `key` (field-scoped write,
@@ -219,14 +756,28 @@ var JsonFileStore = class {
       else next[field] = value;
     }
     this.index.set(key, next);
+    if (this.sharedAcrossProcesses) {
+      this.clearAllRequested = false;
+      this.localUpserts.add(key);
+      this.localRemoves.delete(key);
+    }
     this.schedule();
     return next;
   }
   remove(key) {
-    if (this.index.delete(key)) this.schedule();
+    const existed = this.index.delete(key);
+    if (existed && this.sharedAcrossProcesses) {
+      this.localRemoves.add(key);
+      this.localUpserts.delete(key);
+    }
+    if (existed) this.schedule();
   }
   /** Remove every entry and flush to disk. */
   async clearAll() {
+    if (this.sharedAcrossProcesses) {
+      this.clearAllRequested = true;
+      this.localUpserts.clear();
+    }
     this.index.clear();
     this.dirty = true;
     await this.flush();
@@ -268,12 +819,21 @@ var JsonFileStore = class {
     if (!changed) return;
     this.index.clear();
     for (const [key, item] of next) this.index.set(key, item);
+    if (this.sharedAcrossProcesses) this.orderDirty = true;
     this.schedule();
   }
   /** Populate the index from parsed entries. Called by subclass `load()`. */
-  initEntries(entries) {
-    for (const entry of entries) {
+  initEntries(entries2) {
+    for (const entry of entries2) {
       this.index.set(this.getKey(entry), entry);
+    }
+    if (this.sharedAcrossProcesses) {
+      this.base = new Map(entries2.map((entry) => [this.getKey(entry), entry]));
+      this.localUpserts.clear();
+      this.localRemoves.clear();
+      this.clearAllRequested = false;
+      this.orderDirty = false;
+      this.adoptedRemote = { created: [], updated: [], removed: [] };
     }
   }
   schedule() {
@@ -285,6 +845,196 @@ var JsonFileStore = class {
     }, DEBOUNCE_MS);
     this.timer.unref?.();
   }
+  /** Cross-process stores take a `<file>.lock` gate. The critical section is a
+   *  short read-merge-write; contention waits briefly, then the base flush
+   *  re-marks dirty and retries on the debounce. */
+  async withWriteLock(fn) {
+    if (!this.sharedAcrossProcesses) return fn();
+    const lockPath = `${this.file}.lock`;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      let lease;
+      try {
+        lease = acquireFileWriteLease(
+          lockPath,
+          () => new StoreFileLockedError(`${this.label} is locked by another process`)
+        );
+      } catch (err2) {
+        if (!(err2 instanceof StoreFileLockedError)) throw err2;
+        await new Promise((resolve5) => setTimeout(resolve5, 10));
+        continue;
+      }
+      try {
+        return await fn();
+      } finally {
+        lease.release();
+      }
+    }
+    throw new StoreFileLockedError(`${this.label} lock is still held`);
+  }
+  /** The conflict rule for an entry both copies have and neither touched
+   *  locally. Defaults to the on-disk copy (it is the newest write); stores
+   *  with their own ordering signal (SessionStore's activity) override it. */
+  mergeEntry(_local, remote) {
+    return remote;
+  }
+  /** Hook for subclasses with derived indexes after a merge replaces the map. */
+  onEntriesMerged() {
+  }
+  async readRemoteEntries() {
+    let raw;
+    try {
+      raw = await fs.readFile(this.file, "utf8");
+    } catch (err2) {
+      if (err2.code === "ENOENT") return [];
+      throw err2;
+    }
+    try {
+      return this.parseItems(raw).map((item) => [this.getKey(item), item]);
+    } catch (err2) {
+      this.storeLog.warn(
+        `could not parse ${this.file} during merge; treating it as empty: ${err2 instanceof Error ? err2.message : String(err2)}`
+      );
+      return [];
+    }
+  }
+  /** Merge the current on-disk snapshot into this store before writing.
+   *  Remote-only entries are adopted; local upserts/removes win; an entry in
+   *  `base` that the remote file no longer has is a remote deletion. */
+  async prepareSnapshot() {
+    if (!this.sharedAcrossProcesses) return;
+    const remote = await this.readRemoteEntries();
+    const merged = /* @__PURE__ */ new Map();
+    if (!this.clearAllRequested) {
+      for (const [key, item] of remote) merged.set(key, item);
+    }
+    for (const [key, local] of this.index) {
+      if (this.localRemoves.has(key)) {
+        merged.delete(key);
+        continue;
+      }
+      if (this.localUpserts.has(key)) {
+        merged.set(key, local);
+        continue;
+      }
+      const remoteEntry = merged.get(key);
+      if (remoteEntry === void 0) {
+        if (!this.base.has(key)) merged.set(key, local);
+        continue;
+      }
+      merged.set(key, this.mergeEntry(local, remoteEntry));
+    }
+    for (const key of this.localRemoves) merged.delete(key);
+    const before = new Map(this.index);
+    let ordered;
+    if (this.orderDirty) {
+      ordered = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const [key] of this.index) {
+        const entry = merged.get(key);
+        if (entry === void 0) continue;
+        ordered.push([key, entry]);
+        seen.add(key);
+      }
+      for (const [key, entry] of merged) {
+        if (!seen.has(key)) ordered.push([key, entry]);
+      }
+    } else {
+      ordered = [...merged];
+    }
+    this.pendingBase = new Map(ordered);
+    this.pendingUpserts = new Set(this.localUpserts);
+    this.pendingRemoves = new Set(this.localRemoves);
+    this.pendingOrderDirty = this.orderDirty;
+    this.index.clear();
+    for (const [key, entry] of ordered) this.index.set(key, entry);
+    if (this.tracksRemoteChanges) {
+      for (const [key, next] of this.index) {
+        if (this.localUpserts.has(key)) continue;
+        const previous = before.get(key);
+        if (previous === void 0) {
+          this.adoptedRemote.created.push(next);
+        } else if (JSON.stringify(previous) !== JSON.stringify(next)) {
+          this.adoptedRemote.updated.push({ previous, next });
+        }
+      }
+      for (const key of before.keys()) {
+        if (this.index.has(key) || this.localRemoves.has(key)) continue;
+        this.adoptedRemote.removed.push(key);
+      }
+    }
+    this.onEntriesMerged();
+  }
+  afterWrite(items) {
+    if (!this.sharedAcrossProcesses) return;
+    const written = new Map(items.map((item) => [this.getKey(item), item]));
+    if (this.pendingBase !== null) this.base = this.pendingBase;
+    for (const key of this.pendingUpserts) {
+      if (this.index.get(key) === written.get(key)) this.localUpserts.delete(key);
+    }
+    for (const key of this.pendingRemoves) this.localRemoves.delete(key);
+    if (this.pendingOrderDirty) {
+      const writtenKeys = items.map((item) => this.getKey(item)).join("\0");
+      const currentKeys = [...this.index.keys()].join("\0");
+      if (writtenKeys === currentKeys) this.orderDirty = false;
+    }
+    if (this.clearAllRequested && items.length === 0 && this.index.size === 0) {
+      this.clearAllRequested = false;
+    }
+    this.pendingBase = null;
+    this.pendingUpserts.clear();
+    this.pendingRemoves.clear();
+    this.pendingOrderDirty = false;
+  }
+  /** Read-only adoption of remote changes for a shared store. Never writes
+   *  or marks the store dirty; local pending upserts/removes win, and an
+   *  entry the remote file dropped is treated as a remote deletion only when
+   *  it was in the last local base. Returns the raw diff for the caller
+   *  (SessionManager broadcasts session-index changes). */
+  async syncFromDisk() {
+    const empty = { created: [], updated: [], removed: [] };
+    if (!this.sharedAcrossProcesses || this.writeBusy) return empty;
+    const remoteEntries = await this.readRemoteEntries();
+    if (this.writeBusy) return empty;
+    const remote = new Map(remoteEntries);
+    const remoteKeys = new Set(remote.keys());
+    const created = [];
+    const updated = [];
+    const removed = [];
+    const nextBase = new Map(this.base);
+    for (const [key, remoteItem] of remote) {
+      if (this.localUpserts.has(key) || this.localRemoves.has(key)) continue;
+      nextBase.set(key, remoteItem);
+      const local = this.index.get(key);
+      if (local === void 0) {
+        this.index.set(key, remoteItem);
+        created.push(remoteItem);
+        continue;
+      }
+      const chosen = this.mergeEntry(local, remoteItem);
+      if (chosen === remoteItem) {
+        const changed = JSON.stringify(local) !== JSON.stringify(remoteItem);
+        this.index.set(key, remoteItem);
+        if (changed) updated.push({ previous: local, next: remoteItem });
+      }
+    }
+    for (const [key] of [...this.index]) {
+      if (remoteKeys.has(key) || this.localUpserts.has(key) || this.localRemoves.has(key)) continue;
+      if (!this.base.has(key)) continue;
+      this.index.delete(key);
+      nextBase.delete(key);
+      removed.push(key);
+    }
+    this.base = nextBase;
+    if (created.length > 0 || updated.length > 0 || removed.length > 0) this.onEntriesMerged();
+    return { created, updated, removed };
+  }
+  /** Take the remote diff a local flush adopted; the host broadcaster drains
+   *  this on its poll tick. */
+  drainAdoptedRemote() {
+    const out = this.adoptedRemote;
+    this.adoptedRemote = { created: [], updated: [], removed: [] };
+    return out;
+  }
   /** Write immediately; safe to call from shutdown paths. */
   async flush() {
     if (this.timer) {
@@ -292,11 +1042,21 @@ var JsonFileStore = class {
       this.timer = null;
     }
     if (!this.dirty) return;
-    const snapshot = this.serializeForWrite(Array.from(this.index.values()));
-    this.dirty = false;
-    this.writing = this.writing.then(() => writeAtomic(this.dir, this.file, snapshot)).catch((err2) => {
+    this.activeWrites += 1;
+    this.writing = this.writing.then(async () => {
+      await this.withWriteLock(async () => {
+        await this.prepareSnapshot();
+        const items = Array.from(this.index.values());
+        const snapshot = this.serializeForWrite(items);
+        this.dirty = false;
+        await writeAtomic(this.dir, this.file, snapshot);
+        this.afterWrite(items);
+      });
+    }).catch((err2) => {
       this.dirty = true;
       this.storeLog.warn(`write failed: ${err2 instanceof Error ? err2.message : String(err2)}`);
+    }).finally(() => {
+      this.activeWrites -= 1;
     });
     await this.writing;
     if (this.dirty && !this.timer && !this.closed) {
@@ -355,7 +1115,7 @@ async function renameWithRetry(src, dest, attempts = 5) {
 // src/parser.ts
 import { promises as fs2 } from "node:fs";
 import { existsSync } from "node:fs";
-import { isAbsolute, join as join2, normalize, resolve, sep } from "node:path";
+import { isAbsolute, join as join3, normalize, resolve as resolve2, sep } from "node:path";
 var MANIFEST_REL_PATH = ".claude-plugin/marketplace.json";
 var PLUGIN_MANIFEST_REL_PATH = ".claude-plugin/plugin.json";
 var PLUGIN_NAME_RE = /^[a-zA-Z0-9._-]+$/;
@@ -389,7 +1149,7 @@ function validateRelativePath(p) {
   return normalised;
 }
 async function parseMarketplace(repoRoot) {
-  const manifestPath = join2(repoRoot, MANIFEST_REL_PATH);
+  const manifestPath = join3(repoRoot, MANIFEST_REL_PATH);
   let raw;
   try {
     raw = await fs2.readFile(manifestPath, "utf8");
@@ -530,7 +1290,7 @@ async function parseMarketplace(repoRoot) {
         relDir = validated;
       }
     }
-    const absDir = resolve(repoRoot, relDir);
+    const absDir = resolve2(repoRoot, relDir);
     if (!existsSync(absDir)) {
       warnings.push({
         kind: "plugin-dir-not-found",
@@ -550,7 +1310,7 @@ async function parseMarketplace(repoRoot) {
   };
 }
 async function parseSinglePlugin(repoRoot) {
-  const manifestPath = join2(repoRoot, PLUGIN_MANIFEST_REL_PATH);
+  const manifestPath = join3(repoRoot, PLUGIN_MANIFEST_REL_PATH);
   let raw;
   try {
     raw = await fs2.readFile(manifestPath, "utf8");
@@ -605,10 +1365,10 @@ async function parseSinglePlugin(repoRoot) {
   };
 }
 async function parseRepoManifest(repoRoot) {
-  if (existsSync(join2(repoRoot, MANIFEST_REL_PATH))) {
+  if (existsSync(join3(repoRoot, MANIFEST_REL_PATH))) {
     return parseMarketplace(repoRoot);
   }
-  if (existsSync(join2(repoRoot, PLUGIN_MANIFEST_REL_PATH))) {
+  if (existsSync(join3(repoRoot, PLUGIN_MANIFEST_REL_PATH))) {
     return parseSinglePlugin(repoRoot);
   }
   throw new Error(
@@ -623,12 +1383,25 @@ function coerceOwner(raw) {
 }
 
 // src/store.ts
-var log = createLogger("mp-store");
+var log2 = createLogger("mp-store");
 var MpStore = class _MpStore extends JsonFileStore {
   /** Side state: `<plugin>@<marketplace>` ?enabled. Sits alongside the
    *  `index` (which JsonFileStore manages for us). Mutations call
    *  `markDirty()` which wraps the base class's debounce timer. */
   enabled = /* @__PURE__ */ new Map();
+  /** Enable/disable intents this process made since the last successful
+   *  flush. `true` = enabled locally, `false` = disabled locally. */
+  enabledLocal = /* @__PURE__ */ new Map();
+  /** This process asked for clearAll; a remote enabled map must not return. */
+  enabledClearAll = false;
+  pendingEnabledLocal = null;
+  pendingEnabledClearAll = false;
+  /** `marketplaces.json` and its clone caches are shared by the web and
+   *  desktop hosts. Flush takes `<file>.lock` and merges the other host's
+   *  entries instead of replacing the whole document. */
+  get sharedAcrossProcesses() {
+    return true;
+  }
   /** Subdir under `dir` where cloned repos live. Each marketplace gets its
    *  own folder name by its slug. */
   cacheDir;
@@ -643,15 +1416,15 @@ var MpStore = class _MpStore extends JsonFileStore {
   externalCacheDir;
   constructor(opts = {}) {
     super(opts, "marketplaces.json", DEFAULT_DIR_NAME, "mp-store");
-    this.cacheDir = join3(this.dir, "marketplace-cache");
-    this.externalCacheDir = join3(this.dir, "external-cache");
+    this.cacheDir = join4(this.dir, "marketplace-cache");
+    this.externalCacheDir = join4(this.dir, "external-cache");
   }
   /** Deterministic on-disk dir for an external repo pinned at `sha`. Same
    *  (url, sha) → same dir, so multiple git-subdir plugins from one repo
    *  clone it once. */
   externalCloneDir(url, sha) {
-    const hash = createHash("sha256").update(`${url}\0${sha}`).digest("hex").slice(0, 16);
-    return join3(this.externalCacheDir, hash);
+    const hash = createHash2("sha256").update(`${url}\0${sha}`).digest("hex").slice(0, 16);
+    return join4(this.externalCacheDir, hash);
   }
   getKey(entry) {
     return entry.id;
@@ -659,24 +1432,100 @@ var MpStore = class _MpStore extends JsonFileStore {
   parseItems(raw) {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      log.warn(`${this.file} is not an object; ignoring`);
+      log2.warn(`${this.file} is not an object; ignoring`);
       return [];
     }
     const obj = parsed;
-    if (obj.enabledPlugins && typeof obj.enabledPlugins === "object" && !Array.isArray(obj.enabledPlugins)) {
-      this.enabled.clear();
-      for (const [k, v] of Object.entries(obj.enabledPlugins)) {
-        if (typeof v === "boolean") this.enabled.set(k, v);
-      }
-    }
-    const entries = [];
+    const entries2 = [];
     if (obj.marketplaces && typeof obj.marketplaces === "object" && !Array.isArray(obj.marketplaces)) {
       for (const [id, value] of Object.entries(obj.marketplaces)) {
         const coerced = coerceMpEntry(value, id);
-        if (coerced) entries.push(coerced);
+        if (coerced) entries2.push(coerced);
       }
     }
-    return entries;
+    return entries2;
+  }
+  /** Read the enabled side map from the persisted document. */
+  loadEnabled(raw) {
+    this.enabled.clear();
+    this.enabledLocal.clear();
+    this.enabledClearAll = false;
+    try {
+      const parsed = JSON.parse(raw);
+      const map = parsed.enabledPlugins;
+      if (map && typeof map === "object" && !Array.isArray(map)) {
+        for (const [key, value] of Object.entries(map)) {
+          if (value === true) this.enabled.set(key, true);
+        }
+      }
+    } catch {
+    }
+  }
+  /** Read the other host's enabled flags. null = unreadable document; keep
+   *  the local map and write it as the least destructive recovery. */
+  async readRemoteEnabled() {
+    let raw;
+    try {
+      raw = await fs3.readFile(this.file, "utf8");
+    } catch (err2) {
+      if (err2.code === "ENOENT") return /* @__PURE__ */ new Map();
+      throw err2;
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      const out = /* @__PURE__ */ new Map();
+      const map = parsed.enabledPlugins;
+      if (map && typeof map === "object" && !Array.isArray(map)) {
+        for (const [key, value] of Object.entries(map)) {
+          if (value === true) out.set(key, true);
+        }
+      }
+      return out;
+    } catch {
+      return null;
+    }
+  }
+  /** Merge the other host's enabled flags into this flush. The base merge
+   *  only covers marketplace entries; serializeForWrite reads this side map,
+   *  so a plain local write would drop the other host's flags. */
+  async prepareSnapshot() {
+    await super.prepareSnapshot();
+    const remote = this.enabledClearAll ? /* @__PURE__ */ new Map() : await this.readRemoteEnabled();
+    if (remote !== null) this.enabled = remote;
+    for (const [key, on] of this.enabledLocal) {
+      if (on) this.enabled.set(key, true);
+      else this.enabled.delete(key);
+    }
+    this.pendingEnabledLocal = new Map(this.enabledLocal);
+    this.pendingEnabledClearAll = this.enabledClearAll;
+  }
+  afterWrite(items) {
+    super.afterWrite(items);
+    if (this.pendingEnabledLocal) {
+      for (const [key, on] of this.pendingEnabledLocal) {
+        if (this.enabledLocal.get(key) === on) this.enabledLocal.delete(key);
+      }
+    }
+    if (this.pendingEnabledClearAll && this.enabledClearAll) this.enabledClearAll = false;
+    this.pendingEnabledLocal = null;
+    this.pendingEnabledClearAll = false;
+  }
+  /** Read-only adoption for the service poll: pick up the other host's
+   *  enable/disable changes without writing. Local pending intents win.
+   *  Returns whether the in-memory map changed. */
+  async syncEnabledFromDisk() {
+    if (!this.sharedAcrossProcesses || this.writeBusy) return false;
+    const remote = await this.readRemoteEnabled();
+    if (remote === null) return false;
+    const next = new Map(remote);
+    for (const [key, on] of this.enabledLocal) {
+      if (on) next.set(key, true);
+      else next.delete(key);
+    }
+    if (this.enabledClearAll) next.clear();
+    if (sameEnabledMap(this.enabled, next)) return false;
+    this.enabled = next;
+    return true;
   }
   serializeForWrite(items) {
     const marketplaces = {};
@@ -700,14 +1549,15 @@ var MpStore = class _MpStore extends JsonFileStore {
   async load(opts = {}) {
     try {
       const raw = await fs3.readFile(this.file, "utf8");
-      const entries = this.parseItems(raw);
-      this.initEntries(entries);
-      if (!opts.readOnly) await this.reparseCachedManifests(entries);
+      const entries2 = this.parseItems(raw);
+      this.loadEnabled(raw);
+      this.initEntries(entries2);
+      if (!opts.readOnly) await this.reparseCachedManifests(entries2);
       return this.list();
     } catch (err2) {
       const e = err2;
       if (e.code === "ENOENT") return [];
-      log.warn(`failed to read ${this.file}: ${e.message}`);
+      log2.warn(`failed to read ${this.file}: ${e.message}`);
       return [];
     }
   }
@@ -730,12 +1580,14 @@ var MpStore = class _MpStore extends JsonFileStore {
    *  so the cache dir is created on first write — we mkdir defensively
    *  before the clone in the route layer). */
   cloneDirFor(id) {
-    return join3(this.cacheDir, id);
+    return join4(this.cacheDir, id);
   }
   /** Remove every marketplace, all enabled-plugin flags, and the clone cache dirs. */
   async clearAll() {
     const cloneDirs = Array.from(this.index.values()).map((e) => e.cloneDir);
     this.enabled.clear();
+    this.enabledLocal.clear();
+    this.enabledClearAll = true;
     await super.clearAll();
     await Promise.all([
       ...cloneDirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {
@@ -754,14 +1606,17 @@ var MpStore = class _MpStore extends JsonFileStore {
     const entry = this.get(id);
     this.remove(id);
     for (const key of Array.from(this.enabled.keys())) {
-      if (key.endsWith(`@${id}`)) this.enabled.delete(key);
+      if (key.endsWith(`@${id}`)) {
+        this.enabled.delete(key);
+        this.enabledLocal.set(key, false);
+      }
     }
     await this.flush();
     if (entry?.cloneDir) {
       try {
         await rm(entry.cloneDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       } catch (err2) {
-        log.warn(`failed to remove clone dir ${entry.cloneDir}: ${err2.message}`);
+        log2.warn(`failed to remove clone dir ${entry.cloneDir}: ${err2.message}`);
       }
     }
     await this.pruneExternalClones();
@@ -782,6 +1637,8 @@ var MpStore = class _MpStore extends JsonFileStore {
     } else {
       this.enabled.delete(key);
     }
+    this.enabledLocal.set(key, enabled);
+    this.enabledClearAll = false;
     const owner = this.get(marketplace);
     if (owner) this.upsert(owner);
     else void this.flush();
@@ -906,16 +1763,16 @@ var MpStore = class _MpStore extends JsonFileStore {
       }
     }
     try {
-      const entries = await fs3.readdir(this.externalCacheDir);
-      for (const name of entries) {
-        const full = join3(this.externalCacheDir, name);
+      const entries2 = await fs3.readdir(this.externalCacheDir);
+      for (const name of entries2) {
+        const full = join4(this.externalCacheDir, name);
         if (!referenced.has(full)) {
           await rm(full, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {
           });
         }
       }
     } catch (err2) {
-      log.warn(`pruneExternalClones failed: ${err2.message}`);
+      log2.warn(`pruneExternalClones failed: ${err2.message}`);
     }
   }
   /** Metadata for every enabled plugin across all marketplaces, for the
@@ -1010,11 +1867,11 @@ var MpStore = class _MpStore extends JsonFileStore {
    *  both manifest forms: a marketplace (marketplace.json) or a single-plugin
    *  repo (plugin.json) — skipping entries whose clone (and both manifests)
    *  has disappeared. */
-  async reparseCachedManifests(entries) {
+  async reparseCachedManifests(entries2) {
     let changed = false;
-    for (const entry of entries) {
-      const hasMarketplace = existsSync2(join3(entry.cloneDir, MANIFEST_REL_PATH));
-      const hasPlugin = existsSync2(join3(entry.cloneDir, PLUGIN_MANIFEST_REL_PATH));
+    for (const entry of entries2) {
+      const hasMarketplace = existsSync2(join4(entry.cloneDir, MANIFEST_REL_PATH));
+      const hasPlugin = existsSync2(join4(entry.cloneDir, PLUGIN_MANIFEST_REL_PATH));
       if (!hasMarketplace && !hasPlugin) continue;
       try {
         const { manifest } = await parseRepoManifest(entry.cloneDir);
@@ -1023,7 +1880,7 @@ var MpStore = class _MpStore extends JsonFileStore {
         this.upsert({ ...entry, displayName, manifest });
         changed = true;
       } catch (err2) {
-        log.warn(`failed to reparse cached marketplace ${entry.id}: ${err2.message}`);
+        log2.warn(`failed to reparse cached marketplace ${entry.id}: ${err2.message}`);
       }
     }
     if (changed) await this.flush();
@@ -1074,14 +1931,21 @@ function coerceMpEntry(raw, fallbackId) {
 function sameManifest(current, next) {
   return JSON.stringify(current) === JSON.stringify(next);
 }
+function sameEnabledMap(a, b) {
+  if (a.size !== b.size) return false;
+  for (const [key, value] of a) {
+    if (b.get(key) !== value) return false;
+  }
+  return true;
+}
 
 // src/source.ts
 import { promises as fs6 } from "node:fs";
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 
 // src/contributions.ts
 import { promises as fs4 } from "node:fs";
-import { basename, isAbsolute as isAbsolute2, join as join4, relative, resolve as resolve2, sep as sep2 } from "node:path";
+import { basename as basename2, isAbsolute as isAbsolute2, join as join5, relative, resolve as resolve3, sep as sep2 } from "node:path";
 
 // ../../shared/skills.ts
 var MAX_SKILL_BYTES = 1024 * 1024;
@@ -1128,7 +1992,7 @@ function blockScalarValue(folded, lines) {
   return text.replace(/\n+$/, "");
 }
 function parseFrontmatterLines(lines) {
-  const entries = [];
+  const entries2 = [];
   let index = 0;
   while (index < lines.length) {
     const line = lines[index];
@@ -1166,28 +2030,28 @@ function parseFrontmatterLines(lines) {
     index = next;
     const headerMatch = BLOCK_SCALAR_HEADER.exec(header);
     if (headerMatch) {
-      entries.push({ key, value: block.length > 0 ? blockScalarValue(headerMatch[1] === ">", block) : "" });
+      entries2.push({ key, value: block.length > 0 ? blockScalarValue(headerMatch[1] === ">", block) : "" });
       continue;
     }
     if (block.length === 0) {
-      entries.push({ key, value: parseScalar(header) });
+      entries2.push({ key, value: parseScalar(header) });
       continue;
     }
     const isComment = (entry) => entry.trim().startsWith("#");
     const firstMeaningful = block.find((entry) => entry.trim() !== "" && !isComment(entry));
     if (!header && firstMeaningful && FRONTMATTER_PAIR.test(firstMeaningful.trim())) {
-      entries.push({ key, value: parseScalar(header) });
-      entries.push(...parseFrontmatterLines(block));
+      entries2.push({ key, value: parseScalar(header) });
+      entries2.push(...parseFrontmatterLines(block));
       continue;
     }
     const plain = block.filter((entry) => !isComment(entry));
     if (plain.every((entry) => entry.trim() === "")) {
-      entries.push({ key, value: parseScalar(header) });
+      entries2.push({ key, value: parseScalar(header) });
       continue;
     }
-    entries.push({ key, value: foldLines(header ? [header, ...plain] : plain) });
+    entries2.push({ key, value: foldLines(header ? [header, ...plain] : plain) });
   }
-  return entries;
+  return entries2;
 }
 function parseSkillFrontmatter(content) {
   const errors = [];
@@ -1476,7 +2340,7 @@ var AGENT_FIELDS = [
 ];
 
 // ../../server/agent-definition-store.ts
-var log2 = createLogger("agent-definitions");
+var log3 = createLogger("agent-definitions");
 var STRING_OPTIONAL = ["model", "initialPrompt", "observer", "observerMessage", "criticalSystemReminder_EXPERIMENTAL"];
 var STRING_ARRAY_OPTIONAL = ["tools", "disallowedTools", "mcpServers", "skills"];
 var MEMORY_VALUES = ["user", "project", "local"];
@@ -1497,7 +2361,7 @@ function coerceStoredAgentDefinition(raw) {
   }
   const name = out.name;
   const strip = (field, why) => {
-    log2.warn(`agent "${name}": dropping invalid ${field} ${JSON.stringify(out[field])} \u2014 ${why}`);
+    log3.warn(`agent "${name}": dropping invalid ${field} ${JSON.stringify(out[field])} \u2014 ${why}`);
     delete out[field];
   };
   for (const s of STRING_OPTIONAL) {
@@ -1518,13 +2382,13 @@ function coerceStoredAgentDefinition(raw) {
   const pm = out.permissionMode;
   if (pm !== void 0 && !isAcceptedPermissionMode(pm)) {
     if (pm === LEGACY_INVALID_PERMISSION_MODE) {
-      log2.warn(
+      log3.warn(
         `agent "${name}": legacy permissionMode 'disabled' was never an SDK mode \u2014 disabling the agent (enabled: false) to preserve inert intent; re-enable and pick a real mode if you want it to run`
       );
       delete out.permissionMode;
       out.enabled = false;
     } else if (pm === LEGACY_PLAN_PERMISSION_MODE) {
-      log2.warn(
+      log3.warn(
         `agent "${name}": permissionMode 'plan' is no longer a permission mode \u2014 dropping it`
       );
       delete out.permissionMode;
@@ -1553,11 +2417,11 @@ function coerceStoredAgentDefinition(raw) {
 }
 
 // src/contributions.ts
-var log3 = createLogger("claude-plugin-contributions");
-var MANIFEST_FILE = join4(".claude-plugin", "plugin.json");
+var log4 = createLogger("claude-plugin-contributions");
+var MANIFEST_FILE = join5(".claude-plugin", "plugin.json");
 var COMMANDS_DIR = "commands";
 var AGENTS_DIR = "agents";
-var HOOKS_FILE = join4("hooks", "hooks.json");
+var HOOKS_FILE = join5("hooks", "hooks.json");
 var MCP_FILE = ".mcp.json";
 var SKILL_FILE = "SKILL.md";
 var MAX_SCAN_DEPTH = 8;
@@ -1566,7 +2430,7 @@ function message(err2) {
   return err2?.message ?? String(err2);
 }
 function report(errors, kind, detail) {
-  log3.warn(`plugin contribution ${kind}: ${detail}`);
+  log4.warn(`plugin contribution ${kind}: ${detail}`);
   errors.push({ kind, detail });
 }
 function sanitizeName(name) {
@@ -1575,11 +2439,11 @@ function sanitizeName(name) {
 function pathEntries(raw, field, dir, errors) {
   if (typeof raw === "string") return { declared: raw !== "", entries: raw ? [raw] : [] };
   if (Array.isArray(raw)) {
-    const entries = raw.filter((s) => typeof s === "string");
-    if (entries.length !== raw.length) {
+    const entries2 = raw.filter((s) => typeof s === "string");
+    if (entries2.length !== raw.length) {
       report(errors, "manifest", `${dir}: ${field} has non-string entries, ignored`);
     }
-    return { declared: true, entries };
+    return { declared: true, entries: entries2 };
   }
   if (raw !== void 0) {
     report(errors, "manifest", `${dir}: ${field} must be a string or string[], ignored`);
@@ -1605,7 +2469,7 @@ function optionalString2(value) {
 async function readPluginManifest(dir, errors) {
   let raw;
   try {
-    raw = await fs4.readFile(join4(dir, MANIFEST_FILE), "utf8");
+    raw = await fs4.readFile(join5(dir, MANIFEST_FILE), "utf8");
   } catch (err2) {
     if (err2.code === "ENOENT") return void 0;
     throw err2;
@@ -1650,7 +2514,7 @@ async function readPluginManifest(dir, errors) {
   };
 }
 function lexicalTarget(dir, raw, kind, errors) {
-  const target = resolve2(dir, raw);
+  const target = resolve3(dir, raw);
   const rel = relative(dir, target);
   if (rel === ".." || rel.startsWith(`..${sep2}`) || isAbsolute2(rel)) {
     report(errors, "traversal", `${kind} entry escapes the plugin dir, skipping: ${raw}`);
@@ -1700,16 +2564,16 @@ async function walkMarkdown(root, pluginReal, kind, errors, stopAtSkillDir) {
   const out = [];
   let capped = false;
   const walk = async (dir, segments, depth) => {
-    let entries;
+    let entries2;
     try {
-      entries = await fs4.readdir(dir, { withFileTypes: true });
+      entries2 = await fs4.readdir(dir, { withFileTypes: true });
     } catch (err2) {
       const code = err2.code;
       if (code === "ENOENT" || code === "ENOTDIR") return;
       report(errors, kind, `${dir}: ${message(err2)}`);
       return;
     }
-    const names = entries.map((e) => e.name).sort((a, b) => a.localeCompare(b));
+    const names = entries2.map((e) => e.name).sort((a, b) => a.localeCompare(b));
     if (stopAtSkillDir && depth > 0 && names.includes(SKILL_FILE)) return;
     for (const name of names) {
       if (out.length >= MAX_SCAN_FILES) {
@@ -1719,7 +2583,7 @@ async function walkMarkdown(root, pluginReal, kind, errors, stopAtSkillDir) {
         }
         return;
       }
-      const full = join4(dir, name);
+      const full = join5(dir, name);
       const real = await realInside(pluginReal, full, kind, errors);
       if (!real) continue;
       let stat;
@@ -1731,7 +2595,7 @@ async function walkMarkdown(root, pluginReal, kind, errors, stopAtSkillDir) {
       }
       if (stat.isFile()) {
         if (!name.endsWith(".md") || stopAtSkillDir && name === SKILL_FILE) continue;
-        out.push({ file: real, name: [...segments, sanitizeName(basename(name, ".md"))].join(":") });
+        out.push({ file: real, name: [...segments, sanitizeName(basename2(name, ".md"))].join(":") });
       } else if (stat.isDirectory()) {
         if (depth + 1 > MAX_SCAN_DEPTH) {
           report(errors, kind, `${full}: depth cap ${MAX_SCAN_DEPTH} reached, subtree omitted`);
@@ -1757,7 +2621,7 @@ async function manifestMarkdownFiles(raw, dir, pluginReal, kind, errors, stopAtS
     return [];
   }
   if (stat.isDirectory()) return walkMarkdown(real, pluginReal, kind, errors, stopAtSkillDir);
-  return [{ file: real, name: sanitizeName(basename(real, ".md")) }];
+  return [{ file: real, name: sanitizeName(basename2(real, ".md")) }];
 }
 function parseCommandDocument(content) {
   const normalized = content.replace(/^\uFEFF/, "");
@@ -1824,7 +2688,7 @@ async function scanCommands(dir, pluginReal, manifest, errors) {
       files.push(...await manifestMarkdownFiles(raw, dir, pluginReal, "commands", errors, true));
     }
   } else {
-    files.push(...await walkMarkdown(join4(dir, COMMANDS_DIR), pluginReal, "commands", errors, true));
+    files.push(...await walkMarkdown(join5(dir, COMMANDS_DIR), pluginReal, "commands", errors, true));
   }
   for (const { file, name } of files) {
     const cmd = await readCommandFile(file, name, {}, errors);
@@ -1961,7 +2825,7 @@ async function scanAgents(dir, pluginReal, manifest, errors) {
       files.push(...await manifestMarkdownFiles(raw, dir, pluginReal, "agents", errors, false));
     }
   } else {
-    files.push(...await walkMarkdown(join4(dir, AGENTS_DIR), pluginReal, "agents", errors, false));
+    files.push(...await walkMarkdown(join5(dir, AGENTS_DIR), pluginReal, "agents", errors, false));
   }
   const out = [];
   const claim = nameClaimer("agents", errors);
@@ -1990,7 +2854,7 @@ async function applyHooksDocument(file, declared, pluginReal, errors, target, se
   const doc = await readJsonDocument(real, "hooks", declared, errors);
   if (!doc) return;
   if (seen.has(real)) {
-    log3.debug(`plugin hooks file already loaded, skipping duplicate: ${file}`);
+    log4.debug(`plugin hooks file already loaded, skipping duplicate: ${file}`);
     return;
   }
   seen.add(real);
@@ -2004,7 +2868,7 @@ async function applyHooksDocument(file, declared, pluginReal, errors, target, se
 async function scanHooks(dir, pluginReal, manifest, errors) {
   const hooks = {};
   const seen = /* @__PURE__ */ new Set();
-  await applyHooksDocument(join4(dir, HOOKS_FILE), false, pluginReal, errors, hooks, seen);
+  await applyHooksDocument(join5(dir, HOOKS_FILE), false, pluginReal, errors, hooks, seen);
   for (const addition of manifest?.hooks ?? []) {
     if ("inline" in addition) {
       const value = validateHooks(addition.inline, `${dir}: manifest hooks`, errors);
@@ -2023,13 +2887,13 @@ function mergeMcpServers(target, raw, source, dir, errors) {
     return;
   }
   for (const [name, config] of Object.entries(raw)) {
-    if (Object.hasOwn(target, name)) log3.warn(`plugin ${dir}: MCP server ${name} redeclared by ${source}, the later declaration wins`);
+    if (Object.hasOwn(target, name)) log4.warn(`plugin ${dir}: MCP server ${name} redeclared by ${source}, the later declaration wins`);
     target[name] = config;
   }
 }
 async function scanMcpServers(dir, pluginReal, manifest, errors) {
   const servers = /* @__PURE__ */ Object.create(null);
-  const base = await realInside(pluginReal, join4(dir, MCP_FILE), "mcp", errors);
+  const base = await realInside(pluginReal, join5(dir, MCP_FILE), "mcp", errors);
   const baseDoc = base ? await readJsonDocument(base, "mcp", false, errors) : null;
   if (baseDoc) mergeMcpServers(servers, baseDoc.mcpServers, MCP_FILE, dir, errors);
   for (const addition of manifest?.mcpServers ?? []) {
@@ -2066,7 +2930,7 @@ async function scanClaudePlugin(entry) {
   try {
     manifest = await readPluginManifest(dir, errors);
   } catch (err2) {
-    report(errors, "manifest", `${join4(dir, MANIFEST_FILE)}: ${message(err2)}`);
+    report(errors, "manifest", `${join5(dir, MANIFEST_FILE)}: ${message(err2)}`);
   }
   const name = manifest?.name ?? entry.name;
   const commands = await collect("commands", [], errors, () => scanCommands(dir, pluginReal, manifest, errors));
@@ -2076,14 +2940,14 @@ async function scanClaudePlugin(entry) {
   return { key: entry.key, name, dir, commands, agents, hooks, mcpServers, errors };
 }
 async function listClaudePluginContributions(source, enabledPlugins) {
-  const entries = source.getEnabledPluginEntries(enabledPlugins);
+  const entries2 = source.getEnabledPluginEntries(enabledPlugins);
   const out = [];
-  for (const entry of entries) {
+  for (const entry of entries2) {
     try {
       out.push(await scanClaudePlugin(entry));
     } catch (err2) {
       const detail = message(err2);
-      log3.warn(`plugin ${entry.name} (${entry.dir}): contribution scan failed: ${detail}`);
+      log4.warn(`plugin ${entry.name} (${entry.dir}): contribution scan failed: ${detail}`);
       out.push({
         key: entry.key,
         name: entry.name,
@@ -2100,9 +2964,9 @@ async function listClaudePluginContributions(source, enabledPlugins) {
 }
 
 // src/skills.ts
-import { promises as fs5, realpathSync } from "node:fs";
-import { basename as basename2, dirname, isAbsolute as isAbsolute3, join as join5, relative as relative2, resolve as resolve3, sep as sep3 } from "node:path";
-var log4 = createLogger("claude-plugin-skills");
+import { promises as fs5, realpathSync as realpathSync2 } from "node:fs";
+import { basename as basename3, dirname as dirname2, isAbsolute as isAbsolute3, join as join6, relative as relative2, resolve as resolve4, sep as sep3 } from "node:path";
+var log5 = createLogger("claude-plugin-skills");
 var SKILL_FILE2 = "SKILL.md";
 var DEFAULT_SKILLS_DIR = "skills";
 var FRONTMATTER_NAME_ERROR = "frontmatter.name is not a valid skill name";
@@ -2112,12 +2976,12 @@ function sanitizeSkillName(name) {
 function singleDirSkillName(prefix, frontmatterName, dir) {
   const trimmed = frontmatterName?.trim() ?? "";
   const stripped = trimmed.startsWith(`${prefix}:`) ? trimmed.slice(prefix.length + 1) : trimmed;
-  return sanitizeSkillName(stripped || basename2(dir));
+  return sanitizeSkillName(stripped || basename3(dir));
 }
 async function readPluginManifest2(dir) {
   let raw;
   try {
-    raw = await fs5.readFile(join5(dir, ".claude-plugin", "plugin.json"), "utf8");
+    raw = await fs5.readFile(join6(dir, ".claude-plugin", "plugin.json"), "utf8");
   } catch (err2) {
     if (err2.code === "ENOENT") return void 0;
     throw err2;
@@ -2129,14 +2993,14 @@ async function readPluginManifest2(dir) {
     return { name, skillsDeclared: rawSkills !== "", skillEntries: rawSkills ? [rawSkills] : [] };
   }
   if (Array.isArray(rawSkills)) {
-    const entries = rawSkills.filter((s) => typeof s === "string");
-    if (entries.length !== rawSkills.length) {
-      log4.warn(`plugin manifest ${dir}: non-string skills entries ignored`);
+    const entries2 = rawSkills.filter((s) => typeof s === "string");
+    if (entries2.length !== rawSkills.length) {
+      log5.warn(`plugin manifest ${dir}: non-string skills entries ignored`);
     }
-    return { name, skillsDeclared: true, skillEntries: entries };
+    return { name, skillsDeclared: true, skillEntries: entries2 };
   }
   if (rawSkills !== void 0) {
-    log4.warn(`plugin manifest ${dir}: skills field must be a string or string[], ignored`);
+    log5.warn(`plugin manifest ${dir}: skills field must be a string or string[], ignored`);
   }
   return { name, skillsDeclared: false, skillEntries: [] };
 }
@@ -2160,37 +3024,37 @@ async function readPluginSkill(file, pluginDir, prefix, seen, deriveName) {
     stat = await fs5.stat(file);
   } catch (err2) {
     if (err2.code !== "ENOENT") {
-      log4.warn(`plugin skill stat failed ${file}: ${err2.message ?? err2}`);
+      log5.warn(`plugin skill stat failed ${file}: ${err2.message ?? err2}`);
     }
     return null;
   }
   if (!stat.isFile()) return null;
   if (stat.size > MAX_SKILL_BYTES) {
-    log4.warn(`plugin skill over ${MAX_SKILL_BYTES} bytes, omitting: ${file}`);
+    log5.warn(`plugin skill over ${MAX_SKILL_BYTES} bytes, omitting: ${file}`);
     return null;
   }
   let key;
   try {
-    key = realpathSync(file);
+    key = realpathSync2(file);
   } catch (err2) {
-    log4.warn(`plugin skill realpath failed, keeping without dedup ${file}: ${err2.message ?? err2}`);
+    log5.warn(`plugin skill realpath failed, keeping without dedup ${file}: ${err2.message ?? err2}`);
     key = file;
   }
   if (seen.has(key)) {
-    log4.debug(`skipping duplicate plugin skill (realpath already loaded): ${file}`);
+    log5.debug(`skipping duplicate plugin skill (realpath already loaded): ${file}`);
     return null;
   }
   let content;
   try {
     content = await fs5.readFile(file, "utf8");
   } catch (err2) {
-    log4.warn(`plugin skill read failed, omitting ${file}: ${err2.message ?? err2}`);
+    log5.warn(`plugin skill read failed, omitting ${file}: ${err2.message ?? err2}`);
     return null;
   }
   seen.add(key);
   const parsed = parseSkillFrontmatter(content);
   const errors = parsed.errors.filter((e) => e !== FRONTMATTER_NAME_ERROR);
-  const skillName = deriveName(parsed.name, dirname(file));
+  const skillName = deriveName(parsed.name, dirname2(file));
   return {
     scope: "plugin",
     name: `${prefix}:${skillName}`,
@@ -2209,29 +3073,29 @@ async function readPluginSkill(file, pluginDir, prefix, seen, deriveName) {
   };
 }
 async function scanSkillsRoot(root, pluginDir, prefix, seen) {
-  let entries;
+  let entries2;
   try {
-    entries = await fs5.readdir(root, { withFileTypes: true });
+    entries2 = await fs5.readdir(root, { withFileTypes: true });
   } catch (err2) {
-    log4.warn(`plugin skills root readdir failed, omitting ${root}: ${err2.message ?? err2}`);
+    log5.warn(`plugin skills root readdir failed, omitting ${root}: ${err2.message ?? err2}`);
     return [];
   }
-  const dirs = entries.filter((e) => e.isDirectory() || e.isSymbolicLink()).sort((a, b) => a.name.localeCompare(b.name));
+  const dirs = entries2.filter((e) => e.isDirectory() || e.isSymbolicLink()).sort((a, b) => a.name.localeCompare(b.name));
   const out = [];
   for (const entry of dirs) {
     const record = await readPluginSkill(
-      join5(root, entry.name, SKILL_FILE2),
+      join6(root, entry.name, SKILL_FILE2),
       pluginDir,
       prefix,
       seen,
-      (_frontmatterName, dir) => sanitizeSkillName(basename2(dir))
+      (_frontmatterName, dir) => sanitizeSkillName(basename3(dir))
     );
     if (record) out.push(record);
   }
   return out;
 }
 async function scanManifestEntry(target, pluginDir, prefix, seen) {
-  const direct = join5(target, SKILL_FILE2);
+  const direct = join6(target, SKILL_FILE2);
   if (await isFile(direct)) {
     const record = await readPluginSkill(direct, pluginDir, prefix, seen, (fmName, dir) => singleDirSkillName(prefix, fmName, dir));
     return record ? [record] : [];
@@ -2243,17 +3107,17 @@ async function scanPlugin(entry, seen) {
   const manifest = await readPluginManifest2(dir);
   const prefix = manifest?.name ?? entry.name;
   const isRoot = dir === entry.cloneDir;
-  const defaultRoot = resolve3(dir, DEFAULT_SKILLS_DIR);
+  const defaultRoot = resolve4(dir, DEFAULT_SKILLS_DIR);
   const resolvedEntries = [];
   for (const raw of manifest?.skillEntries ?? []) {
-    const target = resolve3(dir, raw);
+    const target = resolve4(dir, raw);
     const rel = relative2(dir, target);
     if (rel === ".." || rel.startsWith(`..${sep3}`) || isAbsolute3(rel)) {
-      log4.warn(`plugin ${prefix}: manifest skills entry escapes the plugin dir, skipping: ${raw}`);
+      log5.warn(`plugin ${prefix}: manifest skills entry escapes the plugin dir, skipping: ${raw}`);
       continue;
     }
     if (target === defaultRoot) continue;
-    if (isRoot && target === resolve3(dir)) continue;
+    if (isRoot && target === resolve4(dir)) continue;
     resolvedEntries.push(target);
   }
   const out = [];
@@ -2264,9 +3128,9 @@ async function scanPlugin(entry, seen) {
   for (const target of resolvedEntries) {
     out.push(...await scanManifestEntry(target, dir, prefix, seen));
   }
-  if (!isRoot && !defaultExists && !manifest?.skillsDeclared && await isFile(join5(dir, SKILL_FILE2))) {
+  if (!isRoot && !defaultExists && !manifest?.skillsDeclared && await isFile(join6(dir, SKILL_FILE2))) {
     const record = await readPluginSkill(
-      join5(dir, SKILL_FILE2),
+      join6(dir, SKILL_FILE2),
       dir,
       prefix,
       seen,
@@ -2277,14 +3141,14 @@ async function scanPlugin(entry, seen) {
   return out;
 }
 async function listClaudePluginSkills(mpStore, enabledPlugins) {
-  const entries = mpStore.getEnabledPluginEntries(enabledPlugins);
+  const entries2 = mpStore.getEnabledPluginEntries(enabledPlugins);
   const out = [];
   const seen = /* @__PURE__ */ new Set();
-  for (const entry of entries) {
+  for (const entry of entries2) {
     try {
       out.push(...await scanPlugin(entry, seen));
     } catch (err2) {
-      log4.warn(`plugin ${entry.name} (${entry.dir}): skill scan failed, omitting: ${err2.message ?? err2}`);
+      log5.warn(`plugin ${entry.name} (${entry.dir}): skill scan failed, omitting: ${err2.message ?? err2}`);
     }
   }
   return out;
@@ -2301,7 +3165,7 @@ async function mcpServerNames(dir) {
   if (hit !== void 0 && now - hit.at < MCP_NAMES_CACHE_TTL_MS) return hit.names;
   let names = [];
   try {
-    const raw = await fs6.readFile(join6(dir, ".mcp.json"), "utf8");
+    const raw = await fs6.readFile(join7(dir, ".mcp.json"), "utf8");
     const parsed = JSON.parse(raw);
     const servers = parsed?.mcpServers;
     if (servers !== null && typeof servers === "object" && !Array.isArray(servers)) {
@@ -2354,9 +3218,9 @@ function createClaudeMarketplaceSource(store2, entry, pluginId) {
 }
 
 // src/ops.ts
-import { mkdir, rm as rm2 } from "node:fs/promises";
+import { mkdir as mkdir2, rm as rm2 } from "node:fs/promises";
 import { existsSync as existsSync3 } from "node:fs";
-import { dirname as dirname2, join as join7 } from "node:path";
+import { dirname as dirname4, join as join9 } from "node:path";
 
 // ../../server/git-clone.ts
 import { execFile as execFile2 } from "node:child_process";
@@ -2379,7 +3243,7 @@ var HttpError = class extends Error {
 // ../../server/git.ts
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-var log5 = createLogger("git");
+var log6 = createLogger("git");
 var execFileAsync = promisify(execFile);
 var GIT_ERROR_CAP = 500;
 var ANSI_SGR_RE = new RegExp(String.fromCharCode(27, 91) + "[0-9;]*m", "g");
@@ -2408,7 +3272,7 @@ function snapUpToCodepoint(buf, offset) {
 }
 
 // ../../server/git-clone.ts
-var log6 = createLogger("git-clone");
+var log7 = createLogger("git-clone");
 var execFileAsync2 = promisify2(execFile2);
 var CLONE_TIMEOUT_MS = 5 * 60 * 1e3;
 var FULL_CLONE_TIMEOUT_MS = 10 * 60 * 1e3;
@@ -2443,13 +3307,13 @@ async function runGitOutside(args, cwd, timeoutMs = PULL_TIMEOUT_MS) {
       windowsHide: true,
       env: { ...process.env, ...NON_INTERACTIVE_ENV }
     });
-    log6.debug(`git ${args[0]} ok in ${Date.now() - start}ms`);
+    log7.debug(`git ${args[0]} ok in ${Date.now() - start}ms`);
     return stdout;
   } catch (err2) {
     const elapsed = Date.now() - start;
     const e = err2;
     if (e.code === "ENOENT") {
-      log6.error("git executable not found in PATH");
+      log7.error("git executable not found in PATH");
       throw new HttpError(503, "git executable not found in PATH");
     }
     if (e.code === "ENOBUFS" || e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
@@ -2457,15 +3321,15 @@ async function runGitOutside(args, cwd, timeoutMs = PULL_TIMEOUT_MS) {
       throw new HttpError(500, `git output exceeded maxBuffer: ${partial}`);
     }
     if (e.killed) {
-      log6.error(`git ${args[0]} timed out after ${elapsed}ms`);
+      log7.error(`git ${args[0]} timed out after ${elapsed}ms`);
       throw new HttpError(504, "git command timed out");
     }
     if (typeof e.code === "number") {
       const detail = trimGitErrorOutput((e.stderr || e.message || "").trim());
-      log6.error(`git ${args[0]} exit=${e.code} elapsed=${elapsed}ms: ${detail.slice(0, LOG_PREVIEW_CAP)}`);
+      log7.error(`git ${args[0]} exit=${e.code} elapsed=${elapsed}ms: ${detail.slice(0, LOG_PREVIEW_CAP)}`);
       throw new HttpError(500, `git failed (exit ${e.code}): ${detail}`);
     }
-    log6.error(`git ${args[0]} failed elapsed=${elapsed}ms: ${e.message}`);
+    log7.error(`git ${args[0]} failed elapsed=${elapsed}ms: ${e.message}`);
     throw new HttpError(500, `git failed: ${e.message}`);
   }
 }
@@ -2479,7 +3343,7 @@ async function gitClone(url, dest, opts = {}) {
     args.push("--branch", opts.ref);
   }
   args.push("--", url, dest);
-  log6.info(`clone url=${url} ref=${opts.ref ?? "(default)"} dest=${dest}`);
+  log7.info(`clone url=${url} ref=${opts.ref ?? "(default)"} dest=${dest}`);
   await runGitOutside(args, void 0, CLONE_TIMEOUT_MS);
 }
 async function gitCloneAtSha(url, dest, opts) {
@@ -2487,13 +3351,13 @@ async function gitCloneAtSha(url, dest, opts) {
   if (typeof opts.sha !== "string" || !/^[0-9a-f]{7,40}$/i.test(opts.sha)) {
     throw new HttpError(400, "invalid sha");
   }
-  log6.info(`cloneAtSha url=${url} sha=${opts.sha} ref=${opts.ref ?? "(none)"}`);
+  log7.info(`cloneAtSha url=${url} sha=${opts.sha} ref=${opts.ref ?? "(none)"}`);
   await runGitOutside(["clone", "--no-checkout", "--", url, dest], void 0, FULL_CLONE_TIMEOUT_MS);
   try {
     await runGitOutside(["-C", dest, "checkout", opts.sha], void 0, CLONE_TIMEOUT_MS);
   } catch (err2) {
     if (opts.ref && typeof opts.ref === "string" && !opts.ref.includes("\0") && opts.ref.length <= 256) {
-      log6.warn(`cloneAtSha checkout failed, retrying with ref=${opts.ref}`);
+      log7.warn(`cloneAtSha checkout failed, retrying with ref=${opts.ref}`);
       await runGitOutside(["-C", dest, "fetch", "origin", opts.ref], void 0, FULL_CLONE_TIMEOUT_MS);
       await runGitOutside(["-C", dest, "checkout", opts.sha], void 0, CLONE_TIMEOUT_MS);
     } else {
@@ -2512,7 +3376,7 @@ async function gitBranchName(cwd) {
     const out = await runGitOutside(["branch", "--show-current"], cwd);
     return out.trim();
   } catch (err2) {
-    log6.warn(`branch resolve failed for ${cwd}: ${err2.message}`);
+    log7.warn(`branch resolve failed for ${cwd}: ${err2.message}`);
     return "";
   }
 }
@@ -2546,8 +3410,49 @@ async function gitLsRemoteHead(url, ref) {
   return sha;
 }
 
+// src/locks.ts
+import { mkdir } from "node:fs/promises";
+import { dirname as dirname3, join as join8 } from "node:path";
+var WAIT_MS = 12e4;
+var RETRY_MS = 25;
+var localQueues = /* @__PURE__ */ new Map();
+function marketplaceOpsLockPath(stateDir) {
+  return join8(stateDir, "marketplace-locks", "ops.lock");
+}
+async function withMarketplaceOpsLock(stateDir, operation) {
+  const lockPath = marketplaceOpsLockPath(stateDir);
+  await mkdir(dirname3(lockPath), { recursive: true });
+  const previous = localQueues.get(lockPath) ?? Promise.resolve();
+  let releaseLocal;
+  const gate = new Promise((resolve5) => {
+    releaseLocal = resolve5;
+  });
+  localQueues.set(lockPath, previous.then(() => gate));
+  await previous;
+  let lease = null;
+  const deadline = Date.now() + WAIT_MS;
+  try {
+    for (; ; ) {
+      try {
+        lease = acquireFileWriteLease(
+          lockPath,
+          (detail) => new Error(`marketplace operations are locked (${detail})`)
+        );
+        break;
+      } catch (err2) {
+        if (Date.now() >= deadline) throw err2;
+        await new Promise((resolve5) => setTimeout(resolve5, RETRY_MS));
+      }
+    }
+    return await operation();
+  } finally {
+    lease?.release();
+    releaseLocal();
+  }
+}
+
 // src/ops.ts
-var log7 = createLogger("mp-ops");
+var log8 = createLogger("mp-ops");
 function assertSafeName(name, label) {
   if (typeof name !== "string" || !/^[a-zA-Z0-9._-]+$/.test(name) || name.startsWith(".")) {
     throw new HttpError(400, `invalid ${label}: "${name}" \u2014 must match [a-zA-Z0-9._-] and not start with a dot`);
@@ -2597,50 +3502,56 @@ function listMarketplacePlugins(store2, id) {
   return plugins;
 }
 async function checkMarketplaceUpdates(store2) {
-  const entries = store2.list();
+  const entries2 = store2.list();
   const settled = await Promise.allSettled(
-    entries.map(async (e) => {
+    entries2.map(async (e) => {
       const remoteSha = await gitLsRemoteHead(e.source.url, e.source.ref);
       return { id: e.id, hasUpdate: remoteSha !== e.lastSha, remoteSha };
     })
   );
   return settled.map((r, i) => {
-    const id = entries[i].id;
+    const id = entries2[i].id;
     if (r.status === "fulfilled") return r.value;
     const reason = r.reason;
     const msg = reason instanceof HttpError ? reason.message : reason instanceof Error ? reason.message : String(reason);
-    log7.warn(`check-updates failed for ${id}: ${msg.slice(0, LOG_PREVIEW_CAP)}`);
+    log8.warn(`check-updates failed for ${id}: ${msg.slice(0, LOG_PREVIEW_CAP)}`);
     return { id, hasUpdate: false, error: msg.slice(0, ERROR_DETAIL_CAP) };
   });
 }
 async function setMarketplacePluginEnabled(store2, id, plugin, enabled) {
   assertSafeName(id, "marketplace id");
   assertSafeName(plugin, "plugin name");
-  const entry = store2.get(id);
-  if (!entry) throw new HttpError(404, `marketplace ${id} not found`);
-  const pluginEntry = entry.manifest.plugins.find((p) => p.name === plugin);
-  if (!pluginEntry) {
-    throw new HttpError(404, `plugin ${plugin} not in marketplace ${id}`);
-  }
-  if (enabled && pluginEntry.source?.kind === "git-subdir") {
-    await ensureExternalClone(store2, pluginEntry.source);
-  }
-  store2.setEnabled(plugin, id, enabled);
-  await store2.flush();
-  if (!enabled && pluginEntry.source?.kind === "git-subdir") {
-    await store2.pruneExternalClones();
-  }
-  return toPluginListItem(pluginEntry, enabled);
+  return withMarketplaceOpsLock(store2.getDir(), async () => {
+    await store2.syncFromDisk();
+    const entry = store2.get(id);
+    if (!entry) throw new HttpError(404, `marketplace ${id} not found`);
+    const pluginEntry = entry.manifest.plugins.find((p) => p.name === plugin);
+    if (!pluginEntry) {
+      throw new HttpError(404, `plugin ${plugin} not in marketplace ${id}`);
+    }
+    if (enabled && pluginEntry.source?.kind === "git-subdir") {
+      await ensureExternalCloneInternal(store2, pluginEntry.source);
+    }
+    store2.setEnabled(plugin, id, enabled);
+    await store2.flush();
+    if (!enabled && pluginEntry.source?.kind === "git-subdir") {
+      await store2.pruneExternalClones();
+    }
+    return toPluginListItem(pluginEntry, enabled);
+  });
 }
 async function removeMarketplace(store2, id) {
   assertSafeName(id, "marketplace id");
-  if (!store2.has(id)) throw new HttpError(404, `marketplace ${id} not found`);
-  await store2.removeEntry(id);
+  return withMarketplaceOpsLock(store2.getDir(), async () => {
+    await store2.syncFromDisk();
+    if (!store2.has(id)) throw new HttpError(404, `marketplace ${id} not found`);
+    await store2.removeEntry(id);
+  });
 }
-async function ensureExternalClone(store2, src) {
+async function ensureExternalCloneInternal(store2, src) {
   const cloneDir = store2.externalCloneDir(src.url, src.sha);
   if (existsSync3(cloneDir)) {
-    if (existsSync3(join7(cloneDir, ".git"))) {
+    if (existsSync3(join9(cloneDir, ".git"))) {
       try {
         const head = await gitGetHeadSha(cloneDir);
         if (head === src.sha || head.startsWith(src.sha)) return;
@@ -2650,7 +3561,7 @@ async function ensureExternalClone(store2, src) {
     await rm2(cloneDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {
     });
   }
-  await mkdir(dirname2(cloneDir), { recursive: true });
+  await mkdir2(dirname4(cloneDir), { recursive: true });
   try {
     await gitCloneAtSha(src.url, cloneDir, { sha: src.sha, ref: src.ref });
   } catch (err2) {
@@ -2662,66 +3573,72 @@ async function ensureExternalClone(store2, src) {
 async function addMarketplaceByUrl(store2, opts) {
   const { url, ref } = opts;
   assertHttpsUrl(url);
-  const id = store2.generateId(url);
-  const cloneDir = store2.cloneDirFor(id);
-  await mkdir(dirname2(cloneDir), { recursive: true });
-  await gitClone(url, cloneDir, { ref });
-  let parseResult;
-  try {
-    parseResult = await parseRepoManifest(cloneDir);
-  } catch (err2) {
+  return withMarketplaceOpsLock(store2.getDir(), async () => {
+    await store2.syncFromDisk();
+    const id = store2.generateId(url);
+    const cloneDir = store2.cloneDirFor(id);
+    await mkdir2(dirname4(cloneDir), { recursive: true });
+    await gitClone(url, cloneDir, { ref });
+    let parseResult;
     try {
-      await rm2(cloneDir, { recursive: true, force: true });
-    } catch {
+      parseResult = await parseRepoManifest(cloneDir);
+    } catch (err2) {
+      try {
+        await rm2(cloneDir, { recursive: true, force: true });
+      } catch {
+      }
+      throw new HttpError(400, `plugin source parse failed: ${err2.message}`);
     }
-    throw new HttpError(400, `plugin source parse failed: ${err2.message}`);
-  }
-  const sha = await gitGetHeadSha(cloneDir);
-  const branch = await gitBranchName(cloneDir) || ref || void 0;
-  const now = Date.now();
-  const entry = {
-    id,
-    displayName: parseResult.manifest.name || id,
-    source: { type: "https", url, ref },
-    cloneDir,
-    addedAt: now,
-    lastRefreshedAt: now,
-    lastSha: sha,
-    branch,
-    manifest: parseResult.manifest
-  };
-  store2.upsert(entry);
-  await store2.flush();
-  return { entry, warnings: parseResult.warnings };
+    const sha = await gitGetHeadSha(cloneDir);
+    const branch = await gitBranchName(cloneDir) || ref || void 0;
+    const now = Date.now();
+    const entry = {
+      id,
+      displayName: parseResult.manifest.name || id,
+      source: { type: "https", url, ref },
+      cloneDir,
+      addedAt: now,
+      lastRefreshedAt: now,
+      lastSha: sha,
+      branch,
+      manifest: parseResult.manifest
+    };
+    store2.upsert(entry);
+    await store2.flush();
+    return { entry, warnings: parseResult.warnings };
+  });
 }
 async function refreshMarketplace(store2, id) {
   assertSafeName(id, "marketplace id");
-  const entry = store2.get(id);
-  if (!entry) throw new HttpError(404, `marketplace ${id} not found`);
-  const { newSha, updated } = await gitPull(entry.cloneDir);
-  const parseResult = await parseRepoManifest(entry.cloneDir);
-  const next = {
-    ...entry,
-    lastRefreshedAt: Date.now(),
-    lastSha: newSha,
-    manifest: parseResult.manifest,
-    displayName: parseResult.manifest.name || entry.displayName,
-    branch: await gitBranchName(entry.cloneDir) || entry.source.ref || void 0
-  };
-  store2.upsert(next);
-  await store2.flush();
-  const enabledMap = store2.enabledMapFor(id);
-  for (const p of next.manifest.plugins) {
-    if (p.source?.kind === "git-subdir" && enabledMap[p.name] === true) {
-      try {
-        await ensureExternalClone(store2, p.source);
-      } catch (err2) {
-        log7.warn(`refresh re-clone failed for ${p.name}@${id}: ${err2.message}`);
+  return withMarketplaceOpsLock(store2.getDir(), async () => {
+    await store2.syncFromDisk();
+    const entry = store2.get(id);
+    if (!entry) throw new HttpError(404, `marketplace ${id} not found`);
+    const { newSha, updated } = await gitPull(entry.cloneDir);
+    const parseResult = await parseRepoManifest(entry.cloneDir);
+    const next = {
+      ...entry,
+      lastRefreshedAt: Date.now(),
+      lastSha: newSha,
+      manifest: parseResult.manifest,
+      displayName: parseResult.manifest.name || entry.displayName,
+      branch: await gitBranchName(entry.cloneDir) || entry.source.ref || void 0
+    };
+    store2.upsert(next);
+    await store2.flush();
+    const enabledMap = store2.enabledMapFor(id);
+    for (const p of next.manifest.plugins) {
+      if (p.source?.kind === "git-subdir" && enabledMap[p.name] === true) {
+        try {
+          await ensureExternalCloneInternal(store2, p.source);
+        } catch (err2) {
+          log8.warn(`refresh re-clone failed for ${p.name}@${id}: ${err2.message}`);
+        }
       }
     }
-  }
-  await store2.pruneExternalClones();
-  return { entry: next, updated, warnings: parseResult.warnings };
+    await store2.pruneExternalClones();
+    return { entry: next, updated, warnings: parseResult.warnings };
+  });
 }
 
 // src/tools.ts
@@ -2803,6 +3720,8 @@ function buildMarketplaceTools(host, api) {
 }
 
 // src/service.ts
+var log9 = createLogger("claude-plugins");
+var SYNC_INTERVAL_MS = 2e3;
 var ctx;
 var store;
 var sourceLeases = /* @__PURE__ */ new Map();
@@ -2859,11 +3778,42 @@ async function loadStore() {
   store = new MpStore({ stateDir: ctx.paths.stateDir });
   await store.load();
 }
+var syncTimer = null;
+function stopSync() {
+  if (syncTimer) {
+    clearInterval(syncTimer);
+    syncTimer = null;
+  }
+}
+async function syncFromDisk() {
+  const diff = await store.syncFromDisk();
+  const enabledChanged = await store.syncEnabledFromDisk();
+  const changed = /* @__PURE__ */ new Set([
+    ...diff.created.map((entry) => entry.id),
+    ...diff.updated.map((update) => update.next.id),
+    ...diff.removed
+  ]);
+  if (changed.size > 0) {
+    for (const [key, lease] of Array.from(sourceLeases)) {
+      const at = key.lastIndexOf("@");
+      if (at > 0 && changed.has(key.slice(at + 1))) {
+        lease.dispose();
+        sourceLeases.delete(key);
+      }
+    }
+  }
+  if (changed.size > 0 || enabledChanged) syncSources();
+}
 var service_default = {
   async activate(context) {
     ctx = context;
     await loadStore();
     syncSources();
+    stopSync();
+    syncTimer = setInterval(() => {
+      void syncFromDisk().catch((err2) => log9.warn(`marketplace sync failed: ${err2.message}`));
+    }, SYNC_INTERVAL_MS);
+    syncTimer.unref?.();
     ctx.tools.register(MARKETPLACE_TOOLS_SERVER_NAME, {
       tools: buildMarketplaceTools({
         list: () => listMarketplaces(store),
@@ -2924,12 +3874,13 @@ var service_default = {
     }));
     ctx.commands.register("reset", command(async () => {
       disposeSources();
-      await store.clearAll();
+      await withMarketplaceOpsLock(store.getDir(), () => store.clearAll());
       syncSources();
       return { ok: true };
     }));
   },
   deactivate() {
+    stopSync();
     disposeSources();
   }
 };

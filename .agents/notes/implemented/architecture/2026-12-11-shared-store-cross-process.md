@@ -51,7 +51,9 @@ the session implementation. `JsonFileStore` gains an opt-in
   (`UploadStore`'s digest index).
 
 Enabled stores: `SessionStore`, `McpConfigStore`, `SnippetStore`,
-`AgentDefinitionStore`, `UploadStore`. The default remains the old
+`AgentDefinitionStore`, `UploadStore`, and the bundled Claude plugin's
+`MpStore` (`marketplaces.json`; it also merges the `enabledPlugins` side map
+and locks its clone operations separately). The default remains the old
 single-writer path for any store not opted in.
 
 ### Config lock

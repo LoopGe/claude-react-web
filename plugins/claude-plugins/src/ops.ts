@@ -25,6 +25,7 @@ import {
 import { HttpError } from '../../../server/errors.js'
 import { createLogger } from '../../../server/log.js'
 import { LOG_PREVIEW_CAP, ERROR_DETAIL_CAP } from '../../../server/constants.js'
+import { withMarketplaceOpsLock } from './locks.js'
 
 const log = createLogger('mp-ops')
 
@@ -179,36 +180,39 @@ export async function setMarketplacePluginEnabled(
 ): Promise<PluginListItem> {
   assertSafeName(id, 'marketplace id')
   assertSafeName(plugin, 'plugin name')
-  const entry = store.get(id)
-  if (!entry) throw new HttpError(404, `marketplace ${id} not found`)
-  const pluginEntry = entry.manifest.plugins.find((p) => p.name === plugin)
-  if (!pluginEntry) {
-    throw new HttpError(404, `plugin ${plugin} not in marketplace ${id}`)
-  }
+  return withMarketplaceOpsLock(store.getDir(), async () => {
+    await store.syncFromDisk()
+    const entry = store.get(id)
+    if (!entry) throw new HttpError(404, `marketplace ${id} not found`)
+    const pluginEntry = entry.manifest.plugins.find((p) => p.name === plugin)
+    if (!pluginEntry) {
+      throw new HttpError(404, `plugin ${plugin} not in marketplace ${id}`)
+    }
 
-  // For git-subdir plugins, enabling IS installing: the plugin's files live in
-  // a SEPARATE repo that hasn't been cloned yet. Clone + checkout the pinned
-  // sha BEFORE persisting the enable flag, so a successful toggle always
-  // corresponds to an on-disk plugin. Clone failure aborts the toggle (the
-  // HttpError propagates; nothing is enabled).
-  if (enabled && pluginEntry.source?.kind === 'git-subdir') {
-    await ensureExternalClone(store, pluginEntry.source)
-  }
+    // For git-subdir plugins, enabling IS installing: the plugin's files live in
+    // a SEPARATE repo that hasn't been cloned yet. Clone + checkout the pinned
+    // sha BEFORE persisting the enable flag, so a successful toggle always
+    // corresponds to an on-disk plugin. Clone failure aborts the toggle (the
+    // HttpError propagates; nothing is enabled).
+    if (enabled && pluginEntry.source?.kind === 'git-subdir') {
+      await ensureExternalCloneInternal(store, pluginEntry.source)
+    }
 
-  // Persist FIRST so a server restart mid-toggle leaves the store in a
-  // coherent state. The plugin service registers/disposes the matching
-  // contribution source after this returns; the registry fans the change out
-  // to live sessions.
-  store.setEnabled(plugin, id, enabled)
-  await store.flush()
+    // Persist FIRST so a server restart mid-toggle leaves the store in a
+    // coherent state. The plugin service registers/disposes the matching
+    // contribution source after this returns; the registry fans the change out
+    // to live sessions.
+    store.setEnabled(plugin, id, enabled)
+    await store.flush()
 
-  // Disabling a git-subdir plugin may free its (full, no-depth) external
-  // clone. GC it if nothing else still references that (url, sha).
-  if (!enabled && pluginEntry.source?.kind === 'git-subdir') {
-    await store.pruneExternalClones()
-  }
+    // Disabling a git-subdir plugin may free its (full, no-depth) external
+    // clone. GC it if nothing else still references that (url, sha).
+    if (!enabled && pluginEntry.source?.kind === 'git-subdir') {
+      await store.pruneExternalClones()
+    }
 
-  return toPluginListItem(pluginEntry, enabled)
+    return toPluginListItem(pluginEntry, enabled)
+  })
 }
 
 /** Hard-remove one marketplace: drop the entry (index, scoped enabled flags,
@@ -218,8 +222,11 @@ export async function setMarketplacePluginEnabled(
  *  input), not here. */
 export async function removeMarketplace(store: MpStore, id: string): Promise<void> {
   assertSafeName(id, 'marketplace id')
-  if (!store.has(id)) throw new HttpError(404, `marketplace ${id} not found`)
-  await store.removeEntry(id)
+  return withMarketplaceOpsLock(store.getDir(), async () => {
+    await store.syncFromDisk()
+    if (!store.has(id)) throw new HttpError(404, `marketplace ${id} not found`)
+    await store.removeEntry(id)
+  })
 }
 
 /** Ensure the external repo backing a git-subdir plugin is cloned and checked
@@ -230,6 +237,10 @@ export async function removeMarketplace(store: MpStore, id: string): Promise<voi
  *  On failure the partial clone is removed and the error propagates so the
  *  caller leaves the plugin disabled. */
 export async function ensureExternalClone(store: MpStore, src: GitSubdirSource): Promise<void> {
+  return withMarketplaceOpsLock(store.getDir(), () => ensureExternalCloneInternal(store, src))
+}
+
+async function ensureExternalCloneInternal(store: MpStore, src: GitSubdirSource): Promise<void> {
   const cloneDir = store.externalCloneDir(src.url, src.sha)
   if (existsSync(cloneDir)) {
     // A complete clone at the right sha → reuse. Anything else (wrong sha, or a
@@ -268,34 +279,39 @@ export async function addMarketplaceByUrl(
 ): Promise<AddMarketplaceResult> {
   const { url, ref } = opts
   assertHttpsUrl(url)
-  const id = store.generateId(url)
-  const cloneDir = store.cloneDirFor(id)
-  await mkdir(dirname(cloneDir), { recursive: true })
-  await gitClone(url, cloneDir, { ref })
-  let parseResult
-  try {
-    parseResult = await parseRepoManifest(cloneDir)
-  } catch (err) {
-    try { await rm(cloneDir, { recursive: true, force: true }) } catch { /* best-effort */ }
-    throw new HttpError(400, `plugin source parse failed: ${(err as Error).message}`)
-  }
-  const sha = await gitGetHeadSha(cloneDir)
-  const branch = (await gitBranchName(cloneDir)) || ref || undefined
-  const now = Date.now()
-  const entry: MpEntry = {
-    id,
-    displayName: parseResult.manifest.name || id,
-    source: { type: 'https', url, ref },
-    cloneDir,
-    addedAt: now,
-    lastRefreshedAt: now,
-    lastSha: sha,
-    branch,
-    manifest: parseResult.manifest,
-  }
-  store.upsert(entry)
-  await store.flush()
-  return { entry, warnings: parseResult.warnings }
+  return withMarketplaceOpsLock(store.getDir(), async () => {
+    // Adopt the other host's entries first so id generation cannot hand out
+    // a slug (and clone dir) it already used.
+    await store.syncFromDisk()
+    const id = store.generateId(url)
+    const cloneDir = store.cloneDirFor(id)
+    await mkdir(dirname(cloneDir), { recursive: true })
+    await gitClone(url, cloneDir, { ref })
+    let parseResult
+    try {
+      parseResult = await parseRepoManifest(cloneDir)
+    } catch (err) {
+      try { await rm(cloneDir, { recursive: true, force: true }) } catch { /* best-effort */ }
+      throw new HttpError(400, `plugin source parse failed: ${(err as Error).message}`)
+    }
+    const sha = await gitGetHeadSha(cloneDir)
+    const branch = (await gitBranchName(cloneDir)) || ref || undefined
+    const now = Date.now()
+    const entry: MpEntry = {
+      id,
+      displayName: parseResult.manifest.name || id,
+      source: { type: 'https', url, ref },
+      cloneDir,
+      addedAt: now,
+      lastRefreshedAt: now,
+      lastSha: sha,
+      branch,
+      manifest: parseResult.manifest,
+    }
+    store.upsert(entry)
+    await store.flush()
+    return { entry, warnings: parseResult.warnings }
+  })
 }
 
 export interface RefreshMarketplaceResult {
@@ -309,30 +325,33 @@ export interface RefreshMarketplaceResult {
  *  re-registers the affected sources afterward. */
 export async function refreshMarketplace(store: MpStore, id: string): Promise<RefreshMarketplaceResult> {
   assertSafeName(id, 'marketplace id')
-  const entry = store.get(id)
-  if (!entry) throw new HttpError(404, `marketplace ${id} not found`)
-  const { newSha, updated } = await gitPull(entry.cloneDir)
-  const parseResult = await parseRepoManifest(entry.cloneDir)
-  const next: MpEntry = {
-    ...entry,
-    lastRefreshedAt: Date.now(),
-    lastSha: newSha,
-    manifest: parseResult.manifest,
-    displayName: parseResult.manifest.name || entry.displayName,
-    branch: (await gitBranchName(entry.cloneDir)) || entry.source.ref || undefined,
-  }
-  store.upsert(next)
-  await store.flush()
-  const enabledMap = store.enabledMapFor(id)
-  for (const p of next.manifest.plugins) {
-    if (p.source?.kind === 'git-subdir' && enabledMap[p.name] === true) {
-      try {
-        await ensureExternalClone(store, p.source)
-      } catch (err) {
-        log.warn(`refresh re-clone failed for ${p.name}@${id}: ${(err as Error).message}`)
+  return withMarketplaceOpsLock(store.getDir(), async () => {
+    await store.syncFromDisk()
+    const entry = store.get(id)
+    if (!entry) throw new HttpError(404, `marketplace ${id} not found`)
+    const { newSha, updated } = await gitPull(entry.cloneDir)
+    const parseResult = await parseRepoManifest(entry.cloneDir)
+    const next: MpEntry = {
+      ...entry,
+      lastRefreshedAt: Date.now(),
+      lastSha: newSha,
+      manifest: parseResult.manifest,
+      displayName: parseResult.manifest.name || entry.displayName,
+      branch: (await gitBranchName(entry.cloneDir)) || entry.source.ref || undefined,
+    }
+    store.upsert(next)
+    await store.flush()
+    const enabledMap = store.enabledMapFor(id)
+    for (const p of next.manifest.plugins) {
+      if (p.source?.kind === 'git-subdir' && enabledMap[p.name] === true) {
+        try {
+          await ensureExternalCloneInternal(store, p.source)
+        } catch (err) {
+          log.warn(`refresh re-clone failed for ${p.name}@${id}: ${(err as Error).message}`)
+        }
       }
     }
-  }
-  await store.pruneExternalClones()
-  return { entry: next, updated, warnings: parseResult.warnings }
+    await store.pruneExternalClones()
+    return { entry: next, updated, warnings: parseResult.warnings }
+  })
 }

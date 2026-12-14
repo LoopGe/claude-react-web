@@ -21,6 +21,11 @@ import {
   toMpListItem,
 } from './ops.js'
 import { buildMarketplaceTools, MARKETPLACE_TOOLS_SERVER_NAME } from './tools.js'
+import { withMarketplaceOpsLock } from './locks.js'
+import { createLogger } from '../../../server/log.js'
+
+const log = createLogger('claude-plugins')
+const SYNC_INTERVAL_MS = 2_000
 
 let ctx: PluginCtx
 let store: MpStore
@@ -96,11 +101,48 @@ async function loadStore(): Promise<void> {
   await store.load()
 }
 
+let syncTimer: ReturnType<typeof setInterval> | null = null
+
+function stopSync(): void {
+  if (syncTimer) {
+    clearInterval(syncTimer)
+    syncTimer = null
+  }
+}
+
+/** Adopt entries and enable flags the other host wrote. Refreshed entries
+ *  re-register their contribution source; enabled-only changes still need a
+ *  source sync. */
+async function syncFromDisk(): Promise<void> {
+  const diff = await store.syncFromDisk()
+  const enabledChanged = await store.syncEnabledFromDisk()
+  const changed = new Set<string>([
+    ...diff.created.map((entry) => entry.id),
+    ...diff.updated.map((update) => update.next.id),
+    ...diff.removed,
+  ])
+  if (changed.size > 0) {
+    for (const [key, lease] of Array.from(sourceLeases)) {
+      const at = key.lastIndexOf('@')
+      if (at > 0 && changed.has(key.slice(at + 1))) {
+        lease.dispose()
+        sourceLeases.delete(key)
+      }
+    }
+  }
+  if (changed.size > 0 || enabledChanged) syncSources()
+}
+
 export default {
   async activate(context: PluginCtx): Promise<void> {
     ctx = context
     await loadStore()
     syncSources()
+    stopSync()
+    syncTimer = setInterval(() => {
+      void syncFromDisk().catch((err) => log.warn(`marketplace sync failed: ${(err as Error).message}`))
+    }, SYNC_INTERVAL_MS)
+    syncTimer.unref?.()
     ctx.tools.register(MARKETPLACE_TOOLS_SERVER_NAME, {
       tools: buildMarketplaceTools({
         list: () => listMarketplaces(store),
@@ -162,13 +204,14 @@ export default {
     }))
     ctx.commands.register('reset', command(async () => {
       disposeSources()
-      await store.clearAll()
+      await withMarketplaceOpsLock(store.getDir(), () => store.clearAll())
       syncSources()
       return { ok: true }
     }))
   },
 
   deactivate(): void {
+    stopSync()
     disposeSources()
   },
 }

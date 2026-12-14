@@ -547,3 +547,95 @@ describe('MpStore.clearAll', () => {
     expect(Array.from(s2.list())).toHaveLength(0)
   })
 })
+
+describe('MpStore cross-process merge', () => {
+  let dir: string
+
+  beforeEach(() => {
+    dir = tempDir('mp-store-shared')
+  })
+  afterEach(() => {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    } catch { /* swallow */ }
+  })
+
+  it('merges entries and enabled flags written by two host stores', async () => {
+    const a = new MpStore({ stateDir: dir })
+    const b = new MpStore({ stateDir: dir })
+    await a.load()
+    // b loads before a writes, simulating the other host's boot snapshot.
+    await b.load()
+
+    a.upsert(fakeEntry('mktA'))
+    a.setEnabled('plugA', 'mktA', true)
+    await a.flush()
+
+    b.upsert(fakeEntry('mktB'))
+    b.setEnabled('plugB', 'mktB', true)
+    await b.flush()
+
+    const reloaded = new MpStore({ stateDir: dir })
+    await reloaded.load()
+    expect(reloaded.list().map((entry) => entry.id).sort()).toEqual(['mktA', 'mktB'])
+    expect(reloaded.isEnabled('plugA', 'mktA')).toBe(true)
+    expect(reloaded.isEnabled('plugB', 'mktB')).toBe(true)
+  })
+
+  it('keeps a local disable while adopting a remote enable', async () => {
+    const a = new MpStore({ stateDir: dir })
+    await a.load()
+    a.upsert(fakeEntry('mkt1', { manifest: fakeManifest(['p1', 'p2']) }))
+    a.setEnabled('p1', 'mkt1', true)
+    a.setEnabled('p2', 'mkt1', true)
+    await a.flush()
+
+    const b = new MpStore({ stateDir: dir })
+    await b.load()
+    b.setEnabled('p1', 'mkt1', false)
+    b.setEnabled('p3', 'mkt1', true)
+    await b.flush()
+
+    const reloaded = new MpStore({ stateDir: dir })
+    await reloaded.load()
+    expect(reloaded.isEnabled('p1', 'mkt1')).toBe(false)
+    expect(reloaded.isEnabled('p2', 'mkt1')).toBe(true)
+    expect(reloaded.isEnabled('p3', 'mkt1')).toBe(true)
+  })
+
+  it('adopts remote entries and enabled flags without writing', async () => {
+    const a = new MpStore({ stateDir: dir })
+    const b = new MpStore({ stateDir: dir })
+    await a.load()
+    await b.load()
+
+    a.upsert(fakeEntry('mkt1', { manifest: fakeManifest(['p1']) }))
+    a.setEnabled('p1', 'mkt1', true)
+    await a.flush()
+
+    const diff = await b.syncFromDisk()
+    expect(diff.created.map((entry) => entry.id)).toEqual(['mkt1'])
+    expect(await b.syncEnabledFromDisk()).toBe(true)
+    expect(b.isEnabled('p1', 'mkt1')).toBe(true)
+  })
+
+  it('clearAll does not resurrect the other host\u2019s enabled flags', async () => {
+    const a = new MpStore({ stateDir: dir })
+    const b = new MpStore({ stateDir: dir })
+    await a.load()
+    await b.load()
+
+    a.upsert(fakeEntry('mkt1', { manifest: fakeManifest(['p1']) }))
+    a.setEnabled('p1', 'mkt1', true)
+    await a.flush()
+
+    await b.syncFromDisk()
+    await b.syncEnabledFromDisk()
+    await b.clearAll()
+
+    const reloaded = new MpStore({ stateDir: dir })
+    await reloaded.load()
+    expect(reloaded.list()).toHaveLength(0)
+    expect(reloaded.isEnabled('p1', 'mkt1')).toBe(false)
+  })
+})
