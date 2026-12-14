@@ -60,6 +60,7 @@ export const zh = {
   'plugin.reason.quarantined': '连续崩溃后激活已被阻止。禁用再启用插件可重置。',
   'plugin.reason.incompatible': '清单可读取，但其结构或引擎要求不受此主机支持。',
   'plugin.reason.permissionRequired': '此版本在激活前需要权限确认。',
+  'plugin.reason.pendingConsent': '版本 {version} 在激活前需要权限确认。',
   'plugin.reason.corrupted': '最后一次校验时无法读取或解析插件目录或 crw-plugin.json。',
   'plugin.source.store': '商店副本',
   'plugin.source.developer': '开发者链接',

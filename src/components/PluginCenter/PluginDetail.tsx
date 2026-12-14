@@ -461,6 +461,16 @@ function SourceSection({ plugin }: { plugin: AppPluginClientInfo }) {
           <dt>{t('detail.sourceLabel')}</dt>
           <dd>{sourceLabel(plugin.sourceMode, tStatus)}</dd>
         </div>
+        <div>
+          <dt>{t('detail.host')}</dt>
+          <dd>{plugin.host === 'desktop' ? t('host.desktop') : t('host.web')}</dd>
+        </div>
+        {plugin.pendingUpdate && plugin.desiredVersion && (
+          <div>
+            <dt>{t('detail.pendingUpdate')}</dt>
+            <dd>{t('detail.pendingUpdateValue', { version: plugin.desiredVersion })}</dd>
+          </div>
+        )}
         {plugin.publisher && (
           <div><dt>{t('detail.publisher')}</dt><dd>{plugin.publisher}</dd></div>
         )}

@@ -159,10 +159,16 @@ describe('AppPluginManager — static state machine (B1)', () => {
       permissions: ['storage', 'ai.request'],
       version: '1.1.0',
     })
-    const result = await manager.install({ type: 'local', path: dir2 })
+    const result = await manager.install({ type: 'local', path: dir2 }, { store: true })
     expect(result.permissionRequired).toBe(true)
     const info = manager.get('com.example.up')!
     expect(info.runtimeState).toBe('permission-required')
+    expect(info.host).toBe('web')
+    expect(info.desiredVersion).toBe('1.1.0')
+    expect(info.pendingUpdate).toBe(false)
+    expect(info.pendingConsent?.version).toBe('1.1.0')
+    expect(info.pendingConsent?.declaredPermissions.map((p) => p.permission))
+      .toEqual(expect.arrayContaining(['storage', 'ai.request']))
     // The consent path is granting the broadened permission set (not enable —
     // the plugin is still `enabled`; permission-required gates execution).
     const { declared } = manager.getPermissions('com.example.up')
@@ -170,6 +176,17 @@ describe('AppPluginManager — static state machine (B1)', () => {
     const cleared = manager.get('com.example.up')!
     expect(cleared.runtimeState).toBe('inactive')
     expect(cleared.permissionRequired).toBe(false)
+    expect(cleared.pendingConsent).toBeUndefined()
+  })
+
+  it('client info carries host, desired version and no pending state on a fresh install', async () => {
+    const dir = buildPluginDir(stateDir, 'com.example.meta')
+    await manager.install({ type: 'local', path: dir }, { store: true })
+    const info = manager.get('com.example.meta')!
+    expect(info.host).toBe('web')
+    expect(info.desiredVersion).toBe('1.0.0')
+    expect(info.pendingUpdate).toBe(false)
+    expect(info.pendingConsent).toBeUndefined()
   })
 
   it('granting permissions on a disabled escalated plugin clears the gate for later enable', async () => {

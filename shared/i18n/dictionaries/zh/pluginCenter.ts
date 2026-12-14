@@ -18,6 +18,8 @@ export const zh = {
   'page.removeMessage': '将被卸载并停用。除非勾选下方复选框，否则会保留插件数据。',
   'page.removeConfirm': '移除插件',
   'page.removeCheckbox': '同时删除此插件存储的数据',
+  'page.statusHostWeb': '当前显示 Web 宿主的状态',
+  'page.statusHostDesktop': '当前显示桌面宿主的状态',
 
   'card.disable': '停用 {name}',
   'card.enable': '启用 {name}',
@@ -26,6 +28,7 @@ export const zh = {
   'card.moreAria': '更多操作：{name}',
   'card.applying': '应用中…',
   'card.version': 'v{version}',
+  'card.pendingVersion': '待应用 v{version}',
 
   'installed.title': '已安装',
   'installed.desc': '可供此工作区使用。停用插件即可停止加载。',
@@ -69,6 +72,11 @@ export const zh = {
   'detail.id': 'ID',
   'detail.version': '版本',
   'detail.versionValue': 'v{version}',
+  'detail.host': '宿主',
+  'host.web': 'Web',
+  'host.desktop': '桌面',
+  'detail.pendingUpdate': '待应用更新',
+  'detail.pendingUpdateValue': 'v{version}（尚未应用到此宿主）',
   'detail.sourceLabel': '来源',
   'detail.publisher': '发布者',
   'detail.license': '许可证',

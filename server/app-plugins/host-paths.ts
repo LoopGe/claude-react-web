@@ -7,8 +7,9 @@
 // default. A host never reads another host's registry.
 
 import { join } from 'node:path'
+import type { AppPluginHostId } from '../../shared/app-plugins/runtime-state.js'
 
-export type AppPluginHostId = 'web' | 'desktop'
+export type { AppPluginHostId }
 
 export function resolveAppPluginHostId(host?: string): AppPluginHostId {
   return host === 'desktop' ? 'desktop' : 'web'

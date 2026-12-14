@@ -9,6 +9,7 @@ vi.mock('../hooks/useApi', () => ({
 }))
 
 import { api, apiRequest } from '../hooks/useApi'
+import { notifySettingsChanged } from '../utils/settings-sync'
 
 // Cleanup is registered globally in src/test-setup.ts (`globals: false` keeps
 // RTL's own auto-cleanup from self-registering). Kept here as well because the
@@ -84,6 +85,16 @@ describe('AppPluginMarketplaceSection row Update control', () => {
     expect(updateBtnOf(container, 'MP mp1')).toBeDefined()
     expect(updateBtnOf(container, 'MP mp2')).toBeUndefined()
     expect(rowOf(container, 'MP mp2')?.textContent).toContain('Bundled')
+  })
+
+  it('refetches the list when app-plugin settings change on either host', async () => {
+    const { container } = render(<AppPluginMarketplaceSection />)
+    await waitFor(() => expect(container.textContent).toContain('MP mp1'))
+    const listCalls = () =>
+      (api.get as ReturnType<typeof vi.fn>).mock.calls.filter((c) => c[0] === '/app-plugins/marketplaces').length
+    const before = listCalls()
+    act(() => notifySettingsChanged('app-plugins'))
+    await waitFor(() => expect(listCalls()).toBe(before + 1))
   })
 
   it('puts the row control in its warn state when the check reports an update', async () => {

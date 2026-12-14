@@ -1524,6 +1524,8 @@ export class AppPluginManager implements AppPluginBroadcaster {
     const declared = m ? normaliseFromManifest(m) : []
     const diff = diffPermissions(record.grantedPermissions, declared)
     const compatible = record.runtimeState !== 'incompatible' && record.runtimeState !== 'corrupted'
+    const desired = this.store.getDesired().plugins[record.id]
+    const desiredVersion = desired?.version.kind === 'pinned' ? desired.version.version : undefined
     // Resolve contributions from the manifest directly — the registry only
     // holds ENABLED plugins, but the client info must show contributions for
     // disabled/incompatible plugins too (so the UI can preview what enabling
@@ -1541,6 +1543,17 @@ export class AppPluginManager implements AppPluginBroadcaster {
       id: record.id,
       name: m?.name ?? record.id,
       description: m?.description,
+      host: this.store.host,
+      desiredVersion,
+      pendingUpdate: desiredVersion !== undefined && desiredVersion !== record.installedVersion,
+      ...(desired?.pendingConsent
+        ? {
+            pendingConsent: {
+              version: desired.pendingConsent.version,
+              declaredPermissions: desired.pendingConsent.declaredPermissions,
+            },
+          }
+        : {}),
       version: record.installedVersion,
       publisher: m?.publisher,
       license: m?.license,

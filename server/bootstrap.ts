@@ -36,6 +36,7 @@ import type { ProviderRegistry } from './providers/registry.js'
 import type { JsonFileStore, StoreIndexSync } from './json-file-store.js'
 import { SettingsChangeHub } from './settings-change-hub.js'
 import type { SettingsStoreKind } from '../shared/settings-sync.js'
+import { forwardAppPluginSettings } from './app-plugin-settings-bridge.js'
 
 const log = createLogger('cli')
 
@@ -272,6 +273,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   })
   await appPluginManager.initialize()
   syncAppPlugins = () => appPluginManager.syncDesired()
+  forwardAppPluginSettings(appPluginManager, () => settingsChangeHub.publish('app-plugins'))
   const appPluginGcTimer = setInterval(() => {
     void appPluginManager.collectArtifacts().catch((err) => log.warn('app plugin artifact GC failed:', err))
   }, APP_PLUGIN_GC_INTERVAL_MS)

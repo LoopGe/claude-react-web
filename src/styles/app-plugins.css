@@ -29,6 +29,11 @@
   font-size: var(--fs-sm);
   line-height: 1.45;
 }
+/* Runtime state is host-local; name the host the statuses come from. */
+.plugin-center-heading .plugin-center-host {
+  margin-top: var(--space-0-5);
+  font-size: var(--fs-xs);
+}
 .plugin-center-header-actions {
   display: flex;
   align-items: center;
@@ -242,6 +247,9 @@
 }
 .app-plugins-err {
   color: var(--danger-text);
+}
+.app-plugins-pending {
+  color: var(--warn-text);
 }
 .app-plugins-reason {
   display: flex;

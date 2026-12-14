@@ -20,6 +20,8 @@ export const en = {
     'will be uninstalled and disabled. Plugin data is kept unless you check the box below.',
   'page.removeConfirm': 'Remove plugin',
   'page.removeCheckbox': "Also delete this plugin's stored data",
+  'page.statusHostWeb': 'Status shown is from the Web host',
+  'page.statusHostDesktop': 'Status shown is from the Desktop host',
 
   'card.disable': 'Disable {name}',
   'card.enable': 'Enable {name}',
@@ -28,6 +30,7 @@ export const en = {
   'card.moreAria': 'More actions for {name}',
   'card.applying': 'Applying…',
   'card.version': 'v{version}',
+  'card.pendingVersion': 'Pending v{version}',
 
   'installed.title': 'Installed',
   'installed.desc': 'Available to this workspace. Disable a plugin to stop loading it.',
@@ -72,6 +75,11 @@ export const en = {
   'detail.id': 'ID',
   'detail.version': 'Version',
   'detail.versionValue': 'v{version}',
+  'detail.host': 'Host',
+  'host.web': 'Web',
+  'host.desktop': 'Desktop',
+  'detail.pendingUpdate': 'Pending update',
+  'detail.pendingUpdateValue': 'v{version} (not applied on this host yet)',
   'detail.sourceLabel': 'Source',
   'detail.publisher': 'Publisher',
   'detail.license': 'License',

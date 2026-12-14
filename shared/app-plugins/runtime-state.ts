@@ -137,7 +137,27 @@ export type PluginSourceBase =
 
 // ── Client-facing info (WS snapshot / REST GET) ──────────────────────
 
+/** Host that produced a materialization/runtime view. Intent is shared, so
+ *  `enabled`/grants are the same everywhere; runtime status and the installed
+ *  pointer are host-local. */
+export type AppPluginHostId = 'web' | 'desktop'
+
 export interface AppPluginClientInfo {
+  /** Host this record describes. Runtime state, quarantine and the installed
+   *  pointer are host-local; the UI labels status with this. */
+  host: AppPluginHostId
+  /** Version pinned by the shared desired document (absent for linked
+   *  installs, which track the source directory). */
+  desiredVersion?: string
+  /** The shared desired version is not materialized on this host yet. Usually
+   *  a transient reconcile gap; persistent when materialization failed. */
+  pendingUpdate: boolean
+  /** Shared consent gate for a newer version. Present on every host, so the
+   *  UI can name the version that is waiting for permissions. */
+  pendingConsent?: {
+    version: string
+    declaredPermissions: NormalisedPermission[]
+  }
   id: string
   /** Name/description travel unresolved: the host does not know the window's
    *  language, and a desktop window can switch it while the host runs. */

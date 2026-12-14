@@ -17,6 +17,8 @@ import { api, apiRequest } from '../../hooks/useApi'
 function makePlugin(overrides: Partial<AppPluginClientInfo> = {}): AppPluginClientInfo {
   return {
     id: 'example.plugin',
+    host: 'web',
+    pendingUpdate: false,
     name: 'Example Plugin',
     version: '1.0.0',
     enabled: true,
@@ -144,6 +146,27 @@ describe('PluginCenterPage status projection', () => {
     expect(screen.queryByText('Disabled')).toBeNull()
     expect(screen.getByText('Blocked · permissions')).toBeTruthy()
     expect(screen.getByText('This version requires permission consent before activation.')).toBeTruthy()
+  })
+
+  it('names the pending consent version and the source host', () => {
+    renderPlugin({
+      host: 'desktop',
+      runtimeState: 'permission-required',
+      permissionRequired: true,
+      pendingConsent: { version: '1.1.0', declaredPermissions: [] },
+    })
+    expect(screen.getByText('Status shown is from the Desktop host')).toBeTruthy()
+    expect(screen.getByText('Version 1.1.0 requires permission consent before activation.')).toBeTruthy()
+  })
+
+  it('shows a pending update on the card and in the detail source section', () => {
+    renderPlugin({ desiredVersion: '1.1.0', pendingUpdate: true })
+    expect(screen.getByText('Pending v1.1.0')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
+    expect(screen.getByText('Pending update')).toBeTruthy()
+    expect(screen.getByText('v1.1.0 (not applied on this host yet)')).toBeTruthy()
+    expect(screen.getByText('Host')).toBeTruthy()
+    expect(screen.getByText('Web')).toBeTruthy()
   })
 
   it.each([

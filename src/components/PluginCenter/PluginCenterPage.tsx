@@ -275,6 +275,11 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
         <div className="plugin-center-heading">
           <h3>{t('page.title')}</h3>
           <p>{t('page.desc')}</p>
+          {plugins[0] && (
+            <p className="plugin-center-host">
+              {plugins[0].host === 'desktop' ? t('page.statusHostDesktop') : t('page.statusHostWeb')}
+            </p>
+          )}
         </div>
         <div className="plugin-center-header-actions">
           <button

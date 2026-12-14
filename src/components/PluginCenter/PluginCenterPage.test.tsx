@@ -28,6 +28,8 @@ import { PluginCenterPage } from './PluginCenterPage'
 function makePlugin(overrides: Partial<AppPluginClientInfo> = {}): AppPluginClientInfo {
   return {
     id: 'example.plugin',
+    host: 'web',
+    pendingUpdate: false,
     name: 'Example Plugin',
     version: '1.0.0',
     enabled: true,

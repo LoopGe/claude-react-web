@@ -40,6 +40,7 @@ function runtimeStatus(
 function reasonFor(
   state: PluginRuntimeState,
   t: TFunction<'status'>,
+  pendingConsent?: { version: string },
 ): { text: string; tone: 'warn' | 'danger' } | null {
   switch (state) {
     case 'crashed':
@@ -49,7 +50,12 @@ function reasonFor(
     case 'incompatible':
       return { text: t('plugin.reason.incompatible'), tone: 'warn' }
     case 'permission-required':
-      return { text: t('plugin.reason.permissionRequired'), tone: 'warn' }
+      return {
+        text: pendingConsent?.version
+          ? t('plugin.reason.pendingConsent', { version: pendingConsent.version })
+          : t('plugin.reason.permissionRequired'),
+        tone: 'warn',
+      }
     case 'corrupted':
       return { text: t('plugin.reason.corrupted'), tone: 'danger' }
     default:
@@ -62,11 +68,11 @@ function reasonFor(
  * last confirmed activation, and a non-corrupted state only means no file
  * error is currently recorded. */
 export function getAppPluginRowStatus(
-  plugin: Pick<AppPluginClientInfo, 'enabled' | 'runtimeState' | 'lastError'>,
+  plugin: Pick<AppPluginClientInfo, 'enabled' | 'runtimeState' | 'lastError' | 'pendingConsent'>,
   t: TFunction<'status'>,
 ): AppPluginRowStatus {
   const state = plugin.runtimeState
-  const reason = reasonFor(state, t)
+  const reason = reasonFor(state, t, plugin.pendingConsent)
   return {
     intent: { label: plugin.enabled ? t('plugin.intent.enabled') : t('plugin.intent.disabled'), tone: 'muted' },
     files:

@@ -67,6 +67,7 @@ export const en = {
   'plugin.reason.incompatible':
     'The manifest was read, but its structure or engine requirements are not supported by this host.',
   'plugin.reason.permissionRequired': 'This version requires permission consent before activation.',
+  'plugin.reason.pendingConsent': 'Version {version} requires permission consent before activation.',
   'plugin.reason.corrupted':
     'The plugin directory or crw-plugin.json could not be read or parsed during the last validation.',
   'plugin.source.store': 'Store copy',

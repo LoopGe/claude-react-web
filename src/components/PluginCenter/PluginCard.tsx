@@ -101,6 +101,11 @@ export function PluginCard({
             <span><code>{plugin.id}</code></span>
             <span>{t('card.version', { version: plugin.version })}</span>
             <span>{sourceLabel(plugin.sourceMode, tStatus)}</span>
+            {plugin.pendingUpdate && plugin.desiredVersion && !plugin.pendingConsent && (
+              <span className="app-plugins-pending">
+                {t('card.pendingVersion', { version: plugin.desiredVersion })}
+              </span>
+            )}
             {showFilesStatus && (
               <HoverHint label={status.files.hint}>
                 <span tabIndex={0} className={status.files.tone === 'danger' ? 'app-plugins-err' : undefined}>

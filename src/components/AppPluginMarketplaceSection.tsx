@@ -32,6 +32,7 @@ import { StatusBadge } from './StatusBadge'
 import { useT } from '../i18n/useT'
 import { MarketplaceUpdateButton } from './MarketplaceUpdateButton'
 import { CHECK_UPDATES_TIMEOUT_MS, MARKETPLACE_PULL_TIMEOUT_MS } from '../marketplace-update'
+import { subscribeSettingsChanged } from '../utils/settings-sync'
 
 export function AppPluginMarketplaceSection() {
   const t = useT('pluginCenter')
@@ -149,6 +150,14 @@ export function AppPluginMarketplaceSection() {
     void refreshList().then(() => { if (alive) void fetchUpdates() })
     return () => { alive = false }
   }, [refreshList, fetchUpdates])
+
+  // The marketplace list is REST data, so the WS plugin frames do not refresh
+  // it. A desired-state change on either host publishes this tag; refetch the
+  // rows without re-running the (more expensive) upstream update check.
+  useEffect(
+    () => subscribeSettingsChanged('app-plugins', () => { void refreshList() }),
+    [refreshList],
+  )
 
   // Record a successful pull (row Update / Add / bulk Update all). Any
   // in-flight check snapshot for this marketplace is now stale and must not

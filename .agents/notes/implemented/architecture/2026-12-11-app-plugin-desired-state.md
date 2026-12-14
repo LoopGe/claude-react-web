@@ -154,6 +154,21 @@ registry and materializes desired on its first boot.
   still needs to re-read through `ctx.config.get()` (which sees the fresh
   file); the host does not force a service reload for a remote config edit.
 
+### Client status and cross-host refresh (phase 6)
+
+- `AppPluginClientInfo` carries `host`, `desiredVersion` (pinned installs
+  only), `pendingUpdate` (the desired pointer is not materialized here yet)
+  and the shared `pendingConsent` version/permissions. Runtime state and the
+  installed pointer are host-local, so the UI names the host that produced
+  them.
+- The Plugin Center header says which host the statuses come from; a card
+  and the detail Source section show a pending version; the permission
+  reason names the version waiting for consent.
+- App-plugin snapshot/state/contributions events publish the payload-free
+  `settings-changed('app-plugins')` tag. REST-backed panels (the marketplace
+  catalog) refetch when either host changes desired; widget events are
+  excluded because they are stream data, not settings.
+
 ## Alternatives considered
 
 **Merge the registry with `sharedAcrossProcesses`.** It still shares mutable
@@ -190,8 +205,8 @@ Rejected in favour of immutable version directories + per-host pointers.
 - Marketplace catalogs and checkouts are per host; only the bare object cache
   is shared, and fetches are locked. A marketplace install is pinned to the
   checkout commit, so hosts install the same content.
-- Config, secrets and storage are still shared read-modify-write without a
-  file lease; that remains deferred.
+- Config, secrets and storage are shared read-modify-write under a file lease;
+  a same-key concurrent edit remains last-writer.
 - Both hosts must run this version. An older host writing the legacy
   `registry.json` is ignored by the new code.
 
@@ -225,6 +240,13 @@ Rejected in favour of immutable version directories + per-host pointers.
 - `app-plugin-manager.test.ts`: deleteData clears shared data/secrets and the
   host cache.
 - `app-plugin-manager.test.ts`: failed host write restores the pointer and the
-  next reconcile retries from desired.
+  next reconcile retries from desired; client info carries host, desired
+  version and the pending-consent version.
+- `server/app-plugin-settings-bridge.test.ts`: snapshot/state/contributions
+  events publish `app-plugins`, widget events do not.
+- `PluginCenterPage.status.test.tsx`: host label, pending version on the card
+  and source section, consent reason names the version.
+- `AppPluginMarketplaceSection.test.tsx`: an `app-plugins` settings change
+  refetches the catalog list.
 - `npm run typecheck`, app-plugin vitest, builds, changed-file eslint,
   `verify:agent-notes`.
