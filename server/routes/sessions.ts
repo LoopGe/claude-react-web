@@ -611,13 +611,13 @@ export function buildSessionRouter(
 
   // Auto-generate a session title (first user message as description, plus
   // its image refs so the naming model sees what the user attached). The
-  // manager no-ops when the session already has a title, so this never
-  // overwrites a user-chosen name. `description` is optional and truncated;
+  // manager no-ops when the session already has a title unless `force` is set
+  // (the header's explicit regenerate). `description` is optional and truncated;
   // malformed image refs are dropped — a bad attachment must not block the
   // title call.
   app.post('/sessions/:id/title', async (c) => {
     const id = c.req.param('id')
-    const body = await safeJson<{ description?: string; images?: unknown }>(c.req)
+    const body = await safeJson<{ description?: string; images?: unknown; force?: boolean }>(c.req)
     // §7.1: the description is user text. If a caller ever forwards the
     // raw sent body (which carries the `[mention-context …]` prefix), the
     // snapshot must not become the title's subject.
@@ -626,7 +626,8 @@ export function buildSessionRouter(
     const images = Array.isArray(body?.images)
       ? body.images.filter(isImageRefBlock).map((block) => block.attachment).slice(0, AUTO_TITLE_MAX_IMAGES)
       : []
-    const info = await sm.autoGenerateTitle(id, description, images)
+    const force = body?.force === true
+    const info = await sm.autoGenerateTitle(id, description, images, { force })
     return c.json({ session: info })
   })
 

@@ -825,6 +825,31 @@ body.resizing-col .app-body {
 .chat-panel-header-row2:empty {
   display: none;
 }
+/* The title plus its hover-only regenerate button is the row-1 flex item.
+   Centering lives on this group (not the title span) so the absolutely
+   positioned button can sit outside the text box without moving the text:
+   the group's width is the title's width, so the title stays on the panel's
+   center line in both display and inline-edit modes. */
+.chat-panel-title-group {
+  /* Strict panel-center centering. The group stays in flow (row height and
+     flex shrink unchanged); relative positioning shifts its static
+     content-edge position by 50% of the row's content box — the row's own
+     center — and translateX(-50%) centers the box on that point. Unlike
+     absolute centering this keeps the row's height even when the side-panel
+     toggle is absent. The header is inset 6px on the right for the scrollbar
+     column, so +half of it lands on the PANEL's geometric center. */
+  position: relative;
+  left: calc(50% + 0.5 * var(--size-6px));
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  flex-shrink: 1;
+  /* The regenerate button (≈23px) overflows to the right on hover; reserve
+     that strip in the flex line so a truncated long title never puts the
+     button on top of the side-panel toggle. */
+  margin-right: var(--size-24px);
+}
 .chat-panel-title {
   /* KiroCrew's title size (text-sm = 14px); the header's base stays at
      --fs-sm so the chips around it keep their own scale. */
@@ -835,16 +860,26 @@ body.resizing-col .app-body {
   white-space: nowrap;
   min-width: 0;
   flex-shrink: 1;
-  /* Strict panel-center centering. The title stays in flow (row height and
-     flex shrink unchanged); relative positioning shifts its static
-     content-edge position by 50% of the row's content box — the row's own
-     center — and translateX(-50%) centers the box on that point. Unlike
-     absolute centering this keeps the row's height even when the side-panel
-     toggle is absent. The header is inset 6px on the right for the scrollbar
-     column, so +half of it lands on the PANEL's geometric center. */
-  position: relative;
-  left: calc(50% + 0.5 * var(--size-6px));
-  transform: translateX(-50%);
+}
+/* Hover-only regenerate control. Absolutely positioned just outside the
+   title's right edge, so showing it never shifts the centered title. It
+   stays in the tab order while transparent — keyboard focus reveals it via
+   :focus-within. `.regenerating` keeps it visible (and spinning) while the
+   title LLM call is in flight. */
+.chat-panel-title-regen {
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.chat-panel-title-group:hover .chat-panel-title-regen,
+.chat-panel-title-group:focus-within .chat-panel-title-regen,
+.chat-panel-title-regen.regenerating {
+  opacity: 1;
+  pointer-events: auto;
 }
 /* The unread dot is out of flow so its appearance never shifts the centered
    title; it keeps its visual slot at the row's leading edge. */
@@ -854,12 +889,9 @@ body.resizing-col .app-body {
   top: 50%;
   transform: translateY(-50%);
 }
-/* The title span is the row-1 flex item now that its hover lives in a
-   portalled HoverHint (no `.tt-wrap` wrapper). Its own rule above carries
-   min-width:0 + overflow:hidden + ellipsis, so a long title still absorbs
-   the shrink while every other chip keeps its min-content floor. */
-/* (The old click-to-regenerate title affordance — .clickable / .regenerating /
-   .chat-panel-title-spinner — went away with the AI auto-title feature.) */
+/* The title's hover lives in a portalled HoverHint (no `.tt-wrap` wrapper),
+   so the group is the row flex item and the title rule above carries
+   min-width:0 + overflow:hidden + ellipsis. */
 /* Inline title editor, opened by double-clicking the title. The title span
    itself becomes contentEditable: no field chrome, same position, same type.
    The header is a drag handle with user-select:none, so the span opts back

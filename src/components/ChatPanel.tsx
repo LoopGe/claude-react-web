@@ -18,6 +18,8 @@ import { api } from '../hooks/useApi'
 import { useToast } from '../hooks/useToast'
 import { useT } from '../i18n/useT'
 import { useSessionActiveWorktree } from '../session-store/selectors'
+import { sessionStoreRegistry } from '../session-store/registry'
+import { titleRegenerationInput } from '../session-store/normalize'
 import { useDraggable, useDroppable } from '@dnd-kit/core'
 import { dndData, panelDropKind, pointerOnlyListeners } from '../dnd/payload'
 import { useActiveDrag } from '../dnd/active-drag'
@@ -47,7 +49,7 @@ import { AgentPicker } from './AgentPicker'
 import { EffortSlider } from './EffortSlider'
 import { basenameOf } from '../utils/paths'
 import { ProjectPopover } from './ProjectPopover'
-import { IconCheck, IconFolder, IconLoader, IconGauge, IconBrain, IconLayers, IconEyeOff, IconMask, IconGitBranch, IconGitFork } from './icons/ToolIcons'
+import { IconCheck, IconFolder, IconLoader, IconGauge, IconBrain, IconLayers, IconEyeOff, IconMask, IconGitBranch, IconGitFork, IconRefresh } from './icons/ToolIcons'
 import { useAgentDefinitions } from '../hooks/useAgentDefinitions'
 import { PermissionModeIcon, permissionModeLabel } from './permission-mode-display'
 import {
@@ -636,6 +638,52 @@ export const ChatPanel = memo(function ChatPanel({
     titleInputRef.current?.blur()
     setTitleEditing(false)
   }, [])
+
+  // ── Regenerate title (hover the header title → refresh button) ────
+  // Only a live session can run the aux call (the manager's requireLive
+  // 404s a dormant one). The click is the user's explicit overwrite; the
+  // default auto-title path still never replaces a chosen name.
+  const canRegenerateTitle = !chipsDisabled
+  const [regeneratingTitle, setRegeneratingTitle] = useState(false)
+  const regeneratingTitleRef = useRef(false)
+  const titleSessionIdRef = useRef(session.id)
+  useEffect(() => {
+    titleSessionIdRef.current = session.id
+    regeneratingTitleRef.current = false
+    setRegeneratingTitle(false)
+  }, [session.id])
+  const regenerateTitle = useCallback(() => {
+    if (!canRegenerateTitle || regeneratingTitleRef.current) return
+    const targetId = session.id
+    const { description, images } = titleRegenerationInput(
+      sessionStoreRegistry.getOrCreate(targetId).getSnapshot().messages,
+    )
+    const previousTitle = session.title
+    regeneratingTitleRef.current = true
+    setRegeneratingTitle(true)
+    // Generous timeout: the server runs an LLM call. The session-update
+    // broadcast still renames the header if this request times out.
+    void api.post<{ session: { title?: string } }>(`/sessions/${targetId}/title`, {
+      description,
+      ...(images.length > 0 ? { images } : {}),
+      force: true,
+    }, { timeoutMs: 60_000 })
+      .then((res) => {
+        if (titleSessionIdRef.current !== targetId) return
+        regeneratingTitleRef.current = false
+        setRegeneratingTitle(false)
+        const newTitle = res.session?.title
+        if (newTitle && newTitle !== previousTitle) {
+          toast.success(t('panel.titleRegen.success', { title: newTitle }))
+        }
+      })
+      .catch(() => {
+        if (titleSessionIdRef.current !== targetId) return
+        regeneratingTitleRef.current = false
+        setRegeneratingTitle(false)
+        toast.error(t('panel.titleRegen.failed'))
+      })
+  }, [canRegenerateTitle, session.id, session.title, toast, t])
 
   // Agent-driven worktree isolation state, folded from EnterWorktree /
   // ExitWorktree in this session's transcript, reconciled against the git
@@ -1308,61 +1356,88 @@ export const ChatPanel = memo(function ChatPanel({
           </HoverHint>
         )}
         {titleEditing ? (
-          <span
-            ref={titleInputRef}
-            className="chat-panel-title chat-panel-title-input"
-            contentEditable
-            suppressContentEditableWarning
-            role="textbox"
-            aria-label={tNav('shell.renameTitle')}
-            data-placeholder={tNav('shell.renamePlaceholder')}
-            spellCheck={false}
-            onBlur={commitTitleEdit}
-            onKeyDown={(e) => {
-              // The header is inside the panel and App's global Esc chain
-              // reads keys with allowInInput — stop every key here, or
-              // typing a title would reach those handlers.
-              e.stopPropagation()
-              if (e.nativeEvent.isComposing) return
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                // Blur is the one commit path; entering it twice (keydown +
-                // blur) would double-PATCH.
-                titleInputRef.current?.blur()
-              } else if (e.key === 'Escape') {
-                e.preventDefault()
-                cancelTitleEdit()
-              }
-            }}
-            // The header is the panel's drag handle. Without these the
-            // pointer sensor would grab the panel as soon as a drag inside
-            // the title passes its 5px threshold.
-            onPointerDown={(e) => e.stopPropagation()}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => e.stopPropagation()}
-          />
-        ) : (
-          <HoverHint
-            // Full session title first: the header truncates long titles, so
-            // hover is the only way to read the whole name. The cwd follows.
-            label={
-              sessionTitleOrFallback(session)
-              + (session.cwd ? ` · ${session.cwd}` : '')
-            }
-            side="bottom"
-            align="start"
-          >
+          <span className="chat-panel-title-group">
             <span
-              className="chat-panel-title"
-              onDoubleClick={(e) => {
+              ref={titleInputRef}
+              className="chat-panel-title chat-panel-title-input"
+              contentEditable
+              suppressContentEditableWarning
+              role="textbox"
+              aria-label={tNav('shell.renameTitle')}
+              data-placeholder={tNav('shell.renamePlaceholder')}
+              spellCheck={false}
+              onBlur={commitTitleEdit}
+              onKeyDown={(e) => {
+                // The header is inside the panel and App's global Esc chain
+                // reads keys with allowInInput — stop every key here, or
+                // typing a title would reach those handlers.
                 e.stopPropagation()
-                startTitleEdit()
+                if (e.nativeEvent.isComposing) return
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  // Blur is the one commit path; entering it twice (keydown +
+                  // blur) would double-PATCH.
+                  titleInputRef.current?.blur()
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  cancelTitleEdit()
+                }
               }}
+              // The header is the panel's drag handle. Without these the
+              // pointer sensor would grab the panel as soon as a drag inside
+              // the title passes its 5px threshold.
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+            />
+          </span>
+        ) : (
+          <span className="chat-panel-title-group">
+            <HoverHint
+              // Full session title first: the header truncates long titles, so
+              // hover is the only way to read the whole name. The cwd follows.
+              label={
+                sessionTitleOrFallback(session)
+                + (session.cwd ? ` · ${session.cwd}` : '')
+              }
+              side="bottom"
+              align="start"
             >
-              {sessionTitleOrFallback(session)}
-            </span>
-          </HoverHint>
+              <span
+                className="chat-panel-title"
+                onDoubleClick={(e) => {
+                  e.stopPropagation()
+                  startTitleEdit()
+                }}
+              >
+                {sessionTitleOrFallback(session)}
+              </span>
+            </HoverHint>
+            {canRegenerateTitle && (
+              <HoverHint label={t('panel.titleRegen.hint')} side="bottom" align="end">
+                <button
+                  type="button"
+                  className={`btn btn-icon-sm chat-panel-title-regen${regeneratingTitle ? ' regenerating' : ''}`}
+                  aria-label={t('panel.titleRegen.aria')}
+                  aria-busy={regeneratingTitle}
+                  disabled={regeneratingTitle}
+                  // The header is the drag handle; a press here is a click.
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    regenerateTitle()
+                  }}
+                >
+                  <IconRefresh
+                    size={13}
+                    className={regeneratingTitle ? 'glyph-spin' : undefined}
+                    aria-hidden
+                  />
+                </button>
+              </HoverHint>
+            )}
+          </span>
         )}
         {/* Wide viewports: show / hide the side panel, at the row's right end. */}
         <SidePanelToggle sessionId={session.id} />

@@ -757,6 +757,29 @@ describe('native resumable discovery through SessionManager', () => {
     }
   }, 20000)
 
+  it('force regeneration replaces the title and appends the latest log event', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'sm-native-title-force-'))
+    dirs.push(dir)
+    const { provider, sm, store } = await makeFixture(dir)
+    const info = await sm.create({ cwd: dir, model: 'test-model', provider: 'native' })
+    sessionIds.push({ sm, id: info.id })
+    const aux = vi.spyOn(provider.ports.auxLlm, 'call')
+      .mockResolvedValueOnce('<title>Auto Title</title>')
+      .mockResolvedValueOnce('<title>Second name</title>')
+    try {
+      const first = await sm.autoGenerateTitle(info.id, 'first context')
+      expect(first.title).toBe('Auto Title')
+      const second = await sm.autoGenerateTitle(info.id, 'recent turns', [], { force: true })
+      expect(second.title).toBe('Second name')
+      expect(store.get(info.id)?.title).toBe('Second name')
+      // Force crosses the native log-level no-overwrite guard; recovery reads
+      // the latest event, so the picker/resume cannot re-adopt the old name.
+      expect(titleEventsOf(dir, info.id)).toEqual(['Auto Title', 'Second name'])
+    } finally {
+      aux.mockRestore()
+    }
+  }, 20000)
+
   it('permanent delete removes the picker row and the native log', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'sm-native-perm-delete-'))
     dirs.push(dir)

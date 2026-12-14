@@ -197,7 +197,9 @@ export interface NativeSessionCore {
   getEffectiveSettings?(): NativeEffectiveSettings
   getResetBaseSettings?(): NativeResetBaseSettings
   getUsage?(): Promise<unknown>
-  generateTitle?(description: string, images?: readonly ImageAttachmentRef[]): Promise<unknown>
+  /** `force` re-appends the durable session/title event when one already
+   *  exists (the explicit regenerate path); the default keeps the first. */
+  generateTitle?(description: string, images?: readonly ImageAttachmentRef[], opts?: { force?: boolean }): Promise<unknown>
 
   interrupt?(opts?: { cancelQueued?: boolean }): Promise<NativeInterruptReceipt | void>
   abort(): void

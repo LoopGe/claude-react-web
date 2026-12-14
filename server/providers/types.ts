@@ -400,11 +400,14 @@ export interface ProviderSessionHandle {
   getUsage?(): Promise<unknown>
   /** Auto-generate a session title through the provider's title control.
    *  `description` is a short text the provider's naming model uses to
-   *  synthesize a title; `images` are the first message's durable image refs,
-   *  which the native provider resolves so the naming model can see what the
-   *  user attached. The provider persists a validated title in its own
-   *  session state, so an auto-titled session recovers with its title. */
-  generateTitle?(description: string, images?: readonly ImageAttachmentRef[]): Promise<unknown>
+   *  synthesize a title; `images` are durable image refs (the first message's
+   *  on auto-title, the recent turn's on a manual regenerate), which the
+   *  native provider resolves so the naming model can see what the user
+   *  attached. The provider persists a validated title in its own session
+   *  state, so an auto-titled session recovers with its title. `force` allows
+   *  replacing an already-persisted title (the user's explicit regenerate
+   *  button); without it the provider keeps the first title. */
+  generateTitle?(description: string, images?: readonly ImageAttachmentRef[], opts?: { force?: boolean }): Promise<unknown>
   /** Read a file's content (SDK Query.readFile) — gated by the session's
    *  Read-permission rules inside the SDK. `path` is relative to cwd or
    *  absolute; resolves to `{ contents }` or null (denied / missing). */

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { shouldHideByDefault, isLocalCommandLogUserMessage, isHumanUserMessage, computeWaiting, computeTurnActive, countTaskActivity, countQueuedUserTurns, getActiveWorktree, subagentChildArgSummary, getSubagentChildStarts, toTranscriptItem, autoTitleDescription, autoTitleImages, parseTaskNotification } from './normalize'
+import { shouldHideByDefault, isLocalCommandLogUserMessage, isHumanUserMessage, computeWaiting, computeTurnActive, countTaskActivity, countQueuedUserTurns, getActiveWorktree, subagentChildArgSummary, getSubagentChildStarts, toTranscriptItem, autoTitleDescription, autoTitleImages, titleRegenerationInput, parseTaskNotification } from './normalize'
 import type { SdkMessage, TaskRecordUi } from '../types'
+import type { ImageAttachmentRef } from '../../shared/image-attachment'
 import { TERMINAL_TASK_STATUSES } from '../../shared/tasks.js'
 
 function task(overrides: Partial<TaskRecordUi> = {}): TaskRecordUi {
@@ -669,5 +670,107 @@ describe('autoTitleImages', () => {
     const attachment = { id: `sha256:${'a'.repeat(64)}`, mediaType: 'image/png' as const, bytes: 3, width: 1, height: 1 }
     const base = { id: 'img', data: '', mediaType: 'image/png' as const, width: 1, height: 1, size: 3, previewUrl: 'blob:x' }
     expect(autoTitleImages([{ ...base, attachment }, base])).toEqual([{ type: 'image', attachment }])
+  })
+})
+
+describe('titleRegenerationInput', () => {
+  const attachment = { id: `sha256:${'a'.repeat(64)}`, mediaType: 'image/png' as const, bytes: 3, width: 1, height: 1 }
+  const newerAttachment = { id: `sha256:${'b'.repeat(64)}`, mediaType: 'image/jpeg' as const, bytes: 4, width: 2, height: 2 }
+  const imageBlock = { type: 'image', attachment }
+
+  function userMsgWithImage(ref: ImageAttachmentRef | null, text = '', uuid = 'u1'): SdkMessage {
+    return {
+      type: 'user',
+      uuid,
+      message: {
+        role: 'user',
+        content: [
+          ...(text ? [{ type: 'text', text }] : []),
+          ...(ref ? [{ type: 'image', attachment: ref }] : []),
+        ],
+      },
+      parent_tool_use_id: null,
+    } as unknown as SdkMessage
+  }
+
+  it('joins the most recent human-typed turns, most recent last', () => {
+    const messages = [userMsg('first thing'), userMsg('second thing'), userMsg('latest thing')]
+    expect(titleRegenerationInput(messages)).toEqual({
+      description: 'first thing second thing latest thing',
+      images: [],
+    })
+  })
+
+  it('excludes tool_result/user messages fed back by the SDK', () => {
+    const toolResult = {
+      type: 'user',
+      uuid: 'tr1',
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'the output' }] },
+      parent_tool_use_id: 't1',
+    } as unknown as SdkMessage
+    expect(titleRegenerationInput([userMsg('real input'), toolResult]).description).toBe('real input')
+  })
+
+  it('handles array-form text blocks (multimodal) from the user', () => {
+    expect(titleRegenerationInput([userMsgBlocks('an image caption')]).description).toBe('an image caption')
+  })
+
+  it('returns empty text and images when there are no human-typed turns', () => {
+    expect(titleRegenerationInput([])).toEqual({ description: '', images: [] })
+  })
+
+  it('caps at five turns and 600 characters', () => {
+    const many = Array.from({ length: 10 }, (_, i) => userMsg(`turn ${i}`, `u${i}`))
+    expect(titleRegenerationInput(many).description).toBe('turn 5 turn 6 turn 7 turn 8 turn 9')
+    const long = 'x'.repeat(2000)
+    expect(titleRegenerationInput([userMsg(long)]).description.length).toBe(600)
+  })
+
+  it('finds the latest human text behind a long assistant/tool tail', () => {
+    const noise: SdkMessage[] = []
+    for (let i = 0; i < 40; i++) {
+      noise.push(asstTools([{ type: 'tool_use', id: `t${i}`, name: 'Read', input: { file_path: `/f${i}` } }], `a${i}`))
+      noise.push({
+        type: 'user',
+        uuid: `tr${i}`,
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${i}`, content: 'ok' }] },
+        parent_tool_use_id: `t${i}`,
+      } as unknown as SdkMessage)
+    }
+    expect(titleRegenerationInput([userMsg('refactor the auth flow', 'u0'), ...noise]).description)
+      .toBe('refactor the auth flow')
+  })
+
+  it('supplies the newest image from an image-only tail without walking past the turn cap', () => {
+    const imgOnly = Array.from({ length: 11 }, (_, i) =>
+      userMsgWithImage(i === 10 ? attachment : null, '', `img${i}`))
+    const messages = [userMsg('the opener', 'first'), ...imgOnly]
+    expect(titleRegenerationInput(messages)).toEqual({ description: '', images: [imageBlock] })
+  })
+
+  it('prefers the newest image within the recent window', () => {
+    const messages = [
+      userMsgWithImage(attachment, 'first', 'u1'),
+      userMsgWithImage(newerAttachment, 'second', 'u2'),
+    ]
+    expect(titleRegenerationInput(messages).images).toEqual([
+      { type: 'image', attachment: newerAttachment },
+    ])
+  })
+
+  it('ignores legacy inline base64 image blocks (no store ref to send)', () => {
+    const legacy = {
+      type: 'user',
+      uuid: 'legacy',
+      message: {
+        role: 'user',
+        content: [
+          { type: 'image', source: { type: 'base64', data: 'AAAA', media_type: 'image/png' } },
+          { type: 'text', text: 'see image' },
+        ],
+      },
+      parent_tool_use_id: null,
+    } as unknown as SdkMessage
+    expect(titleRegenerationInput([legacy])).toEqual({ description: 'see image', images: [] })
   })
 })

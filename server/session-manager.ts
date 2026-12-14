@@ -8171,33 +8171,47 @@ export class SessionManager {
     this.auxUsage.record(id, caller, usage, model)
   }
 
-  /** Auto-generate a session title from a short description plus the first
-   *  message's image refs, via the provider's `generateTitle` control (the
+  /** Auto-generate a session title from a short description plus durable image
+   *  refs, via the provider's `generateTitle` control (the
    *  provider persists a validated title in its own session state, so an
    *  auto-titled session recovers with it). The images let the naming model
    *  see what the user attached instead of titling a request that merely
    *  REFERENCES an image. NO-OP when the session already has a title — the
    *  user named it, or an earlier auto-title landed — so a user-chosen title
-   *  is never overwritten. Mirrors usage() as a
-   *  capability-gated provider passthrough, but additionally writes the title
+   *  is never overwritten. `force` is the user's explicit regenerate action:
+   *  it bypasses both guards, replaces the current title, and rejects with 422
+   *  when the model yields no valid title (the header keeps the old name).
+   *  Mirrors usage() as a capability-gated provider passthrough, but
+   *  additionally writes the title
    *  into SessionMeta + broadcasts a session-update so every tab's sidebar
    *  refreshes. */
-  async autoGenerateTitle(id: string, description: string, images: readonly ImageAttachmentRef[] = []): Promise<SessionInfo> {
+  async autoGenerateTitle(
+    id: string,
+    description: string,
+    images: readonly ImageAttachmentRef[] = [],
+    opts?: { force?: boolean },
+  ): Promise<SessionInfo> {
     const s = this.requireLive(id)
-    // Guard FIRST: a named session must never trigger an LLM title call.
+    // Guard FIRST: a named session must never trigger an LLM title call
+    // unless the user explicitly asked to regenerate.
     // The default path stays strictly overwrite-free.
-    if (s.title) return this.info(s)
-    const fn = this.requireHandleMethod<(desc: string, refs?: readonly ImageAttachmentRef[]) => Promise<unknown>>(
+    if (s.title && !opts?.force) return this.info(s)
+    const fn = this.requireHandleMethod<(
+      desc: string,
+      refs?: readonly ImageAttachmentRef[],
+      fnOpts?: { force?: boolean },
+    ) => Promise<unknown>>(
       s,
       'generateTitle',
       'auto-title',
       'supportsSessionTitle',
     )
-    const raw = await this.timeSdkControl(id, 'generateSessionTitle', () => fn(description, images))
+    const raw = await this.timeSdkControl(id, 'generateSessionTitle', () => fn(description, images, opts))
     // Re-check AFTER the await: the LLM call takes seconds, and a user
     // rename (or a second tab's title call) that landed in that window
     // must not be clobbered — the no-overwrite guard only held at entry.
-    if (s.title) return this.info(s)
+    // A force call is the user's own regenerate, so it proceeds.
+    if (s.title && !opts?.force) return this.info(s)
     // The provider's title control resolves to the title STRING itself, not a
     // `{ title }` wrapper object. Parsing `raw.title` against a plain string
     // always yielded '' — so auto-title silently produced no title for every
@@ -8209,7 +8223,8 @@ export class SessionManager {
     // stays open for a later valid call.
     const generated = sanitizeGeneratedTitle(raw)
     if (!generated) {
-      log.warn(`[session ${id}] auto-title returned an empty or not-title-shaped response; leaving untitled`)
+      log.warn(`[session ${id}] auto-title returned an empty or not-title-shaped response; leaving the title unchanged`)
+      if (opts?.force) throw new HttpError(422, 'title generation produced no valid title')
       return this.info(s)
     }
     s.title = generated

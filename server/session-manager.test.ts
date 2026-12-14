@@ -7281,6 +7281,23 @@ describe('SessionManager', () => {
     expect(titled.title).toBe('User named')
   })
 
+  it('autoGenerateTitle force regenerates over a user-named title', async () => {
+    const info = await sm.create({ cwd: TEST_CWD, title: 'My session' })
+    const handle = mockHandles[mockHandles.length - 1]
+    const titled = await sm.autoGenerateTitle(info.id, 'recent turns', [], { force: true })
+    expect(titled.title).toBe('Mock auto title')
+    expect(handle.generateSessionTitle).toHaveBeenCalledTimes(1)
+  })
+
+  it('autoGenerateTitle force rejects when the model yields no valid title and keeps the old name', async () => {
+    const info = await sm.create({ cwd: TEST_CWD, title: 'My session' })
+    const handle = mockHandles[mockHandles.length - 1]
+    handle.generateSessionTitle.mockImplementationOnce(async () => '{"not": "a title"}')
+    await expect(sm.autoGenerateTitle(info.id, 'recent turns', [], { force: true }))
+      .rejects.toThrow('title generation produced no valid title')
+    expect(sm.get(info.id).title).toBe('My session')
+  })
+
   it('setMemorySettings() forwards only present keys and records them on the session', async () => {
     const info = await sm.create({})
     expect(info.memory).toBeUndefined()

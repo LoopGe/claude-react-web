@@ -30,14 +30,14 @@ describe('session auto-title route', () => {
     expect(res.status).toBe(200)
     const body = (await res.json()) as { session: { title?: string } }
     expect(body.session.title).toBe('Generated Title')
-    expect(sm.autoGenerateTitle).toHaveBeenCalledWith('s1', 'Always on', [])
+    expect(sm.autoGenerateTitle).toHaveBeenCalledWith('s1', 'Always on', [], { force: false })
   })
 
   it('treats a missing description as empty (image-only first turn)', async () => {
     const { app, sm } = makeApp()
     const res = await app.request('/sessions/s1/title', post({}))
     expect(res.status).toBe(200)
-    expect(sm.autoGenerateTitle).toHaveBeenCalledWith('s1', '', [])
+    expect(sm.autoGenerateTitle).toHaveBeenCalledWith('s1', '', [], { force: false })
   })
 
   it('forwards one validated image ref and drops malformed / excess refs', async () => {
@@ -57,6 +57,13 @@ describe('session auto-title route', () => {
     }))
     expect(res.status).toBe(200)
     // One image names the topic; extra images are needless vision tokens.
-    expect(sm.autoGenerateTitle).toHaveBeenCalledWith('s1', '这个图是什么意思', [ref.attachment])
+    expect(sm.autoGenerateTitle).toHaveBeenCalledWith('s1', '这个图是什么意思', [ref.attachment], { force: false })
+  })
+
+  it('forwards force so the header can regenerate an already-titled session', async () => {
+    const { app, sm } = makeApp()
+    const res = await app.request('/sessions/s1/title', post({ description: 'recent turns', force: true }))
+    expect(res.status).toBe(200)
+    expect(sm.autoGenerateTitle).toHaveBeenCalledWith('s1', 'recent turns', [], { force: true })
   })
 })

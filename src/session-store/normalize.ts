@@ -17,7 +17,7 @@ import { countMessageSearchMatches, type MessageSearchSegment } from '../../shar
 import { parseWorkflowMeta, scriptPathBasename } from './workflow-meta'
 import { isEmptyResultFrame } from '../../shared/results.js'
 import { isFileBlock } from '../../shared/attachments.js'
-import type { ImageRefBlock } from '../../shared/image-attachment'
+import { isImageRefBlock, type ImageRefBlock } from '../../shared/image-attachment'
 import {
   isHumanUserMessage,
   isTaskNotificationUserMessage,
@@ -435,6 +435,44 @@ export function autoTitleDescription(text: string, full: string): string {
  *  are omitted. */
 export function autoTitleImages(images: readonly PastedImage[]): ImageRefBlock[] {
   return images.flatMap((img) => (img.attachment ? [{ type: 'image' as const, attachment: img.attachment }] : []))
+}
+
+/** The manual-regenerate title input: the most recent human-typed turns
+ *  (bounded by turn COUNT, not raw frames — one CLI turn expands into many
+ *  assistant/tool frames, so a fixed raw-message window routinely misses the
+ *  latest prompt), joined chronologically and truncated, plus the newest
+ *  durable image ref found among them. An image-only tail consumes the cap
+ *  and still supplies its image, so regeneration can name it without walking
+ *  back to stale opening context. The title route caps images at one. */
+export function titleRegenerationInput(
+  messages: readonly SdkMessage[],
+  maxChars = 600,
+  maxMessages = 5,
+): { description: string; images: ImageRefBlock[] } {
+  const parts: string[] = []
+  let images: ImageRefBlock[] = []
+  let humanSeen = 0
+  for (let i = messages.length - 1; i >= 0 && humanSeen < maxMessages; i--) {
+    const msg = messages[i]
+    if (!isHumanUserMessage(msg)) continue
+    humanSeen++
+    // For a human message the signature IS the extracted plain text.
+    const text = topLevelUserPromptSignature(msg)?.trim()
+    if (text) parts.unshift(text)
+    if (images.length === 0) {
+      for (const block of getBlocks(msg)) {
+        if (isImageRefBlock(block)) {
+          images = [block]
+          break
+        }
+      }
+    }
+  }
+  const joined = parts.join(' ').trim()
+  return {
+    description: joined.length > maxChars ? joined.slice(0, maxChars) : joined,
+    images,
+  }
 }
 
 // `computeWaiting` / `computeTurnActive` / `countTaskActivity` moved to

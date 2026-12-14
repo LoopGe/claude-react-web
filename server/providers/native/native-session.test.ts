@@ -8360,6 +8360,30 @@ describe('NativeSession', () => {
       }
     })
 
+    it('generateTitle force appends a fresh session/title event over an existing one', async () => {
+      const dir = await tempDir('native-title-force-')
+      const { port: auxLlm } = stubAuxLlm('<title>Regenerated</title>')
+      const provider = new NativeProvider({ stateDir: dir, ports: { ...makeNativePorts({ stateDir: dir }), auxLlm } })
+      const session = provider.createSession({
+        id: 'title-force',
+        cwd: dir,
+        model: 'm1',
+        profile: profile(''),
+      })
+      try {
+        // A manual rename landed first; the explicit regenerate must still
+        // become the latest durable title (resume/fork read the latest event).
+        await appendSessionTitle(dir, 'title-force', 'Manual first')
+        await expect(session.generateTitle?.('describe', [], { force: true })).resolves.toBe('Regenerated')
+        const snap = loadNativeSessionLogSync(dir, 'title-force')!
+        const titles = snap.neutralEvents!.filter((e) => e.type === 'session/title')
+        expect(titles).toHaveLength(2)
+        expect(titles.at(-1)).toMatchObject({ data: { title: 'Regenerated' } })
+      } finally {
+        await session.destroy()
+      }
+    })
+
     it('generateTitle appends nothing for an empty or whitespace aux result', async () => {
       const dir = await tempDir('native-title-empty-')
       for (const [index, answer] of ['', '   '].entries()) {

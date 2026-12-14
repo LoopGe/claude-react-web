@@ -4880,21 +4880,27 @@ export class NativeSession implements NativeSessionCore {
    *  cannot provide: the observed bad title was a well-formed refusal
    *  sentence.
    *
-   *  `images` are the first message's durable refs, resolved through the
-   *  image port so the naming model sees the attachment the user saw. One
-   *  unreadable image degrades to a text-only title, never a failed call.
+   *  `images` are durable refs (the first message's on auto-title, the recent
+   *  turn's on a manual regenerate), resolved through the image port so the
+   *  naming model sees the attachment the user saw. One unreadable image
+   *  degrades to a text-only title, never a failed call.
    *
    *  Claude `persist:true` parity: a VALIDATED title is also appended as a
    *  durable `session/title` event through the live writer BEFORE returning,
    *  so an auto-titled session recovers with its title. The append uses the
    *  same shared/auto-title predicate the manager gates on — a tool-call-JSON
    *  "title" must never reach the log, where resume/fork and the resumable
-   *  picker would read it back. The log-level no-overwrite guard skips the
-   *  append when any title event already exists (a manual rename that landed
-   *  first); a manual rename landing after wins latest-wins. A failed append
-   *  propagates — the manager's timeSdkControl surfaces it and leaves the
-   *  session untitled. */
-  async generateTitle(description: string, images: readonly ImageAttachmentRef[] = []): Promise<unknown> {
+   *  picker would read it back. The default log-level no-overwrite guard skips
+   *  the append when any title event already exists (a manual rename that
+   *  landed first); a manual rename landing after wins latest-wins. `force`
+   *  appends anyway — the user explicitly asked to regenerate, and recovery
+   *  reads the latest title event. A failed append propagates — the manager's
+   *  timeSdkControl surfaces it. */
+  async generateTitle(
+    description: string,
+    images: readonly ImageAttachmentRef[] = [],
+    opts?: { force?: boolean },
+  ): Promise<unknown> {
     // The trailing instruction is part of the protocol: the request text alone
     // reads as a message to answer, and a model that answers does not emit the
     // envelope. Repeating the output contract here (not only in the system
@@ -4930,15 +4936,15 @@ export class NativeSession implements NativeSessionCore {
       ),
     })
     // The envelope is the protocol; the shared shape predicate then validates
-    // its contents. No envelope / not-title-shaped contents → '' (untitled),
-    // with the raw answer in the log so a future misfire is diagnosable.
-    // The scan is per-call (auto-title runs once per session) — no cached
-    // state.
+    // its contents. No envelope / not-title-shaped contents → '', with the
+    // raw answer in the log so a future misfire is diagnosable. The scan is
+    // per-call; the only state it reads is the append guard.
     const title = extractEnvelopedTitle(raw)
     if (!title) {
-      log.warn(`[${this.opts.id}] auto-title response is not a valid <title> envelope; leaving untitled: ${raw.slice(0, 300)}`)
+      log.warn(`[${this.opts.id}] auto-title response is not a valid <title> envelope; not appending a title: ${raw.slice(0, 300)}`)
     }
-    if (title && !neutralEventsOf(this.log).some((e) => e.type === 'session/title')) {
+    const alreadyTitled = neutralEventsOf(this.log).some((e) => e.type === 'session/title')
+    if (title && (opts?.force || !alreadyTitled)) {
       await this.log.appendDurable({ type: 'session/title', time: Date.now(), data: { title } })
     }
     return title
