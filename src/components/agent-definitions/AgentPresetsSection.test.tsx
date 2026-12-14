@@ -7,10 +7,11 @@ import {
 import type { PresetSummary } from '../../../shared/agent-preset'
 import { api } from '../../hooks/useApi'
 
-vi.mock('../../hooks/useApi', () => ({ api: { get: vi.fn(), put: vi.fn() } }))
+vi.mock('../../hooks/useApi', () => ({ api: { get: vi.fn(), put: vi.fn(), post: vi.fn() } }))
 
 const mockGet = api.get as unknown as ReturnType<typeof vi.fn>
 const mockPut = api.put as unknown as ReturnType<typeof vi.fn>
+const mockPost = api.post as unknown as ReturnType<typeof vi.fn>
 
 afterEach(() => {
   cleanup()
@@ -154,6 +155,9 @@ describe('AgentPresetsSection', () => {
 
     const next = 'name: reviewer\nprompt: New\n'
     fireEvent.change(editor, { target: { value: next } })
+    mockPost.mockResolvedValue({ diagnostics: [] })
+    fireEvent.click(screen.getByRole('button', { name: 'Validate' }))
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith('/presets/validate', { yaml: next }))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(mockPut).toHaveBeenCalledWith('/presets/reviewer', { yaml: next }))
     await waitFor(() => expect(refresh).toHaveBeenCalled())
