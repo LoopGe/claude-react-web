@@ -27,6 +27,14 @@ export interface ResolvedPreset {
   diagnostics: AgentPresetDiagnostic[]
 }
 
+export type PresetResolution =
+  | { ok: true; preset: ResolvedPreset }
+  | { ok: false; reason: 'not-found' | 'invalid'; diagnostics: AgentPresetDiagnostic[] }
+
+export interface PresetResolver {
+  resolve(name: string): PresetResolution
+}
+
 function hasErrors(diagnostics: readonly AgentPresetDiagnostic[]): boolean {
   return diagnostics.some((diagnostic) => diagnostic.severity === 'error')
 }
@@ -58,19 +66,17 @@ function resolveSelection(
   return selected
 }
 
-export function createPresetResolver(store: PresetStore, ports: PresetCatalogPorts): {
-  resolve(name: string): ResolvedPreset | null
-} {
+export function createPresetResolver(store: PresetStore, ports: PresetCatalogPorts): PresetResolver {
   return {
-    resolve(name: string): ResolvedPreset | null {
+    resolve(name: string): PresetResolution {
       const resolved = store.resolveDoc(name)
-      if (!resolved) return null
+      if (!resolved) return { ok: false, reason: 'not-found', diagnostics: [] }
 
       const diagnostics = [...resolved.diagnostics]
-      if (hasErrors(diagnostics)) return null
+      if (hasErrors(diagnostics)) return { ok: false, reason: 'invalid', diagnostics }
 
       const preset = store.getPreset(name)
-      if (!preset) return null
+      if (!preset) return { ok: false, reason: 'not-found', diagnostics: [] }
 
       const composition = resolved.doc.composition
       const session: ResolvedPresetSession = {}
@@ -111,13 +117,16 @@ export function createPresetResolver(store: PresetStore, ports: PresetCatalogPor
 
       // Reference errors above join the store's resolution errors: any error
       // means the preset is unusable. Warnings ride along with a success.
-      if (hasErrors(diagnostics)) return null
+      if (hasErrors(diagnostics)) return { ok: false, reason: 'invalid', diagnostics }
 
       return {
-        name: resolved.doc.name,
-        definition: compileAgentPreset(resolved.doc, { updatedAt: preset.updatedAt }),
-        session,
-        diagnostics,
+        ok: true,
+        preset: {
+          name: resolved.doc.name,
+          definition: compileAgentPreset(resolved.doc, { updatedAt: preset.updatedAt }),
+          session,
+          diagnostics,
+        },
       }
     },
   }

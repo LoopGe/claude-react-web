@@ -6,6 +6,7 @@ import { parseAgentPresetYaml } from '../shared/agent-preset.js'
 import type { AgentPresetDiagnostic } from '../shared/agent-preset.js'
 import { PresetStore } from './preset-store.js'
 import { createPresetResolver } from './preset-resolver.js'
+import type { PresetResolution, ResolvedPreset } from './preset-resolver.js'
 
 const base = `version: 1
 name: reviewer
@@ -25,6 +26,19 @@ const ports = {
   mcpServerNames: () => ['github', 'filesystem'],
 }
 
+function expectOk(result: PresetResolution): ResolvedPreset {
+  expect(result.ok).toBe(true)
+  if (!result.ok) throw new Error(`expected a resolved preset, got ${result.reason}`)
+  return result.preset
+}
+
+function expectInvalid(result: PresetResolution): AgentPresetDiagnostic[] {
+  expect(result.ok).toBe(false)
+  if (result.ok) throw new Error('expected a failed resolution')
+  expect(result.reason).toBe('invalid')
+  return result.diagnostics
+}
+
 describe('createPresetResolver', () => {
   let store: PresetStore
   beforeEach(async () => {
@@ -36,9 +50,9 @@ describe('createPresetResolver', () => {
   })
 
   it('maps a composition to session options', () => {
-    const resolved = createPresetResolver(store, ports).resolve('reviewer')
-    expect(resolved?.definition.tools).toBeUndefined()
-    expect(resolved?.session).toEqual({
+    const preset = expectOk(createPresetResolver(store, ports).resolve('reviewer'))
+    expect(preset.definition.tools).toBeUndefined()
+    expect(preset.session).toEqual({
       enabledPlugins: ['claude-plugins@market'],
       enabledMcpServers: ['github'],
       firstPartyTools: { 'git-tools': true },
@@ -49,47 +63,69 @@ describe('createPresetResolver', () => {
   it('maps inherit/omit and none to undefined/[]', async () => {
     writeFileSync(join(store.presetsDir, 'inherit.yml'), base.replace('name: reviewer', 'name: inherit').replace(/composition:[\s\S]*/, 'composition:\n  contributionSources: inherit\n  mcpServers: inherit\n'), 'utf8')
     await store.syncFromDisk()
-    const resolved = createPresetResolver(store, ports).resolve('inherit')
-    expect(resolved?.session.enabledPlugins).toBeUndefined()
-    expect(resolved?.session.enabledMcpServers).toBeUndefined()
+    const preset = expectOk(createPresetResolver(store, ports).resolve('inherit'))
+    expect(preset.session.enabledPlugins).toBeUndefined()
+    expect(preset.session.enabledMcpServers).toBeUndefined()
   })
 
-  it('reports unknown references and resolves nothing', async () => {
+  it('rejects unknown references with diagnostics naming the offender', async () => {
     writeFileSync(join(store.presetsDir, 'bad.yml'), base.replace('name: reviewer', 'name: bad').replace('[github]', '[nope]'), 'utf8')
     await store.syncFromDisk()
-    const resolved = createPresetResolver(store, ports).resolve('bad')
-    expect(resolved).toBeNull()
+    const diagnostics = expectInvalid(createPresetResolver(store, ports).resolve('bad'))
+    expect(diagnostics.some((diagnostic) => diagnostic.message.includes('nope'))).toBe(true)
   })
 
-  it('reports a missing preset as null', () => {
-    expect(createPresetResolver(store, ports).resolve('missing')).toBeNull()
+  it('reports a missing preset as not-found', () => {
+    expect(createPresetResolver(store, ports).resolve('missing')).toEqual({
+      ok: false,
+      reason: 'not-found',
+      diagnostics: [],
+    })
   })
 
   it('maps none to an empty selection', async () => {
     writeFileSync(join(store.presetsDir, 'none.yml'), base.replace('name: reviewer', 'name: none').replace(/composition:[\s\S]*/, 'composition:\n  contributionSources: none\n  mcpServers: none\n'), 'utf8')
     await store.syncFromDisk()
-    const resolved = createPresetResolver(store, ports).resolve('none')
-    expect(resolved?.session.enabledPlugins).toEqual([])
-    expect(resolved?.session.enabledMcpServers).toEqual([])
+    const preset = expectOk(createPresetResolver(store, ports).resolve('none'))
+    expect(preset.session.enabledPlugins).toEqual([])
+    expect(preset.session.enabledMcpServers).toEqual([])
   })
 
-  it('reports an unknown tool server and resolves nothing', async () => {
+  it('rejects an unknown tool server with diagnostics naming the offender', async () => {
     writeFileSync(join(store.presetsDir, 'tool.yml'), base.replace('name: reviewer', 'name: tool').replace('git-tools: true', 'nope-tools: true'), 'utf8')
     await store.syncFromDisk()
-    expect(createPresetResolver(store, ports).resolve('tool')).toBeNull()
+    const diagnostics = expectInvalid(createPresetResolver(store, ports).resolve('tool'))
+    expect(diagnostics.some((diagnostic) => diagnostic.message.includes('nope-tools'))).toBe(true)
   })
 
-  it('reports an unknown contribution source and resolves nothing', async () => {
+  it('rejects an unknown contribution source with diagnostics naming the offender', async () => {
     writeFileSync(join(store.presetsDir, 'source.yml'), base.replace('name: reviewer', 'name: source').replace('[claude-plugins@market]', '[nope@market]'), 'utf8')
     await store.syncFromDisk()
-    expect(createPresetResolver(store, ports).resolve('source')).toBeNull()
+    const diagnostics = expectInvalid(createPresetResolver(store, ports).resolve('source'))
+    expect(diagnostics.some((diagnostic) => diagnostic.message.includes('nope@market'))).toBe(true)
+  })
+
+  it('collects every reference error', async () => {
+    const yaml = base
+      .replace('name: reviewer', 'name: many')
+      .replace('git-tools: true', 'missing-tools: true')
+      .replace('[claude-plugins@market]', '[missing@market]')
+      .replace('[github]', '[missing-mcp]')
+    writeFileSync(join(store.presetsDir, 'many.yml'), yaml, 'utf8')
+    await store.syncFromDisk()
+    const diagnostics = expectInvalid(createPresetResolver(store, ports).resolve('many'))
+    expect(diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+      'unknown tool server "missing-tools"',
+      'unknown contribution source "missing@market"',
+      'unknown MCP server "missing-mcp"',
+    ])
   })
 
   it('preserves false tool-server switches', async () => {
     writeFileSync(join(store.presetsDir, 'tool-off.yml'), base.replace('name: reviewer', 'name: tool-off').replace('git-tools: true', 'git-tools: false'), 'utf8')
     await store.syncFromDisk()
-    const resolved = createPresetResolver(store, ports).resolve('tool-off')
-    expect(resolved?.session.firstPartyTools).toEqual({ 'git-tools': false })
+    const preset = expectOk(createPresetResolver(store, ports).resolve('tool-off'))
+    expect(preset.session.firstPartyTools).toEqual({ 'git-tools': false })
   })
 
   it('deduplicates selections while preserving order', async () => {
@@ -99,15 +135,17 @@ describe('createPresetResolver', () => {
       .replace('[github]', '[filesystem, github, filesystem]')
     writeFileSync(join(store.presetsDir, 'dedupe.yml'), yaml, 'utf8')
     await store.syncFromDisk()
-    const resolved = createPresetResolver(store, ports).resolve('dedupe')
-    expect(resolved?.session.enabledPlugins).toEqual(['other@market', 'claude-plugins@market'])
-    expect(resolved?.session.enabledMcpServers).toEqual(['filesystem', 'github'])
+    const preset = expectOk(createPresetResolver(store, ports).resolve('dedupe'))
+    expect(preset.session.enabledPlugins).toEqual(['other@market', 'claude-plugins@market'])
+    expect(preset.session.enabledMcpServers).toEqual(['filesystem', 'github'])
   })
 
-  it('returns store resolution errors as null', async () => {
+  it('returns store resolution errors as invalid with the store diagnostics', async () => {
     writeFileSync(join(store.presetsDir, 'orphan.yml'), base.replace('name: reviewer', 'name: orphan').replace('composition:', 'composition:\n  extends: nowhere\n'), 'utf8')
     await store.syncFromDisk()
-    expect(createPresetResolver(store, ports).resolve('orphan')).toBeNull()
+    const diagnostics = expectInvalid(createPresetResolver(store, ports).resolve('orphan'))
+    expect(diagnostics).not.toHaveLength(0)
+    expect(diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.message.includes('nowhere'))).toBe(true)
   })
 
   it('returns warnings with a successful result', () => {
@@ -118,8 +156,8 @@ describe('createPresetResolver', () => {
       resolveDoc: () => ({ doc: doc!, chain: ['reviewer'], diagnostics: [warning] }),
       getPreset: () => ({ updatedAt: 42 }),
     } as unknown as PresetStore
-    const resolved = createPresetResolver(fakeStore, ports).resolve('reviewer')
-    expect(resolved?.definition.updatedAt).toBe(42)
-    expect(resolved?.diagnostics).toEqual([warning])
+    const preset = expectOk(createPresetResolver(fakeStore, ports).resolve('reviewer'))
+    expect(preset.definition.updatedAt).toBe(42)
+    expect(preset.diagnostics).toEqual([warning])
   })
 })
