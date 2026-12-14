@@ -5014,6 +5014,19 @@ describe('system error divider', () => {
     expect(hoverText(meta!)).toContain('API error 500')
   })
 
+  it('summarizes an Anthropic API envelope in a system/error row, raw body on hover', () => {
+    const raw = 'Anthropic API 400: {"error":{"type":"upstream_error","message":"upstream rejected the request"}}'
+    const items = toItems([
+      makeMsg('system', { subtype: 'error', error: raw }),
+    ])
+    const { container } = render(<MessageList items={items} />)
+
+    const meta = container.querySelector('.turn-tail-text')
+    expect(meta?.textContent).toBe('Anthropic API 400 · upstream_error: upstream rejected the request')
+    expect(meta?.textContent).not.toContain('{')
+    expect(hoverText(meta!)).toContain('"type":"upstream_error"')
+  })
+
   it('falls back to "unknown error" when msg.error is missing', () => {
     const items = toItems([
       makeMsg('system', { subtype: 'error' }),

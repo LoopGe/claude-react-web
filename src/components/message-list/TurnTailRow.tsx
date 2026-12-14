@@ -14,6 +14,7 @@ import { useT } from '../../i18n/useT'
 import { isEmptyResultFrame, localCommandOf } from '../../../shared/results.js'
 import { useCopy } from '../../hooks/useCopy'
 import { formatCompactTimestamp, formatFullTimestamp } from '../../utils/format'
+import { formatApiErrorForDisplay } from '../../utils/format-error'
 import { HoverHint } from '../HoverHint'
 import { HoverPopover } from '../HoverPopover'
 import { IconCopy, IconGitFork, IconRotateCcw } from '../icons/ToolIcons'
@@ -120,6 +121,9 @@ export function TurnTailRow({
   // it. Danger pill + truncated error text, full text on hover.
   const isError = msg.is_error === true && !isInterrupted
   const errorText = isError && typeof msg.result === 'string' ? msg.result : ''
+  // The row is one line: show the provider envelope's status + inner message
+  // instead of the raw escaped JSON; `errorText` remains the hover payload.
+  const errorDisplayText = errorText ? formatApiErrorForDisplay(errorText) : ''
 
   const usage = (msg as { usage?: ResultUsage }).usage
   const input = usage?.input_tokens ?? 0
@@ -153,7 +157,7 @@ export function TurnTailRow({
       {isError && <span className="pill turn-tail-danger">{t('turn.error')}</span>}
       {errorText && (
         <HoverHint label={errorText} side="top">
-          <span className="turn-tail-text">{errorText}</span>
+          <span className="turn-tail-text">{errorDisplayText}</span>
         </HoverHint>
       )}
       {showCopy && (

@@ -12,6 +12,7 @@ import { memo, useMemo } from 'react'
 import { Markdown } from '../Markdown'
 import type { SdkMessage } from '../../types'
 import { formatFullTimestamp } from '../../utils/format'
+import { formatApiErrorForDisplay } from '../../utils/format-error'
 import { toolResultTextRuns } from '../../../shared/tool-result-text.js'
 import { countMatches, extractPlainText, extractMessagePlainText, extractToolUseDiffText } from '../../search'
 import { getBlocks, isHumanUserMessage, userMessageOriginKind } from '../../session-store/normalize'
@@ -829,7 +830,15 @@ export const MessageView = memo(function MessageView({
         />
       )
     }
-    return <StatusRow tone="danger" mark={t('msg.errorMark')} text={raw} ariaLabel={t('msg.ariaSystemError')} />
+    return (
+      <StatusRow
+        tone="danger"
+        mark={t('msg.errorMark')}
+        text={formatApiErrorForDisplay(raw)}
+        hoverText={raw}
+        ariaLabel={t('msg.ariaSystemError')}
+      />
+    )
   }
 
   if (type === 'system' && msg.subtype === 'compact_boundary') {

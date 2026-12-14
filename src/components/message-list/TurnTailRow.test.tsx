@@ -163,6 +163,24 @@ describe('TurnTailRow', () => {
     expect(screen.getByTitle('Fork from here')).toBeTruthy()
   })
 
+  it('error result: the row shows the API-error summary, the raw envelope stays on hover', () => {
+    // The provider body nests the real error inside escaped SSE JSON. The
+    // one-line row must not show that wall; the hover card keeps it verbatim.
+    const raw = 'Anthropic API 400: {"error":{"type":"upstream_error","message":"event:error\\ndata:{\\"request_id\\":\\"d32f92d3-ac9c-94da-92ca-9e391f220d92\\",\\"code\\":\\"InvalidParameter\\",\\"message\\":\\"Range of input length should be [1, 1048576]\\"}"},"request_id":"ff1148ac75692626b9822809ed087061"}'
+    vi.useFakeTimers()
+    try {
+      const { container } = renderTail(resultMsg({ subtype: 'error_during_execution', is_error: true, result: raw }))
+      const text = container.querySelector('.turn-tail-text')!
+      expect(text.textContent).toBe('Anthropic API 400 · InvalidParameter: Range of input length should be [1, 1048576]')
+      expect(container.textContent).not.toContain('request_id')
+      fireEvent.pointerEnter(text)
+      act(() => { vi.advanceTimersByTime(300) })
+      expect(document.querySelector('.hover-pop')?.textContent).toContain('d32f92d3-ac9c-94da-92ca-9e391f220d92')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('copy click writes the resolved text and flips the copied ink', async () => {
     const written: string[] = []
     navigator.clipboard.writeText = async (t: string) => { written.push(t) }
