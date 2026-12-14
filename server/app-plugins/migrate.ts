@@ -79,6 +79,9 @@ function desiredFromRecord(record: AppPluginRecord): DesiredPlugin {
           kind: 'pinned' as const,
           version: record.installedVersion,
           ...(record.manifestHash ? { manifestHash: record.manifestHash } : {}),
+          ...(record.source.type === 'marketplace' && record.source.commit
+            ? { commit: record.source.commit }
+            : {}),
         }
   return {
     id: record.id,
@@ -224,12 +227,35 @@ export async function migrateAppPluginState(stateDir: string): Promise<Migration
     if (!wrote) return { migrated: false }
 
     await writeHostWeb(stateDir, records, true)
+    if (marketplacesRaw) {
+      // Adopt the pre-split catalog as the web host's per-host file, then
+      // archive the shared file so the new code no longer depends on it.
+      const webDir = join(appPluginsRoot(stateDir), 'hosts', 'web')
+      const webFile = join(webDir, 'marketplaces.json')
+      if (!(await exists(webFile))) {
+        try {
+          const parsed = JSON.parse(marketplacesRaw) as unknown
+          await writeAtomic(webDir, webFile, parsed)
+        } catch (err) {
+          log.warn(`could not adopt the legacy marketplace catalog: ${(err as Error).message}`)
+        }
+      }
+    }
     if (legacyRaw) {
       const backup = join(appPluginsRoot(stateDir), 'hosts', 'web', 'registry.legacy.json')
       try {
         await fs.rename(legacyRegistryFile(stateDir), backup)
       } catch (err) {
         log.warn(`could not archive the legacy registry: ${(err as Error).message}`)
+      }
+    }
+    if (marketplacesRaw) {
+      try {
+        const from = legacyMarketplacesFile(stateDir)
+        const to = join(appPluginsRoot(stateDir), 'hosts', 'web', 'marketplaces.legacy.json')
+        if (await exists(from)) await fs.rename(from, to)
+      } catch (err) {
+        log.warn(`could not archive the legacy marketplace catalog: ${(err as Error).message}`)
       }
     }
     log.info(`migrated ${records.length} plugin(s) and ${Object.keys(desired.marketplaces).length} marketplace(s) to desired state`)

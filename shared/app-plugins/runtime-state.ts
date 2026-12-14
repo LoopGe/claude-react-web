@@ -111,6 +111,8 @@ export interface AppPluginRecord {
         path: string
         mode: PluginSourceMode
         sourceDir?: string
+        /** Marketplace checkout commit this version was installed from. */
+        commit?: string
         addedAt: number
       }
   manifestHash: string
@@ -131,7 +133,7 @@ export interface AppPluginRecord {
  *  install branches stamp `addedAt` per-branch). */
 export type PluginSourceBase =
   | { type: 'local'; path: string }
-  | { type: 'marketplace'; marketplaceId: string; pluginName: string; path: string }
+  | { type: 'marketplace'; marketplaceId: string; pluginName: string; path: string; commit?: string }
 
 // ── Client-facing info (WS snapshot / REST GET) ──────────────────────
 

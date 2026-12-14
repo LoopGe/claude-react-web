@@ -8,8 +8,7 @@
 import { Hono } from 'hono'
 import { HttpError, createErrorHandler } from '../errors.js'
 import { safeJson, safeJsonOptional } from '../routes/index.js'
-import { gitLsRemoteHead, gitPull } from '../git-clone.js'
-import { parseAppPluginMarketplaceAuto } from './marketplace-parser.js'
+import { gitLsRemoteHead } from '../git-clone.js'
 import { addAppPluginMarketplaceByUrl } from './marketplace-ops.js'
 import { createLogger } from '../log.js'
 import { LOG_PREVIEW_CAP, ERROR_DETAIL_CAP } from '../constants.js'
@@ -17,7 +16,6 @@ import type { AppPluginMarketplaceStore } from './marketplace-store.js'
 import type { AppPluginManager } from './app-plugin-manager.js'
 import type {
   AppPluginMarketplaceInfo,
-  AppPluginMarketplaceManifest,
   AppPluginMarketplaceRecord,
   AppPluginMarketplaceUpdateStatus,
 } from '../../shared/app-plugins/marketplace.js'
@@ -87,51 +85,8 @@ export function buildAppPluginMarketplaceRouter(store: AppPluginMarketplaceStore
   app.post('/:id/refresh', async (c) => {
     const id = c.req.param('id')
     if (!SAFE_NAME.test(id)) throw new HttpError(400, 'invalid marketplace id')
-    const record = store.get(id)
-    if (!record) throw new HttpError(404, 'marketplace not found')
-
-    // Local (bundled) marketplaces have no git remote — refresh re-parses the
-    // on-disk catalog in place. https marketplaces git-pull as before. Both
-    // re-parse from the effective root (cloneDir + optional subdir).
-    let updated: AppPluginMarketplaceRecord
-    let didUpdate = false
-    // Auto-detect (same as create): a record added before detection existed —
-    // or whose subdir/manifest went stale — heals on refresh by re-searching
-    // for content and persisting the winning subdir + fresh manifest.
-    const refreshed = (parsed: { subdir?: string; manifest: AppPluginMarketplaceManifest }): AppPluginMarketplaceRecord => ({
-      ...record,
-      // A healed record whose displayName had fallen back to the id slug picks
-      // up the detected catalog's name; an already-friendly name is kept.
-      displayName: parsed.manifest.name ?? record.displayName,
-      subdir: parsed.subdir,
-      manifest: parsed.manifest,
-      lastRefreshedAt: Date.now(),
-    })
-    const parse = async (): Promise<AppPluginMarketplaceRecord> => {
-      let parsed: { subdir?: string; manifest: AppPluginMarketplaceManifest }
-      try {
-        parsed = await parseAppPluginMarketplaceAuto(record.cloneDir, record.subdir)
-      } catch (err) {
-        // A malformed catalog inside the clone — surface as a 400 (like create)
-        // rather than an unhandled 500.
-        throw new HttpError(400, `marketplace parse failed: ${(err as Error).message}`)
-      }
-      return refreshed(parsed)
-    }
-    if (record.source.type === 'local') {
-      updated = await parse()
-    } else {
-      let pull
-      try {
-        pull = await gitPull(record.cloneDir)
-      } catch (err) {
-        throw new HttpError(400, `refresh failed: ${(err as Error).message}`)
-      }
-      updated = { ...(await parse()), lastSha: pull.newSha }
-      didUpdate = pull.updated
-    }
-    store.upsert(updated)
-    await store.flush()
+    if (!store.get(id)) throw new HttpError(404, 'marketplace not found')
+    const { record: updated, updated: didUpdate } = await store.refresh(id)
     // Re-validate every plugin installed from this marketplace so version /
     // permission changes from the refreshed content surface (escalation →
     // permission-required; new version → updated record).
@@ -162,7 +117,7 @@ export function buildAppPluginMarketplaceRouter(store: AppPluginMarketplaceStore
         log.warn(`uninstall ${pluginRecord.id} during marketplace removal failed: ${(err as Error).message}`)
       }
     }
-    await store.removeEntry(id)
+    await store.removeMarketplace(id)
     return c.json({ ok: true })
   })
 

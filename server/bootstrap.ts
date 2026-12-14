@@ -251,7 +251,10 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
 
   await migrateAppPluginState(stateDir)
   const appPluginStore = new AppPluginStore({ stateDir, host: resolveAppPluginHostId(opts.host) })
-  const appPluginMarketplaceStore = new AppPluginMarketplaceStore({ stateDir })
+  const appPluginMarketplaceStore = new AppPluginMarketplaceStore({
+    stateDir,
+    host: resolveAppPluginHostId(opts.host),
+  })
   await appPluginMarketplaceStore.load()
   if (appPluginsEnabled) {
     await seedBuiltinMarketplace(appPluginMarketplaceStore)

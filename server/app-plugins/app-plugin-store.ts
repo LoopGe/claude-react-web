@@ -268,6 +268,7 @@ export class AppPluginStore extends JsonFileStore<AppPluginRecord> {
   private sourceFor(desired: DesiredPlugin, hostRecord: AppPluginHostRecord): AppPluginRecord['source'] {
     if (desired.source.type === 'marketplace' || desired.source.type === 'builtin') {
       const marketplaceId = desired.source.type === 'builtin' ? BUILTIN_MARKETPLACE_ID : desired.source.marketplaceId
+      const commit = desired.version.kind === 'pinned' ? desired.version.commit : undefined
       return {
         type: 'marketplace',
         marketplaceId,
@@ -275,6 +276,7 @@ export class AppPluginStore extends JsonFileStore<AppPluginRecord> {
         path: hostRecord.resolvedSourcePath,
         mode: hostRecord.mode,
         ...(hostRecord.sourceDir === undefined ? {} : { sourceDir: hostRecord.sourceDir }),
+        ...(commit === undefined ? {} : { commit }),
         addedAt: desired.addedAt,
       }
     }
@@ -375,6 +377,9 @@ export class AppPluginStore extends JsonFileStore<AppPluginRecord> {
       kind: 'pinned',
       version: record.installedVersion,
       ...(record.manifestHash ? { manifestHash: record.manifestHash } : {}),
+      ...(record.source.type === 'marketplace' && record.source.commit
+        ? { commit: record.source.commit }
+        : {}),
     }
   }
 

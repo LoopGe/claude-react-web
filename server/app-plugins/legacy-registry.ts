@@ -47,6 +47,7 @@ function coerceSource(source: Record<string, unknown> | undefined): AppPluginRec
       path: source.path,
       mode,
       sourceDir,
+      ...(typeof source.commit === 'string' ? { commit: source.commit } : {}),
       addedAt,
     }
   }

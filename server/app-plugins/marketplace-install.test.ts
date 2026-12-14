@@ -78,6 +78,11 @@ describe('AppPluginManager — marketplace install', () => {
     if (rec.source.type === 'marketplace') {
       expect(rec.source.marketplaceId).toBe('test-mp')
       expect(rec.source.pluginName).toBe('translator')
+      expect(rec.source.commit).toBe('abc123')
+      expect(store.getDesired().plugins[rec.id]?.version).toMatchObject({
+        kind: 'pinned',
+        commit: 'abc123',
+      })
     }
   })
 

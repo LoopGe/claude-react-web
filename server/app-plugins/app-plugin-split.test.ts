@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { AppPluginStore } from './app-plugin-store.js'
 import { AppPluginManager } from './app-plugin-manager.js'
 import { AppPluginDesiredStore } from './desired-store.js'
+import { AppPluginMarketplaceStore } from './marketplace-store.js'
 import { migrateAppPluginState } from './migrate.js'
 import { BUILTIN_MARKETPLACE_ID } from './builtin-marketplace.js'
 import type { SessionManager } from '../session-manager.js'
@@ -125,6 +126,57 @@ describe('App Plugin desired-state split (web + desktop)', () => {
     // The shared immutable artifact is retained for the other host / rollback;
     // GC is a later phase.
     expect(existsSync(join(stateDir, 'app-plugins', 'artifacts', 'com.example.toggle', '1.0.0'))).toBe(true)
+  })
+
+  it('materializes a desired local marketplace and its plugin on the other host', async () => {
+    const id = 'com.example.market-plugin'
+    const marketDir = join(stateDir, 'market')
+    mkdirSync(marketDir, { recursive: true })
+    const pluginDir = buildPlugin(marketDir, id)
+    writeFileSync(join(marketDir, 'app-plugins-marketplace.json'), JSON.stringify({
+      name: 'Local Market',
+      appPlugins: [{ name: id, dir: pluginDir.slice(marketDir.length + 1) }],
+    }))
+    const desired = new AppPluginDesiredStore({ stateDir })
+    await desired.load()
+    await desired.putMarketplace({
+      id: 'local-market',
+      displayName: 'Local Market',
+      source: { type: 'local', path: marketDir },
+      addedAt: 1,
+      updatedAt: 1,
+    })
+
+    const webMp = new AppPluginMarketplaceStore({ stateDir, host: 'web' })
+    await webMp.load()
+    const web = new AppPluginManager({
+      store: new AppPluginStore({ stateDir, host: 'web' }),
+      stateDir,
+      hostVersion: '0.8.0',
+      hostNodeMajor: 22,
+      sm: smStub,
+      marketplaceStore: webMp,
+    })
+    managers.push(web)
+    await web.initialize()
+    await web.install({ type: 'marketplace', marketplaceId: 'local-market', pluginName: id })
+    await web.enable(id)
+
+    const desktopMp = new AppPluginMarketplaceStore({ stateDir, host: 'desktop' })
+    await desktopMp.load()
+    const desktop = new AppPluginManager({
+      store: new AppPluginStore({ stateDir, host: 'desktop' }),
+      stateDir,
+      hostVersion: '0.8.0',
+      hostNodeMajor: 22,
+      sm: smStub,
+      marketplaceStore: desktopMp,
+    })
+    managers.push(desktop)
+    await desktop.initialize()
+    expect(desktop.get(id)?.enabled).toBe(true)
+    expect(desktop.get(id)?.version).toBe('1.0.0')
+    expect(desktopMp.get('local-market')?.cloneDir).toBe(marketDir)
   })
 
   it('gates materialization on the shared grant even without a pendingConsent entry', async () => {

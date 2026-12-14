@@ -178,6 +178,84 @@ export async function gitCloneAtSha(
   }
 }
 
+/** Clone an https URL into a bare cache. The cache is shared by every host
+ *  that shares the state root; `--depth 1` keeps it small, and a pinned
+ *  commit that is not the tip is fetched on demand. */
+export async function gitCloneBare(
+  url: string,
+  dest: string,
+  opts: { ref?: string } = {},
+): Promise<void> {
+  assertHttpsUrl(url)
+  const args = ['clone', '--bare', '--depth', '1', '--single-branch']
+  if (opts.ref) {
+    if (typeof opts.ref !== 'string' || opts.ref.includes(' ') || opts.ref.length > 256) {
+      throw new HttpError(400, 'invalid ref')
+    }
+    args.push('--branch', opts.ref)
+  }
+  args.push('--', url, dest)
+  log.info(`bare clone url=${url} ref=${opts.ref ?? '(default)'} dest=${dest}`)
+  await runGitOutside(args, undefined, CLONE_TIMEOUT_MS)
+}
+
+function assertSha(sha: string): string {
+  if (typeof sha !== 'string' || !/^[0-9a-f]{40}$/i.test(sha)) {
+    throw new HttpError(400, 'invalid commit sha')
+  }
+  return sha
+}
+
+/** Fetch the current tip of `ref` (or the remote HEAD) into a bare cache and
+ *  return its commit. Creates a ref so a per-host local clone can check it
+ *  out by SHA. */
+export async function gitFetchBareHead(dir: string, ref?: string): Promise<string> {
+  const refArg = ref && !ref.includes(' ') && ref.length <= 256 ? ref : 'HEAD'
+  await runGitOutside(['-C', dir, 'fetch', '--depth', '1', 'origin', refArg], undefined, PULL_TIMEOUT_MS)
+  const sha = (await runGitOutside(['-C', dir, 'rev-parse', 'FETCH_HEAD'], undefined, PULL_TIMEOUT_MS)).trim()
+  assertSha(sha)
+  await runGitOutside(['-C', dir, 'update-ref', `refs/crw/${sha}`, sha], undefined, PULL_TIMEOUT_MS)
+  return sha
+}
+
+/** Fetch one exact commit into a bare cache. GitHub/GitLab accept fetch by
+ *  SHA; a server that refuses it falls back to fetching the configured ref,
+ *  after which the commit must already be present. */
+export async function gitFetchBareCommit(dir: string, commit: string, ref?: string): Promise<void> {
+  const sha = assertSha(commit)
+  try {
+    await runGitOutside(['-C', dir, 'fetch', '--depth', '1', 'origin', sha], undefined, PULL_TIMEOUT_MS)
+  } catch (err) {
+    if (!ref) throw new HttpError(400, `commit ${sha} is not available: ${(err as Error).message}`)
+    await runGitOutside(['-C', dir, 'fetch', '--depth', '1', 'origin', ref], undefined, PULL_TIMEOUT_MS)
+  }
+  try {
+    await runGitOutside(['-C', dir, 'cat-file', '-e', `${sha}^{commit}`], undefined, PULL_TIMEOUT_MS)
+  } catch {
+    throw new HttpError(400, `commit ${sha} is not available in the marketplace cache`)
+  }
+  await runGitOutside(['-C', dir, 'update-ref', `refs/crw/${sha}`, sha], undefined, PULL_TIMEOUT_MS)
+}
+
+/** True when a commit object is present in a local/bare repository. */
+export async function gitHasCommit(dir: string, commit: string): Promise<boolean> {
+  const sha = assertSha(commit)
+  try {
+    await runGitOutside(['-C', dir, 'cat-file', '-e', `${sha}^{commit}`], undefined, PULL_TIMEOUT_MS)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Materialize a per-host working checkout from the shared bare cache at an
+ *  exact commit. The destination must be new (the caller owns cleanup). */
+export async function gitLocalCloneCheckout(bareDir: string, dest: string, commit: string): Promise<void> {
+  const sha = assertSha(commit)
+  await runGitOutside(['clone', '--no-checkout', '--', bareDir, dest], undefined, CLONE_TIMEOUT_MS)
+  await runGitOutside(['-C', dest, 'checkout', '--force', sha], undefined, CLONE_TIMEOUT_MS)
+}
+
 /** Pull the latest changes into an existing clone. Returns the new HEAD
  *  SHA and a flag indicating whether anything actually moved. We use
  *  `git pull --ff-only` so a non-fast-forward (e.g. force-pushed remote)

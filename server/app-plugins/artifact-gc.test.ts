@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { collectAppPluginArtifacts, DEFAULT_STALE_HOST_MS } from './artifact-gc.js'
 import { AppPluginDesiredStore } from './desired-store.js'
+import { marketCacheKey, marketCacheRoot } from './marketplace-cache.js'
 import { tempDir } from '../__test-utils__/index.js'
 
 const ID = 'com.example.gc'
@@ -135,6 +136,40 @@ describe('collectAppPluginArtifacts', () => {
     expect(result.removed).toEqual([])
     expect(result.kept).toBe(2)
     await expect(stat(join(dir, 'app-plugins', 'artifacts', ID, '0.9.0'))).resolves.toBeDefined()
+  })
+
+  it('keeps caches referenced by desired marketplaces and removes expired unreferenced ones', async () => {
+    dir = tempDir('ap-gc-cache')
+    const now = Date.now()
+    const source = { type: 'https' as const, url: 'https://example.com/acme/market.git' }
+    const desired = new AppPluginDesiredStore({ stateDir: dir })
+    await desired.load()
+    await desired.putMarketplace({
+      id: 'acme',
+      displayName: 'Acme',
+      source,
+      addedAt: 1,
+      updatedAt: 1,
+    })
+    const root = marketCacheRoot(dir)
+    await mkdir(root, { recursive: true })
+    const kept = join(root, `${marketCacheKey(source)}.git`)
+    const gone = join(root, 'orphan.git')
+    await mkdir(kept, { recursive: true })
+    await mkdir(gone, { recursive: true })
+    const old = new Date(now - 5 * 60_000)
+    await utimes(kept, old, old)
+    await utimes(gone, old, old)
+
+    const result = await collectAppPluginArtifacts({
+      stateDir: dir,
+      graceMs: 60_000,
+      staleHostMs: 60 * 60_000,
+      now,
+    })
+    expect(result.removedCaches).toEqual(['orphan.git'])
+    await expect(stat(kept)).resolves.toBeDefined()
+    await expect(stat(gone)).rejects.toThrow()
   })
 
   it('removes the empty id directory after its last version', async () => {

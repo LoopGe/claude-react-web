@@ -10,10 +10,12 @@ vi.mock('../git-clone.js', async () => {
   const { HttpError } = await import('../errors.js')
   return {
     assertHttpsUrl: (url: string) => { if (!url.startsWith('https://')) throw new HttpError(400, `bad url: ${url}`) },
-    gitClone: vi.fn(async (_url: string, dest: string) => { mkdirSync(dest, { recursive: true }) }),
+    gitCloneBare: vi.fn(async (_url: string, dest: string) => { mkdirSync(dest, { recursive: true }) }),
+    gitFetchBareHead: vi.fn(async () => FAKE_SHA),
+    gitFetchBareCommit: vi.fn(async () => undefined),
+    gitHasCommit: vi.fn(async () => true),
     gitGetHeadSha: vi.fn(async () => FAKE_SHA),
-    gitBranchName: vi.fn(async () => 'main'),
-    gitPull: vi.fn(async () => ({ updated: false, newSha: FAKE_SHA })),
+    gitLocalCloneCheckout: vi.fn(async (_bare: string, dest: string) => { mkdirSync(dest, { recursive: true }) }),
   }
 })
 vi.mock('./marketplace-parser.js', () => ({
@@ -34,6 +36,10 @@ describe('addAppPluginMarketplaceByUrl', () => {
     expect(record.id).toBe('crw-plugins')
     expect(record.displayName).toBe('Acme Mods')
     expect(store.get(record.id)?.lastSha).toBe(FAKE_SHA)
+    expect(store.desiredStore.getState().marketplaces[record.id]?.source).toMatchObject({
+      type: 'https',
+      url: 'https://github.com/acme/crw-plugins.git',
+    })
   })
 
   it('rejects non-https urls', async () => {

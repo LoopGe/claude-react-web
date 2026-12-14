@@ -24,6 +24,7 @@ import {
   type AppPluginHostId,
 } from './host-paths.js'
 import { isStoreVersion } from './plugin-store.js'
+import { marketCacheKey, marketCacheRoot } from './marketplace-cache.js'
 
 const log = createLogger('app-plugins:gc')
 
@@ -46,6 +47,8 @@ export interface ArtifactGcResult {
   /** Another GC holds the lock; nothing was scanned. */
   busy: boolean
   removed: string[]
+  /** Bare marketplace caches removed because no desired source references them. */
+  removedCaches: string[]
   kept: number
   skipped: Array<{ artifact: string; reason: string }>
 }
@@ -123,9 +126,9 @@ export async function collectAppPluginArtifacts(opts: ArtifactGcOptions): Promis
   const artifactsRoot = appPluginArtifactsRoot(opts.stateDir)
   await fs.mkdir(artifactsRoot, { recursive: true })
   const lease = await acquireGcLock(join(artifactsRoot, '.gc.lock'))
-  if (!lease) return { busy: true, removed: [], kept: 0, skipped: [] }
+  if (!lease) return { busy: true, removed: [], removedCaches: [], kept: 0, skipped: [] }
 
-  const result: ArtifactGcResult = { busy: false, removed: [], kept: 0, skipped: [] }
+  const result: ArtifactGcResult = { busy: false, removed: [], removedCaches: [], kept: 0, skipped: [] }
   try {
     const desired = new AppPluginDesiredStore({ stateDir: opts.stateDir })
     await desired.load()
@@ -196,8 +199,40 @@ export async function collectAppPluginArtifacts(opts: ArtifactGcOptions): Promis
         /* non-empty or already removed */
       }
     }
-    if (result.removed.length > 0 || result.skipped.length > 0) {
-      log.info(`artifact GC removed ${result.removed.length}, kept ${result.kept}, skipped ${result.skipped.length}`)
+    // Shared bare marketplace caches are referenced by desired https
+    // sources. A removed marketplace leaves its cache until this sweep; a
+    // recent cache is kept for the same in-flight-publication reason as
+    // artifacts.
+    const cacheRoot = marketCacheRoot(opts.stateDir)
+    const desiredCaches = new Set<string>()
+    for (const marketplace of Object.values(desired.getState().marketplaces)) {
+      if (marketplace.source.type === 'https') desiredCaches.add(`${marketCacheKey(marketplace.source)}.git`)
+    }
+    try {
+      const entries = await fs.readdir(cacheRoot, { withFileTypes: true })
+      for (const entry of entries) {
+        if (!entry.isDirectory() || !entry.name.endsWith('.git')) continue
+        if (desiredCaches.has(entry.name)) continue
+        const abs = join(cacheRoot, entry.name)
+        let info
+        try {
+          info = await fs.stat(abs)
+        } catch {
+          continue
+        }
+        if (now - info.mtimeMs < graceMs) continue
+        try {
+          await fs.rm(abs, { recursive: true, force: true, maxRetries: 3 })
+          result.removedCaches.push(entry.name)
+        } catch (err) {
+          result.skipped.push({ artifact: `cache:${entry.name}`, reason: (err as Error).message })
+        }
+      }
+    } catch {
+      /* no marketplace cache root yet */
+    }
+    if (result.removed.length > 0 || result.removedCaches.length > 0 || result.skipped.length > 0) {
+      log.info(`artifact GC removed ${result.removed.length} artifact(s), ${result.removedCaches.length} cache(s), kept ${result.kept}, skipped ${result.skipped.length}`)
     }
     return result
   } finally {

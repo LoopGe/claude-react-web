@@ -328,6 +328,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
       if (!changed) return
       this.reconcileRequested = false
       try {
+        await this.marketplaceStore?.syncDesired()
         await this.reconcileDesired(boot)
       } catch (err) {
         this.reconcileRequested = true
@@ -375,6 +376,9 @@ export class AppPluginManager implements AppPluginBroadcaster {
     if (entry.version.kind === 'pinned') {
       if (record.installedVersion !== entry.version.version) return false
       if (entry.version.manifestHash && record.manifestHash !== entry.version.manifestHash) return false
+      if (entry.version.commit
+        && record.source.type === 'marketplace'
+        && record.source.commit !== entry.version.commit) return false
     }
     return true
   }
@@ -411,6 +415,26 @@ export class AppPluginManager implements AppPluginBroadcaster {
   }
 
   private async materializeDesired(entry: DesiredPlugin): Promise<AppPluginRecord | null> {
+    if (entry.source.type === 'marketplace' && this.marketplaceStore) {
+      const desiredMarketplace = this.store.getDesired().marketplaces[entry.source.marketplaceId]
+      const local = this.marketplaceStore.get(entry.source.marketplaceId)
+      if (desiredMarketplace) {
+        try {
+          await this.marketplaceStore.ensureForInstall(
+            desiredMarketplace,
+            entry.version.kind === 'pinned' ? entry.version.commit : undefined,
+          )
+        } catch (err) {
+          return this.materializationError(entry, err as Error, undefined)
+        }
+      } else if (!local) {
+        return this.materializationError(
+          entry,
+          new Error(`marketplace ${entry.source.marketplaceId} is not materialized on this host`),
+          undefined,
+        )
+      }
+    }
     let resolved: { dir: string; sourceBase: PluginSourceBase }
     try {
       resolved = await this.resolveInstallSource(this.toInstallSource(entry))
@@ -503,6 +527,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
         path: landed.dir,
         mode: landed.mode,
         sourceDir,
+        ...(sourceBase.commit ? { commit: sourceBase.commit } : {}),
         addedAt: addedAt || Date.now(),
       }
     }
@@ -863,6 +888,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
             path: landed.dir,
             mode: landed.mode,
             sourceDir: dir,
+            ...(sourceBase.commit ? { commit: sourceBase.commit } : {}),
             addedAt,
           }
 
@@ -977,7 +1003,13 @@ export class AppPluginManager implements AppPluginBroadcaster {
     }
     return {
       dir,
-      sourceBase: { type: 'marketplace', marketplaceId: source.marketplaceId, pluginName: source.pluginName, path: dir },
+      sourceBase: {
+        type: 'marketplace',
+        marketplaceId: source.marketplaceId,
+        pluginName: source.pluginName,
+        path: dir,
+        ...(mp.lastSha ? { commit: mp.lastSha } : {}),
+      },
     }
   }
 

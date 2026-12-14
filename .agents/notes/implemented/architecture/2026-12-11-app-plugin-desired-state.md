@@ -111,6 +111,27 @@ registry and materializes desired on its first boot.
   `AppPluginStore.heartbeat`; a registry older than 30 days is ignored. Windows
   in-use deletions are skipped and retried.
 
+### Marketplaces: shared sources, shared bare cache, per-host checkouts (phase 4)
+
+- `desired.json` is the shared marketplace list (URL/local path + subdir).
+  `hosts/<host>/marketplaces.json` is the per-host parsed catalog; the old
+  shared catalog is adopted by the web host on first read and archived by
+  migration.
+- One shared bare cache per `sha256(url + ref)` lives under
+  `app-plugins/market-cache/<hash>.git`. Fetches are serialized by
+  `<cache>.lock`; a host materializes
+  `hosts/<host>/marketplace-checkouts/<id>/` by cloning the cache locally and
+  checking out the exact commit. No working tree is shared.
+- Add writes desired first, clones/parses, and rolls desired back on failure;
+  remove drops desired, uninstalls dependent plugins and deletes the local
+  checkout. The artifact GC also removes unreferenced bare caches after the
+  grace.
+- A marketplace install pins the checkout commit in the plugin's desired
+  version; the other host resolves the same marketplace source, fetches that
+  commit (by SHA when necessary) into its checkout, and installs the same
+  content. A legacy working clone remains the web host's checkout; its shared
+  bare cache is created lazily on refresh.
+
 ## Alternatives considered
 
 **Merge the registry with `sharedAcrossProcesses`.** It still shares mutable
@@ -139,13 +160,14 @@ Rejected in favour of immutable version directories + per-host pointers.
   both survive. Same-field concurrent edits remain last-writer.
 - Uninstall drops this host's pointer; the shared artifact is collected by
   the 6-hour/boot GC only after every live host stops referencing it and the
-  7-day grace passes. The other host may still be running it.
+  7-day grace passes. The other host may still be running it. The same sweep
+  removes unreferenced marketplace bare caches.
 - Re-publishing the same id/version with different manifest content is refused
   (the published directory is immutable); bump the version, or use a
   dev-linked install for a directory that changes under the same version.
-- The marketplace store and clone cache remain shared in this phase, so
-  concurrent marketplace refresh still carries the old risk. Per-host
-  clones/bare cache + pinned commits are the next planning phase.
+- Marketplace catalogs and checkouts are per host; only the bare object cache
+  is shared, and fetches are locked. A marketplace install is pinned to the
+  checkout commit, so hosts install the same content.
 - Config, secrets and storage are still shared read-modify-write without a
   file lease; that remains deferred.
 - Both hosts must run this version. An older host writing the legacy
@@ -166,7 +188,15 @@ Rejected in favour of immutable version directories + per-host pointers.
 - `server/app-plugins/operation-queue.test.ts`: serial order and rejection
   recovery.
 - `server/app-plugins/artifact-gc.test.ts`: pinned/host/young retention,
-  stale-host release, empty-id cleanup, corrupt-desired no-op, heartbeat.
+  stale-host release, empty-id cleanup, corrupt-desired no-op, heartbeat,
+  shared marketplace-cache sweep.
+- `server/app-plugins/marketplace-cache.test.ts`: one bare cache -> independent
+  web/desktop checkouts; pinned commit fetched by SHA.
+- `server/app-plugins/marketplace-desired.test.ts`: desired local marketplace
+  materialized on both hosts and removed; builtin exemption.
+- `server/app-plugins/marketplace-ops.test.ts` / `marketplace-install.test.ts`:
+  add persists desired; an installed marketplace plugin pins its checkout
+  commit.
 - `app-plugin-manager.test.ts`: failed host write restores the pointer and the
   next reconcile retries from desired.
 - `npm run typecheck`, app-plugin vitest, builds, changed-file eslint,
