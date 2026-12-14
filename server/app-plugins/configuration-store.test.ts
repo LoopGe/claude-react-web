@@ -60,6 +60,32 @@ describe('ConfigurationStore', () => {
     expect((await store.get(props))['p.count']).toBe(5)
   })
 
+  it('merges a config written by another store instance', async () => {
+    const a = new ConfigurationStore('p', dir)
+    const b = new ConfigurationStore('p', dir)
+    await a.set(props, { 'p.count': 42 })
+    await b.set(props, { 'p.name': 'from-b' })
+    // A's cached snapshot is invalidated by the file revision.
+    const acfg = await a.get(props)
+    expect(acfg['p.count']).toBe(42)
+    expect(acfg['p.name']).toBe('from-b')
+    const bcfg = await b.get(props)
+    expect(bcfg['p.count']).toBe(42)
+    expect(bcfg['p.name']).toBe('from-b')
+  })
+
+  it('serializes concurrent writes from two store instances without losing keys', async () => {
+    const a = new ConfigurationStore('p', dir)
+    const b = new ConfigurationStore('p', dir)
+    await Promise.all([
+      a.set(props, { 'p.count': 7 }),
+      b.set(props, { 'p.name': 'parallel' }),
+    ])
+    const cfg = await new ConfigurationStore('p', dir).get(props)
+    expect(cfg['p.count']).toBe(7)
+    expect(cfg['p.name']).toBe('parallel')
+  })
+
   it('rejects invalid values and returns errors without persisting', async () => {
     const { errors, changed } = await store.set(props, { 'p.count': 'not-a-number' as never })
     expect(errors.length).toBeGreaterThan(0)

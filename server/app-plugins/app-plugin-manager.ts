@@ -21,6 +21,7 @@ import { acquireFileWriteLease, type FileWriteLease } from '../file-lease.js'
 import { AppPluginStore } from './app-plugin-store.js'
 import { PluginStore } from './plugin-store.js'
 import { OperationQueue } from './operation-queue.js'
+import { appPluginHostRoot } from './host-paths.js'
 import { collectAppPluginArtifacts, type ArtifactGcOptions, type ArtifactGcResult } from './artifact-gc.js'
 import { BUNDLED_PLUGIN_IDS, BUILTIN_MARKETPLACE_ID } from './builtin-marketplace.js'
 import { ContributionRegistry } from './contribution-registry.js'
@@ -170,6 +171,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     this.pluginStore = new PluginStore(this.stateDir)
     this.pmV2 = new InProcessRuntimePool({
       stateDir: this.stateDir,
+      host: this.store.host,
       sm: opts.sm,
       sessionContributions: opts.sessionContributions,
       onActivated: (pluginId) => {
@@ -1573,7 +1575,13 @@ export class AppPluginManager implements AppPluginBroadcaster {
 
   private async deletePluginData(id: string): Promise<void> {
     const dataDir = resolvePath(this.stateDir, 'app-plugins', 'data', id)
-    await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+    const cacheDir = join(appPluginHostRoot(this.stateDir, this.store.host), 'data', id)
+    const secretsFile = resolvePath(this.stateDir, 'app-plugins', 'secrets', `${id}.json`)
+    await Promise.allSettled([
+      fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }),
+      fs.rm(cacheDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }),
+      fs.rm(secretsFile, { force: true, maxRetries: 3, retryDelay: 100 }),
+    ])
   }
 }
 

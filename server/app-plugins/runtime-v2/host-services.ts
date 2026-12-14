@@ -9,6 +9,7 @@
 // checks are consent UX and guard rails, NOT a sandbox. Do not describe them
 // as a security boundary anywhere.
 
+import { join } from 'node:path'
 import { createLogger } from '../../log.js'
 import { PermissionChecker } from '../permission-manager.js'
 import { StorageService } from '../storage-service.js'
@@ -19,6 +20,7 @@ import { AiBroker } from '../host/ai-broker.js'
 import { GitAdapter } from '../host/git-adapter.js'
 import { GitGateway } from '../../git/gateway.js'
 import { WorkspaceAdapter } from '../host/workspace-adapter.js'
+import { appPluginHostRoot, resolveAppPluginHostId, type AppPluginHostId } from '../host-paths.js'
 import type { SessionManager } from '../../session-manager.js'
 import type { NormalisedPermission } from '../../../shared/app-plugins/permissions.js'
 import type { PluginConfigurationProperty } from '../../../shared/app-plugins/contributions.js'
@@ -28,6 +30,8 @@ export interface HostServiceInput {
   pluginId: string
   dataDir: string
   stateDir: string
+  /** Host whose private cache storage this activation uses. */
+  host?: AppPluginHostId
   grants: NormalisedPermission[]
   sm: SessionManager
   configurationProps?: PluginConfigurationProperty[]
@@ -46,7 +50,9 @@ export interface HostServiceBundle {
 
 export function createHostServices(input: HostServiceInput): HostServiceBundle {
   const checker = new PermissionChecker(input.pluginId, input.grants)
-  const storage = new StorageService(input.pluginId, input.dataDir)
+  const host = resolveAppPluginHostId(input.host)
+  const cacheDir = join(appPluginHostRoot(input.stateDir, host), 'data', input.pluginId)
+  const storage = new StorageService(input.pluginId, input.dataDir, { cacheDir })
   const secrets = new SecretsService(input.pluginId, input.stateDir)
   const config = new ConfigurationStore(input.pluginId, input.dataDir)
   const network = new NetworkBroker(checker)

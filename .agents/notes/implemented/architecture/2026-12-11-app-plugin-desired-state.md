@@ -132,6 +132,28 @@ registry and materializes desired on its first boot.
   content. A legacy working clone remains the web host's checkout; its shared
   bare cache is created lazily on refresh.
 
+### Shared config/secrets/storage under locks (phase 5)
+
+- `config.json`, `secrets/<id>.json`, and storage `global`/`workspace` scopes
+  are shared by both hosts. Every write is a read-merge-write under
+  `<file>.lock` (`server/app-plugins/json-file-lock.ts`: in-process queue +
+  cross-process `acquireFileWriteLease`); only lock acquisition is retried.
+  Reads cache by `mtimeMs:size` and reload when the other host wrote.
+- Config merges only the incoming values into the CURRENT file, so two hosts
+  editing different keys both survive. `changed` is computed against the
+  effective config after the merge, so a no-op PUT still skips the runtime
+  reload. Secrets merge per key; storage merges per key and enforces the
+  quota against the merged document.
+- The storage `cache` scope is host-local under
+  `hosts/<host>/data/<id>/storage/cache.json`; `global`/`workspace` stay
+  shared. The runtime pool receives the host id and passes the cache dir to
+  `StorageService`.
+- `deleteData` removes shared config/global/workspace, the shared secrets
+  file and this host's cache. Another host's cache is its own concern.
+- A plugin that caches a config value in its own module state at activation
+  still needs to re-read through `ctx.config.get()` (which sees the fresh
+  file); the host does not force a service reload for a remote config edit.
+
 ## Alternatives considered
 
 **Merge the registry with `sharedAcrossProcesses`.** It still shares mutable
@@ -197,6 +219,11 @@ Rejected in favour of immutable version directories + per-host pointers.
 - `server/app-plugins/marketplace-ops.test.ts` / `marketplace-install.test.ts`:
   add persists desired; an installed marketplace plugin pins its checkout
   commit.
+- `server/app-plugins/configuration-store.test.ts`,
+  `secrets-service.test.ts`, `storage-service.test.ts`: cross-instance merge,
+  concurrent writes, revision reload, cache-scope isolation and quotas.
+- `app-plugin-manager.test.ts`: deleteData clears shared data/secrets and the
+  host cache.
 - `app-plugin-manager.test.ts`: failed host write restores the pointer and the
   next reconcile retries from desired.
 - `npm run typecheck`, app-plugin vitest, builds, changed-file eslint,

@@ -40,6 +40,8 @@ const WIDGET_EVENTS_PER_MIN = 300
 
 export interface RuntimePoolOptions {
   stateDir: string
+  /** Host whose cache storage/runtime this pool belongs to. */
+  host?: 'web' | 'desktop'
   sm: SessionManager
   /** Defaults to the process-wide registry. Tests can pass a fresh one. */
   toolServers?: ToolServerRegistry
@@ -130,6 +132,7 @@ export class InProcessRuntimePool {
         pluginId: record.id,
         dataDir,
         stateDir: this.opts.stateDir,
+        host: this.opts.host,
         grants: record.grantedPermissions as unknown as NormalisedPermission[],
         sm: this.opts.sm,
         configurationProps: manifest.contributes?.configuration?.properties,

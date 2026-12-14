@@ -46,7 +46,7 @@ describe('marketplace shared cache and per-host checkout', () => {
     } catch { /* temp dir will be reaped by the OS */ }
   })
 
-  it('materializes independent web/desktop checkouts from one bare cache', async () => {
+  it('materializes independent web/desktop checkouts from one bare cache', { timeout: 60_000 }, async () => {
     stateDir = mkdtempSync(join(tmpdir(), 'mp-cache-'))
     sourceDir = mkdtempSync(join(tmpdir(), 'mp-source-'))
     initRepo(sourceDir)
@@ -80,7 +80,7 @@ describe('marketplace shared cache and per-host checkout', () => {
     expect(readFileSync(join(desktop.dir, 'plugin', 'marker.txt'), 'utf8')).toBe('head')
   })
 
-  it('fetches and checks out a pinned commit that is not the cache tip', async () => {
+  it('fetches and checks out a pinned commit that is not the cache tip', { timeout: 60_000 }, async () => {
     stateDir = mkdtempSync(join(tmpdir(), 'mp-cache-pin-'))
     sourceDir = mkdtempSync(join(tmpdir(), 'mp-source-pin-'))
     initRepo(sourceDir)

@@ -2,24 +2,25 @@
 //
 // Stores the user-edited values for the manifest's
 // `contributes.configuration.properties` under
-// <stateDir>/app-plugins/data/<id>/config.json. Defaults are applied on read
-// (applyConfigDefaults) so a missing value resolves to the declared default.
-// Values are validated against the property declarations on write.
+// <stateDir>/app-plugins/data/<id>/config.json. Both hosts share this file;
+// reads cache by file revision, and writes are read-merge-write under the
+// shared file lock so one host's edit cannot erase the other's keys.
 
 import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createLogger } from '../log.js'
+import { writeAtomic } from '../json-file-store.js'
 import { applyConfigDefaults, validateConfigValue, type ConfigValue } from '../../shared/app-plugins/configuration.js'
 import type { PluginConfigurationProperty } from '../../shared/app-plugins/contributions.js'
+import { jsonFileRevision, withJsonFileLock } from './json-file-lock.js'
 
 const log = createLogger('app-plugins:config')
 
 export class ConfigurationStore {
   private cache: Record<string, unknown> | null = null
-  /** In-flight load so concurrent first-access calls don't clobber each
-   *  other's mutations with stale disk contents. */
+  private revision: string | undefined
+  /** In-flight load so concurrent first-access calls share one read. */
   private loading: Promise<void> | null = null
-  private writing: Promise<void> = Promise.resolve()
 
   constructor(
     private readonly pluginId: string,
@@ -30,87 +31,85 @@ export class ConfigurationStore {
     return join(this.dataDir, 'config.json')
   }
 
-  private load(): Promise<Record<string, unknown>> {
-    if (this.cache) return Promise.resolve(this.cache)
-    if (this.loading) return this.loading.then(() => this.cache!)
-    this.loading = (async () => {
-      try {
-        const raw = await fs.readFile(this.file(), 'utf8')
-        const parsed = JSON.parse(raw) as unknown
-        this.cache = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-          ? (parsed as Record<string, unknown>)
-          : {}
-      } catch (err) {
-        const e = err as NodeJS.ErrnoException
-        if (e.code !== 'ENOENT') log.warn(`[${this.pluginId}] failed to read config: ${e.message}`)
-        this.cache = {}
-      } finally {
-        this.loading = null
-      }
-    })()
-    return this.loading.then(() => this.cache!)
+  private async readFromDisk(): Promise<Record<string, unknown>> {
+    try {
+      const raw = await fs.readFile(this.file(), 'utf8')
+      const parsed = JSON.parse(raw) as unknown
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {}
+    } catch (err) {
+      const e = err as NodeJS.ErrnoException
+      if (e.code !== 'ENOENT') log.warn(`[${this.pluginId}] failed to read config: ${e.message}`)
+      return {}
+    }
   }
 
-  /** Read with defaults applied. */
+  private async load(): Promise<Record<string, unknown>> {
+    if (this.loading) return this.loading.then(() => this.cache!)
+    const revision = await jsonFileRevision(this.file())
+    if (this.cache && revision === this.revision) return this.cache
+    this.loading = (async () => {
+      this.cache = await this.readFromDisk()
+      const after = await jsonFileRevision(this.file())
+      // A write between the revision probe and the read leaves content whose
+      // revision we cannot trust; force the next get to read again.
+      this.revision = revision === after ? after : undefined
+    })().finally(() => {
+      this.loading = null
+    })
+    await this.loading
+    return this.cache!
+  }
+
+  /** Read with defaults applied. A config written by the other host is
+   *  picked up when its file revision changed. */
   async get(props: PluginConfigurationProperty[]): Promise<Record<string, ConfigValue>> {
     const raw = await this.load()
     return applyConfigDefaults(props, raw)
   }
 
-  /** Validate + merge `values` into the stored config. Only known, valid keys
-   *  are persisted — unknown keys are silently dropped (the manifest is the
-   *  schema source of truth). Returns the validation errors (empty on success)
-   *  plus whether the persisted config actually changed, so a caller can skip
-   *  downstream work (like a service reload) on a no-op PUT. */
+  /** Validate + merge `values` into the CURRENT on-disk config under the
+   *  shared lock. Returns validation errors (empty on success) and whether the
+   *  effective config changed, so the manager can skip a runtime reload. */
   async set(
     props: PluginConfigurationProperty[],
     values: Record<string, unknown>,
   ): Promise<{ errors: string[]; changed: boolean }> {
-    const known = new Map(props.map((p) => [p.key, p]))
-    const errors: string[] = []
-    const loaded = await this.load()
-    const next = { ...loaded }
-    for (const [key, value] of Object.entries(values)) {
-      const prop = known.get(key)
-      if (!prop) continue // unknown key — drop
-      const verr = validateConfigValue(prop, value)
-      if (verr) {
-        errors.push(verr.message)
-        continue
-      }
-      // null/undefined → clear the stored key so the next read applies the
-      // declared default (applyConfigDefaults defaults only on missing keys,
-      // not on stored null). This is how a user "clears" a field to revert it.
-      if (value === null || value === undefined) {
-        delete next[key]
-      } else {
-        next[key] = value
-      }
-    }
-    if (errors.length > 0) return { errors, changed: false }
-    // Compare the EFFECTIVE config (defaults applied) before vs after the merge,
-    // not the raw stored representation: writing the declared default explicitly
-    // (or clearing a stored key back to its default) leaves what a plugin reads
-    // unchanged, so it is a no-op and must not trigger a service reload.
-    const before = applyConfigDefaults(props, loaded)
-    const after = applyConfigDefaults(props, next)
-    const changed = !configsEqual(before, after)
-    if (!changed) return { errors, changed: false }
-    this.cache = next
-    this.writing = this.writing.then(() => this.persist(next)).catch((err) => {
-      log.warn(`[${this.pluginId}] config write failed: ${(err as Error).message}`)
-    })
-    await this.writing
-    return { errors, changed: true }
-  }
-
-  private async persist(values: Record<string, unknown>): Promise<void> {
     const file = this.file()
-    await fs.mkdir(dirname(file), { recursive: true })
-    const tmp = `${file}.${process.pid}.tmp`
-    await fs.writeFile(tmp, JSON.stringify(values, null, 2), { encoding: 'utf8', mode: 0o600 })
-    try { await fs.chmod(tmp, 0o600) } catch { /* Windows */ }
-    await fs.rename(tmp, file)
+    return withJsonFileLock(file, async () => {
+      const loaded = await this.readFromDisk()
+      const known = new Map(props.map((p) => [p.key, p]))
+      const errors: string[] = []
+      const next = { ...loaded }
+      for (const [key, value] of Object.entries(values)) {
+        const prop = known.get(key)
+        if (!prop) continue // unknown key — drop
+        const verr = validateConfigValue(prop, value)
+        if (verr) {
+          errors.push(verr.message)
+          continue
+        }
+        // null/undefined → clear the stored key so the next read applies the
+        // declared default (defaults only fill missing keys).
+        if (value === null || value === undefined) {
+          delete next[key]
+        } else {
+          next[key] = value
+        }
+      }
+      if (errors.length > 0) return { errors, changed: false }
+      // Compare the EFFECTIVE config: writing a declared default explicitly
+      // (or clearing a stored key back to its default) leaves what a plugin
+      // reads unchanged, so it must not trigger a service reload.
+      const before = applyConfigDefaults(props, loaded)
+      const after = applyConfigDefaults(props, next)
+      const changed = !configsEqual(before, after)
+      this.cache = changed ? next : loaded
+      if (changed) await writeAtomic(dirname(file), file, next)
+      this.revision = await jsonFileRevision(file)
+      return { errors, changed }
+    })
   }
 }
 

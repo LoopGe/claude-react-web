@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { AppPluginStore } from './app-plugin-store.js'
@@ -225,6 +225,27 @@ describe('AppPluginManager — static state machine (B1)', () => {
     await flaky.syncDesired()
     expect(flaky.getRecord(id)?.installedVersion).toBe('1.1.0')
     await flaky.shutdown().catch(() => undefined)
+  })
+
+  it('deleteData removes shared config/storage, secrets and this host cache', async () => {
+    const id = 'com.example.cleanup'
+    const dir = buildPluginDir(stateDir, id)
+    await manager.install({ type: 'local', path: dir })
+    const shared = join(stateDir, 'app-plugins', 'data', id)
+    const cache = join(stateDir, 'app-plugins', 'hosts', 'web', 'data', id)
+    const secrets = join(stateDir, 'app-plugins', 'secrets', `${id}.json`)
+    mkdirSync(join(shared, 'storage'), { recursive: true })
+    writeFileSync(join(shared, 'config.json'), '{}')
+    writeFileSync(join(shared, 'storage', 'global.json'), '{}')
+    mkdirSync(join(cache, 'storage'), { recursive: true })
+    writeFileSync(join(cache, 'storage', 'cache.json'), '{}')
+    mkdirSync(join(stateDir, 'app-plugins', 'secrets'), { recursive: true })
+    writeFileSync(secrets, '{}')
+
+    await manager.uninstall(id, { deleteData: true })
+    expect(existsSync(shared)).toBe(false)
+    expect(existsSync(cache)).toBe(false)
+    expect(existsSync(secrets)).toBe(false)
   })
 
   it('persists across a re-initialize (restart) and clamps active→inactive', async () => {
