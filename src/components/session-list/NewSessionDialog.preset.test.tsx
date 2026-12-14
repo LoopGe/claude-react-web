@@ -181,6 +181,84 @@ describe('NewSessionDialog preset prefill', () => {
     expect(form.enabledMcpServers).toEqual(['github', 'sentry'])
   })
 
+  it('sends the full explicit plugin list when a preset subset is widened to all sources', async () => {
+    mockApi()
+    const onSubmit = vi.fn()
+    render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
+
+    await chooseReviewer()
+    await waitFor(() => expect(checkboxWithText('am').checked).toBe(true))
+    expect(checkboxWithText('bm').checked).toBe(false)
+
+    // The preset enabled only a@m; the user now checks every source. The
+    // server's preset merge would otherwise narrow the session back to the
+    // preset's subset, so the body must carry the full explicit array.
+    fireEvent.click(checkboxWithText('bm'))
+
+    clickCreate()
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    const form = onSubmit.mock.calls[0][0] as NewSessionForm
+    expect(form.preset).toBe('reviewer')
+    expect(form.enabledPlugins).toEqual(['a@m', 'b@m'])
+  })
+
+  it('sends a first-party server explicitly off when the user toggles it back to the global default', async () => {
+    mockApi()
+    const onSubmit = vi.fn()
+    render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
+
+    await chooseReviewer()
+    // git-tools is globally off; the preset turned it on.
+    await waitFor(() => expect(checkboxWithText('git-tools').checked).toBe(true))
+
+    // Toggling it back to the global default deletes the diff, so submit must
+    // still name the key to beat the preset's value.
+    fireEvent.click(checkboxWithText('git-tools'))
+    expect(checkboxWithText('git-tools').checked).toBe(false)
+
+    clickCreate()
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    const form = onSubmit.mock.calls[0][0] as NewSessionForm
+    expect(form.preset).toBe('reviewer')
+    expect(form.firstPartyTools).toEqual({ 'git-tools': false })
+  })
+
+  it('reverts only the untouched preset first-party rows when the preset is deselected', async () => {
+    mockApi({
+      ...resolvedReviewer,
+      session: {
+        ...resolvedReviewer.session,
+        firstPartyTools: { 'git-tools': true, 'skills-tools': false },
+      },
+    })
+    const onSubmit = vi.fn()
+    render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
+
+    await chooseReviewer()
+    await waitFor(() => expect(checkboxWithText('git-tools').checked).toBe(true))
+    await waitFor(() => expect(checkboxWithText('skills-tools').checked).toBe(false))
+
+    // Manual edit: git-tools goes back to its global default (off), which
+    // deletes its diff; skills-tools still holds the preset's value.
+    fireEvent.click(checkboxWithText('git-tools'))
+    expect(checkboxWithText('git-tools').checked).toBe(false)
+
+    // Deselecting the preset reverts the untouched row to its pre-preset
+    // value (global on) while the user's edit survives.
+    fireEvent.click(screen.getByLabelText('Agent'))
+    await waitFor(() => expect(fieldItem('None')).toBeTruthy())
+    fireEvent.click(fieldItem('None'))
+
+    await waitFor(() => expect(checkboxWithText('skills-tools').checked).toBe(true))
+    expect(checkboxWithText('git-tools').checked).toBe(false)
+
+    clickCreate()
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    const form = onSubmit.mock.calls[0][0] as NewSessionForm
+    expect(form.preset).toBeUndefined()
+    expect(form.firstPartyTools).toBeUndefined()
+  })
+
   it('shows a non-blocking error and applies nothing when resolution fails', async () => {
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
       if (url === '/presets') return Promise.resolve({ presets: [presetSummary] })

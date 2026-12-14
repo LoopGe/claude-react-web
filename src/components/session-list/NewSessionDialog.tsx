@@ -55,7 +55,14 @@ interface PresetPrefills {
   scalar: Map<'model' | 'permissionMode' | 'effort', { before: string; after: string }>
   mcp: { before: Set<string>; after: Set<string> } | null
   plugins: { before: Set<string>; after: Set<string> } | null
-  firstParty: { before: Record<string, boolean>; after: Record<string, boolean> } | null
+  /** `names`/`values` are the preset's absolute map (the keys the server will
+   *  otherwise re-apply); `before`/`after` are the dialog's diffs around it. */
+  firstParty: {
+    before: Record<string, boolean>
+    after: Record<string, boolean>
+    names: string[]
+    values: Record<string, boolean>
+  } | null
 }
 
 function emptyPresetPrefills(): PresetPrefills {
@@ -279,8 +286,21 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     if (prefills.plugins && sameMembers(next.enabledPlugins, prefills.plugins.after)) {
       next.enabledPlugins = prefills.plugins.before
     }
-    if (prefills.firstParty && sameFlags(next.firstPartyDiffs, prefills.firstParty.after)) {
-      next.firstPartyDiffs = prefills.firstParty.before
+    if (prefills.firstParty) {
+      // Per-key: only rows still holding the preset's effective value revert;
+      // a manual edit wins. Diffs outside the preset's keys are preserved.
+      const nextDiffs = { ...next.firstPartyDiffs }
+      for (const name of prefills.firstParty.names) {
+        const current =
+          nextDiffs[name] ?? firstPartyTools?.[name]?.enabled ?? prefills.firstParty.values[name]
+        if (current !== prefills.firstParty.values[name]) continue
+        if (Object.prototype.hasOwnProperty.call(prefills.firstParty.before, name)) {
+          nextDiffs[name] = prefills.firstParty.before[name]
+        } else {
+          delete nextDiffs[name]
+        }
+      }
+      if (!sameFlags(nextDiffs, next.firstPartyDiffs)) next.firstPartyDiffs = nextDiffs
     }
 
     if (next.model !== model) setModel(next.model)
@@ -330,7 +350,12 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     }
     if (session.firstPartyTools !== undefined) {
       const after = firstPartyDiffsFor(latest.firstPartyDiffs, session.firstPartyTools, firstPartyTools)
-      prefills.firstParty = { before: latest.firstPartyDiffs, after }
+      prefills.firstParty = {
+        before: latest.firstPartyDiffs,
+        after,
+        names: Object.keys(session.firstPartyTools),
+        values: { ...session.firstPartyTools },
+      }
       setFirstPartyDiffs(after)
     }
   }
@@ -653,6 +678,25 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     const envEntries = envRows.filter((r) => r.key.trim()).map((r) => [r.key.trim(), r.value])
     const env = envEntries.length > 0 ? Object.fromEntries(envEntries) : undefined
 
+    // A preset's absolute first-party map is re-applied server-side unless
+    // the body names the key, so preset-named keys always submit their
+    // effective value (the diff, the global default, or the preset value).
+    const firstPartyPrefill = presetPrefillsRef.current.firstParty
+    let firstPartyToolsPayload: Record<string, boolean> | undefined
+    if (firstPartyPrefill) {
+      const merged = { ...firstPartyDiffs }
+      for (const name of firstPartyPrefill.names) {
+        merged[name] =
+          firstPartyDiffs[name] ??
+          firstPartyTools?.[name]?.enabled ??
+          firstPartyPrefill.values[name]
+      }
+      firstPartyToolsPayload = Object.keys(merged).length > 0 ? merged : undefined
+    } else {
+      firstPartyToolsPayload =
+        Object.keys(firstPartyDiffs).length > 0 ? { ...firstPartyDiffs } : undefined
+    }
+
     onSubmit({
       cwd: cwd.trim() || undefined,
       isolateWorktree: isolate || undefined,
@@ -683,12 +727,14 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       // session to whatever is globally enabled at that time. Omitting the
       // field here would mean "no recorded selection" = legacy fallback.
       enabledMcpServers: Array.from(enabledMcpServers),
-      enabledPlugins: enabledPlugins.size === allPluginKeys.length
-        ? undefined
-        : Array.from(enabledPlugins),
-      // Only entries diverging from the global default (the state never
-      // holds agreeing entries) — absent key = inherit global.
-      firstPartyTools: Object.keys(firstPartyDiffs).length > 0 ? { ...firstPartyDiffs } : undefined,
+      // The preset's subset is re-applied server-side when this field is
+      // omitted, so a preset selection must never collapse to "all default"
+      // — even when the user manually checks every source.
+      enabledPlugins:
+        presetPrefillsRef.current.plugins !== null || enabledPlugins.size !== allPluginKeys.length
+          ? Array.from(enabledPlugins)
+          : undefined,
+      firstPartyTools: firstPartyToolsPayload,
       mcpServers,
       env,
     })
