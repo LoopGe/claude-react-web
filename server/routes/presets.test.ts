@@ -102,6 +102,51 @@ describe('preset routes', () => {
       expect(broken?.source).toBe('custom')
       expect((broken?.diagnostics as unknown[]).length).toBeGreaterThan(0)
     })
+
+    it('dedupes a built-in shadowed by a custom preset', async () => {
+      writeFileSync(
+        join(store.presetsDir, 'shadow.yml'),
+        presetYaml('builtin-agent', 'Custom shadow'),
+        'utf8',
+      )
+      await store.syncFromDisk()
+
+      const res = await app.request(BASE)
+      expect(res.status).toBe(200)
+      const presets = (await json(res)).presets as Array<Record<string, unknown>>
+      const matches = presets.filter((preset) => preset.name === 'builtin-agent')
+      expect(matches).toHaveLength(1)
+      expect(matches[0]).toMatchObject({
+        name: 'builtin-agent',
+        source: 'custom',
+        description: 'Custom shadow',
+      })
+      const messages = (matches[0].diagnostics as Array<Record<string, unknown>>).map(
+        (diagnostic) => diagnostic.message,
+      )
+      expect(messages).toContain('shadowed by custom preset "builtin-agent"')
+    })
+
+    it('dedupes two custom files declaring the same name', async () => {
+      writeFileSync(join(store.presetsDir, 'first.yml'), presetYaml('twin', 'First twin'), 'utf8')
+      writeFileSync(join(store.presetsDir, 'second.yml'), presetYaml('twin', 'Second twin'), 'utf8')
+      await store.syncFromDisk()
+
+      const res = await app.request(BASE)
+      expect(res.status).toBe(200)
+      const presets = (await json(res)).presets as Array<Record<string, unknown>>
+      const matches = presets.filter((preset) => preset.name === 'twin')
+      expect(matches).toHaveLength(1)
+      expect(matches[0]).toMatchObject({
+        name: 'twin',
+        source: 'custom',
+        description: 'First twin',
+      })
+      const messages = (matches[0].diagnostics as Array<Record<string, unknown>>).map(
+        (diagnostic) => diagnostic.message,
+      )
+      expect(messages.some((message) => String(message).includes('duplicate preset name "twin"'))).toBe(true)
+    })
   })
 
   describe('GET /:name', () => {

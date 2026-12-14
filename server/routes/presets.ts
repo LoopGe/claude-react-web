@@ -31,6 +31,50 @@ function summarize(record: StoredAgentPreset): PresetSummary {
   }
 }
 
+function hasErrors(diagnostics: readonly AgentPresetDiagnostic[]): boolean {
+  return diagnostics.some((diagnostic) => diagnostic.severity === 'error')
+}
+
+/** `listPresets()` keeps shadowed built-ins and duplicate-name losers listable,
+ *  so one name can carry several records. Collapse each name onto its active
+ *  winner (first parseable custom, else the built-in) and fold every record's
+ *  diagnostics into the summary so the shadow/duplicate warnings survive. */
+function summarizeCatalog(records: readonly StoredAgentPreset[]): PresetSummary[] {
+  const byName = new Map<string, StoredAgentPreset[]>()
+  for (const record of records) {
+    const group = byName.get(record.doc.name)
+    if (group) group.push(record)
+    else byName.set(record.doc.name, [record])
+  }
+
+  return [...byName.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, group]) => {
+      const record =
+        group.find((candidate) => candidate.source === 'custom' && !hasErrors(candidate.diagnostics)) ??
+        group.find((candidate) => candidate.source === 'builtin') ??
+        group[0]
+
+      const seen = new Set<string>()
+      const diagnostics: AgentPresetDiagnostic[] = []
+      for (const candidate of group) {
+        for (const diagnostic of candidate.diagnostics) {
+          if (seen.has(diagnostic.message)) continue
+          seen.add(diagnostic.message)
+          diagnostics.push(diagnostic)
+        }
+      }
+
+      return {
+        name,
+        description: record.doc.description,
+        enabled: record.doc.enabled,
+        source: record.source,
+        diagnostics,
+      }
+    })
+}
+
 function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
@@ -58,7 +102,7 @@ export function buildPresetsRouter(
 
   app.get('/', (c) =>
     c.json({
-      presets: store.listPresets().map(summarize),
+      presets: summarizeCatalog(store.listPresets()),
       diagnostics: [] as AgentPresetDiagnostic[],
     }),
   )
