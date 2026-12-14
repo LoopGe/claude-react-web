@@ -18,6 +18,7 @@ vi.mock('./useApi', () => ({
 
 // Import AFTER the mock.
 import { useComposerSnippets } from './useComposerSnippets'
+import { notifySettingsChanged } from '../utils/settings-sync'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -82,6 +83,15 @@ describe('useComposerSnippets', () => {
     act(() => { result.current.remove('a') })
     expect(result.current.snippets).toHaveLength(0)
     await waitFor(() => expect(result.current.snippets).toHaveLength(1))
+  })
+
+  it('refetches when the shared snippets store changes', async () => {
+    const { result } = await mountSettled()
+    mockGet.mockClear()
+    mockGet.mockResolvedValue({ snippets: [{ id: 'remote', label: 'Remote', content: 'x' }] })
+    act(() => { notifySettingsChanged('snippets') })
+    await waitFor(() => expect(result.current.snippets.map((s) => s.id)).toEqual(['remote']))
+    expect(mockGet).toHaveBeenCalledWith('/snippets')
   })
 
   describe('migration', () => {

@@ -43,6 +43,7 @@ import { isStableVersion, isUpdateNagNeeded, isVersionNewer } from '../../shared
 import { reportUpdateResult } from '../utils/update-action'
 import { formatError } from '../utils/format-error'
 import { formatRelativeFromMs } from '../utils/format'
+import { subscribeSettingsChanged } from '../utils/settings-sync'
 import { SettingsTabNav } from './SettingsTabNav'
 import type { SettingsNavGroup } from './SettingsTabNav'
 import { CLAUDE_REACT_WEB_NAME, CONFIG_FILE_NAME, LOG_LEVEL_ENV, LOG_SCOPES_ENV, NPM_REGISTRY_URL, PROJECT_SKILL_DIR } from './settings/settings-copy'
@@ -246,6 +247,12 @@ export function GlobalSettingsModal({
       channel?.close()
     }
   }, [refreshMcp])
+
+  // Another host sharing the state root changed the MCP store.
+  useEffect(
+    () => subscribeSettingsChanged('mcp', () => { void refreshMcp() }),
+    [refreshMcp],
+  )
 
   const handleSave = async () => {
     setSaving(true)

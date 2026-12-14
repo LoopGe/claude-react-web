@@ -74,7 +74,9 @@ with HTTP 409 rather than silently overwriting the other host.
 - Remote-only entries merged by a store appear in the server's in-memory map
   on the next flush. Session rows are then broadcast to live clients by the
   [cross-host session index sync](2026-12-11-cross-host-session-index-sync.md);
-  the other stores' settings panels still need a reload/refetch.
+  MCP/snippets/agents/uploads/config panels now refresh through the
+  [settings-change hub](2026-12-11-cross-host-settings-refresh.md); UI state
+  and app-plugin panels still need a reload.
 
 ## Alternatives considered
 

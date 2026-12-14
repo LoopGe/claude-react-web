@@ -64,6 +64,10 @@ export class AgentDefinitionStore extends JsonFileStore<StoredAgentDefinition> {
     return true
   }
 
+  protected override get tracksRemoteChanges(): boolean {
+    return true
+  }
+
   protected getKey(def: StoredAgentDefinition): string {
     return def.name
   }

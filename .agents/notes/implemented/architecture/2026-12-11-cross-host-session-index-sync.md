@@ -99,9 +99,9 @@ unload/delete settles the row.
   flush in progress or pending changes simply skip that tick.
 - Live sessions, deferred publications and delete tombstones are never
   overridden by a remote row.
-- Only the session index is broadcast. MCP/snippet/agent/upload/config changes
-  still need a settings refetch/reload; UI state and app-plugin registries
-  remain last-writer.
+- Only the session index is broadcast on this channel. The shared settings
+  stores use the [cross-host settings refresh](2026-12-11-cross-host-settings-refresh.md)
+  hub; UI state and app-plugin registries remain last-writer.
 - Up to 2 s latency, one small file read per host per tick, and no sync while
   this host has unflushed session changes (it catches up on the next tick).
 - Version skew: an older host does not poll; the new host still adopts its

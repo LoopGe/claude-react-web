@@ -9,7 +9,7 @@
 import type { Hono } from 'hono'
 import pkg from '../package.json' with { type: 'json' }
 import { buildApp } from './app.js'
-import { loadConfig } from './config.js'
+import { loadConfig, getConfigPath } from './config.js'
 import { createLogger } from './log.js'
 import { SessionStore } from './persistence.js'
 import { coerceHostCwd, setServerDefaultCwd } from './default-cwd.js'
@@ -29,13 +29,34 @@ import { toolServerRegistry } from './tool-servers/registry.js'
 import { registerConfigToolServers } from './sdk-tools/config-tools.js'
 import { cleanupCliLogs } from './cli-diagnostics.js'
 import { join } from 'node:path'
+import { stat } from 'node:fs/promises'
 import type { ProviderRegistry } from './providers/registry.js'
+import type { JsonFileStore, StoreIndexSync } from './json-file-store.js'
+import { SettingsChangeHub } from './settings-change-hub.js'
+import type { SettingsStoreKind } from '../shared/settings-sync.js'
 
 const log = createLogger('cli')
 
 /** How often each host adopts session-index changes written by the other
  *  host sharing the state root. The file is small and the tick is unref'd. */
 const SESSION_INDEX_SYNC_MS = 2_000
+/** How often each host adopts changes to the other shared settings stores. */
+const SETTINGS_SYNC_MS = 2_000
+
+/** A cheap file revision for detecting another host's config write. */
+async function configRevision(stateDir: string): Promise<string | undefined> {
+  try {
+    const info = await stat(getConfigPath(stateDir))
+    return `${info.mtimeMs}:${info.size}`
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw err
+  }
+}
+
+function hasStoreChanges(diff: StoreIndexSync<unknown>): boolean {
+  return diff.created.length > 0 || diff.updated.length > 0 || diff.removed.length > 0
+}
 
 export interface ServerContextOptions {
   /** State directory (config.json, session metadata, logs). */
@@ -65,6 +86,8 @@ export interface ServerContextOptions {
 export interface ServerContext {
   stateDir: string
   sessionManager: SessionManager
+  /** Host-wide shared-settings notifications (MCP/snippets/agents/uploads/config). */
+  settingsChangeHub: SettingsChangeHub
   app: Hono
   /** The app-plugin manager, even when disabled (so shutdown is uniform).
    *  Pass `appPluginManager` to hosts only when app plugins are enabled. */
@@ -92,7 +115,12 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   const stateDir = opts.stateDir
   const appPluginsEnabled = opts.appPlugins !== false
   const safeMode = opts.safeMode === true
+  const settingsChangeHub = new SettingsChangeHub()
 
+  // Stat before loading: a write that lands during startup then still shows
+  // up as a revision change on the first tick (one extra idempotent reload),
+  // instead of being recorded as seen while the live config missed it.
+  let lastConfigRevision = await configRevision(stateDir)
   await loadConfig(stateDir)
 
   const store = new SessionStore({ stateDir })
@@ -147,6 +175,31 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     })
   }, SESSION_INDEX_SYNC_MS)
   sessionIndexSyncTimer.unref?.()
+
+  // The other shared settings stores have no session manager to broadcast for
+  // them. Poll their read-only sync and the config revision; a change makes
+  // open settings panels refetch through the `settings-changed` frame.
+  const settingsSyncTimer = setInterval(() => {
+    void (async () => {
+      const syncSharedStore = async <T>(store: JsonFileStore<T>, kind: SettingsStoreKind): Promise<void> => {
+        const adopted = store.drainAdoptedRemote()
+        const diff = await store.syncFromDisk()
+        if (hasStoreChanges(adopted) || hasStoreChanges(diff)) settingsChangeHub.publish(kind)
+      }
+      await syncSharedStore(mcpStore, 'mcp')
+      await syncSharedStore(snippetStore, 'snippets')
+      await syncSharedStore(agentDefinitionStore, 'agents')
+      await syncSharedStore(uploadStore, 'uploads')
+
+      const revision = await configRevision(stateDir)
+      if (revision !== lastConfigRevision) {
+        lastConfigRevision = revision
+        await loadConfig(stateDir)
+        settingsChangeHub.publish('config')
+      }
+    })().catch((err) => log.warn('settings cross-host sync failed:', err))
+  }, SETTINGS_SYNC_MS)
+  settingsSyncTimer.unref?.()
 
   // The config-management tool servers (skills / MCP / marketplace) are
   // production features, not dev tooling: register them as soon as the
@@ -247,6 +300,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
 
   const shutdown = async () => {
     clearInterval(sessionIndexSyncTimer)
+    clearInterval(settingsSyncTimer)
     offContributionFanout()
     try {
       // allSettled, not all: one failing store must not mask the others or
@@ -278,6 +332,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   return {
     stateDir,
     sessionManager,
+    settingsChangeHub,
     app,
     appPluginManager,
     appPluginEnabled: appPluginsEnabled,

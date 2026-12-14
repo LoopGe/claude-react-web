@@ -97,6 +97,7 @@ import { AnimatePresence } from 'motion/react'
 import { createCallbackRegistry, type CallbackRegistry } from './utils/callbackRegistry'
 import { shouldAutoResumeOnSelect } from './utils/select-resume'
 import { openTargetForSession } from './utils/open-target'
+import { notifySettingsChanged, subscribeSettingsChanged } from './utils/settings-sync'
 import { groupActivationTarget, rememberActiveSession } from './utils/group-active'
 import { SidePanel } from './side-panel/SidePanel'
 import { REOPEN_TAB_COMBO } from './side-panel/pages'
@@ -1176,6 +1177,10 @@ export function App() {
               return changed ? next : prev
             })
           }
+          break
+        }
+        case 'settings-changed': {
+          notifySettingsChanged(frame.store)
           break
         }
         case 'session-update': {
@@ -4916,6 +4921,17 @@ export function App() {
         // handleGlobalSettingsSaved below).
         refreshConfigResponse().catch((err) => {
           console.error('Post-profile-change /config refresh failed:', err)
+        })
+      }),
+    [refreshConfigResponse],
+  )
+
+  // Another host sharing the state root changed config.json.
+  useEffect(
+    () =>
+      subscribeSettingsChanged('config', () => {
+        refreshConfigResponse().catch(() => {
+          // Keep the current snapshot; the next settings action retries.
         })
       }),
     [refreshConfigResponse],

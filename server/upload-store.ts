@@ -106,6 +106,10 @@ export class UploadStore extends JsonFileStore<UploadEntry> {
     return true
   }
 
+  protected override get tracksRemoteChanges(): boolean {
+    return true
+  }
+
   protected getKey(entry: UploadEntry): string {
     return entry.id
   }

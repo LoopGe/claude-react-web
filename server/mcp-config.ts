@@ -163,6 +163,10 @@ export class McpConfigStore extends JsonFileStore<StoredMcpServer> {
     return true
   }
 
+  protected override get tracksRemoteChanges(): boolean {
+    return true
+  }
+
   protected getKey(server: StoredMcpServer): string {
     return server.name
   }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from './useApi'
 import type { StoredAgentDefinition } from '../types'
 import { formatError } from '../utils/format-error'
+import { subscribeSettingsChanged } from '../utils/settings-sync'
 
 export interface UseAgentDefinitionsResult {
   agents: StoredAgentDefinition[]
@@ -31,6 +32,11 @@ export function useAgentDefinitions(): UseAgentDefinitionsResult {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh()
   }, [refresh])
+
+  useEffect(
+    () => subscribeSettingsChanged('agents', () => { void refresh() }),
+    [refresh],
+  )
 
   const toggleEnabled = useCallback(
     async (name: string, enabled: boolean) => {

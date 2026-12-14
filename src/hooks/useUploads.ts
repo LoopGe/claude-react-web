@@ -1,13 +1,14 @@
 // Client data layer for the Uploads Manager dialog.
 //
 // Fetch-on-open sync model (same as the snippets manager): the list is
-// fetched when `open` flips true and refetched after every mutation. No
-// WebSocket subscription — uploads change rarely and the dialog is the
-// only consumer.
+// fetched when `open` flips true and refetched after every mutation. The
+// dialog also listens for the cross-host `settings-changed` frame; uploads
+// change rarely and the dialog is the only consumer.
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from './useApi'
 import type { UploadListItem, UploadsListResponse } from '../../shared/uploads'
+import { subscribeSettingsChanged } from '../utils/settings-sync'
 
 export interface UseUploads {
   /** null = initial load in flight. */
@@ -37,6 +38,11 @@ export function useUploads(open: boolean): UseUploads {
     void (async () => {
       await refresh()
     })()
+  }, [open, refresh])
+
+  useEffect(() => {
+    if (!open) return
+    return subscribeSettingsChanged('uploads', () => { void refresh() })
   }, [open, refresh])
 
   const remove = useCallback(

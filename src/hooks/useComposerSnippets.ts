@@ -18,6 +18,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './useApi'
+import { subscribeSettingsChanged } from '../utils/settings-sync'
 import { useT } from '../i18n/useT'
 import { randomId } from '../utils/uuid'
 
@@ -147,6 +148,13 @@ export function useComposerSnippets(): ComposerSnippetsApi {
     })()
     return () => { cancelled = true }
   }, [refresh])
+
+  // The other host can edit the shared snippets store; refetch while this
+  // composer/snippet panel is mounted.
+  useEffect(
+    () => subscribeSettingsChanged('snippets', () => { void refresh() }),
+    [refresh],
+  )
 
   // All mutations apply via FUNCTIONAL updaters so two handlers firing in
   // the same tick (before React commits + the snapshot effect flushes)

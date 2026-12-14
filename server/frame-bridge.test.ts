@@ -12,6 +12,7 @@ import { publishUpdateInfo, __resetUpdateInfoHubForTests } from './update-info-h
 import type { UpdateInfo } from '../shared/update-info.js'
 import { createPushable, type Pushable } from './pushable.js'
 import type { TaskOutputDelta } from '../shared/task-output.js'
+import { SettingsChangeHub } from './settings-change-hub.js'
 import type { SubagentTranscriptFrame } from './subagent-transcript-hub.js'
 import type { SubagentTranscriptSource } from './subagent-transcript-source.js'
 import type {
@@ -403,6 +404,22 @@ const assistant = (text: string, uuid?: string): SDKMessage =>
 const send = (conn: SessionConnection, frame: WsClientFrame) => conn.handleClientFrame(frame)
 
 describe('SessionConnection (in-memory sink)', () => {
+  it('forwards settings-store changes to the client and detaches on close', async () => {
+    const sm = new FakeBroadcaster()
+    const hub = new SettingsChangeHub()
+    const sink = new FakeSink()
+    const conn = new SessionConnection({ sm, settingsChangeHub: hub }, sink)
+    conn.start()
+
+    hub.publish('mcp')
+    await tick()
+    expect(sink.kinds('settings-changed')).toEqual([{ kind: 'settings-changed', store: 'mcp' }])
+
+    conn.close()
+    hub.publish('config')
+    expect(sink.kinds('settings-changed')).toHaveLength(1)
+  })
+
   it('projects bounded results on both initial and live tasks snapshots', async () => {
     const sm = new FakeBroadcaster()
     sm.addSession('s1', { running: true })

@@ -69,6 +69,10 @@ export class SnippetStore extends JsonFileStore<StoredSnippet> {
     return true
   }
 
+  protected override get tracksRemoteChanges(): boolean {
+    return true
+  }
+
   protected getKey(snippet: StoredSnippet): string {
     return snippet.id
   }

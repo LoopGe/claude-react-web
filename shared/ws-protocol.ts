@@ -14,6 +14,7 @@ import type { GitStatusResponse, GitBranch, GitStashEntry } from './git-types.js
 import type { TerminalSnapshot, TerminalState } from './terminal.js'
 import type { TaskOutputDelta, TaskOutputStreamUnavailableReason } from './task-output.js'
 import type { WsTurnChanges } from './turn-changes.js'
+import type { SettingsStoreKind } from './settings-sync.js'
 
 export type { WsTurnChanges } from './turn-changes.js'
 
@@ -219,6 +220,13 @@ export interface WsSessionCreated<Session> {
 export interface WsSessionRemoved {
   kind: 'session-removed'
   id: string
+}
+
+/** Another host sharing the state root changed a durable settings store.
+ *  The client refetches the affected panel; the frame carries no payload. */
+export interface WsSettingsChanged {
+  kind: 'settings-changed'
+  store: SettingsStoreKind
 }
 /** Global permission-request mirror — fired alongside per-session
  *  `permission-request` so App-level code can notify even when the
@@ -888,6 +896,7 @@ export type WsServerFrame<Session, Msg, Perm, Decision, Recap, Command = never, 
   | WsSessionUpdate<Session>
   | WsSessionCreated<Session>
   | WsSessionRemoved
+  | WsSettingsChanged
   | WsGlobalPermissionRequest<Perm>
   | WsCliNotification
   | WsUpdateInfo

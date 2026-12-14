@@ -24,6 +24,7 @@ import type { SessionBroadcaster } from './session-types.js'
 import { taskSnapshotRevision } from './session-broadcaster.js'
 import type { AppPluginBroadcaster } from './app-plugins/event-bus.js'
 import type { SubagentTranscriptSource } from './subagent-transcript-source.js'
+import type { SettingsChangeHub } from './settings-change-hub.js'
 import { createLogger } from './log.js'
 import { metrics } from './metrics.js'
 import { subscribeUpdateInfo } from './update-info-hub.js'
@@ -86,6 +87,8 @@ export interface FrameBridgeDeps {
   /** Optional provider-neutral subagent transcript source. When absent, a
    *  `subagent-transcript-subscribe` frame is answered with an `error`. */
   subagentTranscripts?: SubagentTranscriptSource
+  /** Shared settings-store notifications (MCP/snippets/agents/uploads/config). */
+  settingsChangeHub?: SettingsChangeHub
 }
 
 function hookSnapshotEvent(run: HookRunRecord): HookRuntimeEvent {
@@ -247,6 +250,7 @@ export class SessionConnection {
   private readonly sm: SessionBroadcaster
   private readonly appPlugins?: AppPluginBroadcaster
   private readonly subagentTranscripts?: SubagentTranscriptSource
+  private readonly settingsChangeHub?: SettingsChangeHub
 
   private readonly subs = new Map<string, SessionSub>()
   /** Live subagent-transcript subscriptions keyed by `sessionId::agentId`. */
@@ -276,12 +280,14 @@ export class SessionConnection {
   private appPluginCleanup: (() => void) | null = null
   private clientDebugCleanup: (() => void) | null = null
   private updateInfoCleanup: (() => void) | null = null
+  private settingsCleanup: (() => void) | null = null
   private closed = false
 
   constructor(deps: FrameBridgeDeps, sink: FrameSink) {
     this.sm = deps.sm
     this.appPlugins = deps.appPlugins
     this.subagentTranscripts = deps.subagentTranscripts
+    this.settingsChangeHub = deps.settingsChangeHub
     this.sink = sink
   }
 
@@ -293,6 +299,16 @@ export class SessionConnection {
     this.startAppPlugins()
     this.startClientDebug()
     this.startUpdateInfo()
+    this.startSettingsChanges()
+  }
+
+  /** Forward another host's durable settings-store changes to this client so
+   *  open panels can refetch. The frame carries only the store tag. */
+  private startSettingsChanges(): void {
+    if (!this.settingsChangeHub) return
+    this.settingsCleanup = this.settingsChangeHub.subscribe((store) => {
+      if (!this.closed) this.sink.send({ kind: 'settings-changed', store })
+    })
   }
 
   // --- global channel: sessions list + global permission mirror ----
@@ -735,6 +751,8 @@ export class SessionConnection {
     this.clientDebugCleanup = null
     this.updateInfoCleanup?.()
     this.updateInfoCleanup = null
+    this.settingsCleanup?.()
+    this.settingsCleanup = null
   }
 
   // --- per-session channel (subscribe/unsubscribe) -----------------

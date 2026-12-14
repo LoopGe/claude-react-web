@@ -57,6 +57,21 @@ describe('McpConfigStore', () => {
     expect(await store.load()).toEqual([])
   })
 
+  it('adopts a server written by another store sharing the state dir', async () => {
+    const reader = new McpConfigStore({ stateDir: dir })
+    const writer = new McpConfigStore({ stateDir: dir })
+    await reader.load()
+    await writer.load()
+
+    writer.upsert(makeServer({ name: 'remote' }))
+    await writer.flush()
+
+    const diff = await reader.syncFromDisk()
+    expect(diff.created.map((server) => server.name)).toEqual(['remote'])
+    expect(reader.get('remote')).toBeDefined()
+    expect(reader.toSdkConfig()).toHaveProperty('remote')
+  })
+
   it('upsert + flush writes atomically and round-trips', async () => {
     const store = new McpConfigStore({ stateDir: dir })
     await store.load()
