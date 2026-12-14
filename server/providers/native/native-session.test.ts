@@ -226,6 +226,21 @@ function toolTurn(toolUseId: string): CanonicalEvent[] {
   ]
 }
 
+/** A Write-calling response — a mutating tool the permission seam must judge
+ *  (and that bypass auto-allows without reaching the host callback). */
+function writeTurn(toolUseId: string, filePath: string, content: string): CanonicalEvent[] {
+  return [
+    { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 } },
+    { kind: 'block_start', index: 0, block: { type: 'tool_use', id: toolUseId, name: 'Write' } },
+    {
+      kind: 'block_delta', index: 0,
+      delta: { type: 'tool_input', json: JSON.stringify({ file_path: filePath, content }) },
+    },
+    { kind: 'block_end', index: 0 },
+    { kind: 'message_end', stopReason: 'tool_use', usage: { output_tokens: 5 } },
+  ]
+}
+
 function textAndToolTurn(text: string, toolUseId: string): CanonicalEvent[] {
   return [
     { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 } },
@@ -3401,15 +3416,17 @@ describe('NativeSession', () => {
     await currentSession.destroy()
   })
 
-  it('keeps the turn-start permission mode until the next turn', async () => {
-    const dir = await tempDir('native-turn-permission-snapshot-')
+  it('binds a mid-turn permission-mode downgrade to the same turn\'s next call', async () => {
+    const dir = await tempDir('native-turn-permission-switch-')
     const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
     let requestCount = 0
     ;(provider as unknown as { _testStream: unknown })._testStream = async function* () {
       requestCount++
       if (requestCount === 1) {
+        // Downgrade before the turn's tool call: the switch must bind THIS
+        // turn's call, not only the next turn's.
         await session.setPermissionMode?.('default')
-        for (const ev of toolTurn('snapshot-read')) yield ev
+        for (const ev of toolTurn('same-turn-read')) yield ev
       } else if (requestCount === 2) {
         for (const ev of textTurn('first-done')) yield ev
       } else if (requestCount === 3) {
@@ -3419,7 +3436,7 @@ describe('NativeSession', () => {
       }
     }
     const session = provider.createSession({
-      id: 'turn-permission-snapshot',
+      id: 'turn-permission-switch',
       cwd: process.cwd(),
       permissionMode: 'bypassPermissions',
     })
@@ -3433,9 +3450,12 @@ describe('NativeSession', () => {
 
       const toolResults = frames.filter((frame) => frame.type === 'user')
       expect(toolResults).toHaveLength(2)
-      expect(toolResults[0].message.content[0]).not.toMatchObject({ is_error: true })
-      expect(toolResults[1].message.content[0]).toMatchObject({ is_error: true })
-      expect(JSON.stringify(toolResults[1].message.content[0])).toContain('no permission handler')
+      // Both deny: the first because the downgrade binds the running turn, the
+      // second because the next turn already starts in the downgraded mode.
+      for (const toolResult of toolResults) {
+        expect(toolResult.message.content[0]).toMatchObject({ is_error: true })
+        expect(JSON.stringify(toolResult.message.content[0])).toContain('no permission handler')
+      }
     } finally {
       await session.destroy()
     }
@@ -4009,6 +4029,42 @@ describe('NativeSession', () => {
       expect(efforts).toEqual(['low', 'low'])
     } finally {
       mcpGate.resolve()
+      await session.destroy()
+    }
+  })
+
+  it('binds a mid-turn user permission-mode switch to the next tool call', async () => {
+    const dir = await tempDir('native-live-permission-mode-')
+    const firstPath = join(dir, 'first.txt')
+    const secondPath = join(dir, 'second.txt')
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+    const requests: CapturedRequest[] = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer(
+      [writeTurn('first-write', firstPath, 'A'), writeTurn('second-write', secondPath, 'B'), textTurn('done')],
+      requests,
+    )
+    const modes: Array<string | undefined> = []
+    const session = provider.createSession({
+      id: 'live-permission-mode', cwd: dir, permissionMode: 'default',
+      canUseTool: async (_name: unknown, input: unknown, ctx: unknown) => {
+        modes.push((ctx as { permissionMode?: string }).permissionMode)
+        // The first call is still judged under the turn-start mode. The user
+        // switches mid-turn; every later call of the SAME turn must bind it —
+        // and bypass auto-allows natively, without a second callback.
+        await session.setPermissionMode?.('bypassPermissions')
+        return { behavior: 'allow', updatedInput: input }
+      },
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('write twice') as never)
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      expect(modes).toEqual(['default'])
+      expect(readFileSync(firstPath, 'utf8')).toBe('A')
+      expect(readFileSync(secondPath, 'utf8')).toBe('B')
+      expect(effectiveSettingsOf(session)).toMatchObject({ permissionMode: 'bypassPermissions' })
+    } finally {
       await session.destroy()
     }
   })

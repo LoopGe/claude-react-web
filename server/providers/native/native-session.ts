@@ -842,6 +842,15 @@ export class NativeSession implements NativeSessionCore {
    *  of the session — the spawn-time opts value is only the starting point, so
    *  a bypass-spawned session can be downgraded mid-flight. */
   private permissionMode: string
+  /** The ACTIVE main turn's permission-mode holder, passed to every tool's
+   *  permission call for that turn. Normally frozen at turn start (a persona /
+   *  profile switch mid-turn keeps the turn's snapshot). An explicit user mode
+   *  switch refreshes it in place via setPermissionMode, so the very next tool
+   *  call of the running turn is judged under the new mode — the live-policy
+   *  contract (docs/research/2026-12-02-permission-model-refactor-dsh.md §6.6).
+   *  Null when no main turn is running; the turn loop owns a local reference,
+   *  so a stale holder is never read. */
+  private activeTurnMode: { mode: string } | null = null
   /** Live extended-thinking config, read when the next request is built.
    *  `undefined` = no explicit choice (API/model default). */
   private thinking: ThinkingSetting | undefined
@@ -3008,6 +3017,10 @@ export class NativeSession implements NativeSessionCore {
       // The success-path TurnResult; stays null on the catch path (interrupt /
       // API error) so the suggestion gate reads it as last_response_error.
       let turnResult: TurnResult | null = null
+      // The per-turn permission-mode holder (assigned inside the try; cleared in
+      // the finally). Outer-scoped because a const declared inside the try is
+      // not visible in catch/finally.
+      let activeTurnMode: { mode: string } | null = null
       try {
         // Capture every persona-controlled execution field at one boundary.
         // Discovery/flush/MCP awaits below must not let a live control switch
@@ -3016,9 +3029,13 @@ export class NativeSession implements NativeSessionCore {
         const turnSkillPolicy = turnProfile?.skills ?? this.baseSkillPolicy
         const turnBaseToolProfile = this.baseToolProfile
         const turnModel = this.model
-        // The turn's permission-mode snapshot. Plan mode is orthogonal: entering
-        // or leaving planning never rewrites this, so no mid-turn refresh.
+        // The turn's permission-mode holder. Tool calls read it per call;
+        // persona/profile switches keep the turn-start value, while an explicit
+        // user mode switch refreshes it via setPermissionMode so the next call
+        // binds the new mode. Parked on the session so that seam can reach it.
         const turnMode = { mode: this.permissionMode }
+        activeTurnMode = turnMode
+        this.activeTurnMode = turnMode
         const turnEffortLevel = this.effortLevel
         // The init SessionStart dispatch must settle before the first turn's
         // UserPromptSubmit so its context/seed lead this turn's messages. A
@@ -3616,6 +3633,7 @@ export class NativeSession implements NativeSessionCore {
       } finally {
         this.preparedPdfs.clearHistory('main')
         this.preparedImages.clearHistory('main')
+        if (this.activeTurnMode === activeTurnMode) this.activeTurnMode = null
         this.turnAbort = null
         this.turnStats = null
       }
@@ -4447,8 +4465,19 @@ export class NativeSession implements NativeSessionCore {
       // mode (requested base without a persona override, persona otherwise).
       this.basePermissionMode = mode
       this.applyEffectiveProfile()
+      this.refreshActiveTurnMode()
       throw err
     }
+    this.refreshActiveTurnMode()
+  }
+
+  /** An explicit user mode switch binds the NEXT tool call of a running turn.
+   *  Persona/profile switches deliberately do NOT refresh the holder — the
+   *  turn-start snapshot invariant keeps a mid-turn preset switch from changing
+   *  the running turn's persona fields. Reads the effective mode, so a persona
+   *  pin still wins over the requested base. */
+  private refreshActiveTurnMode(): void {
+    if (this.activeTurnMode) this.activeTurnMode.mode = this.permissionMode
   }
 
   /** Runtime extended-thinking change (the SDK's setMaxThinkingTokens

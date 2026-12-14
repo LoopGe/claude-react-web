@@ -261,8 +261,10 @@ export class PermissionBroker {
     }
 
     const canUseTool: BrokerCanUseTool = async (toolName, toolInput, ctx) => {
-      // One call uses one mode: native main turns pass their start snapshot,
-      // while all other callers retain the session's current next-turn value.
+      // One call uses one mode: native main turns pass their active-turn
+      // holder (turn-start snapshot, refreshed in place by an explicit user
+      // mode switch so the next call binds the new mode), while all other
+      // callers retain the session's current next-turn value.
       const mode = ctx.permissionMode ?? session.permissionMode ?? 'default'
       // Per-call trace ?gated through the scope logger. To enable just
       // this scope without flooding the rest:
