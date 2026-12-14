@@ -44,6 +44,10 @@ const log = createLogger('cli')
 const SESSION_INDEX_SYNC_MS = 2_000
 /** How often each host adopts changes to the other shared settings stores. */
 const SETTINGS_SYNC_MS = 2_000
+/** Periodic shared artifact GC (boot + every 6 h). */
+const APP_PLUGIN_GC_INTERVAL_MS = 6 * 60 * 60 * 1000
+/** Keeps this host's artifact-GC liveness fresh. */
+const APP_PLUGIN_HEARTBEAT_MS = 5 * 60 * 1000
 
 /** A cheap file revision for detecting another host's config write. */
 async function configRevision(stateDir: string): Promise<string | undefined> {
@@ -265,6 +269,16 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   })
   await appPluginManager.initialize()
   syncAppPlugins = () => appPluginManager.syncDesired()
+  const appPluginGcTimer = setInterval(() => {
+    void appPluginManager.collectArtifacts().catch((err) => log.warn('app plugin artifact GC failed:', err))
+  }, APP_PLUGIN_GC_INTERVAL_MS)
+  appPluginGcTimer.unref?.()
+  const appPluginHeartbeatTimer = setInterval(() => {
+    void appPluginStore.heartbeat().catch((err) => log.warn('app plugin heartbeat failed:', err))
+  }, APP_PLUGIN_HEARTBEAT_MS)
+  appPluginHeartbeatTimer.unref?.()
+  void appPluginStore.heartbeat().catch((err) => log.warn('app plugin heartbeat failed:', err))
+  void appPluginManager.collectArtifacts().catch((err) => log.warn('app plugin artifact GC failed:', err))
   if (!appPluginsEnabled) log.info('app plugins disabled')
   // Accepted plugin work is a quiesce blocker for the transcript auto-rebuild
   // (spec §8.1): wire the SessionManager's probe to the plugin invocation registry
@@ -316,6 +330,8 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   const shutdown = async () => {
     clearInterval(sessionIndexSyncTimer)
     clearInterval(settingsSyncTimer)
+    clearInterval(appPluginGcTimer)
+    clearInterval(appPluginHeartbeatTimer)
     offContributionFanout()
     try {
       // allSettled, not all: one failing store must not mask the others or

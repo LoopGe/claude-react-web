@@ -190,6 +190,43 @@ describe('AppPluginManager — static state machine (B1)', () => {
     expect(manager.get(id)?.runtimeState).toBe('inactive')
   })
 
+  it('rolls the host pointer back when an update flush fails, then retries from desired', async () => {
+    class FlakyStore extends AppPluginStore {
+      failNextFlush = false
+      protected override async writeHostRegistry(): Promise<void> {
+        if (this.failNextFlush) {
+          this.failNextFlush = false
+          throw new Error('flush boom')
+        }
+        return super.writeHostRegistry()
+      }
+    }
+    const flakyStore = new FlakyStore({ stateDir })
+    const flaky = new AppPluginManager({
+      store: flakyStore,
+      stateDir,
+      hostVersion: '0.6.0',
+      hostNodeMajor: 20,
+      sm: smStub,
+    })
+    await flaky.initialize()
+    const id = 'com.example.rollback'
+    const v1 = buildPluginDir(stateDir, id, { version: '1.0.0' })
+    await flaky.install({ type: 'local', path: v1 })
+    await flaky.enable(id)
+    expect(flaky.getRecord(id)?.installedVersion).toBe('1.0.0')
+
+    const v2 = buildPluginDir(stateDir, id, { version: '1.1.0' })
+    flakyStore.failNextFlush = true
+    await expect(flaky.install({ type: 'local', path: v2 })).rejects.toThrow('flush boom')
+    // The host pointer was restored; the shared desired update remains and
+    // the next reconcile retries it.
+    expect(flaky.getRecord(id)?.installedVersion).toBe('1.0.0')
+    await flaky.syncDesired()
+    expect(flaky.getRecord(id)?.installedVersion).toBe('1.1.0')
+    await flaky.shutdown().catch(() => undefined)
+  })
+
   it('persists across a re-initialize (restart) and clamps active→inactive', async () => {
     const dir = buildPluginDir(stateDir, 'com.example.persist')
     await manager.install({ type: 'local', path: dir })

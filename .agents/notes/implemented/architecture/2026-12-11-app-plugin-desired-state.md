@@ -89,6 +89,28 @@ Runtime changes use `upsertHost`, which never touches desired.
 The legacy tree is adopted by the web host. A desktop host starts with an empty
 registry and materializes desired on its first boot.
 
+### Host operations, GC and rollback (phase 3)
+
+- Every mutating public operation (`install`, `enable`, `disable`, `uninstall`,
+  `setPermissions`, `putConfiguration`, `revalidatePlugin`, `syncDesired`) runs
+  through an in-process `OperationQueue` and the host's
+  `hosts/<host>/package-ops.lock`. A second process waits up to a bounded
+  budget and gets 409 `another app plugin operation is in progress`; the
+  pointer flip cannot race an uninstall or a concurrent install.
+- A failed update host write restores the previous in-memory/host pointer
+  (`persistInstalled`). The desired update is intentionally retained; a
+  `reconcileRequested` flag forces the next `syncDesired` to retry it even
+  when the desired revision is already in this store's cache.
+- Linked plugins carry `version.manifestHash` and materialization writes the
+  current hash back to desired, so a source change materialized on one host
+  makes the other re-read the same directory.
+- `collectAppPluginArtifacts` runs under `artifacts/.gc.lock` on boot and every
+  6 hours. It keeps pinned desired versions and every live host's active
+  pointer, keeps unreferenced versions for a 7-day grace, and removes the rest.
+  Host liveness uses a 5-minute `lastSeenAt` heartbeat written by
+  `AppPluginStore.heartbeat`; a registry older than 30 days is ignored. Windows
+  in-use deletions are skipped and retried.
+
 ## Alternatives considered
 
 **Merge the registry with `sharedAcrossProcesses`.** It still shares mutable
@@ -115,8 +137,9 @@ Rejected in favour of immutable version directories + per-host pointers.
   The user can Retry on that host or Disable globally.
 - Desired writes are field-scoped, so a disable and a grant on different hosts
   both survive. Same-field concurrent edits remain last-writer.
-- Uninstall leaves the artifact on disk until a later GC phase proves no host
-  references it. This is intentional: the other host may still be running it.
+- Uninstall drops this host's pointer; the shared artifact is collected by
+  the 6-hour/boot GC only after every live host stops referencing it and the
+  7-day grace passes. The other host may still be running it.
 - Re-publishing the same id/version with different manifest content is refused
   (the published directory is immutable); bump the version, or use a
   dev-linked install for a directory that changes under the same version.
@@ -140,5 +163,11 @@ Rejected in favour of immutable version directories + per-host pointers.
 - Existing suites updated: `plugin-store.test.ts` (immutable publish/reuse),
   `app-plugin-manager.test.ts` (host registry source), marketplace install
   paths, runtime activation now quarantines instead of globally disabling.
+- `server/app-plugins/operation-queue.test.ts`: serial order and rejection
+  recovery.
+- `server/app-plugins/artifact-gc.test.ts`: pinned/host/young retention,
+  stale-host release, empty-id cleanup, corrupt-desired no-op, heartbeat.
+- `app-plugin-manager.test.ts`: failed host write restores the pointer and the
+  next reconcile retries from desired.
 - `npm run typecheck`, app-plugin vitest, builds, changed-file eslint,
   `verify:agent-notes`.

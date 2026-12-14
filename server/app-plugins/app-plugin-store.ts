@@ -12,7 +12,7 @@
 
 import { promises as fs } from 'node:fs'
 import { dirname } from 'node:path'
-import { JsonFileStore, DEFAULT_DIR_NAME, DEBOUNCE_MS } from '../json-file-store.js'
+import { JsonFileStore, DEFAULT_DIR_NAME, DEBOUNCE_MS, writeAtomic } from '../json-file-store.js'
 import type { JsonFileStoreOptions } from '../json-file-store.js'
 import { acquireFileWriteLease, type FileWriteLease } from '../file-lease.js'
 import { createLogger } from '../log.js'
@@ -144,6 +144,12 @@ export class AppPluginStore extends JsonFileStore<AppPluginRecord> {
 
   override async flush(): Promise<void> {
     await this.flushDesired()
+    await this.writeHostRegistry()
+  }
+
+  /** Host-registry write only. Kept separate so tests (and future recovery
+   *  code) can observe a host write failing after the desired patch landed. */
+  protected async writeHostRegistry(): Promise<void> {
     try {
       await fs.mkdir(dirname(this.file), { recursive: true })
     } catch {
@@ -176,18 +182,33 @@ export class AppPluginStore extends JsonFileStore<AppPluginRecord> {
   }
 
   protected serializeForWrite(items: AppPluginRecord[]): unknown {
+    return this.hostDoc(items, Date.now())
+  }
+
+  private hostDoc(items: AppPluginRecord[], now: number): AppPluginHostDoc {
     const records: Record<string, AppPluginHostRecord> = {}
-    const now = Date.now()
     for (const record of items) {
       records[record.id] = hostRecordFromMerged(record, this.hostMeta.get(record.id), now)
     }
-    const doc: AppPluginHostDoc = {
+    return {
       version: 1,
       host: this.host,
       records,
       lastUpdatedAt: now,
+      lastSeenAt: now,
     }
-    return doc
+  }
+
+  /** Refresh this host's GC heartbeat without waiting for a plugin mutation. */
+  async heartbeat(): Promise<void> {
+    await fs.mkdir(dirname(this.file), { recursive: true })
+    const lease = await this.acquireHostLock()
+    if (!lease) return
+    try {
+      await writeAtomic(dirname(this.file), this.file, this.hostDoc(this.list(), Date.now()))
+    } finally {
+      lease.release()
+    }
   }
 
   private async flushDesired(): Promise<void> {
@@ -344,7 +365,12 @@ export class AppPluginStore extends JsonFileStore<AppPluginRecord> {
 
   private desiredVersionFromRecord(record: AppPluginRecord, source: DesiredSource): DesiredVersion {
     if (source.type === 'builtin') return { kind: 'builtin' }
-    if (source.type === 'local' && source.mode === 'linked') return { kind: 'linked' }
+    if (source.type === 'local' && source.mode === 'linked') {
+      return {
+        kind: 'linked',
+        ...(record.manifestHash ? { manifestHash: record.manifestHash } : {}),
+      }
+    }
     return {
       kind: 'pinned',
       version: record.installedVersion,

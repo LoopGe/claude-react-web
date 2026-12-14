@@ -15,7 +15,7 @@ export type DesiredSource =
 
 export type DesiredVersion =
   | { kind: 'pinned'; version: string; manifestHash?: string; commit?: string }
-  | { kind: 'linked' }
+  | { kind: 'linked'; manifestHash?: string }
   | { kind: 'builtin' }
 
 export interface DesiredPlugin {
@@ -137,7 +137,10 @@ function coerceVersion(raw: unknown): DesiredVersion | null {
       }
     }
     case 'linked':
-      return { kind: 'linked' }
+      return {
+        kind: 'linked',
+        ...(typeof obj.manifestHash === 'string' ? { manifestHash: obj.manifestHash } : {}),
+      }
     case 'builtin':
       return { kind: 'builtin' }
     default:

@@ -28,6 +28,9 @@ export interface AppPluginHostDoc {
   host: 'web' | 'desktop'
   records: Record<string, AppPluginHostRecord>
   lastUpdatedAt: number
+  /** Heartbeat for cross-host artifact GC; older registries fall back to
+   *  their file mtime. */
+  lastSeenAt?: number
 }
 
 export function emptyHostDoc(host: 'web' | 'desktop'): AppPluginHostDoc {

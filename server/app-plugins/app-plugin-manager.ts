@@ -14,11 +14,14 @@
 
 import { promises as fs } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { resolve as resolvePath } from 'node:path'
+import { dirname, join, resolve as resolvePath } from 'node:path'
 import { createLogger } from '../log.js'
 import { HttpError } from '../errors.js'
+import { acquireFileWriteLease, type FileWriteLease } from '../file-lease.js'
 import { AppPluginStore } from './app-plugin-store.js'
 import { PluginStore } from './plugin-store.js'
+import { OperationQueue } from './operation-queue.js'
+import { collectAppPluginArtifacts, type ArtifactGcOptions, type ArtifactGcResult } from './artifact-gc.js'
 import { BUNDLED_PLUGIN_IDS, BUILTIN_MARKETPLACE_ID } from './builtin-marketplace.js'
 import { ContributionRegistry } from './contribution-registry.js'
 import type { ContributionRegistry as SessionContributionRegistry } from '../session-contributions/registry.js'
@@ -85,6 +88,8 @@ export interface AppPluginManagerOptions {
   /** Process-wide session-contribution registry the service halves register
    *  into. Defaults to the process-wide instance when omitted. */
   sessionContributions?: SessionContributionRegistry
+  /** How long a plugin operation waits for another process's package lock. */
+  operationLockWaitMs?: number
 }
 
 export type InstallSource =
@@ -132,6 +137,8 @@ export class AppPluginManager implements AppPluginBroadcaster {
   private readonly hostNodeMajor: number
   private readonly isWindows: boolean
   private readonly safeMode: boolean
+  private readonly operations = new OperationQueue()
+  private readonly operationLockWaitMs: number
   readonly disabled: boolean
   private readonly sm: SessionManager
   private readonly marketplaceStore?: AppPluginMarketplaceStore
@@ -157,6 +164,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     this.isWindows = opts.isWindows ?? (typeof process !== 'undefined' && process.platform === 'win32')
     this.safeMode = !!opts.safeMode
     this.disabled = !!opts.disabled
+    this.operationLockWaitMs = opts.operationLockWaitMs ?? 30_000
     this.sm = opts.sm
     this.marketplaceStore = opts.marketplaceStore
     this.pluginStore = new PluginStore(this.stateDir)
@@ -300,17 +308,31 @@ export class AppPluginManager implements AppPluginBroadcaster {
 // ── Desired-state reconciliation ─────────────────────────────────
 
   private reconciling: Promise<void> | null = null
+  /** A host-side write failed after desired was updated; force a reconcile
+   *  even when the desired revision is already in this store's cache. */
+  private reconcileRequested = false
 
   /** Poll/entry point: adopt desired changes written by the other host and
    *  materialize/activate this host's copy. `force` runs the same pass after
    *  the initial load, when the revision has not changed yet. */
   async syncDesired(force = false, boot = false): Promise<void> {
+    return this.runHostOperation(() => this.syncDesiredInternal(force, boot))
+  }
+
+  private async syncDesiredInternal(force = false, boot = false): Promise<void> {
     if (this.disabled || this.store.desiredCorrupt()) return
     if (this.reconciling) return this.reconciling
     this.reconciling = (async () => {
-      const changed = force ? true : await this.store.reloadDesired()
+      const requested = force || this.reconcileRequested
+      const changed = requested ? true : await this.store.reloadDesired()
       if (!changed) return
-      await this.reconcileDesired(boot)
+      this.reconcileRequested = false
+      try {
+        await this.reconcileDesired(boot)
+      } catch (err) {
+        this.reconcileRequested = true
+        throw err
+      }
     })().finally(() => {
       this.reconciling = null
     })
@@ -345,6 +367,11 @@ export class AppPluginManager implements AppPluginBroadcaster {
 
   private recordMatchesDesired(record: AppPluginRecord, entry: DesiredPlugin): boolean {
     if (!this.desiredSourceMatches(record.source, entry.source)) return false
+    if (entry.version.kind === 'linked') {
+      // A linked source is live, but its desired manifest hash changes when an
+      // install lands a new version; the other host must re-read it.
+      return !entry.version.manifestHash || record.manifestHash === entry.version.manifestHash
+    }
     if (entry.version.kind === 'pinned') {
       if (record.installedVersion !== entry.version.version) return false
       if (entry.version.manifestHash && record.manifestHash !== entry.version.manifestHash) return false
@@ -452,7 +479,12 @@ export class AppPluginManager implements AppPluginBroadcaster {
       runtimeState: needsConsent ? 'permission-required' : entry.enabled ? 'inactive' : 'disabled',
       ...(needsConsent ? { lastError: 'new version requires additional permissions' } : {}),
     }
-    this.store.upsertHost(record)
+    // A linked source's manifest hash is part of the desired content signal;
+    // publishing it from the materialization stops every later sync from
+    // re-reading an unchanged directory. Pinned versions keep their shared
+    // pin and only this host's pointer moves.
+    if (entry.version.kind === 'linked') this.store.upsert(record)
+    else this.store.upsertHost(record)
     log.info(`materialized ${record.id}@${record.installedVersion} on the ${this.store.host} host`)
     return record
   }
@@ -773,6 +805,30 @@ export class AppPluginManager implements AppPluginBroadcaster {
   }
 
   async install(source: InstallSource, opts: InstallOptions = {}): Promise<InstallResult> {
+    return this.runHostOperation(() => this.installInternal(source, opts))
+  }
+
+  /** Persist an install/update. If the host registry write fails, restore
+   *  this host's previous pointer (the shared desired intent stays as the
+   *  user asked; a later reconcile retries). */
+  private async persistInstalled(record: AppPluginRecord, previous: AppPluginRecord | undefined): Promise<void> {
+    try {
+      this.store.upsert(record)
+      await this.store.flush()
+    } catch (err) {
+      this.reconcileRequested = true
+      if (previous) {
+        this.store.upsertHost(previous)
+        await this.store.flush().catch((e) => log.warn(`[${record.id}] rollback flush failed: ${(e as Error).message}`))
+      } else {
+        this.store.removeHostOnly(record.id)
+        await this.store.flush().catch((e) => log.warn(`[${record.id}] rollback cleanup failed: ${(e as Error).message}`))
+      }
+      throw err
+    }
+  }
+
+  private async installInternal(source: InstallSource, opts: InstallOptions = {}): Promise<InstallResult> {
     this.guardEnabled()
     // Resolve the on-disk plugin dir + the source record (without addedAt;
     // addedAt is filled per-branch below). `local` realpath-resolves a path
@@ -823,8 +879,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
         manifest,
         manifestHash: hash,
       })
-      this.store.upsert(refreshed)
-      await this.store.flush()
+      await this.persistInstalled(refreshed, existing)
       this.maybeRegisterContributions(refreshed)
       this.refreshSnapshot()
       this.broadcastChanged(refreshed)
@@ -846,8 +901,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
       const record = diff.isEscalation
         ? this.transition(base, 'permission-required', 'new version requires additional permissions')
         : base
-      this.store.upsert(record)
-      await this.store.flush()
+      await this.persistInstalled(record, existing)
       this.maybeRegisterContributions(record)
       this.refreshSnapshot()
       this.broadcastChanged(record)
@@ -932,6 +986,10 @@ export class AppPluginManager implements AppPluginBroadcaster {
    *  the clone, each installed plugin from that marketplace is re-validated
    *  so version/permission changes surface). */
   async revalidatePlugin(id: string): Promise<AppPluginClientInfo | undefined> {
+    return this.runHostOperation(() => this.revalidatePluginInternal(id))
+  }
+
+  private async revalidatePluginInternal(id: string): Promise<AppPluginClientInfo | undefined> {
     this.guardEnabled()
     const record = this.requireRecord(id)
     const r = await this.revalidateRecord(record)
@@ -951,6 +1009,10 @@ export class AppPluginManager implements AppPluginBroadcaster {
   }
 
   async enable(id: string): Promise<void> {
+    return this.runHostOperation(() => this.enableInternal(id))
+  }
+
+  private async enableInternal(id: string): Promise<void> {
     this.guardEnabled()
     const record = this.requireRecord(id)
     if (record.enabled) return
@@ -987,6 +1049,10 @@ export class AppPluginManager implements AppPluginBroadcaster {
   }
 
   async disable(id: string): Promise<void> {
+    return this.runHostOperation(() => this.disableInternal(id))
+  }
+
+  private async disableInternal(id: string): Promise<void> {
     this.guardEnabled()
     const record = this.requireRecord(id)
     if (!record.enabled) return
@@ -1007,6 +1073,10 @@ export class AppPluginManager implements AppPluginBroadcaster {
   }
 
   async uninstall(id: string, opts: { deleteData?: boolean } = {}): Promise<void> {
+    return this.runHostOperation(() => this.uninstallInternal(id, opts))
+  }
+
+  private async uninstallInternal(id: string, opts: { deleteData?: boolean } = {}): Promise<void> {
     this.guardEnabled()
     this.requireRecord(id)
     this.cancelPluginCommands(id, 'disabled')
@@ -1173,6 +1243,10 @@ export class AppPluginManager implements AppPluginBroadcaster {
   }
 
   async putConfiguration(id: string, values: Record<string, unknown>): Promise<void> {
+    return this.runHostOperation(() => this.putConfigurationInternal(id, values))
+  }
+
+  private async putConfigurationInternal(id: string, values: Record<string, unknown>): Promise<void> {
     this.guardEnabled()
     const record = this.requireRecord(id)
     const props = this.resolveContributions(record)?.configuration.properties ?? []
@@ -1211,6 +1285,10 @@ export class AppPluginManager implements AppPluginBroadcaster {
   }
 
   async setPermissions(id: string, granted: PermissionSpec[]): Promise<void> {
+    return this.runHostOperation(() => this.setPermissionsInternal(id, granted))
+  }
+
+  private async setPermissionsInternal(id: string, granted: PermissionSpec[]): Promise<void> {
     this.guardEnabled()
     const record = this.requireRecord(id)
     // Re-normalise the incoming grant so a hand-crafted or stale payload
@@ -1240,6 +1318,12 @@ export class AppPluginManager implements AppPluginBroadcaster {
     this.pmV2.refreshGrants(id, permissions)
     this.refreshSnapshot()
     this.broadcastChanged(next)
+  }
+
+  /** Scheduled/manual artifact GC. Shared by both hosts through
+   *  `<artifacts>/.gc.lock`; safe to call while another host is running. */
+  async collectArtifacts(options: Omit<ArtifactGcOptions, 'stateDir'> = {}): Promise<ArtifactGcResult> {
+    return collectAppPluginArtifacts({ stateDir: this.stateDir, ...options })
   }
 
   /** Retained for the CLI shutdown path. v1 subprocesses are gone, so there is
@@ -1319,6 +1403,40 @@ export class AppPluginManager implements AppPluginBroadcaster {
       return await runtime.mentionResolve(params.sourceId, params, signal)
     } catch (err) {
       throw mapMentionError(err)
+    }
+  }
+
+  /** Serialize host mutations in this process (queue) and across processes
+   *  (the host's package-ops file lease). Package operations, runtime
+   *  activation, desired reconciliation and configuration reloads all use the
+   *  same lock so a pointer flip cannot race an uninstall or another install. */
+  private runHostOperation<T>(operation: () => Promise<T>): Promise<T> {
+    return this.operations.run(async () => {
+      const lease = await this.acquireHostOperationLock()
+      try {
+        return await operation()
+      } finally {
+        lease.release()
+      }
+    })
+  }
+
+  private async acquireHostOperationLock(): Promise<FileWriteLease> {
+    const lockPath = join(this.stateDir, 'app-plugins', 'hosts', this.store.host, 'package-ops.lock')
+    await fs.mkdir(dirname(lockPath), { recursive: true })
+    const deadline = Date.now() + this.operationLockWaitMs
+    for (;;) {
+      try {
+        return acquireFileWriteLease(lockPath, () => new Error('app plugin operation is in progress'))
+      } catch (err) {
+        if (Date.now() >= deadline) {
+          throw new HttpError(
+            409,
+            `another app plugin operation is in progress (${(err as Error).message})`,
+          )
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
     }
   }
 
