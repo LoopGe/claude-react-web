@@ -13,8 +13,10 @@
 // hand-named files are repaired in place instead of duplicated.
 //
 // The one-shot legacy upgrade reads `agent-definitions.json`, writes each
-// valid entry as a YAML preset, and only then renames the JSON to
-// `.migrated` — a failed write leaves the JSON in place for the next boot.
+// valid entry as a YAML preset, and only then renames the JSON to a unique
+// `.migrated[.N]` backup — a failed write leaves the JSON in place for the
+// next boot. Entries the upgrade cannot carry over are reported by name and
+// reason instead of disappearing silently.
 //
 // The store projects onto the native agent read surface: a valid preset is
 // compiled to `StoredAgentDefinition` (preset-only `composition` stripped by
@@ -61,6 +63,11 @@ export interface StoredAgentPreset {
   diagnostics: AgentPresetDiagnostic[]
   updatedAt: number
   hash: string
+}
+
+export interface LegacyMigrationResult {
+  migrated: string[]
+  skipped: Array<{ name: string; reason: string }>
 }
 
 export interface PresetStoreOptions {
@@ -123,6 +130,62 @@ async function pathHoldsFile(path: string): Promise<boolean> {
     // replacing whatever is there.
     return true
   }
+}
+
+/** Windows reports transient sharing violations and directory races on
+ *  rename; retry those briefly instead of failing the whole migration. */
+const RENAME_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY', 'ENOTEMPTY'])
+const RENAME_ATTEMPTS = 5
+const RENAME_RETRY_BASE_MS = 25
+
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await fs.lstat(path)
+    return true
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw err
+  }
+}
+
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await fs.rename(from, to)
+      return
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (!code || !RENAME_RETRY_CODES.has(code) || attempt >= RENAME_ATTEMPTS) throw err
+      await new Promise((resolve) => setTimeout(resolve, RENAME_RETRY_BASE_MS * attempt))
+    }
+  }
+}
+
+/** First free `<legacyFile>.migrated[.N]` path; an existing backup is never
+ *  overwritten. */
+async function uniqueBackupPath(legacyFile: string): Promise<string> {
+  const base = `${legacyFile}.migrated`
+  let candidate = base
+  for (let index = 1; await pathExists(candidate); index++) {
+    candidate = `${base}.${index}`
+  }
+  return candidate
+}
+
+/** Why the assembled preset document cannot be stored, or undefined when it is
+ *  valid. The name check mirrors `assertWritableName`, which every other write
+ *  edge enforces but coerced legacy values bypass. */
+function presetDocumentProblem(doc: AgentPresetDocument): string | undefined {
+  const validation = validateAgentPresetDocument(doc)
+  if (!validation.ok) {
+    return `invalid preset document: ${describeDiagnostics(validation.diagnostics)}`
+  }
+  try {
+    assertWritableName(doc.name)
+  } catch {
+    return 'invalid preset document: name must not contain "/" or a newline'
+  }
+  return undefined
 }
 
 function describeDiagnostics(diagnostics: readonly AgentPresetDiagnostic[]): string {
@@ -226,7 +289,15 @@ export class PresetStore implements AgentStoreReadSurface {
 
   async load(): Promise<StoredAgentPreset[]> {
     try {
-      await this.migrateLegacyDefinitions()
+      const { migrated, skipped } = await this.migrateLegacyDefinitions()
+      if (migrated.length > 0) {
+        log.info(
+          `migrated ${migrated.length} legacy agent definition${migrated.length === 1 ? '' : 's'} to presets: ${migrated.join(', ')}`,
+        )
+      }
+      for (const entry of skipped) {
+        log.warn(`skipped legacy agent ${JSON.stringify(entry.name)}: ${entry.reason}`)
+      }
     } catch (err) {
       // Leave the JSON in place: the next boot retries the migration. Files
       // written before the failure are valid presets, so the scan below still
@@ -434,10 +505,12 @@ export class PresetStore implements AgentStoreReadSurface {
   }
 
   /** One-shot upgrade from the JSON agent store. Every valid definition is
-   *  written as a YAML preset; the JSON file is renamed to `.migrated` only
-   *  after every write succeeds, so a failure leaves the source intact for
-   *  the next boot (already-written presets are skipped then). */
-  async migrateLegacyDefinitions(): Promise<{ migrated: string[]; skipped: string[] }> {
+   *  written as a YAML preset; the JSON file is renamed to a unique
+   *  `.migrated[.N]` backup only after every write succeeds, so a failure
+   *  leaves the source intact for the next boot (already-written presets are
+   *  skipped then). Entries that cannot be carried over come back in
+   *  `skipped` with the reason instead of disappearing silently. */
+  async migrateLegacyDefinitions(): Promise<LegacyMigrationResult> {
     let raw: string
     try {
       raw = await fs.readFile(this.legacyFile, 'utf8')
@@ -460,17 +533,16 @@ export class PresetStore implements AgentStoreReadSurface {
 
     const existingNames = await this.collectExistingNames()
     const migrated: string[] = []
-    const skipped: string[] = []
+    const skipped: LegacyMigrationResult['skipped'] = []
 
     for (const [index, value] of parsed.entries()) {
       const definition = coerceStoredAgentDefinition(value)
       if (!definition) {
         const rawName = (value as { name?: unknown } | null)?.name
-        skipped.push(typeof rawName === 'string' && rawName.trim() ? rawName : `#${index}`)
-        continue
-      }
-      if (existingNames.has(definition.name)) {
-        skipped.push(definition.name)
+        skipped.push({
+          name: typeof rawName === 'string' && rawName.trim() ? rawName : `#${index}`,
+          reason: 'invalid agent definition shape',
+        })
         continue
       }
       const { createdAt: _createdAt, updatedAt: _updatedAt, ...agentFields } = definition
@@ -479,15 +551,21 @@ export class PresetStore implements AgentStoreReadSurface {
         ...agentFields,
         composition: emptyComposition(),
       }
+      const documentProblem = presetDocumentProblem(doc)
+      if (documentProblem) {
+        skipped.push({ name: definition.name, reason: documentProblem })
+        continue
+      }
+      if (existingNames.has(definition.name)) {
+        skipped.push({ name: definition.name, reason: 'a preset with this name already exists' })
+        continue
+      }
       const target = join(this.dir, safeFileName(definition.name))
       try {
         await this.writeYamlFile(target, serializeAgentPreset(doc), definition.name)
       } catch (err) {
         if (err instanceof PresetTargetOccupiedError) {
-          log.warn(
-            `skipping legacy agent "${definition.name}": ${target} is already occupied by another file`,
-          )
-          skipped.push(definition.name)
+          skipped.push({ name: definition.name, reason: 'target file already exists' })
           continue
         }
         throw err
@@ -496,7 +574,7 @@ export class PresetStore implements AgentStoreReadSurface {
       migrated.push(definition.name)
     }
 
-    await fs.rename(this.legacyFile, `${this.legacyFile}.migrated`)
+    await renameWithRetry(this.legacyFile, await uniqueBackupPath(this.legacyFile))
     return { migrated, skipped }
   }
 

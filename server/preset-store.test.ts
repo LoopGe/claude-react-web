@@ -232,7 +232,10 @@ describe('PresetStore write path', () => {
 
     const store = new PresetStore({ stateDir: dir, builtins: [] })
     const result = await store.migrateLegacyDefinitions()
-    expect(result).toEqual({ migrated: [], skipped: ['legacy'] })
+    expect(result).toEqual({
+      migrated: [],
+      skipped: [{ name: 'legacy', reason: 'a preset with this name already exists' }],
+    })
     expect(readFileSync(customPath, 'utf8')).toBe(customYaml)
     expect(existsSync(safePath(dir, 'legacy'))).toBe(false)
     expect(existsSync(join(dir, 'agent-definitions.json.migrated'))).toBe(true)
@@ -256,13 +259,73 @@ describe('PresetStore write path', () => {
 
     const store = new PresetStore({ stateDir: dir, builtins: [builtin] })
     const result = await store.migrateLegacyDefinitions()
-    expect(result).toEqual({ migrated: [], skipped: ['builtin-review'] })
+    expect(result).toEqual({
+      migrated: [],
+      skipped: [{ name: 'builtin-review', reason: 'a preset with this name already exists' }],
+    })
     expect(existsSync(safePath(dir, 'builtin-review'))).toBe(false)
 
     await store.load()
     expect(store.get('builtin-review')?.description).toBe('Built in')
     const records = store.listPresets().filter((preset) => preset.doc.name === 'builtin-review')
     expect(records.map((preset) => preset.source)).toEqual(['builtin'])
+  })
+
+  it('reports malformed legacy entries instead of dropping them silently', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cw-preset-migrate-malformed-'))
+    writeFileSync(join(dir, 'agent-definitions.json'), JSON.stringify([{ name: 'broken' }, 42]), 'utf8')
+
+    const store = new PresetStore({ stateDir: dir, builtins: [] })
+    const result = await store.migrateLegacyDefinitions()
+    expect(result).toEqual({
+      migrated: [],
+      skipped: [
+        { name: 'broken', reason: 'invalid agent definition shape' },
+        { name: '#1', reason: 'invalid agent definition shape' },
+      ],
+    })
+  })
+
+  it('skips a legacy entry whose name cannot be written to a preset file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cw-preset-migrate-invalid-'))
+    const legacy = {
+      name: 'bad\nname',
+      enabled: true,
+      description: 'Bad',
+      prompt: 'Bad prompt',
+      createdAt: 1,
+      updatedAt: 1,
+    }
+    writeFileSync(join(dir, 'agent-definitions.json'), JSON.stringify([legacy]), 'utf8')
+
+    const store = new PresetStore({ stateDir: dir, builtins: [] })
+    const result = await store.migrateLegacyDefinitions()
+    expect(result.migrated).toEqual([])
+    expect(result.skipped).toHaveLength(1)
+    expect(result.skipped[0]?.name).toBe('bad\nname')
+    expect(result.skipped[0]?.reason).toContain('invalid preset document')
+    expect(existsSync(join(dir, 'presets'))).toBe(false)
+
+    await store.load()
+    expect(store.get('bad\nname')).toBeUndefined()
+    expect(existsSync(join(dir, 'agent-definitions.json'))).toBe(false)
+    expect(existsSync(join(dir, 'agent-definitions.json.migrated'))).toBe(true)
+  })
+
+  it('never overwrites an existing migration backup', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cw-preset-migrate-backup-'))
+    const legacy = { name: 'fresh', enabled: true, description: 'D', prompt: 'P', createdAt: 1, updatedAt: 1 }
+    const json = JSON.stringify([legacy])
+    writeFileSync(join(dir, 'agent-definitions.json'), json, 'utf8')
+    writeFileSync(join(dir, 'agent-definitions.json.migrated'), 'older backup', 'utf8')
+
+    const store = new PresetStore({ stateDir: dir, builtins: [] })
+    await store.load()
+
+    expect(readFileSync(join(dir, 'agent-definitions.json.migrated'), 'utf8')).toBe('older backup')
+    expect(readFileSync(join(dir, 'agent-definitions.json.migrated.1'), 'utf8')).toBe(json)
+    expect(existsSync(join(dir, 'agent-definitions.json'))).toBe(false)
+    expect(store.get('fresh')?.prompt).toBe('P')
   })
 
   it('does not overwrite a different preset occupying the deterministic target path', async () => {
@@ -283,7 +346,10 @@ describe('PresetStore write path', () => {
 
     const store = new PresetStore({ stateDir: dir, builtins: [] })
     const result = await store.migrateLegacyDefinitions()
-    expect(result).toEqual({ migrated: [], skipped: ['clash'] })
+    expect(result).toEqual({
+      migrated: [],
+      skipped: [{ name: 'clash', reason: 'target file already exists' }],
+    })
     expect(readFileSync(target, 'utf8')).toBe(original)
 
     await store.load()
@@ -301,6 +367,7 @@ describe('PresetStore write path', () => {
     await store.load()
     expect(existsSync(join(dir, 'agent-definitions.json'))).toBe(true)
     expect(existsSync(join(dir, 'agent-definitions.json.migrated'))).toBe(false)
+    expect(existsSync(join(dir, 'agent-definitions.json.migrated.1'))).toBe(false)
     expect(store.get('blocked')).toBeUndefined()
   })
 
