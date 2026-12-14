@@ -40,12 +40,18 @@ export function buildNewLikeThisForm(
     // the create route lets that explicit agent win over the preset name.
     preset: source.preset,
     permissionMode: source.permissionMode,
+    // The copy keeps the thinking config the source actually ran with; the
+    // preset only supplies one when this form leaves it undefined.
+    thinking: source.thinking,
     // Deliberately NOT copying `source.title`: the copy gets the server's
     // default (auto-derived) title like any fresh session, so the sidebar
     // doesn't fill up with "(copy)" twins.
     betas: source.betas,
     firstPartyTools: firstPartyOverridesForCreate(source),
     enabledPlugins: source.enabledPlugins,
+    // The create route treats an absent field as no recorded selection —
+    // omitting the source's MCP list would widen the copy later.
+    enabledMcpServers: source.mcpServerNames,
     groupId: sourceGroup?.id,
   }
   if (sourceGroup && sourceGroup.sessionIds.length >= maxGroupSize) {
@@ -57,7 +63,7 @@ export function buildNewLikeThisForm(
 /** The `POST /sessions` body for the "Restart" action: create the replacement
  *  Y, then delete the source X. It carries the former inline restart payload's
  *  fields plus `provider` — NOT every per-session choice; legacy omissions
- *  (systemPrompt, thinking, …) are unchanged here.
+ *  (systemPrompt, …) are unchanged here.
  *  Y gets a fresh id with no persisted meta, so an omitted field that DOES
  *  belong to this payload silently reverts to the global default.
  *  `joinGroupOf` / `evictingSource` make the server tag the
@@ -71,6 +77,7 @@ export type RestartSessionBody = Pick<
   | 'agent'
   | 'preset'
   | 'permissionMode'
+  | 'thinking'
   | 'betas'
   | 'firstPartyTools'
   | 'enabledPlugins'
@@ -101,6 +108,9 @@ export function buildRestartSessionBody(source: SessionInfo): RestartSessionBody
     // preset file changed (or its persona was switched) in the meantime.
     preset: source.preset,
     permissionMode: source.permissionMode,
+    // Y is a fresh session with no persisted meta: without this, restart
+    // silently reverts the source's explicit thinking config to the default.
+    thinking: source.thinking,
     // Preserve beta flags (notably `context-1m-...`) so restart doesn't
     // silently drop the window from 1M back to 200k.
     betas: source.betas,

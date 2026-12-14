@@ -628,15 +628,17 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       return arr.length > 0 ? arr : undefined
     }
 
-    // Build thinking config from mode + optional budget
+    // Build thinking config from mode + optional budget. The create route
+    // validates the SDK ThinkingConfig object shape — the bare mode strings
+    // the picker uses are dialog vocabulary, not wire values.
     let thinking: NewSessionForm['thinking'] = undefined
-    if (thinkingMode === 'adaptive') thinking = 'adaptive'
-    else if (thinkingMode === 'disabled') thinking = 'disabled'
+    if (thinkingMode === 'adaptive') thinking = { type: 'adaptive' }
+    else if (thinkingMode === 'disabled') thinking = { type: 'disabled' }
     else if (thinkingMode === 'enabled') {
       // Number(), not parseInt: accepts exponent notation ("1e4") like the
       // number input does.
       const budget = thinkingBudget ? Number(thinkingBudget) : NaN
-      thinking = Number.isFinite(budget) && budget > 0 ? { type: 'enabled', budgetTokens: budget } : 'enabled'
+      thinking = Number.isFinite(budget) && budget > 0 ? { type: 'enabled', budgetTokens: budget } : { type: 'enabled' }
     }
 
     // Shared parse: '' → unset; "1e4" → 10000 (never parseInt); garbage →

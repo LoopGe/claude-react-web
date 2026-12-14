@@ -49,6 +49,24 @@ describe('buildNewLikeThisForm', () => {
     expect(form).not.toHaveProperty('presetRevision')
   })
 
+  it('carries the source thinking config and MCP selection', () => {
+    const form = buildNewLikeThisForm(
+      mkSource({
+        id: 's1',
+        preset: 'reviewer',
+        thinking: { type: 'enabled', budgetTokens: 4096 },
+        mcpServerNames: ['srvA'],
+      }),
+      undefined,
+      10,
+    )
+    expect(form.preset).toBe('reviewer')
+    expect(form.thinking).toEqual({ type: 'enabled', budgetTokens: 4096 })
+    // The create route treats an absent field as no selection — dropping the
+    // source's list would widen the copy to whatever is global later.
+    expect(form.enabledMcpServers).toEqual(['srvA'])
+  })
+
   it('keeps a switched persona and its preset provenance', () => {
     const form = buildNewLikeThisForm(
       mkSource({ id: 's1', agent: 'helper', preset: 'reviewer' }),
@@ -169,6 +187,7 @@ describe('buildRestartSessionBody', () => {
         preset: 'reviewer',
         title: 'Fix bug',
         betas: ['context-1m-2025-08-07'],
+        thinking: { type: 'enabled', budgetTokens: 4096 },
         mcpServerNames: ['srvA'],
         enabledPlugins: ['plugA@mp1'],
         firstPartyTools: { 'git-tools': false },
@@ -185,6 +204,7 @@ describe('buildRestartSessionBody', () => {
       preset: 'reviewer',
       title: 'Fix bug',
       betas: ['context-1m-2025-08-07'],
+      thinking: { type: 'enabled', budgetTokens: 4096 },
       enabledMcpServers: ['srvA'],
       enabledPlugins: ['plugA@mp1'],
       firstPartyTools: { 'git-tools': false },

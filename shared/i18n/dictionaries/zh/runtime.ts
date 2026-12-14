@@ -6,6 +6,7 @@ import type { RuntimeKey } from '../en/runtime'
 
 export const zh = {
   'app.createSessionFailed': '无法创建会话：{message}',
+  'app.presetFallback': '预设 “{name}” 已不可用，已按原会话配置创建',
   'app.loadMcpFailed': '无法加载 MCP 服务器：{message}',
   'app.forkSessionFailed': '无法分叉会话：{message}',
   'app.createSideChatFailed': '无法创建副聊天：{message}',

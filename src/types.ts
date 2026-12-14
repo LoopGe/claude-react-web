@@ -2,7 +2,7 @@
 // browser bundle and instead rely on `unknown`-shaped messages that the UI
 // renders defensively.
 
-import type { SessionInfoBase } from '../shared/session-info'
+import type { SessionInfoBase, ThinkingSetting } from '../shared/session-info'
 import type { SupportedImageMediaType } from '../shared/image-media'
 import type { ImageAttachmentRef } from '../shared/image-attachment'
 import type { SessionHooksConfig } from '../shared/hooks'
@@ -119,7 +119,7 @@ export interface NewSessionForm {
   additionalDirectories?: string[]
   fallbackModel?: string
   maxBudgetUsd?: number
-  thinking?: 'adaptive' | 'enabled' | 'disabled' | { type: 'enabled'; budgetTokens: number }
+  thinking?: ThinkingSetting
   /** API-side task budget in tokens (SDK Options.taskBudget). Spawn-time
    *  only — the model is made aware of its remaining budget so it can pace
    *  tool use and wrap up before the limit. */

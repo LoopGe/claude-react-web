@@ -655,7 +655,7 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
     expect(form.preset).toBe('reviewer')
     expect(form.agent).toBeUndefined()
     expect(form.effort).toBe('xhigh')
-    expect(form.thinking).toBe('adaptive')
+    expect(form.thinking).toEqual({ type: 'adaptive' })
   })
 
   it('resets preset prefills when the preset is deselected', async () => {

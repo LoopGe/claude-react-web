@@ -162,6 +162,7 @@ import { closeGroupPanelsState, groupsAfterSlotTakeover } from './utils/group-pa
 import { evictFromGroups, inheritGroupId, inheritSidebarOrderId, joinGroupOfSource, placeInGroupId } from './utils/session-slot'
 import { resetCompletion, reconcileSnapshotPending, shouldClearResetPendingOnError, isDeliberateHandoffCancel } from './utils/reset-completion'
 import { buildNewLikeThisForm, buildRestartSessionBody } from './utils/new-like-this'
+import { isPresetResolutionError, withoutPreset } from './utils/preset-fallback'
 import { notificationTooltip } from './utils/notifications'
 import { computeUnread, bumpLastSeen, pruneLastSeen } from './utils/unread'
 import { randomId } from './utils/uuid'
@@ -2033,7 +2034,17 @@ export function App() {
       // them to the SDK.
       const { groupId, newGroupName, ...rest } = form
       try {
-        const res = await api.post<{ session: SessionInfo }>('/sessions', rest)
+        let res: { session: SessionInfo }
+        try {
+          res = await api.post<{ session: SessionInfo }>('/sessions', rest)
+        } catch (e) {
+          // A deleted/disabled/invalid preset must not make a snapshot copy
+          // un-creatable: retry once from the form's own composition. Only a
+          // preset-resolution 400 is retried; other validation errors surface.
+          if (!rest.preset || !isPresetResolutionError(e)) throw e
+          res = await api.post<{ session: SessionInfo }>('/sessions', withoutPreset(rest))
+          toast.info(tRuntime('app.presetFallback', { name: rest.preset }))
+        }
         // Add Y to `sessions` locally so openSessions resolves it the instant
         // openIds adopts it below, even if the session-created WS frame lags.
         // The session-created handler refreshes it in place (idempotent — the
@@ -2418,10 +2429,17 @@ export function App() {
         // broadcast carry `joinGroupOf: X`, so every tab appends Y to X's
         // group the instant Y appears — no "Ungrouped" flash before this POST
         // resolves and swapSession runs (swapSession then evicts X).
-        const res = await api.post<{ session: SessionInfo }>(
-          '/sessions',
-          buildRestartSessionBody(source),
-        )
+        const body = buildRestartSessionBody(source)
+        let res: { session: SessionInfo }
+        try {
+          res = await api.post<{ session: SessionInfo }>('/sessions', body)
+        } catch (e) {
+          // The source's preset may have been deleted/disabled while the
+          // session lived. Restart from the snapshot instead of failing.
+          if (!body.preset || !isPresetResolutionError(e)) throw e
+          res = await api.post<{ session: SessionInfo }>('/sessions', withoutPreset(body))
+          toast.info(tRuntime('app.presetFallback', { name: body.preset }))
+        }
         // Atomic X→Y swap (sessions/openIds/focusedId/groups/sidebarOrder/
         // lastSeenTurn). Y mounts fresh and plays .entering. swapSession also
         // inserts Y into `sessions`, so openSessions resolves it with no gap.
