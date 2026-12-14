@@ -144,4 +144,15 @@ describe('setupAutoUpdate — periodic feed checks', () => {
     h.autoUpdater.emit('update-downloaded', { version: '9.9.9' })
     await vi.waitFor(() => expect(h.autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1))
   })
+
+  it('arms the quit-confirmation bypass before quitAndInstall', async () => {
+    h.showMessageBox.mockResolvedValue({ response: 0 })
+    const beforeQuitAndInstall = vi.fn()
+    await setupAutoUpdate({ beforeQuitAndInstall })
+    h.autoUpdater.emit('update-downloaded', { version: '9.9.9' })
+    await vi.waitFor(() => expect(h.autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1))
+    expect(beforeQuitAndInstall).toHaveBeenCalledTimes(1)
+    expect(beforeQuitAndInstall.mock.invocationCallOrder[0])
+      .toBeLessThan(h.autoUpdater.quitAndInstall.mock.invocationCallOrder[0])
+  })
 })

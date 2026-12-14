@@ -41,8 +41,15 @@ function hasUpdateFeed(): boolean {
   return existsSync(join(resources, 'app-update.yml'))
 }
 
+export interface SetupAutoUpdateOptions {
+  /** Runs immediately before electron-updater's quitAndInstall(). The
+   *  desktop host arms its quit-confirmation bypass here: an update restart
+   *  already has the user's approval and must not stack a task warning. */
+  readonly beforeQuitAndInstall?: () => void
+}
+
 /** Wire auto-update. Returns immediately when there is nothing to do. */
-export async function setupAutoUpdate(): Promise<void> {
+export async function setupAutoUpdate(options: SetupAutoUpdateOptions = {}): Promise<void> {
   if (!hasUpdateFeed()) {
     log.info('auto-update disabled (unpackaged build or no update feed)')
     return
@@ -90,6 +97,7 @@ export async function setupAutoUpdate(): Promise<void> {
     },
     quitAndInstall: () => {
       try {
+        options.beforeQuitAndInstall?.()
         autoUpdater.quitAndInstall()
       } catch (err) {
         log.warn('quitAndInstall failed:', (err as Error).message)

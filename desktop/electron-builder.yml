@@ -32,6 +32,13 @@ files:
 extraMetadata:
   main: dist/desktop/main.mjs
 
+# The Windows tray icon must exist as a real file outside app.asar:
+# main.mjs loads it with nativeImage.createFromPath(process.resourcesPath/
+# tray.ico). The source ICO already carries 16/24/32/48/64/128/256 entries.
+extraResources:
+  - from: desktop/build/icon.ico
+    to: tray.ico
+
 # koffi's native .node addon needs the real filesystem (LoadLibrary cannot read
 # it out of asar) — and in koffi 3.1.1 the prebuilt .node ships in the @koromix
 # platform optional package (node_modules/@koromix/koffi-win32-x64/win32_x64/

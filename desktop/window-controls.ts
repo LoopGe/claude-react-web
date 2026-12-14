@@ -5,7 +5,7 @@
 // The renderer draws its own drag strip and a ☰ menu, and drives minimize /
 // maximize / close through these channels.
 
-import { BrowserWindow, ipcMain, shell, type IpcMainEvent } from 'electron'
+import { app, BrowserWindow, ipcMain, shell, type IpcMainEvent } from 'electron'
 import {
   DESKTOP_EDIT_ACTION_CHANNEL,
   DESKTOP_GET_MAXIMIZE_CHANNEL,
@@ -30,7 +30,11 @@ function targetWindow(evt: IpcMainEvent): BrowserWindow | null {
   return BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null
 }
 
-function applyWindowAction(win: BrowserWindow, action: DesktopWindowAction): void {
+/** Window actions that need a live window. `quit` is app-level and handled by
+ *  the IPC listener before target resolution. */
+type DesktopWindowControl = Exclude<DesktopWindowAction, 'quit'>
+
+function applyWindowAction(win: BrowserWindow, action: DesktopWindowControl): void {
   switch (action) {
     case 'minimize':
       win.minimize()
@@ -121,6 +125,12 @@ function isTitlebarTheme(value: unknown): value is TitlebarThemePayload {
  */
 export function wireWindowControls(): void {
   ipcMain.on(DESKTOP_WINDOW_ACTION_CHANNEL, (evt, action: DesktopWindowAction) => {
+    // Quit is app-level and must work even if the sender's window has already
+    // been destroyed; every other action needs a live target window.
+    if (action === 'quit') {
+      app.quit()
+      return
+    }
     const win = targetWindow(evt)
     if (!win) return
     applyWindowAction(win, action)

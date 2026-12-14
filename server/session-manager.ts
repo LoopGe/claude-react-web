@@ -12017,10 +12017,6 @@ export class SessionManager {
   inspectQuit(): { activeTasks: boolean } {
     for (const s of this.sessions.values()) {
       if (s.terminated) continue
-      let backgroundTasks = 0
-      for (const task of s.tasks.values()) {
-        if (!isTerminalTaskStatus(task.status) && !task.ambient) backgroundTasks++
-      }
       if (sessionInterruptsQuit({
         pendingTurns: s.pendingTurns,
         turnActive: s.turnActive === true,
@@ -12028,7 +12024,11 @@ export class SessionManager {
         queueDepth: s.handle.queueDepth,
         clearing: s.clearing === true,
         handoffActive: s.handoffAbort !== undefined,
-        backgroundTasks,
+        // Same "background work" rule as quiesce eligibility: running/stopped
+        // shells, workflows, and backgrounded subagents; foreground work is
+        // already covered by pendingTurns/turnActive, and ambient/skipTranscript
+        // records are CLI housekeeping.
+        backgroundTasks: this.backgroundWorkCount(s),
       })) return { activeTasks: true }
     }
     return { activeTasks: false }

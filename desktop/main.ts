@@ -15,7 +15,7 @@
 // There is NO HTTP server and NO WebSocket: the renderer talks to the host
 // only through the preload bridge.
 
-import { app, BrowserWindow, ipcMain, MessageChannelMain, protocol } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, MessageChannelMain, powerMonitor, protocol } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -31,7 +31,13 @@ import { attachMaximizeMirror, wireWindowControls } from './window-controls.js'
 import { DESKTOP_MENU_LOCALE_CHANNEL, TITLEBAR_HEIGHT_PX } from '../shared/desktop-bridge.js'
 import { setupAutoUpdate } from './updater.js'
 import { prepareDesktopStateDir } from './state.js'
+import { DesktopTray } from './tray.js'
+import { DesktopBackgroundNotice } from './background-notice.js'
+import { shouldConfirmQuit, type DesktopQuitInspection } from './quit-confirmation.js'
 import type { WsClientFrame } from '../shared/ws-protocol.js'
+import { DICTIONARIES } from '../shared/i18n/dictionaries/index.js'
+import { translate } from '../shared/i18n/translate.js'
+import type { CommonKey } from '../shared/i18n/dictionaries/en/common.js'
 import { createLogger } from '../server/log.js'
 
 const log = createLogger('desktop')
@@ -52,6 +58,29 @@ let ctx: ServerContext | null = null
  *  menu is usable before the renderer mounts, then follows the renderer's
  *  reported preference. Windows never builds a menu; the value is inert. */
 let menuLocale = nativeMenuLocale()
+/** The app's only window. Held at module scope so tray/second-instance
+ *  activation can reveal it without relying on a boot-scope closure. */
+let mainWindow: BrowserWindow | null = null
+/** Windows tray; present for the whole run once created. */
+let tray: DesktopTray | null = null
+/** First-close explanation (Windows only). */
+let backgroundNotice: DesktopBackgroundNotice | undefined
+/** True once boot() finished building the first window; second-instance /
+ *  activate events before that must not race a second buildWindow(). */
+let booted = false
+/** True once the real quit flow starts; the close handler then lets windows
+ *  close instead of hiding them. */
+let quitting = false
+/** True once the server context finished shutting down and `app.quit()` may
+ *  proceed. Prevents a second quit from racing the store flushes. */
+let shutdownReady = false
+/** Set while the OS is shutting down/restarting/logging off: skips the task
+ *  confirmation. */
+let sessionEnding = false
+/** One-shot bypass armed by electron-updater's quitAndInstall(). */
+let skipQuitConfirmation = false
+/** In-flight quit decision, so repeated quit requests join it. */
+let quitDecision: Promise<void> | null = null
 /** Live realtime connections, keyed by an incrementing id. `owner` is the
  *  renderer's webContents id so a disconnect tears down only its own. */
 const connections = new Map<number, { conn: SessionConnection; owner: number }>()
@@ -119,6 +148,110 @@ async function registerProtocol(): Promise<void> {
   })
 }
 
+/** Resolve one shell string through the same dictionaries the native menu
+ *  uses. The desktop host has no React locale context, so `menuLocale` (OS
+ *  locale, then the renderer's reported preference) is the single source. */
+function shellText(key: CommonKey, params?: Readonly<Record<string, string | number>>): string {
+  return translate(DICTIONARIES, menuLocale, 'common', key, params)
+}
+
+/** Packaged builds get the ICO through electron-builder's extraResources;
+ *  `npm run desktop` reads it straight from the checkout. */
+function trayIconPath(): string {
+  return app.isPackaged
+    ? join(process.resourcesPath, 'tray.ico')
+    : resolvePath(here, '..', '..', 'desktop', 'build', 'icon.ico')
+}
+
+/** Hide without destroying the renderer. A fullscreen macOS window cannot be
+ *  hidden directly (the space would be left black), so leave fullscreen
+ *  first. */
+function hideMainWindow(win: BrowserWindow): void {
+  if (process.platform === 'darwin' && win.isFullScreen()) {
+    win.once('leave-full-screen', () => {
+      if (!win.isDestroyed()) win.hide()
+    })
+    win.setFullScreen(false)
+  } else {
+    win.hide()
+  }
+}
+
+/** Reveal the primary window, recreating it only when it was really
+ *  destroyed. Used by the tray, macOS Dock activation, and second launches. */
+function showPrimaryWindow(): void {
+  if (quitting) return
+  const win = mainWindow
+  if (win && !win.isDestroyed()) {
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+    return
+  }
+  // Boot owns the first window; an activate/second-instance event that lands
+  // before it finishes must not race a second buildWindow().
+  if (!booted || !ctx) return
+  buildWindow()
+}
+
+/** Ask before a quit that would interrupt work. No window: a hidden app must
+ *  stay hidden, and the native box is its own top-level window. */
+async function confirmQuit(server: ServerContext): Promise<boolean> {
+  let inspection: DesktopQuitInspection | 'unknown'
+  try {
+    inspection = server.sessionManager.inspectQuit()
+  } catch (err) {
+    // Losing a running turn is worse than one extra dialog; a failed
+    // inspection is treated as active work.
+    log.warn('quit inspection failed:', (err as Error).message)
+    inspection = 'unknown'
+  }
+  if (!shouldConfirmQuit(inspection)) return true
+
+  // macOS raises the alert with the application; this matters when the
+  // request came from the tray/Dock while no window is visible.
+  if (process.platform === 'darwin') app.focus({ steal: true })
+  const { response } = await dialog.showMessageBox({
+    type: 'warning',
+    title: app.name,
+    message: shellText('desktop.quit.title', { name: app.name }),
+    detail: shellText('desktop.quit.activeTasks'),
+    buttons: [shellText('menu.item.quit'), shellText('action.cancel')],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  })
+  return response === 0
+}
+
+/** The one real quit path: stop accepting work, flush the server context,
+ *  then let Electron's quit events fire. `app.quit()` (not `app.exit(0)`)
+ *  keeps electron-updater's auto-install-on-quit working. */
+function finishQuit(): void {
+  if (quitting || !ctx) return
+  quitting = true
+  const server = ctx
+  ctx = null
+  tray?.dispose()
+  tray = null
+  backgroundNotice?.dispose()
+  backgroundNotice = undefined
+  for (const entry of connections.values()) entry.conn.close()
+  connections.clear()
+  if (mainWindow && !mainWindow.isDestroyed()) hideMainWindow(mainWindow)
+  void server.shutdown().finally(() => {
+    shutdownReady = true
+    app.quit()
+  })
+}
+
+/** Consume the one-shot update-install bypass. */
+function consumeSkipQuitConfirmation(): boolean {
+  if (!skipQuitConfirmation) return false
+  skipQuitConfirmation = false
+  return true
+}
+
 function buildWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1280,
@@ -161,7 +294,32 @@ function buildWindow(): BrowserWindow {
       sandbox: false,
     },
   })
+  mainWindow = win
   attachMaximizeMirror(win)
+  // Closing hides: the renderer, the in-process server context, sessions and
+  // their pumps keep running. Only a real quit / OS shutdown lets the close
+  // through. On Windows the first hidden close is explained once.
+  win.on('close', (event) => {
+    if (quitting || sessionEnding) return
+    event.preventDefault()
+    const hide = (): void => {
+      if (!quitting && !sessionEnding && !win.isDestroyed()) hideMainWindow(win)
+    }
+    if (backgroundNotice) backgroundNotice.close(hide)
+    else hide()
+  })
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null
+  })
+  if (process.platform === 'win32') {
+    // Definitive OS session end (shutdown/restart/log-off): do not intercept.
+    win.on('session-end', () => { sessionEnding = true })
+  } else {
+    // A macOS/Linux shutdown can still be cancelled, so the next user
+    // activation proves the session continues.
+    win.on('focus', () => { sessionEnding = false })
+    win.on('show', () => { sessionEnding = false })
+  }
   void win.loadURL('crw://app/index.html')
   return win
 }
@@ -289,10 +447,49 @@ async function boot(): Promise<void> {  // Pin the process cwd before anything r
   await registerProtocol()
   wireIpc()
   wireWindowControls()
-  const win = buildWindow()
-  // Menu items target the focused window; fall back to the one we just built.
-  const menuTarget = () => BrowserWindow.getFocusedWindow() ?? win ?? BrowserWindow.getAllWindows()[0] ?? null
+
+  // Created before the window so the very first close can explain itself.
+  backgroundNotice = process.platform === 'win32'
+    ? new DesktopBackgroundNotice({
+        markerPath: join(app.getPath('userData'), 'background-close-confirmed'),
+        title: () => app.name,
+        message: () => shellText('desktop.background.notice'),
+        confirmLabel: () => shellText('desktop.background.confirm'),
+        show: (options) => dialog.showMessageBox(options),
+        // Electron exposes no handle to the Windows task dialog; taking app
+        // focus is the closest "bring the open explanation forward".
+        focus: () => { app.focus({ steal: true }) },
+      })
+    : undefined
+
+  buildWindow()
+  // Menu items target the focused window. Resolve the live primary window
+  // each time: `buildWindow()` can recreate it after a destroy, and sending
+  // to a dead webContents would throw.
+  const menuTarget = () =>
+    BrowserWindow.getFocusedWindow()
+    ?? (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null)
+    ?? BrowserWindow.getAllWindows()[0]
+    ?? null
   installAppMenu(menuTarget, menuLocale)
+
+  // The tray is the only way back once the window is hidden, so it exists for
+  // the whole run. A failed icon load degrades to "relaunch the app" (the
+  // single-instance handler reveals the hidden window) rather than blocking
+  // close-to-hide.
+  if (process.platform === 'win32') {
+    try {
+      tray = new DesktopTray({
+        iconPath: trayIconPath(),
+        tooltip: app.name,
+        labels: () => ({ open: shellText('desktop.tray.open'), quit: shellText('menu.item.quit') }),
+        open: showPrimaryWindow,
+        quit: () => { app.quit() },
+      })
+    } catch (err) {
+      log.warn('desktop tray unavailable:', (err as Error).message)
+    }
+  }
 
   // macOS/Linux draw the menu themselves, so it cannot read React state. The
   // renderer reports its locale on mount and on every change; Windows has no
@@ -303,38 +500,73 @@ async function boot(): Promise<void> {  // Pin the process cwd before anything r
     if (next === menuLocale) return
     menuLocale = next
     installAppMenu(menuTarget, menuLocale)
+    tray?.relabel()
   })
+
+  // Windows reports system shutdown through the window's `session-end`
+  // event; macOS/Linux use powerMonitor. The quit skips its task prompt.
+  if (process.platform !== 'win32') {
+    powerMonitor.on('shutdown', () => { sessionEnding = true })
+  }
 
   // Auto-update is fire-and-forget: it no-ops when unpackaged or feedless and
   // never blocks the window. Errors are handled inside setupAutoUpdate.
-  void setupAutoUpdate()
+  // An update restart already has the user's approval; arm the one-shot quit
+  // bypass so it cannot stack a task confirmation.
+  void setupAutoUpdate({ beforeQuitAndInstall: () => { skipQuitConfirmation = true } })
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) buildWindow()
-  })
+  booted = true
+  app.on('activate', () => { showPrimaryWindow() })
 }
 
-app
-  .whenReady()
-  .then(boot)
-  .catch((err) => {
-    log.error('desktop boot failed:', err)
-    app.quit()
-  })
+// Claim the single-instance lock before any profile work. A second launch
+// (Start menu, shortcut, `npm run desktop`) must reveal the hidden primary
+// window instead of starting a second host over the same state dir.
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', () => { showPrimaryWindow() })
+  app
+    .whenReady()
+    .then(boot)
+    .catch((err) => {
+      log.error('desktop boot failed:', err)
+      // A crash is not a user quit; never stack a task confirmation on it.
+      skipQuitConfirmation = true
+      app.quit()
+    })
+}
 
 app.on('window-all-closed', () => {
-  // Quit on all platforms (including macOS): this is a tool window, not a
-  // document app; leaving a headless host running confuses the user.
+  // Ordinary closes are intercepted as hide; reaching here means the window
+  // was actually destroyed (quit in progress or an unexpected teardown).
   app.quit()
 })
 
-app.on('before-quit', (e) => {
-  if (!ctx) return
-  e.preventDefault()
-  const c = ctx
-  ctx = null
-  // Tear down every live connection, then the server context.
-  for (const entry of connections.values()) entry.conn.close()
-  connections.clear()
-  void c.shutdown().finally(() => app.exit(0))
+app.on('before-quit', (event) => {
+  if (!ctx) {
+    // finishQuit() clears the context first but the server may still be
+    // flushing; block any quit request until shutdown resolves.
+    if (quitting && !shutdownReady) event.preventDefault()
+    return
+  }
+  if (quitting) {
+    event.preventDefault()
+    return
+  }
+  event.preventDefault()
+  if (sessionEnding || consumeSkipQuitConfirmation()) {
+    finishQuit()
+    return
+  }
+  if (quitDecision) return
+  const server = ctx
+  quitDecision = confirmQuit(server)
+    .catch((err) => {
+      // An unavailable dialog must not trap the user in the app.
+      log.warn('quit confirmation failed:', (err as Error).message)
+      return true
+    })
+    .then((ok) => { if (ok) finishQuit() })
+    .finally(() => { quitDecision = null })
 })

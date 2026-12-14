@@ -195,8 +195,8 @@ export const DESKTOP_MENU: DesktopMenuGroup[] = [
         label: 'Close Window',
         labelKey: 'menu.item.closeWindow',
         electronAccelerator: 'CmdOrCtrl+W',
-        // mac uses the Close role; Windows ☰ uses Window → Close instead
-        // (a single-window app does not need both Quit and Close).
+        // mac uses the Close role. On Windows, Close (the caption button and
+        // ☰ → Window) hides the window, so quitting needs its own row below.
         platforms: ['macos'],
         action: { kind: 'role', role: 'close' },
       },
@@ -205,11 +205,20 @@ export const DESKTOP_MENU: DesktopMenuGroup[] = [
         label: 'Quit',
         labelKey: 'menu.item.quit',
         electronAccelerator: 'CmdOrCtrl+Q',
-        // Linux has no app-name menu; Quit must live under File. Windows ☰
-        // uses Window → Close (single-window app).
+        // Linux has no app-name menu; Quit must live under File.
         platforms: ['linux'],
         danger: true,
         action: { kind: 'role', role: 'quit' },
+      },
+      {
+        id: 'quit-win',
+        label: 'Quit',
+        labelKey: 'menu.item.quit',
+        // Windows ☰: closing hides, so File must expose a real quit. No
+        // accelerator field — the ☰ only displays combos and none is bound.
+        platforms: ['windows'],
+        danger: true,
+        action: { kind: 'window', action: 'quit' },
       },
     ],
   },

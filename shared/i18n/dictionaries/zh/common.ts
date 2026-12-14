@@ -78,6 +78,13 @@ export const zh = {
   'menu.item.bringAllToFront': '全部置于顶层',
   'menu.item.projectHome': '项目主页',
 
+  // 桌面壳生命周期（主进程的托盘与原生对话框）。
+  'desktop.tray.open': '打开窗口',
+  'desktop.background.notice': '正在运行的任务不会中断，可在系统托盘中重新打开窗口，或再次启动应用',
+  'desktop.background.confirm': '确认',
+  'desktop.quit.title': '退出 {name}？',
+  'desktop.quit.activeTasks': '正在运行的任务将被中断',
+
   'nav.sections': '设置分组',
   'nav.tabsSuffix': '页签',
 

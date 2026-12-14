@@ -99,6 +99,15 @@ export const en = {
   'menu.item.bringAllToFront': 'Bring All to Front',
   'menu.item.projectHome': 'Project Home',
 
+  // Desktop shell lifecycle. These are main-process strings (tray, native
+  // dialogs); `common` is the one namespace the desktop host already reads.
+  'desktop.tray.open': 'Open window',
+  'desktop.background.notice':
+    'Running tasks will continue. You can reopen the window from the system tray or by launching the app again.',
+  'desktop.background.confirm': 'Confirm',
+  'desktop.quit.title': 'Quit {name}?',
+  'desktop.quit.activeTasks': 'Running tasks will be interrupted.',
+
   // Two-level settings navigation (`SettingsTabNav`), shared by the global
   // modal and the session panel. The group label itself is a React node, so the
   // caller renders `${label} ${t('nav.tabsSuffix')}` instead of interpolating.

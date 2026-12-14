@@ -13,8 +13,10 @@ export type DesktopMenuCommand = 'crw:menu-new-session' | 'crw:menu-open-setting
 /** Host OS as reported by the preload (`process.platform`). */
 export type DesktopPlatform = 'darwin' | 'win32' | 'linux'
 
-/** Renderer → main: chrome window controls for the custom titlebar. */
-export type DesktopWindowAction = 'minimize' | 'maximize' | 'unmaximize' | 'toggle-maximize' | 'close'
+/** Renderer → main: chrome window controls for the custom titlebar. `quit`
+ *  is the Windows ☰ File → Quit entry; it runs the app-level quit flow
+ *  (confirmation included), unlike `close`, which hides the window. */
+export type DesktopWindowAction = 'minimize' | 'maximize' | 'unmaximize' | 'toggle-maximize' | 'close' | 'quit'
 
 /** Renderer → main: edit-menu actions (Windows ☰ dropdown). */
 export type DesktopEditAction = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll'
