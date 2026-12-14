@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
 import { AgentPresetEditor, type AgentPresetEditorProps } from './AgentPresetEditor'
 import type { AgentPresetDiagnostic } from '../../../shared/agent-preset'
 import { api } from '../../hooks/useApi'
+import { LocaleContext } from '../../i18n/useT'
 
 vi.mock('../../hooks/useApi', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
@@ -87,18 +88,82 @@ describe('AgentPresetEditor', () => {
     expect(mockPut).not.toHaveBeenCalled()
   })
 
-  it('saves edited YAML with PUT and calls onSaved', async () => {
+  it('keeps save disabled after a failed validation until the corrected draft is validated', async () => {
     mockGets()
+    let validateCalls = 0
+    mockPost.mockImplementation(() => {
+      validateCalls += 1
+      return Promise.resolve(
+        validateCalls === 1
+          ? {
+              diagnostics: [
+                { path: 'prompt', message: 'must not be empty', severity: 'error' },
+              ],
+            }
+          : { diagnostics: [] },
+      )
+    })
     mockPut.mockResolvedValue({ preset: DETAIL.preset })
     const { onSaved } = renderEditor()
     const textarea = (await screen.findByLabelText('YAML editor')) as HTMLTextAreaElement
+    await waitFor(() => expect(textarea.value).toBe(DETAIL.yaml))
 
-    const next = 'name: reviewer\nprompt: New prompt\n'
-    fireEvent.change(textarea, { target: { value: next } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    const broken = 'name: reviewer\nprompt:\n'
+    fireEvent.change(textarea, { target: { value: broken } })
+    fireEvent.click(screen.getByRole('button', { name: 'Validate' }))
+    await screen.findByText(/prompt: must not be empty/)
 
-    await waitFor(() => expect(mockPut).toHaveBeenCalledWith('/presets/reviewer', { yaml: next }))
+    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+
+    const fixed = 'name: reviewer\nprompt: Fixed prompt\n'
+    fireEvent.change(textarea, { target: { value: fixed } })
+    expect(screen.queryByText(/prompt: must not be empty/)).toBeNull()
+    expect(save.disabled).toBe(true)
+    fireEvent.click(save)
+    expect(mockPut).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Validate' }))
+    await waitFor(() => expect(save.disabled).toBe(false))
+    fireEvent.click(save)
+
+    await waitFor(() => expect(mockPut).toHaveBeenCalledWith('/presets/reviewer', { yaml: fixed }))
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(mockPost).toHaveBeenLastCalledWith('/presets/validate', { yaml: fixed })
+  })
+
+  it('disables saving when the preset detail fails to load', async () => {
+    mockGet.mockRejectedValue(new Error('detail unavailable'))
+    renderEditor()
+
+    expect(await screen.findByText(/Failed to load preset/)).toBeTruthy()
+    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    fireEvent.click(save)
+    expect(mockPut).not.toHaveBeenCalled()
+  })
+
+  it('does not refetch or overwrite the draft when the locale changes', async () => {
+    mockGets()
+    const renderWithLocale = (locale: 'en' | 'zh', onSaved: () => void) => (
+      <LocaleContext.Provider value={locale}>
+        <AgentPresetEditor name="reviewer" onSaved={onSaved} onCancel={vi.fn()} />
+      </LocaleContext.Provider>
+    )
+    const onSaved = vi.fn()
+    const { rerender } = render(renderWithLocale('en', onSaved))
+    const textarea = (await screen.findByLabelText('YAML editor')) as HTMLTextAreaElement
+    await waitFor(() => expect(textarea.value).toBe(DETAIL.yaml))
+    expect(mockGet).toHaveBeenCalledTimes(1)
+
+    const draft = 'name: reviewer\nprompt: Draft under edit\n'
+    fireEvent.change(textarea, { target: { value: draft } })
+
+    rerender(renderWithLocale('zh', onSaved))
+    await act(async () => {})
+
+    expect(textarea.value).toBe(draft)
+    expect(mockGet).toHaveBeenCalledTimes(1)
   })
 
   it('previews the resolved composition', async () => {

@@ -6,7 +6,7 @@
 // textarea. The Preview tab resolves the SAVED preset, so unsaved edits are
 // called out instead of silently shown as if they were applied.
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type {
   AgentPresetDiagnostic,
   PresetSummary,
@@ -67,6 +67,8 @@ export function AgentPresetEditor({
   const [tab, setTab] = useState<Tab>('yaml')
   const [yaml, setYaml] = useState<string | null>(null)
   const [savedYaml, setSavedYaml] = useState<string | null>(null)
+  const [validatedYaml, setValidatedYaml] = useState<string | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [source, setSource] = useState<'builtin' | 'custom'>(builtin ? 'builtin' : 'custom')
   const [diagnostics, setDiagnostics] = useState<AgentPresetDiagnostic[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -77,6 +79,13 @@ export function AgentPresetEditor({
   const [previewDiagnostics, setPreviewDiagnostics] = useState<AgentPresetDiagnostic[]>([])
   const [previewError, setPreviewError] = useState<string | null>(null)
 
+  // The load effect must not re-run on a locale switch: that would clobber
+  // unsaved YAML. The error message still needs the current translator.
+  const tRef = useRef(t)
+  useEffect(() => {
+    tRef.current = t
+  }, [t])
+
   useEffect(() => {
     let cancelled = false
     void api
@@ -85,19 +94,27 @@ export function AgentPresetEditor({
         if (cancelled) return
         setYaml(detail.yaml)
         setSavedYaml(detail.yaml)
+        // The server parsed the stored YAML to answer this request, so the
+        // loaded draft starts out validated and saveable without a re-validate.
+        setValidatedYaml(detail.yaml)
         setDiagnostics(detail.diagnostics ?? [])
+        setLoadFailed(false)
+        setError(null)
         if (detail.preset?.source) setSource(detail.preset.source)
       })
       .catch((cause) => {
         if (cancelled) return
         setYaml('')
         setSavedYaml('')
-        setError(t('panel.agents.loadYamlFailed', { error: formatError(cause) }))
+        setValidatedYaml(null)
+        setDiagnostics([])
+        setLoadFailed(true)
+        setError(tRef.current('panel.agents.loadYamlFailed', { error: formatError(cause) }))
       })
     return () => {
       cancelled = true
     }
-  }, [name, t])
+  }, [name])
 
   // The resolver only sees persisted YAML, so re-read it on every visit to the
   // tab: a save elsewhere (or on this editor) is reflected on the next visit.
@@ -125,6 +142,8 @@ export function AgentPresetEditor({
 
   const readOnly = source === 'builtin'
   const blocked = hasErrors(diagnostics)
+  const saveAllowed =
+    yaml !== null && !loadFailed && yaml === validatedYaml && !blocked
   const dirty = yaml !== null && savedYaml !== null && yaml !== savedYaml
 
   const validate = async () => {
@@ -137,6 +156,7 @@ export function AgentPresetEditor({
         { yaml },
       )
       setDiagnostics(result.diagnostics ?? [])
+      setValidatedYaml(yaml)
     } catch (cause) {
       setError(t('panel.agents.validateFailed', { error: formatError(cause) }))
     } finally {
@@ -145,7 +165,7 @@ export function AgentPresetEditor({
   }
 
   const save = async () => {
-    if (yaml === null || readOnly || blocked) return
+    if (!saveAllowed || readOnly) return
     setSaving(true)
     setError(null)
     try {
@@ -182,7 +202,7 @@ export function AgentPresetEditor({
             <button
               className="btn btn-sm btn-primary"
               onClick={() => void save()}
-              disabled={saving || validating || yaml === null || blocked}
+              disabled={saving || validating || !saveAllowed}
             >
               {t('panel.agents.save')}
             </button>
@@ -233,7 +253,11 @@ export function AgentPresetEditor({
                   spellCheck={false}
                   readOnly={readOnly}
                   value={yaml}
-                  onChange={(e) => setYaml(e.target.value)}
+                  onChange={(e) => {
+                    setYaml(e.target.value)
+                    setValidatedYaml(null)
+                    setDiagnostics([])
+                  }}
                 />
               </label>
             )}
