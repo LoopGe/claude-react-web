@@ -828,8 +828,9 @@ body.resizing-col .app-body {
 /* The title plus its hover-only regenerate button is the row-1 flex item.
    Centering lives on this group (not the title span) so the absolutely
    positioned button can sit outside the text box without moving the text:
-   the group's width is the title's width, so the title stays on the panel's
-   center line in both display and inline-edit modes. */
+   the symmetric padding below makes the group wider than the text, but the
+   text itself stays on the panel's center line in both display and
+   inline-edit modes. */
 .chat-panel-title-group {
   /* Strict panel-center centering. The group stays in flow (row height and
      flex shrink unchanged); relative positioning shifts its static
@@ -845,6 +846,11 @@ body.resizing-col .app-body {
   align-items: center;
   min-width: 0;
   flex-shrink: 1;
+  /* The gap between the text and the hover button. Symmetric so the text
+     stays exactly centered; it also keeps the gap INSIDE the group's hover
+     box, so moving the pointer from the title to the button never crosses a
+     non-hover region and hides the button mid-travel. */
+  padding: 0 var(--space-1-5);
   /* The regenerate button (≈23px) overflows to the right on hover; reserve
      that strip in the flex line so a truncated long title never puts the
      button on top of the side-panel toggle. */
@@ -874,6 +880,12 @@ body.resizing-col .app-body {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
+}
+/* .btn:active's press scale REPLACES the transform property, so without this
+   the button drops by half its height for the duration of the press. Keep the
+   centering translate in the pressed state. */
+.chat-panel-title-regen:active:not(:disabled) {
+  transform: translateY(-50%) scale(var(--motion-scale-press));
 }
 .chat-panel-title-group:hover .chat-panel-title-regen,
 .chat-panel-title-group:focus-within .chat-panel-title-regen,
