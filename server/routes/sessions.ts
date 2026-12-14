@@ -407,16 +407,12 @@ export function buildSessionRouter(
       if (resolution.preset.definition.enabled !== true) {
         return c.json({ error: `agent "${presetName}" is disabled` }, 400)
       }
-      if (body.agent !== undefined && body.agent !== null && body.agent !== presetName) {
-        return c.json(
-          { error: `preset "${presetName}" conflicts with agent "${String(body.agent)}"` },
-          400,
-        )
-      }
       // Explicit body fields win; preset composition fills only what the
-      // caller left undefined. The session label/agent always come from the
-      // preset name (a matching explicit `agent` is accepted, not required).
-      body.agent = presetName
+      // caller left undefined. `agent` is one of them: a matching name is the
+      // common create-dialog case, while restart / new-like-this carry the
+      // session's LIVE persona, which may differ after a mid-session switch.
+      // The preset still stamps `preset`/`presetRevision` as provenance.
+      if (body.agent === undefined || body.agent === null) body.agent = presetName
       bodyRecord.preset = presetName
       bodyRecord.presetRevision = presetStore.getPreset(presetName)?.hash
       const presetSession = resolution.preset.session

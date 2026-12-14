@@ -241,6 +241,9 @@ export const en = {
   'panel.persona.noneHint':
     'Persona: Default · no custom agent — built-in prompt and all tools · click to choose',
   'panel.persona.aria': 'Persona: {name} · click to change',
+  'panel.persona.presetHint': 'Preset: {preset} · this session was composed from it',
+  'panel.persona.presetDiffersHint':
+    'Preset: {preset} · the current persona differs from the preset',
   'panel.persona.placeholder': 'Default',
   'panel.persona.noneOption': 'Default',
   'panel.persona.defaultDesc': 'No custom agent — built-in prompt and all tools',

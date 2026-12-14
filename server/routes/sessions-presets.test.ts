@@ -41,6 +41,15 @@ composition:
   mcpServers: [nope]
 `
 
+/** A second valid persona, so an explicit `agent` that differs from the
+ *  preset survives the create route's enabled-definition check. */
+const HELPER = `version: 1
+name: helper
+enabled: true
+description: Helpful
+prompt: You are a helper.
+`
+
 const jsonReq = (body: unknown) => ({
   method: 'POST',
   headers: { 'content-type': 'application/json' },
@@ -60,6 +69,7 @@ describe('POST /sessions with a preset', () => {
     await store.write('reviewer', REVIEWER)
     await store.write('disabled-preset', DISABLED)
     await store.write('broken-ref', INVALID_REF)
+    await store.write('helper', HELPER)
 
     create = vi.fn(async (body: Record<string, unknown>) => ({ id: 'created', ...body }))
     const sm = {
@@ -147,11 +157,17 @@ describe('POST /sessions with a preset', () => {
     expect(createdBody().agent).toBe('reviewer')
   })
 
-  it('rejects an explicit agent that differs from the preset', async () => {
-    const res = await app.request('/sessions', jsonReq({ preset: 'reviewer', agent: 'other' }))
-    expect(res.status).toBe(400)
-    expect(((await res.json()) as { error: string }).error).toContain('reviewer')
-    expect(create).not.toHaveBeenCalled()
+  it('keeps an explicit agent that differs from the preset (mid-session switch)', async () => {
+    // Restart / new-like-this copy the session's LIVE persona, which can differ
+    // from the preset after POST /sessions/:id/agent. The preset still supplies
+    // the unset composition fields and its provenance snapshot.
+    const res = await app.request('/sessions', jsonReq({ preset: 'reviewer', agent: 'helper' }))
+    expect(res.status).toBe(201)
+
+    const body = createdBody()
+    expect(body.agent).toBe('helper')
+    expect(body.preset).toBe('reviewer')
+    expect(body.presetRevision).toBe(store.getPreset('reviewer')?.hash)
   })
 
   it('rejects an unknown preset with diagnostics', async () => {

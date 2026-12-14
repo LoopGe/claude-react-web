@@ -33,6 +33,12 @@ export function buildNewLikeThisForm(
     // name whose definition has since been disabled, which is the intended
     // failure: better a visible 400 than a quietly plain session.
     agent: source.agent,
+    // Preset provenance. The server re-resolves the name, stamps a fresh
+    // `presetRevision`, and fills only composition fields this form leaves
+    // undefined — the copied fields below stay the snapshot the source
+    // actually ran with. A mid-session persona switch is a different `agent`;
+    // the create route lets that explicit agent win over the preset name.
+    preset: source.preset,
     permissionMode: source.permissionMode,
     // Deliberately NOT copying `source.title`: the copy gets the server's
     // default (auto-derived) title like any fresh session, so the sidebar
@@ -63,6 +69,7 @@ export type RestartSessionBody = Pick<
   | 'cwd'
   | 'model'
   | 'agent'
+  | 'preset'
   | 'permissionMode'
   | 'betas'
   | 'firstPartyTools'
@@ -88,6 +95,11 @@ export function buildRestartSessionBody(source: SessionInfo): RestartSessionBody
     // Restart Y has no persisted selection log, so carry the persona name just
     // like "New like this" instead of silently reverting to a plain session.
     agent: source.agent,
+    // Preset provenance: the server re-resolves the name and stamps a fresh
+    // `presetRevision`. The explicit fields below are the stored composition
+    // and win over the preset's defaults, so Y keeps X's snapshot even if the
+    // preset file changed (or its persona was switched) in the meantime.
+    preset: source.preset,
     permissionMode: source.permissionMode,
     // Preserve beta flags (notably `context-1m-...`) so restart doesn't
     // silently drop the window from 1M back to 200k.

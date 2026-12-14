@@ -211,6 +211,8 @@ export const zh = {
   'panel.persona.hint': '角色：{name} · 其提示词、模型与工具限制驱动主线程 · 点击更改',
   'panel.persona.noneHint': '角色：默认 · 不套用自定义智能体，使用内置提示词和全部工具 · 点击选择',
   'panel.persona.aria': '角色：{name} · 点击更改',
+  'panel.persona.presetHint': '预设：{preset} · 本会话创建时据此组合',
+  'panel.persona.presetDiffersHint': '预设：{preset} · 当前角色与预设不同',
   'panel.persona.placeholder': '默认',
   'panel.persona.noneOption': '默认',
   'panel.persona.defaultDesc': '不套用自定义智能体，使用内置提示词和全部工具',
