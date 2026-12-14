@@ -14,23 +14,18 @@
 // lookup reads the CURRENT plugin defs per call, so a reload reaches the next
 // subagent dispatch without a respawn.
 
-import type { StoredAgentDefinition } from '../../../shared/agent-definitions.js'
+import type { AgentStoreReadSurface, StoredAgentDefinition } from '../../../shared/agent-definitions.js'
 import type { ComposedAgent } from '../../../shared/session-contributions/types.js'
+
+// The structural read surface lives in shared/agent-definitions.ts (neutral,
+// host-free); re-exported so existing native-core consumers keep importing it
+// from here.
+export type { AgentStoreReadSurface } from '../../../shared/agent-definitions.js'
 
 /** An enabled definition in the SDK `Options.agents` payload shape: the stored
  *  definition minus app bookkeeping. Expressed neutrally (no SDK import) — the
  *  host store pins compile-time lockstep between this shape and AgentDefinition. */
 export type EnabledAgentDefinition = Omit<StoredAgentDefinition, 'name' | 'enabled' | 'createdAt' | 'updatedAt'>
-
-/** The read slice of the user store the lookup wraps. Structural so the neutral
- *  core never imports the host store class; AgentDefinitionStore satisfies it
- *  as-is, and `agentUnusableReason`'s {get, has} contract is a subset. */
-export interface AgentStoreReadSurface {
-  get(name: string): StoredAgentDefinition | undefined
-  has(name: string): boolean
-  list(): StoredAgentDefinition[]
-  getEnabledDefinitions(): Record<string, EnabledAgentDefinition>
-}
 
 /** Strip app bookkeeping → the enabled-definition shape. The single owner of
  *  the strip, shared by the lookup's union and the session's /agents listing. */

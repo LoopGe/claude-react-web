@@ -1,0 +1,99 @@
+import { describe, it, expect } from 'vitest'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PresetStore } from './preset-store.js'
+
+const builtin = `version: 1
+name: builtin-review
+enabled: true
+description: Built in
+prompt: You review.
+`
+
+function makeStore(extra: string[] = []) {
+  const dir = mkdtempSync(join(tmpdir(), 'cw-preset-'))
+  const store = new PresetStore({ stateDir: dir, builtins: [builtin, ...extra] })
+  return { dir, store }
+}
+function writePreset(dir: string, file: string, text: string) {
+  mkdirSync(join(dir, 'presets'), { recursive: true })
+  writeFileSync(join(dir, 'presets', file), text, 'utf8')
+}
+
+describe('PresetStore read path', () => {
+  it('loads built-ins and custom files', async () => {
+    const { dir, store } = makeStore()
+    writePreset(dir, 'reviewer.yml', `version: 1\nname: reviewer\nenabled: true\ndescription: R\nprompt: P\n`)
+    await store.load()
+    expect(store.listPresets().map((p) => p.doc.name).sort()).toEqual(['builtin-review', 'reviewer'])
+    expect(store.get('reviewer')?.prompt).toBe('P')
+  })
+
+  it('lets a custom preset shadow a built-in with the same name', async () => {
+    const { dir, store } = makeStore()
+    writePreset(dir, 'shadow.yml', `version: 1\nname: builtin-review\nenabled: true\ndescription: Custom\nprompt: Custom prompt\n`)
+    await store.load()
+    expect(store.get('builtin-review')?.description).toBe('Custom')
+    expect(store.listPresets().find((p) => p.doc.name === 'builtin-review')?.source).toBe('custom')
+  })
+
+  it('excludes broken files from the read surface but keeps diagnostics', async () => {
+    const { dir, store } = makeStore()
+    writePreset(dir, 'broken.yml', 'version: 1\nname: broken\nenabled: true\n')
+    await store.load()
+    expect(store.get('broken')).toBeUndefined()
+    expect(store.listPresets().find((p) => p.doc.name === 'broken')?.diagnostics.length).toBeGreaterThan(0)
+  })
+
+  it('resolves extends and rejects cycles', async () => {
+    const { dir, store } = makeStore()
+    writePreset(dir, 'base.yml', `version: 1\nname: base\nenabled: true\ndescription: B\nprompt: P\ntools: [Read]\ncomposition:\n  toolServers:\n    git-tools: true\n`)
+    writePreset(dir, 'child.yml', `version: 1\nname: child\nenabled: true\ndescription: C\nprompt: P\ntools: [Grep]\ncomposition:\n  extends: base\n  mcpServers: [github]\n`)
+    await store.load()
+    const resolved = store.resolveDoc('child')
+    expect(resolved?.chain).toEqual(['base', 'child'])
+    expect(resolved?.doc.tools).toEqual(['Grep'])
+    expect(resolved?.doc.composition?.toolServers).toEqual({ 'git-tools': true })
+    expect(resolved?.doc.composition?.mcpServers).toEqual(['github'])
+
+    writePreset(dir, 'a.yml', `version: 1\nname: a\nenabled: true\ndescription: A\nprompt: P\ncomposition:\n  extends: b\n`)
+    writePreset(dir, 'b.yml', `version: 1\nname: b\nenabled: true\ndescription: B\nprompt: P\ncomposition:\n  extends: a\n`)
+    await store.syncFromDisk()
+    expect(store.resolveDoc('a')?.diagnostics.some((d) => d.message.includes('cycle'))).toBe(true)
+    expect(store.get('a')).toBeUndefined()
+  })
+
+  it('strips bookkeeping from getEnabledDefinitions and filters disabled', async () => {
+    const { dir, store } = makeStore()
+    writePreset(dir, 'off.yml', `version: 1\nname: off\nenabled: false\ndescription: O\nprompt: P\n`)
+    await store.load()
+    const defs = store.getEnabledDefinitions()
+    expect(Object.keys(defs)).toEqual(['builtin-review'])
+    expect(defs['builtin-review']).not.toHaveProperty('name')
+    expect(defs['builtin-review']).not.toHaveProperty('enabled')
+  })
+
+  it('ships a read-only built-in with the default permission mode', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cw-preset-'))
+    const store = new PresetStore({ stateDir: dir })
+    await store.load()
+    expect(store.get('read-only')).toMatchObject({
+      name: 'read-only',
+      enabled: true,
+      tools: ['Read', 'Grep', 'Glob'],
+      permissionMode: 'default',
+    })
+    expect(store.getPreset('read-only')?.source).toBe('builtin')
+    expect(store.getPreset('read-only')?.path).toBeNull()
+  })
+
+  it('keeps the working built-in when a custom file with the same name is broken', async () => {
+    const { dir, store } = makeStore()
+    writePreset(dir, 'shadow-broken.yml', 'version: 1\nname: builtin-review\nenabled: true\n')
+    await store.load()
+    expect(store.get('builtin-review')?.description).toBe('Built in')
+    expect(store.listPresets().filter((p) => p.doc.name === 'builtin-review')[0]?.source).toBe('builtin')
+    expect(store.listPresets().find((p) => p.path?.endsWith('shadow-broken.yml'))?.diagnostics.length).toBeGreaterThan(0)
+  })
+})

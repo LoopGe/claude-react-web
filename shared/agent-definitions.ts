@@ -133,3 +133,13 @@ export interface StoredAgentDefinition {
    *  native agent scope dispatches it. The Claude CLI provider ignores it. */
   hooks?: SessionHooksConfig
 }
+
+/** The read slice of an agent-definition store the native core consumes.
+ *  Structural so the neutral modules never import a host store class; the
+ *  JSON store and the YAML preset store both satisfy it as-is. */
+export interface AgentStoreReadSurface {
+  get(name: string): StoredAgentDefinition | undefined
+  has(name: string): boolean
+  list(): StoredAgentDefinition[]
+  getEnabledDefinitions(): Record<string, Omit<StoredAgentDefinition, 'name' | 'enabled' | 'createdAt' | 'updatedAt'>>
+}
