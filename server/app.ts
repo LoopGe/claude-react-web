@@ -20,9 +20,11 @@ import { buildBackgroundRouter } from './background-routes.js'
 import { buildMcpConfigRouter } from './mcp-routes.js'
 import { buildSnippetRouter } from './snippet-routes.js'
 import { buildAgentDefinitionsRouter } from './agent-definition-routes.js'
+import { buildPresetsRouter } from './routes/presets.js'
 import { metrics } from './metrics.js'
 import type { AgentStoreReadSurface } from '../shared/agent-definitions.js'
 import type { PresetStore } from './preset-store.js'
+import { createPresetResolver, type PresetResolver } from './preset-resolver.js'
 import { buildUiStateRouter } from './routes/ui-state-routes.js'
 import { buildResetRouter } from './routes/reset.js'
 import type { ContributionRegistry } from './session-contributions/registry.js'
@@ -70,6 +72,14 @@ export interface AppOptions {
   /** YAML preset store. The same instance as `agentDefinitionStore` in
    *  bootstrap; accepted separately for the write surface (preset CRUD). */
   presetStore?: PresetStore
+  /** Catalog resolver previewing the session options a preset would compose.
+   *  Built by bootstrap against the live plugin/tool-server/MCP catalogs;
+   *  standalone callers may omit it (the mount then resolves against empty
+   *  catalogs, so only presets without composition references succeed). */
+  presetResolver?: PresetResolver
+  /** Notify the host that the preset catalog changed (the settings hub
+   *  publishes its existing `'agents'` frame). */
+  onPresetsChange?: () => void
   /** Uploaded-file registry store. Powered by buildUploadRouter: records
    *  POST /uploads traffic (unified upload route) and mounts GET /uploads,
    *  DELETE /uploads/by-path, DELETE /uploads/:id for the Uploads Manager
@@ -324,6 +334,22 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
   }
   if (agentStore) {
     app.route('/api/agent-definitions', buildAgentDefinitionsRouter(agentStore))
+  }
+  if (opts.presetStore) {
+    // Bootstrap passes the resolver it built against the live catalogs. The
+    // fallback keeps standalone buildApp callers mountable; empty catalogs
+    // only matter if such a caller resolves a preset with composition refs.
+    const presetResolver =
+      opts.presetResolver ??
+      createPresetResolver(opts.presetStore, {
+        selectionTokens: () => [],
+        toolServerNames: () => [],
+        mcpServerNames: () => [],
+      })
+    app.route(
+      '/api/presets',
+      buildPresetsRouter(opts.presetStore, presetResolver, opts.onPresetsChange ?? (() => {})),
+    )
   }
   if (opts.uiStateStore) {
     app.route('/api/ui-state', buildUiStateRouter(opts.uiStateStore))

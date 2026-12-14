@@ -1,43 +1,52 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { Hono } from 'hono'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { AgentDefinitionStore } from './agent-definition-store.js'
+import { PresetStore } from './preset-store.js'
 import { buildAgentDefinitionsRouter } from './agent-definition-routes.js'
+import { tempDir, rmRf, json } from './__test-utils__/index.js'
 
 // Build the router as app.ts does, mounted under /api/agent-definitions, so
 // the test exercises the real composed surface rather than the isolated router.
 const BASE = '/api/agent-definitions'
 
-function makeApp() {
-  const dir = mkdtempSync(join(tmpdir(), 'cw-adr-'))
-  const store = new AgentDefinitionStore({ stateDir: dir })
-  void store.load()
-  const app = new Hono()
-  app.route(BASE, buildAgentDefinitionsRouter(store))
-  return { app, store }
-}
-function def(name: string) {
-  return { name, description: 'Reviews', prompt: 'You are a reviewer.', enabled: true, createdAt: 1, updatedAt: 1 }
-}
+const BUILTIN = `version: 1
+name: reviewer
+enabled: true
+description: Reviews code
+prompt: You are a reviewer.
+`
 
 describe('agent-definition routes (legacy read-only surface)', () => {
-  it('lists stored definitions', async () => {
-    const { app, store } = makeApp()
-    store.upsert(def('reviewer'))
+  let dir: string
+  let store: PresetStore
+  let app: Hono
+
+  beforeEach(async () => {
+    dir = tempDir('cw-adr')
+    store = new PresetStore({ stateDir: dir, builtins: [BUILTIN] })
+    await store.load()
+    app = new Hono()
+    app.route(BASE, buildAgentDefinitionsRouter(store))
+  })
+
+  afterEach(() => {
+    rmRf(dir)
+  })
+
+  it('lists the compiled agents from the preset store', async () => {
     const res = await app.request(BASE)
     expect(res.status).toBe(200)
-    expect((await res.json() as { agents: unknown[] }).agents).toHaveLength(1)
+    const agents = (await json(res)).agents as Array<Record<string, unknown>>
+    expect(agents).toHaveLength(1)
+    expect(agents[0]).toMatchObject({ name: 'reviewer', description: 'Reviews code', enabled: true })
+    expect(agents[0].prompt).toBe('You are a reviewer.')
   })
 
   it.each(['POST', 'PUT', 'DELETE'])('answers %s writes with 410 Gone', async (method) => {
-    const { app } = makeApp()
     const path = method === 'POST' ? BASE : `${BASE}/reviewer`
     const res = await app.request(path, {
       method,
       headers: { 'content-type': 'application/json' },
-      body: method === 'DELETE' ? undefined : JSON.stringify({ data: def('reviewer') }),
+      body: method === 'DELETE' ? undefined : JSON.stringify({ data: {} }),
     })
     expect(res.status).toBe(410)
     expect(await res.text()).toContain('YAML presets')

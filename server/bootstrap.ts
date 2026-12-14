@@ -15,6 +15,7 @@ import { SessionStore } from './persistence.js'
 import { coerceHostCwd, setServerDefaultCwd } from './default-cwd.js'
 import { McpConfigStore } from './mcp-config.js'
 import { PresetStore } from './preset-store.js'
+import { createPresetResolver } from './preset-resolver.js'
 import { SessionManager } from './session-manager.js'
 import { SnippetStore } from './snippet-store.js'
 import { UiStateStore } from './ui-state-store.js'
@@ -175,6 +176,13 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     .catch(() => undefined)
 
   const sessionContributions = new ContributionRegistry()
+  // Catalog ports are closures: the registries fill in after this point and
+  // the resolver only reads them when a preset is previewed.
+  const presetResolver = createPresetResolver(agentDefinitionStore, {
+    selectionTokens: () => sessionContributions.selectionTokens(),
+    toolServerNames: () => toolServerRegistry.list().map((server) => server.serverId),
+    mcpServerNames: () => mcpStore.list().map((server) => server.name),
+  })
   const sessionManager = new SessionManager({
     store,
     providers: opts.providers,
@@ -326,6 +334,8 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     uiStateStore,
     agentDefinitionStore,
     presetStore: agentDefinitionStore,
+    presetResolver,
+    onPresetsChange: () => settingsChangeHub.publish('agents'),
     contributionRegistry: sessionContributions,
     appPluginManager: appPluginsEnabled ? appPluginManager : undefined,
     appPluginMarketplaceStore: appPluginsEnabled ? appPluginMarketplaceStore : undefined,
