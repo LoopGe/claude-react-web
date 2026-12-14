@@ -29,70 +29,53 @@ const baseProps = {
   maxGroupSize: 10,
 }
 
-const agentDefs = [
+const presetSummaries = [
   {
     name: 'reviewer',
     description: 'Reviews',
-    prompt: 'P',
     enabled: true,
-    createdAt: 1,
-    updatedAt: 1,
-    model: 'haiku',
+    source: 'custom',
+    diagnostics: [],
   },
 ]
 
-describe('NewSessionDialog custom agent', () => {
-  beforeEach(async () => {
+describe('NewSessionDialog without a preset', () => {
+  beforeEach(() => {
     vi.clearAllMocks()
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/mp/enabled-plugins') return Promise.resolve({ plugins: [] })
+      if (url === '/presets') return Promise.resolve({ presets: presetSummaries })
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
-      if (url === '/agent-definitions') return Promise.resolve({ agents: agentDefs })
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       return Promise.resolve({})
     })
   })
 
-  it('renders an agent field picker with custom definitions and prefills model', async () => {
+  it('renders the preset picker on None and submits neither preset nor agent', async () => {
     const onSubmit = vi.fn()
     render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
 
-    // Wait for the custom agent to appear in the FieldPicker menu.
     await waitFor(() => expect(screen.getByLabelText('Agent')).toBeTruthy())
+    expect((screen.getByLabelText('Agent') as HTMLElement).textContent).toContain('None')
+
+    // The preset list is available for selection…
     fireEvent.click(screen.getByLabelText('Agent'))
-    await waitFor(() => {
+    await waitFor(() =>
       expect(
         Array.from(document.querySelectorAll('.field-picker-item')).some((el) =>
           el.textContent?.includes('reviewer'),
         ),
-      ).toBe(true)
-    })
-    fireEvent.click(
-      Array.from(document.querySelectorAll('.field-picker-item')).find((el) =>
-        el.textContent?.includes('reviewer'),
-      )!,
+      ).toBe(true),
     )
 
-    const buttons = Array.from(document.querySelectorAll('button'))
-    const createBtn = buttons.find((b) => b.textContent?.trim() === 'Create')!
+    const createBtn = Array.from(document.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Create',
+    )!
     fireEvent.click(createBtn)
     await waitFor(() => expect(onSubmit).toHaveBeenCalled())
 
     const form = onSubmit.mock.calls[0][0] as NewSessionForm
-    expect(form.agent).toBe('reviewer')
-    expect(form.model).toBe('haiku') // prefilled from the def
-  })
-
-  it('omits agent when None is selected', async () => {
-    const onSubmit = vi.fn()
-    render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
-    await waitFor(() => expect(screen.getByLabelText('Agent')).toBeTruthy())
-
-    const buttons = Array.from(document.querySelectorAll('button'))
-    const createBtn = buttons.find((b) => b.textContent?.trim() === 'Create')!
-    fireEvent.click(createBtn)
-    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
-
-    const form = onSubmit.mock.calls[0][0] as NewSessionForm
+    expect(form.preset).toBeUndefined()
     expect(form.agent).toBeUndefined()
+    expect(form.model).toBe(baseProps.defaults.model)
   })
 })

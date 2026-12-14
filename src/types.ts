@@ -101,6 +101,11 @@ export interface NewSessionForm {
   /** Name of a custom agent definition to start this session as. Omitted
    *  when no agent is selected ("None"). Injected as `Options.agent`. */
   agent?: string
+  /** Name of a YAML agent preset to create this session from. The server
+   *  resolves the preset, sets `agent`, snapshots `presetRevision`, and fills
+   *  any composition fields the body leaves undefined. The dialog omits
+   *  `agent` whenever it sends a preset. */
+  preset?: string
   systemPrompt?: string
   permissionMode?: PermissionMode
   maxTurns?: number
