@@ -33,6 +33,10 @@ import type { ProviderRegistry } from './providers/registry.js'
 
 const log = createLogger('cli')
 
+/** How often each host adopts session-index changes written by the other
+ *  host sharing the state root. The file is small and the tick is unref'd. */
+const SESSION_INDEX_SYNC_MS = 2_000
+
 export interface ServerContextOptions {
   /** State directory (config.json, session metadata, logs). */
   stateDir: string
@@ -134,6 +138,16 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   const offContributionFanout = sessionContributions.onChange((ids) =>
     sessionManager.onContributionSourcesChanged(ids))
 
+  // Both hosts share the session index. Adopt the other host's created /
+  // updated / removed sessions periodically and broadcast them to connected
+  // clients; the store's read-only sync never writes the file.
+  const sessionIndexSyncTimer = setInterval(() => {
+    void sessionManager.syncSessionIndexFromDisk().catch((err) => {
+      log.warn('session index cross-host sync failed:', err)
+    })
+  }, SESSION_INDEX_SYNC_MS)
+  sessionIndexSyncTimer.unref?.()
+
   // The config-management tool servers (skills / MCP / marketplace) are
   // production features, not dev tooling: register them as soon as the
   // SessionManager and the two global stores exist, so every session spawned
@@ -232,6 +246,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   }
 
   const shutdown = async () => {
+    clearInterval(sessionIndexSyncTimer)
     offContributionFanout()
     try {
       // allSettled, not all: one failing store must not mask the others or

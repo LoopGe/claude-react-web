@@ -195,6 +195,10 @@ export class SessionStore extends JsonFileStore<SessionMeta> {
     return true
   }
 
+  protected override get tracksRemoteChanges(): boolean {
+    return true
+  }
+
   protected getKey(meta: SessionMeta): string {
     return meta.id
   }

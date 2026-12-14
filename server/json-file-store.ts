@@ -25,6 +25,15 @@ export interface JsonFileStoreOptions {
   stateDir?: string
 }
 
+/** Changes a shared store observed in its on-disk file since the last local
+ *  write. Created/updated entries are already adopted into the in-memory map;
+ *  the caller decides what to broadcast. */
+export interface StoreIndexSync<T> {
+  created: T[]
+  updated: Array<{ previous: T; next: T }>
+  removed: string[]
+}
+
 /** Cross-process contention on a store's `<file>.lock`. The writer waits a
  *  short budget for the holder, then the base flush re-marks dirty and logs. */
 export class StoreFileLockedError extends Error {
@@ -68,6 +77,14 @@ export abstract class JsonFileStore<T> {
   private pendingUpserts = new Set<string>()
   private pendingRemoves = new Set<string>()
   private pendingOrderDirty = false
+  /** Number of flush operations currently chained (including one waiting for
+   *  an earlier write). A read-only sync uses this to avoid observing a file
+   *  while a local write is about to replace it. */
+  private activeWrites = 0
+  /** Remote changes adopted by a local flush's merge, waiting for the host's
+   *  poller to broadcast them. A local flush can adopt the other host's rows
+   *  before the read-only poll sees them; this queue preserves that diff. */
+  private adoptedRemote: StoreIndexSync<T> = { created: [], updated: [], removed: [] }
 
   constructor(opts: JsonFileStoreOptions, fileName: string, defaultDirName = DEFAULT_DIR_NAME, label?: string) {
     this.dir = resolvePath(opts.stateDir ?? join(homedir(), defaultDirName))
@@ -79,6 +96,17 @@ export abstract class JsonFileStore<T> {
   /** Whether this store's file is shared by multiple host processes. Opt-in
    *  subclasses get the cross-process lock and read-merge-write behavior. */
   protected get sharedAcrossProcesses(): boolean {
+    return false
+  }
+
+  /** True while local changes are unflushed or a flush is in flight. */
+  protected get writeBusy(): boolean {
+    return this.dirty || this.activeWrites > 0
+  }
+
+  /** Whether a local flush should queue the remote rows it adopted for a host
+   *  broadcaster. Only the session index has a live consumer today. */
+  protected get tracksRemoteChanges(): boolean {
     return false
   }
 
@@ -228,6 +256,7 @@ export abstract class JsonFileStore<T> {
       this.localRemoves.clear()
       this.clearAllRequested = false
       this.orderDirty = false
+      this.adoptedRemote = { created: [], updated: [], removed: [] }
     }
   }
 
@@ -280,7 +309,7 @@ export abstract class JsonFileStore<T> {
     // No-op by default.
   }
 
-  private async readRemoteEntries(): Promise<Array<[string, T]>> {
+  protected async readRemoteEntries(): Promise<Array<[string, T]>> {
     let raw: string
     try {
       raw = await fs.readFile(this.file, 'utf8')
@@ -334,6 +363,7 @@ export abstract class JsonFileStore<T> {
     // removal (the loop above only visits ids present locally).
     for (const key of this.localRemoves) merged.delete(key)
 
+    const before = new Map(this.index)
     let ordered: Array<[string, T]>
     if (this.orderDirty) {
       // A local reorder wins for the ids it still has; remote-only entries
@@ -359,6 +389,24 @@ export abstract class JsonFileStore<T> {
     this.pendingOrderDirty = this.orderDirty
     this.index.clear()
     for (const [key, entry] of ordered) this.index.set(key, entry)
+    // A local flush may have adopted remote rows before the poll tick. Queue
+    // that diff for the host broadcaster; local operations are excluded (the
+    // manager already broadcast them).
+    if (this.tracksRemoteChanges) {
+      for (const [key, next] of this.index) {
+        if (this.localUpserts.has(key)) continue
+        const previous = before.get(key)
+        if (previous === undefined) {
+          this.adoptedRemote.created.push(next)
+        } else if (JSON.stringify(previous) !== JSON.stringify(next)) {
+          this.adoptedRemote.updated.push({ previous, next })
+        }
+      }
+      for (const key of before.keys()) {
+        if (this.index.has(key) || this.localRemoves.has(key)) continue
+        this.adoptedRemote.removed.push(key)
+      }
+    }
     this.onEntriesMerged()
   }
 
@@ -388,6 +436,64 @@ export abstract class JsonFileStore<T> {
     this.pendingOrderDirty = false
   }
 
+  /** Read-only adoption of remote changes for a shared store. Never writes
+   *  or marks the store dirty; local pending upserts/removes win, and an
+   *  entry the remote file dropped is treated as a remote deletion only when
+   *  it was in the last local base. Returns the raw diff for the caller
+   *  (SessionManager broadcasts session-index changes). */
+  async syncFromDisk(): Promise<StoreIndexSync<T>> {
+    const empty: StoreIndexSync<T> = { created: [], updated: [], removed: [] }
+    if (!this.sharedAcrossProcesses || this.writeBusy) return empty
+    const remoteEntries = await this.readRemoteEntries()
+    // A local flush may have started during the read; do not mix its
+    // pre-write file with a post-write index.
+    if (this.writeBusy) return empty
+
+    const remote = new Map(remoteEntries)
+    const remoteKeys = new Set(remote.keys())
+    const created: T[] = []
+    const updated: Array<{ previous: T; next: T }> = []
+    const removed: string[] = []
+    const nextBase = new Map(this.base)
+
+    for (const [key, remoteItem] of remote) {
+      if (this.localUpserts.has(key) || this.localRemoves.has(key)) continue
+      nextBase.set(key, remoteItem)
+      const local = this.index.get(key)
+      if (local === undefined) {
+        this.index.set(key, remoteItem)
+        created.push(remoteItem)
+        continue
+      }
+      const chosen = this.mergeEntry(local, remoteItem)
+      if (chosen === remoteItem) {
+        const changed = JSON.stringify(local) !== JSON.stringify(remoteItem)
+        this.index.set(key, remoteItem)
+        if (changed) updated.push({ previous: local, next: remoteItem })
+      }
+    }
+
+    for (const [key] of [...this.index]) {
+      if (remoteKeys.has(key) || this.localUpserts.has(key) || this.localRemoves.has(key)) continue
+      if (!this.base.has(key)) continue
+      this.index.delete(key)
+      nextBase.delete(key)
+      removed.push(key)
+    }
+
+    this.base = nextBase
+    if (created.length > 0 || updated.length > 0 || removed.length > 0) this.onEntriesMerged()
+    return { created, updated, removed }
+  }
+
+  /** Take the remote diff a local flush adopted; the host broadcaster drains
+   *  this on its poll tick. */
+  drainAdoptedRemote(): StoreIndexSync<T> {
+    const out = this.adoptedRemote
+    this.adoptedRemote = { created: [], updated: [], removed: [] }
+    return out
+  }
+
   /** Write immediately; safe to call from shutdown paths. */
   async flush(): Promise<void> {
     if (this.timer) {
@@ -395,6 +501,7 @@ export abstract class JsonFileStore<T> {
       this.timer = null
     }
     if (!this.dirty) return
+    this.activeWrites += 1
     this.writing = this.writing.then(async () => {
       await this.withWriteLock(async () => {
         // The merge and the snapshot share one critical section so another
@@ -413,6 +520,8 @@ export abstract class JsonFileStore<T> {
       // persistence failures should never crash the server.
       this.dirty = true
       this.storeLog.warn(`write failed: ${err instanceof Error ? err.message : String(err)}`)
+    }).finally(() => {
+      this.activeWrites -= 1
     })
     await this.writing
     // If a concurrent upsert() set dirty=true while we were writing, we

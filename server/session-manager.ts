@@ -36,6 +36,7 @@ import { existsSync, statSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { SessionStore, coerceMemory, coerceTaskBudget, type SessionMeta } from './persistence.js'
+import type { StoreIndexSync } from './json-file-store.js'
 import { PromptUuidStore, rewriteSeedPromptUuids, retainPromptUuidEntries, type PromptUuidEntry } from './prompt-uuid-store.js'
 import { ClientOperationStore } from './client-operation-store.js'
 import { SteeredStore, spliceSteeredIntoPage } from './steered-store.js'
@@ -131,6 +132,7 @@ import type { ProviderProfile } from '../shared/profile.js'
 import type { ModelInfo } from '../shared/model-info.js'
 import { coerceThinkingSetting, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
 import { isTerminalTaskStatus, pageTaskResult, taskResultVersionForRecord, type TaskRecordUi, type TaskResultPage, type TaskResultUnavailable } from '../shared/tasks.js'
+import { sessionInterruptsQuit } from './session-quit.js'
 import { type RewindFilesResult } from '../shared/rewind.js'
 import { coerceStructuredOutput, type StructuredRunRequest, type StructuredRunResult } from '../shared/structured.js'
 import { coerceReadFileOutput, type FileReadResult } from '../shared/read-file.js'
@@ -11553,6 +11555,37 @@ export class SessionManager {
     return out
   }
 
+  /** Adopt session-index changes written by another host sharing the state
+   *  root and broadcast them to connected clients. Called by the host's
+   *  poller; it never writes the index itself. */
+  async syncSessionIndexFromDisk(): Promise<void> {
+    if (!this.store) return
+    // A local flush may have merged the other host's rows before this tick;
+    // drain that adoption diff first, then read the file for anything since.
+    this.broadcastSessionIndexDiff(this.store.drainAdoptedRemote())
+    this.broadcastSessionIndexDiff(await this.store.syncFromDisk())
+  }
+
+  private broadcastSessionIndexDiff(diff: StoreIndexSync<SessionMeta>): void {
+    for (const meta of diff.created) {
+      if (this.sessions.has(meta.id) || this.deferredPublications.has(meta.id)) continue
+      if (this.isSessionDeleteTombstoned(meta.id)) continue
+      this.broadcastGlobal({ kind: 'created', session: this.infoFromMeta(meta) })
+    }
+    for (const { previous, next } of diff.updated) {
+      if (this.sessions.has(next.id) || this.deferredPublications.has(next.id)) continue
+      if (this.isSessionDeleteTombstoned(next.id)) continue
+      // The store's raw comparison catches metadata churn; broadcast only
+      // when the projected SessionInfo actually changes.
+      if (JSON.stringify(this.infoFromMeta(previous)) === JSON.stringify(this.infoFromMeta(next))) continue
+      this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(next) })
+    }
+    for (const id of diff.removed) {
+      if (this.sessions.has(id) || this.deferredPublications.has(id)) continue
+      this.broadcastGlobal({ kind: 'removed', id })
+    }
+  }
+
   /** Coarse per-session activity snapshot for host-side watchers (App Plugin
    *  background code that must NOT see the transcript). One entry per live
    *  session carrying the lifecycle + usage signals a polling plugin needs to
@@ -11969,6 +12002,36 @@ export class SessionManager {
     allHits.sort((a, b) => Number(attachmentOnlyHits.has(a)) - Number(attachmentOnlyHits.has(b))
       || (b.lastModified ?? 0) - (a.lastModified ?? 0))
     return allHits.slice(0, limit)
+  }
+
+  /**
+   * Whether quitting now would interrupt user-visible work. Checks LIVE
+   * sessions only (a dormant session has no pump, so it cannot be running),
+   * and treats non-terminal non-ambient task records as work because a
+   * background shell/subagent can outlive its parent turn.
+   *
+   * The desktop host calls this before showing its quit confirmation. It is
+   * deliberately not built on `debugSessions()` — that is the dev-only
+   * `appdebug` surface, not a lifecycle contract.
+   */
+  inspectQuit(): { activeTasks: boolean } {
+    for (const s of this.sessions.values()) {
+      if (s.terminated) continue
+      let backgroundTasks = 0
+      for (const task of s.tasks.values()) {
+        if (!isTerminalTaskStatus(task.status) && !task.ambient) backgroundTasks++
+      }
+      if (sessionInterruptsQuit({
+        pendingTurns: s.pendingTurns,
+        turnActive: s.turnActive === true,
+        pendingPermissions: s.pending.size,
+        queueDepth: s.handle.queueDepth,
+        clearing: s.clearing === true,
+        handoffActive: s.handoffAbort !== undefined,
+        backgroundTasks,
+      })) return { activeTasks: true }
+    }
+    return { activeTasks: false }
   }
 
   async shutdown(): Promise<void> {

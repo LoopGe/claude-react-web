@@ -72,9 +72,9 @@ with HTTP 409 rather than silently overwriting the other host.
   without merging the runtime owner would confuse the plugin manager; plugin
   management remains single-host-oriented.
 - Remote-only entries merged by a store appear in the server's in-memory map
-  on the next flush, but the live client sidebar is not pushed a frame.
-  A reload/restart (or the resume picker's disk scan) sees them. Cross-host
-  live broadcast is a separate feature.
+  on the next flush. Session rows are then broadcast to live clients by the
+  [cross-host session index sync](2026-12-11-cross-host-session-index-sync.md);
+  the other stores' settings panels still need a reload/refetch.
 
 ## Alternatives considered
 

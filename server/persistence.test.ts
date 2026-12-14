@@ -169,6 +169,57 @@ describe('SessionStore', () => {
     expect(loaded.map((m) => m.id)).toEqual(['b'])
   })
 
+  it('syncFromDisk adopts remote creates, updates and removals without writing', async () => {
+    const a = new SessionStore({ stateDir: dir })
+    const b = new SessionStore({ stateDir: dir })
+    await a.load()
+    await b.load()
+
+    a.upsert(makeMeta('remote', { title: 'first', lastActivityAt: 100 }))
+    await a.flush()
+    expect(await b.syncFromDisk()).toMatchObject({
+      created: [expect.objectContaining({ id: 'remote' })],
+      updated: [],
+      removed: [],
+    })
+    expect(b.get('remote')?.title).toBe('first')
+    expect(await b.syncFromDisk()).toEqual({ created: [], updated: [], removed: [] })
+
+    a.patch('remote', { title: 'renamed', lastActivityAt: 200 })
+    await a.flush()
+    const renamed = await b.syncFromDisk()
+    expect(renamed.updated).toHaveLength(1)
+    expect(renamed.updated[0].next.title).toBe('renamed')
+    expect(b.get('remote')?.title).toBe('renamed')
+
+    a.remove('remote')
+    await a.flush()
+    expect(await b.syncFromDisk()).toEqual({
+      created: [],
+      updated: [],
+      removed: ['remote'],
+    })
+    expect(b.get('remote')).toBeUndefined()
+  })
+
+  it('syncFromDisk keeps a local pending upsert over a remote removal', async () => {
+    const a = new SessionStore({ stateDir: dir })
+    const b = new SessionStore({ stateDir: dir })
+    await a.load()
+    a.upsert(makeMeta('x', { title: 'shared', lastActivityAt: 100 }))
+    await a.flush()
+    await b.load()
+
+    b.upsert(makeMeta('x', { title: 'local edit', lastActivityAt: 300 }))
+    a.remove('x')
+    await a.flush()
+
+    // b is dirty, so the read-only sync deliberately does nothing.
+    expect(await b.syncFromDisk()).toEqual({ created: [], updated: [], removed: [] })
+    await b.flush()
+    expect(b.get('x')?.title).toBe('local edit')
+  })
+
   it('keeps the newer copy of an entry both stores know about', async () => {
     const a = new SessionStore({ stateDir: dir })
     await a.load()

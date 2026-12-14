@@ -126,10 +126,11 @@ resume mismatch.
 - Migration prefers the shared root when both sides have a top-level artifact.
   A desktop-only config/MCP/plugin install that conflicts by filename is kept
   in the `.migrated-*` backup, not merged; the user can re-apply it.
-- Remote-created sessions merged into the index are not pushed to the other
-  host's live sidebar; the resume picker sees them immediately because it
-  scans the shared log tree. A client reload/restart (which refetches the
-  session list from the server store) shows them in the sidebar.
+- Remote-created sessions are now pushed to the other host's live sidebar by
+  the cross-host session index poller (see the [session index sync
+  note](2026-12-11-cross-host-session-index-sync.md)); the resume picker also
+  sees them immediately because it scans the shared log tree. The poller was
+  added after this note's initial shared-root step.
 - The boot migration blocks startup. A same-volume move is a rename; a merge
   copies only missing session logs/attachments (the shared root usually
   already holds the large tree). A cross-volume move of a large legacy root
