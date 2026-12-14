@@ -189,6 +189,13 @@ export interface SessionInfoBase<PM = string> {
    *  system prompt, tool restrictions and model. Persisted; survives
    *  resume/restart/fork; runtime-switchable via POST /sessions/:id/agent. */
   agent?: string
+  /** YAML preset this session was composed from (label/provenance). The
+   *  composition it produced was persisted at create time; resume uses those
+   *  stored values rather than re-resolving this name. */
+  preset?: string
+  /** Preset YAML content hash at create time. Changes only by editing the
+   *  preset file afterwards — never by editing this session. */
+  presetRevision?: string
   /** Provider profile id this session is pinned to. Undefined = follow the
    *  active (global) profile. Persisted so resume/fork/clear keep the pin. */
   profileId?: string

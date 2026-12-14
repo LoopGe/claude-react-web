@@ -37,8 +37,23 @@ import { isImageRefBlock } from '../../shared/image-attachment.js'
 import { AUTO_TITLE_MAX_IMAGES } from '../../shared/auto-title.js'
 import { createOutgoingMentions } from '../outgoing-message.js'
 import { fetchMentionCandidates, type PluginMentionHost } from '../plugin-mentions.js'
+import type { PresetResolver } from '../preset-resolver.js'
+import type { PresetStore } from '../preset-store.js'
 
 const log = createLogger('http')
+
+/** Create-body shape with the two app-level preset fields. `Options` must stay
+ *  untouched (vendored SDK shapes); `preset`/`presetRevision` are stripped from
+ *  the SDK payload in session-manager's spawn funnel. */
+type PresetCreateBody = Partial<Options> & {
+  cwd?: string
+  provider?: string
+  enabledMcpServers?: string[]
+  enabledPlugins?: string[]
+  firstPartyTools?: Record<string, boolean>
+  preset?: string
+  presetRevision?: string
+}
 
 /** Cumulative base64 image payload of one history page. */
 function recordHistoryPageImages(messages: readonly unknown[]): void {
@@ -130,6 +145,9 @@ const CREATE_BODY_FIELDS = new Set([
   'showPinnedUserMessage', 'autoRecap', 'transcriptDetail',
   'mcpServers', 'enabledMcpServers', 'enabledPlugins',
   'isolateWorktree',
+  // App-level preset snapshot. Set by the route after a successful resolution;
+  // stripped before the SDK payload in session-manager's spawn funnel.
+  'preset', 'presetRevision',
 ])
 
 /** Whitelist + validate the fields that flow from POST /sessions into the SDK
@@ -148,7 +166,7 @@ function narrowCreateBody(body: Record<string, unknown>): { ok: true; value: Rec
     if (CREATE_BODY_FIELDS.has(key)) rest[key] = value
     else dropped.push(key)
   }
-  const stringFields = ['cwd', 'model', 'title', 'profileId', 'provider', 'fallbackModel']
+  const stringFields = ['cwd', 'model', 'title', 'profileId', 'provider', 'fallbackModel', 'preset', 'presetRevision']
   for (const name of stringFields) {
     const v = rest[name]
     if (v !== undefined && typeof v !== 'string') {
@@ -325,6 +343,12 @@ export function buildSessionRouter(
   // Plugin-contributed mention sources (phase 5.3). Absent means no plugin
   // family: the built-in session/url families are unaffected.
   mentionHost?: PluginMentionHost,
+  // Preset create-time composition. Both travel together: the resolver maps a
+  // preset document to session fields, the store supplies the revision hash
+  // persisted with the session. Absent on hosts/tests without presets — a
+  // `preset` body field is then a 400 rather than a silent no-op.
+  presetResolver?: PresetResolver,
+  presetStore?: PresetStore,
 ): Hono {
   const app = new Hono()
   /** Shared outgoing-message preparation (phase 5.4). The scheduled-send
@@ -354,7 +378,72 @@ export function buildSessionRouter(
 
   // Create session
   app.post('/sessions', async (c) => {
-    const body = await safeJson<Partial<Options> & { cwd?: string; provider?: string; enabledMcpServers?: string[]; enabledPlugins?: string[] }>(c.req)
+    const body = await safeJson<PresetCreateBody>(c.req)
+    // Both preset fields are app-level snapshot metadata, never caller intent:
+    // strip them up front so only a resolved preset can set them. This also
+    // keeps a stray `presetRevision` from reaching the narrowed create body.
+    const presetName = body.preset
+    const bodyRecord = body as Record<string, unknown>
+    delete bodyRecord.preset
+    delete bodyRecord.presetRevision
+    if (presetName !== undefined && presetName !== null) {
+      if (typeof presetName !== 'string') {
+        return c.json({ error: 'preset must be a string' }, 400)
+      }
+      if (!presetResolver || !presetStore) {
+        return c.json({ error: `preset "${presetName}" not found`, diagnostics: [] }, 400)
+      }
+      const resolution = presetResolver.resolve(presetName)
+      if (!resolution.ok) {
+        return c.json({
+          // Create is always a 400: the 404 semantics belong to the preview
+          // route, where the client is asking about one named preset.
+          error: resolution.reason === 'not-found'
+            ? `preset "${presetName}" not found`
+            : `preset "${presetName}" is invalid`,
+          diagnostics: resolution.diagnostics,
+        }, 400)
+      }
+      if (resolution.preset.definition.enabled !== true) {
+        return c.json({ error: `agent "${presetName}" is disabled` }, 400)
+      }
+      if (body.agent !== undefined && body.agent !== null && body.agent !== presetName) {
+        return c.json(
+          { error: `preset "${presetName}" conflicts with agent "${String(body.agent)}"` },
+          400,
+        )
+      }
+      // Explicit body fields win; preset composition fills only what the
+      // caller left undefined. The session label/agent always come from the
+      // preset name (a matching explicit `agent` is accepted, not required).
+      body.agent = presetName
+      bodyRecord.preset = presetName
+      bodyRecord.presetRevision = presetStore.getPreset(presetName)?.hash
+      const presetSession = resolution.preset.session
+      if (body.enabledPlugins === undefined && presetSession.enabledPlugins !== undefined) {
+        body.enabledPlugins = presetSession.enabledPlugins
+      }
+      if (body.enabledMcpServers === undefined && presetSession.enabledMcpServers !== undefined) {
+        body.enabledMcpServers = presetSession.enabledMcpServers
+      }
+      if (body.thinking === undefined && presetSession.thinking !== undefined) {
+        // The YAML shorthand `adaptive` is preset vocabulary, not an SDK
+        // ThinkingConfig; normalize to the shape narrowCreateBody accepts.
+        body.thinking = presetSession.thinking === 'adaptive'
+          ? { type: 'adaptive' }
+          : presetSession.thinking as Options['thinking']
+      }
+      if (presetSession.firstPartyTools !== undefined) {
+        const bodyTools = body.firstPartyTools
+        if (bodyTools === undefined || bodyTools === null) {
+          body.firstPartyTools = { ...presetSession.firstPartyTools }
+        } else if (typeof bodyTools === 'object' && !Array.isArray(bodyTools)) {
+          body.firstPartyTools = { ...presetSession.firstPartyTools, ...bodyTools }
+        }
+        // A malformed body value is left alone: narrowCreateBody turns it into
+        // the same 400 it produces for preset-less requests.
+      }
+    }
     const { enabledMcpServers, enabledPlugins, mcpServers, env: customEnv, joinGroupOf, evictingSource, ...rest } = body as Record<string, unknown> & {
       enabledMcpServers?: string[]
       enabledPlugins?: string[]

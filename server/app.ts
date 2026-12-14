@@ -256,6 +256,18 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
     }
   })
 
+  // Preset resolver shared by the /api/presets preview route and the session
+  // create route. Bootstrap passes the one it built against the live catalogs;
+  // the fallback keeps standalone buildApp callers mountable (empty catalogs
+  // only matter if such a caller resolves a preset with composition refs).
+  const presetResolver = opts.presetStore
+    ? opts.presetResolver ?? createPresetResolver(opts.presetStore, {
+        selectionTokens: () => [],
+        toolServerNames: () => [],
+        mcpServerNames: () => [],
+      })
+    : undefined
+
   const apiRouter = buildApiRouter(
     sessionManager,
     opts.configDir,
@@ -268,6 +280,10 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
     // never reaches into the plugin manager directly.
     opts.appPluginManager?.mentionHost(),
     opts.contributionRegistry,
+    // Create-time preset composition; absent presetStore leaves `preset`
+    // unsupported (a 400), never a partial resolution.
+    presetResolver,
+    opts.presetStore,
   )
   // Expose server defaults to the UI (used to prefill the "new session" form).
   // The fallback model string is sent through to the SDK unchanged when the
@@ -335,17 +351,7 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
   if (agentStore) {
     app.route('/api/agent-definitions', buildAgentDefinitionsRouter(agentStore))
   }
-  if (opts.presetStore) {
-    // Bootstrap passes the resolver it built against the live catalogs. The
-    // fallback keeps standalone buildApp callers mountable; empty catalogs
-    // only matter if such a caller resolves a preset with composition refs.
-    const presetResolver =
-      opts.presetResolver ??
-      createPresetResolver(opts.presetStore, {
-        selectionTokens: () => [],
-        toolServerNames: () => [],
-        mcpServerNames: () => [],
-      })
+  if (opts.presetStore && presetResolver) {
     app.route(
       '/api/presets',
       buildPresetsRouter(opts.presetStore, presetResolver, opts.onPresetsChange ?? (() => {})),

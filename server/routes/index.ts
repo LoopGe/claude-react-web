@@ -40,6 +40,8 @@ import { buildOpenPathRouter } from './open-path.js'
 import { ScheduledSendManager } from '../scheduled-send-manager.js'
 import { buildScheduledSendRouter } from './scheduled-sends.js'
 import { buildMetricsRouter } from './metrics.js'
+import type { PresetResolver } from '../preset-resolver.js'
+import type { PresetStore } from '../preset-store.js'
 
 /** Minimal request surface the JSON helpers need. Hono's `c.req` satisfies it. */
 export interface JsonBodyReader {
@@ -116,6 +118,11 @@ export function buildApiRouter(
   /** Session-contribution catalog. Absent on tests/standalone tooling that
    *  never build a registry; the generic routes are then unmounted. */
   contributionRegistry?: ContributionRegistry,
+  /** Preset create-time composition (`POST /sessions` `preset`). The resolver
+   *  maps a preset document to session fields; the store supplies the revision
+   *  hash persisted with the session. Both absent = preset creates are a 400. */
+  presetResolver?: PresetResolver,
+  presetStore?: PresetStore,
 ): Hono {
   const app = new Hono()
 
@@ -161,7 +168,7 @@ export function buildApiRouter(
     app.route('/', buildDaemonRouter(configDir))
   }
   app.route('/', buildProfilesRouter(configDir, sm))
-  app.route('/', buildSessionRouter(sm, agentDefinitionStore, configDir, mentionHost))
+  app.route('/', buildSessionRouter(sm, agentDefinitionStore, configDir, mentionHost, presetResolver, presetStore))
   app.route('/', buildHooksRouter(sm))
   app.route('/', buildSkillsRouter(sm))
   app.route('/', buildDiagnosticsRouter(sm))

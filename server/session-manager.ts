@@ -1581,6 +1581,10 @@ export class SessionManager {
       cwd: s.cwd,
       model: s.model,
       agent: s.agent,
+      // Preset provenance snapshot: survives restarts so the label and the
+      // create-time composition stay auditable. Never used to re-resolve.
+      preset: s.preset,
+      presetRevision: s.presetRevision,
       // The profile pin must survive a restart: resume() re-pins from it
       // (below), and the auxiliary-call resolution (auxTargetFor)
       // needs it to resolve the session's own model — without it a
@@ -1682,7 +1686,7 @@ export class SessionManager {
   }
 
   /** Options we store and expose on SessionInfo (subset of full SDK Options). */
-  private snapshotMeta(opts: Options, provider: string): { provider: string; cwd?: string; model?: string; agent?: string; profileId?: string; permissionMode?: SdkAgentPermissionMode; title?: string; betas?: string[]; additionalDirectories?: string[]; memory?: SessionMemorySettings; effortLevel?: EffortLevel; thinking?: ThinkingSetting; taskBudget?: { total: number }; autoCompactWindow?: number; hooks?: SessionHooksConfig; mcpServerNames?: string[]; enabledPlugins?: string[]; cliDebug?: boolean; worktree?: WorktreeInfo } {
+  private snapshotMeta(opts: Options, provider: string): { provider: string; cwd?: string; model?: string; agent?: string; preset?: string; presetRevision?: string; profileId?: string; permissionMode?: SdkAgentPermissionMode; title?: string; betas?: string[]; additionalDirectories?: string[]; memory?: SessionMemorySettings; effortLevel?: EffortLevel; thinking?: ThinkingSetting; taskBudget?: { total: number }; autoCompactWindow?: number; hooks?: SessionHooksConfig; mcpServerNames?: string[]; enabledPlugins?: string[]; cliDebug?: boolean; worktree?: WorktreeInfo } {
     const settingsHooks = typeof opts.settings === 'object' && opts.settings && !Array.isArray(opts.settings)
       ? (opts.settings as { hooks?: SessionHooksConfig }).hooks
       : undefined
@@ -1693,6 +1697,12 @@ export class SessionManager {
       // Start-as custom agent name (Options.agent), persisted so resume/fork
       // restart the session in the same persona.
       agent: opts.agent,
+      // Preset provenance. Captured from the create/resume Options (the route
+      // sets them after resolution; re-spawn builders copy them back from the
+      // stored meta). Never re-resolved here — the composition values captured
+      // alongside are the session's contract.
+      preset: (opts as { preset?: string }).preset,
+      presetRevision: (opts as { presetRevision?: string }).presetRevision,
       profileId: (opts as { profileId?: string }).profileId,
       permissionMode: opts.permissionMode === 'plan' ? 'default' : opts.permissionMode,
       title: opts.title,
@@ -2175,6 +2185,11 @@ export class SessionManager {
       // session keeps the user's additional working directories.
       additionalDirectories: meta.additionalDirectories,
       enabledPlugins: meta.enabledPlugins,
+      // Stored preset provenance rides the same respawn path as the agent
+      // name; the composition values above are already the stored contract,
+      // so nothing is re-resolved from the preset catalog.
+      preset: meta.preset,
+      presetRevision: meta.presetRevision,
       cliDebug: meta.cliDebug,
     })
     resumeOpts.resume = id
@@ -2294,6 +2309,8 @@ export class SessionManager {
       // session keeps the user's additional working directories.
       additionalDirectories: meta.additionalDirectories,
       enabledPlugins: meta.enabledPlugins,
+      preset: meta.preset,
+      presetRevision: meta.presetRevision,
       cliDebug: meta.cliDebug,
     })
     // Carry the main-thread persona, same drop-guard as resume/fork. Without
@@ -2661,6 +2678,8 @@ export class SessionManager {
       // session keeps the user's additional working directories.
       additionalDirectories: meta.additionalDirectories,
       enabledPlugins: meta.enabledPlugins,
+      preset: meta.preset,
+      presetRevision: meta.presetRevision,
       cliDebug: meta.cliDebug,
     }) as Options & { provider?: string; enabledPlugins?: string[]; memory?: unknown; cliDebug?: boolean }
     forkOpts.resume = id
@@ -3735,6 +3754,13 @@ export class SessionManager {
     // sends them on the body). They are pure app-level state mirrored into
     // SessionInfo — the SDK has no such Options keys.
     for (const key of ['showPinnedUserMessage', 'autoRecap', 'transcriptDetail']) {
+      delete (sdkOptions as Record<string, unknown>)[key]
+    }
+    // Strip the preset provenance: `preset`/`presetRevision` are app-level
+    // snapshot metadata set by the create route (or copied back from the
+    // stored meta on re-spawn), not SDK Options. Same unknown-key hazard as
+    // cliDebug; the native provider's whitelist would drop them anyway.
+    for (const key of ['preset', 'presetRevision']) {
       delete (sdkOptions as Record<string, unknown>)[key]
     }
     // The create body's `settings` rides the flag-settings layer, which
@@ -5705,6 +5731,10 @@ export class SessionManager {
         additionalDirectories: s.additionalDirectories,
         fastMode: s.fastMode,
         enabledPlugins: s.enabledPlugins,
+        // /clear resets the conversation, not the composition: Y keeps X's
+        // preset label + revision (and the already-carried composition fields).
+        preset: s.preset,
+        presetRevision: s.presetRevision,
         // Carry X's MCP selection onto Y — a /clear must not widen the tool
         // set to whatever is globally enabled right now (same semantics as
         // resume / fork; applySessionMcpServers consumes this).
@@ -5784,6 +5814,8 @@ export class SessionManager {
         // the user's extra working directories on the new session id.
         additionalDirectories: settings.additionalDirectories,
         enabledPlugins: settings.enabledPlugins,
+        preset: settings.preset,
+        presetRevision: settings.presetRevision,
         // snapshotMeta captures this — Y keeps the isolation metadata (badge,
         // delete-confirm dirty check, worktree cleanup) while running in the
         // inherited worktree dir.
@@ -12214,6 +12246,8 @@ export class SessionManager {
     cwd?: string
     model?: string
     agent?: string
+    preset?: string
+    presetRevision?: string
     profileId?: string
     permissionMode?: SdkAgentPermissionMode
     title?: string
@@ -12253,6 +12287,10 @@ export class SessionManager {
       // which persists it, and the sidebar/panel must not show a resumable
       // session as agent-less.
       agent: x.agent,
+      // Preset provenance. Projected for dormant sessions too: the sidebar
+      // label must survive a restart exactly like the persona name.
+      preset: x.preset,
+      presetRevision: x.presetRevision,
       profileId: x.profileId,
       profileName: this.profileNameFor(x.profileId),
       permissionMode: x.permissionMode,
@@ -13066,8 +13104,13 @@ export class SessionManager {
     hooks?: SessionHooksConfig
     additionalDirectories?: string[]
     enabledPlugins?: string[]
+    /** App-level preset provenance, copied from the stored meta on re-spawn
+     *  paths. snapshotMeta captures it for the next persist; it never reaches
+     *  the provider payload (spawn() strips it). */
+    preset?: string
+    presetRevision?: string
     cliDebug?: boolean
-  }): Options & { provider?: string; enabledPlugins?: string[]; cliDebug?: boolean; worktree?: WorktreeInfo } {
+  }): Options & { provider?: string; enabledPlugins?: string[]; cliDebug?: boolean; worktree?: WorktreeInfo; preset?: string; presetRevision?: string } {
     return {
       provider: source.provider,
       cwd: source.cwd,
@@ -13097,6 +13140,8 @@ export class SessionManager {
           } as Settings)
         : undefined,
       enabledPlugins: source.enabledPlugins,
+      preset: source.preset,
+      presetRevision: source.presetRevision,
       cliDebug: source.cliDebug,
     }
   }

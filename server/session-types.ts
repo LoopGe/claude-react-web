@@ -317,6 +317,13 @@ export interface Session {
    *  session; persisted via SessionMeta so resume/restart/fork keep the
    *  persona (dropped with a warning if its def is later deleted/disabled). */
   agent?: string
+  /** YAML preset this session was composed from. Persisted via SessionMeta so
+   *  the UI label survives resume/restart/fork; resume uses the stored
+   *  composition values and never re-resolves the preset. */
+  preset?: string
+  /** Preset YAML content hash captured at create time (provenance, not a
+   *  re-resolution trigger). Persisted via SessionMeta. */
+  presetRevision?: string
   /** Provider profile id this session is pinned to. Undefined = follow the
    *  active profile. Persisted via SessionMeta; resolved at spawn. */
   profileId?: string

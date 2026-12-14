@@ -42,6 +42,14 @@ export interface SessionMeta {
    *  Persisted so resume/restart/fork keep spinning the session in the same
    *  persona; dropped (with a warning) if the def is later deleted/disabled. */
   agent?: string
+  /** YAML preset this session was composed from. Label/provenance only:
+   *  resume never re-resolves it — the composition values persisted beside it
+   *  (`enabledPlugins`, `mcpServerNames`, `firstPartyTools`, `thinking`) are
+   *  the contract. Undefined for preset-less sessions. */
+  preset?: string
+  /** Content hash of the preset YAML at create time. A later edit to the
+   *  preset file does not move it; it records WHAT composed this session. */
+  presetRevision?: string
   /** Provider profile id this session is pinned to. Persisted so
    *  resume/fork/clear keep the pin. */
   profileId?: string
@@ -295,6 +303,8 @@ function coerceMeta(raw: unknown): SessionMeta | null {
     cwd: typeof r.cwd === 'string' ? r.cwd : undefined,
     model: typeof r.model === 'string' ? r.model : undefined,
     agent: typeof r.agent === 'string' ? r.agent : undefined,
+    preset: typeof r.preset === 'string' ? r.preset : undefined,
+    presetRevision: typeof r.presetRevision === 'string' ? r.presetRevision : undefined,
     profileId: typeof r.profileId === 'string' ? r.profileId : undefined,
     permissionMode: planState.permissionMode,
     title: typeof r.title === 'string' ? r.title : undefined,
