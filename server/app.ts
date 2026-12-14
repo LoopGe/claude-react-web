@@ -21,7 +21,8 @@ import { buildMcpConfigRouter } from './mcp-routes.js'
 import { buildSnippetRouter } from './snippet-routes.js'
 import { buildAgentDefinitionsRouter } from './agent-definition-routes.js'
 import { metrics } from './metrics.js'
-import type { AgentDefinitionStore } from './agent-definition-store.js'
+import type { AgentStoreReadSurface } from '../shared/agent-definitions.js'
+import type { PresetStore } from './preset-store.js'
 import { buildUiStateRouter } from './routes/ui-state-routes.js'
 import { buildResetRouter } from './routes/reset.js'
 import type { ContributionRegistry } from './session-contributions/registry.js'
@@ -61,10 +62,14 @@ export interface AppOptions {
   /** Composer snippet store. Mounted as /api/snippets. Persists the
    *  user's reusable text macros to disk (previously localStorage-only). */
   snippetStore?: SnippetStore
-  /** Custom agent definition store. Mounted as /api/agent-definitions.
-   *  Provides CRUD over user-defined agent definitions (feed into SDK
-   *  Options.agents at spawn, see agent-definition-store.ts). */
-  agentDefinitionStore?: AgentDefinitionStore
+  /** Read-only agent definition surface (the YAML preset store, or the legacy
+   *  JSON store in tests). Feeds Options.agents at spawn and backs the
+   *  compatibility GET /api/agent-definitions listing. Writes live under
+   *  /api/presets instead. */
+  agentDefinitionStore?: AgentStoreReadSurface
+  /** YAML preset store. The same instance as `agentDefinitionStore` in
+   *  bootstrap; accepted separately for the write surface (preset CRUD). */
+  presetStore?: PresetStore
   /** Uploaded-file registry store. Powered by buildUploadRouter: records
    *  POST /uploads traffic (unified upload route) and mounts GET /uploads,
    *  DELETE /uploads/by-path, DELETE /uploads/:id for the Uploads Manager
@@ -126,12 +131,13 @@ function resolveClientDir(override?: string): string | null {
 }
 
 export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: SessionManager } {
+  const agentStore = opts.agentDefinitionStore ?? opts.presetStore
   const sessionManager =
     opts.sessionManager ??
     new SessionManager({
       store: opts.sessionStore,
       mcpConfigStore: opts.mcpConfigStore,
-      agentStore: opts.agentDefinitionStore,
+      agentStore,
       autoResume: true,
     })
   const app = new Hono()
@@ -244,7 +250,7 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
     sessionManager,
     opts.configDir,
     opts.uploadStore,
-    opts.agentDefinitionStore,
+    agentStore,
     opts.host,
     opts.mcpConfigStore,
     // App plugins own additional mention families (phase 5.3). The adapter is
@@ -316,8 +322,8 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
   if (opts.snippetStore) {
     app.route('/api/snippets', buildSnippetRouter(opts.snippetStore))
   }
-  if (opts.agentDefinitionStore) {
-    app.route('/api/agent-definitions', buildAgentDefinitionsRouter(opts.agentDefinitionStore))
+  if (agentStore) {
+    app.route('/api/agent-definitions', buildAgentDefinitionsRouter(agentStore))
   }
   if (opts.uiStateStore) {
     app.route('/api/ui-state', buildUiStateRouter(opts.uiStateStore))

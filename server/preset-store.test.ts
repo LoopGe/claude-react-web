@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { AgentStoreReadSurface } from '../shared/agent-definitions.js'
 import { PresetStore } from './preset-store.js'
 
 const builtin = `version: 1
@@ -319,5 +320,17 @@ describe('PresetStore write path', () => {
     ).rejects.toThrow(/already occupied/)
     expect(readFileSync(target, 'utf8')).toBe(original)
     expect(store.get('hand-named')?.prompt).toBe('Keep me')
+  })
+})
+
+describe('PresetStore read surface', () => {
+  it('satisfies the native agent read surface', async () => {
+    const { store } = makeStore()
+    await store.load()
+    const surface: AgentStoreReadSurface = store
+    expect(surface.list()).toHaveLength(1)
+    expect(surface.get('builtin-review')).toMatchObject({ name: 'builtin-review', enabled: true })
+    expect(surface.has('builtin-review')).toBe(true)
+    expect(surface.getEnabledDefinitions()).toHaveProperty('builtin-review')
   })
 })

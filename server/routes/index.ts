@@ -9,7 +9,7 @@ import { HttpError, createErrorHandler } from '../errors.js'
 import { isJsonContentType } from '../request-guard.js'
 import type { McpConfigStore } from '../mcp-config.js'
 import type { UploadStore } from '../upload-store.js'
-import type { AgentDefinitionStore } from '../agent-definition-store.js'
+import type { AgentStoreReadSurface } from '../../shared/agent-definitions.js'
 import { buildSessionRouter } from './sessions.js'
 import { createOutgoingMentions, createScheduledSendPlan } from '../outgoing-message.js'
 import type { PluginMentionHost } from '../plugin-mentions.js'
@@ -107,7 +107,7 @@ export function buildApiRouter(
   sm: SessionManager,
   configDir?: string,
   uploadStore?: UploadStore,
-  agentDefinitionStore?: AgentDefinitionStore,
+  agentDefinitionStore?: AgentStoreReadSurface,
   host: 'web' | 'desktop' = 'web',
   mcpConfigStore?: McpConfigStore,
   /** Plugin-contributed mention sources (phase 5.3). Absent on hosts that

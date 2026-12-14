@@ -10,7 +10,8 @@ import { SessionManager, cwdMissing, workingDirMissingMsg } from '../session-man
 import { safeJson, safeJsonOptional } from './index.js'
 import type { TranscriptDetailMode } from '../../shared/transcript-detail.js'
 import { TRANSCRIPT_DETAIL_MODES, isTranscriptDetailMode } from '../../shared/transcript-detail.js'
-import { agentUnusableReason, normalizeAgentName, type AgentDefinitionStore } from '../agent-definition-store.js'
+import { agentUnusableReason, normalizeAgentName } from '../agent-definition-store.js'
+import type { AgentStoreReadSurface } from '../../shared/agent-definitions.js'
 import { isAcceptedPermissionMode, permissionModeList } from '../permission-modes.js'
 import type { SdkAgentPermissionMode } from '../../shared/permission-modes.js'
 import { formatHooksValidationErrors, toSdkHooksSettings, validateSessionHooksConfig } from '../../shared/hooks.js'
@@ -316,7 +317,7 @@ function narrowCreateBody(body: Record<string, unknown>): { ok: true; value: Rec
 
 export function buildSessionRouter(
   sm: SessionManager,
-  agentDefinitionStore?: AgentDefinitionStore,
+  agentDefinitionStore?: AgentStoreReadSurface,
   // The state dir (AppOptions.configDir — bootstrap passes stateDir here).
   // Isolated worktrees live under <stateDir>/worktrees/<sessionId>, the same
   // layout session-worktree.ts provisions against the manager's store dir.

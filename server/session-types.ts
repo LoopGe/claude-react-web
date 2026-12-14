@@ -9,7 +9,7 @@ import type { MemoryRoots } from './memory-permission.js'
 import type { SessionStore } from './persistence.js'
 import type { McpConfigStore } from './mcp-config.js'
 import type { ContributionRegistry } from './session-contributions/registry.js'
-import type { AgentDefinitionStore } from './agent-definition-store.js'
+import type { AgentStoreReadSurface } from '../shared/agent-definitions.js'
 import type { PluginLoadError, SessionInfoBase, SessionMemorySettings, ThinkingSetting, WorktreeInfo } from '../shared/session-info.js'
 import type { ProviderRegistry } from './providers/registry.js'
 import type { ProviderSessionHandle } from './providers/types.js'
@@ -925,7 +925,7 @@ export interface SessionManagerOptions {
   contributionRegistry?: ContributionRegistry
   /** When set, every new SDK Query is spawned with enabled custom agent
    *  definitions injected into Options.agents. See agent-definition-store. */
-  agentStore?: AgentDefinitionStore
+  agentStore?: AgentStoreReadSurface
   /** Maximum time (ms) a session can stay "working" before the GC
    *  auto-interrupts it. 0 = disabled. */
   workingStuckMs?: number

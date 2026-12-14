@@ -14,7 +14,7 @@ import { createLogger } from './log.js'
 import { SessionStore } from './persistence.js'
 import { coerceHostCwd, setServerDefaultCwd } from './default-cwd.js'
 import { McpConfigStore } from './mcp-config.js'
-import { AgentDefinitionStore } from './agent-definition-store.js'
+import { PresetStore } from './preset-store.js'
 import { SessionManager } from './session-manager.js'
 import { SnippetStore } from './snippet-store.js'
 import { UiStateStore } from './ui-state-store.js'
@@ -64,6 +64,16 @@ function hasStoreChanges(diff: StoreIndexSync<unknown>): boolean {
   return diff.created.length > 0 || diff.updated.length > 0 || diff.removed.length > 0
 }
 
+/** Cheap change signature for the preset catalog. The YAML store is not a
+ *  JsonFileStore, so the shared-settings poll compares this instead of an
+ *  add/update/remove diff. */
+function presetCatalogSignature(store: PresetStore): string {
+  return store
+    .listPresets()
+    .map((preset) => `${preset.doc.name}\u0000${preset.path ?? ''}\u0000${preset.hash}`)
+    .join('\u0001')
+}
+
 export interface ServerContextOptions {
   /** State directory (config.json, session metadata, logs). */
   stateDir: string
@@ -104,7 +114,7 @@ export interface ServerContext {
     mcp: McpConfigStore
     snippet: SnippetStore
     uiState: UiStateStore
-    agentDefinition: AgentDefinitionStore
+    agentDefinition: PresetStore
     upload: UploadStore
     appPlugin: AppPluginStore
     appPluginMarketplace: AppPluginMarketplaceStore
@@ -149,7 +159,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   })
   await uiStateStore.load()
 
-  const agentDefinitionStore = new AgentDefinitionStore({ stateDir })
+  const agentDefinitionStore = new PresetStore({ stateDir })
   await agentDefinitionStore.load()
 
   const uploadStore = new UploadStore({ stateDir })
@@ -194,6 +204,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   // The other shared settings stores have no session manager to broadcast for
   // them. Poll their read-only sync and the config revision; a change makes
   // open settings panels refetch through the `settings-changed` frame.
+  let lastPresetCatalog = presetCatalogSignature(agentDefinitionStore)
   const settingsSyncTimer = setInterval(() => {
     void (async () => {
       const syncSharedStore = async <T>(store: JsonFileStore<T>, kind: SettingsStoreKind): Promise<void> => {
@@ -203,7 +214,12 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
       }
       await syncSharedStore(mcpStore, 'mcp')
       await syncSharedStore(snippetStore, 'snippets')
-      await syncSharedStore(agentDefinitionStore, 'agents')
+      await agentDefinitionStore.syncFromDisk()
+      const presetCatalog = presetCatalogSignature(agentDefinitionStore)
+      if (presetCatalog !== lastPresetCatalog) {
+        lastPresetCatalog = presetCatalog
+        settingsChangeHub.publish('agents')
+      }
       await syncSharedStore(uploadStore, 'uploads')
       if (await uiStateStore.syncFromDisk()) settingsChangeHub.publish('ui-state')
       await syncAppPlugins?.()
@@ -309,6 +325,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     uploadStore,
     uiStateStore,
     agentDefinitionStore,
+    presetStore: agentDefinitionStore,
     contributionRegistry: sessionContributions,
     appPluginManager: appPluginsEnabled ? appPluginManager : undefined,
     appPluginMarketplaceStore: appPluginsEnabled ? appPluginMarketplaceStore : undefined,

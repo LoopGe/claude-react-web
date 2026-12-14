@@ -112,8 +112,11 @@ import { createTaskUpdateTool } from './tools/task-update.js'
 import { createTaskGetTool } from './tools/task-get.js'
 import { createTaskListTool } from './tools/task-list.js'
 import { createSubmitPlanTool } from './tools/planning.js'
-import type { AgentDefinitionStore } from '../../agent-definition-store.js'
-import { agentUnusableReason, type StoredAgentDefinition } from '../../../shared/agent-definitions.js'
+import {
+  agentUnusableReason,
+  type AgentStoreReadSurface,
+  type StoredAgentDefinition,
+} from '../../../shared/agent-definitions.js'
 import { PluginAgentLookup, pluginAgentDefs } from './agent-lookup.js'
 import {
   agentSelectionFromEvents,
@@ -587,7 +590,7 @@ export interface NativeSessionOptions {
   mcpServers?: Record<string, unknown>
   /** Custom agent definitions the Agent tool resolves `subagent_type`
    *  against. Absent = only the built-in general-purpose agent. */
-  agentStore?: AgentDefinitionStore
+  agentStore?: AgentStoreReadSurface
   /** Spawn `Options.skills` policy: `undefined` = the CLI's name-only
    *  default, `'all'` = list with descriptions, `string[]` = allowlist. */
   skills?: string[] | 'all'

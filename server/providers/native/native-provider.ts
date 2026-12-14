@@ -64,7 +64,7 @@ import { TASK_LIST_GUIDANCE } from './tools/task-list.js'
 import { WEB_SEARCH_GUIDANCE } from './tools/web-search.js'
 import { WEB_FETCH_GUIDANCE } from './tools/web-fetch.js'
 import type { ToolDef } from './tools/types.js'
-import type { AgentDefinitionStore } from '../../agent-definition-store.js'
+import type { AgentStoreReadSurface } from '../../../shared/agent-definitions.js'
 import type { UploadStore } from '../../upload-store.js'
 import { NativeAttachmentReferenceIndex } from './attachment-reference-index.js'
 import { PdfBudgetLedger, PreparedPdfStore } from './pdf-documents.js'
@@ -257,7 +257,7 @@ export class NativeProvider implements AgentProvider {
 
   /** Custom agent definitions the Agent tool resolves `subagent_type`
    *  against; forwarded to every session this provider creates. */
-  readonly agentStore?: AgentDefinitionStore
+  readonly agentStore?: AgentStoreReadSurface
 
   /** Shared registry reference for the structured-attachment pipeline. The
    *  provider deliberately never constructs an independent store. */
@@ -278,7 +278,7 @@ export class NativeProvider implements AgentProvider {
   constructor(opts: {
     stateDir?: string
     authFor?: (name: string) => OAuthClientProvider | undefined
-    agentStore?: AgentDefinitionStore
+    agentStore?: AgentStoreReadSurface
     uploadStore?: UploadStore
     modelContext?: NativeModelContextResolver
     ports: NativeHostPorts

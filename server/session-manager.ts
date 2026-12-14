@@ -48,7 +48,8 @@ import { TaskOutputStore } from './task-output-store.js'
 import { SnapshotStore } from './snapshot/snapshot-store.js'
 import { SnapshotService, type RewindPreview } from './snapshot/snapshot-service.js'
 import { McpConfigStore } from './mcp-config.js'
-import { agentUnusableReason, type AgentDefinitionStore } from './agent-definition-store.js'
+import { agentUnusableReason } from './agent-definition-store.js'
+import type { AgentStoreReadSurface } from '../shared/agent-definitions.js'
 import { RecapManager } from './recap.js'
 import { AuxUsageTracker } from './aux-usage.js'
 import type { UsageAuxCaller, UsageAuxReading } from '../shared/usage.js'
@@ -1114,7 +1115,7 @@ export class SessionManager {
   private readonly contributionRegistry: ContributionRegistry
   private contributionReloadTimer?: ReturnType<typeof setTimeout>
   private readonly pendingContributionSourceIds = new Set<string>()
-  private agentStore?: AgentDefinitionStore
+  private agentStore?: AgentStoreReadSurface
   private providers: ProviderRegistry
   /** Explicit `opts.defaultProvider` override (tests / embedded hosts). When
    *  absent, the effective default is native (the only provider). */
