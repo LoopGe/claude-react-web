@@ -23,6 +23,8 @@ import { ContributionRegistry } from './session-contributions/registry.js'
 import { AppPluginStore } from './app-plugins/app-plugin-store.js'
 import { AppPluginMarketplaceStore } from './app-plugins/marketplace-store.js'
 import { AppPluginManager } from './app-plugins/app-plugin-manager.js'
+import { migrateAppPluginState } from './app-plugins/migrate.js'
+import { resolveAppPluginHostId } from './app-plugins/host-paths.js'
 import { seedBuiltinMarketplace } from './app-plugins/builtin-marketplace.js'
 import { enableDevMode, isDevRuntime } from './dev-mode.js'
 import { toolServerRegistry } from './tool-servers/registry.js'
@@ -181,6 +183,10 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   }, SESSION_INDEX_SYNC_MS)
   sessionIndexSyncTimer.unref?.()
 
+  // The app-plugin manager is constructed later; keep a nullable hook so the
+  // timer can start before it without a TDZ reference.
+  let syncAppPlugins: (() => Promise<void>) | null = null
+
   // The other shared settings stores have no session manager to broadcast for
   // them. Poll their read-only sync and the config revision; a change makes
   // open settings panels refetch through the `settings-changed` frame.
@@ -196,6 +202,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
       await syncSharedStore(agentDefinitionStore, 'agents')
       await syncSharedStore(uploadStore, 'uploads')
       if (await uiStateStore.syncFromDisk()) settingsChangeHub.publish('ui-state')
+      await syncAppPlugins?.()
 
       const revision = await configRevision(stateDir)
       if (revision !== lastConfigRevision) {
@@ -238,7 +245,8 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     log.info(`backfilled digests for ${digested} upload ${digested === 1 ? 'entry' : 'entries'}`)
   }
 
-  const appPluginStore = new AppPluginStore({ stateDir })
+  await migrateAppPluginState(stateDir)
+  const appPluginStore = new AppPluginStore({ stateDir, host: resolveAppPluginHostId(opts.host) })
   const appPluginMarketplaceStore = new AppPluginMarketplaceStore({ stateDir })
   await appPluginMarketplaceStore.load()
   if (appPluginsEnabled) {
@@ -256,6 +264,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     sessionContributions,
   })
   await appPluginManager.initialize()
+  syncAppPlugins = () => appPluginManager.syncDesired()
   if (!appPluginsEnabled) log.info('app plugins disabled')
   // Accepted plugin work is a quiesce blocker for the transcript auto-rebuild
   // (spec §8.1): wire the SessionManager's probe to the plugin invocation registry

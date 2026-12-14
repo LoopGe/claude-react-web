@@ -134,7 +134,7 @@ describe('AppPluginManager — runtime v2 routing', () => {
     })
   })
 
-  it('disables the plugin and records lastError when activate() throws', async () => {
+  it('quarantines the plugin on this host when activate() throws', async () => {
     const id = 'com.example.v2bad'
     const dir = buildV2PluginDir(
       stateDir,
@@ -151,7 +151,9 @@ describe('AppPluginManager — runtime v2 routing', () => {
       }),
     ).rejects.toThrow()
     const info = manager.list().find((p) => p.id === id)
-    expect(info?.enabled).toBe(false)
+    // Shared enabled intent is untouched; the failure is host-local.
+    expect(info?.enabled).toBe(true)
+    expect(info?.runtimeState).toBe('quarantined')
     expect(info?.lastError).toContain('boom on activate')
   })
 

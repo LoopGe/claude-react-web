@@ -14,12 +14,12 @@ const smStub = {} as unknown as SessionManager
 // Read the record's source straight off disk (the in-memory store of a test
 // instance can be stale after another manager flushed the same file).
 function readRegistrySource(stateDir: string): { type: string; path: string; mode?: string } {
-  const file = join(stateDir, 'app-plugins', 'registry.json')
+  const file = join(stateDir, 'app-plugins', 'hosts', 'web', 'registry.json')
   const parsed = JSON.parse(readFileSync(file, 'utf8')) as {
-    plugins: Record<string, { source: { type: string; path: string; mode?: string } }>
+    records: Record<string, { resolvedSourcePath: string; mode?: string }>
   }
-  const source = parsed.plugins['com.example.legacy']!.source
-  return source
+  const record = parsed.records['com.example.legacy']!
+  return { type: 'local', path: record.resolvedSourcePath, mode: record.mode }
 }
 
 // Build a minimal plugin directory with a valid manifest. `claudeReactWeb`
@@ -170,6 +170,24 @@ describe('AppPluginManager — static state machine (B1)', () => {
     const cleared = manager.get('com.example.up')!
     expect(cleared.runtimeState).toBe('inactive')
     expect(cleared.permissionRequired).toBe(false)
+  })
+
+  it('granting permissions on a disabled escalated plugin clears the gate for later enable', async () => {
+    const id = 'com.example.escalated-off'
+    const first = buildPluginDir(stateDir, id, { version: '1.0.0' })
+    await manager.install({ type: 'local', path: first })
+    const second = buildPluginDir(stateDir, id, { version: '1.1.0', permissions: ['storage', 'ai.request'] })
+    const result = await manager.install({ type: 'local', path: second })
+    expect(result.permissionRequired).toBe(true)
+    expect(manager.get(id)?.runtimeState).toBe('permission-required')
+
+    const { declared } = manager.getPermissions(id)
+    await manager.setPermissions(id, declared)
+    expect(manager.get(id)?.runtimeState).toBe('disabled')
+    // The gate is cleared, so enable no longer refuses with "re-consent".
+    await manager.enable(id)
+    expect(manager.get(id)?.enabled).toBe(true)
+    expect(manager.get(id)?.runtimeState).toBe('inactive')
   })
 
   it('persists across a re-initialize (restart) and clamps active→inactive', async () => {

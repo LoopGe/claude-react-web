@@ -2,6 +2,7 @@ import { SessionManager } from '../session-manager.js'
 import { AppPluginStore } from '../app-plugins/app-plugin-store.js'
 import { AppPluginMarketplaceStore } from '../app-plugins/marketplace-store.js'
 import { AppPluginManager } from '../app-plugins/app-plugin-manager.js'
+import { migrateAppPluginState } from '../app-plugins/migrate.js'
 import pkg from '../../package.json' with { type: 'json' }
 
 export interface AppPluginCliContext {
@@ -14,6 +15,7 @@ export interface AppPluginCliContext {
  *  any plugin subprocess from activating; install/uninstall/list are pure
  *  store/registry operations and work headless. */
 export async function loadAppPluginContext(stateDir: string): Promise<AppPluginCliContext> {
+  await migrateAppPluginState(stateDir)
   const appPluginStore = new AppPluginStore({ stateDir })
   const marketplaceStore = new AppPluginMarketplaceStore({ stateDir })
   await marketplaceStore.load()

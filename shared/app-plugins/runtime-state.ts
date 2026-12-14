@@ -76,13 +76,17 @@ export const EPHEMERAL_RUNTIME_STATES: ReadonlySet<PluginRuntimeState> = new Set
   'crashed',
 ])
 
-// ── Server-side persisted record ─────────────────────────────────────
+// ── Server-side merged record ────────────────────────────────────────
 //
-// Stored by AppPluginStore (extends JsonFileStore). Big data / cache live
-// in their own partitioned dirs, not in this record.
+// AppPluginStore builds this view from the shared desired document (enabled,
+// grants, version/source) and this host's materialization registry
+// (`hosts/<host>/registry.json`: installedVersion, path, manifest, lastError).
+// `runtimeState` and crash timestamps are host-local and never written to the
+// shared desired document. Big data / cache live in their own partitioned
+// dirs, not in this record.
 
 /** Where a record's files actually live.
- *  - `store`: copied into `<stateDir>/plugin-store/<id>/<version>/`; `path` is
+ *  - `store`: copied into `<stateDir>/app-plugins/artifacts/<id>/<version>/`; `path` is
  *    that copy, `sourceDir` remembers where it came from. The source may be
  *    deleted afterwards without affecting the plugin.
  *  - `dev-linked`: NOT copied; `path` is the author's directory (dev HMR).

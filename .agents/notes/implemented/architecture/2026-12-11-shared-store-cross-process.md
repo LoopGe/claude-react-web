@@ -15,8 +15,9 @@ still wrote full in-memory snapshots:
 - `config.json` writers already do a per-process queued read-modify-write, but
   two processes can read the same snapshot and the last writer silently loses
   the other's fields.
-- UI state is a single document and app-plugin records carry host-scoped
-  runtime state; neither has a safe generic merge.
+- UI state is a single document and app-plugin records mixed shared intent
+  with host-scoped runtime state and installed directories; neither had a safe
+  generic merge.
 
 The result was a shared directory that still lost settings on concurrent
 edits — the same class of bug the session work removed.
@@ -67,10 +68,13 @@ with HTTP 409 rather than silently overwriting the other host.
   not a keyed collection. A union would resurrect deleted groups without a
   tombstone; a last-writer lock would not prevent lost edits. It keeps its
   current single-writer behavior until a group-level merge contract exists.
-- `AppPluginStore` / `AppPluginMarketplaceStore` records carry host-scoped
-  runtime/activation state and installed directories. Merging the registry
-  without merging the runtime owner would confuse the plugin manager; plugin
-  management remains single-host-oriented.
+- `AppPluginStore` / `AppPluginMarketplaceStore` records mixed shared intent
+  with host-scoped runtime/activation state and installed directories. Phase
+  1+2 now splits the registry into a shared desired document, shared immutable
+  artifacts and per-host pointers (see the
+  [desired-state note](2026-12-11-app-plugin-desired-state.md)); the
+  marketplace store, config/secrets/storage leases and the remaining
+  marketplace pinning stay deferred.
 - Remote-only entries merged by a store appear in the server's in-memory map
   on the next flush. Session rows are then broadcast to live clients by the
   [cross-host session index sync](2026-12-11-cross-host-session-index-sync.md);
@@ -115,9 +119,11 @@ format. A 409 on a wedged holder is explicit and retryable.
   at the same instant is still a known limitation.
 - The merge adopts remote entries into the server map, not into an already
   connected client. Open MCP/snippet/agent/upload/config panels and UI-state
-  groups/orders now refetch through `settings-changed`; only app-plugin
-  registries still need a reload. The resume picker is unaffected because it
-  reads the shared log tree.
+  groups/orders now refetch through `settings-changed`; app-plugin management
+  now reconciles from the shared desired document and broadcasts local state.
+  Per-host marketplace/config consistency and the remaining app-plugin
+  phases stay deferred. The resume picker is unaffected because it reads the
+  shared log tree.
 - Older builds do not take these locks or merge; both hosts must run this
   version for the guarantee.
 

@@ -1,18 +1,16 @@
-// The plugin store: where an installed plugin's FILES live.
+// The artifact store: where an installed plugin VERSION's files live.
 //
-// Until now an install record pointed at the directory the plugin came from
-// (a local folder, or a subdir of a cloned marketplace). That made the source
-// directory load-bearing: deleting the clone or the author's folder broke an
-// installed plugin. The store fixes the ownership: install copies the files it
-// needs into `<stateDir>/plugin-store/<id>/<version>/`, and the record points
-// there. The source directory becomes provenance only (`sourceDir`), never a
-// runtime dependency.
+// Install copies the whitelisted files into
+// `<stateDir>/app-plugins/artifacts/<id>/<version>/`. The directory is
+// immutable once published; an update lands a new version directory and each
+// host's `hosts/<host>/registry.json` points at the version it has activated.
+// The source directory becomes provenance only (`sourceDir`), never a runtime
+// dependency.
 //
-// Layout (one directory per id, one per version, so a rollback is a pointer
-// flip rather than a reinstall):
-//
-//   <stateDir>/plugin-store/<id>/<version>/<plugin files>
-//   <stateDir>/plugin-store/<id>/active.json   { version, updatedAt }
+// Published versions are shared by every host that shares the state root.
+// Concurrent publication of the same id/version is serialized (in-process
+// queue + `<version>.lock`); an existing version is reused after verifying
+// its manifest hash, never replaced.
 //
 // WHAT IS COPIED
 //
@@ -36,10 +34,15 @@
 import { promises as fs } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
+import { acquireFileWriteLease, type FileWriteLease } from '../file-lease.js'
 
-/** Directory name under the state dir. */
-export const PLUGIN_STORE_DIR = 'plugin-store'
-const ACTIVE_FILE = 'active.json'
+/** Shared immutable artifact root under the state dir. */
+export const ARTIFACTS_DIR = 'app-plugins/artifacts'
+
+/** Same-process publish queues, keyed by version dir. The file lease
+ *  serializes processes; this queue also serializes store instances in one
+ *  process (the lease is reference-counted there). */
+const localPublishQueues = new Map<string, Promise<void>>()
 
 /** Copy budget. Generous for a real plugin (system-stats ships a 700 KB
  *  bundle; a plugin with images lands in the low MBs), tight enough that a
@@ -112,7 +115,7 @@ export class PluginStore {
   readonly root: string
 
   constructor(stateDir: string) {
-    this.root = resolve(stateDir, PLUGIN_STORE_DIR)
+    this.root = resolve(stateDir, ARTIFACTS_DIR)
   }
 
   /** Debug helper: publish the resolved version dir (no I/O). */
@@ -128,68 +131,79 @@ export class PluginStore {
     const pluginDir = join(this.root, input.id)
     const finalDir = join(pluginDir, input.version)
     await fs.mkdir(pluginDir, { recursive: true })
+    const lease = await this.acquireVersionLock(`${finalDir}.lock`)
+    try {
+      // Published versions are immutable. A concurrent host that already
+      // landed this version reuses it after verifying the manifest hash;
+      // never replace a directory another process may be loading.
+      if (await exists(finalDir)) {
+        const raw = await fs.readFile(join(finalDir, 'crw-plugin.json'), 'utf8')
+        const hash = createHash('sha256').update(raw).digest('hex')
+        if (input.expectManifestHash && hash !== input.expectManifestHash) {
+          throw new Error(`plugin store: ${input.id}@${input.version} is already published with different content`)
+        }
+        return { id: input.id, version: input.version, dir: finalDir, files: [], bytes: 0 }
+      }
 
-    const tmpDir = join(pluginDir, `.tmp-${input.version}-${randomUUID().slice(0, 8)}`)
-    const copied = await copyWhitelisted(input.sourceDir, tmpDir)
-    if (!copied.files.includes('crw-plugin.json')) {
-      await removeTree(tmpDir)
-      throw new Error(`plugin store: ${input.sourceDir} has no crw-plugin.json`)
-    }
-    if (input.expectManifestHash) {
-      const raw = await fs.readFile(join(tmpDir, 'crw-plugin.json'), 'utf8')
-      const hash = createHash('sha256').update(raw).digest('hex')
-      if (hash !== input.expectManifestHash) {
+      const tmpDir = join(pluginDir, `.tmp-${input.version}-${randomUUID().slice(0, 8)}`)
+      const copied = await copyWhitelisted(input.sourceDir, tmpDir)
+      if (!copied.files.includes('crw-plugin.json')) {
         await removeTree(tmpDir)
-        throw new Error('plugin store: the source changed since it was validated')
+        throw new Error(`plugin store: ${input.sourceDir} has no crw-plugin.json`)
+      }
+      if (input.expectManifestHash) {
+        const raw = await fs.readFile(join(tmpDir, 'crw-plugin.json'), 'utf8')
+        const hash = createHash('sha256').update(raw).digest('hex')
+        if (hash !== input.expectManifestHash) {
+          await removeTree(tmpDir)
+          throw new Error('plugin store: the source changed since it was validated')
+        }
+      }
+      try {
+        await fs.rename(tmpDir, finalDir)
+      } catch (err) {
+        await removeTree(tmpDir)
+        throw err
+      }
+      return { id: input.id, version: input.version, dir: finalDir, files: copied.files, bytes: copied.bytes }
+    } finally {
+      lease.release()
+    }
+  }
+
+  /** True when the exact version directory exists. */
+  async hasVersion(id: string, version: string): Promise<boolean> {
+    this.assertNames(id, version)
+    return exists(join(this.root, id, version))
+  }
+
+  private async acquireVersionLock(lockPath: string): Promise<FileWriteLease> {
+    const previous = localPublishQueues.get(lockPath) ?? Promise.resolve()
+    let releaseLocal!: () => void
+    const gate = new Promise<void>((resolve) => { releaseLocal = resolve })
+    localPublishQueues.set(lockPath, previous.then(() => gate))
+    await previous
+    let lease: FileWriteLease | null = null
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      try {
+        lease = acquireFileWriteLease(lockPath, () => new Error('artifact version is locked'))
+        break
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 10))
       }
     }
-    // Swap: stage a `.old` copy aside, put the new tree in place atomically,
-    // then drop the old. Rename-over-existing fails on Windows, and a failed
-    // rename must not leave the plugin without any version dir at all.
-    const backup = join(pluginDir, `.old-${input.version}-${randomUUID().slice(0, 8)}`)
-    const hadOld = await exists(finalDir)
-    if (hadOld) await fs.rename(finalDir, backup)
-    try {
-      await fs.rename(tmpDir, finalDir)
-    } catch (err) {
-      if (hadOld) await fs.rename(backup, finalDir).catch(() => {})
-      await removeTree(tmpDir)
-      throw err
+    if (!lease) {
+      releaseLocal()
+      throw new Error('plugin store: artifact version lock is still held')
     }
-    if (hadOld) await removeTree(backup)
-    return { id: input.id, version: input.version, dir: finalDir, files: copied.files, bytes: copied.bytes }
-  }
-
-  /** Point `<id>` at `version`. The pointer is the store's own truth; the
-   *  registry's installedVersion mirrors it (and is what the manager re-reads). */
-  async setActive(id: string, version: string): Promise<void> {
-    this.assertNames(id, version)
-    const pluginDir = join(this.root, id)
-    const target = join(pluginDir, version)
-    if (!(await exists(target))) throw new Error(`plugin store: no version ${version} for ${id}`)
-    await fs.mkdir(pluginDir, { recursive: true })
-    const tmp = join(pluginDir, `.active-${randomUUID().slice(0, 8)}`)
-    const body = JSON.stringify({ version, updatedAt: Date.now() }, null, 2)
-    await fs.writeFile(tmp, body, 'utf8')
-    await fs.rename(tmp, join(pluginDir, ACTIVE_FILE))
-  }
-
-  /** The active version, or null when this id was never stored. */
-  async getActive(id: string): Promise<string | null> {
-    this.assertNames(id, '0')
-    try {
-      const raw = await fs.readFile(join(this.root, id, ACTIVE_FILE), 'utf8')
-      const parsed = JSON.parse(raw) as { version?: unknown }
-      return typeof parsed.version === 'string' && isStoreVersion(parsed.version) ? parsed.version : null
-    } catch {
-      return null
+    const held = lease
+    return {
+      lockPath: held.lockPath,
+      release: () => {
+        held.release()
+        releaseLocal()
+      },
     }
-  }
-
-  /** Absolute dir of the active version, or null. */
-  async activeDir(id: string): Promise<string | null> {
-    const version = await this.getActive(id)
-    return version ? join(this.root, id, version) : null
   }
 
   /** Versions present on disk, sorted descending (newest first by string
@@ -209,18 +223,15 @@ export class PluginStore {
       .reverse()
   }
 
-  /** Delete one version. Refuses to delete the active one — a rollback target
-   *  that is live would leave the record pointing at nothing. */
+  /** Delete one published version. Callers (GC) must first prove no host
+   *  registry references it. */
   async removeVersion(id: string, version: string): Promise<void> {
     this.assertNames(id, version)
-    if ((await this.getActive(id)) === version) {
-      throw new Error(`plugin store: ${id}@${version} is active; roll back before removing it`)
-    }
     await removeTree(join(this.root, id, version))
   }
 
-  /** Delete every stored version of an id (uninstall === disable elsewhere,
-   *  so this is only for explicit "remove files" actions). */
+  /** Delete every version of an id. Only for explicit whole-plugin removal;
+   *  the manager never calls this while another host may reference a version. */
   async removePlugin(id: string): Promise<void> {
     this.assertNames(id, '0')
     await removeTree(join(this.root, id))

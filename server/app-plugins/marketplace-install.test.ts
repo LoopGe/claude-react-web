@@ -88,7 +88,7 @@ describe('AppPluginManager — marketplace install', () => {
     expect(recs[0].id).toBe('translator.claude-react-web')
   })
 
-  it('an update lands a new version dir and flips the active pointer', async () => {
+  it("an update lands a new version dir and moves this host's pointer", async () => {
     await manager.install({ type: 'marketplace', marketplaceId: 'test-mp', pluginName: 'translator' })
     // The clone moves to 1.1.0 with the SAME permissions (no escalation gate).
     writePlugin(join(cloneDir, 'translator'), 'translator.claude-react-web', '1.1.0')
@@ -96,18 +96,21 @@ describe('AppPluginManager — marketplace install', () => {
     expect(result.permissionRequired).toBe(false)
     const rec = store.get('translator.claude-react-web')!
     expect(rec.installedVersion).toBe('1.1.0')
-    expect(rec.source.path).toContain(`${join('plugin-store', 'translator.claude-react-web', '1.1.0')}`)
-    const storeRoot = join(stateDir, 'plugin-store', 'translator.claude-react-web')
+    expect(rec.source.path).toContain(`${join('app-plugins', 'artifacts', 'translator.claude-react-web', '1.1.0')}`)
+    const storeRoot = join(stateDir, 'app-plugins', 'artifacts', 'translator.claude-react-web')
     expect(existsSync(join(storeRoot, '1.0.0'))).toBe(true) // kept for rollback
     expect(existsSync(join(storeRoot, '1.1.0'))).toBe(true)
-    const active = JSON.parse(readFileSync(join(storeRoot, 'active.json'), 'utf8')) as { version: string }
-    expect(active.version).toBe('1.1.0')
+    const hostRegistry = JSON.parse(readFileSync(join(stateDir, 'app-plugins', 'hosts', 'web', 'registry.json'), 'utf8')) as {
+      records: Record<string, { installedVersion?: string }>
+    }
+    expect(hostRegistry.records['translator.claude-react-web']?.installedVersion).toBe('1.1.0')
   })
 
-  it('uninstall deletes the stored copy (a dev link is left alone)', async () => {
+  it("uninstall drops this host's pointer and leaves the shared artifact", async () => {
     await manager.install({ type: 'marketplace', marketplaceId: 'test-mp', pluginName: 'translator' })
     await manager.uninstall('translator.claude-react-web', {})
-    expect(existsSync(join(stateDir, 'plugin-store', 'translator.claude-react-web'))).toBe(false)
+    // Shared immutable artifacts are GC'd only after no host references them.
+    expect(existsSync(join(stateDir, 'app-plugins', 'artifacts', 'translator.claude-react-web'))).toBe(true)
     expect(existsSync(join(cloneDir, 'translator', 'crw-plugin.json'))).toBe(true)
 
     await manager.install({ type: 'marketplace', marketplaceId: 'test-mp', pluginName: 'translator' }, { store: false })
@@ -149,7 +152,7 @@ describe('AppPluginManager — marketplace install', () => {
     const rec = store.get('translator.claude-react-web')!
     expect(rec.source.mode).toBe('store')
     if (rec.source.type === 'marketplace') {
-      expect(rec.source.path).toContain(`${join('plugin-store', 'translator.claude-react-web', '1.0.0')}`)
+      expect(rec.source.path).toContain(`${join('app-plugins', 'artifacts', 'translator.claude-react-web', '1.0.0')}`)
       expect(rec.source.sourceDir).toMatch(/translator$/)
     }
     // Delete the clone: the installed copy must be untouched.
@@ -271,7 +274,7 @@ describe('AppPluginManager — marketplace install with subdir', () => {
       expect(rec.source.marketplaceId).toBe('sub-mp')
       // `path` is now the store copy; the marketplace subdir is kept only as
       // provenance in `sourceDir` (path segments avoid Windows 8.3 name noise).
-      expect(rec.source.path).toContain(`${join('plugin-store', 'translator.claude-react-web', '1.0.0')}`)
+      expect(rec.source.path).toContain(`${join('app-plugins', 'artifacts', 'translator.claude-react-web', '1.0.0')}`)
       expect(rec.source.sourceDir).toMatch(/plugins[/\\]translator$/)
     }
   })

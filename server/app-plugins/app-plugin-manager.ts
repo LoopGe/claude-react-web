@@ -31,6 +31,7 @@ import { PluginRuntimeError } from './runtime-v2/types.js'
 import { ConfigurationStore } from './configuration-store.js'
 import { diffPermissions, normalisePermissions, type NormalisedPermission, type PermissionSpec } from '../../shared/app-plugins/permissions.js'
 import { canTransition, EPHEMERAL_RUNTIME_STATES, type AppPluginClientInfo, type AppPluginRecord, type PluginRuntimeState, type PluginSourceMode, type PluginSourceBase } from '../../shared/app-plugins/runtime-state.js'
+import type { DesiredPlugin, DesiredSource } from '../../shared/app-plugins/desired.js'
 import { isPathInside } from '../../shared/app-plugins/path-security.js'
 import type { PluginManifest } from '../../shared/app-plugins/manifest.js'
 import type { ResolvedPluginContributions } from '../../shared/app-plugins/contributions.js'
@@ -185,26 +186,37 @@ export class AppPluginManager implements AppPluginBroadcaster {
     return !!manifest?.runtime?.service
   }
 
-  /** Activation failure in the in-process runtime: record the error and
-   *  auto-disable. There is no crash loop to quarantine — the manager stops
-   *  retrying immediately, and the error stays on the record (`lastError`) so
-   *  the settings page can show it and offer a manual re-enable. */
+  /** Activation failure in the in-process runtime is a HOST-LOCAL condition.
+   *  Keep the shared `enabled` intent untouched (a crash on the web host must
+   *  not disable the plugin on the desktop host); quarantine it locally so
+   *  commands stop and the settings page can offer Retry / global Disable. */
   private handleActivateError(pluginId: string, err: Error): void {
     const record = this.store.get(pluginId)
     if (!record || !record.enabled) return
-    if (!canTransition(record.runtimeState, 'disabled')) return
-    const next = this.transition({ ...record, enabled: false, lastError: err.message }, 'disabled', err.message)
-    this.store.upsert(next)
+    if (record.runtimeState === 'quarantined') return
+    const next: AppPluginRecord = {
+      ...record,
+      runtimeState: 'quarantined',
+      lastError: err.message,
+    }
+    this.store.upsertHost(next)
     void this.store.flush().catch((e) => log.warn(`activate-error flush: ${(e as Error).message}`))
     this.contributions.unregister(pluginId)
     this.refreshSnapshot()
     this.broadcastChanged(next)
-    log.warn(`[${pluginId}] activation failed, disabled: ${err.message}`)
+    log.warn(`[${pluginId}] activation failed, quarantined on this host: ${err.message}`)
   }
 
   /** Activate the in-process runtime for this record (no-op for client-only). */
   private async activateRuntime(record: AppPluginRecord): Promise<void> {
-    if (this.isRuntimeV2(record)) await this.pmV2.ensureActive(record)
+    if (!this.isRuntimeV2(record)) return
+    const current = this.store.get(record.id) ?? record
+    if (current.runtimeState !== 'activating' && canTransition(current.runtimeState, 'activating')) {
+      const activating = this.transition({ ...current }, 'activating')
+      this.store.upsertHost(activating)
+      this.broadcastChanged(activating)
+    }
+    await this.pmV2.ensureActive(current)
   }
 
   /** Tear the in-process runtime down for this id. */
@@ -228,7 +240,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     if (record.runtimeState === 'active') return
     if (!canTransition(record.runtimeState, 'active')) return
     const next = this.transition({ ...record }, 'active', undefined)
-    this.store.upsert(next)
+    this.store.upsertHost(next)
     void this.store.flush().catch((err) => log.warn(`markActive flush: ${(err as Error).message}`))
     this.refreshSnapshot()
     this.broadcastChanged(next)
@@ -242,7 +254,16 @@ export class AppPluginManager implements AppPluginBroadcaster {
    *  get their static contributions registered (no subprocess in B1). */
   async initialize(): Promise<void> {
     if (this.disabled) return
-    const records = await this.store.load()
+    await this.store.load()
+    if (this.store.desiredCorrupt()) {
+      log.warn('app plugin desired state is corrupt; plugin management is read-only until it is fixed')
+      this.refreshSnapshot()
+      return
+    }
+    // Materialize plugins the other host selected (first desktop boot) and
+    // drop this host's records that are no longer desired.
+    await this.syncDesired(true, true)
+    const records = this.store.list()
     let dirty = false
     for (const record of records) {
       // A bundled plugin the app no longer ships: drop the record rather
@@ -263,10 +284,8 @@ export class AppPluginManager implements AppPluginBroadcaster {
       }
       r = await this.revalidateRecord(r)
       if (r !== record) {
-        // Persist the clamped/revalidated record back into the in-memory
-        // index (the loop mutates a local; without this upsert the store
-        // keeps the stale loaded state and the next flush would rewrite it).
-        this.store.upsert(r)
+        // Revalidation is a host-local fact; it must not rewrite desired.
+        this.store.upsertHost(r)
         dirty = true
       }
       this.maybeRegisterContributions(r)
@@ -278,25 +297,286 @@ export class AppPluginManager implements AppPluginBroadcaster {
     await this.activateStartupPlugins()
   }
 
+// ── Desired-state reconciliation ─────────────────────────────────
+
+  private reconciling: Promise<void> | null = null
+
+  /** Poll/entry point: adopt desired changes written by the other host and
+   *  materialize/activate this host's copy. `force` runs the same pass after
+   *  the initial load, when the revision has not changed yet. */
+  async syncDesired(force = false, boot = false): Promise<void> {
+    if (this.disabled || this.store.desiredCorrupt()) return
+    if (this.reconciling) return this.reconciling
+    this.reconciling = (async () => {
+      const changed = force ? true : await this.store.reloadDesired()
+      if (!changed) return
+      await this.reconcileDesired(boot)
+    })().finally(() => {
+      this.reconciling = null
+    })
+    return this.reconciling
+  }
+
+  private async reconcileDesired(boot: boolean): Promise<void> {
+    const desired = this.store.getDesired()
+    for (const record of this.store.list()) {
+      if (desired.plugins[record.id]) continue
+      this.cancelPluginCommands(record.id, 'disabled')
+      await this.pmV2.kill(record.id).catch((err) => log.warn(`[${record.id}] kill after desired removal: ${(err as Error).message}`))
+      this.contributions.unregister(record.id)
+      this.store.removeHostOnly(record.id)
+    }
+    for (const entry of Object.values(desired.plugins)) {
+      await this.reconcileDesiredEntry(entry, boot)
+    }
+    await this.store.flush()
+    this.refreshSnapshot()
+    this.bus.emitSnapshot()
+  }
+
+  private async reconcileDesiredEntry(entry: DesiredPlugin, boot: boolean): Promise<void> {
+    let record: AppPluginRecord | null = this.store.get(entry.id) ?? null
+    if (!record || !this.recordMatchesDesired(record, entry)) {
+      record = await this.materializeDesired(entry)
+      if (!record) return
+    }
+    await this.applyDesiredFields(record, entry, boot)
+  }
+
+  private recordMatchesDesired(record: AppPluginRecord, entry: DesiredPlugin): boolean {
+    if (!this.desiredSourceMatches(record.source, entry.source)) return false
+    if (entry.version.kind === 'pinned') {
+      if (record.installedVersion !== entry.version.version) return false
+      if (entry.version.manifestHash && record.manifestHash !== entry.version.manifestHash) return false
+    }
+    return true
+  }
+
+  private desiredSourceMatches(recordSource: AppPluginRecord['source'], desired: DesiredSource): boolean {
+    if (desired.type === 'builtin') {
+      return recordSource.type === 'marketplace'
+        && recordSource.marketplaceId === BUILTIN_MARKETPLACE_ID
+        && recordSource.pluginName === desired.pluginName
+    }
+    if (desired.type === 'marketplace') {
+      return recordSource.type === 'marketplace'
+        && recordSource.marketplaceId === desired.marketplaceId
+        && recordSource.pluginName === desired.pluginName
+    }
+    if (recordSource.type !== 'local') return false
+    if ((recordSource.sourceDir ?? recordSource.path) !== desired.path) return false
+    if (desired.mode === 'linked') return recordSource.mode === 'dev-linked'
+    // A store desire accepts an existing store copy or a legacy in-place
+    // record; a dev-linked record for a store desire must be recopied.
+    return recordSource.mode !== 'dev-linked'
+  }
+
+  private toInstallSource(entry: DesiredPlugin): InstallSource {
+    if (entry.source.type === 'local') return { type: 'local', path: entry.source.path }
+    if (entry.source.type === 'builtin') {
+      return { type: 'marketplace', marketplaceId: BUILTIN_MARKETPLACE_ID, pluginName: entry.source.pluginName }
+    }
+    return {
+      type: 'marketplace',
+      marketplaceId: entry.source.marketplaceId,
+      pluginName: entry.source.pluginName,
+    }
+  }
+
+  private async materializeDesired(entry: DesiredPlugin): Promise<AppPluginRecord | null> {
+    let resolved: { dir: string; sourceBase: PluginSourceBase }
+    try {
+      resolved = await this.resolveInstallSource(this.toInstallSource(entry))
+    } catch (err) {
+      return this.materializationError(entry, err as Error, undefined)
+    }
+    const { dir, sourceBase } = resolved
+    let loaded: Awaited<ReturnType<typeof loadManifest>>
+    try {
+      loaded = await loadManifest(dir, { hostVersion: this.hostVersion, hostNodeMajor: this.hostNodeMajor })
+    } catch (err) {
+      return this.materializationError(entry, err as Error, dir)
+    }
+    const { manifest, hash, validation } = loaded
+    if (!validation.ok) {
+      const err = new Error(`manifest invalid: ${validation.errors.join('; ')}`)
+      return this.materializationError(entry, err, dir, manifest, hash)
+    }
+    if (entry.version.kind === 'pinned') {
+      if (manifest.version !== entry.version.version) {
+        return this.materializationError(
+          entry,
+          new Error(`desired version ${entry.version.version} is not available at the source (found ${manifest.version})`),
+          dir,
+          manifest,
+          hash,
+        )
+      }
+      if (entry.version.manifestHash && hash !== entry.version.manifestHash) {
+        return this.materializationError(
+          entry,
+          new Error('the source manifest does not match the desired content hash'),
+          dir,
+          manifest,
+          hash,
+        )
+      }
+    }
+    const wantStore = entry.source.type === 'local'
+      ? entry.source.mode === 'store'
+      : entry.source.type === 'marketplace' && entry.source.marketplaceId !== BUILTIN_MARKETPLACE_ID
+    let landed: { dir: string; mode: PluginSourceMode }
+    try {
+      landed = await this.landFiles(manifest.id, manifest.version, dir, wantStore, hash)
+    } catch (err) {
+      return this.materializationError(
+        entry,
+        new Error(`could not land plugin files: ${(err as Error).message}`),
+        dir,
+        manifest,
+        hash,
+      )
+    }
+    // Gate even when the shared pendingConsent is missing (e.g. migration):
+    // the grants must cover what this manifest declares before activation.
+    const needsConsent = entry.pendingConsent !== undefined
+      || diffPermissions(entry.grantedPermissions, validation.permissions).isEscalation
+    const record: AppPluginRecord = {
+      id: manifest.id,
+      installedVersion: manifest.version,
+      enabled: entry.enabled,
+      source: this.recordSource(sourceBase, landed, dir, entry.addedAt),
+      manifestHash: hash,
+      manifest,
+      grantedPermissions: entry.grantedPermissions,
+      runtimeState: needsConsent ? 'permission-required' : entry.enabled ? 'inactive' : 'disabled',
+      ...(needsConsent ? { lastError: 'new version requires additional permissions' } : {}),
+    }
+    this.store.upsertHost(record)
+    log.info(`materialized ${record.id}@${record.installedVersion} on the ${this.store.host} host`)
+    return record
+  }
+
+  private recordSource(
+    sourceBase: PluginSourceBase,
+    landed: { dir: string; mode: PluginSourceMode },
+    sourceDir: string,
+    addedAt: number,
+  ): AppPluginRecord['source'] {
+    if (sourceBase.type === 'marketplace') {
+      return {
+        type: 'marketplace',
+        marketplaceId: sourceBase.marketplaceId,
+        pluginName: sourceBase.pluginName,
+        path: landed.dir,
+        mode: landed.mode,
+        sourceDir,
+        addedAt: addedAt || Date.now(),
+      }
+    }
+    return {
+      type: 'local',
+      path: landed.dir,
+      mode: landed.mode,
+      sourceDir,
+      addedAt: addedAt || Date.now(),
+    }
+  }
+
+  private materializationError(
+    entry: DesiredPlugin,
+    err: Error,
+    dir: string | undefined,
+    manifest?: unknown,
+    hash?: string,
+  ): AppPluginRecord {
+    const path = dir ?? (entry.source.type === 'local' ? entry.source.path : '')
+    const source: AppPluginRecord['source'] = entry.source.type === 'builtin'
+      ? { type: 'marketplace', marketplaceId: BUILTIN_MARKETPLACE_ID, pluginName: entry.source.pluginName, path, mode: 'legacy', addedAt: entry.addedAt }
+      : entry.source.type === 'marketplace'
+        ? { type: 'marketplace', marketplaceId: entry.source.marketplaceId, pluginName: entry.source.pluginName, path, mode: 'legacy', addedAt: entry.addedAt }
+        : { type: 'local', path, mode: 'legacy', addedAt: entry.addedAt }
+    const record: AppPluginRecord = {
+      id: entry.id,
+      installedVersion: (manifest as { version?: string } | undefined)?.version ?? '',
+      enabled: entry.enabled,
+      source,
+      manifestHash: hash ?? '',
+      manifest: manifest ?? null,
+      grantedPermissions: entry.grantedPermissions,
+      runtimeState: manifest ? 'incompatible' : 'corrupted',
+      lastError: err.message,
+    }
+    this.store.upsertHost(record)
+    log.warn(`[${entry.id}] desired materialization failed: ${err.message}`)
+    return record
+  }
+
+  private async applyDesiredFields(record: AppPluginRecord, entry: DesiredPlugin, boot = false): Promise<void> {
+    let next: AppPluginRecord = {
+      ...record,
+      enabled: entry.enabled,
+      grantedPermissions: entry.grantedPermissions,
+    }
+    const pending = entry.pendingConsent !== undefined
+    if (pending && next.runtimeState !== 'permission-required') {
+      next = { ...next, runtimeState: 'permission-required', lastError: 'new version requires additional permissions' }
+    } else if (!pending && next.runtimeState === 'permission-required') {
+      // Only clear the gate when the shared grant now covers the manifest.
+      const stillEscalated = diffPermissions(next.grantedPermissions, this.declaredPermissions(next)).isEscalation
+      if (!stillEscalated) {
+        next = this.transition(
+          { ...next, lastError: undefined },
+          entry.enabled ? 'inactive' : 'disabled',
+          undefined,
+        )
+      }
+    }
+    if (entry.enabled) {
+      if (next.runtimeState === 'disabled') next = this.transition(next, 'inactive', undefined)
+      this.pmV2.refreshGrants(entry.id, entry.grantedPermissions)
+      this.maybeRegisterContributions(next)
+      const manifest = next.manifest as PluginManifest | undefined
+      if (!boot && !this.safeMode && next.runtimeState === 'inactive' && manifest?.activationEvents?.includes('onStartup')) {
+        try {
+          await this.activateRuntime(next)
+        } catch (err) {
+          log.warn(`[${entry.id}] onStartup activation after desired sync failed: ${(err as Error).message}`)
+        }
+      }
+    } else if (next.runtimeState !== 'disabled') {
+      this.cancelPluginCommands(entry.id, 'disabled')
+      await this.deactivateRuntime(entry.id, 'disable')
+      this.contributions.unregister(entry.id)
+      next = this.transition(next, 'disabled', undefined)
+    }
+    this.store.upsertHost(next)
+    this.broadcastChanged(next)
+  }
   /** One install pass per default bundled plugin. An id is recorded in the
    *  marker once handled (installed now, or already present), so a later
    *  uninstall sticks; an id that could not be resolved is retried next boot. */
   private async installDefaultBundledPlugins(): Promise<void> {
     if (!this.marketplaceStore || this.safeMode) return
     const marker = resolvePath(this.stateDir, 'app-plugins', DEFAULTS_MARKER)
-    const handled = new Set<string>()
-    try {
-      const parsed = JSON.parse(await fs.readFile(marker, 'utf8')) as { ids?: unknown }
-      const ids = Array.isArray(parsed.ids) ? parsed.ids.filter((id): id is string => typeof id === 'string') : [...LEGACY_MARKER_IDS]
-      for (const id of ids) handled.add(id)
-    } catch (err) {
-      // Absent = first boot. Present but unreadable = legacy semantics.
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') for (const id of LEGACY_MARKER_IDS) handled.add(id)
+    const desiredHandled = this.store.getDesired().defaultsHandled
+    const handled = new Set<string>(desiredHandled)
+    if (handled.size === 0) {
+      // Migration/backward compatibility: the pre-split marker is the only
+      // record of handled ids until desired.defaultsHandled is written.
+      try {
+        const parsed = JSON.parse(await fs.readFile(marker, 'utf8')) as { ids?: unknown }
+        const ids = Array.isArray(parsed.ids) ? parsed.ids.filter((id): id is string => typeof id === 'string') : [...LEGACY_MARKER_IDS]
+        for (const id of ids) handled.add(id)
+      } catch (err) {
+        // Absent = first boot. Present but unreadable = legacy semantics.
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') for (const id of LEGACY_MARKER_IDS) handled.add(id)
+      }
     }
     const before = handled.size
     for (const entry of DEFAULT_INSTALLED_BUNDLED) {
       if (handled.has(entry.id)) continue
-      if (this.store.get(entry.id)) {
+      if (this.store.getDesired().plugins[entry.id] || this.store.get(entry.id)) {
         handled.add(entry.id)
         continue
       }
@@ -316,6 +596,8 @@ export class AppPluginManager implements AppPluginBroadcaster {
       }
     }
     if (handled.size === before) return
+    await this.store.setDefaultsHandled([...handled])
+    // Mirror for an older host during a rolling upgrade; desired.defaultsHandled is authoritative.
     try {
       await fs.mkdir(resolvePath(this.stateDir, 'app-plugins'), { recursive: true })
       await fs.writeFile(marker, `${JSON.stringify({ at: Date.now(), ids: [...handled].sort() })}\n`, 'utf8')
@@ -377,28 +659,28 @@ export class AppPluginManager implements AppPluginBroadcaster {
       if (!manifestChanged && record.runtimeState === 'incompatible' && record.lastError === msg) return record
       return this.transition({ ...record, manifest, manifestHash: hash, source: { ...record.source, path: dir } }, 'incompatible', msg)
     }
-    // Compatible. Clear incompatible/corrupted if previously set; otherwise
-    // only mutate if the manifest actually changed.
-    const wasBad = record.runtimeState === 'incompatible' || record.runtimeState === 'corrupted'
-    if (!manifestChanged && !pathChanged && !wasBad) return record
-
-    // If the manifest changed (e.g. a marketplace `gitPull` pulled a new
-    // version), diff permissions: an escalation → permission-required so the
-    // plugin doesn't (re-)activate with new code that needs capabilities the
-    // user hasn't consented to. Checked regardless of `enabled` — a disabled
-    // plugin that absorbed an escalated manifest during refresh must still
-    // gate enable() on re-consent (canTransition disabled→permission-required
-    // is legal). Mirrors the install update path.
-    if (manifestChanged) {
-      const diff = diffPermissions(record.grantedPermissions, validation.permissions)
-      if (diff.isEscalation) {
-        return this.transition(
-          { ...record, manifest, manifestHash: hash, source: { ...record.source, path: dir } },
-          'permission-required',
-          'new version requires additional permissions',
-        )
-      }
+    // Compatible. Always re-check the grant against the manifest: a record
+    // can carry ungranted permissions after migration, a hand edit, or a
+    // manifest change pulled through a marketplace refresh. An escalation →
+    // permission-required (even while disabled, so enable() stays gated);
+    // a grant that now covers the manifest clears the gate.
+    const escalation = diffPermissions(record.grantedPermissions, validation.permissions)
+    if (escalation.isEscalation) {
+      const msg = 'new version requires additional permissions'
+      if (record.runtimeState === 'permission-required' && record.lastError === msg) return record
+      return this.transition(
+        { ...record, manifest, manifestHash: hash, source: { ...record.source, path: dir } },
+        'permission-required',
+        msg,
+      )
     }
+    // Compatible and consented. Clear incompatible/corrupted/permission-
+    // required if previously set; otherwise only mutate if the manifest or
+    // path actually changed.
+    const wasBad = record.runtimeState === 'incompatible'
+      || record.runtimeState === 'corrupted'
+      || record.runtimeState === 'permission-required'
+    if (!manifestChanged && !pathChanged && !wasBad) return record
     return this.transition(
       { ...record, manifest, manifestHash: hash, source: { ...record.source, path: dir } },
       record.enabled ? 'inactive' : 'disabled',
@@ -543,7 +825,6 @@ export class AppPluginManager implements AppPluginBroadcaster {
       })
       this.store.upsert(refreshed)
       await this.store.flush()
-      await this.commitStorePointer(manifest.id, manifest.version, landed.mode)
       this.maybeRegisterContributions(refreshed)
       this.refreshSnapshot()
       this.broadcastChanged(refreshed)
@@ -567,28 +848,28 @@ export class AppPluginManager implements AppPluginBroadcaster {
         : base
       this.store.upsert(record)
       await this.store.flush()
-      await this.commitStorePointer(manifest.id, manifest.version, landed.mode)
       this.maybeRegisterContributions(record)
       this.refreshSnapshot()
       this.broadcastChanged(record)
       return { id: manifest.id, version: manifest.version, permissionRequired: diff.isEscalation }
     }
 
-    // Fresh install: consent is captured by the install call (the UI shows
-    // the declared permissions before POSTing). grantedPermissions = declared.
+    // Fresh install in THIS host's registry. If the other host already made
+    // the plugin desired, preserve its enabled/consent intent instead of
+    // resetting the shared document; only this host's materialization is new.
+    const desired = this.store.getDesired().plugins[manifest.id]
     const record: AppPluginRecord = {
       id: manifest.id,
       installedVersion: manifest.version,
-      enabled: false,
+      enabled: desired?.enabled ?? false,
       source: sourceAt(Date.now()),
       manifestHash: hash,
       manifest,
-      grantedPermissions: validation.permissions,
-      runtimeState: 'disabled',
+      grantedPermissions: desired?.grantedPermissions ?? validation.permissions,
+      runtimeState: desired?.enabled ? 'inactive' : 'disabled',
     }
     this.store.upsert(record)
     await this.store.flush()
-    await this.commitStorePointer(manifest.id, manifest.version, landed.mode)
     this.refreshSnapshot()
     this.broadcastChanged(record)
     log.info(`installed ${manifest.id}@${manifest.version} from ${dir} (${landed.mode})`)
@@ -614,18 +895,6 @@ export class AppPluginManager implements AppPluginBroadcaster {
       const msg = (err as Error).message
       const status = msg.includes('changed since') ? 409 : 400
       throw new HttpError(status, `could not copy the plugin into the store: ${msg}`)
-    }
-  }
-
-  /** Flip the store's active pointer after the registry write succeeded. The
-   *  pointer is the store's own truth; the registry mirrors it, so a later
-   *  boot can detect a divergence instead of guessing. */
-  private async commitStorePointer(id: string, version: string, mode: PluginSourceMode): Promise<void> {
-    if (mode !== 'store') return
-    try {
-      await this.pluginStore.setActive(id, version)
-    } catch (err) {
-      log.warn(`[${id}] could not update the store pointer: ${(err as Error).message}`)
     }
   }
 
@@ -667,7 +936,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     const record = this.requireRecord(id)
     const r = await this.revalidateRecord(record)
     if (r !== record) {
-      this.store.upsert(r)
+      this.store.upsertHost(r)
       await this.store.flush()
       this.maybeRegisterContributions(r)
     }
@@ -688,7 +957,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     // Re-validate before flipping on — the dir may have changed since install.
     const revalidated = await this.revalidateRecord(record)
     if (revalidated.runtimeState === 'incompatible' || revalidated.runtimeState === 'corrupted') {
-      this.store.upsert(revalidated)
+      this.store.upsertHost(revalidated)
       await this.store.flush()
       this.refreshSnapshot()
       this.broadcastChanged(revalidated)
@@ -739,21 +1008,16 @@ export class AppPluginManager implements AppPluginBroadcaster {
 
   async uninstall(id: string, opts: { deleteData?: boolean } = {}): Promise<void> {
     this.guardEnabled()
-    const record = this.requireRecord(id)
+    this.requireRecord(id)
     this.cancelPluginCommands(id, 'disabled')
     await this.pmV2.kill(id).catch((err) => log.warn(`[${id}] kill v2: ${(err as Error).message}`))
     this.contributions.unregister(id)
     this.bus.clearPluginEvents(id)
     this.store.remove(id)
     await this.store.flush()
-    // Drop the store copies too, or reconsidering the plugin later would find
-    // stale versions (and they would linger on disk forever). Only for a
-    // managed copy: a dev link / legacy record points at the author's own dir.
-    if (record.source.mode === 'store') {
-      await this.pluginStore.removePlugin(id).catch((err) =>
-        log.warn(`[${id}] could not delete stored files: ${(err as Error).message}`),
-      )
-    }
+    // Shared artifacts are immutable and may be the active version on the
+    // other host; uninstall drops this host's pointer only. GC removes
+    // unreferenced versions later.
     if (opts.deleteData) {
       await this.deletePluginData(id).catch((err) => log.warn(`failed to delete data for ${id}: ${(err as Error).message}`))
     }
@@ -954,14 +1218,19 @@ export class AppPluginManager implements AppPluginBroadcaster {
     // the registry file is hand-editable, and consent should only ever
     // honour well-formed permissions the host recognises.
     const { permissions } = normalisePermissions(granted)
-    // Only clear `permission-required` → `inactive` when the plugin is
-    // actually enabled. A disabled/corrupted plugin keeps its runtime state;
-    // flipping it to `inactive` while `enabled:false` would be inconsistent
-    // (isEnabledState('inactive') is true). Permission grants still persist
-    // for the next enable attempt.
+    // Clear the consent gate once the new grant covers the manifest. A
+    // disabled plugin goes to `disabled` (not `inactive`, which would imply
+    // enabled); this also clears the shared `pendingConsent` derived from the
+    // record, so the other host stops showing the prompt.
+    const declared = this.declaredPermissions(record)
+    const stillEscalated = diffPermissions(permissions, declared).isEscalation
     const next =
-      record.enabled && record.runtimeState === 'permission-required'
-        ? this.transition({ ...record, grantedPermissions: permissions }, 'inactive', undefined)
+      record.runtimeState === 'permission-required' && !stillEscalated
+        ? this.transition(
+            { ...record, grantedPermissions: permissions },
+            record.enabled ? 'inactive' : 'disabled',
+            undefined,
+          )
         : { ...record, grantedPermissions: permissions }
     this.store.upsert(next)
     await this.store.flush()
@@ -1055,6 +1324,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
 
   private guardEnabled(): void {
     if (this.disabled) throw new HttpError(503, 'app plugins are disabled (--disable-app-plugins)')
+    if (this.store.desiredCorrupt()) throw new HttpError(503, 'app plugin desired state is corrupt')
   }
 
   /** The runtime-state gate shared by commands and mention calls: the plugin

@@ -88,62 +88,64 @@ describe('plugin store', () => {
     expect(staged.files).not.toContain('src/linked.md')
   })
 
-  it('keeps several versions and refuses to remove the active one', async () => {
+  it('keeps several published versions and removes only the requested one', async () => {
     const src = buildSource(root)
-    await store.stage({ id: 'com.example.demo', version: '1.0.0', sourceDir: src })
+    const first = await store.stage({ id: 'com.example.demo', version: '1.0.0', sourceDir: src })
     await store.stage({ id: 'com.example.demo', version: '1.1.0', sourceDir: src })
-    await store.setActive('com.example.demo', '1.1.0')
-
-    expect(await store.getActive('com.example.demo')).toBe('1.1.0')
     expect(await store.listVersions('com.example.demo')).toEqual(['1.1.0', '1.0.0'])
-    expect(await store.activeDir('com.example.demo')).toBe(join(store.root, 'com.example.demo', '1.1.0'))
-
-    // Rollback is a pointer flip, not a reinstall: both dirs are still there.
-    await store.setActive('com.example.demo', '1.0.0')
-    expect(await store.listVersions('com.example.demo')).toEqual(['1.1.0', '1.0.0'])
-    await expect(store.removeVersion('com.example.demo', '1.0.0')).rejects.toThrow(/active/)
-    await store.removeVersion('com.example.demo', '1.1.0')
-    expect(await store.listVersions('com.example.demo')).toEqual(['1.0.0'])
+    expect(await store.hasVersion('com.example.demo', '1.0.0')).toBe(true)
+    expect(first.dir).toBe(join(store.root, 'com.example.demo', '1.0.0'))
+    await store.removeVersion('com.example.demo', '1.0.0')
+    expect(await store.listVersions('com.example.demo')).toEqual(['1.1.0'])
   })
 
-  it('replaces an existing version without leaving temp dirs behind', async () => {
+  it('reuses a published version instead of replacing it', async () => {
     const src = buildSource(root)
-    await store.stage({ id: 'com.example.demo', version: '1.0.0', sourceDir: src })
+    const first = await store.stage({ id: 'com.example.demo', version: '1.0.0', sourceDir: src })
     writeFileSync(join(src, 'dist', 'service.mjs'), 'export const activate = () => { /* v2 */ }\n')
-    const staged = await store.stage({ id: 'com.example.demo', version: '1.0.0', sourceDir: src })
-    expect(readFileSync(join(staged.dir, 'dist', 'service.mjs'), 'utf8')).toContain('v2')
-    const entries = readdirSync(join(store.root, 'com.example.demo'))
-    expect(entries).toEqual(['1.0.0'])
+    const again = await store.stage({ id: 'com.example.demo', version: '1.0.0', sourceDir: src })
+    expect(again.dir).toBe(first.dir)
+    // Immutable: the already-published content wins over a changed source.
+    expect(readFileSync(join(again.dir, 'dist', 'service.mjs'), 'utf8')).not.toContain('v2')
+    expect(readdirSync(join(store.root, 'com.example.demo'))).toEqual(['1.0.0'])
   })
 
-  it('aborts on a manifest that changed since validation, keeping the old copy', async () => {
+  it('refuses a different manifest hash for an already-published version', async () => {
     const src = buildSource(root)
     const manifestRaw = readFileSync(join(src, 'crw-plugin.json'), 'utf8')
     const hash = createHash('sha256').update(manifestRaw).digest('hex')
     const first = await store.stage({ id: 'com.example.demo', version: '1.0.0', sourceDir: src, expectManifestHash: hash })
     expect(first.bytes).toBeGreaterThan(0)
 
-    // The integration's job is to pass the hash it validated; this proves the
-    // store refuses to swap when the source moved under it.
     writeFileSync(join(src, 'crw-plugin.json'), JSON.stringify({ manifestVersion: 2, id: 'com.example.demo', version: '1.0.0', permissions: ['ai.request'] }))
+    const changedHash = createHash('sha256').update(readFileSync(join(src, 'crw-plugin.json'))).digest('hex')
     await expect(
-      store.stage({ id: 'com.example.demo', version: '1.0.0', sourceDir: src, expectManifestHash: hash }),
-    ).rejects.toThrow(/changed since it was validated/)
-    // The previously staged copy is untouched and no temp dirs remain.
+      store.stage({ id: 'com.example.demo', version: '1.0.0', sourceDir: src, expectManifestHash: changedHash }),
+    ).rejects.toThrow(/already published with different content/)
+    // The previously published copy is untouched and no temp dirs remain.
     expect(readFileSync(join(first.dir, 'crw-plugin.json'), 'utf8')).toBe(manifestRaw)
     expect(readdirSync(join(store.root, 'com.example.demo'))).toEqual(['1.0.0'])
   })
 
-  it('persists the active pointer across instances', async () => {
+  it('shares one published artifact across instances', async () => {
     const src = buildSource(root)
-    await store.stage({ id: 'com.example.demo', version: '1.0.0', sourceDir: src })
-    await store.setActive('com.example.demo', '1.0.0')
+    const manifestRaw = readFileSync(join(src, 'crw-plugin.json'), 'utf8')
+    const hash = createHash('sha256').update(manifestRaw).digest('hex')
+    const first = await store.stage({ id: 'com.example.demo', version: '1.0.0', sourceDir: src })
     const reopened = new PluginStore(root)
-    expect(await reopened.getActive('com.example.demo')).toBe('1.0.0')
+    const second = await reopened.stage({ id: 'com.example.demo', version: '1.0.0', sourceDir: src, expectManifestHash: hash })
+    expect(second.dir).toBe(first.dir)
+    expect(await reopened.listVersions('com.example.demo')).toEqual(['1.0.0'])
   })
 
-  it('rejects an active version that was never staged', async () => {
-    await expect(store.setActive('com.example.demo', '9.9.9')).rejects.toThrow(/no version 9\.9\.9/)
+  it('serializes concurrent publishes of the same version', async () => {
+    const src = buildSource(root)
+    const results = await Promise.all([
+      store.stage({ id: 'com.example.demo', version: '1.0.0', sourceDir: src }),
+      new PluginStore(root).stage({ id: 'com.example.demo', version: '1.0.0', sourceDir: src }),
+    ])
+    expect(results[0].dir).toBe(results[1].dir)
+    expect(await store.listVersions('com.example.demo')).toEqual(['1.0.0'])
   })
 
   it('fails a source without a manifest and leaves nothing behind', async () => {
