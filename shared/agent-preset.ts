@@ -64,6 +64,33 @@ export interface AgentPresetDiagnostic {
   column?: number
 }
 
+export type AgentPresetSource = 'builtin' | 'custom'
+
+/** Catalog-card DTO returned by GET /api/presets. */
+export interface PresetSummary {
+  name: string
+  description: string
+  enabled: boolean
+  source: AgentPresetSource
+  diagnostics: AgentPresetDiagnostic[]
+}
+
+/** Session-create option fragment derived from a preset's composition. */
+export interface ResolvedPresetSession {
+  enabledPlugins?: string[]
+  enabledMcpServers?: string[]
+  firstPartyTools?: Record<string, boolean>
+  thinking?: unknown
+}
+
+/** Wire DTO returned by GET /api/presets/:name/resolved. */
+export interface ResolvedPreset {
+  name: string
+  definition: StoredAgentDefinition
+  session: ResolvedPresetSession
+  diagnostics: AgentPresetDiagnostic[]
+}
+
 /** Agent fields a child may override wholesale. `name`, `enabled` and
  *  `composition` merge on their own terms; `version` is not an agent field. */
 const AGENT_FIELD_KEYS = [

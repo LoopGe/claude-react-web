@@ -3,28 +3,18 @@
 // reads the live tool-server, plugin or MCP registries itself.
 
 import { compileAgentPreset } from '../shared/agent-preset.js'
-import type { AgentPresetDiagnostic, AgentPresetSelection } from '../shared/agent-preset.js'
-import type { StoredAgentDefinition } from '../shared/agent-definitions.js'
+import type {
+  AgentPresetDiagnostic,
+  AgentPresetSelection,
+  ResolvedPreset,
+  ResolvedPresetSession,
+} from '../shared/agent-preset.js'
 import type { PresetStore } from './preset-store.js'
 
 export interface PresetCatalogPorts {
   selectionTokens(): string[]
   toolServerNames(): string[]
   mcpServerNames(): string[]
-}
-
-export interface ResolvedPresetSession {
-  enabledPlugins?: string[]
-  enabledMcpServers?: string[]
-  firstPartyTools?: Record<string, boolean>
-  thinking?: unknown
-}
-
-export interface ResolvedPreset {
-  name: string
-  definition: StoredAgentDefinition
-  session: ResolvedPresetSession
-  diagnostics: AgentPresetDiagnostic[]
 }
 
 export type PresetResolution =

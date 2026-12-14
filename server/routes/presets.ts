@@ -6,20 +6,12 @@
 // publish the existing `settings-changed('agents')` frame.
 
 import { Hono } from 'hono'
-import type { AgentPresetDiagnostic } from '../../shared/agent-preset.js'
+import type { AgentPresetDiagnostic, PresetSummary } from '../../shared/agent-preset.js'
 import { parseAgentPresetYaml } from '../../shared/agent-preset.js'
 import { HttpError, createErrorHandler } from '../errors.js'
 import type { PresetResolver } from '../preset-resolver.js'
 import type { PresetStore, StoredAgentPreset } from '../preset-store.js'
 import { safeJson } from './index.js'
-
-export interface PresetSummary {
-  name: string
-  description: string
-  enabled: boolean
-  source: StoredAgentPreset['source']
-  diagnostics: AgentPresetDiagnostic[]
-}
 
 function summarize(record: StoredAgentPreset): PresetSummary {
   return {

@@ -4,7 +4,7 @@ import {
   AgentPresetsSection,
   type AgentPresetsSectionProps,
 } from './AgentPresetsSection'
-import type { PresetSummary } from '../../hooks/usePresets'
+import type { PresetSummary } from '../../../shared/agent-preset'
 import { api } from '../../hooks/useApi'
 
 vi.mock('../../hooks/useApi', () => ({ api: { get: vi.fn(), put: vi.fn() } }))

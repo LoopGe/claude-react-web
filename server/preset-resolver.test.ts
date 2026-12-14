@@ -3,10 +3,10 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseAgentPresetYaml } from '../shared/agent-preset.js'
-import type { AgentPresetDiagnostic } from '../shared/agent-preset.js'
+import type { AgentPresetDiagnostic, ResolvedPreset } from '../shared/agent-preset.js'
 import { PresetStore } from './preset-store.js'
 import { createPresetResolver } from './preset-resolver.js'
-import type { PresetResolution, ResolvedPreset } from './preset-resolver.js'
+import type { PresetResolution } from './preset-resolver.js'
 
 const base = `version: 1
 name: reviewer

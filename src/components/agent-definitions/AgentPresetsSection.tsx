@@ -7,7 +7,8 @@
 // POST route accepts.
 
 import { useState } from 'react'
-import type { CreateMinimalPresetInput, PresetSummary } from '../../hooks/usePresets'
+import type { CreateMinimalPresetInput } from '../../hooks/usePresets'
+import type { PresetSummary } from '../../../shared/agent-preset'
 import { useT } from '../../i18n/useT'
 import { formatError } from '../../utils/format-error'
 import { AgentPresetEditor } from './AgentPresetEditor'

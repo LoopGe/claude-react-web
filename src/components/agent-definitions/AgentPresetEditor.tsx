@@ -7,27 +7,15 @@
 // called out instead of silently shown as if they were applied.
 
 import { useEffect, useState, type ReactNode } from 'react'
-import type { AgentPresetDiagnostic } from '../../../shared/agent-preset'
-import type { AgentMcpServerSpec, StoredAgentDefinition } from '../../../shared/agent-definitions'
+import type {
+  AgentPresetDiagnostic,
+  PresetSummary,
+  ResolvedPreset,
+} from '../../../shared/agent-preset'
+import type { AgentMcpServerSpec } from '../../../shared/agent-definitions'
 import { api } from '../../hooks/useApi'
-import type { PresetSummary } from '../../hooks/usePresets'
 import { useT, type TFunction } from '../../i18n/useT'
 import { formatError } from '../../utils/format-error'
-
-/** Client mirror of the resolver's `ResolvedPreset` (server/preset-resolver.ts). */
-export interface ResolvedPresetSession {
-  enabledPlugins?: string[]
-  enabledMcpServers?: string[]
-  firstPartyTools?: Record<string, boolean>
-  thinking?: unknown
-}
-
-export interface ResolvedPreset {
-  name: string
-  definition: StoredAgentDefinition
-  session: ResolvedPresetSession
-  diagnostics: AgentPresetDiagnostic[]
-}
 
 export interface AgentPresetEditorProps {
   name: string

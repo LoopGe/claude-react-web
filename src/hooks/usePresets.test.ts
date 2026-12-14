@@ -23,7 +23,8 @@ vi.mock('../utils/settings-sync', () => ({
   subscribeSettingsChanged: mocks.subscribe,
 }))
 
-import { usePresets, type PresetSummary } from './usePresets'
+import { usePresets } from './usePresets'
+import type { PresetSummary } from '../../shared/agent-preset'
 
 afterEach(() => cleanup())
 

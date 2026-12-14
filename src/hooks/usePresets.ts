@@ -5,20 +5,10 @@
 // displays (this tab, the new-session picker) refetch on their own.
 
 import { useCallback, useEffect, useState } from 'react'
-import type { AgentPresetDiagnostic } from '../../shared/agent-preset'
+import type { PresetSummary } from '../../shared/agent-preset'
 import { formatError } from '../utils/format-error'
 import { subscribeSettingsChanged } from '../utils/settings-sync'
 import { api } from './useApi'
-
-/** Mirror of the route's `PresetSummary` DTO. Broken records are listed too so
- *  the editor can repair them; their diagnostics render in the card. */
-export interface PresetSummary {
-  name: string
-  description: string
-  enabled: boolean
-  source: 'builtin' | 'custom'
-  diagnostics: AgentPresetDiagnostic[]
-}
 
 export interface CreateMinimalPresetInput {
   name: string
