@@ -146,7 +146,8 @@ export class PresetStore implements AgentStoreReadSurface {
   private readonly builtinYaml: readonly string[]
   /** Valid winners by preset name (custom beats built-in). */
   private active = new Map<string, StoredAgentPreset>()
-  /** Broken/duplicate files, listable but excluded from the read surface. */
+  /** Broken/duplicate files and shadowed built-ins, listable but excluded from
+   *  the read surface. */
   private inactive: StoredAgentPreset[] = []
   /** First inactive record per name, so a broken file stays addressable. */
   private inactiveByName = new Map<string, StoredAgentPreset>()
@@ -240,10 +241,13 @@ export class PresetStore implements AgentStoreReadSurface {
       if (existing.source === 'builtin') {
         existing.diagnostics.push({
           path: 'name',
-          message: `built-in preset "${name}" is shadowed by custom preset ${record.path ?? 'file'}`,
+          message: `shadowed by custom preset "${name}"`,
           severity: 'warning',
         })
         log.warn(`built-in preset "${name}" is shadowed by ${record.path ?? 'a custom preset'}`)
+        // Keep the shadowed built-in listable (with its warning) while the
+        // custom record stays the active winner.
+        retainInactive(existing)
         active.set(name, record)
         continue
       }

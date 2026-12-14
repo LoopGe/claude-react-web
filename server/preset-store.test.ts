@@ -35,7 +35,44 @@ describe('PresetStore read path', () => {
     writePreset(dir, 'shadow.yml', `version: 1\nname: builtin-review\nenabled: true\ndescription: Custom\nprompt: Custom prompt\n`)
     await store.load()
     expect(store.get('builtin-review')?.description).toBe('Custom')
-    expect(store.listPresets().find((p) => p.doc.name === 'builtin-review')?.source).toBe('custom')
+    const records = store.listPresets().filter((p) => p.doc.name === 'builtin-review')
+    expect(records.map((p) => p.source).sort()).toEqual(['builtin', 'custom'])
+    const shadowedBuiltin = records.find((p) => p.source === 'builtin')
+    expect(shadowedBuiltin?.path).toBeNull()
+    expect(shadowedBuiltin?.diagnostics).toContainEqual(
+      expect.objectContaining({
+        severity: 'warning',
+        message: expect.stringContaining('shadowed by custom preset'),
+      }),
+    )
+    expect(store.getEnabledDefinitions()['builtin-review']?.description).toBe('Custom')
+  })
+
+  it('reports a missing extends target and excludes the preset from the read surface', async () => {
+    const { dir, store } = makeStore()
+    writePreset(dir, 'orphan.yml', `version: 1\nname: orphan\nenabled: true\ndescription: O\nprompt: P\ncomposition:\n  extends: nowhere\n`)
+    await store.load()
+    const resolved = store.resolveDoc('orphan')
+    expect(resolved?.diagnostics.some((d) => d.severity === 'error' && d.message.includes('nowhere'))).toBe(true)
+    expect(store.get('orphan')).toBeUndefined()
+  })
+
+  it('rejects an extends chain deeper than the supported limit', async () => {
+    const { dir, store } = makeStore()
+    for (let i = 0; i < 10; i++) {
+      const parent = i < 9 ? `composition:\n  extends: depth-${i + 1}\n` : ''
+      writePreset(
+        dir,
+        `depth-${i}.yml`,
+        `version: 1\nname: depth-${i}\nenabled: true\ndescription: D${i}\nprompt: P\n${parent}`,
+      )
+    }
+    await store.load()
+    const resolved = store.resolveDoc('depth-0')
+    expect(
+      resolved?.diagnostics.some((d) => d.severity === 'error' && d.message.includes('exceeds 8 levels')),
+    ).toBe(true)
+    expect(store.get('depth-0')).toBeUndefined()
   })
 
   it('excludes broken files from the read surface but keeps diagnostics', async () => {
