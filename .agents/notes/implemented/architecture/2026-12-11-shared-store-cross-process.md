@@ -76,7 +76,8 @@ with HTTP 409 rather than silently overwriting the other host.
   [cross-host session index sync](2026-12-11-cross-host-session-index-sync.md);
   MCP/snippets/agents/uploads/config panels now refresh through the
   [settings-change hub](2026-12-11-cross-host-settings-refresh.md); UI state
-  and app-plugin panels still need a reload.
+  merges through its own [op/tombstone document](2026-12-11-ui-state-cross-host-merge.md)
+  and refetches through the same channel. App-plugin panels still need a reload.
 
 ## Alternatives considered
 
@@ -89,10 +90,10 @@ that preserves the other host's entries.
 write base; duplicating the base/merge bookkeeping four times invites drift.
 The base hook keeps one implementation; only the conflict rule is overridable.
 
-**Merge UI state and app plugins too.** UI state has no per-entry identity
-for deletions, and plugin runtime state is host-scoped. Forcing a generic
-merge would trade a visible lost update for an invisible resurrection or a
-manager state mismatch.
+**Merge UI state and app plugins too.** UI state now has its own op/tombstone
+merge (a single ordered document does not fit the keyed base). Plugin runtime
+state is host-scoped; forcing a generic merge there would trade a visible lost
+update for a manager state mismatch.
 
 **Lock config instead of merging fields.** `config.json` writers already
 merge individual fields into the parsed document; the missing piece was
@@ -109,12 +110,14 @@ format. A 409 on a wedged holder is explicit and retryable.
   negligible next to the previous data-loss mode.
 - A config write that cannot acquire the lock within ~2 s returns 409. The
   client can retry; the alternative was silently losing the other edit.
-- UI state and app-plugin registries remain last-writer across hosts. Editing
-  them from two hosts at the same instant is still a known limitation.
+- App-plugin registries remain last-writer across hosts. UI state now merges
+  through its own op/tombstone document; editing plugin state from two hosts
+  at the same instant is still a known limitation.
 - The merge adopts remote entries into the server map, not into an already
-  connected client; a reload is required for the sidebar to show the other
-  host's new MCP/snippet/etc. list. The resume picker is unaffected because
-  it reads the shared log tree.
+  connected client. Open MCP/snippet/agent/upload/config panels and UI-state
+  groups/orders now refetch through `settings-changed`; only app-plugin
+  registries still need a reload. The resume picker is unaffected because it
+  reads the shared log tree.
 - Older builds do not take these locks or merge; both hosts must run this
   version for the guarantee.
 

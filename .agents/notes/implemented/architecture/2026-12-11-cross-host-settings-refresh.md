@@ -18,7 +18,7 @@ consumer at all.
 ### Settings change hub
 
 `server/settings-change-hub.ts` is a host-wide, in-process pub/sub for a
-`SettingsStoreKind` (`config | mcp | snippets | agents | uploads`). The frame
+`SettingsStoreKind` (`config | mcp | snippets | agents | uploads | ui-state`). The frame
 bridge subscribes per `SessionConnection` and forwards every notification as a
 payload-free `settings-changed` frame; a closed connection detaches.
 
@@ -30,7 +30,8 @@ payload-free `settings-changed` frame; a closed connection detaches.
   snippet, agent-definition and upload stores; any non-empty diff publishes
   that store's tag;
 - stats `config.json` (`mtimeMs:size`); a revision change reloads the live
-  config with `loadConfig(stateDir)` and publishes `config`.
+  config with `loadConfig(stateDir)` and publishes `config`;
+- runs `uiStateStore.syncFromDisk()`; a changed view publishes `ui-state`.
 
 The four stores now opt into `tracksRemoteChanges`, so a local flush that
 merges the other host's rows queues the diff for the poller instead of losing
@@ -48,6 +49,8 @@ screens; the poller deliberately does not write the file.
 - The open panels refetch their own store: GlobalSettingsModal's MCP list,
   `useComposerSnippets`, `useAgentDefinitions` and `useUploads` (only while
   the uploads dialog is open).
+- `useUiState` subscribes to `ui-state`, refetches the canonical snapshot and
+  replays any op batch that was not acknowledged yet.
 - No global React state is mutated by the notification, so unrelated screens
   do not re-render.
 
@@ -66,23 +69,24 @@ smaller and reuses the validated read path.
 snippets, agents, uploads and config in every open tab; per-store tags keep
 the work bounded.
 
-**Refresh UI state and app-plugin registries too.** UI state is a single
-document whose merge needs a deletion/tombstone contract (deferred in the
-shared-store note); app-plugin records carry host-scoped runtime state. Their
-files are not published by this hub.
+**Refresh app-plugin registries too.** UI state now has its own op/tombstone
+merge and only needs a tag plus a snapshot refetch (see the
+[UI-state merge](2026-12-11-ui-state-cross-host-merge.md) note); app-plugin
+records carry host-scoped runtime state, so they are not published by this hub.
 
 ## Consequences
 
-- MCP servers, snippets, agent definitions, uploads and config changed on
-  either host are reflected in an already-open panel within ~2 s.
+- MCP servers, snippets, agent definitions, uploads, config and UI-state
+  groups/orders changed on either host are reflected in an already-open panel
+  within ~2 s.
 - The frame is payload-free and idempotent; a missed notification only leaves
   a panel stale until its next mount (same as before, not a corruption).
 - Config is reloaded on a revision change from either host, including this
   host's own writes. The reload is idempotent; it may cause one extra
   `/config` fetch in the tab that made the edit.
-- The poller reads four small JSON files and stats one config file per host
-  every 2 s; writes remain debounced and locked.
-- UI state, app-plugin registries and other non-opted stores still require a
+- The poller reads five small JSON files (including `ui-state.json`) and stats
+  one config file per host every 2 s; writes remain debounced and locked.
+- App-plugin registries and other non-opted stores still require a
   reload/refetch; their cross-host merge remains deferred.
 - Older hosts still write the files but do not emit settings frames; a newer
   host still adopts the merge on its next poll (the panel refresh is lost).
@@ -99,5 +103,8 @@ files are not published by this hub.
   unsubscribes.
 - `src/hooks/useComposerSnippets.test.ts`: a snippets notification refetches
   the list.
+- `src/hooks/useUiState.test.ts` + `server/ui-state-merge.test.ts`: a
+  `ui-state` notification refetches and replays pending ops; the store merge
+  keeps the other host's groups/orders and honors deletion tombstones.
 - Existing store/session suites, `npm run typecheck`, `npm run build`,
   `npm run lint`, and `npm run verify:agent-notes`.

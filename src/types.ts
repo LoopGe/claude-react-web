@@ -6,6 +6,7 @@ import type { SessionInfoBase } from '../shared/session-info'
 import type { SupportedImageMediaType } from '../shared/image-media'
 import type { ImageAttachmentRef } from '../shared/image-attachment'
 import type { SessionHooksConfig } from '../shared/hooks'
+import type { UiStateGroup } from '../shared/ui-state'
 import {
   PERMISSION_PRESETS,
   type SdkAgentPermissionMode,
@@ -82,14 +83,7 @@ export interface ResumableSession {
  *  "ungrouped" and appear in a separate sidebar section. A group has no
  *  capacity limit and the main area shows ONE session at a time; order of
  *  sessionIds is the sidebar / tab order. */
-export interface SessionGroup {
-  id: string
-  name: string
-  sessionIds: string[]
-  /** The member shown when the group is activated — the one last viewed.
-   *  Absent or stale (not a member) means the first live member. */
-  activeSessionId?: string
-}
+export type SessionGroup = UiStateGroup
 
 /** Discriminated union for sidebar section rendering. */
 export type SidebarSection =

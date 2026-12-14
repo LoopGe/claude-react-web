@@ -1,45 +1,52 @@
-// UI state routes: read/write session groups, sidebar order, collapsed groups.
-// Persists to a single ui-state.json file on the server so the layout
-// survives browser switches and device changes.
+// UI state routes: read/apply explicit operations for session groups,
+// group/sidebar order and collapsed groups. The store turns the op list into
+// a revisioned document merged across the web and desktop hosts; see
+// shared/ui-state.ts and server/ui-state-store.ts.
 
 import { Hono } from 'hono'
-import type { UiStateStore, UiState } from '../ui-state-store.js'
+import type { UiStateStore } from '../ui-state-store.js'
+import { coerceUiState, coerceUiStateOp, type UiStateOp } from '../../shared/ui-state.js'
 import { HttpError } from '../errors.js'
 import { createErrorHandler } from '../errors.js'
 import { safeJson } from './index.js'
 import { createLogger } from '../log.js'
 
 const log = createLogger('ui-state')
+/** A single mutation batch never comes close to this; the cap only bounds a
+ *  malformed/hostile local request. */
+const MAX_OPS = 10_000
 
 export function buildUiStateRouter(store: UiStateStore): Hono {
   const app = new Hono()
   app.onError(createErrorHandler('[ui-state]'))
 
-  /** GET / — return the full ui-state snapshot. */
+  /** GET / — return the canonical snapshot. */
   app.get('/', (c) => {
     return c.json({ uiState: store.getState() })
   })
 
-  /** PUT / — merge a partial update. The client sends the full merged
-   *  { groups, sidebarOrder, collapsedGroups } object after every local
-   *  mutation (debounced on the frontend). We replace the entire state
-   *  rather than merging field-by-field because the client always has
-   *  the canonical view. */
+  /** PUT / — apply explicit operations. A full-document write cannot be
+   *  merged safely: an absent id is indistinguishable from "deleted" and
+   *  "never seen". The client therefore sends only what changed. */
   app.put('/', async (c) => {
-    const body = await safeJson<UiState>(c.req)
-    // Validate shape defensively
-    if (!Array.isArray(body.groups) || !Array.isArray(body.sidebarOrder)) {
-      throw new HttpError(400, 'invalid ui-state shape')
+    const body = await safeJson<{ ops?: unknown }>(c.req)
+    if (!Array.isArray(body.ops)) throw new HttpError(400, 'invalid ui-state ops')
+    if (body.ops.length > MAX_OPS) throw new HttpError(400, 'ui-state op batch too large')
+    const ops: UiStateOp[] = []
+    for (const raw of body.ops) {
+      const op = coerceUiStateOp(raw)
+      if (!op) throw new HttpError(400, 'invalid ui-state op')
+      ops.push(op)
     }
-    store.update(body)
+    store.applyOps(ops)
     return c.json({ uiState: store.getState() })
   })
 
   /** POST /import — one-time migration from legacy localStorage data.
    *  Only writes if ui-state.json does not already exist. */
   app.post('/import', async (c) => {
-    const body = await safeJson<UiState>(c.req)
-    const applied = await store.importFromLegacy(body)
+    const body = await safeJson<unknown>(c.req)
+    const applied = await store.importFromLegacy(coerceUiState(body))
     log.info(`import: applied=${applied}`)
     return c.json({ applied, uiState: store.getState() })
   })

@@ -135,7 +135,12 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   const snippets = await snippetStore.load()
   if (snippets.length) log.info(`loaded ${snippets.length} composer snippet(s) from ${stateDir}`)
 
-  const uiStateStore = new UiStateStore({ stateDir })
+  const uiStateStore = new UiStateStore({
+    stateDir,
+    // A flush merge can discard a stale local edit (e.g. a remote tombstone);
+    // tell the open tabs so they refetch the canonical layout.
+    onChange: () => settingsChangeHub.publish('ui-state'),
+  })
   await uiStateStore.load()
 
   const agentDefinitionStore = new AgentDefinitionStore({ stateDir })
@@ -190,6 +195,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
       await syncSharedStore(snippetStore, 'snippets')
       await syncSharedStore(agentDefinitionStore, 'agents')
       await syncSharedStore(uploadStore, 'uploads')
+      if (await uiStateStore.syncFromDisk()) settingsChangeHub.publish('ui-state')
 
       const revision = await configRevision(stateDir)
       if (revision !== lastConfigRevision) {
