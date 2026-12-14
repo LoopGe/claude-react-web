@@ -67,6 +67,7 @@ describe('AgentPresetsSection', () => {
     const card = cardOf('general')
     expect(within(card).queryByRole('button', { name: /edit/i })).toBeNull()
     expect(within(card).queryByRole('button', { name: /delete/i })).toBeNull()
+    expect(within(card).getByRole('button', { name: 'View' })).toBeTruthy()
     expect((within(card).getByRole('checkbox') as HTMLInputElement).disabled).toBe(true)
   })
 
@@ -82,6 +83,22 @@ describe('AgentPresetsSection', () => {
     })
     expect(screen.getByText('Needs attention')).toBeTruthy()
     expect(screen.getByText(/prompt: must be a non-empty string/)).toBeTruthy()
+  })
+
+  it('does not flag warning-only diagnostics as needing attention', () => {
+    renderSection({
+      presets: [
+        makePreset({
+          diagnostics: [
+            { path: 'name', message: 'shadowed by a custom preset', severity: 'warning' },
+          ],
+        }),
+      ],
+    })
+    expect(screen.queryByText('Needs attention')).toBeNull()
+    expect(document.querySelector('.settings-card-error')).toBeNull()
+    expect(screen.getByText('Warnings')).toBeTruthy()
+    expect(screen.getByText(/shadowed by a custom preset/)).toBeTruthy()
   })
 
   it('shows the list error', () => {

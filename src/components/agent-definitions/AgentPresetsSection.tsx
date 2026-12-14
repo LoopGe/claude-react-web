@@ -1,15 +1,16 @@
 // Settings "Agents" tab: the YAML preset catalog.
 //
 // Built-in presets are read-only (their toggle is disabled, no edit/delete);
-// custom presets expose the enabled switch, a minimal YAML editor (Task 9 adds
-// validation/preview on top) and delete. "New preset" creates from the minimal
-// name/description/prompt shape the POST route accepts.
+// custom presets expose the enabled switch, the YAML editor and delete. Both
+// sources can open the editor — built-in presets land in its read-only mode.
+// "New preset" creates from the minimal name/description/prompt shape the
+// POST route accepts.
 
-import { useEffect, useState } from 'react'
-import { api } from '../../hooks/useApi'
+import { useState } from 'react'
 import type { CreateMinimalPresetInput, PresetSummary } from '../../hooks/usePresets'
 import { useT } from '../../i18n/useT'
 import { formatError } from '../../utils/format-error'
+import { AgentPresetEditor } from './AgentPresetEditor'
 
 type View = { kind: 'list' } | { kind: 'create' } | { kind: 'edit'; name: string }
 
@@ -47,9 +48,11 @@ export function AgentPresetsSection({
   }
 
   if (view.kind === 'edit') {
+    const preset = presets.find((candidate) => candidate.name === view.name)
     return (
-      <PresetYamlEditor
+      <AgentPresetEditor
         name={view.name}
+        builtin={preset?.source === 'builtin'}
         onSaved={async () => {
           await refresh()
           setView({ kind: 'list' })
@@ -90,7 +93,10 @@ export function AgentPresetsSection({
 
           {presets.map((preset) => {
             const builtin = preset.source === 'builtin'
-            const broken = preset.diagnostics.length > 0
+            const hasErrors = preset.diagnostics.some(
+              (diagnostic) => diagnostic.severity === 'error',
+            )
+            const hasWarnings = !hasErrors && preset.diagnostics.length > 0
             return (
               <div key={preset.name} className="settings-card">
                 <div className="settings-card-head">
@@ -102,9 +108,14 @@ export function AgentPresetsSection({
                   <span className={builtin ? 'settings-card-badge built-in' : 'settings-card-badge'}>
                     {builtin ? t('panel.agents.builtin') : t('panel.agents.custom')}
                   </span>
-                  {broken && (
+                  {hasErrors && (
                     <span className="settings-card-badge warn">
                       {t('panel.agents.brokenBadge')}
+                    </span>
+                  )}
+                  {hasWarnings && (
+                    <span className="settings-card-badge">
+                      {t('panel.agents.warningsBadge')}
                     </span>
                   )}
                   <label>
@@ -116,7 +127,15 @@ export function AgentPresetsSection({
                       aria-label={t('panel.agents.enableAria', { name: preset.name })}
                     />
                   </label>
-                  {!builtin && (
+                  {builtin ? (
+                    <button
+                      className="btn btn-sm"
+                      disabled={disabled}
+                      onClick={() => setView({ kind: 'edit', name: preset.name })}
+                    >
+                      {t('panel.agents.view')}
+                    </button>
+                  ) : (
                     <>
                       <button
                         className="btn btn-sm"
@@ -135,8 +154,8 @@ export function AgentPresetsSection({
                     </>
                   )}
                 </div>
-                {broken && (
-                  <div className="settings-card-error">
+                {preset.diagnostics.length > 0 && (
+                  <div className={hasErrors ? 'settings-card-error' : 'settings-note'}>
                     <div>{t('panel.agents.diagnostic')}</div>
                     {preset.diagnostics.map((diagnostic, index) => (
                       <div key={`${diagnostic.path}:${index}`}>
@@ -235,95 +254,6 @@ function PresetCreateForm({
             onChange={(e) => setPrompt(e.target.value)}
           />
         </label>
-      </fieldset>
-    </div>
-  )
-}
-
-function PresetYamlEditor({
-  name,
-  onSaved,
-  onCancel,
-}: {
-  name: string
-  onSaved: () => void | Promise<void>
-  onCancel: () => void
-}) {
-  const t = useT('settingsPanel')
-  const [yaml, setYaml] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    void api
-      .get<{ yaml: string }>(`/presets/${encodeURIComponent(name)}`)
-      .then((r) => {
-        if (!cancelled) setYaml(r.yaml)
-      })
-      .catch((e) => {
-        if (!cancelled) {
-          setYaml('')
-          setError(t('panel.agents.loadYamlFailed', { error: formatError(e) }))
-        }
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [name, t])
-
-  const save = async () => {
-    if (yaml === null) return
-    setSaving(true)
-    setError(null)
-    try {
-      await api.put(`/presets/${encodeURIComponent(name)}`, { yaml })
-      await onSaved()
-    } catch (e) {
-      setError(t('panel.agents.saveYamlFailed', { error: formatError(e) }))
-      setSaving(false)
-    }
-  }
-
-  return (
-    <div
-      className="agent-def-form"
-      role="dialog"
-      aria-label={t('panel.agents.editTitle', { name })}
-    >
-      <div className="settings-section-head">
-        <h4>{t('panel.agents.editTitle', { name })}</h4>
-        <div className="settings-section-head-actions">
-          <button className="btn btn-sm" onClick={onCancel} disabled={saving}>
-            {t('action.cancel')}
-          </button>
-          <button
-            className="btn btn-sm btn-primary"
-            onClick={() => void save()}
-            disabled={saving || yaml === null}
-          >
-            {t('panel.agents.save')}
-          </button>
-        </div>
-      </div>
-
-      {error && <div className="settings-card-error">{error}</div>}
-
-      <fieldset className="settings-section">
-        <legend>{t('panel.agents.yamlEditor')}</legend>
-        {yaml === null ? (
-          <div className="settings-note">{t('panel.agents.loadingYaml')}</div>
-        ) : (
-          <label className="settings-field">
-            <span>{t('panel.agents.yamlEditor')}</span>
-            <textarea
-              rows={18}
-              spellCheck={false}
-              value={yaml}
-              onChange={(e) => setYaml(e.target.value)}
-            />
-          </label>
-        )}
       </fieldset>
     </div>
   )
