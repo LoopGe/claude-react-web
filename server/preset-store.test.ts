@@ -118,6 +118,30 @@ describe('PresetStore read path', () => {
     expect(defs['builtin-review']).not.toHaveProperty('enabled')
   })
 
+  it('keeps native-only hooks on get but strips them from the SDK payload', async () => {
+    const { dir, store } = makeStore()
+    writePreset(
+      dir,
+      'hooked.yml',
+      `version: 1
+name: hooked
+enabled: true
+description: H
+prompt: P
+hooks:
+  PreToolUse:
+    - matcher: Bash
+      hooks:
+        - type: command
+          command: echo hi
+`,
+    )
+    await store.load()
+    const hooks = { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo hi' }] }] }
+    expect(store.get('hooked')?.hooks).toEqual(hooks)
+    expect(store.getEnabledDefinitions().hooked).not.toHaveProperty('hooks')
+  })
+
   it('ships a read-only built-in with the default permission mode', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cw-preset-'))
     const store = new PresetStore({ stateDir: dir })

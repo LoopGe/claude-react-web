@@ -678,7 +678,14 @@ export class PresetStore implements AgentStoreReadSurface {
     const out: Record<string, Omit<StoredAgentDefinition, 'name' | 'enabled' | 'createdAt' | 'updatedAt'>> = {}
     for (const def of this.list()) {
       if (!def.enabled) continue
-      const { name: _name, enabled: _enabled, createdAt: _createdAt, updatedAt: _updatedAt, ...rest } = def
+      const {
+        name: _name,
+        enabled: _enabled,
+        createdAt: _createdAt,
+        updatedAt: _updatedAt,
+        hooks: _h,
+        ...rest
+      } = def
       out[def.name] = rest
     }
     return out
