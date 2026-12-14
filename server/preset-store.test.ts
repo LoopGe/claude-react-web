@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PresetStore } from './preset-store.js'
@@ -132,5 +133,83 @@ describe('PresetStore read path', () => {
     expect(store.get('builtin-review')?.description).toBe('Built in')
     expect(store.listPresets().filter((p) => p.doc.name === 'builtin-review')[0]?.source).toBe('builtin')
     expect(store.listPresets().find((p) => p.path?.endsWith('shadow-broken.yml'))?.diagnostics.length).toBeGreaterThan(0)
+  })
+})
+
+describe('PresetStore write path', () => {
+  it('creates a minimal preset file and is immediately readable', async () => {
+    const { dir, store } = makeStore()
+    await store.load()
+    const created = await store.createFromMinimal({ name: 'quick', description: 'Quick one' })
+    expect(created.doc.prompt).toContain('quick')
+    expect(existsSync(join(dir, 'presets'))).toBe(true)
+    expect(store.get('quick')?.description).toBe('Quick one')
+    expect(readFileSync(created.path!, 'utf8')).toContain('version: 1')
+  })
+
+  it('refuses to rename or overwrite a built-in', async () => {
+    const { store } = makeStore()
+    await store.load()
+    await expect(store.write('builtin-review', 'version: 1\nname: other\n')).rejects.toThrow()
+    await expect(store.remove('builtin-review')).rejects.toThrow()
+  })
+
+  it('rejects a save whose YAML name differs from the route name', async () => {
+    const { store } = makeStore()
+    await store.load()
+    await expect(store.write('quick', `version: 1\nname: other\nenabled: true\ndescription: D\nprompt: P\n`)).rejects.toThrow()
+  })
+
+  it('migrates legacy agent-definitions.json once and keeps a backup', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cw-preset-migrate-'))
+    const legacy = { name: 'legacy', enabled: true, description: 'Old', prompt: 'Old prompt', createdAt: 1, updatedAt: 1, tools: ['Read'] }
+    writeFileSync(join(dir, 'agent-definitions.json'), JSON.stringify([legacy]), 'utf8')
+    const store = new PresetStore({ stateDir: dir, builtins: [] })
+    await store.load()
+    expect(store.get('legacy')?.tools).toEqual(['Read'])
+    expect(existsSync(join(dir, 'agent-definitions.json.migrated'))).toBe(true)
+    expect(existsSync(join(dir, 'agent-definitions.json'))).toBe(false)
+
+    const second = new PresetStore({ stateDir: dir, builtins: [] })
+    await second.load()
+    expect(second.get('legacy')?.prompt).toBe('Old prompt')
+  })
+
+  it('keeps the legacy JSON in place when a migration write fails', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cw-preset-migrate-fail-'))
+    const legacy = { name: 'blocked', enabled: true, description: 'D', prompt: 'P', createdAt: 1, updatedAt: 1 }
+    writeFileSync(join(dir, 'agent-definitions.json'), JSON.stringify([legacy]), 'utf8')
+    // A directory at the deterministic target makes the final rename fail.
+    const hash = createHash('sha256').update('blocked').digest('hex').slice(0, 8)
+    mkdirSync(join(dir, 'presets', `blocked-${hash}.yml`), { recursive: true })
+    const store = new PresetStore({ stateDir: dir, builtins: [] })
+    await store.load()
+    expect(existsSync(join(dir, 'agent-definitions.json'))).toBe(true)
+    expect(existsSync(join(dir, 'agent-definitions.json.migrated'))).toBe(false)
+    expect(store.get('blocked')).toBeUndefined()
+  })
+
+  it('toggles enabled and keeps the preset name', async () => {
+    const { store } = makeStore()
+    await store.load()
+    const created = await store.createFromMinimal({ name: 'toggle-me', description: 'T' })
+    await store.setEnabled('toggle-me', false)
+    expect(store.get('toggle-me')?.enabled).toBe(false)
+    expect(store.getPreset('toggle-me')?.doc.name).toBe('toggle-me')
+    expect(readFileSync(created.path!, 'utf8')).toContain('enabled: false')
+    await expect(store.setEnabled('builtin-review', false)).rejects.toThrow()
+  })
+
+  it('updates an existing custom file in place instead of creating a second file', async () => {
+    const { dir, store } = makeStore()
+    writePreset(dir, 'hand-named.yml', `version: 1\nname: hand-named\nenabled: true\ndescription: Old\nprompt: Old prompt\n`)
+    await store.load()
+    const updated = await store.write(
+      'hand-named',
+      `version: 1\nname: hand-named\nenabled: true\ndescription: New\nprompt: New prompt\n`,
+    )
+    expect(updated.path).toBe(join(dir, 'presets', 'hand-named.yml'))
+    expect(updated.doc.description).toBe('New')
+    expect(store.listPresets().filter((p) => p.doc.name === 'hand-named')).toHaveLength(1)
   })
 })

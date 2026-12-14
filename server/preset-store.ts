@@ -1,10 +1,20 @@
-// Read-only YAML preset store.
+// YAML preset store.
 //
-// `<stateDir>/presets/*.yml|*.yaml` is the user-facing catalog; built-in
-// presets are shipped as YAML strings and parsed through the same path, so a
-// built-in and a user file cannot drift in validation. Each record keeps its
-// raw YAML (for the editor) and a best-effort document even when parsing
-// failed, so `listPresets()` can show broken files with their diagnostics.
+// `<stateDir>/presets/*.yml|*.yaml` is the user-facing catalog and the only
+// writable truth; built-in presets are shipped as YAML strings and parsed
+// through the same path, so a built-in and a user file cannot drift in
+// validation. Each record keeps its raw YAML (for the editor) and a
+// best-effort document even when parsing failed, so `listPresets()` can show
+// broken files with their diagnostics.
+//
+// Writes are immediate and atomic (`writeTextAtomic` under a cross-process
+// file lease). New files get a deterministic safe name derived from the preset
+// name; an update keeps the path a scanned custom file already has, so
+// hand-named files are repaired in place instead of duplicated.
+//
+// The one-shot legacy upgrade reads `agent-definitions.json`, writes each
+// valid entry as a YAML preset, and only then renames the JSON to
+// `.migrated` — a failed write leaves the JSON in place for the next boot.
 //
 // The store projects onto the native agent read surface: a valid preset is
 // compiled to `StoredAgentDefinition` (preset-only `composition` stripped by
@@ -21,11 +31,17 @@ import type { AgentPresetDiagnostic, AgentPresetDocument } from '../shared/agent
 import {
   AGENT_PRESET_VERSION,
   compileAgentPreset,
+  emptyComposition,
   mergeAgentPresets,
   parseAgentPresetYaml,
+  serializeAgentPreset,
+  validateAgentPresetDocument,
 } from '../shared/agent-preset.js'
 import type { AgentStoreReadSurface, StoredAgentDefinition } from '../shared/agent-definitions.js'
 import { DEFAULT_DIR_NAME } from '../shared/transcript-format.js'
+import { coerceStoredAgentDefinition } from './agent-definition-store.js'
+import { acquireFileWriteLease } from './file-lease.js'
+import { writeTextAtomic } from './json-file-store.js'
 import { createLogger } from './log.js'
 import { BUILTIN_PRESETS } from './preset-builtins.js'
 
@@ -70,6 +86,26 @@ function fileStem(fileName: string): string {
 
 function hashText(text: string): string {
   return createHash('sha256').update(text).digest('hex')
+}
+
+/** Deterministic file name for a store-created preset, so renaming a preset is
+ *  the only way to land in a different file. The hash suffix keeps names whose
+ *  sanitized prefixes collide apart. */
+function safeFileName(name: string): string {
+  const prefix = name.trim().replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 60)
+  return `${prefix}-${createHash('sha256').update(name).digest('hex').slice(0, 8)}.yml`
+}
+
+function assertWritableName(name: string): void {
+  if (name.includes('/') || name.includes('\n')) {
+    throw new Error(`preset name "${name}" cannot contain "/" or a newline`)
+  }
+}
+
+function describeDiagnostics(diagnostics: readonly AgentPresetDiagnostic[]): string {
+  return diagnostics
+    .map((diagnostic) => (diagnostic.path ? `${diagnostic.path}: ${diagnostic.message}` : diagnostic.message))
+    .join('; ')
 }
 
 function hasErrors(diagnostics: readonly AgentPresetDiagnostic[]): boolean {
@@ -143,6 +179,7 @@ function unreadableRecord(path: string, fallbackName: string, cause: unknown): S
 
 export class PresetStore implements AgentStoreReadSurface {
   private readonly dir: string
+  private readonly legacyFile: string
   private readonly builtinYaml: readonly string[]
   /** Valid winners by preset name (custom beats built-in). */
   private active = new Map<string, StoredAgentPreset>()
@@ -155,6 +192,7 @@ export class PresetStore implements AgentStoreReadSurface {
   constructor(opts: PresetStoreOptions = {}) {
     const stateDir = resolvePath(opts.stateDir ?? join(homedir(), DEFAULT_DIR_NAME))
     this.dir = join(stateDir, 'presets')
+    this.legacyFile = join(stateDir, 'agent-definitions.json')
     this.builtinYaml = opts.builtins ?? BUILTIN_PRESETS
   }
 
@@ -164,8 +202,24 @@ export class PresetStore implements AgentStoreReadSurface {
   }
 
   async load(): Promise<StoredAgentPreset[]> {
+    try {
+      await this.migrateLegacyDefinitions()
+    } catch (err) {
+      // Leave the JSON in place: the next boot retries the migration. Files
+      // written before the failure are valid presets, so the scan below still
+      // shows them.
+      log.error(
+        `legacy agent migration failed; ${this.legacyFile} is left in place: ${errorMessage(err)}`,
+      )
+    }
     await this.syncFromDisk()
     return this.listPresets()
+  }
+
+  /** Writes land on disk before their promise resolves, so the base store's
+   *  flush surface (bootstrap/shutdown) has nothing to drain. */
+  flush(): Promise<void> {
+    return Promise.resolve()
   }
 
   /** Re-scan built-ins and `<presetsDir>/*.yml|*.yaml`, then swap the maps in
@@ -265,6 +319,207 @@ export class PresetStore implements AgentStoreReadSurface {
     this.active = active
     this.inactive = inactive
     this.inactiveByName = inactiveByName
+  }
+
+  /** Create a custom preset from the minimal dialog shape. The prompt falls
+   *  back to a one-line persona so the preset is immediately usable. */
+  async createFromMinimal(input: {
+    name: string
+    description: string
+    prompt?: string
+  }): Promise<StoredAgentPreset> {
+    const name = input.name.trim()
+    assertWritableName(name)
+    if (this.getPreset(name)) {
+      throw new Error(`preset "${name}" already exists`)
+    }
+    const doc: AgentPresetDocument = {
+      version: AGENT_PRESET_VERSION,
+      name,
+      enabled: true,
+      description: input.description,
+      prompt: input.prompt?.trim() || `You are ${name}. ${input.description}`.trim(),
+    }
+    const validation = validateAgentPresetDocument(doc)
+    if (!validation.ok) {
+      throw new Error(`invalid preset "${name}": ${describeDiagnostics(validation.diagnostics)}`)
+    }
+    const path = join(this.dir, safeFileName(name))
+    await this.writeYamlFile(path, serializeAgentPreset(doc), name)
+    await this.syncFromDisk()
+    return this.recordAtPath(path, name)
+  }
+
+  /** Save YAML for `name`. A new name creates its deterministic file; an
+   *  existing custom file keeps its path (hand-named files included). The
+   *  YAML's own `name` must match — names are immutable. */
+  async write(name: string, yaml: string): Promise<StoredAgentPreset> {
+    assertWritableName(name)
+    const existing = this.findCustom(name)
+    if (!existing && this.getPreset(name)?.source === 'builtin') {
+      throw new Error(`preset "${name}" is built-in and read-only`)
+    }
+    const { doc, diagnostics } = parseAgentPresetYaml(yaml)
+    if (!doc) {
+      throw new Error(`invalid preset YAML for "${name}": ${describeDiagnostics(diagnostics)}`)
+    }
+    if (doc.name !== name) {
+      throw new Error(`preset YAML declares name "${doc.name}", expected "${name}"`)
+    }
+    const path = existing?.path ?? join(this.dir, safeFileName(name))
+    await this.writeYamlFile(path, yaml, name)
+    await this.syncFromDisk()
+    return this.recordAtPath(path, name)
+  }
+
+  /** Flip the on/off switch without touching any other field. */
+  async setEnabled(name: string, enabled: boolean): Promise<void> {
+    const record = this.findCustom(name) ?? this.getPreset(name)
+    if (!record) throw new Error(`preset "${name}" not found`)
+    if (record.source === 'builtin') {
+      throw new Error(`preset "${name}" is built-in and read-only`)
+    }
+    const { doc } = parseAgentPresetYaml(record.yaml)
+    if (!doc) {
+      throw new Error(`preset "${name}" has invalid YAML and cannot be toggled`)
+    }
+    await this.write(name, serializeAgentPreset({ ...doc, enabled }))
+  }
+
+  /** Delete the custom file for `name`; built-ins are read-only. A custom
+   *  file shadowing a built-in is removable (the built-in resurfaces). */
+  async remove(name: string): Promise<void> {
+    const custom = this.findCustom(name)
+    if (!custom) {
+      if (this.listPresets().some((preset) => preset.doc.name === name && preset.source === 'builtin')) {
+        throw new Error(`preset "${name}" is built-in and read-only`)
+      }
+      throw new Error(`preset "${name}" not found`)
+    }
+    const lease = acquireFileWriteLease(
+      `${custom.path}.lock`,
+      (detail) => new Error(`preset "${name}" is locked by another process (${detail})`),
+    )
+    try {
+      await fs.rm(custom.path, { force: true })
+    } finally {
+      lease.release()
+    }
+    await this.syncFromDisk()
+  }
+
+  /** One-shot upgrade from the JSON agent store. Every valid definition is
+   *  written as a YAML preset; the JSON file is renamed to `.migrated` only
+   *  after every write succeeds, so a failure leaves the source intact for
+   *  the next boot (already-written presets are skipped then). */
+  async migrateLegacyDefinitions(): Promise<{ migrated: string[]; skipped: string[] }> {
+    let raw: string
+    try {
+      raw = await fs.readFile(this.legacyFile, 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        return { migrated: [], skipped: [] }
+      }
+      throw err
+    }
+
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch (err) {
+      throw new Error(`legacy ${basename(this.legacyFile)} is not valid JSON: ${errorMessage(err)}`)
+    }
+    if (!Array.isArray(parsed)) {
+      throw new Error(`legacy ${basename(this.legacyFile)} is not an array`)
+    }
+
+    const existingNames = await this.collectExistingNames()
+    const migrated: string[] = []
+    const skipped: string[] = []
+
+    for (const [index, value] of parsed.entries()) {
+      const definition = coerceStoredAgentDefinition(value)
+      if (!definition) {
+        const rawName = (value as { name?: unknown } | null)?.name
+        skipped.push(typeof rawName === 'string' && rawName.trim() ? rawName : `#${index}`)
+        continue
+      }
+      if (existingNames.has(definition.name)) {
+        skipped.push(definition.name)
+        continue
+      }
+      const { createdAt: _createdAt, updatedAt: _updatedAt, ...agentFields } = definition
+      const doc: AgentPresetDocument = {
+        version: AGENT_PRESET_VERSION,
+        ...agentFields,
+        composition: emptyComposition(),
+      }
+      await this.writeYamlFile(
+        join(this.dir, safeFileName(definition.name)),
+        serializeAgentPreset(doc),
+        definition.name,
+      )
+      existingNames.add(definition.name)
+      migrated.push(definition.name)
+    }
+
+    await fs.rename(this.legacyFile, `${this.legacyFile}.migrated`)
+    return { migrated, skipped }
+  }
+
+  private async writeYamlFile(path: string, yaml: string, name: string): Promise<void> {
+    const lease = acquireFileWriteLease(
+      `${path}.lock`,
+      (detail) => new Error(`preset "${name}" is locked by another process (${detail})`),
+    )
+    try {
+      await writeTextAtomic(this.dir, path, yaml)
+    } finally {
+      lease.release()
+    }
+  }
+
+  private findCustom(name: string): (StoredAgentPreset & { path: string }) | undefined {
+    return this.listPresets().find(
+      (preset): preset is StoredAgentPreset & { path: string } =>
+        preset.doc.name === name && preset.source === 'custom' && preset.path !== null,
+    )
+  }
+
+  private recordAtPath(path: string, name: string): StoredAgentPreset {
+    const record = this.listPresets().find((preset) => preset.path === path)
+    if (!record) throw new Error(`preset "${name}" was written to ${path} but could not be read back`)
+    return record
+  }
+
+  /** Names a migration would collide with: built-ins and every preset the
+   *  store or the presets directory already knows, including hand-named files
+   *  whose deterministic path would not match their declared name. */
+  private async collectExistingNames(): Promise<Set<string>> {
+    const names = new Set<string>([...this.active.keys(), ...this.inactiveByName.keys()])
+    for (const yaml of this.builtinYaml) {
+      const { doc } = parseAgentPresetYaml(yaml)
+      if (doc) names.add(doc.name)
+    }
+    let entries
+    try {
+      entries = await fs.readdir(this.dir, { withFileTypes: true })
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return names
+      throw err
+    }
+    for (const entry of entries) {
+      if (!entry.isFile() || !isYamlFileName(entry.name)) continue
+      const path = join(this.dir, entry.name)
+      try {
+        const yaml = await fs.readFile(path, 'utf8')
+        const { doc } = parseAgentPresetYaml(yaml)
+        names.add(doc?.name ?? fallbackDoc(yaml, fileStem(entry.name)).name)
+      } catch (err) {
+        log.warn(`could not inspect ${path} before migration: ${errorMessage(err)}`)
+      }
+    }
+    return names
   }
 
   listPresets(): StoredAgentPreset[] {
