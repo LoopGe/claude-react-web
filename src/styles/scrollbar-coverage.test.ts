@@ -47,9 +47,12 @@ function hiddenSelectors(): Set<string> {
   return out
 }
 
-/** Selector -> component that owns its overlay attach. The guard verifies the
- *  file still imports the hook, so a rename/move cannot leave a dead entry. */
-const OVERLAY_WIRED: Record<string, string> = {
+/** Selector -> component(s) that own its overlay attach. A selector can have
+ *  more than one host (`.global-settings-body` is rendered by both the settings
+ *  modal and the Plugin Center), and EACH host needs the hook — the guard
+ *  verifies every listed file still imports it, so a rename/move cannot leave
+ *  a dead entry and a second host cannot silently keep the native bar. */
+const OVERLAY_WIRED: Record<string, string | string[]> = {
   '.composer-preview': 'src/components/Composer.tsx',
   '.edit-diff-scroll': 'src/components/tool-views/EditWriteViews.tsx',
   '.file-viewer-code': 'src/components/file-preview/NumberedCode.tsx',
@@ -57,7 +60,10 @@ const OVERLAY_WIRED: Record<string, string> = {
   '.full-diff-viewer .file-viewer-body': 'src/components/FullDiffViewer.tsx',
   '.git-file-diff': 'src/components/DiffView.tsx',
   '.git-panel-scroll': 'src/components/GitPanel.tsx',
-  '.global-settings-body': 'src/components/GlobalSettingsModal.tsx',
+  '.global-settings-body': [
+    'src/components/GlobalSettingsModal.tsx',
+    'src/components/PluginCenter/PluginCenterPage.tsx',
+  ],
   '.mention-context-card-body': 'src/components/message-list/MentionContextCard.tsx',
   '.modal-list': 'src/components/DirectoryPicker.tsx',
   '.modal-section': 'src/components/PermissionDialog.tsx',
@@ -164,8 +170,9 @@ describe('scrollbar coverage — every scroll container is classified', () => {
 
   it('every overlay owner still imports the hook', () => {
     const violations = Object.entries(OVERLAY_WIRED)
-      .filter(([, owner]) => !/useOverlayScrollbar|attachOverlayScrollbar/.test(readSource(owner)))
-      .map(([selector, owner]) => `${selector}: ${owner} has no overlay-scrollbar import`)
+      .flatMap(([selector, owners]) => (Array.isArray(owners) ? owners : [owners])
+        .filter((owner) => !/useOverlayScrollbar|attachOverlayScrollbar/.test(readSource(owner)))
+        .map((owner) => `${selector}: ${owner} has no overlay-scrollbar import`))
     expect(violations).toEqual([])
   })
 

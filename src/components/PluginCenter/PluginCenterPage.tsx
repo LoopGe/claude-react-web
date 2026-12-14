@@ -14,8 +14,10 @@ import { useT } from '../../i18n/useT'
 import { usePluginRegistry } from '../../app-plugins/usePluginRegistry'
 import { api, apiRequest } from '../../hooks/useApi'
 import { useAutoHeightTransition } from '../../hooks/useAutoHeightTransition'
+import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
 import { useSlidingLens } from '../../hooks/useSlidingLens'
 import { measureCappedContentHeight } from '../../utils/capped-height-measure'
+import { useMergedRef } from '../../utils/mergedRef'
 import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 import { PluginCenterInstalledPane } from './PluginCenterInstalledPane'
 import { PluginDetail } from './PluginDetail'
@@ -62,6 +64,8 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
   const [toolDefaults, setToolDefaults] = useState<Record<string, { enabled: boolean }> | null>(null)
   const [busyServerId, setBusyServerId] = useState<string | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
+  const setBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
+  const bodyRefMerged = useMergedRef(bodyRef, setBodyOs)
   const bodyContentRef = useRef<HTMLDivElement>(null)
   const listScrollTop = useRef(0)
   const restoreListScroll = useRef(false)
@@ -334,7 +338,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
         ))}
       </div>
 
-      <div className="global-settings-body" ref={bodyRef}>
+      <div className="global-settings-body" ref={bodyRefMerged}>
         <div
           ref={bodyContentRef}
           className="global-settings-body-content"
