@@ -372,6 +372,8 @@ export const zh = {
   'sidePanel.taskList': '任务列表',
   'sidePanel.running': '运行中',
   'sidePanel.lastTurn': '上一回合',
+  'sidePanel.showAllChanges': '显示全部 {count} 个文件',
+  'sidePanel.showFewerChanges': '收起',
   'sidePanel.emptyFolder': '空文件夹',
   'sidePanel.moreEntries': '还有条目未显示',
   'sidePanel.noWorkingDir': '此会话没有工作目录。',

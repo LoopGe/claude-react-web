@@ -7,7 +7,7 @@
  * transcript.
  */
 import { useCallback, useId, useLayoutEffect, useState } from 'react'
-import { countsLabel, type TurnChangedFile } from '../../../shared/turn-changes.js'
+import { countsLabel, TURN_CHANGES_COLLAPSED_ROWS, type TurnChangedFile } from '../../../shared/turn-changes.js'
 import { useEnterOnArrival } from '../../hooks/useEnterOnArrival'
 import { useTurnChanges } from '../../hooks/useTurnChanges'
 import { motionSuppressed } from '../../utils/reduced-motion'
@@ -15,9 +15,6 @@ import { revealDurationMs } from '../../utils/reveal-duration'
 import { AnimatedCollapse } from '../AnimatedCollapse'
 import { useTurnChangesContext } from './turn-changes-context'
 import { useT } from '../../i18n/useT'
-
-/** Rows shown before the fold. */
-const COLLAPSED_ROWS = 4
 
 function basename(display: string): string {
   const slash = display.lastIndexOf('/')
@@ -113,11 +110,11 @@ export function TurnChangesCard({ sessionId, resultUuid }: { sessionId?: string;
   if (!sessionId || !resultUuid || loading || summary === null || summary.total === 0) return null
 
   const single = summary.total === 1 ? summary.files[0] : undefined
-  const foldable = summary.files.length > COLLAPSED_ROWS
-  // The first COLLAPSED_ROWS rows stay static; only the tail folds. Folding the
-  // whole list would replay the visible rows from height 0 on expand.
-  const rows = foldable ? summary.files.slice(0, COLLAPSED_ROWS) : summary.files
-  const extraRows = foldable ? summary.files.slice(COLLAPSED_ROWS) : []
+  const foldable = summary.files.length > TURN_CHANGES_COLLAPSED_ROWS
+  // The leading rows stay static; only the tail folds. Folding the whole
+  // list would replay the visible rows from height 0 on expand.
+  const rows = foldable ? summary.files.slice(0, TURN_CHANGES_COLLAPSED_ROWS) : summary.files
+  const extraRows = foldable ? summary.files.slice(TURN_CHANGES_COLLAPSED_ROWS) : []
 
   const card = (
     /* inert while the arrival fold is closed: the buttons are mounted but
@@ -187,7 +184,7 @@ export function TurnChangesCard({ sessionId, resultUuid }: { sessionId?: string;
                     <FileRow
                       key={file.display}
                       file={file}
-                      index={COLLAPSED_ROWS + index}
+                      index={TURN_CHANGES_COLLAPSED_ROWS + index}
                       onOpen={(i) => { openTurnReview(resultUuid, i) }}
                     />
                   ))}

@@ -27,6 +27,11 @@ export interface TurnChangedFile {
   oversized?: true
 }
 
+/** Changed-file rows shown before the fold. Shared so the transcript's
+ *  changed-files card and the side panel's "Last turn" card fold at the same
+ *  point — the same list must read the same in both places. */
+export const TURN_CHANGES_COLLAPSED_ROWS = 4
+
 /** Files changed during one top-level turn. */
 export interface TurnChangesSummary {
   /** The `result` frame that closed the turn; the client's card anchor. */

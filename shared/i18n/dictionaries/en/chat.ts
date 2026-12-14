@@ -406,6 +406,8 @@ export const en = {
   'sidePanel.taskList': 'TaskList',
   'sidePanel.running': 'Running',
   'sidePanel.lastTurn': 'Last turn',
+  'sidePanel.showAllChanges': 'Show all {count} files',
+  'sidePanel.showFewerChanges': 'Show fewer',
   'sidePanel.emptyFolder': 'Empty folder',
   'sidePanel.moreEntries': 'More entries not shown',
   'sidePanel.noWorkingDir': 'This session has no working directory.',

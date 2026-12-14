@@ -1,9 +1,10 @@
 // Side-panel overview: cards that summarize the shown session. Each card is a
 // second view of data the Chat already has; nothing here is a new source.
 
-import { useMemo } from 'react'
+import { useCallback, useId, useMemo, useState } from 'react'
 import type { SessionInfo } from '../types'
 import type { GitFileEntry } from '../../shared/git-types'
+import { TURN_CHANGES_COLLAPSED_ROWS, type TurnChangedFile } from '../../shared/turn-changes'
 import { useGitStatus, type UseGitStatusReturn } from '../hooks/useGitStatus'
 import { useTaskList } from '../hooks/useTaskList'
 import { useTurnChanges } from '../hooks/useTurnChanges'
@@ -16,6 +17,7 @@ import { formatElapsed, formatRelativeFromMsLocalized } from '../utils/format'
 import { contextUsageStats } from '../utils/context-usage'
 import { useLocale, useT } from '../i18n/useT'
 import { lastResultUuid, runningItems, sessionStats, workingTreeSections, changedFileCount, type RunningItem } from './overview-data'
+import { AnimatedCollapse } from '../components/AnimatedCollapse'
 import { IconCheck, IconCircleDot, IconCircle } from '../components/icons/ToolIcons'
 import type { Todo } from '../components/TodoChecklist'
 
@@ -364,28 +366,92 @@ function LastTurnCard({ session }: { session: SessionInfo }) {
   const resultUuid = useMemo(() => lastResultUuid(messages) ?? undefined, [messages])
   const { summary } = useTurnChanges(session.id, resultUuid)
   const openResource = useOptionalOpenResource()
+  // Expansion belongs to one result: when a new turn lands, the card folds
+  // back instead of carrying the previous turn's expanded state.
+  const [expandedFor, setExpandedFor] = useState<string | null>(null)
+  const expanded = summary !== null && expandedFor === summary.resultUuid
+  // The tail mounts on the first expand only and unmounts once the close
+  // tween settles, so a turn that touched many files carries no hidden rows
+  // while folded. The collapse body itself stays mounted (unmountOnExit=false)
+  // to keep its 0px pin for the next open.
+  const [revealed, setRevealed] = useState(false)
+  // Clearing the expansion owner alongside the tail keeps expanded ⇒ revealed:
+  // a close that settles while another result is shown (a session switch) must
+  // not leave this result flagged expanded with no rows to show.
+  const hideRevealed = useCallback(() => {
+    setRevealed(false)
+    setExpandedFor(null)
+  }, [])
+  const listId = useId()
   if (!summary || summary.total === 0) return null
+
+  const foldable = summary.files.length > TURN_CHANGES_COLLAPSED_ROWS
+  const rows = foldable ? summary.files.slice(0, TURN_CHANGES_COLLAPSED_ROWS) : summary.files
+  const extraRows = foldable ? summary.files.slice(TURN_CHANGES_COLLAPSED_ROWS) : []
+
+  const fileRow = (file: TurnChangedFile) => (
+    <li key={file.path}>
+      <button
+        type="button"
+        className="side-list-row"
+        disabled={!openResource || !session.cwd}
+        onClick={() => {
+          if (!openResource || !session.cwd) return
+          openResource(session.id, fileResource(session.id, resolveAbsolutePath(session.cwd, file.path)))
+        }}
+      >
+        <span className={`side-change side-change-${file.status}`} aria-hidden>{file.status.charAt(0).toUpperCase()}</span>
+        <span className="side-list-text" title={file.path}>{file.display}</span>
+        <span className="side-list-num">+{file.additions} −{file.deletions}</span>
+      </button>
+    </li>
+  )
+
   return (
     <Card title={t('sidePanel.lastTurn')} aside={`+${summary.added} −${summary.deleted}`}>
-      <ul className="side-list">
-        {summary.files.map((file) => (
-          <li key={file.path}>
-            <button
-              type="button"
-              className="side-list-row"
-              disabled={!openResource || !session.cwd}
-              onClick={() => {
-                if (!openResource || !session.cwd) return
-                openResource(session.id, fileResource(session.id, resolveAbsolutePath(session.cwd, file.path)))
-              }}
-            >
-              <span className={`side-change side-change-${file.status}`} aria-hidden>{file.status.charAt(0).toUpperCase()}</span>
-              <span className="side-list-text" title={file.path}>{file.display}</span>
-              <span className="side-list-num">+{file.additions} −{file.deletions}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      {foldable ? (
+        /* One logical list across the fold boundary: the two <ul>s are
+           presentation-only partitions, so AT still hears a single list. */
+        <div role="list">
+          <ul role="presentation" className="side-list">
+            {rows.map((file) => fileRow(file))}
+          </ul>
+          <AnimatedCollapse
+            open={expanded}
+            unmountOnExit={false}
+            id={listId}
+            onExitComplete={hideRevealed}
+          >
+            {revealed && (
+              /* inert while folded: unmountOnExit keeps these buttons mounted
+                 through the close, so Tab must not reach the invisible rows. */
+              <ul role="presentation" className="side-list" inert={!expanded}>
+                {extraRows.map((file) => fileRow(file))}
+              </ul>
+            )}
+          </AnimatedCollapse>
+        </div>
+      ) : (
+        <ul className="side-list">
+          {rows.map((file) => fileRow(file))}
+        </ul>
+      )}
+      {foldable && (
+        <button
+          type="button"
+          className="side-more"
+          aria-expanded={expanded}
+          aria-controls={listId}
+          onClick={() => {
+            setRevealed(true)
+            setExpandedFor(expanded ? null : summary.resultUuid)
+          }}
+        >
+          {expanded
+            ? t('sidePanel.showFewerChanges')
+            : t('sidePanel.showAllChanges', { count: summary.files.length })}
+        </button>
+      )}
     </Card>
   )
 }
