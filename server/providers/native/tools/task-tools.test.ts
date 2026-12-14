@@ -48,6 +48,10 @@ describe('createTaskCreateTool', () => {
     expect(tool.name).toBe('TaskCreate')
     expect(tool.promptOrder).toBe(180)
     expect(tool.guidance).toBe('Create a structured task; the result carries its #N id.')
+    // The CLI-parity workflow rule the checklist depends on: the system nudge
+    // only covers completion, so the start-time status change must ride the
+    // model-facing tool description.
+    expect(tool.description).toContain('When you start working on a task - Mark it as in_progress BEFORE beginning work')
     const result = await tool.run({ subject: 'Deploy', description: 'Ship the release' }, ctx())
     expect(result.text).toMatch(/Task #1 created successfully: Deploy/)
     expect(result.isError).toBeUndefined()
@@ -89,6 +93,11 @@ describe('createTaskUpdateTool', () => {
     expect(tool.name).toBe('TaskUpdate')
     expect(tool.promptOrder).toBe(180)
     expect(tool.guidance).toBe("Update a task by its #N id; status 'deleted' removes it.")
+    // CLI-parity status workflow: the model must see the pending → in_progress
+    // → completed progression (and the concrete start example) in the tool
+    // description itself, or it batches updates at turn end.
+    expect(tool.description).toContain('Status progresses: `pending` → `in_progress` → `completed`')
+    expect(tool.description).toContain('Mark task as in progress when starting work')
     const result = await tool.run({ taskId: '1', status: 'completed' }, ctx())
     const out = parse<UpdateReport>(result.text)
     expect(out.success).toBe(true)
