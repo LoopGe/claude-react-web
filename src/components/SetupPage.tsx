@@ -705,7 +705,7 @@ export function SetupPage({ onConfigured }: Props) {
                 <div className="setup-field">
                   <label className="setup-label" htmlFor="auth-token">
                     {t('token.label')}{' '}
-                    <span style={styles.required} aria-hidden="true">
+                    <span className="setup-required" aria-hidden="true">
                       *
                     </span>
                   </label>
@@ -715,12 +715,12 @@ export function SetupPage({ onConfigured }: Props) {
                       href={ANTHROPIC_CONSOLE_URL}
                       target="_blank"
                       rel="noopener noreferrer"
-                      style={styles.link}
+                      className="setup-link"
                     >
                       {ANTHROPIC_CONSOLE_HOST}
                     </a>
                   </p>
-                  <div style={styles.tokenRow}>
+                  <div className="setup-token-row">
                     <input
                       ref={tokenInputRef}
                       id="auth-token"
@@ -732,7 +732,7 @@ export function SetupPage({ onConfigured }: Props) {
                         if (error) setError(null)
                       }}
                       placeholder={ANTHROPIC_TOKEN_PLACEHOLDER}
-                      style={styles.input}
+                      className="setup-input"
                       autoFocus
                       aria-required="true"
                       aria-invalid={error ? true : undefined}
@@ -745,9 +745,8 @@ export function SetupPage({ onConfigured }: Props) {
                     <HoverHint label={showToken ? t('token.hideHint') : t('token.showHint')} side="top">
                       <button
                         type="button"
-                        className="btn"
+                        className="btn setup-toggle-btn"
                         onClick={() => setShowToken(!showToken)}
-                        style={styles.toggleBtn}
                         aria-pressed={showToken}
                       >
                         {showToken ? t('token.hide') : t('token.show')}
@@ -759,13 +758,13 @@ export function SetupPage({ onConfigured }: Props) {
                       {authToken.trim() ? (
                         <>
                           {t('token.prefilledPrefix')}{' '}
-                          <code style={styles.code}>{settingsPath ?? t('shared.cliSettingsFile')}</code>
+                          <code className="setup-code">{settingsPath ?? t('shared.cliSettingsFile')}</code>
                           {t('token.prefilledSuffix')}
                         </>
                       ) : (
                         <>
                           {t('token.alreadyPrefix')}{' '}
-                          <code style={styles.code}>{settingsPath ?? t('shared.cliSettingsFile')}</code>
+                          <code className="setup-code">{settingsPath ?? t('shared.cliSettingsFile')}</code>
                           {t('token.alreadySuffix')}
                         </>
                       )}
@@ -780,7 +779,7 @@ export function SetupPage({ onConfigured }: Props) {
 
                 <div className="setup-field">
                   <label className="setup-label" htmlFor="base-url">
-                    {t('baseUrl.label')} <span style={styles.optional}>{t('wizard.optional')}</span>
+                    {t('baseUrl.label')} <span className="setup-optional">{t('wizard.optional')}</span>
                   </label>
                   <p id="base-url-hint" className="setup-hint">
                     {t('baseUrl.hint')}
@@ -798,7 +797,7 @@ export function SetupPage({ onConfigured }: Props) {
                       if (error) setError(null)
                     }}
                     placeholder={ANTHROPIC_API_URL}
-                    style={styles.input}
+                    className="setup-input"
                     aria-describedby="base-url-hint"
                     autoComplete="off"
                     autoCapitalize="off"
@@ -808,7 +807,7 @@ export function SetupPage({ onConfigured }: Props) {
                   {baseUrlPrefilled && (
                     <p className="setup-prefilled-hint">
                       {t('token.prefilledPrefix')}{' '}
-                      <code style={styles.code}>{settingsPath ?? t('shared.cliSettingsFile')}</code>
+                      <code className="setup-code">{settingsPath ?? t('shared.cliSettingsFile')}</code>
                       {t('token.prefilledSuffix')}
                     </p>
                   )}
@@ -824,44 +823,23 @@ export function SetupPage({ onConfigured }: Props) {
                   {modelsPrefilled && (
                     <p className="setup-prefilled-hint">
                       {t('models.prefilledPrefix')}{' '}
-                      <code style={styles.code}>{settingsPath ?? t('shared.cliSettingsFile')}</code>{' '}
+                      <code className="setup-code">{settingsPath ?? t('shared.cliSettingsFile')}</code>{' '}
                       {t('models.prefilledSuffix')}
                     </p>
                   )}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div className="u-flex u-col u-gap-1">
                     {modelList.map((m, i) => (
-                      <div key={m} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        <span
-                          style={{
-                            fontSize: 'var(--fs-xs)',
-                            color: 'var(--fg-muted)',
-                            width: 18,
-                            textAlign: 'right',
-                            flexShrink: 0,
-                          }}
-                        >
+                      <div key={m} className="u-flex u-gap-1-5 u-items-center">
+                        <span className="setup-model-marker">
                           {i === 0 ? '★' : ''}
                         </span>
-                        <code
-                          style={{
-                            flex: 1,
-                            fontSize: 'var(--fs-sm)',
-                            padding: '4px 8px',
-                            background: 'var(--bg-elev-2)',
-                            border: '1px solid var(--border)',
-                            borderRadius: 'var(--radius-xs)',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
+                        <code className="setup-model-name">
                           {m}
                         </code>
                         <HoverHint label={t('models.remove')} side="top">
                           <button
                             type="button"
-                            className="btn"
-                            style={styles.smallIconBtn}
+                            className="btn setup-icon-btn"
                             onClick={() => removeModel(m)}
                             aria-label={t('models.removeAria', { model: m })}
                           >
@@ -870,11 +848,10 @@ export function SetupPage({ onConfigured }: Props) {
                         </HoverHint>
                       </div>
                     ))}
-                    <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
+                    <div className="u-flex u-gap-1 u-mt-1">
                       <input
                         id="new-model"
-                        className="input"
-                        style={{ flex: 1, fontSize: 'var(--fs-lg)', minHeight: 32 }}
+                        className="input setup-input-compact"
                         value={newModel}
                         onChange={(e) => setNewModel(e.target.value)}
                         onKeyDown={(e) => {
@@ -886,7 +863,7 @@ export function SetupPage({ onConfigured }: Props) {
                         aria-label={t('models.newLabel')}
                         placeholder={t('models.addPlaceholder')}
                       />
-                      <button type="button" className="btn" style={styles.smallAddBtn} onClick={addModel}>
+                      <button type="button" className="btn setup-add-btn" onClick={addModel}>
                         {t('models.add')}
                       </button>
                     </div>
@@ -900,7 +877,7 @@ export function SetupPage({ onConfigured }: Props) {
 
                 <div className="setup-field">
                   <label className="setup-label" htmlFor="setup-recap-model">
-                    {t('models.recapLabel')} <span style={styles.optional}>{t('wizard.optional')}</span>
+                    {t('models.recapLabel')} <span className="setup-optional">{t('wizard.optional')}</span>
                   </label>
                   <p className="setup-hint">
                     {t('models.recapHint')}
@@ -942,7 +919,7 @@ export function SetupPage({ onConfigured }: Props) {
                   {mcpConfigPath ? (
                     <>
                       {' '}
-                      (<code style={styles.code}>{mcpConfigPath}</code>)
+                      (<code className="setup-code">{mcpConfigPath}</code>)
                     </>
                   ) : null}
                   {t('mcp.importHintSuffix')}
@@ -963,8 +940,8 @@ export function SetupPage({ onConfigured }: Props) {
                     <span className="setup-health-icon" aria-hidden="true">
                       !
                     </span>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <p style={{ ...styles.hint, color: 'var(--fg)' }}>
+                    <div className="u-grow u-min-w-0">
+                      <p className="setup-hint u-fg">
                         {t('mcp.readFailed')}
                       </p>
                       {/* The server's message names the file it actually tried,
@@ -972,7 +949,7 @@ export function SetupPage({ onConfigured }: Props) {
                         been relocated — so don't restate a path here. */}
                       <p className="setup-prefilled-hint">{claudeMcpError}</p>
                     </div>
-                    <button type="button" onClick={retryClaudeMcp} style={styles.secondaryBtn}>
+                    <button type="button" onClick={retryClaudeMcp} className="btn setup-btn">
                       {t('shared.retry')}
                     </button>
                   </div>
@@ -987,7 +964,7 @@ export function SetupPage({ onConfigured }: Props) {
 
                 {/* Candidate list */}
                 {claudeMcp && claudeMcp.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div className="u-flex u-col u-gap-1">
                     {claudeMcp.map((c) => {
                       const invalid = c.importErrors.length > 0
                       const status = mcpImportStatus[c.name]
@@ -996,74 +973,50 @@ export function SetupPage({ onConfigured }: Props) {
                       return (
                         <div
                           key={c.name}
-                          style={{
-                            display: 'flex',
-                            gap: 8,
-                            alignItems: 'flex-start',
-                            padding: '6px 8px',
-                            background: 'var(--bg-elev-2)',
-                            border: '1px solid var(--border)',
-                            borderRadius: 'var(--radius-xs)',
-                            opacity: invalid ? 0.55 : 1,
-                          }}
+                          className={invalid ? 'setup-import-row is-unavailable' : 'setup-import-row'}
                         >
                           <input
                             type="checkbox"
                             checked={done}
                             disabled={rowDisabled}
                             onChange={() => void importMcp(c.name)}
-                            style={{ marginTop: 3, flexShrink: 0 }}
+                            className="u-mt-0-5 u-shrink-0"
                             aria-label={t('mcp.importAria', { name: c.name })}
                           />
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div
-                              style={{ display: 'flex', gap: 6, alignItems: 'baseline', flexWrap: 'wrap' }}
-                            >
-                              <code style={{ ...styles.code, fontSize: 'var(--fs-sm)' }}>{c.name}</code>
-                              <span className="setup-hint" style={{ fontSize: 'var(--fs-xs)' }}>
+                          <div className="u-grow u-min-w-0">
+                            <div className="u-flex u-gap-1-5 u-items-baseline u-wrap">
+                              <code className="setup-code u-fs-sm">{c.name}</code>
+                              <span className="setup-hint u-fs-xs">
                                 {c.type}
                                 {c.command ? ` · ${c.command}` : ''}
                                 {c.url ? ` · ${c.url}` : ''}
                               </span>
                             </div>
                             {c.envKeys && c.envKeys.length > 0 && (
-                              <p className="setup-hint" style={{ fontSize: 'var(--fs-xs)', marginTop: 2 }}>
+                              <p className="setup-hint u-fs-xs u-mt-0-5">
                                 {t('mcp.env', { keys: c.envKeys.join(', ') })}
                               </p>
                             )}
                             {invalid && (
                               <p
-                                className="setup-hint"
-                                style={{
-                                  fontSize: 'var(--fs-xs)',
-                                  marginTop: 2,
-                                  color: 'var(--msg-error-fg)',
-                                }}
+                                className="setup-hint u-fs-xs u-mt-0-5 u-error-text"
                               >
                                 {c.importErrors.join('; ')}
                               </p>
                             )}
                           </div>
                           <span
-                            className="setup-hint"
-                            style={{ fontSize: 'var(--fs-xs)', flexShrink: 0, marginTop: 2 }}
+                            className="setup-hint u-fs-xs u-shrink-0 u-mt-0-5"
                           >
                             {status === 'importing' && t('status.importing')}
                             {status === 'imported' && (
-                              <span
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: 3,
-                                  color: 'var(--accent)',
-                                }}
-                              >
+                              <span className="u-inline-flex u-items-center u-gap-1 u-accent-text">
                                 <IconCheck size={12} /> {t('status.imported')}
                               </span>
                             )}
                             {status === 'exists' && t('status.exists')}
                             {status === 'failed' && (
-                              <span style={{ color: 'var(--msg-error-fg)' }}>{t('status.failed')}</span>
+                              <span className="u-error-text">{t('status.failed')}</span>
                             )}
                           </span>
                         </div>
@@ -1084,7 +1037,7 @@ export function SetupPage({ onConfigured }: Props) {
                         type="button"
                         onClick={() => void importAllMcp()}
                         disabled={importingMcp}
-                        style={{ ...styles.secondaryBtn, alignSelf: 'flex-start', marginTop: 4 }}
+                        className="btn setup-btn u-self-start u-mt-1"
                       >
                         {importingMcp ? t('status.importing') : t('mcp.importAll')}
                       </button>
@@ -1115,11 +1068,10 @@ export function SetupPage({ onConfigured }: Props) {
                   >
                     <button
                       type="button"
-                      className={`btn btn-icon ${notifications.enabled ? 'active' : ''}`}
+                      className={`btn btn-icon setup-notify-toggle${notifications.enabled ? ' active' : ''}`}
                       onClick={() => void notifications.toggle()}
                       disabled={notifications.permission === 'unsupported'}
                       aria-label={t('notifications.toggleAria')}
-                      style={{ alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: 6 }}
                     >
                     {notifications.enabled ? (
                       <>
@@ -1140,10 +1092,10 @@ export function SetupPage({ onConfigured }: Props) {
             {step === 5 && (
               <div className="setup-field">
                 <label className="setup-label" htmlFor="update-registry">
-                  {t('updates.label')} <span style={styles.optional}>{t('wizard.optional')}</span>
+                  {t('updates.label')} <span className="setup-optional">{t('wizard.optional')}</span>
                 </label>
                 <p id="update-registry-hint" className="setup-hint">
-                  {t('updates.hintPrefix')} <code style={styles.code}>{LATEST_DIST_TAG}</code>{' '}
+                  {t('updates.hintPrefix')} <code className="setup-code">{LATEST_DIST_TAG}</code>{' '}
                   {t('updates.hintSuffix')}
                 </p>
                 <input
@@ -1158,14 +1110,14 @@ export function SetupPage({ onConfigured }: Props) {
                     if (updateProbe.info) setProbedRegistry(null)
                   }}
                   placeholder={NPM_REGISTRY_URL}
-                  style={styles.input}
+                  className="setup-input"
                   aria-describedby="update-registry-hint"
                   autoComplete="off"
                   autoCapitalize="off"
                   autoCorrect="off"
                   spellCheck={false}
                 />
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 2 }}>
+                <div className="u-flex u-items-center u-gap-2-5 u-mt-0-5">
                   <HoverHint
                     label={t('updates.urlHint')}
                     side="top"
@@ -1178,7 +1130,7 @@ export function SetupPage({ onConfigured }: Props) {
                         updateProbe.refresh(updateRegistry)
                       }}
                       disabled={updateProbe.refreshing || !updateRegistry.trim()}
-                      style={styles.secondaryBtn}
+                      className="btn setup-btn"
                     >
                       {updateProbe.refreshing ? t('updates.checking') : t('updates.checkNow')}
                     </button>
@@ -1190,7 +1142,7 @@ export function SetupPage({ onConfigured }: Props) {
                     !updateProbe.refreshing && (
                       <span className="setup-hint" role="status">
                         {updateProbe.error || updateProbe.info?.error ? (
-                          <span style={{ color: 'var(--msg-error-fg)' }}>
+                          <span className="u-error-text">
                             {t('updates.unreachable', {
                               error: updateProbe.error || updateProbe.info?.error || '',
                             })}
@@ -1198,7 +1150,7 @@ export function SetupPage({ onConfigured }: Props) {
                         ) : updateProbe.info?.disabled ? (
                           t('updates.disabledMsg')
                         ) : updateProbe.info?.latest ? (
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <span className="u-inline-flex u-items-center u-gap-1">
                             <IconCheck size={12} />{' '}
                             {t('updates.reachable', { version: updateProbe.info.latest })}
                           </span>
@@ -1240,8 +1192,8 @@ export function SetupPage({ onConfigured }: Props) {
                 )}
                 <p className="setup-hint">
                   {t('finish.hintPrefix')}{' '}
-                  <code style={styles.code}>{t('finish.newSessionRef')}</code> {t('finish.hintMiddle')}{' '}
-                  <kbd style={styles.kbd}>{KEY_ALT}</kbd>+<kbd style={styles.kbd}>{KEY_N}</kbd>{' '}
+                  <code className="setup-code">{t('finish.newSessionRef')}</code> {t('finish.hintMiddle')}{' '}
+                  <kbd className="setup-kbd">{KEY_ALT}</kbd>+<kbd className="setup-kbd">{KEY_N}</kbd>{' '}
                   {t('finish.hintSuffix')}
                 </p>
                 {/* If the user cleared the token on a different step, the
@@ -1267,15 +1219,15 @@ export function SetupPage({ onConfigured }: Props) {
           )}
 
           {/* ── Footer: Back / Skip / Next / Done ── */}
-          <div style={styles.footer}>
-            <div style={styles.footerLeft}>
+          <div className="setup-footer">
+            <div className="setup-footer-group">
               {step > FIRST_STEP && (
-                <button type="button" onClick={goBack} disabled={submitting} style={styles.secondaryBtn}>
+                <button type="button" onClick={goBack} disabled={submitting} className="btn setup-btn">
                   {t('footer.back')}
                 </button>
               )}
             </div>
-            <div style={styles.footerRight}>
+            <div className="setup-footer-group">
               {/* Steps 2/3 used to have a "Skip" button but it was just an
                *  alias for Next — the model / notification state already
                *  filled in didn't get reset. The button's name didn't
@@ -1287,10 +1239,7 @@ export function SetupPage({ onConfigured }: Props) {
                   type="button"
                   onClick={goNext}
                   disabled={submitting || (step === 1 && !tokenValid)}
-                  style={{
-                    ...styles.submitBtn,
-                    ...(step === 1 && !tokenValid ? styles.submitBtnDisabled : null),
-                  }}
+                  className="btn btn-primary setup-btn setup-btn-primary"
                 >
                   {t('footer.next')}
                 </button>
@@ -1308,7 +1257,7 @@ export function SetupPage({ onConfigured }: Props) {
                     onClick={() => void finalize(false)}
                     disabled={submitting || !tokenValid}
                     aria-busy={submitting || undefined}
-                    style={styles.secondaryBtn}
+                    className="btn setup-btn"
                   >
                     {submitting ? t('footer.saving') : t('footer.skip')}
                   </button>
@@ -1317,15 +1266,11 @@ export function SetupPage({ onConfigured }: Props) {
                     onClick={() => void finalize(true)}
                     disabled={submitting || !tokenValid}
                     aria-busy={submitting || undefined}
-                    style={{
-                      ...styles.submitBtn,
-                      ...(submitting || !tokenValid ? styles.submitBtnDisabled : null),
-                    }}
+                    className="btn btn-primary setup-btn setup-btn-primary"
                   >
                     {submitting && (
                       <span
-                        className="setup-spinner spinner"
-                        style={styles.spinnerOnAccent}
+                        className="setup-spinner spinner setup-spinner-on-accent"
                         aria-hidden="true"
                       />
                     )}
@@ -1339,138 +1284,4 @@ export function SetupPage({ onConfigured }: Props) {
       </div>
     </div>
   )
-}
-
-const styles: Record<string, React.CSSProperties> = {
-  required: {
-    color: 'var(--danger-text)',
-  },
-  optional: {
-    fontWeight: 400,
-    color: 'var(--fg-muted)',
-    fontSize: 'var(--fs-sm)',
-  },
-  hint: {
-    margin: 0,
-    fontSize: 'var(--fs-sm)',
-    color: 'var(--fg-muted)',
-    lineHeight: 1.4,
-  },
-  link: {
-    color: 'var(--accent)',
-    textDecoration: 'none',
-  },
-  code: {
-    fontFamily: 'var(--mono)',
-    fontSize: 'var(--fs-xs)',
-    padding: '1px 5px',
-    background: 'var(--bg-elev-2)',
-    borderRadius: 'var(--radius-xs)',
-  },
-  tokenRow: {
-    display: 'flex',
-    gap: 8,
-  },
-  // Material comes from the shared .input class (and its V2 well); the
-  // inline styles keep only this page's layout/typography overrides.
-  input: {
-    flex: 1,
-    padding: '10px 12px',
-    fontSize: 'var(--fs-lg)',
-    fontFamily: 'var(--mono)',
-    minHeight: 44,
-    boxSizing: 'border-box',
-  },
-  // Material comes from .btn (the V2 secondary plate).
-  toggleBtn: {
-    padding: '0 14px',
-    fontSize: 'var(--fs-sm)',
-    fontFamily: 'inherit',
-    whiteSpace: 'nowrap',
-    minHeight: 44,
-    boxSizing: 'border-box',
-  },
-  // Footer row holding Back / Skip / Next (or Done) buttons.
-  footer: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 4,
-  },
-  footerLeft: {
-    display: 'flex',
-    gap: 8,
-  },
-  footerRight: {
-    display: 'flex',
-    gap: 8,
-  },
-  submitBtn: {
-    minHeight: 44,
-    padding: '0 16px',
-    fontSize: 'var(--fs-md)',
-    fontWeight: 600,
-    fontFamily: 'inherit',
-    background: 'var(--accent)',
-    border: 'none',
-    borderRadius: 'var(--radius-sm)',
-    color: 'var(--on-accent)',
-    cursor: 'pointer',
-    transition: 'opacity var(--motion-duration-fast) var(--motion-ease-standard)',
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  submitBtnDisabled: {
-    opacity: 0.5,
-    cursor: 'not-allowed',
-  },
-  secondaryBtn: {
-    minHeight: 44,
-    padding: '0 14px',
-    fontSize: 'var(--fs-base)',
-    fontFamily: 'inherit',
-    background: 'var(--bg-elev-2)',
-    border: '1px solid var(--border)',
-    borderRadius: 'var(--radius-sm)',
-    color: 'var(--fg)',
-    cursor: 'pointer',
-  },
-  smallIconBtn: {
-    width: 32,
-    height: 32,
-    minWidth: 32,
-    fontSize: 'var(--fs-sm)',
-    padding: 0,
-    flexShrink: 0,
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    cursor: 'pointer',
-  },
-  smallAddBtn: {
-    minHeight: 32,
-    padding: '0 12px',
-    fontSize: 'var(--fs-sm)',
-    flexShrink: 0,
-    cursor: 'pointer',
-  },
-  kbd: {
-    fontFamily: 'var(--mono)',
-    fontSize: 'var(--fs-xs)',
-    padding: '1px 5px',
-    background: 'var(--bg-elev-2)',
-    border: '1px solid var(--border)',
-    borderBottomWidth: 2,
-    borderRadius: 'var(--radius-xs)',
-    color: 'var(--fg)',
-  },
-  spinnerOnAccent: {
-    /* Shape (14px ring / accent top arc / spin) comes from the shared
-       `.spinner` class; only the on-accent track colors are overridden here. */
-    borderColor: 'color-mix(in srgb, var(--on-accent) 35%, transparent)',
-    borderTopColor: 'var(--on-accent)',
-  },
 }

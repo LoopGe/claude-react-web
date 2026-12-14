@@ -76,8 +76,8 @@ export function UserDialog({ open = true, request, onDecide }: Props) {
       trapRefTarget="backdrop"
     >
       <div className="modal-header">
-        <h3 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span aria-hidden style={{ display: 'inline-flex' }}><IconShield size={16} /></span>
+        <h3 className="u-flex u-items-center u-gap-2-5">
+          <span aria-hidden className="u-inline-flex"><IconShield size={16} /></span>
           {isRefusalFallback
             ? t('userDialog.refusedTitle')
             : t('userDialog.kindTitle', { kind: request.dialogKind })}
@@ -117,21 +117,20 @@ export function UserDialog({ open = true, request, onDecide }: Props) {
         )}
       </div>
 
-      <div className="modal-footer" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button className="btn" onClick={cancel} disabled={busy} style={{ flex: 1 }}>
+      <div className="modal-footer u-col u-items-stretch u-gap-2">
+        <div className="u-flex u-gap-2">
+          <button className="btn u-grow" onClick={cancel} disabled={busy}>
             {t('action.cancel')}
           </button>
           {isRefusalFallback && (
             <>
-              <button className="btn" onClick={editPrompt} disabled={busy} style={{ flex: 1 }}>
+              <button className="btn u-grow" onClick={editPrompt} disabled={busy}>
                 {t('userDialog.editPrompt')}
               </button>
               <button
-                className="btn btn-primary"
+                className="btn btn-primary u-grow-2"
                 onClick={retryFallback}
                 disabled={busy}
-                style={{ flex: 2 }}
                 title={payload?.fallbackModel
                   ? t('userDialog.retryTitle', { model: payload.fallbackModel })
                   : undefined}
@@ -143,7 +142,7 @@ export function UserDialog({ open = true, request, onDecide }: Props) {
             </>
           )}
         </div>
-        <span className="hint" style={{ textAlign: 'center' }}>
+        <span className="hint u-text-center">
           {isRefusalFallback ? t('userDialog.retractHint') : t('userDialog.cancelHint')}
         </span>
       </div>

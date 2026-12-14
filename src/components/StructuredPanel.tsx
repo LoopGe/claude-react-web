@@ -153,7 +153,6 @@ export function StructuredPanel({ open, onClose }: { open: boolean; onClose: () 
       variant="modal"
       ariaLabel={t('dialog.title')}
       cardClassName="structured-panel"
-      cardStyle={{ width: 720, maxWidth: '92vw' }}
     >
       <div className="modal-header">
         <h3>{t('dialog.title')}</h3>

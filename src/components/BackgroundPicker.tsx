@@ -337,7 +337,7 @@ export function BackgroundPicker({ setting, onChange }: Props) {
               <input
                 type="file"
                 accept={ui.accept}
-                style={{ display: 'none' }}
+                className="u-hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0]
                   if (f) void handleUpload(f)

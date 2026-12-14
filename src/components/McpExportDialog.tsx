@@ -6,6 +6,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../hooks/useApi'
 import { downloadJson } from '../utils/downloadJson'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
+import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
+import { useMergedRef } from '../utils/mergedRef'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
 import type { McpServerConfigMeta, McpExportFile } from '../types'
 import { Overlay } from './Overlay'
@@ -28,10 +30,12 @@ export function McpExportDialog({ open = true, servers, onClose }: Props) {
 
   // The body grows/shrinks as the secrets note toggles, the error row mounts and
   // the server list changes; tween its height instead of jumping. The body carries
-  // its own 60vh cap inline and sits in the .modal card (84vh); the measure honors
+  // its own 65vh cap (.modal-scroll-body) and sits in the .modal card (84vh); the measure honors
   // both (min of content, card ceiling, body sub-cap). The observer watches a
   // content-sized wrapper; the key also drives the tween.
   const bodyRef = useRef<HTMLDivElement>(null)
+  const setBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
+  const setBodyRef = useMergedRef(setBodyOs, bodyRef)
   const bodyContentRef = useRef<HTMLDivElement>(null)
   const measureBodyHeight = useCallback(() => {
     const body = bodyRef.current
@@ -81,28 +85,27 @@ export function McpExportDialog({ open = true, servers, onClose }: Props) {
       open={open}
       onClose={onClose}
       inertOnExit
-      cardStyle={{ width: 'min(520px, 92vw)' }}
+      cardClassName="modal-size-md"
       ariaLabel={t('export.aria')}
     >
       <div className="modal-header">
         <h3>{t('export.title')}</h3>
         <button
-          className="btn"
+          className="btn btn-sm"
           onClick={onClose}
-          style={{ padding: '2px 10px' }}
           aria-label={t('export.closeAria')}
         >
           <IconX size={14} />
         </button>
       </div>
-      <div ref={bodyRef} style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '60vh', overflowY: 'auto' }}>
-        <div className="mcp-export-content" ref={bodyContentRef} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div className="settings-section-head" style={{ alignItems: 'center' }}>
+      <div ref={setBodyRef} className="modal-scroll-body">
+        <div className="mcp-export-content u-flex u-col u-gap-2-5" ref={bodyContentRef}>
+        <div className="settings-section-head u-items-center">
           <span className="settings-note">{t('export.count', {
             count: servers.length,
             servers: t.plural('export.server', servers.length),
           })}</span>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div className="u-flex u-gap-2">
             <button className="btn" onClick={() => setSelected(Object.fromEntries(names.map((n) => [n, true])))}>
               {t('export.selectAll')}
             </button>
@@ -113,29 +116,29 @@ export function McpExportDialog({ open = true, servers, onClose }: Props) {
         </div>
         {servers.length === 0 && <div className="hint">{t('export.none')}</div>}
         {servers.map((srv) => (
-          <label key={srv.name} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-base)' }}>
+          <label key={srv.name} className="u-flex u-items-center u-gap-2 u-fs-base">
             <input
               type="checkbox"
               checked={!!selected[srv.name]}
               onChange={(e) => setSelected((prev) => ({ ...prev, [srv.name]: e.target.checked }))}
             />
-            <span style={{ fontWeight: 500 }}>{srv.name}</span>
+            <span className="u-weight-medium">{srv.name}</span>
             <span className="settings-card-badge">{srv.type}</span>
           </label>
         ))}
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-base)' }}>
+        <label className="u-flex u-items-center u-gap-2 u-fs-base">
           <input type="checkbox" checked={includeSecrets} onChange={(e) => setIncludeSecrets(e.target.checked)} />
           {t('export.includeSecrets')}
         </label>
         {!includeSecrets && (
           <span className="settings-note">{t('export.secretsBlanked')}</span>
         )}
-        {error && <div style={{ color: 'var(--danger-text)', fontSize: 'var(--fs-base)' }}>{error}</div>}
+        {error && <div className="u-danger-text u-fs-base">{error}</div>}
         </div>
       </div>
       <div className="modal-footer">
         <span className="hint">{t('export.escHint')}</span>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="u-flex u-gap-2">
           <button className="btn" onClick={onClose} disabled={exporting}>
             {t('export.cancel')}
           </button>

@@ -105,7 +105,6 @@ export function FullDiffViewer({ open, onClose, name, fetchText }: Props) {
       variant="modal"
       ariaLabel={t('diff.fullViewerAria')}
       cardClassName="file-viewer full-diff-viewer"
-      cardStyle={{ width: 860, maxWidth: '94vw' }}
       // Portal to <body> — same reason FileViewer does: callers mount us
       // inside a per-panel overlay whose backdrop-filter would otherwise be
       // the containing block for fixed descendants and clip the card.

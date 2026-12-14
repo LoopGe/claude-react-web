@@ -281,9 +281,9 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
   const statusLabel = (key: string) => {
     const s = statusOf(key)
     if (s === 'importing') return t('status.importing')
-    if (s === 'imported') return <span style={styles.ok}><IconCheck size={12} /> {t('status.imported')}</span>
+    if (s === 'imported') return <span className="setup-status-ok"><IconCheck size={12} /> {t('status.imported')}</span>
     if (s === 'exists') return t('status.exists')
-    if (s === 'failed') return <span style={styles.fail}>{t('status.failed')}</span>
+    if (s === 'failed') return <span className="u-error-text">{t('status.failed')}</span>
     return null
   }
 
@@ -305,7 +305,7 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
         checked={isDone || selected.has(key)}
         disabled={isDone || s === 'importing' || submitting || unimportable}
         onChange={() => toggleSelected(key)}
-        style={{ marginTop: 3, flexShrink: 0 }}
+        className="u-mt-0-5 u-shrink-0"
         aria-label={label}
       />
     )
@@ -329,12 +329,12 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
         {probeError && (
           <div className="setup-health-row setup-health-row-fail">
             <span className="setup-health-icon" aria-hidden="true">!</span>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <p style={{ ...styles.hint, color: 'var(--fg)' }}>{t('web.readFailed')}</p>
+            <div className="u-grow u-min-w-0">
+              <p className="setup-hint u-fg">{t('web.readFailed')}</p>
               {/* 服务端报错里带的是它实际试过的文件路径，同样是任意长的无断点串。 */}
-              <p className="setup-prefilled-hint" style={styles.wrap}>{probeError}</p>
+              <p className="setup-prefilled-hint u-break-anywhere">{probeError}</p>
             </div>
-            <button type="button" onClick={probe} style={styles.secondaryBtn}>{t('shared.retry')}</button>
+            <button type="button" onClick={probe} className="btn setup-btn">{t('shared.retry')}</button>
           </div>
         )}
 
@@ -349,11 +349,11 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
           <>
             <div className="setup-health-row setup-health-row-fail">
               <span className="setup-health-icon" aria-hidden="true">!</span>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <p style={{ ...styles.hint, color: 'var(--fg)' }}>{t('web.nothing.title')}</p>
+              <div className="u-grow u-min-w-0">
+                <p className="setup-hint u-fg">{t('web.nothing.title')}</p>
                 {/* `--state-dir` 是用户选的路径：Windows 反斜杠串没有断点，
                     不折行就会把卡片顶宽（与行上那些 URL 同一处置）。 */}
-                <p className="setup-prefilled-hint" style={styles.wrap}>{data.sourceDir}</p>
+                <p className="setup-prefilled-hint u-break-anywhere">{data.sourceDir}</p>
               </div>
             </div>
             <p className="setup-hint">
@@ -368,26 +368,26 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
             {/* 这句每次渲染都在，而 `<code>` 里是服务端报的实际路径（用户选的
                 `--state-dir`，Windows 反斜杠串没有断点）——不折行就是"卡片比窗口
                 宽、整页横向滚动"最常见的那个入口。 */}
-            <p className="setup-hint" style={styles.wrap}>
-              {t('web.readFromPrefix')} <code style={{ ...styles.code, ...styles.wrap }}>{data.sourceDir}</code>
+            <p className="setup-hint u-break-anywhere">
+              {t('web.readFromPrefix')} <code className="setup-code u-break-anywhere">{data.sourceDir}</code>
               {t('web.readFromSuffix')}
             </p>
 
             {/* ① 凭证与模型 —— 有凭证才渲染这一行。`available` 是"源 active profile
                 里至少有一个可写字段"，不是常量：为 false 时这一行一个字段都写不出
                 来，按"不可用"渲染（压暗 + 禁用 + 一行原因），不进任何一次提交。 */}
-            <div style={styles.section}>
+            <div className="setup-import-section">
               <label className="setup-label">{t('credentials.label', { count: data.credentials ? 1 : 0 })}</label>
               <p className="setup-hint">
                 {t('credentials.hint')}
               </p>
               {data.credentials && (
-                <div style={{ ...styles.row, opacity: data.credentials.available ? 1 : 0.55 }}>
+                <div className={data.credentials.available ? 'setup-import-row' : 'setup-import-row is-unavailable'}>
                   {checkbox(CREDENTIALS_ROW, t('web.importCredentials'), !data.credentials.available)}
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={styles.metaRow}>
-                      <code style={{ ...styles.code, fontSize: 'var(--fs-sm)', ...styles.wrap }}>{data.credentials.profileName}</code>
-                      <span className="setup-hint" style={{ fontSize: 'var(--fs-xs)', ...styles.wrap }}>
+                  <div className="u-grow u-min-w-0">
+                    <div className="setup-meta-row">
+                      <code className="setup-code u-fs-sm u-break-anywhere">{data.credentials.profileName}</code>
+                      <span className="setup-hint u-fs-xs u-break-anywhere">
                         {t('credentials.meta')}
                         {data.credentials.authTokenMasked ? ` · ${data.credentials.authTokenMasked}` : ''}
                         {/* 源里没有可用列表时服务端就不报条数（那时的列表是
@@ -396,23 +396,23 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
                       </span>
                     </div>
                     {!data.credentials.available && (
-                      <p className="setup-hint" style={styles.subLine}>
+                      <p className="setup-hint setup-sub-line u-break-anywhere">
                         {t('credentials.emptyProfile')}
                       </p>
                     )}
                   </div>
-                  <span className="setup-hint" style={styles.rowStatus}>
+                  <span className="setup-hint setup-row-status">
                     {statusLabel(CREDENTIALS_ROW)}
                   </span>
                 </div>
               )}
               {data.credentialsError && (
-                <p className="setup-hint" style={styles.wrap}>{t('credentials.unavailable', { error: data.credentialsError })}</p>
+                <p className="setup-hint u-break-anywhere">{t('credentials.unavailable', { error: data.credentialsError })}</p>
               )}
             </div>
 
             {/* ② 全局 MCP */}
-            <div style={styles.section}>
+            <div className="setup-import-section">
               <label className="setup-label">{t('mcp.label', { count: data.mcp.length })}</label>
               <p className="setup-hint">
                 {t('mcp.hint')}
@@ -421,36 +421,36 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
                 <div
                   key={s.name}
                   // 校验不过的行整行压暗（step 3 对 invalid 行的同一处置）。
-                  style={{ ...styles.row, opacity: s.importErrors.length > 0 ? 0.55 : 1 }}
+                  className={s.importErrors.length > 0 ? 'setup-import-row is-unavailable' : 'setup-import-row'}
                 >
                   {checkbox(mcpRow(s.name), t('mcp.importAria', { name: s.name }), s.importErrors.length > 0)}
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={styles.metaRow}>
-                      <code style={{ ...styles.code, fontSize: 'var(--fs-sm)', ...styles.wrap }}>{s.name}</code>
-                      <span className="setup-hint" style={{ fontSize: 'var(--fs-xs)', ...styles.wrap }}>
+                  <div className="u-grow u-min-w-0">
+                    <div className="setup-meta-row">
+                      <code className="setup-code u-fs-sm u-break-anywhere">{s.name}</code>
+                      <span className="setup-hint u-fs-xs u-break-anywhere">
                         {s.type}
                         {s.command ? ` · ${s.command}` : ''}
                         {s.url ? ` · ${s.url}` : ''}
                       </span>
                     </div>
                     {s.envKeys && s.envKeys.length > 0 && (
-                      <p className="setup-hint" style={styles.subLine}>
+                      <p className="setup-hint setup-sub-line u-break-anywhere">
                         {t('mcp.env', { keys: s.envKeys.join(', ') })}
                       </p>
                     )}
                     {s.importErrors.length > 0 && (
-                      <p className="setup-hint" style={{ ...styles.subLine, color: 'var(--msg-error-fg)' }}>
+                      <p className="setup-hint setup-sub-line u-error-text u-break-anywhere">
                         {s.importErrors.join('; ')}
                       </p>
                     )}
                   </div>
-                  <span className="setup-hint" style={styles.rowStatus}>
+                  <span className="setup-hint setup-row-status">
                     {statusLabel(mcpRow(s.name))}
                   </span>
                 </div>
               ))}
               {data.mcpError && (
-                <p className="setup-hint" style={styles.wrap}>{t('mcp.unavailable', { error: data.mcpError })}</p>
+                <p className="setup-hint u-break-anywhere">{t('mcp.unavailable', { error: data.mcpError })}</p>
               )}
             </div>
 
@@ -461,18 +461,18 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
 
         {error && <p role="alert" className="setup-field-error">{error}</p>}
 
-        <div style={styles.footer}>
+        <div className="setup-footer setup-footer-after-list">
           {/* 三个动作同排一行：两个导入动作在左侧（主按钮只发选中的那些，旁边那条
               一键把可导入的全勾上 / 一键清空 —— happy path 仍是两击），离开按钮在
               右侧。向导页脚本身就是"左一组 / 右一组"的写法。它们仍只在有可导入内容
               时出现（与正文区块同一条件），窗口窄时 footer 允许换行，不裁切。 */}
           {data !== undefined && data.exists && (
-            <div style={styles.footerLeft}>
+            <div className="setup-footer-group">
               <button
                 type="button"
                 onClick={importSelected}
                 disabled={importing || selectedCount === 0}
-                style={styles.secondaryBtn}
+                className="btn setup-btn"
               >
                 {importing ? t('status.importing') : t('web.importSelected', { count: selectedCount })}
               </button>
@@ -483,13 +483,13 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
                 type="button"
                 onClick={allImportableSelected ? clearSelection : selectAllImportable}
                 disabled={importing || (!anyImportable && selectedCount === 0)}
-                style={styles.secondaryBtn}
+                className="btn setup-btn"
               >
                 {allImportableSelected ? t('web.clearSelection') : t('web.selectAll')}
               </button>
             </div>
           )}
-          <div style={styles.footerRight}>
+          <div className="setup-footer-group">
             <button
               type="button"
               onClick={() => void handleNext()}
@@ -507,7 +507,7 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
               // 否则 `Skip`：不导入、离开本屏进向导 step 0。两种读法（跳过导入 /
               // 跳过剩下的向导）都不暗示"会导入"。
               // 模型不变：什么都不自动导航，导完凭证还能接着导 MCP。
-              style={{ ...styles.submitBtn, ...(submitting ? styles.submitBtnDisabled : null) }}
+              className="btn btn-primary setup-btn setup-btn-primary"
             >
               {configured ? t('footer.finish') : t('footer.skip')}
             </button>
@@ -516,54 +516,4 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
       </div>
     </div>
   )
-}
-
-/** 规则是**每一行承载服务端文本的地方**都折行，不只是 URL：URL（远程 MCP 的
- *  url / command）、用户选的 `--state-dir` 路径（Windows
- *  反斜杠串没有断点）、以及服务端报的原始错误（里面就是文件路径）。任一处漏掉
- *  都会把卡片顶宽、整页横向滚动。
- *  `overflow-wrap: anywhere` 与 messages.css 的 .md 正文同一处置：它是唯一
- *  **同时把 min-content 宽度算小**的写法（`word-break: break-word`，像
- *  messages.css 的 .diff-line 那样，不会），flex 子项因此才会收缩而不是把父级
- *  顶开。 */
-const WRAP_ANYWHERE: React.CSSProperties = { overflowWrap: 'anywhere' }
-
-const styles: Record<string, React.CSSProperties> = {
-  hint: { margin: 0, fontSize: 'var(--fs-sm)', color: 'var(--fg-muted)', lineHeight: 1.4 },
-  code: {
-    fontFamily: 'var(--mono)', fontSize: 'var(--fs-xs)', padding: '1px 5px',
-    background: 'var(--bg-elev-2)', borderRadius: 'var(--radius-xs)',
-  },
-  row: {
-    display: 'flex', gap: 8, alignItems: 'flex-start', padding: '6px 8px',
-    background: 'var(--bg-elev-2)', border: '1px solid var(--border)', borderRadius: 'var(--radius-xs)',
-  },
-  /** 两类各成一节：`.setup-label` + `.setup-hint` 表头与行拉开一点距离，
-   *  否则节与节之间只剩 .setup-field 的 6px，看不出是两个分组。 */
-  section: { display: 'flex', flexDirection: 'column', gap: 4, marginTop: 8 },
-  metaRow: { display: 'flex', gap: 6, alignItems: 'baseline', flexWrap: 'wrap' },
-  subLine: { fontSize: 'var(--fs-xs)', marginTop: 2, ...WRAP_ANYWHERE },
-  rowStatus: { fontSize: 'var(--fs-xs)', flexShrink: 0, marginTop: 2 },
-  wrap: WRAP_ANYWHERE,
-  ok: { display: 'inline-flex', alignItems: 'center', gap: 3, color: 'var(--accent)' },
-  fail: { color: 'var(--msg-error-fg)' },
-  /** 页脚与上面那一摞行卡片要拉开距离：4px 是照抄向导页脚的，那边页脚邻着的是
-   *  一个表单字段，这里邻着的是一叠卡片，贴着读起来是挤在一起的。 */
-  footer: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 'var(--space-5)' },
-  footerLeft: { display: 'flex', gap: 8 },
-  footerRight: { display: 'flex', gap: 8 },
-  submitBtn: {
-    minHeight: 44, padding: '0 16px', fontSize: 'var(--fs-md)', fontWeight: 600, fontFamily: 'inherit',
-    background: 'var(--accent)', border: 'none', borderRadius: 'var(--radius-sm)', color: 'var(--on-accent)',
-    cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-  },
-  secondaryBtn: {
-    minHeight: 44, padding: '0 14px', fontSize: 'var(--fs-base)', fontFamily: 'inherit',
-    background: 'var(--bg-elev-2)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)',
-    color: 'var(--fg)', cursor: 'pointer',
-  },
-  submitBtnDisabled: {
-    opacity: 0.5,
-    cursor: 'not-allowed',
-  },
 }

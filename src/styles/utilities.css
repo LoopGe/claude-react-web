@@ -1716,6 +1716,28 @@ button.tool-group-failed-jump:focus-visible {
   font-size: var(--fs-base);
   margin-top: var(--space-1-5);
 }
+/* Loading placeholder for the global settings modal and its tabs. */
+.settings-loading {
+  padding: var(--space-8);
+  color: var(--fg-muted);
+  text-align: center;
+}
+/* Solid status pill in the About / Updates tabs (deprecated, restart, update). */
+.settings-pill {
+  padding: var(--space-0-5) var(--space-2);
+  border-radius: var(--radius-lg);
+  font-size: var(--fs-xs);
+}
+.settings-pill--danger { background: var(--danger); color: var(--on-danger); }
+.settings-pill--ok { background: var(--ok); color: var(--on-accent); }
+.settings-pill--accent { background: var(--accent); color: var(--on-accent); }
+.settings-switcher-chev {
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.settings-switcher-chev.open { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .settings-switcher-chev { transition: none; }
+}
 /* Plugin load failures reported by the CLI on system/init (SDK 0.3.295
    plugin_errors), rendered in the SettingsPanel plugins tab. Danger-tinted
    card — same mix recipe as the tool-result error tint — sitting above the
@@ -1887,6 +1909,9 @@ button.tool-group-failed-jump:focus-visible {
   margin-top: var(--space-2);
   overflow: hidden;
 }
+.settings-card--warn { border-color: var(--warn); }
+/* A row that cannot be acted on (MCP import: invalid server entry). */
+.settings-card--invalid { border-color: var(--danger); opacity: 0.7; }
 .settings-card-head {
   display: flex;
   align-items: center;

@@ -1817,7 +1817,7 @@ export const Composer = memo(function Composer({
         multiple
         aria-hidden
         tabIndex={-1}
-        style={{ display: 'none' }}
+        className="u-hidden"
         onChange={(e) => {
           const files = e.target.files ? Array.from(e.target.files) : []
           // Reset the input so selecting the same file twice in a row

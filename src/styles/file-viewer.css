@@ -180,6 +180,11 @@
   margin-top: var(--space-1-5);
 }
 
+/* FullDiffViewer is wider than the 720px .file-viewer base. */
+.full-diff-viewer {
+  width: min(860px, 94vw);
+}
+
 /* FullDiffViewer height animation (useAutoHeightTransition). The body is the
    scroller and the content wrapper is content-sized (flex:0 0 auto — a plain
    block container for the hint / pre / Show-more), so its scrollHeight reads the

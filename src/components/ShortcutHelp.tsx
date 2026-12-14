@@ -73,7 +73,7 @@ export function ShortcutHelp({ open, onClose, shortcuts, commands = [] }: Props)
       ariaLabel={showCommands ? t('panel.helpTitle') : t('panel.shortcutsTitle')}
       open={open}
       onClose={onClose}
-      cardStyle={{ maxWidth: 440 }}
+      cardClassName="modal-size-sm"
     >
         <div className="modal-header">
           <h3>{showCommands ? t('panel.helpTitle') : t('panel.shortcutsTitle')}</h3>
@@ -144,7 +144,7 @@ export function ShortcutHelp({ open, onClose, shortcuts, commands = [] }: Props)
           </div>
         </div>
 
-        <div className="modal-footer" style={{ justifyContent: 'flex-end' }}>
+        <div className="modal-footer u-justify-end">
           <button className="btn" onClick={onClose}>{t('panel.close')}</button>
         </div>
     </Overlay>

@@ -189,7 +189,7 @@ export function DirectoryPicker({
     >
         <div className="modal-header">
           <h3>{resolvedTitle}</h3>
-          <button className="btn" onClick={onClose} style={{ padding: '2px 10px' }} aria-label={t('action.close')}>
+          <button className="btn btn-sm" onClick={onClose} aria-label={t('action.close')}>
             <IconX size={14} />
           </button>
         </div>
@@ -337,7 +337,7 @@ export function DirectoryPicker({
 
         <div className="modal-footer">
           <span className="hint">{resolvedFooterHint}</span>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div className="u-flex u-gap-2">
             <button className="btn" onClick={onClose}>
               {t('action.cancel')}
             </button>

@@ -251,6 +251,42 @@
   opacity: 1;
 }
 
+/* ── Resume-session picker rows (ResumeSessionDialog) ──────────────
+   A row stacks label / prompt previews / meta line. The label track is
+   full-width so trailing badges align on the right edge; previews are
+   blocks so `.palette-item-hint`'s 200px cap gives way to the row width. */
+.resume-row {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-0-5);
+}
+.resume-row:disabled { opacity: 0.5; }
+.resume-row-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  width: 100%;
+}
+.resume-row-preview {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  font-size: var(--fs-xs);
+}
+.resume-import-confirm {
+  margin-top: var(--space-2-5);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+}
+.palette-empty.resume-import-error {
+  padding: var(--space-1-5) 0 0;
+  text-align: left;
+  color: var(--danger);
+}
+.resume-import-diagnostic { padding: var(--space-0-5) var(--space-3); }
+
 /* ── Resume-session picker badges ──────────────────────────────────
    Small neutral pills on each row of ResumeSessionDialog marking
    running / ended / CLI-origin state. Neutral by default;
@@ -1318,6 +1354,8 @@ mark.search-hl.search-hl-active {
   flex-direction: column;
   overflow: hidden;
 }
+
+.reset-confirm-input { width: 160px; }
 
 .reset-config-body {
   overflow-y: auto;

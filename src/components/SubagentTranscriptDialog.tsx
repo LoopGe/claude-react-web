@@ -35,7 +35,7 @@ export const SubagentTranscriptDialog = function SubagentTranscriptDialog({
       onClose={onClose}
       ariaLabel={t('subagent.transcriptAria', { label })}
       // ~860px: tool cards need more width than the old 620px text renderer.
-      cardStyle={{ maxWidth: 860, maxHeight: '80vh' }}
+      cardClassName="subagent-transcript-card"
       // Portal to body: opened from inside the TasksPanel overlay (an
       // animated ancestor that would otherwise clip the fixed backdrop).
       portal

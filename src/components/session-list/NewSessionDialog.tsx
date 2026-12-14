@@ -679,25 +679,16 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                   hint spells out the two surprises (separate branch, no
                   gitignored files) so the user isn't blindsided after
                   create. */}
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 8,
-                  fontSize: 'var(--fs-xs)',
-                  cursor: 'pointer',
-                  marginTop: 6,
-                }}
-              >
+              <label className="u-flex u-items-start u-gap-2 u-fs-xs u-pointer u-mt-1-5">
                 <input
                   type="checkbox"
                   checked={isolate}
                   onChange={(e) => setIsolate(e.target.checked)}
-                  style={{ marginTop: 2 }}
+                  className="u-mt-0-5"
                 />
                 <span>
                   {t('newSession.isolate')}
-                  <span style={{ display: 'block', color: 'var(--fg-muted)' }}>
+                  <span className="u-block u-muted">
                     {t('newSession.isolateHint')}
                   </span>
                 </span>
@@ -807,12 +798,12 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
               />
             </div>
 
-            <details style={{ marginTop: 8 }}>
-              <summary style={{ cursor: 'pointer', fontSize: 'var(--fs-base)', color: 'var(--fg-muted)', userSelect: 'none' }}>
+            <details className="u-mt-2">
+              <summary className="u-pointer u-fs-base u-muted u-select-none">
                 {t('newSession.advanced')}
               </summary>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div className="u-flex u-col u-gap-2-5 u-mt-2-5">
+                <div className="u-grid u-grid-2 u-gap-2-5">
                   <div className="settings-field">
                     <label htmlFor={uid + '-effort'}>{t('newSession.effort')}</label>
                     <FieldPicker
@@ -935,18 +926,17 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                   <span className="hint">{t('newSession.toolsHint')}</span>
                 </div>
                 <div className="settings-field">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <label style={{ margin: 0 }}>{t('newSession.mcpServers')}</label>
+                  <div className="u-flex u-justify-between u-items-center">
+                    <label className="u-m-0">{t('newSession.mcpServers')}</label>
                     <button
-                      className="btn"
-                      style={{ fontSize: 'var(--fs-xs)', padding: '2px 8px' }}
+                      className="btn btn-sm"
                       onClick={() => { setMcpInstallerEdit(undefined); setShowMcpInstaller(true) }}
                     >
                       {t('newSession.addServer')}
                     </button>
                   </div>
                   {globalMcpServers.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+                    <div className="u-flex u-col u-gap-1 u-mt-1-5">
                       {globalMcpServers.map((srv) => {
                         // Globally-disabled servers are off by default (not
                         // pre-checked) but the user can still opt into them
@@ -957,28 +947,25 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                         return (
                           <label
                             key={srv.name}
-                            style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-base)', cursor: 'pointer' }}
+                            className="u-flex u-items-center u-gap-2 u-fs-base u-pointer"
                           >
                             <input
                               type="checkbox"
                               checked={enabledMcpServers.has(srv.name)}
                               onChange={() => toggleGlobalMcp(srv.name)}
                             />
-                            <span style={{ flex: 1 }}>{srv.name}</span>
+                            <span className="u-grow">{srv.name}</span>
                             {globallyOff && (
                               <HoverHint label={t('newSession.globallyDisabled')} side="top">
-                                <span
-                                  style={{ fontSize: 'var(--fs-2xs)', color: 'var(--fg-muted)' }}
-                                >
+                                <span className="u-fs-2xs u-muted">
                                   {t('newSession.off')}
                                 </span>
                               </HoverHint>
                             )}
-                            <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--fg-muted)' }}>{srv.type}</span>
+                            <span className="u-fs-xs u-muted">{srv.type}</span>
                             <HoverHint label={t('newSession.editServer')} side="top">
                               <button
-                                className="btn"
-                                style={{ fontSize: 'var(--fs-2xs)', padding: '1px 5px' }}
+                                className="btn btn-xs"
                                 onClick={(e) => {
                                   e.preventDefault()
                                   e.stopPropagation()
@@ -996,15 +983,15 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                     </div>
                   )}
                   {globalMcpServers.length === 0 && (
-                    <span className="hint" style={{ marginTop: 4, display: 'block' }}>
+                    <span className="hint u-mt-1 u-block">
                       {t('newSession.noMcpServers')}
                     </span>
                   )}
                 </div>
                 {firstPartyTools && Object.keys(firstPartyTools).length > 0 && (
-                  <div className="settings-field" style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
-                    <label style={{ margin: 0 }}>{t('newSession.firstPartyTools')}</label>
-                    <span className="hint" style={{ marginTop: 4, display: 'block' }}>
+                  <div className="settings-field u-flex u-col u-gap-1 u-mt-1-5">
+                    <label className="u-m-0">{t('newSession.firstPartyTools')}</label>
+                    <span className="hint u-mt-1 u-block">
                       {t('newSession.firstPartyHint')}
                     </span>
                     {Object.entries(firstPartyTools).map(([name, def]) => {
@@ -1012,23 +999,23 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                       return (
                         <label
                           key={name}
-                          style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-base)', cursor: 'pointer' }}
+                          className="u-flex u-items-center u-gap-2 u-fs-base u-pointer"
                         >
                           <input
                             type="checkbox"
                             checked={checked}
                             onChange={() => toggleFirstParty(name, def.enabled)}
                           />
-                          <span style={{ flex: 1 }}>{name}</span>
+                          <span className="u-grow">{name}</span>
                         </label>
                       )
                     })}
                   </div>
                 )}
                 {allPluginKeys.length > 0 && (
-                  <div className="settings-field" style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
-                    <label style={{ margin: 0 }}>{t('newSession.plugins')}</label>
-                    <span className="hint" style={{ marginTop: 4, display: 'block' }}>
+                  <div className="settings-field u-flex u-col u-gap-1 u-mt-1-5">
+                    <label className="u-m-0">{t('newSession.plugins')}</label>
+                    <span className="hint u-mt-1 u-block">
                       {t('newSession.pluginsHint')}
                     </span>
                     {allPluginKeys.map((key) => {
@@ -1039,15 +1026,15 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                       return (
                         <label
                           key={key}
-                          style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-base)', cursor: 'pointer' }}
+                          className="u-flex u-items-center u-gap-2 u-fs-base u-pointer"
                         >
                           <input
                             type="checkbox"
                             checked={enabledPlugins.has(key)}
                             onChange={() => togglePlugin(key)}
                           />
-                          <span style={{ flex: 1 }}>{pluginName}</span>
-                          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--fg-muted)' }}>{marketplace}</span>
+                          <span className="u-grow">{pluginName}</span>
+                          <span className="u-fs-xs u-muted">{marketplace}</span>
                         </label>
                       )
                     })}
@@ -1067,12 +1054,11 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                 </div>
                 <div className="settings-field">
                   <label>{t('newSession.envVars')}</label>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div className="u-flex u-col u-gap-1">
                     {envRows.map((row) => (
-                      <div key={row.id} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                      <div key={row.id} className="u-flex u-gap-1 u-items-center">
                         <input
-                          className="input"
-                          style={{ flex: 1, fontSize: 'var(--fs-sm)' }}
+                          className="input u-grow u-fs-sm"
                           aria-label={t('newSession.envKeyAria')}
                           placeholder={t('newSession.envKeyPlaceholder')}
                           value={row.key}
@@ -1082,8 +1068,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                           }}
                         />
                         <input
-                          className="input"
-                          style={{ flex: 1, fontSize: 'var(--fs-sm)' }}
+                          className="input u-grow u-fs-sm"
                           aria-label={t('newSession.envValueAria')}
                           placeholder={t('newSession.envValuePlaceholder')}
                           value={row.value}
@@ -1095,8 +1080,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                         <HoverHint label={t('newSession.removeVariable')} side="top">
                           <button
                             type="button"
-                            className="btn btn-icon"
-                            style={{ fontSize: 'var(--fs-xs)', padding: '2px 6px' }}
+                            className="btn btn-sm"
                             onClick={() => {
                               const next = envRows.filter((r) => r.id !== row.id)
                               setEnvRows(next)
@@ -1111,8 +1095,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                   </div>
                   <button
                     type="button"
-                    className="btn"
-                    style={{ marginTop: 6, fontSize: 'var(--fs-sm)', padding: '2px 8px' }}
+                    className="btn u-mt-1-5 btn-sm"
                     onClick={() => setEnvRows((prev) => [...prev, { id: `env-${Date.now()}-${prev.length}`, key: '', value: '' }])}
                   >
                     {t('newSession.addVariable')}

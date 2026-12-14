@@ -154,7 +154,6 @@ function ResourceModalHost({
         variant="modal"
         ariaLabel={t('modal.aria')}
         cardClassName="resource-modal"
-        cardStyle={{ width: 760, maxWidth: '92vw' }}
         // Portal to <body>: the entry point is a per-panel overlay whose
         // backdrop-filter would otherwise become the containing block.
         portal

@@ -112,9 +112,9 @@ describe('ResumeSessionDialog — importable plugin rows', () => {
     const nativeTrack = screen
       .getByText('Newer native session')
       .closest<HTMLElement>('.palette-item-label')!
-    expect(importTrack.style.width).toBe('100%')
-    expect(importTrack.style.width).toBe(nativeTrack.style.width)
-    expect(importTrack.style.gap).toBe(nativeTrack.style.gap)
+    // Both rows ride the same full-width label track (.resume-row-label).
+    expect(importTrack.classList.contains('resume-row-label')).toBe(true)
+    expect(nativeTrack.classList.contains('resume-row-label')).toBe(true)
   })
 
   it('navigates from a native row into a plugin import with the keyboard', async () => {

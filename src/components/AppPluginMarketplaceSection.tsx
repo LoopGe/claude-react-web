@@ -423,7 +423,7 @@ export function AppPluginMarketplaceSection() {
       {error && <div className="modal-error">{error}</div>}
 
       {httpsCount > 0 && (
-        <div className="app-plugins-update-all" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="app-plugins-update-all u-flex u-items-center u-gap-2">
           {/* Same wording as the Claude Plugin marketplace's status line, but
               the button is NOT hidden when nothing is badged: unlike Claude
               (whose plugins are read live out of the clone, so "not behind
@@ -458,7 +458,7 @@ export function AppPluginMarketplaceSection() {
             // start an overlapping batch that shares this one's pull epoch, so
             // the two responses could each half-apply).
             checking ? (
-              <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--fg-muted)' }}>
+              <span className="u-fs-sm u-muted">
                 {t('appMp.checking')}
               </span>
             ) : updateCheckError || anyCheckError ? (
@@ -487,8 +487,7 @@ export function AppPluginMarketplaceSection() {
                 </HoverHint>
                 <HoverHint label={t('mp.retryCheck')} side="top">
                   <button
-                    className="btn"
-                    style={{ padding: '1px 8px', fontSize: 'var(--fs-xs)' }}
+                    className="btn btn-xs"
                     onClick={() => void fetchUpdates()}
                   >
                     {t('mp.retry')}
@@ -496,13 +495,13 @@ export function AppPluginMarketplaceSection() {
                 </HoverHint>
               </>
             ) : (
-              <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--ok-text)' }}>
+              <span className="u-fs-sm u-ok-text">
                 {t('mp.allUpToDate')}
               </span>
             )
           )}
           {bulkResult && (
-            <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--fg-muted)' }}>{bulkResult}</span>
+            <span className="u-fs-sm u-muted">{bulkResult}</span>
           )}
         </div>
       )}

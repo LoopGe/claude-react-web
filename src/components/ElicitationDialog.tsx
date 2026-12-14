@@ -215,8 +215,8 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
       trapRefTarget="backdrop"
     >
       <div className="modal-header">
-        <h3 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span aria-hidden style={{ display: 'inline-flex' }}><IconShield size={16} /></span>
+        <h3 className="u-flex u-items-center u-gap-2-5">
+          <span aria-hidden className="u-inline-flex"><IconShield size={16} /></span>
           {heading}
         </h3>
         <span className="pill question-chip" title={t('elicitation.serverTitle', { name: request.serverName })}>
@@ -328,42 +328,40 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
         </div>
       </div>
 
-      <div className="modal-footer" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button className="btn" onClick={cancel} disabled={busy} style={{ flex: 1 }}>
+      <div className="modal-footer u-col u-items-stretch u-gap-2">
+        <div className="u-flex u-gap-2">
+          <button className="btn u-grow" onClick={cancel} disabled={busy}>
             {t('action.cancel')}
           </button>
           {!isUrl && !isForm && (
-            <button className="btn" onClick={decline} disabled={busy} style={{ flex: 1 }}>
+            <button className="btn u-grow" onClick={decline} disabled={busy}>
               {t('elicitation.decline')}
             </button>
           )}
           {isUrl ? (
             <button
-              className="btn btn-primary"
+              className="btn btn-primary u-grow-2"
               onClick={acceptUrl}
               disabled={busy}
-              style={{ flex: 2 }}
               title={t('elicitation.confirmHint')}
             >
               {t('elicitation.completed')}
             </button>
           ) : isForm ? (
             <button
-              className="btn btn-primary"
+              className="btn btn-primary u-grow-2"
               onClick={rawMode ? submitRaw : submitForm}
               disabled={busy}
-              style={{ flex: 2 }}
             >
               {t('elicitation.submit')}
             </button>
           ) : (
-            <button className="btn btn-primary" onClick={() => submitDecision({ action: 'accept' })} disabled={busy} style={{ flex: 2 }}>
+            <button className="btn btn-primary u-grow-2" onClick={() => submitDecision({ action: 'accept' })} disabled={busy}>
               {t('elicitation.accept')}
             </button>
           )}
         </div>
-        <span className="hint" style={{ textAlign: 'center' }}>
+        <span className="hint u-text-center">
           {isUrl ? t('elicitation.urlFoot') : t('elicitation.formFoot')}
         </span>
       </div>

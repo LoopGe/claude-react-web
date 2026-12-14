@@ -495,7 +495,7 @@ export const MessageView = memo(function MessageView({
           </div>
           <div className="msg-body">
             {userContent && (
-              <div style={{ marginBottom: 6, opacity: 0.8 }}>
+              <div className="tool-result-user-text">
                 <Markdown text={userContent} searchQuery={searchQuery} activeMatchIdx={textActiveIdx} />
               </div>
             )}

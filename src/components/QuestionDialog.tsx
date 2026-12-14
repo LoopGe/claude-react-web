@@ -279,8 +279,8 @@ export function QuestionDialog({ open = true, request, onSubmit, onClarify, onSk
       trapRefTarget="backdrop"
     >
       <div className="modal-header">
-        <h3 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span aria-hidden style={{ display: 'inline-flex' }}><IconMessageCircle size={16} /></span>
+        <h3 className="u-flex u-items-center u-gap-2-5">
+          <span aria-hidden className="u-inline-flex"><IconMessageCircle size={16} /></span>
           {t('question.answer')}
         </h3>
         <button
@@ -331,8 +331,8 @@ export function QuestionDialog({ open = true, request, onSubmit, onClarify, onSk
         </div>
       </div>
 
-      <div className="modal-footer" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-        <span className="hint" style={{ textAlign: 'center' }}>
+      <div className="modal-footer u-col u-items-stretch u-gap-2">
+        <span className="hint u-text-center">
           {clarifying ? t('question.dialog.clarifyHint') : t('question.dialog.answersHint')}
         </span>
         <div className="question-actions decision-actions">

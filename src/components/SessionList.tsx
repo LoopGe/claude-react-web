@@ -898,7 +898,7 @@ export const SessionList = memo(function SessionList({
             <SortableContext items={sessions.map((s) => s.id)} strategy={verticalListSortingStrategy}>
               <Virtuoso
                 data={sessions}
-                style={{ flex: 1 }}
+                className="u-grow"
                 scrollerRef={virtuosoScrollerRef}
                 itemContent={(index, s) =>
                   renderCard(s, undefined, index === 0, index === sessions.length - 1, index)

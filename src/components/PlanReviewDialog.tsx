@@ -91,8 +91,8 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
       cardClassName="perm-card-plan"
     >
       <div className="modal-header">
-        <h3 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span aria-hidden style={{ display: 'inline-flex' }}><IconClipboardList size={16} /></span>
+        <h3 className="u-flex u-items-center u-gap-2-5">
+          <span aria-hidden className="u-inline-flex"><IconClipboardList size={16} /></span>
           {t('plan.review')}
         </h3>
         {onMinimize && (
@@ -117,27 +117,25 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
         </div>
       </div>
 
-      <div className="modal-footer" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+      <div className="modal-footer u-col u-items-stretch u-gap-2">
         {view === 'review' ? (
           <>
-            <span className="hint" style={{ textAlign: 'center' }}>
+            <span className="hint u-text-center">
               {t('plan.dialog.approveHint')}
             </span>
             <div className="perm-plan-actions decision-actions">
               <button
-                className="btn btn-primary"
+                className="btn btn-primary u-grow"
                 onClick={() => submit('approve')}
                 disabled={busy}
-                style={{ flex: 1 }}
               >
                 {t('plan.dialog.approve')}
               </button>
               <button
                 ref={requestChangesRef}
-                className="btn"
+                className="btn u-grow"
                 onClick={() => setView('feedback')}
                 disabled={busy}
-                style={{ flex: 1 }}
               >
                 {t('plan.dialog.requestChanges')}
               </button>
@@ -165,16 +163,15 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
               rows={2}
               aria-label={t('plan.dialog.feedbackAria')}
             />
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div className="u-flex u-gap-2">
               <HoverHint
                 label={t('plan.dialog.sendHint')}
                 side="top"
               >
                 <button
-                  className="btn btn-primary"
+                  className="btn btn-primary u-grow"
                   onClick={() => submit('revise', feedback.trim())}
                   disabled={busy}
-                  style={{ flex: 1 }}
                 >
                   {t('plan.dialog.send')}
                 </button>

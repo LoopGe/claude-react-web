@@ -417,7 +417,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
       </div>
 
       {streamError && (
-        <div className="error-bar" style={{ flexShrink: 0 }}>
+        <div className="error-bar u-shrink-0">
           {streamError}
         </div>
       )}
@@ -535,7 +535,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
           multiple
           aria-hidden
           tabIndex={-1}
-          style={{ display: 'none' }}
+          className="u-hidden"
           onChange={(e) => {
             const files = e.target.files ? Array.from(e.target.files) : []
             e.target.value = ''

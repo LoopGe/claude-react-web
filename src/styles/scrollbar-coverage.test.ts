@@ -59,6 +59,12 @@ const OVERLAY_WIRED: Record<string, string | string[]> = {
   '.file-viewer-md': 'src/components/file-preview/FilePreviewBody.tsx',
   '.full-diff-viewer .file-viewer-body': 'src/components/FullDiffViewer.tsx',
   '.git-file-diff': 'src/components/DiffView.tsx',
+  '.modal-scroll-body': [
+    'src/components/McpInstaller.tsx',
+    'src/components/McpImportDialog.tsx',
+    'src/components/McpExportDialog.tsx',
+    'src/components/PluginCenter/PluginInstallDialog.tsx',
+  ],
   '.git-panel-scroll': 'src/components/GitPanel.tsx',
   '.global-settings-body': [
     'src/components/GlobalSettingsModal.tsx',
@@ -104,6 +110,7 @@ const OVERLAY_WIRED: Record<string, string | string[]> = {
 const JSX_HIDDEN: Record<string, string> = {
   '.cmd-picker-list': 'src/components/CommandPicker.tsx',
   '.file-picker': 'src/components/FilePicker.tsx',
+  '.error-fallback-message': 'src/components/ErrorBoundary.tsx',
 }
 
 /** Reviewed native bars. Every entry names why the browser bar is kept; a
@@ -111,6 +118,7 @@ const JSX_HIDDEN: Record<string, string> = {
  *  duplicate-classification check fails. */
 const NATIVE_ACCEPTED: Record<string, string> = {
   '.appearance-panel': 'settings appearance panel: legacy native body',
+  '.crash-log': 'root crash screen: hook-free by design, renders once the app is broken',
   '.ctx-menu': 'context menu: native menu scrolling',
   '.ctx-menu-items': 'context menu: native menu scrolling',
   '.ctx-submenu': 'context menu: native menu scrolling',

@@ -31,26 +31,6 @@ import { PanelOverlay } from '../PanelOverlay'
 import { Overlay } from '../Overlay'
 import { formatBytes, formatRelativeFromMs } from '../../utils/format'
 
-/** Shared inline style for the first/last prompt preview lines: display:block
- *  (spans don't honor width otherwise) + maxWidth:100% overriding
- *  .palette-item-hint's 200px cap, so each preview spans the full row and
- *  truncates via the .truncate utility. */
-const PROMPT_PREVIEW_STYLE: React.CSSProperties = {
-  display: 'block',
-  fontSize: 'var(--fs-xs)',
-  width: '100%',
-  maxWidth: '100%',
-}
-
-/** Native and plugin rows share the same label track so their trailing badges
- *  align on the right edge instead of following the title text. */
-const ROW_LABEL_STYLE: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 6,
-  width: '100%',
-}
-
 /** Rows are host-issued proposals; drop malformed wire entries instead of
  *  letting one bad plugin response break the native resume list. */
 function isImportableTranscript(value: unknown): value is ImportableTranscript {
@@ -385,17 +365,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
         />
 
         {defaultCwd && (
-          <label
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              marginTop: 8,
-              fontSize: 'var(--fs-base)',
-              color: 'var(--fg-muted)',
-              cursor: 'pointer',
-            }}
-          >
+          <label className="u-flex u-items-center u-gap-2 u-mt-2 u-fs-base u-muted u-pointer">
             <input
               type="checkbox"
               checked={allProjects}
@@ -410,36 +380,30 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
           <div
             role="alertdialog"
             aria-label={t('resume.importConfirmAria')}
-            style={{
-              marginTop: 10,
-              padding: 12,
-              border: '1px solid var(--border)',
-              borderRadius: 'var(--radius-sm)',
-              background: 'var(--bg-elev-2)',
-            }}
+            className="resume-import-confirm"
           >
-            <div style={{ fontWeight: 600, marginBottom: 4 }}>{t('resume.importTitle')}</div>
+            <div className="u-weight-semibold u-mb-1">{t('resume.importTitle')}</div>
             <div className="truncate" title={pendingImport.title || pendingImport.preview}>
               {pendingImport.title || pendingImport.preview || pendingImport.sourceId}
             </div>
-            <div className="palette-item-hint truncate" style={{ display: 'block', marginTop: 4 }}>
+            <div className="palette-item-hint truncate u-block u-mt-1">
               {importerLabel(pendingImport)} · {pendingImport.format} · {pendingImport.sourceId}
             </div>
-            <div className="palette-item-hint" style={{ display: 'block', marginTop: 2 }}>
+            <div className="palette-item-hint u-block u-mt-0-5">
               {shortenPath(pendingImport.cwd)} · {formatRelativeFromMs(pendingImport.updatedAt)} ·{' '}
               {formatBytes(pendingImport.bytes)}
             </div>
             {pendingImport.preview && (
-              <div className="palette-item-hint truncate" style={{ display: 'block', marginTop: 6 }} title={pendingImport.preview}>
+              <div className="palette-item-hint truncate u-block u-mt-1-5" title={pendingImport.preview}>
                 {pendingImport.preview}
               </div>
             )}
             {importError && (
-              <div className="palette-empty" style={{ padding: '6px 0 0', textAlign: 'left', color: 'var(--danger)' }}>
+              <div className="palette-empty resume-import-error">
                 {t('resume.importFailed', { error: importError })}
               </div>
             )}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>
+            <div className="u-flex u-justify-end u-gap-2 u-mt-2-5">
               <button
                 type="button"
                 className="btn"
@@ -465,11 +429,10 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
         )}
 
         <div
-          className="palette-list"
+          className="palette-list u-mt-2-5"
           ref={listRefMerged}
           role="listbox"
           aria-label={t('resume.listAria')}
-          style={{ marginTop: 10, overflowY: 'auto' }}
         >
           <div className="resume-list-content" ref={listContentRef} role="presentation">
           {loading && <div className="palette-empty">{t('resume.loading')}</div>}
@@ -491,7 +454,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
                 <button
                   key={`import:${s.importerId}:${s.ref}`}
                   data-resume-index={i}
-                  className={`palette-item${i === activeIndex ? ' selected' : ''}`}
+                  className={`palette-item resume-row${i === activeIndex ? ' selected' : ''}`}
                   role="option"
                   aria-selected={i === activeIndex}
                   onMouseEnter={() => hover(i)}
@@ -500,30 +463,27 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
                     activateRow(row)
                   }}
                   title={t('resume.importFrom', { name: importerLabel(s) })}
-                  style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2, width: '100%' }}
                 >
                   <span
-                    className="palette-item-label truncate"
-                    style={ROW_LABEL_STYLE}
+                    className="palette-item-label truncate resume-row-label"
                   >
-                    <span className="truncate" style={{ flex: 1, minWidth: 0 }}>
+                    <span className="truncate u-grow u-min-w-0">
                       {label}
                     </span>
                     <span className="resume-badge">{importerLabel(s)}</span>
                   </span>
                   {s.preview && (
-                    <span className="palette-item-hint truncate" style={PROMPT_PREVIEW_STYLE} title={s.preview}>
+                    <span className="palette-item-hint truncate resume-row-preview" title={s.preview}>
                       {s.preview}
                     </span>
                   )}
                   <span
-                    className="palette-item-hint"
-                    style={{ display: 'flex', gap: 8, fontSize: 'var(--fs-xs)', maxWidth: '100%' }}
+                    className="palette-item-hint u-flex u-gap-2 u-fs-xs u-max-w-full"
                   >
-                    <span className="truncate" style={{ minWidth: 0 }} title={s.cwd}>
+                    <span className="truncate u-min-w-0" title={s.cwd}>
                       {shortenPath(s.cwd)}
                     </span>
-                    <span style={{ flexShrink: 0 }}>· {formatRelativeFromMs(row.timestamp)}</span>
+                    <span className="u-shrink-0">· {formatRelativeFromMs(row.timestamp)}</span>
                   </span>
                 </button>
               )
@@ -535,31 +495,17 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
               <button
                 key={`native:${s.sessionId}`}
                 data-resume-index={i}
-                className={`palette-item${i === activeIndex ? ' selected' : ''}`}
+                className={`palette-item resume-row${i === activeIndex ? ' selected' : ''}`}
                 role="option"
                 aria-selected={i === activeIndex}
                 disabled={s.terminated && !s.canRetryResume}
                 onMouseEnter={() => hover(i)}
                 onClick={() => choose(s)}
-                style={{
-                  flexDirection: 'column',
-                  alignItems: 'flex-start',
-                  gap: 2,
-                  opacity: s.terminated && !s.canRetryResume ? 0.5 : 1,
-                }}
               >
                 <span
-                  className="palette-item-label truncate"
-                  style={ROW_LABEL_STYLE}
+                  className="palette-item-label truncate resume-row-label"
                 >
-                  <span
-                    style={{
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                      flex: 1,
-                    }}
-                  >
+                  <span className="truncate u-grow">
                     {label}
                   </span>
                   {s.running && <span className="resume-badge resume-badge-running">
@@ -581,8 +527,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
                     the full row and truncates via .truncate. */}
                 {s.title && s.firstPrompt && (
                   <span
-                    className="palette-item-hint truncate"
-                    style={PROMPT_PREVIEW_STYLE}
+                    className="palette-item-hint truncate resume-row-preview"
                     title={s.firstPrompt}
                   >
                     {s.firstPrompt}
@@ -590,8 +535,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
                 )}
                 {s.lastPrompt && (
                   <span
-                    className="palette-item-hint truncate"
-                    style={PROMPT_PREVIEW_STYLE}
+                    className="palette-item-hint truncate resume-row-preview"
                     title={s.lastPrompt}
                   >
                     → {s.lastPrompt}
@@ -605,16 +549,15 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
                     ellipsis (minWidth:0 lets it go below content width);
                     time/branch never shrink. */}
                 <span
-                  className="palette-item-hint"
-                  style={{ display: 'flex', gap: 8, fontSize: 'var(--fs-xs)', maxWidth: '100%' }}
+                  className="palette-item-hint u-flex u-gap-2 u-fs-xs u-max-w-full"
                 >
                   {s.cwd && (
-                    <span className="truncate" style={{ minWidth: 0 }} title={s.cwd}>
+                    <span className="truncate u-min-w-0" title={s.cwd}>
                       {shortenPath(s.cwd)}
                     </span>
                   )}
-                  <span style={{ flexShrink: 0 }}>· {formatRelativeFromMs(row.timestamp)}</span>
-                  {s.gitBranch && <span style={{ flexShrink: 0 }}>· {s.gitBranch}</span>}
+                  <span className="u-shrink-0">· {formatRelativeFromMs(row.timestamp)}</span>
+                  {s.gitBranch && <span className="u-shrink-0">· {s.gitBranch}</span>}
                 </span>
               </button>
             )
@@ -626,7 +569,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
             <div className="palette-empty">{t('resume.loadingTranscripts')}</div>
           )}
           {importDiagnostics.map((d) => (
-            <div key={`${d.importerId}:${d.message}`} className="palette-item-hint" style={{ padding: '2px 12px' }}>
+            <div key={`${d.importerId}:${d.message}`} className="palette-item-hint resume-import-diagnostic">
               {d.importerId}: {d.message}
             </div>
           ))}

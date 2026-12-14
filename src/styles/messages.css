@@ -697,6 +697,11 @@
 .tool-result-details {
   margin-top: var(--space-1);
 }
+/* The user-authored text echoed above a tool result's body. */
+.tool-result-user-text {
+  margin-bottom: var(--space-1-5);
+  opacity: 0.8;
+}
 .tool-result-details[data-state="open"] {
   background: var(--bg);
   border-radius: var(--radius-xs);
@@ -1971,6 +1976,22 @@
   flex-wrap: wrap;
 }
 .modal-footer .hint { font-size: var(--fs-sm); color: var(--fg-muted); }
+/* Scrolling form body between .modal-header and .modal-footer (MCP
+   install / import / export, plugin install). */
+.modal-scroll-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  max-height: 65vh;
+  overflow-y: auto;
+}
+/* Card size steps for `<Overlay variant="modal" cardClassName=…>`; the
+   default .modal is min(680px, 92vw). */
+.modal-size-sm { max-width: 440px; }
+.modal-size-md { width: min(560px, 92vw); }
+/* Wider than the 680px default: tool cards need the room. */
+.subagent-transcript-card { width: min(860px, 92vw); max-height: 80vh; }
 
 /* Global settings modal */
 .global-settings-modal {

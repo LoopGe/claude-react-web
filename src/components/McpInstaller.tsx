@@ -76,7 +76,7 @@ function McpInstallerForm({ open = true, server, onSave, onClose }: Props) {
 
   // The form body's height changes as fields mount/unmount: the stdio↔url type
   // swap, env/header rows added or removed, and validation errors appearing.
-  // Tween it instead of jumping. The body carries its own 65vh cap inline and
+  // Tween it instead of jumping. The body carries its own 65vh cap (.modal-scroll-body) and
   // sits in the .modal card (84vh); the measure honors both (min of content,
   // card ceiling, body sub-cap) so a short form does not overshoot and snap. The
   // observer watches a content-sized wrapper; the key drives the discrete swaps.
@@ -187,7 +187,7 @@ function McpInstallerForm({ open = true, server, onSave, onClose }: Props) {
       open={open}
       onClose={onClose}
       inertOnExit
-      cardStyle={{ width: 'min(520px, 92vw)' }}
+      cardClassName="modal-size-md"
       ariaLabel={
         isEdit
           ? t('installer.edit', { name: server!.name })
@@ -201,17 +201,16 @@ function McpInstallerForm({ open = true, server, onSave, onClose }: Props) {
               : t('installer.add')}
           </h3>
           <button
-            className="btn"
+            className="btn btn-sm"
             onClick={onClose}
-            style={{ padding: '2px 10px' }}
             aria-label={t('installer.closeAria')}
           >
             <IconX size={14} />
           </button>
         </div>
 
-        <div ref={setBodyRef} style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 12, maxHeight: '65vh', overflowY: 'auto' }}>
-          <div ref={contentRef} className="mcp-installer-content" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div ref={setBodyRef} className="modal-scroll-body">
+          <div ref={contentRef} className="mcp-installer-content u-flex u-col u-gap-3">
           {/* Name */}
           <div className="settings-field">
             <label htmlFor={nameId}>{t('installer.name')}</label>
@@ -315,7 +314,7 @@ function McpInstallerForm({ open = true, server, onSave, onClose }: Props) {
           )}
 
           {/* alwaysLoad */}
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-base)' }}>
+          <label className="u-flex u-items-center u-gap-2 u-fs-base">
             <input
               type="checkbox"
               checked={alwaysLoad}
@@ -326,7 +325,7 @@ function McpInstallerForm({ open = true, server, onSave, onClose }: Props) {
 
           {/* Errors */}
           {errors.length > 0 && (
-            <div style={{ color: 'var(--danger-text)', fontSize: 'var(--fs-base)' }}>
+            <div className="u-danger-text u-fs-base">
               {errors.map((e, i) => <div key={i}>{e}</div>)}
             </div>
           )}
@@ -335,7 +334,7 @@ function McpInstallerForm({ open = true, server, onSave, onClose }: Props) {
 
         <div className="modal-footer">
           <span className="hint">{t('installer.escHint')}</span>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div className="u-flex u-gap-2">
             <button className="btn" onClick={onClose}>{t('installer.cancel')}</button>
             <button className="btn btn-primary" onClick={submit} disabled={saving}>
               {saving
@@ -371,19 +370,18 @@ function KvEditor({
   return (
     <div className="settings-field">
       <label>{label}</label>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <div className="u-flex u-col u-gap-1">
         {rows.map((row) => {
           const keyId = `${row.id}-key`
           const valueId = `${row.id}-value`
           return (
-            <div key={row.id} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+            <div key={row.id} className="u-flex u-gap-1 u-items-center">
               <label className="sr-only" htmlFor={keyId}>
                 {t('installer.keyAria', { label })}
               </label>
               <input
                 id={keyId}
-                className="input"
-                style={{ flex: 1, fontSize: 'var(--fs-sm)' }}
+                className="input u-grow u-fs-sm"
                 placeholder={t('installer.keyPlaceholder')}
                 value={row.key}
                 onChange={(e) => onUpdate(row.id, 'key', e.target.value)}
@@ -393,16 +391,14 @@ function KvEditor({
               </label>
               <input
                 id={valueId}
-                className="input"
+                className="input u-grow u-fs-sm"
                 type="password"
-                style={{ flex: 1, fontSize: 'var(--fs-sm)' }}
                 placeholder={valuePlaceholder ?? t('installer.valuePlaceholder')}
                 value={row.value}
                 onChange={(e) => onUpdate(row.id, 'value', e.target.value)}
               />
               <button
-                className="btn"
-                style={{ padding: '2px 6px', fontSize: 'var(--fs-xs)', flexShrink: 0 }}
+                className="btn btn-sm u-shrink-0"
                 onClick={() => onRemove(row.id)}
                 title={t('installer.remove')}
                 aria-label={t('installer.remove')}
@@ -413,8 +409,7 @@ function KvEditor({
           )
         })}
         <button
-          className="btn"
-          style={{ fontSize: 'var(--fs-xs)', alignSelf: 'flex-start', padding: '2px 8px' }}
+          className="btn u-self-start btn-sm"
           onClick={onAdd}
         >
           {t('installer.addRow')}

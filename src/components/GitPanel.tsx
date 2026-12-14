@@ -569,7 +569,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
 
       {inProgress && (
         <div className="git-panel-banner" key="banner" role="alert">
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><IconAlertTriangle size={12} /> {t('status.inProgress', { state: status.state })}</span>
+          <span className="u-inline-flex u-items-center u-gap-1"><IconAlertTriangle size={12} /> {t('status.inProgress', { state: status.state })}</span>
           <span className="git-panel-spacer" />
           {status.state === 'merging' && (
             <button
@@ -1193,7 +1193,7 @@ function CommitBar({
             disabled={generateBusy || busy || !hasStaged}
             onClick={(e) => { e.preventDefault(); void doGenerate() }}
           >
-            {generateBusy ? '…' : <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><IconSparkles size={12} /> {t('commit.generate')}</span>}
+            {generateBusy ? '…' : <span className="u-inline-flex u-items-center u-gap-1"><IconSparkles size={12} /> {t('commit.generate')}</span>}
           </button>
         </HoverHint>
         {canAmend && (

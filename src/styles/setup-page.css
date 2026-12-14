@@ -201,6 +201,205 @@
   line-height: 20px;
 }
 
+/* ── Wizard parts (SetupPage + SetupWebImport) ────────────────────── */
+.setup-required {
+  color: var(--danger-text);
+}
+
+.setup-optional {
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+
+.setup-link {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.setup-code,
+.setup-kbd {
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--bg-elev-2);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+}
+
+.setup-kbd {
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  color: var(--fg);
+}
+
+.setup-token-row {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* Material comes from the shared .input (and its V2 well); this class keeps
+   only the wizard's layout/typography. */
+.setup-input {
+  flex: 1;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: var(--space-2-5) var(--space-3);
+  font-family: var(--mono);
+  font-size: var(--fs-lg);
+}
+
+.setup-input-compact {
+  flex: 1;
+  min-height: 32px;
+  font-size: var(--fs-lg);
+}
+
+/* Wizard buttons: the material is .btn / .btn-primary; these set the
+   44px touch height and the type. */
+.setup-btn {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 var(--space-3-5);
+  font-family: inherit;
+  font-size: var(--fs-base);
+}
+
+.setup-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-4);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.setup-toggle-btn {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 var(--space-3-5);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.setup-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  font-size: var(--fs-sm);
+}
+
+.setup-add-btn {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  font-size: var(--fs-sm);
+}
+
+.setup-spinner.setup-spinner-on-accent {
+  border-color: color-mix(in srgb, var(--on-accent) 35%, transparent);
+  border-top-color: var(--on-accent);
+}
+
+.setup-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+/* After a stack of row cards (web import) the footer needs more air than
+   after a form field. */
+.setup-footer-after-list {
+  margin-top: var(--space-5);
+}
+
+.setup-footer-group {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* Model list (step 2). */
+.setup-model-marker {
+  flex-shrink: 0;
+  width: var(--size-18px);
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+  text-align: right;
+}
+
+.setup-model-name {
+  flex: 1;
+  overflow: hidden;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg-elev-2);
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* One importable item (MCP server, credentials) with its checkbox. */
+.setup-import-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg-elev-2);
+}
+
+.setup-import-row.is-unavailable {
+  opacity: 0.55;
+}
+
+.setup-import-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+.setup-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1-5);
+}
+
+.setup-sub-line {
+  margin-top: var(--space-0-5);
+  font-size: var(--fs-xs);
+}
+
+.setup-row-status {
+  flex-shrink: 0;
+  margin-top: var(--space-0-5);
+  font-size: var(--fs-xs);
+}
+
+.setup-notify-toggle {
+  align-self: flex-start;
+  gap: var(--space-1-5);
+}
+
+.setup-status-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--accent);
+}
+
 @keyframes setup-step-forward-in {
   from {
     opacity: 0;

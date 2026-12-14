@@ -81,7 +81,7 @@ export function DaemonSection() {
         </div>
         <SettingsRow
           title={t('daemon.loadFailed')}
-          hint={<span style={{ color: 'var(--msg-error-fg)' }}>{error ?? t('daemon.unknownError')}</span>}
+          hint={<span className="u-error-text">{error ?? t('daemon.unknownError')}</span>}
         >
           <button type="button" className="btn" onClick={() => void refresh()}>{t('action.retry')}</button>
         </SettingsRow>
@@ -164,7 +164,7 @@ export function DaemonSection() {
           </button>
         </SettingsRow>
       )}
-      {error && <p role="alert" className="settings-row-hint" style={{ color: 'var(--msg-error-fg)' }}>{error}</p>}
+      {error && <p role="alert" className="settings-row-hint u-error-text">{error}</p>}
     </section>
   )
 }

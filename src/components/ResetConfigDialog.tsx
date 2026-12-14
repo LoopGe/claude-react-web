@@ -159,7 +159,7 @@ export function ResetConfigDialog({ open, onClose }: Props) {
             <button className="btn" onClick={onClose} disabled={clearing}>{t('action.cancel')}</button>
             {confirmGate ? (
               <>
-                <input className="input" aria-label={t('reset.confirmAria')} placeholder={t('reset.confirmPlaceholder')} value={confirmText} onChange={(e) => setConfirmText(e.target.value)} style={{ width: 160 }} />
+                <input className="input reset-confirm-input" aria-label={t('reset.confirmAria')} placeholder={t('reset.confirmPlaceholder')} value={confirmText} onChange={(e) => setConfirmText(e.target.value)} />
                 <button className="btn btn-danger" disabled={confirmText !== 'reset' || clearing} onClick={doClear}>{t('reset.confirm')}</button>
               </>
             ) : (

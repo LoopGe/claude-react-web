@@ -96,7 +96,7 @@ describe('SetupWebImport', () => {
     // （Windows 反斜杠没有断点），这一行与那些 URL 同一处置。
     const dirLine = document.querySelector('.setup-prefilled-hint') as HTMLElement
     expect(dirLine.textContent).toBe(ENUMERATION.sourceDir)
-    expect(dirLine.style.overflowWrap).toBe('anywhere')
+    expect(dirLine.classList.contains('u-break-anywhere')).toBe(true)
     expect(onContinue).not.toHaveBeenCalled()
   })
 
@@ -225,7 +225,7 @@ describe('SetupWebImport', () => {
     await screen.findByText('Work')
 
     const footer = document.querySelector('.setup-card > div:last-child') as HTMLElement
-    expect(footer.style.marginTop).toBe('var(--space-5)')
+    expect(footer.classList.contains('setup-footer-after-list')).toBe(true)
   })
 
   it('disables both controls while a request is in flight', async () => {
@@ -452,7 +452,7 @@ describe('SetupWebImport', () => {
     expect(screen.getByText('Credentials and models (1)')).toBeTruthy()
     expect(box('Import credentials').disabled).toBe(true)
     expect(box('Import credentials').checked).toBe(false)
-    expect((box('Import credentials').parentElement as HTMLElement).style.opacity).toBe('0.55')
+    expect((box('Import credentials').parentElement as HTMLElement).classList.contains('is-unavailable')).toBe(true)
     // 一行原因，不是没有解释的 Failed。
     expect(screen.getByText('No token or model list to copy from this profile.')).toBeTruthy()
     // 不报模型条数（源里那份活不过 coercion）。
@@ -592,7 +592,7 @@ describe('SetupWebImport', () => {
     render(<SetupWebImport onContinue={vi.fn()} onConfigured={vi.fn()} />)
     await screen.findByText('Work')
 
-    expect((screen.getByText(/mcp\.example\.com/) as HTMLElement).style.overflowWrap).toBe('anywhere')
+    expect((screen.getByText(/mcp\.example\.com/) as HTMLElement).classList.contains('u-break-anywhere')).toBe(true)
   })
 
   // Minor 1 的规则：**每一行承载服务端文本的地方**都折行，不只 URL。这句引导语
@@ -609,10 +609,10 @@ describe('SetupWebImport', () => {
 
     // 引导语里的实际路径：`<code>` 自己、以及它所在的那一行。
     const code = (await screen.findByText(longDir)) as HTMLElement
-    expect(code.style.overflowWrap).toBe('anywhere')
-    expect((code.closest('p') as HTMLElement).style.overflowWrap).toBe('anywhere')
+    expect(code.classList.contains('u-break-anywhere')).toBe(true)
+    expect((code.closest('p') as HTMLElement).classList.contains('u-break-anywhere')).toBe(true)
     // 那一栏的服务端原始报错（里面也是文件路径）。
-    expect((screen.getByText(/MCP servers unavailable:/) as HTMLElement).style.overflowWrap)
-      .toBe('anywhere')
+    expect((screen.getByText(/MCP servers unavailable:/) as HTMLElement).classList.contains('u-break-anywhere'))
+      .toBe(true)
   })
 })

@@ -2292,3 +2292,96 @@ body.resizing-col .app-body {
     background: transparent;
   }
 }
+
+/* ── Error fallbacks ────────────────────────────────────────────────
+ * ErrorBoundary's in-tree fallback and RootErrorBoundary's full-page crash
+ * screen (error-capture-boundary.tsx). Plain tokens only: the crash screen
+ * renders when the app is already broken, so it leans on nothing but the
+ * stylesheet. */
+.error-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  height: 100%;
+  padding: var(--space-8);
+  text-align: center;
+  color: var(--fg);
+  background: var(--bg);
+}
+.error-fallback-body {
+  max-width: 480px;
+  color: var(--fg-muted);
+}
+.error-fallback-message {
+  max-width: 100%;
+  padding: var(--space-3);
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+  text-align: left;
+  white-space: pre-wrap;
+}
+.crash-screen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: var(--space-6);
+  background: var(--bg);
+}
+.crash-card {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 720px;
+  padding: var(--space-6);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elev-2);
+  box-shadow: var(--card-shadow);
+}
+.crash-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  margin-bottom: var(--space-3);
+}
+.crash-icon {
+  color: var(--danger);
+  font-size: var(--fs-lg);
+  line-height: 1;
+}
+.crash-title {
+  margin: 0;
+  color: var(--fg);
+  font-family: var(--font-head, var(--sans));
+  font-size: var(--fs-lg);
+}
+.crash-detail {
+  margin: 0 0 var(--space-3);
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+}
+.crash-log {
+  max-height: 320px;
+  margin: 0;
+  padding: var(--space-3);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.crash-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}

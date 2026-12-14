@@ -329,7 +329,7 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
                       </span>
                     </HoverHint>
                   )}
-                  <span style={{ display: 'flex', gap: 3, flex: 1 }}>
+                  <span className="u-flex u-gap-1 u-grow">
                     {matcher.hooks.map((hook, hi) => (
                       <span key={hi} className="hooks-type-badge">{hook.type}</span>
                     ))}
@@ -487,22 +487,21 @@ export function HooksPanel({ session, disabled, onSessionUpdate }: Props) {
         </div>
         <div className="settings-group-body">
           {dirty && (
-            <span className="hint" style={{ fontSize: 'var(--fs-xs)' }}>
+            <span className="hint u-fs-xs">
               {t('panel.hooks.unsaved')}
             </span>
           )}
           <AnimatedDetails className="hooks-json-toggle" summary={t('panel.hooks.rawEditor')}>
             <textarea
-              className="textarea"
+              className="textarea u-mt-1-5"
               value={text}
               onChange={(e) => handleTextChange(e.target.value)}
               rows={14}
               spellCheck={false}
               disabled={disabled || saving || loading}
-              style={{ marginTop: 6 }}
             />
           </AnimatedDetails>
-          {error && <div className="settings-card-error" style={{ marginTop: 6 }}>{error}</div>}
+          {error && <div className="settings-card-error u-mt-1-5">{error}</div>}
         </div>
       </section>
 

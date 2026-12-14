@@ -405,7 +405,7 @@ export function GlobalSettingsModal({
     >
         <div className="modal-header">
           <h3>{t('global.title')}</h3>
-          <button className="btn" onClick={onClose} style={{ padding: '2px 10px' }} aria-label={t('action.close')}><IconX size={14} /></button>
+          <button className="btn btn-sm" onClick={onClose} aria-label={t('action.close')}><IconX size={14} /></button>
         </div>
 
         {/* Tab bar — two-level nav (group pills over leaf tabs). */}
@@ -420,7 +420,7 @@ export function GlobalSettingsModal({
               per tab gives a clean retry on tab change. */}
           <ErrorBoundary resetKey={tab}>
           {loading ? (
-            <div style={{ padding: 40, textAlign: 'center', color: 'var(--fg-muted)' }}>{t('state.loading')}</div>
+            <div className="settings-loading">{t('state.loading')}</div>
           ) : (
             <>
               {tab === 'profiles' && (
@@ -498,7 +498,7 @@ export function GlobalSettingsModal({
 
         <div className="modal-footer">
           <span className="hint">{t('global.footer.saved', { file: CONFIG_FILE_NAME })}</span>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div className="u-flex u-gap-2">
             <button className="btn" onClick={onClose}>{t('action.cancel')}</button>
             <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
               {saving ? t('profiles.saving') : t('action.save')}
@@ -531,7 +531,7 @@ export function GlobalSettingsModal({
           ref={mcpImportInputRef}
           type="file"
           accept=".json,application/json"
-          style={{ display: 'none' }}
+          className="u-hidden"
           onChange={(e) => {
             const f = e.target.files?.[0]
             if (f) { setMcpImportFile(f); setShowMcpImport(true) }
@@ -1448,7 +1448,7 @@ function LogsTab() {
   }, [fileLogEnabled])
 
   if (!config) {
-    return <div style={{ padding: 16, color: 'var(--fg-muted)' }}>{t('global.logs.loadingConfig')}</div>
+    return <div className="settings-loading">{t('global.logs.loadingConfig')}</div>
   }
 
   const onScopesBlur = () => {
@@ -1494,7 +1494,7 @@ function LogsTab() {
             hint={t('global.logs.scopeHint')}
           >
             <input
-              className="input"
+              className="input u-w-full"
               type="text"
               value={scopesInput}
               disabled={busy}
@@ -1507,7 +1507,6 @@ function LogsTab() {
                   ;(e.target as HTMLInputElement).blur()
                 }
               }}
-              style={{ width: '100%' }}
             />
           </Field>
         </div>
@@ -1525,8 +1524,7 @@ function LogsTab() {
         <div className="settings-group-body">
           <Field label={t('global.logs.logToFile')}>
             <button
-              className="btn"
-              style={{ padding: '4px 16px', fontSize: 'var(--fs-sm)' }}
+              className="btn btn-sm"
               disabled={fileBusy}
               onClick={toggleFileLogging}
             >
@@ -1541,7 +1539,7 @@ function LogsTab() {
           not read as belonging to the File logging card. */}
       {err && <div className="modal-error">{err}</div>}
       {savedAt && !err && (
-        <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--ok-text)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+        <div className="u-fs-sm u-ok-text u-inline-flex u-items-center u-gap-1">
           <IconCheck size={12} /> {t('global.logs.updated')}
         </div>
       )}
@@ -1739,7 +1737,7 @@ function AboutTab({
         </div>
         <div className="settings-group-body">
       <Field label={t('global.about.fieldProject')}>
-        <div style={{ fontSize: 'var(--fs-base)' }}>{CLAUDE_REACT_WEB_NAME}</div>
+        <div className="u-fs-base">{CLAUDE_REACT_WEB_NAME}</div>
       </Field>
       {/* The URL is the server's — derived from package.json's `repository`, so it
           always names the repository the release notes beside it come from.
@@ -1751,7 +1749,7 @@ function AboutTab({
             href={info.repoUrl}
             target="_blank"
             rel="noopener noreferrer"
-            style={{ fontSize: 'var(--fs-base)', color: 'var(--accent)', textDecoration: 'none' }}
+            className="u-fs-base u-accent-text u-no-underline"
           >
             {info.repoUrl.replace(/^https?:\/\//, '')}
           </a>
@@ -1769,20 +1767,12 @@ function AboutTab({
               : t('global.about.runningHint')
         }
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 'var(--fs-base)', fontFamily: 'var(--mono)' }}>
+        <div className="u-flex u-items-center u-gap-2">
+          <span className="u-fs-base u-mono">
             {info?.current ?? '?'}
           </span>
           {info?.deprecated && (
-            <span
-              style={{
-                fontSize: 'var(--fs-xs)',
-                padding: '2px 8px',
-                borderRadius: 'var(--radius-lg)',
-                background: 'var(--danger)',
-                color: 'var(--bg)',
-              }}
-            >
+            <span className="settings-pill settings-pill--danger">
               {t('global.about.deprecatedBadge')}
             </span>
           )}
@@ -1819,19 +1809,11 @@ function AboutTab({
           label={t('global.about.fieldInstalled')}
           hint={t('global.about.installedHint')}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontSize: 'var(--fs-base)', fontFamily: 'var(--mono)' }}>
+          <div className="u-flex u-items-center u-gap-2">
+            <span className="u-fs-base u-mono">
               {info?.installed}
             </span>
-            <span
-              style={{
-                fontSize: 'var(--fs-xs)',
-                padding: '2px 8px',
-                borderRadius: 'var(--radius-lg)',
-                background: 'var(--ok)',
-                color: 'var(--on-accent)',
-              }}
-            >
+            <span className="settings-pill settings-pill--ok">
               {t('global.about.restartToApply')}
             </span>
           </div>
@@ -1865,30 +1847,22 @@ function AboutTab({
         />
       </Field>
       <Field label={t('global.updates.fieldLatest')} hint={t('global.updates.lastChecked', { when: checkedAtLabel })}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 'var(--fs-base)', fontFamily: 'var(--mono)' }}>
+        <div className="u-flex u-items-center u-gap-2">
+          <span className="u-fs-base u-mono">
             {disabled
               ? '—'
               : info?.latest ?? (info?.checking ? t('global.updates.checking') : '?')}
           </span>
           {hasUpdate && (
-            <span
-              style={{
-                fontSize: 'var(--fs-xs)',
-                padding: '2px 8px',
-                borderRadius: 'var(--radius-lg)',
-                background: 'var(--accent)',
-                color: 'var(--on-accent)',
-              }}
-            >
+            <span className="settings-pill settings-pill--accent">
               {t('global.updates.updateAvailable')}
             </span>
           )}
           {upToDate && (
-            <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--ok-text)', display: 'inline-flex', alignItems: 'center', gap: 4 }}><IconCheck size={12} /> {t('global.updates.upToDate')}</span>
+            <span className="u-fs-sm u-ok-text u-inline-flex u-items-center u-gap-1"><IconCheck size={12} /> {t('global.updates.upToDate')}</span>
           )}
           {disabled && (
-            <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--fg-muted)' }}>
+            <span className="u-fs-sm u-muted">
               {t('global.updates.checksDisabled')}
             </span>
           )}
@@ -1899,7 +1873,7 @@ function AboutTab({
           label={t('global.updates.fieldUpgrade')}
           hint={t('global.updates.upgradeHint', { command: buildUpgradeCommand(info.packageName, info.registry, true) })}
         >
-          <div style={{ fontFamily: 'var(--mono)', fontSize: 'var(--fs-sm)' }}>
+          <div className="u-mono u-fs-sm">
             {buildUpgradeCommand(info.packageName, info.registry)}
           </div>
         </Field>
@@ -1914,7 +1888,7 @@ function AboutTab({
           {t('global.updates.updateFailed', { error: updateError })}
         </div>
       )}
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+      <div className="u-flex u-gap-2 u-items-center">
         <HoverHint
           label={t('global.updates.registryFirst')}
           side="top"
@@ -1949,9 +1923,8 @@ function AboutTab({
         )}
         {onOpenResetConfig && (
           <button
-            className="btn btn-danger"
+            className="btn btn-danger u-ml-auto"
             onClick={onOpenResetConfig}
-            style={{ marginLeft: 'auto' }}
           >
             {t('global.updates.clearConfig')}
           </button>
@@ -1966,15 +1939,14 @@ function AboutTab({
       <div>
         <HoverHint label={t('global.updates.switchVersionHint')} side="top">
           <button
-            className="btn"
-            style={{ width: '100%', justifyContent: 'space-between' }}
+            className="btn u-w-full u-justify-between"
             onClick={() => setSwitcherOpen((v) => !v)}
             aria-expanded={switcherOpen}
           >
             <span>{t('global.updates.switchVersion')}</span>
             <IconChevronDown
             size={14}
-            style={{ transition: 'transform 0.15s', transform: switcherOpen ? 'rotate(180deg)' : 'none' }}
+            className={switcherOpen ? 'settings-switcher-chev open' : 'settings-switcher-chev'}
           />
         </button>
         </HoverHint>
@@ -1982,9 +1954,9 @@ function AboutTab({
           // Plain block (not a .settings-group-body), so spacing between the
           // Field / Install button / error strips comes from this flex gap —
           // Field itself carries no margin since it moved into group bodies.
-          <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="u-mt-2-5 u-flex u-col u-gap-2">
             {versionsDisabled ? (
-              <div className="hint" style={{ marginTop: 0 }}>
+              <div className="hint u-mt-0">
                 {t('global.updates.versionsDisabledHint')}
               </div>
             ) : (
@@ -1997,13 +1969,12 @@ function AboutTab({
                       : t('global.updates.stableNewest')
                   }
                 >
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <div className="u-flex u-gap-2 u-items-center">
                     <select
-                      className="select"
+                      className="select u-grow"
                       value={effectivePicked}
                       onChange={(e) => setPickedVersion(e.target.value)}
                       disabled={versionsLoading || !versions?.versions.length}
-                      style={{ flex: 1 }}
                     >
                       {versionsLoading && !versions?.versions.length && (
                         <option value="">{t('state.loading')}</option>

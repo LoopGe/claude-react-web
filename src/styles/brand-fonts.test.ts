@@ -94,11 +94,15 @@ describe('brand fonts are self-hosted and off the critical path', () => {
   })
 
   it('error-capture-boundary does not read --font-head without a fallback', () => {
+    // The crash screen's type lives in layout.css (`.crash-*`); the component
+    // itself must not reintroduce an inline brand-font read.
     const src = readFileSync(new URL('../error-capture-boundary.tsx', import.meta.url), 'utf8')
+    expect(src).not.toMatch(/--font-head/)
+    const css = readFileSync(new URL('./layout.css', import.meta.url), 'utf8')
     // Only the brand-font sites matter here; --mono is defined on :root for
     // every skin and needs no fallback.
-    const sites = [...src.matchAll(/fontFamily:\s*'([^']*--font-head[^']*)'/g)].map((m) => m[1])
-    expect(sites.length, 'expected the two brand-font inline styles').toBe(2)
+    const sites = [...css.matchAll(/\.crash-[\w-]+\s*\{[^}]*font-family:\s*([^;]*--font-head[^;]*);/g)].map((m) => m[1])
+    expect(sites.length, 'expected the crash title brand-font rule').toBe(1)
     for (const s of sites) {
       expect(s, 'var(--font-head) alone is invalid outside the anthropic skin').toBe(
         'var(--font-head, var(--sans))',

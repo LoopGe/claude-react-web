@@ -1986,7 +1986,7 @@ function SessionSkillPolicyCard({
           </label>
         ))}
       </div>
-      <span className="hint" style={{ display: 'block', marginTop: 8 }}>{effectiveHint}</span>
+      <span className="hint u-block u-mt-2">{effectiveHint}</span>
       {kind === 'allowlist' && (
         <div className="settings-skill-allowlist">
           {!loaded && <div className="settings-empty-note">{t('panel.skillPolicy.loading')}</div>}

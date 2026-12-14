@@ -132,18 +132,18 @@ describe('ResumeSessionDialog', () => {
     await waitFor(() => expect(rows()).toHaveLength(1))
 
     const meta = Array.from(rows()[0].querySelectorAll<HTMLElement>('.palette-item-hint')).find(
-      (el) => el.style.display === 'flex',
+      (el) => el.classList.contains('u-flex'),
     )
     expect(meta).toBeDefined()
-    expect(meta!.style.maxWidth).toBe('100%')
+    expect(meta!.classList.contains('u-max-w-full')).toBe(true)
 
     const [cwd, time, branch] = Array.from(meta!.children) as HTMLElement[]
     expect(cwd.textContent).toBe('D:\\codes\\knowledge')
     expect(cwd.classList.contains('truncate')).toBe(true)
-    expect(parseFloat(cwd.style.minWidth)).toBe(0)
-    expect(time.style.flexShrink).toBe('0')
+    expect(cwd.classList.contains('u-min-w-0')).toBe(true)
+    expect(time.classList.contains('u-shrink-0')).toBe(true)
     expect(branch.textContent).toBe('· main')
-    expect(branch.style.flexShrink).toBe('0')
+    expect(branch.classList.contains('u-shrink-0')).toBe(true)
   })
 
   // Unknown rows come from two providers: native (direct API) sessions and

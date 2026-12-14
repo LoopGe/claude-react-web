@@ -6,6 +6,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../hooks/useApi'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
+import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
+import { useMergedRef } from '../utils/mergedRef'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
 import type { McpImportPreviewServer, McpImportResult } from '../types'
 import { Overlay } from './Overlay'
@@ -32,10 +34,12 @@ export function McpImportDialog({ open = true, file, onClose, onImported }: Prop
 
   // Each phase renders a different-height body (loading → preview → importing →
   // summary); tween between them instead of jumping. The body carries its own
-  // 62vh cap inline and sits in the .modal card (84vh); the measure honors both
+  // 65vh cap (.modal-scroll-body) and sits in the .modal card (84vh); the measure honors both
   // (min of content, card ceiling, body sub-cap). The observer watches a
   // content-sized wrapper; the key drives the phase swaps.
   const bodyRef = useRef<HTMLDivElement>(null)
+  const setBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
+  const setBodyRef = useMergedRef(setBodyOs, bodyRef)
   const contentRef = useRef<HTMLDivElement>(null)
   const measureBodyHeight = useCallback(() => {
     const box = bodyRef.current
@@ -117,23 +121,22 @@ export function McpImportDialog({ open = true, file, onClose, onImported }: Prop
       open={open}
       onClose={onClose}
       inertOnExit
-      cardStyle={{ width: 'min(560px, 92vw)' }}
+      cardClassName="modal-size-md"
       ariaLabel={t('import.aria')}
     >
       <div className="modal-header">
         <h3>{t('import.title')}</h3>
         <button
-          className="btn"
+          className="btn btn-sm"
           onClick={onClose}
-          style={{ padding: '2px 10px' }}
           aria-label={t('import.closeAria')}
         >
           <IconX size={14} />
         </button>
       </div>
 
-      <div ref={bodyRef} style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 12, maxHeight: '62vh', overflowY: 'auto' }}>
-        <div ref={contentRef} className="mcp-import-content" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div ref={setBodyRef} className="modal-scroll-body">
+        <div ref={contentRef} className="mcp-import-content u-flex u-col u-gap-3">
         {phase === 'loading' && (
           <div className="hint">{t('import.reading')}</div>
         )}
@@ -141,7 +144,7 @@ export function McpImportDialog({ open = true, file, onClose, onImported }: Prop
           <div className="hint">{t('import.importing')}</div>
         )}
 
-        {phase === 'preview' && error && <div style={{ color: 'var(--danger-text)', fontSize: 'var(--fs-base)' }}>{error}</div>}
+        {phase === 'preview' && error && <div className="u-danger-text u-fs-base">{error}</div>}
 
         {phase === 'preview' && !error && preview.length === 0 && (
           <div className="hint">{t('import.none')}</div>
@@ -159,14 +162,14 @@ export function McpImportDialog({ open = true, file, onClose, onImported }: Prop
             )}
 
             {conflicts.length > 0 && (
-              <div className="settings-card" style={{ borderColor: 'var(--warn)' }}>
-                <div className="settings-note" style={{ color: 'var(--warn-text)' }}>
+              <div className="settings-card settings-card--warn">
+                <div className="settings-note u-warn-text">
                   {t('import.existing')}
                 </div>
                 {conflicts.map((s) => (
                   <ImportRow key={s.name} srv={s} checked={!!checked[s.name]} onToggle={(v) => setChecked((prev) => ({ ...prev, [s.name]: v }))} />
                 ))}
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-base)', marginTop: 4 }}>
+                <label className="u-flex u-items-center u-gap-2 u-fs-base u-mt-1">
                   <input type="checkbox" checked={conflicts.length > 0 && conflicts.every((s) => checked[s.name])} onChange={(e) => toggleConflict(e.target.checked)} />
                   {t('import.overwriteAll')}
                 </label>
@@ -175,12 +178,12 @@ export function McpImportDialog({ open = true, file, onClose, onImported }: Prop
 
             {invalid.length > 0 && (
               <>
-                <div className="settings-note" style={{ color: 'var(--danger-text)' }}>{t('import.invalid')}</div>
+                <div className="settings-note u-danger-text">{t('import.invalid')}</div>
                 {invalid.map((s) => (
-                  <div key={s.name} className="settings-card" style={{ borderColor: 'var(--danger)', opacity: 0.7 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-base)' }}>
-                      <span style={{ fontWeight: 500 }}>{s.name}</span>
-                      <span style={{ color: 'var(--danger-text)', fontSize: 'var(--fs-sm)' }}>{s.errors.join('; ')}</span>
+                  <div key={s.name} className="settings-card settings-card--invalid">
+                    <div className="u-flex u-items-center u-gap-2 u-fs-base">
+                      <span className="u-weight-medium">{s.name}</span>
+                      <span className="u-danger-text u-fs-sm">{s.errors.join('; ')}</span>
                     </div>
                   </div>
                 ))}
@@ -190,12 +193,12 @@ export function McpImportDialog({ open = true, file, onClose, onImported }: Prop
         )}
 
         {phase === 'summary' && summary && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 'var(--fs-base)' }}>
+          <div className="u-flex u-col u-gap-1-5 u-fs-base">
             <div>{t('import.imported', { count: summary.imported.length })}</div>
             <div>{t('import.updated', { count: summary.updated.length })}</div>
             <div>{t('import.skipped', { count: summary.skipped.length })}</div>
             {summary.failed.length > 0 && (
-              <div style={{ color: 'var(--danger-text)' }}>
+              <div className="u-danger-text">
                 {t('import.failed', {
                   errors: summary.failed
                     .map((f) => `${f.name}: ${f.error}`)
@@ -210,7 +213,7 @@ export function McpImportDialog({ open = true, file, onClose, onImported }: Prop
 
       <div className="modal-footer">
         <span className="hint">{t('import.escHint')}</span>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="u-flex u-gap-2">
           <button className="btn" onClick={onClose} disabled={phase === 'importing'}>
             {phase === 'summary'
               ? t('import.done')
@@ -237,12 +240,12 @@ function ImportRow({ srv, checked, onToggle }: {
   const t = useT('mcp')
   const secretKeys = [...(srv.envKeys ?? []), ...(srv.headerKeys ?? [])]
   return (
-    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-base)' }}>
+    <label className="u-flex u-items-center u-gap-2 u-fs-base">
       <input type="checkbox" checked={checked} onChange={(e) => onToggle(e.target.checked)} />
-      <span style={{ fontWeight: 500 }}>{srv.name}</span>
+      <span className="u-weight-medium">{srv.name}</span>
       <span className="settings-card-badge">{srv.type}</span>
       {secretKeys.length > 0 && (
-        <span className="settings-note" style={{ fontSize: 'var(--fs-xs)', marginLeft: 'auto' }}>
+        <span className="settings-note u-fs-xs u-ml-auto">
           {t('import.needs', { keys: secretKeys.join(', ') })}
         </span>
       )}

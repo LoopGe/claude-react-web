@@ -11,6 +11,7 @@ import { IconX, IconFolder } from '../icons/ToolIcons'
 import { HoverHint } from '../HoverHint'
 import { DirectoryPicker } from '../DirectoryPicker'
 import { api } from '../../hooks/useApi'
+import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
 import { useLocalizedText } from '../../i18n/localizedText'
 import { useT } from '../../i18n/useT'
 import type { PluginManifest } from '../../../shared/app-plugins/manifest.js'
@@ -64,6 +65,7 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
   onInstalled?: (result: { id: string; version: string }) => void | Promise<void>
 }) {
   const t = useT('pluginCenter')
+  const setBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
   const text = useLocalizedText()
   const [path, setPath] = useState('')
   const [phase, setPhase] = useState<Phase>('idle')
@@ -165,25 +167,24 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
       open={open}
       onClose={onClose}
       inertOnExit
-      cardStyle={{ width: 'min(640px, 94vw)' }}
+      cardClassName="modal-size-md"
       ariaLabel={t('install.aria')}
     >
       <div className="modal-header">
         <h3>{t('install.title')}</h3>
         <button
-          className="btn"
+          className="btn btn-sm"
           onClick={onClose}
-          style={{ padding: '2px 10px' }}
           aria-label={t('install.closeAria')}
         >
           <IconX size={14} />
         </button>
       </div>
 
-      <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 12, maxHeight: '68vh', overflowY: 'auto' }}>
-        <div style={{ display: 'flex', gap: 8 }}>
+      <div ref={setBodyOs} className="modal-scroll-body">
+        <div className="u-flex u-gap-2">
           <input
-            className="input"
+            className="input u-grow"
             type="text"
             placeholder={t('install.pathPlaceholder')}
             value={path}
@@ -191,7 +192,6 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
             onChange={(e) => { setPath(e.target.value); setPhase('idle'); setInspection(null); setError(null) }}
             onKeyDown={(e) => { if (e.key === 'Enter') void inspect() }}
             aria-label={t('install.pathAria')}
-            style={{ flex: 1 }}
           />
           <HoverHint label={t('install.browse')} side="top">
             <button
@@ -230,18 +230,18 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
             )}
 
             {!inspection.ok && (
-              <div className="settings-note" style={{ color: 'var(--danger-text)' }}>
+              <div className="settings-note u-danger-text">
                 {inspection.errors.join('; ')}
               </div>
             )}
             {inspection.warnings.length > 0 && (
-              <div className="settings-note" style={{ color: 'var(--warn-text)' }}>
+              <div className="settings-note u-warn-text">
                 {inspection.warnings.join('; ')}
               </div>
             )}
 
             {inspection.existing && (
-              <div className="settings-note" style={{ color: 'var(--warn-text)' }}>
+              <div className="settings-note u-warn-text">
                 {t('install.existing', { version: inspection.existing.version })}{' '}
                 {inspection.existing.enabled
                   ? t('install.enabledSuffix')
@@ -250,20 +250,20 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
               </div>
             )}
 
-            <div className="settings-note" style={{ marginTop: 8 }}>
+            <div className="settings-note u-mt-2">
               {t('install.permissionsRequested')}
             </div>
             {inspection.permissions.length === 0
               ? <div className="settings-note">{t('install.noneDeclared')}</div>
               : (
-                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 'var(--fs-base)' }}>
+                <ul className="plugin-install-perms">
                   {inspection.permissions.map((p, i) => <li key={`${permissionLabel(p)}-${i}`}>{permissionLabel(p)}</li>)}
                 </ul>
               )}
 
             {contributionCounts(inspection.manifest).length > 0 && (
               <>
-                <div className="settings-note" style={{ marginTop: 8 }}>
+                <div className="settings-note u-mt-2">
                   {t('install.addsToUi')}
                 </div>
                 <div className="settings-note">{contributionCounts(inspection.manifest).join(' · ')}</div>
@@ -271,13 +271,13 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
             )}
 
             {inspection.ok && (
-              <div className="settings-note" style={{ marginTop: 10, color: 'var(--warn-text)' }}>
+              <div className="settings-note u-mt-2-5 u-warn-text">
                 {t('install.trust')}
               </div>
             )}
 
             {inspection.ok && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-base)', marginTop: 8 }}>
+              <label className="u-flex u-items-center u-gap-2 u-fs-base u-mt-2">
                 <input type="checkbox" checked={enableNow} onChange={(e) => setEnableNow(e.target.checked)} />
                 {t('install.enableAfter')}
               </label>
@@ -288,7 +288,7 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
         {log.length > 0 && (
           <div className="settings-card">
             <div className="settings-note">{t('install.log')}</div>
-            <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontSize: 'var(--fs-sm)' }} data-testid="plugin-install-log">{log.join('\n')}</pre>
+            <pre className="u-m-0 u-pre-wrap u-fs-sm" data-testid="plugin-install-log">{log.join('\n')}</pre>
           </div>
         )}
       </div>

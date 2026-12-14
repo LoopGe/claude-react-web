@@ -171,6 +171,7 @@ const LOAD_ORDER = [
   'glass-v2.css',
   'brutalist.css',
   'overlay-scrollbar.css',
+  'primitives.css',
 ]
 
 describe('focus indicator contract for text-entry controls', () => {

@@ -122,8 +122,8 @@ export const PermissionDialog = memo(function PermissionDialog({ open = true, re
       trapRefTarget="backdrop"
     >
       <div className="modal-header">
-        <h3 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span aria-hidden style={{ display: 'inline-flex' }}><IconLock size={16} /></span>
+        <h3 className="u-flex u-items-center u-gap-2-5">
+          <span aria-hidden className="u-inline-flex"><IconLock size={16} /></span>
           {t('header.title')}
         </h3>
       </div>
@@ -164,28 +164,26 @@ export const PermissionDialog = memo(function PermissionDialog({ open = true, re
         </div>
       </div>
 
-      <div className="modal-footer" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+      <div className="modal-footer u-col u-items-stretch u-gap-2">
         {request.suppressAlwaysAllowRule === true && (
-          <span className="hint" style={{ textAlign: 'center' }}>
+          <span className="hint u-text-center">
             {t('suppress.alwaysAllow')}
           </span>
         )}
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div className="u-flex u-gap-2 u-wrap">
           <button
-            className="btn btn-primary"
+            className="btn btn-primary u-grow"
             onClick={() => click({ behavior: 'allow', persistForSession: false })}
             disabled={busy}
-            style={{ flex: 1 }}
           >
             {t('allow.once')}
           </button>
           {hasSuggestions && (
             <HoverHint label={t('allow.sessionHint')} side="top">
               <button
-                className="btn"
+                className="btn u-grow"
                 onClick={() => click({ behavior: 'allow', persistForSession: true })}
                 disabled={busy}
-                style={{ flex: 1 }}
               >
                 {t('allow.session')}
               </button>
@@ -193,15 +191,14 @@ export const PermissionDialog = memo(function PermissionDialog({ open = true, re
           )}
           <button
             ref={denyRef}
-            className="btn btn-danger"
+            className="btn btn-danger u-grow"
             onClick={() => click({ behavior: 'deny' })}
             disabled={busy}
-            style={{ flex: 1 }}
           >
             {t('deny.label')}
           </button>
         </div>
-        <span className="hint" style={{ textAlign: 'center' }}>
+        <span className="hint u-text-center">
           {t('deny.hint')}
         </span>
       </div>
