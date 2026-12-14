@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { sanitizeGeneratedTitle, AUTO_TITLE_MAX_CHARS } from './auto-title.js'
+import { sanitizeGeneratedTitle, extractEnvelopedTitle, AUTO_TITLE_MAX_CHARS } from './auto-title.js'
 
 // Regression fixture: the actual response a title call returned for a session
 // whose first user message read 「Native Provider用Ask User Question 似乎不弹窗，
@@ -55,5 +55,51 @@ describe('sanitizeGeneratedTitle', () => {
     // Both providers resolve to a string today (SDK response.title, native's
     // first text block); String() keeps a shape drift a rejection, not a crash.
     expect(sanitizeGeneratedTitle(42)).toBe('42')
+  })
+})
+
+describe('extractEnvelopedTitle', () => {
+  // Regression fixture: the response a title call actually returned for a
+  // session whose first user message was 「https://ipd.mioffice.cn/… 帮我分析
+  // 下这个问题」. The model ANSWERED the message. The sentence is one line,
+  // not JSON, and under the length cap, so sanitizeGeneratedTitle alone
+  // accepts it — the envelope is what keeps it from becoming a session name.
+  const ANSWER_TITLE
+    = '我无法直接访问你提供的链接（ipd.mioffice.cn 是需要登录的内网系统）。你可以把问题的标题、描述、日志或截图贴出来，我再帮你分析。'
+
+  it('extracts a title from the envelope', () => {
+    expect(extractEnvelopedTitle('<title>Remote MCP tool policy</title>')).toBe('Remote MCP tool policy')
+    expect(extractEnvelopedTitle('  <title>  修复登录流程  </title>\n')).toBe('修复登录流程')
+  })
+
+  it('rejects anything outside the envelope', () => {
+    // The prompt itself contains `<title>` examples, so a refusal that quotes
+    // one — or a page excerpt — must not supply the "title".
+    expect(extractEnvelopedTitle('Here is the title:\n<title>修复登录流程</title>')).toBe('')
+    expect(extractEnvelopedTitle('<title>修复登录流程</title>\nLet me know if you need more.')).toBe('')
+    expect(extractEnvelopedTitle('I cannot answer this, I can only return <title>排查 PROJ-42 工单</title> as instructed.')).toBe('')
+    expect(extractEnvelopedTitle('The page HTML contains <title>Login</title>.')).toBe('')
+    expect(extractEnvelopedTitle('```\n<title>修复登录流程</title>\n```')).toBe('')
+    expect(extractEnvelopedTitle('<title>One</title><title>Two</title>')).toBe('')
+  })
+
+  it('rejects the answer-instead-of-title regression response', () => {
+    // The prose predicate alone cannot call this wrong (it is the known gap);
+    // the missing envelope must.
+    expect(sanitizeGeneratedTitle(ANSWER_TITLE)).toBe(ANSWER_TITLE)
+    expect(extractEnvelopedTitle(ANSWER_TITLE)).toBe('')
+  })
+
+  it('rejects responses without an envelope', () => {
+    expect(extractEnvelopedTitle('修复登录流程')).toBe('')
+    expect(extractEnvelopedTitle('')).toBe('')
+    expect(extractEnvelopedTitle('   ')).toBe('')
+    expect(extractEnvelopedTitle('<title>unterminated')).toBe('')
+  })
+
+  it('shape-checks the envelope contents', () => {
+    expect(extractEnvelopedTitle('<title>two\nlines</title>')).toBe('')
+    expect(extractEnvelopedTitle(`<title>${'a'.repeat(AUTO_TITLE_MAX_CHARS + 1)}</title>`)).toBe('')
+    expect(extractEnvelopedTitle('<title>{}</title>')).toBe('')
   })
 })

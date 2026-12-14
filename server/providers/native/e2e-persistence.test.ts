@@ -731,7 +731,7 @@ describe('native resumable discovery through SessionManager', () => {
 
     // Stub the auxiliary LLM port — makeNativePorts wires a REAL caller, and
     // the manager trims the resolved string. No network is touched.
-    const aux = vi.spyOn(provider.ports.auxLlm, 'call').mockResolvedValue('Auto Title')
+    const aux = vi.spyOn(provider.ports.auxLlm, 'call').mockResolvedValue('<title>Auto Title</title>')
     try {
       const titled = await sm.autoGenerateTitle(info.id, 'describe the session')
       expect(titled.title).toBe('Auto Title')
