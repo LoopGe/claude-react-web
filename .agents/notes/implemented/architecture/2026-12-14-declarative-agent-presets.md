@@ -29,8 +29,9 @@ cross-process file lease; a new preset gets a deterministic safe filename, while
 an existing hand-named file is repaired in place rather than duplicated.
 
 `PresetStore` implements the existing `AgentStoreReadSurface`. Every valid
-record is compiled by `compileAgentPreset` (`shared/agent-preset.ts`) into a
-`StoredAgentDefinition`, with the preset-only `composition` block stripped.
+record on the active surface is compiled by `compileAgentPreset`
+(`shared/agent-preset.ts`) into a `StoredAgentDefinition`, with the preset-only
+`composition` block stripped.
 A valid disabled preset still compiles: `get` and `list` return it with
 `enabled: false`, and only `getEnabledDefinitions` filters disabled presets (it
 also strips `hooks`). Records outside the compiled surface — broken YAML, an unresolvable
