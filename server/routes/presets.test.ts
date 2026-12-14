@@ -147,6 +147,40 @@ describe('preset routes', () => {
       )
       expect(messages.some((message) => String(message).includes('duplicate preset name "twin"'))).toBe(true)
     })
+
+    it('surfaces a missing extends target as an error diagnostic', async () => {
+      const res = await app.request(BASE, jsonReq('POST', {
+        yaml: presetYaml('orphan', 'Orphan', 'composition:\n  extends: missing-teamplate\n'),
+      }))
+      expect(res.status).toBe(201)
+
+      const list = await app.request(BASE)
+      expect(list.status).toBe(200)
+      const presets = (await json(list)).presets as Array<Record<string, unknown>>
+      const orphan = presets.find((preset) => preset.name === 'orphan')
+      expect(orphan).toBeDefined()
+      const errors = (orphan?.diagnostics as Array<Record<string, unknown>>).filter(
+        (diagnostic) => diagnostic.severity === 'error',
+      )
+      expect(errors.some((diagnostic) => String(diagnostic.message).includes('missing-teamplate'))).toBe(true)
+    })
+
+    it('surfaces unknown composition references as error diagnostics', async () => {
+      const res = await app.request(BASE, jsonReq('POST', {
+        yaml: presetYaml('bad-ref', 'Bad ref', 'composition:\n  mcpServers: [nope]\n'),
+      }))
+      expect(res.status).toBe(201)
+
+      const list = await app.request(BASE)
+      expect(list.status).toBe(200)
+      const presets = (await json(list)).presets as Array<Record<string, unknown>>
+      const badRef = presets.find((preset) => preset.name === 'bad-ref')
+      expect(badRef).toBeDefined()
+      const errors = (badRef?.diagnostics as Array<Record<string, unknown>>).filter(
+        (diagnostic) => diagnostic.severity === 'error',
+      )
+      expect(errors.some((diagnostic) => String(diagnostic.message).includes('nope'))).toBe(true)
+    })
   })
 
   describe('GET /:name', () => {
@@ -171,6 +205,37 @@ describe('preset routes', () => {
       expect((body.preset as Record<string, unknown>).name).toBe('broken')
       expect(body.yaml).toBe(brokenYaml)
       expect((body.diagnostics as unknown[]).length).toBeGreaterThan(0)
+    })
+
+    it('returns a missing extends target as an error diagnostic', async () => {
+      await app.request(BASE, jsonReq('POST', {
+        yaml: presetYaml('orphan', 'Orphan', 'composition:\n  extends: missing-teamplate\n'),
+      }))
+
+      const res = await app.request(`${BASE}/orphan`)
+      expect(res.status).toBe(200)
+      const diagnostics = (await json(res)).diagnostics as Array<Record<string, unknown>>
+      expect(
+        diagnostics.some(
+          (diagnostic) =>
+            diagnostic.severity === 'error' && String(diagnostic.message).includes('missing-teamplate'),
+        ),
+      ).toBe(true)
+    })
+
+    it('returns unknown composition references as error diagnostics', async () => {
+      await app.request(BASE, jsonReq('POST', {
+        yaml: presetYaml('bad-ref', 'Bad ref', 'composition:\n  mcpServers: [nope]\n'),
+      }))
+
+      const res = await app.request(`${BASE}/bad-ref`)
+      expect(res.status).toBe(200)
+      const diagnostics = (await json(res)).diagnostics as Array<Record<string, unknown>>
+      expect(
+        diagnostics.some(
+          (diagnostic) => diagnostic.severity === 'error' && String(diagnostic.message).includes('nope'),
+        ),
+      ).toBe(true)
     })
 
     it('404s an unknown preset', async () => {

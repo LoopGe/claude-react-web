@@ -27,11 +27,61 @@ function hasErrors(diagnostics: readonly AgentPresetDiagnostic[]): boolean {
   return diagnostics.some((diagnostic) => diagnostic.severity === 'error')
 }
 
+/** Merge diagnostic lists, keeping one entry per `severity|path|message`.
+ *  Different paths stay distinct even when the message text matches. */
+function mergeDiagnostics(
+  lists: readonly (readonly AgentPresetDiagnostic[])[],
+): AgentPresetDiagnostic[] {
+  const seen = new Set<string>()
+  const merged: AgentPresetDiagnostic[] = []
+  for (const list of lists) {
+    for (const diagnostic of list) {
+      const key = `${diagnostic.severity}|${diagnostic.path}|${diagnostic.message}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      merged.push(diagnostic)
+    }
+  }
+  return merged
+}
+
+/** The resolver owns composition references (`extends`, tool servers,
+ *  contribution sources, MCP servers); the store only parses YAML. Catalog
+ *  rows must carry both so a YAML-valid preset whose references do not resolve
+ *  does not look healthy. */
+function resolverDiagnostics(resolver: PresetResolver, name: string): AgentPresetDiagnostic[] {
+  const result = resolver.resolve(name)
+  if (result.ok) return result.preset.diagnostics
+  if (result.reason === 'invalid') return result.diagnostics
+  return []
+}
+
+function pickWinner(group: readonly StoredAgentPreset[]): StoredAgentPreset {
+  return (
+    group.find((candidate) => candidate.source === 'custom' && !hasErrors(candidate.diagnostics)) ??
+    group.find((candidate) => candidate.source === 'builtin') ??
+    group[0]
+  )
+}
+
+/** Whether `getPreset()` returned the active winner rather than an inactive
+ *  broken/duplicate record. Broken records carry store errors; for the rest,
+ *  the winner is the same record the catalog picks. */
+function isActiveWinner(store: PresetStore, record: StoredAgentPreset): boolean {
+  if (hasErrors(record.diagnostics)) return false
+  const group = store.listPresets().filter((candidate) => candidate.doc.name === record.doc.name)
+  return pickWinner(group) === record
+}
+
 /** `listPresets()` keeps shadowed built-ins and duplicate-name losers listable,
  *  so one name can carry several records. Collapse each name onto its active
  *  winner (first parseable custom, else the built-in) and fold every record's
- *  diagnostics into the summary so the shadow/duplicate warnings survive. */
-function summarizeCatalog(records: readonly StoredAgentPreset[]): PresetSummary[] {
+ *  diagnostics plus the resolver's composition diagnostics into the summary so
+ *  the shadow/duplicate warnings and unresolvable references survive. */
+function summarizeCatalog(
+  records: readonly StoredAgentPreset[],
+  resolver: PresetResolver,
+): PresetSummary[] {
   const byName = new Map<string, StoredAgentPreset[]>()
   for (const record of records) {
     const group = byName.get(record.doc.name)
@@ -42,20 +92,11 @@ function summarizeCatalog(records: readonly StoredAgentPreset[]): PresetSummary[
   return [...byName.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([name, group]) => {
-      const record =
-        group.find((candidate) => candidate.source === 'custom' && !hasErrors(candidate.diagnostics)) ??
-        group.find((candidate) => candidate.source === 'builtin') ??
-        group[0]
-
-      const seen = new Set<string>()
-      const diagnostics: AgentPresetDiagnostic[] = []
-      for (const candidate of group) {
-        for (const diagnostic of candidate.diagnostics) {
-          if (seen.has(diagnostic.message)) continue
-          seen.add(diagnostic.message)
-          diagnostics.push(diagnostic)
-        }
-      }
+      const record = pickWinner(group)
+      const diagnostics = mergeDiagnostics([
+        group.flatMap((candidate) => candidate.diagnostics),
+        resolverDiagnostics(resolver, name),
+      ])
 
       return {
         name,
@@ -94,7 +135,7 @@ export function buildPresetsRouter(
 
   app.get('/', (c) =>
     c.json({
-      presets: summarizeCatalog(store.listPresets()),
+      presets: summarizeCatalog(store.listPresets(), resolver),
       diagnostics: [] as AgentPresetDiagnostic[],
     }),
   )
@@ -128,8 +169,12 @@ export function buildPresetsRouter(
     const name = c.req.param('name')
     const record = store.getPreset(name)
     if (!record) throw new HttpError(404, `preset "${name}" not found`)
-    // Broken/inactive records are returned too: the editor repairs them.
-    return c.json({ preset: summarize(record), yaml: record.yaml, diagnostics: record.diagnostics })
+    // Broken/inactive records are returned too: the editor repairs them. Only
+    // the active winner gains the resolver's composition diagnostics.
+    const diagnostics = isActiveWinner(store, record)
+      ? mergeDiagnostics([record.diagnostics, resolverDiagnostics(resolver, name)])
+      : record.diagnostics
+    return c.json({ preset: summarize(record), yaml: record.yaml, diagnostics })
   })
 
   app.post('/', async (c) => {
