@@ -968,7 +968,7 @@ export const ChatPanel = memo(function ChatPanel({
               className={`btn btn-icon chat-panel-mode-badge mode-${modeTransitionFrom} mode-slide-out`}
               aria-hidden
             >
-              <PermissionModeIcon mode={modeTransitionFrom} size={18} />
+              <PermissionModeIcon mode={modeTransitionFrom} size={16} />
             </span>
           )}
           <button
@@ -984,7 +984,7 @@ export const ChatPanel = memo(function ChatPanel({
               setPermMenu({ x: rect.left, y: rect.top - 4 })
             }}
           >
-            <PermissionModeIcon mode={permMode} size={18} />
+            <PermissionModeIcon mode={permMode} size={16} />
           </button>
         </span>
       </HoverHint>
@@ -1026,7 +1026,7 @@ export const ChatPanel = memo(function ChatPanel({
               commitFastMode()
             }}
           >
-            <IconGauge size={18} aria-hidden />
+            <IconGauge size={16} aria-hidden />
           </button>
         </HoverHint>
       )}
@@ -1056,7 +1056,7 @@ export const ChatPanel = memo(function ChatPanel({
               setEffortMenu({ x: rect.left, y: rect.top - 4 })
             }}
           >
-            <IconLayers size={13} aria-hidden />
+            <IconLayers size={14} aria-hidden />
             <span className="chat-panel-effort-label"><span>{effortLevel}</span></span>
           </button>
         </HoverHint>
@@ -1094,7 +1094,7 @@ export const ChatPanel = memo(function ChatPanel({
               setThinkingMenu({ x: rect.left, y: rect.top - 4 })
             }}
           >
-            <IconBrain size={13} aria-hidden />
+            <IconBrain size={14} aria-hidden />
             <span className="chat-panel-thinking-label"><span>{thinkingLabel}</span></span>
             {currentDisplay === 'omitted' && <IconEyeOff size={12} aria-hidden />}
           </button>
@@ -1181,7 +1181,7 @@ export const ChatPanel = memo(function ChatPanel({
             setPersonaMenu({ x: rect.left, y: rect.top - 4, source: e.currentTarget })
           }}
         >
-          <IconMask size={13} aria-hidden />
+          <IconMask size={14} aria-hidden />
           <span className="chat-panel-persona-label">
             <span>{session.agent ?? t('panel.persona.placeholder')}</span>
           </span>
@@ -1204,7 +1204,7 @@ export const ChatPanel = memo(function ChatPanel({
             setProjectOpen((v) => !v)
           }}
         >
-          <IconFolder size={13} className="composer-shelf-project-icon" aria-hidden />
+          <IconFolder size={14} className="composer-shelf-project-icon" aria-hidden />
           <span className="chat-panel-project-name">{basenameOf(session.cwd)}</span>
         </button>
       )}
@@ -1430,7 +1430,7 @@ export const ChatPanel = memo(function ChatPanel({
                   }}
                 >
                   <IconRefresh
-                    size={13}
+                    size={14}
                     className={regeneratingTitle ? 'glyph-spin' : undefined}
                     aria-hidden
                   />
@@ -1452,7 +1452,7 @@ export const ChatPanel = memo(function ChatPanel({
               items={PERMISSION_PRESETS.map((preset) => ({
                 label: tCommon(preset.labelKey),
                 description: tCommon(preset.descriptionKey),
-                icon: <PermissionModeIcon mode={preset.mode} size={18} />,
+                icon: <PermissionModeIcon mode={preset.mode} size={16} />,
                 checked: presetForMode(session.permissionMode) === preset.id,
                 onClick: () => commitPermissionMode(preset.id),
               }))}

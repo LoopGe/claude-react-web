@@ -299,7 +299,7 @@ export function ProjectPicker({
                         </span>
                         <span className="project-picker-item-spacer" />
                         {row.path === value && (
-                          <IconCheck size={13} className="project-picker-check" aria-hidden />
+                          <IconCheck size={14} className="project-picker-check" aria-hidden />
                         )}
                       </>
                     )}
@@ -315,7 +315,7 @@ export function ProjectPicker({
                       aria-label={t('projectPicker.forgetAria', { path: row.path })}
                       onClick={() => onForget(row.path)}
                     >
-                      <IconX size={11} />
+                      <IconX size={12} />
                     </button>
                   )}
                 </div>
@@ -330,7 +330,7 @@ export function ProjectPicker({
                   onBrowse()
                 }}
               >
-                <IconFolder size={13} aria-hidden />
+                <IconFolder size={14} aria-hidden />
                 {t('projectPicker.open')}
               </button>
             </div>

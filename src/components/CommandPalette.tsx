@@ -410,7 +410,7 @@ export function CommandPalette({ open, onClose, shortcuts, sessions, onSelectSes
                     </span>
                   )}
                   <span className={`palette-item-enter${index === activeIndex ? ' visible' : ''}`} aria-hidden>
-                    <IconCornerDownLeft size={13} />
+                    <IconCornerDownLeft size={14} />
                   </span>
                 </button>
               </div>

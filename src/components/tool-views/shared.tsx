@@ -195,7 +195,7 @@ export function PreviewOpenButton({ path, params }: { path: string; params?: Res
         )
       }}
     >
-      <IconEye size={13} />
+      <IconEye size={14} />
     </button>
   )
 }

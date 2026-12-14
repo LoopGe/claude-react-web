@@ -28,7 +28,7 @@ export function SidePanelToggle({ sessionId }: { sessionId: string }) {
         onPointerDown={(event) => event.stopPropagation()}
         onClick={toggle}
       >
-        <IconSidebar size={15} />
+        <IconSidebar size={16} />
         <RunningBadge sessionId={sessionId} />
       </button>
     </HoverHint>

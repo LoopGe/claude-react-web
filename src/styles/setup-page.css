@@ -40,7 +40,7 @@
 .setup-title {
   margin: 0 0 var(--space-2);
   color: var(--fg);
-  font-size: calc(22px * var(--fs-scale));
+  font-size: var(--fs-xl);
   font-weight: 600;
 }
 

@@ -469,7 +469,7 @@ function RowShell(props: {
               aria-label={t('worktree.openAria', { path })}
               title={t('worktree.openFile')}
             >
-              <IconSearch size={13} />
+              <IconSearch size={14} />
             </button>
           </div>
         </div>
@@ -512,7 +512,7 @@ function RowShell(props: {
               aria-label={t('worktree.openAria', { path })}
               title={t('worktree.openFile')}
             >
-              <IconSearch size={13} />
+              <IconSearch size={14} />
             </button>
           </div>
         )}

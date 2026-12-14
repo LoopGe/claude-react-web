@@ -223,7 +223,7 @@ export function FieldPicker({
                           {row.sub && <span className="field-picker-item-sub">{row.sub}</span>}
                         </span>
                         <span className="field-picker-item-spacer" />
-                        {row.selected && <IconCheck size={13} className="field-picker-check" aria-hidden />}
+                        {row.selected && <IconCheck size={14} className="field-picker-check" aria-hidden />}
                       </button>
                       {row.onForget && (
                         <button
@@ -233,7 +233,7 @@ export function FieldPicker({
                           aria-label={row.forgetLabel ?? t('picker.forgetAria', { label: row.label })}
                           onClick={() => row.onForget?.()}
                         >
-                          <IconX size={11} />
+                          <IconX size={12} />
                         </button>
                       )}
                     </div>

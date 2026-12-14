@@ -197,14 +197,14 @@ body.resizing-col .app-body {
   color: var(--fg);
 }
 .dev-trace-menu-title {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 600;
 }
 .dev-trace-menu-option {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 .dev-trace-menu-option input {
@@ -213,7 +213,7 @@ body.resizing-col .app-body {
 }
 .dev-trace-menu-note {
   color: var(--fg-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.4;
 }
 
@@ -2028,7 +2028,7 @@ body.resizing-col .app-body {
 }
 .app-empty-state h2 {
   margin: 0;
-  font-size: calc(24px * var(--fs-scale));
+  font-size: var(--fs-xl);
   letter-spacing: -0.02em;
 }
 .app-empty-state p {

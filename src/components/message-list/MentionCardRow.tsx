@@ -71,7 +71,7 @@ function MentionCard({ mention }: { mention: MentionRef }) {
   const inner = (
     <>
       {isDir && !missing
-        ? <span className="file-glyph file-glyph-doc" aria-hidden="true"><IconFolder size={15} /></span>
+        ? <span className="file-glyph file-glyph-doc" aria-hidden="true"><IconFolder size={16} /></span>
         : <FileGlyph path={mention.path} />}
       <span className="file-card-text">
         <span className="file-card-name">{base || mention.path}</span>

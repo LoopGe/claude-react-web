@@ -70,7 +70,7 @@ export function permissionPresetDescription(mode: PermissionMode | undefined, t:
  *  neutral shield so icon-only chips never become blank. */
 export function PermissionModeIcon({
   mode,
-  size = 13,
+  size = 14,
 }: {
   mode: PermissionMode
   size?: number

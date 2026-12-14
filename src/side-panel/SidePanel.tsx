@@ -457,7 +457,7 @@ function SidePanelTabs({
                   aria-label={t('sidePanel.closeTab', { label })}
                   onClick={() => closeTab(tab.id)}
                 >
-                  <IconX size={11} />
+                  <IconX size={12} />
                 </button>
               )}
             </div>

@@ -2974,7 +2974,7 @@ button.tool-group-failed-jump:focus-visible {
     border-radius: var(--radius-2xl);
   }
   .app-empty-state h2 {
-    font-size: calc(22px * var(--fs-scale));
+    font-size: var(--fs-xl);
   }
   .drawer-toggle {
     margin-right: var(--space-1);
@@ -4080,7 +4080,7 @@ select.input {
 .perf-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .perf-table th,
 .perf-table td {
@@ -4118,7 +4118,7 @@ select.input {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--fg-muted);
   cursor: pointer;
 }
@@ -4129,7 +4129,7 @@ select.input {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-4);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--fg-muted);
 }
 .perf-gauges b {
@@ -4144,7 +4144,7 @@ select.input {
   color: var(--fg-muted);
   cursor: pointer;
   padding: 0 var(--space-1) 0 0;
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   display: inline-block;
   transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
@@ -4187,7 +4187,7 @@ select.input {
   );
 }
 .perf-bar-le {
-  font-size: 9px;
+  font-size: var(--fs-2xs);
   color: var(--fg-muted);
   font-family: var(--mono);
   min-width: 36px;

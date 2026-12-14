@@ -282,7 +282,7 @@ export const PinnedUserMessage = memo(function PinnedUserMessage({ text, clearin
                       onPreview?.(m.uuid!)
                     }}
                   >
-                    <IconEye size={13} />
+                    <IconEye size={14} />
                   </button>
                 ) : null}
               </div>

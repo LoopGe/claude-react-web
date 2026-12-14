@@ -152,7 +152,7 @@ export const WorkflowOverlay = memo(function WorkflowOverlay({
         <>
           <div className="workflow-overlay-header">
             <span className="workflow-overlay-icon" aria-hidden>
-              <IconWorkflow size={15} />
+              <IconWorkflow size={16} />
             </span>
             <div className="workflow-overlay-title">
               <span className="workflow-overlay-current-label">{record.label}</span>
@@ -303,7 +303,7 @@ const PhaseGroup = memo(function PhaseGroup({
                 <span className="workflow-child-toolname">{child.toolName}</span>
                 <span className="workflow-child-label">{child.label}</span>
                 {child.toolCount > 0 && <span className="workflow-child-tools">{child.toolCount}</span>}
-                <IconChevronRight size={11} className="workflow-child-chevron" aria-hidden />
+                <IconChevronRight size={12} className="workflow-child-chevron" aria-hidden />
               </button>
             </li>
           ))}

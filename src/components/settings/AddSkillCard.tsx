@@ -647,7 +647,7 @@ export function AddSkillCard({
                     aria-expanded={expanded}
                     onClick={() => toggleDescription(hit)}
                   >
-                    {expanded ? <IconChevronDown size={13} aria-hidden /> : <IconChevronRight size={13} aria-hidden />}
+                    {expanded ? <IconChevronDown size={14} aria-hidden /> : <IconChevronRight size={14} aria-hidden />}
                   </button>
                   {expanded && description?.status === 'loading' && (
                     <div className="settings-skill-desc">{t('state.loading')}</div>
@@ -696,7 +696,7 @@ export function AddSkillCard({
                 </div>
                 <div className="settings-skill-picker-toolbar">
                   <label className="settings-skill-picker-search">
-                    <IconSearch size={13} aria-hidden />
+                    <IconSearch size={14} aria-hidden />
                     <input
                       value={repoFilter}
                       onChange={(e) => setRepoFilter(e.target.value)}

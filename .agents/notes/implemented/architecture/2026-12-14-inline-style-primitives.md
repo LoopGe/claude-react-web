@@ -38,7 +38,27 @@ them because inline specificity beats any rule.
   `.error-fallback-message` rides `os-hidden`, `.crash-log` keeps the native
   bar because the crash screen is hook-free by design.
 
+## Size scales
+
+The same pass put type and icons on fixed scales, guarded by
+`src/styles/size-scale.test.ts`:
+
+- Every `font-size` in the app sheets is a `--fs-*` token (or em / % /
+  inherit). Raw px values (9, 11.5, 12.5, 13.5px, …) ignored the user's font
+  scale; they snapped to the nearest step (9px became `--fs-2xs`, the half
+  sizes rounded down). `--fs-xl` (22px) was added for display titles (setup
+  wizard, empty-state hero; one 24px site joined it). The pdf.js text layer
+  keeps its geometry-driven `calc()`.
+- Literal icon `size` / `iconSize` props are 12, 14, 16 or 20. 11 → 12,
+  13 → 14, 15 → 16, 18 → 16 for controls (composer, chat shelf, menu) and
+  18 → 20 for the plugin card icons, matching the plugin detail head.
+
 ## Alternatives considered
+
+**A wider icon scale (keep 13 and 18).** 13 and 18 each carried a real
+pairing (13px text, composer buttons), but every extra step is another
+value two neighbouring controls can disagree on; 2px either way stayed
+inside the buttons' boxes.
 
 **Named component classes only (no primitives).** Matches the codebase's
 semantic naming, but most of the inline objects were one-off flex/gap/margin

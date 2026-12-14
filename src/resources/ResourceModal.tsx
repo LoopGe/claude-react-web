@@ -338,7 +338,7 @@ function ResourceModalSurface({
                   aria-label={t('modal.closeTab', { label: title })}
                   onClick={() => closeTab(tab.id)}
                 >
-                  <IconX size={11} />
+                  <IconX size={12} />
                 </button>
               </div>
             )

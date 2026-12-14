@@ -49,7 +49,7 @@
   border-top-left-radius: 0;
   border-top-right-radius: 0;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   line-height: 1.55;
   tab-size: 2;
   white-space: pre;
@@ -169,7 +169,7 @@
   border-radius: var(--radius-sm);
   color: var(--fg);
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -391,7 +391,7 @@
   align-items: center;
   padding: var(--space-2-5);
   color: var(--fg-muted);
-  font-size: 13px;
+  font-size: var(--fs-base);
   line-height: 1.5;
 }
 .pdf-status-center {

@@ -66,7 +66,7 @@ export function ToolServerRow({
   return (
     <li className="app-plugins-row">
       <div className="app-plugins-card app-tool-server-card">
-        <span className="app-plugins-card-icon" aria-hidden="true"><IconWorkflow size={18} /></span>
+        <span className="app-plugins-card-icon" aria-hidden="true"><IconWorkflow size={20} /></span>
         <div className="app-plugins-card-main">
           <div className="app-plugins-row-head">
             <div className="app-plugins-row-toggle">

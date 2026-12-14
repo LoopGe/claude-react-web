@@ -32,10 +32,10 @@ export function TaskStatusIcon({ status }: { status: TaskRecordUi['status'] }) {
 /** Icon for a task's kind, matching the friendly vocabulary ('shell' /
  *  'subagent' / 'monitor' / 'workflow'). */
 export function TaskTypeIcon({ task }: { task: TaskRecordUi }) {
-  if (task.taskType === 'workflow') return <IconWorkflow size={13} aria-hidden />
-  if (task.taskType === 'subagent' || task.subagentType) return <IconBot size={13} aria-hidden />
-  if (task.taskType === 'shell') return <IconTerminal size={13} aria-hidden />
-  return <IconListTodo size={13} aria-hidden />
+  if (task.taskType === 'workflow') return <IconWorkflow size={14} aria-hidden />
+  if (task.taskType === 'subagent' || task.subagentType) return <IconBot size={14} aria-hidden />
+  if (task.taskType === 'shell') return <IconTerminal size={14} aria-hidden />
+  return <IconListTodo size={14} aria-hidden />
 }
 
 /** On-demand body for a task's completion output. */

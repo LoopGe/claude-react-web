@@ -565,7 +565,7 @@ function ToolGroupCardInner({
           // may have dropped. AT gets the same list via aria-label above.
         >
           <span className="tool-group-chevron" aria-hidden>
-            {open ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
+            {open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
           </span>
           {/* The tally is the group's one count signal — but on a single call
               it only ever reads "1", which the entry beside it already

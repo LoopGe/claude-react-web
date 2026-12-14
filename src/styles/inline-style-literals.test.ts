@@ -29,6 +29,8 @@ const isLiteral = (node: ts.Expression): boolean =>
 
 function staticStyles(file: string): string[] {
   const text = readFileSync(file, 'utf8')
+  // Parse only files that can hold a hit; parsing all of src is slow under a full run.
+  if (!text.includes('style={{')) return []
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   const hits: string[] = []
   const visit = (node: ts.Node) => {

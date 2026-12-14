@@ -1712,7 +1712,7 @@ export const Composer = memo(function Composer({
             disabled={disabled}
             aria-label={t('composer.attach')}
           >
-            <IconPaperclip size={18} />
+            <IconPaperclip size={16} />
           </button>
         </HoverHint>
         {/* App Plugin `chat.composer` actions — inline with the attach
@@ -1742,7 +1742,7 @@ export const Composer = memo(function Composer({
                 burst reads as ticking. aria-hidden: the button's aria-label
                 already carries the count text. */}
             <span className="composer-tasks-face" aria-hidden>
-              <IconListTodo size={18} className="composer-tasks-icon slot-morph" />
+              <IconListTodo size={16} className="composer-tasks-icon slot-morph" />
               {tasksIndicator > 0 && (
                 <span key={shownCount} className="composer-tasks-count slot-morph">
                   {shownCount}
@@ -1760,7 +1760,7 @@ export const Composer = memo(function Composer({
               onClick={onOpenTerminal}
               aria-label={t('composer.terminal.openAria')}
             >
-              <IconTerminal size={18} />
+              <IconTerminal size={16} />
             </button>
           </HoverHint>
         )}
@@ -1796,10 +1796,10 @@ export const Composer = memo(function Composer({
           }
         >
           {(sending || attachmentsPending) && !canInterrupt ? (
-            <IconLoader size={18} className="composer-send-spinner" />
+            <IconLoader size={16} className="composer-send-spinner" />
           ) : (
             <span className={'composer-action-toggle ' + (canInterrupt ? 'interrupt' : 'send')}>
-              <IconArrowUp size={18} className="slot-morph composer-toggle-send" />
+              <IconArrowUp size={16} className="slot-morph composer-toggle-send" />
               <IconSquare size={16} className="slot-morph composer-toggle-stop" />
             </span>
           )}

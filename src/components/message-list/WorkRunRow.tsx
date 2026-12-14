@@ -125,7 +125,7 @@ export const WorkRunRow = memo(function WorkRunRow({
         onClick={() => onToggle(!bodyOpen)}
       >
         <span className="work-run-chevron" aria-hidden>
-          <IconChevronRight size={13} />
+          <IconChevronRight size={14} />
         </span>
         <span className="work-run-dot" data-state={workRun.state} aria-hidden />
         <span className="work-run-title">{title}</span>

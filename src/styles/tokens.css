@@ -155,6 +155,7 @@
   --fs-base: calc(13px * var(--fs-scale));
   --fs-md: calc(14px * var(--fs-scale));
   --fs-lg: calc(16px * var(--fs-scale));
+  --fs-xl: calc(22px * var(--fs-scale));
   /* Motion tokens: shared durations/easings/distances for UI transitions.
      The base duration values below are overridden inline on <html> by App.tsx
      from the global animation-speed setting (slow/standard/fast): it writes

@@ -609,7 +609,7 @@ const TaskDetail = memo(function TaskDetail({
           aria-label={t('row.backHint')}
           onClick={onBack}
         >
-          <IconArrowLeft size={13} aria-hidden />
+          <IconArrowLeft size={14} aria-hidden />
           {t('row.back')}
         </button>
       </div>
@@ -690,13 +690,13 @@ const TaskDetail = memo(function TaskDetail({
         <div className="tasks-detail-actions">
           {task.result && !hasOutputLane && (
             <button type="button" className="btn" onClick={() => onCopy(task)}>
-              <IconCopy size={13} aria-hidden />
+              <IconCopy size={14} aria-hidden />
               {t('row.copyResult')}
             </button>
           )}
           {canViewTranscript && onViewTranscript && (
             <button type="button" className="btn" onClick={() => onViewTranscript(task)}>
-              <IconFileText size={13} aria-hidden />
+              <IconFileText size={14} aria-hidden />
               {t('row.openTranscript')}
             </button>
           )}
@@ -706,7 +706,7 @@ const TaskDetail = memo(function TaskDetail({
               className="btn"
               onClick={() => openResource(sessionId, taskResource(sessionId, task.taskId))}
             >
-              <IconEye size={13} aria-hidden />
+              <IconEye size={14} aria-hidden />
               {t('row.openPreview')}
             </button>
           )}

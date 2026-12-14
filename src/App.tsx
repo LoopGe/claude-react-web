@@ -5205,7 +5205,7 @@ export function App() {
               aria-label={tNav('shell.openSessionsAria')}
               aria-expanded={drawerOpen}
             >
-              <IconMenu size={18} />
+              <IconMenu size={16} />
             </button>
           )}
           {/* The desktop sidebar hide/show toggle lives in the sidebar's own

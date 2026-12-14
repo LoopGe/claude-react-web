@@ -189,7 +189,7 @@ export function SessionSearchPanel({
             wrapperClassName="search-panel-input-row"
             inputClassName="search-panel-input"
             inputRef={inputRef}
-            iconSize={15}
+            iconSize={16}
             showClear={false}
             ariaControls="session-search-list"
             ariaActiveDescendant={hits.length > 0 ? `session-search-hit-${activeIndex}` : undefined}

@@ -170,7 +170,7 @@ export function TurnTailRow({
             if (text) void copy(() => text)
           }}
         >
-          <IconCopy size={15} aria-hidden />
+          <IconCopy size={16} aria-hidden />
         </button>
       )}
       {showFork && (
@@ -180,12 +180,12 @@ export function TurnTailRow({
           title={forkIsTurnEnd ? t('turn.forkHere') : t('turn.forkLastCompleted')}
           onClick={() => onForkTurn!(forkAnchorUuid!)}
         >
-          <IconGitFork size={15} aria-hidden />
+          <IconGitFork size={16} aria-hidden />
         </button>
       )}
       {showRewind && (
         <button type="button" className="icon-btn" title={t('turn.rewind')} onClick={() => onRewindTurn!(anchors.userUuid!)}>
-          <IconRotateCcw size={15} aria-hidden />
+          <IconRotateCcw size={16} aria-hidden />
         </button>
       )}
       <span className="turn-tail-pills">

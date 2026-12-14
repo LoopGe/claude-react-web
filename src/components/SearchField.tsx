@@ -40,7 +40,7 @@ export function SearchField({
   wrapperClassName,
   inputClassName,
   inputRef,
-  iconSize = 13,
+  iconSize = 14,
   showClear = true,
   disabled = false,
   ariaControls,

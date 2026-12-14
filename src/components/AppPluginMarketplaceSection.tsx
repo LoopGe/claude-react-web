@@ -623,7 +623,7 @@ function MarketplaceRow(props: {
   return (
     <li className="app-plugins-row">
       <div className="app-plugins-card app-plugins-card--menu-track">
-        <span className="app-plugins-card-icon" aria-hidden="true"><IconGlobe size={18} /></span>
+        <span className="app-plugins-card-icon" aria-hidden="true"><IconGlobe size={20} /></span>
         <div className="app-plugins-card-main">
           <div className="app-plugins-row-head">
             <button className="app-plugins-row-toggle" onClick={() => { setInstallError(null); setPluginsError(null); props.onToggle() }} aria-expanded={expanded}>
@@ -675,7 +675,7 @@ function MarketplaceRow(props: {
               return (
                 <li key={p.name} className="app-plugins-row">
                   <div className="app-plugins-card">
-                    <span className="app-plugins-card-icon" aria-hidden="true"><IconLayers size={18} /></span>
+                    <span className="app-plugins-card-icon" aria-hidden="true"><IconLayers size={20} /></span>
                     <div className="app-plugins-card-main">
                       <div className="app-plugins-row-head">
                         <div className="app-plugins-row-toggle">

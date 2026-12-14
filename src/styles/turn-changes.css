@@ -42,7 +42,7 @@
   border-radius: var(--radius-md);
   color: var(--accent-text);
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 
 .turn-changes-titles {
@@ -53,7 +53,7 @@
 }
 
 .turn-changes-title {
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -64,7 +64,7 @@
 .turn-changes-counts {
   display: flex;
   gap: var(--space-2);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -91,7 +91,7 @@
   border: 0;
   background: none;
   color: var(--fg);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -123,7 +123,7 @@
 
 .turn-changes-note-inline {
   color: var(--fg-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .turn-changes-toggle {
@@ -133,7 +133,7 @@
   border-top: 1px solid var(--border);
   background: none;
   color: var(--fg-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 
@@ -145,7 +145,7 @@
   display: block;
   padding: var(--space-2);
   color: var(--fg-muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 /* ── Per-turn review panel (turn-diff resource body) ─────────────────── */
@@ -187,7 +187,7 @@
 
 .turn-review-title {
   flex: none;
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -197,7 +197,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--fg-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -279,7 +279,7 @@
   background: transparent;
   color: var(--fg-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 
@@ -381,7 +381,7 @@
 .turn-review-loading {
   padding: var(--space-3);
   color: var(--fg-muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 /* ── Per-turn delivery cards (Present) ────────────────────────────────── */
@@ -448,7 +448,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
 }
 
@@ -457,7 +457,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .turn-deliveries-toggle {
@@ -468,7 +468,7 @@
   border-radius: var(--radius-md);
   background: none;
   color: var(--fg-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 

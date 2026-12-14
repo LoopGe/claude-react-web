@@ -456,7 +456,7 @@
   min-height: 44px;
   padding: var(--space-2) var(--space-2-5);
   font-family: inherit;
-  font-size: var(--fs-sm, 13px);
+  font-size: var(--fs-sm);
   color: var(--fg);
   background: var(--bg-elev);
   border: 1px solid var(--border);
@@ -569,14 +569,14 @@
   min-width: 0;
 }
 .ctx-menu-item-rich .ctx-menu-label {
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
   line-height: 1.35;
 }
 .ctx-menu-description {
   margin-top: 1px;
   color: var(--fg-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 400;
   line-height: 1.35;
   white-space: normal;

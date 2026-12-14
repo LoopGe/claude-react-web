@@ -123,7 +123,7 @@ export function BashMessage({ text, sending, onAbort, searchQuery, activeMatchIn
             onClick={onAbort}
             aria-label={t('msg.stopAria')}
           >
-            <IconSquare size={11} />
+            <IconSquare size={12} />
             <span>{t('msg.stop')}</span>
           </button>
         </HoverHint>

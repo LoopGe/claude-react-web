@@ -1289,7 +1289,7 @@
   border: none;
   background: transparent;
   color: var(--fg-muted);
-  font-size: calc(15px * var(--fs-scale));
+  font-size: var(--fs-md);
   line-height: 1;
   cursor: pointer;
   display: inline-flex;
@@ -2180,7 +2180,7 @@
   gap: var(--space-2-5);
 }
 .perm-headline {
-  font-size: calc(15px * var(--fs-scale));
+  font-size: var(--fs-md);
   font-weight: 600;
   line-height: 1.4;
 }

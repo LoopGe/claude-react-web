@@ -60,7 +60,7 @@
   border-radius: var(--radius-md);
   background: var(--btn-hover-bg);
   color: var(--fg-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   display: flex;
   gap: var(--space-2);
   align-items: flex-start;
@@ -83,7 +83,7 @@
 
 .update-dialog-release-version {
   font-weight: 600;
-  font-size: 13.5px;
+  font-size: var(--fs-base);
   color: var(--fg);
 }
 
@@ -133,7 +133,7 @@
 }
 
 .update-dialog-cmd {
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--fg-muted);
   background: var(--btn-hover-bg);
   border-radius: var(--radius-sm);

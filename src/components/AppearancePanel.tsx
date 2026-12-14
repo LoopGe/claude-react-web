@@ -105,9 +105,9 @@ const SOFT_HC_ACCENT = '#7b8cde'
 const BRUTALIST_ACCENTS = ['#ffe600', '#ff4d00', '#3b5bff']
 
 const MODE_OPTIONS: { value: Theme; labelKey: SettingsKey; icon: ReactNode }[] = [
-  { value: 'light', labelKey: 'appearance.mode.light', icon: <IconSun size={15} /> },
-  { value: 'dark', labelKey: 'appearance.mode.dark', icon: <IconMoon size={15} /> },
-  { value: 'system', labelKey: 'appearance.mode.system', icon: <IconMonitor size={15} /> },
+  { value: 'light', labelKey: 'appearance.mode.light', icon: <IconSun size={16} /> },
+  { value: 'dark', labelKey: 'appearance.mode.dark', icon: <IconMoon size={16} /> },
+  { value: 'system', labelKey: 'appearance.mode.system', icon: <IconMonitor size={16} /> },
 ]
 
 const TRANSPARENCY_MODES: readonly TransparencyMode[] = ['glass', 'no-frost', 'opaque']
@@ -280,7 +280,7 @@ function AppearancePopover({
               <span className="appearance-skin-desc">{t(o.descKey)}</span>
               {skin === o.value && (
                 <span className="appearance-skin-check" aria-hidden>
-                  <IconCheck size={13} />
+                  <IconCheck size={14} />
                 </span>
               )}
             </button>

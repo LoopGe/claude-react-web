@@ -283,7 +283,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
     return (
       <aside className="git-panel" role="region" aria-label={t('panel.aria')}>
         <header className="git-panel-header" key="header">
-          <span className="git-panel-branch"><IconGitBranch size={13} /> {t('panel.aria')}</span>
+          <span className="git-panel-branch"><IconGitBranch size={14} /> {t('panel.aria')}</span>
           <span className="git-panel-spacer" />
           <HoverHint label={t('action.refresh')} side="bottom">
             <button className="git-panel-icon-btn" onClick={onRefresh} aria-label={t('action.refresh')}><IconRefresh size={14} /></button>
@@ -308,7 +308,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
     return (
       <aside className="git-panel" role="region" aria-label={t('panel.aria')}>
         <header className="git-panel-header" key="header">
-          <span className="git-panel-branch"><IconGitBranch size={13} /> {t('panel.aria')}</span>
+          <span className="git-panel-branch"><IconGitBranch size={14} /> {t('panel.aria')}</span>
           <span className="git-panel-spacer" />
           <HoverHint label={t('action.close')} side="bottom">
             <button className="git-panel-icon-btn" onClick={onClose} aria-label={t('action.close')}><IconX size={14} /></button>
@@ -329,7 +329,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
     return (
       <aside className="git-panel" role="region" aria-label={t('panel.aria')}>
         <header className="git-panel-header" key="header">
-          <span className="git-panel-branch"><IconGitBranch size={13} /> …</span>
+          <span className="git-panel-branch"><IconGitBranch size={14} /> …</span>
           <span className="git-panel-spacer" />
           <HoverHint label={t('action.close')} side="bottom">
             <button className="git-panel-icon-btn" onClick={onClose} aria-label={t('action.close')}><IconX size={14} /></button>
@@ -468,7 +468,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
       <header className="git-panel-header" key="header">
         <HoverHint label={status.upstream ? `${t('status.tracking')} ${status.upstream}` : t('status.noUpstream')} side="bottom">
           <span className="git-panel-branch">
-            <IconGitBranch size={13} /> {status.detached ? t('status.detached') : (status.branch ?? t('status.unknown'))}
+            <IconGitBranch size={14} /> {status.detached ? t('status.detached') : (status.branch ?? t('status.unknown'))}
           </span>
         </HoverHint>
         {(status.upstream || status.ahead > 0 || status.behind > 0) && (
@@ -476,8 +476,8 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
             {(status.ahead > 0 || status.behind > 0) && (
               <HoverHint label={t('status.aheadBehind', { ahead: status.ahead, behind: status.behind })} side="bottom">
                 <span className="git-panel-syncs">
-                  {status.ahead > 0 && <span className="git-panel-sync-up"><IconArrowUp size={11} />{status.ahead}</span>}
-                  {status.behind > 0 && <span className="git-panel-sync-down"><IconArrowDown size={11} />{status.behind}</span>}
+                  {status.ahead > 0 && <span className="git-panel-sync-up"><IconArrowUp size={12} />{status.ahead}</span>}
+                  {status.behind > 0 && <span className="git-panel-sync-down"><IconArrowDown size={12} />{status.behind}</span>}
                 </span>
               </HoverHint>
             )}
@@ -497,7 +497,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
                       }}
                       aria-label={t('status.pullAria')}
                     >
-                      <IconArrowDown size={13} />
+                      <IconArrowDown size={14} />
                     </button>
                   </HoverHint>
                 )}
@@ -512,7 +512,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
                       }}
                       aria-label={t('status.pushRemote')}
                     >
-                      <IconArrowUp size={13} />
+                      <IconArrowUp size={14} />
                     </button>
                   </HoverHint>
                 )}
@@ -552,7 +552,7 @@ export const GitPanel = memo(function GitPanel({ sessionId, cwd, status, loading
 
       {totalFiles > 0 && (
         <div className="git-panel-filter-bar" key="filter">
-          <IconSearch size={13} />
+          <IconSearch size={14} />
           <input
             type="text"
             className="git-panel-filter-input"
@@ -949,7 +949,7 @@ const FileRow = memo(function FileRow({ file, sessionId, cwd, staged, selected, 
               className="git-action-btn"
               aria-label={t('row.viewFile')}
               onClick={(e) => { e.stopPropagation(); onOpenFile(file.path) }}
-            ><IconSearch size={13} /></button>
+            ><IconSearch size={14} /></button>
           </HoverHint>
           {staged ? (
             <HoverHint label={t('action.unstage')} side="left">
@@ -1055,7 +1055,7 @@ function UntrackedRow({ file, selected, selectIndex, onSelect, writeOps, onError
               className="git-action-btn"
               aria-label={t('row.viewFile')}
               onClick={(e) => { e.stopPropagation(); onOpenFile(file.path) }}
-            ><IconSearch size={13} /></button>
+            ><IconSearch size={14} /></button>
           </HoverHint>
           <HoverHint label={t('action.stage')} side="left">
             <button

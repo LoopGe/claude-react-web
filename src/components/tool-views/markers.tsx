@@ -25,7 +25,7 @@ export function EnterPlanModeMarker() {
   return (
     <div className="enter-plan-marker" role="note" aria-label={t('tool.enterPlanAria')}>
       <span className="enter-plan-marker-icon" aria-hidden>
-        <IconClipboardList size={13} />
+        <IconClipboardList size={14} />
       </span>
       <span className="enter-plan-marker-label">{t('tool.enterPlan')}</span>
       <span className="enter-plan-marker-sub truncate">{t('tool.enterPlanSub')}</span>
@@ -49,7 +49,7 @@ export function WorktreeMarker({ input, action }: { input?: Record<string, unkno
     return (
       <div className="worktree-marker" role="note" aria-label={label}>
         <span className="worktree-marker-icon" aria-hidden>
-          <IconGitBranch size={13} />
+          <IconGitBranch size={14} />
         </span>
         <span className="worktree-marker-label">{label}</span>
         {detail && (
@@ -68,7 +68,7 @@ export function WorktreeMarker({ input, action }: { input?: Record<string, unkno
   return (
     <div className="worktree-marker" role="note" aria-label={t('tool.exitedWorktree')}>
       <span className="worktree-marker-icon" aria-hidden>
-        <IconGitBranch size={13} />
+        <IconGitBranch size={14} />
       </span>
       <span className="worktree-marker-label">{t('tool.exitedWorktree')}</span>
       <span className="worktree-marker-sub truncate">{act}</span>
