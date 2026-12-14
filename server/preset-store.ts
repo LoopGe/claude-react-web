@@ -102,6 +102,29 @@ function assertWritableName(name: string): void {
   }
 }
 
+/** The deterministic target path holds a file that is not the record being
+ *  written (a hand-named preset, or an unreadable leftover). Refuse instead of
+ *  letting the atomic rename replace it. */
+class PresetTargetOccupiedError extends Error {
+  constructor(name: string, path: string) {
+    super(`preset "${name}" cannot be saved: ${path} is already occupied by another file`)
+    this.name = 'PresetTargetOccupiedError'
+  }
+}
+
+/** Whether a non-directory entry exists at `path`. Directories are excluded on
+ *  purpose: rename cannot replace one, so the write fails loudly on its own. */
+async function pathHoldsFile(path: string): Promise<boolean> {
+  try {
+    return !(await fs.lstat(path)).isDirectory()
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false
+    // The path cannot be inspected; treat it as occupied rather than risk
+    // replacing whatever is there.
+    return true
+  }
+}
+
 function describeDiagnostics(diagnostics: readonly AgentPresetDiagnostic[]): string {
   return diagnostics
     .map((diagnostic) => (diagnostic.path ? `${diagnostic.path}: ${diagnostic.message}` : diagnostic.message))
@@ -360,14 +383,16 @@ export class PresetStore implements AgentStoreReadSurface {
       throw new Error(`preset "${name}" is built-in and read-only`)
     }
     const { doc, diagnostics } = parseAgentPresetYaml(yaml)
-    if (!doc) {
-      throw new Error(`invalid preset YAML for "${name}": ${describeDiagnostics(diagnostics)}`)
+    if (!doc || diagnostics.length > 0) {
+      throw new Error(
+        `invalid preset YAML for "${name}": ${describeDiagnostics(diagnostics) || 'missing document'}`,
+      )
     }
     if (doc.name !== name) {
       throw new Error(`preset YAML declares name "${doc.name}", expected "${name}"`)
     }
     const path = existing?.path ?? join(this.dir, safeFileName(name))
-    await this.writeYamlFile(path, yaml, name)
+    await this.writeYamlFile(path, yaml, name, { inPlace: existing !== undefined })
     await this.syncFromDisk()
     return this.recordAtPath(path, name)
   }
@@ -454,11 +479,19 @@ export class PresetStore implements AgentStoreReadSurface {
         ...agentFields,
         composition: emptyComposition(),
       }
-      await this.writeYamlFile(
-        join(this.dir, safeFileName(definition.name)),
-        serializeAgentPreset(doc),
-        definition.name,
-      )
+      const target = join(this.dir, safeFileName(definition.name))
+      try {
+        await this.writeYamlFile(target, serializeAgentPreset(doc), definition.name)
+      } catch (err) {
+        if (err instanceof PresetTargetOccupiedError) {
+          log.warn(
+            `skipping legacy agent "${definition.name}": ${target} is already occupied by another file`,
+          )
+          skipped.push(definition.name)
+          continue
+        }
+        throw err
+      }
       existingNames.add(definition.name)
       migrated.push(definition.name)
     }
@@ -467,12 +500,24 @@ export class PresetStore implements AgentStoreReadSurface {
     return { migrated, skipped }
   }
 
-  private async writeYamlFile(path: string, yaml: string, name: string): Promise<void> {
+  private async writeYamlFile(
+    path: string,
+    yaml: string,
+    name: string,
+    options: { inPlace?: boolean } = {},
+  ): Promise<void> {
     const lease = acquireFileWriteLease(
       `${path}.lock`,
       (detail) => new Error(`preset "${name}" is locked by another process (${detail})`),
     )
     try {
+      // A create on a new name targets safeFileName(name), which may already
+      // hold a hand-named preset (its declared name differs) or an unreadable
+      // file the scan could not associate with this name. The rename would
+      // silently replace it, so refuse while holding the write lease.
+      if (!options.inPlace && (await pathHoldsFile(path))) {
+        throw new PresetTargetOccupiedError(name, path)
+      }
       await writeTextAtomic(this.dir, path, yaml)
     } finally {
       lease.release()
