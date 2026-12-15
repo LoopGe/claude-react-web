@@ -526,9 +526,6 @@
   background: transparent;
   color: var(--fg);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-tab-groups .settings-tab-group:hover {
-  background-color: var(--v2-control-hover-fill);
-}
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .shortcut-help-tabs .global-settings-tab {
   position: relative;
   z-index: 1;

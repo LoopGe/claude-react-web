@@ -2046,32 +2046,39 @@
   flex-direction: column;
   flex-wrap: nowrap;
   gap: 0;
-  padding: 0;
+  /* The block's outer air lives here, not on the rows: the group row used to
+     carry the top padding while the leaf row had none, so the nav sat flush
+     against its bottom rule. */
+  padding: var(--space-2) 0;
 }
 .settings-tab-groups {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
-  padding: var(--space-2) var(--space-3) var(--space-1);
+  padding: 0 var(--space-3) var(--space-1);
 }
 .settings-tab-group {
   background: none;
   border: none;
   border-radius: var(--radius-pill);
-  padding: 3px var(--space-2-5);
+  /* Same box as .global-settings-tab below (its 2px transparent border make
+     the leaf lens 4px-inset while this pill's is 3px) — the two rows' plates
+     come out the same size. */
+  padding: var(--space-2) var(--space-3);
   font: inherit;
-  font-size: var(--fs-sm);
-  font-weight: 600;
+  /* Same type as the leaf row below: the group pills are navigation, not
+     headings — one type scale keeps the two rows reading as one control. */
+  font-size: var(--fs-base);
+  font-weight: var(--fw-medium);
   color: var(--fg-muted);
   cursor: pointer;
   white-space: nowrap;
-  transition:
-    color var(--motion-duration-fast) var(--motion-ease-standard),
-    background-color var(--motion-duration-fast) var(--motion-ease-standard);
+  transition: color var(--motion-duration-fast) var(--motion-ease-standard);
 }
+/* Hover is ink only, mirroring .global-settings-tab: no plate, so a hovered
+   pill and the selected lens never differ in footprint. */
 .settings-tab-group:hover {
   color: var(--fg);
-  background: var(--bg-elev-2);
 }
 .settings-tab-group.active {
   color: var(--accent-text);
