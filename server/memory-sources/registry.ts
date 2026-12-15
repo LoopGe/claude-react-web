@@ -12,7 +12,14 @@
 
 import { isAbsolute, resolve } from 'node:path'
 import { createLogger } from '../log.js'
-import type { NativeMemoryFile, NativeMemoryPort, NativeMemoryReadResult } from '../providers/native/ports.js'
+import type {
+  NativeInstructionReadOptions,
+  NativeInstructionReadResult,
+  NativeMemoryFile,
+  NativeMemoryPort,
+  NativeMemoryReadResult,
+} from '../providers/native/ports.js'
+import { composeInstructions } from '../instructions/compose.js'
 import type { MemorySourceReadResult, PluginMemorySourceHandler } from '../../shared/memory-sources.js'
 
 const log = createLogger('memory-sources')
@@ -77,7 +84,12 @@ function sanitize(id: string, raw: unknown): { files: NativeMemoryFile[]; isGitR
   return { files, isGitRepo: result.isGitRepo === true }
 }
 
-async function readSource(entry: MemorySourceEntry, cwd: string, timeoutMs: number): Promise<{ files: NativeMemoryFile[]; isGitRepo: boolean }> {
+async function readSource(
+  entry: MemorySourceEntry,
+  cwd: string,
+  dirs: readonly string[],
+  timeoutMs: number,
+): Promise<{ files: NativeMemoryFile[]; isGitRepo: boolean }> {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -89,7 +101,10 @@ async function readSource(entry: MemorySourceEntry, cwd: string, timeoutMs: numb
       }, timeoutMs)
     })
     const raw = await Promise.race([
-      Promise.resolve().then(() => entry.handler.read({ cwd }, { signal: controller.signal })),
+      Promise.resolve().then(() => entry.handler.read(
+        dirs.length > 0 ? { cwd, dirs } : { cwd },
+        { signal: controller.signal },
+      )),
       timedOut,
     ])
     return sanitize(entry.id, raw)
@@ -112,25 +127,42 @@ export function createHostMemoryPort(opts: {
 }): NativeMemoryPort {
   const registry = opts.registry ?? memorySourceRegistry
   const timeoutMs = opts.timeoutMs ?? MEMORY_SOURCE_TIMEOUT_MS
+  const readParts = async (cwd: string, dirs: readonly string[] = []) => {
+    const [builtinRead, builtinExtra, ...sources] = await Promise.all([
+      opts.builtin.read(cwd),
+      dirs.length > 0 && opts.builtin.readDirs ? opts.builtin.readDirs(dirs) : Promise.resolve([]),
+      ...registry.list().map((entry) => readSource(entry, cwd, dirs, timeoutMs)),
+    ])
+    const builtin = {
+      files: [...builtinRead.files, ...builtinExtra],
+      isGitRepo: builtinRead.isGitRepo,
+    }
+    return [builtin, ...sources]
+  }
+  const mergedFiles = (parts: Array<{ files: NativeMemoryFile[]; isGitRepo: boolean }>) => {
+    const seen = new Set<string>()
+    const merged: NativeMemoryFile[] = []
+    let isGitRepo = false
+    for (const part of parts) {
+      if (part.isGitRepo) isGitRepo = true
+      for (const file of part.files) {
+        if (seen.has(file.path)) continue
+        seen.add(file.path)
+        merged.push(file)
+      }
+    }
+    return { merged, isGitRepo }
+  }
   return {
     async read(cwd: string): Promise<NativeMemoryReadResult> {
-      const [builtin, ...sources] = await Promise.all([
-        opts.builtin.read(cwd),
-        ...registry.list().map((entry) => readSource(entry, cwd, timeoutMs)),
-      ])
-      const seen = new Set<string>()
-      const merged: NativeMemoryFile[] = []
-      let isGitRepo = builtin.isGitRepo
-      for (const part of [builtin, ...sources]) {
-        if (part.isGitRepo) isGitRepo = true
-        for (const file of part.files) {
-          if (seen.has(file.path)) continue
-          seen.add(file.path)
-          merged.push(file)
-        }
-      }
+      const { merged, isGitRepo } = mergedFiles(await readParts(cwd))
       const files = [...merged.filter((f) => f.scope === 'user'), ...merged.filter((f) => f.scope !== 'user')]
       return { files, isGitRepo }
+    },
+    async readInstructions(cwd: string, options?: NativeInstructionReadOptions): Promise<NativeInstructionReadResult> {
+      const dirs = options?.activeDirs ?? []
+      const { merged, isGitRepo } = mergedFiles(await readParts(cwd, dirs))
+      return composeInstructions({ cwd, files: merged, isGitRepo, options: { activeDirs: dirs } })
     },
   }
 }

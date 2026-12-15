@@ -473,6 +473,11 @@ export function projectNativeEventToSdk(event: NativeSessionEvent | OperationalF
 export function projectNativeEventToSdkLine(event: NativeSessionEvent, sessionId: string): RawLine | null {
   switch (event.type) {
     case 'user/message':
+      // Workspace-instruction context is model-visible but not a transcript
+      // line: hide it from history paging, search, cache and the render face
+      // (the same null projection operational context events use).
+      if (event.data.source.kind === 'agent-instructions') return null
+      return projectNeutralEventToLegacy(event, sessionId) as unknown as RawLine
     case 'assistant/message':
     case 'tool/result':
       return projectNeutralEventToLegacy(event, sessionId) as unknown as RawLine

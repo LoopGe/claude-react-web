@@ -100,4 +100,31 @@ describe('createHostMemoryPort', () => {
     off()
     expect(registry.list()).toEqual([])
   })
+
+  it('readInstructions forwards activeDirs to the built-in readDirs and plugin sources', async () => {
+    const registry = new MemorySourceRegistry()
+    const seen: Array<readonly string[] | undefined> = []
+    registry.register({
+      id: 'p.claude-md',
+      pluginId: 'p',
+      handler: {
+        read: (params) => {
+          seen.push(params.dirs)
+          return { files: [] }
+        },
+      },
+    })
+    const builtinPort: NativeMemoryPort = {
+      read: async () => ({ files: [{ path: abs('AGENTS.md'), scope: 'project', content: 'ROOT' }], isGitRepo: false }),
+      readDirs: async (dirs) => dirs.includes(abs('pkg'))
+        ? [{ path: abs('pkg/AGENTS.md'), scope: 'project', content: 'NESTED' }]
+        : [],
+    }
+    const port = createHostMemoryPort({ builtin: builtinPort, registry })
+
+    const result = await port.readInstructions!(abs(''), { activeDirs: [abs('pkg')] })
+
+    expect(seen).toEqual([[abs('pkg')]])
+    expect(result.files.map((f) => f.displayPath)).toEqual(['AGENTS.md', 'pkg/AGENTS.md'])
+  })
 })

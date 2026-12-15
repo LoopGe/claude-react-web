@@ -1,7 +1,6 @@
 // server/providers/native/prompt/overlay.test.ts
 import { describe, expect, it } from 'vitest'
-import { joinPromptParts, renderMemorySection, renderAutoMemorySection, renderEnvironment } from './overlay.js'
-import type { NativeMemoryFile } from '../ports.js'
+import { joinPromptParts, renderAutoMemorySection, renderEnvironment } from './overlay.js'
 
 describe('joinPromptParts', () => {
   it('drops empty parts', () => {
@@ -9,33 +8,6 @@ describe('joinPromptParts', () => {
     expect(joinPromptParts('', '', '')).toBe('')
     expect(joinPromptParts('A')).toBe('A')
     expect(joinPromptParts()).toBe('')
-  })
-})
-
-describe('renderMemorySection', () => {
-  it('empty → empty string', () => {
-    expect(renderMemorySection([])).toBe('')
-  })
-
-  it('formats labels and preserves input order', () => {
-    const files: NativeMemoryFile[] = [
-      { path: '/repo/CLAUDE.md', scope: 'project', content: 'PROJECT-RULES' },
-      { path: '/repo/CLAUDE.local.md', scope: 'local', content: 'LOCAL-RULES' },
-    ]
-    expect(renderMemorySection(files)).toBe(
-      '# Memory Files\n\n'
-      + 'Contents of /repo/CLAUDE.md (project instructions):\nPROJECT-RULES\n\n'
-      + 'Contents of /repo/CLAUDE.local.md (local project instructions):\nLOCAL-RULES',
-    )
-  })
-
-  it('labels the user scope', () => {
-    const files: NativeMemoryFile[] = [
-      { path: '/home/.claude/CLAUDE.md', scope: 'user', content: 'USER-RULES' },
-    ]
-    expect(renderMemorySection(files)).toBe(
-      '# Memory Files\n\nContents of /home/.claude/CLAUDE.md (user instructions):\nUSER-RULES',
-    )
   })
 })
 

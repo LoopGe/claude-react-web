@@ -184,6 +184,23 @@ describe('previews', () => {
     expect(rows[0].lastPrompt).toBe('final text')
   })
 
+  it('skips agent-instructions context messages in previews', async () => {
+    const stateDir = await freshStateDir()
+    const id = randomUUID()
+    const instruction = createUserMessage({
+      content: [{ type: 'text', text: '<system-reminder>Instructions from: AGENTS.md</system-reminder>' }],
+      source: { kind: 'agent-instructions', form: 'instructions', changes: [] },
+    })
+    await writeFixture(stateDir, id, '/repo', [
+      userEvent('human prompt'),
+      { type: 'user/message', time: Date.now(), parentToolUseId: null, data: instruction },
+    ])
+    const rows = await listNativeResumableRows(stateDir)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].firstPrompt).toBe('human prompt')
+    expect(rows[0].lastPrompt).toBe('human prompt')
+  })
+
   it('never emits an empty-string preview for whitespace-only text (reference parity)', async () => {
     const stateDir = await freshStateDir()
     const id = randomUUID()

@@ -3,6 +3,7 @@ import { brandString, type ToolCallId } from './brand.js'
 import {
   boundContextSummary,
   CONTEXT_SUMMARY_MAX_CHARS,
+  type AgentInstructionsMessageSource,
   type AssistantProviderMetadata,
   type ContextForm,
   type ContextFormed,
@@ -21,7 +22,7 @@ import {
 // the production MessageSource that exhaustive consumers switch over.
 
 /** Exhaustive switch over MessageSource with NO default: compiles only when
- *  the union is exactly the four core kinds and each case narrows to its own
+ *  the union is exactly the five core kinds and each case narrows to its own
  *  shape. A merged producer kind leaking into this production program would
  *  leave the endpoint reachable (TS2366) — a permanent leak detector. */
 function sourceDetail(source: MessageSource): string {
@@ -30,6 +31,7 @@ function sourceDetail(source: MessageSource): string {
     case 'model': return `${source.provider}/${source.model}`
     case 'tool': return source.callId
     case 'system-prompt': return 'system-prompt'
+    case 'agent-instructions': return `instructions:${source.changes.length}`
   }
 }
 
@@ -48,14 +50,15 @@ function contextFormedDetail(formed: ContextFormed): string {
 }
 
 describe('MessageSource', () => {
-  it('discriminates the four core kinds by kind', () => {
+  it('discriminates the five core kinds by kind', () => {
     const sources: MessageSource[] = [
       { kind: 'user' },
       { kind: 'model', provider: 'anthropic', model: 'claude-test' },
       { kind: 'tool', callId: brandString('toolu_01') },
       { kind: 'system-prompt' },
+      { kind: 'agent-instructions', form: 'instructions', changes: [] },
     ]
-    expect(sources.map(sourceDetail)).toEqual(['user', 'anthropic/claude-test', 'toolu_01', 'system-prompt'])
+    expect(sources.map(sourceDetail)).toEqual(['user', 'anthropic/claude-test', 'toolu_01', 'system-prompt', 'instructions:0'])
   })
 
   it('derives MessageSource from the merge-extensible map', () => {
@@ -63,10 +66,12 @@ describe('MessageSource', () => {
     expectTypeOf<MessageSourceMap['model']>().toEqualTypeOf<ModelMessageSource>()
     expectTypeOf<MessageSourceMap['tool']>().toEqualTypeOf<ToolMessageSource>()
     expectTypeOf<MessageSourceMap['system-prompt']>().toEqualTypeOf<SystemPromptMessageSource>()
+    expectTypeOf<MessageSourceMap['agent-instructions']>().toEqualTypeOf<AgentInstructionsMessageSource>()
     expectTypeOf<{ kind: 'user' }>().toMatchTypeOf<MessageSource>()
     expectTypeOf<ModelMessageSource>().toMatchTypeOf<MessageSource>()
     expectTypeOf<ToolMessageSource>().toMatchTypeOf<MessageSource>()
     expectTypeOf<SystemPromptMessageSource>().toMatchTypeOf<MessageSource>()
+    expectTypeOf<AgentInstructionsMessageSource>().toMatchTypeOf<MessageSource>()
   })
 
   it('ModelMessageSource extends AssistantProviderMetadata with kind: model', () => {

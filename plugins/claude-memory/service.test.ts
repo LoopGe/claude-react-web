@@ -225,6 +225,24 @@ describe('createClaudeMemoryReader', () => {
 
     expect(result.files.map((f) => f.content)).toEqual(['INSIDE'])
   })
+
+  it('loads CLAUDE.md candidates from extra nested directories without duplicates', async () => {
+    const base = tmp()
+    const configDir = join(base, 'config')
+    write(configDir, 'CLAUDE.md', 'U')
+    const root = repoRoot(base)
+    write(root, 'CLAUDE.md', 'R')
+    const nested = join(root, 'packages/app')
+    write(nested, 'CLAUDE.md', 'N')
+    write(nested, '.claude/CLAUDE.md', 'ND')
+    write(nested, 'CLAUDE.local.md', 'NL')
+    const reader = createClaudeMemoryReader({ configDir, fsRoot: base })
+
+    const result = await reader.read(root, [nested, root])
+
+    expect(result.files.map((f) => f.content)).toEqual(['U', 'R', 'N', 'ND', 'NL'])
+    expect(result.files.map((f) => f.scope)).toEqual(['user', 'project', 'project', 'project', 'local'])
+  })
 })
 
 describe('claudeConfigDir', () => {

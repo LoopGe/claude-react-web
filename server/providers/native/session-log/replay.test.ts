@@ -51,6 +51,31 @@ const wire = (history: RequestMessage[]) => projectNativeHistoryToWire(history, 
 const roles = (history: RequestMessage[]) => history.map((m) => m.role)
 
 describe('neutral replay', () => {
+  it('keeps an agent-instructions user message with its typed source', () => {
+    const event: NativeSessionEvent = {
+      type: 'user/message', seq: 0, time: TIME, parentToolUseId: null,
+      data: {
+        role: 'user', id: msgId('u-inst'),
+        content: [{ type: 'text', text: 'ROOT-RULES' }],
+        source: {
+          kind: 'agent-instructions',
+          form: 'instructions',
+          baseline: true,
+          baselineIdentity: 'id:1',
+          changes: [{ action: 'set', scope: '.\u0000AGENTS.md', path: 'AGENTS.md', digest: 'd' }],
+        },
+      },
+    }
+    const history = historyFromEvents([event])
+    expect(history).toHaveLength(1)
+    expect((history[0] as { source?: { kind?: string; baseline?: boolean } }).source).toMatchObject({
+      kind: 'agent-instructions',
+      form: 'instructions',
+      baseline: true,
+      baselineIdentity: 'id:1',
+    })
+  })
+
   it('rebuilds neutral history, keeps unsigned thinking and keeps tool results FIRST-CLASS (ungrouped)', async () => {
     const events = [
       context(0, 'ctx'), user(1, 'hi'),

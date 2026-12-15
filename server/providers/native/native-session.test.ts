@@ -15,10 +15,12 @@ import { createAutoMemoryPort } from '../native-host-auto-memory.js'
 import { MemoryStoreRegistry } from '../../memory-stores/registry.js'
 import { projectSlug } from '../../../shared/project-slug.js'
 import type { NativeHostPortsDeps } from '../native-host-adapters.js'
-import type { NativeAuxLlmPort, NativeHostPorts, NativeMemoryPort, NativeMemoryReadResult, NativeSandboxPort } from './ports.js'
+import type { NativeAuxLlmPort, NativeHostPorts, NativeInstructionFile, NativeMemoryPort, NativeMemoryReadResult, NativeSandboxPort } from './ports.js'
 import type { NativeMcpConnections, NativeMcpServerInstance } from './mcp/connections.js'
 import { NativeSessionStorageError } from './session-log/errors.js'
 import { NativeSessionLog, appendSessionTitle, loadNativeSessionLogSync } from './session-log/log.js'
+import { createMemoryReader } from '../native-host-memory.js'
+import { createHostMemoryPort, MemorySourceRegistry } from '../../memory-sources/registry.js'
 import { nativeSessionDir, nativeSessionLogPath } from './session-log/paths.js'
 import { historyFromEvents } from './session-log/replay.js'
 import { nativeCoreOf } from '../native-host-frame-adapter.js'
@@ -9455,7 +9457,26 @@ describe('per-turn memory + environment overlay', () => {
     for await (const f of session.messages) frames.push(f as Frame)
   }
 
-  it('turn system carries behavior + memory + environment in order', async () => {
+  /** Wire message text (Anthropic content-block form; `source` is neutral-only
+   *  and does not cross the wire boundary). */
+  function wireText(message: unknown): string {
+    const content = (message as { content?: unknown }).content
+    if (typeof content === 'string') return content
+    if (!Array.isArray(content)) return ''
+    return content
+      .map((block) => (block !== null && typeof block === 'object' && 'text' in block
+        ? String((block as { text?: unknown }).text ?? '')
+        : ''))
+      .join('')
+  }
+
+  /** Text of the instruction-context user messages carried in a request. */
+  function instructionMessages(request: { messages: unknown[] }): string[] {
+    const marker = /(?:Instructions from:|Additional instructions from:|Updated instructions from:|Instructions removed:)/
+    return request.messages.map(wireText).filter((text) => marker.test(text))
+  }
+
+  it('system carries behavior + environment in order; instructions ride a sourced message after the prompt', async () => {
     const dir = await tempDir('native-overlay-order-')
     await writeProjectSkill(dir, 'demo')
     const stub = memoryStub(MEM_FIXTURE)
@@ -9474,20 +9495,35 @@ describe('per-turn memory + environment overlay', () => {
       await vi.waitFor(() => expect(frames.some((f) => f.type === 'result')).toBe(true))
       const sys = requests[0].system
       expect(sys).toContain('# Tone and style')
-      expect(sys).toContain('MEM-FIXTURE')
       expect(sys).toContain('# Environment')
       expect(sys).toContain(`Working directory: ${dir}`)
       expect(sys).toContain('Is a git repository: true')
+      // Workspace instructions are not part of the system prompt anymore.
+      expect(sys).not.toContain('MEM-FIXTURE')
+      expect(sys).not.toContain('# Memory Files')
       const behavior = sys.indexOf('# Tone and style')
       const persona = sys.indexOf('REVIEW-PROMPT')
-      const memory = sys.indexOf('MEM-FIXTURE')
       const environment = sys.indexOf('# Environment')
       const skills = sys.indexOf('<available_skills>')
       expect(behavior).toBeGreaterThanOrEqual(0)
       expect(persona).toBeGreaterThan(behavior)
-      expect(memory).toBeGreaterThan(persona)
-      expect(environment).toBeGreaterThan(memory)
+      expect(environment).toBeGreaterThan(persona)
       expect(skills).toBeGreaterThan(environment)
+      // The instruction baseline is a sourced user message after the prompt. The
+      // wire projection drops the neutral `source`, so assert the rendered text
+      // and its position at the end of the first request.
+      const wire = requests[0].messages
+      const texts = wire.map(wireText)
+      const instructionIndex = texts.findIndex((text) => text.includes('Instructions from: /repo/CLAUDE.md'))
+      expect(instructionIndex).toBe(texts.length - 1)
+      const userIndex = texts.findIndex((text) => text.includes('hi'))
+      expect(userIndex).toBeGreaterThanOrEqual(0)
+      expect(instructionIndex).toBeGreaterThan(userIndex)
+      const instructions = instructionMessages(requests[0])
+      expect(instructions).toHaveLength(1)
+      expect(instructions[0]).toContain('<system-reminder>')
+      expect(instructions[0]).toContain('Instructions from: /repo/CLAUDE.md')
+      expect(instructions[0]).toContain('MEM-FIXTURE')
     } finally {
       await session.destroy()
     }
@@ -9508,10 +9544,19 @@ describe('per-turn memory + environment overlay', () => {
       stub.set({ files: [{ path: '/repo/CLAUDE.md', scope: 'project', content: 'MEM-EDITED' }], isGitRepo: true })
       session.enqueueUserMessage(userMsg('second') as never)
       await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(2))
-      expect(requests[0].system).toContain('MEM-FIXTURE')
-      expect(requests[0].system).not.toContain('MEM-EDITED')
-      expect(requests[1].system).toContain('MEM-EDITED')
-      expect(requests[1].system).not.toContain('MEM-FIXTURE')
+      // The system prompt stays byte-stable across the edit; the delta is a
+      // sourced "Updated instructions" message on the second turn.
+      expect(requests[0].system).not.toContain('MEM-FIXTURE')
+      expect(requests[1].system).toBe(requests[0].system)
+      expect(instructionMessages(requests[0])).toEqual([
+        expect.stringContaining('MEM-FIXTURE'),
+      ])
+      const second = instructionMessages(requests[1])
+      expect(second).toHaveLength(2)
+      expect(second[0]).toContain('MEM-FIXTURE')
+      expect(second[1]).toContain('Updated instructions from: /repo/CLAUDE.md')
+      expect(second[1]).toContain('MEM-EDITED')
+      expect(second[1]).not.toContain('MEM-FIXTURE')
     } finally {
       await session.destroy()
     }
@@ -9585,15 +9630,165 @@ describe('per-turn memory + environment overlay', () => {
       const found = requests.find((r) => !r.tools.some((t) => t.name === 'Agent'))
       expect(found, 'a nested subagent request (no Agent tool) must be captured').toBeDefined()
       const nested = found!
-      expect(nested.system).toContain('MEM-FIXTURE')
+      // Memory rides as a sourced instruction message in the nested history,
+      // not in either system prompt.
+      expect(nested.system).not.toContain('MEM-FIXTURE')
+      expect(instructionMessages(nested)[0]).toContain('MEM-FIXTURE')
       expect(nested.system).toContain('# Environment')
       expect(nested.system).toContain(`Working directory: ${dir}`)
       // Both prompt variants carry the behavior sections (Task 2 coverage nit).
       expect(nested.system).toContain('# Tone and style')
       expect(nested.system).not.toContain(AGENT_GUIDANCE)
-      expect(requests[0].system).toContain('MEM-FIXTURE')
+      expect(instructionMessages(requests[0])[0]).toContain('MEM-FIXTURE')
+      expect(requests[0].system).not.toContain('MEM-FIXTURE')
       expect(requests[0].system).toContain('# Environment')
       expect(requests[0].system).toContain(AGENT_GUIDANCE)
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('injects a nested AGENTS.md after a successful relative Read touches its directory', async () => {
+    const dir = await tempDir('native-overlay-touch-')
+    const pkg = join(dir, 'pkg')
+    await mkdir(pkg, { recursive: true })
+    await writeFile(join(dir, 'AGENTS.md'), 'ROOT-RULES', 'utf8')
+    await writeFile(join(pkg, 'AGENTS.md'), 'NESTED-RULES', 'utf8')
+    await writeFile(join(pkg, 'file.ts'), 'export const x = 1\n', 'utf8')
+    // Real host composer + built-in reader: the nested directory must actually
+    // be probed from disk when its touch arrives.
+    const memory = createHostMemoryPort({
+      builtin: createMemoryReader({ fsRoot: dir }),
+      registry: new MemorySourceRegistry(),
+    })
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, memory }) })
+    const requests: CapturedRequest[] = []
+    const readTurn: CanonicalEvent[] = [
+      { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 } },
+      { kind: 'block_start', index: 0, block: { type: 'tool_use', id: 'tu-read', name: 'Read' } },
+      { kind: 'block_delta', index: 0, delta: { type: 'tool_input', json: JSON.stringify({ file_path: 'pkg/file.ts' }) } },
+      { kind: 'block_end', index: 0 },
+      { kind: 'message_end', stopReason: 'tool_use', usage: { output_tokens: 5 } },
+    ]
+    streamerOf(provider, [readTurn, textTurn('done')], requests)
+    const session = provider.createSession({
+      id: 'overlay-touch',
+      cwd: dir,
+      canUseTool: async (_toolName: unknown, input: unknown) => ({ behavior: 'allow', updatedInput: input }),
+    })
+    const frames: Frame[] = []
+    void drain(session, frames)
+    try {
+      session.enqueueUserMessage(userMsg('look') as never)
+      await vi.waitFor(() => expect(frames.some((f) => f.type === 'result')).toBe(true))
+      expect(requests).toHaveLength(2)
+      const first = instructionMessages(requests[0]).join('\n')
+      expect(first).toContain('ROOT-RULES')
+      expect(first).not.toContain('NESTED-RULES')
+      const second = instructionMessages(requests[1]).join('\n')
+      expect(second).toContain('Additional instructions from: pkg/AGENTS.md')
+      expect(second).toContain('NESTED-RULES')
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('reuses a compatible baseline after resume without re-emitting it', async () => {
+    const dir = await tempDir('native-overlay-resume-')
+    const file: NativeInstructionFile = {
+      path: join(dir, 'AGENTS.md'), displayPath: 'AGENTS.md', scope: 'project',
+      dirKey: '.', candidate: 'AGENTS.md', content: 'RESUME-RULES',
+      digest: 'd-resume', trimmedDigest: 'td-resume', dir,
+    }
+    const memory: NativeMemoryPort = {
+      read: async () => ({ files: [], isGitRepo: true }),
+      readInstructions: async () => ({ files: [file], isGitRepo: true, identity: 'id:resume' }),
+    }
+    const first = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, memory }) })
+    const firstRequests: CapturedRequest[] = []
+    streamerOf(first, [textTurn('one')], firstRequests)
+    const firstSession = first.createSession({ id: 'overlay-resume', cwd: dir })
+    const firstFrames: Frame[] = []
+    void drain(firstSession, firstFrames)
+    firstSession.enqueueUserMessage(userMsg('first') as never)
+    await vi.waitFor(() => expect(firstFrames.filter((f) => f.type === 'result')).toHaveLength(1))
+    expect(instructionMessages(firstRequests[0]).join('\n')).toContain('RESUME-RULES')
+    await firstSession.destroy()
+
+    const second = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, memory }) })
+    const secondRequests: CapturedRequest[] = []
+    streamerOf(second, [textTurn('two')], secondRequests)
+    const secondSession = second.createSession({ id: 'overlay-resume', cwd: dir, resume: 'overlay-resume' })
+    const secondFrames: Frame[] = []
+    void drain(secondSession, secondFrames)
+    try {
+      secondSession.enqueueUserMessage(userMsg('second') as never)
+      await vi.waitFor(() => expect(secondFrames.filter((f) => f.type === 'result')).toHaveLength(1))
+      const baselines = instructionMessages(secondRequests[0]).filter((text) => text.includes('Instructions from: AGENTS.md'))
+      expect(baselines).toHaveLength(1)
+      expect(instructionMessages(secondRequests[0]).some((text) => text.includes('Updated instructions'))).toBe(false)
+    } finally {
+      await secondSession.destroy()
+    }
+  })
+
+  it('bubbles a nested subagent Read touch into both nested and parent instruction context', async () => {
+    const dir = await tempDir('native-overlay-nested-touch-')
+    const pkg = join(dir, 'pkg')
+    await mkdir(pkg, { recursive: true })
+    await writeFile(join(pkg, 'file.ts'), 'export const y = 2\n', 'utf8')
+    const rootFile: NativeInstructionFile = {
+      path: join(dir, 'AGENTS.md'), displayPath: 'AGENTS.md', scope: 'project',
+      dirKey: '.', candidate: 'AGENTS.md', content: 'ROOT-RULES',
+      digest: 'd-root', trimmedDigest: 'td-root', dir,
+    }
+    const nestedFile: NativeInstructionFile = {
+      path: join(pkg, 'AGENTS.md'), displayPath: 'pkg/AGENTS.md', scope: 'project',
+      dirKey: 'pkg', candidate: 'AGENTS.md', content: 'NESTED-RULES',
+      digest: 'd-nested', trimmedDigest: 'td-nested', dir: pkg,
+    }
+    const memory: NativeMemoryPort = {
+      read: async () => ({ files: [], isGitRepo: true }),
+      readInstructions: async (_cwd, options) => ({
+        files: options?.activeDirs?.includes(pkg) ? [rootFile, nestedFile] : [rootFile],
+        isGitRepo: true,
+        identity: 'id:nested-touch',
+      }),
+    }
+    const nestedRead: CanonicalEvent[] = [
+      { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 } },
+      { kind: 'block_start', index: 0, block: { type: 'tool_use', id: 'nested-read', name: 'Read' } },
+      { kind: 'block_delta', index: 0, delta: { type: 'tool_input', json: JSON.stringify({ file_path: join(pkg, 'file.ts') }) } },
+      { kind: 'block_end', index: 0 },
+      { kind: 'message_end', stopReason: 'tool_use', usage: { output_tokens: 5 } },
+    ]
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, memory }) })
+    const requests: CapturedRequest[] = []
+    streamerOf(provider, [
+      agentTurn('agent-1', { description: 'd', prompt: 'do it' }),
+      nestedRead,
+      textTurn('NESTED-REPORT'),
+      textTurn('PARENT-DONE'),
+    ], requests)
+    const session = provider.createSession({
+      id: 'overlay-nested-touch',
+      cwd: dir,
+      canUseTool: async (_toolName: unknown, input: unknown) => ({ behavior: 'allow', updatedInput: input }),
+    })
+    const frames: Frame[] = []
+    void drain(session, frames)
+    try {
+      session.enqueueUserMessage(userMsg('delegate') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1))
+      const mainRequests = requests.filter((r) => r.tools.some((t) => t.name === 'Agent'))
+      const nestedRequests = requests.filter((r) => !r.tools.some((t) => t.name === 'Agent'))
+      expect(mainRequests).toHaveLength(2)
+      expect(nestedRequests).toHaveLength(2)
+      expect(instructionMessages(nestedRequests[0]).join('\n')).toContain('ROOT-RULES')
+      expect(instructionMessages(nestedRequests[1]).join('\n')).toContain('NESTED-RULES')
+      expect(instructionMessages(mainRequests[0]).join('\n')).toContain('ROOT-RULES')
+      expect(instructionMessages(mainRequests[0]).join('\n')).not.toContain('NESTED-RULES')
+      expect(instructionMessages(mainRequests[1]).join('\n')).toContain('Additional instructions from: pkg/AGENTS.md')
     } finally {
       await session.destroy()
     }

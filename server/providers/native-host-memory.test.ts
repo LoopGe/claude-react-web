@@ -78,6 +78,18 @@ describe('createMemoryReader (AGENTS.md)', () => {
     expect(result.files.map((f) => f.path)).toEqual([join(root, 'AGENTS.md')])
   })
 
+  it('loads AGENTS.local.md as a local overlay after AGENTS.md', async () => {
+    const base = tmp()
+    const root = repoRoot(base)
+    write(root, 'AGENTS.md', 'A')
+    write(root, 'AGENTS.local.md', 'L')
+
+    const result = await createMemoryReader({ fsRoot: base }).read(root)
+
+    expect(result.files.map((f) => f.content)).toEqual(['A', 'L'])
+    expect(result.files.map((f) => f.scope)).toEqual(['project', 'local'])
+  })
+
   it('non-git cwd still loads its AGENTS.md and reports isGitRepo false', async () => {
     const base = tmp()
     const cwd = join(base, 'plain')

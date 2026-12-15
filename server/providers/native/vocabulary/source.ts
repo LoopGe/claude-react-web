@@ -29,6 +29,54 @@ export interface SystemPromptMessageSource {
   kind: 'system-prompt'
 }
 
+/** One instruction-file transition carried by an `agent-instructions`
+ *  message. `scope` is the internal `<dirKey>\0<candidate>` reconciliation
+ *  key; `path` is the model-facing display path. */
+export interface AgentInstructionChange {
+  action: 'set' | 'replace' | 'remove'
+  scope: string
+  path: string
+  /** SHA-1 of the rendered content for set/replace; absent for remove. */
+  digest?: string
+  /** Absolute source path (hook dispatch / host diagnostics; not model text). */
+  absolutePath?: string
+  /** Source file scope for InstructionsLoaded's memory_type. */
+  fileScope?: 'user' | 'project' | 'local'
+}
+
+/** Internal reconciliation scope key: `<dirKey>\0<candidate>` (NUL cannot
+ *  appear in a directory key or candidate file name). */
+export function agentInstructionScopeKey(dirKey: string, candidate: string): string {
+  return `${dirKey}\u0000${candidate}`
+}
+
+/** Split an instruction scope key back into its directory key and candidate. */
+export function parseAgentInstructionScopeKey(scopeKey: string): { dirKey: string; candidate: string } {
+  const separator = scopeKey.indexOf('\u0000')
+  return separator === -1
+    ? { dirKey: scopeKey, candidate: '' }
+    : { dirKey: scopeKey.slice(0, separator), candidate: scopeKey.slice(separator + 1) }
+}
+
+/** Narrow an arbitrary message source to the workspace-instruction source. */
+export function isAgentInstructionsSource(source: unknown): source is AgentInstructionsMessageSource {
+  return source !== null
+    && typeof source === 'object'
+    && (source as { kind?: unknown }).kind === 'agent-instructions'
+}
+
+/** Durable workspace-instructions context: a sourced user message carrying
+ *  the baseline chain or one reconciliation batch of changes. */
+export interface AgentInstructionsMessageSource {
+  kind: 'agent-instructions'
+  form: 'instructions'
+  /** Marks a complete baseline message (initial or replacement). */
+  baseline?: true
+  /** Discovery identity of the baseline (cwd + base + candidate set). */
+  baselineIdentity?: string
+  changes: readonly AgentInstructionChange[]
+}
+
 /** Merge-extensible (declaration merging): native producers declare their
  *  OWN source kinds here (subagent continuation, compact summary, skill
  *  injection, supplement) — there is deliberately no catch-all kind, so an
@@ -38,6 +86,7 @@ export interface MessageSourceMap {
   model: ModelMessageSource
   tool: ToolMessageSource
   'system-prompt': SystemPromptMessageSource
+  'agent-instructions': AgentInstructionsMessageSource
 }
 
 /** Derived from the mergeable map, so it widens as producers merge kinds in. */

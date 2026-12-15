@@ -4,6 +4,8 @@ Status: implemented
 
 ## Problem
 
+**Superseded (injection vehicle) by [Workspace instructions ride durable sourced user messages](../architecture/2026-12-15-workspace-instructions-as-messages.md).** Workspace instruction files are durable sourced user messages now, not a per-turn system overlay; the chain shape, worktree resolution, per-file cap, behavior sections and auto-memory below still hold.
+
 Two failures proven from real use in this repo, plus a guidance gap:
 
 1. **Native sessions do not follow CLAUDE.md.** The root cause is structural,

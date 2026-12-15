@@ -589,6 +589,16 @@ describe('session log format v3 (neutral)', () => {
     expect(eventRequiresV3(toolError)).toBe(true)
     const title: NativeSessionEvent = { type: 'session/title', seq: 0, time: 1000, data: { title: 'T' } }
     expect(eventRequiresV3(title)).toBe(true) // log-only title has no legacy projection
+    const instructionMessage: NativeSessionEvent = {
+      type: 'user/message', seq: 0, time: 0, parentToolUseId: null,
+      data: {
+        role: 'user', id: 'u-inst' as never, content: [{ type: 'text', text: 'rules' }],
+        source: { kind: 'agent-instructions', form: 'instructions', changes: [] },
+      },
+    }
+    expect(eventRequiresV3(instructionMessage)).toBe(true) // typed source is v3-only
+    const plainUser = { ...instructionMessage, data: { ...instructionMessage.data, source: { kind: 'user' } } } as NativeSessionEvent
+    expect(eventRequiresV3(plainUser)).toBe(false)
   })
 
   it('projects a neutral assistant event to the legacy assistant shape', () => {

@@ -1,17 +1,9 @@
 // server/providers/native/prompt/overlay.ts
-/** Per-turn system-prompt overlay renderers: the CLAUDE.md memory chain and the
- *  environment block, joined onto the stable per-session base prompt. These are
- *  pure text projections of the neutral memory port's read result — the core
- *  receives ordered file text only (host fs/worktree concerns stay behind the
- *  port). Files render in the order received (model precedence), never re-sorted. */
-import type { NativeMemoryFile } from '../ports.js'
+/** Per-turn system-prompt overlay renderers: the auto-memory block and the
+ *  environment block, joined onto the stable per-session base prompt.
+ *  Workspace instruction files are NOT part of this overlay — they inject as
+ *  durable sourced user messages (prompt/instructions.ts). */
 import type { NativeEnvironmentFacts } from './environment.js'
-
-const SCOPE_LABELS: Record<NativeMemoryFile['scope'], string> = {
-  user: 'user instructions',
-  project: 'project instructions',
-  local: 'local project instructions',
-}
 
 /** Join non-empty prompt parts with a blank line, dropping empties so an absent
  *  section leaves no stray separator. */
@@ -19,20 +11,11 @@ export function joinPromptParts(...parts: string[]): string {
   return parts.filter((part) => part !== '').join('\n\n')
 }
 
-/** The `# Memory Files` block, or '' when the chain is empty. Each file is
- *  labelled by scope and rendered in input order. */
-export function renderMemorySection(files: readonly NativeMemoryFile[]): string {
-  if (files.length === 0) return ''
-  const blocks = files.map((f) => `Contents of ${f.path} (${SCOPE_LABELS[f.scope]}):\n${f.content}`)
-  return `# Memory Files\n\n${blocks.join('\n\n')}`
-}
-
 /** The `# Memory` auto-memory block: the writable store directory, the
  *  frontmatter + index conventions and the save discipline, followed by the
  *  session-level index snapshot. A null/empty index renders the "(empty index)"
  *  placeholder — the port provisions an empty MEMORY.md, so the common
- *  no-memories state is an empty string, not null. Distinct from
- *  renderMemorySection's `# Memory Files` instruction chain. */
+ *  no-memories state is an empty string, not null. */
 export function renderAutoMemorySection(input: { ownDir: string; index: string | null }): string {
   const { ownDir } = input
   const index = input.index && input.index.trim() !== '' ? input.index : '(empty index)'

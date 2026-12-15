@@ -5,7 +5,7 @@ export interface ClaudeMemoryFile {
 }
 
 export interface ClaudeMemoryReader {
-  read(cwd: string): Promise<{ files: ClaudeMemoryFile[]; isGitRepo: boolean }>
+  read(cwd: string, extraDirs?: readonly string[]): Promise<{ files: ClaudeMemoryFile[]; isGitRepo: boolean }>
 }
 
 export function claudeConfigDir(env?: Record<string, string | undefined>, home?: string): string
@@ -22,7 +22,7 @@ declare const service: {
     memory: {
       register(
         id: string,
-        handler: { read(params: { cwd: string }): Promise<{ files: ClaudeMemoryFile[]; isGitRepo: boolean }> },
+        handler: { read(params: { cwd: string; dirs?: readonly string[] }): Promise<{ files: ClaudeMemoryFile[]; isGitRepo: boolean }> },
       ): { dispose(): void }
     }
   }): void

@@ -52,9 +52,11 @@ import { finishReasonOf, parseToolInput, type ContentBlock, type TokenUsage, typ
 import type { AssistantStreamRecord, NativeSessionEvent, SessionEvent } from './vocabulary/session-event.js'
 import type { OperationalFrame, NativeCoreFrame, AssistantFrame } from './vocabulary/live-frame.js'
 import type { RawStreamEvent } from './vocabulary/stream.js'
-import type { MemoryCandidate, NativeHostPorts, NativeMemoryReadResult } from './ports.js'
+import type { MemoryCandidate, NativeHostPorts } from './ports.js'
 import type { SessionContributionSnapshot } from '../../../shared/session-contributions/types.js'
-import { joinPromptParts, renderMemorySection, renderAutoMemorySection, renderEnvironment } from './prompt/overlay.js'
+import { joinPromptParts, renderAutoMemorySection, renderEnvironment } from './prompt/overlay.js'
+import { NativeInstructionController } from './instructions.js'
+import { isAgentInstructionsSource } from './vocabulary/source.js'
 import { readNativeEnvironment, type NativeEnvironmentFacts } from './prompt/environment.js'
 import { EFFORT_LEVELS, type EffortLevel } from './anthropic-stream.js'
 import { wireProtocolFor } from './wire/protocols.js'
@@ -847,10 +849,9 @@ export class NativeSession implements NativeSessionCore {
   /** Base values survive independently of the selected persona. The effective
    *  fields below are what the next request and permission broker observe. */
   private readonly baseSystem: string
-  /** The latest CLAUDE.md chain read: seeded fire-and-forget at construction
-   *  (for pre-turn readers) and refreshed authoritatively at each turn start.
-   *  Nested runs inherit this snapshot — they never call the port themselves. */
-  private memorySnapshot: NativeMemoryReadResult | null = null
+  /** Workspace-instruction controller: durable sourced user messages
+   *  (baseline / change batches) replace the old per-turn system overlay. */
+  private instructions!: NativeInstructionController
   private baseModel: string
   private basePermissionMode: string | undefined
   private baseEffortLevel: EffortLevel | undefined
@@ -1351,6 +1352,8 @@ export class NativeSession implements NativeSessionCore {
           this.emitFrame(frame, parentToolUseId)
         },
         persistToolResult: (result, parentToolUseId) => this.persistToolResult(result, parentToolUseId),
+        instructionContext: (history) => this.reconcileNestedInstructions(history),
+        onToolTouch: (path) => this.instructions.noteTouched(path),
         attachmentProjection: this.attachmentProjection,
         appendDescriptor: async (input) => {
           // The runner builds the neutral v3 descriptor (identity in `data`, time
@@ -1381,6 +1384,15 @@ export class NativeSession implements NativeSessionCore {
       // the live one (a fresh log folds to nothing).
       this.taskStore.rebuild(neutralEventsOf(this.log))
       this.syncAttachmentReferences()
+      // Workspace-instruction controller: durable sourced user messages
+      // replace the old per-turn system overlay. Seed the read fire-and-forget
+      // so pre-turn readers see the repository fact without waiting for a turn.
+      this.instructions = new NativeInstructionController({
+        port: this.opts.ports.memory,
+        cwd: () => this.workingCwd,
+      })
+      void this.instructions.prepare([])
+        .catch((err) => log.warn(`[${this.opts.id}] instruction seed failed:`, err))
       // session-health's stuck-GC force-unloads sessions whose init never
       // lands — push it first, before any turn output. `fast_mode_state` is
       // intent-based, so the client's chip is correct before the first turn
@@ -1416,13 +1428,6 @@ export class NativeSession implements NativeSessionCore {
           .then(() => { if (!this._closed) this.rebuildTools() })
           .catch((err) => log.debug(`[${opts.id}] post-discovery tool refresh failed:`, err))
       }
-      // Seed the memory snapshot fire-and-forget so pre-turn readers see the
-      // CLAUDE.md chain without waiting for a turn. The per-turn read below is
-      // authoritative and surfaces failures loudly; this seed only warns. A
-      // destroy before settlement no-ops (same closed guard).
-      void this.opts.ports.memory.read(this.opts.cwd)
-        .then((r) => { if (!this._closed) this.memorySnapshot = r })
-        .catch((err) => log.warn(`[${this.opts.id}] memory seed failed:`, err))
       // SessionStart seam (RS §3, §13.2): fires at init with the source mapped
       // from the spawn mode — the SAME branch the log open used. CRW's /clear is
       // a host-driven fresh spawn, so it surfaces as 'startup'; there is no
@@ -2910,12 +2915,10 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
    *  tools are cwd-contained (no extra roots), so a memory write discipline
    *  would name a dir the run cannot reach. */
   private subagentSystem(skillView: NativeSkillView): string {
-    const memory = this.memorySnapshot
     return joinPromptParts(
       withSkillsSection(
         joinPromptParts(
           this.opts.subagentSystem ?? this.baseSystem,
-          memory ? renderMemorySection(memory.files) : '',
           this.environmentSection(),
         ),
         skillView.section(),
@@ -2939,10 +2942,9 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
    *  facts are the spawn-time snapshot; the date is re-read now (LOCAL day). */
   private environmentSection(): string {
     const facts = this.envFacts ??= readNativeEnvironment(this.opts.cwd)
-    // The CLAUDE.md chain reader owns repository-ness (the merged memory
-    // section and this block must agree about what this directory is); the git
-    // probe only supplies the branch line.
-    return renderEnvironment({ facts, date: new Date(), gitRepository: this.memorySnapshot?.isGitRepo })
+    // The instruction read owns repository-ness (its isGitRepo is the OR of
+    // every memory source); the local git probe only supplies the branch line.
+    return renderEnvironment({ facts, date: new Date(), gitRepository: this.instructions.isGitRepo() })
   }
 
   /** Construct the complete builtin + current MCP discovery snapshot and its
@@ -3522,16 +3524,18 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
             turnProfile,
             turnBaseToolProfile,
           )
-          const memory = await this.opts.ports.memory.read(this.opts.cwd)
-          this.memorySnapshot = memory
-          this.maybeDispatchInstructionsLoaded(memory.files)
+          // Workspace instructions are no longer part of the system prompt: the
+          // controller emits them as durable sourced user messages (baseline on
+          // the first round, change batches after touches). Turn-start prepare
+          // refreshes the chain so edits land on the next turn and populates the
+          // repository fact for `# Environment`.
+          await this.instructions.prepare(this.history)
           const turnSystem = joinPromptParts(
             withSkillsSection(
               joinPromptParts(
                 turnProfile?.instruction
                   ? `${this.baseSystem}\n\n${turnProfile.instruction}`
                   : this.baseSystem,
-                renderMemorySection(memory.files),
                 this.autoMemorySection(),
                 this.environmentSection(),
                 this.sandboxSection(),
@@ -3589,6 +3593,8 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
               fastModeState: () => (this.fastMode ? 'on' : 'off'),
               drainSupplement: () => this.injectSupplements(),
               drainInjection: () => this.injectTaskNotifications(),
+              drainInstructionContext: () => this.injectInstructionContext(),
+              onToolTouch: (path) => this.instructions.noteTouched(path),
               onInitialMessagesOwned: () => { initialMessagesOwned = true },
               // T23 (RS §4.4): only a hook-rewake turn IS stop-hook feedback —
               // its first Stop dispatch carries stop_hook_active:true so a
@@ -4543,11 +4549,8 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
     if (cwd === this.opts.cwd) return
     this.opts.cwd = cwd
     this.envFacts = null
-    this.memorySnapshot = null
+    this.instructions.invalidate()
     this.skills.setCwd(cwd)
-    void this.opts.ports.memory.read(cwd)
-      .then((r) => { if (!this._closed && this.opts.cwd === cwd) this.memorySnapshot = r })
-      .catch((err) => log.warn(`[${this.opts.id}] memory re-read failed:`, err))
     void this.seedAutoMemoryRoots()
       .catch((err) => log.warn(`[${this.opts.id}] auto-memory re-seed failed:`, err))
     // A failed re-discovery must not fail the switch: the cwd is already
@@ -4635,10 +4638,10 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
   } {
     const skillSection = this.currentSkillView().section()
     const persona = this.currentProfile?.instruction
-    // Memory and environment price the cached per-turn snapshot; a null
-    // snapshot (read probe before the constructor seed lands) omits both.
-    const memory = this.memorySnapshot
-    const memorySection = memory ? renderMemorySection(memory.files) : ''
+    // Instruction files ride history as sourced user messages, so their
+    // tokens are part of historyTokens; the controller keeps a separate price
+    // for the 'Memory Files' row of the breakdown.
+    const memoryTokens = this.instructionHistoryTokens()
     // The auto-memory section prices the same session-level snapshot the
     // per-turn overlay renders (its own category, distinct from the
     // instruction chain).
@@ -4651,7 +4654,6 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
     // same section as `MCP server instructions`).
     const mcpInstructions = this.mcpInstructionsSection()
     const mcpInstructionsTokens = mcpInstructions ? estimateText(mcpInstructions) + ROLE_OVERHEAD : 0
-    const memoryTokens = memorySection ? estimateText(memorySection) + ROLE_OVERHEAD : 0
     const autoMemoryTokens = autoMemorySection ? estimateText(autoMemorySection) + ROLE_OVERHEAD : 0
     const skillTokens = skillSection ? estimateText(skillSection) + ROLE_OVERHEAD : 0
     const builtinTools = this.tools.filter((t) => !this.mcpToolServers.has(t.name))
@@ -4667,7 +4669,6 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
         skillTokens +
         systemToolsTokens +
         mcpToolsTokens +
-        memoryTokens +
         autoMemoryTokens,
       historyTokens: this.history.reduce((s, m) => s + estimateMessage(m), 0),
       systemTokens,
@@ -4867,7 +4868,12 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
     // exceed the window (a tiny window, whose lite total the caller clamped to
     // fit), the rows over-state and Messages + Free sit at 0 — a genuinely
     // over-capacity request has no honest smaller split.
-    const messagesTokens = Math.max(0, totalTokens - estimated)
+    const rawMessagesTokens = Math.max(0, totalTokens - estimated)
+    // Instruction messages live in history, so the 'Memory Files' row is
+    // carved out of the conversation residual (clamped when a sample is
+    // smaller than the estimate); the rows still sum to totalTokens.
+    const memoryUsed = Math.min(memoryTokens, rawMessagesTokens)
+    const messagesTokens = rawMessagesTokens - memoryUsed
     const bufferTokens = autoCompactThreshold > 0 ? maxTokens - autoCompactThreshold : 0
     const freeTokens = Math.max(0, maxTokens - totalTokens - bufferTokens)
 
@@ -4879,7 +4885,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
         ? [{ name: 'MCP server instructions', tokens: mcpInstructionsTokens, kind: 'used' as const }]
         : []),
       ...(skillTokens > 0 ? [{ name: 'Skills', tokens: skillTokens, kind: 'used' as const }] : []),
-      ...(memoryTokens > 0 ? [{ name: 'Memory Files', tokens: memoryTokens, kind: 'used' as const }] : []),
+      ...(memoryUsed > 0 ? [{ name: 'Memory Files', tokens: memoryUsed, kind: 'used' as const }] : []),
       ...(autoMemoryTokens > 0 ? [{ name: 'Memory', tokens: autoMemoryTokens, kind: 'used' as const }] : []),
       { name: 'Messages', tokens: messagesTokens, kind: 'used' },
       ...(bufferTokens > 0 ? [{ name: 'Autocompact buffer', tokens: bufferTokens, kind: 'buffer' as const }] : []),
@@ -5350,21 +5356,87 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
     }
   }
 
-  /** Fire InstructionsLoaded for the files this turn's memory read put in
-   *  context. Observation-only (the CLI ignores hook decisions for this event),
-   *  so it is detached: a slow hook must not delay the turn, and a failure only
-   *  warns. First sight is `session_start`; a file already reported is only
-   *  re-reported once after a compaction (`compact`). `memory_type` maps the
-   *  memory chain's scope onto the SDK's MemoryType. */
-  private maybeDispatchInstructionsLoaded(files: readonly { path: string; scope: 'user' | 'project' | 'local' }[]): void {
-    const reload = this.instructionReloadReason
-    this.instructionReloadReason = null
+  /** Estimated tokens of the instruction-context messages currently visible in
+   *  model history (the 'Memory Files' breakdown row); 0 when none exist. */
+  private instructionHistoryTokens(): number {
+    let total = 0
+    for (const message of this.history) {
+      if (message.role !== 'user') continue
+      const source = (message as { source?: unknown }).source
+      if (!isAgentInstructionsSource(source)) continue
+      total += estimateMessage(message)
+    }
+    return total
+  }
+
+  /** Persist one instruction-context message and hand it to the loop's
+   *  round-top drain. Durable first (log append + flush), then delivered; a
+   *  flush failure throws into the turn so the next reconcile re-derives the
+   *  delta. No live transcript frame: the read path filters this source. */
+  private async injectInstructionContext(): Promise<RequestMessage[]> {
+    const result = await this.instructions.reconcile(this.history)
+    if (result === null) {
+      // An empty post-compact chain still settles the pending reload reason.
+      this.instructionReloadReason = null
+      return []
+    }
+    const { message, loaded } = result
+    const source = message.source
+    if (!isAgentInstructionsSource(source)) return []
+    this.log.append({
+      type: 'user/message',
+      time: Date.now(),
+      parentToolUseId: null,
+      data: {
+        role: 'user',
+        id: message.id,
+        content: message.content,
+        source,
+      },
+    })
+    await this.log.flush()
+    const baseline = source.baseline === true
+    this.maybeDispatchInstructionsLoaded(
+      loaded,
+      baseline ? (this.instructionReloadReason ?? 'session_start') : 'nested_traversal',
+    )
+    if (baseline) this.instructionReloadReason = null
+    return [message]
+  }
+
+  /** Reconcile workspace instructions against a nested run's own history.
+   *  Nested runs are ephemeral sidechains: the message returns in-memory (no
+   *  main-thread log append) so the nested request sees the current baseline +
+   *  deltas, while touches bubble into the shared session controller. */
+  private async reconcileNestedInstructions(history: readonly RequestMessage[]): Promise<RequestMessage[]> {
+    const result = await this.instructions.reconcile(history)
+    if (result === null) return []
+    const source = result.message.source
+    const baseline = isAgentInstructionsSource(source) && source.baseline === true
+    // A nested run's baseline repeats the main thread's already-reported files:
+    // only report unseen ones. A nested delta (a touched-scope load or update)
+    // reports every represented file.
+    const report = baseline
+      ? result.loaded.filter((file) => !this.loadedInstructionFiles.has(file.path))
+      : result.loaded
+    if (report.length > 0) this.maybeDispatchInstructionsLoaded(report, 'nested_traversal')
+    return [result.message]
+  }
+
+  /** Fire InstructionsLoaded for instruction files that entered context.
+   *  Observation-only (the CLI ignores hook decisions for this event), so it
+   *  is detached: a slow hook must not delay the turn, and a failure only
+   *  warns. A compaction reload reports every re-injected file as `compact`;
+   *  baseline files report `session_start` on first sight; touched-scope
+   *  loads/updates report `nested_traversal`. `memory_type` maps the file
+   *  scope onto the SDK's MemoryType. */
+  private maybeDispatchInstructionsLoaded(
+    files: readonly { path: string; scope: 'user' | 'project' | 'local' }[],
+    reason: 'session_start' | 'compact' | 'nested_traversal',
+  ): void {
     for (const file of files) {
       const first = !this.loadedInstructionFiles.has(file.path)
-      // A compaction reload reports every re-injected file as `compact`, including
-      // one that only appeared after the compaction — the reason it is loaded now
-      // is the reload, not the session's start.
-      if (!first && reload === null) continue
+      if (!first && reason === 'session_start') continue
       this.loadedInstructionFiles.add(file.path)
       void this.dispatchHook('InstructionsLoaded', {
         session_id: this.opts.id,
@@ -5372,7 +5444,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
         hook_event_name: 'InstructionsLoaded',
         file_path: file.path,
         memory_type: file.scope === 'user' ? 'User' : file.scope === 'project' ? 'Project' : 'Local',
-        load_reason: reload === null ? 'session_start' : 'compact',
+        load_reason: reason,
       }, { signal: this.sessionAbort.signal, hasContext: true })
         .catch((err) => log.warn(`[${this.opts.id}] InstructionsLoaded hook dispatch failed:`, err))
     }

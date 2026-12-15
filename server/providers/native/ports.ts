@@ -201,6 +201,53 @@ export interface NativeMemoryReadResult {
 
 export interface NativeMemoryPort {
   read(cwd: string): Promise<NativeMemoryReadResult>
+  /** Read built-in instruction candidates from explicit extra directories
+   *  (touched/active descendant scopes). Optional: a port without it cannot
+   *  discover nested instructions. */
+  readDirs?(dirs: readonly string[]): Promise<NativeMemoryFile[]>
+  /** Ordered, content-deduped instruction candidates for the baseline chain
+   *  plus any active/touched descendant directories.
+   *  Optional: a port that only implements `read` degrades to the legacy flat
+   *  chain (adapted by the core instruction controller). */
+  readInstructions?(cwd: string, options?: NativeInstructionReadOptions): Promise<NativeInstructionReadResult>
+}
+
+export interface NativeInstructionReadOptions {
+  /** Absolute directories already carrying visible nested instructions or
+   *  reached by a successful first-party file tool; their candidates are
+   *  probed and included. */
+  activeDirs?: readonly string[]
+}
+
+/** One instruction file after directory ordering and candidate dedupe. */
+export interface NativeInstructionFile {
+  /** Absolute source path (hook dispatch / host diagnostics). */
+  path: string
+  /** Model-facing path (project-relative or ~-prefixed for user files). */
+  displayPath: string
+  scope: 'user' | 'project' | 'local'
+  /** Directory scope key: 'user-global', '.' for the project base, or a
+   *  POSIX relative directory (may contain '..' for ancestors above base). */
+  dirKey: string
+  /** Candidate identity within the directory: AGENTS.md, CLAUDE.md,
+   *  .claude/CLAUDE.md, AGENTS.local.md, CLAUDE.local.md (or a custom name
+   *  contributed by a plugin memory source). */
+  candidate: string
+  content: string
+  /** SHA-1 of the exact content. */
+  digest: string
+  /** SHA-1 of the trimmed content (per-directory duplicate identity). */
+  trimmedDigest: string
+  /** Absolute directory holding the candidate (user-global: the file dir). */
+  dir: string
+}
+
+export interface NativeInstructionReadResult {
+  files: NativeInstructionFile[]
+  isGitRepo: boolean
+  /** Stable discovery identity (cwd + base + candidate set); content changes
+   *  do NOT change it — those surface as per-file digest transitions. */
+  identity: string
 }
 
 /** One enumerable memory topic file. `dir` is the scanned root as given,

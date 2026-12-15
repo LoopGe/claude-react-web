@@ -25,7 +25,11 @@ const log = createLogger('native-memory')
  *  logged, never truncated into the prompt. */
 const MAX_FILE_BYTES = 1_048_576
 
-const PROJECT_CANDIDATES = ['AGENTS.md'] as const
+/** Built-in project instruction candidates per directory, in candidate order. */
+const PROJECT_CANDIDATES = [
+  { name: 'AGENTS.md', scope: 'project' },
+  { name: 'AGENTS.local.md', scope: 'local' },
+] as const
 
 /** Bound on nested worktree-pointer jumps in the origin chain; a visited-set
  *  guard stops cycles regardless of the budget. */
@@ -203,10 +207,10 @@ export function createMemoryReader(deps?: { fsRoot?: string }): NativeMemoryPort
       async function collect(dirs: string[], base: string | null): Promise<void> {
         for (const dir of dirs) {
           for (const candidate of PROJECT_CANDIDATES) {
-            const path = join(dir, candidate)
+            const path = join(dir, candidate.name)
             const key = base && isAtOrBelow(dir, base) ? relative(base, path) : path
             if (seen.has(key)) continue
-            if (await loadOne(out, path, 'project')) seen.add(key)
+            if (await loadOne(out, path, candidate.scope)) seen.add(key)
           }
         }
       }
@@ -214,6 +218,21 @@ export function createMemoryReader(deps?: { fsRoot?: string }): NativeMemoryPort
       await collect(chain2, originRoot)
 
       return { files: out, isGitRepo: worktreeRoot !== null || repoRoot !== null }
+    },
+
+    async readDirs(dirs: readonly string[]): Promise<NativeMemoryFile[]> {
+      const out: NativeMemoryFile[] = []
+      const seen = new Set<string>()
+      for (const dir of dirs) {
+        const resolved = resolve(dir)
+        for (const candidate of PROJECT_CANDIDATES) {
+          const path = join(resolved, candidate.name)
+          if (seen.has(path)) continue
+          seen.add(path)
+          await loadOne(out, path, candidate.scope)
+        }
+      }
+      return out
     },
   }
 }

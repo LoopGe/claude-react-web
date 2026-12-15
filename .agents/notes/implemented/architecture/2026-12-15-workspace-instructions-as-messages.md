@@ -1,0 +1,140 @@
+# Agent Note: Workspace instructions ride durable sourced user messages
+
+Status: implemented
+
+## Problem
+
+Workspace instructions (`AGENTS.md` / `CLAUDE.md` chains) were injected as a
+per-turn system-prompt overlay (`# Memory Files`). That model had four gaps:
+
+- The system prefix changed whenever an instruction file changed, invalidating
+  the cached prompt prefix for every turn.
+- The overlay refreshed only at turn start; instructions for nested directories
+  (`AGENTS.md` in a subtree the agent touches) never entered context.
+- The host merged whole chains from separate sources without per-directory
+  candidate ordering, content dedupe (this repository's `CLAUDE.md → AGENTS.md`
+  symlink was injected twice), or any chain-level budget.
+- What the model actually saw was not recorded as a session event, so exact
+  instruction history could not be replayed from the log.
+
+The [native memory note](../feature/2026-11-27-native-memory-and-behavior.md)
+chose the per-turn overlay over a reminder message; this decision supersedes
+that injection-vehicle choice while keeping its chain shape, worktree-aware
+resolution, per-file 1 MiB cap and behavior sections.
+
+## Decision
+
+1. **Instructions are durable, sourced user messages.**
+   `NativeInstructionController` (`server/providers/native/instructions.ts`)
+   folds the visible instruction state out of model history (latest baseline +
+   change batches), reconciles it against the host instruction read, and emits
+   at most one `UserMessage` per round with source
+   `{ kind: 'agent-instructions', form: 'instructions', baseline?, baselineIdentity?, changes }`.
+   The session persists it as a `user/message` log event and flushes before
+   delivery; the loop's round-top drain (`LoopDeps.drainInstructionContext`)
+   appends it to history after the entering user prompt. The controller is
+   stateless across instances: history is the state, so compaction, resume and
+   fork need no persisted shadow.
+2. **Hidden from the transcript read path.**
+   `projectNativeEventToSdkLine` maps an instruction-source user message to
+   `null` (the same null projection operational context events use); no live
+   conversation frame is emitted. History paging, search, cache and the
+   transcript render face never see the message, while the model history
+   replay (`historyFromEvents`) preserves its typed source. Fresh and forked
+   logs are v3 and a resumed v1/v2 log migrates eagerly at open, so the legacy
+   projection never drops the source in practice; `eventRequiresV3` marks the
+   event as v3-only for the migration detector.
+3. **Rendering and budget** (`server/providers/native/prompt/instructions.ts`):
+   `<system-reminder>` templates for baseline, complete replacement,
+   additional, updated and removed instructions; a precedence intro
+   ("more specific instructions take precedence… do not override system,
+   developer, or direct user instructions"); `</system-reminder>` escaping;
+   and a per-chain byte budget (user-global and project budgeted separately at
+   64 KiB: broader files are omitted before the most specific file is
+   truncated, and a visible notice names omitted/truncated paths).
+4. **Host composer** (`server/instructions/compose.ts`; exposed as
+   `NativeMemoryPort.readInstructions`, implemented by `createHostMemoryPort`
+   in `server/memory-sources/registry.ts`): the built-in reader
+   (`server/providers/native-host-memory.ts`, now `AGENTS.md` +
+   `AGENTS.local.md`, worktree-origin aware) and plugin memory sources are
+   classified into per-directory candidates, ordered broad→specific with
+   candidate order `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`,
+   `AGENTS.local.md`, `CLAUDE.local.md`, content-deduped by trimmed digest per
+   directory group, and emitted with project-relative display paths and a
+   stable discovery identity (`cwd` + base + candidate set; content changes
+   surface as per-file digest transitions, not identity changes). A port that
+   only implements the legacy flat `read` still works through an adapter with
+   the same candidate classification and trimmed dedupe (its identity keys on
+   cwd so file-set changes surface as change batches).
+   `readInstructions(cwd, { activeDirs? })` forwards those active directories
+   to the built-in reader's `readDirs` (`AGENTS.md` + `AGENTS.local.md`) and to
+   plugin memory sources through the optional `MemorySourceReadParams.dirs`
+   (`plugins/claude-memory` probes its CLAUDE.md candidates in them), so nested
+   directories are read from disk, not only reordered.
+5. **Touches discover nested scopes.** Successful first-party
+   `Read`/`Write`/`Edit` results report their path (`LoopDeps.onToolTouch`);
+   relative paths resolve against the session cwd. The controller marks the
+   next read dirty and records the directories between cwd and the touched
+   file. The next round's drain re-reads and emits
+   `Additional instructions from:` / `Updated instructions from:` /
+   `Instructions removed:` changes. Subagent touches bubble into the same
+   session controller (`AgentToolDeps.onToolTouch`), and each nested run
+   reconciles its own nested history so it receives the current baseline and
+   deltas.
+6. **Lifecycle.** Turn-start `prepare(history)` force-re-reads the chain so
+   edits land on the next turn (and keeps the `# Environment` repository fact
+   fresh); after `session/compact` the spliced history has no baseline, so the
+   next round re-emits the baseline; a changed discovery identity (cwd/base/
+   candidates) emits a complete replacement baseline plus removals; resume
+   reuses a compatible baseline from replayed history without a duplicate;
+   fork copies instruction messages with the rest of the prefix.
+7. **Pricing and hooks.** Instruction messages count as history tokens; the
+   `Memory Files` breakdown row is carved out of the conversation residual
+   from visible instruction messages (clamped so rows still sum to the total).
+   `InstructionsLoaded` fires from injected messages: `session_start` on the
+   first baseline, `compact` on the post-compact reload, and
+   `nested_traversal` for touched-scope loads and updates.
+
+## Alternatives considered
+
+**Keep the per-turn system overlay (the superseded 2026-11-27 choice).**
+Rejected: no nested-touch discovery, no per-file update without rewriting the
+system prefix, no durable provenance of what the model saw, and the host had
+no place to dedupe or budget the merged chain.
+
+**Add a dedicated `session/instructions` durable event (B2).** Rejected: the
+v3 log accepts only the closed `V3_EVENT_TYPES` set, so a new event type
+requires a session-format version change and touches every exhaustive switch
+(format, migration, fork, replay, host adapter). A sourced `user/message`
+already exists, replay already preserves its source, and DSH uses the same
+sourced-user-message shape.
+
+**Only move the review/convention rules into root `AGENTS.md`.** Rejected as
+the engine fix: it helps the in-context rules but leaves nested discovery,
+dedupe and budgeting unsolved.
+
+**Keep the baseline in the system overlay and inject only nested deltas as
+messages.** Rejected: two carriers for one instruction set made ordering,
+precedence and compaction handling harder to reason about.
+
+## Consequences
+
+- `# Memory Files` is gone from the system prompt; the system prompt stays
+  byte-stable across instruction edits, and instruction messages are
+  append-only until compaction.
+- Subagent runs receive instruction messages in their ephemeral nested
+  history; nested instruction messages are not persisted as sidechain log
+  events (the nested run's existing transcript persistence is unchanged).
+- An over-budget changed file is suppressed in memory until its content
+  changes; after resume it is re-attempted once.
+- The host reads the chain at each turn start and on touched-scope rounds
+  through the existing per-reader stat cache.
+- Older binaries reading a v3 log with an instruction-source user message
+  accept the event but would render it as a plain user message (they ignore
+  the source).
+- `renderMemorySection` and its overlay tests are deleted; `prompt/overlay.ts`
+  keeps only the auto-memory and environment renderers.
+- The [native memory note](../feature/2026-11-27-native-memory-and-behavior.md)
+  keeps its chain shape, worktree resolution, per-file cap and behavior
+  sections; its "per-turn system overlay, not a reminder message" choice is
+  superseded by this record.

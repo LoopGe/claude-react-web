@@ -610,6 +610,24 @@ describe('projectNativeEventToSdkLine — history read seam (T13)', () => {
     expect(line.isCompactSummary).toBe(true)
   })
 
+  it('hides an agent-instructions user message from the transcript read seam', () => {
+    const event: NativeSessionEvent = {
+      type: 'user/message', seq: 4, time: TIME, parentToolUseId: null,
+      data: {
+        role: 'user', id: brandString<'MessageId'>('u-inst'),
+        content: [{ type: 'text', text: '<system-reminder>Instructions from: AGENTS.md</system-reminder>' }],
+        source: {
+          kind: 'agent-instructions',
+          form: 'instructions',
+          baseline: true,
+          baselineIdentity: 'identity',
+          changes: [],
+        },
+      },
+    }
+    expect(projectNativeEventToSdkLine(event, SESSION)).toBeNull()
+  })
+
   it('a local-command user event still renders for the UI (model exclusion is replay-only)', () => {
     // isLocalCommand excludes the event from MODEL history (historyFromEvents),
     // not from the transcript render face — the user still sees the /compact turn.

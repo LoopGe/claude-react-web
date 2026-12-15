@@ -153,6 +153,14 @@ export interface LoopDeps {
    *  NEVER drained here (the session filters them out); they stay idle-only via
    *  the pump's wake branch. Absent for the nested Agent runner. */
   drainInjection?: () => Promise<Array<{ uuid: string; text: string }>>
+  /** Durable workspace-instruction context for the next request, drained at
+   *  the TOP of every round after steering/injections. The session has already
+   *  persisted each returned message to the log; the loop appends it to history
+   *  verbatim (full sourced UserMessage). Absent when no controller is wired. */
+  drainInstructionContext?: () => Promise<RequestMessage[]>
+  /** A first-party Read/Write/Edit completed successfully: report its file
+   *  path so nested instruction scopes are discovered on the next round. */
+  onToolTouch?: (path: string) => void
   /** Called synchronously after the initial user message(s) join history.
    *  The session uses this to distinguish pre-run failures (where its catch
    *  must restore them) from failures after the loop took ownership. */
@@ -307,6 +315,13 @@ export async function runTurn(
       for (const entry of injections) {
         history.push({ role: 'user', content: [{ type: 'text', text: entry.text }] })
       }
+    }
+    // Workspace instructions (baseline / touched-scope deltas): durable sourced
+    // user messages persisted by the session and appended before this round's
+    // request. The initial user prompt already sits ahead of them in history.
+    if (deps.drainInstructionContext) {
+      const instructionMessages = await deps.drainInstructionContext()
+      for (const message of instructionMessages) history.push(message)
     }
     let assembler = new BlockAssembler()
     let bridge = new CanonicalBridge()
@@ -603,6 +618,13 @@ export async function runTurn(
         text = err instanceof Error ? err.message : String(err)
         runFailed = true
         toolThrew = true
+      }
+      // A successful first-party filesystem call can reveal nested instruction
+      // files (AGENTS.md in a descendant directory). Record the touch now; the
+      // next round's instruction drain reconciles it (step-end commit, DSH).
+      if (!toolThrew && !runFailed && (call.name === 'Read' || call.name === 'Write' || call.name === 'Edit')) {
+        const touched = toolInput.file_path
+        if (typeof touched === 'string' && touched.trim() !== '') deps.onToolTouch?.(touched.trim())
       }
       // PostToolUse / PostToolUseFailure seam (RS §12.1). Routing is by
       // THROW-vs-RETURN only: a normal return — even one whose result carries a

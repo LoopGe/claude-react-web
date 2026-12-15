@@ -93,6 +93,13 @@ export interface AgentToolDeps {
   /** Canonical nested result persistence; parentage is explicit because the
    * shared session log also persists main-thread results. */
   persistToolResult(result: PersistedToolResult, parentToolUseId: string | null): void
+  /** Workspace-instruction context for a nested run: reconciles against the
+   *  nested run's own history (a fresh history receives the baseline; later
+   *  rounds receive deltas after touches). Absent = no instruction context. */
+  instructionContext?: (history: readonly RequestMessage[]) => Promise<RequestMessage[]>
+  /** Touch bubbling: successful first-party file-tool paths report to the
+   *  owning session's instruction controller. */
+  onToolTouch?: (path: string) => void
   attachmentProjection: NativeProjectionOptions
   /** Durable catalog identity as a NEUTRAL v3 `subagent/descriptor` event (the
    *  log assigns `seq`). Descriptors deliberately bypass emit and model history;
@@ -384,6 +391,10 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
         },
         persistToolResult: (result) => deps.persistToolResult(result, nestedCtx.parentToolUseId ?? null),
         system: nestedSystem,
+        ...(deps.instructionContext
+          ? { drainInstructionContext: () => deps.instructionContext!(nestedHistory) }
+          : {}),
+        ...(deps.onToolTouch ? { onToolTouch: deps.onToolTouch } : {}),
         emitResult: false,
         // The nested tool loop now reaches the session's hook engine: session
         // hooks apply inside a subagent (as they do in the CLI), stamped with

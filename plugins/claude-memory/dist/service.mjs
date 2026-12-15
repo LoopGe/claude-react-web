@@ -146,7 +146,7 @@ export function createClaudeMemoryReader(deps = {}) {
   }
 
   return {
-    async read(cwd) {
+    async read(cwd, extraDirs = []) {
       const out = []
       const configDir = deps.configDir ?? claudeConfigDir()
       const fsRoot = deps.fsRoot ? resolve(deps.fsRoot) : null
@@ -221,6 +221,12 @@ export function createClaudeMemoryReader(deps = {}) {
       }
       await collect([...chain1].reverse(), worktreeRoot ?? repoRoot)
       await collect(chain2, originRoot)
+      // Nested instruction scopes (touched/active descendant directories):
+      // probe the same per-directory candidates; `seen` skips dirs already
+      // covered by the ancestor chains.
+      for (const dir of extraDirs ?? []) {
+        await collect([resolve(dir)], worktreeRoot ?? repoRoot)
+      }
 
       return { files: out, isGitRepo: worktreeRoot !== null || repoRoot !== null }
     },
@@ -231,7 +237,7 @@ const service = {
   activate(ctx) {
     const reader = createClaudeMemoryReader({ warn: (message) => ctx.log.warn(message) })
     ctx.memory.register('claude-md', {
-      read: ({ cwd }) => reader.read(cwd),
+      read: ({ cwd, dirs }) => reader.read(cwd, dirs),
     })
     // The CLI's project auto-memory store: read-only, provided to the host's
     // audit panel. The plugin owns both the path convention and the title;
