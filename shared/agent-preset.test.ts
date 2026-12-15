@@ -46,6 +46,11 @@ describe('serializeAgentPreset / compileAgentPreset', () => {
     const again = parseAgentPresetYaml(serializeAgentPreset(doc!)).doc
     expect(again).toEqual(doc)
   })
+  it('ignores a legacy enabled:false when compiling', () => {
+    const { doc } = parseAgentPresetYaml(minimal.replace('enabled: true', 'enabled: false'))
+    expect(doc?.enabled).toBe(false)
+    expect(compileAgentPreset(doc!).enabled).toBe(true)
+  })
   it('compiles only agent fields', () => {
     const { doc } = parseAgentPresetYaml(minimal + `composition:\n  toolServers:\n    git-tools: true\n`)
     const def = compileAgentPreset(doc!, { createdAt: 1, updatedAt: 2 })

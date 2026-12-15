@@ -188,11 +188,12 @@ describe('POST /sessions with a preset', () => {
     expect(create).not.toHaveBeenCalled()
   })
 
-  it('rejects a disabled preset', async () => {
+  it('treats a preset with legacy enabled:false as available', async () => {
     const res = await app.request('/sessions', jsonReq({ preset: 'disabled-preset' }))
-    expect(res.status).toBe(400)
-    expect(((await res.json()) as { error: string }).error).toBe('agent "disabled-preset" is disabled')
-    expect(create).not.toHaveBeenCalled()
+    expect(res.status).toBe(201)
+    const body = createdBody()
+    expect(body.agent).toBe('disabled-preset')
+    expect(body.preset).toBe('disabled-preset')
   })
 
   it('rejects a non-string preset', async () => {

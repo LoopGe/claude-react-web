@@ -222,12 +222,12 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   // per-server override model.
   const [firstPartyDiffs, setFirstPartyDiffs] = useState<Record<string, boolean>>({})
 
-  // YAML agent presets. The dropdown lists only enabled, error-free presets —
-  // the server 400s on unknown/disabled/invalid names, so showing a broken one
-  // would dead-end the create.
+  // YAML agent presets. The dropdown lists only error-free presets — the server
+  // 400s on unknown/invalid names, so showing a broken one would dead-end the
+  // create.
   const { presets } = usePresets()
   const selectablePresets = presets.filter(
-    (p) => p.enabled && !p.diagnostics.some((d) => d.severity === 'error'),
+    (p) => !p.diagnostics.some((d) => d.severity === 'error'),
   )
   const [selectedPreset, setSelectedPreset] = useState('')
   const [presetError, setPresetError] = useState<string | null>(null)

@@ -133,6 +133,9 @@ export function GlobalSettingsModal({
 }: Props) {
   const t = useT('settings')
   const [tab, setTab] = useState<Tab>('profiles')
+  // The Agents leaf replaces its catalog with a create/edit sub-view that owns
+  // its own Save/Close; hide the global config footer while it is open.
+  const [agentsSubview, setAgentsSubview] = useState(false)
   const settingsBodyRef = useRef<HTMLDivElement | null>(null)
   const setSettingsBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
   const settingsBodyRefMerged = useMergedRef(settingsBodyRef, setSettingsBodyOs)
@@ -468,7 +471,7 @@ export function GlobalSettingsModal({
                   <ShareTab />
                 </Suspense>
               )}
-              {tab === 'agents' && <AgentDefinitionsTab />}
+              {tab === 'agents' && <AgentDefinitionsTab onSubviewChange={setAgentsSubview} cwd={defaultCwd} />}
               {tab === 'logs' && <LogsTab />}
               {tab === 'performance' && <PerformancePanel />}
               {tab === 'about' && (
@@ -496,6 +499,7 @@ export function GlobalSettingsModal({
           </div>
         </div>
 
+        {!(tab === 'agents' && agentsSubview) && (
         <div className="modal-footer">
           <span className="hint">{t('global.footer.saved', { file: CONFIG_FILE_NAME })}</span>
           <div className="u-flex u-gap-2">
@@ -505,6 +509,7 @@ export function GlobalSettingsModal({
             </button>
           </div>
         </div>
+        )}
 
         {mcpInstallerPresence.shouldRender && (
           <Suspense fallback={null}>

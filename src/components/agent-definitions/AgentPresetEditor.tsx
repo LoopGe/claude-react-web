@@ -1,21 +1,27 @@
-// Full preset editor: the YAML source plus the resolved composition preview.
-//
-// The YAML tab validates through POST /presets/validate (parse-only) before
-// PUT /presets/:name writes. Error diagnostics disable Save; warnings never
-// do. Built-in presets are read-only — no validate/save and a read-only
-// textarea. The Preview tab resolves the SAVED preset, so unsaved edits are
-// called out instead of silently shown as if they were applied.
+// Full preset editor: a visual configuration form, the resolved composition
+// preview, and the raw YAML as an advanced escape hatch. The visual form is
+// the default — users pick tools, skills, MCP servers, model, effort and
+// permission mode from controls instead of writing YAML. YAML edits validate
+// through POST /presets/validate (parse-only) before PUT /presets/:name.
+// Built-in presets are read-only and can be duplicated into a custom preset.
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type {
-  AgentPresetDiagnostic,
-  PresetSummary,
-  ResolvedPreset,
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  parseAgentPresetYaml,
+  serializeAgentPreset,
+  type AgentPresetComposition,
+  type AgentPresetDocument,
+  type AgentPresetDiagnostic,
+  type PresetSummary,
+  type ResolvedPreset,
 } from '../../../shared/agent-preset'
 import type { AgentMcpServerSpec } from '../../../shared/agent-definitions'
 import { api } from '../../hooks/useApi'
+import { useModelOptions } from '../../hooks/useModelOptions'
 import { useT, type TFunction } from '../../i18n/useT'
 import { formatError } from '../../utils/format-error'
+import { SettingsRow } from '../SettingsRow'
+import { AgentPresetConfig } from './AgentPresetConfig'
 
 export interface AgentPresetEditorProps {
   name: string
@@ -23,9 +29,15 @@ export interface AgentPresetEditorProps {
   builtin?: boolean
   onSaved: () => void | Promise<void>
   onCancel: () => void
+  /** Catalog for the "Based on" picker and duplicate-name feedback. */
+  presets?: PresetSummary[]
+  /** Project cwd for the project-scoped skill list. */
+  cwd?: string
+  /** Called after a built-in is duplicated; receives the new custom name. */
+  onDuplicated?: (name: string) => void | Promise<void>
 }
 
-type Tab = 'yaml' | 'preview'
+type Tab = 'configure' | 'preview' | 'yaml'
 
 interface PresetDetail {
   preset: PresetSummary
@@ -62,9 +74,12 @@ export function AgentPresetEditor({
   builtin = false,
   onSaved,
   onCancel,
+  onDuplicated,
+  presets = [],
+  cwd,
 }: AgentPresetEditorProps) {
   const t = useT('settingsPanel')
-  const [tab, setTab] = useState<Tab>('yaml')
+  const [tab, setTab] = useState<Tab>('configure')
   const [yaml, setYaml] = useState<string | null>(null)
   const [savedYaml, setSavedYaml] = useState<string | null>(null)
   const [validatedYaml, setValidatedYaml] = useState<string | null>(null)
@@ -78,6 +93,17 @@ export function AgentPresetEditor({
   const [preview, setPreview] = useState<ResolvedPreset | null>(null)
   const [previewDiagnostics, setPreviewDiagnostics] = useState<AgentPresetDiagnostic[]>([])
   const [previewError, setPreviewError] = useState<string | null>(null)
+
+  const { models } = useModelOptions('', true)
+  const [copyName, setCopyName] = useState(`${name}-copy`)
+  const [copying, setCopying] = useState(false)
+  const [copyError, setCopyError] = useState<string | null>(null)
+
+  const parsed = useMemo(
+    () => (yaml === null ? null : parseAgentPresetYaml(yaml)),
+    [yaml],
+  )
+  const doc = parsed?.doc
 
   // The load effect must not re-run on a locale switch: that would clobber
   // unsaved YAML. The error message still needs the current translator.
@@ -143,7 +169,7 @@ export function AgentPresetEditor({
   const readOnly = source === 'builtin'
   const blocked = hasErrors(diagnostics)
   const saveAllowed =
-    yaml !== null && !loadFailed && yaml === validatedYaml && !blocked
+    yaml !== null && !loadFailed && yaml === validatedYaml && !blocked && doc !== undefined
   const dirty = yaml !== null && savedYaml !== null && yaml !== savedYaml
 
   const validate = async () => {
@@ -181,15 +207,65 @@ export function AgentPresetEditor({
     }
   }
 
+  /** Visual form edits serialize straight into the YAML draft, so the YAML
+   *  tab always shows the same document and Save needs no separate validate. */
+  const updateDoc = (patch: Partial<AgentPresetDocument>) => {
+    if (!doc || readOnly) return
+    const next: AgentPresetDocument = { ...doc, ...patch, enabled: true }
+    const nextYaml = serializeAgentPreset(next)
+    setYaml(nextYaml)
+    setValidatedYaml(nextYaml)
+    setDiagnostics([])
+    setError(null)
+  }
+
+  const updateComposition = (patch: Partial<AgentPresetComposition>) => {
+    if (!doc || readOnly) return
+    const merged = { ...(doc.composition ?? {}), ...patch }
+    const cleaned = Object.fromEntries(
+      Object.entries(merged).filter(([, value]) => value !== undefined),
+    ) as AgentPresetComposition
+    updateDoc({ composition: Object.keys(cleaned).length > 0 ? cleaned : undefined })
+  }
+
+  const duplicate = async () => {
+    if (!doc || !copyName.trim()) {
+      setCopyError(t('panel.agents.copyNameRequired'))
+      return
+    }
+    setCopying(true)
+    setCopyError(null)
+    try {
+      const nextName = copyName.trim()
+      const copyYaml = serializeAgentPreset({ ...doc, name: nextName })
+      await api.post('/presets', { yaml: copyYaml })
+      await (onDuplicated ?? onSaved)(nextName)
+    } catch (cause) {
+      setCopyError(t('panel.agents.copyFailed', { error: formatError(cause) }))
+    } finally {
+      setCopying(false)
+    }
+  }
+
+  const title = readOnly
+    ? t('panel.agents.viewTitle', { name })
+    : t('panel.agents.editTitle', { name })
+  const saveDisabled = saving || validating || !saveAllowed || !dirty
+
   return (
-    <div className="agent-def-form" role="dialog" aria-label={t('panel.agents.editTitle', { name })}>
+    <div className="agent-def-form preset-editor" role="dialog" aria-label={title}>
       <div className="settings-section-head">
-        <h4>{t('panel.agents.editTitle', { name })}</h4>
+        <h4>
+          {title}
+          {readOnly && (
+            <span className="settings-card-badge built-in">{t('panel.agents.builtin')}</span>
+          )}
+        </h4>
         <div className="settings-section-head-actions">
-          <button className="btn btn-sm" onClick={onCancel} disabled={saving}>
-            {t('action.cancel')}
+          <button className="btn btn-sm" onClick={onCancel} disabled={saving || copying}>
+            {readOnly ? t('action.close') : t('action.cancel')}
           </button>
-          {!readOnly && (
+          {!readOnly && tab === 'yaml' && (
             <button
               className="btn btn-sm"
               onClick={() => void validate()}
@@ -198,11 +274,11 @@ export function AgentPresetEditor({
               {validating ? t('panel.agents.validating') : t('panel.agents.validate')}
             </button>
           )}
-          {!readOnly && (
+          {!readOnly && tab !== 'preview' && (
             <button
               className="btn btn-sm btn-primary"
               onClick={() => void save()}
-              disabled={saving || validating || !saveAllowed}
+              disabled={saveDisabled}
             >
               {t('panel.agents.save')}
             </button>
@@ -212,18 +288,14 @@ export function AgentPresetEditor({
 
       {error && <div className="settings-card-error">{error}</div>}
 
-      <div
-        className="global-settings-tabs"
-        role="tablist"
-        aria-label={t('panel.agents.editTitle', { name })}
-      >
+      <div className="global-settings-tabs" role="tablist" aria-label={title}>
         <button
           role="tab"
-          aria-selected={tab === 'yaml'}
-          className={`global-settings-tab${tab === 'yaml' ? ' active' : ''}`}
-          onClick={() => setTab('yaml')}
+          aria-selected={tab === 'configure'}
+          className={`global-settings-tab${tab === 'configure' ? ' active' : ''}`}
+          onClick={() => setTab('configure')}
         >
-          {t('panel.agents.yamlTab')}
+          {t('panel.agents.configureTab')}
         </button>
         <button
           role="tab"
@@ -233,39 +305,71 @@ export function AgentPresetEditor({
         >
           {t('panel.agents.previewTab')}
         </button>
+        <button
+          role="tab"
+          aria-selected={tab === 'yaml'}
+          className={`global-settings-tab${tab === 'yaml' ? ' active' : ''}`}
+          onClick={() => setTab('yaml')}
+        >
+          {t('panel.agents.yamlTab')}
+        </button>
       </div>
 
-      {tab === 'yaml' ? (
-        <div role="tabpanel" aria-label={t('panel.agents.yamlTab')}>
-          <fieldset className="settings-section">
-            <legend>{t('panel.agents.yamlEditor')}</legend>
-            {readOnly && (
-              <div className="settings-note">{t('panel.agents.builtinReadOnly')}</div>
-            )}
-            {yaml === null ? (
-              <div className="settings-note">{t('panel.agents.loadingYaml')}</div>
-            ) : (
-              <label className="settings-field">
-                <span>{t('panel.agents.yamlEditor')}</span>
-                <textarea
-                  aria-label={t('panel.agents.yamlEditor')}
-                  rows={18}
-                  spellCheck={false}
-                  readOnly={readOnly}
-                  value={yaml}
-                  onChange={(e) => {
-                    setYaml(e.target.value)
-                    setValidatedYaml(null)
-                    setDiagnostics([])
-                  }}
-                />
-              </label>
-            )}
-          </fieldset>
-          {diagnostics.length > 0 && <DiagnosticList diagnostics={diagnostics} />}
+      {tab === 'configure' ? (
+        <div role="tabpanel" aria-label={t('panel.agents.configureTab')} className="preset-tabpanel">
+          {yaml === null ? (
+            <div className="settings-note">{t('panel.agents.loadingYaml')}</div>
+          ) : doc === undefined ? (
+            <div className="preset-config-broken">
+              <div className="settings-card-error">{t('panel.agents.yamlBrokenConfigure')}</div>
+              <button className="btn btn-sm" onClick={() => setTab('yaml')}>
+                {t('panel.agents.fixInYaml')}
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="settings-note preset-config-hint">
+                {readOnly ? t('panel.agents.builtinReadOnly') : t('panel.agents.configHint')}
+              </div>
+              <AgentPresetConfig
+                doc={doc}
+                readOnly={readOnly}
+                presets={presets}
+                models={models}
+                cwd={cwd}
+                onChange={updateDoc}
+                onCompositionChange={updateComposition}
+              />
+              {readOnly && (
+                <section className="preset-config-group">
+                  <h4>{t('panel.agents.copyToCustom')}</h4>
+                  <SettingsRow
+                    title={t('panel.agents.copyName')}
+                    hint={t('panel.agents.copyToCustomHint')}
+                    stack
+                  >
+                    <input
+                      type="text"
+                      value={copyName}
+                      aria-label={t('panel.agents.copyName')}
+                      onChange={(e) => setCopyName(e.target.value)}
+                    />
+                    <button
+                      className="btn btn-sm btn-primary"
+                      onClick={() => void duplicate()}
+                      disabled={copying || !copyName.trim()}
+                    >
+                      {copying ? t('panel.agents.copying') : t('panel.agents.copyToCustomAction')}
+                    </button>
+                    {copyError && <div className="settings-card-error">{copyError}</div>}
+                  </SettingsRow>
+                </section>
+              )}
+            </>
+          )}
         </div>
-      ) : (
-        <div role="tabpanel" aria-label={t('panel.agents.previewTab')}>
+      ) : tab === 'preview' ? (
+        <div role="tabpanel" aria-label={t('panel.agents.previewTab')} className="preset-tabpanel">
           {dirty && !readOnly && (
             <div className="settings-note">{t('panel.agents.previewDirty')}</div>
           )}
@@ -281,6 +385,32 @@ export function AgentPresetEditor({
           {previewDiagnostics.length > 0 && (
             <DiagnosticList diagnostics={previewDiagnostics} />
           )}
+        </div>
+      ) : (
+        <div role="tabpanel" aria-label={t('panel.agents.yamlTab')} className="preset-tabpanel">
+          <section className="settings-section">
+            <div className="settings-note">
+              {readOnly ? t('panel.agents.builtinReadOnly') : t('panel.agents.yamlHint')}
+            </div>
+            {yaml === null ? (
+              <div className="settings-note">{t('panel.agents.loadingYaml')}</div>
+            ) : (
+              <textarea
+                className="preset-yaml"
+                aria-label={t('panel.agents.yamlEditor')}
+                rows={18}
+                spellCheck={false}
+                readOnly={readOnly}
+                value={yaml}
+                onChange={(e) => {
+                  setYaml(e.target.value)
+                  setValidatedYaml(null)
+                  setDiagnostics([])
+                }}
+              />
+            )}
+          </section>
+          {diagnostics.length > 0 && <DiagnosticList diagnostics={diagnostics} />}
         </div>
       )}
     </div>
@@ -326,21 +456,19 @@ function DiagnosticList({ diagnostics }: { diagnostics: AgentPresetDiagnostic[] 
 
 function PreviewRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="settings-field">
-      <span>{label}</span>
-      <div>{children}</div>
-    </div>
+    <SettingsRow title={label} stack>
+      {children}
+    </SettingsRow>
   )
 }
 
 function Chips({ items, fallback }: { items?: string[]; fallback: string }) {
   if (!items || items.length === 0) return <span className="hint">{fallback}</span>
   return (
-    <span>
-      {items.map((item, index) => (
+    <span className="preset-chips">
+      {items.map((item) => (
         <span key={item} className="settings-card-badge">
           <code>{item}</code>
-          {index < items.length - 1 ? ' ' : ''}
         </span>
       ))}
     </span>
@@ -372,11 +500,10 @@ function ToolServers({ servers }: { servers?: Record<string, boolean> }) {
     return <span className="hint">{t('panel.agents.previewNone')}</span>
   }
   return (
-    <span>
-      {entries.map(([server, enabled], index) => (
+    <span className="preset-chips">
+      {entries.map(([server, enabled]) => (
         <span key={server} className="settings-card-badge">
           <code>{server}</code> {enabled ? t('panel.agents.previewOn') : t('panel.agents.previewOff')}
-          {index < entries.length - 1 ? ' ' : ''}
         </span>
       ))}
     </span>
@@ -392,8 +519,8 @@ function ResolvedPreview({ preset }: { preset: ResolvedPreset }) {
   const { definition, session } = preset
   return (
     <>
-      <fieldset className="settings-section">
-        <legend>{t('panel.agents.previewPersona')}</legend>
+      <section className="preset-preview-group">
+        <h4>{t('panel.agents.previewPersona')}</h4>
         <PreviewRow label={t('panel.agents.description')}>
           {definition.description || <span className="hint">{t('panel.agents.previewNone')}</span>}
         </PreviewRow>
@@ -404,10 +531,10 @@ function ResolvedPreview({ preset }: { preset: ResolvedPreset }) {
             <span className="hint">{t('panel.agents.previewNone')}</span>
           )}
         </PreviewRow>
-      </fieldset>
+      </section>
 
-      <fieldset className="settings-section">
-        <legend>{t('panel.agents.previewCapabilities')}</legend>
+      <section className="preset-preview-group">
+        <h4>{t('panel.agents.previewCapabilities')}</h4>
         <PreviewRow label={t('panel.agents.tools')}>
           <Chips items={definition.tools} fallback={t('panel.agents.default')} />
         </PreviewRow>
@@ -440,10 +567,10 @@ function ResolvedPreview({ preset }: { preset: ResolvedPreset }) {
             <span className="hint">{t('panel.agents.permissionInherit')}</span>
           )}
         </PreviewRow>
-      </fieldset>
+      </section>
 
-      <fieldset className="settings-section">
-        <legend>{t('panel.agents.previewComposition')}</legend>
+      <section className="preset-preview-group">
+        <h4>{t('panel.agents.previewComposition')}</h4>
         <PreviewRow label={t('panel.agents.toolServers')}>
           <ToolServers servers={session.firstPartyTools} />
         </PreviewRow>
@@ -461,7 +588,7 @@ function ResolvedPreview({ preset }: { preset: ResolvedPreset }) {
             none={t('panel.agents.previewNone')}
           />
         </PreviewRow>
-      </fieldset>
+      </section>
     </>
   )
 }

@@ -4,7 +4,6 @@ import { renderHook, act, cleanup } from '@testing-library/react'
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
-  patch: vi.fn(),
   delete: vi.fn(),
   subscribe: vi.fn((_store: string, _listener: () => void) => () => {}),
 }))
@@ -13,7 +12,6 @@ vi.mock('./useApi', () => ({
   api: {
     get: mocks.get,
     post: mocks.post,
-    patch: mocks.patch,
     delete: mocks.delete,
     put: vi.fn(),
   },
@@ -99,18 +97,6 @@ describe('usePresets', () => {
     expect(mocks.get.mock.calls.length).toBeGreaterThanOrEqual(2)
   })
 
-  it('toggle PATCHes enabled and refreshes', async () => {
-    mocks.get.mockResolvedValue({ presets: [makePreset()], diagnostics: [] })
-    mocks.patch.mockResolvedValue({ preset: makePreset({ enabled: false }) })
-    const { result } = renderHook(() => usePresets())
-    await act(async () => {})
-    await act(async () => {
-      await result.current.toggle('reviewer', false)
-    })
-    expect(mocks.patch).toHaveBeenCalledWith('/presets/reviewer', { enabled: false })
-    expect(mocks.get.mock.calls.length).toBeGreaterThanOrEqual(2)
-  })
-
   it('remove DELETEs the preset and refreshes', async () => {
     mocks.get.mockResolvedValue({ presets: [makePreset()], diagnostics: [] })
     mocks.delete.mockResolvedValue(undefined)
@@ -123,17 +109,14 @@ describe('usePresets', () => {
     expect(mocks.get.mock.calls.length).toBeGreaterThanOrEqual(2)
   })
 
-  it('encodes preset names in toggle and remove paths', async () => {
+  it('encodes preset names in remove paths', async () => {
     mocks.get.mockResolvedValue({ presets: [makePreset({ name: 'my agent' })], diagnostics: [] })
-    mocks.patch.mockResolvedValue({ preset: makePreset({ name: 'my agent' }) })
     mocks.delete.mockResolvedValue(undefined)
     const { result } = renderHook(() => usePresets())
     await act(async () => {})
     await act(async () => {
-      await result.current.toggle('my agent', false)
       await result.current.remove('my agent')
     })
-    expect(mocks.patch).toHaveBeenCalledWith('/presets/my%20agent', { enabled: false })
     expect(mocks.delete).toHaveBeenCalledWith('/presets/my%20agent')
   })
 })

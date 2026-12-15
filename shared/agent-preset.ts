@@ -33,6 +33,8 @@ export interface AgentPresetComposition {
 export interface AgentPresetDocument {
   version: number
   name: string
+  /** Legacy YAML field: accepted for old files and preserved on round-trip,
+   *  but presets have no disabled state — compile always yields enabled true. */
   enabled: boolean
   description: string
   prompt: string
@@ -70,6 +72,7 @@ export type AgentPresetSource = 'builtin' | 'custom'
 export interface PresetSummary {
   name: string
   description: string
+  /** Legacy field, always true: presets are never disabled. */
   enabled: boolean
   source: AgentPresetSource
   diagnostics: AgentPresetDiagnostic[]
@@ -600,7 +603,8 @@ export function compileAgentPreset(
 ): StoredAgentDefinition {
   const definition: StoredAgentDefinition = {
     name: doc.name,
-    enabled: doc.enabled,
+    // Presets have no disabled state; a legacy `enabled: false` is ignored.
+    enabled: true,
     description: doc.description,
     prompt: doc.prompt,
     createdAt: meta.createdAt ?? 0,

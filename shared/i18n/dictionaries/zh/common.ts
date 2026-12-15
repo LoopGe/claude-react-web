@@ -95,7 +95,7 @@ export const zh = {
   'tab.behavior': '行为',
   'tab.extensions': '扩展',
   'tab.skills': '技能',
-  'tab.agents': '代理',
+  'tab.agents': '智能体',
   'tab.tools': '工具',
   'tab.hooks': '钩子',
   'tab.integrations': '集成',

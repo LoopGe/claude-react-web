@@ -33,7 +33,6 @@ function renderSection(over: Partial<AgentPresetsSectionProps> = {}) {
   const props: AgentPresetsSectionProps = {
     presets: [makePreset()],
     error: null,
-    toggle: vi.fn(),
     remove: vi.fn(),
     refresh: vi.fn(),
     createMinimal: vi.fn().mockResolvedValue(makePreset()),
@@ -69,7 +68,7 @@ describe('AgentPresetsSection', () => {
     expect(within(card).queryByRole('button', { name: /edit/i })).toBeNull()
     expect(within(card).queryByRole('button', { name: /delete/i })).toBeNull()
     expect(within(card).getByRole('button', { name: 'View' })).toBeTruthy()
-    expect((within(card).getByRole('checkbox') as HTMLInputElement).disabled).toBe(true)
+    expect(within(card).queryByRole('checkbox')).toBeNull()
   })
 
   it('shows diagnostics for a broken preset', () => {
@@ -107,21 +106,25 @@ describe('AgentPresetsSection', () => {
     expect(screen.getByText(/Failed to load presets: network down/)).toBeTruthy()
   })
 
-  it('calls toggle and remove for custom presets', () => {
-    const toggle = vi.fn()
+  it('removes a custom preset and has no enable switch', () => {
     const remove = vi.fn()
-    renderSection({ toggle, remove })
+    renderSection({ remove })
     const card = cardOf('reviewer')
-    fireEvent.click(within(card).getByRole('checkbox'))
-    expect(toggle).toHaveBeenCalledWith('reviewer', false)
+    expect(within(card).queryByRole('checkbox')).toBeNull()
     fireEvent.click(within(card).getByRole('button', { name: 'Delete' }))
     expect(remove).toHaveBeenCalledWith('reviewer')
   })
 
-  it('opens the minimal create form and calls createMinimal', async () => {
+  it('opens the minimal create form, creates, and opens the Basics editor', async () => {
     const createMinimal = vi.fn().mockResolvedValue(makePreset({ name: 'writer' }))
+    const writer = makePreset({ name: 'writer' })
+    mockGet.mockResolvedValue({
+      preset: writer,
+      yaml: 'version: 1\nname: writer\nenabled: true\ndescription: Writes prose\nprompt: You write.\n',
+      diagnostics: [],
+    })
     renderSection({ createMinimal })
-    fireEvent.click(screen.getByRole('button', { name: 'New preset' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New agent' }))
     expect(screen.getByRole('dialog')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'writer' } })
     fireEvent.change(screen.getByLabelText('Description'), {
@@ -130,7 +133,7 @@ describe('AgentPresetsSection', () => {
     fireEvent.change(screen.getByLabelText(/prompt/i), {
       target: { value: 'You write.' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Create preset' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create agent' }))
     await waitFor(() =>
       expect(createMinimal).toHaveBeenCalledWith({
         name: 'writer',
@@ -138,22 +141,26 @@ describe('AgentPresetsSection', () => {
         prompt: 'You write.',
       }),
     )
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await screen.findByText('Edit writer')).toBeTruthy()
+    expect(await screen.findByLabelText('Description')).toBeTruthy()
   })
 
   it('loads a custom preset YAML, saves it, and refreshes', async () => {
     const refresh = vi.fn()
     const preset = makePreset({ name: 'reviewer' })
-    mockGet.mockResolvedValue({ preset, yaml: 'name: reviewer\nprompt: Old\n', diagnostics: [] })
+    const initialYaml =
+      'version: 1\nname: reviewer\nenabled: true\ndescription: Reviews code\nprompt: Old\n'
+    mockGet.mockResolvedValue({ preset, yaml: initialYaml, diagnostics: [] })
     mockPut.mockResolvedValue({ preset })
     renderSection({ presets: [preset], refresh })
 
     fireEvent.click(within(cardOf('reviewer')).getByRole('button', { name: 'Edit' }))
+    fireEvent.click(await screen.findByRole('tab', { name: 'YAML' }))
     const editor = (await screen.findByLabelText('YAML editor')) as HTMLTextAreaElement
     await waitFor(() => expect(editor.value).toContain('name: reviewer'))
     expect(mockGet).toHaveBeenCalledWith('/presets/reviewer')
 
-    const next = 'name: reviewer\nprompt: New\n'
+    const next = 'version: 1\nname: reviewer\nenabled: true\ndescription: Reviews code\nprompt: New\n'
     fireEvent.change(editor, { target: { value: next } })
     mockPost.mockResolvedValue({ diagnostics: [] })
     fireEvent.click(screen.getByRole('button', { name: 'Validate' }))

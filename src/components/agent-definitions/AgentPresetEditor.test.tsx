@@ -21,7 +21,7 @@ const DETAIL = {
     source: 'custom' as const,
     diagnostics: [] as AgentPresetDiagnostic[],
   },
-  yaml: 'name: reviewer\nprompt: Old prompt\n',
+  yaml: 'version: 1\nname: reviewer\nenabled: true\ndescription: Reviews code\nprompt: Old prompt\n',
   diagnostics: [] as AgentPresetDiagnostic[],
 }
 
@@ -46,15 +46,72 @@ function renderEditor(over: Partial<AgentPresetEditorProps> = {}) {
   return { onSaved, onCancel }
 }
 
+function openYamlTab() {
+  fireEvent.click(screen.getByRole('tab', { name: 'YAML' }))
+}
+
+function openPreviewTab() {
+  fireEvent.click(screen.getByRole('tab', { name: 'Resolved preview' }))
+}
+
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
 })
 
 describe('AgentPresetEditor', () => {
+  it('edits tools, skills, MCP servers and permission mode visually and saves YAML', async () => {
+    mockGet.mockImplementation((path: string) => {
+      if (path === '/tool-servers') {
+        return Promise.resolve({
+          servers: [
+            {
+              id: 'git-tools',
+              title: 'Git tools',
+              defaultEnabled: true,
+              tools: [{ name: 'status', description: 'Show working tree status' }],
+            },
+          ],
+        })
+      }
+      if (path === '/mcp-config') {
+        return Promise.resolve({ servers: [{ name: 'github', enabled: true }] })
+      }
+      if (path === '/skills') {
+        return Promise.resolve({ skills: [{ name: 'pdf', description: 'PDF helper', valid: true }] })
+      }
+      if (path === '/contribution-sources') return Promise.resolve({ sources: [] })
+      if (path === '/config') return Promise.resolve({ models: [] })
+      return Promise.resolve(DETAIL)
+    })
+    mockPut.mockResolvedValue({ preset: DETAIL.preset })
+    const { onSaved } = renderEditor()
+    await screen.findByLabelText('Description')
+
+    fireEvent.click(screen.getByLabelText('All tools'))
+    fireEvent.click(
+      screen.getAllByText('Show working tree status')[0].closest('label')!.querySelector('input')!,
+    )
+    fireEvent.click(screen.getByLabelText('All skills'))
+    fireEvent.click(screen.getByText('PDF helper').closest('label')!.querySelector('input')!)
+    fireEvent.click(screen.getByLabelText('All MCP servers'))
+    fireEvent.click(screen.getByText('github').closest('label')!.querySelector('input')!)
+    fireEvent.change(screen.getByLabelText('Permission mode'), { target: { value: 'auto' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mockPut).toHaveBeenCalled())
+    const yaml = (mockPut.mock.calls[0][1] as { yaml: string }).yaml
+    expect(yaml).toContain('mcp__git-tools__status')
+    expect(yaml).toContain('pdf')
+    expect(yaml).toContain('github')
+    expect(yaml).toContain('permissionMode: auto')
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+  })
+
   it('loads the preset YAML into the textarea', async () => {
     mockGets()
     renderEditor()
+    openYamlTab()
 
     const textarea = (await screen.findByLabelText('YAML editor')) as HTMLTextAreaElement
     await waitFor(() => expect(textarea.value).toBe(DETAIL.yaml))
@@ -75,6 +132,7 @@ describe('AgentPresetEditor', () => {
       ],
     })
     renderEditor()
+    openYamlTab()
     await screen.findByLabelText('YAML editor')
 
     fireEvent.click(screen.getByRole('button', { name: 'Validate' }))
@@ -105,10 +163,11 @@ describe('AgentPresetEditor', () => {
     })
     mockPut.mockResolvedValue({ preset: DETAIL.preset })
     const { onSaved } = renderEditor()
+    openYamlTab()
     const textarea = (await screen.findByLabelText('YAML editor')) as HTMLTextAreaElement
     await waitFor(() => expect(textarea.value).toBe(DETAIL.yaml))
 
-    const broken = 'name: reviewer\nprompt:\n'
+    const broken = 'version: 1\nname: reviewer\nenabled: true\ndescription: Reviews code\nprompt:\n'
     fireEvent.change(textarea, { target: { value: broken } })
     fireEvent.click(screen.getByRole('button', { name: 'Validate' }))
     await screen.findByText(/prompt: must not be empty/)
@@ -116,7 +175,7 @@ describe('AgentPresetEditor', () => {
     const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
     expect(save.disabled).toBe(true)
 
-    const fixed = 'name: reviewer\nprompt: Fixed prompt\n'
+    const fixed = 'version: 1\nname: reviewer\nenabled: true\ndescription: Reviews code\nprompt: Fixed prompt\n'
     fireEvent.change(textarea, { target: { value: fixed } })
     expect(screen.queryByText(/prompt: must not be empty/)).toBeNull()
     expect(save.disabled).toBe(true)
@@ -152,18 +211,20 @@ describe('AgentPresetEditor', () => {
     )
     const onSaved = vi.fn()
     const { rerender } = render(renderWithLocale('en', onSaved))
+    openYamlTab()
     const textarea = (await screen.findByLabelText('YAML editor')) as HTMLTextAreaElement
     await waitFor(() => expect(textarea.value).toBe(DETAIL.yaml))
-    expect(mockGet).toHaveBeenCalledTimes(1)
+    const detailCalls = () => mockGet.mock.calls.filter(([path]) => path === '/presets/reviewer').length
+    expect(detailCalls()).toBe(1)
 
-    const draft = 'name: reviewer\nprompt: Draft under edit\n'
+    const draft = 'version: 1\nname: reviewer\nenabled: true\ndescription: Reviews code\nprompt: Draft under edit\n'
     fireEvent.change(textarea, { target: { value: draft } })
 
     rerender(renderWithLocale('zh', onSaved))
     await act(async () => {})
 
     expect(textarea.value).toBe(draft)
-    expect(mockGet).toHaveBeenCalledTimes(1)
+    expect(detailCalls()).toBe(1)
   })
 
   it('previews the resolved composition', async () => {
@@ -197,9 +258,9 @@ describe('AgentPresetEditor', () => {
       },
     })
     renderEditor()
-    await screen.findByLabelText('YAML editor')
+    await screen.findByLabelText('Description')
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Resolved preview' }))
+    openPreviewTab()
 
     expect(await screen.findByText('web_fetch')).toBeTruthy()
     expect(screen.getByText('You review.')).toBeTruthy()
@@ -235,12 +296,54 @@ describe('AgentPresetEditor', () => {
         : Promise.resolve(DETAIL),
     )
     renderEditor()
-    await screen.findByLabelText('YAML editor')
+    await screen.findByLabelText('Description')
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Resolved preview' }))
+    openPreviewTab()
 
     expect(await screen.findByText(/Failed to resolve preset/)).toBeTruthy()
     expect(screen.getByText(/unknown tool server/)).toBeTruthy()
+  })
+
+  it('saves description and prompt from the Basics form', async () => {
+    mockGets()
+    mockPut.mockResolvedValue({ preset: DETAIL.preset })
+    const { onSaved } = renderEditor()
+
+    const description = (await screen.findByLabelText('Description')) as HTMLInputElement
+    const prompt = screen.getByLabelText('Prompt') as HTMLTextAreaElement
+    fireEvent.change(description, { target: { value: 'New description' } })
+    fireEvent.change(prompt, { target: { value: 'New prompt' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(mockPut).toHaveBeenCalled())
+    const body = mockPut.mock.calls[0][1] as { yaml: string }
+    expect(body.yaml).toContain('New description')
+    expect(body.yaml).toContain('New prompt')
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+  })
+
+  it('duplicates a built-in into a custom preset', async () => {
+    mockGets({
+      detail: {
+        ...DETAIL,
+        preset: { ...DETAIL.preset, source: 'builtin' },
+      },
+    })
+    mockPost.mockResolvedValue({ preset: { ...DETAIL.preset, name: 'reviewer-copy' } })
+    const onDuplicated = vi.fn()
+    renderEditor({ builtin: true, onDuplicated })
+
+    const copyName = (await screen.findByLabelText('Copy name')) as HTMLInputElement
+    fireEvent.change(copyName, { target: { value: 'reviewer-copy' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create copy' }))
+
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith(
+        '/presets',
+        expect.objectContaining({ yaml: expect.stringContaining('name: reviewer-copy') }),
+      ),
+    )
+    expect(onDuplicated).toHaveBeenCalledWith('reviewer-copy')
   })
 
   it('keeps built-in presets read-only with no save or validate', async () => {
@@ -251,6 +354,7 @@ describe('AgentPresetEditor', () => {
       },
     })
     renderEditor({ builtin: true })
+    openYamlTab()
 
     const textarea = (await screen.findByLabelText('YAML editor')) as HTMLTextAreaElement
     expect(textarea.readOnly).toBe(true)
@@ -268,7 +372,13 @@ describe('AgentPresetEditor', () => {
       ],
     })
     renderEditor()
-    await screen.findByLabelText('YAML editor')
+    openYamlTab()
+    const textarea = (await screen.findByLabelText('YAML editor')) as HTMLTextAreaElement
+    fireEvent.change(textarea, {
+      target: {
+        value: 'version: 1\nname: reviewer\nenabled: true\ndescription: Reviews code\nprompt: Edited\n',
+      },
+    })
 
     fireEvent.click(screen.getByRole('button', { name: 'Validate' }))
     await screen.findByText(/shadows built-in "reviewer"/)

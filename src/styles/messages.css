@@ -896,6 +896,194 @@
 .agent-def-form > .settings-card-error {
   margin: var(--space-2) var(--space-4) 0;
 }
+/* Preset editor: the tab strip and panels share the settings 16px inset.
+   The active tab is the only heading for the YAML source, so the panel has
+   no second "YAML editor" caption. Basics keeps the normal field labels. */
+.agent-def-form.preset-editor .global-settings-tabs {
+  padding-left: var(--space-4);
+  padding-right: var(--space-4);
+}
+.agent-def-form.preset-editor .settings-section-head h4 {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.agent-def-form.preset-editor .preset-tabpanel > .settings-section {
+  border-bottom: none;
+  padding: var(--space-3-5) var(--space-4);
+}
+.agent-def-form.preset-editor .preset-tabpanel > .settings-section + .settings-section {
+  border-top: 1px solid var(--border);
+}
+.agent-def-form.preset-editor textarea.preset-yaml {
+  min-height: 340px;
+  line-height: 1.5;
+  tab-size: 2;
+}
+.agent-def-form.preset-editor .settings-note {
+  margin: 0;
+}
+.agent-def-form.preset-editor textarea.preset-prompt {
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+/* Resolved preview: reuse SettingsRow for each key/value pair, with the
+   section heading above the row group. The rows own their 10px/14px inset,
+   so the group itself adds no padding (only the heading shares the inset). */
+.agent-def-form.preset-editor .preset-preview-group {
+  border-top: 1px solid var(--border);
+}
+.agent-def-form.preset-editor .preset-preview-group:first-of-type {
+  border-top: none;
+}
+.agent-def-form.preset-editor .preset-preview-group > h4 {
+  margin: 0;
+  padding: var(--space-2-5) var(--space-3-5) 0;
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+.agent-def-form.preset-editor .preset-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+.agent-def-form.preset-editor .preset-tabpanel > .settings-note,
+.agent-def-form.preset-editor .preset-tabpanel > .settings-card-error {
+  margin: var(--space-3) var(--space-4);
+}
+
+/* Visual preset editor: the same row grammar as SettingsRow, grouped under
+   muted section headings; checklists stay inside the modal width. */
+.agent-def-form.preset-editor .preset-config-group {
+  border-top: 1px solid var(--border);
+}
+.agent-def-form.preset-editor .preset-config-group:first-of-type {
+  border-top: none;
+}
+.agent-def-form.preset-editor .preset-config-group > h4 {
+  margin: 0;
+  padding: var(--space-2-5) var(--space-3-5) 0;
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+.agent-def-form.preset-editor .preset-config-group .settings-row-control {
+  width: 100%;
+  min-width: 0;
+}
+.agent-def-form.preset-editor .preset-config-hint {
+  margin: var(--space-3) var(--space-4) 0;
+}
+.agent-def-form.preset-editor .preset-config-broken {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-3) var(--space-4);
+}
+.agent-def-form.preset-editor .preset-catalog-error {
+  margin: var(--space-2) var(--space-3-5) 0;
+  color: var(--warn-text);
+}
+.agent-def-form.preset-editor .preset-check-all {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--fg);
+}
+.agent-def-form.preset-editor .preset-check-all input {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.agent-def-form.preset-editor .preset-check-all-label,
+.agent-def-form.preset-editor .preset-check-all .hint,
+.agent-def-form.preset-editor .preset-check-text .hint,
+.agent-def-form.preset-editor .preset-inline-row .hint {
+  display: block;
+}
+.agent-def-form.preset-editor .preset-check-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.agent-def-form.preset-editor .preset-check-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  max-height: 220px;
+  overflow-y: auto;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev);
+}
+.agent-def-form.preset-editor .preset-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--fs-sm);
+  color: var(--fg);
+  cursor: pointer;
+}
+.agent-def-form.preset-editor .preset-check-item input {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.agent-def-form.preset-editor .preset-check-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.agent-def-form.preset-editor .preset-custom-add {
+  display: flex;
+  gap: var(--space-2);
+}
+.agent-def-form.preset-editor .preset-custom-add input {
+  flex: 1;
+}
+.agent-def-form.preset-editor .preset-inline-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.agent-def-form.preset-editor .preset-inline-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.agent-def-form.preset-editor .preset-inline-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-sm);
+}
+.agent-def-form.preset-editor .preset-inline-row select {
+  width: auto;
+  min-width: 110px;
+  flex-shrink: 0;
+}
+.agent-def-form.preset-editor .preset-details {
+  border-top: 1px solid var(--border);
+}
+.agent-def-form.preset-editor .preset-details > summary {
+  padding: var(--space-2-5) var(--space-3-5);
+  font-size: var(--fs-sm);
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.agent-def-form.preset-editor .preset-details .settings-row {
+  border-top: 1px solid var(--border);
+}
+/* The create form's intro hint sits outside its fieldset; give it the same
+   outer inset as the header/error banner instead of butting against the
+   "Basic info" legend. */
+.agent-def-form > .settings-note {
+  margin: var(--space-2) var(--space-4);
+}
 .agent-def-form fieldset.settings-section {
   border: none;
   border-bottom: 1px solid var(--border);

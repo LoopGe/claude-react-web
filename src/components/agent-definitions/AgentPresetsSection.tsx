@@ -6,7 +6,7 @@
 // "New preset" creates from the minimal name/description/prompt shape the
 // POST route accepts.
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { CreateMinimalPresetInput } from '../../hooks/usePresets'
 import type { PresetSummary } from '../../../shared/agent-preset'
 import { useT } from '../../i18n/useT'
@@ -19,30 +19,42 @@ export interface AgentPresetsSectionProps {
   presets: PresetSummary[]
   error?: string | null
   disabled?: boolean
-  toggle: (name: string, enabled: boolean) => void
   remove: (name: string) => void
   /** Re-reads the catalog after a create/edit save. */
   refresh: () => void | Promise<void>
   createMinimal: (input: CreateMinimalPresetInput) => Promise<PresetSummary>
+  /** Reports whether the list is replaced by the create/edit sub-view. */
+  onSubviewChange?: (open: boolean) => void
+  /** Project cwd passed to the editor's skill catalog. */
+  cwd?: string
 }
 
 export function AgentPresetsSection({
   presets,
   error,
   disabled,
-  toggle,
   remove,
   refresh,
   createMinimal,
+  onSubviewChange,
+  cwd,
 }: AgentPresetsSectionProps) {
   const t = useT('settingsPanel')
   const [view, setView] = useState<View>({ kind: 'list' })
+
+  useEffect(() => {
+    onSubviewChange?.(view.kind !== 'list')
+  }, [onSubviewChange, view])
+  useEffect(() => () => onSubviewChange?.(false), [onSubviewChange])
 
   if (view.kind === 'create') {
     return (
       <PresetCreateForm
         createMinimal={createMinimal}
-        onCreated={() => setView({ kind: 'list' })}
+        onCreated={(created) => {
+          void refresh()
+          setView({ kind: 'edit', name: created.name })
+        }}
         onCancel={() => setView({ kind: 'list' })}
       />
     )
@@ -54,11 +66,17 @@ export function AgentPresetsSection({
       <AgentPresetEditor
         name={view.name}
         builtin={preset?.source === 'builtin'}
+        presets={presets}
+        cwd={cwd}
         onSaved={async () => {
           await refresh()
           setView({ kind: 'list' })
         }}
         onCancel={() => setView({ kind: 'list' })}
+        onDuplicated={async (duplicatedName) => {
+          await refresh()
+          setView({ kind: 'edit', name: duplicatedName })
+        }}
       />
     )
   }
@@ -71,7 +89,7 @@ export function AgentPresetsSection({
             <h4>{t('panel.agents.presetsTitle')}</h4>
             <div className="settings-section-head-actions">
               <button
-                className="btn btn-sm"
+                className="btn btn-sm btn-primary"
                 disabled={disabled}
                 onClick={() => setView({ kind: 'create' })}
               >
@@ -119,15 +137,6 @@ export function AgentPresetsSection({
                       {t('panel.agents.warningsBadge')}
                     </span>
                   )}
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={preset.enabled}
-                      disabled={disabled || builtin}
-                      onChange={() => toggle(preset.name, !preset.enabled)}
-                      aria-label={t('panel.agents.enableAria', { name: preset.name })}
-                    />
-                  </label>
                   {builtin ? (
                     <button
                       className="btn btn-sm"
@@ -182,7 +191,7 @@ function PresetCreateForm({
   onCancel,
 }: {
   createMinimal: (input: CreateMinimalPresetInput) => Promise<PresetSummary>
-  onCreated: () => void
+  onCreated: (created: PresetSummary) => void
   onCancel: () => void
 }) {
   const t = useT('settingsPanel')
@@ -200,12 +209,12 @@ function PresetCreateForm({
     setSaving(true)
     setError(null)
     try {
-      await createMinimal({
+      const created = await createMinimal({
         name: name.trim(),
         description: description.trim(),
         prompt: prompt.trim(),
       })
-      onCreated()
+      onCreated(created)
     } catch (e) {
       setError(t('panel.agents.createFailed', { error: formatError(e) }))
       setSaving(false)
@@ -232,6 +241,8 @@ function PresetCreateForm({
 
       {error && <div className="settings-card-error">{error}</div>}
 
+      <div className="settings-note">{t('panel.agents.createHint')}</div>
+
       <fieldset className="settings-section">
         <legend>{t('panel.agents.basic')}</legend>
         <label className="settings-field">
@@ -251,9 +262,9 @@ function PresetCreateForm({
           <textarea
             rows={4}
             value={prompt}
-            placeholder={t('panel.agents.promptHint')}
             onChange={(e) => setPrompt(e.target.value)}
           />
+          <span className="hint">{t('panel.agents.promptHint')}</span>
         </label>
       </fieldset>
     </div>

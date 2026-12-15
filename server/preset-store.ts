@@ -468,20 +468,6 @@ export class PresetStore implements AgentStoreReadSurface {
     return this.recordAtPath(path, name)
   }
 
-  /** Flip the on/off switch without touching any other field. */
-  async setEnabled(name: string, enabled: boolean): Promise<void> {
-    const record = this.findCustom(name) ?? this.getPreset(name)
-    if (!record) throw new Error(`preset "${name}" not found`)
-    if (record.source === 'builtin') {
-      throw new Error(`preset "${name}" is built-in and read-only`)
-    }
-    const { doc } = parseAgentPresetYaml(record.yaml)
-    if (!doc) {
-      throw new Error(`preset "${name}" has invalid YAML and cannot be toggled`)
-    }
-    await this.write(name, serializeAgentPreset({ ...doc, enabled }))
-  }
-
   /** Delete the custom file for `name`; built-ins are read-only. A custom
    *  file shadowing a built-in is removable (the built-in resurfaces). */
   async remove(name: string): Promise<void> {
@@ -747,15 +733,14 @@ export class PresetStore implements AgentStoreReadSurface {
     return definitions
   }
 
-  /** Enabled definitions in SDK `Options.agents` shape (bookkeeping stripped),
-   *  mirroring `enabledAgentDefinition` from the native lookup. */
+  /** All valid presets in the enabled-definition shape (bookkeeping stripped,
+   *  hooks removed) — presets have no disabled state. */
   getEnabledDefinitions(): Record<
     string,
     Omit<StoredAgentDefinition, 'name' | 'enabled' | 'createdAt' | 'updatedAt'>
   > {
     const out: Record<string, Omit<StoredAgentDefinition, 'name' | 'enabled' | 'createdAt' | 'updatedAt'>> = {}
     for (const def of this.list()) {
-      if (!def.enabled) continue
       const {
         name: _name,
         enabled: _enabled,

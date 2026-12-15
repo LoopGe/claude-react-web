@@ -17,7 +17,8 @@ function summarize(record: StoredAgentPreset): PresetSummary {
   return {
     name: record.doc.name,
     description: record.doc.description,
-    enabled: record.doc.enabled,
+    // Legacy DTO field: presets have no disabled state.
+    enabled: true,
     source: record.source,
     diagnostics: record.diagnostics,
   }
@@ -101,7 +102,7 @@ function summarizeCatalog(
       return {
         name,
         description: record.doc.description,
-        enabled: record.doc.enabled,
+        enabled: true,
         source: record.source,
         diagnostics,
       }
@@ -239,24 +240,6 @@ export function buildPresetsRouter(
     const record = await store.write(name, body.yaml).catch((err) => {
       throw storeWriteError(err)
     })
-    onChange()
-    return c.json({ preset: summarize(record) })
-  })
-
-  app.patch('/:name', async (c) => {
-    const name = c.req.param('name')
-    const existing = store.getPreset(name)
-    if (!existing) throw new HttpError(404, `preset "${name}" not found`)
-    if (existing.source === 'builtin') throw new HttpError(403, `preset "${name}" is built-in and read-only`)
-
-    const body = await safeJson<{ enabled?: unknown }>(c.req)
-    if (typeof body.enabled !== 'boolean') throw new HttpError(400, 'enabled must be a boolean')
-
-    await store.setEnabled(name, body.enabled).catch((err) => {
-      throw storeWriteError(err)
-    })
-    const record = store.getPreset(name)
-    if (!record) throw new HttpError(404, `preset "${name}" not found`)
     onChange()
     return c.json({ preset: summarize(record) })
   })

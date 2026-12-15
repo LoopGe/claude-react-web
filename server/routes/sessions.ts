@@ -404,9 +404,6 @@ export function buildSessionRouter(
           diagnostics: resolution.diagnostics,
         }, 400)
       }
-      if (resolution.preset.definition.enabled !== true) {
-        return c.json({ error: `agent "${presetName}" is disabled` }, 400)
-      }
       // Explicit body fields win; preset composition fills only what the
       // caller left undefined. `agent` is one of them: a matching name is the
       // common create-dialog case, while restart / new-like-this carry the

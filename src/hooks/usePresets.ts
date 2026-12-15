@@ -21,7 +21,6 @@ export interface UsePresetsResult {
   presets: PresetSummary[]
   error: string | null
   refresh: () => Promise<void>
-  toggle: (name: string, enabled: boolean) => Promise<void>
   remove: (name: string) => Promise<void>
   createMinimal: (input: CreateMinimalPresetInput) => Promise<PresetSummary>
 }
@@ -52,14 +51,6 @@ export function usePresets(): UsePresetsResult {
     [refresh],
   )
 
-  const toggle = useCallback(
-    async (name: string, enabled: boolean) => {
-      await api.patch(`/presets/${encodeURIComponent(name)}`, { enabled })
-      await refresh()
-    },
-    [refresh],
-  )
-
   const remove = useCallback(
     async (name: string) => {
       await api.delete(`/presets/${encodeURIComponent(name)}`)
@@ -81,5 +72,5 @@ export function usePresets(): UsePresetsResult {
     [refresh],
   )
 
-  return { presets, error, refresh, toggle, remove, createMinimal }
+  return { presets, error, refresh, remove, createMinimal }
 }

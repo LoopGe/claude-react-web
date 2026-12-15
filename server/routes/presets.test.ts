@@ -322,35 +322,6 @@ describe('preset routes', () => {
     })
   })
 
-  describe('PATCH /:name', () => {
-    beforeEach(async () => {
-      await app.request(BASE, jsonReq('POST', { yaml: REVIEWER }))
-    })
-
-    it('toggles enabled and persists the flag', async () => {
-      const res = await app.request(`${BASE}/reviewer`, jsonReq('PATCH', { enabled: false }))
-      expect(res.status).toBe(200)
-      expect((await json(res)).preset).toMatchObject({ name: 'reviewer', enabled: false })
-      expect(store.getPreset('reviewer')?.doc.enabled).toBe(false)
-      expect(store.get('reviewer')?.enabled).toBe(false)
-    })
-
-    it('403s a built-in preset', async () => {
-      const res = await app.request(`${BASE}/builtin-agent`, jsonReq('PATCH', { enabled: false }))
-      expect(res.status).toBe(403)
-    })
-
-    it('400s a non-boolean flag', async () => {
-      const res = await app.request(`${BASE}/reviewer`, jsonReq('PATCH', { enabled: 'no' }))
-      expect(res.status).toBe(400)
-    })
-
-    it('404s an unknown preset', async () => {
-      const res = await app.request(`${BASE}/nope`, jsonReq('PATCH', { enabled: false }))
-      expect(res.status).toBe(404)
-    })
-  })
-
   describe('DELETE /:name', () => {
     beforeEach(async () => {
       await app.request(BASE, jsonReq('POST', { yaml: REVIEWER }))
@@ -446,11 +417,8 @@ describe('preset routes', () => {
       await app.request(`${BASE}/reviewer`, jsonReq('PUT', { yaml: presetYaml('reviewer') }))
       expect(changes).toBe(2)
 
-      await app.request(`${BASE}/reviewer`, jsonReq('PATCH', { enabled: false }))
-      expect(changes).toBe(3)
-
       await app.request(`${BASE}/reviewer`, { method: 'DELETE' })
-      expect(changes).toBe(4)
+      expect(changes).toBe(3)
     })
   })
 })

@@ -32,9 +32,10 @@ an existing hand-named file is repaired in place rather than duplicated.
 record on the active surface is compiled by `compileAgentPreset`
 (`shared/agent-preset.ts`) into a `StoredAgentDefinition`, with the preset-only
 `composition` block stripped.
-A valid disabled preset still compiles: `get` and `list` return it with
-`enabled: false`, and only `getEnabledDefinitions` filters disabled presets (it
-also strips `hooks`). Records outside the compiled surface — broken YAML, an unresolvable
+Presets have no disabled state: a legacy `enabled: false` in YAML is accepted
+and ignored, and `compileAgentPreset` always yields `enabled: true`. `get`,
+`list` and `getEnabledDefinitions` (which strips bookkeeping and hooks)
+therefore include every valid active preset. Records outside the compiled surface — broken YAML, an unresolvable
 `extends`, a duplicate-name loser, a shadowed built-in — are excluded from
 `get` / `list` / `getEnabledDefinitions` and therefore from the native provider,
 its prompt roster and `POST /sessions` validation; the `/api/presets` catalog
@@ -49,8 +50,8 @@ child invalid.
 ### Create-time composition
 
 `POST /sessions` accepts an optional `preset` name. The route re-resolves it via
-`PresetResolver` (enabled check plus composition references validated against
-the live catalog ports), stamps `preset` and `presetRevision` (the SHA-256 of the
+`PresetResolver` (composition references validated against the live catalog
+ports), stamps `preset` and `presetRevision` (the SHA-256 of the
 raw YAML), and fills only the session fields the body left undefined:
 `enabledPlugins`, `enabledMcpServers`, `thinking` and `firstPartyTools` (merged
 preset-first, body per-key second). An explicit `agent` wins over the preset

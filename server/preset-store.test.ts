@@ -108,12 +108,12 @@ describe('PresetStore read path', () => {
     expect(store.get('a')).toBeUndefined()
   })
 
-  it('strips bookkeeping from getEnabledDefinitions and filters disabled', async () => {
+  it('strips bookkeeping from getEnabledDefinitions and ignores legacy enabled:false', async () => {
     const { dir, store } = makeStore()
     writePreset(dir, 'off.yml', `version: 1\nname: off\nenabled: false\ndescription: O\nprompt: P\n`)
     await store.load()
     const defs = store.getEnabledDefinitions()
-    expect(Object.keys(defs)).toEqual(['builtin-review'])
+    expect(Object.keys(defs).sort()).toEqual(['builtin-review', 'off'])
     expect(defs['builtin-review']).not.toHaveProperty('name')
     expect(defs['builtin-review']).not.toHaveProperty('enabled')
   })
@@ -242,7 +242,7 @@ describe('PresetStore write path', () => {
 
     await store.load()
     expect(store.get('legacy')?.description).toBe('Custom')
-    expect(store.get('legacy')?.enabled).toBe(false)
+    expect(store.get('legacy')?.enabled).toBe(true)
   })
 
   it('leaves a built-in intact when a legacy agent has the same name', async () => {
@@ -371,17 +371,6 @@ describe('PresetStore write path', () => {
     expect(store.get('blocked')).toBeUndefined()
   })
 
-  it('toggles enabled and keeps the preset name', async () => {
-    const { store } = makeStore()
-    await store.load()
-    const created = await store.createFromMinimal({ name: 'toggle-me', description: 'T' })
-    await store.setEnabled('toggle-me', false)
-    expect(store.get('toggle-me')?.enabled).toBe(false)
-    expect(store.getPreset('toggle-me')?.doc.name).toBe('toggle-me')
-    expect(readFileSync(created.path!, 'utf8')).toContain('enabled: false')
-    await expect(store.setEnabled('builtin-review', false)).rejects.toThrow()
-  })
-
   it('updates an existing custom file in place instead of creating a second file', async () => {
     const { dir, store } = makeStore()
     writePreset(dir, 'hand-named.yml', `version: 1\nname: hand-named\nenabled: true\ndescription: Old\nprompt: Old prompt\n`)
@@ -415,13 +404,13 @@ describe('PresetStore write path', () => {
 })
 
 describe('PresetStore read surface', () => {
-  it('returns a valid disabled preset from get/list but not from getEnabledDefinitions', async () => {
+  it('treats a legacy enabled:false preset as available everywhere', async () => {
     const { dir, store } = makeStore()
     writePreset(dir, 'off.yml', `version: 1\nname: off\nenabled: false\ndescription: O\nprompt: P\n`)
     await store.load()
-    expect(store.get('off')).toMatchObject({ name: 'off', enabled: false })
+    expect(store.get('off')).toMatchObject({ name: 'off', enabled: true })
     expect(store.list().map((def) => def.name).sort()).toEqual(['builtin-review', 'off'])
-    expect(store.getEnabledDefinitions()).not.toHaveProperty('off')
+    expect(store.getEnabledDefinitions()).toHaveProperty('off')
   })
 
   it('satisfies the native agent read surface', async () => {
