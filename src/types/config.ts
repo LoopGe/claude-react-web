@@ -7,6 +7,7 @@ import { DEFAULT_FONT_SIZE, type FontSizePreset } from '../../shared/font-size'
 import { DEFAULT_ANIMATION_SPEED, type AnimationSpeedPreset } from '../../shared/animation-speed'
 import { DEFAULT_LOCALE_PREFERENCE, isLocalePreference, type LocalePreference } from '../../shared/i18n/locales'
 import type { TranscriptDetailMode } from '../../shared/transcript-detail'
+import type { SandboxMode } from '../../shared/sandbox'
 import { DEFAULT_TRANSCRIPT_DETAIL, isTranscriptDetailMode } from '../../shared/transcript-detail'
 import type { SessionInfo } from '../types'
 
@@ -232,6 +233,8 @@ export interface FullServerConfig extends GlobalPrefs {
   recapModel: string
   maxUploadBytes: number
   maxPastedImageBytes?: number
+  /** Process-sandbox mode; server default workspace-write. */
+  sandbox?: { mode: SandboxMode }
   historyCap: number
   maxGroupPanels: number
   workingStuckMs: number

@@ -791,3 +791,64 @@ describe('native background task acceptance through direct provider handles', ()
     }
   }, 30000)
 })
+
+describe.runIf(process.platform === 'win32')('native background task acceptance: PowerShell', () => {
+  it('backgrounds PowerShell via run_in_background and reports its output', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'native-model-bg-ps-'))
+    dirs.push(dir)
+    const started = join(dir, 'ps-bg.started')
+    const releasePath = join(dir, 'ps-bg.release')
+    const output = 'PS-BG-FINAL-OUTPUT'
+    const quote = (path: string) => `'${path.replaceAll("'", "''")}'`
+    const command = `New-Item -ItemType File -Path ${quote(started)} -Force | Out-Null; `
+      + `while (-not (Test-Path ${quote(releasePath)})) { Start-Sleep -Milliseconds 50 }; `
+      + `Write-Output '${output}'`
+    const fx = await makeFixture(dir)
+    fx.setStream((_req, round) => {
+      if (round === 1) {
+        return toolUseTurn('model-bg-ps', 'PowerShell', { command, run_in_background: true })
+      }
+      if (round === 2) return textTurn('PARENT-AFTER-PS-BG')
+      // The settle's <task-notification> continuation reads the finished run.
+      if (round === 3) return toolUseTurn('read-model-bg-ps', 'TaskOutput', { task_id: 'model-bg-ps' })
+      return textTurn('AFTER-PS-NOTIFICATION')
+    })
+    const id = await createSession(fx, dir, 'model-bg-ps')
+    const { frames, unsubscribe } = collectFrames(fx.sm, id)
+
+    try {
+      await fx.sm.send(id, 'run a PowerShell command in the background')
+      await waitForFile(started)
+      await vi.waitFor(() => expect(fx.requests).toHaveLength(2), { timeout: 5000 })
+      const acknowledgements = toolResultBlocks(frames, 'model-bg-ps')
+      expect(acknowledgements).toHaveLength(1)
+      expect(acknowledgements[0].is_error).toBe(false)
+      expect(toolResultText(acknowledgements[0])).toContain('TaskOutput')
+      expect(liveSession(fx.sm, id).tasks.get('model-bg-ps')).toMatchObject({
+        status: 'running',
+        isBackgrounded: true,
+      })
+      expect(taskNotifications(frames, 'model-bg-ps')).toHaveLength(0)
+
+      await vi.waitFor(() => expect(topLevelResults(frames)).toHaveLength(1), { timeout: 5000 })
+      await writeFile(releasePath, 'release', 'utf8')
+      await vi.waitFor(() => {
+        expect(taskNotifications(frames, 'model-bg-ps')).toHaveLength(1)
+        expect(topLevelResults(frames)).toHaveLength(2)
+      }, { timeout: 10000 })
+      const panel = liveSession(fx.sm, id).tasks.get('model-bg-ps')
+      expect(panel).toMatchObject({ status: 'completed', isBackgrounded: true })
+      expect(panel?.result).toContain(output)
+      const outputResults = toolResultBlocks(frames, 'read-model-bg-ps')
+      expect(outputResults).toHaveLength(1)
+      expect(outputResults[0].is_error).toBe(false)
+      expect(toolResultText(outputResults[0])).toContain(panel!.result!)
+      expectNotificationInjection(fx, frames)
+      expect(topLevelResults(frames)[0].result).toBe('PARENT-AFTER-PS-BG')
+      expect(topLevelResults(frames)[1].result).toBe('AFTER-PS-NOTIFICATION')
+    } finally {
+      await writeFile(releasePath, 'release', 'utf8').catch(() => {})
+      unsubscribe()
+    }
+  }, 30_000)
+})

@@ -13,7 +13,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { __setConfigForTest, config } from '../../config.js'
@@ -314,10 +314,10 @@ async function makeEnv(): Promise<{ project: string; stateDir: string }> {
   return { project, stateDir }
 }
 
-async function makeFixture(stateDir: string): Promise<Fixture> {
+async function makeFixture(stateDir: string, sandbox?: NonNullable<Parameters<typeof makeNativePorts>[0]>['sandbox']): Promise<Fixture> {
   const store = new SessionStore({ stateDir })
   await store.load()
-  const provider = new NativeProvider({ stateDir, ports: makeNativePorts({ stateDir }) })
+  const provider = new NativeProvider({ stateDir, ports: makeNativePorts({ stateDir, ...(sandbox ? { sandbox } : {}) }) })
   const requests: StreamRequest[] = []
   const scripts: CanonicalEvent[][] = []
   ;(provider as unknown as { _testStream: unknown })._testStream = async function* (req: StreamRequest) {
@@ -469,7 +469,7 @@ describe('native P1.6 tools end to end through SessionManager', () => {
       entries: Array<{ name: string; type: string; size?: number }>
       truncated: boolean
     }>(fx.requests[3], 'l1')
-    expect(ls.path).toBe(resolve(project, 'src'))
+    expect(ls.path).toBe(await realpath(resolve(project, 'src')))
     expect(ls.entries).toEqual([
       { name: 'a.ts', type: 'file', size: 1 },
       { name: 'b.md', type: 'file', size: 1 },
@@ -728,5 +728,46 @@ describe('native P1.6 tools end to end through SessionManager', () => {
     // It used to 501 here; now the create succeeds and the key never resurfaces.
     expect((withRemovedKey as unknown as Record<string, unknown>).sandbox).toBeUndefined()
     expect(fx.sm.list().some((s) => s.id === withRemovedKey.id)).toBe(true)
+  })
+})
+describe.runIf(process.platform === 'win32')('PowerShell tool end to end through SessionManager', () => {
+  it('advertises PowerShell and executes a model call through the real loop', async () => {
+    const { project, stateDir } = await makeEnv()
+    const fx = await makeFixture(stateDir)
+    const id = await createAllowedSession(fx, project)
+    const { frames, unsubscribe } = collectFrames(fx.sm, id)
+
+    fx.scripts.push(
+      toolUseTurn('ps-1', 'PowerShell', JSON.stringify({ command: 'Write-Output "ps-e2e"' })),
+      textTurn('done'),
+    )
+    await sendAndWait(fx, id, frames, 'run powershell', 1)
+
+    expect(fx.requests[0].tools.map((t) => t.name)).toContain('PowerShell')
+    const result = toolResultOf(fx.requests[1], 'ps-1')
+    expect(result.text).toContain('ps-e2e')
+    expect(result.text).toContain('[exit code: 0]')
+    expect(result.is_error).toBe(false)
+    expect(JSON.stringify(toolResultBlockOf(frames, 'ps-1'))).toContain('ps-e2e')
+    unsubscribe()
+  }, 30_000)
+})
+
+
+describe('sandbox status projection', () => {
+  it('projects the live sandbox status into SessionInfo and hides it under bypass', async () => {
+    const { project, stateDir } = await makeEnv()
+    const status = { mode: 'workspace-write' as const, backend: 'windows-acl' as const, enforcement: 'partial' as const }
+    const sandbox = {
+      mode: () => 'workspace-write' as const,
+      status: () => status,
+      executionFor: () => undefined,
+      release: async () => {},
+    }
+    const fx = await makeFixture(stateDir, sandbox)
+    const id = await createAllowedSession(fx, project)
+    expect(fx.sm.get(id).sandbox).toEqual(status)
+    const bypassId = await createAllowedSession(fx, project, { permissionMode: 'bypassPermissions' })
+    expect(fx.sm.get(bypassId).sandbox).toBeUndefined()
   })
 })

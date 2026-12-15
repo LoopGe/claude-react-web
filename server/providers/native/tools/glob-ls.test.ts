@@ -1,7 +1,7 @@
 // server/providers/native/tools/glob-ls.test.ts
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ToolInputError } from './types.js'
 import { globTool } from './glob.js'
@@ -160,7 +160,7 @@ describe('lsTool', () => {
     await writeFile(join(dir, 'b.md'), 'x')
 
     const out = parse<LsOutput>((await lsTool.run({}, ctx(dir))).text)
-    expect(out.path).toBe(resolve(dir))
+    expect(out.path).toBe(await realpath(dir))
     expect(out.entries).toEqual([
       { name: 'a.txt', type: 'file', size: 5 },
       { name: 'b.md', type: 'file', size: 1 },
@@ -262,5 +262,24 @@ describe('search roots beyond cwd', () => {
     await mkdir(outside)
     const extraCtx = { ...ctx(cwd), extraRoots: { write: [], read: [extra] } }
     await expect(lsTool.run({ path: outside }, extraCtx)).rejects.toThrow(/escapes/i)
+  })
+})
+
+describe('search root real-path fence', () => {
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+
+  it('rejects a Glob/LS root that is a directory link escaping the cwd', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-glob-fence-'))
+    const cwd = join(dir, 'cwd')
+    const outside = join(dir, 'outside')
+    await mkdir(cwd)
+    await mkdir(outside)
+    await writeFile(join(outside, 'secret.ts'), 'secret\n')
+    await symlink(outside, join(cwd, 'link-out'), linkType)
+
+    await expect(globTool.run({ pattern: '**/*.ts', path: 'link-out' }, ctx(cwd)))
+      .rejects.toThrow(/escapes/i)
+    await expect(lsTool.run({ path: 'link-out' }, ctx(cwd)))
+      .rejects.toThrow(/escapes/i)
   })
 })

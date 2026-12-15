@@ -264,6 +264,14 @@ export const zh = {
   'global.server.panelsTitle': '分组面板上限',
   'global.server.panelsHint': '每个分组最多容纳的会话数。打开分组时会并排展开这么多面板。',
   'global.server.panelsAria': '分组面板上限',
+  'global.server.sandboxGroup': '进程沙箱',
+  'global.server.sandboxDesc':
+    '限制模型发起的 shell 命令的文件写入。Windows：仅 PowerShell 生效，部分强制；Bash 与 Monitor 不受限。Linux：bwrap（回退 Landlock）；macOS：Seatbelt。没有可用后端时 fail-closed。',
+  'global.server.sandboxTitle': '沙箱模式',
+  'global.server.sandboxHint':
+    '默认：工作区写入。关闭则保持现状；工作区写入只允许 shell 命令写会话工作目录、追加目录和平台临时区，越界写入会被拒绝。Windows 的常驻 ACE 可用 "sandbox cleanup" 清理。',
+  'global.server.sandboxOff': '关闭',
+  'global.server.sandboxWorkspace': '工作区写入',
   'global.display.title': '显示默认值',
   'global.display.desc':
     '适用于每个会话的默认值。置顶标题与摘要两行可按会话覆盖（会话设置 → 外观）；流式预览仅是全局个人偏好。转录间距、消息文字密度、字号与动画速度现已移到顶栏的主题菜单。',

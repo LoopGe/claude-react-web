@@ -98,7 +98,7 @@ function pathField(input: unknown, field: string): string | null {
 }
 
 /** Resolve the target against the SESSION cwd — the same base the tool executes
- *  against (`resolveAgainstCwd(ctx.cwd, …)`) and the broker's acceptEdits
+ *  against (`resolveWritableTarget(ctx.cwd, …)`) and the broker's acceptEdits
  *  convention (`isInScopePath` → `resolve(cwd, p)`). `resolve(cwd, raw)` anchors
  *  a relative path at cwd and leaves an absolute path unchanged, so the exemption
  *  judges the path actually written, not one anchored at `process.cwd()`. A

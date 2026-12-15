@@ -9,8 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Process sandbox** — model-initiated shell commands are confined to file writes inside the session working directory, additional directories and the platform temp area: PowerShell via the Windows ACL restricted-token runner (partial enforcement; Bash and Monitor stay unrestricted on Windows), Bash/Monitor via bwrap or the Landlock launcher on Linux, and Seatbelt (`sandbox-exec`) on macOS. A host with no usable backend fails closed (`SANDBOX_UNAVAILABLE`).
 - **Animation speed: Off** — a fourth Theme preset that suppresses decorative motion app-wide (CSS transitions/animations, framer-motion dialogs and popovers, FLIP/reveal/WAAPI) while load-bearing progress indicators keep moving. Honors the OS reduced-motion preference as before; the OS setting still wins.
 - **Hover a message for its timestamp** — hovering a user or assistant card reveals its full date and time in a tooltip. Works on live and disk-restored messages alike; cards without a stamped time (streaming drafts, sending bubbles) show nothing.
+
+### Changed
+
+- **Process sandbox on by default** — `sandbox.mode` now defaults to `workspace-write` on every platform (previously `off`). Turn it off in Global Settings → Server → Process sandbox, or set `sandbox: { "mode": "off" }` in `config.json`. On Windows, remove the standing workspace-repository ACE with `claude-react-web sandbox cleanup <dir>`.
 
 ### Removed
 

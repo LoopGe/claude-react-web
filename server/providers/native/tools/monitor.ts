@@ -27,6 +27,7 @@ import type { TaskNotificationFacts } from '../task-manager.js'
 import { killTree } from './process-output.js'
 import { resolveBashShell } from './shell.js'
 import { ToolInputError, type ToolDef, type ToolOutcome } from './types.js'
+import { sandboxUnavailableText } from '../sandbox-types.js'
 
 const log = createLogger('native-monitor')
 
@@ -68,7 +69,14 @@ export type MonitorInput = {
 
 /** What to watch: a shell command (stdout lines) XOR a WebSocket (text frames). */
 export type MonitorTarget =
-  | { kind: 'command'; command: string; cwd: string }
+  | {
+    kind: 'command'
+    command: string
+    cwd: string
+    /** A pre-confined launch (the tool resolved the sandbox policy). Absent =
+     *  run the raw Git Bash command. */
+    confined?: { argv: readonly string[]; env: NodeJS.ProcessEnv }
+  }
   | { kind: 'ws'; url: string; protocols?: string[] }
 
 /** Transport events handed back to the tool. `onEvent` delivers a stdout chunk
@@ -162,6 +170,7 @@ function validateMonitorInput(input: MonitorInput): void {
 export function createMonitorTool(deps: MonitorToolDeps): ToolDef<MonitorInput> {
   return {
     name: 'Monitor',
+    sandboxed: process.platform !== 'win32',
     description:
       'Watch a shell command\'s stdout lines or a WebSocket\'s text frames and deliver each as a task-notification event. ' +
       'Runs as a background task: the call returns immediately with a task id, events arrive as notifications while you continue, ' +
@@ -200,9 +209,28 @@ export function createMonitorTool(deps: MonitorToolDeps): ToolDef<MonitorInput> 
     validate: validateMonitorInput,
     async run(input, ctx) {
       validateMonitorInput(input)
-      const target: MonitorTarget = input.command !== undefined
-        ? { kind: 'command', command: input.command, cwd: ctx.cwd }
-        : { kind: 'ws', url: input.ws!.url, ...(input.ws!.protocols !== undefined ? { protocols: input.ws!.protocols } : {}) }
+      let target: MonitorTarget
+      if (input.command !== undefined) {
+        let confined: { argv: readonly string[]; env: NodeJS.ProcessEnv } | undefined
+        if (ctx.sandbox) {
+          try {
+            const result = await ctx.sandbox.confine([resolveBashShell(), '-c', input.command])
+            confined = { argv: result.argv, env: result.env }
+          } catch (err) {
+            // Fail closed: no watch starts when the configured sandbox cannot
+            // enforce the policy.
+            return { text: sandboxUnavailableText(err), isError: true }
+          }
+        }
+        target = {
+          kind: 'command',
+          command: input.command,
+          cwd: ctx.cwd,
+          ...(confined ? { confined } : {}),
+        }
+      } else {
+        target = { kind: 'ws', url: input.ws!.url, ...(input.ws!.protocols !== undefined ? { protocols: input.ws!.protocols } : {}) }
+      }
       const { persistent, timeoutMs } = monitorDeadline(input)
       // The loop always anchors a backgroundable call to its tool_use id; the
       // task record keys on it.
@@ -321,9 +349,10 @@ export function createMonitorTool(deps: MonitorToolDeps): ToolDef<MonitorInput> 
 export function createNodeMonitorSpawn(): MonitorSpawnPort {
   return (target, events) => {
     if (target.kind === 'command') {
-      const child = spawn(resolveBashShell(), ['-c', target.command], {
+      const argv = target.confined?.argv ?? [resolveBashShell(), '-c', target.command]
+      const child = spawn(argv[0], argv.slice(1), {
         cwd: target.cwd,
-        env: process.env,
+        env: target.confined?.env ?? process.env,
         stdio: ['ignore', 'pipe', 'ignore'],
         windowsHide: true,
       })

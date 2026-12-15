@@ -62,3 +62,13 @@ if (!existsSync('dist/client/index.html')) {
 }
 
 console.log('✔ Built dist/desktop')
+
+// The Windows ACL runner runs as a separate Node/Electron-as-Node process.
+// It sits next to main.mjs so the provider's bundled `./sandbox-runner.mjs`
+// candidate resolves inside the packaged app (and asar).
+await build({
+  ...shared,
+  entryPoints: ['server/sandbox/windows-acl/runner-entry.ts'],
+  format: 'esm',
+  outfile: 'dist/desktop/sandbox-runner.mjs',
+})

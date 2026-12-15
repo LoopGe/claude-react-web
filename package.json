@@ -155,6 +155,8 @@
     "electron@33.4.11": true
   },
   "optionalDependencies": {
+    "@deepseek-ai/node-addon-system-linux-arm64": "0.1.2",
+    "@deepseek-ai/node-addon-system-linux-x64": "0.1.2",
     "koffi": "3.1.1",
     "node-pty": "1.2.0-beta.15"
   }

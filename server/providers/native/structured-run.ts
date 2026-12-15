@@ -34,6 +34,7 @@ import { defaultFrameContext } from './vocabulary/frame-context.js'
 import { attachStructuredRuntime, STRUCTURED_OUTPUT_GUIDANCE } from './structured.js'
 import type { ToolDef } from './tools/types.js'
 import { bashTool } from './tools/bash.js'
+import { powershellTool } from './tools/powershell.js'
 import { createReadTool } from './tools/read.js'
 import { writeTool } from './tools/write.js'
 import { createEditTool } from './tools/edit.js'
@@ -43,6 +44,7 @@ import { lsTool } from './tools/ls.js'
 import { notebookEditTool } from './tools/notebook-edit.js'
 import { NativeReadState } from './read-state.js'
 import { NativeTaskManager } from './task-manager.js'
+import type { NativeSandboxPort } from './ports.js'
 import { PromptSectionRegistry, IDENTITY_SECTION } from './prompt/sections.js'
 import { wireProtocolFor } from './wire/protocols.js'
 import type { WireStreamSeam } from './wire/protocol.js'
@@ -61,6 +63,8 @@ export interface StructuredRunContext {
   protocol?: ProviderProtocol
   /** Test seam: receives the protocol-prepared wire request. */
   stream?: WireStreamSeam
+  /** Host sandbox port; absent = no process sandbox (unit fixtures). */
+  sandbox?: NativeSandboxPort
 }
 
 function abortedResult(): StructuredRunResult {
@@ -120,6 +124,9 @@ export async function runStructuredOnce(
     else signal.addEventListener('abort', onAbort, { once: true })
   }
   const mode = req.permissionMode ?? 'default'
+  const runId = randomUUID()
+  // bypassPermissions maps to no sandbox (the same rule the session uses).
+  const sandboxPort = mode === 'bypassPermissions' ? undefined : ctx.sandbox
   try {
     if (controller.signal.aborted) return abortedResult()
     // An unsupported schema throws here (a caller/wiring error no corrected
@@ -132,6 +139,7 @@ export async function runStructuredOnce(
     // AskUserQuestion (headless has no answerer), no network tools.
     const baseTools: ToolDef[] = [
       bashTool,
+      ...(process.platform === 'win32' ? [powershellTool] : []),
       createReadTool(readState),
       writeTool,
       createEditTool(readState),
@@ -185,6 +193,11 @@ export async function runStructuredOnce(
         // drops the settle injection (no live task channel, no durable log).
         tasks: new NativeTaskManager(() => { /* no live task channel */ }),
         cwd: ctx.cwd,
+        sandbox: ({ cwd, extraRoots }) => sandboxPort?.executionFor({
+          sessionId: runId,
+          cwd,
+          ...(extraRoots ? { writableRoots: extraRoots.write } : {}),
+        }),
         requestPermission: async (toolName, input, _toolUseId, callSignal, readOnlyHint) => {
           if (callSignal.aborted) return { allowed: false, input, message: 'aborted' }
           // Terminal guard: a captured value closes the run, so every further
@@ -256,5 +269,8 @@ export async function runStructuredOnce(
   } finally {
     signal?.removeEventListener('abort', onAbort)
     controller.abort()
+    try {
+      await sandboxPort?.release(runId)
+    } catch { /* best-effort temp cleanup */ }
   }
 }

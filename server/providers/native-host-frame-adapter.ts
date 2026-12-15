@@ -1050,6 +1050,9 @@ export function wrapNativeCore(
       }
     }
   }
+  if (core.getSandboxStatus) {
+    handle.getSandboxStatus = (): ReturnType<NonNullable<typeof core.getSandboxStatus>> => core.getSandboxStatus!()
+  }
   if (core.getResetBaseSettings) {
     handle.getResetBaseSettings = (): ProviderResetBaseSettings => {
       const base: NativeResetBaseSettings = core.getResetBaseSettings!()

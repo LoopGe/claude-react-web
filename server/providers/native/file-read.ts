@@ -1,7 +1,8 @@
 // server/providers/native/file-read.ts
 import { createReadStream, read as fsRead, type BigIntStats } from 'node:fs'
 import { open, realpath, stat, type FileHandle } from 'node:fs/promises'
-import { isAbsolute, resolve, sep } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
+import { isPathInside } from './path-fence.js'
 import type { FileReadResult } from '../../../shared/read-file.js'
 
 export const DEFAULT_READ_MAX_BYTES = 1_048_576
@@ -55,14 +56,6 @@ function mapUnavailable(err: unknown, path: string): never {
   throw err
 }
 
-function inside(root: string, path: string): boolean {
-  const normalize = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value
-  const normalizedRoot = normalize(root)
-  const normalizedPath = normalize(path)
-  const rootPrefix = normalizedRoot.endsWith(sep) ? normalizedRoot : normalizedRoot + sep
-  return normalizedPath === normalizedRoot || normalizedPath.startsWith(rootPrefix)
-}
-
 function identityOf(info: BigIntStats): NativeFileIdentity {
   return {
     dev: info.dev,
@@ -102,7 +95,7 @@ export async function resolveNativeReadTarget(cwd: string, path: string, extraRo
   // double-check below. An extra root that does not contain the target (and may
   // not even exist on disk — a lexical-only resolve, or a memory dir removed
   // externally) is irrelevant to this read and must never fail it.
-  const candidates = roots.filter((candidate) => inside(candidate, absolutePath))
+  const candidates = roots.filter((candidate) => isPathInside(candidate, absolutePath))
   if (candidates.length === 0) {
     throw new NativeFileUnavailableError(`path escapes the session working directory: ${path}`)
   }
@@ -118,7 +111,7 @@ export async function resolveNativeReadTarget(cwd: string, path: string, extraRo
   } catch (err) {
     mapUnavailable(err, path)
   }
-  if (!realRoots.some((candidate) => inside(candidate, realPath))) throw unavailable(path)
+  if (!realRoots.some((candidate) => isPathInside(candidate, realPath))) throw unavailable(path)
   const info = await statTarget(realPath)
   if (!info.isFile()) throw unavailable(path)
   return { requestedPath: path, absolutePath, realPath, identity: identityOf(info) }

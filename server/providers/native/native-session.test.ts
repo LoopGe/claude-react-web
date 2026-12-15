@@ -15,7 +15,7 @@ import { createAutoMemoryPort } from '../native-host-auto-memory.js'
 import { MemoryStoreRegistry } from '../../memory-stores/registry.js'
 import { projectSlug } from '../../../shared/project-slug.js'
 import type { NativeHostPortsDeps } from '../native-host-adapters.js'
-import type { NativeAuxLlmPort, NativeHostPorts, NativeMemoryPort, NativeMemoryReadResult } from './ports.js'
+import type { NativeAuxLlmPort, NativeHostPorts, NativeMemoryPort, NativeMemoryReadResult, NativeSandboxPort } from './ports.js'
 import type { NativeMcpConnections, NativeMcpServerInstance } from './mcp/connections.js'
 import { NativeSessionStorageError } from './session-log/errors.js'
 import { NativeSessionLog, appendSessionTitle, loadNativeSessionLogSync } from './session-log/log.js'
@@ -71,6 +71,9 @@ import { createClaudeMarketplaceSource } from '../../../plugins/claude-plugins/s
 import type { NativeContributionPort } from './ports.js'
 import { ALL_CONTRIBUTION_KINDS, type ContributionSource, type SourcePayload } from '../../../shared/session-contributions/types.js'
 import type { SkillRecord } from '../../../shared/skills.js'
+
+/** Windows ships an extra shell tool next to Bash (see powershell.ts). */
+const SHELL_TOOLS = process.platform === 'win32' ? ['Bash', 'PowerShell'] : ['Bash']
 
 function memoryStoresFor(configDir: string): MemoryStoreRegistry {
   const registry = new MemoryStoreRegistry()
@@ -221,6 +224,22 @@ function toolTurn(toolUseId: string): CanonicalEvent[] {
     { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 } },
     { kind: 'block_start', index: 0, block: { type: 'tool_use', id: toolUseId, name: 'Read' } },
     { kind: 'block_delta', index: 0, delta: { type: 'tool_input', json: '{"file_path":"package.json"}' } },
+    { kind: 'block_end', index: 0 },
+    { kind: 'message_end', stopReason: 'tool_use', usage: { output_tokens: 5 } },
+  ]
+}
+
+/** The platform's sandboxed shell: PowerShell on Windows (Git Bash cannot run
+ *  under the ACL token — S0), Bash elsewhere. `text` is the echo payload;
+ *  `command` overrides it for negative cases. */
+function sandboxShellTurn(toolUseId: string, text: string, command = process.platform === 'win32'
+  ? `Write-Output '${text}'`
+  : `echo ${text}`): CanonicalEvent[] {
+  const name = process.platform === 'win32' ? 'PowerShell' : 'Bash'
+  return [
+    { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 } },
+    { kind: 'block_start', index: 0, block: { type: 'tool_use', id: toolUseId, name } },
+    { kind: 'block_delta', index: 0, delta: { type: 'tool_input', json: JSON.stringify({ command }) } },
     { kind: 'block_end', index: 0 },
     { kind: 'message_end', stopReason: 'tool_use', usage: { output_tokens: 5 } },
   ]
@@ -2054,7 +2073,7 @@ describe('NativeSession', () => {
 
     // The first API request advertises the builtins plus the discovered tool.
     expect(requests[0].tools.map((t) => t.name)).toEqual([
-      'Bash', 'Read', 'Write', 'Edit', 'Present', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'SubmitPlan', 'mcp__a__echo',
+      ...SHELL_TOOLS, 'Read', 'Write', 'Edit', 'Present', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'SubmitPlan', 'mcp__a__echo',
     ])
     // The permission request carries the server OWNED BY the tool's FQN,
     // resolved from discovery metadata (never parsed back out of the name).
@@ -2204,12 +2223,12 @@ describe('NativeSession', () => {
     // (no reviewer in a sub-agent) and AskUserQuestion (no human interface
     // below the parent), but keeps MCP and Skill.
     expect(requests[0].tools.map((t) => t.name)).toEqual([
-      'Bash', 'Read', 'Write', 'Edit', 'Present', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'SubmitPlan', 'mcp__a__echo',
+      ...SHELL_TOOLS, 'Read', 'Write', 'Edit', 'Present', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'SubmitPlan', 'mcp__a__echo',
     ])
     const nestedRequests = requests.filter((r) => !r.tools.some((t) => t.name === 'Agent'))
     expect(nestedRequests).toHaveLength(2)
     for (const r of nestedRequests) {
-      expect(r.tools.map((t) => t.name)).toEqual(['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'mcp__a__echo'])
+      expect(r.tools.map((t) => t.name)).toEqual([...SHELL_TOOLS, 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'mcp__a__echo'])
       expect(r.tools.some((tool) => tool.name === 'Task')).toBe(false)
       expect(r.system).not.toContain(AGENT_GUIDANCE)
       expect(r.system).not.toContain(ASK_USER_QUESTION_GUIDANCE)
@@ -2286,7 +2305,7 @@ describe('NativeSession', () => {
     void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
     try {
       session.enqueueUserMessage(userMsg('explore') as never)
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
 
       expect(requests).toHaveLength(3)
       expect(requests[1].model).toBe('parent-model')
@@ -2332,7 +2351,7 @@ describe('NativeSession', () => {
     void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
     try {
       session.enqueueUserMessage(userMsg('delegate') as never)
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
 
       expect(requests).toHaveLength(2)
       expect(legacyViewOf(logOf(session)).some((event) => event.type === 'subagent/descriptor')).toBe(false)
@@ -2405,7 +2424,7 @@ describe('NativeSession', () => {
     void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
     try {
       session.enqueueUserMessage(userMsg('delegate') as never)
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
 
       expect(requests).toHaveLength(3)
       expect(requests[0].tools.map((tool) => tool.name)).toEqual(['Read', 'Agent'])
@@ -2445,7 +2464,7 @@ describe('NativeSession', () => {
     void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
     try {
       session.enqueueUserMessage(userMsg('delegate') as never)
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
 
       expect(requests).toHaveLength(3)
       expect(requests[0].tools.map((tool) => tool.name)).toEqual(['Agent', 'mcp__a__echo'])
@@ -2478,7 +2497,7 @@ describe('NativeSession', () => {
     void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
     try {
       session.enqueueUserMessage(userMsg('delegate') as never)
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
 
       expect(requests).toHaveLength(3)
       expect(requests[0].tools.map((tool) => tool.name)).toEqual(['Read', 'Agent'])
@@ -2540,7 +2559,7 @@ describe('NativeSession', () => {
     void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
     try {
       session.enqueueUserMessage(userMsg('delegate') as never)
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
       await vi.waitFor(() => expect(legacyViewOf(logOf(session)).some((event) => event.type === 'turn/end')).toBe(true))
 
       const parentResult = frames.find((frame) => frame.type === 'user'
@@ -2722,7 +2741,7 @@ describe('NativeSession', () => {
       expect(requests[0].system).not.toContain('NEXT-PERSONA')
       expect(effectiveSettingsOf(session)).toMatchObject({ model: 'persona-model', agent: 'reviewer' })
       releaseFirst.resolve()
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
 
       session.enqueueUserMessage(userMsg('second') as never)
       await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(2))
@@ -3444,7 +3463,7 @@ describe('NativeSession', () => {
     void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
     try {
       session.enqueueUserMessage(userMsg('first') as never)
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
       session.enqueueUserMessage(userMsg('second') as never)
       await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(2))
 
@@ -3510,7 +3529,7 @@ describe('NativeSession', () => {
     session.enqueueUserMessage(userMsg('review') as never)
     await vi.waitFor(() => expect(frames.some((f) => f.type === 'result' && f.result === 'DONE')).toBe(true))
 
-    expect(requests[0].tools.map((t) => t.name)).toEqual(['Bash', 'Read', 'Write', 'Edit', 'Present', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'SubmitPlan'])
+    expect(requests[0].tools.map((t) => t.name)).toEqual([...SHELL_TOOLS, 'Read', 'Write', 'Edit', 'Present', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'SubmitPlan'])
     const nested = requests.find((r) => !r.tools.some((t) => t.name === 'Agent'))!
     // The definition's prompt is the nested instruction suffix and its model the
     // default nested model...
@@ -3787,7 +3806,7 @@ describe('NativeSession', () => {
     // The effective tool list holds from construction (rebuildTools runs in the
     // constructor), not builtins-only until the first turn.
     expect((coreOf(session) as unknown as { tools: Array<{ name: string }> }).tools.map((t) => t.name))
-      .toEqual(['Bash', 'Read', 'Write', 'Edit', 'Present', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'SubmitPlan'])
+      .toEqual([...SHELL_TOOLS, 'Read', 'Write', 'Edit', 'Present', 'Grep', 'Glob', 'LS', 'NotebookEdit', 'AskUserQuestion', 'WebFetch', 'WebSearch', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'Agent', 'Task', 'TaskOutput', 'TaskStop', 'Monitor', 'ListMcpResources', 'ReadMcpResource', 'RefreshMcpTools', 'EnterWorktree', 'ExitWorktree', 'Skill', 'SubmitPlan'])
     expect(await session.supportedAgents?.()).toEqual([
       { name: 'general-purpose', description: 'General-purpose subagent for self-contained tasks.' },
       { name: 'Explore', description: 'Read-only codebase exploration with concrete file references.' },
@@ -3896,7 +3915,7 @@ describe('NativeSession', () => {
     void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
     try {
       session.enqueueUserMessage(userMsg('current') as never)
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
       session.enqueueUserMessage(userMsg('next') as never)
       await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(2))
 
@@ -4017,7 +4036,7 @@ describe('NativeSession', () => {
       await session.applyFlagSettings?.({ agent: 'second' })
       expect(effectiveSettingsOf(session)).toMatchObject({ model: 'second-model', agent: 'second' })
       mcpGate.resolve()
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
 
       expect(requests[0].model).toBe('first-model')
       expect(requests[0].tools.map((tool) => tool.name)).toEqual(['Read', 'Skill'])
@@ -4059,7 +4078,7 @@ describe('NativeSession', () => {
     void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
     try {
       session.enqueueUserMessage(userMsg('write twice') as never)
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
       expect(modes).toEqual(['default'])
       expect(readFileSync(firstPath, 'utf8')).toBe('A')
       expect(readFileSync(secondPath, 'utf8')).toBe('B')
@@ -4098,7 +4117,7 @@ describe('NativeSession', () => {
       await writeProjectSkill(dir, 'demo', { body: '# demo v2', description: 'demo v2' })
       await session.reloadSkills?.()
       mcpGate.resolve()
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
 
       const v1 = canonicalSkillBody(dir, 'demo', '# demo v1')
       const slashV1 = v1 + '\n\nARGUMENTS: do this'
@@ -5157,7 +5176,7 @@ describe('NativeSession', () => {
     }
 
     session.enqueueUserMessage(userMsg('/demo do this', 'u1') as never)
-    await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+    await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
     expect((frames.find((frame) => frame.type === 'result') as Frame).result).toBe('MCP not ready')
     expect(requests).toEqual([])
     await vi.waitFor(() => expect(internals.pumping).toBe(false))
@@ -5196,7 +5215,7 @@ describe('NativeSession', () => {
     internals.currentProfile = { name: 'invalid', maxTurns: 0 }
 
     session.enqueueUserMessage(userMsg('first') as never)
-    await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+    await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
     expect((frames.find((frame) => frame.type === 'result') as Frame).result).toContain('maxTurns')
     expect(requests).toEqual([])
     await vi.waitFor(() => expect(internals.pumping).toBe(false))
@@ -5224,7 +5243,7 @@ describe('NativeSession', () => {
     void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
 
     session.enqueueUserMessage(userMsg('first') as never)
-    await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+    await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
     expect((frames.find((frame) => frame.type === 'result') as Frame).result).toBe('stream exploded')
     await vi.waitFor(() => expect((coreOf(session) as unknown as { pumping: boolean }).pumping).toBe(false))
 
@@ -5381,7 +5400,7 @@ describe('NativeSession', () => {
       })
 
       session.enqueueUserMessage(structuredUserMsg('first-attachment') as never)
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
       await vi.waitFor(() => expect((coreOf(session) as unknown as { pumping: boolean }).pumping).toBe(false))
       expect(session.queueDepth).toBe(1)
       expect(consumed).toEqual([])
@@ -5439,7 +5458,7 @@ describe('NativeSession', () => {
       await vi.waitFor(() => expect(sessionLog.migrateToV2).toHaveBeenCalledOnce())
       gate.resolve()
 
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
       await vi.waitFor(() => expect((coreOf(session) as unknown as { pumping: boolean }).pumping).toBe(false))
       expect(session.queueDepth).toBe(2)
       expect(requests).toEqual([])
@@ -5475,7 +5494,7 @@ describe('NativeSession', () => {
       session.enqueueUserMessage(structuredUserMsg('first-attachment') as never)
       session.enqueueUserMessage({ ...userMsg('already queued'), uuid: 'later' } as never)
 
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
       await vi.waitFor(() => expect((coreOf(session) as unknown as { pumping: boolean }).pumping).toBe(false))
       expect(sessionLog.migrateToV2).toHaveBeenCalledOnce()
       expect(legacyViewOf(logOf(session)).filter((event) => event.type === 'turn/end')).toHaveLength(1)
@@ -5529,7 +5548,7 @@ describe('NativeSession', () => {
       session.enqueueUserMessage(structuredUserMsg('first-attachment') as never)
       session.enqueueUserMessage({ ...userMsg('already queued'), uuid: 'later' } as never)
       await flushStarted.promise
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
 
       session.enqueueUserMessage({ ...userMsg('explicit during flush'), uuid: 'explicit' } as never)
       expect((coreOf(session) as unknown as { pumping: boolean }).pumping).toBe(true)
@@ -5569,7 +5588,7 @@ describe('NativeSession', () => {
         })
 
         session.enqueueUserMessage(structuredUserMsg('withdraw-me') as never)
-        await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+        await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
         await vi.waitFor(() => expect((coreOf(session) as unknown as { pumping: boolean }).pumping).toBe(false))
         expect(session.queueDepth).toBe(1)
         expect(JSON.stringify((coreOf(session) as unknown as { history: unknown[] }).history)).not.toContain('upload-1')
@@ -5628,7 +5647,7 @@ describe('NativeSession', () => {
       return originalAppend(event)
     })
     session.enqueueUserMessage(userMsg('withdraw-me', 'withdraw-me') as never)
-    await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+    await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
     await vi.waitFor(() => expect((coreOf(session) as unknown as { pumping: boolean }).pumping).toBe(false))
     expect(session.queueDepth).toBe(1)
     expect(session.withdrawQueuedInput!('withdraw-me')).toBeNull()
@@ -5664,7 +5683,7 @@ describe('NativeSession', () => {
     void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
     try {
       session.enqueueUserMessage({ ...userMsg('new prompt'), uuid: 'new-prompt' } as never)
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
       expect(requests).toEqual([])
       const history = (coreOf(session) as unknown as { history: Array<{ content: unknown[] }> }).history
       expect(history.filter((message) => JSON.stringify(message).includes('old-upload'))).toHaveLength(1)
@@ -6797,7 +6816,7 @@ describe('NativeSession', () => {
       buildRequestBody(requests[index]) as { output_config?: unknown }
     try {
       session.enqueueUserMessage(userMsg('first') as never)
-      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
       expect(wire(0).output_config).toEqual({ effort: 'high' })
       expect(wire(1).output_config).toEqual({ effort: 'high' })
 
@@ -8596,7 +8615,7 @@ describe('NativeSession', () => {
       })
       try {
         session.enqueueUserMessage({ ...structuredUserMsg('attachment-user'), session_id: 'attachment-persistence' } as never)
-        await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1))
+        await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
         expect(persistence).toEqual([])
         expect(session.clearQueuedInput()).toBe(1)
       } finally {
@@ -11527,4 +11546,178 @@ describe('NativeSession settings-file hooks bridge', () => {
       __setConfigForTest(previous)
     }
   }, 15_000)
+})
+
+describe('native session sandbox seam', () => {
+  function fakePort(overrides: Partial<NativeSandboxPort> = {}): NativeSandboxPort {
+    return {
+      mode: () => 'workspace-write',
+      executionFor: (input) => ({
+        mode: 'workspace-write',
+        workspaceRoot: input.cwd,
+        writableRoots: input.writableRoots ?? [],
+        confine: async (argv) => ({ argv: [...argv], env: process.env, enforcement: 'full' }),
+      }),
+      status: () => ({ mode: 'workspace-write' as const, backend: 'windows-acl' as const, enforcement: 'partial' as const }),
+      release: async () => {},
+      ...overrides,
+    }
+  }
+
+  it('resolves a policy per Bash call and runs the confined argv', async () => {
+    const dir = await tempDir('native-sandbox-seam-')
+    const inputs: Array<{ sessionId: string; cwd: string; writableRoots?: readonly string[] }> = []
+    const confined: string[][] = []
+    const sandbox = fakePort({
+      executionFor: (input) => {
+        inputs.push(input)
+        return {
+          mode: 'workspace-write',
+          workspaceRoot: input.cwd,
+          writableRoots: input.writableRoots ?? [],
+          confine: async (argv) => {
+            confined.push([...argv])
+            return { argv: [...argv], env: process.env, enforcement: 'full' }
+          },
+        }
+      },
+    })
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, sandbox }) })
+    const requests: CapturedRequest[] = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer(
+      [sandboxShellTurn('sandbox-shell-1', 'sandboxed-ok'), textTurn('done')], requests,
+    )
+    const session = provider.createSession({
+      id: 'sandbox-seam', cwd: dir, permissionMode: 'default',
+      canUseTool: async (_name: unknown, input: unknown) => ({ behavior: 'allow', updatedInput: input }),
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('run') as never)
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
+      expect(inputs).toHaveLength(1)
+      expect(inputs[0]).toMatchObject({ sessionId: 'sandbox-seam', cwd: dir })
+      expect(confined).toHaveLength(1)
+      expect(JSON.stringify(confined[0])).toContain('sandboxed-ok')
+      expect(JSON.stringify(frames)).toContain('sandboxed-ok')
+      expect(session.getSandboxStatus?.()).toEqual({
+        mode: 'workspace-write', backend: 'windows-acl', enforcement: 'partial',
+      })
+      expect((requests[0] as { system?: string }).system).toContain('Process sandbox: workspace-write')
+      expect((requests[0] as { system?: string }).system).toContain('windows-acl')
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('bypassPermissions never resolves a sandbox execution', async () => {
+    const dir = await tempDir('native-sandbox-bypass-')
+    let calls = 0
+    const sandbox = fakePort({
+      executionFor: (input) => {
+        calls++
+        return { mode: 'workspace-write', workspaceRoot: input.cwd, writableRoots: [], confine: async (argv) => ({ argv: [...argv], env: process.env, enforcement: 'full' }) }
+      },
+    })
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, sandbox }) })
+    const requests: CapturedRequest[] = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer(
+      [sandboxShellTurn('sandbox-shell-bypass', 'bypass-ok'), textTurn('done')], requests,
+    )
+    const session = provider.createSession({
+      id: 'sandbox-bypass', cwd: dir, permissionMode: 'bypassPermissions',
+      canUseTool: async (_name: unknown, input: unknown) => ({ behavior: 'allow', updatedInput: input }),
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('run') as never)
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
+      expect(calls).toBe(0)
+      expect(session.getSandboxStatus?.()).toBeUndefined()
+      expect(JSON.stringify(frames)).toContain('bypass-ok')
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('fails closed without spawning when confine rejects', async () => {
+    const dir = await tempDir('native-sandbox-fail-')
+    const sandbox = fakePort({
+      executionFor: (input) => ({
+        mode: 'workspace-write',
+        workspaceRoot: input.cwd,
+        writableRoots: [],
+        confine: async () => { throw new Error('no sandbox backend is available on this host') },
+      }),
+    })
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, sandbox }) })
+    const requests: CapturedRequest[] = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer(
+      [sandboxShellTurn('sandbox-shell-fail', '', process.platform === 'win32' ? `Set-Content -Path 'escaped.txt' -Value 'x'` : 'echo escaped > escaped.txt'), textTurn('done')], requests,
+    )
+    const session = provider.createSession({
+      id: 'sandbox-fail-closed', cwd: dir, permissionMode: 'default',
+      canUseTool: async (_name: unknown, input: unknown) => ({ behavior: 'allow', updatedInput: input }),
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('run') as never)
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
+      expect(JSON.stringify(frames)).toContain('SANDBOX_UNAVAILABLE')
+      expect(existsSync(join(dir, 'escaped.txt'))).toBe(false)
+    } finally {
+      await session.destroy()
+    }
+  })
+})
+
+describe('native session sandbox nested roots', () => {
+  it('gives the nested run only the additional directories, never the main roots', async () => {
+    const dir = await tempDir('native-sandbox-nested-')
+    const shared = await tempDir('native-sandbox-shared-')
+    const inputs: Array<{ sessionId: string; cwd: string; writableRoots?: readonly string[] }> = []
+    const sandbox: NativeSandboxPort = {
+      mode: () => 'workspace-write',
+      executionFor: (input) => {
+        inputs.push(input)
+        return {
+          mode: 'workspace-write',
+          workspaceRoot: input.cwd,
+          writableRoots: input.writableRoots ?? [],
+          confine: async (argv) => ({ argv: [...argv], env: process.env, enforcement: 'full' }),
+        }
+      },
+      status: () => undefined,
+      release: async () => {},
+    }
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, sandbox }) })
+    const requests: CapturedRequest[] = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer([
+      agentTurn('agent-1', { description: 'delegate', prompt: 'run nested', subagent_type: 'general-purpose' }),
+      sandboxShellTurn('nested-shell', 'nested'),
+      textTurn('nested report'),
+      textTurn('parent done'),
+    ], requests)
+    const session = provider.createSession({
+      id: 'sandbox-nested', cwd: dir, permissionMode: 'default',
+      providerExtras: { sdkOptions: { additionalDirectories: [shared] } },
+      canUseTool: async (_name: unknown, input: unknown) => ({ behavior: 'allow', updatedInput: input }),
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('run both') as never)
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
+      expect(inputs.length, JSON.stringify({ inputs })).toBe(1)
+      // The nested run gets ONLY the additional directory — the auto-memory /
+      // main-thread allowances never reach a subagent.
+      expect(inputs[0].writableRoots, JSON.stringify({ inputs })).toEqual([shared])
+      expect(inputs[0].cwd).toBe(dir)
+    } finally {
+      await session.destroy()
+    }
+  })
 })

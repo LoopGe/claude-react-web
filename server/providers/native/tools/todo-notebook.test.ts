@@ -1,5 +1,5 @@
 // server/providers/native/tools/todo-notebook.test.ts
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -167,5 +167,26 @@ describe('notebookEditTool', () => {
     )).text)
     expect(out.cell_type).toBe('raw')
     expect(cellSource((await readNotebook(cwd)).cells[0])).toBe('updated')
+  })
+})
+
+describe('notebookEditTool real-path fence', () => {
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+
+  it('rejects a notebook behind a directory link that escapes the cwd', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-notebook-fence-'))
+    const cwd = join(dir, 'cwd')
+    const outside = join(dir, 'outside')
+    await mkdir(cwd)
+    await mkdir(outside)
+    const original = JSON.stringify(notebook(CELLS), null, 1)
+    await writeFile(join(outside, 'nb.ipynb'), original, 'utf-8')
+    await symlink(outside, join(cwd, 'link-out'), linkType)
+
+    await expect(notebookEditTool.run(
+      { notebook_path: 'link-out/nb.ipynb', cell_id: 'cell-a', new_source: 'escaped' },
+      ctx(cwd),
+    )).rejects.toThrow(/escapes/i)
+    expect(await readFile(join(outside, 'nb.ipynb'), 'utf-8')).toBe(original)
   })
 })

@@ -1,6 +1,7 @@
 // server/providers/native/tools/bash.test.ts
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -208,5 +209,46 @@ describe('Bash input validation through the real loop', () => {
     expect(injected).toHaveLength(0)
     await expect(manager.output('bash-1', {}))
       .resolves.toMatchObject({ text: expect.stringContaining('Unknown'), isError: true })
+  })
+})
+
+describe('bashTool sandbox seam', () => {
+  const sandbox = (confine: (argv: readonly string[]) => Promise<{ argv: string[]; env: NodeJS.ProcessEnv; enforcement: 'full' | 'partial' }>) => ({
+    mode: 'workspace-write' as const,
+    workspaceRoot: process.cwd(),
+    writableRoots: [],
+    confine,
+  })
+
+  it('runs the argv returned by the sandbox', async () => {
+    const confine = vi.fn(async (argv: readonly string[]) => ({ argv: [...argv], env: process.env, enforcement: 'full' as const }))
+    const res = await bashTool.run(
+      { command: 'echo sandboxed' },
+      { ...ctx(process.cwd()), sandbox: sandbox(confine) },
+    )
+    expect(res.text).toContain('sandboxed')
+    expect(res.text).toContain('[exit code: 0]')
+    expect(confine).toHaveBeenCalledTimes(1)
+    expect(confine.mock.calls[0][0].slice(1)).toEqual(['-c', 'echo sandboxed'])
+  })
+
+  it('fails closed before spawning when the backend is unavailable', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'bash-sandbox-'))
+    try {
+      const marker = join(dir, 'escaped.txt')
+      const confine = vi.fn(async () => {
+        throw new Error('no sandbox backend is available on this host')
+      })
+      const res = await bashTool.run(
+        { command: `echo escaped > "${marker}"` },
+        { ...ctx(dir), sandbox: sandbox(confine) },
+      )
+      expect(res.isError).toBe(true)
+      expect(res.text).toContain('SANDBOX_UNAVAILABLE')
+      expect(res.text).toContain('no sandbox backend')
+      expect(existsSync(marker)).toBe(false)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

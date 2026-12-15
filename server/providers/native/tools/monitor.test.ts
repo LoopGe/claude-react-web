@@ -465,3 +465,53 @@ describe('Monitor input validation through the real loop', () => {
       .resolves.toMatchObject({ text: expect.stringContaining('Unknown'), isError: true })
   })
 })
+
+describe('Monitor sandbox seam', () => {
+  const sandbox = (confine: (argv: readonly string[]) => Promise<{ argv: string[]; env: NodeJS.ProcessEnv; enforcement: 'full' | 'partial' }>) => ({
+    mode: 'workspace-write' as const,
+    workspaceRoot: '/work',
+    writableRoots: [],
+    confine,
+  })
+
+  it('passes a confined launch to the spawn port', async () => {
+    const { port, calls } = stubSpawn()
+    const tool = createMonitorTool({ inject: () => {}, spawn: port })
+    const confine = vi.fn(async (argv: readonly string[]) => ({
+      argv: ['confined', ...argv],
+      env: { ...process.env, TMP: '/tmp/private' },
+      enforcement: 'full' as const,
+    }))
+    const running = tool.run(
+      { description: 'watch', command: 'echo hi' },
+      { ...ctx('tu-mon-sandbox'), sandbox: sandbox(confine) },
+    )
+    await vi.waitFor(() => expect(calls).toHaveLength(1))
+    expect(confine).toHaveBeenCalledTimes(1)
+    expect(confine.mock.calls[0][0].slice(1)).toEqual(['-c', 'echo hi'])
+    expect(calls[0].target).toMatchObject({
+      kind: 'command',
+      confined: {
+        argv: ['confined', expect.any(String), '-c', 'echo hi'],
+        env: { TMP: '/tmp/private' },
+      },
+    })
+    calls[0].events.onEnd({ code: 0 })
+    await expect(running).resolves.toMatchObject({ isError: false })
+  })
+
+  it('fails closed without spawning when the backend is unavailable', async () => {
+    const { port, calls } = stubSpawn()
+    const tool = createMonitorTool({ inject: () => {}, spawn: port })
+    const confine = vi.fn(async () => {
+      throw new Error('no sandbox backend is available on this host')
+    })
+    const res = await tool.run(
+      { description: 'watch', command: 'echo hi' },
+      { ...ctx('tu-mon-sandbox-fail'), sandbox: sandbox(confine) },
+    )
+    expect(res.isError).toBe(true)
+    expect(res.text).toContain('SANDBOX_UNAVAILABLE')
+    expect(calls).toHaveLength(0)
+  })
+})

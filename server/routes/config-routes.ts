@@ -272,6 +272,7 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
       activeProfileId: serverConfig.activeProfileId,
       maxUploadBytes: serverConfig.maxUploadBytes,
       maxPastedImageBytes: MAX_PASTED_IMAGE_BYTES,
+      sandbox: serverConfig.sandbox,
       historyCap: serverConfig.historyCap,
       maxGroupPanels: serverConfig.maxGroupPanels,
       workingStuckMs: serverConfig.workingStuckMs,

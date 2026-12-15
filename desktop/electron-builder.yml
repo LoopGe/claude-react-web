@@ -17,10 +17,12 @@ directories:
   buildResources: desktop/build
 
 # The main process is a self-contained esbuild bundle; only the native addons
-# (koffi, node-pty) stay external and are shipped intact below.
+# (koffi, node-pty) and the Linux Landlock launcher package stay external
+# and are shipped intact below.
 files:
   - dist/desktop/main.mjs
   - dist/desktop/preload.cjs
+  - dist/desktop/sandbox-runner.mjs
   - dist/plugins/**
   - dist/client/**
   - package.json
@@ -61,6 +63,9 @@ asarUnpack:
   - node_modules/koffi/**
   - node_modules/@koromix/**
   - node_modules/node-pty/**
+  # Linux Landlock launcher (S6 POSIX sandbox): the prebuilt executable must be
+  # spawnable from the real filesystem, not from inside app.asar.
+  - node_modules/@deepseek-ai/node-addon-system-linux-*/**
   - dist/plugins/**
 
 # Skip @electron/rebuild's native source rebuild. Both native deps are N-API

@@ -27,6 +27,7 @@ import type { WireStreamRequest } from './wire/protocol.js'
 import type { FrameContext } from './vocabulary/frame-context.js'
 import type { NativeTaskManager } from './task-manager.js'
 import type { ToolDef, ToolOutcome } from './tools/types.js'
+import type { NativeSandboxExecution } from './sandbox-types.js'
 import type { HookDecision, HookEvent } from './hooks/types.js'
 import type { HookDispatchContext } from './hooks/engine.js'
 import { isPlainObject } from '../../../shared/type-guards.js'
@@ -98,6 +99,10 @@ export interface LoopDeps {
    *  runners that own their own ToolContext. Returns undefined when there is
    *  no root beyond cwd (the closed sandbox). */
   extraRoots?: () => { write: readonly string[]; read: readonly string[] } | undefined
+  /** Per-call process-sandbox execution. The runner hands the SAME live cwd
+   *  and roots the ToolContext receives, so a nested run gets its narrower
+   *  roots. Absent = no sandbox (off / bypassPermissions). */
+  sandbox?: (input: { cwd: string; extraRoots?: { write: readonly string[]; read: readonly string[] } }) => NativeSandboxExecution | undefined
   /** `questionResult` is the broker's internal marker for an AskUserQuestion
    *  denial that carries the user's ANSWER (answer / clarify / malformed).
    *  It is never set for aborts, session-close denials, missing handlers or
@@ -550,19 +555,25 @@ export async function runTurn(
         // that injects undefined completion fields. A throw lands in the catch
         // below (error tool result + PostToolUseFailure), registering nothing.
         tool.validate?.(toolInput as never)
-        const execute = (taskSignal: AbortSignal) =>
-          tool.run(toolInput as never, {
-            cwd: liveCwd(deps),
+        const execute = (taskSignal: AbortSignal) => {
+          const cwd = liveCwd(deps)
+          const extraRoots = deps.extraRoots?.()
+          return tool.run(toolInput as never, {
+            cwd,
             signal: taskSignal,
             toolUseId: call.id,
             historyKey: ctx.parentToolUseId ?? 'main',
-            extraRoots: deps.extraRoots?.(),
+            extraRoots,
+            // The sandbox resolves against the same cwd/roots this call's file
+            // tools receive; a nested run therefore gets its narrower roots.
+            sandbox: tool.sandboxed ? deps.sandbox?.({ cwd, extraRoots }) : undefined,
             // Live tail tap: the task manager keeps the bounded ring. Shell /
             // monitor are the only tools that call it, and both are
             // backgroundable, so `runForeground` has already registered the
             // record by the time the first byte arrives.
             onOutput: (channel, chunk) => deps.tasks.pushOutput(call.id, channel, chunk),
           })
+        }
         const backgroundable = tool.backgroundable
         let outcome: ToolOutcome
         if (backgroundable) {

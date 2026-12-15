@@ -1,6 +1,7 @@
 // server/providers/native/tools/write-edit.test.ts
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -463,5 +464,34 @@ describe('additional working directories', () => {
     await readTool.run({ file_path: file }, c)
     await editTool.run({ file_path: file, old_string: 'bar', new_string: 'baz' }, c)
     expect(await readFile(file, 'utf-8')).toBe('foo baz')
+  })
+})
+
+describe('writeTool real-path fence', () => {
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+  async function layout() {
+    dir = await mkdtemp(join(tmpdir(), 'native-write-fence-'))
+    const cwd = join(dir, 'cwd')
+    const outside = join(dir, 'outside')
+    const inside = join(cwd, 'inside')
+    await mkdir(cwd)
+    await mkdir(outside)
+    await mkdir(inside)
+    return { cwd, outside, inside }
+  }
+
+  it('rejects a directory link whose real target escapes the cwd', async () => {
+    const { cwd, outside } = await layout()
+    await symlink(outside, join(cwd, 'link-out'), linkType)
+    await expect(writeTool.run({ file_path: 'link-out/escape.txt', content: 'x' }, ctx(cwd)))
+      .rejects.toThrow(/escapes/i)
+    expect(existsSync(join(outside, 'escape.txt'))).toBe(false)
+  })
+
+  it('writes through a directory link that stays inside the cwd', async () => {
+    const { cwd, inside } = await layout()
+    await symlink(inside, join(cwd, 'link-in'), linkType)
+    await writeTool.run({ file_path: 'link-in/ok.txt', content: 'inside' }, ctx(cwd))
+    expect(await readFile(join(inside, 'ok.txt'), 'utf-8')).toBe('inside')
   })
 })

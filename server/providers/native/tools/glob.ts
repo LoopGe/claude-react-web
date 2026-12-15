@@ -1,8 +1,8 @@
 // server/providers/native/tools/glob.ts
-import { stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { basename, relative, sep } from 'node:path'
 import { ToolInputError, statError, type ToolDef } from './types.js'
-import { resolveAgainstCwd } from './read.js'
+import { resolveReadRoot } from '../path-fence.js'
 import { globToRegExp, walk } from './grep.js'
 import { capToolText } from './bash.js'
 
@@ -50,7 +50,8 @@ export const globTool: ToolDef<{ pattern: string; path?: string }> = {
     if (typeof input.pattern !== 'string' || input.pattern === '') {
       throw new ToolInputError('pattern is required')
     }
-    const root = resolveAgainstCwd(ctx.cwd, input.path ?? '.', ctx.extraRoots?.read)
+    const root = await resolveReadRoot(ctx.cwd, input.path ?? '.', ctx.extraRoots?.read, `path not found: ${input.path ?? '.'}`)
+    const displayCwd = await realpath(ctx.cwd).catch(() => ctx.cwd)
     let rootStat
     try {
       rootStat = await stat(root)
@@ -62,12 +63,12 @@ export const globTool: ToolDef<{ pattern: string; path?: string }> = {
     const matches: string[] = []
     // A file root is matched by its own basename (its walk-relative path).
     if (rootStat.isFile()) {
-      if (matcher.test(toPosix(basename(root)))) matches.push(toPosix(relative(ctx.cwd, root)))
+      if (matcher.test(toPosix(basename(root)))) matches.push(toPosix(relative(displayCwd, root)))
     } else {
       for await (const file of walk(root, ctx.signal)) {
         const walkRelative = toPosix(relative(root, file))
         if (!matcher.test(walkRelative)) continue
-        matches.push(toPosix(relative(ctx.cwd, file)))
+        matches.push(toPosix(relative(displayCwd, file)))
         // Stop as soon as truncation is certain: sorting these collected
         // paths gives the same first-100 contract without scanning the rest
         // of a potentially huge tree.

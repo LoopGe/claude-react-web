@@ -312,9 +312,27 @@ A plan review is a workflow checkpoint, **not a permission mode**: it never rest
 
 `Approve` never changes your permission mode (the old auto-accept / bypass approval variants are gone). `Esc` acts as `Dismiss`.
 
-### 5.4 Sandbox and allow rules
+### 5.4 Process sandbox
 
-The session settings `General` tab holds the sandbox switches (`Run commands in a sandbox`, `Auto-allow sandboxed commands`, `Allow unsandboxed fallback`, `Fail hard if unavailable`); expanding `Advanced (network / filesystem overrides)` adds `Allowed network domains` and `Extra writable paths`. The same tab's `FlagSettingsEditor` edits `Permissions` (default mode, `Allow rules`, `Deny rules`), `Env`, and `Raw JSON` — press `Apply settings` to commit.
+Global Settings → Server → **Process sandbox** has two modes:
+
+| Mode | Behaviour |
+| --- | --- |
+| Off | Exactly the old behaviour |
+| Workspace write (default) | Model-initiated shell commands may write only the session working directory, additional directories and the platform temp area; writes elsewhere are denied |
+
+Platform backends:
+
+- **Windows**: Git Bash/MSYS cannot start under the restricted token, so only the **PowerShell** tool is sandboxed; `Bash` and `Monitor` stay unrestricted. Enforcement is **partial** (hard links, unrestricted reads and AppContainer ACL edges remain), as the settings text and tooltip state. The workspace root receives a standing ACE (reused across sessions).
+- **Linux**: `Bash` and `Monitor` run under **bwrap** with full enforcement; when bwrap is unavailable they fall back to the bundled **Landlock** launcher, which reports **full** or **partial** enforcement depending on the kernel ABI. bwrap provides a private ephemeral `/tmp`; Landlock allows the host `/tmp`. Additional writable directories are granted in both.
+- **macOS**: `Bash` and `Monitor` run under **Seatbelt** (`sandbox-exec`) with full enforcement; additional directories, `/tmp` and the per-user temp directory are writable.
+- Any other platform, or a host where no backend is usable, fails closed: shell tools return `SANDBOX_UNAVAILABLE` and the command never runs.
+
+- A shield badge appears in the composer while the sandbox is active; hover it for the backend/enforcement or the unavailable reason.
+- The sandbox covers **file writes only**: reads, network, process visibility, MCP server processes, `!` commands, hooks and the terminal are out of scope. On Windows the process backend grants only the workspace + private temp; additional directories are honored by the file tools only.
+- On Windows remove the standing workspace ACE with `claude-react-web sandbox cleanup <workspace-dir>`; only this app's SID is touched, never other permission entries. First enabling on a large repository pays ACE propagation time (measured ~2.4s for 5k files, ~9.8s for 20k).
+- `SANDBOX_UNAVAILABLE` means the configured mode cannot be enforced on this host: check that `bwrap` is installed or that the Landlock launcher package is present (Linux), that `sandbox-exec` is usable (macOS), or that Windows is running a complete build/install; or switch the mode back to Off.
+- **Enabled by default**: without an explicit `sandbox.mode`, workspace write is active. Switch Global Settings → Server → Process sandbox to Off, or set `"sandbox": { "mode": "off" }` in `config.json`, to disable it; a host with no usable backend still fails closed (`SANDBOX_UNAVAILABLE`, never raw execution).
 
 ---
 

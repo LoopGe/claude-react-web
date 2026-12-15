@@ -312,9 +312,27 @@ npm i -g claude-react-web && claude-react-web
 
 `Approve` 不会顺手改你的权限模式（旧版的 auto-accept / bypass 三个批准按钮已移除）。按 `Esc` 等于 `Dismiss`。
 
-### 5.4 沙箱与允许规则
+### 5.4 进程沙箱
 
-会话设置的 `General` 标签里有沙箱开关组（`Run commands in a sandbox`、`Auto-allow sandboxed commands`、`Allow unsandboxed fallback`、`Fail hard if unavailable`），展开 `Advanced (network / filesystem overrides)` 还能填 `Allowed network domains` 与 `Extra writable paths`。同一标签的 `FlagSettingsEditor` 可以编辑 `Permissions`（默认模式、`Allow rules`、`Deny rules`）、`Env`、`Raw JSON`，改完点 `Apply settings`。
+全局设置 → Server 标签的 **进程沙箱** 提供两档：
+
+| 模式 | 行为 |
+| --- | --- |
+| 关闭 | 与旧版本完全一致 |
+| 工作区写入（默认） | 模型发起的 shell 命令只能写会话工作目录、追加目录和平台临时区；越界写入被拒绝 |
+
+平台后端：
+
+- **Windows**：Git Bash/MSYS 无法在受限令牌下启动，所以只有 **PowerShell** 工具走 ACL 沙箱；`Bash` 和 `Monitor` 保持原样、不受限。执行强度是 **部分强制**（硬链接、读不受限、AppContainer ACL 边界管不住），设置页和提示都会写明。工作区根会写入一条常驻 ACE（跨会话复用）。
+- **Linux**：`Bash` 和 `Monitor` 由 **bwrap** 沙箱（完全强制）；没有可用的 bwrap 时回落到内置的 **Landlock** 启动器，按内核 ABI 报告完全或部分强制。bwrap 提供进程私有的临时 `/tmp`；Landlock 允许写宿主 `/tmp`。两种后端都会授权追加的可写目录。
+- **macOS**：`Bash` 和 `Monitor` 由 **Seatbelt**（`sandbox-exec`）沙箱（完全强制）；追加目录、`/tmp` 和用户临时目录可写。
+- 其它平台或没有可用后端的主机一律 fail-closed：shell 工具返回 `SANDBOX_UNAVAILABLE`，命令不会执行。
+
+- 生效时输入框会出现盾牌小标；悬停显示后端/强度或不可用原因。
+- 沙箱只管**文件写入**：读、网络、进程可见性、MCP server 进程、`!` 命令、hooks、内置终端都不在范围内。Windows 的进程侧只认工作区 + 私有 temp；追加目录只有文件工具认。
+- Windows 不想保留常驻 ACE 时运行 `claude-react-web sandbox cleanup <工作区目录>`，只移除本应用的 SID，不碰其它权限条目。首次在大仓库启用时 ACE 传播可能耗时（实测 5k 文件约 2.4s，20k 约 9.8s）。
+- `SANDBOX_UNAVAILABLE` 表示当前主机无法强制所选模式：Linux 检查是否安装了 `bwrap` 或 Landlock 启动器包是否就绪；macOS 检查 `sandbox-exec` 是否可用；Windows 检查是否从完整构建/安装运行；也可以暂时切回「关闭」。
+- **默认开启**：未显式配置 `sandbox.mode` 时启用「工作区写入」。在全局设置 → Server → 进程沙箱切换为「关闭」，或在 `config.json` 设置 `"sandbox": { "mode": "off" }` 即可关闭；没有可用后端时仍按 fail-closed 处理（`SANDBOX_UNAVAILABLE`，不会退回无沙箱执行）。
 
 ---
 

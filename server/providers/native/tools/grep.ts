@@ -1,8 +1,8 @@
 // server/providers/native/tools/grep.ts
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { ToolInputError, type ToolDef } from './types.js'
-import { resolveAgainstCwd } from './read.js'
+import { resolveReadRoot } from '../path-fence.js'
 
 const MAX_FILES = 400
 const MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -85,7 +85,8 @@ export const grepTool: ToolDef<{ pattern: string; path?: string; include?: strin
     } catch (err) {
       throw new ToolInputError(`invalid pattern: ${(err as Error).message}`)
     }
-    const root = resolveAgainstCwd(ctx.cwd, input.path ?? '.', ctx.extraRoots?.read)
+    const root = await resolveReadRoot(ctx.cwd, input.path ?? '.', ctx.extraRoots?.read, `path not found: ${input.path ?? '.'}`)
+    const displayCwd = await realpath(ctx.cwd).catch(() => ctx.cwd)
     const includeRe = input.include ? globToRegExp(input.include) : null
     const lines: string[] = []
     let files = 0
@@ -100,7 +101,7 @@ export const grepTool: ToolDef<{ pattern: string; path?: string; include?: strin
       const buf = await readFile(file).catch(() => null)
       if (!buf || buf.length > MAX_FILE_BYTES || buf.subarray(0, 1024).includes(0)) continue
       files++
-      const rel = relative(ctx.cwd, file)
+      const rel = relative(displayCwd, file)
       const text = buf.toString('utf-8')
       const fileLines = text.split('\n')
       for (let i = 0; i < fileLines.length; i++) {

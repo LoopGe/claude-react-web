@@ -6,7 +6,7 @@
 // original/updated notebook bodies, which would flood the transcript.
 import { randomUUID } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
-import { resolveAgainstCwd } from './read.js'
+import { resolveWritableTarget } from '../path-fence.js'
 import { statError, ToolInputError, type ToolDef } from './types.js'
 
 export type NotebookCellType = 'code' | 'markdown' | 'raw'
@@ -129,7 +129,7 @@ export const notebookEditTool: ToolDef<NotebookEditInput> = {
     required: ['notebook_path', 'new_source'],
   },
   async run(input, ctx) {
-    const abs = resolveAgainstCwd(ctx.cwd, input.notebook_path, ctx.extraRoots?.write)
+    const abs = await resolveWritableTarget(ctx.cwd, input.notebook_path, ctx.extraRoots?.write)
     const mode = input.edit_mode ?? 'replace'
     if (!EDIT_MODES.includes(mode)) {
       throw new ToolInputError(`edit_mode must be one of ${EDIT_MODES.join(', ')}`)

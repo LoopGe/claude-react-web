@@ -8,6 +8,7 @@ import { sessionsGroup } from './sessions.js'
 import { doctorGroup } from './doctor.js'
 import { updateGroup } from './update.js'
 import { daemonGroup } from '../daemon/cli-group.js'
+import { sandboxGroup } from './sandbox.js'
 
 export const GROUPS: CliGroup[] = [
   mcpGroup,
@@ -17,6 +18,7 @@ export const GROUPS: CliGroup[] = [
   doctorGroup,
   updateGroup,
   daemonGroup,
+  sandboxGroup,
 ]
 
 export function topLevelHelp(): string {

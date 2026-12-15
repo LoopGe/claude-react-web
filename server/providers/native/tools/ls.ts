@@ -2,7 +2,7 @@
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ToolInputError, statError, type ToolDef } from './types.js'
-import { resolveAgainstCwd } from './read.js'
+import { resolveReadRoot } from '../path-fence.js'
 import { capToolText } from './bash.js'
 
 const MAX_ENTRIES = 100
@@ -34,7 +34,7 @@ export const lsTool: ToolDef<{ path?: string; ignore?: string[] }> = {
     },
   },
   async run(input, ctx) {
-    const abs = resolveAgainstCwd(ctx.cwd, input.path ?? '.', ctx.extraRoots?.read)
+    const abs = await resolveReadRoot(ctx.cwd, input.path ?? '.', ctx.extraRoots?.read, `directory not found: ${input.path ?? '.'}`)
     let info
     try {
       info = await stat(abs)

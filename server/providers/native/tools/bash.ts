@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process'
 import { captureBirthTime } from '../../../win32-job.js'
 import { ToolInputError, type ToolDef } from './types.js'
+import { sandboxUnavailableText } from '../sandbox-types.js'
 import { resolveBashShell } from './shell.js'
 import { CappedOutput, killTree, HEAD_CHARS, TAIL_CHARS, TRUNCATION_MARK } from './process-output.js'
 
@@ -54,6 +55,7 @@ function validateBashInput(input: BashInput): void {
 
 export const bashTool: ToolDef<BashInput> = {
   name: 'Bash',
+  sandboxed: process.platform !== 'win32',
   description: 'Run a shell command and return its output. Every call starts in the session working directory; a `cd` does not carry over to the next call, and shell state (env vars, functions) does not persist.',
   guidance: 'Check the [exit code: N] marker on every bash result; investigate failures before moving on. Maintain the working directory by using absolute paths; use `cd` only when the user explicitly requests it. Never prepend `cd <working-directory>` to a command — it already runs in the session working directory, so the prefix is redundant (this applies to `git` commands especially).',
   promptOrder: 90,
@@ -91,10 +93,23 @@ export const bashTool: ToolDef<BashInput> = {
   async run(input, ctx) {
     validateBashInput(input)
     const timeoutMs = Math.min(MAX_TIMEOUT_MS, Math.max(1, Math.floor(input.timeout_ms ?? DEFAULT_TIMEOUT_MS)))
+    let argv = [shellPath(), '-c', input.command]
+    let env = process.env
+    if (ctx.sandbox) {
+      try {
+        const confined = await ctx.sandbox.confine(argv)
+        argv = confined.argv
+        env = confined.env
+      } catch (err) {
+        // Fail closed: a configured sandbox whose backend cannot enforce the
+        // policy must not run the command unconfined.
+        return { text: sandboxUnavailableText(err), isError: true }
+      }
+    }
     return new Promise((resolvePromise) => {
-      const child = spawn(shellPath(), ['-c', input.command], {
+      const child = spawn(argv[0], argv.slice(1), {
         cwd: ctx.cwd,
-        env: process.env,
+        env,
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
       })

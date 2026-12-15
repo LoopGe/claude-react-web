@@ -138,6 +138,16 @@ describe('GlobalSettingsModal Server tab', () => {
     expect(screen.queryByRole('radiogroup', { name: 'Max group panels' })).toBeNull()
   })
 
+  it('loads sandbox.mode and persists a change on Save', async () => {
+    await openServerTab({ sandbox: { mode: 'workspace-write' } })
+    const select = screen.getByLabelText('Sandbox mode') as HTMLSelectElement
+    expect(select.value).toBe('workspace-write')
+    fireEvent.change(select, { target: { value: 'off' } })
+    save()
+    await waitFor(() => expect(api.put).toHaveBeenCalled())
+    expect(vi.mocked(api.put)).toHaveBeenCalledWith('/config', expect.objectContaining({ 'sandbox.mode': 'off' }))
+  })
+
   it('steps History cap by the field step and persists the raw value on Save', async () => {
     await openServerTab({ historyCap: 500 })
 

@@ -49,6 +49,7 @@ import { resolveNativeStateDir } from './session-log/paths.js'
 import { readNativeHistoryEntries, readNativeHistoryPage, readNativeHistorySnapshot } from './session-log/reader.js'
 import { readNativeSubagentTranscript } from './subagent-transcripts.js'
 import { bashTool } from './tools/bash.js'
+import { powershellTool } from './tools/powershell.js'
 import { createReadTool } from './tools/read.js'
 import { writeTool } from './tools/write.js'
 import { createEditTool } from './tools/edit.js'
@@ -355,6 +356,7 @@ export class NativeProvider implements AgentProvider {
     }
     const sessionTools: ToolDef[] = [
       bashTool,
+      ...(process.platform === 'win32' ? [powershellTool] : []),
       createReadTool(readState, mediaDeps),
       writeTool,
       createEditTool(readState),
@@ -535,6 +537,7 @@ export class NativeProvider implements AgentProvider {
         credentials: { baseUrl: profile.baseUrl, authToken: profile.authToken },
         protocol: profileProtocol(profile),
         stream: this._testStream,
+        sandbox: this.ports.sandbox,
       },
       signal,
     )

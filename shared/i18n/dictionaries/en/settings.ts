@@ -279,6 +279,14 @@ export const en = {
   'global.server.panelsHint':
     'Max sessions per group. Opening a group fans out that many side-by-side panels.',
   'global.server.panelsAria': 'Max group panels',
+  'global.server.sandboxGroup': 'Process sandbox',
+  'global.server.sandboxDesc':
+    'Confine file writes from model-initiated shell commands. Windows: PowerShell only, partial enforcement; Bash and Monitor stay unrestricted. Linux: bwrap (fallback Landlock); macOS: Seatbelt. No usable backend fails closed.',
+  'global.server.sandboxTitle': 'Sandbox mode',
+  'global.server.sandboxHint':
+    'Workspace write is the default. Off keeps today’s behavior; workspace write confines shell commands to the session working directory, additional directories and platform temp areas; writes elsewhere are denied. Windows ACEs can be removed with "sandbox cleanup".',
+  'global.server.sandboxOff': 'Off',
+  'global.server.sandboxWorkspace': 'Workspace write',
   // ── Global Settings → Appearance tab ──
   'global.display.title': 'Display defaults',
   'global.display.desc':

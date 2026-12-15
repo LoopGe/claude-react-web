@@ -1,5 +1,4 @@
 // server/providers/native/tools/read.ts
-import { isAbsolute, join, resolve, sep } from 'node:path'
 import {
   MODEL_READ_MAX_LINES,
   NativeFileChangedError,
@@ -28,22 +27,6 @@ const MAX_LINES = MODEL_READ_MAX_LINES
 /** A notebook is parsed and re-rendered whole, so its raw document has to fit
  *  in memory before pagination applies to the rendered lines. */
 const NOTEBOOK_MAX_BYTES = 8 * 1024 * 1024
-
-/** Resolve a user-supplied path against the session cwd and refuse anything
- *  that escapes it. P1 keeps the sandbox closed; the sandbox setting plumbs
- *  through in P3. `extraRoots` (the user's additional working directories and
- *  the auto-memory roots) widen the lexical allowance beyond the cwd; this
- *  chain stays lexical — the realpath escape check lives in
- *  resolveNativeReadTarget on the Edit/Read chain. */
-export function resolveAgainstCwd(cwd: string, p: string, extraRoots?: readonly string[]): string {
-  if (typeof p !== 'string' || p === '') throw new ToolInputError('path is required')
-  const abs = isAbsolute(p) ? resolve(p) : resolve(join(cwd, p))
-  const roots = [resolve(cwd), ...(extraRoots ?? []).map((root) => resolve(root))]
-  if (!roots.some((root) => abs === root || abs.startsWith(root + sep))) {
-    throw new ToolInputError(`path escapes the session working directory: ${p}`)
-  }
-  return abs
-}
 
 /** Publish a working-directory file's bytes into the content-addressed store
  *  so later rounds project the same bytes without touching the file again. */

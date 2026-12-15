@@ -13,6 +13,7 @@ import { Skeleton } from './Skeleton'
 import { HoverHint } from './HoverHint'
 import { buildUpgradeCommand } from '../utils/upgrade-command'
 import { DEFAULT_MODAL_APPEARANCE, appearanceFromFullConfig, type ModalAppearancePrefs, type FullServerConfig } from '../types/config'
+import type { SandboxMode } from '../../shared/sandbox'
 import { AUTO_LOCALE_PREFERENCE, LOCALE_DEFINITIONS, isLocalePreference } from '../../shared/i18n/locales'
 import { useT } from '../i18n/useT'
 import { ProfilesSettingsTab } from './ProfilesSettingsTab'
@@ -153,6 +154,7 @@ export function GlobalSettingsModal({
   const [maxGroupPanels, setMaxGroupPanels] = useState(3)
   const [workingStuckMs, setWorkingStuckMs] = useState(0)
   const [defaultCwd, setDefaultCwd] = useState('')
+  const [sandboxMode, setSandboxMode] = useState<SandboxMode>('workspace-write')
 
   // — Appearance tab state ?
   // Display / behaviour defaults for every session, staged as one object.
@@ -206,6 +208,7 @@ export function GlobalSettingsModal({
         setWorkingStuckMs(cfg.workingStuckMs ?? 0)
         setUpdateCheckRegistry(cfg.updateCheckRegistry ?? '')
         setDefaultCwd(cfg.defaults?.cwd ?? '')
+        setSandboxMode(cfg.sandbox?.mode ?? 'workspace-write')
         setSkillLoadMode(cfg.skillLoadMode ?? 'default')
         setEnabledSkills(cfg.enabledSkills ?? [])
         setAppearance(appearanceFromFullConfig(cfg))
@@ -270,6 +273,7 @@ export function GlobalSettingsModal({
         historyCap: historyCap > 0 ? historyCap : null,
         maxGroupPanels,
         workingStuckMs,
+        'sandbox.mode': sandboxMode,
         // Empty / whitespace clears the override (server treats that as
         // "feature disabled"). PUT /config translates null/'' to a key
         // delete, so the next reload reverts to the default empty
@@ -434,9 +438,11 @@ export function GlobalSettingsModal({
                   maxUploadBytes={maxUploadBytes}
                   historyCap={historyCap}
                   workingStuckMs={workingStuckMs}
+                  sandboxMode={sandboxMode}
                   onMaxUploadBytesChange={setMaxUploadBytes}
                   onHistoryCapChange={setHistoryCap}
                   onWorkingStuckMsChange={setWorkingStuckMs}
+                  onSandboxModeChange={setSandboxMode}
                 />
               )}
               {tab === 'appearance' && (
@@ -573,16 +579,18 @@ const MB = 1024 * 1024
 const MIN_MS = 60 * 1000
 
 function ServerTab({
-  maxUploadBytes, historyCap, workingStuckMs,
+  maxUploadBytes, historyCap, workingStuckMs, sandboxMode,
   onMaxUploadBytesChange, onHistoryCapChange,
-  onWorkingStuckMsChange,
+  onWorkingStuckMsChange, onSandboxModeChange,
 }: {
   maxUploadBytes: number
   historyCap: number
   workingStuckMs: number
+  sandboxMode: SandboxMode
   onMaxUploadBytesChange: (v: number) => void
   onHistoryCapChange: (v: number) => void
   onWorkingStuckMsChange: (v: number) => void
+  onSandboxModeChange: (v: SandboxMode) => void
 }) {
   const uploadMb = Math.round(maxUploadBytes / MB)
   const stuckMin = Math.round(workingStuckMs / MIN_MS)
@@ -639,6 +647,27 @@ function ServerTab({
             time and groups are unbounded, so `maxGroupPanels` has no effect.
             The loaded value still round-trips on Save so an older build
             reading the same config.json keeps its setting. */}
+      </section>
+
+      <section className="settings-group">
+        <div className="settings-group-head">
+          <h4>{t('global.server.sandboxGroup')}</h4>
+          <span className="settings-group-desc">{t('global.server.sandboxDesc')}</span>
+        </div>
+        <SettingsRow
+          title={t('global.server.sandboxTitle')}
+          hint={t('global.server.sandboxHint')}
+        >
+          <select
+            className="select"
+            aria-label={t('global.server.sandboxTitle')}
+            value={sandboxMode}
+            onChange={(e) => onSandboxModeChange(e.target.value as SandboxMode)}
+          >
+            <option value="off">{t('global.server.sandboxOff')}</option>
+            <option value="workspace-write">{t('global.server.sandboxWorkspace')}</option>
+          </select>
+        </SettingsRow>
       </section>
 
       <DaemonSection />

@@ -2,6 +2,7 @@
 import type { NativeFileAttachment } from '../../../../shared/attachment-types.js'
 import type { TaskOutputChannel } from '../../../../shared/task-output.js'
 import type { FileBlock, ImageRefBlock, TextBlock } from '../vocabulary/types.js'
+import type { NativeSandboxExecution } from '../sandbox-types.js'
 
 export class ToolInputError extends Error {}
 
@@ -35,6 +36,10 @@ export interface ToolContext {
    *  Tasks panel can watch the command while it runs. Best-effort and
    *  synchronous: a tool must never await (or fail on) a viewer. */
   onOutput?: (channel: TaskOutputChannel, chunk: Uint8Array) => void
+  /** Process-sandbox execution for this call. Undefined = off (or
+   *  bypassPermissions): spawn the raw argv. A defined execution rewrites the
+   *  argv/env through confine(); a rejection fails the tool closed. */
+  sandbox?: NativeSandboxExecution
 }
 
 /** A neutral file occurrence in a tool result: a vocabulary FileBlock whose
@@ -72,6 +77,12 @@ export interface ToolDef<In = Record<string, unknown>> {
   schema: Record<string, unknown>
   /** Explicit tool-level read-only metadata; absent is always false. */
   readOnlyHint?: boolean
+  /** True when this tool's child process runs under the host sandbox.
+   *  The loop resolves a policy ONLY for these tools (not for Read/Agent).
+   *  Windows: Git Bash/MSYS cannot run under the ACL restricted token (S0),
+   *  so Bash/Monitor are NOT sandboxed there; PowerShell is. POSIX: Bash and
+   *  Monitor are sandboxed once a backend exists. */
+  sandboxed?: boolean
   backgroundable?: {
     taskType: 'shell' | 'subagent' | 'monitor'
     describe(input: In): string

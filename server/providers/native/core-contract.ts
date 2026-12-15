@@ -19,6 +19,7 @@ import type { NativeCoreFrame } from './vocabulary/live-frame.js'
 import type { NativeFileAttachment } from '../../../shared/attachment-types.js'
 import type { ImageAttachmentRef } from '../../../shared/image-attachment.js'
 import type { SessionToolProfile } from '../../../shared/tool-profile.js'
+import type { SandboxStatus } from '../../../shared/sandbox.js'
 import type { SupplementOutcome } from '../steering-format.js'
 import type { HookEvent } from '../../../shared/hooks.js'
 import type { HookDecision } from './hooks/types.js'
@@ -200,6 +201,8 @@ export interface NativeSessionCore {
    *  by the port's guard. */
   readMemoryFileAudit?(source: 'own' | string, filename: string): Promise<{ content: string; truncated: boolean; bytes: number } | null>
   getEffectiveSettings?(): NativeEffectiveSettings
+  /** Effective sandbox status for SessionInfo; undefined = off / bypass. */
+  getSandboxStatus?(): SandboxStatus | undefined
   getResetBaseSettings?(): NativeResetBaseSettings
   getUsage?(): Promise<unknown>
   /** `force` re-appends the durable session/title event when one already

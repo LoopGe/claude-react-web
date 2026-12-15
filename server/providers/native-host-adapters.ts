@@ -24,10 +24,11 @@ import { createMemoryReader } from './native-host-memory.js'
 import { createHostMemoryPort } from '../memory-sources/registry.js'
 import { loadSettingsFileHooks } from './native-settings-hooks.js'
 import { createAutoMemoryPort, resolveMemoryRoots } from './native-host-auto-memory.js'
+import { SandboxService, createLocalSandboxProvider } from '../sandbox/index.js'
 import type { UploadStore } from '../upload-store.js'
 import type { AuxUsageTracker } from '../aux-usage.js'
 import { resolveNativeStateDir } from './native/session-log/paths.js'
-import type { NativeAutoMemoryPort, NativeConfigPort, NativeContributionPort, NativeHostPorts, NativeMemoryPort, NativeWorktreePort } from './native/ports.js'
+import type { NativeAutoMemoryPort, NativeConfigPort, NativeContributionPort, NativeHostPorts, NativeMemoryPort, NativeSandboxPort, NativeWorktreePort } from './native/ports.js'
 import { digestOfImageRef } from '../../shared/image-attachment.js'
 import { AttachmentStoreError } from '../../shared/attachment-store-error.js'
 import { existsSync, promises as fs } from 'node:fs'
@@ -69,6 +70,11 @@ export interface NativeHostPortsDeps {
   /** Host auxiliary-usage tracker. Absent in unit fixtures: the native core
    *  then records nothing (the port is omitted). */
   auxUsage?: AuxUsageTracker
+  /** Sandbox-port override (tests inject fake providers). Absent = a live
+   *  service over `config.sandbox.mode` with the platform's local backend
+   *  (Windows ACL, Linux bwrap/Landlock, macOS Seatbelt); when no backend is
+   *  usable, workspace-write fails closed. */
+  sandbox?: NativeSandboxPort
 }
 
 /** Build a contribution port over the process-wide registry. App Plugins
@@ -211,6 +217,7 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
     memory: deps.memory ?? createHostMemoryPort({ builtin: createMemoryReader() }),
     autoMemory: deps.autoMemory ?? createAutoMemoryPort({ stateDir }),
     worktree: createWorktreePort(),
+    sandbox: new SandboxService({ mode: () => config.sandbox.mode, provider: createLocalSandboxProvider() }),
   }
 }
 
@@ -316,6 +323,10 @@ export function makeNativePorts(deps: NativeHostPortsDeps = {}): NativeHostPorts
   const ports = createNativeHostPorts(deps)
   return {
     ...ports,
+    // Unit fixtures stay raw by default; sandbox tests inject a fake or real
+    // NativeSandboxPort through deps.sandbox (the live production default is
+    // workspace-write).
+    sandbox: deps.sandbox ?? new SandboxService({ mode: 'off' }),
     ...(deps.memory ? {} : { memory: { read: async () => ({ files: [], isGitRepo: false }) } }),
     ...(deps.autoMemory ? {} : {
       autoMemory: {

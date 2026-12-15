@@ -29,6 +29,7 @@ import { createLogger } from '../../log.js'
 import { profileProtocol, type ProviderProfile } from '../../../shared/profile.js'
 import type { MemoryExternalStore, MemoryStoreSnapshot } from '../../../shared/memory-store.js'
 import type { TaskOutputDelta } from '../../../shared/task-output.js'
+import type { SandboxStatus } from '../../../shared/sandbox.js'
 import type { TaskOutputStore } from '../../task-output-store.js'
 import { resolveModelCapabilities, type ModelCapabilities } from '../../../shared/model-capability.js'
 import { AUTOCOMPACT_MAX_OUTPUT_FLOOR } from '../../../shared/auto-compact.js'
@@ -97,6 +98,7 @@ import { createTaskOutputTool } from './tools/task-output.js'
 import { createTaskStopTool } from './tools/task-stop.js'
 import { createEnterWorktreeTool, createExitWorktreeTool, type WorktreeSession } from './tools/worktree.js'
 import { createMonitorTool, createNodeMonitorSpawn } from './tools/monitor.js'
+import type { NativeSandboxExecution } from './sandbox-types.js'
 import {
   createListMcpResourcesTool,
   createReadMcpResourceTool,
@@ -1328,6 +1330,7 @@ export class NativeSession implements NativeSessionCore {
         // Nested runs share the user's additional working directories (they
         // operate in the same workspace) but never the auto-memory roots.
         extraRoots: () => this.nestedExtraRoots(),
+        sandbox: ({ cwd, extraRoots }) => this.sandboxExecutionFor(cwd, extraRoots),
         model: () => this.model,
         // Same source the model picker reports, so an explicit override the UI
         // could not offer is rejected before it reaches the gateway.
@@ -1943,6 +1946,22 @@ export class NativeSession implements NativeSessionCore {
     return extra.length > 0 ? { write: extra, read: extra } : undefined
   }
 
+  /** The process-sandbox execution for one tool call. `bypassPermissions`
+   *  maps to no sandbox (the UI promises unrestricted access); otherwise the
+   *  host port owns the configured mode and backend. A missing port means the
+   *  host configured no sandbox (unit fixtures), so tools spawn raw. */
+  private sandboxExecutionFor(
+    cwd: string,
+    extraRoots?: { write: readonly string[]; read: readonly string[] },
+  ): NativeSandboxExecution | undefined {
+    if (this.permissionMode === 'bypassPermissions') return undefined
+    return this.opts.ports.sandbox?.executionFor({
+      sessionId: this.opts.id,
+      cwd,
+      ...(extraRoots ? { writableRoots: extraRoots.write } : {}),
+    })
+  }
+
   /** Re-read the MEMORY.md index at the head of a main user turn and swap the
    *  snapshot only when its bytes changed (spec §6). Model writes and dream
    *  consolidation therefore surface on the NEXT turn, while an unchanged index
@@ -1978,7 +1997,34 @@ export class NativeSession implements NativeSessionCore {
   /** Read-only audit snapshot of the store (session Settings → Memory list).
    *  Null before the roots seed settles — the caller reads that as "not
    *  available yet", never as an empty store. */
+  /** Effective sandbox status for SessionInfo. bypassPermissions means the
+   *  session runs unrestricted, so it reports no sandbox. */
+  getSandboxStatus(): SandboxStatus | undefined {
+    if (this.permissionMode === 'bypassPermissions') return undefined
+    return this.opts.ports.sandbox?.status()
+  }
+
+  /** The per-turn model-facing sandbox line. Empty when off/unavailable or
+   *  bypass; a configured-but-unavailable sandbox still tells the model that
+   *  shell tools fail closed. */
+  private sandboxSection(): string {
+    if (this.permissionMode === 'bypassPermissions') return ''
+    const status = this.opts.ports.sandbox?.status()
+    if (!status) return ''
+    const detail = status.unavailableReason
+      ? `unavailable — ${status.unavailableReason}`
+      : `${status.backend ?? 'unknown backend'}, ${status.enforcement ?? 'partial'} enforcement`
+    const platform = process.platform === 'win32'
+      ? 'PowerShell commands are confined; Bash and Monitor are not sandboxed on Windows.'
+      : 'Shell commands are confined.'
+    return `# Sandbox
+Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the workspace, the additional directories, and the platform temp area are denied; a denied command must not be retried unconfined.`
+  }
+
   async getMemoryStore(): Promise<MemoryStoreSnapshot | null> {
+    // The spawn seed resolves the own root asynchronously; an audit that
+    // races it would report "unavailable" for a store that is about to exist.
+    await this.memorySettingsSeed.catch(() => {})
     const roots = this.resolvedMemoryRoots
     if (!roots) return null
     return this.opts.ports.autoMemory.readStore(roots)
@@ -1991,6 +2037,7 @@ export class NativeSession implements NativeSessionCore {
     source: 'own' | string,
     filename: string,
   ): Promise<{ content: string; truncated: boolean; bytes: number } | null> {
+    await this.memorySettingsSeed.catch(() => {})
     const roots = this.resolvedMemoryRoots
     if (!roots) return null
     if (!MEMORY_FILE_NAME_RE.test(filename)) {
@@ -3493,6 +3540,7 @@ export class NativeSession implements NativeSessionCore {
                 renderMemorySection(memory.files),
                 this.autoMemorySection(),
                 this.environmentSection(),
+                this.sandboxSection(),
               ),
               skillView.section(),
             ),
@@ -3525,6 +3573,7 @@ export class NativeSession implements NativeSessionCore {
               // working directories: the validated memory roots are writable/
               // readable, and every additional directory is both.
               extraRoots: () => this.mainExtraRoots(),
+              sandbox: ({ cwd, extraRoots }) => this.sandboxExecutionFor(cwd, extraRoots),
               requestPermission: (toolName, input, toolUseId, signal, readOnlyHint) =>
                 this.requestPermission(toolName, input, toolUseId, signal, turnMode.mode, readOnlyHint),
               dispatchHook: async (event, input, hookCtx) => {
@@ -5674,6 +5723,13 @@ export class NativeSession implements NativeSessionCore {
     // a hung handshake / in-flight call cannot hold teardown open. Idempotent.
     await this.mcp?.closeAll()
     await this.tasks.destroy()
+    // Best-effort: revoke the session's private temp grant/dir. A teardown
+    // failure must never block the session from closing.
+    try {
+      await this.opts.ports.sandbox?.release(this.opts.id)
+    } catch (err) {
+      log.warn(`[${this.opts.id}] sandbox release failed:`, err)
+    }
     this.output.end()
     await this.log.close()
   }

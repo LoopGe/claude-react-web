@@ -32,6 +32,26 @@ describe('config', () => {
     expect(config.autoClassifierModel).toBe('')
     expect(config.nativeAttachmentFidelity).toBe(true)
     expect(config.nativePdfDocuments).toBe(true)
+    expect(config.sandbox.mode).toBe('workspace-write')
+  })
+
+  it('writes sandbox.mode through updateConfigFile and reverts to the default on clear', async () => {
+    await updateConfigFile(dir, { 'sandbox.mode': 'off' })
+    expect(config.sandbox.mode).toBe('off')
+    await updateConfigFile(dir, { 'sandbox.mode': null })
+    expect(config.sandbox.mode).toBe('workspace-write')
+  })
+
+  it('loads sandbox.mode and keeps the default for an unknown mode', async () => {
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ sandbox: { mode: 'off' } }))
+    await loadConfig(dir)
+    expect(config.sandbox.mode).toBe('off')
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ sandbox: { mode: 'workspace_writes' } }))
+    await loadConfig(dir)
+    expect(config.sandbox.mode).toBe('workspace-write')
+    writeFileSync(join(dir, 'config.json'), '{}')
+    await loadConfig(dir)
+    expect(config.sandbox.mode).toBe('workspace-write')
   })
 
   it('loads an explicit nativeAttachmentFidelity opt-out without changing the default', async () => {

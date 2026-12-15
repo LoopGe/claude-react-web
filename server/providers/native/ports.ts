@@ -16,6 +16,8 @@ import type { McpTransportTarget } from '../../../shared/mcp-transport.js'
 import type { ResolvedFileAttachment } from '../../../shared/attachment-types.js'
 import type { ImageAttachmentRef } from '../../../shared/image-attachment.js'
 import type { SupportedImageMediaType } from '../../../shared/image-media.js'
+import type { SandboxMode, SandboxStatus } from '../../../shared/sandbox.js'
+import type { NativeSandboxExecution, NativeSandboxPolicyInput } from './sandbox-types.js'
 import type { SkillRecord, SkillRootInfo } from '../../../shared/skills.js'
 import type { SessionHooksConfig } from '../../../shared/hooks.js'
 import type {
@@ -290,8 +292,28 @@ export interface NativeWorktreePort {
   remove(mainCwd: string, worktreePath: string, branch: string | null, force: boolean): Promise<void>
 }
 
+/** Host-owned process sandbox. The core asks for a per-call execution object
+ *  (undefined = off) and the tools rewrite their child argv through it. The
+ *  port owns config, backend selection, and the per-session temp lifecycle;
+ *  the core never imports server/sandbox. */
+export interface NativeSandboxPort {
+  /** Configured mode for this process (live config binding). */
+  mode(): SandboxMode
+  /** Resolve the call's execution policy. `undefined` = the sandbox is off.
+   *  When the configured mode is workspace-write the returned object always
+   *  exists; its confine() rejects if no backend can enforce it. */
+  executionFor(input: NativeSandboxPolicyInput): NativeSandboxExecution | undefined
+  /** Session-visible status; undefined when the sandbox is off. */
+  status(): SandboxStatus | undefined
+  /** Drop per-session state (private temp dir/grant) on session teardown. */
+  release(sessionId: string): Promise<void>
+}
+
 export interface NativeHostPorts {
   config: NativeConfigPort
+  /** Absent = no process sandbox (unit fixtures): tools spawn raw. A host
+   *  that configures workspace-write always supplies this port. */
+  sandbox?: NativeSandboxPort
   /** Absent = no settings-file bridge (the session builds no settings source). */
   settingsHooks?: NativeSettingsHooksPort
   auxLlm: NativeAuxLlmPort

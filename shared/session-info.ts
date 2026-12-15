@@ -9,6 +9,7 @@
 
 import type { SessionSkillOverride } from './skills.js'
 import type { TranscriptDetailMode } from './transcript-detail.js'
+import type { SandboxStatus } from './sandbox.js'
 import { GIT_TOOLS_SERVER_NAME, migrateLegacyGitToolsKey } from './first-party.js'
 
 /** Coarse-grained session lifecycle. The server is the single source of
@@ -203,6 +204,9 @@ export interface SessionInfoBase<PM = string> {
    *  persisted — recomputed from profileId / the active profile at info time. */
   profileName?: string
   permissionMode?: PM
+  /** Effective process-sandbox status for this session; undefined = off or
+   *  bypassPermissions (the runtime mapping). */
+  sandbox?: SandboxStatus
   title?: string
   /** Anthropic beta flags the session was created with — kept around so
    *  restart / resume / fork can re-spawn with the same flags. The

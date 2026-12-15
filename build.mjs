@@ -61,3 +61,20 @@ await build({
 copyPluginsMarketplace('dist/plugins')
 
 console.log('✔ Built dist/cli.mjs + dist/daemon.mjs')
+
+// Windows ACL confinement runner: a standalone Node entry spawned by the
+// sandbox provider. Kept out of cli.mjs's startup path; koffi stays external.
+await build({
+  entryPoints: ['server/sandbox/windows-acl/runner-entry.ts'],
+  bundle: true,
+  minify: true,
+  platform: 'node',
+  target: 'node20',
+  format: 'esm',
+  outfile: 'dist/sandbox-runner.mjs',
+  external: ['koffi', 'node-pty'],
+  banner: {
+    js: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);",
+  },
+  logLevel: 'info',
+})

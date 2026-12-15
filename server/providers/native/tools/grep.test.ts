@@ -1,5 +1,5 @@
 // server/providers/native/tools/grep.test.ts
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -68,5 +68,22 @@ describe('search roots beyond cwd', () => {
     const extraCtx = { ...ctx(cwd), extraRoots: { write: [], read: [extra] } }
     const res = await grepTool.run({ pattern: 'target', path: extra }, extraCtx)
     expect(res.text).toContain('note.txt:1: target')
+  })
+})
+
+describe('grepTool real-path fence', () => {
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+
+  it('rejects a Grep root that is a directory link escaping the cwd', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-grep-fence-'))
+    const cwd = join(dir, 'cwd')
+    const outside = join(dir, 'outside')
+    await mkdir(cwd)
+    await mkdir(outside)
+    await writeFile(join(outside, 'secret.ts'), 'secret\n')
+    await symlink(outside, join(cwd, 'link-out'), linkType)
+
+    await expect(grepTool.run({ pattern: 'secret', path: 'link-out' }, ctx(cwd)))
+      .rejects.toThrow(/escapes/i)
   })
 })

@@ -12377,6 +12377,7 @@ export class SessionManager {
       betas: s.betas,
       fastModeState: s.fastModeState,
       fastModeSupported: s.fastModeSupported,
+      sandbox: s.handle.getSandboxStatus?.(),
       compacting: s.compacting,
       pluginErrors: s.pluginErrors,
       effortLevels: s.effortLevels,

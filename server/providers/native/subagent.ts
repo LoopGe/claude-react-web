@@ -12,6 +12,7 @@ import { profileFromDefinition, type NativeAgentProfile } from './agent-profile.
 import { filterToolsForProfile } from './agent-tools.js'
 import type { NativeSkillView } from './skills.js'
 import type { NativeProjectionOptions } from './attachment-projection.js'
+import type { NativeSandboxExecution } from './sandbox-types.js'
 import { isValidNativeMaxTurns } from './session-log/format.js'
 import type { SessionEvent } from './vocabulary/session-event.js'
 import type { RequestMessage } from './vocabulary/message.js'
@@ -39,6 +40,10 @@ export interface AgentToolDeps {
    *  additional working directories). The auto-memory store is deliberately
    *  absent — memory upkeep is a main-thread concern. */
   extraRoots?: () => { write: readonly string[]; read: readonly string[] } | undefined
+  /** Live process-sandbox factory. The nested runner hands it its OWN narrower
+   *  roots, so a subagent can never widen the parent's policy. Absent = no
+   *  sandbox (off / bypassPermissions). */
+  sandbox?: (input: { cwd: string; extraRoots?: { write: readonly string[]; read: readonly string[] } }) => NativeSandboxExecution | undefined
   /** LIVE getter: a later `setModel` on the session must move the Agent's
    *  fallback, not leave it at the spawn-time model. */
   model: () => string
@@ -366,6 +371,7 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
         // touch a directory the user added via --add-dir even though the same
         // tool call from the main thread is allowed.
         extraRoots: deps.extraRoots,
+        sandbox: deps.sandbox,
         requestPermission: async (toolName, toolInput, toolUseId, signal, readOnlyHint) => {
           // Terminal guard: once a value is captured the run is complete, so
           // every further nested tool call is denied without consulting the

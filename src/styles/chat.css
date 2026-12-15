@@ -1575,6 +1575,15 @@ button.chat-empty-env-chip:hover {
   border-radius: var(--radius-xs);
   background-color: var(--bg-elev-2);
 }
+.chat-panel-sandbox-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 var(--space-1);
+  color: var(--text-tertiary);
+  flex: none;
+}
 /* Values stay visible at a stable width; hovering never expands a chip. */
 .composer-session-controls .chat-panel-effort-label,
 .composer-session-controls .chat-panel-persona-label,

@@ -988,6 +988,34 @@ export const ChatPanel = memo(function ChatPanel({
           </button>
         </span>
       </HoverHint>
+      {/* Process-sandbox indicator: present only when the effective mode is
+          workspace-write (bypass reports undefined). Quiet glyph, tooltip
+          carries the backend/enforcement or the fail-closed reason. */}
+      {session.sandbox && permMode !== 'bypassPermissions' && (
+        <HoverHint
+          label={session.sandbox.unavailableReason
+            ? tCommon('sandbox.unavailable', {
+                mode: tCommon('sandbox.modeWorkspace'),
+                reason: session.sandbox.unavailableReason,
+              })
+            : tCommon('sandbox.active', {
+                mode: tCommon('sandbox.modeWorkspace'),
+                backend: session.sandbox.backend ?? '—',
+                enforcement: session.sandbox.enforcement ?? 'partial',
+              })}
+          side="top"
+        >
+          <span
+            className="chat-panel-sandbox-badge"
+            aria-label={tCommon('sandbox.modeWorkspace')}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3z" />
+            </svg>
+          </span>
+        </HoverHint>
+      )}
       {/* Fast-mode control. Shown only when the route declared fast mode
           (server resolves it from the declaration — the CLI's fast_mode_state
           report is always present and doesn't discriminate) AND the SDK reports

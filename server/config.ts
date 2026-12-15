@@ -27,6 +27,8 @@ import type { LocalePreference } from '../shared/i18n/locales.js'
 import { DEFAULT_LOCALE_PREFERENCE, isLocalePreference } from '../shared/i18n/locales.js'
 import type { TranscriptDetailMode } from '../shared/transcript-detail.js'
 import { DEFAULT_TRANSCRIPT_DETAIL, isTranscriptDetailMode } from '../shared/transcript-detail.js'
+import type { SandboxMode } from '../shared/sandbox.js'
+import { isSandboxMode } from '../shared/sandbox.js'
 import {
   enableFileLogging, disableFileLogging, setLogConfig,
   LOG_LEVELS, LOG_LEVEL_FROM_ENV, LOG_SCOPES_FROM_ENV, type LogLevel,
@@ -82,6 +84,14 @@ interface ConfigFile {
    * Effective only inside nativeAttachmentFidelity; never rewrites old history.
    * Default: true. */
   nativePdfDocuments?: boolean
+  /** Process-sandbox mode for model-initiated commands (Bash / PowerShell /
+   *  Monitor). `workspace-write` (default) confines writes to the session cwd,
+   *  additional directories and the platform temp area; `off` restores the old
+   *  unrestricted behavior. A host without an enforcing backend fails closed.
+   *  See docs/superpowers/plans/2026-12-09-native-shell-sandbox.md. */
+  sandbox?: {
+    mode?: string
+  }
   /** Fraction of the context window at which the native auto-compact trigger
    *  fires when the session has no explicit `autoCompactWindow`
    *  (`totalTokens >= maxTokens * ratio`). Range (0, 1]. Default: 0.9. */
@@ -252,6 +262,9 @@ export interface ServerConfig {
   readonly nativeAttachmentFidelity: boolean
   /** Native document projection for new PDF occurrences. Default: true. */
   readonly nativePdfDocuments: boolean
+  /** Process-sandbox configuration — see ConfigFile.sandbox. Frozen; the
+   *  mode defaults to workspace-write. */
+  readonly sandbox: { readonly mode: SandboxMode }
   /** Native auto-compact threshold ratio — see
    *  ConfigFile.nativeAutoCompactRatio. Range (0, 1]. Default: 0.9. */
   readonly nativeAutoCompactRatio: number
@@ -377,6 +390,7 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   nativeAutoCompact: true,
   nativeAttachmentFidelity: true,
   nativePdfDocuments: true,
+  sandbox: Object.freeze({ mode: 'workspace-write' as const }),
   nativeAutoCompactRatio: 0.9,
   nativeDefaultContextWindow: 1_000_000,
   nativeDreamAfterMs: 86400000,
@@ -674,6 +688,19 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
   if (typeof file_.nativePdfDocuments === 'boolean') {
     ;(merged as { nativePdfDocuments: boolean }).nativePdfDocuments = file_.nativePdfDocuments
     log.info(`nativePdfDocuments: ${merged.nativePdfDocuments}`)
+  }
+
+  // Process sandbox: only the closed mode vocabulary is accepted. An invalid
+  // value is ignored (keeping the built-in default workspace-write, i.e.
+  // fail-closed) and warned, so a typo cannot silently disable confinement.
+  const sandboxMode = file_.sandbox?.mode
+  if (sandboxMode !== undefined) {
+    if (isSandboxMode(sandboxMode)) {
+      ;(merged as { sandbox: { readonly mode: SandboxMode } }).sandbox = Object.freeze({ mode: sandboxMode })
+      log.info(`sandbox.mode: ${sandboxMode}`)
+    } else {
+      log.warn(`ignoring invalid sandbox.mode ${JSON.stringify(sandboxMode)}; expected "off" or "workspace-write"`)
+    }
   }
 
   // Ratio is a fraction of the context window; values above 1 are clamped to
@@ -986,11 +1013,14 @@ export const WRITABLE_CONFIG_KEYS = [
   'mentions.payload.enabled',
   'autoStart',
   'fileSnapshotsMaxUntrackedBytes',
+  // Nested process-sandbox mode, written as config.json's `sandbox.mode`.
+  'sandbox.mode',
 ] as const
 
 /** Dotted writable keys that live in a nested config.json object. */
 const NESTED_WRITABLE_PATHS: Readonly<Record<string, readonly string[]>> = {
   'mentions.payload.enabled': ['mentions', 'payload', 'enabled'],
+  'sandbox.mode': ['sandbox', 'mode'],
 }
 
 /** Set a nested value, creating only the objects on the path. */

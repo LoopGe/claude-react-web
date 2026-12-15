@@ -3,6 +3,7 @@ import type { HistoryEntry, HistoryPage, HistoryReadResult } from '../history-re
 import type { SessionMeta } from '../persistence.js'
 import type { ResumableSession } from '../session-types.js'
 import type { PluginLoadError, SessionMemorySettings, ThinkingSetting } from '../../shared/session-info.js'
+import type { SandboxStatus } from '../../shared/sandbox.js'
 import type { MemoryExternalStore, MemoryStoreSnapshot } from '../../shared/memory-store.js'
 import type { TaskOutputDelta } from '../../shared/task-output.js'
 import type { ProviderProfile } from '../config.js'
@@ -317,6 +318,7 @@ export interface ProviderSessionHandle {
     effortLevel?: string
     agent: string | null
   }
+  getSandboxStatus?(): SandboxStatus | undefined
   /** Pre-persona values for rebuilding the same base configuration when the
    *  manager resets the conversation. Every field is present, including an
    *  explicit undefined: the manager must not substitute effective values.
