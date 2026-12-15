@@ -613,6 +613,43 @@ describe('PermissionBroker', () => {
       expect(pending.toolName).toBe('Bash')
     })
 
+    it('default mode auto-allows read-only built-in and registry tools without prompting', async () => {
+      const session = makeFakeSession({ permissionMode: 'default' })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      for (const [name, input] of [
+        ['Read', { file_path: 'a.txt' }],
+        ['AttachmentRead', { id: 'upload-1' }],
+        ['Grep', { pattern: 'x' }],
+        ['Glob', { pattern: '*' }],
+        ['LS', { path: '.' }],
+        ['NotebookRead', { notebook_path: 'a.ipynb' }],
+        ['Skill', { skill: 'demo' }],
+        ['StructuredOutput', { result: 'ok' }],
+        ['mcp__git-tools__git_status', {}],
+      ] as const) {
+        const result = await canUseTool(name, input, ctx('tu-default-readonly'))
+        expect(result, name).toMatchObject({ behavior: 'allow' })
+      }
+      expect(session.pending.size).toBe(0)
+    })
+
+    it('default mode still prompts for writes, commands, network, unknown and MCP tools', () => {
+      for (const [name, input] of [
+        ['Write', { file_path: 'a.txt', content: 'x' }],
+        ['Edit', { file_path: 'a.txt', old_string: 'x', new_string: 'y' }],
+        ['Bash', { command: 'echo hi' }],
+        ['WebFetch', { url: 'https://example.com' }],
+        ['WebSearch', { query: 'x' }],
+        ['unknown-tool', { x: 1 }],
+        ['mcp__external__read', { query: 'x' }],
+      ] as const) {
+        const session = makeFakeSession({ permissionMode: 'default' })
+        const canUseTool = broker.buildCanUseTool(session, vi.fn())
+        void canUseTool(name, input, { ...ctx('tu-default-prompt'), readOnlyHint: true })
+        expect(session.pending.size, name).toBe(1)
+      }
+    })
+
     it('broadcasts permission request to subscribers', () => {
       const session = makeFakeSession()
       const received: unknown[] = []
@@ -1677,12 +1714,13 @@ describe('memory-root exemption', () => {
     await vi.waitFor(() => expect(session.pending.size).toBe(1))
   })
 
-  it('disabled auto-memory: Read inside ownDir prompts too (whole exemption gated)', async () => {
+  it('disabled auto-memory: Read inside ownDir is still allowed by the read-only fast path', async () => {
     const { own, claude, outside } = await memoryLayout()
     const session = nativeSession({ own, external: [claude] }, 'default', outside, { autoMemoryEnabled: false })
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
-    canUseTool('Read', { file_path: join(own, 'existing.md') }, ctx('tu-disabled-read'))
-    await vi.waitFor(() => expect(session.pending.size).toBe(1))
+    const result = await canUseTool('Read', { file_path: join(own, 'existing.md') }, ctx('tu-disabled-read'))
+    expect(result).toMatchObject({ behavior: 'allow' })
+    expect(session.pending.size).toBe(0)
   })
 
   it('core roots not settled (getAutoMemoryRoots null): Write inside ownDir prompts', async () => {

@@ -82,7 +82,7 @@ export type BrokerCanUseTool = (
      *  `annotations.readOnlyHint`). The SDK's canUseTool options do not
      *  surface it, so the native loop threads it through its permission
      *  seam. It remains part of the permission-request evidence (tool cards
-     *  and dontAsk's conservative read-only set); absent is always "not
+     *  and the conservative read-only fast paths); absent is always "not
      *  proven" (fail-closed). */
     readOnlyHint?: boolean
   },
@@ -90,10 +90,12 @@ export type BrokerCanUseTool = (
 
 const log = createLogger('broker')
 
-/** Read-only built-in tools that `dontAsk` mode auto-approves. Conservative
- *  first cut: only tools that purely read/inspect. WebFetch/WebSearch (network)
- *  and TodoWrite (mutates todo state) are intentionally excluded → they get
- *  auto-denied under dontAsk. Bash is handled separately via isReadOnlyBash. */
+/** Read-only built-in tools that `default` (Always ask) and `dontAsk` mode
+ *  auto-approve. Conservative first cut: only tools that purely read/inspect.
+ *  WebFetch/WebSearch (network) and TodoWrite (mutates todo state) are
+ *  intentionally excluded → they prompt under default and are auto-denied
+ *  under dontAsk. Under dontAsk, read-only Bash commands are handled
+ *  separately via isReadOnlyBash; under default even read-only Bash prompts. */
 const READONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   'Read',
   'AttachmentRead',
@@ -116,6 +118,12 @@ const READONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   // (readOnlyHint: true), which dontAsk excludes as network ops.
   'StructuredOutput',
 ])
+
+/** Built-in read-only names plus the registry-declared first-party read-only
+ *  FQNs. Looked up per call so runtime registrations are observed. */
+function isReadOnlyAutoApprovedTool(toolName: string): boolean {
+  return READONLY_TOOL_NAMES.has(toolName) || firstPartyReadOnlyTools().has(toolName)
+}
 
 /** Tools that are always safe in auto-mode — they either only read,
  *  manage internal task state, or are interactive signals that are
@@ -409,6 +417,18 @@ export class PermissionBroker {
           }
         }
       }
+      // `default` (Always ask): read-only tools auto-approve, matching DSH's
+      // read semantics — the native Read/Grep/Glob/LS tools enforce their own
+      // session-root path fence, and external MCP tools are not included (a
+      // server-declared readOnlyHint is not trusted evidence). Writes, shell
+      // commands, network tools and unknown tools still prompt below.
+      if (mode === 'default' && isReadOnlyAutoApprovedTool(toolName)) {
+        return {
+          behavior: 'allow',
+          updatedInput: toolInput,
+          toolUseID: ctx.toolUseID,
+        } satisfies PermissionResult
+      }
       // `acceptEdits` auto-approves pure file-editing tools so the user isn't
       // prompted for every Edit/Write. Non-edit tools (Bash, etc.) fall through
       // to the pending-request path below and still prompt. Implemented here
@@ -484,7 +504,7 @@ export class PermissionBroker {
       // semantics. Placed AFTER SubmitPlan/AskUserQuestion so interactive
       // and plan-review flows are never silently denied.
       if (mode === 'dontAsk') {
-        const isReadOnlyTool = READONLY_TOOL_NAMES.has(toolName) || firstPartyReadOnlyTools().has(toolName)
+        const isReadOnlyTool = isReadOnlyAutoApprovedTool(toolName)
         const isReadOnlyBashCmd =
           toolName === 'Bash' &&
           isReadOnlyBash((toolInput as { command?: unknown })?.command)

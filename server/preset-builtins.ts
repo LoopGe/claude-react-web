@@ -2,8 +2,9 @@
 // parse → resolve → compile path as user files. They are read-only: preset
 // writes reject a built-in source, so these strings are never rewritten.
 
-/** `permissionMode: default` (not `plan` — planning is not a permission mode
- *  any more; `isSdkAgentPermissionMode` rejects it). */
+/** `read-only` carries no `permissionMode`: it inherits the session/subagent
+ *  parent mode, and its tool list is already limited to read tools. (`plan`
+ *  is not a permission mode any more; `isSdkAgentPermissionMode` rejects it.) */
 export const BUILTIN_PRESETS: readonly string[] = [
   `version: 1
 name: read-only
@@ -16,7 +17,6 @@ tools:
   - Read
   - Grep
   - Glob
-permissionMode: default
 composition: {}
 `,
 ]

@@ -282,7 +282,7 @@ npm i -g claude-react-web && claude-react-web
 | 按需确认（Auto） | `auto` | 安全快路径自动放行；编辑、命令等由分类器判断，有风险或判断失败时回落到人工确认 | **是（新会话）** |
 | 全部允许（Bypass） | `bypassPermissions` | 全部放行，包括 `.git`、`.claude`、shell 配置等敏感路径与删除命令；只保留计划评审和提问交互 | 否 |
 
-> 读**工作目录以内**的文件通常自动放行；读目录之外的路径会弹权限确认。存量会话里的 `acceptEdits` 显示为「按需确认」，`dontAsk` 显示为「始终询问」；这两个旧值仍会被服务端接受，但不再出现在选择器里。Auto 只影响新建会话，旧会话缺省仍按 Ask 运行。
+> 只读工具（Read、AttachmentRead、Grep、Glob、LS、NotebookRead、Skill、StructuredOutput 及注册为只读的一等工具）在「始终询问」下也自动放行；原生文件读取工具本身限制在会话工作目录与追加目录内。写操作、命令、网络和未知/MCP 工具仍会询问。存量会话里的 `acceptEdits` 显示为「按需确认」，`dontAsk` 显示为「始终询问」；这两个旧值仍会被服务端接受，但不再出现在选择器里。Auto 只影响新建会话，旧会话缺省仍按 Ask 运行。
 
 ### 5.2 工具权限弹窗
 

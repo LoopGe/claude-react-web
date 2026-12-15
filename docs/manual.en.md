@@ -282,7 +282,7 @@ Click the mode chip in the panel header, or cycle with `Shift+Tab`. The menu has
 | Ask when needed | `auto` | Safe fast paths run automatically; edits and commands go through the classifier, and risky or failed decisions fall back to a manual prompt | **Yes (new sessions)** |
 | Allow everything | `bypassPermissions` | Allows everything, including `.git`, `.claude`, shell configs and destructive commands; only plan review and questions still interact | No |
 
-> Reading files **inside** the working directory is normally auto-approved; reading paths outside it triggers an approval prompt. Legacy sessions using `acceptEdits` display as **Ask when needed**, and `dontAsk` displays as **Always ask**; the server still accepts those wire values, but they are no longer offered in any picker. Auto is only the creation default — sessions whose persisted meta has no mode still run as Ask.
+> **Read-only tools** (Read, AttachmentRead, Grep, Glob, LS, NotebookRead, Skill, StructuredOutput and registry-declared read-only first-party tools) auto-approve even under Always ask; the native file-read tools are themselves fenced to the session working directory and additional directories. Writes, commands, network and unknown/MCP tools still prompt. Legacy sessions using `acceptEdits` display as **Ask when needed**, and `dontAsk` displays as **Always ask**; the server still accepts those wire values, but they are no longer offered in any picker. Auto is only the creation default — sessions whose persisted meta has no mode still run as Ask.
 
 ### 5.2 The tool permission dialog
 

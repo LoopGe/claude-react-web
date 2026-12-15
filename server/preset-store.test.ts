@@ -142,7 +142,7 @@ hooks:
     expect(store.getEnabledDefinitions().hooked).not.toHaveProperty('hooks')
   })
 
-  it('ships a read-only built-in with the default permission mode', async () => {
+  it('ships a read-only built-in without a permissionMode pin', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cw-preset-'))
     const store = new PresetStore({ stateDir: dir })
     await store.load()
@@ -150,8 +150,8 @@ hooks:
       name: 'read-only',
       enabled: true,
       tools: ['Read', 'Grep', 'Glob'],
-      permissionMode: 'default',
     })
+    expect(store.get('read-only')).not.toHaveProperty('permissionMode')
     expect(store.getPreset('read-only')?.source).toBe('builtin')
     expect(store.getPreset('read-only')?.path).toBeNull()
   })

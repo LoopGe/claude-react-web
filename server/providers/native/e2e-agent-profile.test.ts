@@ -501,14 +501,13 @@ describe('native agent profiles end to end through SessionManager', () => {
     expect(await commandNames(next.id)).toEqual([...BUILTIN_NAMES, 'demo', 'other'])
   }, 30_000)
 
-  it('keeps a nested read-only profile read-only and asks under nested default despite parent bypass', async () => {
+  it('auto-allows nested Read under nested default but still asks for Bash despite parent bypass', async () => {
     const { cwd, stateDir } = await makeEnv('sm-native-agent-nested-')
     const fx = await makeFixture(stateDir)
     fx.agentStore.upsert(definition('reader', {
       prompt: 'READ-ONLY-NESTED',
       model: 'nested-reader-model',
-      tools: ['Read', 'Write'],
-      disallowedTools: ['Write'],
+      tools: ['Read', 'Bash'],
       permissionMode: 'default',
     }))
     const id = await createSession(fx, cwd, { permissionMode: 'bypassPermissions' })
@@ -516,18 +515,19 @@ describe('native agent profiles end to end through SessionManager', () => {
     fx.scripts.push(
       agentTurn('agent-read', { description: 'read', prompt: 'inspect', subagent_type: 'reader' }),
       toolUseTurn('nested-read', 'Read', { file_path: 'package.json' }),
+      toolUseTurn('nested-bash', 'Bash', { command: 'echo nested-ok' }),
       textTurn('nested report'),
       textTurn('parent done'),
     )
 
-    await fx.sm.send(id, 'delegate a read')
+    await fx.sm.send(id, 'delegate a read and command')
     await vi.waitFor(() => expect(fx.sm.listPending(id)).toHaveLength(1), { timeout: 5000 })
     const pending = fx.sm.listPending(id)[0]
-    expect(pending).toMatchObject({ kind: 'permission', toolName: 'Read', toolUseID: 'nested-read' })
-    expect(fx.requests).toHaveLength(2)
+    expect(pending).toMatchObject({ kind: 'permission', toolName: 'Bash', toolUseID: 'nested-bash' })
+    expect(fx.requests).toHaveLength(3)
     expect(fx.requests[1].model).toBe('nested-reader-model')
     expect(fx.requests[1].system).toContain('READ-ONLY-NESTED')
-    expect(toolNames(fx.requests[1])).toEqual(['Read'])
+    expect([...toolNames(fx.requests[1])].sort()).toEqual(['Bash', 'Read'])
     expect(fx.sm.get(id).permissionMode).toBe('bypassPermissions')
 
     await fx.sm.decide(id, pending.id, { behavior: 'allow' })
@@ -536,8 +536,9 @@ describe('native agent profiles end to end through SessionManager', () => {
     }, { timeout: 5000 })
     seen.unsubscribe()
 
-    expect(fx.requests).toHaveLength(4)
+    expect(fx.requests).toHaveLength(5)
     expect(toolResultBlock(seen.frames, 'nested-read')).toMatchObject({ is_error: false })
+    expect(toolResultBlock(seen.frames, 'nested-bash')).toMatchObject({ is_error: false })
     expect(toolResultBlock(seen.frames, 'agent-read')).toMatchObject({ is_error: false })
     expect(fx.sm.listPending(id)).toEqual([])
     expect(fx.sm.get(id).permissionMode).toBe('bypassPermissions')
