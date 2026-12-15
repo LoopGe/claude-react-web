@@ -59,10 +59,6 @@ function AgentBody({
   // sync agent can also carry a taskId (TASKS_SNAPSHOT joins it), but its
   // conversation lives in the main mirror.
   const showTranscript = current.isAsync === true && taskId != null
-  const isLive =
-    current.status === 'running' ||
-    current.status === 'background' ||
-    current.status === 'pending'
 
   return (
     <div className="resource-agent-body">
@@ -99,14 +95,6 @@ function AgentBody({
           </button>
         )}
       </header>
-      {/* Live progressSummary — the same present-tense line the overlay header
-          (and the inline subagent card) carries, cleared on terminal. Without
-          it the page only said "running · N tools · 28s". */}
-      {current.progressSummary && isLive && (
-        <div className="resource-agent-progress" title={current.progressSummary}>
-          {current.progressSummary}
-        </div>
-      )}
       {showTranscript ? (
         <SubagentTranscriptBody
           sessionId={sessionId}

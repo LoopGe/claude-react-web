@@ -7705,7 +7705,6 @@ describe('NativeSession', () => {
       signal: AbortSignal
       appendMessages?: unknown[]
       maxTokens?: number
-      forkProfile?: boolean
     }
 
     const seamOf = (session: unknown): { streamFor: (req: ForkSeamReq) => AsyncIterable<CanonicalEvent> } =>
@@ -7727,7 +7726,7 @@ describe('NativeSession', () => {
         const events: CanonicalEvent[] = []
         for await (const ev of seamOf(session).streamFor({
           model: 'claude-sonnet-4-5', system: 'sys', tools: [], messages: prefix,
-          appendMessages: tail, maxTokens: 64, forkProfile: true,
+          appendMessages: tail, maxTokens: 64,
           signal: new AbortController().signal,
         })) events.push(ev)
         expect(events.length).toBeGreaterThan(0)
@@ -7801,7 +7800,7 @@ describe('NativeSession', () => {
       }
     })
 
-    it('fork seam: production forwards appendMessages/maxTokens and strips effort/fast mode under forkProfile', async () => {
+    it('fork seam: production forwards appendMessages/maxTokens and keeps the session defaults', async () => {
       const dir = await tempDir('native-fork-seam-prod-')
       const origConfig = { ...config }
       __setConfigForTest({ authToken: 'test-token', baseUrl: 'https://api.anthropic.com' })
@@ -7834,23 +7833,23 @@ describe('NativeSession', () => {
         expect(baseBody.output_config).toEqual({ effort: 'high' })
         expect(baseBody.speed).toBe('fast')
 
-        // forkProfile: the small cap and the breakpoint-free tail reach the
-        // wire; effort and fast mode are stripped from the request.
+        // The small cap and the breakpoint-free tail reach the wire; the
+        // session's effort and fast mode stay in place.
         await drain({
           model: 'claude-opus-4-8', system: 'sys', tools: [], messages: prefix,
-          appendMessages: tail, maxTokens: 64, forkProfile: true,
+          appendMessages: tail, maxTokens: 64,
           signal: new AbortController().signal,
         })
         expect(requests).toHaveLength(2)
         const forkReq = requests[1]
         expect(forkReq.maxTokens).toBe(64)
         expect(forkReq.appendMessages).toEqual(tail)
-        expect(forkReq.effort).toBeUndefined()
-        expect(forkReq.fastMode).toBeUndefined()
+        expect(forkReq.effort).toBe('high')
+        expect(forkReq.fastMode).toBe(true)
         const body = buildRequestBody(forkReq) as { max_tokens: number; messages: unknown[]; output_config?: unknown; speed?: unknown }
         expect(body.max_tokens).toBe(64)
-        expect(body.output_config).toBeUndefined()
-        expect(body.speed).toBeUndefined()
+        expect(body.output_config).toEqual({ effort: 'high' })
+        expect(body.speed).toBe('fast')
         // The tail lands AFTER the cached prefix, verbatim and breakpoint-free;
         // the prefix keeps its own last-block breakpoint.
         expect(body.messages).toHaveLength(prefix.length + tail.length)
@@ -8065,7 +8064,6 @@ describe('NativeSession', () => {
         subagentType: 'reviewer',
         usage: { totalTokens: 120, toolUses: 3, durationMs: 450 },
         lastToolName: 'Read',
-        summary: 'reading files',
         time: 1730000000000,
       }
       try {

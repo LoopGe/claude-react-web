@@ -139,11 +139,10 @@ function TaskBody({
 function hasDetails(record: TaskRecordUi, displayResult?: string): boolean {
   return Boolean(
     displayResult ||
-    record.progressSummary ||
-      record.lastToolName ||
-      record.reason ||
-      (record.resourceLinks && record.resourceLinks.length > 0) ||
-      (record.resultRef?.totalChars ?? record.result?.length ?? 0) > 0,
+    record.lastToolName ||
+    record.reason ||
+    (record.resourceLinks && record.resourceLinks.length > 0) ||
+    (record.resultRef?.totalChars ?? record.result?.length ?? 0) > 0,
   )
 }
 
@@ -167,9 +166,6 @@ function TaskDetails({
     <div
       className={`resource-task-details${compact ? ' resource-task-details-compact' : ''}`}
     >
-      {record.progressSummary && (
-        <div className="resource-task-progress">{record.progressSummary}</div>
-      )}
       {record.lastToolName && (
         <div className="hint">{t('resource.lastTool', { name: record.lastToolName })}</div>
       )}

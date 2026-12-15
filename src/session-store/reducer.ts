@@ -167,8 +167,8 @@ export function reduceSessionState(state: SessionState, action: SessionAction): 
     }
     case 'TASKS_SNAPSHOT': {
       // Delegated to sidechain-index.ts: replaces the whole task list, then
-      // enriches matching subagent records (taskId / progressSummary /
-      // lastToolName / isAsync / status flips). TASKS_SNAPSHOT is the sole
+      // enriches matching subagent records (taskId / lastToolName / isAsync /
+      // status flips). TASKS_SNAPSHOT is the sole
       // isAsync authority — see applyTasksSnapshot for the full rationale.
       const mirror = applyTasksSnapshot(state.mirror, action.tasks)
       if (mirror === state.mirror) return state

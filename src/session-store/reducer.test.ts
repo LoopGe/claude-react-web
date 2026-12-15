@@ -4649,8 +4649,8 @@ describe('reducer: a task_notification for ONE async agent leaves the OTHER back
 // ---------------------------------------------------------------------------
 // TASKS_SNAPSHOT — the dedicated `tasks` WS channel carries full task-list
 // snapshots (server-side session.tasks). The reducer stores the list AND
-// enriches matching activeSubagent records: taskId / progressSummary /
-// lastToolName join by toolUseId, and an isBackgrounded flag flips a
+// enriches matching activeSubagent records: taskId / lastToolName join by
+// toolUseId, and an isBackgrounded flag flips a
 // 'running' record to 'background' (the SDK's backgrounding signal) —
 // including RESCUING a record the backgrounding ack tool_result just
 // mis-settled to done/interrupted (the tool_result-before-snapshot race).
@@ -4700,14 +4700,13 @@ describe('reducer: TASKS_SNAPSHOT', () => {
 
     state = reduceSessionState(state, {
       type: 'TASKS_SNAPSHOT',
-      tasks: [task({ toolUseId: 'tu_a', isBackgrounded: true, progressSummary: 'reading files', lastToolName: 'Read' })],
+      tasks: [task({ toolUseId: 'tu_a', isBackgrounded: true, lastToolName: 'Read' })],
     })
 
     expect(state.mirror.tasks).toHaveLength(1)
-    expect(state.mirror.tasks[0]).toMatchObject({ taskId: 't-1', progressSummary: 'reading files' })
+    expect(state.mirror.tasks[0]).toMatchObject({ taskId: 't-1', lastToolName: 'Read' })
     expect(state.mirror.activeSubagents.get('tu_a')).toMatchObject({
       taskId: 't-1',
-      progressSummary: 'reading files',
       lastToolName: 'Read',
       status: 'background', // flipped by the SDK's backgrounding signal
     })
@@ -4780,13 +4779,13 @@ describe('reducer: TASKS_SNAPSHOT', () => {
     // record, clearing the ack-written endedAt/result.
     state = reduceSessionState(state, {
       type: 'TASKS_SNAPSHOT',
-      tasks: [task({ toolUseId: 'tu_a', isBackgrounded: true, progressSummary: 'compiling' })],
+      tasks: [task({ toolUseId: 'tu_a', isBackgrounded: true, lastToolName: 'Bash' })],
     })
     const rescued = state.mirror.activeSubagents.get('tu_a')
     expect(rescued?.status).toBe('background')
     expect(rescued?.result).toBeUndefined()
     expect(rescued?.endedAt).toBeUndefined()
-    expect(rescued?.progressSummary).toBe('compiling')
+    expect(rescued?.lastToolName).toBe('Bash')
   })
 
   it('rescues an interrupted record when the task was actually backgrounded (turn-end sweep was wrong)', () => {
@@ -4847,28 +4846,27 @@ describe('reducer: TASKS_SNAPSHOT', () => {
 
     state = reduceSessionState(state, {
       type: 'TASKS_SNAPSHOT',
-      tasks: [task({ toolUseId: 'tu_a', progressSummary: 'still going' })],
+      tasks: [task({ toolUseId: 'tu_a', lastToolName: 'Bash' })],
     })
     // interrupted stays interrupted (only a backgrounded live task rescues).
     expect(state.mirror.activeSubagents.get('tu_a')?.status).toBe('interrupted')
-    expect(state.mirror.activeSubagents.get('tu_a')?.progressSummary).toBe('still going')
+    expect(state.mirror.activeSubagents.get('tu_a')?.lastToolName).toBe('Bash')
   })
 
-  it('clears progressSummary/lastToolName on the enriched record when the task is terminal', () => {
+  it('clears lastToolName on the enriched record when the task is terminal', () => {
     let state = createInitialSessionState('s1')
     state = reduceSessionState(state, { type: 'MESSAGE', message: agentToolUse('tu_a', 'a1') })
     state = reduceSessionState(state, {
       type: 'TASKS_SNAPSHOT',
-      tasks: [task({ toolUseId: 'tu_a', progressSummary: 'mid-run', lastToolName: 'Bash' })],
+      tasks: [task({ toolUseId: 'tu_a', lastToolName: 'Bash' })],
     })
-    expect(state.mirror.activeSubagents.get('tu_a')?.progressSummary).toBe('mid-run')
+    expect(state.mirror.activeSubagents.get('tu_a')?.lastToolName).toBe('Bash')
 
     state = reduceSessionState(state, {
       type: 'TASKS_SNAPSHOT',
-      tasks: [task({ toolUseId: 'tu_a', status: 'completed', progressSummary: 'stale tail' })],
+      tasks: [task({ toolUseId: 'tu_a', status: 'completed', lastToolName: 'Bash' })],
     })
     const rec = state.mirror.activeSubagents.get('tu_a')
-    expect(rec?.progressSummary).toBeUndefined()
     expect(rec?.lastToolName).toBeUndefined()
     expect(rec?.taskId).toBe('t-1') // identity joins survive the terminal clear
   })

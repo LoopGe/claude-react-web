@@ -753,7 +753,7 @@ export class SessionSynchronizer {
         this.taskChunksReceived = 0
         // Full task-list snapshot from the dedicated `tasks` channel.
         // The reducer also enriches matching activeSubagent records
-        // (taskId / progressSummary / lastToolName / background flip).
+        // (taskId / lastToolName / background flip).
         store.dispatch({ type: 'TASKS_SNAPSHOT', tasks: frame.tasks ?? [] })
         break
       }

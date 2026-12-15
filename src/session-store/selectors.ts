@@ -34,7 +34,7 @@ export const selectHasActivePhase = (snapshot: SessionSnapshot): boolean =>
  *  owner — a sidechain-lifecycle predicate reading Subagent status) so the
  *  main panel and the side drawer cannot disagree about which statuses
  *  count; read here as a primitive over `activeSubagents`, so a change in
- *  any OTHER subagent field (lastToolName, progressSummary, …) does not
+ *  any OTHER subagent field (lastToolName, toolCount, …) does not
  *  re-render the gate consumer. */
 export const selectHasTranscriptBackground = (snapshot: SessionSnapshot): boolean =>
   snapshot.activeSubagents.some(

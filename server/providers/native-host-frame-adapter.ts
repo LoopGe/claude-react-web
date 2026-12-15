@@ -359,7 +359,6 @@ export function projectNativeEventToSdk(event: NativeSessionEvent | OperationalF
           duration_ms: event.usage.durationMs,
         },
         ...(event.lastToolName !== undefined ? { last_tool_name: event.lastToolName } : {}),
-        ...(event.summary !== undefined ? { summary: event.summary } : {}),
         receivedAt: event.time,
       } as unknown as AgentMessage
     case 'task/notification':

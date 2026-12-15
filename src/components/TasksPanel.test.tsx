@@ -248,11 +248,11 @@ describe('TasksPanel compact roster', () => {
     expect(rowByDesc(container, 'done one').querySelector('.tasks-row-summary')?.textContent).toBe('All green')
   })
 
-  it('keeps the live progress as the running-row preview', () => {
+  it('leaves a running row without a preview line', () => {
     const { container } = renderTasks([
-      task({ taskId: 't1', description: 'live one', status: 'running', progressSummary: 'Checking the anchor wiring' }),
+      task({ taskId: 't1', description: 'live one', status: 'running' }),
     ])
-    expect(rowByDesc(container, 'live one').querySelector('.tasks-row-summary')?.textContent).toBe('Checking the anchor wiring')
+    expect(rowByDesc(container, 'live one').querySelector('.tasks-row-summary')).toBeNull()
   })
 
   it('offers one View target and a ⋯ menu instead of four row icons', () => {
@@ -299,12 +299,12 @@ describe('TasksPanel master-detail', () => {
     expect(container.querySelector('.tasks-detail')).not.toBeNull()
   })
 
-  it('shows a running note with live progress and a stop control', () => {
+  it('shows the running fallback note and a stop control', () => {
     const { container } = renderTasks([
-      task({ taskId: 't1', description: 'build', status: 'running', progressSummary: 'Running 51 test files…' }),
+      task({ taskId: 't1', description: 'build', status: 'running' }),
     ])
     openDetail(container, 'build')
-    expect(container.querySelector('.tasks-detail-running')?.textContent).toContain('Running 51 test files…')
+    expect(container.querySelector('.tasks-detail-running')?.textContent).toContain('still running')
     fireEvent.click(screen.getByRole('button', { name: 'Stop task' }))
     expect(apiPostMock).toHaveBeenCalledWith('/sessions/s1/tasks/t1/stop', {})
   })

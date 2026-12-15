@@ -41,9 +41,7 @@ export const SubagentCard = memo(function SubagentCard({ toolUseId, fallbackLabe
   const isRunning = status === 'running' || status === 'background'
 
   const showActions = record != null && status === 'running' && !isAsync && backgroundTool
-  const showProgress = !!record?.progressSummary && isRunning
   const actionsEntering = useEnterOnArrival(showActions ? record : null)
-  const progressEntering = useEnterOnArrival(showProgress ? record?.progressSummary : null)
 
   // Pre-computed in the reducer's updateIndexes — no message scanning needed.
   const toolCount = record?.toolCount ?? 0
@@ -138,17 +136,6 @@ export const SubagentCard = memo(function SubagentCard({ toolUseId, fallbackLabe
           </GridClipEnter>
         )}
       </div>
-      {/* Present-tense progress summary (agentProgressSummaries). Terminal
-          records clear it; pending keeps only the latest child activity. */}
-      {showProgress && (
-        <GridClipEnter entering={progressEntering}>
-          <HoverHint label={record?.progressSummary ?? ''} side="top" disabled={!record?.progressSummary}>
-            <div className="subagent-card-progress">
-              {record?.progressSummary}
-            </div>
-          </HoverHint>
-        </GridClipEnter>
-      )}
       {/* One non-interactive activity line. The full ordered tool history and
           every result remain available through the header's detail drawer. */}
       {latestChild && (

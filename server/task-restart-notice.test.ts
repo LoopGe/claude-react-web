@@ -8,13 +8,13 @@ describe('planTaskRestartNotice', () => {
   it('settles stale active work and tells the model which tasks died', () => {
     const running: TaskRecordUi = {
       ...base, taskId: 'a', taskType: 'subagent', status: 'running',
-      isBackgrounded: true, progressSummary: 'still working', startedAt: 50,
+      isBackgrounded: true, lastToolName: 'Bash', startedAt: 50,
     }
     const { records, notice, changed } = planTaskRestartNotice([running], 1000)
     expect(changed).toBe(true)
     expect(records[0]).toEqual(expect.objectContaining({
       taskId: 'a', status: 'stopped', reason: 'worker_restart', endedAt: 1000, restartNoticedAt: 1000,
-      progressSummary: undefined,
+      lastToolName: undefined,
     }))
     expect(notice).toContain('These tasks were running and are now stopped')
     expect(notice).toContain('task a')

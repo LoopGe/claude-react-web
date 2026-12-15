@@ -169,18 +169,6 @@ export const SubagentOverlay = memo(function SubagentOverlay({
               {startedAt != null && ' · '}
               <ElapsedTimer startedAt={startedAt} endedAt={endedAt} live={elapsedLive} />
             </span>
-            {/* Live progress summary (agentProgressSummaries) — shown only
-                while the subagent is in flight; cleared on terminal. */}
-            {current.progressSummary &&
-              (current.status === 'running' ||
-                current.status === 'background' ||
-                current.status === 'pending') && (
-                <HoverHint label={current.progressSummary} side="top" align="start">
-                  <span className="subagent-overlay-progress">
-                    {current.progressSummary}
-                  </span>
-                </HoverHint>
-              )}
           </div>
           {openResource && (
           <HoverHint label={t('subagent.openResource')} side="top">

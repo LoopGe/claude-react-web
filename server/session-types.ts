@@ -96,7 +96,6 @@ export interface DebugSessionDetail extends DebugSessionSummary {
     taskType?: string
     status: string
     isBackgrounded?: boolean
-    progressSummary?: string
     lastToolName?: string
     startedAt?: number
     endedAt?: number

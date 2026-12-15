@@ -3777,10 +3777,9 @@ button.msg-mention-chip:hover {
 .subagent-swarm-row-waiting .subagent-swarm-row-label {
   color: var(--fg);
 }
-/* The progress line — task_progress.summary, or the last tool name as a
-   fallback. Two lines max: these are model-authored sentences with no length
-   guarantee, and an unbounded row would let one verbose agent stretch the
-   popover. */
+/* The secondary line — the last tool name (task_progress.last_tool_name), or
+   the pending/starting fallback. Two lines max: a long tool name or fallback
+   must not stretch the popover. */
 .subagent-swarm-row-sub {
   font-size: var(--fs-xs);
   color: var(--fg-muted);

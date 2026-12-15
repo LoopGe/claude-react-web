@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { createAgentTool, type AgentToolDeps } from './subagent.js'
 import { PluginAgentLookup } from './agent-lookup.js'
-import { PROGRESS_INTERVAL_MS, PROGRESS_MAX_TOKENS, PROGRESS_SUMMARY_PROMPT } from './subagent-progress.js'
+import { PROGRESS_INTERVAL_MS } from './subagent-progress.js'
 import type { NativeLoopFrame } from './loop.js'
 import type { OperationalFrame } from './vocabulary/live-frame.js'
 import { projectNativeFrameToSdk, projectNativeEventToSdk } from '../native-host-frame-adapter.js'
@@ -137,7 +137,6 @@ function baseDeps(over: Partial<AgentToolDeps> = {}): AgentToolDeps {
     skillToolFor: (view) => createSkillTool(view as unknown as NativeSkillCatalog),
     tasks: new NativeTaskManager(() => {}),
     streamFor: async function* () { /* replaced by tests */ },
-    agentProgressSummaries: true,
     requestPermission: async (_t, input, _id, _signal) => ({ allowed: true, input }),
     emit: () => {},
     persistToolResult: () => {},
@@ -1038,7 +1037,7 @@ describe('subagent progress wiring', () => {
       .map((e) => e.frame)
   }
 
-  it('emits task/progress on the 30s cadence mid-run, never forks when disabled, and stops after settle', async () => {
+  it('emits task/progress on the 30s cadence mid-run and stops after settle', async () => {
     const s = scriptedStreamer([
       [startStop, ...toolUseBlock(0, 'inner-1', 'Gated', '{}'), deltaStop('tool_use')],
       [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')],
@@ -1046,7 +1045,6 @@ describe('subagent progress wiring', () => {
     const gated = gatedTool('Gated')
     const emitted: Array<{ frame: NativeLoopFrame; parent: string | null }> = []
     const agent = createAgentTool(baseDeps({
-      agentProgressSummaries: false,
       tools: () => [gated.tool],
       streamFor: s.streamFor.bind(s),
       emit: (frame, parent) => { emitted.push({ frame, parent }) },
@@ -1075,105 +1073,16 @@ describe('subagent progress wiring', () => {
     expect(progress[0].usage.totalTokens).toBeGreaterThan(0)
     expect(progress[0].usage.durationMs).toBeGreaterThanOrEqual(PROGRESS_INTERVAL_MS)
     expect(emitted.find((e) => 'type' in e.frame && e.frame.type === 'task/progress')?.parent).toBe('tu-parent')
-    // Disabled option: the mechanical frame stands, no summary fork ran.
-    expect(progress[0].summary).toBeUndefined()
     expect(s.calls).toHaveLength(1)
 
     gated.release()
     expect(await pending).toEqual({ text: 'done' })
 
     // The tracker stopped with the run: later ticks emit nothing and the
-    // nested loop made exactly its two rounds (no fork).
+    // nested loop made exactly its two rounds.
     await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS * 3)
     expect(progressOf(emitted)).toHaveLength(1)
     expect(s.calls).toHaveLength(2)
   })
 
-  it('runs the summary fork through the session seam when enabled and emits its summary frame', async () => {
-    const s = scriptedStreamer([
-      [startStop, ...toolUseBlock(0, 'inner-1', 'Gated', '{}'), deltaStop('tool_use')],
-      // The fork's single round (consumed mid-run), then the nested final round.
-      [startStop, ...textBlock(0, 'Reading the diff'), deltaStop('end_turn')],
-      [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')],
-    ])
-    const gated = gatedTool('Gated')
-    const emitted: Array<{ frame: NativeLoopFrame; parent: string | null }> = []
-    const agent = createAgentTool(baseDeps({
-      agentProgressSummaries: true,
-      tools: () => [gated.tool],
-      streamFor: s.streamFor.bind(s),
-      emit: (frame, parent) => { emitted.push({ frame, parent }) },
-    }))
-
-    const pending = runAgent(agent, { description: 'd', prompt: 'p' })
-    await gated.started
-    await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS)
-
-    // The fork rode the SAME dep seam with the nested run's model/system and
-    // the fork overrides: small cap, stripped profile, breakpoint-free tail
-    // synthesizing a result for the still-running tool call.
-    expect(s.calls).toHaveLength(2)
-    const fork = s.calls[1]
-    expect(fork.model).toBe(s.calls[0].model)
-    expect(fork.system).toBe(s.calls[0].system)
-    expect(fork.forkProfile).toBe(true)
-    expect(fork.maxTokens).toBe(PROGRESS_MAX_TOKENS)
-    const tail = fork.appendMessages!
-    expect(tail).toHaveLength(2)
-    expect(tail[0]).toMatchObject({
-      role: 'tool',
-      toolCallId: 'inner-1',
-      content: [{ type: 'text', text: '(tool still running)' }],
-    })
-    expect(tail[1]).toEqual({ role: 'user', content: [{ type: 'text', text: PROGRESS_SUMMARY_PROMPT }] })
-    // Mechanical frame + the fork's summary frame, both via the session emit.
-    const progress = progressOf(emitted)
-    expect(progress).toHaveLength(2)
-    expect(progress[0].summary).toBeUndefined()
-    expect(progress[1].summary).toBe('Reading the diff')
-    expect(progress[1].toolUseId).toBe('tu-parent')
-
-    gated.release()
-    expect(await pending).toEqual({ text: 'done' })
-    expect(s.calls).toHaveLength(3)
-
-    // Stopped after settle: no further frames on later ticks.
-    await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS * 3)
-    expect(progressOf(emitted)).toHaveLength(2)
-  })
-
-  it('a thinking-capable model carries thinking:disabled on the fork request through the seam', async () => {
-    const s = scriptedStreamer([
-      [startStop, ...toolUseBlock(0, 'inner-1', 'Gated', '{}'), deltaStop('tool_use')],
-      // The fork's single round (consumed mid-run), then the nested final round.
-      [startStop, ...textBlock(0, 'Reading the diff'), deltaStop('end_turn')],
-      [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')],
-    ])
-    const gated = gatedTool('Gated')
-    const agent = createAgentTool(baseDeps({
-      // Thinking is stated unconditionally now (the wire gate drops it on a
-      // route that did not declare thinking) — this pins that the fork never
-      // inherits the session's thinking config.
-      model: () => 'claude-sonnet-4-5',
-      agentProgressSummaries: true,
-      tools: () => [gated.tool],
-      streamFor: s.streamFor.bind(s),
-    }))
-
-    const pending = runAgent(agent, { description: 'd', prompt: 'p' })
-    await gated.started
-    await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS)
-
-    expect(s.calls).toHaveLength(2)
-    const fork = s.calls[1]
-    expect(fork.model).toBe('claude-sonnet-4-5')
-    expect(fork.thinking).toEqual({ type: 'disabled' })
-    // The nested round itself carries no thinking override — the fork alone
-    // disables thinking (the session seam owns the run's own thinking config).
-    expect(s.calls[0].thinking).toBeUndefined()
-
-    gated.release()
-    expect(await pending).toEqual({ text: 'done' })
-    expect(s.calls).toHaveLength(3)
-  })
 })

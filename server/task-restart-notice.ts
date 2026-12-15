@@ -70,7 +70,6 @@ export function planTaskRestartNotice(
         status: 'stopped',
         reason: 'worker_restart',
         endedAt: record.endedAt ?? now,
-        progressSummary: undefined,
         lastToolName: undefined,
         updatedAt: now,
       }

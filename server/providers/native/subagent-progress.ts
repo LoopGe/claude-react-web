@@ -2,102 +2,26 @@
 //
 // Per-subagent live progress tracker (native task-panel parity, design §B).
 // Observes the nested run's frames and emits neutral `task/progress` on a
-// ~30 s cadence: a mechanical frame (usage triple + lastToolName) every tick,
-// plus a model-generated one-line `summary` produced by FORKING the subagent's
-// own conversation — same model, same wire tools, same projected prefix, so
-// the prompt cache reads cheap (the CLI's strategy; runSuggestion in
-// native-session.ts is the direct in-repo precedent).
+// ~30 s cadence with the mechanical facts: the usage triple + lastToolName.
 //
-// NEUTRAL CORE: imports only the vocabulary, the wire-protocol types, sibling
-// core types, neutral shared/* and generic infra (log/metrics). No SDK, no host
-// adapter, no host-domain services (the neutrality + host-free pins cover it).
-import { createToolResultMessage, type RequestMessage } from './vocabulary/message.js'
+// NEUTRAL CORE: imports only the vocabulary and sibling core types, plus the
+// generic metrics counter. No SDK, no host adapter, no host-domain services
+// (the neutrality + host-free pins cover it).
 import type { OperationalFrame } from './vocabulary/live-frame.js'
 import type { NativeLoopFrame } from './loop.js'
-import type { AgentToolDeps } from './subagent.js'
-import type { ToolDef } from './tools/types.js'
-import type { NativeStreamRequest } from './wire/protocol.js'
-import { createLogger } from '../../log.js'
 import { metrics } from '../../metrics.js'
-
-const log = createLogger('native-progress')
 
 /** The CLI's progress cadence (sdk.d.ts:2121). */
 export const PROGRESS_INTERVAL_MS = 30_000
-
-/** A one-line summary needs tens of tokens, not the session default 16384. */
-export const PROGRESS_MAX_TOKENS = 64
-
-/** The fixed fork-tail prompt asking for the one-line status. */
-export const PROGRESS_SUMMARY_PROMPT = `[PROGRESS SUMMARY: Describe what you are doing right now, for a one-line status display.]
-
-Look at the conversation so far — especially the most recent tool calls and any tool still running.
-
-Reply with ONLY one short present-tense line (at most 100 characters), e.g. "Reading the authentication module" or "Running the test suite". No quotes, no trailing period, no explanation, no second line.`
-
-/** Normalize a raw fork output to the one-line summary: trim → first line →
- *  trim → cap to 100 chars on a code-point boundary → null if empty. Pure. */
-export function normalizeProgressSummary(raw: string): string | null {
-  const firstLine = raw.trim().split('\n')[0].trim()
-  if (firstLine === '') return null
-  const points = [...firstLine]
-  return points.length <= 100 ? firstLine : points.slice(0, 100).join('')
-}
-
-/** Build the fork's breakpoint-free tail against a mid-run snapshot: a
- *  synthetic tool result for every trailing unmatched call, then the summary
- *  prompt. runTurn pushes the assistant message BEFORE executing its tools and
- *  the matching tool results only AFTER they finish, so a snapshot taken during
- *  tool execution ends in an assistant message whose tool calls have no
- *  results yet — the API rejects a following user message that omits them.
- *  The synthetic results are ephemeral fork-tail content (never persisted,
- *  never fed back). A snapshot ending in complete tool results (or plain user
- *  text) gets the prompt-only tail — consecutive user messages are
- *  API-legal. */
-function forkTail(snapshot: readonly RequestMessage[]): RequestMessage[] {
-  // Walk back over the trailing first-class tool results, collecting the calls
-  // they answer; the first non-tool message is the snapshot's real tail.
-  const answered = new Set<string>()
-  let i = snapshot.length - 1
-  while (i >= 0) {
-    const message = snapshot[i]
-    if (message.role !== 'tool') break
-    answered.add(message.toolCallId)
-    i--
-  }
-  const tail: RequestMessage[] = []
-  const last = snapshot[i]
-  if (last !== undefined && last.role === 'assistant') {
-    for (const block of last.content) {
-      if (block.type === 'tool-call' && !answered.has(block.id)) {
-        tail.push(createToolResultMessage({
-          callId: block.id,
-          content: [{ type: 'text', text: '(tool still running)' }],
-          isError: false,
-        }))
-      }
-    }
-  }
-  tail.push({ role: 'user', content: [{ type: 'text', text: PROGRESS_SUMMARY_PROMPT }] })
-  return tail
-}
 
 export interface SubagentProgressDeps {
   taskId: string
   toolUseId: string
   description: string
   subagentType?: string
-  /** Gates ONLY the summary fork; the mechanical frame is always on. */
-  enabled: boolean
-  /** The subagent's LIVE nested history — read (and sliced) per fork. */
-  history: () => readonly RequestMessage[]
-  model: string
-  system: string
-  tools: ToolDef[]
-  streamFor: AgentToolDeps['streamFor']
   emit: (frame: OperationalFrame, parentToolUseId: string | null) => void
   parentToolUseId: string | null
-  /** The subagent's run signal: its abort cancels any in-flight fork. */
+  /** The subagent's run signal: its abort stops further emission. */
   signal: AbortSignal
 }
 
@@ -107,8 +31,6 @@ export class SubagentProgress {
   private lastToolName: string | undefined
   private totalTokens = 0
   private startedAt = 0
-  private materialSinceLastFork = false
-  private inFlight: AbortController | null = null
   private timer: ReturnType<typeof setInterval> | null = null
 
   constructor(deps: SubagentProgressDeps) {
@@ -116,7 +38,7 @@ export class SubagentProgress {
   }
 
   /** Fold one nested-run frame into the mechanical counters. Only assistant
-   *  frames carry material (text / tool calls / usage); everything else passes
+   *  frames carry material (tool calls / usage); everything else passes
    *  through untouched. */
   observe(frame: NativeLoopFrame): void {
     if (!('type' in frame) || frame.type !== 'assistant-frame') return
@@ -124,9 +46,6 @@ export class SubagentProgress {
       if (block.type === 'tool-call') {
         this.toolUses++
         this.lastToolName = block.name
-        this.materialSinceLastFork = true
-      } else if (block.type === 'text') {
-        this.materialSinceLastFork = true
       }
     }
     const usage = frame.usage
@@ -137,125 +56,26 @@ export class SubagentProgress {
   /** Arm the cadence. The timer is unref'd so it never holds the process. */
   start(): void {
     this.startedAt = Date.now()
-    this.timer = setInterval(() => this.tick(), PROGRESS_INTERVAL_MS)
+    this.timer = setInterval(() => {
+      if (this.deps.signal.aborted) return
+      this.emitProgress()
+    }, PROGRESS_INTERVAL_MS)
     this.timer.unref()
   }
 
-  /** Clear the timer and abort any in-flight fork. The fork's own catch sees
-   *  the abort and stays silent; its finally releases the in-flight slot. */
+  /** Clear the timer. */
   stop(): void {
     if (this.timer !== null) {
       clearInterval(this.timer)
       this.timer = null
     }
-    this.inFlight?.abort()
   }
 
-  /** One cadence tick: the mechanical frame always emits (unless the run is
-   *  aborted); the summary fork is gated on option / material / one-in-flight. */
-  private tick(): void {
-    if (this.deps.signal.aborted) return
-    this.emitProgress()
+  /** Emit one `task/progress` frame. Envelope-less (task frames carry no
+   *  session identity); `time` is the ms-epoch fact the host reads as
+   *  receivedAt. */
+  private emitProgress(): void {
     metrics.count('native_task_progress_total', { outcome: 'mechanical' })
-    if (!this.deps.enabled) {
-      metrics.count('native_task_progress_total', { outcome: 'suppressed', reason: 'disabled' })
-      return
-    }
-    if (!this.materialSinceLastFork) {
-      metrics.count('native_task_progress_total', { outcome: 'suppressed', reason: 'no_material' })
-      return
-    }
-    if (this.inFlight !== null) {
-      metrics.count('native_task_progress_total', { outcome: 'suppressed', reason: 'in_flight' })
-      return
-    }
-    // Reset only when a fork actually starts — a skipped tick keeps the flag
-    // so the next eligible tick still sees the material.
-    this.materialSinceLastFork = false
-    const abort = new AbortController()
-    this.inFlight = abort
-    // runFork owns its failure contract (never rejects), so this fire-and-forget
-    // assignment can never produce an unhandled rejection.
-    void this.runFork(abort)
-  }
-
-  /** The summary fork: snapshot the live nested history, project it to the
-   *  subagent's own wire prefix, append ONE breakpoint-free user tail (synthetic
-   *  results for any trailing unmatched tool call + the summary prompt), stream
-   *  ONE round, and emit at most one normalized summary frame. Reads only the
-   *  snapshot — never mutates the nested history — and never throws into the
-   *  subagent (the runSuggestion failure contract). */
-  private async runFork(abort: AbortController): Promise<void> {
-    const signal = abort.signal
-    // The subagent's own interrupt cancels the fork (design §B lifecycle).
-    const onParentAbort = () => abort.abort()
-    this.deps.signal.addEventListener('abort', onParentAbort, { once: true })
-    try {
-      // Slice: runTurn keeps appending concurrently; the sent prefix must be
-      // the snapshot, not a moving target.
-      const snapshot = this.deps.history().slice()
-      if (signal.aborted) return
-      // The fork overrides the session seam accepts on the dep request: a
-      // breakpoint-free tail, a small output cap, stripped effort/fast-mode,
-      // and the model-gated thinking-disabled config. The wire adapter
-      // projects the neutral snapshot + tail in one pass; the prefix stays
-      // byte-identical to the cached rounds because it is the same history
-      // and the same ToolDefs.
-      const req: NativeStreamRequest = {
-        model: this.deps.model,
-        system: this.deps.system,
-        tools: this.deps.tools,
-        messages: snapshot,
-        appendMessages: forkTail(snapshot),
-        maxTokens: PROGRESS_MAX_TOKENS,
-        forkProfile: true,
-        signal,
-        // Thinking off for this short fork. The wire gate drops the field on a
-        // route that declared `thinking: false`, so the intent is safe to state
-        // unconditionally: non-thinking routes get no unexpected field, thinking
-        // routes get the summary fork without a reasoning pass. Always-on
-        // routes 400 on thinking:disabled — the silent failure contract below
-        // absorbs it (the inherited runSuggestion limitation).
-        thinking: { type: 'disabled' as const },
-      }
-      // Collect text by block index; reasoning/tool deltas are ignored (the
-      // fork never executes tools — single round, text only).
-      const textByIndex = new Map<number, string>()
-      for await (const ev of this.deps.streamFor(req, { suppressRetryFrames: true })) {
-        if (signal.aborted) return
-        if (ev.kind === 'block_start' && ev.block.type === 'text') textByIndex.set(ev.index, '')
-        else if (ev.kind === 'block_delta' && ev.delta.type === 'text' && textByIndex.has(ev.index)) {
-          textByIndex.set(ev.index, textByIndex.get(ev.index)! + ev.delta.text)
-        }
-      }
-      if (signal.aborted) return
-      // First non-null normalized candidate in block order.
-      let summary: string | null = null
-      for (const index of [...textByIndex.keys()].sort((a, b) => a - b)) {
-        summary = normalizeProgressSummary(textByIndex.get(index)!)
-        if (summary !== null) break
-      }
-      if (summary === null) {
-        metrics.count('native_task_progress_total', { outcome: 'suppressed', reason: 'empty' })
-        return
-      }
-      this.emitProgress(summary)
-      metrics.count('native_task_progress_total', { outcome: 'generated' })
-    } catch (err) {
-      if (signal.aborted) return // aborted → silent
-      log.debug(`[${this.deps.taskId}] progress summary failed:`, err)
-      metrics.count('native_task_progress_total', { outcome: 'failed', reason: 'error' })
-    } finally {
-      this.deps.signal.removeEventListener('abort', onParentAbort)
-      // Clear only if this fork still owns the slot.
-      if (this.inFlight === abort) this.inFlight = null
-    }
-  }
-
-  /** Emit one `task/progress` frame: the mechanical facts, plus the summary
-   *  on the fork-result frame. Envelope-less (task frames carry no session
-   *  identity); `time` is the ms-epoch fact the host reads as receivedAt. */
-  private emitProgress(summary?: string): void {
     const now = Date.now()
     this.deps.emit({
       type: 'task/progress',
@@ -269,7 +89,6 @@ export class SubagentProgress {
         durationMs: now - this.startedAt,
       },
       ...(this.lastToolName !== undefined ? { lastToolName: this.lastToolName } : {}),
-      ...(summary !== undefined ? { summary } : {}),
       time: now,
     }, this.deps.parentToolUseId)
   }

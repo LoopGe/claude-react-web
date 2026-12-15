@@ -49,7 +49,7 @@ describe('WorkingBubble subagent display mode', () => {
   // included — the case that matters most, since one Agent/Explore dispatch is
   // the commonest fan-out. The per-agent chips — and the peak-width state
   // machine that chose between chips and pill — are gone, so the pill's
-  // popover is the only place per-agent detail (label / progressSummary /
+  // popover is the only place per-agent detail (label / lastToolName /
   // elapsed) is read.
   //
   // "Never a chip beside the pill" is deliberately NOT asserted: neither
@@ -228,11 +228,11 @@ describe('subagent swarm popover', () => {
     }
   })
 
-  it('lists one row per subagent with its progress summary', () => {
-    // progressSummary / lastToolName were previously reachable only through a
-    // chip's title tooltip; the popover is where they become readable.
+  it('lists one row per subagent with its latest tool', () => {
+    // lastToolName was previously reachable only through a chip's title
+    // tooltip; the popover is where it becomes readable.
     const list = [
-      agent(0, { progressSummary: 'reading the reducer' }),
+      agent(0, { lastToolName: 'Read' }),
       agent(1, { lastToolName: 'Grep' }),
       agent(2),
     ]
@@ -241,7 +241,7 @@ describe('subagent swarm popover', () => {
     const subs = Array.from(document.querySelectorAll('.subagent-swarm-row-sub')).map(
       (e) => e.textContent,
     )
-    expect(subs).toEqual(['reading the reducer', 'Running Grep', 'Starting…'])
+    expect(subs).toEqual(['Running Read', 'Running Grep', 'Starting…'])
     expect(document.querySelectorAll('.subagent-swarm-row').length).toBe(3)
   })
 

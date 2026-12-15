@@ -151,7 +151,6 @@ describe('projectTasksSnapshot', () => {
   it('bounds free-form metadata and resource links as well as result bodies', () => {
     const [projected] = projectTasksSnapshot([task({
       description: 'd'.repeat(10_000),
-      progressSummary: 'p'.repeat(20_000),
       lastToolName: 'l'.repeat(2_000),
       resourceLinks: Array.from({ length: 100 }, (_, i) => ({
         uri: i < 20 ? `https://example.com/${i}` : `https://example.com/${i}/${'u'.repeat(5_000)}`,
@@ -159,7 +158,6 @@ describe('projectTasksSnapshot', () => {
       })),
     })])
     expect(projected.description.length).toBeLessThanOrEqual(2_048)
-    expect(projected.progressSummary!.length).toBeLessThanOrEqual(4_096)
     expect(projected.lastToolName!.length).toBeLessThanOrEqual(256)
     expect(projected.resourceLinks).toHaveLength(100)
     expect(projected.resourceLinks![0].uri).toBe('https://example.com/0')
@@ -171,8 +169,14 @@ describe('projectTasksSnapshot', () => {
 
   it('preserves task identity and lifecycle for transport chunking when metadata is large', () => {
     const projected = projectTasksSnapshot(Array.from({ length: 100 }, (_, i) => task({
-      taskId: `t${i}`, progressSummary: 'p'.repeat(4_096), result: 'ok',
+      taskId: `t${i}`,
+      description: 'd'.repeat(3_000),
+      subagentType: 's'.repeat(300),
+      workflowName: 'w'.repeat(300),
+      lastToolName: 'l'.repeat(300),
+      result: 'ok',
     })))
+    expect(JSON.stringify(projected).length).toBeGreaterThan(TASK_SNAPSHOT_MAX_CHARS)
     expect(projected).toHaveLength(100)
     expect(projected.every((record) => record.resultRef?.hasResult)).toBe(true)
     expect(projected.every((record) => record.status === 'completed')).toBe(true)

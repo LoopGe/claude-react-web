@@ -7145,7 +7145,6 @@ export class SessionManager {
         taskType: t.taskType,
         status: t.status,
         isBackgrounded: t.isBackgrounded,
-        progressSummary: t.progressSummary,
         lastToolName: t.lastToolName,
         startedAt: t.startedAt,
         endedAt: t.endedAt,

@@ -150,7 +150,7 @@ describe('useTaskResultVersions', () => {
     act(() => {
       getSessionStore('s1').dispatch({
         type: 'TASKS_SNAPSHOT',
-        tasks: [task({ taskId: 'a', status: 'completed', result: 'R', progressSummary: 'still going' })],
+        tasks: [task({ taskId: 'a', status: 'completed', result: 'R', lastToolName: 'Read' })],
       })
     })
     expect(result.current).toBe(first)

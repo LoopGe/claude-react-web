@@ -140,11 +140,6 @@ export interface CreateSessionOptions {
   /** Enable predicted next-user-prompt suggestions (SDK Options.promptSuggestions).
    *  When true, the SDK emits a prompt_suggestion message after each turn. */
   promptSuggestions?: boolean
-  /** Enable periodic present-tense subagent progress summaries (SDK
-   *  Options.agentProgressSummaries). When true, the SDK emits
-   *  task_progress frames whose `summary` field carries the progress text
-   *  (~every 30s per subagent, served from the prompt cache — cheap). */
-  agentProgressSummaries?: boolean
   providerExtras?: Record<string, unknown>
   /** Extra text appended to the provider's own system prompt (the @-reference
    *  guidance on every session, composed with the Side Chat developer

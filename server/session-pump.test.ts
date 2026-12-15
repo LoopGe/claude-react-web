@@ -209,7 +209,7 @@ describe('pump: background-task terminal notify (Task 4)', () => {
   })
 
   it('does NOT fire on a non-terminal task_progress fold', async () => {
-    const frame = { type: 'system', subtype: 'task_progress', task_id: 't1', summary: 'working' } as unknown as SDKMessage
+    const frame = { type: 'system', subtype: 'task_progress', task_id: 't1' } as unknown as SDKMessage
     const { session } = makePumpSession([frame])
     const settled: string[] = []
     await pump(session, makePumpDeps({ onBackgroundTaskSettled: (id) => settled.push(id) }))
@@ -1820,14 +1820,13 @@ describe('applyTaskEvent', () => {
     })
   })
 
-  it('upserts a stub when task_progress arrives first, carrying summary + last_tool_name', () => {
+  it('upserts a stub when task_progress arrives first, carrying last_tool_name', () => {
     const { session } = makeTaskSession()
     applyTaskEvent(session, sysFrame('task_progress', {
       task_id: 't1',
       tool_use_id: 'tu1',
       description: 'd',
       subagent_type: 'Explore',
-      summary: 'reading files',
       last_tool_name: 'Read',
     }))
     expect(session.tasks.get('t1')).toMatchObject({
@@ -1835,7 +1834,6 @@ describe('applyTaskEvent', () => {
       toolUseId: 'tu1',
       description: 'd',
       subagentType: 'Explore',
-      progressSummary: 'reading files',
       lastToolName: 'Read',
       status: 'running',
     })
@@ -1859,15 +1857,14 @@ describe('applyTaskEvent', () => {
     const { session } = makeTaskSession()
     // task_updated + task_progress land FIRST (upsert stubs — frame loss or
     // the watcher-seed path), then a task_started arrives for the same
-    // task_id: it must not erase isBackgrounded / progressSummary /
-    // lastToolName an earlier frame already established.
+    // task_id: it must not erase isBackgrounded / lastToolName an earlier
+    // frame already established.
     applyTaskEvent(session, sysFrame('task_updated', {
       task_id: 't1',
       patch: { is_backgrounded: true },
     }))
     applyTaskEvent(session, sysFrame('task_progress', {
       task_id: 't1',
-      summary: 'halfway',
       last_tool_name: 'Grep',
     }))
     applyTaskEvent(session, sysFrame('task_started', {
@@ -1879,7 +1876,6 @@ describe('applyTaskEvent', () => {
       description: 'sleep',
       status: 'running',
       isBackgrounded: true,
-      progressSummary: 'halfway',
       lastToolName: 'Grep',
     })
   })
@@ -1910,40 +1906,6 @@ describe('applyTaskEvent', () => {
     }))
 
     expect(session.tasks.get('t1')?.result).toBe('final output')
-  })
-
-  // `progressSummary` is the LIVE progress slot (task_progress.summary — the
-  // agentProgressSummaries output, refreshed ~every 30s). `task_notification`'s
-  // own `summary` is a completion note the CLI writes at settle time, and for a
-  // shell task it is the task's description echoed back verbatim (verified
-  // against real frames: `task_started.description = "Run the suite"` /
-  // `task_notification.summary = "Run the suite"`, no description on the
-  // notification). Folding it into progressSummary made the TasksPanel render
-  // the title and the detail line as the same string.
-  it('task_notification does not fold its summary into progressSummary', () => {
-    const { session } = makeTaskSession()
-    applyTaskEvent(session, sysFrame('task_started', {
-      task_id: 't1', description: 'Run the test suite', task_type: 'local_bash', receivedAt: 100,
-    }))
-    applyTaskEvent(session, sysFrame('task_notification', {
-      task_id: 't1', status: 'completed', summary: 'Run the test suite', receivedAt: 999,
-    }))
-    const rec = session.tasks.get('t1')!
-    expect(rec.description).toBe('Run the test suite')
-    expect(rec.progressSummary).toBeUndefined()
-  })
-
-  it('task_notification preserves a live task_progress summary instead of overwriting it', () => {
-    const { session } = makeTaskSession()
-    applyTaskEvent(session, sysFrame('task_started', { task_id: 't1', description: 'd', receivedAt: 1 }))
-    applyTaskEvent(session, sysFrame('task_progress', { task_id: 't1', summary: 'reading files' }))
-    applyTaskEvent(session, sysFrame('task_notification', {
-      task_id: 't1',
-      status: 'completed',
-      summary: 'Background command "d" completed (exit code 0)',
-      receivedAt: 9,
-    }))
-    expect(session.tasks.get('t1')!.progressSummary).toBe('reading files')
   })
 
   it('task_notification with a non-terminal status keeps the record status', () => {
@@ -1987,10 +1949,10 @@ describe('applyTaskEvent', () => {
   it('pushes a full snapshot to every taskSubscriber on each fold', () => {
     const { session, snapshots } = makeTaskSession()
     applyTaskEvent(session, sysFrame('task_started', { task_id: 't1' }))
-    applyTaskEvent(session, sysFrame('task_progress', { task_id: 't1', summary: 's' }))
+    applyTaskEvent(session, sysFrame('task_progress', { task_id: 't1', last_tool_name: 'Read' }))
     expect(snapshots).toHaveLength(2)
     expect(snapshots[0]).toHaveLength(1)
-    expect(snapshots[1][0]).toMatchObject({ taskId: 't1', progressSummary: 's' })
+    expect(snapshots[1][0]).toMatchObject({ taskId: 't1', lastToolName: 'Read' })
   })
 
   it('evicts the oldest terminal records beyond 50; active tasks are never evicted', () => {
@@ -2031,12 +1993,7 @@ describe('applyTaskNotificationInjection', () => {
     expect(rec.result).toBe('THE-OUTPUT')
   })
 
-  // Same contract as applyTaskEvent's task_notification branch: the injection's
-  // <summary> is a completion note, not live progress. It used to feed BOTH
-  // `description` (as a fallback) and `progressSummary`, so a record that
-  // arrived with no task_started had both fields set to the same string and the
-  // TasksPanel showed it twice.
-  it('does not fold the injection summary into progressSummary', () => {
+  it('seeds the description from the injection summary when no task_started arrived', () => {
     const { session } = makeTaskSession()
     applyTaskNotificationInjection(session, xml(
       '<task-notification><task-id>t1</task-id><tool-use-id>tu1</tool-use-id>' +
@@ -2044,33 +2001,6 @@ describe('applyTaskNotificationInjection', () => {
       '<result>R</result></task-notification>'))
     const rec = session.tasks.get('t1')!
     expect(rec.description).toBe('Background command "x" completed')
-    expect(rec.progressSummary).toBeUndefined()
-  })
-
-  it('keeps a live task_progress summary when the injection settles the record', () => {
-    const { session } = makeTaskSession()
-    applyTaskEvent(session, sysFrame('task_progress', { task_id: 't1', tool_use_id: 'tu1', summary: 'compiling' }))
-    applyTaskNotificationInjection(session, xml(
-      '<task-notification><task-id>t1</task-id><tool-use-id>tu1</tool-use-id>' +
-      '<status>completed</status><summary>Background command "x" completed</summary>' +
-      '<result>R</result></task-notification>'))
-    expect(session.tasks.get('t1')!.progressSummary).toBe('compiling')
-  })
-
-  it('never duplicates the task_started description into progressSummary', () => {
-    const { session } = makeTaskSession()
-    applyTaskEvent(session, {
-      type: 'system', subtype: 'task_started', task_id: 't1',
-      tool_use_id: 'tu1', description: 'bg cmd', task_type: 'local_bash',
-    } as unknown as SDKMessage)
-    // The CLI echoes the description as the notification summary — the exact
-    // shape that made the panel show one string twice.
-    applyTaskNotificationInjection(session, xml(
-      '<task-notification><task-id>t1</task-id><tool-use-id>tu1</tool-use-id>' +
-      '<status>completed</status><summary>bg cmd</summary><result>R</result></task-notification>'))
-    const rec = session.tasks.get('t1')!
-    expect(rec.description).toBe('bg cmd')
-    expect(rec.progressSummary).toBeUndefined()
   })
 
   it('keeps the restart-notice marker the host already wrote', () => {
@@ -2399,7 +2329,7 @@ describe('applyBackgroundTasksChanged', () => {
     session.tasks.set('done-1', { taskId: 'done-1', description: 'done', status: 'completed', updatedAt: 1 })
     session.tasks.set('bg-1', {
       taskId: 'bg-1', description: 'keep', status: 'running', isBackgrounded: true,
-      progressSummary: 'keep me', updatedAt: 1,
+      lastToolName: 'Bash', updatedAt: 1,
     })
     // Snapshot lists only bg-1 (still live) and a NEW bg-2.
     applyBackgroundTasksChanged(session, sysFrame('background_tasks_changed', {
@@ -2410,8 +2340,8 @@ describe('applyBackgroundTasksChanged', () => {
     }))
     // done-1 absent from the live set is NOT deleted.
     expect(session.tasks.get('done-1')?.status).toBe('completed')
-    // bg-1 keeps its progressSummary + status; description already present is untouched.
-    expect(session.tasks.get('bg-1')).toMatchObject({ status: 'running', progressSummary: 'keep me', description: 'keep' })
+    // bg-1 keeps its lastToolName + status; description already present is untouched.
+    expect(session.tasks.get('bg-1')).toMatchObject({ status: 'running', lastToolName: 'Bash', description: 'keep' })
     // bg-2 is seeded running.
     expect(session.tasks.get('bg-2')).toMatchObject({ taskId: 'bg-2', status: 'running', isBackgrounded: true })
   })
@@ -2506,14 +2436,13 @@ describe('reconcileTasksFromStopHook', () => {
 
   it('settles a stranded record as stopped when the CLI reports nothing in flight', () => {
     const { session, snapshots } = makeTaskSession()
-    session.tasks.set('t1', rec({ taskId: 't1', progressSummary: 'stale', lastToolName: 'Bash' }))
+    session.tasks.set('t1', rec({ taskId: 't1', lastToolName: 'Bash' }))
     expect(reconcileTasksFromStopHook(session, [])).toBe(true)
     const after = session.tasks.get('t1')!
     // stopped, not completed: it left the in-flight set, which is not proof
     // that it succeeded.
     expect(after.status).toBe('stopped')
     expect(after.endedAt).toBeGreaterThan(0)
-    expect(after.progressSummary).toBeUndefined()
     expect(after.lastToolName).toBeUndefined()
     expect(snapshots).toHaveLength(1)
   })
@@ -2608,7 +2537,7 @@ describe('settleTasksOnProcessExit', () => {
 
   it('settles EVERY non-terminal record, including the ones the sweep exempts', () => {
     const { session, snapshots } = makeTaskSession()
-    session.tasks.set('plain', rec({ taskId: 'plain', progressSummary: 'stale', lastToolName: 'Bash' }))
+    session.tasks.set('plain', rec({ taskId: 'plain', lastToolName: 'Bash' }))
     session.tasks.set('amb', rec({ taskId: 'amb', ambient: true }))
     session.tasks.set('skip', rec({ taskId: 'skip', skipTranscript: true }))
     session.tasks.set('paused', rec({ taskId: 'paused', status: 'paused' }))
@@ -2618,8 +2547,7 @@ describe('settleTasksOnProcessExit', () => {
       expect(after.status).toBe('stopped')
       expect(after.endedAt).toBeGreaterThan(0)
     }
-    // The stale progress affordances are dropped, as in the sweep.
-    expect(session.tasks.get('plain')!.progressSummary).toBeUndefined()
+    // The stale progress affordance is dropped, as in the sweep.
     expect(session.tasks.get('plain')!.lastToolName).toBeUndefined()
     expect(snapshots).toHaveLength(1)
   })
@@ -3310,7 +3238,7 @@ describe('pump: task lifecycle frames', () => {
   it('early-continues task_started/updated/progress: folds state + snapshot, skips ring + broadcast', async () => {
     const { session, broadcasts, taskSnapshots } = makePumpSession([
       sysFrame('task_started', { task_id: 't1', tool_use_id: 'tu1', description: 'sleep', task_type: 'shell' }),
-      sysFrame('task_progress', { task_id: 't1', summary: 'sleeping', last_tool_name: 'Bash' }),
+      sysFrame('task_progress', { task_id: 't1', last_tool_name: 'Bash' }),
       sysFrame('task_updated', { task_id: 't1', patch: { is_backgrounded: true } }),
       sysFrame('task_notification', { task_id: 't1', tool_use_id: 'tu1', status: 'completed' }),
       { type: 'result', subtype: 'success', uuid: 'r1' } as unknown as SDKMessage,
@@ -3330,7 +3258,6 @@ describe('pump: task lifecycle frames', () => {
     expect(session.tasks.get('t1')).toMatchObject({
       status: 'completed',
       isBackgrounded: true,
-      progressSummary: 'sleeping',
       lastToolName: 'Bash',
       description: 'sleep',
       taskType: 'shell',
@@ -3535,7 +3462,7 @@ describe('pump: recordTasksSnapshot persist hook', () => {
     } as unknown as SDKMessage
     const { session } = makePumpSession([
       sysFrame('task_started', { task_id: 't1', tool_use_id: 'tu1' }),
-      sysFrame('task_progress', { task_id: 't1', summary: 's' }),
+      sysFrame('task_progress', { task_id: 't1' }),
       sysFrame('background_tasks_changed', { tasks: [{ task_id: 't1' }] }),
       sysFrame('task_notification', { task_id: 't1', tool_use_id: 'tu1', status: 'completed' }),
       notifXml,
@@ -4981,7 +4908,7 @@ describe('pump: broadcasts to plugin subscribers', () => {
   })
 
   it('does not send non-broadcastable messages to plugin subscribers', async () => {
-    const nonBroadcastMessage = sysFrame('task_progress', { task_id: 't1', summary: 'working' })
+    const nonBroadcastMessage = sysFrame('task_progress', { task_id: 't1' })
     const { session, broadcasts, pluginBroadcasts } = makePumpSession([
       nonBroadcastMessage,
       { type: 'result', subtype: 'success', uuid: 'r1' } as unknown as SDKMessage

@@ -105,7 +105,6 @@ export type OperationalFrame =
       subagentType?: string
       usage: { totalTokens: number; toolUses: number; durationMs: number }
       lastToolName?: string
-      summary?: string
       time: number
     }
   | {

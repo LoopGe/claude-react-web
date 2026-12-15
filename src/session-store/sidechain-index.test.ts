@@ -190,7 +190,6 @@ describe('updateSidechainIndexMirror: Subagent seed/result/child folds', () => {
       resultOrigin: 'streamed',
       childToolCalls: [{ toolUseId: 'child-1', toolName: 'Read', argSummary: 'a.ts', status: 'success' }],
       taskId: 't-1',
-      progressSummary: 'Checking output',
       lastToolName: 'Read',
     })
     m = { ...m, activeSubagents: settled }
@@ -206,7 +205,6 @@ describe('updateSidechainIndexMirror: Subagent seed/result/child folds', () => {
     expect(rec?.resultOrigin).toBe('streamed')
     expect(rec?.childToolCalls).toEqual([{ toolUseId: 'child-1', toolName: 'Read', argSummary: 'a.ts', status: 'success' }])
     expect(rec?.taskId).toBe('t-1')
-    expect(rec?.progressSummary).toBe('Checking output')
     expect(rec?.lastToolName).toBe('Read')
   })
 

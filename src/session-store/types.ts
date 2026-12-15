@@ -163,9 +163,6 @@ export interface ActiveSubagent {
    *  stop button to target this subagent. Undefined for sync subagents
    *  with no task record (or before the first snapshot). */
   taskId?: string
-  /** Latest present-tense progress summary (agentProgressSummaries —
-   *  task_progress.summary, ~every 30s). Refreshed by TASKS_SNAPSHOT. */
-  progressSummary?: string
   /** Name of the tool the subagent most recently ran (task_progress.
    *  last_tool_name). Rendered as the secondary line on the subagent's row in
    *  the WorkingBubble pill's popover. */
@@ -748,8 +745,8 @@ export type SessionAction =
   /** Full task-list snapshot from the dedicated `tasks` WS channel
    *  (server folds task_started/updated/progress/notification frames into
    *  TaskRecordUi state and always pushes the whole array). Also enriches
-   *  matching activeSubagents (taskId / progressSummary / lastToolName,
-   *  and the running→background flip when the SDK backgrounds a task). */
+   *  matching activeSubagents (taskId / lastToolName, and the
+   *  running→background flip when the SDK backgrounds a task). */
   | { type: 'TASKS_SNAPSHOT'; tasks: TaskRecordUi[] }
   /** Latest authoritative CLI session state (`system/session_state_changed`
    *  frame). Ephemeral — never transcript content; drives derived status. */

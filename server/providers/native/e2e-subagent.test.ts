@@ -624,8 +624,6 @@ describe('native subagent abort propagation', () => {
 // frames into `session.tasks`, so asserting the live map proves the whole
 // neutral-emission → SDK-projection → pump-fold pipeline, not a re-implementation.
 describe('native foreground subagent TasksPanel parity', () => {
-  const PROGRESS_SUMMARY = 'Reading the package manifest'
-
   it('folds a foreground subagent into a running record that settles terminal with its report', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'sm-native-subagent-panel-'))
     dirs.push(dir)
@@ -638,15 +636,8 @@ describe('native foreground subagent TasksPanel parity', () => {
     let nestedRounds = 0
     const first = await makeFixture(dir)
     ;(first.provider as unknown as { _testStream: unknown })._testStream = async function* (
-      req: StreamReq & { forkProfile?: boolean },
+      req: StreamReq,
     ) {
-      // The progress-summary fork reuses the subagent's own model/tools and is
-      // tagged forkProfile; the test seam flattens its appendMessages tail into
-      // messages. Answer it with a one-line summary, never a tool round.
-      if (req.forkProfile) {
-        for (const ev of textTurn(PROGRESS_SUMMARY)) yield ev
-        return
-      }
       if (isNestedRequest(req)) {
         nestedRounds++
         if (nestedRounds === 1) {
@@ -699,15 +690,14 @@ describe('native foreground subagent TasksPanel parity', () => {
         })
       }, { timeout: 5000 })
 
-      // 2. Mid-run: one cadence tick folds the mechanical lastToolName plus the
-      //    fork-generated progressSummary onto the still-running record.
+      // 2. Mid-run: one cadence tick folds the mechanical lastToolName onto the
+      //    still-running record.
       vi.advanceTimersByTime(PROGRESS_INTERVAL_MS)
       await vi.waitFor(() => {
         expect(liveSession(first.sm, info.id).tasks.get(AGENT_ID)).toMatchObject({
           status: 'running',
           isBackgrounded: false,
           lastToolName: 'Read',
-          progressSummary: PROGRESS_SUMMARY,
         })
       }, { timeout: 5000 })
 

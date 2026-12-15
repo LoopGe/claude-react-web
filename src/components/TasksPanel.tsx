@@ -96,7 +96,7 @@ function previewLine(raw: string): string {
  *  well as by CSS: a single-line JSON result would otherwise hand the DOM the
  *  whole megabyte just to clip it. */
 function taskPreview(task: TaskRecordUi, t: TFunction<'tasks'>): string | null {
-  if (!isTerminalTaskStatus(task.status)) return task.progressSummary ?? null
+  if (!isTerminalTaskStatus(task.status)) return null
   const result = task.result
   if (result) {
     for (const raw of stripAnsi(result).split(/\r?\n/)) {
@@ -642,8 +642,7 @@ const TaskDetail = memo(function TaskDetail({
             <TaskStatusIcon status={task.status} />
           </span>
           <span className="tasks-detail-running-text">
-            {task.progressSummary
-              || t(task.status === 'running' || task.status === 'pending' ? 'row.runningFallback' : 'row.activeFallback')}
+            {t(task.status === 'running' || task.status === 'pending' ? 'row.runningFallback' : 'row.activeFallback')}
           </span>
           <button
             type="button"

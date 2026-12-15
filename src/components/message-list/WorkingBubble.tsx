@@ -347,7 +347,7 @@ export const WorkingBubble = memo(function WorkingBubble({
       {/* One aggregate pill for ANY fan-out width — a lone subagent included.
           The subagent group is therefore one row's worth of chrome at any
           agent count, instead of growing a row per agent. The per-agent detail
-          (label, progressSummary, lastToolName, elapsed) lives in the pill's
+          (label, lastToolName, elapsed) lives in the pill's
           popover, which is also the drill-in path to SubagentOverlay. */}
       {hasSubagents && <SubagentSwarmPill subagents={subagents} onOpenSubagent={onOpenSubagent} />}
     </div>

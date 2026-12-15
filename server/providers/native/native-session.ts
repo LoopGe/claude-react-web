@@ -613,11 +613,6 @@ export interface NativeSessionOptions {
    *  `undefined` = enabled; the provider normalizes the create-body value to
    *  an explicit boolean (`?? true`). */
   promptSuggestions?: boolean
-  /** Subagent progress-summary intent (SDK `Options.agentProgressSummaries`).
-   *  `undefined` = enabled; the provider normalizes the create-body value to
-   *  an explicit boolean (`?? true`). Gates ONLY the summary fork — the
-   *  mechanical task/progress frame is always on. */
-  agentProgressSummaries?: boolean
   system: string
   /** The prompt a nested (Agent/Task) run gets: the parent system WITHOUT the
    *  shared delegation section, since nested tools exclude both names and a
@@ -1344,7 +1339,6 @@ export class NativeSession implements NativeSessionCore {
         skillView: (policy) => this.skills.view(policy ?? this.baseSkillPolicy),
         skillToolFor: (view) => this.skillToolFor(view),
         tasks: this.tasks,
-        agentProgressSummaries: this.opts.agentProgressSummaries ?? true,
         // The dep request (per-request + fork overrides) forwards unchanged
         // into the session seam, which reads the optional fields.
         streamFor: (req, streamOpts) => this.streamFor(req, {
@@ -2329,8 +2323,8 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
   /** The wire runtime for one request: credentials, the resolved output cap,
    *  and the session's live thinking/effort/fast-mode intent. `opts` carries
    *  the per-caller overrides: hook evaluator rounds resolve effort by their
-   *  model gate and force fast mode off, nested (subagent) streams suppress
-   *  the retry affordance, and a fork profile strips effort/fast mode. */
+   *  model gate and force fast mode off, and nested (subagent) streams
+   *  suppress the retry affordance. */
   private wireRuntimeFor(
     req: NativeStreamRequest,
     opts?: { suppressRetryFrames?: boolean; effortLevel?: () => EffortLevel | undefined; fastMode?: boolean; supportsRestart?: boolean },
@@ -2340,8 +2334,8 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
       maxTokens: req.maxTokens ?? this.currentOutputCap(req.model).cap,
       thinking: this.thinking,
       thinkingDisplay: this.thinkingDisplay,
-      effort: req.forkProfile ? undefined : (opts?.effortLevel ? opts.effortLevel() : this.effortLevel),
-      fastMode: req.forkProfile ? undefined : (opts?.fastMode ?? this.fastMode),
+      effort: opts?.effortLevel ? opts.effortLevel() : this.effortLevel,
+      fastMode: opts?.fastMode ?? this.fastMode,
       ...(opts?.supportsRestart ? { supportsRestart: true } : {}),
       onRetry: async (info) => {
         if (!opts?.suppressRetryFrames) {

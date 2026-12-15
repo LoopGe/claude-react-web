@@ -230,7 +230,6 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
     ambient?: unknown
     is_backgrounded?: unknown
     patch?: unknown
-    summary?: unknown
     last_tool_name?: unknown
     status?: unknown
     result?: unknown
@@ -266,7 +265,7 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
     // out-of-order task_started — e.g. a real frame arriving AFTER the
     // watcher's seed, or a re-emission on task restart — must not erase
     // state an earlier frame already established (isBackgrounded from a
-    // task_updated patch, progressSummary/lastToolName from task_progress).
+    // task_updated patch, lastToolName from task_progress).
     // SDKTaskStartedMessage carries none of those fields, so the fallbacks
     // below keep the prior values; endedAt clears because the task is
     // (re)running.
@@ -333,7 +332,6 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
       description: str(raw.description) ?? rec.description,
       subagentType: subagentTypeOf(raw.subagent_type) ?? rec.subagentType,
       runId: nextRunId,
-      progressSummary: str(raw.summary) ?? rec.progressSummary,
       lastToolName: str(raw.last_tool_name) ?? rec.lastToolName,
       updatedAt: now,
     })
@@ -352,12 +350,6 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
       runId: nextRunId,
       status,
       result: str(raw.result) ?? rec.result,
-      // `summary` is a COMPLETION note, not live progress, so it is not folded
-      // into progressSummary — that slot is exclusively task_progress.summary
-      // (see shared/tasks.ts). For a shell task the CLI echoes the task's own
-      // description here, and folding it in made the TasksPanel render the
-      // title and the detail line as the same string. A live task_progress
-      // summary already on the record is kept as-is by the spread.
       // SDK 0.3.273: present only when the task did not end through an
       // ordinary completion/failure/stop (currently 'worker_restart').
       reason: raw.reason === 'worker_restart' ? 'worker_restart' : rec.reason,
@@ -524,11 +516,7 @@ export function applyTaskNotificationInjection(session: Session, msg: SDKMessage
     skipTranscript: existing?.skipTranscript,
     ambient: existing?.ambient,
     // `inj.summary` is the completion note, so it may seed `description` above
-    // (a stub with no task_started still needs a title) but must NOT land in
-    // progressSummary — that slot is exclusively live task_progress output.
-    // Writing both fields from `inj.summary` is what made a no-task_started
-    // record show one string twice in the TasksPanel.
-    progressSummary: existing?.progressSummary,
+    // (a stub with no task_started still needs a title).
     lastToolName: existing?.lastToolName,
     reason: existing?.reason,
     result: inj.result ?? existing?.result,
@@ -707,7 +695,6 @@ export function reconcileTasksFromStopHook(session: Session, summaries: StopHook
       ...rec,
       status: 'stopped',
       endedAt: rec.endedAt ?? now,
-      progressSummary: undefined,
       lastToolName: undefined,
       updatedAt: now,
     })
@@ -756,7 +743,6 @@ export function settleTasksOnProcessExit(session: Session, skipTaskIds?: Readonl
       ...rec,
       status: 'stopped',
       endedAt: rec.endedAt ?? now,
-      progressSummary: undefined,
       lastToolName: undefined,
       updatedAt: now,
     })

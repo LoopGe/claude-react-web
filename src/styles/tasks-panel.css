@@ -588,26 +588,6 @@
   font-size: var(--fs-xs);
 }
 
-/* --- subagent card / overlay progress line ------------------------------ */
-
-.subagent-card-progress {
-  font-size: var(--fs-sm);
-  color: var(--fg-muted);
-  padding: var(--space-1) var(--space-2-5) var(--space-1-5) 26px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.subagent-overlay-progress {
-  font-size: var(--fs-xs);
-  color: var(--fg-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 260px;
-}
-
 /* --- per-row preview / disk-transcript actions --------------------------- */
 /* Both ride the .icon-btn ghost base (controls.css) — pure hooks, zero
    member rules, the copy button's exact twins. */

@@ -127,9 +127,6 @@ export interface TaskRecordUi {
    *  internally. Must be excluded from activity indicators (the WorkingBubble
    *  Waiting count) but still listed in the TasksPanel. */
   ambient?: boolean
-  /** Present-tense progress summary (task_progress.summary — the output of
-   *  the SDK's agentProgressSummaries option). Refreshed ~every 30s. */
-  progressSummary?: string
   /** Last tool the task's agent invoked (task_progress.last_tool_name). */
   lastToolName?: string
   /** Machine-readable stop cause (SDK 0.3.273 `task_notification.reason`),
@@ -390,7 +387,6 @@ export function projectTasksSnapshot(tasks: readonly TaskRecordUi[]): TaskRecord
       description: clipSnapshotText(task.description, 2_048),
       ...(task.subagentType !== undefined ? { subagentType: clipSnapshotText(task.subagentType, 256) } : {}),
       ...(task.workflowName !== undefined ? { workflowName: clipSnapshotText(task.workflowName, 256) } : {}),
-      ...(task.progressSummary !== undefined ? { progressSummary: clipSnapshotText(task.progressSummary, 4_096) } : {}),
       ...(task.lastToolName !== undefined ? { lastToolName: clipSnapshotText(task.lastToolName, 256) } : {}),
       ...(task.resourceLinks !== undefined
         ? {

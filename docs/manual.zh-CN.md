@@ -342,13 +342,13 @@ npm i -g claude-react-web && claude-react-web
 模型派发子代理（`Agent`）时，对话里会出现 `Agent <描述>` 卡片，展开能看到 `SUBAGENT <描述>` 行。同时底部工作条右侧出现两个胶囊：
 
 - **任务胶囊**（`IconListTodo` + 数量）：点击打开 Tasks 面板；
-- **子代理胶囊**（如 `1 agent 8s`）：点击弹出浮层，逐个列出在飞的子代理、进度摘要、最后调用的工具与耗时，点一行可钻进它的完整对话。
+- **子代理胶囊**（如 `1 agent 8s`）：点击弹出浮层，逐个列出在飞的子代理、最后调用的工具与耗时，点一行可钻进它的完整对话。
 
 **把前台任务扔到后台**：按 `Alt+B`（等价于 CLI 的 Ctrl+B）。后台任务在回合结束后仍在运行时，横幅显示 `Waiting...`，此时会话状态徽标也变成 `waiting`。
 
 ![Tasks 面板](screenshots/manual/ch6-tasks-panel.png)
 
-Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `FINISHED`（带进度摘要与 `View subagent transcript` 看落盘记录）。`Workflow` 工具调用会渲染成独立的 `WorkflowCard`。
+Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `FINISHED`（带结果预览与 `View subagent transcript` 看落盘记录）。`Workflow` 工具调用会渲染成独立的 `WorkflowCard`。
 
 ---
 

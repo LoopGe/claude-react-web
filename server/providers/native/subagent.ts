@@ -70,14 +70,10 @@ export interface AgentToolDeps {
   /** Nested runs never retain the parent view's stateful Skill tool instance. */
   skillToolFor(view: NativeSkillView): ToolDef
   tasks: NativeTaskManager
-  /** Gates the progress tracker's summary fork (the mechanical task/progress
-   *  frame is always on). The session producer mirrors the claude provider's
-   *  `opts.agentProgressSummaries ?? true` default. */
-  agentProgressSummaries: boolean
   /** The session's nested-stream seam. The request is the neutral
    *  NativeStreamRequest: `thinking`/`outputFormat` are per-request overrides,
-   *  `appendMessages`/`maxTokens`/`forkProfile` are the nested-fork overrides
-   *  (the progress-summary fork) — absent → session defaults. */
+   *  `appendMessages`/`maxTokens` are the fork overrides — absent → session
+   *  defaults. */
   streamFor(
     req: NativeStreamRequest,
     opts?: { suppressRetryFrames?: boolean; effortLevel?: () => EffortLevel | undefined; supportsRestart?: boolean },
@@ -335,19 +331,12 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
       const nestedHistory: RequestMessage[] = []
       // Live task-panel progress for this run: observes the nested frames in
       // the emit interceptor below, ticks on the CLI cadence while the run is
-      // in flight, and stops in the finally. The summary fork reuses this
-      // run's own model/system/tools so its prefix reads the prompt cache.
+      // in flight, and stops in the finally.
       const progress = new SubagentProgress({
         taskId: ctx.toolUseId,
         toolUseId: ctx.toolUseId,
         description: typeof input.description === 'string' ? input.description.trim() : '',
         subagentType: agentType,
-        enabled: deps.agentProgressSummaries,
-        history: () => nestedHistory,
-        model: nestedModel,
-        system: nestedSystem,
-        tools: nestedTools,
-        streamFor: deps.streamFor,
         emit: deps.emit,
         parentToolUseId: nestedCtx.parentToolUseId ?? null,
         signal: ctx.signal,

@@ -342,13 +342,13 @@ Platform backends:
 When the model dispatches a subagent (`Agent`), an `Agent <description>` card appears in the transcript, expandable to a `SUBAGENT <description>` row. Meanwhile two pills show up on the working bar:
 
 - the **tasks pill** (`IconListTodo` + count) — opens the Tasks panel;
-- the **subagent pill** (e.g. `1 agent 8s`) — opens a popover listing each in-flight subagent with its progress summary, last tool, and elapsed time; click a row to drill into its full transcript.
+- the **subagent pill** (e.g. `1 agent 8s`) — opens a popover listing each in-flight subagent with its last tool and elapsed time; click a row to drill into its full transcript.
 
 **Background a foreground task** with `Alt+B` (the CLI's Ctrl+B semantics). When a backgrounded task is still running after the turn ends, the banner reads `Waiting...` and the session status chip flips to `waiting`.
 
 ![Tasks panel](screenshots/manual/ch6-tasks-panel.png)
 
-The Tasks panel has two groups: running tasks (with a `Stop <description>` button) and `FINISHED` (with a progress summary and `View subagent transcript` to read the on-disk record). `Workflow` tool calls render as their own `WorkflowCard`.
+The Tasks panel has two groups: running tasks (with a `Stop <description>` button) and `FINISHED` (with a result preview and `View subagent transcript` to read the on-disk record). `Workflow` tool calls render as their own `WorkflowCard`.
 
 ---
 

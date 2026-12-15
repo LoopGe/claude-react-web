@@ -387,7 +387,7 @@ describe('projectNativeEventToSdk — operational reconstruction (R6)', () => {
       type: 'task/progress', taskId: 'tu1', toolUseId: 'tu1', description: 'analyze module',
       subagentType: 'Explore',
       usage: { totalTokens: 1200, toolUses: 4, durationMs: 31000 },
-      lastToolName: 'Read', summary: 'Analyzing authentication module', time: 1700000000000,
+      lastToolName: 'Read', time: 1700000000000,
     }
     const projected = projectNativeEventToSdk(event) as Record<string, any>
     expect(projected).toEqual({
@@ -395,7 +395,7 @@ describe('projectNativeEventToSdk — operational reconstruction (R6)', () => {
       task_id: 'tu1', tool_use_id: 'tu1', description: 'analyze module',
       subagent_type: 'Explore',
       usage: { total_tokens: 1200, tool_uses: 4, duration_ms: 31000 },
-      last_tool_name: 'Read', summary: 'Analyzing authentication module',
+      last_tool_name: 'Read',
       receivedAt: 1700000000000,
     })
     expect('session_id' in projected).toBe(false)
@@ -403,7 +403,7 @@ describe('projectNativeEventToSdk — operational reconstruction (R6)', () => {
     expect('parent_tool_use_id' in projected).toBe(false)
   })
 
-  it('task_progress: omits subagent_type / last_tool_name / summary when absent', () => {
+  it('task_progress: omits subagent_type / last_tool_name when absent', () => {
     const event: OperationalFrame = {
       type: 'task/progress', taskId: 'tu2', toolUseId: 'tu2', description: 'run a shell',
       usage: { totalTokens: 0, toolUses: 0, durationMs: 0 }, time: 5,
@@ -417,7 +417,6 @@ describe('projectNativeEventToSdk — operational reconstruction (R6)', () => {
     })
     expect('subagent_type' in projected).toBe(false)
     expect('last_tool_name' in projected).toBe(false)
-    expect('summary' in projected).toBe(false)
   })
 
   it('task_notification: terminal status, inline result, completion time', () => {

@@ -44,17 +44,14 @@ export interface WireStreamRequest {
   signal: AbortSignal
 }
 
-/** The session-internal request: the neutral request plus the nested-fork
- *  overrides the session resolves. `forkProfile` never reaches the prepared
- *  wire view — it only strips session effort/fast-mode defaults. */
+/** The session-internal request: the neutral request plus the fork overrides
+ *  the session resolves. */
 export interface NativeStreamRequest extends WireStreamRequest {
   /** A tail appended AFTER the protocol's cache breakpoints, verbatim: a
    *  breakpoint here would cache-write ephemeral fork content. */
   appendMessages?: RequestMessage[]
   /** Per-request output cap override (forks / one-shot runs). */
   maxTokens?: number
-  /** Fork profile: strips the session's effort and fast-mode intent. */
-  forkProfile?: boolean
 }
 
 /** The prepared wire view a protocol adapter hands the test seam. Its field
@@ -113,7 +110,7 @@ export interface WireProtocol {
   readonly id: WireProtocolId
   /** Neutral request → protocol wire view. Must not mutate the request. The
    *  session passes its NativeStreamRequest (a strict superset); the adapter
-   *  consumes appendMessages/maxTokens when present and ignores forkProfile. */
+   *  consumes appendMessages/maxTokens when present. */
   prepare(req: NativeStreamRequest, ctx: WirePrepareContext): Promise<PreparedWireRequest>
   /** Execute a prepared request with retry; yield canonical events. A clean
    *  end means the message COMPLETED — a failed attempt must retry or throw,

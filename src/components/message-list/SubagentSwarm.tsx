@@ -11,13 +11,13 @@
 //
 // The bar height no longer scales with fan-out width — one row's worth of
 // subagent chrome at any count — and the per-agent detail moves into a
-// popover: `progressSummary` / `lastToolName` / elapsed per row, plus the
-// drill-in. (The bar itself is still `flex-wrap: wrap` and the pill still
-// `nowrap`, so a row that overflows the column can wrap as a whole; what can
-// no longer happen is growth proportional to the agent count.) A single agent
-// shows only "1 agent" + its timer — its label is deliberately NOT inlined, so
-// the bar reads the same at every width and the popover stays the one place
-// detail is read.
+// popover: `lastToolName` / elapsed per row, plus the drill-in. (The bar
+// itself is still `flex-wrap: wrap` and the pill still `nowrap`, so a row that
+// overflows the column can wrap as a whole; what can no longer happen is
+// growth proportional to the agent count.) A single agent shows only
+// "1 agent" + its timer — its label is deliberately NOT inlined, so the bar
+// reads the same at every width and the popover stays the one place detail is
+// read.
 //
 // The popover is the summary/entry point for the surfaces that already own
 // the full picture (SubagentOverlay for a single agent's transcript,
@@ -41,11 +41,9 @@ import { ElapsedTimer } from '../ElapsedTimer'
 import { IconChevronDown, IconExternalLink } from '../icons/ToolIcons'
 import type { ActiveSubagent } from '../../session-store/types'
 
-/** The secondary line for a row: the agent's own words about what it is doing
- *  (refreshed ~every 30s by task_progress) with the last tool it ran as the
- *  fallback. Empty when the store has neither yet. */
+/** The secondary line for a row: the last tool the agent ran, refreshed by
+ *  task_progress. Empty until the store has one. */
 function rowDetail(a: ActiveSubagent, t: TFunction<'transcript'>): string {
-  if (a.progressSummary) return a.progressSummary
   if (a.lastToolName) return t('subagent.runningTool', { tool: a.lastToolName })
   return ''
 }

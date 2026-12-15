@@ -164,7 +164,6 @@ export function updateSidechainIndexMirror(mirror: ServerMirror, message: SdkMes
         resultOrigin: existing?.resultOrigin,
         childToolCalls: existing?.childToolCalls ?? subagent.childToolCalls,
         taskId: existing?.taskId,
-        progressSummary: existing?.progressSummary,
         lastToolName: existing?.lastToolName,
       })
     }
@@ -835,7 +834,7 @@ export function updateSidechainIndexMirror(mirror: ServerMirror, message: SdkMes
 // ── applyTasksSnapshot ────────────────────────────────────────────────────
 // Extracted from the reducer's TASKS_SNAPSHOT case. A pure `mirror → mirror`
 // transform: replaces the whole task list, then enriches matching subagent
-// records (taskId / progressSummary / lastToolName / isAsync / status flips).
+// records (taskId / lastToolName / isAsync / status flips).
 // TASKS_SNAPSHOT is the SOLE isAsync authority (writes for both live and
 // terminal records, both directions).
 
@@ -935,7 +934,6 @@ export function applyTasksSnapshot(mirror: ServerMirror, tasks: TaskRecordUi[]):
     activeSubagents.set(task.toolUseId, {
       ...record,
       taskId: task.taskId,
-      progressSummary: isTerminal ? undefined : task.progressSummary ?? record.progressSummary,
       lastToolName: isTerminal ? undefined : task.lastToolName ?? record.lastToolName,
       isAsync: nextIsAsync,
       ...(notificationResult

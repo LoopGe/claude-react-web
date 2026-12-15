@@ -494,7 +494,6 @@ export class NativeProvider implements AgentProvider {
         commandsUserRoot: claudeCompatConfigDir(),
         toolProfile: extractToolProfile(sdkOptions),
         promptSuggestions: opts.promptSuggestions ?? true,
-        agentProgressSummaries: opts.agentProgressSummaries ?? true,
         system,
         subagentSystem,
         canUseTool: opts.canUseTool,

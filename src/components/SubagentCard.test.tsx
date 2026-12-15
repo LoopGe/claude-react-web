@@ -158,22 +158,7 @@ describe('SubagentCard latest activity', () => {
   })
 })
 
-describe('SubagentCard progress and terminal states', () => {
-  it.each<SubagentStatus>(['running', 'background'])('shows progress while %s', (status) => {
-    renderCard(base({ status, progressSummary: 'Tracing message rows' }))
-    expect(document.querySelector('.subagent-card-progress')?.textContent).toBe('Tracing message rows')
-  })
-
-  it('keeps latest activity but hides progress while pending', () => {
-    renderCard(base({
-      status: 'pending',
-      progressSummary: 'Stale progress',
-      childToolCalls: [child({ toolUseId: 'c1', toolName: 'Read', argSummary: 'auth.ts' })],
-    }))
-    expect(document.querySelector('.subagent-card-progress')).toBeNull()
-    expect(document.querySelector('.subagent-card-latest')).toBeTruthy()
-  })
-
+describe('SubagentCard terminal states', () => {
   it.each([
     { status: 'done', icon: 'check' },
     { status: 'rejected', icon: 'triangle-alert' },
@@ -191,7 +176,6 @@ describe('SubagentCard progress and terminal states', () => {
     (status) => {
       renderCard(base({
         status,
-        progressSummary: 'Stale progress',
         result: { content: 'PARENT_RESULT', isError: status !== 'done' },
         childToolCalls: [child({
           toolUseId: 'c1',
@@ -205,7 +189,6 @@ describe('SubagentCard progress and terminal states', () => {
       expect(document.querySelector(`.subagent-card-${status}`)).toBeTruthy()
       expect(document.querySelector('.subagent-card-header')).toBeTruthy()
       expect(document.querySelector('.subagent-card-latest')).toBeNull()
-      expect(document.querySelector('.subagent-card-progress')).toBeNull()
       expect(document.querySelector('.subagent-card-background-action')).toBeNull()
       expect(document.querySelector('details')).toBeNull()
       expect(screen.queryByText('PARENT_RESULT')).toBeNull()

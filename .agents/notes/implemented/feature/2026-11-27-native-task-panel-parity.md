@@ -67,3 +67,5 @@ Unit pins cover vocabulary purity and neutrality for the new frame, the adapter'
 [Unified native background task ownership](../architecture/2026-11-11-native-background-tasks.md) owns the `NativeTaskManager` execution / signal / detach architecture this emission extends; its background-only panel scope is widened here to include live foreground subagents.
 
 [Provider seam neutralization](../architecture/2026-11-18-provider-seam-neutralization.md) owns the adapter boundary: the neutral core emits task frames, and the host adapter remains the sole SDK projection point.
+
+**Superseded in part (2026-12-15):** the model-generated progress-summary fork, the `agentProgressSummaries` option, the `progressSummary` wire/state field, and every UI render site were removed — see [Remove model-generated subagent progress summaries](../simplification/2026-12-15-remove-subagent-progress-summary.md). The foreground lifecycle emission and the mechanical `task/progress` frames (`lastToolName` + usage) described above remain.

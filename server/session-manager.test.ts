@@ -1370,11 +1370,6 @@ describe('SessionManager', () => {
       expect(settled.find((t) => t.taskId === 'agent-tasks')).toMatchObject({
         status: 'completed',
       })
-      // The notification's `summary` is a completion payload (here: the
-      // subagent's final text), not live progress — it must not land in
-      // progressSummary. The client's subagent result merge reads the summary
-      // off the raw frame, so nothing is lost by leaving the slot alone.
-      expect(settled.find((t) => t.taskId === 'agent-tasks')!.progressSummary).toBeUndefined()
     } finally {
       if (realConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
       else process.env.CLAUDE_CONFIG_DIR = realConfigDir
@@ -1423,8 +1418,6 @@ describe('SessionManager', () => {
       expect(snapshot.find((t) => t.taskId === 'sdk-task-9')).toMatchObject({
         status: 'completed',
       })
-      // Completion summary, not live progress — see the note above.
-      expect(snapshot.find((t) => t.taskId === 'sdk-task-9')!.progressSummary).toBeUndefined()
       expect(snapshot.find((t) => t.taskId === 'agent-mismatch')).toBeUndefined()
     } finally {
       if (realConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
@@ -13743,7 +13736,7 @@ describe('SessionManager', () => {
       const running: TaskRecordUi = {
         taskId: 'native-running', toolUseId: 'native-tool', description: 'stale agent',
         taskType: 'subagent', subagentType: 'Explore', status: 'running', isBackgrounded: true,
-        result: 'partial output', progressSummary: 'still working', runId: 'old-run',
+        result: 'partial output', lastToolName: 'Read', runId: 'old-run',
         startedAt: 100, updatedAt: 200,
       }
       const terminal: TaskRecordUi = {
@@ -13783,7 +13776,7 @@ describe('SessionManager', () => {
           endedAt: expect.any(Number),
           // A dead task has no live progress to report any more, and the
           // restart reminder marker is what keeps the notice one-shot.
-          progressSummary: undefined,
+          lastToolName: undefined,
           restartNoticedAt: reconciled.endedAt,
           updatedAt: reconciled.endedAt,
           resultRef: expect.objectContaining({ projection: 'full' }),
@@ -13810,7 +13803,7 @@ describe('SessionManager', () => {
             {
               ...running, status: 'stopped', reason: 'worker_restart',
               endedAt: reconciled.endedAt, restartNoticedAt: reconciled.endedAt,
-              progressSummary: undefined, updatedAt: reconciled.endedAt,
+              lastToolName: undefined, updatedAt: reconciled.endedAt,
             },
             terminal,
             { ...undelivered, restartNoticedAt: reconciled.endedAt },

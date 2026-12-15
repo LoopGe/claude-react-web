@@ -42,7 +42,6 @@ describe('ResourceTaskBody', () => {
         status: 'completed',
         taskType: 'shell',
         result: 'all green',
-        progressSummary: '2/2 done',
         lastToolName: 'Bash',
         updatedAt: 1,
       },
@@ -50,7 +49,6 @@ describe('ResourceTaskBody', () => {
     render(<ResourceTaskBody address={taskResource('s1', 't1')} />)
     expect(screen.getByText('Run tests')).toBeTruthy()
     expect(screen.getByText('all green')).toBeTruthy()
-    expect(screen.getByText(/2\/2 done/)).toBeTruthy()
   })
 
   it('renders the transcript for a subagent task and links to its agent', () => {
