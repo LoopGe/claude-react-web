@@ -49,6 +49,19 @@ describe('bashTool', () => {
     expect(schema.required).toEqual(['command'])
   })
 
+  it('advertises command escalation fields only when platform-sandboxed', () => {
+    const schema = bashTool.schema as { properties: Record<string, unknown> }
+    if (process.platform !== 'win32') {
+      expect(bashTool.sandboxEscalation).toBe('command')
+      expect(schema.properties.sandbox_permissions).toMatchObject({ type: 'string', enum: ['danger-full-access'] })
+      expect(schema.properties.justification).toMatchObject({ type: 'string' })
+    } else {
+      expect(bashTool.sandboxEscalation).toBeUndefined()
+      expect(schema.properties).not.toHaveProperty('sandbox_permissions')
+      expect(schema.properties).not.toHaveProperty('justification')
+    }
+  })
+
   it('runs a command and appends the exit marker', async () => {
     const res = await bashTool.run({ command: 'echo hello' }, ctx(process.cwd()))
     expect(res.text).toContain('hello')

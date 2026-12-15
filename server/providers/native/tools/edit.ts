@@ -13,6 +13,7 @@ import {
 } from '../file-read.js'
 import type { NativeReadState } from '../read-state.js'
 import { ToolInputError, type ToolDef } from './types.js'
+import { withSandboxEscalationSchema } from '../../../../shared/sandbox-escalation.js'
 
 function identityOf(info: BigIntStats): NativeFileIdentity {
   return {
@@ -97,10 +98,11 @@ export function createEditTool(state: NativeReadState): ToolDef<{
 }> {
   return {
     name: 'Edit',
+    sandboxEscalation: 'operation',
     description: 'Edit an existing UTF-8 text file by replacing literal text.',
     guidance: 'Read the file before editing it; a partial read of the current version is enough. old_string must be non-empty, match exactly, and appear exactly once unless replace_all is true.',
     promptOrder: 120,
-    schema: {
+    schema: withSandboxEscalationSchema({
       type: 'object',
       properties: {
         file_path: { type: 'string', description: 'Path to edit: relative to the session working directory, or an absolute path inside it or an additional working directory.' },
@@ -109,14 +111,19 @@ export function createEditTool(state: NativeReadState): ToolDef<{
         replace_all: { type: 'boolean', description: 'Replace all matches. Defaults to false; when false, old_string must appear exactly once.' },
       },
       required: ['file_path', 'old_string', 'new_string'],
-    },
+    }, 'operation'),
     async run(input, ctx) {
       if (input.old_string.length === 0) throw new ToolInputError('old_string must not be empty')
       if (input.old_string.includes('\0') || input.new_string.includes('\0')) {
         throw new ToolInputError('old_string and new_string must not contain NUL bytes')
       }
       try {
-        const target = await state.assertEditable(ctx.cwd, input.file_path, ctx.extraRoots?.write)
+        const target = await state.assertEditable(
+          ctx.cwd,
+          input.file_path,
+          ctx.extraRoots?.write,
+          { allowOutsideRoots: ctx.sandboxEscalation !== undefined },
+        )
         const { value: verifiedIdentity, observation } = await withNativeFile(
           target,
           ctx.signal,

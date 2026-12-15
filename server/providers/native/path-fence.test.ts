@@ -87,6 +87,26 @@ describe('resolveWritableTarget', () => {
     await expect(resolveWritableTarget(cwd, 'broken/x.txt')).rejects.toThrow(/escapes/i)
   })
 
+  it('allowOutsideRoots resolves an outside target without root containment', async () => {
+    const { cwd, outside } = await layout()
+    const target = await resolveWritableTarget(cwd, join(outside, 'x.txt'), [], { allowOutsideRoots: true })
+    expect(isPathInside(await realpath(outside), target)).toBe(true)
+    expect(target.endsWith(join('outside', 'x.txt'))).toBe(true)
+    expect(existsSync(target)).toBe(false)
+  })
+
+  it('allowOutsideRoots still fails closed on a broken directory link', async () => {
+    const { cwd, outside } = await layout()
+    const link = join(outside, 'broken')
+    try {
+      await symlink(join(cwd, 'missing'), link, linkType)
+    } catch {
+      return // the platform refuses to create a link to a missing target
+    }
+    await expect(resolveWritableTarget(cwd, join(link, 'x.txt'), [], { allowOutsideRoots: true }))
+      .rejects.toThrow(/escapes/i)
+  })
+
   it('honors an extra writable root and still rejects a link escaping it', async () => {
     const { cwd, shared, outside } = await layout()
     const target = await resolveWritableTarget(cwd, join(shared, 'ok.txt'), [shared])

@@ -1,4 +1,5 @@
 import type { QuestionSpec } from './question-spec.js'
+import type { SandboxEscalationRequest } from './sandbox-escalation.js'
 
 /** Canonical shape for a pending permission request OR interactive question.
  *  Generic over `S` (the suggestions type) so the server can use the SDK's
@@ -28,6 +29,10 @@ export type PermissionRequestBase<S> =
        *  configured server whose `name` is untrusted text (escape before
        *  display). Absent for non-MCP tools. */
       mcpServer?: { name: string; source: string }
+      /** One-shot sandbox escalation request awaiting approval. Present only
+       *  for an Ask-mode pending that asks the user to approve running an
+       *  exact operation outside the workspace sandbox; never persisted. */
+      sandboxEscalation?: SandboxEscalationRequest
       toolUseID: string
       createdAt: number
     }

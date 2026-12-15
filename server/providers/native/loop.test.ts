@@ -13,6 +13,8 @@ import { askUserQuestionTool } from './tools/ask-user-question.js'
 import type { ToolContext, ToolDef, ToolOutcome } from './tools/types.js'
 import { projectNativeHistoryToWire } from './wire/wire-projection.js'
 import type { WireStreamRequest } from './wire/protocol.js'
+import type { PermissionEvidence } from '../../../shared/sandbox-escalation.js'
+import type { NativeSandboxExecution } from './sandbox-types.js'
 
 /** Scripted fake streamer: one entry per API round-trip in the turn. Yields
  *  canonical events directly — the loop's actual contract. The loop hands it
@@ -1144,5 +1146,243 @@ describe('isRetainedThinkingBlock', () => {
     expect(isRetainedThinkingBlock({ type: 'redacted_thinking', data: '' })).toBe(false)
     expect(isRetainedThinkingBlock({ type: 'redacted_thinking' })).toBe(false)
     expect(isRetainedThinkingBlock({ type: 'redacted_thinking', data: 1 })).toBe(false)
+  })
+})
+
+describe('runTurn — permission evidence and sandbox escalation grants', () => {
+  function fakeExecution(): NativeSandboxExecution {
+    return {
+      mode: 'workspace-write',
+      workspaceRoot: '/work',
+      writableRoots: [],
+      confine: async (argv) => ({ argv: [...argv], env: process.env, enforcement: 'full' }),
+    }
+  }
+
+  it('passes live permission evidence (cwd, writableRoots, boundary, readOnlyHint) to requestPermission', async () => {
+    const s = scriptedStreamer([
+      [
+        startStop,
+        ...toolUseBlock(0, 't1', 'Shell', '{"command":"a"}'),
+        ...toolUseBlock(1, 't2', 'Doc', '{"file_path":"a.txt"}'),
+        ...toolUseBlock(2, 't3', 'Web', '{"url":"https://example.com"}'),
+        deltaStop('tool_use'),
+      ],
+      [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')],
+    ])
+    const shell: ToolDef = {
+      name: 'Shell', description: 'd', guidance: 'g', promptOrder: 1, schema: {},
+      sandboxed: true, readOnlyHint: true,
+      async run() { return { text: 'ok' } },
+    }
+    const doc: ToolDef = {
+      name: 'Doc', description: 'd', guidance: 'g', promptOrder: 2, schema: {},
+      sandboxEscalation: 'operation',
+      async run() { return { text: 'ok' } },
+    }
+    const web: ToolDef = {
+      name: 'Web', description: 'd', guidance: 'g', promptOrder: 3, schema: {},
+      async run() { return { text: 'ok' } },
+    }
+    const seen: Array<{ name: string; evidence: PermissionEvidence }> = []
+    await runTurn(
+      baseDeps({
+        stream: s.stream.bind(s),
+        cwd: () => '/work/one',
+        extraRoots: () => ({ write: ['/extra/write'], read: ['/extra/read'] }),
+        tools: [shell, doc, web],
+        requestPermission: async (name, input, _id, _signal, evidence) => {
+          seen.push({ name, evidence })
+          return { allowed: true, input }
+        },
+      }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+
+    expect(seen).toEqual([
+      {
+        name: 'Shell',
+        evidence: {
+          readOnlyHint: true,
+          cwd: '/work/one',
+          writableRoots: ['/extra/write'],
+          boundary: 'process',
+        },
+      },
+      {
+        name: 'Doc',
+        evidence: {
+          cwd: '/work/one',
+          writableRoots: ['/extra/write'],
+          boundary: 'write-fence',
+        },
+      },
+      {
+        name: 'Web',
+        evidence: {
+          cwd: '/work/one',
+          writableRoots: ['/extra/write'],
+          boundary: 'none',
+        },
+      },
+    ])
+    expect('readOnlyHint' in seen[1].evidence).toBe(false)
+    expect('readOnlyHint' in seen[2].evidence).toBe(false)
+  })
+
+  it('a granted escalation runs that call without a sandbox and re-resolves it on the next call', async () => {
+    const s = scriptedStreamer([
+      [
+        startStop,
+        ...toolUseBlock(0, 't1', 'Shell', '{"command":"a"}'),
+        ...toolUseBlock(1, 't2', 'Shell', '{"command":"b"}'),
+        deltaStop('tool_use'),
+      ],
+      [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')],
+    ])
+    const contexts: ToolContext[] = []
+    const tool: ToolDef = {
+      name: 'Shell', description: 'd', guidance: 'g', promptOrder: 1, schema: {},
+      sandboxed: true,
+      async run(_input, ctx) { contexts.push(ctx); return { text: 'ok' } },
+    }
+    const execution = fakeExecution()
+    const sandbox = vi.fn(() => execution)
+    let calls = 0
+    await runTurn(
+      baseDeps({
+        stream: s.stream.bind(s),
+        tools: [tool],
+        sandbox,
+        requestPermission: async (_name, input) => {
+          calls++
+          return calls === 1
+            ? { allowed: true, input, sandboxEscalation: { mode: 'danger-full-access' } }
+            : { allowed: true, input }
+        },
+      }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+
+    expect(contexts).toHaveLength(2)
+    expect(contexts[0].sandbox).toBeUndefined()
+    expect(contexts[0].sandboxEscalation).toEqual({ mode: 'danger-full-access' })
+    expect(contexts[1].sandbox).toBe(execution)
+    expect(contexts[1].sandboxEscalation).toBeUndefined()
+    // Resolved once for the second call only; the granted first call skipped it.
+    expect(sandbox).toHaveBeenCalledTimes(1)
+  })
+
+  it('no grant keeps the sandbox attached', async () => {
+    const s = scriptedStreamer([
+      [startStop, ...toolUseBlock(0, 't1', 'Shell', '{"command":"a"}'), deltaStop('tool_use')],
+      [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')],
+    ])
+    const contexts: ToolContext[] = []
+    const tool: ToolDef = {
+      name: 'Shell', description: 'd', guidance: 'g', promptOrder: 1, schema: {},
+      sandboxed: true,
+      async run(_input, ctx) { contexts.push(ctx); return { text: 'ok' } },
+    }
+    const execution = fakeExecution()
+    const sandbox = vi.fn(() => execution)
+    await runTurn(
+      baseDeps({ stream: s.stream.bind(s), tools: [tool], sandbox }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+    expect(contexts[0].sandbox).toBe(execution)
+    expect(contexts[0].sandboxEscalation).toBeUndefined()
+    expect(sandbox).toHaveBeenCalledTimes(1)
+  })
+
+  it('hook-allowed calls never receive a sandbox escalation grant', async () => {
+    const s = scriptedStreamer([
+      [startStop, ...toolUseBlock(0, 't1', 'Shell', '{"command":"a"}'), deltaStop('tool_use')],
+      [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')],
+    ])
+    const contexts: ToolContext[] = []
+    const tool: ToolDef = {
+      name: 'Shell', description: 'd', guidance: 'g', promptOrder: 1, schema: {},
+      sandboxed: true,
+      async run(_input, ctx) { contexts.push(ctx); return { text: 'ok' } },
+    }
+    const execution = fakeExecution()
+    const sandbox = vi.fn(() => execution)
+    const requestPermission = vi.fn(async (_name: string, input: Record<string, unknown>) => ({
+      allowed: true,
+      input,
+      sandboxEscalation: { mode: 'danger-full-access' as const },
+    }))
+    await runTurn(
+      baseDeps({
+        stream: s.stream.bind(s),
+        tools: [tool],
+        sandbox,
+        requestPermission,
+        dispatchHook: async (event) => event === 'PreToolUse'
+          ? { action: 'allow', permission: { behavior: 'allow' }, additionalContext: [] }
+          : { action: 'continue', additionalContext: [] },
+      }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+    expect(requestPermission).not.toHaveBeenCalled()
+    expect(contexts[0].sandbox).toBe(execution)
+    expect(contexts[0].sandboxEscalation).toBeUndefined()
+  })
+
+  it('strips escalation control fields from hook-allowed input (model input and hook rewrite)', async () => {
+    const s = scriptedStreamer([
+      [
+        startStop,
+        ...toolUseBlock(0, 't1', 'Shell', '{"command":"a"}'),
+        ...toolUseBlock(1, 't2', 'Shell', '{"command":"b","sandbox_permissions":"danger-full-access","justification":"why"}'),
+        deltaStop('tool_use'),
+      ],
+      [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')],
+    ])
+    const inputs: Array<Record<string, unknown>> = []
+    const contexts: ToolContext[] = []
+    const tool: ToolDef = {
+      name: 'Shell', description: 'd', guidance: 'g', promptOrder: 1, schema: {},
+      sandboxed: true,
+      async run(input, ctx) {
+        inputs.push(input as Record<string, unknown>)
+        contexts.push(ctx)
+        return { text: 'ok' }
+      },
+    }
+    const execution = fakeExecution()
+    const sandbox = vi.fn(() => execution)
+    await runTurn(
+      baseDeps({
+        stream: s.stream.bind(s),
+        tools: [tool],
+        sandbox,
+        dispatchHook: async (event, input) => {
+          if (event !== 'PreToolUse') return { action: 'continue', additionalContext: [] }
+          if ((input.tool_input as { command?: string }).command === 'a') {
+            return {
+              action: 'allow',
+              permission: {
+                behavior: 'allow',
+                updatedInput: {
+                  command: 'a',
+                  sandbox_permissions: 'danger-full-access',
+                  justification: 'rewritten',
+                },
+              },
+              additionalContext: [],
+            }
+          }
+          return { action: 'allow', permission: { behavior: 'allow' }, additionalContext: [] }
+        },
+      }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+    expect(inputs).toEqual([{ command: 'a' }, { command: 'b' }])
+    expect(contexts[0].sandboxEscalation).toBeUndefined()
+    expect(contexts[1].sandboxEscalation).toBeUndefined()
+    expect(contexts[0].sandbox).toBe(execution)
+    expect(sandbox).toHaveBeenCalledTimes(2)
   })
 })

@@ -121,6 +121,31 @@ describe('resolveNativeReadTarget', () => {
     await expect(resolveNativeReadTarget(cwd, join('escape', 'secret.txt')))
       .rejects.toThrow(NativeFileUnavailableError)
   })
+
+  it('allowOutsideRoots resolves an outside regular file directly', async () => {
+    const cwd = join(dir, 'cwd')
+    const outside = join(dir, 'outside', 'note.txt')
+    await mkdir(cwd)
+    await mkdir(join(dir, 'outside'))
+    await writeFile(outside, 'outside')
+
+    await expect(resolveNativeReadTarget(cwd, outside)).rejects.toThrow(NativeFileUnavailableError)
+    const target = await resolveNativeReadTarget(cwd, outside, undefined, { allowOutsideRoots: true })
+    expect(target.absolutePath).toBe(outside)
+    expect(target.realPath).toBe(await realpath(outside))
+  })
+
+  it('allowOutsideRoots still requires an existing regular file', async () => {
+    const cwd = join(dir, 'cwd')
+    const outsideDir = join(dir, 'outside')
+    await mkdir(cwd)
+    await mkdir(outsideDir)
+
+    await expect(resolveNativeReadTarget(cwd, join(outsideDir, 'missing.txt'), undefined, { allowOutsideRoots: true }))
+      .rejects.toThrow(NativeFileUnavailableError)
+    await expect(resolveNativeReadTarget(cwd, outsideDir, undefined, { allowOutsideRoots: true }))
+      .rejects.toThrow(NativeFileUnavailableError)
+  })
 })
 
 describe('resolveNativeReadTarget extra roots', () => {

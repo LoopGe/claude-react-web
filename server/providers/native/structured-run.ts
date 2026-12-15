@@ -198,7 +198,7 @@ export async function runStructuredOnce(
           cwd,
           ...(extraRoots ? { writableRoots: extraRoots.write } : {}),
         }),
-        requestPermission: async (toolName, input, _toolUseId, callSignal, readOnlyHint) => {
+        requestPermission: async (toolName, input, _toolUseId, callSignal, evidence) => {
           if (callSignal.aborted) return { allowed: false, input, message: 'aborted' }
           // Terminal guard: a captured value closes the run, so every further
           // tool call is denied without consulting the policy (the subagent
@@ -210,7 +210,7 @@ export async function runStructuredOnce(
               message: 'Structured output already recorded: the run is complete, so this tool call is not executed.',
             }
           }
-          const decision = headlessDecision(mode, toolName, input, ctx.cwd, readOnlyHint === true)
+          const decision = headlessDecision(mode, toolName, input, ctx.cwd, evidence.readOnlyHint === true)
           return decision.allowed
             ? { allowed: true, input }
             : { allowed: false, input, message: decision.message }

@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { captureBirthTime } from '../../../win32-job.js'
 import { ToolInputError, type ToolDef } from './types.js'
 import { sandboxUnavailableText } from '../sandbox-types.js'
+import { withSandboxEscalationSchema } from '../../../../shared/sandbox-escalation.js'
 import { resolveBashShell } from './shell.js'
 import { CappedOutput, killTree, HEAD_CHARS, TAIL_CHARS, TRUNCATION_MARK } from './process-output.js'
 
@@ -53,37 +54,42 @@ function validateBashInput(input: BashInput): void {
   }
 }
 
+const bashSandboxed = process.platform !== 'win32'
+
+const bashSchema = {
+  type: 'object',
+  properties: {
+    description: {
+      type: 'string',
+      description:
+        'Always provide this field. Clear, concise description of what this command does, ' +
+        "in the language of the user's request: a bare verb phrase that completes " +
+        '"Allow the assistant to …" — active voice, 5-10 words (shown in the permission prompt). ' +
+        'Examples: "ls" → "list files in the current directory"; "git status" → "show working tree status"; ' +
+        '"npm install" → "install package dependencies".',
+    },
+    command: { type: 'string', description: 'The shell command to run.' },
+    timeout_ms: { type: 'number', description: `Kill the command after this many ms. Defaults to ${DEFAULT_TIMEOUT_MS}, max ${MAX_TIMEOUT_MS}.` },
+    run_in_background: {
+      type: 'boolean',
+      description:
+        'Set to true to run this command in the background: the call returns immediately with a task id ' +
+        'instead of waiting. The command then reports its own output and exit through a completion ' +
+        'notification, so do not follow it with a sleep loop or a poll. Use for long-running commands ' +
+        '(servers, watches) so the turn can continue. Defaults to false.',
+    },
+  },
+  required: ['command'],
+}
+
 export const bashTool: ToolDef<BashInput> = {
   name: 'Bash',
-  sandboxed: process.platform !== 'win32',
+  sandboxed: bashSandboxed,
+  ...(bashSandboxed ? { sandboxEscalation: 'command' as const } : {}),
   description: 'Run a shell command and return its output. Every call starts in the session working directory; a `cd` does not carry over to the next call, and shell state (env vars, functions) does not persist.',
   guidance: 'Check the [exit code: N] marker on every bash result; investigate failures before moving on. Maintain the working directory by using absolute paths; use `cd` only when the user explicitly requests it. Never prepend `cd <working-directory>` to a command — it already runs in the session working directory, so the prefix is redundant (this applies to `git` commands especially).',
   promptOrder: 90,
-  schema: {
-    type: 'object',
-    properties: {
-      description: {
-        type: 'string',
-        description:
-          'Always provide this field. Clear, concise description of what this command does, ' +
-          "in the language of the user's request: a bare verb phrase that completes " +
-          '"Allow the assistant to …" — active voice, 5-10 words (shown in the permission prompt). ' +
-          'Examples: "ls" → "list files in the current directory"; "git status" → "show working tree status"; ' +
-          '"npm install" → "install package dependencies".',
-      },
-      command: { type: 'string', description: 'The shell command to run.' },
-      timeout_ms: { type: 'number', description: `Kill the command after this many ms. Defaults to ${DEFAULT_TIMEOUT_MS}, max ${MAX_TIMEOUT_MS}.` },
-      run_in_background: {
-        type: 'boolean',
-        description:
-          'Set to true to run this command in the background: the call returns immediately with a task id ' +
-          'instead of waiting. The command then reports its own output and exit through a completion ' +
-          'notification, so do not follow it with a sleep loop or a poll. Use for long-running commands ' +
-          '(servers, watches) so the turn can continue. Defaults to false.',
-      },
-    },
-    required: ['command'],
-  },
+  schema: bashSandboxed ? withSandboxEscalationSchema(bashSchema, 'command') : bashSchema,
   backgroundable: {
     taskType: 'shell',
     describe: (input) => input.command,

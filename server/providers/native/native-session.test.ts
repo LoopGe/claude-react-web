@@ -11799,6 +11799,9 @@ describe('native session sandbox seam', () => {
       })
       expect((requests[0] as { system?: string }).system).toContain('Process sandbox: workspace-write')
       expect((requests[0] as { system?: string }).system).toContain('windows-acl')
+      expect((requests[0] as { system?: string }).system).toContain(
+        'Confined shell commands (PowerShell on Windows; Bash/Monitor on POSIX) run without prompting; writes inside the workspace run without prompting.',
+      )
     } finally {
       await session.destroy()
     }
@@ -11865,6 +11868,354 @@ describe('native session sandbox seam', () => {
       await session.destroy()
     }
   })
+
+  it('threads sandboxFacts into canUseTool and honors a one-shot escalation grant for one call only', async () => {
+    const dir = await tempDir('native-sandbox-escalation-')
+    const shared = await tempDir('native-sandbox-escalation-shared-')
+    const contexts: Array<Record<string, unknown>> = []
+    let executionCalls = 0
+    let confineCalls = 0
+    const sandbox = fakePort({
+      executionFor: (input) => {
+        executionCalls++
+        return {
+          mode: 'workspace-write',
+          workspaceRoot: input.cwd,
+          writableRoots: input.writableRoots ?? [],
+          confine: async (argv) => {
+            confineCalls++
+            return { argv: [...argv], env: process.env, enforcement: 'full' }
+          },
+        }
+      },
+    })
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, sandbox }) })
+    const requests: CapturedRequest[] = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer([
+      sandboxShellTurn('sandbox-esc-1', 'first-unconfined'),
+      sandboxShellTurn('sandbox-esc-2', 'second-confined'),
+      textTurn('done'),
+    ], requests)
+    const session = provider.createSession({
+      id: 'sandbox-escalation', cwd: dir, permissionMode: 'default',
+      providerExtras: { sdkOptions: { additionalDirectories: [shared] } },
+      canUseTool: async (_name: unknown, input: unknown, ctx: unknown) => {
+        const context = ctx as Record<string, unknown>
+        contexts.push(context)
+        if (contexts.length === 1) {
+          return { behavior: 'allow', updatedInput: input, sandboxEscalation: { mode: 'danger-full-access' } }
+        }
+        return { behavior: 'allow', updatedInput: input }
+      },
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('run') as never)
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
+
+      expect(contexts).toHaveLength(2)
+      expect(contexts[0]).toMatchObject({
+        permissionMode: 'default',
+        sandboxFacts: {
+          mode: 'workspace-write',
+          backendAvailable: true,
+          boundary: 'process',
+          cwd: dir,
+          writableRoots: expect.arrayContaining([shared]),
+        },
+      })
+      expect(contexts[0].sandboxFacts).not.toHaveProperty('unavailableReason')
+      expect(contexts[1].sandboxFacts).toMatchObject({
+        boundary: 'process',
+        backendAvailable: true,
+      })
+
+      // The first call's approved escalation skipped confine() and the
+      // execution resolution entirely; the second call resolved both.
+      expect(executionCalls).toBe(1)
+      expect(confineCalls).toBe(1)
+      expect(JSON.stringify(frames)).toContain('first-unconfined')
+      expect(JSON.stringify(frames)).toContain('second-confined')
+      expect((requests[0] as { system?: string }).system).toContain('sandbox_permissions')
+      expect((requests[0] as { system?: string }).system).toContain('justification')
+    } finally {
+      await session.destroy()
+    }
+  }, 20_000)
+
+  it('threads unavailable backend facts and the unavailable Ask policy wording', async () => {
+    const dir = await tempDir('native-sandbox-unavailable-')
+    const contexts: Array<Record<string, unknown>> = []
+    const sandbox = fakePort({
+      status: () => ({
+        mode: 'workspace-write',
+        backend: null,
+        unavailableReason: 'no sandbox backend is available on this host',
+      }),
+    })
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, sandbox }) })
+    const requests: CapturedRequest[] = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer([
+      writeTurn('unavailable-write', join(dir, 'out.txt'), 'x'),
+      textTurn('done'),
+    ], requests)
+    const session = provider.createSession({
+      id: 'sandbox-unavailable', cwd: dir, permissionMode: 'default',
+      canUseTool: async (_name: unknown, input: unknown, ctx: unknown) => {
+        contexts.push(ctx as Record<string, unknown>)
+        return { behavior: 'allow', updatedInput: input }
+      },
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('run') as never)
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
+
+      expect(contexts).toHaveLength(1)
+      expect(contexts[0].sandboxFacts).toMatchObject({
+        mode: 'workspace-write',
+        backendAvailable: false,
+        unavailableReason: 'no sandbox backend is available on this host',
+        boundary: 'write-fence',
+        cwd: dir,
+      })
+      const system = (requests[0] as { system?: string }).system ?? ''
+      expect(system).toContain('Process sandbox: workspace-write')
+      expect(system).toContain('unavailable — no sandbox backend is available on this host')
+      expect(system).toContain(
+        'Confined shell commands (PowerShell on Windows; Bash/Monitor on POSIX) fail closed with SANDBOX_UNAVAILABLE and cannot be escalated.',
+      )
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('keeps the legacy sandbox wording outside Ask mode', async () => {
+    const dir = await tempDir('native-sandbox-legacy-wording-')
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, sandbox: fakePort() }) })
+    const requests: CapturedRequest[] = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer([textTurn('done')], requests)
+    const session = provider.createSession({
+      id: 'sandbox-legacy-wording', cwd: dir, permissionMode: 'acceptEdits',
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('hi') as never)
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
+      const system = (requests[0] as { system?: string }).system ?? ''
+      expect(system).toContain('Process sandbox: workspace-write')
+      expect(system).toContain('must not be retried unconfined')
+      expect(system).not.toContain('Confined shell commands (PowerShell on Windows; Bash/Monitor on POSIX)')
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('denies escalation control fields on the bypass short-circuit before canUseTool', async () => {
+    const dir = await tempDir('native-sandbox-bypass-fields-')
+    const contexts: Array<Record<string, unknown>> = []
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, sandbox: fakePort() }) })
+    const requests: CapturedRequest[] = []
+    const shellWithFields: CanonicalEvent[] = [
+      { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 } },
+      {
+        kind: 'block_start',
+        index: 0,
+        block: { type: 'tool_use', id: 'bypass-esc', name: process.platform === 'win32' ? 'PowerShell' : 'Bash' },
+      },
+      {
+        kind: 'block_delta',
+        index: 0,
+        delta: {
+          type: 'tool_input',
+          json: JSON.stringify({
+            command: process.platform === 'win32'
+              ? "Set-Content -Path 'ran.txt' -Value 'x'"
+              : 'echo x > ran.txt',
+            sandbox_permissions: 'danger-full-access',
+            justification: 'needs to run outside',
+          }),
+        },
+      },
+      { kind: 'block_end', index: 0 },
+      { kind: 'message_end', stopReason: 'tool_use', usage: { output_tokens: 5 } },
+    ]
+    ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer([
+      shellWithFields,
+      textTurn('done'),
+    ], requests)
+    const session = provider.createSession({
+      id: 'sandbox-bypass-fields', cwd: dir, permissionMode: 'bypassPermissions',
+      canUseTool: async (_name: unknown, input: unknown, ctx: unknown) => {
+        contexts.push(ctx as Record<string, unknown>)
+        return { behavior: 'allow', updatedInput: input }
+      },
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('run') as never)
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
+      expect(contexts).toHaveLength(0)
+      expect(JSON.stringify(frames)).toContain(
+        'sandbox_permissions is only available in Always ask mode while the workspace sandbox is active. Remove it for this call.',
+      )
+      expect(existsSync(join(dir, 'ran.txt'))).toBe(false)
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('strips a blank justification on the bypass short-circuit', async () => {
+    const dir = await tempDir('native-sandbox-bypass-blank-justification-')
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, sandbox: fakePort() }) })
+    const session = provider.createSession({
+      id: 'sandbox-bypass-blank-justification', cwd: dir, permissionMode: 'bypassPermissions',
+      canUseTool: async (_name: unknown, input: unknown) => ({ behavior: 'allow', updatedInput: input }),
+    })
+    try {
+      const core = coreOf(session) as unknown as {
+        decidePermission: (
+          toolName: string,
+          input: Record<string, unknown>,
+          toolUseId: string,
+          signal: AbortSignal,
+          permissionMode: string,
+        ) => Promise<{
+          allowed: boolean
+          input: Record<string, unknown>
+          sandboxEscalation?: unknown
+        }>
+      }
+      const decision = await core.decidePermission(
+        'Bash', { command: 'ls', justification: '   ' }, 'tu-bypass-blank',
+        new AbortController().signal, 'bypassPermissions',
+      )
+      expect(decision.allowed).toBe(true)
+      expect(decision.input).toEqual({ command: 'ls' })
+      expect(decision.sandboxEscalation).toBeUndefined()
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('strips escalation control fields when a PermissionRequest hook allows', async () => {
+    const dir = await tempDir('native-permission-hook-strip-')
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+    const session = provider.createSession({
+      id: 'permission-hook-strip', cwd: dir, permissionMode: 'default',
+      canUseTool: async (_name: unknown, input: unknown) => ({ behavior: 'allow', updatedInput: input }),
+    })
+    try {
+      const core = coreOf(session) as unknown as {
+        dispatchHook: () => Promise<unknown>
+        decidePermission: (
+          toolName: string,
+          input: Record<string, unknown>,
+          toolUseId: string,
+          signal: AbortSignal,
+          permissionMode: string,
+        ) => Promise<{
+          allowed: boolean
+          input: Record<string, unknown>
+          sandboxEscalation?: unknown
+        }>
+      }
+      const fields = { sandbox_permissions: 'danger-full-access', justification: 'why' }
+      core.dispatchHook = async () => ({
+        action: 'allow', permission: { behavior: 'allow' }, additionalContext: [],
+      })
+      const plain = await core.decidePermission(
+        'Bash', { command: 'ls', ...fields }, 'tu-plain', new AbortController().signal, 'default',
+      )
+      expect(plain.allowed).toBe(true)
+      expect(plain.input).toEqual({ command: 'ls' })
+      expect(plain.sandboxEscalation).toBeUndefined()
+
+      core.dispatchHook = async () => ({
+        action: 'allow',
+        permission: { behavior: 'allow', updatedInput: { command: 'echo hi', ...fields } },
+        additionalContext: [],
+      })
+      const rewritten = await core.decidePermission(
+        'Bash', { command: 'ls' }, 'tu-rewrite', new AbortController().signal, 'default',
+      )
+      expect(rewritten.allowed).toBe(true)
+      expect(rewritten.input).toEqual({ command: 'echo hi' })
+      expect(rewritten.sandboxEscalation).toBeUndefined()
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('omits workspace-write sandbox facts for a nested default profile under a bypass parent', async () => {
+    const dir = await tempDir('native-sandbox-nested-bypass-')
+    let executionCalls = 0
+    let confineCalls = 0
+    const sandbox = fakePort({
+      executionFor: (input) => {
+        executionCalls++
+        return {
+          mode: 'workspace-write',
+          workspaceRoot: input.cwd,
+          writableRoots: input.writableRoots ?? [],
+          confine: async (argv) => {
+            confineCalls++
+            return { argv: [...argv], env: process.env, enforcement: 'full' }
+          },
+        }
+      },
+    })
+    const provider = new NativeProvider({
+      stateDir: dir,
+      agentStore: agentStoreOf({ reviewer: agentDefinition({ permissionMode: 'default' }) }),
+      ports: makeNativePorts({ stateDir: dir, sandbox }),
+    })
+    const requests: CapturedRequest[] = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer([
+      agentTurn('agent-1', { description: 'delegate', prompt: 'run nested', subagent_type: 'reviewer' }),
+      sandboxShellTurn('nested-deny', '', process.platform === 'win32'
+        ? "Set-Content -Path 'denied-marker.txt' -Value 'x'"
+        : 'echo x > denied-marker.txt'),
+      sandboxShellTurn('nested-allow', 'ran-after-allow'),
+      textTurn('nested report'),
+      textTurn('parent done'),
+    ], requests)
+    const contexts: Array<Record<string, unknown>> = []
+    const session = provider.createSession({
+      id: 'sandbox-nested-bypass-default', cwd: dir, permissionMode: 'bypassPermissions',
+      canUseTool: async (_name: unknown, input: unknown, ctx: unknown) => {
+        contexts.push(ctx as Record<string, unknown>)
+        if (contexts.length === 1) {
+          return { behavior: 'deny', message: 'needs explicit approval' }
+        }
+        return { behavior: 'allow', updatedInput: input }
+      },
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('run nested') as never)
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 20000 })
+      expect(contexts).toHaveLength(2)
+      for (const ctx of contexts) {
+        expect(ctx.permissionMode).toBe('default')
+        expect(ctx.sandboxFacts).toBeUndefined()
+      }
+      // The bypass parent runs raw regardless; no confinement pair resolved.
+      expect(executionCalls).toBe(0)
+      expect(confineCalls).toBe(0)
+      const serialized = JSON.stringify(frames)
+      expect(serialized).toContain('needs explicit approval')
+      expect(existsSync(join(dir, 'denied-marker.txt'))).toBe(false)
+      expect(serialized).toContain('ran-after-allow\\n[exit code: 0]')
+    } finally {
+      await session.destroy()
+    }
+  }, 30_000)
 })
 
 describe('native session sandbox nested roots', () => {

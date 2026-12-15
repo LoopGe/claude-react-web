@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolveWritableTarget } from '../path-fence.js'
 import { statError, ToolInputError, type ToolDef } from './types.js'
+import { withSandboxEscalationSchema } from '../../../../shared/sandbox-escalation.js'
 
 export type NotebookCellType = 'code' | 'markdown' | 'raw'
 export type NotebookInsertCellType = Exclude<NotebookCellType, 'raw'>
@@ -98,11 +99,12 @@ function newCell(type: NotebookInsertCellType, text: string): NotebookCell {
 
 export const notebookEditTool: ToolDef<NotebookEditInput> = {
   name: 'NotebookEdit',
+  sandboxEscalation: 'operation',
   description:
     'Edit one cell of a Jupyter notebook: replace its source, insert a new cell, or delete it. The result describes the changed cell only.',
   guidance: NOTEBOOK_EDIT_GUIDANCE,
   promptOrder: 190,
-  schema: {
+  schema: withSandboxEscalationSchema({
     type: 'object',
     properties: {
       notebook_path: {
@@ -127,9 +129,14 @@ export const notebookEditTool: ToolDef<NotebookEditInput> = {
       },
     },
     required: ['notebook_path', 'new_source'],
-  },
+  }, 'operation'),
   async run(input, ctx) {
-    const abs = await resolveWritableTarget(ctx.cwd, input.notebook_path, ctx.extraRoots?.write)
+    const abs = await resolveWritableTarget(
+      ctx.cwd,
+      input.notebook_path,
+      ctx.extraRoots?.write,
+      { allowOutsideRoots: ctx.sandboxEscalation !== undefined },
+    )
     const mode = input.edit_mode ?? 'replace'
     if (!EDIT_MODES.includes(mode)) {
       throw new ToolInputError(`edit_mode must be one of ${EDIT_MODES.join(', ')}`)

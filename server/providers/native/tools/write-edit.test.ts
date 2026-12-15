@@ -495,3 +495,69 @@ describe('writeTool real-path fence', () => {
     expect(await readFile(join(inside, 'ok.txt'), 'utf-8')).toBe('inside')
   })
 })
+
+describe('file tool one-shot escalation grant', () => {
+  async function outsideLayout() {
+    dir = await mkdtemp(join(tmpdir(), 'native-file-escalation-'))
+    const cwd = join(dir, 'cwd')
+    const outside = join(dir, 'outside')
+    await mkdir(cwd)
+    await mkdir(outside)
+    return { cwd, outside }
+  }
+  const grant = { mode: 'danger-full-access' as const }
+
+  it('Write outside cwd fails without a grant and succeeds with ctx.sandboxEscalation', async () => {
+    const { cwd, outside } = await outsideLayout()
+    const target = join(outside, 'new.txt')
+    await expect(writeTool.run({ file_path: target, content: 'blocked' }, ctx(cwd)))
+      .rejects.toThrow(/escapes/i)
+    expect(existsSync(target)).toBe(false)
+
+    await writeTool.run({ file_path: target, content: 'granted' }, { ...ctx(cwd), sandboxEscalation: grant })
+    expect(await readFile(target, 'utf-8')).toBe('granted')
+  })
+
+  it('Edit outside cwd fails without a grant after a read observation and succeeds with ctx.sandboxEscalation', async () => {
+    const { cwd, outside } = await outsideLayout()
+    const file = join(outside, 'note.txt')
+    await writeFile(file, 'foo bar')
+    // Edit still requires a prior read observation; seed one for the outside
+    // target through the escalated resolver directly.
+    const target = await resolveNativeReadTarget(cwd, file, undefined, { allowOutsideRoots: true })
+    state.observeModelRead(target)
+
+    await expect(editTool.run({ file_path: file, old_string: 'bar', new_string: 'baz' }, ctx(cwd)))
+      .rejects.toThrow(/escapes/i)
+    expect(await readFile(file, 'utf-8')).toBe('foo bar')
+
+    await editTool.run(
+      { file_path: file, old_string: 'bar', new_string: 'baz' },
+      { ...ctx(cwd), sandboxEscalation: grant },
+    )
+    expect(await readFile(file, 'utf-8')).toBe('foo baz')
+  })
+
+  it('Write and Edit schemas advertise operation-scoped escalation fields', () => {
+    for (const [tool, required] of [
+      [writeTool, ['file_path', 'content']],
+      [editTool, ['file_path', 'old_string', 'new_string']],
+    ] as const) {
+      expect(tool.sandboxEscalation, tool.name).toBe('operation')
+      const schema = tool.schema as {
+        type?: string
+        required?: string[]
+        properties: Record<string, Record<string, unknown>>
+      }
+      expect(schema.type, tool.name).toBe('object')
+      expect(schema.required, tool.name).toEqual(required)
+      expect(schema.properties.sandbox_permissions, tool.name).toMatchObject({
+        type: 'string',
+        enum: ['danger-full-access'],
+      })
+      expect(schema.properties.justification, tool.name).toMatchObject({ type: 'string' })
+      expect(String(schema.properties.sandbox_permissions.description), tool.name).toContain('Always ask mode')
+      expect(String(schema.properties.justification.description), tool.name).toContain('sandbox_permissions')
+    }
+  })
+})

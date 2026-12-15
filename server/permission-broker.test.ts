@@ -1,8 +1,9 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { PermissionBroker, firstPartyReadOnlyTools, isQuestionResult, type BrokerPermissionResult } from './permission-broker.js'
+import type { PermissionSandboxFacts } from '../shared/sandbox-escalation.js'
 import { toolServerRegistry } from './tool-servers/registry.js'
 import type { PluginToolContext, PluginToolDefinition } from './tool-servers/types.js'
 
@@ -1748,5 +1749,566 @@ describe('memory-root exemption', () => {
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(own, '.bashrc'), content: 'x' }, ctx('tu-sensitive-basename'))
     await vi.waitFor(() => expect(session.pending.size).toBe(1))
+  })
+})
+
+// ─── Ask-aware sandbox + one-shot escalation ───────────────────────────────
+
+describe('Ask-aware sandbox', () => {
+  const dirs: string[] = []
+  let broker: PermissionBroker
+
+  beforeEach(() => {
+    broker = new PermissionBroker(() => undefined)
+  })
+
+  afterEach(async () => {
+    for (const d of dirs.splice(0)) {
+      await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    }
+  })
+
+  async function sandboxLayout(): Promise<{ base: string; cwd: string; outside: string }> {
+    const base = await mkdtemp(join(tmpdir(), 'broker-sandbox-'))
+    dirs.push(base)
+    const cwd = join(base, 'workspace')
+    const outside = join(base, 'outside')
+    await mkdir(cwd)
+    await mkdir(outside)
+    return { base, cwd, outside }
+  }
+
+  function facts(overrides: Partial<PermissionSandboxFacts> = {}): PermissionSandboxFacts {
+    return {
+      mode: 'workspace-write',
+      backendAvailable: true,
+      boundary: 'process',
+      cwd: '/work',
+      ...overrides,
+    }
+  }
+
+  function ctx(toolUseID: string, sandboxFacts?: PermissionSandboxFacts, extra: Record<string, unknown> = {}) {
+    return {
+      toolUseID,
+      requestId: `req-${toolUseID}`,
+      signal: new AbortController().signal,
+      title: 'Run tool',
+      displayName: 'Tool',
+      description: '',
+      suggestions: [],
+      ...extra,
+      ...(sandboxFacts ? { sandboxFacts } : {}),
+    }
+  }
+
+  const escalationInput = {
+    sandbox_permissions: 'danger-full-access',
+    justification: '  write a config file outside the workspace  ',
+  }
+
+  describe('process boundary', () => {
+    it('auto-allows a confined shell call without a prompt when the backend is usable', async () => {
+      const session = makeFakeSession({ permissionMode: 'default', cwd: '/work' })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      const input = { command: 'ls', description: 'list files' }
+      const result = await canUseTool('Bash', input, ctx('tu-proc-allow', facts()))
+      expect(result).toEqual({ behavior: 'allow', updatedInput: input, toolUseID: 'tu-proc-allow' })
+      expect(session.pending.size).toBe(0)
+
+      // A blank justification alone counts as no escalation request; the
+      // control field is stripped before the tool sees the input.
+      const blank = { command: 'ls', justification: '   ' }
+      const stripped = await canUseTool('Bash', blank, ctx('tu-proc-blank', facts()))
+      expect(stripped).toEqual({
+        behavior: 'allow',
+        updatedInput: { command: 'ls' },
+        toolUseID: 'tu-proc-blank',
+      })
+      expect(session.pending.size).toBe(0)
+    })
+
+    it('fails closed with SANDBOX_UNAVAILABLE when the backend is unavailable (no prompt, no escalation)', async () => {
+      const session = makeFakeSession({ permissionMode: 'default', cwd: '/work' })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      const unavailable = facts({
+        backendAvailable: false,
+        unavailableReason: 'no sandbox backend is available on this host',
+      })
+      const plain = await canUseTool('Bash', { command: 'ls' }, ctx('tu-proc-fail', unavailable))
+      expect(plain.behavior).toBe('deny')
+      expect(plain).toMatchObject({ interrupt: false })
+      expect((plain as { message?: string }).message).toContain('SANDBOX_UNAVAILABLE')
+      expect((plain as { message?: string }).message).toContain('no sandbox backend is available on this host')
+      expect(session.pending.size).toBe(0)
+
+      const escalated = await canUseTool(
+        'Bash',
+        { command: 'ls', ...escalationInput },
+        ctx('tu-proc-fail-esc', unavailable),
+      )
+      expect(escalated.behavior).toBe('deny')
+      expect((escalated as { message?: string }).message).toContain('SANDBOX_UNAVAILABLE')
+      expect(session.pending.size).toBe(0)
+
+      // Missing reason falls back to the default explanation.
+      const defaulted = await canUseTool(
+        'Bash',
+        { command: 'ls' },
+        ctx('tu-proc-fail-default', facts({ backendAvailable: false })),
+      )
+      expect((defaulted as { message?: string }).message).toBe(
+        'SANDBOX_UNAVAILABLE: no sandbox backend is available on this host',
+      )
+    })
+
+    it('valid escalation creates a one-shot pending (suppressAlwaysAllowRule) and approve grants without persisting', async () => {
+      const session = makeFakeSession({ permissionMode: 'default', cwd: '/work' })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      const input = { command: 'touch /outside/x', ...escalationInput }
+      const suggestions = [{
+        type: 'addRules',
+        rules: [{ toolName: 'Bash', ruleContent: 'touch /outside/x' }],
+        behavior: 'allow' as const,
+        destination: 'session' as const,
+      }]
+      const pendingPromise = canUseTool('Bash', input, ctx('tu-proc-esc', facts(), { suggestions }))
+      await vi.waitFor(() => expect(session.pending.size).toBe(1))
+
+      const snapshot = broker.listPending(session)[0]
+      expect(snapshot).toMatchObject({
+        kind: 'permission',
+        toolName: 'Bash',
+        input,
+        sandboxEscalation: {
+          requestedMode: 'danger-full-access',
+          justification: 'write a config file outside the workspace',
+        },
+        suppressAlwaysAllowRule: true,
+      })
+
+      const pending = Array.from(session.pending.values())[0]
+      broker.decide(session, pending.id, { behavior: 'allow', persistForSession: true })
+      const result = await pendingPromise
+      expect(result).toMatchObject({
+        behavior: 'allow',
+        toolUseID: 'tu-proc-esc',
+        sandboxEscalation: { mode: 'danger-full-access' },
+      })
+      const allow = result as { updatedInput?: Record<string, unknown>; updatedPermissions?: unknown }
+      expect(allow.updatedInput).toEqual({ command: 'touch /outside/x' })
+      expect(allow.updatedInput).not.toHaveProperty('sandbox_permissions')
+      expect(allow.updatedInput).not.toHaveProperty('justification')
+      expect(allow.updatedPermissions).toBeUndefined()
+
+      // A denied escalation resolves as a normal deny.
+      const deniedPromise = canUseTool('Bash', input, ctx('tu-proc-esc-deny', facts()))
+      await vi.waitFor(() => expect(session.pending.size).toBe(1))
+      const deniedPending = Array.from(session.pending.values())[0]
+      broker.decide(session, deniedPending.id, { behavior: 'deny' })
+      const denied = await deniedPromise
+      expect(denied).toMatchObject({
+        behavior: 'deny',
+        message: 'User denied the tool request.',
+        toolUseID: 'tu-proc-esc-deny',
+      })
+    })
+
+    it('rejects malformed escalation fields without a pending', async () => {
+      const cases: Array<{ input: Record<string, unknown>; message: string }> = [
+        {
+          input: { command: 'ls', sandbox_permissions: 'danger-full-access' },
+          message: 'invalid escalation: sandbox_permissions requires a justification',
+        },
+        {
+          input: { command: 'ls', sandbox_permissions: 'danger-full-access', justification: '   ' },
+          message: 'invalid justification: expected a non-empty sentence',
+        },
+        {
+          input: { command: 'ls', sandbox_permissions: 'danger-full-access', justification: 7 },
+          message: 'invalid justification: expected a non-empty sentence',
+        },
+        {
+          input: { command: 'ls', sandbox_permissions: 'workspace-write', justification: 'retry' },
+          message: 'invalid sandbox_permissions: expected "danger-full-access"',
+        },
+        {
+          input: { command: 'ls', sandbox_permissions: 'bypass', justification: 'retry' },
+          message: 'invalid sandbox_permissions: expected "danger-full-access"',
+        },
+        {
+          input: { command: 'ls', justification: 'no permissions field' },
+          message: 'invalid escalation: justification is only valid together with sandbox_permissions',
+        },
+        {
+          input: { command: 'ls', justification: 7 },
+          message: 'invalid justification: expected a non-empty sentence',
+        },
+      ]
+      for (const { input, message } of cases) {
+        const session = makeFakeSession({ permissionMode: 'default', cwd: '/work' })
+        const canUseTool = broker.buildCanUseTool(session, vi.fn())
+        const result = await canUseTool('Bash', input, ctx('tu-invalid', facts()))
+        expect(result.behavior, JSON.stringify(input)).toBe('deny')
+        expect((result as { message?: string }).message, JSON.stringify(input)).toContain(message)
+        expect(session.pending.size, JSON.stringify(input)).toBe(0)
+      }
+      // workspace-write is also called out as already in effect.
+      const session = makeFakeSession({ permissionMode: 'default', cwd: '/work' })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      const result = await canUseTool(
+        'Bash',
+        { command: 'ls', sandbox_permissions: 'workspace-write', justification: 'retry' },
+        ctx('tu-workspace-write-enum', facts()),
+      )
+      expect((result as { message?: string }).message).toContain('workspace-write')
+    })
+
+    it('still auto-allows read-only tools with an unavailable backend or no sandbox facts', async () => {
+      const unavailable = facts({ backendAvailable: false, boundary: 'none', unavailableReason: 'missing' })
+      for (const sandboxFacts of [unavailable, undefined]) {
+        const session = makeFakeSession({ permissionMode: 'default', cwd: '/work' })
+        const canUseTool = broker.buildCanUseTool(session, vi.fn())
+        const result = await canUseTool(
+          'Read',
+          { file_path: 'a.txt', ...escalationInput },
+          ctx('tu-ro', sandboxFacts),
+        )
+        expect(result).toMatchObject({ behavior: 'allow' })
+        // The read-only fast path never grants escalation and strips the
+        // control fields before the tool sees them.
+        expect((result as { updatedInput?: Record<string, unknown> }).updatedInput).toEqual({ file_path: 'a.txt' })
+        expect(session.pending.size).toBe(0)
+      }
+    })
+  })
+
+  describe('write-fence boundary', () => {
+    it('allows in-workspace non-sensitive writes and strips escalation fields', async () => {
+      const { cwd } = await sandboxLayout()
+      const session = makeFakeSession({ permissionMode: 'default', cwd })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      const fenceFacts = facts({ boundary: 'write-fence', cwd })
+      const input = { file_path: join(cwd, 'x.txt'), content: 'hi' }
+      const result = await canUseTool('Write', input, ctx('tu-fence-in', fenceFacts))
+      expect(result).toEqual({ behavior: 'allow', updatedInput: input, toolUseID: 'tu-fence-in' })
+      expect(session.pending.size).toBe(0)
+
+      const withFields = { ...input, ...escalationInput }
+      const strippedResult = await canUseTool('Write', withFields, ctx('tu-fence-in-fields', fenceFacts))
+      expect(strippedResult).toEqual({
+        behavior: 'allow',
+        updatedInput: input,
+        toolUseID: 'tu-fence-in-fields',
+      })
+      expect(session.pending.size).toBe(0)
+    })
+
+    it('still allows in-workspace writes when the process backend is unavailable', async () => {
+      const { cwd } = await sandboxLayout()
+      const session = makeFakeSession({ permissionMode: 'default', cwd })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      const fenceFacts = facts({ boundary: 'write-fence', cwd, backendAvailable: false, unavailableReason: 'missing' })
+      const input = { file_path: join(cwd, 'x.txt'), content: 'hi' }
+      const result = await canUseTool('Write', input, ctx('tu-fence-unavailable', fenceFacts))
+      expect(result).toEqual({ behavior: 'allow', updatedInput: input, toolUseID: 'tu-fence-unavailable' })
+      expect(session.pending.size).toBe(0)
+    })
+
+    it('prompts normally for sensitive paths inside the fence (no escalation pending)', async () => {
+      const { cwd } = await sandboxLayout()
+      const session = makeFakeSession({ permissionMode: 'default', cwd })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      const fenceFacts = facts({ boundary: 'write-fence', cwd })
+      const input = {
+        file_path: join(cwd, '.git', 'config'),
+        content: 'x',
+        ...escalationInput,
+      }
+      const pendingPromise = canUseTool('Write', input, ctx('tu-fence-sensitive', fenceFacts))
+      await vi.waitFor(() => expect(session.pending.size).toBe(1))
+      const snapshot = broker.listPending(session)[0]
+      expect(snapshot).toMatchObject({ kind: 'permission', toolName: 'Write' })
+      expect(snapshot).not.toHaveProperty('sandboxEscalation')
+      expect((snapshot as { suppressAlwaysAllowRule?: boolean }).suppressAlwaysAllowRule).toBeUndefined()
+
+      const pending = Array.from(session.pending.values())[0]
+      broker.decide(session, pending.id, { behavior: 'allow' })
+      const result = await pendingPromise
+      expect(result).toMatchObject({ behavior: 'allow', toolUseID: 'tu-fence-sensitive' })
+      const allow = result as { sandboxEscalation?: unknown; updatedInput?: Record<string, unknown> }
+      expect(allow.sandboxEscalation).toBeUndefined()
+      expect(allow.updatedInput).not.toHaveProperty('sandbox_permissions')
+      expect(allow.updatedInput).not.toHaveProperty('justification')
+    })
+
+    it('denies out-of-workspace writes with the sandbox marker and escalation hint', async () => {
+      const { cwd, outside } = await sandboxLayout()
+      const session = makeFakeSession({ permissionMode: 'default', cwd })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      const fenceFacts = facts({ boundary: 'write-fence', cwd })
+      for (const [toolName, input] of [
+        ['Write', { file_path: join(outside, 'x.txt'), content: 'x' }],
+        ['Edit', { file_path: join(outside, 'x.txt'), old_string: 'a', new_string: 'b' }],
+        ['NotebookEdit', { notebook_path: join(outside, 'nb.ipynb'), new_source: 'x' }],
+      ] as const) {
+        const result = await canUseTool(toolName, input, ctx(`tu-fence-out-${toolName}`, fenceFacts))
+        expect(result.behavior, toolName).toBe('deny')
+        const message = (result as { message?: string }).message ?? ''
+        expect(message, toolName).toContain('[sandbox: file access denied under workspace-write mode]')
+        expect(message, toolName).toContain(
+          '[sandbox: escalation available — retry this exact operation once with sandbox_permissions: "danger-full-access" + justification; the approval prompt asks the user]',
+        )
+        expect(session.pending.size, toolName).toBe(0)
+      }
+    })
+
+    it('valid escalation for an outside write creates a pending and grants one-shot on approve', async () => {
+      const { cwd, outside } = await sandboxLayout()
+      const session = makeFakeSession({ permissionMode: 'default', cwd })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      const fenceFacts = facts({ boundary: 'write-fence', cwd })
+      const input = { file_path: join(outside, 'x.txt'), content: 'x', ...escalationInput }
+      const pendingPromise = canUseTool('Write', input, ctx('tu-fence-out-esc', fenceFacts))
+      await vi.waitFor(() => expect(session.pending.size).toBe(1))
+      expect(broker.listPending(session)[0]).toMatchObject({
+        kind: 'permission',
+        toolName: 'Write',
+        sandboxEscalation: {
+          requestedMode: 'danger-full-access',
+          justification: 'write a config file outside the workspace',
+        },
+        suppressAlwaysAllowRule: true,
+      })
+      const pending = Array.from(session.pending.values())[0]
+      broker.decide(session, pending.id, { behavior: 'allow', persistForSession: true })
+      const result = await pendingPromise
+      expect(result).toMatchObject({
+        behavior: 'allow',
+        sandboxEscalation: { mode: 'danger-full-access' },
+      })
+      const allow = result as { updatedInput?: Record<string, unknown>; updatedPermissions?: unknown }
+      expect(allow.updatedInput).toEqual({ file_path: join(outside, 'x.txt'), content: 'x' })
+      expect(allow.updatedPermissions).toBeUndefined()
+    })
+
+    it('treats a real-path escape on a lexical-inside path as a fence denial', async () => {
+      const { cwd, outside } = await sandboxLayout()
+      const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+      await symlink(outside, join(cwd, '.git'), linkType)
+      const session = makeFakeSession({ permissionMode: 'default', cwd })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      const fenceFacts = facts({ boundary: 'write-fence', cwd })
+      const target = join(cwd, '.git', 'config')
+
+      const denied = await canUseTool('Write', { file_path: target, content: 'x' }, ctx('tu-fence-escape', fenceFacts))
+      expect(denied.behavior).toBe('deny')
+      expect((denied as { message?: string }).message).toContain('[sandbox: file access denied under workspace-write mode]')
+      expect(session.pending.size).toBe(0)
+
+      const withEscalation = canUseTool(
+        'Write',
+        { file_path: target, content: 'x', ...escalationInput },
+        ctx('tu-fence-escape-esc', fenceFacts),
+      )
+      await vi.waitFor(() => expect(session.pending.size).toBe(1))
+      expect(broker.listPending(session)[0]).toMatchObject({
+        sandboxEscalation: { requestedMode: 'danger-full-access' },
+        suppressAlwaysAllowRule: true,
+      })
+      const pending = Array.from(session.pending.values())[0]
+      broker.decide(session, pending.id, { behavior: 'allow' })
+      expect(await withEscalation).toMatchObject({
+        behavior: 'allow',
+        sandboxEscalation: { mode: 'danger-full-access' },
+      })
+    })
+
+    it('denies a non-sensitive symlink/junction escape instead of auto-allowing it', async (testCtx) => {
+      const { cwd, outside } = await sandboxLayout()
+      const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+      try {
+        await symlink(outside, join(cwd, 'escape'), linkType)
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code
+        if (code === 'EPERM' || code === 'EACCES' || code === 'ENOTSUP') {
+          testCtx.skip()
+          return
+        }
+        throw err
+      }
+      const session = makeFakeSession({ permissionMode: 'default', cwd })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      const fenceFacts = facts({ boundary: 'write-fence', cwd })
+      const target = join(cwd, 'escape', 'x.txt')
+
+      const denied = await canUseTool(
+        'Write',
+        { file_path: target, content: 'x' },
+        ctx('tu-fence-nonsensitive-escape', fenceFacts),
+      )
+      expect(denied.behavior).toBe('deny')
+      const message = (denied as { message?: string }).message ?? ''
+      expect(message).toContain('[sandbox: file access denied under workspace-write mode]')
+      expect(message).toContain(
+        '[sandbox: escalation available — retry this exact operation once with sandbox_permissions: "danger-full-access" + justification; the approval prompt asks the user]',
+      )
+      expect(session.pending.size).toBe(0)
+
+      const withEscalation = canUseTool(
+        'Write',
+        { file_path: target, content: 'x', ...escalationInput },
+        ctx('tu-fence-nonsensitive-escape-esc', fenceFacts),
+      )
+      await vi.waitFor(() => expect(session.pending.size).toBe(1))
+      expect(broker.listPending(session)[0]).toMatchObject({
+        sandboxEscalation: {
+          requestedMode: 'danger-full-access',
+          justification: 'write a config file outside the workspace',
+        },
+        suppressAlwaysAllowRule: true,
+      })
+      const pending = Array.from(session.pending.values())[0]
+      broker.decide(session, pending.id, { behavior: 'allow' })
+      expect(await withEscalation).toMatchObject({
+        behavior: 'allow',
+        sandboxEscalation: { mode: 'danger-full-access' },
+      })
+    })
+
+    it('rejects escalation fields when the target path is missing or not a string', async () => {
+      const { cwd } = await sandboxLayout()
+      const session = makeFakeSession({ permissionMode: 'default', cwd })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      const fenceFacts = facts({ boundary: 'write-fence', cwd })
+      const missing = await canUseTool(
+        'Write',
+        { content: 'x', ...escalationInput },
+        ctx('tu-fence-missing', fenceFacts),
+      )
+      expect(missing.behavior).toBe('deny')
+      expect(session.pending.size).toBe(0)
+
+      const nonString = await canUseTool(
+        'NotebookEdit',
+        { notebook_path: 42, new_source: 'x', ...escalationInput },
+        ctx('tu-fence-nonstring', fenceFacts),
+      )
+      expect(nonString.behavior).toBe('deny')
+      expect(session.pending.size).toBe(0)
+
+      // Without escalation fields a malformed target falls through to a normal prompt.
+      void canUseTool('Write', { content: 'x' }, ctx('tu-fence-missing-plain', fenceFacts))
+      await vi.waitFor(() => expect(session.pending.size).toBe(1))
+    })
+  })
+
+  describe('boundary none and non-workspace-write behavior', () => {
+    it('prompts normally for boundary none and denies escalation fields', async () => {
+      const session = makeFakeSession({ permissionMode: 'default', cwd: '/work' })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      const noneFacts = facts({ boundary: 'none' })
+      const plainPromise = canUseTool('WebFetch', { url: 'https://example.com' }, ctx('tu-none', noneFacts))
+      await vi.waitFor(() => expect(session.pending.size).toBe(1))
+      const pending = Array.from(session.pending.values())[0]
+      broker.decide(session, pending.id, { behavior: 'deny' })
+      expect((await plainPromise).behavior).toBe('deny')
+
+      const escalated = await canUseTool(
+        'WebFetch',
+        { url: 'https://example.com', ...escalationInput },
+        ctx('tu-none-esc', noneFacts),
+      )
+      expect(escalated.behavior).toBe('deny')
+      expect((escalated as { message?: string }).message).toBe(
+        'sandbox_permissions is not available for WebFetch.',
+      )
+      expect(session.pending.size).toBe(0)
+    })
+
+    it('denies escalation fields when the sandbox mode is off or facts are absent, keeping old prompting', async () => {
+      for (const sandboxFacts of [undefined, facts({ mode: 'off' })]) {
+        const session = makeFakeSession({ permissionMode: 'default', cwd: '/work' })
+        const canUseTool = broker.buildCanUseTool(session, vi.fn())
+        const escalated = await canUseTool(
+          'Bash',
+          { command: 'ls', ...escalationInput },
+          ctx('tu-off-esc', sandboxFacts),
+        )
+        expect(escalated.behavior).toBe('deny')
+        expect((escalated as { message?: string }).message).toBe(
+          'sandbox_permissions is only available while the process sandbox mode is workspace-write.',
+        )
+        expect(session.pending.size).toBe(0)
+
+        void canUseTool('Bash', { command: 'ls' }, ctx('tu-off-plain', sandboxFacts))
+        await vi.waitFor(() => expect(session.pending.size).toBe(1))
+        const pending = Array.from(session.pending.values())[0]
+        broker.decide(session, pending.id, { behavior: 'deny' })
+      }
+    })
+
+    it('denies escalation fields in non-default modes before their auto-allow branches', async () => {
+      const escalationCases = [
+        ['acceptEdits', 'Write', { file_path: '/work/x.txt', content: 'x' }],
+        ['bypassPermissions', 'Bash', { command: 'ls' }],
+        ['dontAsk', 'Bash', { command: 'ls' }],
+        ['auto', 'Read', {}],
+      ] as const
+      for (const [mode, toolName, baseInput] of escalationCases) {
+        const session = makeFakeSession({ permissionMode: mode, cwd: '/work' })
+        const canUseTool = broker.buildCanUseTool(session, vi.fn())
+        const denied = await canUseTool(
+          toolName,
+          { ...baseInput, ...escalationInput },
+          ctx(`tu-mode-${mode}`, facts({ cwd: '/work' })),
+        )
+        expect(denied.behavior, mode).toBe('deny')
+        expect((denied as { message?: string }).message, mode).toBe(
+          'sandbox_permissions is only available in Always ask mode while the workspace sandbox is active. Remove it for this call.',
+        )
+        expect(session.pending.size, mode).toBe(0)
+      }
+
+      // Old behavior is untouched without escalation fields.
+      const bypass = makeFakeSession({ permissionMode: 'bypassPermissions', cwd: '/work' })
+      const bypassCanUseTool = broker.buildCanUseTool(bypass, vi.fn())
+      expect(await bypassCanUseTool('Bash', { command: 'ls' }, ctx('tu-bypass', facts({ cwd: '/work' })))).toMatchObject({
+        behavior: 'allow',
+      })
+      const accept = makeFakeSession({ permissionMode: 'acceptEdits', cwd: '/work' })
+      const acceptCanUseTool = broker.buildCanUseTool(accept, vi.fn())
+      expect(await acceptCanUseTool(
+        'Write',
+        { file_path: '/work/x.txt', content: 'x' },
+        ctx('tu-accept', facts({ cwd: '/work' })),
+      )).toMatchObject({ behavior: 'allow' })
+      expect(bypass.pending.size).toBe(0)
+      expect(accept.pending.size).toBe(0)
+    })
+
+    it('strips control fields on early-allow paths (acceptEdits/bypass/dontAsk/auto)', async () => {
+      // A blank justification alone is not an escalation request, so these
+      // modes still hit their auto-allow branches; the stray control field
+      // must still be stripped before the tool runs.
+      const cases = [
+        ['acceptEdits', 'Write', { file_path: '/work/x.txt', content: 'x' }],
+        ['bypassPermissions', 'Bash', { command: 'ls' }],
+        ['dontAsk', 'Read', { file_path: 'a.txt' }],
+        ['auto', 'Read', { file_path: 'a.txt' }],
+      ] as const
+      for (const [mode, toolName, baseInput] of cases) {
+        const session = makeFakeSession({ permissionMode: mode, cwd: '/work' })
+        const canUseTool = broker.buildCanUseTool(session, vi.fn())
+        const result = await canUseTool(
+          toolName,
+          { ...baseInput, justification: '   ' },
+          ctx(`tu-strip-${mode}`, facts({ cwd: '/work' })),
+        )
+        expect(result.behavior, mode).toBe('allow')
+        expect((result as { updatedInput?: Record<string, unknown> }).updatedInput, mode).toEqual(baseInput)
+        expect(session.pending.size, mode).toBe(0)
+      }
+    })
   })
 })

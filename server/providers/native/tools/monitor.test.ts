@@ -71,6 +71,17 @@ describe('Monitor tool metadata', () => {
         ws: { type: 'object' },
       },
     })
+    const schema = tool.schema as { additionalProperties?: boolean; properties: Record<string, unknown> }
+    expect(schema.additionalProperties).toBe(false)
+    if (process.platform !== 'win32') {
+      expect(tool.sandboxEscalation).toBe('command')
+      expect(schema.properties.sandbox_permissions).toMatchObject({ type: 'string', enum: ['danger-full-access'] })
+      expect(schema.properties.justification).toMatchObject({ type: 'string' })
+    } else {
+      expect(tool.sandboxEscalation).toBeUndefined()
+      expect(schema.properties).not.toHaveProperty('sandbox_permissions')
+      expect(schema.properties).not.toHaveProperty('justification')
+    }
   })
 })
 

@@ -97,6 +97,13 @@ describe('powershellTool', () => {
     expect(schema.required).toEqual(['command'])
   })
 
+  it('advertises command escalation fields and the sandbox capability', () => {
+    expect(powershellTool.sandboxEscalation).toBe('command')
+    const schema = powershellTool.schema as { properties: Record<string, unknown> }
+    expect(schema.properties.sandbox_permissions).toMatchObject({ type: 'string', enum: ['danger-full-access'] })
+    expect(schema.properties.justification).toMatchObject({ type: 'string' })
+  })
+
   it('ships the UTF-8 preamble that keeps Windows PowerShell 5.1 output decodable', () => {
     expect(ENCODING_PREAMBLE).toContain('[Console]::OutputEncoding')
     expect(ENCODING_PREAMBLE).toContain('[System.Text.UTF8Encoding]::new($false)')
