@@ -25,7 +25,6 @@ export type AgentPresetThinking =
 export interface AgentPresetComposition {
   extends?: string
   toolServers?: Record<string, boolean>
-  contributionSources?: AgentPresetSelection
   mcpServers?: AgentPresetSelection
   thinking?: AgentPresetThinking
 }
@@ -80,7 +79,6 @@ export interface PresetSummary {
 
 /** Session-create option fragment derived from a preset's composition. */
 export interface ResolvedPresetSession {
-  enabledPlugins?: string[]
   enabledMcpServers?: string[]
   firstPartyTools?: Record<string, boolean>
   thinking?: unknown
@@ -106,7 +104,7 @@ const AGENT_FIELD_KEYS = [
 const TOP_LEVEL_KEYS = ['version', 'name', 'enabled', ...AGENT_FIELD_KEYS, 'composition'] as const
 
 const COMPOSITION_KEYS = [
-  'extends', 'toolServers', 'contributionSources', 'mcpServers', 'thinking',
+  'extends', 'toolServers', 'mcpServers', 'thinking',
 ] as const
 
 const TOP_LEVEL_KEY_SET = new Set<string>(TOP_LEVEL_KEYS)
@@ -379,11 +377,6 @@ function validateComposition(
     }
   }
 
-  if (raw.contributionSources !== undefined) {
-    const selection = readSelection(raw.contributionSources, 'composition.contributionSources', diagnostics)
-    if (selection !== undefined) composition.contributionSources = selection
-  }
-
   if (raw.mcpServers !== undefined) {
     const selection = readSelection(raw.mcpServers, 'composition.mcpServers', diagnostics)
     if (selection !== undefined) composition.mcpServers = selection
@@ -558,7 +551,6 @@ function orderedComposition(composition: AgentPresetComposition): Record<string,
   const ordered: Record<string, unknown> = {}
   if (composition.extends !== undefined) ordered.extends = composition.extends
   if (composition.toolServers !== undefined) ordered.toolServers = { ...composition.toolServers }
-  if (composition.contributionSources !== undefined) ordered.contributionSources = composition.contributionSources
   if (composition.mcpServers !== undefined) ordered.mcpServers = composition.mcpServers
   if (composition.thinking !== undefined) ordered.thinking = composition.thinking
   return ordered
@@ -652,7 +644,6 @@ function mergeComposition(
     if (child.toolServers !== undefined) {
       merged.toolServers = { ...base?.toolServers, ...child.toolServers }
     }
-    if (child.contributionSources !== undefined) merged.contributionSources = child.contributionSources
     if (child.mcpServers !== undefined) merged.mcpServers = child.mcpServers
     if (child.thinking !== undefined) merged.thinking = child.thinking
   }

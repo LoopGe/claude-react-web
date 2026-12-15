@@ -58,7 +58,6 @@ const resolvedReviewer = {
   },
   session: {
     enabledMcpServers: ['github'],
-    enabledPlugins: ['a@m'],
     firstPartyTools: { 'git-tools': true },
     thinking: 'adaptive',
   },
@@ -141,7 +140,7 @@ describe('NewSessionDialog preset prefill', () => {
     )
     expect(checkboxWithText('sentrystdio').checked).toBe(false)
     expect(checkboxWithText('am').checked).toBe(true)
-    expect(checkboxWithText('bm').checked).toBe(false)
+    expect(checkboxWithText('bm').checked).toBe(true)
     expect(checkboxWithText('git-tools').checked).toBe(true)
     expect(checkboxWithText('skills-tools').checked).toBe(true)
 
@@ -154,7 +153,7 @@ describe('NewSessionDialog preset prefill', () => {
     expect(form.effort).toBe('high')
     expect(form.permissionMode).toBe('bypassPermissions')
     expect(form.enabledMcpServers).toEqual(['github'])
-    expect(form.enabledPlugins).toEqual(['a@m'])
+    expect(form.enabledPlugins).toBeUndefined()
     // Diff against the globals: git-tools is off globally but on in the
     // preset; skills-tools matches its global default and is omitted.
     expect(form.firstPartyTools).toEqual({ 'git-tools': true })
@@ -181,25 +180,20 @@ describe('NewSessionDialog preset prefill', () => {
     expect(form.enabledMcpServers).toEqual(['github', 'sentry'])
   })
 
-  it('sends the full explicit plugin list when a preset subset is widened to all sources', async () => {
+  it('leaves plugin selection at the global default when a preset is chosen', async () => {
     mockApi()
     const onSubmit = vi.fn()
     render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
 
     await chooseReviewer()
     await waitFor(() => expect(checkboxWithText('am').checked).toBe(true))
-    expect(checkboxWithText('bm').checked).toBe(false)
-
-    // The preset enabled only a@m; the user now checks every source. The
-    // server's preset merge would otherwise narrow the session back to the
-    // preset's subset, so the body must carry the full explicit array.
-    fireEvent.click(checkboxWithText('bm'))
+    expect(checkboxWithText('bm').checked).toBe(true)
 
     clickCreate()
     await waitFor(() => expect(onSubmit).toHaveBeenCalled())
     const form = onSubmit.mock.calls[0][0] as NewSessionForm
     expect(form.preset).toBe('reviewer')
-    expect(form.enabledPlugins).toEqual(['a@m', 'b@m'])
+    expect(form.enabledPlugins).toBeUndefined()
   })
 
   it('sends a first-party server explicitly off when the user toggles it back to the global default', async () => {

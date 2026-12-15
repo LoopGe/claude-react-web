@@ -1,6 +1,6 @@
 // Maps a compiled preset's `composition` block to the session-create option
 // fragment. The catalog ports are injected so this module stays pure: it never
-// reads the live tool-server, plugin or MCP registries itself.
+// reads the live tool-server or MCP registries itself.
 
 import { compileAgentPreset } from '../shared/agent-preset.js'
 import type {
@@ -12,7 +12,6 @@ import type {
 import type { PresetStore } from './preset-store.js'
 
 export interface PresetCatalogPorts {
-  selectionTokens(): string[]
   toolServerNames(): string[]
   mcpServerNames(): string[]
 }
@@ -84,15 +83,6 @@ export function createPresetResolver(store: PresetStore, ports: PresetCatalogPor
         }
         session.firstPartyTools = { ...composition.toolServers }
       }
-
-      const enabledPlugins = resolveSelection(
-        composition?.contributionSources,
-        () => ports.selectionTokens(),
-        'composition.contributionSources',
-        'contribution source',
-        diagnostics,
-      )
-      if (enabledPlugins !== undefined) session.enabledPlugins = enabledPlugins
 
       const enabledMcpServers = resolveSelection(
         composition?.mcpServers,

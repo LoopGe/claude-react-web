@@ -16,12 +16,10 @@ prompt: P
 composition:
   toolServers:
     git-tools: true
-  contributionSources: [claude-plugins@market]
   mcpServers: [github]
   thinking: adaptive
 `
 const ports = {
-  selectionTokens: () => ['claude-plugins@market', 'other@market'],
   toolServerNames: () => ['git-tools', 'skills-tools'],
   mcpServerNames: () => ['github', 'filesystem'],
 }
@@ -53,7 +51,6 @@ describe('createPresetResolver', () => {
     const preset = expectOk(createPresetResolver(store, ports).resolve('reviewer'))
     expect(preset.definition.tools).toBeUndefined()
     expect(preset.session).toEqual({
-      enabledPlugins: ['claude-plugins@market'],
       enabledMcpServers: ['github'],
       firstPartyTools: { 'git-tools': true },
       thinking: 'adaptive',
@@ -61,10 +58,9 @@ describe('createPresetResolver', () => {
   })
 
   it('maps inherit/omit and none to undefined/[]', async () => {
-    writeFileSync(join(store.presetsDir, 'inherit.yml'), base.replace('name: reviewer', 'name: inherit').replace(/composition:[\s\S]*/, 'composition:\n  contributionSources: inherit\n  mcpServers: inherit\n'), 'utf8')
+    writeFileSync(join(store.presetsDir, 'inherit.yml'), base.replace('name: reviewer', 'name: inherit').replace(/composition:[\s\S]*/, 'composition:\n  mcpServers: inherit\n'), 'utf8')
     await store.syncFromDisk()
     const preset = expectOk(createPresetResolver(store, ports).resolve('inherit'))
-    expect(preset.session.enabledPlugins).toBeUndefined()
     expect(preset.session.enabledMcpServers).toBeUndefined()
   })
 
@@ -84,10 +80,9 @@ describe('createPresetResolver', () => {
   })
 
   it('maps none to an empty selection', async () => {
-    writeFileSync(join(store.presetsDir, 'none.yml'), base.replace('name: reviewer', 'name: none').replace(/composition:[\s\S]*/, 'composition:\n  contributionSources: none\n  mcpServers: none\n'), 'utf8')
+    writeFileSync(join(store.presetsDir, 'none.yml'), base.replace('name: reviewer', 'name: none').replace(/composition:[\s\S]*/, 'composition:\n  mcpServers: none\n'), 'utf8')
     await store.syncFromDisk()
     const preset = expectOk(createPresetResolver(store, ports).resolve('none'))
-    expect(preset.session.enabledPlugins).toEqual([])
     expect(preset.session.enabledMcpServers).toEqual([])
   })
 
@@ -98,25 +93,16 @@ describe('createPresetResolver', () => {
     expect(diagnostics.some((diagnostic) => diagnostic.message.includes('nope-tools'))).toBe(true)
   })
 
-  it('rejects an unknown contribution source with diagnostics naming the offender', async () => {
-    writeFileSync(join(store.presetsDir, 'source.yml'), base.replace('name: reviewer', 'name: source').replace('[claude-plugins@market]', '[nope@market]'), 'utf8')
-    await store.syncFromDisk()
-    const diagnostics = expectInvalid(createPresetResolver(store, ports).resolve('source'))
-    expect(diagnostics.some((diagnostic) => diagnostic.message.includes('nope@market'))).toBe(true)
-  })
-
   it('collects every reference error', async () => {
     const yaml = base
       .replace('name: reviewer', 'name: many')
       .replace('git-tools: true', 'missing-tools: true')
-      .replace('[claude-plugins@market]', '[missing@market]')
       .replace('[github]', '[missing-mcp]')
     writeFileSync(join(store.presetsDir, 'many.yml'), yaml, 'utf8')
     await store.syncFromDisk()
     const diagnostics = expectInvalid(createPresetResolver(store, ports).resolve('many'))
     expect(diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
       'unknown tool server "missing-tools"',
-      'unknown contribution source "missing@market"',
       'unknown MCP server "missing-mcp"',
     ])
   })
@@ -131,12 +117,10 @@ describe('createPresetResolver', () => {
   it('deduplicates selections while preserving order', async () => {
     const yaml = base
       .replace('name: reviewer', 'name: dedupe')
-      .replace('[claude-plugins@market]', '[other@market, claude-plugins@market, other@market]')
       .replace('[github]', '[filesystem, github, filesystem]')
     writeFileSync(join(store.presetsDir, 'dedupe.yml'), yaml, 'utf8')
     await store.syncFromDisk()
     const preset = expectOk(createPresetResolver(store, ports).resolve('dedupe'))
-    expect(preset.session.enabledPlugins).toEqual(['other@market', 'claude-plugins@market'])
     expect(preset.session.enabledMcpServers).toEqual(['filesystem', 'github'])
   })
 

@@ -39,13 +39,6 @@ interface McpServerMeta {
   enabled?: boolean
 }
 
-interface ContributionSourceInfo {
-  sourceId: string
-  name: string
-  description?: string
-  selectionKey?: string
-}
-
 interface CheckOption {
   value: string
   label: string
@@ -259,22 +252,18 @@ export function AgentPresetConfig({
   const [toolServers, setToolServers] = useState<ToolServerInfo[]>([])
   const [mcpServers, setMcpServers] = useState<McpServerMeta[]>([])
   const [skills, setSkills] = useState<SkillRecord[]>([])
-  const [sources, setSources] = useState<ContributionSourceInfo[]>([])
   const [catalogError, setCatalogError] = useState<string | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
     const load = async () => {
-      const [toolsRes, mcpRes, skillsRes, sourcesRes] = await Promise.allSettled([
+      const [toolsRes, mcpRes, skillsRes] = await Promise.allSettled([
         api.get<{ servers?: ToolServerInfo[] }>('/tool-servers', { signal: controller.signal }),
         api.get<{ servers?: McpServerMeta[] }>('/mcp-config', { signal: controller.signal }),
         api.get<{ skills?: SkillRecord[] }>(
           cwd ? `/skills?cwd=${encodeURIComponent(cwd)}` : '/skills',
           { signal: controller.signal },
         ),
-        api.get<{ sources?: ContributionSourceInfo[] }>('/contribution-sources', {
-          signal: controller.signal,
-        }),
       ])
       if (controller.signal.aborted) return
       const errors: string[] = []
@@ -284,8 +273,6 @@ export function AgentPresetConfig({
       else errors.push(formatError(mcpRes.reason))
       if (skillsRes.status === 'fulfilled') setSkills(skillsRes.value?.skills ?? [])
       else errors.push(formatError(skillsRes.reason))
-      if (sourcesRes.status === 'fulfilled') setSources(sourcesRes.value?.sources ?? [])
-      else errors.push(formatError(sourcesRes.reason))
       setCatalogError(errors.length > 0 ? errors.join('; ') : null)
     }
     void load()
@@ -324,20 +311,6 @@ export function AgentPresetConfig({
     [mcpServers],
   )
 
-  const sourceOptions = useMemo<CheckOption[]>(
-    () =>
-      sources
-        .filter((source) => typeof source.selectionKey === 'string')
-        .map((source) => ({
-          value: source.selectionKey!,
-          label: source.name,
-          hint: source.description,
-        })),
-    [sources],
-  )
-
-  const hasAlwaysOnSources = sources.some((source) => typeof source.selectionKey !== 'string')
-
   const toolsAll = doc.tools === undefined || doc.tools.includes('*')
   const toolsSelected = toolsAll ? [] : (doc.tools ?? [])
   const skillsAll = doc.skills === undefined
@@ -349,20 +322,6 @@ export function AgentPresetConfig({
   const composition = doc.composition ?? {}
   const extendsValue = composition.extends ?? ''
   const toolServerOverrides = composition.toolServers ?? {}
-  const sourceSelection = composition.contributionSources
-  const sourceMode =
-    sourceSelection === undefined || sourceSelection === 'inherit'
-      ? 'inherit'
-      : sourceSelection === 'none'
-        ? 'none'
-        : 'only'
-  const sourceSelected = Array.isArray(sourceSelection) ? sourceSelection : []
-  // With no source plugins installed (e.g. claude-plugins removed) the field
-  // has nothing to choose; keep it only when a preset explicitly references it
-  // so an old YAML selection can still be cleared.
-  const hasExplicitSourceSelection =
-    sourceSelection !== undefined && sourceSelection !== 'inherit'
-  const showContributionSources = sourceOptions.length > 0 || hasExplicitSourceSelection
   const sessionMcpSelection = composition.mcpServers
   const sessionMcpMode =
     sessionMcpSelection === undefined || sessionMcpSelection === 'inherit'
@@ -710,40 +669,6 @@ export function AgentPresetConfig({
             </div>
           )}
         </SettingsRow>
-        {showContributionSources && (
-          <SettingsRow
-            title={t('panel.agents.contributionSources')}
-            hint={t('panel.agents.contributionSourcesHint')}
-            stack
-          >
-            <select
-              value={sourceMode}
-              disabled={readOnly}
-              aria-label={t('panel.agents.contributionSources')}
-              onChange={(event) => {
-                const next = event.target.value
-                if (next === 'inherit') onCompositionChange({ contributionSources: undefined })
-                else if (next === 'none') onCompositionChange({ contributionSources: 'none' })
-                else onCompositionChange({ contributionSources: sourceSelected })
-              }}
-            >
-              <option value="inherit">{t('panel.agents.modeInherit')}</option>
-              <option value="none">{t('panel.agents.modeNone')}</option>
-              <option value="only">{t('panel.agents.modeOnly')}</option>
-            </select>
-            {sourceMode === 'only' && (
-              <MultiCheck
-                options={sourceOptions}
-                selected={sourceSelected}
-                onChange={(next) => onCompositionChange({ contributionSources: next })}
-                readOnly={readOnly}
-                searchPlaceholder={t('panel.agents.searchSources')}
-                emptyText={t('panel.agents.noContributionSources')}
-              />
-            )}
-            {hasAlwaysOnSources && <span className="hint">{t('panel.agents.alwaysOnSources')}</span>}
-          </SettingsRow>
-        )}
         <SettingsRow
           title={t('panel.agents.compositionMcpServers')}
           hint={t('panel.agents.sessionMcpHint')}

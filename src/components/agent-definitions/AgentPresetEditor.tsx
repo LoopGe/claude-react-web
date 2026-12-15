@@ -574,13 +574,6 @@ function ResolvedPreview({ preset }: { preset: ResolvedPreset }) {
         <PreviewRow label={t('panel.agents.toolServers')}>
           <ToolServers servers={session.firstPartyTools} />
         </PreviewRow>
-        <PreviewRow label={t('panel.agents.contributionSources')}>
-          <SelectionChips
-            items={session.enabledPlugins}
-            inherit={t('panel.agents.previewInherit')}
-            none={t('panel.agents.previewNone')}
-          />
-        </PreviewRow>
         <PreviewRow label={t('panel.agents.compositionMcpServers')}>
           <SelectionChips
             items={session.enabledMcpServers}

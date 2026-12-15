@@ -180,7 +180,6 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   // Catalog ports are closures: the registries fill in after this point and
   // the resolver only reads them when a preset is previewed.
   const presetResolver = createPresetResolver(agentDefinitionStore, {
-    selectionTokens: () => sessionContributions.selectionTokens(),
     toolServerNames: () => toolServerRegistry.list().map((server) => server.serverId),
     mcpServerNames: () => mcpStore.list().map((server) => server.name),
   })

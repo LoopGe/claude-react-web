@@ -7,7 +7,6 @@ import { createPresetResolver } from '../preset-resolver.js'
 import { tempDir, rmRf } from '../__test-utils__/index.js'
 
 const PORTS = {
-  selectionTokens: () => ['plugin@market'],
   toolServerNames: () => ['git-tools', 'skills-tools'],
   mcpServerNames: () => ['github'],
 }
@@ -20,7 +19,6 @@ prompt: You are a reviewer.
 composition:
   toolServers:
     git-tools: true
-  contributionSources: [plugin@market]
   mcpServers: [github]
   thinking: adaptive
 `
@@ -111,7 +109,6 @@ describe('POST /sessions with a preset', () => {
     expect(body.agent).toBe('reviewer')
     expect(body.preset).toBe('reviewer')
     expect(body.presetRevision).toBe(store.getPreset('reviewer')?.hash)
-    expect(body.enabledPlugins).toEqual(['plugin@market'])
     expect(body.enabledMcpServers).toEqual(['github'])
     expect(body.firstPartyTools).toEqual({ 'git-tools': true })
     expect(body.thinking).toEqual({ type: 'adaptive' })
@@ -126,7 +123,7 @@ describe('POST /sessions with a preset', () => {
     expect((body.mcpServers as Record<string, unknown> | undefined) ?? {}).toEqual({})
   })
 
-  it('keeps explicit enabledPlugins and thinking over the preset values', async () => {
+  it('passes explicit enabledPlugins and thinking through untouched', async () => {
     const res = await app.request(
       '/sessions',
       jsonReq({ preset: 'reviewer', enabledPlugins: [], thinking: { type: 'disabled' } }),

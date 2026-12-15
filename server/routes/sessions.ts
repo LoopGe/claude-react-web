@@ -413,9 +413,6 @@ export function buildSessionRouter(
       bodyRecord.preset = presetName
       bodyRecord.presetRevision = presetStore.getPreset(presetName)?.hash
       const presetSession = resolution.preset.session
-      if (body.enabledPlugins === undefined && presetSession.enabledPlugins !== undefined) {
-        body.enabledPlugins = presetSession.enabledPlugins
-      }
       if (body.enabledMcpServers === undefined && presetSession.enabledMcpServers !== undefined) {
         body.enabledMcpServers = presetSession.enabledMcpServers
       }

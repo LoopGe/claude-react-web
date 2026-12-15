@@ -262,7 +262,6 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
   // only matter if such a caller resolves a preset with composition refs).
   const presetResolver = opts.presetStore
     ? opts.presetResolver ?? createPresetResolver(opts.presetStore, {
-        selectionTokens: () => [],
         toolServerNames: () => [],
         mcpServerNames: () => [],
       })

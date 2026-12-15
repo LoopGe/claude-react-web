@@ -42,8 +42,8 @@ its prompt roster and `POST /sessions` validation; the `/api/presets` catalog
 still lists them so the settings UI can show their diagnostics.
 
 `extends` is resolved at read time: agent fields replace wholesale,
-`composition.toolServers` merges per key, and `contributionSources`,
-`mcpServers` and `thinking` replace wholesale. Chains hold at most 8 preset levels (7
+`composition.toolServers` merges per key, and `mcpServers` and `thinking`
+replace wholesale. Chains hold at most 8 preset levels (7
 `extends` edges), with cycle detection, and an unresolvable parent makes the
 child invalid.
 
@@ -53,21 +53,23 @@ child invalid.
 `PresetResolver` (composition references validated against the live catalog
 ports), stamps `preset` and `presetRevision` (the SHA-256 of the
 raw YAML), and fills only the session fields the body left undefined:
-`enabledPlugins`, `enabledMcpServers`, `thinking` and `firstPartyTools` (merged
-preset-first, body per-key second). An explicit `agent` wins over the preset
-name; an absent one falls back to it. That keeps restart / "New like this"
+`enabledMcpServers`, `thinking` and `firstPartyTools` (merged preset-first,
+body per-key second). An explicit `agent` wins over the preset name; an absent
+one falls back to it. Plugin selection (`enabledPlugins`) is deliberately not
+a preset field: the only contribution producer today is the Claude plugin
+marketplace, so a preset-level plugin subset would reserve a generic option
+for one plugin; the new-session dialog keeps that choice session-level. That keeps restart / "New like this"
 working after a mid-session persona switch: the copy keeps the live persona and
 the preset stays provenance.
 
 Composition happens once, at create. A running session keeps its resolved
-tool/MCP/source set when the user switches personas; the preset is not
-re-applied.
+tool/MCP set when the user switches personas; the preset is not re-applied.
 
 ### Snapshot and resume semantics
 
 The resolved values are persisted in `SessionMeta` (`agent`, `preset`,
-`presetRevision`, `enabledPlugins`, `mcpServerNames`, `firstPartyTools`,
-`thinking`, …). Resume, respawn, fork and clear build their options from the
+`presetRevision`, `mcpServerNames`, `firstPartyTools`, `thinking`, …);
+`enabledPlugins` remains a session-level field, not a preset-derived one. Resume, respawn, fork and clear build their options from the
 stored meta; none of them resolves the preset file again. Editing or deleting a
 preset never changes an existing session (the existing agent drop-guard still
 drops an agent name that no longer resolves).

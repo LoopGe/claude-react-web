@@ -17,7 +17,6 @@ prompt: You are built in.
 `
 
 const PORTS = {
-  selectionTokens: () => ['plugin@market'],
   toolServerNames: () => ['git-tools'],
   mcpServerNames: () => ['github'],
 }
@@ -37,7 +36,6 @@ const REVIEWER = presetYaml(
   `composition:
   toolServers:
     git-tools: true
-  contributionSources: [plugin@market]
   mcpServers: [github]
   thinking: adaptive
 `,
@@ -374,7 +372,6 @@ describe('preset routes', () => {
       expect((preset.definition as Record<string, unknown>).prompt).toBe('You are reviewer.')
       expect(preset.session).toEqual({
         firstPartyTools: { 'git-tools': true },
-        enabledPlugins: ['plugin@market'],
         enabledMcpServers: ['github'],
         thinking: 'adaptive',
       })

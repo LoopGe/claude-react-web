@@ -45,7 +45,6 @@ interface PresetFieldSnapshot {
   permissionMode: PermissionMode
   effort: string
   enabledMcpServers: Set<string>
-  enabledPlugins: Set<string>
   firstPartyDiffs: Record<string, boolean>
 }
 
@@ -54,7 +53,6 @@ interface PresetFieldSnapshot {
 interface PresetPrefills {
   scalar: Map<'model' | 'permissionMode' | 'effort', { before: string; after: string }>
   mcp: { before: Set<string>; after: Set<string> } | null
-  plugins: { before: Set<string>; after: Set<string> } | null
   /** `names`/`values` are the preset's absolute map (the keys the server will
    *  otherwise re-apply); `before`/`after` are the dialog's diffs around it. */
   firstParty: {
@@ -66,7 +64,7 @@ interface PresetPrefills {
 }
 
 function emptyPresetPrefills(): PresetPrefills {
-  return { scalar: new Map(), mcp: null, plugins: null, firstParty: null }
+  return { scalar: new Map(), mcp: null, firstParty: null }
 }
 
 function sameMembers(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
@@ -253,7 +251,6 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       permissionMode,
       effort,
       enabledMcpServers,
-      enabledPlugins,
       firstPartyDiffs,
     }
   })
@@ -269,7 +266,6 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       permissionMode,
       effort,
       enabledMcpServers,
-      enabledPlugins,
       firstPartyDiffs,
     }
     const modelPrefill = prefills.scalar.get('model')
@@ -282,9 +278,6 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     if (effortPrefill && effortPrefill.after === next.effort) next.effort = effortPrefill.before
     if (prefills.mcp && sameMembers(next.enabledMcpServers, prefills.mcp.after)) {
       next.enabledMcpServers = prefills.mcp.before
-    }
-    if (prefills.plugins && sameMembers(next.enabledPlugins, prefills.plugins.after)) {
-      next.enabledPlugins = prefills.plugins.before
     }
     if (prefills.firstParty) {
       // Per-key: only rows still holding the preset's effective value revert;
@@ -307,7 +300,6 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     if (next.permissionMode !== permissionMode) setPermissionMode(next.permissionMode)
     if (next.effort !== effort) setEffort(next.effort)
     if (next.enabledMcpServers !== enabledMcpServers) setEnabledMcpServers(next.enabledMcpServers)
-    if (next.enabledPlugins !== enabledPlugins) setEnabledPlugins(next.enabledPlugins)
     if (next.firstPartyDiffs !== firstPartyDiffs) setFirstPartyDiffs(next.firstPartyDiffs)
 
     presetPrefillsRef.current = emptyPresetPrefills()
@@ -315,10 +307,10 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   }
 
   /** Write the resolved composition into the dialog controls. Scalar fields
-   *  are skipped when the user changed them after the pick; the MCP/plugin
-   *  selections always apply because the mount fetches that seed the dialog
-   *  defaults can land mid-flight — sending those defaults instead of the
-   *  preset's selection is the regression this guards. */
+   *  are skipped when the user changed them after the pick; the MCP selection
+   *  always applies because the mount fetch that seeds the dialog defaults can
+   *  land mid-flight — sending those defaults instead of the preset's
+   *  selection is the regression this guards. */
   const applyResolvedPreset = (preset: ResolvedPreset, snapshot: PresetFieldSnapshot) => {
     const latest = latestPresetValuesRef.current ?? snapshot
     const prefills = presetPrefillsRef.current
@@ -342,11 +334,6 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       const after = new Set(session.enabledMcpServers)
       prefills.mcp = { before: latest.enabledMcpServers, after }
       setEnabledMcpServers(after)
-    }
-    if (session.enabledPlugins !== undefined) {
-      const after = new Set(session.enabledPlugins)
-      prefills.plugins = { before: latest.enabledPlugins, after }
-      setEnabledPlugins(after)
     }
     if (session.firstPartyTools !== undefined) {
       const after = firstPartyDiffsFor(latest.firstPartyDiffs, session.firstPartyTools, firstPartyTools)
@@ -729,13 +716,8 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       // session to whatever is globally enabled at that time. Omitting the
       // field here would mean "no recorded selection" = legacy fallback.
       enabledMcpServers: Array.from(enabledMcpServers),
-      // The preset's subset is re-applied server-side when this field is
-      // omitted, so a preset selection must never collapse to "all default"
-      // — even when the user manually checks every source.
       enabledPlugins:
-        presetPrefillsRef.current.plugins !== null || enabledPlugins.size !== allPluginKeys.length
-          ? Array.from(enabledPlugins)
-          : undefined,
+        enabledPlugins.size === allPluginKeys.length ? undefined : Array.from(enabledPlugins),
       firstPartyTools: firstPartyToolsPayload,
       mcpServers,
       env,
@@ -773,9 +755,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
         setAllPluginKeys(keys)
         // Pre-select all (default = carry every enabled plugin)
         const defaults = new Set(keys)
-        const prefill = presetPrefillsRef.current.plugins
-        if (prefill) prefill.before = defaults
-        setEnabledPlugins((prev) => (prefill ? prev : defaults))
+        setEnabledPlugins(defaults)
       })
       .catch(() => { /* no enabled plugins is fine */ })
     return () => { ac.abort() }
