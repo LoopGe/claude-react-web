@@ -332,6 +332,7 @@ npm i -g claude-react-web && claude-react-web
 - Windows 不想保留常驻 ACE 时运行 `claude-react-web sandbox cleanup <工作区目录>`，只移除本应用的 SID，不碰其它权限条目。首次在大仓库启用时 ACE 传播可能耗时（实测 5k 文件约 2.4s，20k 约 9.8s）。
 - `SANDBOX_UNAVAILABLE` 表示当前主机无法强制所选模式：Linux 检查是否安装了 `bwrap` 或 Landlock 启动器包是否就绪；macOS 检查 `sandbox-exec` 是否可用；Windows 检查是否从完整构建/安装运行；也可以暂时切回「关闭」。
 - **默认开启**：未显式配置 `sandbox.mode` 时启用「工作区写入」。在全局设置 → Server → 进程沙箱切换为「关闭」，或在 `config.json` 设置 `"sandbox": { "mode": "off" }` 即可关闭；没有可用后端时仍按 fail-closed 处理（`SANDBOX_UNAVAILABLE`，不会退回无沙箱执行）。
+- **「始终询问」+「工作区写入」**：在「始终询问」（`default`）模式下，可由平台后端约束的 shell 调用（Windows 为 PowerShell；Linux/macOS 为 Bash 和 Monitor）会在沙箱内直接执行、不再询问；工作区内的非敏感写入也不再询问（敏感路径仍需确认），工作区外的写入会被拒绝。当模型确实需要在沙箱外执行某一次操作时，可以用 `sandbox_permissions: "danger-full-access"` 加一句 `justification` 重试这一次操作；工具权限弹窗会显示带模型理由的「一次性沙箱升权」提示，批准后仅本次调用在沙箱外执行（不提供会话级允许）。主机没有可用的进程后端时，shell 调用按 fail-closed 处理（`SANDBOX_UNAVAILABLE`），不会询问或提供升权；文件写入围栏独立于进程后端，工作区内的非敏感写入仍会直接执行，越界的文件写入仍可通过一次性批准升权。其它模式（`auto`、`bypassPermissions` 以及旧版 `acceptEdits`/`dontAsk`）和「关闭」沙箱模式行为不变。编辑工作区外已有文件仍要求先读取该文件，而读取不能升权，因此在工作区外新建文件请使用 `Write`。
 
 ---
 

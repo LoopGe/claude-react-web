@@ -23,6 +23,10 @@ export const en = {
 
   'suppress.alwaysAllow': "A session-wide allow isn't offered for this request.",
 
+  'escalation.title': 'One-time sandbox escalation',
+  'escalation.reason': 'Reason',
+  'escalation.note': 'Approving runs this call without the workspace sandbox. It applies only to this call.',
+
   'allow.once': 'Allow once',
   'allow.session': 'Allow for session',
   'allow.sessionHint': 'Apply the suggested allow rule for the rest of this session',

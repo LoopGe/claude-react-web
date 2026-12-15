@@ -2394,6 +2394,36 @@
   background: var(--bg-elev-2);
   color: var(--accent-text);
 }
+.perm-escalation {
+  color: var(--warn-text);
+  background: color-mix(in srgb, var(--warn) 10%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border));
+  border-radius: var(--radius-sm);
+  padding: var(--space-2-5) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+.perm-escalation-title {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--warn-text);
+  line-height: 1.4;
+}
+.perm-escalation-reason {
+  font-size: var(--fs-sm);
+  color: var(--fg);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.perm-escalation-label {
+  color: var(--fg-muted);
+}
+.perm-escalation-note {
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+  line-height: 1.45;
+}
 .perm-preview {
   background: var(--bg);
   border: 1px solid var(--border);

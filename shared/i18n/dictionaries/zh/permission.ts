@@ -21,6 +21,10 @@ export const zh = {
 
   'suppress.alwaysAllow': '此请求不提供会话级允许。',
 
+  'escalation.title': '一次性沙箱升权',
+  'escalation.reason': '理由',
+  'escalation.note': '批准后本次调用将在工作区沙箱外执行，仅对本次调用生效。',
+
   'allow.once': '允许一次',
   'allow.session': '本会话内允许',
   'allow.sessionHint': '在本次会话内应用建议的允许规则',

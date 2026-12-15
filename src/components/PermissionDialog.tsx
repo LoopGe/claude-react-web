@@ -149,6 +149,16 @@ export const PermissionDialog = memo(function PermissionDialog({ open = true, re
               </div>
             </HoverHint>
           )}
+          {request.sandboxEscalation && (
+            <div className="perm-escalation" role="note">
+              <div className="perm-escalation-title">{t('escalation.title')}</div>
+              <div className="perm-escalation-reason">
+                <span className="perm-escalation-label">{t('escalation.reason')}</span>{' '}
+                {request.sandboxEscalation.justification}
+              </div>
+              <div className="perm-escalation-note">{t('escalation.note')}</div>
+            </div>
+          )}
           <InputPreview input={request.input} descriptionConsumed={intentConsumed} />
 
           <button
