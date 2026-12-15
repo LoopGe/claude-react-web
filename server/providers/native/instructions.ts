@@ -48,6 +48,9 @@ interface VisibleInstruction {
   candidate: string
   dirKey: string
   dir: string
+  /** Contributing source id, for mapping a source-level failure back to the
+   *  directory group(s) it owns. */
+  source?: string
 }
 
 function instructionSourceOf(message: RequestMessage): AgentInstructionsMessageSource | null {
@@ -89,6 +92,7 @@ function foldVisible(history: readonly RequestMessage[]): {
         candidate,
         dirKey,
         dir: change.fileScope === 'user' ? '' : visibleDirOf(change.absolutePath, candidate),
+        ...(change.source !== undefined ? { source: change.source } : {}),
       })
     }
   }
@@ -124,17 +128,54 @@ function instructionReadFromLegacy(result: NativeMemoryReadResult, cwd: string):
       digest: instructionDigest(file.content),
       trimmedDigest,
       dir,
+      ...(file.source !== undefined ? { source: file.source } : {}),
     })
   }
   const ordered = [...files.filter((f) => f.scope === 'user'), ...files.filter((f) => f.scope !== 'user')]
   const identity = JSON.stringify({ legacy: true, cwd: resolve(cwd) })
-  return { files: ordered, isGitRepo: result.isGitRepo, identity }
+  const unavailableScopes: string[] = []
+  const seenUnavailable = new Set<string>()
+  for (const entry of result.unavailable ?? []) {
+    const path = resolve(entry.path)
+    const { candidate, dir } = classifyInstructionFile(path, entry.scope)
+    const dirKey = entry.scope === 'user' ? 'user-global' : dir
+    const scope = agentInstructionScopeKey(dirKey, candidate)
+    if (seenUnavailable.has(scope)) continue
+    seenUnavailable.add(scope)
+    unavailableScopes.push(scope)
+  }
+  return {
+    files: ordered,
+    isGitRepo: result.isGitRepo,
+    identity,
+    ...(unavailableScopes.length > 0 ? { unavailableScopes } : {}),
+  }
 }
 
 export interface NativeInstructionControllerOptions {
   port: NativeMemoryPort
   cwd: () => string
   maxBytes?: number
+}
+
+/** Directory groups held back this read: every group with an unreadable
+ *  candidate, plus every visible group owned by a source that failed as a
+ *  whole. */
+function blockedDirsOf(
+  visible: Map<string, VisibleInstruction>,
+  read: NativeInstructionReadResult,
+): Set<string> {
+  const blocked = new Set<string>()
+  for (const scope of read.unavailableScopes ?? []) {
+    blocked.add(parseAgentInstructionScopeKey(scope).dirKey)
+  }
+  const failedSources = new Set(read.unavailableSources ?? [])
+  if (failedSources.size > 0) {
+    for (const entry of visible.values()) {
+      if (entry.source !== undefined && failedSources.has(entry.source)) blocked.add(entry.dirKey)
+    }
+  }
+  return blocked
 }
 
 export class NativeInstructionController {
@@ -225,17 +266,28 @@ export class NativeInstructionController {
   }
 
   async reconcile(history: readonly RequestMessage[]): Promise<InstructionReconcileResult | null> {
+    return (await this.reconcileWithStatus(history)).result
+  }
+
+  /** Reconcile and report whether any directory group was held back this
+   *  pass. The status is part of the return value (no cross-call mutable
+   *  state) so concurrent nested reconciles cannot overwrite each other. */
+  async reconcileWithStatus(history: readonly RequestMessage[]): Promise<{
+    result: InstructionReconcileResult | null
+    blocked: boolean
+  }> {
     const { visible, baselineIdentity, hasBaseline } = foldVisible(history)
     const read = await this.ensureRead(this.activeDirs(visible))
     const desired = new Map<string, NativeInstructionFile>()
     for (const file of read.files) {
       desired.set(agentInstructionScopeKey(file.dirKey, file.candidate), file)
     }
-
-    if (!hasBaseline || baselineIdentity !== read.identity) {
-      return this.reconcileBaseline(visible, hasBaseline, read, desired)
-    }
-    return this.reconcileChanges(visible, read, desired)
+    const blockedDirs = blockedDirsOf(visible, read)
+    const blocked = blockedDirs.size > 0 || (read.unavailableSources?.length ?? 0) > 0
+    const result = !hasBaseline || baselineIdentity !== read.identity
+      ? this.reconcileBaseline(visible, hasBaseline, read, desired, blockedDirs)
+      : this.reconcileChanges(visible, read, desired, blockedDirs)
+    return { result, blocked }
   }
 
   private reconcileBaseline(
@@ -243,7 +295,13 @@ export class NativeInstructionController {
     replace: boolean,
     read: NativeInstructionReadResult,
     desired: Map<string, NativeInstructionFile>,
+    blockedDirs: ReadonlySet<string>,
   ): InstructionReconcileResult | null {
+    // A "complete baseline" must never claim to replace earlier instructions
+    // while one of its directory groups is unreadable: the old visible entries
+    // cannot be re-rendered (their content is not in history state), so defer
+    // the replacement until every group is readable again.
+    if (replace && blockedDirs.size > 0) return null
     const rendered = renderInstructionBaseline(read.files, { maxBytes: this.maxBytes, replace })
     if (!replace && rendered.text === '') return null
     // Suppression only lasts while the desired digest is unchanged.
@@ -264,6 +322,7 @@ export class NativeInstructionController {
         digest: file.digest,
         absolutePath: file.path,
         fileScope: file.scope,
+        ...(file.source !== undefined ? { source: file.source } : {}),
       })
     }
     for (const [scope, file] of desired) {
@@ -289,6 +348,7 @@ export class NativeInstructionController {
     visible: Map<string, VisibleInstruction>,
     read: NativeInstructionReadResult,
     desired: Map<string, NativeInstructionFile>,
+    blockedDirs: ReadonlySet<string>,
   ): InstructionReconcileResult | null {
     const items: InstructionChangeItem[] = []
     const desiredScopes = new Set(desired.keys())
@@ -298,6 +358,9 @@ export class NativeInstructionController {
       if (file === undefined || this.suppressed.get(scope) !== file.digest) this.suppressed.delete(scope)
     }
     for (const file of read.files) {
+      // Group rollback: a directory with an unreadable candidate holds all of
+      // its changes until every candidate in the group is readable again.
+      if (blockedDirs.has(file.dirKey)) continue
       const scope = agentInstructionScopeKey(file.dirKey, file.candidate)
       if (this.suppressed.get(scope) === file.digest) continue
       const entry = visible.get(scope)
@@ -310,6 +373,7 @@ export class NativeInstructionController {
             digest: file.digest,
             absolutePath: file.path,
             fileScope: file.scope,
+            ...(file.source !== undefined ? { source: file.source } : {}),
           },
           file,
         })
@@ -322,12 +386,14 @@ export class NativeInstructionController {
             digest: file.digest,
             absolutePath: file.path,
             fileScope: file.scope,
+            ...(file.source !== undefined ? { source: file.source } : {}),
           },
           file,
         })
       }
     }
     for (const [scope, entry] of visible) {
+      if (blockedDirs.has(entry.dirKey)) continue
       if (!desiredScopes.has(scope)) items.push({ change: { action: 'remove', scope, path: entry.path } })
     }
     if (items.length === 0) return null

@@ -192,11 +192,30 @@ export interface NativeMemoryFile {
   path: string
   scope: 'user' | 'project' | 'local'
   content: string
+  /** Contributing source id (`builtin` or `<pluginId>.<local>`); tagged by the
+   *  host memory port so source-level failures can be mapped back to visible
+   *  instruction scopes. */
+  source?: string
+}
+
+/** A candidate file that exists (or may exist) but could not be read this
+ *  pass: non-absent stat/read error or over the per-file source cap. It is not
+ *  the same as absent — the controller keeps the last visible state for the
+ *  candidate's directory group instead of emitting removals. */
+export interface NativeUnavailableInstruction {
+  path: string
+  scope: 'user' | 'project' | 'local'
 }
 
 export interface NativeMemoryReadResult {
   files: NativeMemoryFile[]
   isGitRepo: boolean
+  unavailable?: NativeUnavailableInstruction[]
+}
+
+export interface NativeMemoryDirReadResult {
+  files: NativeMemoryFile[]
+  unavailable?: NativeUnavailableInstruction[]
 }
 
 export interface NativeMemoryPort {
@@ -204,7 +223,7 @@ export interface NativeMemoryPort {
   /** Read built-in instruction candidates from explicit extra directories
    *  (touched/active descendant scopes). Optional: a port without it cannot
    *  discover nested instructions. */
-  readDirs?(dirs: readonly string[]): Promise<NativeMemoryFile[]>
+  readDirs?(dirs: readonly string[]): Promise<NativeMemoryDirReadResult>
   /** Ordered, content-deduped instruction candidates for the baseline chain
    *  plus any active/touched descendant directories.
    *  Optional: a port that only implements `read` degrades to the legacy flat
@@ -240,6 +259,9 @@ export interface NativeInstructionFile {
   trimmedDigest: string
   /** Absolute directory holding the candidate (user-global: the file dir). */
   dir: string
+  /** Contributing source id (`builtin` / `<pluginId>.<local>`); absent for
+   *  legacy flat-port files and direct test fixtures. */
+  source?: string
 }
 
 export interface NativeInstructionReadResult {
@@ -248,6 +270,15 @@ export interface NativeInstructionReadResult {
   /** Stable discovery identity (cwd + base + candidate set); content changes
    *  do NOT change it — those surface as per-file digest transitions. */
   identity: string
+  /** Candidate scope keys (`<dirKey>\0<candidate>`) that could not be read
+   *  this pass. The controller rolls the whole directory group back: it keeps
+   *  the last visible state for every scope in that group and emits no change
+   *  or removal for it. */
+  unavailableScopes?: readonly string[]
+  /** Source ids whose read failed as a whole (throw/timeout/denied). The
+   *  controller blocks the directory groups of visible scopes owned by those
+   *  sources. */
+  unavailableSources?: readonly string[]
 }
 
 /** One enumerable memory topic file. `dir` is the scanned root as given,

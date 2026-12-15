@@ -126,6 +126,25 @@ describe('createClaudeMemoryReader', () => {
 
     expect(result.files.map((f) => f.content)).toEqual(['L'])
     expect(result.files.map((f) => f.scope)).toEqual(['local'])
+    expect(result.unavailable).toEqual([{ path: join(root, 'CLAUDE.md'), scope: 'project' }])
+  })
+
+  it('an unreadable worktree CLAUDE.md does not fall back to the origin version', async () => {
+    const base = tmp()
+    const configDir = join(base, 'config')
+    mkdirSync(configDir, { recursive: true })
+    const origin = repoRoot(base, 'origin')
+    write(origin, 'CLAUDE.md', 'ORIGIN')
+    const wt = worktree(origin, join(base, 'wt'))
+    write(wt, 'CLAUDE.md', 'x'.repeat(1_048_577))
+
+    const result = await createClaudeMemoryReader({ configDir, fsRoot: base }).read(wt)
+
+    expect(result.files).toEqual([])
+    expect(result.unavailable).toEqual([
+      { path: join(wt, 'CLAUDE.md'), scope: 'project' },
+      { path: join(origin, 'CLAUDE.md'), scope: 'project' },
+    ])
   })
 
   it('in-repo worktree: worktree version wins, origin local file loads, no double injection', async () => {

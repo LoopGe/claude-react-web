@@ -456,18 +456,29 @@ export interface PluginCtx extends PluginEffectHost {
   mentions: { register(sourceId: string, handlers: unknown): void }
   transcripts: { register(localId: string, handler: unknown): { dispose(): void } }
   /** Memory source declared in `contributes.memorySources` (needs
-   *  `memory.files.read`). `read({ cwd }, { signal })` returns
-   *  `{ files: [{ path, scope, content }], isGitRepo? }`. */
+   *  `memory.files.read`). `read({ cwd, dirs? }, { signal })` returns
+   *  `{ files: [{ path, scope, content }], isGitRepo?, unavailable? }`;
+   *  `dirs` asks for nested descendant scopes and `unavailable` reports
+   *  existing-but-unreadable candidates (the host keeps their last visible
+   *  instructions instead of removing them). */
   memory: {
     register(
       localId: string,
       handler: {
         read(
-          params: { cwd: string },
+          params: { cwd: string; dirs?: readonly string[] },
           api: { signal: AbortSignal },
         ):
-          | { files: Array<{ path: string; scope: 'user' | 'project' | 'local'; content: string }>; isGitRepo?: boolean }
-          | Promise<{ files: Array<{ path: string; scope: 'user' | 'project' | 'local'; content: string }>; isGitRepo?: boolean }>
+          | {
+              files: Array<{ path: string; scope: 'user' | 'project' | 'local'; content: string }>
+              isGitRepo?: boolean
+              unavailable?: ReadonlyArray<{ path: string; scope: 'user' | 'project' | 'local' }>
+            }
+          | Promise<{
+              files: Array<{ path: string; scope: 'user' | 'project' | 'local'; content: string }>
+              isGitRepo?: boolean
+              unavailable?: ReadonlyArray<{ path: string; scope: 'user' | 'project' | 'local' }>
+            }>
       },
     ): { dispose(): void }
   }

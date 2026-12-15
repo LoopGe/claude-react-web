@@ -15,9 +15,11 @@ import { createLogger } from '../log.js'
 import type {
   NativeInstructionReadOptions,
   NativeInstructionReadResult,
+  NativeMemoryDirReadResult,
   NativeMemoryFile,
   NativeMemoryPort,
   NativeMemoryReadResult,
+  NativeUnavailableInstruction,
 } from '../providers/native/ports.js'
 import { composeInstructions } from '../instructions/compose.js'
 import type { MemorySourceReadResult, PluginMemorySourceHandler } from '../../shared/memory-sources.js'
@@ -59,12 +61,19 @@ export class MemorySourceRegistry {
 
 export const memorySourceRegistry = new MemorySourceRegistry()
 
-/** Keep only well-formed files; anything else is dropped with one warning. */
-function sanitize(id: string, raw: unknown): { files: NativeMemoryFile[]; isGitRepo: boolean } {
-  const empty = { files: [], isGitRepo: false }
+/** Keep only well-formed files/unavailable entries; anything else is dropped
+ *  with one warning. A top-level result without a files array is marked
+ *  invalid so the caller treats the whole source as failed (unavailable), not
+ *  as an empty source that would erase its previous instructions. */
+function sanitize(id: string, raw: unknown): {
+  valid: boolean
+  files: NativeMemoryFile[]
+  isGitRepo: boolean
+  unavailable: NativeUnavailableInstruction[]
+} {
   if (!raw || typeof raw !== 'object' || !Array.isArray((raw as MemorySourceReadResult).files)) {
     log.warn(`memory source '${id}' returned no files array; ignored`)
-    return empty
+    return { valid: false, files: [], isGitRepo: false, unavailable: [] }
   }
   const result = raw as MemorySourceReadResult
   const files: NativeMemoryFile[] = []
@@ -81,7 +90,35 @@ function sanitize(id: string, raw: unknown): { files: NativeMemoryFile[]; isGitR
     files.push({ path: resolve(f.path), scope: f.scope, content: f.content })
   }
   if (dropped > 0) log.warn(`memory source '${id}' returned ${dropped} malformed file(s); dropped`)
-  return { files, isGitRepo: result.isGitRepo === true }
+  const unavailable: NativeUnavailableInstruction[] = []
+  let droppedUnavailable = 0
+  const rawUnavailable: unknown = result.unavailable
+  if (rawUnavailable !== undefined && !Array.isArray(rawUnavailable)) {
+    log.warn(`memory source '${id}' returned malformed unavailable list; ignored`)
+  }
+  for (const u of Array.isArray(rawUnavailable) ? rawUnavailable : []) {
+    const ok = u && typeof u === 'object'
+      && typeof (u as NativeUnavailableInstruction).path === 'string'
+      && isAbsolute((u as NativeUnavailableInstruction).path)
+      && SCOPES.has((u as NativeUnavailableInstruction).scope)
+    if (!ok) {
+      droppedUnavailable += 1
+      continue
+    }
+    const entry = u as NativeUnavailableInstruction
+    unavailable.push({ path: resolve(entry.path), scope: entry.scope })
+  }
+  if (droppedUnavailable > 0) log.warn(`memory source '${id}' returned ${droppedUnavailable} malformed unavailable entry(ies); dropped`)
+  return { valid: true, files, isGitRepo: result.isGitRepo === true, unavailable }
+}
+
+interface SourcePart {
+  sourceId: string
+  files: NativeMemoryFile[]
+  isGitRepo: boolean
+  unavailable: NativeUnavailableInstruction[]
+  /** True when the whole source failed (throw/timeout/denied/malformed). */
+  failed?: boolean
 }
 
 async function readSource(
@@ -89,7 +126,7 @@ async function readSource(
   cwd: string,
   dirs: readonly string[],
   timeoutMs: number,
-): Promise<{ files: NativeMemoryFile[]; isGitRepo: boolean }> {
+): Promise<SourcePart> {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -107,10 +144,19 @@ async function readSource(
       )),
       timedOut,
     ])
-    return sanitize(entry.id, raw)
+    const sanitized = sanitize(entry.id, raw)
+    if (!sanitized.valid) {
+      return { sourceId: entry.id, files: [], isGitRepo: false, unavailable: [], failed: true }
+    }
+    return {
+      sourceId: entry.id,
+      files: sanitized.files.map((file) => ({ ...file, source: entry.id })),
+      isGitRepo: sanitized.isGitRepo,
+      unavailable: sanitized.unavailable,
+    }
   } catch (err) {
     log.warn(`memory source '${entry.id}' failed: ${(err as Error).message}`)
-    return { files: [], isGitRepo: false }
+    return { sourceId: entry.id, files: [], isGitRepo: false, unavailable: [], failed: true }
   } finally {
     if (timer) clearTimeout(timer)
   }
@@ -127,42 +173,69 @@ export function createHostMemoryPort(opts: {
 }): NativeMemoryPort {
   const registry = opts.registry ?? memorySourceRegistry
   const timeoutMs = opts.timeoutMs ?? MEMORY_SOURCE_TIMEOUT_MS
-  const readParts = async (cwd: string, dirs: readonly string[] = []) => {
+  const readParts = async (cwd: string, dirs: readonly string[] = []): Promise<SourcePart[]> => {
     const [builtinRead, builtinExtra, ...sources] = await Promise.all([
       opts.builtin.read(cwd),
-      dirs.length > 0 && opts.builtin.readDirs ? opts.builtin.readDirs(dirs) : Promise.resolve([]),
+      dirs.length > 0 && opts.builtin.readDirs
+        ? opts.builtin.readDirs(dirs)
+        : Promise.resolve<NativeMemoryDirReadResult>({ files: [] }),
       ...registry.list().map((entry) => readSource(entry, cwd, dirs, timeoutMs)),
     ])
-    const builtin = {
-      files: [...builtinRead.files, ...builtinExtra],
+    const builtin: SourcePart = {
+      sourceId: 'builtin',
+      files: [...builtinRead.files, ...builtinExtra.files].map((file) => ({ ...file, source: 'builtin' })),
       isGitRepo: builtinRead.isGitRepo,
+      unavailable: [
+        ...(builtinRead.unavailable ?? []),
+        ...(builtinExtra.unavailable ?? []),
+      ],
     }
     return [builtin, ...sources]
   }
-  const mergedFiles = (parts: Array<{ files: NativeMemoryFile[]; isGitRepo: boolean }>) => {
+  const mergedFiles = (parts: SourcePart[]) => {
     const seen = new Set<string>()
     const merged: NativeMemoryFile[] = []
+    const unavailable: NativeUnavailableInstruction[] = []
+    const seenUnavailable = new Set<string>()
+    const failedSources: string[] = []
     let isGitRepo = false
     for (const part of parts) {
       if (part.isGitRepo) isGitRepo = true
+      if (part.failed) failedSources.push(part.sourceId)
       for (const file of part.files) {
         if (seen.has(file.path)) continue
         seen.add(file.path)
         merged.push(file)
       }
+      for (const item of part.unavailable) {
+        const key = `${item.scope}\u0000${item.path}`
+        if (seenUnavailable.has(key)) continue
+        seenUnavailable.add(key)
+        unavailable.push(item)
+      }
     }
-    return { merged, isGitRepo }
+    return { merged, isGitRepo, unavailable, failedSources }
   }
   return {
     async read(cwd: string): Promise<NativeMemoryReadResult> {
-      const { merged, isGitRepo } = mergedFiles(await readParts(cwd))
+      const { merged, isGitRepo, unavailable } = mergedFiles(await readParts(cwd))
       const files = [...merged.filter((f) => f.scope === 'user'), ...merged.filter((f) => f.scope !== 'user')]
-      return { files, isGitRepo }
+      return { files, isGitRepo, ...(unavailable.length > 0 ? { unavailable } : {}) }
     },
     async readInstructions(cwd: string, options?: NativeInstructionReadOptions): Promise<NativeInstructionReadResult> {
       const dirs = options?.activeDirs ?? []
-      const { merged, isGitRepo } = mergedFiles(await readParts(cwd, dirs))
-      return composeInstructions({ cwd, files: merged, isGitRepo, options: { activeDirs: dirs } })
+      const { merged, isGitRepo, unavailable, failedSources } = mergedFiles(await readParts(cwd, dirs))
+      const composed = await composeInstructions({
+        cwd,
+        files: merged,
+        isGitRepo,
+        unavailable,
+        options: { activeDirs: dirs },
+      })
+      return {
+        ...composed,
+        ...(failedSources.length > 0 ? { unavailableSources: failedSources } : {}),
+      }
     },
   }
 }

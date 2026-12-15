@@ -5374,10 +5374,12 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
    *  flush failure throws into the turn so the next reconcile re-derives the
    *  delta. No live transcript frame: the read path filters this source. */
   private async injectInstructionContext(): Promise<RequestMessage[]> {
-    const result = await this.instructions.reconcile(this.history)
+    const { result, blocked } = await this.instructions.reconcileWithStatus(this.history)
     if (result === null) {
-      // An empty post-compact chain still settles the pending reload reason.
-      this.instructionReloadReason = null
+      // An empty post-compact chain still settles the pending reload reason —
+      // unless the reconcile was held back by unavailable scopes/sources, in
+      // which case the recovered baseline keeps the compact reload reason.
+      if (!blocked) this.instructionReloadReason = null
       return []
     }
     const { message, loaded } = result

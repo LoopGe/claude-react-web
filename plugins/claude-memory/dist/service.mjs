@@ -113,44 +113,58 @@ export function createClaudeMemoryReader(deps = {}) {
   // re-stats every candidate but only re-reads files that actually changed.
   const cache = new Map()
 
-  /** Load one candidate into `out`; true when a file was loaded. stat (not
-   *  lstat) so a symlinked CLAUDE.md pointing at a regular file loads. */
-  async function loadOne(out, path, scope) {
+  /** Load one candidate into `out`; returns 'loaded' | 'absent' | 'unavailable'.
+   *  stat (not lstat) so a symlinked CLAUDE.md pointing at a regular file
+   *  loads. Missing files skip silently as absent; other failures and over-cap
+   *  files also record an unavailable candidate so the host keeps last-good
+   *  state. An unavailable candidate still claims its repo-relative key so an
+   *  origin copy cannot silently take its place. */
+  async function loadOne(out, unavailable, path, scope) {
     let st
     try {
       st = await stat(path)
     } catch (err) {
-      if (!isAbsent(err)) warn(`memory file stat failed: ${path}: ${err.message}`)
-      return false
+      if (!isAbsent(err)) {
+        warn(`memory file stat failed: ${path}: ${err.message}`)
+        unavailable.push({ path, scope })
+        return 'unavailable'
+      }
+      return 'absent'
     }
-    if (!st.isFile()) return false
+    if (!st.isFile()) return 'absent'
     if (st.size > MAX_FILE_BYTES) {
       warn(`memory file over ${MAX_FILE_BYTES}-byte cap, skipped: ${path} (${st.size} bytes)`)
-      return false
+      unavailable.push({ path, scope })
+      return 'unavailable'
     }
     const hit = cache.get(path)
     if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
       out.push({ path, scope, content: hit.content })
-      return true
+      return 'loaded'
     }
     let content
     try {
       content = await readFile(path, 'utf8')
     } catch (err) {
-      if (!isAbsent(err)) warn(`memory file read failed: ${path}: ${err.message}`)
-      return false
+      if (!isAbsent(err)) {
+        warn(`memory file read failed: ${path}: ${err.message}`)
+        unavailable.push({ path, scope })
+        return 'unavailable'
+      }
+      return 'absent'
     }
     cache.set(path, { mtimeMs: st.mtimeMs, size: st.size, content })
     out.push({ path, scope, content })
-    return true
+    return 'loaded'
   }
 
   return {
     async read(cwd, extraDirs = []) {
       const out = []
+      const unavailable = []
       const configDir = deps.configDir ?? claudeConfigDir()
       const fsRoot = deps.fsRoot ? resolve(deps.fsRoot) : null
-      await loadOne(out, join(configDir, 'CLAUDE.md'), 'user')
+      await loadOne(out, unavailable, join(configDir, 'CLAUDE.md'), 'user')
 
       // Phase 1: cwd upward. A normal `.git` directory records the repo root
       // but the walk continues (CLI parity — ancestors above the repo load
@@ -207,15 +221,25 @@ export function createClaudeMemoryReader(deps = {}) {
       // Collect in output order, deduping by repo-relative path so the first
       // (worktree) version of a file wins over the origin's same-relative
       // file. Directories above their chain's repo root key absolutely.
-      const seen = new Set()
+      const seen = new Map()
       async function collect(dirs, base) {
         for (const dir of dirs) {
           for (const candidate of PROJECT_CANDIDATES) {
             const path = join(dir, candidate)
-            const key = base && isAtOrBelow(dir, base) ? relative(base, path) : path
-            if (seen.has(key)) continue
             const scope = candidate === 'CLAUDE.local.md' ? 'local' : 'project'
-            if (await loadOne(out, path, scope)) seen.add(key)
+            const key = base && isAtOrBelow(dir, base) ? relative(base, path) : path
+            const prior = seen.get(key)
+            if (prior === 'loaded') continue
+            if (prior === 'unavailable') {
+              // The higher-precedence copy was unreadable: hold the shadowed
+              // candidate's directory group too instead of treating it removed.
+              if (!unavailable.some((entry) => entry.path === path && entry.scope === scope)) {
+                unavailable.push({ path, scope })
+              }
+              continue
+            }
+            const status = await loadOne(out, unavailable, path, scope)
+            if (status !== 'absent') seen.set(key, status)
           }
         }
       }
@@ -228,7 +252,11 @@ export function createClaudeMemoryReader(deps = {}) {
         await collect([resolve(dir)], worktreeRoot ?? repoRoot)
       }
 
-      return { files: out, isGitRepo: worktreeRoot !== null || repoRoot !== null }
+      return {
+        files: out,
+        isGitRepo: worktreeRoot !== null || repoRoot !== null,
+        ...(unavailable.length > 0 ? { unavailable } : {}),
+      }
     },
   }
 }

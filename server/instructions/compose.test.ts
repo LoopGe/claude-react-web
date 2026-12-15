@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { composeInstructions } from './compose.js'
 import { instructionDigest, trimmedInstructionDigest } from '../providers/native/vocabulary/instruction-files.js'
+import { agentInstructionScopeKey } from '../providers/native/vocabulary/source.js'
 import type { NativeMemoryFile } from '../providers/native/ports.js'
 
 const dirs: string[] = []
@@ -138,5 +139,34 @@ describe('composeInstructions', () => {
     const result = await composeInstructions({ cwd: root, files, isGitRepo: false, baseDir: root })
 
     expect(result.files.map((f) => [f.candidate, f.displayPath])).toEqual([['rules.md', 'rules.md']])
+  })
+
+  it('maps unavailable candidates to unavailableScopes with the same dirKey rules', async () => {
+    const root = tmpRepo()
+    const sub = join(root, 'sub')
+
+    const result = await composeInstructions({
+      cwd: sub,
+      files: [],
+      isGitRepo: true,
+      baseDir: root,
+      unavailable: [
+        { path: join(root, 'AGENTS.md'), scope: 'project' },
+        { path: join(sub, 'CLAUDE.md'), scope: 'project' },
+        { path: join(root, '.claude/CLAUDE.md'), scope: 'project' },
+        { path: join(homedir(), '.claude/CLAUDE.md'), scope: 'user' },
+        { path: join(sub, 'CLAUDE.local.md'), scope: 'local' },
+        { path: join(sub, 'CLAUDE.md'), scope: 'project' },
+      ],
+    })
+
+    expect(result.files).toEqual([])
+    expect(result.unavailableScopes).toEqual([
+      agentInstructionScopeKey('.', 'AGENTS.md'),
+      agentInstructionScopeKey('sub', 'CLAUDE.md'),
+      agentInstructionScopeKey('.', '.claude/CLAUDE.md'),
+      agentInstructionScopeKey('user-global', 'CLAUDE.md'),
+      agentInstructionScopeKey('sub', 'CLAUDE.local.md'),
+    ])
   })
 })

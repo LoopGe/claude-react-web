@@ -10,6 +10,7 @@ import type {
   NativeInstructionReadOptions,
   NativeInstructionReadResult,
   NativeMemoryFile,
+  NativeUnavailableInstruction,
 } from '../providers/native/ports.js'
 import {
   classifyInstructionFile,
@@ -17,6 +18,7 @@ import {
   isWithinDirectory,
   trimmedInstructionDigest,
 } from '../providers/native/vocabulary/instruction-files.js'
+import { agentInstructionScopeKey } from '../providers/native/vocabulary/source.js'
 
 /** Per-directory candidate order (broad base files, dot-dir variant, local overlays). */
 export const INSTRUCTION_CANDIDATES = [
@@ -58,6 +60,9 @@ export interface ComposeInstructionInput {
   cwd: string
   files: readonly NativeMemoryFile[]
   isGitRepo: boolean
+  /** Existing-but-unreadable candidates; mapped to unavailableScopes so the
+   *  controller rolls their directory groups back instead of removing them. */
+  unavailable?: readonly NativeUnavailableInstruction[]
   options?: NativeInstructionReadOptions
   /** Override for the display-path base (tests); default = nearest `.git`
    *  ancestor (worktree root counts as its own base) or cwd. */
@@ -123,6 +128,7 @@ export async function composeInstructions(input: ComposeInstructionInput): Promi
     digest: instructionDigest(entry.file.content),
     trimmedDigest: trimmedInstructionDigest(entry.file.content),
     dir: entry.dir,
+    ...(entry.file.source !== undefined ? { source: entry.file.source } : {}),
   })
 
   const ordered: NativeInstructionFile[] = []
@@ -153,6 +159,24 @@ export async function composeInstructions(input: ComposeInstructionInput): Promi
     }
   }
 
+  const unavailableScopes: string[] = []
+  const seenUnavailable = new Set<string>()
+  for (const entry of input.unavailable ?? []) {
+    const resolvedPath = resolve(entry.path)
+    const { candidate, dir } = classifyInstructionFile(resolvedPath, entry.scope)
+    const relDir = entry.scope === 'user' ? '' : posixRelative(base, dir)
+    const dirKey = entry.scope === 'user' ? 'user-global' : (relDir === '' ? '.' : relDir)
+    const scope = agentInstructionScopeKey(dirKey, candidate)
+    if (seenUnavailable.has(scope)) continue
+    seenUnavailable.add(scope)
+    unavailableScopes.push(scope)
+  }
+
   const identity = JSON.stringify({ cwd, base, candidates: INSTRUCTION_CANDIDATES })
-  return { files: ordered, isGitRepo: input.isGitRepo, identity }
+  return {
+    files: ordered,
+    isGitRepo: input.isGitRepo,
+    identity,
+    ...(unavailableScopes.length > 0 ? { unavailableScopes } : {}),
+  }
 }

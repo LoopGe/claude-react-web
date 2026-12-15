@@ -15,11 +15,21 @@ export interface MemorySourceFile {
   content: string
 }
 
+/** A candidate instruction file the source could not read this pass (I/O
+ *  error or over-cap) — distinct from an absent file. The host keeps the last
+ *  visible instructions for its directory group instead of removing them. */
+export interface MemorySourceUnavailableFile {
+  path: string
+  scope: MemorySourceScope
+}
+
 export interface MemorySourceReadResult {
   files: MemorySourceFile[]
   /** True when the source resolved `cwd` inside a git repository. The host
    *  ORs this across sources; omitted means "no opinion". */
   isGitRepo?: boolean
+  /** Existing-but-unreadable candidates (see MemorySourceUnavailableFile). */
+  unavailable?: readonly MemorySourceUnavailableFile[]
 }
 
 export interface MemorySourceReadParams {

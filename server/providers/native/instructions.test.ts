@@ -12,7 +12,7 @@ import type {
   NativeMemoryReadResult,
 } from './ports.js'
 import type { RequestMessage, UserMessage } from './vocabulary/message.js'
-import type { AgentInstructionsMessageSource } from './vocabulary/source.js'
+import { agentInstructionScopeKey, type AgentInstructionsMessageSource } from './vocabulary/source.js'
 
 function instructionDigest(content: string): string {
   return createHash('sha1').update(content, 'utf8').digest('hex')
@@ -61,8 +61,17 @@ function instFile(
   }
 }
 
-function readResult(root: string, files: NativeInstructionFile[], identity = `id:${root}`): NativeInstructionReadResult {
-  return { files, isGitRepo: true, identity }
+function readResult(
+  root: string,
+  files: NativeInstructionFile[],
+  identity = `id:${root}`,
+  extra: Partial<NativeInstructionReadResult> = {},
+): NativeInstructionReadResult {
+  return { files, isGitRepo: true, identity, ...extra }
+}
+
+function withSource(file: NativeInstructionFile, source: string): NativeInstructionFile {
+  return { ...file, source }
 }
 
 function fakePort(initial: NativeInstructionReadResult) {
@@ -308,6 +317,193 @@ describe('NativeInstructionController', () => {
     expect(source.baseline).toBeUndefined()
     expect(source.changes).toEqual([
       expect.objectContaining({ action: 'set', path: join(root, 'sub/AGENTS.md') }),
+    ])
+  })
+
+  it('keeps last visible instructions when a candidate is unavailable instead of removing', async () => {
+    const root = tmpRoot()
+    const file = instFile(root, '.', 'AGENTS.md', 'V1')
+    const port = fakePort(readResult(root, [file]))
+    const controller = new NativeInstructionController({ port: port.port, cwd: () => root })
+    const history: RequestMessage[] = []
+    history.push((await controller.reconcile(history))!.message)
+
+    controller.noteTouched(join(root, 'AGENTS.md'))
+    port.set(readResult(root, [], `id:${root}`, {
+      unavailableScopes: [agentInstructionScopeKey('.', 'AGENTS.md')],
+    }))
+    const blockedPass = await controller.reconcileWithStatus(history)
+    expect(blockedPass.result).toBeNull()
+    expect(blockedPass.blocked).toBe(true)
+
+    // Recovery: the candidate is truly absent now → removal is emitted.
+    controller.noteTouched(join(root, 'AGENTS.md'))
+    port.set(readResult(root, []))
+    const recoveredPass = await controller.reconcileWithStatus(history)
+    expect(recoveredPass.blocked).toBe(false)
+    expect(recoveredPass.result).not.toBeNull()
+    expect(instructionSource(recoveredPass.result!.message).changes).toEqual([
+      expect.objectContaining({ action: 'remove', path: 'AGENTS.md' }),
+    ])
+  })
+
+  it('holds a blocked directory group while healthy directories still update', async () => {
+    const root = tmpRoot()
+    const port = fakePort(readResult(root, [
+      instFile(root, '.', 'AGENTS.md', 'ROOT-V1'),
+      instFile(root, 'pkg', 'AGENTS.md', 'NESTED-V1'),
+    ]))
+    const controller = new NativeInstructionController({ port: port.port, cwd: () => root })
+    const history: RequestMessage[] = []
+    history.push((await controller.reconcile(history))!.message)
+
+    controller.noteTouched(join(root, 'AGENTS.md'))
+    port.set(readResult(root, [
+      instFile(root, '.', 'AGENTS.md', 'ROOT-V2'),
+      instFile(root, 'pkg', 'AGENTS.md', 'NESTED-V2'),
+    ], `id:${root}`, {
+      // An unreadable sibling candidate blocks the whole pkg group.
+      unavailableScopes: [agentInstructionScopeKey('pkg', 'CLAUDE.md')],
+    }))
+    const batch = await controller.reconcileWithStatus(history)
+    expect(batch.blocked).toBe(true)
+    expect(batch.result).not.toBeNull()
+    expect(instructionSource(batch.result!.message).changes).toEqual([
+      expect.objectContaining({ action: 'replace', path: 'AGENTS.md' }),
+    ])
+    expect(batch.result!.message.content[0]).toMatchObject({ text: expect.not.stringContaining('NESTED-V2') })
+    expect(batch.result!.message.content[0]).toMatchObject({ text: expect.not.stringContaining('Instructions removed') })
+    history.push(batch.result!.message)
+
+    controller.noteTouched(join(root, 'AGENTS.md'))
+    port.set(readResult(root, [
+      instFile(root, '.', 'AGENTS.md', 'ROOT-V2'),
+      instFile(root, 'pkg', 'AGENTS.md', 'NESTED-V2'),
+    ]))
+    const recovered = await controller.reconcileWithStatus(history)
+    expect(recovered.blocked).toBe(false)
+    expect(recovered.result).not.toBeNull()
+    expect(instructionSource(recovered.result!.message).changes).toEqual([
+      expect.objectContaining({ action: 'replace', path: 'pkg/AGENTS.md' }),
+    ])
+  })
+
+  it('blocks directory groups owned by a failed source until it recovers', async () => {
+    const root = tmpRoot()
+    const pluginFile = withSource(instFile(root, '.', 'CLAUDE.md', 'PLUGIN-RULES'), 'p.claude')
+    const port = fakePort(readResult(root, [pluginFile]))
+    const controller = new NativeInstructionController({ port: port.port, cwd: () => root })
+    const history: RequestMessage[] = []
+    const baseline = await controller.reconcile(history)
+    expect(instructionSource(baseline!.message).changes).toEqual([
+      expect.objectContaining({ action: 'set', path: 'CLAUDE.md', source: 'p.claude' }),
+    ])
+    history.push(baseline!.message)
+
+    controller.noteTouched(join(root, 'CLAUDE.md'))
+    port.set(readResult(root, [], `id:${root}`, { unavailableSources: ['p.claude'] }))
+    const failedPass = await controller.reconcileWithStatus(history)
+    expect(failedPass.result).toBeNull()
+    expect(failedPass.blocked).toBe(true)
+
+    controller.noteTouched(join(root, 'CLAUDE.md'))
+    port.set(readResult(root, []))
+    const removed = await controller.reconcile(history)
+    expect(removed).not.toBeNull()
+    expect(instructionSource(removed!.message).changes).toEqual([
+      expect.objectContaining({ action: 'remove', path: 'CLAUDE.md' }),
+    ])
+  })
+
+  it('defers a replacement baseline while a directory group is blocked, then replaces when healthy', async () => {
+    const root = tmpRoot()
+    const port = fakePort(readResult(root, [
+      instFile(root, '.', 'AGENTS.md', 'ROOT-V1'),
+      instFile(root, 'pkg', 'AGENTS.md', 'NESTED-V1'),
+    ], 'id:old'))
+    const controller = new NativeInstructionController({ port: port.port, cwd: () => root })
+    const history: RequestMessage[] = []
+    history.push((await controller.reconcile(history))!.message)
+
+    port.set(readResult(root, [instFile(root, '.', 'AGENTS.md', 'ROOT-V2')], 'id:new', {
+      unavailableScopes: [agentInstructionScopeKey('pkg', 'AGENTS.md')],
+    }))
+    await controller.prepare(history)
+    const deferred = await controller.reconcileWithStatus(history)
+    expect(deferred.result).toBeNull()
+    expect(deferred.blocked).toBe(true)
+
+    controller.noteTouched(join(root, 'AGENTS.md'))
+    port.set(readResult(root, [instFile(root, '.', 'AGENTS.md', 'ROOT-V2')], 'id:new'))
+    await controller.prepare(history)
+    const replaced = await controller.reconcile(history)
+    expect(replaced).not.toBeNull()
+    const changes = instructionSource(replaced!.message).changes
+    expect(changes.some((c) => c.action === 'set' && c.path === 'AGENTS.md')).toBe(true)
+    expect(changes.some((c) => c.action === 'remove' && c.path === 'pkg/AGENTS.md')).toBe(true)
+    expect(replaced!.message.content[0]).toMatchObject({
+      text: expect.stringContaining('This complete workspace instruction baseline replaces'),
+    })
+  })
+
+  it('emits readable files in a fresh baseline while a sibling is unavailable', async () => {
+    const root = tmpRoot()
+    const rootFile = instFile(root, '.', 'AGENTS.md', 'ROOT')
+    const port = fakePort(readResult(root, [rootFile], `id:${root}`, {
+      unavailableScopes: [agentInstructionScopeKey('.', 'CLAUDE.md')],
+    }))
+    const controller = new NativeInstructionController({ port: port.port, cwd: () => root })
+    const history: RequestMessage[] = []
+    const firstPass = await controller.reconcileWithStatus(history)
+    expect(firstPass.blocked).toBe(true)
+    expect(firstPass.result).not.toBeNull()
+    expect(instructionSource(firstPass.result!.message).changes).toEqual([
+      expect.objectContaining({ action: 'set', path: 'AGENTS.md' }),
+    ])
+    history.push(firstPass.result!.message)
+
+    controller.noteTouched(join(root, 'AGENTS.md'))
+    port.set(readResult(root, [rootFile, instFile(root, '.', 'CLAUDE.md', 'CLAUDE-RULES')]))
+    const added = await controller.reconcile(history)
+    expect(added).not.toBeNull()
+    expect(instructionSource(added!.message).changes).toEqual([
+      expect.objectContaining({ action: 'set', path: 'CLAUDE.md' }),
+    ])
+  })
+
+  it('reports blocked when a source fails even with no visible scope (post-compact)', async () => {
+    const root = tmpRoot()
+    const port = fakePort(readResult(root, [], `id:${root}`, { unavailableSources: ['p.claude'] }))
+    const controller = new NativeInstructionController({ port: port.port, cwd: () => root })
+    const status = await controller.reconcileWithStatus([])
+    expect(status.result).toBeNull()
+    expect(status.blocked).toBe(true)
+  })
+
+  it('maps legacy unavailable candidates to blocked scopes without removing', async () => {
+    const root = tmpRoot()
+    const path = join(root, 'AGENTS.md')
+    let current: NativeMemoryReadResult = {
+      files: [{ path, scope: 'project', content: 'ROOT' }],
+      isGitRepo: true,
+    }
+    const port: NativeMemoryPort = { read: async () => current }
+    const controller = new NativeInstructionController({ port, cwd: () => root })
+    const history: RequestMessage[] = []
+    history.push((await controller.reconcile(history))!.message)
+
+    current = { files: [], isGitRepo: true, unavailable: [{ path, scope: 'project' }] }
+    controller.noteTouched(path)
+    const blocked = await controller.reconcileWithStatus(history)
+    expect(blocked.result).toBeNull()
+    expect(blocked.blocked).toBe(true)
+
+    current = { files: [], isGitRepo: true }
+    controller.noteTouched(path)
+    const removed = await controller.reconcile(history)
+    expect(removed).not.toBeNull()
+    expect(instructionSource(removed!.message).changes).toEqual([
+      expect.objectContaining({ action: 'remove', path }),
     ])
   })
 })

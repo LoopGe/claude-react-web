@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHostMemoryPort, MemorySourceRegistry } from './registry.js'
 import type { NativeMemoryPort } from '../providers/native/ports.js'
+import { agentInstructionScopeKey } from '../providers/native/vocabulary/source.js'
 
 const abs = (name: string) => resolve(join(tmpdir(), 'memory-sources-fixture', name))
 
@@ -116,9 +117,14 @@ describe('createHostMemoryPort', () => {
     })
     const builtinPort: NativeMemoryPort = {
       read: async () => ({ files: [{ path: abs('AGENTS.md'), scope: 'project', content: 'ROOT' }], isGitRepo: false }),
-      readDirs: async (dirs) => dirs.includes(abs('pkg'))
-        ? [{ path: abs('pkg/AGENTS.md'), scope: 'project', content: 'NESTED' }]
-        : [],
+      readDirs: async (dirs) => ({
+        files: dirs.includes(abs('pkg'))
+          ? [{ path: abs('pkg/AGENTS.md'), scope: 'project', content: 'NESTED' }]
+          : [],
+        unavailable: dirs.includes(abs('pkg'))
+          ? [{ path: abs('pkg/AGENTS.local.md'), scope: 'local' }]
+          : [],
+      }),
     }
     const port = createHostMemoryPort({ builtin: builtinPort, registry })
 
@@ -126,5 +132,120 @@ describe('createHostMemoryPort', () => {
 
     expect(seen).toEqual([[abs('pkg')]])
     expect(result.files.map((f) => f.displayPath)).toEqual(['AGENTS.md', 'pkg/AGENTS.md'])
+    expect(result.unavailableScopes).toEqual([agentInstructionScopeKey('pkg', 'AGENTS.local.md')])
+  })
+
+  it('sanitizes source unavailable candidates and maps them to scopes', async () => {
+    const registry = new MemorySourceRegistry()
+    registry.register({
+      id: 'p.claude-md',
+      pluginId: 'p',
+      handler: {
+        read: () => ({
+          files: [],
+          unavailable: [
+            { path: abs('CLAUDE.md'), scope: 'project' },
+            { path: 'relative.md', scope: 'project' },
+            { path: abs('x.md'), scope: 'nope' },
+          ],
+        }) as never,
+      },
+    })
+    const port = createHostMemoryPort({ builtin: builtin([]), registry })
+
+    const result = await port.readInstructions!(abs(''))
+
+    expect(result.files).toEqual([])
+    expect(result.unavailableScopes).toEqual([agentInstructionScopeKey('.', 'CLAUDE.md')])
+    expect(result.unavailableSources).toBeUndefined()
+  })
+
+  it('reports unavailableSources when a source that previously succeeded fails', async () => {
+    const registry = new MemorySourceRegistry()
+    let fail = false
+    registry.register({
+      id: 'p.claude-md',
+      pluginId: 'p',
+      handler: {
+        read: () => {
+          if (fail) throw new Error('boom')
+          return { files: [{ path: abs('CLAUDE.md'), scope: 'project', content: 'C' }] }
+        },
+      },
+    })
+    const port = createHostMemoryPort({
+      builtin: builtin([{ path: abs('AGENTS.md'), scope: 'project', content: 'A' }]),
+      registry,
+    })
+
+    const first = await port.readInstructions!(abs(''))
+    expect(first.files.map((f) => f.displayPath)).toEqual(['AGENTS.md', 'CLAUDE.md'])
+    expect(first.unavailableSources).toBeUndefined()
+
+    fail = true
+    const second = await port.readInstructions!(abs(''))
+    expect(second.files.map((f) => f.displayPath)).toEqual(['AGENTS.md'])
+    expect(second.unavailableSources).toEqual(['p.claude-md'])
+  })
+
+  it('ignores a malformed unavailable list without failing the source', async () => {
+    const registry = new MemorySourceRegistry()
+    registry.register({
+      id: 'p.partial',
+      pluginId: 'p',
+      handler: {
+        read: () => ({ files: [{ path: abs('CLAUDE.md'), scope: 'project', content: 'C' }], unavailable: {} as never }),
+      },
+    })
+    const port = createHostMemoryPort({ builtin: builtin([]), registry })
+
+    const result = await port.readInstructions!(abs(''))
+
+    expect(result.files.map((f) => f.displayPath)).toEqual(['CLAUDE.md'])
+    expect(result.unavailableSources).toBeUndefined()
+  })
+
+  it('reports unavailableSources for denied and timed-out sources', async () => {
+    const registry = new MemorySourceRegistry()
+    registry.register({
+      id: 'p.denied',
+      pluginId: 'p',
+      handler: { read: () => ({ files: [] }) },
+      assertAllowed: () => { throw new Error('denied') },
+    })
+    let aborted = false
+    registry.register({
+      id: 'p.slow',
+      pluginId: 'p',
+      handler: {
+        read: (_params, { signal }) => new Promise((resolve) => {
+          signal.addEventListener('abort', () => {
+            aborted = true
+            resolve({ files: [] })
+          })
+        }),
+      },
+    })
+    const port = createHostMemoryPort({ builtin: builtin([]), registry, timeoutMs: 20 })
+
+    const result = await port.readInstructions!(abs(''))
+
+    expect(result.unavailableSources).toEqual(['p.denied', 'p.slow'])
+    expect(aborted).toBe(true)
+  })
+
+  it('treats a malformed top-level source result as a failed source', async () => {
+    const registry = new MemorySourceRegistry()
+    registry.register({
+      id: 'p.bad',
+      pluginId: 'p',
+      handler: { read: () => null as never },
+    })
+    const port = createHostMemoryPort({ builtin: builtin([]), registry })
+
+    const result = await port.readInstructions!(abs(''))
+
+    expect(result.files).toEqual([])
+    expect(result.unavailableSources).toEqual(['p.bad'])
   })
 })

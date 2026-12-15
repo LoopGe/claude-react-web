@@ -17,7 +17,13 @@ import { readFile, stat } from 'node:fs/promises'
 import type { Stats } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { createLogger } from '../log.js'
-import type { NativeMemoryFile, NativeMemoryPort, NativeMemoryReadResult } from './native/ports.js'
+import type {
+  NativeMemoryDirReadResult,
+  NativeMemoryFile,
+  NativeMemoryPort,
+  NativeMemoryReadResult,
+  NativeUnavailableInstruction,
+} from './native/ports.js'
 
 const log = createLogger('native-memory')
 
@@ -107,43 +113,60 @@ export function createMemoryReader(deps?: { fsRoot?: string }): NativeMemoryPort
   // re-stats every candidate but only re-reads files that actually changed.
   const cache = new Map<string, CacheEntry>()
 
-  /** Load one candidate into `out`; true when a file was loaded. Missing
-   *  files (ENOENT/ENOTDIR/not-a-file) skip silently; other failures and
-   *  over-cap files warn and skip. stat (not lstat) so a symlinked AGENTS.md
-   *  pointing at a regular file loads (DSH precedent). */
-  async function loadOne(out: NativeMemoryFile[], path: string, scope: NativeMemoryFile['scope']): Promise<boolean> {
+  /** Load one candidate into `out`; returns `'loaded'`, `'absent'` (missing /
+   *  not a file), or `'unavailable'` (non-absent stat/read error or over-cap).
+   *  An unavailable candidate still claims its repo-relative key so a lower
+   *  precedence worktree/origin copy does not silently take its place. stat
+   *  (not lstat) so a symlinked AGENTS.md pointing at a regular file loads
+   *  (DSH precedent). */
+  async function loadOne(
+    out: NativeMemoryFile[],
+    unavailable: NativeUnavailableInstruction[],
+    path: string,
+    scope: NativeMemoryFile['scope'],
+  ): Promise<'loaded' | 'absent' | 'unavailable'> {
     let st: Stats
     try {
       st = await stat(path)
     } catch (err) {
-      if (!isAbsent(err)) log.warn(`memory file stat failed: ${path}`, err)
-      return false
+      if (!isAbsent(err)) {
+        log.warn(`memory file stat failed: ${path}`, err)
+        unavailable.push({ path, scope })
+        return 'unavailable'
+      }
+      return 'absent'
     }
-    if (!st.isFile()) return false
+    if (!st.isFile()) return 'absent'
     if (st.size > MAX_FILE_BYTES) {
       log.warn(`memory file over ${MAX_FILE_BYTES}-byte cap, skipped: ${path} (${st.size} bytes)`)
-      return false
+      unavailable.push({ path, scope })
+      return 'unavailable'
     }
     const hit = cache.get(path)
     if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
       out.push({ path, scope, content: hit.content })
-      return true
+      return 'loaded'
     }
     let content: string
     try {
       content = await readFile(path, 'utf8')
     } catch (err) {
-      if (!isAbsent(err)) log.warn(`memory file read failed: ${path}`, err)
-      return false
+      if (!isAbsent(err)) {
+        log.warn(`memory file read failed: ${path}`, err)
+        unavailable.push({ path, scope })
+        return 'unavailable'
+      }
+      return 'absent'
     }
     cache.set(path, { mtimeMs: st.mtimeMs, size: st.size, content })
     out.push({ path, scope, content })
-    return true
+    return 'loaded'
   }
 
   return {
     async read(cwd: string): Promise<NativeMemoryReadResult> {
       const out: NativeMemoryFile[] = []
+      const unavailable: NativeUnavailableInstruction[] = []
       const fsRoot = deps?.fsRoot ? resolve(deps.fsRoot) : null
 
       // Phase 1: cwd upward. A normal `.git` directory records the repo root
@@ -203,25 +226,41 @@ export function createMemoryReader(deps?: { fsRoot?: string }): NativeMemoryPort
       // Collect in output order, deduping by repo-relative path so the first
       // (worktree) version of a file wins over the origin's same-relative
       // file. Directories above their chain's repo root key absolutely.
-      const seen = new Set<string>()
+      const seen = new Map<string, 'loaded' | 'unavailable'>()
       async function collect(dirs: string[], base: string | null): Promise<void> {
         for (const dir of dirs) {
           for (const candidate of PROJECT_CANDIDATES) {
             const path = join(dir, candidate.name)
             const key = base && isAtOrBelow(dir, base) ? relative(base, path) : path
-            if (seen.has(key)) continue
-            if (await loadOne(out, path, candidate.scope)) seen.add(key)
+            const prior = seen.get(key)
+            if (prior === 'loaded') continue
+            if (prior === 'unavailable') {
+              // The higher-precedence copy was unreadable: record the shadowed
+              // candidate as unavailable too, so its directory group is held
+              // back instead of looking removed.
+              if (!unavailable.some((entry) => entry.path === path && entry.scope === candidate.scope)) {
+                unavailable.push({ path, scope: candidate.scope })
+              }
+              continue
+            }
+            const status = await loadOne(out, unavailable, path, candidate.scope)
+            if (status !== 'absent') seen.set(key, status)
           }
         }
       }
       await collect([...chain1].reverse(), worktreeRoot ?? repoRoot)
       await collect(chain2, originRoot)
 
-      return { files: out, isGitRepo: worktreeRoot !== null || repoRoot !== null }
+      return {
+        files: out,
+        isGitRepo: worktreeRoot !== null || repoRoot !== null,
+        ...(unavailable.length > 0 ? { unavailable } : {}),
+      }
     },
 
-    async readDirs(dirs: readonly string[]): Promise<NativeMemoryFile[]> {
+    async readDirs(dirs: readonly string[]): Promise<NativeMemoryDirReadResult> {
       const out: NativeMemoryFile[] = []
+      const unavailable: NativeUnavailableInstruction[] = []
       const seen = new Set<string>()
       for (const dir of dirs) {
         const resolved = resolve(dir)
@@ -229,10 +268,10 @@ export function createMemoryReader(deps?: { fsRoot?: string }): NativeMemoryPort
           const path = join(resolved, candidate.name)
           if (seen.has(path)) continue
           seen.add(path)
-          await loadOne(out, path, candidate.scope)
+          await loadOne(out, unavailable, path, candidate.scope)
         }
       }
-      return out
+      return { files: out, ...(unavailable.length > 0 ? { unavailable } : {}) }
     },
   }
 }

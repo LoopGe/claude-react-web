@@ -101,7 +101,7 @@ describe('createMemoryReader (AGENTS.md)', () => {
     expect(result.isGitRepo).toBe(false)
   })
 
-  it('over-cap file is skipped', async () => {
+  it('over-cap file is skipped but reported as unavailable (not absent)', async () => {
     const base = tmp()
     const root = repoRoot(base)
     write(root, 'AGENTS.md', 'x'.repeat(1_048_577))
@@ -109,6 +109,36 @@ describe('createMemoryReader (AGENTS.md)', () => {
     const result = await createMemoryReader({ fsRoot: base }).read(root)
 
     expect(result.files).toEqual([])
+    expect(result.unavailable).toEqual([{ path: join(root, 'AGENTS.md'), scope: 'project' }])
+  })
+
+  it('readDirs reports over-cap nested candidates as unavailable', async () => {
+    const base = tmp()
+    const nested = join(base, 'pkg')
+    write(nested, 'AGENTS.md', 'x'.repeat(1_048_577))
+    write(nested, 'AGENTS.local.md', 'LOCAL')
+
+    const reader = createMemoryReader({ fsRoot: base })
+    const result = await reader.readDirs!([nested])
+
+    expect(result.files.map((f) => f.content)).toEqual(['LOCAL'])
+    expect(result.unavailable).toEqual([{ path: join(nested, 'AGENTS.md'), scope: 'project' }])
+  })
+
+  it('an unreadable worktree file does not fall back to the origin version', async () => {
+    const base = tmp()
+    const origin = repoRoot(base, 'origin')
+    write(origin, 'AGENTS.md', 'ORIGIN')
+    const wt = worktree(origin, join(base, 'wt'))
+    write(wt, 'AGENTS.md', 'x'.repeat(1_048_577))
+
+    const result = await createMemoryReader({ fsRoot: base }).read(wt)
+
+    expect(result.files).toEqual([])
+    expect(result.unavailable).toEqual([
+      { path: join(wt, 'AGENTS.md'), scope: 'project' },
+      { path: join(origin, 'AGENTS.md'), scope: 'project' },
+    ])
   })
 
   it('worktree: its own version wins over the origin, origin ancestors load', async () => {

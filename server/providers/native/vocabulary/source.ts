@@ -42,6 +42,9 @@ export interface AgentInstructionChange {
   absolutePath?: string
   /** Source file scope for InstructionsLoaded's memory_type. */
   fileScope?: 'user' | 'project' | 'local'
+  /** Contributing memory-source id (`builtin` / `<pluginId>.<local>`), used to
+   *  hold this scope's directory group when its source fails as a whole. */
+  source?: string
 }
 
 /** Internal reconciliation scope key: `<dirKey>\0<candidate>` (NUL cannot

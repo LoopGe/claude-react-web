@@ -94,6 +94,21 @@ resolution, per-file 1 MiB cap and behavior sections.
    `InstructionsLoaded` fires from injected messages: `session_start` on the
    first baseline, `compact` on the post-compact reload, and
    `nested_traversal` for touched-scope loads and updates.
+8. **Unreadable candidates are unavailable, not absent.** Non-absent stat/read
+   errors and over-cap files are reported through `unavailable` on the read
+   result (plugins through `MemorySourceReadResult.unavailable`); a source
+   that throws, times out, is denied or returns a malformed top-level result
+   is reported in `unavailableSources`. Files carry their contributing
+   `source` id and changes persist it, so failed-source visible scopes can be
+   mapped to directory groups. The controller computes blocked directory
+   groups from `unavailableScopes` and failed-source visible scopes and
+   suppresses set/replace/remove for them: fresh baselines still emit readable
+   files, replacement baselines are deferred until every directory group is
+   readable again (no partial replacement), and a genuinely absent file still
+   emits `Instructions removed:`. Budget suppression (`suppressed`) is
+   unchanged. Unreadable candidates still claim their repo-relative key in the
+   reader chain, so a lower-precedence worktree/origin copy cannot silently
+   take their place.
 
 ## Alternatives considered
 
@@ -117,6 +132,11 @@ dedupe and budgeting unsolved.
 messages.** Rejected: two carriers for one instruction set made ordering,
 precedence and compaction handling harder to reason about.
 
+**Roll back only the failed candidate instead of its directory group.**
+Rejected: a missing or unreadable sibling changes duplicate ownership inside a
+directory (`AGENTS.md` vs `CLAUDE.md`), so the candidate group is held back as
+a unit (DSH group-rollback semantics).
+
 ## Consequences
 
 - `# Memory Files` is gone from the system prompt; the system prompt stays
@@ -127,6 +147,12 @@ precedence and compaction handling harder to reason about.
   events (the nested run's existing transcript persistence is unchanged).
 - An over-budget changed file is suppressed in memory until its content
   changes; after resume it is re-attempted once.
+- Transient read failures and over-cap files never emit removals; a
+  permanently over-cap candidate holds its directory group's delta updates
+  until it is readable again (configurable source caps are a separate gap).
+- Source-level failure protection relies on visible entries carrying `source`;
+  instruction messages written by older logs before this field existed cannot
+  be mapped back to a failed source on the first post-upgrade failure.
 - The host reads the chain at each turn start and on touched-scope rounds
   through the existing per-reader stat cache.
 - Older binaries reading a v3 log with an instruction-source user message

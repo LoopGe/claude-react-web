@@ -9693,6 +9693,63 @@ describe('per-turn memory + environment overlay', () => {
     }
   })
 
+  it('keeps nested instructions when the candidate becomes unreadable and updates after recovery', async () => {
+    const dir = await tempDir('native-overlay-unavailable-')
+    const pkg = join(dir, 'pkg')
+    await mkdir(pkg, { recursive: true })
+    await writeFile(join(dir, 'AGENTS.md'), 'ROOT-RULES', 'utf8')
+    await writeFile(join(pkg, 'AGENTS.md'), 'NESTED-RULES', 'utf8')
+    await writeFile(join(pkg, 'file.ts'), 'export const x = 1\n', 'utf8')
+    const memory = createHostMemoryPort({
+      builtin: createMemoryReader({ fsRoot: dir }),
+      registry: new MemorySourceRegistry(),
+    })
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, memory }) })
+    const requests: CapturedRequest[] = []
+    const readTurn: CanonicalEvent[] = [
+      { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 } },
+      { kind: 'block_start', index: 0, block: { type: 'tool_use', id: 'tu-read', name: 'Read' } },
+      { kind: 'block_delta', index: 0, delta: { type: 'tool_input', json: JSON.stringify({ file_path: 'pkg/file.ts' }) } },
+      { kind: 'block_end', index: 0 },
+      { kind: 'message_end', stopReason: 'tool_use', usage: { output_tokens: 5 } },
+    ]
+    streamerOf(provider, [readTurn, textTurn('done'), textTurn('second'), textTurn('third')], requests)
+    const session = provider.createSession({
+      id: 'overlay-unavailable',
+      cwd: dir,
+      canUseTool: async (_toolName: unknown, input: unknown) => ({ behavior: 'allow', updatedInput: input }),
+    })
+    const frames: Frame[] = []
+    void drain(session, frames)
+    try {
+      session.enqueueUserMessage(userMsg('look') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1))
+      expect(instructionMessages(requests[1]!).join('\n')).toContain('Additional instructions from: pkg/AGENTS.md')
+
+      // Make the nested candidate unreadable (over the 1 MiB source cap).
+      await writeFile(join(pkg, 'AGENTS.md'), 'x'.repeat(1_048_577), 'utf8')
+      session.enqueueUserMessage(userMsg('second') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(2), { timeout: 15000 })
+      const afterFailure = requests[2]!
+      expect(instructionMessages(afterFailure).join('\n')).not.toContain('Instructions removed: pkg/AGENTS.md')
+      expect(instructionMessages(afterFailure).join('\n')).not.toContain('Updated instructions from: pkg/AGENTS.md')
+      // The last visible nested instructions remain in the model history.
+      expect(afterFailure.messages.map(wireText)).toContainEqual(expect.stringContaining('NESTED-RULES'))
+
+      // Recovery with new content: the held update is emitted.
+      await writeFile(join(pkg, 'AGENTS.md'), 'NESTED-RULES-V2', 'utf8')
+      session.enqueueUserMessage(userMsg('third') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(3), { timeout: 15000 })
+      const afterRecovery = requests[3]!
+      const lastInstruction = instructionMessages(afterRecovery).at(-1)
+      expect(lastInstruction).toContain('Updated instructions from: pkg/AGENTS.md')
+      expect(lastInstruction).toContain('NESTED-RULES-V2')
+      expect(afterRecovery.system).toBe(requests[0]!.system)
+    } finally {
+      await session.destroy()
+    }
+  })
+
   it('reuses a compatible baseline after resume without re-emitting it', async () => {
     const dir = await tempDir('native-overlay-resume-')
     const file: NativeInstructionFile = {
