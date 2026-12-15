@@ -22,8 +22,9 @@ has.
    null`.
 2. **Geometry stays in `MessageList`; data and page-back live in `Chat`.**
    `TurnMinimap` mounts inside `.chat-messages-stage`, beside the scroller
-   wrapper, so its absolute top/bottom span the full stage while the Virtuoso
-   scroller stays `overflow:hidden`. The rail centers on that FULL stage: it
+   wrapper, so its centering box spans the full stage (inset symmetrically by
+   the floating header band + 16px, `inset-block`) while the Virtuoso scroller
+   stays `overflow:hidden`. The rail centers on that FULL stage: it
    deliberately does not subtract the bottom stack, whose cards and composer
    sit in the reading column and cannot cover the left-gutter rail; the
    floating header band is reserved on BOTH top and bottom so clearing the

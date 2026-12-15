@@ -16,8 +16,7 @@
   /* Symmetric insets: reserving the floating header's band on the bottom too
      keeps the rail's center on the stage center while a tall rail still
      clears the header. */
-  top: calc(var(--chat-header-h, 0px) + 16px);
-  bottom: calc(var(--chat-header-h, 0px) + 16px);
+  inset-block: calc(var(--chat-header-h, 0px) + 16px);
   z-index: 3;
   width: 28px;
   display: flex;
