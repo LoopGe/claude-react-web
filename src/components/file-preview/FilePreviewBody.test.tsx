@@ -616,4 +616,35 @@ describe('FilePreviewBody open-with menu placement', () => {
     renderBody('notes.md', 'notes.md', { available: true, contents: '# Hi' })
     expect(screen.queryByRole('button', { name: 'Open with' })).toBeNull()
   })
+
+  it('puts the open-in-system-browser action beside the open-with trigger in the HTML bar', () => {
+    renderBody('/repo/page.html', 'page.html', { available: true, contents: '<h1>Hi</h1>' })
+    const trigger = openWith()
+    const browser = screen.getByRole('button', { name: 'Open in system browser' })
+    expect(browser.closest('.file-viewer-html-bar')).toBe(trigger.closest('.file-viewer-html-bar'))
+    const tail = trigger.closest('.file-viewer-tail')
+    expect(tail).not.toBeNull()
+    expect(tail?.contains(browser)).toBe(true)
+  })
+
+  it('keeps both HTML bar actions in source view, each mounted once', () => {
+    renderBody('/repo/page.html', 'page.html', { available: true, contents: '<h1>Hi</h1>' })
+    fireEvent.click(screen.getByRole('button', { name: /view source/i }))
+    expect(screen.getAllByRole('button', { name: 'Open with' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Open in system browser' })).toHaveLength(1)
+    expect(
+      screen.getByRole('button', { name: 'Open in system browser' }).closest('.file-viewer-html-bar'),
+    ).not.toBeNull()
+  })
+
+  it('omits both HTML actions for an upload filename (no filesystem path)', () => {
+    renderBody('page.html', 'page.html', { available: true, contents: '<h1>Hi</h1>' })
+    expect(screen.queryByRole('button', { name: 'Open with' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open in system browser' })).toBeNull()
+  })
+
+  it('does not show the browser action outside HTML previews', () => {
+    renderBody('/repo/a.ts', 'a.ts', { available: true, contents: 'const x = 1' })
+    expect(screen.queryByRole('button', { name: 'Open in system browser' })).toBeNull()
+  })
 })

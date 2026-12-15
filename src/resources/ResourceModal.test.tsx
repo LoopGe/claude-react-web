@@ -7,6 +7,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ResourcePaneProvider } from './ResourcePaneProvider'
 import { ResourceModal } from './ResourceModal'
 import { ResourcePreviewButton } from './ResourcePreviewButton'
+import { __resetOpenInBrowserPendingForTest } from '../hooks/useOpenInBrowser'
 import { useOpenResource } from './context'
 import type { ResourceProvider } from './registry'
 import { fileResource, diffResource, snapshotDiffResource, taskResource, uploadResource } from '../../shared/resource-address'
@@ -121,6 +122,7 @@ beforeEach(() => {
   apiPostMock.mockReset()
   apiPostMock.mockResolvedValue({ ok: true })
   apiGetMock.mockReset()
+  __resetOpenInBrowserPendingForTest()
   // The preview body's Open with menu probes installed apps; the modal tests
   // only care about the chrome, so answer with none.
   apiGetMock.mockResolvedValue({ apps: [] })

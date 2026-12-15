@@ -348,7 +348,6 @@ export const zh = {
   'sidePanel.closeTabMenu': '关闭标签页',
   'sidePanel.reopenClosedTab': '重新打开关闭的标签页（{combo}）',
   'sidePanel.downloadFile': '下载文件',
-  'sidePanel.openBrowserFailed': '无法在系统浏览器中打开：{error}',
   'sidePanel.runningCount.one': '{count} 个运行中',
   'sidePanel.runningCount.other': '{count} 个运行中',
   'sidePanel.page.overview': '概览',

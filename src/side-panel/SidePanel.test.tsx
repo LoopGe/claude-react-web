@@ -18,7 +18,6 @@ vi.mock('../hooks/useTurnChanges', () => ({ useTurnChanges: () => ({ summary: nu
 vi.mock('../resources/ResourceModal', () => ({
   ResourceBody: ({ tab }: { tab: { address: string } }) => <div data-testid="resource-body">{tab.address}</div>,
   TabGlyph: () => null,
-  OpenInSystemBrowserButton: () => null,
 }))
 
 const session = {

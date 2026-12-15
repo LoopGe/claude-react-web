@@ -383,7 +383,6 @@ export const en = {
   'sidePanel.closeTabMenu': 'Close tab',
   'sidePanel.reopenClosedTab': 'Reopen closed tab ({combo})',
   'sidePanel.downloadFile': 'Download file',
-  'sidePanel.openBrowserFailed': "Couldn't open in system browser: {error}",
   'sidePanel.runningCount.one': '{count} running',
   'sidePanel.runningCount.other': '{count} running',
   'sidePanel.page.overview': 'Overview',

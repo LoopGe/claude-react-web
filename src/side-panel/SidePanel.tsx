@@ -10,13 +10,9 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import type { SessionInfo } from '../types'
-import { pageResource, parseFileResource, parsePageResource, parsePluginPageResource, parseUploadResource, resourceDescription, type SidePanelPage } from '../../shared/resource-address'
+import { pageResource, parsePageResource, parsePluginPageResource, parseUploadResource, resourceDescription, type SidePanelPage } from '../../shared/resource-address'
 import { useResourcePaneStore } from '../resources/context'
-import { OpenInSystemBrowserButton, ResourceBody, TabGlyph } from '../resources/ResourceModal'
-import { isHtmlFilePath } from '../../shared/open-path'
-import { api } from '../hooks/useApi'
-import { apiErrorToastOpts, useToast } from '../hooks/useToast'
-import { formatError } from '../utils/format-error'
+import { ResourceBody, TabGlyph } from '../resources/ResourceModal'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useSlidingLens } from '../hooks/useSlidingLens'
 import { resourceTabLabels } from '../resources/tab-labels'
@@ -403,11 +399,10 @@ function SidePanelTabs({
   if (!active) return null
   const page = parsePageResource(active.address)
   const navigation = store.getNavigation(active.id)
-  // Per-tab header actions the modal host carried: Download for an upload
-  // (durable content route) and Open in system browser for an HTML file.
+  // The one per-tab header action left: Download for an upload (durable
+  // content route). File-preview actions (open-with, open in system browser)
+  // live in the preview body's own top bar.
   const upload = active.kind === 'upload' ? parseUploadResource(active.address) : null
-  const filePath = active.kind === 'file' ? parseFileResource(active.address)?.path : undefined
-  const browserPath = filePath && isHtmlFilePath(filePath) ? filePath : null
 
   return (
     <>
@@ -504,20 +499,17 @@ function SidePanelTabs({
           nonPrimary={menu.kind === 'tab' ? 'ignore' : 'close'}
         />
       )}
-      {(upload || browserPath) && (
+      {upload && (
         <div className="side-tab-actions">
-          {browserPath && <BrowserAction path={browserPath} />}
-          {upload && (
-            <a
-              className="btn btn-icon-sm"
-              href={`/api/uploads/${encodeURIComponent(upload.id)}/content?download=1`}
-              download={upload.name}
-              aria-label={t('sidePanel.downloadFile')}
-              title={t('sidePanel.downloadFile')}
-            >
-              <IconDownload />
-            </a>
-          )}
+          <a
+            className="btn btn-icon-sm"
+            href={`/api/uploads/${encodeURIComponent(upload.id)}/content?download=1`}
+            download={upload.name}
+            aria-label={t('sidePanel.downloadFile')}
+            title={t('sidePanel.downloadFile')}
+          >
+            <IconDownload />
+          </a>
         </div>
       )}
       </div>
@@ -546,28 +538,6 @@ function SidePanelTabs({
       </div>
     </>
   )
-}
-
-/** Open an HTML preview in the system browser (local hosts only — the button
- *  itself hides when the open-path capability is absent). */
-function BrowserAction({ path }: { path: string }) {
-  const t = useT('chat')
-  const toast = useToast()
-  const [pending, setPending] = useState(false)
-  const open = (target: string) => {
-    if (pending) return
-    setPending(true)
-    api
-      .post('/open-path', { path: target, target: 'browser' })
-      .catch((error: unknown) => {
-        toast.error(
-          t('sidePanel.openBrowserFailed', { error: formatError(error) }),
-          apiErrorToastOpts(error),
-        )
-      })
-      .finally(() => setPending(false))
-  }
-  return <OpenInSystemBrowserButton path={path} pending={pending} onOpen={open} />
 }
 
 /** Empty mount point a Chat-owned page portals into (see page-slots.ts).

@@ -29,7 +29,11 @@ artifact store.
   Any parse failure returns `null`; the UI falls back to source.
 - `HtmlFilePreview` renders the document in an iframe with
   `sandbox="allow-scripts"` and `referrerPolicy="no-referrer"`. The preview bar
-  offers `View source`, `Reload` and `Expand`; source mode uses the existing
+  offers `View source`, `Reload`, `Expand`, and `Open in system browser` — the
+  browser action moved here from the tab bar into the bar's trailing group
+  beside the open-with trigger (absolute-path + local-capability gated; its
+  in-flight pending set is module-level per path so switching tabs does not
+  re-enable a launch still in flight). Source mode uses the existing
   `NumberedCode` and the existing `#L` line-target rules.
 - `Reload` goes through the resource registry's existing refresh
   (`FileResourceBody` passes `registry.refresh(address)`); the expanded view is
@@ -99,8 +103,11 @@ comment history; and the file must be inside the session's readable roots.
   fallback, empty state, reload callback.
 - `src/resources/providers/file.test.ts`: HTML request carries the 2 MiB cap and
   no base64 encoding, for `.html` / `.htm` / uppercase extensions.
-- `src/resources/ResourceModal.test.tsx`: existing HTML tab/browser-action
-  behavior still passes.
+- `src/resources/ResourceModal.test.tsx`: HTML browser-action behavior — launch
+  POST, extension cases, tab switching, per-path pending across tab switches,
+  capability gating and failure toast — now exercised through the preview bar
+  button; `FilePreviewBody.test.tsx` pins the button's placement beside the
+  open-with trigger and its omission for upload filenames.
 - `tests/browser/html-preview.spec.ts`: real App fixture — inline script runs,
   parent access is blocked, external resources make no successful request, the
   external link does not navigate, source toggle and full-screen Escape.

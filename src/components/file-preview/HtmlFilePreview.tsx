@@ -9,7 +9,9 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Overlay } from '../Overlay'
 import { NumberedCode } from './NumberedCode'
 import { buildHtmlPreviewDocument } from './html-preview-document'
+import { OpenInSystemBrowserButton } from './OpenInSystemBrowserButton'
 import { detectLanguage, splitFilePath } from '../../utils/file-display'
+import { isAbsolutePath } from '../../utils/paths'
 import { useT } from '../../i18n/useT'
 import { IconMaximize2, IconRefresh, IconX } from '../icons/ToolIcons'
 
@@ -147,7 +149,16 @@ export function HtmlFilePreview({
   trailing,
 }: HtmlFilePreviewProps) {
   const t = useT('files')
-  const tail = trailing && <span className="file-viewer-tail">{trailing}</span>
+  // The open-in-browser action joins the open-with trigger at the right edge
+  // of the HTML preview bar. Upload tabs pass a bare display name as `path`,
+  // which has no file on this machine to open.
+  const browserAction = isAbsolutePath(path) ? <OpenInSystemBrowserButton path={path} /> : null
+  const tail = trailing || browserAction ? (
+    <span className="file-viewer-tail">
+      {trailing}
+      {browserAction}
+    </span>
+  ) : null
   // A line target starts in source view so the jump lands on a real line, and
   // re-applies on every reopen (revision bump) — the same rule the markdown
   // branch follows.

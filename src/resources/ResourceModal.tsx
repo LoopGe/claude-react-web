@@ -22,7 +22,6 @@ import {
   useId,
   useMemo,
   useRef,
-  useState,
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
@@ -34,15 +33,10 @@ import {
   resourceTitle,
 } from '../../shared/resource-address'
 import type { FileReadResult } from '../../shared/read-file'
-import { isHtmlFilePath } from '../../shared/open-path'
 import { FilePreviewBody } from '../components/file-preview/FilePreviewBody'
 import { FileGlyph } from '../components/FileGlyph'
-import { IconDownload, IconExternalLink, IconX } from '../components/icons/ToolIcons'
+import { IconDownload, IconX } from '../components/icons/ToolIcons'
 import { Overlay } from '../components/Overlay'
-import { api } from '../hooks/useApi'
-import { useOpenPathCapability } from '../hooks/useOpenPathCapability'
-import { apiErrorToastOpts, useToast } from '../hooks/useToast'
-import { formatError } from '../utils/format-error'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { useResourcePaneStore, useResourceRegistry } from './context'
 import { type ResourceParams, type ResourceTab, type ResourcePaneState } from './tab-store'
@@ -88,8 +82,6 @@ function ResourceModalHost({
 }) {
   const t = useT('resources')
   const store = useResourcePaneStore()
-  const toast = useToast()
-  const [browserPendingPaths, setBrowserPendingPaths] = useState<string[]>([])
   const getSnapshot = useCallback(() => store.getState(sessionId), [store, sessionId])
   const storeState = useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot)
   // Side-panel pages (overview, …) share the per-session store but only the
@@ -120,24 +112,8 @@ function ResourceModalHost({
 
   const close = useCallback(() => store.setExpanded(sessionId, false), [store, sessionId])
 
-  const openInBrowser = (path: string) => {
-    if (browserPendingPaths.includes(path)) return
-    setBrowserPendingPaths((paths) => [...paths, path])
-    api
-      .post('/open-path', { path, target: 'browser' })
-      .catch((error: unknown) => {
-        toast.error(
-          t('modal.openBrowserFailed', { error: formatError(error) }),
-          apiErrorToastOpts(error),
-        )
-      })
-      .finally(() => setBrowserPendingPaths((paths) => paths.filter((pendingPath) => pendingPath !== path)))
-  }
-
   if (state.tabs.length === 0) return null
   const active = state.tabs.find((tab) => tab.id === state.activeTabId) ?? state.tabs[0]
-  const activeFilePath = active.kind === 'file' ? parseFileResource(active.address)?.path : undefined
-  const browserPath = activeFilePath && isHtmlFilePath(activeFilePath) ? activeFilePath : null
   // Upload tabs read bytes from the durable content route; the preview modal has
   // no other download affordance, so the header carries it (the former
   // UploadPreview's Download button, same `?download=1`).
@@ -166,10 +142,7 @@ function ResourceModalHost({
           revision={navigation?.revision ?? 0}
           labelOf={labelOf}
           cwd={cwd}
-          browserPath={browserPath}
-          browserPending={browserPath != null && browserPendingPaths.includes(browserPath)}
           upload={activeUpload}
-          onOpenInBrowser={openInBrowser}
           onClose={close}
         />
       </Overlay>
@@ -193,10 +166,7 @@ function ResourceModalSurface({
   revision,
   labelOf,
   cwd,
-  browserPath,
-  browserPending,
   upload,
-  onOpenInBrowser,
   onClose,
 }: {
   store: ResourcePaneStore
@@ -207,12 +177,9 @@ function ResourceModalSurface({
   revision: number
   labelOf: string[]
   cwd?: string
-  browserPath: string | null
-  browserPending: boolean
   /** Parsed active-tab upload (null = not an upload tab): drives the header's
    *  Download anchor on the durable content route. */
   upload: { id: string; name: string; size: number } | null
-  onOpenInBrowser: (path: string) => void
   onClose: () => void
 }) {
   const t = useT('resources')
@@ -338,13 +305,6 @@ function ResourceModalSurface({
             )
           })}
         </div>
-        {browserPath && (
-          <OpenInSystemBrowserButton
-            path={browserPath}
-            pending={browserPending}
-            onOpen={onOpenInBrowser}
-          />
-        )}
         {upload && (
           <a
             className="btn btn-icon-sm"
@@ -385,33 +345,6 @@ export function TabGlyph({ address }: { address: string }) {
     ?? parseUploadResource(address)?.name
   if (!path) return null
   return <FileGlyph path={path} bare />
-}
-
-export function OpenInSystemBrowserButton({
-  path,
-  pending,
-  onOpen,
-}: {
-  path: string
-  pending: boolean
-  onOpen: (path: string) => void
-}) {
-  const t = useT('resources')
-  const local = useOpenPathCapability()
-  if (local !== true) return null
-
-  return (
-    <button
-      type="button"
-      className="btn btn-icon-sm"
-      aria-label={t('modal.openInBrowser')}
-      title={t('modal.openInBrowser')}
-      disabled={pending}
-      onClick={() => onOpen(path)}
-    >
-      <IconExternalLink />
-    </button>
-  )
 }
 
 export function ResourceBody({
