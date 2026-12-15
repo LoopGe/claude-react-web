@@ -13,7 +13,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { Hono } from 'hono'
 import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises'
 import { EventEmitter } from 'node:events'
-import { resolve } from 'node:path'
+import { resolve, win32 } from 'node:path'
 
 type SpawnChild = EventEmitter & { unref: () => void }
 
@@ -295,7 +295,7 @@ describe('POST /open-path', () => {
     platformMock.mockReturnValue('win32')
     const app = makeApp()
     await req(app, 'POST', '/open-path', { path: tmpDir, target: 'finder' }, '127.0.0.1')
-    expect(execFileMock).toHaveBeenCalledWith('explorer', [tmpDir], expect.anything(), expect.anything())
+    expect(execFileMock).toHaveBeenCalledWith('explorer', [win32.normalize(tmpDir)], expect.anything(), expect.anything())
     // wt is NOT exit-by-contract: a first-instance wt.exe IS the terminal
     // window process, so it gets the detached watch, never the timeout kill.
     await req(app, 'POST', '/open-path', { path: tmpDir, target: 'terminal' }, '127.0.0.1')
@@ -580,9 +580,11 @@ describe('file open targets', () => {
     const res = await req(makeApp(), 'POST', '/open-path', { path: file, target: 'finder' }, '127.0.0.1')
 
     expect(res.status).toBe(200)
+    // The client's file path is always `/`-separated; Explorer only parses
+    // backslashes, so the route must hand it the normalized spelling.
     expect(execFileMock).toHaveBeenCalledWith(
       'explorer',
-      [`/select,"${file}"`],
+      [`/select,"${win32.normalize(file)}"`],
       expect.objectContaining({ windowsVerbatimArguments: true }),
       expect.anything(),
     )
@@ -1148,6 +1150,43 @@ describe('openCommandsFor app-paths resolution', () => {
       '/w/LocalAppData/Programs/Microsoft VS Code/Code.exe',
       '/w/ProgramFiles/Microsoft VS Code/Code.exe',
     ])
+  })
+
+  // Explorer's command-line parser ignores forward slashes (opens a default
+  // folder instead of revealing); file paths arrive `/`-normalized from
+  // resource addresses, so win32 finder must spell them with backslashes.
+  it('normalizes a forward-slash file path to backslashes for explorer /select', async () => {
+    const cmds = await openCommandsFor(
+      'win32',
+      'finder',
+      'C:/repo/dist/claude-react-web Setup 0.8.0.exe',
+      winEnv,
+      async () => null,
+      'file',
+    )
+    expect(cmds).toEqual([{
+      file: 'explorer',
+      args: ['/select,"C:\\repo\\dist\\claude-react-web Setup 0.8.0.exe"'],
+      windowsVerbatimArgs: true,
+      exitsByContract: true,
+    }])
+  })
+
+  it('normalizes a forward-slash directory path to backslashes for explorer', async () => {
+    const cmds = await openCommandsFor('win32', 'finder', 'C:/repo/dist', winEnv, async () => null, 'directory')
+    expect(cmds).toEqual([{ file: 'explorer', args: ['C:\\repo\\dist'], exitsByContract: true }])
+  })
+
+  it('normalizes a forward-slash UNC path to backslashes for explorer', async () => {
+    const cmds = await openCommandsFor(
+      'win32',
+      'finder',
+      '//server/share/repo/a.exe',
+      winEnv,
+      async () => null,
+      'file',
+    )
+    expect(cmds[0]?.args).toEqual(['/select,"\\\\server\\share\\repo\\a.exe"'])
   })
 })
 

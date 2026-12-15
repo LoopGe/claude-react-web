@@ -5,7 +5,7 @@
 // pane already owns the address, the read, and the tab; this component only
 // decides preview-vs-source and builds the frame document.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Overlay } from '../Overlay'
 import { NumberedCode } from './NumberedCode'
 import { buildHtmlPreviewDocument } from './html-preview-document'
@@ -19,9 +19,11 @@ interface HtmlPreviewFrameProps {
   onShowSource: () => void
   /** Re-read the file. Absent for immutable sources (uploads). */
   onReload?: () => void
+  /** Right-pinned trailing bar node (the open-with trigger wrapper). */
+  tail?: ReactNode
 }
 
-function HtmlPreviewFrame({ html, title, onShowSource, onReload }: HtmlPreviewFrameProps) {
+function HtmlPreviewFrame({ html, title, onShowSource, onReload, tail }: HtmlPreviewFrameProps) {
   const t = useT('files')
   const srcdoc = useMemo(() => buildHtmlPreviewDocument(html), [html])
   const [reloadNonce, setReloadNonce] = useState(0)
@@ -40,6 +42,7 @@ function HtmlPreviewFrame({ html, title, onShowSource, onReload }: HtmlPreviewFr
             {t('preview.viewSource')}
           </button>
           <span className="file-viewer-html-hint">{t('preview.htmlFailed')}</span>
+          {tail}
         </div>
       </div>
     )
@@ -85,6 +88,7 @@ function HtmlPreviewFrame({ html, title, onShowSource, onReload }: HtmlPreviewFr
         >
           <IconMaximize2 size={12} />
         </button>
+        {tail}
       </div>
       {!expanded && frame}
       {expanded && (
@@ -126,6 +130,8 @@ export interface HtmlFilePreviewProps {
   endLine?: number
   revision?: number
   onReload?: () => void
+  /** Trailing bar action (the file preview's open-with trigger). */
+  trailing?: ReactNode
 }
 
 export function HtmlFilePreview({
@@ -138,8 +144,10 @@ export function HtmlFilePreview({
   endLine,
   revision = 0,
   onReload,
+  trailing,
 }: HtmlFilePreviewProps) {
   const t = useT('files')
+  const tail = trailing && <span className="file-viewer-tail">{trailing}</span>
   // A line target starts in source view so the jump lands on a real line, and
   // re-applies on every reopen (revision bump) — the same rule the markdown
   // branch follows.
@@ -170,6 +178,7 @@ export function HtmlFilePreview({
               {truncated ? t('preview.htmlTooLarge') : t('preview.htmlFailed')}
             </span>
           )}
+          {tail}
         </div>
         <NumberedCode
           contents={contents}
@@ -196,6 +205,7 @@ export function HtmlFilePreview({
             {t('preview.viewSource')}
           </button>
           <span className="file-viewer-html-hint">{t('preview.htmlEmpty')}</span>
+          {tail}
         </div>
       </div>
     )
@@ -207,6 +217,7 @@ export function HtmlFilePreview({
       title={title}
       onShowSource={() => setShowSource(true)}
       onReload={onReload}
+      tail={tail}
     />
   )
 }

@@ -6,7 +6,7 @@
 // a CodeBlock highlighted as one whole-text block via highlightBlock (per-row
 // rendering would be too costly).
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { CodeBlock } from '../Markdown'
 import { IconWrapText } from '../icons/ToolIcons'
 import { useCopy } from '../../hooks/useCopy'
@@ -47,9 +47,12 @@ interface Props {
   endLine?: number
   /** Bumps on every re-open so the same line re-scrolls. */
   revision?: number
+  /** Optional trailing bar action (the file preview's open-with trigger), placed
+   *  after the copy button in both the numbered bar and the over-cap fallback. */
+  trailing?: ReactNode
 }
 
-export function NumberedCode({ contents, lang, label, line, endLine, revision = 0 }: Props) {
+export function NumberedCode({ contents, lang, label, line, endLine, revision = 0, trailing }: Props) {
   const t = useT('files')
   const { copied, copy } = useCopy()
   // Word wrap is local to this mount (default ON, reading-friendly) — no
@@ -197,7 +200,7 @@ export function NumberedCode({ contents, lang, label, line, endLine, revision = 
             {t('preview.lineNavUnavailable', { lines: MAX_NUMBERED_LINES })}
           </div>
         )}
-        <CodeBlock lang={lang} label={label} className="file-viewer-code" showCopy preRef={setCodeOs}>
+        <CodeBlock lang={lang} label={label} className="file-viewer-code" showCopy preRef={setCodeOs} trailing={trailing}>
           {highlightedBlock}
         </CodeBlock>
       </>
@@ -222,6 +225,7 @@ export function NumberedCode({ contents, lang, label, line, endLine, revision = 
           <button type="button" className="action-btn action-btn-sm code-block-copy" onClick={handleCopy}>
             {copied ? t('action.copiedConfirmation') : t('action.copy')}
           </button>
+          {trailing}
         </div>
       </div>
       <pre

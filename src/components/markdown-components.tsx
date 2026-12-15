@@ -5,7 +5,7 @@
 // CodeBlock, sanitizeHref, and the MD_COMPONENTS map all live here.
 
 import { memo, useRef } from 'react'
-import type { ComponentPropsWithoutRef, MouseEvent, Ref } from 'react'
+import type { ComponentPropsWithoutRef, MouseEvent, ReactNode, Ref } from 'react'
 import { defaultUrlTransform, type Components } from 'react-markdown'
 import { MsgImage } from './MsgImage'
 import { useMergedRef } from '../utils/mergedRef'
@@ -155,8 +155,9 @@ export const CodeBlock = memo(function CodeBlock({
   children,
   showCopy = true,
   preRef,
+  trailing,
   ...props
-}: { lang?: string; label?: string; showCopy?: boolean; preRef?: Ref<HTMLPreElement> } & ComponentPropsWithoutRef<'pre'>) {
+}: { lang?: string; label?: string; showCopy?: boolean; preRef?: Ref<HTMLPreElement>; trailing?: ReactNode } & ComponentPropsWithoutRef<'pre'>) {
   const t = useT('common')
   const { copied, copy } = useCopy()
   const innerRef = useRef<HTMLPreElement>(null)
@@ -171,14 +172,23 @@ export const CodeBlock = memo(function CodeBlock({
     void copy(() => innerRef.current?.textContent ?? '')
   }
 
+  const copyButton = showCopy && (
+    <button type="button" className="action-btn action-btn-sm code-block-copy" onClick={handleCopy}>
+      {copied ? t('action.copiedConfirmation') : t('action.copy')}
+    </button>
+  )
+
   return (
     <div className="code-block">
       <div className="code-block-bar">
         <span className="code-block-lang">{label ?? lang ?? t('markdown.code')}</span>
-        {showCopy && (
-          <button type="button" className="action-btn action-btn-sm code-block-copy" onClick={handleCopy}>
-            {copied ? t('action.copiedConfirmation') : t('action.copy')}
-          </button>
+        {trailing ? (
+          <div className="code-block-actions">
+            {copyButton}
+            {trailing}
+          </div>
+        ) : (
+          copyButton
         )}
       </div>
       <pre ref={preRefMerged} {...props}>{children}</pre>

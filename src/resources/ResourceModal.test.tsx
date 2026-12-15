@@ -121,8 +121,8 @@ beforeEach(() => {
   apiPostMock.mockReset()
   apiPostMock.mockResolvedValue({ ok: true })
   apiGetMock.mockReset()
-  // The header's Open with menu probes installed apps; the modal tests only
-  // care about the header chrome, so answer with none.
+  // The preview body's Open with menu probes installed apps; the modal tests
+  // only care about the chrome, so answer with none.
   apiGetMock.mockResolvedValue({ apps: [] })
   capabilityMock.mockReset()
   capabilityMock.mockReturnValue(true)
@@ -143,12 +143,15 @@ describe('ResourceModal', () => {
     expect(await screen.findByText(/hello world/)).toBeTruthy()
   })
 
-  it('renders the header Open with menu for a file tab', async () => {
+  it('renders the Open with menu inside the file preview body, not the header', async () => {
     renderHarness([fileProvider()])
     fireEvent.click(screen.getByText('open-file'))
     await screen.findByRole('tab', { name: 'a.ts' })
-    // Capability resolves true (beforeEach) → the icon-only trigger mounts.
-    expect(await screen.findByRole('button', { name: 'Open with' })).toBeTruthy()
+    // Capability resolves true (beforeEach) → the icon-only trigger mounts in
+    // the preview content area's top row (the code block bar for this file).
+    const trigger = await screen.findByRole('button', { name: 'Open with' })
+    expect(trigger.closest('.resource-modal-content')).not.toBeNull()
+    expect(trigger.closest('.resource-modal-header')).toBeNull()
   })
 
   it('omits the Open with menu for a non-file tab', async () => {

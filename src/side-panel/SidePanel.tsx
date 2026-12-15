@@ -13,7 +13,6 @@ import type { SessionInfo } from '../types'
 import { pageResource, parseFileResource, parsePageResource, parsePluginPageResource, parseUploadResource, resourceDescription, type SidePanelPage } from '../../shared/resource-address'
 import { useResourcePaneStore } from '../resources/context'
 import { OpenInSystemBrowserButton, ResourceBody, TabGlyph } from '../resources/ResourceModal'
-import { OpenWithMenu } from '../components/file-preview/OpenWithMenu'
 import { isHtmlFilePath } from '../../shared/open-path'
 import { api } from '../hooks/useApi'
 import { apiErrorToastOpts, useToast } from '../hooks/useToast'
@@ -505,9 +504,8 @@ function SidePanelTabs({
           nonPrimary={menu.kind === 'tab' ? 'ignore' : 'close'}
         />
       )}
-      {(upload || browserPath || filePath) && (
+      {(upload || browserPath) && (
         <div className="side-tab-actions">
-          {filePath && <OpenWithMenu path={filePath} />}
           {browserPath && <BrowserAction path={browserPath} />}
           {upload && (
             <a

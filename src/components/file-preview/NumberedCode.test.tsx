@@ -143,6 +143,19 @@ describe('NumberedCode', () => {
     expect(document.querySelector('.code-block-lang')?.textContent).toBe('javascript')
   })
 
+  it('renders a trailing bar action after Copy in the numbered bar', () => {
+    render(<NumberedCode contents={'x'} trailing={<button type="button">Open with</button>} />)
+    const actions = document.querySelector('.code-block-bar .code-block-actions')!
+    expect(actions.lastElementChild?.textContent).toBe('Open with')
+  })
+
+  it('carries the trailing bar action into the over-cap CodeBlock fallback', () => {
+    const contents = Array.from({ length: MAX_NUMBERED_LINES + 1 }, (_, i) => `line ${i}`).join('\n')
+    render(<NumberedCode contents={contents} trailing={<button type="button">Open with</button>} />)
+    const actions = document.querySelector('.code-block-bar .code-block-actions')!
+    expect(actions.lastElementChild?.textContent).toBe('Open with')
+  })
+
   it('attaches the overlay scrollbar (both axes) to the over-cap fallback body', () => {
     const contents = Array.from({ length: MAX_NUMBERED_LINES + 1 }, (_, i) => `line ${i}`).join('\n')
     render(<NumberedCode contents={contents} />)

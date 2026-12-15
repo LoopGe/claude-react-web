@@ -36,7 +36,6 @@ import {
 import type { FileReadResult } from '../../shared/read-file'
 import { isHtmlFilePath } from '../../shared/open-path'
 import { FilePreviewBody } from '../components/file-preview/FilePreviewBody'
-import { OpenWithMenu } from '../components/file-preview/OpenWithMenu'
 import { FileGlyph } from '../components/FileGlyph'
 import { IconDownload, IconExternalLink, IconX } from '../components/icons/ToolIcons'
 import { Overlay } from '../components/Overlay'
@@ -167,7 +166,6 @@ function ResourceModalHost({
           revision={navigation?.revision ?? 0}
           labelOf={labelOf}
           cwd={cwd}
-          filePath={activeFilePath ?? null}
           browserPath={browserPath}
           browserPending={browserPath != null && browserPendingPaths.includes(browserPath)}
           upload={activeUpload}
@@ -195,7 +193,6 @@ function ResourceModalSurface({
   revision,
   labelOf,
   cwd,
-  filePath,
   browserPath,
   browserPending,
   upload,
@@ -210,9 +207,6 @@ function ResourceModalSurface({
   revision: number
   labelOf: string[]
   cwd?: string
-  /** Absolute path of the active file tab (drives the header's Open with
-   *  menu); null for non-file tabs. */
-  filePath: string | null
   browserPath: string | null
   browserPending: boolean
   /** Parsed active-tab upload (null = not an upload tab): drives the header's
@@ -344,7 +338,6 @@ function ResourceModalSurface({
             )
           })}
         </div>
-        {filePath && <OpenWithMenu path={filePath} />}
         {browserPath && (
           <OpenInSystemBrowserButton
             path={browserPath}

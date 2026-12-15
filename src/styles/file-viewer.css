@@ -154,6 +154,41 @@
   margin-top: var(--space-1-5);
 }
 
+/* Preview content top rows. The open-with menu trigger always lives in the
+   content area's top row — never the tab bar: notice rows (binary /
+   unavailable / error / over-cap) put it at the right edge of the hint;
+   image/PDF get a dedicated right-aligned row; code / Markdown / HTML embed
+   it in their existing bars. */
+.file-viewer-notice {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.file-viewer-notice > .hint,
+.file-viewer-notice > .field-error {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.file-viewer-notice .file-viewer-truncated { margin-top: 0; }
+.file-viewer-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1-5);
+}
+.file-viewer-toolbar-end { justify-content: flex-end; }
+.file-viewer-toolbar .file-viewer-source-toggle { align-self: center; margin-bottom: 0; }
+/* Right-pins a trailing bar action when the row has no flex-filling sibling
+   (the HTML source/empty bars). */
+.file-viewer-tail {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+}
+
 /* FullDiffViewer ("View full diff" escape hatch). Raw text only — no
    highlight, no per-row grid — so a body with 2 MB lines wraps instead of
    blowing the layout width out (white-space: pre + a wide track is what

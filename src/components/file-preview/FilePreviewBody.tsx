@@ -6,7 +6,7 @@
 // Image/pdf/markdown detection follows `path` (the bytes actually read), never
 // the display `title` — callers may pass a bare label there.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Markdown } from '../Markdown'
 import { MsgImage } from '../MsgImage'
 import { NumberedCode } from './NumberedCode'
@@ -18,6 +18,8 @@ import { imageDataUrl } from '../../utils/image-block'
 import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
 import { isHtmlFilePath } from '../../../shared/open-path'
 import { HtmlFilePreview } from './HtmlFilePreview'
+import { OpenWithMenu } from './OpenWithMenu'
+import { isAbsolutePath } from '../../utils/paths'
 import {
   IMAGE_PREVIEW_MAX_BYTES,
   PDF_PREVIEW_MAX_BYTES,
@@ -127,15 +129,41 @@ export function FilePreviewBody({
     [showSource, isMarkdown, contents],
   )
 
+  // The "Open with" entry lives in the preview content area's top row, never
+  // in the tab bar: notice rows get it on their right edge; blocks with an
+  // existing top bar (code / Markdown / HTML) embed it in that bar; image/PDF
+  // get a dedicated right-aligned row. Only a real absolute filesystem path
+  // gets the menu — upload tabs pass a bare display filename as `path` for
+  // format detection, and /open-path refuses relative paths.
+  const openWith = path && isAbsolutePath(path) ? <OpenWithMenu path={path} /> : null
+  // A refetch error keeps the retained last-good content visible below the
+  // error notice row; the trigger mounts once — on the error row — so the
+  // content branch gets none while the error is showing.
+  const contentOpenWith = error ? null : openWith
+  const noticeRow = (message: ReactNode, extraClass = '', trigger: ReactNode = contentOpenWith) => (
+    <div className="file-viewer-notice">
+      <div className={`hint${extraClass ? ` ${extraClass}` : ''}`}>{message}</div>
+      {trigger}
+    </div>
+  )
+  const endToolbar = contentOpenWith ? (
+    <div className="file-viewer-toolbar file-viewer-toolbar-end">{contentOpenWith}</div>
+  ) : null
+
   return (
     <>
       {pending && <div className="hint">{t('preview.reading')}</div>}
-      {!pending && error && <div className="field-error">{error}</div>}
+      {!pending && error && (
+        <div className="file-viewer-notice">
+          <div className="field-error">{error}</div>
+          {openWith}
+        </div>
+      )}
       {!pending && !error && !available && (
-        <div className="hint">{t('preview.unavailable')}</div>
+        noticeRow(t('preview.unavailable'))
       )}
       {!pending && !error && available && binary && (
-        <div className="hint">{t('preview.binary')}</div>
+        noticeRow(t('preview.binary'))
       )}
       {/* No `!error` gate on the content: the registry retains the last good
           value beside a refetch failure, and a transient error must not blank
@@ -150,22 +178,30 @@ export function FilePreviewBody({
           truncated ? (
             // A truncated base64 payload is an undecodable image — say so
             // rather than rendering a broken <img>.
-            <div className="hint file-viewer-truncated">
-              {t('preview.imageTooLarge', { mb: IMAGE_PREVIEW_MAX_BYTES / (1024 * 1024) })}
-            </div>
+            noticeRow(
+              t('preview.imageTooLarge', { mb: IMAGE_PREVIEW_MAX_BYTES / (1024 * 1024) }),
+              'file-viewer-truncated',
+            )
           ) : (
-            <MsgImage src={imageSrc} alt={title} decoding="async" />
+            <>
+              {endToolbar}
+              <MsgImage src={imageSrc} alt={title} decoding="async" />
+            </>
           )
         ) : pdfBase64 !== null ? (
           // Within this branch pdfBytes is null exactly when the read was
           // truncated (the useMemo guard): an over-cap PDF is undecodable, so
           // refuse it — never feed partial bytes to pdf.js (the image precedent).
           pdfBytes !== null ? (
-            <LazyPdfBody bytes={pdfBytes} title={title} viewStateKey={address} />
+            <>
+              {endToolbar}
+              <LazyPdfBody bytes={pdfBytes} title={title} viewStateKey={address} />
+            </>
           ) : (
-            <div className="hint file-viewer-truncated">
-              {t('pdf.tooLarge', { mb: PDF_PREVIEW_MAX_BYTES / (1024 * 1024) })}
-            </div>
+            noticeRow(
+              t('pdf.tooLarge', { mb: PDF_PREVIEW_MAX_BYTES / (1024 * 1024) }),
+              'file-viewer-truncated',
+            )
           )
         ) : isHtml && path ? (
           <HtmlFilePreview
@@ -178,16 +214,20 @@ export function FilePreviewBody({
             endLine={endLine}
             revision={revision}
             onReload={onReload}
+            trailing={contentOpenWith}
           />
         ) : isMarkdown && !showSource ? (
           <>
-            <button
-              type="button"
-              className="btn file-viewer-source-toggle"
-              onClick={() => setShowSource(true)}
-            >
-              {t('preview.viewSource')}
-            </button>
+            <div className="file-viewer-toolbar">
+              <button
+                type="button"
+                className="btn file-viewer-source-toggle"
+                onClick={() => setShowSource(true)}
+              >
+                {t('preview.viewSource')}
+              </button>
+              {contentOpenWith}
+            </div>
             {/* Same renderer the transcript uses — GFM, math, syntax
                 highlighting, and embedded images already wire into the
                 Lightbox. Inner .md pre/.md table scrollbars are already
@@ -212,13 +252,16 @@ export function FilePreviewBody({
         ) : (
           <>
             {isMarkdown && (
-              <button
-                type="button"
-                className="btn file-viewer-source-toggle"
-                onClick={() => setShowSource(false)}
-              >
-                {t('preview.viewPreview')}
-              </button>
+              <div className="file-viewer-toolbar">
+                <button
+                  type="button"
+                  className="btn file-viewer-source-toggle"
+                  onClick={() => setShowSource(false)}
+                >
+                  {t('preview.viewPreview')}
+                </button>
+                {contentOpenWith}
+              </div>
             )}
             <NumberedCode
               contents={contents}
@@ -227,6 +270,7 @@ export function FilePreviewBody({
               line={line}
               endLine={endLine}
               revision={revision}
+              trailing={isMarkdown ? undefined : contentOpenWith}
             />
             {truncated && (
               <div className="hint file-viewer-truncated">

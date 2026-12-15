@@ -45,22 +45,36 @@ Reveal semantics for `finder` on a file are per platform: `open -R` on macOS,
 launch it), and `xdg-open <parent dir>` on Linux (no portable "select this
 file" verb). The Windows form needs `windowsVerbatimArguments`: libuv's default
 whole-argument quoting produces one quoted `/select,C:\…` token Explorer does
-not parse, and the feature's filenames contain spaces. The Windows
-`rundll32 url.dll,FileProtocolHandler <file URL>` route — already used by the
-`browser` target — is the fixed-argv default-app launcher for `default`; the
-request settles at the 1.5 s detached watch, so an immediate non-zero exit
-(no OS handler) fails while a launcher still handing off is never killed.
+not parse, and the feature's filenames contain spaces. Explorer's command-line
+parser also only understands backslashes: a `/`-separated path (the form
+resource addresses normalize to) is ignored and opens a default folder instead
+of revealing, so the win32 `finder` branch runs `path.win32.normalize` on the
+path (file and directory forms, UNC included) before building the explorer
+argv. The Windows `rundll32 url.dll,FileProtocolHandler <file URL>` route —
+already used by the `browser` target — is the fixed-argv default-app launcher
+for `default`; the request settles at the 1.5 s detached watch, so an immediate
+non-zero exit (no OS handler) fails while a launcher still handing off is never
+killed.
 
 ### The menu is data-driven
 
-Both preview hosts (side-panel dock and narrow `ResourceModal`) render
-`OpenWithMenu` for file tabs. It lists default app and reveal, then the brand
-editors reported installed by `GET /open-path/apps`, filtered through the same
-scope table, and ends with a client-side Copy path row. Adding a brand editor
-is three declarations — a target id, a catalog row, a scope/label row — with no
-menu changes; a new GENERIC (non-app) row is a deliberate menu edit. The launch
-rows are gated on the existing per-request loopback capability probe: a remote
-browser keeps only Copy path, which is client-side.
+`FilePreviewBody` renders `OpenWithMenu` once for both preview hosts
+(side-panel dock and narrow `ResourceModal`) in the preview content area's top
+row; the tab bars carry no open-with trigger. The placement follows each
+branch's top row: notice rows (binary / unavailable / read error / over-cap)
+put the trigger at the right edge of the hint; the code-block bar's action
+group, the Markdown toolbar, and the HTML preview bar embed it; image and PDF
+previews get a dedicated right-aligned row. The trigger renders only for an
+absolute filesystem path — upload tabs pass a bare display filename as `path`
+for format detection and `/open-path` refuses relative paths — and a refetch
+error with retained content mounts it once, on the error row. It lists default app and reveal,
+then the brand editors reported installed by `GET /open-path/apps`, filtered
+through the same scope table, and ends with a client-side Copy path row. Adding
+a brand editor is three declarations — a target id, a catalog row, a
+scope/label row — with no menu changes; a new GENERIC (non-app) row is a
+deliberate menu edit. The launch rows are gated on the existing per-request
+loopback capability probe: a remote browser keeps only Copy path, which is
+client-side.
 
 ## Alternatives considered
 
@@ -91,7 +105,7 @@ browser keeps only Copy path, which is client-side.
   future hardening pass may want an explicit confirmation for.
 - Linux "reveal" opens the containing directory, not a selected row.
 - A binary preview no longer errors, so the pane has no retry affordance for
-  it; the tab's open-with menu is the action surface.
+  it; the open-with menu on the notice row is the action surface.
 - `native-session.readFile` now returns a result where it previously threw for
   binary bytes. Any future host consumer must check `binary` before assuming
   `contents` exists.
@@ -108,12 +122,17 @@ browser keeps only Copy path, which is client-side.
   the binary outcome, and a base64 request still returns bytes.
 - `server/session-manager.test.ts`: no read-state seed for a binary result.
 - `server/routes/open-path.test.ts`: file reveal on darwin/win32/linux
-  (`/select,"…"` + verbatim argv pinned with a spaced filename), the default
+  (`/select,"…"` + verbatim argv pinned with a spaced filename), forward-slash
+  file/directory/UNC paths normalized to backslashes for Explorer, the default
   target on darwin + win32, a non-zero default-app exit surfaced as a 500,
   directory refusal for `default`, file open in a brand editor, and
   directory-only targets still refusing files.
 - `src/components/file-preview/FilePreviewBody.test.tsx`: the binary notice
-  replaces the code view and is not the unavailable hint.
+  replaces the code view and is not the unavailable hint; the open-with
+  trigger's placement in the notice row / code bar / Markdown toolbar / HTML
+  bar / image-PDF top row (and its absence while reading).
+- `src/components/file-preview/NumberedCode.test.tsx`: the trailing bar action
+  renders after Copy in the numbered bar and in the over-cap fallback.
 - `src/components/file-preview/OpenWithMenu.test.tsx`: remote = copy-only
   (no `/apps` probe), file-scope filtering (terminals absent), default/reveal
   POSTs, copy-path (no POST), failure toast.

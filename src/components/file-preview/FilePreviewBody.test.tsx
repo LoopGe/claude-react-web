@@ -22,6 +22,14 @@ vi.mock('./LazyPdfBody', () => ({
   },
 }))
 
+// The open-with menu's own behaviour is covered in OpenWithMenu.test.tsx; here
+// it renders inside the preview body, so stub its probes/provider needs.
+vi.mock('../../hooks/useOpenPathCapability', () => ({ useOpenPathCapability: () => true }))
+vi.mock('../../hooks/useOpenPathApps', () => ({ useOpenPathApps: () => [] }))
+vi.mock('../../hooks/useToast', () => ({
+  useToast: () => ({ error: vi.fn(), success: vi.fn(), info: vi.fn(), show: vi.fn(), dismiss: vi.fn() }),
+}))
+
 const PDF_TEXT = '%PDF-1.4\n%%EOF'
 const PDF_B64 = btoa(PDF_TEXT)
 const PDF_BYTES = new TextEncoder().encode(PDF_TEXT)
@@ -455,5 +463,157 @@ describe('FilePreviewBody PDFs', () => {
     expect(document.body.querySelector('[data-testid="pdf-body"]')).toBeNull()
     expect(pdfBody.render).not.toHaveBeenCalled()
     expect(document.body.querySelector('.file-viewer-code')).not.toBeNull()
+  })
+})
+
+// The open-with trigger belongs to the preview content area's top row, never
+// the tab bar. Each branch places it on the right edge of its own top row.
+describe('FilePreviewBody open-with menu placement', () => {
+  const openWith = () => screen.getByRole('button', { name: 'Open with' })
+
+  it('puts the trigger at the right of the binary notice row', () => {
+    renderBody('/repo/installer.exe', 'installer.exe', { available: true, binary: true })
+    const row = openWith().closest('.file-viewer-notice')
+    expect(row).not.toBeNull()
+    expect(row?.textContent).toContain('binary file')
+    // The trigger is the row's last child (right edge).
+    expect(row?.lastElementChild).toBe(openWith())
+  })
+
+  it('puts the trigger in the unavailable notice row', () => {
+    renderBody('/repo/a.ts', 'a.ts', { available: false, binary: true })
+    expect(openWith().closest('.file-viewer-notice')).not.toBeNull()
+  })
+
+  it('hides the trigger while the read is still pending', () => {
+    renderBody('/repo/a.ts', 'a.ts', null, { loading: true })
+    expect(screen.queryByRole('button', { name: 'Open with' })).toBeNull()
+  })
+
+  it('embeds the trigger in the code block bar action group', () => {
+    renderBody('/repo/a.ts', 'a.ts', { available: true, contents: 'const x = 1' })
+    const actions = openWith().closest('.code-block-bar .code-block-actions')
+    expect(actions).not.toBeNull()
+    expect(actions?.lastElementChild).toBe(openWith())
+  })
+
+  it('pairs the trigger with the markdown source toggle in one toolbar row', () => {
+    renderBody('/repo/README.md', 'README.md', { available: true, contents: '# Hi' })
+    const toolbar = openWith().closest('.file-viewer-toolbar')
+    expect(toolbar).not.toBeNull()
+    expect(toolbar?.textContent).toContain('View source')
+  })
+
+  it('keeps the trigger in the toolbar on the markdown source view (one trigger only)', () => {
+    renderBody(
+      '/repo/README.md',
+      'README.md',
+      { available: true, contents: '# Hi' },
+      { line: 1 },
+    )
+    expect(screen.getAllByRole('button', { name: 'Open with' })).toHaveLength(1)
+    const toolbar = openWith().closest('.file-viewer-toolbar')
+    expect(toolbar).not.toBeNull()
+    expect(toolbar?.textContent).toContain('View preview')
+    expect(document.body.querySelector('.code-block-bar [aria-label="Open with"]')).toBeNull()
+  })
+
+  it('puts the trigger in the HTML preview bar, also in source view', () => {
+    renderBody('/repo/page.html', 'page.html', { available: true, contents: '<h1>Hi</h1>' })
+    expect(openWith().closest('.file-viewer-html-bar')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /view source/i }))
+    expect(screen.getAllByRole('button', { name: 'Open with' })).toHaveLength(1)
+    const bar = openWith().closest('.file-viewer-html-bar')
+    expect(bar).not.toBeNull()
+    expect(bar?.querySelector('[aria-label="Open with"]')).not.toBeNull()
+  })
+
+  it('gives an image preview its own right-aligned row above the image', () => {
+    renderBody('/repo/app-home.png', 'app-home.png', {
+      available: true,
+      contents: PNG_B64,
+      encoding: 'base64',
+    })
+    const row = openWith().closest('.file-viewer-toolbar.file-viewer-toolbar-end')
+    expect(row).not.toBeNull()
+    expect(document.body.querySelector('img.msg-image')).not.toBeNull()
+  })
+
+  it('gives a PDF preview its own right-aligned row above the viewer', () => {
+    renderBody('/repo/doc.pdf', 'doc.pdf', {
+      available: true,
+      contents: PDF_B64,
+      encoding: 'base64',
+    })
+    const row = openWith().closest('.file-viewer-toolbar.file-viewer-toolbar-end')
+    expect(row).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="pdf-body"]')).not.toBeNull()
+  })
+
+  it('keeps the trigger on the over-cap image notice row', () => {
+    renderBody('/repo/big.png', 'big.png', {
+      available: true,
+      contents: PNG_B64,
+      encoding: 'base64',
+      truncated: true,
+    })
+    const row = openWith().closest('.file-viewer-notice')
+    expect(row).not.toBeNull()
+    expect(row?.textContent).toContain('too large')
+  })
+
+  it('keeps the trigger on the over-cap PDF notice row', () => {
+    renderBody('/repo/big.pdf', 'big.pdf', {
+      available: true,
+      contents: PDF_B64,
+      encoding: 'base64',
+      truncated: true,
+    })
+    const row = openWith().closest('.file-viewer-notice')
+    expect(row).not.toBeNull()
+    expect(row?.textContent).toContain('PDF is too large')
+  })
+
+  it('puts the trigger in the read-error notice row when no content is retained', () => {
+    renderBody('/repo/a.ts', 'a.ts', null, { error: 'Session is not live' })
+    const row = openWith().closest('.file-viewer-notice')
+    expect(row).not.toBeNull()
+    expect(row?.textContent).toContain('Session is not live')
+  })
+
+  it('mounts exactly one trigger when a refetch error keeps the last-good content', () => {
+    renderBody('/repo/a.ts', 'a.ts', { available: true, contents: 'hello world' }, {
+      error: 'refetch failed',
+    })
+    const triggers = screen.getAllByRole('button', { name: 'Open with' })
+    expect(triggers).toHaveLength(1)
+    // The single trigger rides the error row, not the retained code bar.
+    expect(triggers[0]!.closest('.file-viewer-notice')?.textContent).toContain('refetch failed')
+    expect(document.body.querySelector('.code-block-bar [aria-label="Open with"]')).toBeNull()
+  })
+
+  it('keeps the trigger in the HTML empty-state bar', () => {
+    renderBody('/repo/page.html', 'page.html', { available: true, contents: '   ' })
+    const bar = openWith().closest('.file-viewer-html-bar')
+    expect(bar).not.toBeNull()
+    expect(bar?.textContent).toContain('empty')
+  })
+
+  it('keeps the trigger in the HTML fallback bar for a truncated body', () => {
+    renderBody('/repo/page.html', 'page.html', {
+      available: true,
+      contents: '<h1>Hi</h1>',
+      truncated: true,
+    })
+    const bar = openWith().closest('.file-viewer-html-bar')
+    expect(bar).not.toBeNull()
+    expect(bar?.textContent).toContain('too large')
+  })
+
+  it('omits the trigger when path is only a display filename (upload tabs)', () => {
+    // Upload tabs feed a bare basename as `path` for format detection; the
+    // server route refuses relative paths, so the menu must not be offered.
+    renderBody('notes.md', 'notes.md', { available: true, contents: '# Hi' })
+    expect(screen.queryByRole('button', { name: 'Open with' })).toBeNull()
   })
 })

@@ -36,7 +36,7 @@ import type { Context } from 'hono'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { access, constants, stat } from 'node:fs/promises'
-import { dirname, isAbsolute } from 'node:path'
+import { dirname, isAbsolute, win32 } from 'node:path'
 import { joinForPlatform } from '../platform-path.js'
 import { pathToFileURL } from 'node:url'
 import { homedir, platform } from 'node:os'
@@ -276,16 +276,20 @@ export async function openCommandsFor(
   } else if (platformName === 'win32') {
     // A file is REVEALED (`/select,`), never launched — `explorer <file>`
     // would execute it, which is the binary-preview file's opposite intent.
+    // Explorer's command-line parser only understands backslashes: a
+    // forward-slash path (resource addresses normalize to `/`) is ignored and
+    // opens a default folder instead, so normalize at this OS boundary.
     if (target === 'finder') {
+      const explorerPath = win32.normalize(path)
       if (pathKind === 'file') {
         return [{
           file: 'explorer',
-          args: [`/select,"${path}"`],
+          args: [`/select,"${explorerPath}"`],
           windowsVerbatimArgs: true,
           exitsByContract: true,
         }]
       }
-      return [{ file: 'explorer', args: [path], exitsByContract: true }]
+      return [{ file: 'explorer', args: [explorerPath], exitsByContract: true }]
     }
     // A first-instance wt.exe IS the terminal window process — not an
     // exit-by-contract opener, despite being the generic terminal launcher.
