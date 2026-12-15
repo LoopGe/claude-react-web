@@ -1,19 +1,23 @@
 /* Turn minimap: the transcript's left-gutter rail and its floating card.
  *
  * The rail is position:absolute inside .chat-messages-stage, NOT inside the
- * Virtuoso scroller (which is overflow:hidden). It centers in the full stage;
+ * Virtuoso scroller (which is overflow:hidden). Its centering box is the full
+ * stage: the header floats over it, so the header band is reserved on BOTH
+ * sides (a one-sided top inset would pull the center down by half the header);
  * the bottom stack (task cards + composer) overlays the reading column, not
- * the left gutter, so it must not shorten the rail's centering box. Markers
- * are horizontal ticks; active/visible states use the same text/border tokens
- * as the transcript so the rail reads as chrome rather than a second
- * scrollbar. The card is portalled to <body> and positioned fixed beside the
- * rail. */
+ * the left gutter, so it must not shorten the box either. Markers are
+ * horizontal ticks; active/visible states use the same text/border tokens as
+ * the transcript so the rail reads as chrome rather than a second scrollbar.
+ * The card is portalled to <body> and positioned fixed beside the rail. */
 
 .turn-minimap {
   position: absolute;
   left: 8px;
+  /* Symmetric insets: reserving the floating header's band on the bottom too
+     keeps the rail's center on the stage center while a tall rail still
+     clears the header. */
   top: calc(var(--chat-header-h, 0px) + 16px);
-  bottom: 16px;
+  bottom: calc(var(--chat-header-h, 0px) + 16px);
   z-index: 3;
   width: 28px;
   display: flex;

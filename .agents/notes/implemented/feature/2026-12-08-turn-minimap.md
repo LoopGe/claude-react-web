@@ -23,9 +23,11 @@ has.
 2. **Geometry stays in `MessageList`; data and page-back live in `Chat`.**
    `TurnMinimap` mounts inside `.chat-messages-stage`, beside the scroller
    wrapper, so its absolute top/bottom span the full stage while the Virtuoso
-   scroller stays `overflow:hidden`. The rail centers in that FULL stage: it
+   scroller stays `overflow:hidden`. The rail centers on that FULL stage: it
    deliberately does not subtract the bottom stack, whose cards and composer
-   sit in the reading column and cannot cover the left-gutter rail.
+   sit in the reading column and cannot cover the left-gutter rail; the
+   floating header band is reserved on BOTH top and bottom so clearing the
+   header does not shift the center down by half its height.
    A context carries the outline rows, the load-through callback and its
    progress; only the minimap consumes it, so jump progress never re-renders
    the row list.
@@ -98,10 +100,12 @@ has.
   `ts`; unloaded turns show no relative time until the server restarts or the
   turn is loaded (loaded rows supply `receivedAt`). No client workaround
   guesses a time.
-- The rail now gets the stage's full height. The old bottom-stack inset raised
-  it even at rest (the composer dock is always in the stack) and further when
-  a task or monitor card opened; that read as "the ticks are not vertically
-  centered".
+- The rail centers on the stage's full height. The old bottom-stack inset
+  raised it even at rest (the composer dock is always in the stack) and
+  further when a task or monitor card opened, and the one-sided top header
+  inset that replaced it still lowered the center by half the floating
+  header. Reserving the header band symmetrically clears the header without
+  moving the center.
 - The minimap adds one scroll/resize/mutation measurement loop, but only
   while it is visible; it renders at most 45 marker spans and never
   subscribes to live-token fields.
