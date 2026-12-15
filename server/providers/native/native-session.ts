@@ -2121,6 +2121,8 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     evidence?: PermissionEvidence,
   ) {
     const readOnlyHint = evidence?.readOnlyHint === true
+    const sandboxBoundary = evidence?.boundary
+    const escalationCapable = sandboxBoundary === 'process' || sandboxBoundary === 'write-fence'
     // An interrupt/destroy can land while the model turn's flush is in flight.
     // Re-check before handing the signal to the broker: its abort listener
     // never fires for an already-aborted signal, so the permission would park
@@ -2138,16 +2140,17 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     // before its own bypass auto-allow).
     const effectiveMode = this.effectivePermissionMode(permissionMode, mcpServer)
     if (effectiveMode === 'bypassPermissions' && !isBypassImmuneInteractiveTool(toolName)) {
-      // The bypass short-circuit must not swallow escalation control fields:
-      // escalation is an Always-ask affordance, never a bypass input.
-      if (hasSandboxEscalationFields(input)) {
+      // The bypass short-circuit must not swallow escalation control fields on
+      // escalation-capable tools: escalation is an Always-ask affordance, never
+      // a bypass input. Same-named inputs on other tools are ordinary input.
+      if (escalationCapable && hasSandboxEscalationFields(input)) {
         return {
           allowed: false,
           input,
           message: 'sandbox_permissions is only available in Always ask mode while the workspace sandbox is active. Remove it for this call.',
         }
       }
-      return { allowed: true, input: withoutSandboxEscalationFields(input) }
+      return { allowed: true, input: escalationCapable ? withoutSandboxEscalationFields(input) : input }
     }
     // Fail closed: without a handler there is nothing to ask.
     if (!this.opts.canUseTool) {
@@ -2190,9 +2193,9 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
           const tool = this.tools.find((candidate) => candidate.name === toolName)
           const refusal = tool ? updatedInputRefusal(tool, updated, 'PermissionRequest') : null
           if (refusal !== null) return { allowed: false, input, message: refusal }
-          return { allowed: true, input: withoutSandboxEscalationFields(updated) }
+          return { allowed: true, input: escalationCapable ? withoutSandboxEscalationFields(updated) : updated }
         }
-        return { allowed: true, input: withoutSandboxEscalationFields(input) }
+        return { allowed: true, input: escalationCapable ? withoutSandboxEscalationFields(input) : input }
       }
       // ask / defer / continue → the normal user prompt below.
     }
@@ -2244,6 +2247,10 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       // gate treats absence as "not proven" (fail-closed).
       ...(readOnlyHint ? { readOnlyHint: true } : {}),
       ...(sandboxFacts ? { sandboxFacts } : {}),
+      // Capability signal for the broker when sandboxFacts is omitted (mode
+      // off): only escalation-capable tools carry control fields, so omit for
+      // `'none'` to keep non-capable inputs ordinary.
+      ...(sandboxBoundary === 'process' || sandboxBoundary === 'write-fence' ? { sandboxBoundary } : {}),
     })) as {
       behavior?: string
       updatedInput?: Record<string, unknown>

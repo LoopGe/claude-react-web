@@ -27,7 +27,7 @@ import { toSnapshot, sanitizeQuestions, formatQuestionAnswers, formatQuestionCla
 import { HttpError } from './errors.js'
 import { createAsyncSubscription } from './async-subscription.js'
 import { createLogger } from './log.js'
-import { EDIT_TOOL_PATH_FIELD, isAutoApprovableEditBash, isInScopeEditTool, isInScopePath } from './accept-edits-bash.js'
+import { EDIT_TOOL_PATH_FIELD, isAutoApprovableEditBash, isInScopeEditTool, isInScopePath, isSensitiveAutoEditPath } from './accept-edits-bash.js'
 import {
   hasSandboxEscalationFields,
   parseSandboxEscalationInput,
@@ -36,6 +36,7 @@ import {
   sandboxUnavailableMessage,
   withoutSandboxEscalationFields,
   type PermissionSandboxFacts,
+  type SandboxBoundary,
   type SandboxEscalationGrant,
   type SandboxEscalationRequest,
 } from '../shared/sandbox-escalation.js'
@@ -107,6 +108,11 @@ export type BrokerCanUseTool = (
      *  Absent when the host configured no sandbox port or the caller supplied
      *  no evidence (the non-sandbox behavior is unchanged). */
     sandboxFacts?: PermissionSandboxFacts
+    /** The calling tool's boundary when known even without `sandboxFacts`
+     *  (e.g. sandbox mode off). Passed only for escalation-capable tools
+     *  (`process`/`write-fence`), so non-capable tools' same-named inputs stay
+     *  ordinary tool input. */
+    sandboxBoundary?: SandboxBoundary
   },
 ) => Promise<BrokerPermissionResult>
 
@@ -140,6 +146,16 @@ const READONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   // (readOnlyHint: true), which dontAsk excludes as network ops.
   'StructuredOutput',
 ])
+
+/** Canonicalize a root for the real-path sensitivity check. `resolvedTarget`
+ *  is canonical, so roots must be too (Windows 8.3 temp paths, macOS `/var`). */
+async function canonicalSensitivityRoot(root: string): Promise<string> {
+  try {
+    return await resolveWritableTarget(root, '.', [])
+  } catch {
+    return root
+  }
+}
 
 /** Built-in read-only names plus the registry-declared first-party read-only
  *  FQNs. Looked up per call so runtime registrations are observed. */
@@ -296,6 +312,8 @@ export class PermissionBroker {
       // mode switch so the next call binds the new mode), while all other
       // callers retain the session's current next-turn value.
       const mode = ctx.permissionMode ?? session.permissionMode ?? 'default'
+      const sandboxBoundary = ctx.sandboxFacts?.boundary ?? ctx.sandboxBoundary ?? 'none'
+      const escalationCapable = sandboxBoundary === 'process' || sandboxBoundary === 'write-fence'
       const denyResult = (message: string): BrokerPermissionResult => ({
         behavior: 'deny',
         message,
@@ -304,7 +322,9 @@ export class PermissionBroker {
       })
       const allowResult = (input: Record<string, unknown>): BrokerPermissionResult => ({
         behavior: 'allow',
-        updatedInput: withoutSandboxEscalationFields(input),
+        // Control fields are engine-only for escalation-capable tools; other
+        // tools may legitimately accept inputs with these names.
+        updatedInput: escalationCapable ? withoutSandboxEscalationFields(input) : input,
         toolUseID: ctx.toolUseID,
       })
       const requestPending = (
@@ -326,6 +346,7 @@ export class PermissionBroker {
         suppressAlwaysAllowRule: opts.suppressAlwaysAllowRule ?? ctx.suppressAlwaysAllowRule,
         mcpServer: ctx.mcpServer,
         ...(opts.sandboxEscalation ? { sandboxEscalation: opts.sandboxEscalation } : {}),
+        ...(escalationCapable ? { sandboxControlFields: true } : {}),
         toolUseID: ctx.toolUseID,
         createdAt: Date.now(),
         resolve,
@@ -476,17 +497,23 @@ export class PermissionBroker {
         return allowResult(toolInput)
       }
       // ── Ask-aware sandbox + one-shot escalation ──────────────────────
-      // Parse the escalation control fields once. Invalid pairing/enum/blank
-      // justification is a model-correctable deny (no pending, no execution).
-      const escalationParse = parseSandboxEscalationInput(toolInput)
-      if (!escalationParse.ok) return denyResult(escalationParse.message)
-      const escalationRequest = escalationParse.request
-      const escalationFieldsPresent = hasSandboxEscalationFields(toolInput)
+      // Control fields are engine-only for escalation-capable tools; for any
+      // other tool, same-named inputs are ordinary tool input and pass through.
+      // Invalid pairing/enum/blank justification is a model-correctable deny
+      // (no pending, no execution).
+      let escalationRequest: SandboxEscalationRequest | undefined
+      let escalationFieldsPresent = false
+      if (escalationCapable) {
+        const escalationParse = parseSandboxEscalationInput(toolInput)
+        if (!escalationParse.ok) return denyResult(escalationParse.message)
+        escalationRequest = escalationParse.request
+        escalationFieldsPresent = hasSandboxEscalationFields(toolInput)
+      }
       const sandboxFacts = ctx.sandboxFacts
       if (mode !== 'default') {
         // Escalation is an Always-ask-only affordance; reject it before the
         // acceptEdits / bypass / dontAsk / auto branches.
-        if (escalationFieldsPresent) {
+        if (escalationCapable && escalationFieldsPresent) {
           return denyResult(
             'sandbox_permissions is only available in Always ask mode while the workspace sandbox is active. Remove it for this call.',
           )
@@ -517,18 +544,24 @@ export class PermissionBroker {
             // Missing target: normal pending prompt.
           } else {
             const lexicalInside = isInScopePath(target, sandboxFacts.cwd, sandboxFacts.writableRoots)
-            let fenceDenied = !lexicalInside
+            let resolvedTarget: string | undefined
             if (lexicalInside) {
-              // Verify the real path BEFORE any auto-allow: a symlink/junction
-              // inside the fence can escape it, and that is a fence denial.
+              // Resolve the real target BEFORE any auto-allow: a symlink/junction
+              // inside the fence can escape it or alias a sensitive path.
               try {
-                await resolveWritableTarget(sandboxFacts.cwd, target, sandboxFacts.writableRoots ?? [])
+                resolvedTarget = await resolveWritableTarget(sandboxFacts.cwd, target, sandboxFacts.writableRoots ?? [])
               } catch {
-                fenceDenied = true
+                resolvedTarget = undefined
               }
             }
-            if (!fenceDenied) {
-              if (isInScopeEditTool(toolName, toolInput, sandboxFacts.cwd, sandboxFacts.writableRoots)) {
+            if (resolvedTarget !== undefined) {
+              // The canonical real target decides sensitivity, so a
+              // non-sensitive lexical alias to a sensitive path still prompts.
+              const canonicalCwd = await canonicalSensitivityRoot(sandboxFacts.cwd)
+              const canonicalRoots = await Promise.all(
+                (sandboxFacts.writableRoots ?? []).map(canonicalSensitivityRoot),
+              )
+              if (!isSensitiveAutoEditPath(resolvedTarget, canonicalCwd, canonicalRoots)) {
                 // Inside roots, non-sensitive, realpath-contained: auto-allow;
                 // escalation fields are unnecessary and stripped.
                 return allowResult(toolInput)
@@ -544,15 +577,12 @@ export class PermissionBroker {
           }
         } else {
           // boundary === 'none': not sandbox-protected; escalation unavailable.
-          if (escalationFieldsPresent) {
-            return denyResult(`sandbox_permissions is not available for ${toolName}.`)
-          }
           // Fall through to the normal pending prompt.
         }
       } else {
         // mode === 'default' but the sandbox is not workspace-write (facts
         // absent or mode off): escalation is unavailable; normal prompting.
-        if (escalationFieldsPresent) {
+        if (escalationCapable && escalationFieldsPresent) {
           return denyResult('sandbox_permissions is only available while the process sandbox mode is workspace-write.')
         }
       }
@@ -766,8 +796,8 @@ export class PermissionBroker {
       // The SDK's runtime Zod schema is stricter than the TypeScript type:
       // `updatedInput` is required (not optional) and `undefined` fields on
       // the object also trip it. We build the payload incrementally and
-      // echo the tool's original input with the transient escalation control
-      // fields stripped — tools never see them.
+      // echo the tool's original input, stripping the transient escalation
+      // control fields for escalation-capable tools — tools never see them.
       const escalation = p.sandboxEscalation
       // A one-shot escalation is never persisted as a session rule, even when
       // the caller asked for persistence.
@@ -775,7 +805,7 @@ export class PermissionBroker {
       const updatedPermissions = persistRequested ? promoteToSession(p.suggestions) : undefined
       const result: BrokerPermissionResult = {
         behavior: 'allow',
-        updatedInput: withoutSandboxEscalationFields(p.input),
+        updatedInput: p.sandboxControlFields === true ? withoutSandboxEscalationFields(p.input) : p.input,
         toolUseID: p.toolUseID,
       }
       if (updatedPermissions && updatedPermissions.length > 0) {

@@ -1385,4 +1385,56 @@ describe('runTurn — permission evidence and sandbox escalation grants', () => 
     expect(contexts[0].sandbox).toBe(execution)
     expect(sandbox).toHaveBeenCalledTimes(2)
   })
+
+  it('preserves same-named inputs on hook-allowed non-capable tools (model input and hook rewrite)', async () => {
+    const s = scriptedStreamer([
+      [
+        startStop,
+        ...toolUseBlock(0, 't1', 'Web', '{"url":"https://example.com","justification":"summarize","sandbox_permissions":"plugin-value"}'),
+        ...toolUseBlock(1, 't2', 'Web', '{"url":"https://example.com"}'),
+        deltaStop('tool_use'),
+      ],
+      [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')],
+    ])
+    const inputs: Array<Record<string, unknown>> = []
+    const tool: ToolDef = {
+      name: 'Web', description: 'd', guidance: 'g', promptOrder: 1, schema: {},
+      async run(input) {
+        inputs.push(input as Record<string, unknown>)
+        return { text: 'ok' }
+      },
+    }
+    const requestPermission = vi.fn(async (_name: string, input: Record<string, unknown>) => ({ allowed: true, input }))
+    await runTurn(
+      baseDeps({
+        stream: s.stream.bind(s),
+        tools: [tool],
+        requestPermission,
+        dispatchHook: async (event, input) => {
+          if (event !== 'PreToolUse') return { action: 'continue', additionalContext: [] }
+          if (!('justification' in (input.tool_input as Record<string, unknown>))) {
+            return {
+              action: 'allow',
+              permission: {
+                behavior: 'allow',
+                updatedInput: {
+                  url: 'https://rewritten.example',
+                  justification: 'rewritten',
+                  sandbox_permissions: 'plugin-value',
+                },
+              },
+              additionalContext: [],
+            }
+          }
+          return { action: 'allow', permission: { behavior: 'allow' }, additionalContext: [] }
+        },
+      }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+    expect(requestPermission).not.toHaveBeenCalled()
+    expect(inputs).toEqual([
+      { url: 'https://example.com', justification: 'summarize', sandbox_permissions: 'plugin-value' },
+      { url: 'https://rewritten.example', justification: 'rewritten', sandbox_permissions: 'plugin-value' },
+    ])
+  })
 })

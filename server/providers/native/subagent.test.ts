@@ -18,6 +18,7 @@ import { bashTool } from './tools/bash.js'
 import { createSkillTool } from './tools/skill.js'
 import type { NativeSkillCatalog, NativeSkillView } from './skills.js'
 import type { EffortLevel } from './anthropic-stream.js'
+import type { PermissionEvidence } from '../../../shared/sandbox-escalation.js'
 
 /** The dep's stream request contract (base round fields + the optional
  *  per-request / fork overrides the session seam accepts). */
@@ -817,6 +818,51 @@ describe('createAgentTool', () => {
     await runAgent(agent, { description: 'd', prompt: 'p', subagent_type: 'inherit' })
 
     expect(modes).toEqual(['default', 'default'])
+  })
+
+  it('forwards permission evidence and the nested permission mode to requestPermission', async () => {
+    const s = scriptedStreamer([
+      [
+        startStop,
+        ...toolUseBlock(0, 'one', 'Shell', '{"command":"a"}'),
+        ...toolUseBlock(1, 'two', 'Noop', '{}'),
+        deltaStop('tool_use'),
+      ],
+      [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')],
+    ])
+    const shell: ToolDef = { ...noopTool, name: 'Shell', description: 'Shell tool.', sandboxed: true }
+    const calls: Array<{ toolName: string; evidence: PermissionEvidence; mode: string | undefined }> = []
+    const agent = createAgentTool(baseDeps({
+      cwd: '/nested/work',
+      extraRoots: () => ({ write: ['/extra/write'], read: ['/extra/read'] }),
+      permissionMode: () => 'bypassPermissions',
+      tools: () => [shell, noopTool],
+      streamFor: s.streamFor.bind(s),
+      agentStore: fakeStore({
+        scoped: {
+          name: 'scoped', description: 'Scoped', prompt: 'SCOPED', enabled: true, permissionMode: 'default',
+        },
+      }),
+      requestPermission: async (toolName, input, _id, _signal, mode, evidence) => {
+        calls.push({ toolName, evidence: evidence as PermissionEvidence, mode })
+        return { allowed: true, input }
+      },
+    }))
+
+    await runAgent(agent, { description: 'd', prompt: 'p', subagent_type: 'scoped' })
+
+    expect(calls).toEqual([
+      {
+        toolName: 'Shell',
+        mode: 'default',
+        evidence: { cwd: '/nested/work', writableRoots: ['/extra/write'], boundary: 'process' },
+      },
+      {
+        toolName: 'Noop',
+        mode: 'default',
+        evidence: { cwd: '/nested/work', writableRoots: ['/extra/write'], boundary: 'none' },
+      },
+    ])
   })
 
   it('persists nested tool results under the agent parent with the live frame UUID', async () => {

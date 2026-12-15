@@ -1969,15 +1969,12 @@ describe('Ask-aware sandbox', () => {
       for (const sandboxFacts of [unavailable, undefined]) {
         const session = makeFakeSession({ permissionMode: 'default', cwd: '/work' })
         const canUseTool = broker.buildCanUseTool(session, vi.fn())
-        const result = await canUseTool(
-          'Read',
-          { file_path: 'a.txt', ...escalationInput },
-          ctx('tu-ro', sandboxFacts),
-        )
+        const input = { file_path: 'a.txt', ...escalationInput }
+        const result = await canUseTool('Read', input, ctx('tu-ro', sandboxFacts))
         expect(result).toMatchObject({ behavior: 'allow' })
-        // The read-only fast path never grants escalation and strips the
-        // control fields before the tool sees them.
-        expect((result as { updatedInput?: Record<string, unknown> }).updatedInput).toEqual({ file_path: 'a.txt' })
+        // Read is not escalation-capable, so same-named inputs are ordinary
+        // input and pass through untouched (no escalation grant either).
+        expect((result as { updatedInput?: Record<string, unknown> }).updatedInput).toEqual(input)
         expect(session.pending.size).toBe(0)
       }
     })
@@ -2040,6 +2037,47 @@ describe('Ask-aware sandbox', () => {
       expect(allow.sandboxEscalation).toBeUndefined()
       expect(allow.updatedInput).not.toHaveProperty('sandbox_permissions')
       expect(allow.updatedInput).not.toHaveProperty('justification')
+    })
+
+    it('prompts for a non-sensitive lexical alias to a sensitive real path', async (testCtx) => {
+      const { cwd } = await sandboxLayout()
+      await mkdir(join(cwd, '.git'))
+      await writeFile(join(cwd, '.git', 'config'), '[core]\n')
+      const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+      try {
+        await symlink(join(cwd, '.git'), join(cwd, 'notes'), linkType)
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code
+        if (code === 'EPERM' || code === 'EACCES' || code === 'ENOTSUP') {
+          testCtx.skip()
+          return
+        }
+        throw err
+      }
+      const cases = [
+        ['Write', { content: 'x' }],
+        ['Edit', { old_string: 'a', new_string: 'b' }],
+      ] as const
+      for (const [toolName, extra] of cases) {
+        const session = makeFakeSession({ permissionMode: 'default', cwd })
+        const canUseTool = broker.buildCanUseTool(session, vi.fn())
+        const fenceFacts = facts({ boundary: 'write-fence', cwd })
+        const target = join(cwd, 'notes', 'config')
+        const input = { file_path: target, ...extra, ...escalationInput }
+        const pendingPromise = canUseTool(toolName, input, ctx(`tu-fence-alias-${toolName}`, fenceFacts))
+        await vi.waitFor(() => expect(session.pending.size, toolName).toBe(1))
+        const snapshot = broker.listPending(session)[0]
+        expect(snapshot, toolName).toMatchObject({ kind: 'permission', toolName, input })
+        expect(snapshot, toolName).not.toHaveProperty('sandboxEscalation')
+
+        const pending = Array.from(session.pending.values())[0]
+        broker.decide(session, pending.id, { behavior: 'allow' })
+        const result = await pendingPromise
+        expect(result, toolName).toMatchObject({ behavior: 'allow', toolUseID: `tu-fence-alias-${toolName}` })
+        const allow = result as { sandboxEscalation?: unknown; updatedInput?: Record<string, unknown> }
+        expect(allow.sandboxEscalation, toolName).toBeUndefined()
+        expect(allow.updatedInput, toolName).toEqual({ file_path: target, ...extra })
+      }
     })
 
     it('denies out-of-workspace writes with the sandbox marker and escalation hint', async () => {
@@ -2204,36 +2242,62 @@ describe('Ask-aware sandbox', () => {
   })
 
   describe('boundary none and non-workspace-write behavior', () => {
-    it('prompts normally for boundary none and denies escalation fields', async () => {
-      const session = makeFakeSession({ permissionMode: 'default', cwd: '/work' })
-      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+    it('passes same-named inputs through untouched on a boundary-none tool across modes', async () => {
       const noneFacts = facts({ boundary: 'none' })
-      const plainPromise = canUseTool('WebFetch', { url: 'https://example.com' }, ctx('tu-none', noneFacts))
-      await vi.waitFor(() => expect(session.pending.size).toBe(1))
-      const pending = Array.from(session.pending.values())[0]
-      broker.decide(session, pending.id, { behavior: 'deny' })
-      expect((await plainPromise).behavior).toBe('deny')
-
-      const escalated = await canUseTool(
+      const ordinaryInputs = [
+        { url: 'https://example.com', justification: 'summarize this page' },
+        { url: 'https://example.com', ...escalationInput },
+      ]
+      // default / acceptEdits: normal pending; approving preserves the input.
+      for (const mode of ['default', 'acceptEdits'] as const) {
+        for (const input of ordinaryInputs) {
+          const session = makeFakeSession({ permissionMode: mode, cwd: '/work' })
+          const canUseTool = broker.buildCanUseTool(session, vi.fn())
+          const pendingPromise = canUseTool('WebFetch', input, ctx(`tu-none-${mode}`, noneFacts))
+          await vi.waitFor(() => expect(session.pending.size, mode).toBe(1))
+          const snapshot = broker.listPending(session)[0]
+          expect(snapshot, mode).toMatchObject({ kind: 'permission', toolName: 'WebFetch', input })
+          const pending = Array.from(session.pending.values())[0]
+          broker.decide(session, pending.id, { behavior: 'allow' })
+          expect(await pendingPromise, mode).toMatchObject({
+            behavior: 'allow',
+            updatedInput: input,
+            toolUseID: `tu-none-${mode}`,
+          })
+          expect(session.pending.size, mode).toBe(0)
+        }
+      }
+      // auto / bypassPermissions auto-allow without stripping or denying.
+      for (const mode of ['auto', 'bypassPermissions'] as const) {
+        const session = makeFakeSession({ permissionMode: mode, cwd: '/work' })
+        const canUseTool = broker.buildCanUseTool(session, vi.fn())
+        const input = { url: 'https://example.com', ...escalationInput }
+        const result = await canUseTool('WebFetch', input, ctx(`tu-none-${mode}`, noneFacts))
+        expect(result, mode).toMatchObject({ behavior: 'allow', updatedInput: input })
+        expect(session.pending.size, mode).toBe(0)
+      }
+      // dontAsk still denies non-read-only tools (unchanged).
+      const dontAsk = makeFakeSession({ permissionMode: 'dontAsk', cwd: '/work' })
+      const dontAskCanUseTool = broker.buildCanUseTool(dontAsk, vi.fn())
+      const denied = await dontAskCanUseTool(
         'WebFetch',
         { url: 'https://example.com', ...escalationInput },
-        ctx('tu-none-esc', noneFacts),
+        ctx('tu-none-dontask', noneFacts),
       )
-      expect(escalated.behavior).toBe('deny')
-      expect((escalated as { message?: string }).message).toBe(
-        'sandbox_permissions is not available for WebFetch.',
-      )
-      expect(session.pending.size).toBe(0)
+      expect(denied.behavior).toBe('deny')
     })
 
-    it('denies escalation fields when the sandbox mode is off or facts are absent, keeping old prompting', async () => {
+    it('denies escalation fields on a capable tool when the sandbox mode is off or facts are absent, keeping old prompting', async () => {
       for (const sandboxFacts of [undefined, facts({ mode: 'off' })]) {
         const session = makeFakeSession({ permissionMode: 'default', cwd: '/work' })
         const canUseTool = broker.buildCanUseTool(session, vi.fn())
+        // The host passes sandboxBoundary for capable tools even when facts
+        // are omitted (mode off).
+        const extra = sandboxFacts ? {} : { sandboxBoundary: 'process' }
         const escalated = await canUseTool(
           'Bash',
           { command: 'ls', ...escalationInput },
-          ctx('tu-off-esc', sandboxFacts),
+          ctx('tu-off-esc', sandboxFacts, extra),
         )
         expect(escalated.behavior).toBe('deny')
         expect((escalated as { message?: string }).message).toBe(
@@ -2241,7 +2305,7 @@ describe('Ask-aware sandbox', () => {
         )
         expect(session.pending.size).toBe(0)
 
-        void canUseTool('Bash', { command: 'ls' }, ctx('tu-off-plain', sandboxFacts))
+        void canUseTool('Bash', { command: 'ls' }, ctx('tu-off-plain', sandboxFacts, extra))
         await vi.waitFor(() => expect(session.pending.size).toBe(1))
         const pending = Array.from(session.pending.values())[0]
         broker.decide(session, pending.id, { behavior: 'deny' })

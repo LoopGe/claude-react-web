@@ -204,6 +204,10 @@ export type PendingPermission = PermissionRequestSnapshot & {
   resolve: (r: PermissionResult) => void
   signal: AbortSignal
   abortHandler: () => void
+  /** Server-only: the pending's tool is escalation-capable, so
+   *  `sandbox_permissions`/`justification` are engine control fields to strip
+   *  on allow. Never serialized into the snapshot. */
+  sandboxControlFields?: boolean
 }
 
 /** Internal server-side state per pending MCP elicitation. Carries the SDK

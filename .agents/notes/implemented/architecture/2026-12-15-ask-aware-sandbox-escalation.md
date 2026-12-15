@@ -24,7 +24,10 @@ operations had no equivalent.
   (input sanitized) when an enforcing backend is available; file mutations whose
   boundary is `write-fence` (`Write`/`Edit`/`NotebookEdit`) auto-allow
   non-sensitive targets inside the live cwd/additional writable roots after the
-  F1 realpath check, while sensitive paths still take the normal prompt. An
+  F1 realpath check. Sensitivity is decided on the canonical real target
+  returned by that check, so a non-sensitive lexical alias (symlink/junction,
+  e.g. `notes/config` → `.git/config`) to a sensitive path still takes the
+  normal prompt. An
   out-of-fence file mutation is denied with the sandbox marker plus a one-shot
   escalation hint instead of a prompt. Calls with boundary `none` keep the
   normal prompt.
@@ -35,10 +38,13 @@ operations had no equivalent.
   separation of sandbox policy from approval policy; `danger-full-access` is an
   escalation-only target,
   not a configurable `SandboxMode` (`config.sandbox.mode` stays
-  `off | workspace-write`). The broker parses and validates the pairing once
-  (`shared/sandbox-escalation.ts`), rejects malformed fields as a
-  model-correctable deny without a pending, and strips both fields from every
-  allow path so tools never read them.
+  `off | workspace-write`). These fields are engine control fields only for
+  escalation-capable tools (boundary `process` or `write-fence`, conveyed to
+  the broker as `sandboxBoundary`): for them the broker parses and validates
+  the pairing once (`shared/sandbox-escalation.ts`), rejects malformed fields
+  as a model-correctable deny without a pending, and strips both fields from
+  every allow path. On other tools (boundary `none`) same-named inputs are
+  ordinary tool input and pass through untouched.
 - **One-shot, broker-approved escalation.** A valid escalation creates a normal
   permission pending carrying `sandboxEscalation: { requestedMode, justification }`
   and `suppressAlwaysAllowRule: true`. The dialog shows the reason and a
@@ -69,15 +75,18 @@ operations had no equivalent.
   request still opens a broker-approved one-shot pending.
 - **Relationship to the read-only fast path.** The Always-ask read-only
   allowlist stays first and unchanged and never depends on sandbox facts. A
-  read-only tool carrying escalation fields still auto-allows with the fields
-  stripped and receives no grant, because reads are not approval gates and
-  cannot be escalated.
+  read-only tool is not escalation-capable (boundary `none`), so same-named
+  inputs are ordinary input and pass through untouched, and it receives no
+  grant, because reads are not approval gates and cannot be escalated.
 - **Non-Ask modes unchanged.** `auto`, `acceptEdits`, `bypassPermissions`,
-  `dontAsk` and `sandbox.mode = off` keep their previous behavior; any
-  escalation fields presented there are denied before their auto-allow
-  branches (the bypass early-return path in `native-session.ts` strips blank
-  fields and rejects meaningful ones), so the old "denied command must not be
-  retried unconfined" rule remains true for those modes.
+  `dontAsk` and `sandbox.mode = off` keep their previous behavior. On
+  escalation-capable tools, meaningful escalation fields presented there are
+  denied before their auto-allow branches (the bypass early-return path in
+  `native-session.ts` rejects meaningful fields and strips blank ones on
+  capable tools), while early allow paths (the memory-root exemption and hook
+  allows) strip control fields without granting escalation; same-named inputs
+  on non-capable tools pass through untouched. The old "denied command must not
+  be retried unconfined" rule remains true for those modes.
 
 ## Alternatives considered
 

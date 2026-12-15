@@ -28,7 +28,7 @@ import type { FrameContext } from './vocabulary/frame-context.js'
 import type { NativeTaskManager } from './task-manager.js'
 import type { ToolDef, ToolOutcome } from './tools/types.js'
 import type { NativeSandboxExecution } from './sandbox-types.js'
-import { withoutSandboxEscalationFields, type PermissionEvidence, type SandboxEscalationGrant } from '../../../shared/sandbox-escalation.js'
+import { withoutSandboxEscalationFields, type PermissionEvidence, type SandboxBoundary, type SandboxEscalationGrant } from '../../../shared/sandbox-escalation.js'
 import type { HookDecision, HookEvent } from './hooks/types.js'
 import type { HookDispatchContext } from './hooks/engine.js'
 import { isPlainObject } from '../../../shared/type-guards.js'
@@ -503,6 +503,9 @@ export async function runTurn(
         results.push({ callId: call.id, content: [{ type: 'text', text: `unknown tool: ${call.name}` }], isError: true })
         continue
       }
+      // The tool's sandbox boundary: shared by the PreToolUse hook-allow
+      // control-field handling and the permission evidence below.
+      const boundary: SandboxBoundary = tool.sandboxed ? 'process' : tool.sandboxEscalation === 'operation' ? 'write-fence' : 'none'
       // PreToolUse hook seam (RS §5): dispatch BEFORE the permission request.
       // allow/deny short-circuit canUseTool; ask/defer/no-decision enter the
       // normal permission flow. A denied/blocked tool is never run.
@@ -549,14 +552,15 @@ export async function runTurn(
       let sandboxEscalation: SandboxEscalationGrant | undefined
       if (hookAllow) {
         // Hook allow never grants escalation; control fields must not reach
-        // the tool.
-        toolInput = withoutSandboxEscalationFields(effectiveInput)
+        // an escalation-capable tool. Other tools' same-named inputs are
+        // ordinary input and pass through.
+        toolInput = boundary !== 'none' ? withoutSandboxEscalationFields(effectiveInput) : effectiveInput
       } else {
         const evidence: PermissionEvidence = {
           ...(tool.readOnlyHint === true ? { readOnlyHint: true } : {}),
           cwd: liveCwd(deps),
           writableRoots: deps.extraRoots?.()?.write,
-          boundary: tool.sandboxed ? 'process' : tool.sandboxEscalation === 'operation' ? 'write-fence' : 'none',
+          boundary,
         }
         const decision = await deps.requestPermission(call.name, effectiveInput, call.id, signal, evidence)
         if (!decision.allowed) {

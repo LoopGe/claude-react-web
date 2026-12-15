@@ -60,7 +60,8 @@ import { disableLogRing, enableLogRing, readLogRing } from '../../log.js'
 import { AnthropicModelDiscovery } from './model-discovery.js'
 import { NativeModelContextResolver, type NativeModelContext, type NativeModelRoute } from './model-context.js'
 import { HttpError } from '../../errors.js'
-import { QUESTION_RESULT } from '../../permission-broker.js'
+import { PermissionBroker, QUESTION_RESULT } from '../../permission-broker.js'
+import type { Session } from '../../session-types.js'
 import type { NativeTaskManager } from './task-manager.js'
 import type { ToolDef, ToolOutcome } from './tools/types.js'
 import { UploadStore } from '../../upload-store.js'
@@ -11757,6 +11758,18 @@ describe('native session sandbox seam', () => {
     }
   }
 
+  /** The slice of Session PermissionBroker.buildCanUseTool touches, for
+   *  integration tests wiring the real native session to the real broker. */
+  function minimalBrokerSession(id: string, cwd: string, permissionMode = 'default'): Session {
+    return {
+      id,
+      cwd,
+      permissionMode,
+      pending: new Map(),
+      permissionSubscribers: new Map(),
+    } as unknown as Session
+  }
+
   it('resolves a policy per Bash call and runs the confined argv', async () => {
     const dir = await tempDir('native-sandbox-seam-')
     const inputs: Array<{ sessionId: string; cwd: string; writableRoots?: readonly string[] }> = []
@@ -12084,6 +12097,7 @@ describe('native session sandbox seam', () => {
           toolUseId: string,
           signal: AbortSignal,
           permissionMode: string,
+          evidence?: { cwd: string; boundary: 'process' | 'write-fence' | 'none' },
         ) => Promise<{
           allowed: boolean
           input: Record<string, unknown>
@@ -12093,10 +12107,21 @@ describe('native session sandbox seam', () => {
       const decision = await core.decidePermission(
         'Bash', { command: 'ls', justification: '   ' }, 'tu-bypass-blank',
         new AbortController().signal, 'bypassPermissions',
+        { cwd: dir, boundary: 'process' },
       )
       expect(decision.allowed).toBe(true)
       expect(decision.input).toEqual({ command: 'ls' })
       expect(decision.sandboxEscalation).toBeUndefined()
+
+      // A non-capable tool's same-named inputs are ordinary input, not control
+      // fields: bypass leaves them untouched.
+      const nonCapable = await core.decidePermission(
+        'WebFetch', { url: 'https://example.com', justification: 'summarize' }, 'tu-bypass-noncapable',
+        new AbortController().signal, 'bypassPermissions',
+        { cwd: dir, boundary: 'none' },
+      )
+      expect(nonCapable.allowed).toBe(true)
+      expect(nonCapable.input).toEqual({ url: 'https://example.com', justification: 'summarize' })
     } finally {
       await session.destroy()
     }
@@ -12118,6 +12143,7 @@ describe('native session sandbox seam', () => {
           toolUseId: string,
           signal: AbortSignal,
           permissionMode: string,
+          evidence?: { cwd: string; boundary: 'process' | 'write-fence' | 'none' },
         ) => Promise<{
           allowed: boolean
           input: Record<string, unknown>
@@ -12125,11 +12151,12 @@ describe('native session sandbox seam', () => {
         }>
       }
       const fields = { sandbox_permissions: 'danger-full-access', justification: 'why' }
+      const proof = { cwd: dir, boundary: 'process' as const }
       core.dispatchHook = async () => ({
         action: 'allow', permission: { behavior: 'allow' }, additionalContext: [],
       })
       const plain = await core.decidePermission(
-        'Bash', { command: 'ls', ...fields }, 'tu-plain', new AbortController().signal, 'default',
+        'Bash', { command: 'ls', ...fields }, 'tu-plain', new AbortController().signal, 'default', proof,
       )
       expect(plain.allowed).toBe(true)
       expect(plain.input).toEqual({ command: 'ls' })
@@ -12141,11 +12168,25 @@ describe('native session sandbox seam', () => {
         additionalContext: [],
       })
       const rewritten = await core.decidePermission(
-        'Bash', { command: 'ls' }, 'tu-rewrite', new AbortController().signal, 'default',
+        'Bash', { command: 'ls' }, 'tu-rewrite', new AbortController().signal, 'default', proof,
       )
       expect(rewritten.allowed).toBe(true)
       expect(rewritten.input).toEqual({ command: 'echo hi' })
       expect(rewritten.sandboxEscalation).toBeUndefined()
+
+      // Non-capable tool: a legitimate justification survives hook allow.
+      core.dispatchHook = async () => ({
+        action: 'allow', permission: { behavior: 'allow' }, additionalContext: [],
+      })
+      const nonCapable = await core.decidePermission(
+        'WebFetch',
+        { url: 'https://example.com', justification: 'summarize' },
+        'tu-noncapable', new AbortController().signal, 'default',
+        { cwd: dir, boundary: 'none' },
+      )
+      expect(nonCapable.allowed).toBe(true)
+      expect(nonCapable.input).toEqual({ url: 'https://example.com', justification: 'summarize' })
+      expect(nonCapable.sandboxEscalation).toBeUndefined()
     } finally {
       await session.destroy()
     }
@@ -12212,6 +12253,169 @@ describe('native session sandbox seam', () => {
       expect(serialized).toContain('needs explicit approval')
       expect(existsSync(join(dir, 'denied-marker.txt'))).toBe(false)
       expect(serialized).toContain('ran-after-allow\\n[exit code: 0]')
+    } finally {
+      await session.destroy()
+    }
+  }, 30_000)
+
+  it('the real broker auto-allows an Ask workspace-write shell call and confines it without a pending', async () => {
+    const dir = await tempDir('native-broker-seam-')
+    let executionCalls = 0
+    let confineCalls = 0
+    const sandbox = fakePort({
+      executionFor: (input) => {
+        executionCalls++
+        return {
+          mode: 'workspace-write',
+          workspaceRoot: input.cwd,
+          writableRoots: input.writableRoots ?? [],
+          confine: async (argv) => {
+            confineCalls++
+            return { argv: [...argv], env: process.env, enforcement: 'full' }
+          },
+        }
+      },
+    })
+    const broker = new PermissionBroker(() => undefined)
+    const brokerSession = minimalBrokerSession('real-broker-seam', dir)
+    const brokerCanUseTool = broker.buildCanUseTool(brokerSession, vi.fn())
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, sandbox }) })
+    const requests: CapturedRequest[] = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer([
+      sandboxShellTurn('broker-auto', 'confined-through-broker'),
+      textTurn('done'),
+    ], requests)
+    const session = provider.createSession({
+      id: 'real-broker-seam', cwd: dir, permissionMode: 'default',
+      canUseTool: async (...args: unknown[]) => brokerCanUseTool(
+        args[0] as string,
+        args[1] as Record<string, unknown>,
+        args[2] as Parameters<typeof brokerCanUseTool>[2],
+      ),
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('run') as never)
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
+      expect(brokerSession.pending.size).toBe(0)
+      expect(executionCalls).toBe(1)
+      expect(confineCalls).toBe(1)
+      expect(JSON.stringify(frames)).toContain('confined-through-broker')
+    } finally {
+      await session.destroy()
+    }
+  }, 20_000)
+
+  it('the real broker fails closed when the process backend is unavailable (no pending, no execution)', async () => {
+    const dir = await tempDir('native-broker-unavailable-')
+    let executionCalls = 0
+    const sandbox = fakePort({
+      status: () => ({
+        mode: 'workspace-write' as const,
+        backend: null,
+        unavailableReason: 'no sandbox backend is available on this host',
+      }),
+      executionFor: () => {
+        executionCalls++
+        throw new Error('executionFor must not be called')
+      },
+    })
+    const broker = new PermissionBroker(() => undefined)
+    const brokerSession = minimalBrokerSession('real-broker-unavailable', dir)
+    const brokerCanUseTool = broker.buildCanUseTool(brokerSession, vi.fn())
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, sandbox }) })
+    const requests: CapturedRequest[] = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer([
+      sandboxShellTurn('broker-unavailable', 'must-not-run'),
+      textTurn('done'),
+    ], requests)
+    const session = provider.createSession({
+      id: 'real-broker-unavailable', cwd: dir, permissionMode: 'default',
+      canUseTool: async (...args: unknown[]) => brokerCanUseTool(
+        args[0] as string,
+        args[1] as Record<string, unknown>,
+        args[2] as Parameters<typeof brokerCanUseTool>[2],
+      ),
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('run') as never)
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
+      expect(brokerSession.pending.size).toBe(0)
+      expect(executionCalls).toBe(0)
+      expect(JSON.stringify(frames)).toContain('SANDBOX_UNAVAILABLE')
+    } finally {
+      await session.destroy()
+    }
+  }, 20_000)
+
+  it('the real broker prompts for a nested default profile under a bypass parent and the allow claims no sandbox confinement', async () => {
+    const dir = await tempDir('native-broker-nested-bypass-')
+    let executionCalls = 0
+    let confineCalls = 0
+    const sandbox = fakePort({
+      executionFor: (input) => {
+        executionCalls++
+        return {
+          mode: 'workspace-write',
+          workspaceRoot: input.cwd,
+          writableRoots: input.writableRoots ?? [],
+          confine: async (argv) => {
+            confineCalls++
+            return { argv: [...argv], env: process.env, enforcement: 'full' }
+          },
+        }
+      },
+    })
+    const broker = new PermissionBroker(() => undefined)
+    const brokerSession = minimalBrokerSession('real-broker-nested-bypass', dir, 'bypassPermissions')
+    const brokerCanUseTool = broker.buildCanUseTool(brokerSession, vi.fn())
+    const brokerResults: Array<Record<string, unknown>> = []
+    const provider = new NativeProvider({
+      stateDir: dir,
+      agentStore: agentStoreOf({ reviewer: agentDefinition({ permissionMode: 'default' }) }),
+      ports: makeNativePorts({ stateDir: dir, sandbox }),
+    })
+    const requests: CapturedRequest[] = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer([
+      agentTurn('agent-1', { description: 'delegate', prompt: 'run nested', subagent_type: 'reviewer' }),
+      sandboxShellTurn('nested-broker-allow', 'ran-after-broker-allow'),
+      textTurn('nested report'),
+      textTurn('parent done'),
+    ], requests)
+    const session = provider.createSession({
+      id: 'real-broker-nested-bypass', cwd: dir, permissionMode: 'bypassPermissions',
+      canUseTool: async (...args: unknown[]) => {
+        const result = await brokerCanUseTool(
+          args[0] as string,
+          args[1] as Record<string, unknown>,
+          args[2] as Parameters<typeof brokerCanUseTool>[2],
+        )
+        brokerResults.push(result as unknown as Record<string, unknown>)
+        return result
+      },
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('run nested') as never)
+      await vi.waitFor(() => expect(brokerSession.pending.size).toBe(1), { timeout: 15000 })
+      const snapshot = broker.listPending(brokerSession)[0]
+      expect(snapshot).toMatchObject({ kind: 'permission' })
+      expect(snapshot).not.toHaveProperty('sandboxEscalation')
+      expect(brokerResults).toHaveLength(0)
+      const pending = Array.from(brokerSession.pending.values())[0]
+      broker.decide(brokerSession, pending.id, { behavior: 'allow' })
+
+      await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 20000 })
+      expect(brokerResults).toHaveLength(1)
+      expect(brokerResults[0]).toMatchObject({ behavior: 'allow' })
+      expect(brokerResults[0]).not.toHaveProperty('sandboxEscalation')
+      expect(executionCalls).toBe(0)
+      expect(confineCalls).toBe(0)
+      expect(JSON.stringify(frames)).toContain('ran-after-broker-allow')
     } finally {
       await session.destroy()
     }

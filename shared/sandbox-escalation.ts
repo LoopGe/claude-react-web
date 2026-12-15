@@ -134,6 +134,9 @@ export function withSandboxEscalationSchema(
   const properties = typeof existingProperties === 'object' && existingProperties !== null && !Array.isArray(existingProperties)
     ? existingProperties as Record<string, unknown>
     : {}
+  // The F1 userspace file fence (operation) is independent of the process
+  // sandbox backend; only command escalation requires an enforcing backend.
+  const backendRequirement = subject === 'command' ? ' and an enforcing backend is available' : ''
   return {
     ...schema,
     properties: {
@@ -141,7 +144,7 @@ export function withSandboxEscalationSchema(
       sandbox_permissions: {
         type: 'string',
         enum: [SANDBOX_ESCALATION_MODE],
-        description: `One-shot sandbox escalation for retrying an exact ${subject} the workspace sandbox denied (or one known to need writes outside the workspace). Only available in Always ask mode while workspace-write is active and an enforcing backend is available; requires justification and asks the user for approval.`,
+        description: `One-shot sandbox escalation for retrying an exact ${subject} the workspace sandbox denied (or one known to need writes outside the workspace). Only available in Always ask mode while workspace-write is active${backendRequirement}; requires justification and asks the user for approval.`,
       },
       justification: {
         type: 'string',

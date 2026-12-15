@@ -145,6 +145,9 @@ describe('withSandboxEscalationSchema', () => {
     expect(properties.sandbox_permissions.description).toContain('retrying an exact command')
     expect(properties.sandbox_permissions.description).toContain('Always ask mode')
     expect(properties.sandbox_permissions.description).toContain('workspace-write')
+    expect(properties.sandbox_permissions.description).toContain(
+      'Only available in Always ask mode while workspace-write is active and an enforcing backend is available; requires justification and asks the user for approval.',
+    )
     expect(properties.justification.description).toContain('sandbox_permissions')
     expect(properties.justification.description).toContain('why this exact command')
     expect(properties.justification.description).toContain("language of the user's request")
@@ -158,6 +161,10 @@ describe('withSandboxEscalationSchema', () => {
     const properties = schema.properties as Record<string, { description?: string }>
     expect(Object.keys(properties)).toEqual(['sandbox_permissions', 'justification'])
     expect(properties.sandbox_permissions.description).toContain('retrying an exact operation')
+    expect(properties.sandbox_permissions.description).toContain(
+      'Only available in Always ask mode while workspace-write is active; requires justification and asks the user for approval.',
+    )
+    expect(properties.sandbox_permissions.description).not.toContain('backend')
     expect(properties.justification.description).toContain('why this exact operation')
   })
 })
