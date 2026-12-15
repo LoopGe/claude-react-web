@@ -57,7 +57,10 @@ the same read semantics.
 
 `always ask` now prompts for mutating or unproven operations (Write/Edit,
 Bash/PowerShell/Monitor, network tools, MCP and unknown tools) but runs the
-built-in read-only tools without a dialog. The `read-only` preset inherits
+built-in read-only tools without a dialog. Exception: under Always ask with
+the `workspace-write` process sandbox, confined shell calls and non-sensitive
+in-workspace file mutations auto-allow, and out-of-fence file mutations have a
+broker-approved one-shot escalation path (see Related). The `read-only` preset inherits
 `bypassPermissions`/`auto`/`default` from its parent; under bypass it can still
 only call its three read tools, so it gains no write capability. Legacy
 `acceptEdits` stays closest to Auto and `dontAsk` still denies non-read tools
@@ -69,4 +72,5 @@ external tool); the preset-store test pins the read-only builtin's lack of a
 permissionMode pin; the agent-profile e2e proves nested default auto-allows
 Read while Bash still prompts despite a parent bypass session. Related:
 [native sandbox seam](../architecture/2026-12-14-native-sandbox-seam.md),
-[sandbox default on](2026-12-15-sandbox-default-workspace-write.md).
+[sandbox default on](2026-12-15-sandbox-default-workspace-write.md),
+[ask-aware sandbox + one-shot escalation](../architecture/2026-12-15-ask-aware-sandbox-escalation.md).

@@ -115,8 +115,14 @@ export async function resolveWritableTarget(
   cwd: string,
   requested: string,
   writableRoots: readonly string[] = [],
+  options?: { allowOutsideRoots?: boolean },
 ): Promise<string> {
   const absolute = lexicalAbsolute(cwd, requested)
+  if (options?.allowOutsideRoots) {
+    // One-shot escalation bypass: skip root membership/lexical assertions but
+    // still canonicalize the target and fail on unresolvable broken symlinks.
+    return resolveDeepestExisting(absolute, requested)
+  }
   const lexicalRoots = [resolve(cwd), ...writableRoots.map((root) => resolve(root))]
   assertLexicallyInside(lexicalRoots, absolute, requested)
   const roots = await canonicalRoots(lexicalRoots, requested)

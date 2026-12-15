@@ -3,6 +3,7 @@ import type { NativeFileAttachment } from '../../../../shared/attachment-types.j
 import type { TaskOutputChannel } from '../../../../shared/task-output.js'
 import type { FileBlock, ImageRefBlock, TextBlock } from '../vocabulary/types.js'
 import type { NativeSandboxExecution } from '../sandbox-types.js'
+import type { SandboxEscalationGrant } from '../../../../shared/sandbox-escalation.js'
 
 export class ToolInputError extends Error {}
 
@@ -40,6 +41,11 @@ export interface ToolContext {
    *  bypassPermissions): spawn the raw argv. A defined execution rewrites the
    *  argv/env through confine(); a rejection fails the tool closed. */
   sandbox?: NativeSandboxExecution
+  /** One-shot sandbox escalation grant for this call, set only after the user
+   *  approved an escalation request. Process tools see `sandbox` undefined;
+   *  file tools widen their path fence for this call only. Absent for every
+   *  unapproved call; tools never read escalation fields from their input. */
+  sandboxEscalation?: SandboxEscalationGrant
 }
 
 /** A neutral file occurrence in a tool result: a vocabulary FileBlock whose
@@ -83,6 +89,11 @@ export interface ToolDef<In = Record<string, unknown>> {
    *  so Bash/Monitor are NOT sandboxed there; PowerShell is. POSIX: Bash and
    *  Monitor are sandboxed once a backend exists. */
   sandboxed?: boolean
+  /** Declares which boundary one-shot sandbox escalation protects for this
+   *  tool: `command` (a confined process tool) or `operation` (a write-fence
+   *  file tool). Absent = the tool cannot be escalated. Tool definitions wrap
+   *  their schema with `withSandboxEscalationSchema` when they set this. */
+  sandboxEscalation?: 'command' | 'operation'
   backgroundable?: {
     taskType: 'shell' | 'subagent' | 'monitor'
     describe(input: In): string

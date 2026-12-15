@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { captureBirthTime } from '../../../win32-job.js'
 import { ToolInputError, type ToolDef } from './types.js'
 import { sandboxUnavailableText } from '../sandbox-types.js'
+import { withSandboxEscalationSchema } from '../../../../shared/sandbox-escalation.js'
 import { CappedOutput, killTree, HEAD_CHARS, TAIL_CHARS, TRUNCATION_MARK } from './process-output.js'
 
 const DEFAULT_TIMEOUT_MS = 120_000
@@ -117,10 +118,11 @@ function validatePowerShellInput(input: PowerShellInput): void {
 export const powershellTool: ToolDef<PowerShellInput> = {
   name: 'PowerShell',
   sandboxed: true,
+  sandboxEscalation: 'command',
   description: 'Run a PowerShell command and return its output. Every call starts in the session working directory; a `cd` does not carry over to the next call, and shell state (variables, functions) does not persist.',
   guidance: 'Use PowerShell for Windows-native commands and scripts; Bash runs Git Bash. Check the [exit code: N] marker on every PowerShell result; investigate failures before moving on. Use native Windows paths (C:\\...); maintain the working directory by using absolute paths, and use `cd` only when the user explicitly requests it. Never prepend `cd <working-directory>` to a command — it already runs in the session working directory.',
   promptOrder: 91,
-  schema: {
+  schema: withSandboxEscalationSchema({
     type: 'object',
     properties: {
       description: {
@@ -143,7 +145,7 @@ export const powershellTool: ToolDef<PowerShellInput> = {
       },
     },
     required: ['command'],
-  },
+  }, 'command'),
   backgroundable: {
     taskType: 'shell',
     describe: (input) => input.command,

@@ -65,6 +65,83 @@ describe('PermissionDialog', () => {
     expect(container.textContent).toContain("isn't offered")
   })
 
+  it('renders the sandbox escalation notice with the model justification', () => {
+    const { container } = render(
+      <PermissionDialog
+        request={{
+          ...toolRequest(),
+          sandboxEscalation: {
+            requestedMode: 'danger-full-access',
+            justification: 'write the generated config outside the workspace',
+          },
+        }}
+        onDecide={vi.fn()}
+      />,
+    )
+    const notice = within(container).getByRole('note')
+    expect(notice.classList.contains('perm-escalation')).toBe(true)
+    expect(notice.textContent).toContain('One-time sandbox escalation')
+    expect(notice.textContent).toContain('Reason')
+    expect(notice.textContent).toContain('write the generated config outside the workspace')
+    expect(notice.textContent).toContain(
+      'Approving runs this call without the workspace sandbox. It applies only to this call.',
+    )
+    // The notice sits after the summary badge and before the input preview.
+    const summary = container.querySelector('.perm-summary')!
+    const preview = container.querySelector('.perm-preview')!
+    expect(summary.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(notice.compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('does not render a sandbox escalation notice for ordinary requests', () => {
+    const { container } = render(<PermissionDialog request={toolRequest()} onDecide={vi.fn()} />)
+    expect(within(container).queryByRole('note')).toBeNull()
+    expect(container.querySelector('.perm-escalation')).toBeNull()
+  })
+
+  it('hides the session-wide allow for an escalation request with suggestions', () => {
+    const { container } = render(
+      <PermissionDialog
+        request={{
+          ...toolRequest(),
+          suggestions: [{ type: 'addRules', rules: [] }],
+          suppressAlwaysAllowRule: true,
+          sandboxEscalation: {
+            requestedMode: 'danger-full-access',
+            justification: 'touch a file outside the workspace',
+          },
+        }}
+        onDecide={vi.fn()}
+      />,
+    )
+    expect(within(container).getByRole('note').textContent).toContain('One-time sandbox escalation')
+    expect(within(container).queryByRole('button', { name: 'Allow for session' })).toBeNull()
+    expect(within(container).getByRole('button', { name: 'Allow once' })).toBeTruthy()
+    expect(container.textContent).toContain("isn't offered")
+  })
+
+  it('renders the escalation notice in the active locale', () => {
+    const { container } = render(
+      <LocaleContext.Provider value="zh">
+        <PermissionDialog
+          request={{
+            ...toolRequest(),
+            sandboxEscalation: {
+              requestedMode: 'danger-full-access',
+              justification: '写工作区外的配置文件',
+            },
+          }}
+          onDecide={vi.fn()}
+        />
+      </LocaleContext.Provider>,
+    )
+    const notice = within(container).getByRole('note')
+    expect(notice.textContent).toContain('一次性沙箱升权')
+    expect(notice.textContent).toContain('理由')
+    expect(notice.textContent).toContain('写工作区外的配置文件')
+    expect(notice.textContent).toContain('批准后本次调用将在工作区沙箱外执行，仅对本次调用生效。')
+  })
+
   it('still offers the session-wide allow when suggestions are present and not suppressed', () => {
     const { container } = render(
       <PermissionDialog

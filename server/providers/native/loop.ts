@@ -28,6 +28,7 @@ import type { FrameContext } from './vocabulary/frame-context.js'
 import type { NativeTaskManager } from './task-manager.js'
 import type { ToolDef, ToolOutcome } from './tools/types.js'
 import type { NativeSandboxExecution } from './sandbox-types.js'
+import { withoutSandboxEscalationFields, type PermissionEvidence, type SandboxBoundary, type SandboxEscalationGrant } from '../../../shared/sandbox-escalation.js'
 import type { HookDecision, HookEvent } from './hooks/types.js'
 import type { HookDispatchContext } from './hooks/engine.js'
 import { isPlainObject } from '../../../shared/type-guards.js'
@@ -58,6 +59,19 @@ export interface PersistedToolResult {
  *  switches it between tool calls) or a fixed string for nested runs. */
 function liveCwd(deps: LoopDeps): string {
   return typeof deps.cwd === 'function' ? deps.cwd() : deps.cwd
+}
+
+/** Result of the host permission gate for one tool call. `sandboxEscalation`
+ *  is present only when the user approved a one-shot escalation for this exact
+ *  call; it grants execution-only privileges to `ToolContext` and is never
+ *  derived from tool input. */
+export interface PermissionDecision {
+  allowed: boolean
+  input: Record<string, unknown>
+  message?: string
+  questionResult?: boolean
+  interrupt?: boolean
+  sandboxEscalation?: SandboxEscalationGrant
 }
 
 export interface LoopDeps {
@@ -106,10 +120,11 @@ export interface LoopDeps {
   /** `questionResult` is the broker's internal marker for an AskUserQuestion
    *  denial that carries the user's ANSWER (answer / clarify / malformed).
    *  It is never set for aborts, session-close denials, missing handlers or
-   *  ordinary permission denials. `readOnlyHint` is the resolved ToolDef's
-   *  read-only metadata (for MCP tools, the server's declared annotation),
-   *  forwarded to the host permission gate as read-only evidence. */
-  requestPermission(toolName: string, input: Record<string, unknown>, toolUseId: string, signal: AbortSignal, readOnlyHint?: boolean): Promise<{ allowed: boolean; input: Record<string, unknown>; message?: string; questionResult?: boolean; interrupt?: boolean }>
+   *  ordinary permission denials. `evidence` carries the calling tool's
+   *  permission facts — `readOnlyHint` (the resolved ToolDef's read-only
+   *  metadata; for MCP tools the server's annotation), the live cwd, writable
+   *  roots, and the tool's sandbox boundary — to the host permission gate. */
+  requestPermission(toolName: string, input: Record<string, unknown>, toolUseId: string, signal: AbortSignal, evidence: PermissionEvidence): Promise<PermissionDecision>
   /** Hook decision point (T8). The per-call tool block dispatches PreToolUse
    *  BEFORE requestPermission (RS §5): allow/deny short-circuit the permission
    *  request, ask/defer/no-decision enter it. Absent = no hook engine wired.
@@ -488,6 +503,9 @@ export async function runTurn(
         results.push({ callId: call.id, content: [{ type: 'text', text: `unknown tool: ${call.name}` }], isError: true })
         continue
       }
+      // The tool's sandbox boundary: shared by the PreToolUse hook-allow
+      // control-field handling and the permission evidence below.
+      const boundary: SandboxBoundary = tool.sandboxed ? 'process' : tool.sandboxEscalation === 'operation' ? 'write-fence' : 'none'
       // PreToolUse hook seam (RS §5): dispatch BEFORE the permission request.
       // allow/deny short-circuit canUseTool; ask/defer/no-decision enter the
       // normal permission flow. A denied/blocked tool is never run.
@@ -531,10 +549,20 @@ export async function runTurn(
         continue
       }
       let toolInput: Record<string, unknown>
+      let sandboxEscalation: SandboxEscalationGrant | undefined
       if (hookAllow) {
-        toolInput = effectiveInput
+        // Hook allow never grants escalation; control fields must not reach
+        // an escalation-capable tool. Other tools' same-named inputs are
+        // ordinary input and pass through.
+        toolInput = boundary !== 'none' ? withoutSandboxEscalationFields(effectiveInput) : effectiveInput
       } else {
-        const decision = await deps.requestPermission(call.name, effectiveInput, call.id, signal, tool.readOnlyHint === true)
+        const evidence: PermissionEvidence = {
+          ...(tool.readOnlyHint === true ? { readOnlyHint: true } : {}),
+          cwd: liveCwd(deps),
+          writableRoots: deps.extraRoots?.()?.write,
+          boundary,
+        }
+        const decision = await deps.requestPermission(call.name, effectiveInput, call.id, signal, evidence)
         if (!decision.allowed) {
           // The broker resolves an ANSWERED AskUserQuestion as a marked denial:
           // the message IS the tool's output, not a permission error. Only that
@@ -554,6 +582,7 @@ export async function runTurn(
           continue
         }
         toolInput = decision.input
+        sandboxEscalation = decision.sandboxEscalation
       }
       let text: string
       let resultContent: NeutralToolResult['content'] | undefined
@@ -581,7 +610,11 @@ export async function runTurn(
             extraRoots,
             // The sandbox resolves against the same cwd/roots this call's file
             // tools receive; a nested run therefore gets its narrower roots.
-            sandbox: tool.sandboxed ? deps.sandbox?.({ cwd, extraRoots }) : undefined,
+            // An approved process-tool escalation runs this one call unconfined.
+            sandbox: tool.sandboxed && !sandboxEscalation ? deps.sandbox?.({ cwd, extraRoots }) : undefined,
+            // Execution-only grant for this call: process tools skip confine(),
+            // file tools widen their path fence. Never read from input.
+            ...(sandboxEscalation ? { sandboxEscalation } : {}),
             // Live tail tap: the task manager keeps the bounded ring. Shell /
             // monitor are the only tools that call it, and both are
             // backgroundable, so `runForeground` has already registered the

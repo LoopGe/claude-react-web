@@ -162,8 +162,13 @@ export class NativeReadState {
     }
   }
 
-  async assertEditable(cwd: string, path: string, extraRoots?: readonly string[]): Promise<NativeReadTarget> {
-    const target = await resolveNativeReadTarget(cwd, path, extraRoots)
+  async assertEditable(
+    cwd: string,
+    path: string,
+    extraRoots?: readonly string[],
+    options?: { allowOutsideRoots?: boolean },
+  ): Promise<NativeReadTarget> {
+    const target = await resolveNativeReadTarget(cwd, path, extraRoots, options)
     const entry = this.entries.get(target.realPath)
     if (!entry?.observed) {
       throw new NativeFileChangedError(`file must be read before editing: ${path}`)

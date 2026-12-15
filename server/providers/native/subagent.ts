@@ -13,6 +13,7 @@ import { filterToolsForProfile } from './agent-tools.js'
 import type { NativeSkillView } from './skills.js'
 import type { NativeProjectionOptions } from './attachment-projection.js'
 import type { NativeSandboxExecution } from './sandbox-types.js'
+import type { PermissionEvidence } from '../../../shared/sandbox-escalation.js'
 import { isValidNativeMaxTurns } from './session-log/format.js'
 import type { SessionEvent } from './vocabulary/session-event.js'
 import type { RequestMessage } from './vocabulary/message.js'
@@ -84,7 +85,7 @@ export interface AgentToolDeps {
     toolUseId: string,
     signal: AbortSignal,
     permissionMode?: string,
-    readOnlyHint?: boolean,
+    evidence?: PermissionEvidence,
   ): ReturnType<LoopDeps['requestPermission']>
   /** The session's persist+push path. The neutral frame carries no envelope
    *  identity, so the nested runner forwards its sidechain parent explicitly;
@@ -368,7 +369,7 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
         // tool call from the main thread is allowed.
         extraRoots: deps.extraRoots,
         sandbox: deps.sandbox,
-        requestPermission: async (toolName, toolInput, toolUseId, signal, readOnlyHint) => {
+        requestPermission: async (toolName, toolInput, toolUseId, signal, evidence) => {
           // Terminal guard: once a value is captured the run is complete, so
           // every further nested tool call is denied without consulting the
           // broker (the StructuredOutput tool also blocks a second capture).
@@ -379,7 +380,7 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
               message: 'Structured output already recorded: the run is complete, so this tool call is not executed.',
             }
           }
-          return deps.requestPermission(toolName, toolInput, toolUseId, signal, nestedPermissionMode, readOnlyHint)
+          return deps.requestPermission(toolName, toolInput, toolUseId, signal, nestedPermissionMode, evidence)
         },
         emit: (frame) => {
           progress.observe(frame)

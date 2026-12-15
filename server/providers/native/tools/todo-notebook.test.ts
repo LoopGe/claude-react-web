@@ -190,3 +190,43 @@ describe('notebookEditTool real-path fence', () => {
     expect(await readFile(join(outside, 'nb.ipynb'), 'utf-8')).toBe(original)
   })
 })
+
+describe('notebookEditTool one-shot escalation grant', () => {
+  it('fails outside the workspace without a grant and succeeds with ctx.sandboxEscalation', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-notebook-escalation-'))
+    const cwd = join(dir, 'cwd')
+    const outside = join(dir, 'outside')
+    await mkdir(cwd)
+    await mkdir(outside)
+    const file = join(outside, 'nb.ipynb')
+    await writeFile(file, JSON.stringify(notebook(CELLS), null, 1), 'utf-8')
+
+    await expect(notebookEditTool.run(
+      { notebook_path: file, cell_id: 'cell-a', new_source: 'blocked' },
+      ctx(cwd),
+    )).rejects.toThrow(/escapes/i)
+    expect(cellSource((await readNotebook(outside)).cells[0])).toBe("print('a')\n")
+
+    await notebookEditTool.run(
+      { notebook_path: file, cell_id: 'cell-a', new_source: 'granted' },
+      { ...ctx(cwd), sandboxEscalation: { mode: 'danger-full-access' } },
+    )
+    expect(cellSource((await readNotebook(outside)).cells[0])).toBe('granted')
+  })
+
+  it('schema advertises operation-scoped escalation fields', () => {
+    expect(notebookEditTool.sandboxEscalation).toBe('operation')
+    const schema = notebookEditTool.schema as {
+      type?: string
+      required?: string[]
+      properties: Record<string, Record<string, unknown>>
+    }
+    expect(schema.type).toBe('object')
+    expect(schema.required).toEqual(['notebook_path', 'new_source'])
+    expect(schema.properties.sandbox_permissions).toMatchObject({
+      type: 'string',
+      enum: ['danger-full-access'],
+    })
+    expect(schema.properties.justification).toMatchObject({ type: 'string' })
+  })
+})

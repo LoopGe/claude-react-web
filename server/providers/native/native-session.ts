@@ -30,6 +30,13 @@ import { profileProtocol, type ProviderProfile } from '../../../shared/profile.j
 import type { MemoryExternalStore, MemoryStoreSnapshot } from '../../../shared/memory-store.js'
 import type { TaskOutputDelta } from '../../../shared/task-output.js'
 import type { SandboxStatus } from '../../../shared/sandbox.js'
+import {
+  hasSandboxEscalationFields,
+  withoutSandboxEscalationFields,
+  type PermissionEvidence,
+  type PermissionSandboxFacts,
+  type SandboxEscalationGrant,
+} from '../../../shared/sandbox-escalation.js'
 import type { TaskOutputStore } from '../../task-output-store.js'
 import { resolveModelCapabilities, type ModelCapabilities } from '../../../shared/model-capability.js'
 import { AUTOCOMPACT_MAX_OUTPUT_FLOOR } from '../../../shared/auto-compact.js'
@@ -2016,8 +2023,20 @@ export class NativeSession implements NativeSessionCore {
     const platform = process.platform === 'win32'
       ? 'PowerShell commands are confined; Bash and Monitor are not sandboxed on Windows.'
       : 'Shell commands are confined.'
+    const configuredMode = this.opts.ports.sandbox?.mode()
+    let policy: string
+    if (this.permissionMode === 'default' && configuredMode === 'workspace-write') {
+      const backendUsable = status.backend !== null
+        && status.unavailableReason === undefined
+        && status.enforcement !== undefined
+      policy = backendUsable
+        ? 'Confined shell commands (PowerShell on Windows; Bash/Monitor on POSIX) run without prompting; writes inside the workspace run without prompting. A sandbox-denied operation may be retried once by setting `sandbox_permissions` to "danger-full-access" with a one-sentence `justification` (one-shot user approval). Do not retry unconfined another way.'
+        : 'Confined shell commands (PowerShell on Windows; Bash/Monitor on POSIX) fail closed with SANDBOX_UNAVAILABLE and cannot be escalated. The user must turn the sandbox off or use bypassPermissions to run them unconfined.'
+    } else {
+      policy = 'Writes outside the workspace, the additional directories, and the platform temp area are denied; a denied command must not be retried unconfined.'
+    }
     return `# Sandbox
-Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the workspace, the additional directories, and the platform temp area are denied; a denied command must not be retried unconfined.`
+Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
   }
 
   async getMemoryStore(): Promise<MemoryStoreSnapshot | null> {
@@ -2060,7 +2079,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
     toolUseId: string,
     signal: AbortSignal,
     permissionMode = this.permissionMode,
-    readOnlyHint?: boolean,
+    evidence?: PermissionEvidence,
   ) => {
     // Guard against an abort that fired while the previous tool executed: an
     // already-aborted signal never fires the broker's abort listener, so
@@ -2073,7 +2092,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
     // here and surfaces as the turn's error through the pump catch. This is
     // the loop's single pre-tool seam, so it covers bypass / deny paths too.
     if (this.assistantFlush) await this.assistantFlush
-    return this.decidePermission(toolName, input, toolUseId, signal, permissionMode, readOnlyHint)
+    return this.decidePermission(toolName, input, toolUseId, signal, permissionMode, evidence)
   }
 
   /** The mode a tool call is actually judged under. An MCP call whose server
@@ -2099,8 +2118,11 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
     toolUseId: string,
     signal: AbortSignal,
     permissionMode: string,
-    readOnlyHint?: boolean,
+    evidence?: PermissionEvidence,
   ) {
+    const readOnlyHint = evidence?.readOnlyHint === true
+    const sandboxBoundary = evidence?.boundary
+    const escalationCapable = sandboxBoundary === 'process' || sandboxBoundary === 'write-fence'
     // An interrupt/destroy can land while the model turn's flush is in flight.
     // Re-check before handing the signal to the broker: its abort listener
     // never fires for an already-aborted signal, so the permission would park
@@ -2118,7 +2140,17 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
     // before its own bypass auto-allow).
     const effectiveMode = this.effectivePermissionMode(permissionMode, mcpServer)
     if (effectiveMode === 'bypassPermissions' && !isBypassImmuneInteractiveTool(toolName)) {
-      return { allowed: true, input }
+      // The bypass short-circuit must not swallow escalation control fields on
+      // escalation-capable tools: escalation is an Always-ask affordance, never
+      // a bypass input. Same-named inputs on other tools are ordinary input.
+      if (escalationCapable && hasSandboxEscalationFields(input)) {
+        return {
+          allowed: false,
+          input,
+          message: 'sandbox_permissions is only available in Always ask mode while the workspace sandbox is active. Remove it for this call.',
+        }
+      }
+      return { allowed: true, input: escalationCapable ? withoutSandboxEscalationFields(input) : input }
     }
     // Fail closed: without a handler there is nothing to ask.
     if (!this.opts.canUseTool) {
@@ -2161,9 +2193,9 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
           const tool = this.tools.find((candidate) => candidate.name === toolName)
           const refusal = tool ? updatedInputRefusal(tool, updated, 'PermissionRequest') : null
           if (refusal !== null) return { allowed: false, input, message: refusal }
-          return { allowed: true, input: updated }
+          return { allowed: true, input: escalationCapable ? withoutSandboxEscalationFields(updated) : updated }
         }
-        return { allowed: true, input }
+        return { allowed: true, input: escalationCapable ? withoutSandboxEscalationFields(input) : input }
       }
       // ask / defer / continue → the normal user prompt below.
     }
@@ -2174,6 +2206,37 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
     if (toolName !== 'AskUserQuestion') {
       this.dispatchPermissionNotification(toolName, signal)
     }
+    // Sandbox facts for the host broker: only when the calling tool supplied
+    // permission evidence AND the host configured a sandbox port. Absent
+    // otherwise (fixtures without a sandbox), keeping the canUseTool ctx shape
+    // unchanged for existing callers.
+    const sandboxPort = this.opts.ports.sandbox
+    let sandboxFacts: PermissionSandboxFacts | undefined
+    if (evidence !== undefined && sandboxPort) {
+      // Facts must describe what will actually execute. `sandboxExecutionFor`
+      // skips confinement whenever the SESSION mode is bypassPermissions (even
+      // for a nested run judged under a stricter effective mode), so that counts
+      // as sandbox off. Omit facts entirely when off: the broker then treats the
+      // sandbox as inactive instead of auto-allowing a confined call.
+      const activeMode = effectiveMode === 'bypassPermissions' || this.permissionMode === 'bypassPermissions'
+        ? 'off'
+        : sandboxPort.mode()
+      if (activeMode !== 'off') {
+        const status = sandboxPort.status()
+        const backendAvailable = status !== undefined
+          && status.backend !== null
+          && status.unavailableReason === undefined
+          && status.enforcement !== undefined
+        sandboxFacts = {
+          mode: activeMode,
+          backendAvailable,
+          ...(status?.unavailableReason !== undefined ? { unavailableReason: status.unavailableReason } : {}),
+          boundary: evidence.boundary,
+          cwd: evidence.cwd,
+          ...(evidence.writableRoots !== undefined ? { writableRoots: evidence.writableRoots } : {}),
+        }
+      }
+    }
     const result = (await this.opts.canUseTool(toolName, input, {
       signal,
       toolUseID: toolUseId,
@@ -2182,10 +2245,26 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
       // The resolved ToolDef's read-only metadata (MCP tools: the server's
       // declared annotation). Only present when proven true — the host plan
       // gate treats absence as "not proven" (fail-closed).
-      ...(readOnlyHint === true ? { readOnlyHint: true } : {}),
-    })) as { behavior?: string; updatedInput?: Record<string, unknown>; message?: string; interrupt?: boolean }
+      ...(readOnlyHint ? { readOnlyHint: true } : {}),
+      ...(sandboxFacts ? { sandboxFacts } : {}),
+      // Capability signal for the broker when sandboxFacts is omitted (mode
+      // off): only escalation-capable tools carry control fields, so omit for
+      // `'none'` to keep non-capable inputs ordinary.
+      ...(sandboxBoundary === 'process' || sandboxBoundary === 'write-fence' ? { sandboxBoundary } : {}),
+    })) as {
+      behavior?: string
+      updatedInput?: Record<string, unknown>
+      message?: string
+      interrupt?: boolean
+      sandboxEscalation?: SandboxEscalationGrant
+    }
     if (result?.behavior === 'allow') {
-      return { allowed: true, input: result.updatedInput ?? input }
+      const sandboxEscalation = result.sandboxEscalation
+      return {
+        allowed: true,
+        input: result.updatedInput ?? input,
+        ...(sandboxEscalation ? { sandboxEscalation } : {}),
+      }
     }
     // The broker marks answer/clarify/malformed AskUserQuestion denials as
     // question RESULTS (the denial message IS the answer). Aborts, denyAll,
@@ -3572,8 +3651,8 @@ Process sandbox: ${status.mode} (${detail}). ${platform} Writes outside the work
               // readable, and every additional directory is both.
               extraRoots: () => this.mainExtraRoots(),
               sandbox: ({ cwd, extraRoots }) => this.sandboxExecutionFor(cwd, extraRoots),
-              requestPermission: (toolName, input, toolUseId, signal, readOnlyHint) =>
-                this.requestPermission(toolName, input, toolUseId, signal, turnMode.mode, readOnlyHint),
+              requestPermission: (toolName, input, toolUseId, signal, evidence) =>
+                this.requestPermission(toolName, input, toolUseId, signal, turnMode.mode, evidence),
               dispatchHook: async (event, input, hookCtx) => {
                 // Pre-tool durability barrier (spec §7): a hook allow short-circuits
                 // requestPermission, which normally awaits the assistant flush before

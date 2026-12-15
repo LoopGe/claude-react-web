@@ -28,6 +28,7 @@ import { killTree } from './process-output.js'
 import { resolveBashShell } from './shell.js'
 import { ToolInputError, type ToolDef, type ToolOutcome } from './types.js'
 import { sandboxUnavailableText } from '../sandbox-types.js'
+import { withSandboxEscalationSchema } from '../../../../shared/sandbox-escalation.js'
 
 const log = createLogger('native-monitor')
 
@@ -168,9 +169,32 @@ function validateMonitorInput(input: MonitorInput): void {
 }
 
 export function createMonitorTool(deps: MonitorToolDeps): ToolDef<MonitorInput> {
+  const sandboxed = process.platform !== 'win32'
+  const monitoredSchema = {
+    type: 'object',
+    properties: {
+      description: { type: 'string', description: 'Short human-readable description of what is being watched (shown in the task list).' },
+      timeout_ms: { type: 'number', description: `End the watch after this many ms. Defaults to ${DEFAULT_TIMEOUT_MS}, max ${MAX_TIMEOUT_MS}. Ignored when persistent.` },
+      persistent: { type: 'boolean', description: 'Keep watching until TaskStop or the watch ends (process exit / socket close); the timeout is ignored.' },
+      command: { type: 'string', description: 'Shell command whose stdout lines become events. Filter at the source and cover failure signatures. Mutually exclusive with ws.' },
+      ws: {
+        type: 'object',
+        description: 'WebSocket whose text frames become events. Mutually exclusive with command.',
+        properties: {
+          url: { type: 'string', description: 'The wss:// (or ws://) URL to subscribe to.' },
+          protocols: { type: 'array', items: { type: 'string' }, description: 'Optional WebSocket subprotocols.' },
+        },
+        required: ['url'],
+        additionalProperties: false,
+      },
+    },
+    required: ['description'],
+    additionalProperties: false,
+  }
   return {
     name: 'Monitor',
-    sandboxed: process.platform !== 'win32',
+    sandboxed,
+    ...(sandboxed ? { sandboxEscalation: 'command' as const } : {}),
     description:
       'Watch a shell command\'s stdout lines or a WebSocket\'s text frames and deliver each as a task-notification event. ' +
       'Runs as a background task: the call returns immediately with a task id, events arrive as notifications while you continue, ' +
@@ -178,27 +202,7 @@ export function createMonitorTool(deps: MonitorToolDeps): ToolDef<MonitorInput> 
       'Binary WS frames arrive as a [binary frame, N bytes] placeholder.',
     guidance: MONITOR_GUIDANCE,
     promptOrder: 84,
-    schema: {
-      type: 'object',
-      properties: {
-        description: { type: 'string', description: 'Short human-readable description of what is being watched (shown in the task list).' },
-        timeout_ms: { type: 'number', description: `End the watch after this many ms. Defaults to ${DEFAULT_TIMEOUT_MS}, max ${MAX_TIMEOUT_MS}. Ignored when persistent.` },
-        persistent: { type: 'boolean', description: 'Keep watching until TaskStop or the watch ends (process exit / socket close); the timeout is ignored.' },
-        command: { type: 'string', description: 'Shell command whose stdout lines become events. Filter at the source and cover failure signatures. Mutually exclusive with ws.' },
-        ws: {
-          type: 'object',
-          description: 'WebSocket whose text frames become events. Mutually exclusive with command.',
-          properties: {
-            url: { type: 'string', description: 'The wss:// (or ws://) URL to subscribe to.' },
-            protocols: { type: 'array', items: { type: 'string' }, description: 'Optional WebSocket subprotocols.' },
-          },
-          required: ['url'],
-          additionalProperties: false,
-        },
-      },
-      required: ['description'],
-      additionalProperties: false,
-    },
+    schema: sandboxed ? withSandboxEscalationSchema(monitoredSchema, 'command') : monitoredSchema,
     backgroundable: {
       taskType: 'monitor',
       describe: (input) => input.description,

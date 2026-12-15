@@ -226,8 +226,8 @@ export async function startDreamRun(deps: DreamRunDeps, input: DreamRunInput): P
     // NOT the session's additional working directories — a dream run consolidates
     // memory, it never edits the user's workspace.
     extraRoots: () => ({ write: [input.ownDir], read: [input.ownDir, nativeSessionsDir] }),
-    requestPermission: (toolName, toolInput, id, signal, readOnlyHint) =>
-      deps.requestPermission(toolName, toolInput, id, signal, nestedPermissionMode, readOnlyHint),
+    requestPermission: (toolName, toolInput, id, signal, evidence) =>
+      deps.requestPermission(toolName, toolInput, id, signal, nestedPermissionMode, evidence),
     emit: (frame) => deps.emit(frame, toolUseId),
     persistToolResult: (result) => deps.persistToolResult(result, toolUseId),
     system: input.system,

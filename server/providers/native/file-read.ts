@@ -86,10 +86,26 @@ export function nativeMtimeFloor(identity: NativeFileIdentity): number {
   return Number(identity.mtimeNs / 1_000_000n)
 }
 
-export async function resolveNativeReadTarget(cwd: string, path: string, extraRoots?: readonly string[]): Promise<NativeReadTarget> {
+export async function resolveNativeReadTarget(
+  cwd: string,
+  path: string,
+  extraRoots?: readonly string[],
+  options?: { allowOutsideRoots?: boolean },
+): Promise<NativeReadTarget> {
   if (typeof path !== 'string' || path === '') throw unavailable(String(path))
   const root = resolve(cwd)
   const absolutePath = isAbsolute(path) ? resolve(path) : resolve(root, path)
+  if (options?.allowOutsideRoots) {
+    let realPath: string
+    try {
+      realPath = await realpath(absolutePath)
+    } catch (err) {
+      mapUnavailable(err, path)
+    }
+    const info = await statTarget(realPath)
+    if (!info.isFile()) throw unavailable(path)
+    return { requestedPath: path, absolutePath, realPath, identity: identityOf(info) }
+  }
   const roots = [root, ...(extraRoots ?? []).map((extra) => resolve(extra))]
   // Only the roots that LEXICALLY contain the target participate in the escape
   // double-check below. An extra root that does not contain the target (and may

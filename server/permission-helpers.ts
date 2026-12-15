@@ -43,6 +43,7 @@ export function toSnapshot(p: PendingPermission): PermissionRequestSnapshot {
     defaultToNo: p.defaultToNo,
     suppressAlwaysAllowRule: p.suppressAlwaysAllowRule,
     mcpServer: p.mcpServer,
+    ...(p.sandboxEscalation ? { sandboxEscalation: p.sandboxEscalation } : {}),
     toolUseID: p.toolUseID,
     createdAt: p.createdAt,
   }
