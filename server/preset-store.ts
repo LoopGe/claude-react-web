@@ -20,9 +20,8 @@
 //
 // The store projects onto the native agent read surface: a valid preset is
 // compiled to `StoredAgentDefinition` (preset-only `composition` stripped by
-// `compileAgentPreset`). Resolution errors (bad file, missing `extends`
-// target, cycle) keep a record listable/editable but exclude it from
-// get/list/getEnabledDefinitions.
+// `compileAgentPreset`). Parse/validation errors keep a record
+// listable/editable but exclude it from get/list/getEnabledDefinitions.
 
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
@@ -33,8 +32,6 @@ import type { AgentPresetDiagnostic, AgentPresetDocument } from '../shared/agent
 import {
   AGENT_PRESET_VERSION,
   compileAgentPreset,
-  emptyComposition,
-  mergeAgentPresets,
   parseAgentPresetYaml,
   serializeAgentPreset,
   validateAgentPresetDocument,
@@ -48,9 +45,6 @@ import { createLogger } from './log.js'
 import { BUILTIN_PRESETS } from './preset-builtins.js'
 
 const log = createLogger('preset-store')
-
-/** How many `extends` hops a chain may take before resolution fails. */
-const MAX_EXTENDS_DEPTH = 8
 
 export interface StoredAgentPreset {
   /** Best-effort document. When the YAML failed to validate this carries the
@@ -78,8 +72,6 @@ export interface PresetStoreOptions {
 
 export interface ResolvedAgentPresetDoc {
   doc: AgentPresetDocument
-  /** Root-first `extends` chain, e.g. `['base', 'child']`. */
-  chain: string[]
   diagnostics: AgentPresetDiagnostic[]
 }
 
@@ -535,7 +527,7 @@ export class PresetStore implements AgentStoreReadSurface {
       const doc: AgentPresetDocument = {
         version: AGENT_PRESET_VERSION,
         ...agentFields,
-        composition: emptyComposition(),
+        composition: {},
       }
       const documentProblem = presetDocumentProblem(doc)
       if (documentProblem) {
@@ -639,77 +631,13 @@ export class PresetStore implements AgentStoreReadSurface {
     return this.active.get(name) ?? this.inactiveByName.get(name)
   }
 
-  /** Resolve `extends` into one merged document. Returns `undefined` only for
-   *  an unknown name; a known preset with resolution errors comes back with
-   *  error diagnostics (and is excluded from the compiled read surface). */
+  /** The stored document plus its own parse diagnostics. Returns `undefined`
+   *  only for an unknown name; a broken record comes back with error
+   *  diagnostics (and is excluded from the compiled read surface). */
   resolveDoc(name: string): ResolvedAgentPresetDoc | undefined {
     const record = this.active.get(name) ?? this.inactiveByName.get(name)
     if (!record) return undefined
-    return this.resolveRecord(record, [])
-  }
-
-  private resolveRecord(record: StoredAgentPreset, dependents: readonly string[]): ResolvedAgentPresetDoc {
-    const name = record.doc.name
-
-    if (dependents.includes(name)) {
-      const chain = [...dependents].reverse()
-      chain.push(name)
-      return {
-        doc: record.doc,
-        chain,
-        diagnostics: [
-          {
-            path: 'composition.extends',
-            message: `extends cycle detected: ${chain.join(' -> ')}`,
-            severity: 'error',
-          },
-        ],
-      }
-    }
-    if (dependents.length >= MAX_EXTENDS_DEPTH) {
-      return {
-        doc: record.doc,
-        chain: [...dependents].reverse().concat(name),
-        diagnostics: [
-          {
-            path: 'composition.extends',
-            message: `extends chain exceeds ${MAX_EXTENDS_DEPTH} levels`,
-            severity: 'error',
-          },
-        ],
-      }
-    }
-    if (hasErrors(record.diagnostics)) {
-      return { doc: record.doc, chain: [name], diagnostics: [...record.diagnostics] }
-    }
-
-    const parentName = record.doc.composition?.extends
-    if (parentName === undefined) {
-      return { doc: record.doc, chain: [name], diagnostics: [...record.diagnostics] }
-    }
-
-    const parentRecord = this.active.get(parentName) ?? this.inactiveByName.get(parentName)
-    if (!parentRecord) {
-      return {
-        doc: record.doc,
-        chain: [name],
-        diagnostics: [
-          {
-            path: 'composition.extends',
-            message: `preset "${name}" extends "${parentName}", which is not defined`,
-            severity: 'error',
-          },
-        ],
-      }
-    }
-
-    const parent = this.resolveRecord(parentRecord, [name, ...dependents])
-    if (hasErrors(parent.diagnostics)) return parent
-    return {
-      doc: mergeAgentPresets(parent.doc, record.doc),
-      chain: [...parent.chain, name],
-      diagnostics: [...parent.diagnostics, ...record.diagnostics],
-    }
+    return { doc: record.doc, diagnostics: [...record.diagnostics] }
   }
 
   get(name: string): StoredAgentDefinition | undefined {

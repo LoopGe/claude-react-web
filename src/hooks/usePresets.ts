@@ -1,8 +1,8 @@
 // The YAML preset catalog for the settings "Agents" tab.
 //
-// The list, create, toggle and delete calls all go through /api/presets; the
-// host publishes `settings-changed('agents')` after every write, so open
-// displays (this tab, the new-session picker) refetch on their own.
+// The list, create and delete calls all go through /api/presets; the host
+// publishes `settings-changed('agents')` after every write, so open displays
+// (this tab, the new-session picker) refetch on their own.
 
 import { useCallback, useEffect, useState } from 'react'
 import type { PresetSummary } from '../../shared/agent-preset'
@@ -23,6 +23,7 @@ export interface UsePresetsResult {
   refresh: () => Promise<void>
   remove: (name: string) => Promise<void>
   createMinimal: (input: CreateMinimalPresetInput) => Promise<PresetSummary>
+  createFromYaml: (yaml: string) => Promise<PresetSummary>
 }
 
 export function usePresets(): UsePresetsResult {
@@ -72,5 +73,14 @@ export function usePresets(): UsePresetsResult {
     [refresh],
   )
 
-  return { presets, error, refresh, remove, createMinimal }
+  const createFromYaml = useCallback(
+    async (yaml: string) => {
+      const r = await api.post<{ preset: PresetSummary }>('/presets', { yaml })
+      await refresh()
+      return r.preset
+    },
+    [refresh],
+  )
+
+  return { presets, error, refresh, remove, createMinimal, createFromYaml }
 }

@@ -29,8 +29,6 @@ export interface AgentPresetEditorProps {
   builtin?: boolean
   onSaved: () => void | Promise<void>
   onCancel: () => void
-  /** Catalog for the "Based on" picker and duplicate-name feedback. */
-  presets?: PresetSummary[]
   /** Project cwd for the project-scoped skill list. */
   cwd?: string
   /** Called after a built-in is duplicated; receives the new custom name. */
@@ -75,7 +73,6 @@ export function AgentPresetEditor({
   onSaved,
   onCancel,
   onDuplicated,
-  presets = [],
   cwd,
 }: AgentPresetEditorProps) {
   const t = useT('settingsPanel')
@@ -334,7 +331,6 @@ export function AgentPresetEditor({
               <AgentPresetConfig
                 doc={doc}
                 readOnly={readOnly}
-                presets={presets}
                 models={models}
                 cwd={cwd}
                 onChange={updateDoc}

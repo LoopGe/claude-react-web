@@ -55,31 +55,19 @@ describe('PresetStore read path', () => {
     expect(store.getEnabledDefinitions()['builtin-review']?.description).toBe('Custom')
   })
 
-  it('reports a missing extends target and excludes the preset from the read surface', async () => {
+  it('rejects a composition.extends field as unknown', async () => {
     const { dir, store } = makeStore()
-    writePreset(dir, 'orphan.yml', `version: 1\nname: orphan\nenabled: true\ndescription: O\nprompt: P\ncomposition:\n  extends: nowhere\n`)
+    writePreset(dir, 'legacy.yml', `version: 1\nname: legacy\nenabled: true\ndescription: L\nprompt: P\ncomposition:\n  extends: base\n`)
     await store.load()
-    const resolved = store.resolveDoc('orphan')
-    expect(resolved?.diagnostics.some((d) => d.severity === 'error' && d.message.includes('nowhere'))).toBe(true)
-    expect(store.get('orphan')).toBeUndefined()
-  })
-
-  it('rejects an extends chain deeper than the supported limit', async () => {
-    const { dir, store } = makeStore()
-    for (let i = 0; i < 10; i++) {
-      const parent = i < 9 ? `composition:\n  extends: depth-${i + 1}\n` : ''
-      writePreset(
-        dir,
-        `depth-${i}.yml`,
-        `version: 1\nname: depth-${i}\nenabled: true\ndescription: D${i}\nprompt: P\n${parent}`,
-      )
-    }
-    await store.load()
-    const resolved = store.resolveDoc('depth-0')
-    expect(
-      resolved?.diagnostics.some((d) => d.severity === 'error' && d.message.includes('exceeds 8 levels')),
-    ).toBe(true)
-    expect(store.get('depth-0')).toBeUndefined()
+    const record = store.listPresets().find((p) => p.doc.name === 'legacy')
+    expect(record?.diagnostics).toContainEqual(
+      expect.objectContaining({
+        path: 'composition.extends',
+        message: 'unknown field "extends"',
+        severity: 'error',
+      }),
+    )
+    expect(store.get('legacy')).toBeUndefined()
   })
 
   it('excludes broken files from the read surface but keeps diagnostics', async () => {
@@ -88,24 +76,6 @@ describe('PresetStore read path', () => {
     await store.load()
     expect(store.get('broken')).toBeUndefined()
     expect(store.listPresets().find((p) => p.doc.name === 'broken')?.diagnostics.length).toBeGreaterThan(0)
-  })
-
-  it('resolves extends and rejects cycles', async () => {
-    const { dir, store } = makeStore()
-    writePreset(dir, 'base.yml', `version: 1\nname: base\nenabled: true\ndescription: B\nprompt: P\ntools: [Read]\ncomposition:\n  toolServers:\n    git-tools: true\n`)
-    writePreset(dir, 'child.yml', `version: 1\nname: child\nenabled: true\ndescription: C\nprompt: P\ntools: [Grep]\ncomposition:\n  extends: base\n  mcpServers: [github]\n`)
-    await store.load()
-    const resolved = store.resolveDoc('child')
-    expect(resolved?.chain).toEqual(['base', 'child'])
-    expect(resolved?.doc.tools).toEqual(['Grep'])
-    expect(resolved?.doc.composition?.toolServers).toEqual({ 'git-tools': true })
-    expect(resolved?.doc.composition?.mcpServers).toEqual(['github'])
-
-    writePreset(dir, 'a.yml', `version: 1\nname: a\nenabled: true\ndescription: A\nprompt: P\ncomposition:\n  extends: b\n`)
-    writePreset(dir, 'b.yml', `version: 1\nname: b\nenabled: true\ndescription: B\nprompt: P\ncomposition:\n  extends: a\n`)
-    await store.syncFromDisk()
-    expect(store.resolveDoc('a')?.diagnostics.some((d) => d.message.includes('cycle'))).toBe(true)
-    expect(store.get('a')).toBeUndefined()
   })
 
   it('strips bookkeeping from getEnabledDefinitions and ignores legacy enabled:false', async () => {

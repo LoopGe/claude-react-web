@@ -7,7 +7,7 @@ Status: implemented
 Custom agents were stored as an app-owned JSON array (`<stateDir>/agent-definitions.json`).
 That shape had no schema validation or per-file diagnostics, no editing story
 outside the settings form, and no place for the new product requirement: compose
-a new session (persona plus its tool servers, contribution sources, MCP servers
+a new session (persona plus its tool servers, MCP servers
 and runtime defaults) from one declarative document. A JSON list is also a poor
 review artifact — users cannot read, diff or hand-edit it.
 
@@ -35,17 +35,15 @@ record on the active surface is compiled by `compileAgentPreset`
 Presets have no disabled state: a legacy `enabled: false` in YAML is accepted
 and ignored, and `compileAgentPreset` always yields `enabled: true`. `get`,
 `list` and `getEnabledDefinitions` (which strips bookkeeping and hooks)
-therefore include every valid active preset. Records outside the compiled surface — broken YAML, an unresolvable
-`extends`, a duplicate-name loser, a shadowed built-in — are excluded from
+therefore include every valid active preset. Records outside the compiled surface — broken YAML, a duplicate-name loser, a shadowed built-in — are excluded from
 `get` / `list` / `getEnabledDefinitions` and therefore from the native provider,
 its prompt roster and `POST /sessions` validation; the `/api/presets` catalog
 still lists them so the settings UI can show their diagnostics.
 
-`extends` is resolved at read time: agent fields replace wholesale,
-`composition.toolServers` merges per key, and `mcpServers` and `thinking`
-replace wholesale. Chains hold at most 8 preset levels (7
-`extends` edges), with cycle detection, and an unresolvable parent makes the
-child invalid.
+Presets are flat standalone documents with no runtime inheritance or field
+override chain (DSH's presets and KiroCrew's agent files are flat too).
+Starting a new agent from an existing one copies the whole document into an
+independent custom preset; later edits to either preset stay separate.
 
 ### Create-time composition
 
@@ -115,7 +113,7 @@ JSON coercion rules are unchanged.
 
 ## Known limitations
 
-- **Assets stay global.** Tool servers, contribution sources and MCP servers can
+- **Assets stay global.** Tool servers and MCP servers can
   only be SELECTED per session; a preset cannot ship plugin code, per-preset
   hooks from plugin sources, or an isolated MCP installation. A preset that
   references a name which is later removed from the global catalog fails
@@ -131,12 +129,12 @@ JSON coercion rules are unchanged.
 - **No live drift detection.** `presetRevision` records what the YAML looked like
   at create time. A later edit does not mark the session as stale; the composer
   badge shows the live persona and the preset name as provenance, not a diff.
-- **Restart omits some legacy choices.** `thinking`, `systemPrompt` and similar
-  fields that the restart payload never carried are still not copied; a preset
-  can therefore re-supply its own `thinking` on restart even though the source
+- **Restart omits some legacy choices.** `systemPrompt` and similar fields that
+  the restart payload never carried are still not copied; a preset can
+  therefore re-supply its own persona prompt on restart even though the source
   session may have diverged.
 - **Persona switches do not recompose.** Switching the main-thread agent leaves
-  the preset's tool/MCP/source snapshot in place; the preset name remains as
+  the preset's tool/MCP snapshot in place; the preset name remains as
   provenance and the badge makes the difference explicit.
 
 ## Alternatives considered

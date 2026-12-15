@@ -46,8 +46,8 @@ function mergeDiagnostics(
   return merged
 }
 
-/** The resolver owns composition references (`extends`, tool servers,
- *  MCP servers); the store only parses YAML. Catalog
+/** The resolver owns composition references (tool servers, MCP servers);
+ *  the store only parses YAML. Catalog
  *  rows must carry both so a YAML-valid preset whose references do not resolve
  *  does not look healthy. */
 function resolverDiagnostics(resolver: PresetResolver, name: string): AgentPresetDiagnostic[] {

@@ -24,6 +24,7 @@ export function AgentDefinitionsTab({
       remove={(n) => void presets.remove(n)}
       refresh={presets.refresh}
       createMinimal={presets.createMinimal}
+      createFromYaml={presets.createFromYaml}
       onSubviewChange={onSubviewChange}
       cwd={cwd}
     />

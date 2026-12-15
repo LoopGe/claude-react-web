@@ -425,7 +425,12 @@ export const en = {
   'panel.agents.newPresetTitle': 'New agent',
   'panel.agents.createMinimal': 'Create agent',
   'panel.agents.createHint':
-    'Just fill in the name, description, and prompt. Tools, MCP servers, skills, and the model inherit by default; adjust them after creation.',
+    'Fill in the name, description, and prompt — or start from an existing agent to copy its full configuration. Adjust settings after creation.',
+  'panel.agents.createFrom': 'Start from',
+  'panel.agents.createFromBlank': 'Blank agent',
+  'panel.agents.createFromHint':
+    'Copies the full configuration into an independent agent; later edits stay separate.',
+  'panel.agents.createFromFailed': 'Failed to load the selected agent: {error}',
   'panel.agents.configureTab': 'Configure',
   'panel.agents.viewTitle': 'View {name}',
   'panel.agents.configHint': 'Pick and toggle here — no YAML needed. YAML is for advanced fields only.',
@@ -441,6 +446,8 @@ export const en = {
   'panel.agents.copyNameRequired': 'Copy name is required',
   'panel.agents.copyFailed': 'Failed to create copy: {error}',
   'panel.agents.createRequired': 'Name and description are required',
+  'panel.agents.createRequiredPrompt':
+    'Name, description, and prompt are required when starting from an existing agent',
   'panel.agents.createFailed': 'Failed to create preset: {error}',
   'panel.agents.basicSection': 'Basics',
   'panel.agents.modelSection': 'Model & permissions',
@@ -474,9 +481,6 @@ export const en = {
   'panel.agents.inherit': 'Inherit',
   'panel.agents.on': 'On',
   'panel.agents.off': 'Off',
-  'panel.agents.extends': 'Based on',
-  'panel.agents.extendsHint': 'Start from another preset and override fields here.',
-  'panel.agents.extendsNone': 'None',
   'panel.agents.modeInherit': 'Inherit all',
   'panel.agents.modeNone': 'None',
   'panel.agents.modeOnly': 'Selected only',

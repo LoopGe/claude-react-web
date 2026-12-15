@@ -4,7 +4,6 @@ import {
   validateAgentPresetDocument,
   serializeAgentPreset,
   compileAgentPreset,
-  mergeAgentPresets,
 } from './agent-preset.js'
 
 const minimal = `version: 1
@@ -60,18 +59,6 @@ describe('serializeAgentPreset / compileAgentPreset', () => {
   })
 })
 
-describe('mergeAgentPresets', () => {
-  it('child overrides scalars and arrays, merges toolServers', () => {
-    const base = parseAgentPresetYaml(minimal + `tools: [Read]\ncomposition:\n  toolServers:\n    git-tools: true\n  mcpServers: [github]\n`).doc!
-    const childDoc = parseAgentPresetYaml(`version: 1\nname: child\nenabled: true\ndescription: d\nprompt: p\ntools: [Grep]\ncomposition:\n  toolServers:\n    skills-tools: false\n`).doc!
-    const merged = mergeAgentPresets(base, childDoc)
-    expect(merged.name).toBe('child')
-    expect(merged.tools).toEqual(['Grep'])
-    expect(merged.composition?.toolServers).toEqual({ 'git-tools': true, 'skills-tools': false })
-    expect(merged.composition?.mcpServers).toEqual(['github'])
-  })
-})
-
 describe('validateAgentPresetDocument', () => {
   const base = {
     version: 1,
@@ -109,6 +96,20 @@ describe('validateAgentPresetDocument', () => {
         expect.arrayContaining(['composition.thinking', 'composition.surprise']),
       )
     }
+  })
+
+  it('rejects composition.extends as an unknown field', () => {
+    const { doc, diagnostics } = parseAgentPresetYaml(
+      minimal + 'composition:\n  extends: base\n',
+    )
+    expect(doc).toBeUndefined()
+    expect(diagnostics).toEqual([
+      expect.objectContaining({
+        path: 'composition.extends',
+        message: 'unknown field "extends"',
+        severity: 'error',
+      }),
+    ])
   })
 
   it('emits hook validation errors with a document path', () => {

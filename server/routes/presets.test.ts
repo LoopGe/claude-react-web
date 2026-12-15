@@ -146,21 +146,17 @@ describe('preset routes', () => {
       expect(messages.some((message) => String(message).includes('duplicate preset name "twin"'))).toBe(true)
     })
 
-    it('surfaces a missing extends target as an error diagnostic', async () => {
+    it('400s a preset carrying composition.extends', async () => {
       const res = await app.request(BASE, jsonReq('POST', {
         yaml: presetYaml('orphan', 'Orphan', 'composition:\n  extends: missing-teamplate\n'),
       }))
-      expect(res.status).toBe(201)
-
-      const list = await app.request(BASE)
-      expect(list.status).toBe(200)
-      const presets = (await json(list)).presets as Array<Record<string, unknown>>
-      const orphan = presets.find((preset) => preset.name === 'orphan')
-      expect(orphan).toBeDefined()
-      const errors = (orphan?.diagnostics as Array<Record<string, unknown>>).filter(
-        (diagnostic) => diagnostic.severity === 'error',
-      )
-      expect(errors.some((diagnostic) => String(diagnostic.message).includes('missing-teamplate'))).toBe(true)
+      expect(res.status).toBe(400)
+      const diagnostics = (await json(res)).diagnostics as Array<Record<string, unknown>>
+      expect(
+        diagnostics.some(
+          (diagnostic) => String(diagnostic.path) === 'composition.extends',
+        ),
+      ).toBe(true)
     })
 
     it('surfaces unknown composition references as error diagnostics', async () => {
@@ -205,22 +201,6 @@ describe('preset routes', () => {
       expect((body.diagnostics as unknown[]).length).toBeGreaterThan(0)
     })
 
-    it('returns a missing extends target as an error diagnostic', async () => {
-      await app.request(BASE, jsonReq('POST', {
-        yaml: presetYaml('orphan', 'Orphan', 'composition:\n  extends: missing-teamplate\n'),
-      }))
-
-      const res = await app.request(`${BASE}/orphan`)
-      expect(res.status).toBe(200)
-      const diagnostics = (await json(res)).diagnostics as Array<Record<string, unknown>>
-      expect(
-        diagnostics.some(
-          (diagnostic) =>
-            diagnostic.severity === 'error' && String(diagnostic.message).includes('missing-teamplate'),
-        ),
-      ).toBe(true)
-    })
-
     it('returns unknown composition references as error diagnostics', async () => {
       await app.request(BASE, jsonReq('POST', {
         yaml: presetYaml('bad-ref', 'Bad ref', 'composition:\n  mcpServers: [nope]\n'),
@@ -263,6 +243,20 @@ describe('preset routes', () => {
       expect(res.status).toBe(201)
       expect((await json(res)).preset).toMatchObject({ name: 'reviewer', source: 'custom' })
       expect(store.get('reviewer')?.prompt).toBe('You are reviewer.')
+    })
+
+    it('creates a standalone copy independent from its source', async () => {
+      const base = presetYaml('reviewer', 'Reviews code', 'tools:\n  - Read\n')
+      await app.request(BASE, jsonReq('POST', { yaml: base }))
+      const copy = presetYaml('reviewer-copy', 'Reviews code', 'tools:\n  - Read\n')
+      const created = await app.request(BASE, jsonReq('POST', { yaml: copy }))
+      expect(created.status).toBe(201)
+
+      await app.request(`${BASE}/reviewer`, jsonReq('PUT', { yaml: presetYaml('reviewer', 'Changed') }))
+      const res = await app.request(`${BASE}/reviewer-copy`)
+      const body = await json(res)
+      expect(body.yaml).toBe(copy)
+      expect(store.get('reviewer-copy')?.description).toBe('Reviews code')
     })
 
     it('409s a duplicate name', async () => {
@@ -385,15 +379,6 @@ describe('preset routes', () => {
       expect(res.status).toBe(400)
       const diagnostics = (await json(res)).diagnostics as Array<Record<string, unknown>>
       expect(diagnostics.some((diagnostic) => String(diagnostic.message).includes('missing'))).toBe(true)
-    })
-
-    it('400s a broken extends chain', async () => {
-      await app.request(BASE, jsonReq('POST', {
-        yaml: presetYaml('orphan', 'Orphan', 'composition:\n  extends: absent\n'),
-      }))
-      const res = await app.request(`${BASE}/orphan/resolved`)
-      expect(res.status).toBe(400)
-      expect(((await json(res)).diagnostics as unknown[]).length).toBeGreaterThan(0)
     })
 
     it('404s an unknown preset', async () => {

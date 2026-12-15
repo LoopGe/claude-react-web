@@ -8,7 +8,6 @@ import type {
   AgentPresetComposition,
   AgentPresetDocument,
   AgentPresetThinking,
-  PresetSummary,
 } from '../../../shared/agent-preset'
 import type { SkillRecord } from '../../../shared/skills'
 import { resolveLocalizedText, type LocalizedText } from '../../../shared/app-plugins/localized-text'
@@ -50,7 +49,6 @@ const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export interface AgentPresetConfigProps {
   doc: AgentPresetDocument
   readOnly: boolean
-  presets: PresetSummary[]
   models: ModelOption[]
   cwd?: string
   onChange: (patch: Partial<AgentPresetDocument>) => void
@@ -236,7 +234,6 @@ function thinkingBudget(value: AgentPresetThinking | undefined): number | undefi
 export function AgentPresetConfig({
   doc,
   readOnly,
-  presets,
   models,
   cwd,
   onChange,
@@ -320,7 +317,6 @@ export function AgentPresetConfig({
   const mcpSelected = (doc.mcpServers ?? []).filter((spec): spec is string => typeof spec === 'string')
 
   const composition = doc.composition ?? {}
-  const extendsValue = composition.extends ?? ''
   const toolServerOverrides = composition.toolServers ?? {}
   const sessionMcpSelection = composition.mcpServers
   const sessionMcpMode =
@@ -332,8 +328,6 @@ export function AgentPresetConfig({
   const sessionMcpSelected = Array.isArray(sessionMcpSelection) ? sessionMcpSelection : []
   const thinkMode = thinkingMode(composition.thinking)
   const thinkBudget = thinkingBudget(composition.thinking)
-
-  const basePresets = presets.filter((preset) => preset.name !== doc.name)
 
   const permissionPreset = doc.permissionMode ? presetForMode(doc.permissionMode) : ''
   const permissionHint = permissionPreset
@@ -610,23 +604,6 @@ export function AgentPresetConfig({
       </ConfigSection>
 
       <ConfigSection title={t('panel.agents.compositionSection')}>
-        <SettingsRow title={t('panel.agents.extends')} hint={t('panel.agents.extendsHint')} stack>
-          <select
-            value={extendsValue}
-            disabled={readOnly}
-            aria-label={t('panel.agents.extends')}
-            onChange={(event) =>
-              onCompositionChange({ extends: event.target.value || undefined })
-            }
-          >
-            <option value="">{t('panel.agents.extendsNone')}</option>
-            {basePresets.map((preset) => (
-              <option key={preset.name} value={preset.name}>
-                {preset.name}
-              </option>
-            ))}
-          </select>
-        </SettingsRow>
         <SettingsRow title={t('panel.agents.toolServers')} hint={t('panel.agents.toolServersHint')} stack>
           {toolServers.length === 0 ? (
             <span className="hint">{t('panel.agents.noToolServers')}</span>

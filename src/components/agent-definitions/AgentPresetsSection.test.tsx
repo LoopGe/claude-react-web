@@ -4,7 +4,7 @@ import {
   AgentPresetsSection,
   type AgentPresetsSectionProps,
 } from './AgentPresetsSection'
-import type { PresetSummary } from '../../../shared/agent-preset'
+import { parseAgentPresetYaml, type PresetSummary } from '../../../shared/agent-preset'
 import { api } from '../../hooks/useApi'
 
 vi.mock('../../hooks/useApi', () => ({ api: { get: vi.fn(), put: vi.fn(), post: vi.fn() } }))
@@ -36,6 +36,7 @@ function renderSection(over: Partial<AgentPresetsSectionProps> = {}) {
     remove: vi.fn(),
     refresh: vi.fn(),
     createMinimal: vi.fn().mockResolvedValue(makePreset()),
+    createFromYaml: vi.fn().mockResolvedValue(makePreset()),
     ...over,
   }
   render(<AgentPresetsSection {...props} />)
@@ -143,6 +144,82 @@ describe('AgentPresetsSection', () => {
     )
     expect(await screen.findByText('Edit writer')).toBeTruthy()
     expect(await screen.findByLabelText('Description')).toBeTruthy()
+  })
+
+  it('creates a standalone copy from an existing preset', async () => {
+    const base = makePreset({ name: 'reviewer', description: 'Reviews code' })
+    const baseYaml = [
+      'version: 1',
+      'name: reviewer',
+      'enabled: true',
+      'description: Reviews code',
+      'prompt: You review.',
+      'tools: [Read]',
+      'composition:',
+      '  toolServers:',
+      '    git-tools: true',
+      '',
+    ].join('\n')
+    const createFromYaml = vi.fn().mockResolvedValue(makePreset({ name: 'my-reviewer' }))
+    const createMinimal = vi.fn()
+    mockGet.mockResolvedValue({ preset: base, yaml: baseYaml, diagnostics: [] })
+    renderSection({ presets: [base], createFromYaml, createMinimal })
+    fireEvent.click(screen.getByRole('button', { name: 'New agent' }))
+    fireEvent.change(screen.getByLabelText('Start from'), { target: { value: 'reviewer' } })
+    await waitFor(() =>
+      expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('reviewer-copy'),
+    )
+    expect((screen.getByLabelText('Description') as HTMLInputElement).value).toBe('Reviews code')
+    expect((screen.getByLabelText('Prompt') as HTMLTextAreaElement).value).toBe('You review.')
+    expect(mockGet).toHaveBeenCalledWith('/presets/reviewer')
+
+    fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create agent' }))
+    expect(
+      await screen.findByText(
+        'Name, description, and prompt are required when starting from an existing agent',
+      ),
+    ).toBeTruthy()
+    expect(createFromYaml).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'You review.' } })
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'my-reviewer' } })
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'My reviewer' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create agent' }))
+    await waitFor(() => expect(createFromYaml).toHaveBeenCalledTimes(1))
+    const copyDoc = parseAgentPresetYaml(createFromYaml.mock.calls[0][0] as string).doc
+    expect(copyDoc).toMatchObject({
+      name: 'my-reviewer',
+      description: 'My reviewer',
+      prompt: 'You review.',
+      tools: ['Read'],
+      composition: { toolServers: { 'git-tools': true } },
+    })
+    expect(createMinimal).not.toHaveBeenCalled()
+    expect(await screen.findByText('Edit my-reviewer')).toBeTruthy()
+  })
+
+  it('reports a broken starting preset and returns to blank', async () => {
+    const broken = makePreset({
+      name: 'broken',
+      diagnostics: [
+        { path: 'composition.mcpServers', message: 'unknown MCP server "nope"', severity: 'error' },
+      ],
+    })
+    mockGet.mockResolvedValue({
+      preset: broken,
+      yaml: 'version: 1\nname: broken\nenabled: true\ndescription: Broken\nprompt: P\n',
+      diagnostics: [
+        { path: 'composition.mcpServers', message: 'unknown MCP server "nope"', severity: 'error' },
+      ],
+    })
+    renderSection({ presets: [broken] })
+    fireEvent.click(screen.getByRole('button', { name: 'New agent' }))
+    const select = screen.getByLabelText('Start from') as HTMLSelectElement
+    expect(Array.from(select.options).map((option) => option.value)).toEqual(['', 'broken'])
+    fireEvent.change(select, { target: { value: 'broken' } })
+    expect(await screen.findByText(/unknown MCP server "nope"/)).toBeTruthy()
+    await waitFor(() => expect(select.value).toBe(''))
   })
 
   it('loads a custom preset YAML, saves it, and refreshes', async () => {

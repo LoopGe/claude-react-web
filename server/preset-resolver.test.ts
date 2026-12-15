@@ -125,11 +125,11 @@ describe('createPresetResolver', () => {
   })
 
   it('returns store resolution errors as invalid with the store diagnostics', async () => {
-    writeFileSync(join(store.presetsDir, 'orphan.yml'), base.replace('name: reviewer', 'name: orphan').replace('composition:', 'composition:\n  extends: nowhere\n'), 'utf8')
+    writeFileSync(join(store.presetsDir, 'orphan.yml'), base.replace('name: reviewer', 'name: orphan').replace('composition:', 'composition:\n  surprise: true\n'), 'utf8')
     await store.syncFromDisk()
     const diagnostics = expectInvalid(createPresetResolver(store, ports).resolve('orphan'))
     expect(diagnostics).not.toHaveLength(0)
-    expect(diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.message.includes('nowhere'))).toBe(true)
+    expect(diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.message.includes('surprise'))).toBe(true)
   })
 
   it('returns warnings with a successful result', () => {
@@ -137,7 +137,7 @@ describe('createPresetResolver', () => {
     expect(doc).toBeDefined()
     const warning: AgentPresetDiagnostic = { path: 'name', message: 'shadowed', severity: 'warning' }
     const fakeStore = {
-      resolveDoc: () => ({ doc: doc!, chain: ['reviewer'], diagnostics: [warning] }),
+      resolveDoc: () => ({ doc: doc!, diagnostics: [warning] }),
       getPreset: () => ({ updatedAt: 42 }),
     } as unknown as PresetStore
     const preset = expectOk(createPresetResolver(fakeStore, ports).resolve('reviewer'))

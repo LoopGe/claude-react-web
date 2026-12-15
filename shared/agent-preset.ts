@@ -23,7 +23,6 @@ export type AgentPresetThinking =
   | { type: 'enabled'; budgetTokens?: number }
 
 export interface AgentPresetComposition {
-  extends?: string
   toolServers?: Record<string, boolean>
   mcpServers?: AgentPresetSelection
   thinking?: AgentPresetThinking
@@ -92,8 +91,8 @@ export interface ResolvedPreset {
   diagnostics: AgentPresetDiagnostic[]
 }
 
-/** Agent fields a child may override wholesale. `name`, `enabled` and
- *  `composition` merge on their own terms; `version` is not an agent field. */
+/** Keys accepted at the top level in addition to `version`, `name`, `enabled`
+ *  and `composition`. */
 const AGENT_FIELD_KEYS = [
   'description', 'prompt', 'tools', 'disallowedTools', 'model', 'mcpServers',
   'criticalSystemReminder_EXPERIMENTAL', 'skills', 'initialPrompt', 'maxTurns',
@@ -104,7 +103,7 @@ const AGENT_FIELD_KEYS = [
 const TOP_LEVEL_KEYS = ['version', 'name', 'enabled', ...AGENT_FIELD_KEYS, 'composition'] as const
 
 const COMPOSITION_KEYS = [
-  'extends', 'toolServers', 'mcpServers', 'thinking',
+  'toolServers', 'mcpServers', 'thinking',
 ] as const
 
 const TOP_LEVEL_KEY_SET = new Set<string>(TOP_LEVEL_KEYS)
@@ -351,14 +350,6 @@ function validateComposition(
   }
   const composition: AgentPresetComposition = {}
 
-  if (raw.extends !== undefined) {
-    if (typeof raw.extends !== 'string' || raw.extends.trim().length === 0) {
-      diagnostics.push({ path: 'composition.extends', message: 'must be a non-empty preset name', severity: 'error' })
-    } else {
-      composition.extends = raw.extends
-    }
-  }
-
   if (raw.toolServers !== undefined) {
     if (!isPlainObject(raw.toolServers)) {
       diagnostics.push({ path: 'composition.toolServers', message: 'must be a mapping of tool-server name to boolean', severity: 'error' })
@@ -549,7 +540,6 @@ export function parseAgentPresetYaml(
 
 function orderedComposition(composition: AgentPresetComposition): Record<string, unknown> {
   const ordered: Record<string, unknown> = {}
-  if (composition.extends !== undefined) ordered.extends = composition.extends
   if (composition.toolServers !== undefined) ordered.toolServers = { ...composition.toolServers }
   if (composition.mcpServers !== undefined) ordered.mcpServers = composition.mcpServers
   if (composition.thinking !== undefined) ordered.thinking = composition.thinking
@@ -622,51 +612,4 @@ export function compileAgentPreset(
   if (doc.observerMessage !== undefined) definition.observerMessage = doc.observerMessage
   if (doc.hooks !== undefined) definition.hooks = doc.hooks
   return definition
-}
-
-function copyDefinedField<K extends keyof AgentPresetDocument>(
-  target: AgentPresetDocument,
-  source: AgentPresetDocument,
-  key: K,
-): void {
-  if (source[key] !== undefined) target[key] = source[key]
-}
-
-function mergeComposition(
-  base: AgentPresetComposition | undefined,
-  child: AgentPresetComposition | undefined,
-): AgentPresetComposition | undefined {
-  if (base === undefined && child === undefined) return undefined
-  const merged: AgentPresetComposition = { ...base }
-  delete merged.extends
-  if (child !== undefined) {
-    if (child.extends !== undefined) delete merged.extends
-    if (child.toolServers !== undefined) {
-      merged.toolServers = { ...base?.toolServers, ...child.toolServers }
-    }
-    if (child.mcpServers !== undefined) merged.mcpServers = child.mcpServers
-    if (child.thinking !== undefined) merged.thinking = child.thinking
-  }
-  return merged
-}
-
-export function mergeAgentPresets(
-  base: AgentPresetDocument,
-  child: AgentPresetDocument,
-): AgentPresetDocument {
-  const merged: AgentPresetDocument = { ...base }
-  for (const key of AGENT_FIELD_KEYS) copyDefinedField(merged, child, key)
-  merged.name = child.name
-  merged.enabled = child.enabled
-  const composition = mergeComposition(base.composition, child.composition)
-  if (composition === undefined) {
-    delete merged.composition
-  } else {
-    merged.composition = composition
-  }
-  return merged
-}
-
-export function emptyComposition(): AgentPresetComposition {
-  return {}
 }
