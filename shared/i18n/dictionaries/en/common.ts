@@ -164,9 +164,6 @@ export const en = {
   'permissionMode.bypass.description': 'Unrestricted internet access and edits to any file on this computer.',
   'permissionMode.label': 'Permission mode: {mode}',
   'permissionMode.chipHint': 'Permission mode: {mode} · click to change',
-  'sandbox.modeWorkspace': 'workspace write',
-  'sandbox.active': 'Sandbox: {mode} · {backend} · {enforcement} enforcement',
-  'sandbox.unavailable': 'Sandbox: {mode} unavailable — {reason}',
 
   'skill.previewAria': 'Skill preview: {name}',
   'skill.invalid': 'invalid',

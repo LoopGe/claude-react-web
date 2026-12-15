@@ -127,9 +127,6 @@ export const zh = {
   'permissionMode.bypass.description': '不受限制地访问网络并编辑本机任意文件。',
   'permissionMode.label': '权限模式：{mode}',
   'permissionMode.chipHint': '权限模式：{mode} · 点击切换',
-  'sandbox.modeWorkspace': '工作区写入',
-  'sandbox.active': '沙箱：{mode} · {backend} · {enforcement} 强制',
-  'sandbox.unavailable': '沙箱：{mode} 不可用 — {reason}',
 
   'skill.previewAria': '技能预览：{name}',
   'skill.invalid': '无效',

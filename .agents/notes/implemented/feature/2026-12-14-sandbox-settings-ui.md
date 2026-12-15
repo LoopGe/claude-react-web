@@ -1,13 +1,13 @@
-# Agent Note: Sandbox settings, SessionInfo status, shield and manual (S5)
+# Agent Note: Sandbox settings, SessionInfo status and manual (S5)
 
 Status: implemented
 
 ## Problem
 
 The S2/S3 sandbox had no user-facing surface: `sandbox.mode` was file-only,
-`SessionInfo` carried no status, the composer had no active indicator, the
-model was never told writes outside the workspace are denied, and the manual's
-§5.4 still described the removed old sandbox switches.
+`SessionInfo` carried no status, the model was never told writes outside the
+workspace are denied, and the manual's §5.4 still described the removed old
+sandbox switches.
 
 ## Decision
 
@@ -24,10 +24,11 @@ model was never told writes outside the workspace are denied, and the manual's
   `info()`; `bypassPermissions` returns undefined so the UI never claims a
   sandbox that the session's mode turns off. `shared/session-info.ts` derives
   the client type from the same `SandboxStatus`.
-- **Composer shield**: a quiet `chat-panel-sandbox-badge` glyph sits beside the
-  permission chip when `session.sandbox` exists and the mode is not bypass; its
-  hover tooltip carries backend/enforcement or the unavailable reason. It is an
-  indicator, not a new surface (no design-language registry entry).
+- **Composer indicator**: the earlier `chat-panel-sandbox-badge` glyph beside
+  the permission chip is removed — its bare shape clashed with the adjacent
+  buttons' visual grammar and added little resting information; its styles and
+  strings are gone. Sandbox state lives in Settings and `SessionInfo.sandbox`
+  (hidden under `bypassPermissions`).
 - **Model prompt**: each turn's system prompt gets a `# Sandbox` section while
   the sandbox is active (or configured-but-unavailable), naming the mode,
   backend/enforcement, the Windows PowerShell-only rule, and the "do not retry
@@ -43,8 +44,9 @@ model was never told writes outside the workspace are denied, and the manual's
 - **A standalone `/api/sandbox/status` endpoint.** Rejected: the settings modal
   only needs the global mode from `/config/full`; per-session backend/enforcement
   already rides SessionInfo.
-- **Show the shield unconditionally.** Rejected: under `bypassPermissions`
-  the sandbox is off, so the badge would lie.
+- **Keep the composer shield badge.** Rejected: the bare glyph clashed with
+  the sibling tool buttons and added little resting information; Settings and
+  SessionInfo already carry the sandbox state.
 - **Keep the manual text.** Rejected: it documented removed switches; stale
   safety docs are worse than none.
 
@@ -52,8 +54,8 @@ model was never told writes outside the workspace are denied, and the manual's
 
 Toggling the global mode persists immediately and applies to subsequent tool
 calls (the service reads the live config). Already-open sessions do not get a
-fresh SessionInfo broadcast on a config save, so their shield appears on the
-next session update/reload — tracked as a known small gap, not a correctness
-issue for the sandbox itself. 839-test regression, typecheck, eslint, web and
-desktop builds, agent-note verification pass; the settings toggle and shield
-were exercised against an isolated dev server in a real browser.
+fresh SessionInfo broadcast on a config save, so their `SessionInfo.sandbox`
+refreshes on the next session update/reload — tracked as a known small gap,
+not a correctness issue for the sandbox itself. 839-test regression, typecheck,
+eslint, web and desktop builds, agent-note verification pass; the settings
+toggle was exercised against an isolated dev server in a real browser.

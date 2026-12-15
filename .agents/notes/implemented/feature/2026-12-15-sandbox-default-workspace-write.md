@@ -67,11 +67,11 @@ with `claude-react-web sandbox cleanup <dir>`), Linux confines Bash/Monitor via
 bwrap or Landlock (full/partial by kernel ABI; bwrap has an ephemeral `/tmp`)
 and macOS via Seatbelt. On Linux a host with neither bwrap nor the optional
 Landlock launcher package will fail closed on shell tools until the user
-installs a backend or switches the mode to Off; the shield badge/tooltip and
-manual explain the unavailable reason and opt-out. `SessionInfo.sandbox` is now
-present for non-bypass sessions by default; `bypassPermissions` still resolves
-no sandbox. Rollback is one default line (`workspace-write` → `off`) and does
-not touch user configs or existing ACEs.
+installs a backend or switches the mode to Off; the manual and the Settings
+description explain the unavailable reason and opt-out. `SessionInfo.sandbox`
+still carries the effective status for non-bypass sessions by default;
+`bypassPermissions` still resolves no sandbox. Rollback is one default line
+(`workspace-write` → `off`) and does not touch user configs or existing ACEs.
 
 Verification: `server/config.test.ts` (default, explicit off, clear-reverts,
 invalid-keeps-default), sandbox service/provider/posix suites, native-session

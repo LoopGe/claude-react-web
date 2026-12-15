@@ -323,12 +323,11 @@ Global Settings → Server → **Process sandbox** has two modes:
 
 Platform backends:
 
-- **Windows**: Git Bash/MSYS cannot start under the restricted token, so only the **PowerShell** tool is sandboxed; `Bash` and `Monitor` stay unrestricted. Enforcement is **partial** (hard links, unrestricted reads and AppContainer ACL edges remain), as the settings text and tooltip state. The workspace root receives a standing ACE (reused across sessions).
+- **Windows**: Git Bash/MSYS cannot start under the restricted token, so only the **PowerShell** tool is sandboxed; `Bash` and `Monitor` stay unrestricted. Enforcement is **partial** (hard links, unrestricted reads and AppContainer ACL edges remain), as the settings text and model prompt state. The workspace root receives a standing ACE (reused across sessions).
 - **Linux**: `Bash` and `Monitor` run under **bwrap** with full enforcement; when bwrap is unavailable they fall back to the bundled **Landlock** launcher, which reports **full** or **partial** enforcement depending on the kernel ABI. bwrap provides a private ephemeral `/tmp`; Landlock allows the host `/tmp`. Additional writable directories are granted in both.
 - **macOS**: `Bash` and `Monitor` run under **Seatbelt** (`sandbox-exec`) with full enforcement; additional directories, `/tmp` and the per-user temp directory are writable.
 - Any other platform, or a host where no backend is usable, fails closed: shell tools return `SANDBOX_UNAVAILABLE` and the command never runs.
 
-- A shield badge appears in the composer while the sandbox is active; hover it for the backend/enforcement or the unavailable reason.
 - The sandbox covers **file writes only**: reads, network, process visibility, MCP server processes, `!` commands, hooks and the terminal are out of scope. On Windows the process backend grants only the workspace + private temp; additional directories are honored by the file tools only.
 - On Windows remove the standing workspace ACE with `claude-react-web sandbox cleanup <workspace-dir>`; only this app's SID is touched, never other permission entries. First enabling on a large repository pays ACE propagation time (measured ~2.4s for 5k files, ~9.8s for 20k).
 - `SANDBOX_UNAVAILABLE` means the configured mode cannot be enforced on this host: check that `bwrap` is installed or that the Landlock launcher package is present (Linux), that `sandbox-exec` is usable (macOS), or that Windows is running a complete build/install; or switch the mode back to Off.
