@@ -971,6 +971,15 @@
   width: 100%;
   min-width: 0;
 }
+/* A stacked row can hold more than one control (mode select + checklist, or
+   an "all" toggle + checklist). Keep them as separate blocks instead of
+   letting the bordered list butt against the select/toggle above it. */
+.agent-def-form.preset-editor .settings-row.stack > .settings-row-control {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2-5);
+}
 .agent-def-form.preset-editor .preset-config-hint {
   margin: var(--space-3) var(--space-4) 0;
 }
@@ -1010,10 +1019,10 @@
 .agent-def-form.preset-editor .preset-check-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1-5);
-  max-height: 220px;
+  gap: var(--space-0-5);
+  max-height: 240px;
   overflow-y: auto;
-  padding: var(--space-2);
+  padding: var(--space-1);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-elev);
@@ -1022,9 +1031,17 @@
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-2);
+  border-radius: var(--radius-sm);
   font-size: var(--fs-sm);
   color: var(--fg);
   cursor: pointer;
+}
+.agent-def-form.preset-editor .preset-check-item:hover:has(input:not(:disabled)) {
+  background: var(--btn-hover-bg);
+}
+.agent-def-form.preset-editor .preset-check-item:has(input:disabled) {
+  cursor: default;
 }
 .agent-def-form.preset-editor .preset-check-item input {
   margin-top: 2px;

@@ -217,6 +217,7 @@ const ROLE_TABLE: Record<string, { token: string; selectors: string[] }> = {
       '.tasks-row',
       '.uploads-row',
       '.snippet-row',
+      '.agent-def-form.preset-editor .preset-check-item',
     ],
   },
   control: {
