@@ -4,6 +4,23 @@
 
 import type { ModelCapabilityDeclaration } from './model-capability.js'
 
+/** The wire dialect a profile's endpoint speaks. `anthropic` is the Messages
+ *  API (the original dialect); `openai-chat` is the OpenAI Chat Completions
+ *  shape served by OpenAI and compatible gateways. Absent on a profile means
+ *  `anthropic` (profiles written before the seam stay valid). */
+export type ProviderProtocol = 'anthropic' | 'openai-chat'
+
+export const PROVIDER_PROTOCOLS: readonly ProviderProtocol[] = Object.freeze(['anthropic', 'openai-chat'])
+
+export function isProviderProtocol(value: unknown): value is ProviderProtocol {
+  return value === 'anthropic' || value === 'openai-chat'
+}
+
+/** Resolve a profile's effective protocol (absent = anthropic). */
+export function profileProtocol(profile: { protocol?: ProviderProtocol }): ProviderProtocol {
+  return profile.protocol ?? 'anthropic'
+}
+
 /** A named subscription bundle. `modelList[0]` is the profile's default
  *  model. authToken is the Anthropic/gateway API key (NOT the web access
  *  token). */
@@ -12,6 +29,9 @@ export interface ProviderProfile {
   name: string
   authToken: string
   baseUrl: string
+  /** Wire dialect for this endpoint; absent = `anthropic`. For openai-chat,
+   *  baseUrl is the API root including `/v1` (e.g. https://api.openai.com/v1). */
+  protocol?: ProviderProtocol
   modelList: readonly string[]
   /** Exact request model id → context capacity. No cross-profile inheritance. */
   modelContextWindows?: Readonly<Record<string, number>>

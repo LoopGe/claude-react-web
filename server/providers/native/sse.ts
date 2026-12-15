@@ -1,12 +1,19 @@
 // server/providers/native/sse.ts
-/** Minimal Anthropic SSE parser: yields `{ event, data }` pairs from a byte
- *  stream. Handles CRLF, comment lines, and events split across chunks. */
+/** Minimal SSE parser: yields `{ event, data }` pairs from a byte stream.
+ *  Handles CRLF, comment lines, and events split across chunks. */
 export interface SseEvent {
   event: string
   data: unknown
 }
 
-export async function* parseSseStream(body: ReadableStream<Uint8Array>): AsyncIterable<SseEvent> {
+export interface SseStreamOptions {
+  /** Literal data payloads that are stream sentinels rather than JSON —
+   *  OpenAI's `[DONE]`. Returned as the raw string; any other non-JSON data
+   *  still throws 'invalid sse data'. */
+  rawSentinels?: readonly string[]
+}
+
+export async function* parseSseStream(body: ReadableStream<Uint8Array>, opts?: SseStreamOptions): AsyncIterable<SseEvent> {
   const decoder = new TextDecoder()
   // Read via getReader()/read() rather than `for await (… of body)`: the DOM-lib
   // ReadableStream (this module is pulled into the browser tsconfig through a
@@ -36,7 +43,8 @@ export async function* parseSseStream(body: ReadableStream<Uint8Array>): AsyncIt
             try {
               data = JSON.parse(raw)
             } catch {
-              throw new Error('invalid sse data')
+              if (opts?.rawSentinels?.includes(raw)) data = raw
+              else throw new Error('invalid sse data')
             }
             yield { event: eventName, data }
           }

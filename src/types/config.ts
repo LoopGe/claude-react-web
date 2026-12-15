@@ -1,5 +1,6 @@
 import type { SkillLoadMode } from '../../shared/skills'
 import type { ModelCapabilityDeclaration } from '../../shared/model-capability'
+import type { ProviderProtocol } from '../../shared/profile'
 import { DEFAULT_ROW_GAP, type RowGapPreset } from '../../shared/row-gap'
 import { DEFAULT_TEXT_SPACING, type TextSpacingPreset } from '../../shared/text-spacing'
 import { DEFAULT_FONT_SIZE, type FontSizePreset } from '../../shared/font-size'
@@ -174,6 +175,8 @@ export interface ProviderProfile {
   name: string
   authTokenMasked?: string
   baseUrl: string
+  /** Wire dialect; the server always resolves it (absent → 'anthropic'). */
+  protocol?: ProviderProtocol
   modelList: string[]
   modelContextWindows?: Record<string, number>
   modelCapabilities?: Record<string, ModelCapabilityDeclaration>

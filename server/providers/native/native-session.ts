@@ -26,7 +26,7 @@
 
 import { createPushable, type Pushable } from '../../pushable.js'
 import { createLogger } from '../../log.js'
-import type { ProviderProfile } from '../../../shared/profile.js'
+import { profileProtocol, type ProviderProfile } from '../../../shared/profile.js'
 import type { MemoryExternalStore, MemoryStoreSnapshot } from '../../../shared/memory-store.js'
 import type { TaskOutputDelta } from '../../../shared/task-output.js'
 import type { TaskOutputStore } from '../../task-output-store.js'
@@ -55,7 +55,9 @@ import type { MemoryCandidate, NativeHostPorts, NativeMemoryReadResult } from '.
 import type { SessionContributionSnapshot } from '../../../shared/session-contributions/types.js'
 import { joinPromptParts, renderMemorySection, renderAutoMemorySection, renderEnvironment } from './prompt/overlay.js'
 import { readNativeEnvironment, type NativeEnvironmentFacts } from './prompt/environment.js'
-import { streamAnthropicMessages, EFFORT_LEVELS, type EffortLevel, type RequestOutputFormat, type StreamRequest } from './anthropic-stream.js'
+import { EFFORT_LEVELS, type EffortLevel } from './anthropic-stream.js'
+import { wireProtocolFor } from './wire/protocols.js'
+import type { NativeStreamRequest, WireRuntime, WireStreamSeam } from './wire/protocol.js'
 import type { CanonicalEvent } from './canonical.js'
 import { mergeCanonicalUsage } from './usage-merge.js'
 import type { UsageAuxCaller, UsageAuxReading } from '../../../shared/usage.js'
@@ -164,7 +166,6 @@ import {
   type SuggestionSnapshot,
 } from './prompt-suggestion.js'
 import { parseSuggestionLines } from './prompt-suggestion-filter.js'
-import { projectNativeHistoryToWire } from './wire/wire-projection.js'
 import { metrics } from '../../metrics.js'
 import type { FileReadResult } from '../../../shared/read-file.js'
 import { CANONICAL_SKILL_NAME_FLAGS, CANONICAL_SKILL_NAME_SOURCE } from '../../../shared/skills.js'
@@ -653,8 +654,8 @@ export interface NativeSessionOptions {
   ) => Promise<unknown>
   /** Test seam: evaluated PER TURN; a non-undefined return replaces the real
    *  network streamer for that turn. Per-turn evaluation lets tests swap the
-   *  script between turns. */
-  streamSupplier?: () => LoopDeps['stream'] | undefined
+   *  script between turns. Receives the protocol-prepared wire request. */
+  streamSupplier?: () => WireStreamSeam | undefined
 }
 
 export class NativeSession implements NativeSessionCore {
@@ -714,7 +715,8 @@ export class NativeSession implements NativeSessionCore {
    *  settlement paths. Null while no turn is in flight. */
   private turnStats: TurnStats | null = null
   /** Neutral conversation state sent to the API on every turn (mutated in place
-   *  by runTurn; projected to the wire request by projectNativeHistoryToWire). */
+   *  by runTurn; projected to the wire request by the protocol adapter inside
+   *  streamFor). */
   private readonly history: RequestMessage[] = []
   private readonly pdfBudgets: PdfBudgetLedger
   private readonly preparedPdfs: PreparedPdfStore
@@ -2277,55 +2279,24 @@ export class NativeSession implements NativeSessionCore {
     await this.opts.readState.seedReadState(cwd, path, mtimeMs, extraRoots)
   }
 
-  /** The real network streamer: Task 2's caller with retry, whose onRetry
-   *  callback surfaces each backoff as an `api_retry` frame. A nested
-   *  (subagent) stream sets `suppressRetryFrames`: retry behavior is
-   *  unchanged, but a subagent's backoff must not look like a main-thread
-   *  retry in the UI. `req.thinking`/`req.outputFormat` are per-request
-   *  overrides (the hook verdict rounds): thinking wins over the session's
-   *  live config, outputFormat rides as output_config.format. The main turn
-   *  passes neither, so its behavior is unchanged. `opts.effortLevel` (a
-   *  getter, possibly returning undefined) and `opts.fastMode` override the
-   *  session's live effort/fast-mode intent — the hook stream uses them to
-   *  strip session model config from evaluator rounds. `req.appendMessages`
-   *  / `req.maxTokens` / `req.forkProfile` are the nested-fork overrides: a
-   *  breakpoint-free tail appended after the cached prefix, a small output
-   *  cap, and stripped effort/fast-mode intent. Absent → session defaults. */
-  private defaultStream(
-    req: {
-      model: string
-      system: string
-      tools: unknown[]
-      messages: unknown[]
-      signal: AbortSignal
-      capabilities: ModelCapabilities
-      thinking?: ThinkingSetting
-      outputFormat?: RequestOutputFormat
-      appendMessages?: unknown[]
-      maxTokens?: number
-      forkProfile?: boolean
-    },
+  /** The wire runtime for one request: credentials, the resolved output cap,
+   *  and the session's live thinking/effort/fast-mode intent. `opts` carries
+   *  the per-caller overrides: hook evaluator rounds resolve effort by their
+   *  model gate and force fast mode off, nested (subagent) streams suppress
+   *  the retry affordance, and a fork profile strips effort/fast mode. */
+  private wireRuntimeFor(
+    req: NativeStreamRequest,
     opts?: { suppressRetryFrames?: boolean; effortLevel?: () => EffortLevel | undefined; fastMode?: boolean; supportsRestart?: boolean },
-  ): AsyncIterable<CanonicalEvent> {
-    return streamAnthropicMessages(
-      {
-        ...this.opts.credentials(),
-        model: req.model,
-        system: req.system,
-        tools: req.tools,
-        messages: req.messages,
-        maxTokens: req.maxTokens ?? this.currentOutputCap(req.model).cap,
-        capabilities: req.capabilities,
-        thinking: req.thinking ?? this.thinking,
-        thinkingDisplay: this.thinkingDisplay,
-        effort: req.forkProfile ? undefined : (opts?.effortLevel ? opts.effortLevel() : this.effortLevel),
-        fastMode: req.forkProfile ? undefined : (opts?.fastMode ?? this.fastMode),
-        ...(req.appendMessages ? { appendMessages: req.appendMessages } : {}),
-        ...(req.outputFormat !== undefined ? { outputFormat: req.outputFormat } : {}),
-        ...(opts?.supportsRestart ? { supportsRestart: true } : {}),
-        signal: req.signal,
-      },
-      async (info) => {
+  ): WireRuntime {
+    return {
+      ...this.opts.credentials(),
+      maxTokens: req.maxTokens ?? this.currentOutputCap(req.model).cap,
+      thinking: this.thinking,
+      thinkingDisplay: this.thinkingDisplay,
+      effort: req.forkProfile ? undefined : (opts?.effortLevel ? opts.effortLevel() : this.effortLevel),
+      fastMode: req.forkProfile ? undefined : (opts?.fastMode ?? this.fastMode),
+      ...(opts?.supportsRestart ? { supportsRestart: true } : {}),
+      onRetry: async (info) => {
         if (!opts?.suppressRetryFrames) {
           this.output.push({
             type: 'api/retry',
@@ -2338,41 +2309,61 @@ export class NativeSession implements NativeSessionCore {
           })
         }
       },
-    )
+    }
   }
 
-  private streamFor(
-    req: {
-      model: string
-      system: string
-      tools: unknown[]
-      messages: unknown[]
-      signal: AbortSignal
-      thinking?: ThinkingSetting
-      outputFormat?: RequestOutputFormat
-      appendMessages?: unknown[]
-      maxTokens?: number
-      forkProfile?: boolean
+  /** The single request funnel every native round passes through (main round,
+   *  subagent, fork, hook). The route's declared capabilities are attached
+   *  HERE — the seam caller never re-derives them, and the wire gate reads
+   *  exactly this set. The wire protocol adapter owns the projection; the
+   *  scripted test seam receives the prepared wire view instead of the real
+   *  streamer's output. */
+  private async *streamFor(
+    req: NativeStreamRequest,
+    opts?: {
+      suppressRetryFrames?: boolean
+      effortLevel?: () => EffortLevel | undefined
+      fastMode?: boolean
+      supportsRestart?: boolean
+      /** Main-thread rounds only: capture the neutral request snapshot for the
+       *  turn-end suggestion fork (it re-prepares the same prefix + tail). */
+      forSuggestion?: boolean
     },
-    opts?: { suppressRetryFrames?: boolean; effortLevel?: () => EffortLevel | undefined; fastMode?: boolean; supportsRestart?: boolean },
   ): AsyncIterable<CanonicalEvent> {
-    // The route's declared capabilities are attached HERE, the single funnel
-    // every native request (main round, subagent, fork, hook) passes through:
-    // the seam caller never re-derives them, and the wire gate reads exactly
-    // this set. Resolving once also covers the test seam's captured request,
-    // so a pinned wire assertion sees the same facts production does.
-    const resolved = { ...req, capabilities: this.capabilitiesFor(req.model) }
-    // The test seam ignores opts: scripted streams have no retry path. A
-    // fork tail is flattened into messages (runSuggestionFork's seam
-    // projection) so a scripted stream reads the full fork content; with no
-    // tail the request passes through untouched — the suggestion-snapshot
-    // pins hold the main round's wire arrays by reference through this seam.
+    const protocol = this.wireProtocol()
+    const capabilities = this.capabilitiesFor(req.model)
+    const prepared = await protocol.prepare(req, { capabilities, projection: this.attachmentProjection })
+    if (opts?.forSuggestion) {
+      // Neutral snapshot (a shallow copy of the live history array): the fork
+      // re-prepares it through the same protocol adapter, so it stays
+      // protocol-agnostic while projecting deterministic wire bytes.
+      this.suggestionSnapshot = {
+        at: Date.now(),
+        model: req.model,
+        system: req.system,
+        tools: req.tools,
+        messages: [...req.messages],
+      }
+    }
+    // The test seam ignores opts: scripted streams have no retry path. A fork
+    // tail is flattened into messages (runSuggestionFork's seam projection) so
+    // a scripted stream reads the full fork content; with no tail the prepared
+    // request passes through untouched — the suggestion-snapshot pins hold the
+    // main round's arrays by reference through this seam.
     const testStream = this.opts.streamSupplier?.()
-    return testStream
-      ? testStream(resolved.appendMessages
-        ? { ...resolved, messages: [...resolved.messages, ...resolved.appendMessages] }
-        : resolved)
-      : this.defaultStream(resolved, opts)
+    if (testStream) {
+      yield* testStream(prepared.appendMessages
+        ? { ...prepared, messages: [...prepared.messages, ...prepared.appendMessages] }
+        : prepared)
+      return
+    }
+    yield* protocol.stream(prepared, this.wireRuntimeFor(req, opts))
+  }
+
+  /** The wire protocol adapter for this session's profile (the dialect is
+   *  captured with the profile at spawn, like every other profile fact). */
+  private wireProtocol() {
+    return wireProtocolFor(profileProtocol(this.profile))
   }
 
   /** The resolved capability set for a route of THIS session's profile.
@@ -2432,12 +2423,12 @@ export class NativeSession implements NativeSessionCore {
     this.suggestionInFlight = this.runSuggestion(abort.signal)
   }
 
-  /** The suggestion fork: project the final assistant message to its wire
-   *  shape, append it + the SUGGESTION MODE prompt after the snapshot prefix
-   *  (breakpoint-free), stream ONE round, and emit up to three normalized +
-   *  screened suggestions from the resulting lines. Reads only the snapshot —
-   *  never live system/tools — and never touches history, the v3 log,
-   *  read-state, or session usage. */
+  /** The suggestion fork: append the final assistant message + the SUGGESTION
+   *  MODE prompt after the captured neutral prefix (protocol-agnostic — the
+   *  session's wire adapter prepares it), stream ONE round, and emit up to
+   *  three normalized + screened suggestions from the resulting lines. Reads
+   *  only the snapshot — never live system/tools — and never touches history,
+   *  the v3 log, read-state, or session usage. */
   private async runSuggestion(signal: AbortSignal): Promise<void> {
     // The gate proved the snapshot non-null and no await ran since, so this
     // synchronous read holds exactly the gated snapshot.
@@ -2453,16 +2444,16 @@ export class NativeSession implements NativeSessionCore {
         log.debug(`[${this.opts.id}] prompt suggestion skipped: last history message is not an assistant`)
         return
       }
-      const finalWire = await projectNativeHistoryToWire([last], this.attachmentProjection, signal)
       if (signal.aborted) return
       // Credentials are resolved by runSuggestionFork's production branch only
-      // (the test seam bypasses them, exactly as streamFor bypasses defaultStream).
-      const req: Omit<StreamRequest, 'baseUrl' | 'authToken'> = {
+      // (the test seam bypasses them, exactly as streamFor bypasses the real
+      // streamer).
+      const req: NativeStreamRequest = {
         model: snap.model,
         system: snap.system,
         tools: snap.tools,
         messages: snap.messages,
-        appendMessages: [...finalWire, { role: 'user', content: [{ type: 'text', text: SUGGESTION_PROMPT }] }],
+        appendMessages: [last, { role: 'user', content: [{ type: 'text', text: SUGGESTION_PROMPT }] }],
         maxTokens: SUGGESTION_MAX_TOKENS,
         // The wire gate drops this field on a route that did not declare
         // thinking, so the intent can be stated unconditionally: a
@@ -2474,7 +2465,6 @@ export class NativeSession implements NativeSessionCore {
         // for such a route hits it; the silent-failure contract below contains
         // it. A "thinking mode" wire-compat fact is a scheduled follow-up.
         thinking: { type: 'disabled' as const },
-        capabilities: this.capabilitiesFor(snap.model),
         signal,
       }
       // Collect text by block index; reasoning/tool deltas are ignored (the
@@ -2538,26 +2528,38 @@ export class NativeSession implements NativeSessionCore {
     }
   }
 
-  /** Route the fork through the test seam when present (flattening the
-   *  breakpoint-free tail into messages so the seam sees the full fork
-   *  content); otherwise call the real streamer with a SILENT onRetry — a
-   *  fork's retry frames must never reach the session channel. */
-  private runSuggestionFork(req: Omit<StreamRequest, 'baseUrl' | 'authToken'>): AsyncIterable<CanonicalEvent> {
+  /** Prepare the neutral fork request through the session's protocol adapter,
+   *  route it through the test seam when present (flattening any tail into
+   *  messages so the seam sees the full fork content), or execute it with a
+   *  SILENT onRetry — a fork's retry frames must never reach the session
+   *  channel. */
+  private async *runSuggestionFork(req: NativeStreamRequest): AsyncIterable<CanonicalEvent> {
+    const protocol = this.wireProtocol()
+    const prepared = await protocol.prepare(req, {
+      capabilities: this.capabilitiesFor(req.model),
+      projection: this.attachmentProjection,
+    })
+    // An abort that landed during projection kills the fork before it ever
+    // reaches the streamer (the pre-P2 check after the wire projection).
+    if (req.signal.aborted) return
     const testStream = this.opts.streamSupplier?.()
     if (testStream) {
-      return testStream({
-        model: req.model,
-        system: req.system,
-        tools: req.tools,
-        messages: [...req.messages, ...(req.appendMessages ?? [])],
-        signal: req.signal,
-      })
+      yield* testStream(prepared.appendMessages
+        ? { ...prepared, messages: [...prepared.messages, ...prepared.appendMessages] }
+        : prepared)
+      return
     }
     // The fork inherits the transport's cap behavior — no separate idle
     // timeout: a wedged fork on an idle session is bounded by the 1024 output
     // cap and aborted on user activity/destroy. A fork-specific idle cap is a
     // possible follow-up (design §10 left the choice to the implementer).
-    return streamAnthropicMessages({ ...this.opts.credentials(), ...req }, async () => {})
+    yield* protocol.stream(prepared, {
+      ...this.opts.credentials(),
+      maxTokens: req.maxTokens ?? SUGGESTION_MAX_TOKENS,
+      // No thinkingDisplay/effort/fastMode/supportsRestart — the prediction
+      // fork takes the API defaults.
+      onRetry: async () => {},
+    })
   }
 
   /** The operational live-frame discriminants (the system/result surface).
@@ -3500,21 +3502,19 @@ export class NativeSession implements NativeSessionCore {
             {
               stream: (req) => {
                 // Main-thread rounds only: nested runners call streamFor through
-                // their own deps and never pass here. Last round wins.
-                this.suggestionSnapshot = {
-                  at: Date.now(),
-                  model: req.model,
-                  system: req.system,
-                  tools: req.tools,
-                  messages: req.messages,
-                }
+                // their own deps and never pass here. `forSuggestion` makes
+                // streamFor capture the prepared request (last round wins).
                 // supportsRestart: a mid-stream drop of THIS round's response
                 // (transient upstream close) is re-requested and replayed via the
                 // restart marker rather than ending the turn — runTurn rewinds the
                 // round. Rounds are the idempotency unit (history is committed only
                 // after a round completes, tools run after that), so a dropped round
                 // never executed a tool. api_retry frames ride the existing affordance.
-                return this.streamFor(req, { effortLevel: () => turnEffortLevel, supportsRestart: true })
+                return this.streamFor(req, {
+                  effortLevel: () => turnEffortLevel,
+                  supportsRestart: true,
+                  forSuggestion: true,
+                })
               },
               tools: [...turnTools],
               maxTurns: turnProfile?.maxTurns,
@@ -3542,7 +3542,6 @@ export class NativeSession implements NativeSessionCore {
                 this.emitFrame(frame, parent)
               },
               persistToolResult: (result) => this.persistToolResult(result, null),
-              attachmentProjection: this.attachmentProjection,
               system: turnSystem,
               fastModeState: () => (this.fastMode ? 'on' : 'off'),
               drainSupplement: () => this.injectSupplements(),
@@ -4691,7 +4690,10 @@ export class NativeSession implements NativeSessionCore {
       providerId: this.profile.id,
       baseUrl: this.profile.baseUrl,
       model,
-      api: 'anthropic-messages',
+      // The model-context resolver only discovers over the Anthropic Messages
+      // API; an OpenAI-chat route skips discovery and falls back to declared
+      // overrides / defaults.
+      api: profileProtocol(this.profile) === 'openai-chat' ? 'openai-chat' : 'anthropic-messages',
       credentials: this.opts.credentials,
     }
   }
@@ -5205,9 +5207,9 @@ export class NativeSession implements NativeSessionCore {
   /** The prompt evaluator's stream wrapper (T22, RS §6.1): prepend the
    *  budget-truncated conversation transcript before the verdict question. The
    *  transcript is the dispatch's nested history (a subagent seam) or the live
-   *  main model history, wire-projected; the question round's messages follow.
-   *  The attachment lives at the dispatch seam — the executor sends the question
-   *  alone. */
+   *  main model history; both it and the question round are NEUTRAL messages —
+   *  the wire adapter projects the concatenation once. The attachment lives at
+   *  the dispatch seam — the executor sends the question alone. */
   private promptHookStream(
     req: Parameters<LoopDeps['stream']>[0],
     baseStream: LoopDeps['stream'],
@@ -5219,13 +5221,11 @@ export class NativeSession implements NativeSessionCore {
     // such correspondence, so it takes the estimate path.
     const lastUsage = transcript === undefined ? this.lastRoundUsage : null
     const messages = hookTranscriptMessages(history, req.model, lastUsage)
-    const projection = {
-      attachmentPort: this.opts.uploadStore ? this.opts.ports.attachment : undefined,
-      preparedPdfs: this.preparedPdfs,
-    }
+    // Projecting the concatenation equals the historical project-then-concat:
+    // the question's leading user message closes any open tool-result group,
+    // so no grouping can merge across the transcript/question boundary.
     return (async function* () {
-      const wire = await projectNativeHistoryToWire(messages, projection, req.signal)
-      yield* baseStream({ ...req, messages: [...wire, ...req.messages] })
+      yield* baseStream({ ...req, messages: [...messages, ...req.messages] })
     })()
   }
 

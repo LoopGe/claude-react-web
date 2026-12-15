@@ -18,6 +18,7 @@ import {
   sameModelMaxOutputTokenMaps,
 } from '../profiles.js'
 import type { ModelCapabilityDeclaration } from '../../shared/model-capability.js'
+import { isProviderProtocol, profileProtocol, type ProviderProtocol } from '../../shared/profile.js'
 import { isPositiveTokenCount } from '../../shared/model-facts.js'
 import { createLogger } from '../log.js'
 import type { SessionManager } from '../session-manager.js'
@@ -28,6 +29,12 @@ const log = createLogger('profiles')
 function profileEntryId(entry: unknown): string {
   if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return ''
   return normalizeProfileId((entry as { id?: unknown }).id)
+}
+
+/** Strict write-side shape for the wire protocol field. */
+function strictProfileProtocol(raw: unknown): ProviderProtocol {
+  if (!isProviderProtocol(raw)) throw new HttpError(400, 'protocol must be "anthropic" or "openai-chat"')
+  return raw
 }
 
 /** Strict write-side shape for the output-cap fields (the settings card sends
@@ -66,6 +73,9 @@ function toWire(profiles: readonly unknown[], activeProfileId: string) {
         name: raw.name,
         authTokenMasked: maskToken(typeof raw.authToken === 'string' ? raw.authToken : undefined),
         baseUrl: raw.baseUrl,
+        // Always resolved: absent on disk means anthropic, and the editor needs
+        // the concrete value it will submit back.
+        protocol: isProviderProtocol(raw.protocol) ? raw.protocol : 'anthropic',
         modelList: raw.modelList,
         // Context overrides travel with the listing for the same reason as
         // declarations: the settings card owns the per-model editor and the
@@ -104,6 +114,7 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
     const body = await safeJson<{
       name?: string; authToken?: string; baseUrl?: string; modelList?: string[];
       recapModel?: string;
+      protocol?: unknown;
       maxOutputTokens?: unknown; modelMaxOutputTokens?: unknown;
       template?: unknown
     }>(c.req)
@@ -150,6 +161,9 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
       authToken: typeof body.authToken === 'string' ? body.authToken.trim() : '',
       baseUrl: typeof body.baseUrl === 'string' && body.baseUrl.trim()
         ? body.baseUrl.trim().replace(/\/+$/, '') : templateSource?.baseUrl ?? DEFAULT_PROFILE.baseUrl,
+      protocol: body.protocol !== undefined
+        ? strictProfileProtocol(body.protocol)
+        : profileProtocol(templateSource ?? DEFAULT_PROFILE),
       modelList,
       ...(capabilities ? { modelCapabilities: capabilities } : {}),
       ...(contextWindows ? { modelContextWindows: contextWindows } : {}),
@@ -183,6 +197,7 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
     let prevContextWindows: Readonly<Record<string, number>> | undefined
     let prevProfileCap: number | undefined
     let prevModelCaps: Readonly<Record<string, number>> | undefined
+    let prevProtocol: ProviderProtocol = 'anthropic'
     await queueConfigWrite(configDir, (existing) => {
       const profiles = Array.isArray(existing.profiles) ? existing.profiles : []
       // Resolve through the coercion, exactly as the reader does. Ids are trimmed
@@ -202,6 +217,7 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
       prevContextWindows = prev.modelContextWindows as Readonly<Record<string, number>> | undefined
       prevProfileCap = coerceProfileMaxOutputTokens(prev.maxOutputTokens)
       prevModelCaps = coerceModelMaxOutputTokens(prev.modelMaxOutputTokens)
+      prevProtocol = isProviderProtocol(prev.protocol) ? prev.protocol : 'anthropic'
       const next: Record<string, unknown> = { ...prev }
       // Every field the card can send is either applied or REJECTED — never
       // silently ignored. A blank name / Base URL / empty model list is an
@@ -229,6 +245,10 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
         const list = normalizeModelList(body.modelList, [])
         if (list.length === 0) throw new HttpError(400, 'a profile needs at least one model')
         next.modelList = list
+      }
+      if (body.protocol !== undefined) {
+        if (body.protocol === null) delete next.protocol
+        else next.protocol = strictProfileProtocol(body.protocol)
       }
       // An explicitly-supplied recap model replaces the stored one — including
       // the CLEAR case. `null` (which the UI sends for its "(default)" option)
@@ -319,7 +339,11 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
       && prevProfileCap !== saved?.maxOutputTokens
     const modelCapsChanged = body.modelMaxOutputTokens !== undefined
       && !sameModelMaxOutputTokenMaps(prevModelCaps, saved?.modelMaxOutputTokens)
-    const changed = declarationsChanged || contextWindowsChanged || profileCapChanged || modelCapsChanged
+    // A protocol change alters the wire dialect of every request, so running
+    // sessions on this profile must be respawned just like a capability change.
+    const protocolChanged = body.protocol !== undefined
+      && prevProtocol !== (saved && isProviderProtocol(saved.protocol) ? saved.protocol : 'anthropic')
+    const changed = declarationsChanged || contextWindowsChanged || profileCapChanged || modelCapsChanged || protocolChanged
     const pending = changed && saved && sm ? sm.pendingSessionsOnProfile(id, saved) : []
     return c.json({
       ok: true,
@@ -424,7 +448,7 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
     // accepting it would probe the saved credentials and answer 200 ok for
     // input that was never tested — the same false-success
     // POST /config/test-connection rejects.
-    let body: { authToken?: unknown; baseUrl?: unknown; model?: unknown } = {}
+    let body: { authToken?: unknown; baseUrl?: unknown; model?: unknown; protocol?: unknown } = {}
     // A declared non-JSON body is refused (415) — otherwise a cross-site
     // text/plain POST could aim the probe at an attacker baseUrl. No
     // Content-Type keeps the "absent body = probe saved credentials" meaning.
@@ -455,6 +479,9 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
     if (body.model !== undefined && body.model !== null && typeof body.model !== 'string') {
       throw new HttpError(400, 'model must be a string or null')
     }
+    if (body.protocol !== undefined && !isProviderProtocol(body.protocol)) {
+      throw new HttpError(400, 'protocol must be "anthropic" or "openai-chat"')
+    }
     const authToken = (typeof body.authToken === 'string' && body.authToken.trim())
       ? body.authToken.trim()
       : profile.authToken
@@ -477,8 +504,9 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
         ? body.model.trim()
         : undefined
     const model = requestedModel ?? profile.modelList[0]
+    const protocol = body.protocol ?? profileProtocol(profile)
     const { testConnection } = await import('../config-test-connection.js')
-    const result = await testConnection(authToken, baseUrl, { model })
+    const result = await testConnection(authToken, baseUrl, { model, protocol })
     return c.json(result.body, result.status)
   })
 

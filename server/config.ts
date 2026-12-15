@@ -429,6 +429,7 @@ export const DEFAULT_PROFILE: ProviderProfile = Object.freeze({
   name: 'Default',
   authToken: '',
   baseUrl: DEFAULTS.baseUrl,
+  protocol: 'anthropic',
   modelList: Object.freeze([...DEFAULTS.modelList]),
   recapModel: DEFAULTS.recapModel,
 })

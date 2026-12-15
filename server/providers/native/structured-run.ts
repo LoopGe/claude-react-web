@@ -44,18 +44,23 @@ import { notebookEditTool } from './tools/notebook-edit.js'
 import { NativeReadState } from './read-state.js'
 import { NativeTaskManager } from './task-manager.js'
 import { PromptSectionRegistry, IDENTITY_SECTION } from './prompt/sections.js'
-import { streamAnthropicMessages } from './anthropic-stream.js'
+import { wireProtocolFor } from './wire/protocols.js'
+import type { WireStreamSeam } from './wire/protocol.js'
 import { DEFAULT_MODEL_CAPABILITIES } from '../../../shared/model-capability.js'
+import type { ProviderProtocol } from '../../../shared/profile.js'
 import { DEFAULT_MAX_TOKENS } from './native-session.js'
 
 /** Resolved facts the provider hands the one-shot runner: the working
- *  directory, the effective model, the profile credentials, and the test
- *  stream seam (provider._testStream) when set. */
+ *  directory, the effective model, the profile credentials, the profile's wire
+ *  protocol (absent = anthropic), and the test stream seam
+ *  (provider._testStream) when set. */
 export interface StructuredRunContext {
   cwd: string
   model: string
   credentials: { baseUrl: string; authToken: string }
-  stream?: LoopDeps['stream']
+  protocol?: ProviderProtocol
+  /** Test seam: receives the protocol-prepared wire request. */
+  stream?: WireStreamSeam
 }
 
 function abortedResult(): StructuredRunResult {
@@ -150,21 +155,25 @@ export async function runStructuredOnce(
     // so the fail-soft capability set is the honest one here (a declared
     // route would change nothing — every gate below reads a field this
     // request never carries).
-    const stream: LoopDeps['stream'] = ctx.stream ?? ((r) =>
-      streamAnthropicMessages(
-        {
-          baseUrl: ctx.credentials.baseUrl,
-          authToken: ctx.credentials.authToken,
-          model: r.model,
-          system: r.system,
-          tools: r.tools,
-          messages: r.messages,
-          maxTokens: DEFAULT_MAX_TOKENS,
-          capabilities: DEFAULT_MODEL_CAPABILITIES,
-          signal: r.signal,
-        },
-        async () => { /* headless: no live frame to surface a retry on */ },
-      ))
+    const protocol = wireProtocolFor(ctx.protocol ?? 'anthropic')
+    const stream: LoopDeps['stream'] = async function* (r) {
+      // The neutral request is prepared through the same wire adapter the
+      // session uses; the headless run had no thinking/effort/fast-mode intent
+      // to begin with, so the fail-soft capability set rides `prepare`.
+      const prepared = await protocol.prepare(r, {
+        capabilities: DEFAULT_MODEL_CAPABILITIES,
+        projection: {},
+      })
+      if (ctx.stream) {
+        yield* ctx.stream(prepared)
+        return
+      }
+      yield* protocol.stream(prepared, {
+        ...ctx.credentials,
+        maxTokens: DEFAULT_MAX_TOKENS,
+        onRetry: async () => { /* headless: no live frame to surface a retry on */ },
+      })
+    }
     const turn = await runTurn(
       {
         stream,
@@ -197,7 +206,6 @@ export async function runStructuredOnce(
         // tool results live only in the throwaway history array.
         emit: () => { /* headless */ },
         persistToolResult: () => { /* non-persisted run */ },
-        attachmentProjection: {},
         system,
         emitResult: false,
       },

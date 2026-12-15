@@ -4,6 +4,7 @@
 
 import type { ProviderProfile } from './config.js'
 import type { EffortLevel } from '../shared/model-capability.js'
+import { isProviderProtocol, type ProviderProtocol } from '../shared/profile.js'
 import {
   declarationIssues,
   type CapabilityIssue,
@@ -317,6 +318,15 @@ export interface CoercedProfileEntry {
   index: number
 }
 
+/** Keep a valid wire protocol; an absent value stays absent (resolves to
+ *  anthropic via profileProtocol), an invalid one is dropped with a warning. */
+export function coerceProfileProtocol(raw: unknown): ProviderProtocol | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined
+  if (isProviderProtocol(raw)) return raw
+  log.warn(`dropping invalid profile protocol ${JSON.stringify(raw)} (expected "anthropic" or "openai-chat")`)
+  return undefined
+}
+
 /** Narrow untrusted JSON into ProviderProfile[], keeping each surviving
  *  entry's raw index. Malformed entries are dropped (never blocks config
  *  load); missing scalar fields fall back to the synthetic fallback; a blank
@@ -355,6 +365,7 @@ export function coerceProfileEntries(raw: unknown, fallback: ProviderProfile): C
     const baseUrl = typeof e.baseUrl === 'string' && e.baseUrl.trim()
       ? e.baseUrl.trim().replace(/\/+$/, '')
       : fallback.baseUrl
+    const protocol = coerceProfileProtocol(e.protocol)
     const modelList = normalizeModelList(e.modelList, fallback.modelList)
     const modelContextWindows = coerceModelContextWindows(e.modelContextWindows)
     const modelCapabilities = coerceModelCapabilities(e.modelCapabilities)
@@ -367,6 +378,7 @@ export function coerceProfileEntries(raw: unknown, fallback: ProviderProfile): C
       index,
       profile: {
         id, name, authToken, baseUrl, modelList,
+        ...(protocol ? { protocol } : {}),
         ...(modelContextWindows ? { modelContextWindows: Object.freeze(modelContextWindows) } : {}),
         ...(modelCapabilities ? { modelCapabilities } : {}),
         ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
@@ -396,6 +408,7 @@ export function profileFromLegacyFields(
     authToken: typeof f.authToken === 'string' ? f.authToken.trim() : '',
     baseUrl: typeof f.baseUrl === 'string' && f.baseUrl.trim()
       ? f.baseUrl.trim().replace(/\/+$/, '') : fallback.baseUrl,
+    protocol: 'anthropic',
     modelList: normalizeModelList(f.modelList, fallback.modelList),
     ...(modelContextWindows ? { modelContextWindows: Object.freeze(modelContextWindows) } : {}),
     recapModel: typeof f.recapModel === 'string' && f.recapModel.trim()

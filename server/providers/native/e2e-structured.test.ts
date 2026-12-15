@@ -12,9 +12,9 @@
 // Fixture shape copied from e2e-plan-mode.test.ts (temp-dir SessionStore +
 // custom ProviderRegistry + scripted `_testStream`). Nested (subagent) rounds
 // ride the same scripted seam, so their tools/system/tool_results are captured
-// too. Network is never touched: the scripted stream bypasses defaultStream and
-// auto-title only fires from the HTTP route (never a direct sm.send), so no
-// fetch/DNS stub is needed.
+// too. Network is never touched: the scripted stream bypasses the real
+// streamer and auto-title only fires from the HTTP route (never a direct
+// sm.send), so no fetch/DNS stub is needed.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync } from 'node:fs'

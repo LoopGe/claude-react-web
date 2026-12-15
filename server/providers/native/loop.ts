@@ -23,15 +23,12 @@ import type { NativeCoreFrame, TurnPhase } from './vocabulary/live-frame.js'
 import { BlockAssembler } from './vocabulary/assembler.js'
 import { brandString } from './vocabulary/brand.js'
 import type { CanonicalEvent, CanonicalUsagePartial } from './canonical.js'
-import { projectNativeHistoryToWire } from './wire/wire-projection.js'
+import type { WireStreamRequest } from './wire/protocol.js'
 import type { FrameContext } from './vocabulary/frame-context.js'
 import type { NativeTaskManager } from './task-manager.js'
 import type { ToolDef, ToolOutcome } from './tools/types.js'
-import type { NativeProjectionOptions } from './attachment-projection.js'
 import type { HookDecision, HookEvent } from './hooks/types.js'
 import type { HookDispatchContext } from './hooks/engine.js'
-import type { ThinkingSetting } from '../../../shared/session-info.js'
-import type { RequestOutputFormat } from './anthropic-stream.js'
 import { isPlainObject } from '../../../shared/type-guards.js'
 
 /** The loop's live emission union: the core frame language plus a first-class
@@ -63,30 +60,22 @@ function liveCwd(deps: LoopDeps): string {
 }
 
 export interface LoopDeps {
-  /** One API round. `thinking`/`outputFormat` are OPTIONAL per-request
-   *  overrides: the production supplier (native-session streamFor →
-   *  defaultStream) projects them onto the Anthropic request OVER the session
-   *  defaults. The main turn loop passes neither (session behavior unchanged);
-   *  the hook verdict rounds pass thinking-disabled (+ json_schema for prompt)
-   *  through this same shape.
+  /** One API round, in NEUTRAL terms: the wire adapter (native-session's
+   *  streamFor → the configured WireProtocol) owns the projection. `thinking`/
+   *  `outputFormat` are OPTIONAL per-request overrides the session resolves
+   *  OVER its live defaults. The main turn loop passes neither (session
+   *  behavior unchanged); the hook verdict rounds pass thinking-disabled
+   *  (+ json_schema for prompt) through this same shape.
    *
    *  CONTRACT: a clean end of the iterable means the API message COMPLETED
    *  (message_delta observed). An attempt that fails — a dropped or truncated
    *  body, a stall the server closed, a mid-stream `error` event — must
    *  either be retried inside the implementation or THROW; it must never end
    *  silently, because the loop settles a zero-block round as the model's
-   *  final answer (the 2026-12-07 empty-stream incident). The production
-   *  implementation (anthropic-stream.ts) enforces this; the loop trusts it
-   *  rather than re-deriving completion from block shapes. */
-  stream(req: {
-    model: string
-    system: string
-    tools: unknown[]
-    messages: unknown[]
-    signal: AbortSignal
-    thinking?: ThinkingSetting
-    outputFormat?: RequestOutputFormat
-  }): AsyncIterable<CanonicalEvent>
+   *  final answer (the 2026-12-07 empty-stream incident). The wire protocol
+   *  adapter enforces this; the loop trusts it rather than re-deriving
+   *  completion from block shapes. */
+  stream(req: WireStreamRequest): AsyncIterable<CanonicalEvent>
   tools: ToolDef[]
   /** Maximum number of model API rounds for this prompt. A final-round
    *  tool_use receives a synthetic error result instead of being executed. */
@@ -134,8 +123,6 @@ export interface LoopDeps {
   /** Append the canonical result exactly once. The same UUID is passed to the
    * text-only UI frame, so disk replay and live rendering share identity. */
   persistToolResult(result: PersistedToolResult): void
-  /** Registry/state context for the per-round neutral→wire request projection. */
-  attachmentProjection: NativeProjectionOptions
   system: string
   /** Emit the terminal result frame at the end of the turn (default true). A
    *  nested (sidechain) runner sets this to false: its frames belong to a
@@ -324,8 +311,7 @@ export async function runTurn(
     // would double-count cache buckets when an adapter omits them.
     let roundUsage: TokenUsage = { inputTokens: 0, outputTokens: 0 }
     for await (const ev of deps.stream({
-      model, system: deps.system, tools: deps.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema })),
-      messages: await projectNativeHistoryToWire(history, deps.attachmentProjection, signal), signal,
+      model, system: deps.system, tools: deps.tools, messages: history, signal,
     })) {
       // Mid-stream round replay: the wire layer dropped the response after
       // yielding some events and re-issued the request, signalling rewind.

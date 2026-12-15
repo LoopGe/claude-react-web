@@ -17,6 +17,7 @@ import {
   enableFileLogging, disableFileLogging, isFileLoggingEnabled, getLogFilePath,
 } from '../log.js'
 import { coerceProfileEntries, maskToken, normalizeModelList, profileFromLegacyFields, resolveActiveProfile, type LegacyProfileFields } from '../profiles.js'
+import { isProviderProtocol, profileProtocol } from '../../shared/profile.js'
 
 export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono {
   const app = new Hono()
@@ -171,7 +172,7 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
   // a bad token. Note the guard in front of both: an internal/LAN baseUrl is
   // refused by SSRF validation before any probe runs.
   app.post('/config/test-connection', async (c) => {
-    const body = await safeJson<{ authToken?: string; baseUrl?: string }>(c.req)
+    const body = await safeJson<{ authToken?: string; baseUrl?: string; protocol?: unknown }>(c.req)
     // A field that is PRESENT but not a string is a caller error — silently
     // treating it as absent would probe the SAVED credentials and answer
     // 200 {ok:true} for values that were never tested.
@@ -181,11 +182,16 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
     if (body.baseUrl !== undefined && typeof body.baseUrl !== 'string') {
       throw new HttpError(400, 'baseUrl must be a string')
     }
+    if (body.protocol !== undefined && !isProviderProtocol(body.protocol)) {
+      throw new HttpError(400, 'protocol must be "anthropic" or "openai-chat"')
+    }
     const token = body.authToken?.trim() || serverConfig.authToken
     if (!token) throw new HttpError(400, 'No auth token to test — enter one or save your config first')
     const baseUrl = (body.baseUrl?.trim() || serverConfig.baseUrl).replace(/\/+$/, '')
     const { testConnection } = await import('../config-test-connection.js')
-    const result = await testConnection(token, baseUrl)
+    const result = body.protocol
+      ? await testConnection(token, baseUrl, { protocol: body.protocol })
+      : await testConnection(token, baseUrl)
     return c.json(result.body, result.status)
   })
 
@@ -254,6 +260,7 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
         name: p.name,
         authTokenMasked: maskToken(p.authToken),
         baseUrl: p.baseUrl,
+        protocol: profileProtocol(p),
         modelList: p.modelList,
         ...(p.modelContextWindows ? { modelContextWindows: { ...p.modelContextWindows } } : {}),
         ...(p.modelCapabilities ? { modelCapabilities: { ...p.modelCapabilities } } : {}),

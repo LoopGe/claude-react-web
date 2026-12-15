@@ -25,6 +25,7 @@ import {
   ANTHROPIC_TOKEN_PLACEHOLDER,
   SORT_AZ_GLYPH,
 } from './settings/settings-copy'
+import { PROVIDER_PROTOCOLS, profileProtocol, type ProviderProtocol } from '../../shared/profile'
 import { useAppDndSensors } from '../dnd/sensors'
 import { dndData } from '../dnd/payload'
 import { DragGhost } from '../dnd/DragGhost'
@@ -325,6 +326,7 @@ function ProfileCard({
   const t = useT('settings')
   // — Editor state (local; initialized from the profile prop once) ?
   const [name, setName] = useState(profile.name)
+  const [protocol, setProtocol] = useState<ProviderProtocol>(profileProtocol(profile))
   const [baseUrl, setBaseUrl] = useState(profile.baseUrl ?? '')
   const [authToken, setAuthToken] = useState('')
   const [authTokenDirty, setAuthTokenDirty] = useState(false)
@@ -506,6 +508,7 @@ function ProfileCard({
     try {
       const updates: Record<string, unknown> = {
         name: name.trim(),
+        protocol,
         baseUrl: baseUrl.trim() || null,
         modelList: modelList.length > 0 ? modelList.map((r) => r.id) : null,
         recapModel: recapModel.trim() || null,
@@ -581,6 +584,7 @@ function ProfileCard({
       const body: Record<string, string> = {}
       if (authTokenDirty && authToken.trim()) body.authToken = authToken.trim()
       if (baseUrl.trim()) body.baseUrl = baseUrl.trim()
+      body.protocol = protocol
       // Test the model this card would actually save, not the last one
       // persisted — the server falls back to the saved modelList[0] when
       // this is omitted, which would probe a model the user just replaced.
@@ -935,15 +939,36 @@ function ProfileCard({
             </div>
 
             <div className="settings-field">
+              <label htmlFor={`${uid}-protocol`}>{t('profiles.protocol')}</label>
+              <select
+                className="input"
+                id={`${uid}-protocol`}
+                value={protocol}
+                onChange={(e) => { setProtocol(e.target.value as ProviderProtocol); setTestResult(null); setDirty(true) }}
+              >
+                {PROVIDER_PROTOCOLS.map((id) => (
+                  <option key={id} value={id}>
+                    {id === 'openai-chat' ? t('profiles.protocolOpenai') : t('profiles.protocolAnthropic')}
+                  </option>
+                ))}
+              </select>
+              <span className="hint">
+                {protocol === 'openai-chat' ? t('profiles.protocolHintOpenai') : t('profiles.protocolHint')}
+              </span>
+            </div>
+
+            <div className="settings-field">
               <label htmlFor={`${uid}-baseurl`}>{t('profiles.baseUrl')}</label>
               <input
                 className="input"
                 id={`${uid}-baseurl`}
                 value={baseUrl}
                 onChange={(e) => { setBaseUrl(e.target.value); setTestResult(null); setDirty(true) }}
-                placeholder={ANTHROPIC_API_URL}
+                placeholder={protocol === 'openai-chat' ? 'https://api.openai.com/v1' : ANTHROPIC_API_URL}
               />
-              <span className="hint">{t('profiles.endpointHint')}</span>
+              <span className="hint">
+                {protocol === 'openai-chat' ? t('profiles.endpointHintOpenai') : t('profiles.endpointHint')}
+              </span>
             </div>
           </section>
 

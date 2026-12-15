@@ -185,4 +185,56 @@ describe('testConnection', () => {
       expect((r.body as { error: string }).error).toContain('Could not reach')
     })
   })
+
+  describe('openai-chat protocol', () => {
+    it('probes POST <root>/chat/completions with Bearer auth', async () => {
+      const fetchMock = reply(200, { choices: [{ message: { content: 'pong' } }] })
+      global.fetch = fetchMock as unknown as typeof fetch
+
+      const r = await testConnection('sk-openai', 'https://api.openai.com/v1', { model: 'gpt-4o', protocol: 'openai-chat' })
+      expect(r.body).toMatchObject({ ok: true })
+      const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+      expect(url).toBe('https://api.openai.com/v1/chat/completions')
+      const headers = init.headers as Record<string, string>
+      expect(headers.Authorization).toBe('Bearer sk-openai')
+      expect(headers['anthropic-version']).toBeUndefined()
+      const body = JSON.parse(String(init.body))
+      expect(body).toMatchObject({ model: 'gpt-4o', max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] })
+    })
+
+    it('appends /v1 when the baseUrl lacks it', async () => {
+      const fetchMock = reply(200, { choices: [] })
+      global.fetch = fetchMock as unknown as typeof fetch
+      await testConnection('sk', 'https://api.openai.com', { protocol: 'openai-chat' })
+      const [url] = fetchMock.mock.calls[0] as unknown as [string]
+      expect(url).toBe('https://api.openai.com/v1/chat/completions')
+    })
+
+    it('reports an OpenAI invalid_api_key envelope as an invalid token', async () => {
+      global.fetch = reply(401, {
+        error: { message: 'Incorrect API key provided', type: 'invalid_request_error', code: 'invalid_api_key' },
+      }) as unknown as typeof fetch
+      const r = await testConnection('sk-bad', 'https://api.openai.com/v1', { model: 'gpt-4o', protocol: 'openai-chat' })
+      expect(r.body).toMatchObject({ ok: false, error: 'Invalid auth token: Incorrect API key provided' })
+    })
+
+    it('treats a 404 model_not_found on the sentinel probe as reachable', async () => {
+      global.fetch = reply(404, {
+        error: { message: 'The model `sentinel` does not exist', type: 'invalid_request_error', code: 'model_not_found' },
+      }) as unknown as typeof fetch
+      const r = await testConnection('sk-good', 'https://api.openai.com/v1', { protocol: 'openai-chat' })
+      expect(r.body).toMatchObject({ ok: true })
+    })
+
+    it('still surfaces a real-model rejection naming the model', async () => {
+      global.fetch = reply(404, {
+        error: { message: 'The model `gpt-missing` does not exist', type: 'invalid_request_error', code: 'model_not_found' },
+      }) as unknown as typeof fetch
+      const r = await testConnection('sk-good', 'https://api.openai.com/v1', {
+        model: 'gpt-missing', protocol: 'openai-chat',
+      })
+      expect(r.body).toMatchObject({ ok: false })
+      expect((r.body as { error: string }).error).toContain('gpt-missing')
+    })
+  })
 })

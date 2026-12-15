@@ -7,6 +7,8 @@
  * refuses to generate rather than pay for it (design §5, research note
  * docs/research/2026-11-25-prompt-suggestions.md §3.2 / §3.4).
  */
+import type { ToolDef } from './tools/types.js'
+import type { RequestMessage } from './vocabulary/message.js'
 import type { TokenUsage } from './vocabulary/types.js'
 
 /** The fixed user message appended after the snapshot prefix. The single-
@@ -67,15 +69,16 @@ export const SUGGESTION_WARM_RATIO = 0.9
  *  a full-price read (CLI O, P = 1e4). */
 export const SUGGESTION_TAIL_LIMIT = 10_000
 
-/** The wire shape of the last main request, captured at send time: the fork
- *  replays this prefix byte-for-byte so the parent's cache breakpoints still
- *  hit. `at` is the capture timestamp (ms). */
+/** The neutral request of the last main round, captured at send time (the
+ *  history array shallow-copied): the fork re-prepares this prefix through the
+ *  session's wire adapter and appends the final assistant message + prompt,
+ *  keeping the projection protocol-agnostic. `at` is the capture timestamp. */
 export interface SuggestionSnapshot {
   at: number
   model: string
   system: string
-  tools: unknown[]
-  messages: unknown[]
+  tools: ToolDef[]
+  messages: RequestMessage[]
 }
 
 export interface SuggestionGateInput {

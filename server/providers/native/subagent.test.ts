@@ -24,15 +24,25 @@ import type { EffortLevel } from './anthropic-stream.js'
 type StreamReq = Parameters<AgentToolDeps['streamFor']>[0]
 type StreamOpts = Parameters<AgentToolDeps['streamFor']>[1]
 
+/** A captured call: the neutral request with tools reduced to plain data (a
+ *  ToolDef carries functions, which structuredClone cannot copy). */
+type CapturedCall = Omit<StreamReq, 'tools'> & {
+  tools: Array<{ name: string; description: string; schema: unknown }>
+}
+
 /** One entry per nested API round-trip; captures the request and the opts so
  *  the tests can assert what the nested loop asked for. */
 function scriptedStreamer(scripts: CanonicalEvent[][]) {
   let call = 0
   const streamer = {
-    calls: [] as StreamReq[],
+    calls: [] as CapturedCall[],
     opts: [] as Array<StreamOpts | undefined>,
     async *streamFor(req: StreamReq, opts?: StreamOpts) {
-      streamer.calls.push({ ...req, messages: structuredClone(req.messages), tools: structuredClone(req.tools) })
+      streamer.calls.push({
+        ...req,
+        messages: structuredClone(req.messages),
+        tools: req.tools.map((t) => ({ name: t.name, description: t.description, schema: t.schema })),
+      })
       streamer.opts.push(opts)
       for (const ev of scripts[call++] ?? []) yield ev
     },
@@ -1108,13 +1118,14 @@ describe('subagent progress wiring', () => {
     expect(fork.system).toBe(s.calls[0].system)
     expect(fork.forkProfile).toBe(true)
     expect(fork.maxTokens).toBe(PROGRESS_MAX_TOKENS)
-    expect(fork.appendMessages).toEqual([{
-      role: 'user',
-      content: [
-        { type: 'tool_result', tool_use_id: 'inner-1', content: '(tool still running)' },
-        { type: 'text', text: PROGRESS_SUMMARY_PROMPT },
-      ],
-    }])
+    const tail = fork.appendMessages!
+    expect(tail).toHaveLength(2)
+    expect(tail[0]).toMatchObject({
+      role: 'tool',
+      toolCallId: 'inner-1',
+      content: [{ type: 'text', text: '(tool still running)' }],
+    })
+    expect(tail[1]).toEqual({ role: 'user', content: [{ type: 'text', text: PROGRESS_SUMMARY_PROMPT }] })
     // Mechanical frame + the fork's summary frame, both via the session emit.
     const progress = progressOf(emitted)
     expect(progress).toHaveLength(2)

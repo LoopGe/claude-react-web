@@ -230,7 +230,6 @@ export async function startDreamRun(deps: DreamRunDeps, input: DreamRunInput): P
       deps.requestPermission(toolName, toolInput, id, signal, nestedPermissionMode, readOnlyHint),
     emit: (frame) => deps.emit(frame, toolUseId),
     persistToolResult: (result) => deps.persistToolResult(result, toolUseId),
-    attachmentProjection: deps.attachmentProjection,
     system: input.system,
     emitResult: false,
   }

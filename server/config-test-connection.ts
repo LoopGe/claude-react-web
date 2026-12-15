@@ -60,6 +60,8 @@
 
 import { validateOutboundUrl } from './ssrf.js'
 import { createLogger } from './log.js'
+import { openAIChatEndpoint } from '../shared/openai-chat.js'
+import type { ProviderProtocol } from '../shared/profile.js'
 
 const log = createLogger('config-test')
 
@@ -86,7 +88,7 @@ export interface TestConnectionResult {
 export async function testConnection(
   token: string,
   baseUrl: string,
-  opts?: { model?: string },
+  opts?: { model?: string; protocol?: ProviderProtocol },
 ): Promise<TestConnectionResult> {
   // SSRF protection: reject private IPs, metadata endpoints, and
   // non-standard ports before making the outbound request.
@@ -95,50 +97,62 @@ export async function testConnection(
     return { status: 400, body: { ok: false, error: ssrfCheck.error } }
   }
 
+  const protocol = opts?.protocol ?? 'anthropic'
   const model = opts?.model?.trim() || SENTINEL_MODEL
   const probeIsRealModel = model !== SENTINEL_MODEL
 
-  log.info(`test-connection baseUrl=${baseUrl} model=${model}`)
+  log.info(`test-connection baseUrl=${baseUrl} model=${model} protocol=${protocol}`)
   try {
-    const res = await fetch(`${baseUrl}/v1/messages`, {
+    // Both dialects get the same tiny probe: a 1-token chat round against the
+    // chosen model (or the sentinel, which is rejected before inference).
+    const probe: { url: string; headers: Record<string, string>; body: Record<string, unknown> } = protocol === 'openai-chat'
+      ? {
+          url: openAIChatEndpoint(baseUrl),
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: { model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] },
+        }
+      : {
+          url: `${baseUrl}/v1/messages`,
+          headers: {
+            'Content-Type': 'application/json',
+            'anthropic-version': '2023-06-01',
+            Authorization: `Bearer ${token}`,
+          },
+          body: { model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] },
+        }
+    const res = await fetch(probe.url, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'anthropic-version': '2023-06-01',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        model,
-        max_tokens: 1,
-        messages: [{ role: 'user', content: 'ping' }],
-      }),
+      headers: probe.headers,
+      body: JSON.stringify(probe.body),
       signal: AbortSignal.timeout(15_000),
     })
 
-    // Parse the body once. An Anthropic-compatible API (official or proxy)
-    // answers errors as JSON `{ error: { type?, message } }`; a misrouted
-    // request hits a gateway that answers with HTML or plain text.
+    // Parse the body once. Both official APIs (and compatible gateways) answer
+    // errors as a JSON `{ error: { type?, code?, message } }` envelope; a
+    // misrouted request hits a gateway that answers with HTML or plain text.
     const text = await res.text().catch(() => '')
-    let envelope: { error?: { type?: string; message?: string } } | null = null
+    let envelope: { error?: { type?: string; code?: string; message?: string } } | null = null
     try {
       const parsed = JSON.parse(text)
       if (parsed && typeof parsed === 'object') envelope = parsed
     } catch { /* non-JSON body (e.g. gateway HTML) */ }
     const errType = envelope?.error?.type
+    const errCode = envelope?.error?.code
     const errMsg = envelope?.error?.message
 
-    // When the endpoint answered with a structured Anthropic-style envelope,
-    // classify on the envelope. A real-model probe (the profile-test flow)
-    // names the model in every rejection: with a specific model on the wire,
-    // an auth-shaped error (403 permission_error especially) is just as
-    // likely to be about MODEL entitlement as about the key, so "Invalid auth
-    // token" is a claim we cannot make honestly there.
+    // When the endpoint answered with a structured error envelope, classify on
+    // the envelope. A real-model probe (the profile-test flow) names the model
+    // in every rejection: with a specific model on the wire, an auth-shaped
+    // error (403 permission_error especially) is just as likely to be about
+    // MODEL entitlement as about the key, so "Invalid auth token" is a claim we
+    // cannot make honestly there.
     if (envelope) {
       if (res.ok) return { status: 200, body: { ok: true, baseUrl } }
-      // `authentication_error` is by definition about the credential, so it is
-      // reported as such even on a real-model probe: that is the one
-      // unambiguous auth verdict available from an envelope.
-      if (errType === 'authentication_error') {
+      // `authentication_error` (Anthropic) and `invalid_api_key` (OpenAI) are by
+      // definition about the credential, so they are reported as such even on a
+      // real-model probe: the one unambiguous auth verdict available from an
+      // envelope.
+      if (errType === 'authentication_error' || errType === 'invalid_api_key' || errCode === 'invalid_api_key') {
         return {
           status: 200,
           body: {

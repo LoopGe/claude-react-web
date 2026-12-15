@@ -29,6 +29,7 @@ import { makeNativePorts } from '../native-host-adapters.js'
 import { FAST_MODE_BETA } from './anthropic-stream.js'
 import { formatSupplementInstruction } from '../steering-format.js'
 import type { CanonicalEvent } from './canonical.js'
+import type { PreparedWireRequest } from './wire/protocol.js'
 
 type Frame = Record<string, any>
 
@@ -363,7 +364,7 @@ describe('native steering through SessionManager', () => {
       ]
     }
 
-    provider._testStream = (req: StreamRequest) => {
+    provider._testStream = (req: PreparedWireRequest) => {
       requests.push({ messages: JSON.parse(JSON.stringify(req.messages)) as StreamRequest['messages'] })
       if (requests.length === 1) return toolRound()
       return (async function* () { for (const ev of textRound('steer acknowledged')) yield ev })()
@@ -447,7 +448,7 @@ describe('native steering through SessionManager', () => {
       yield { kind: 'message_end', stopReason: 'end_turn', usage: { output_tokens: 5 } }
     }
 
-    provider._testStream = (req: StreamRequest) => {
+    provider._testStream = (req: PreparedWireRequest) => {
       requests.push({ messages: JSON.parse(JSON.stringify(req.messages)) as StreamRequest['messages'] })
       if (requests.length === 1) return lastRound()
       const events: CanonicalEvent[] = [

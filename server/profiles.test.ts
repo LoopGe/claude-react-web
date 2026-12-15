@@ -432,3 +432,28 @@ describe('model output caps', () => {
     expect(sameModelMaxOutputTokenMaps({ m1: 64_000 }, { m1: 128_000 })).toBe(false)
   })
 })
+
+describe('profile protocol coercion', () => {
+  const profile = (extra: Record<string, unknown>) => ({
+    id: 'p1', name: 'P1', authToken: 'tok', baseUrl: 'https://api.openai.com/v1', modelList: ['gpt-4o'],
+    recapModel: '', ...extra,
+  })
+
+  it('keeps valid protocols and leaves an absent one absent (resolves to anthropic)', () => {
+    const entries = coerceProfileEntries([
+      profile({ id: 'p1', protocol: 'openai-chat' }),
+      profile({ id: 'p2' }),
+    ], FALLBACK)
+    expect(entries.find((e) => e.profile.id === 'p1')?.profile.protocol).toBe('openai-chat')
+    expect(entries.find((e) => e.profile.id === 'p2')?.profile.protocol).toBeUndefined()
+    expect(profileFromLegacyFields({ authToken: 'tok' }, FALLBACK).protocol).toBe('anthropic')
+  })
+
+  it('drops an invalid protocol with a warning instead of rejecting the profile', () => {
+    logWarn.mockClear()
+    const [entry] = coerceProfileEntries([profile({ protocol: 'grpc' })], FALLBACK)
+    expect(entry.profile.id).toBe('p1')
+    expect(entry.profile.protocol).toBeUndefined()
+    expect(logWarn).toHaveBeenCalledWith(expect.stringContaining('dropping invalid profile protocol'))
+  })
+})

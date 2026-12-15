@@ -275,7 +275,6 @@ function loopDeps(over: Partial<LoopDeps>): LoopDeps {
     requestPermission: async (_t, input) => ({ allowed: true, input }),
     emit: () => {},
     persistToolResult: () => {},
-    attachmentProjection: {},
     system: 'SYS',
     ...over,
   }

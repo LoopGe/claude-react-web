@@ -242,7 +242,6 @@ export async function runAgentHook(
         // The CLI records nothing from the evaluator into the transcript.
         emit: () => {},
         persistToolResult: () => {},
-        attachmentProjection: ctx.attachmentProjection,
         system: agentSystem(ctx.event, ctx.transcriptPath),
         emitResult: false,
       },

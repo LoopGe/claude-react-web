@@ -8,16 +8,15 @@
 // the prompt cache reads cheap (the CLI's strategy; runSuggestion in
 // native-session.ts is the direct in-repo precedent).
 //
-// NEUTRAL CORE: imports only the vocabulary, the wire adapter, sibling core
-// types, neutral shared/* and generic infra (log/metrics). No SDK, no host
+// NEUTRAL CORE: imports only the vocabulary, the wire-protocol types, sibling
+// core types, neutral shared/* and generic infra (log/metrics). No SDK, no host
 // adapter, no host-domain services (the neutrality + host-free pins cover it).
-import type { RequestMessage } from './vocabulary/message.js'
+import { createToolResultMessage, type RequestMessage } from './vocabulary/message.js'
 import type { OperationalFrame } from './vocabulary/live-frame.js'
 import type { NativeLoopFrame } from './loop.js'
 import type { AgentToolDeps } from './subagent.js'
 import type { ToolDef } from './tools/types.js'
-import type { NativeProjectionOptions } from './attachment-projection.js'
-import { projectNativeHistoryToWire } from './wire/wire-projection.js'
+import type { NativeStreamRequest } from './wire/protocol.js'
 import { createLogger } from '../../log.js'
 import { metrics } from '../../metrics.js'
 
@@ -45,16 +44,17 @@ export function normalizeProgressSummary(raw: string): string | null {
   return points.length <= 100 ? firstLine : points.slice(0, 100).join('')
 }
 
-/** Build the fork's ONE user tail message against a mid-run snapshot.
- *  runTurn pushes the assistant message BEFORE executing its tools and the
- *  matching tool results only AFTER they finish, so a snapshot taken during
+/** Build the fork's breakpoint-free tail against a mid-run snapshot: a
+ *  synthetic tool result for every trailing unmatched call, then the summary
+ *  prompt. runTurn pushes the assistant message BEFORE executing its tools and
+ *  the matching tool results only AFTER they finish, so a snapshot taken during
  *  tool execution ends in an assistant message whose tool calls have no
  *  results yet — the API rejects a following user message that omits them.
- *  Synthesize a placeholder `tool_result` for every trailing unmatched call
- *  (ephemeral fork-tail content: never persisted, never fed back), then the
- *  summary prompt. A snapshot ending in complete tool results (or plain user
- *  text) gets the prompt-only tail — consecutive user messages are API-legal. */
-function forkTail(snapshot: readonly RequestMessage[]): { role: 'user'; content: unknown[] } {
+ *  The synthetic results are ephemeral fork-tail content (never persisted,
+ *  never fed back). A snapshot ending in complete tool results (or plain user
+ *  text) gets the prompt-only tail — consecutive user messages are
+ *  API-legal. */
+function forkTail(snapshot: readonly RequestMessage[]): RequestMessage[] {
   // Walk back over the trailing first-class tool results, collecting the calls
   // they answer; the first non-tool message is the snapshot's real tail.
   const answered = new Set<string>()
@@ -65,17 +65,21 @@ function forkTail(snapshot: readonly RequestMessage[]): { role: 'user'; content:
     answered.add(message.toolCallId)
     i--
   }
-  const content: unknown[] = []
+  const tail: RequestMessage[] = []
   const last = snapshot[i]
   if (last !== undefined && last.role === 'assistant') {
     for (const block of last.content) {
       if (block.type === 'tool-call' && !answered.has(block.id)) {
-        content.push({ type: 'tool_result', tool_use_id: block.id, content: '(tool still running)' })
+        tail.push(createToolResultMessage({
+          callId: block.id,
+          content: [{ type: 'text', text: '(tool still running)' }],
+          isError: false,
+        }))
       }
     }
   }
-  content.push({ type: 'text', text: PROGRESS_SUMMARY_PROMPT })
-  return { role: 'user', content }
+  tail.push({ role: 'user', content: [{ type: 'text', text: PROGRESS_SUMMARY_PROMPT }] })
+  return tail
 }
 
 export interface SubagentProgressDeps {
@@ -91,7 +95,6 @@ export interface SubagentProgressDeps {
   system: string
   tools: ToolDef[]
   streamFor: AgentToolDeps['streamFor']
-  attachmentProjection: NativeProjectionOptions
   emit: (frame: OperationalFrame, parentToolUseId: string | null) => void
   parentToolUseId: string | null
   /** The subagent's run signal: its abort cancels any in-flight fork. */
@@ -191,19 +194,19 @@ export class SubagentProgress {
       // Slice: runTurn keeps appending concurrently; the sent prefix must be
       // the snapshot, not a moving target.
       const snapshot = this.deps.history().slice()
-      const prefix = await projectNativeHistoryToWire(snapshot, this.deps.attachmentProjection, signal)
       if (signal.aborted) return
       // The fork overrides the session seam accepts on the dep request: a
       // breakpoint-free tail, a small output cap, stripped effort/fast-mode,
-      // and the model-gated thinking-disabled config.
-      const req: Parameters<AgentToolDeps['streamFor']>[0] = {
+      // and the model-gated thinking-disabled config. The wire adapter
+      // projects the neutral snapshot + tail in one pass; the prefix stays
+      // byte-identical to the cached rounds because it is the same history
+      // and the same ToolDefs.
+      const req: NativeStreamRequest = {
         model: this.deps.model,
         system: this.deps.system,
-        // IDENTICAL to the loop's per-round projection (loop.ts:208) so the
-        // fork's tools prefix matches the subagent's cached rounds.
-        tools: this.deps.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema })),
-        messages: prefix,
-        appendMessages: [forkTail(snapshot)],
+        tools: this.deps.tools,
+        messages: snapshot,
+        appendMessages: forkTail(snapshot),
         maxTokens: PROGRESS_MAX_TOKENS,
         forkProfile: true,
         signal,

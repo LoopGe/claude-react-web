@@ -11,17 +11,20 @@ import { createReadTool } from './tools/read.js'
 import { NativeReadState } from './read-state.js'
 import { askUserQuestionTool } from './tools/ask-user-question.js'
 import type { ToolContext, ToolDef, ToolOutcome } from './tools/types.js'
+import { projectNativeHistoryToWire } from './wire/wire-projection.js'
+import type { WireStreamRequest } from './wire/protocol.js'
 
 /** Scripted fake streamer: one entry per API round-trip in the turn. Yields
- *  canonical events directly — the loop's actual contract. `req.messages` is
- *  the WIRE request (API-shaped), so request assertions stay SDK-shaped even
- *  though the loop's history and emission are neutral. */
+ *  canonical events directly — the loop's actual contract. The loop hands it
+ *  the NEUTRAL request; the harness projects the messages to their wire shape
+ *  (exactly what the real adapter does) so request assertions stay SDK-shaped
+ *  even though the loop's history and emission are neutral. */
 function scriptedStreamer(scripts: CanonicalEvent[][]) {
   let call = 0
   return {
     calls: [] as unknown[],
-    async *stream(req: { messages: unknown[] }) {
-      this.calls.push(structuredClone(req.messages))
+    async *stream(req: WireStreamRequest) {
+      this.calls.push(structuredClone(await projectNativeHistoryToWire(req.messages, {}, req.signal)))
       for (const ev of scripts[call++] ?? []) yield ev
     },
   }
@@ -71,7 +74,6 @@ const baseDeps = (over: Partial<LoopDeps>): LoopDeps => ({
   requestPermission: async (_t, input, _id, _signal) => ({ allowed: true, input }),
   emit: () => {},
   persistToolResult: () => {},
-  attachmentProjection: {},
   system: 'SYS',
   ...over,
 })

@@ -12,6 +12,7 @@ import type { OperationalFrame } from '../vocabulary/live-frame.js'
 import { runTurn, type LoopDeps } from '../loop.js'
 import { defaultFrameContext } from '../../native-frames.js'
 import type { CanonicalEvent } from '../canonical.js'
+import { projectNativeHistoryToWire } from '../wire/wire-projection.js'
 import {
   createMonitorTool,
   MAX_EVENT_CHARS,
@@ -431,7 +432,7 @@ describe('Monitor input validation through the real loop', () => {
     const requests: unknown[] = []
     const deps: LoopDeps = {
       stream: async function* (req) {
-        requests.push(structuredClone(req.messages))
+        requests.push(structuredClone(await projectNativeHistoryToWire(req.messages, {}, req.signal)))
         for (const ev of scripts[call++] ?? []) yield ev
       },
       tools: [tool],
@@ -440,7 +441,6 @@ describe('Monitor input validation through the real loop', () => {
       requestPermission: async (_t, input) => ({ allowed: true, input }),
       emit: () => {},
       persistToolResult: () => {},
-      attachmentProjection: {},
       system: 'SYS',
     }
 

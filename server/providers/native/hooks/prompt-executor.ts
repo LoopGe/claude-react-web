@@ -9,7 +9,7 @@
 //   • ctx.stream is the core stream transport (LoopDeps['stream']). The request
 //     carries `thinking` and `outputFormat` as declared per-request overrides
 //     on that parameter shape; the production stream supplier (native-session
-//     streamFor → defaultStream → buildRequestBody) projects them onto the
+//     streamFor → the wire adapter → buildRequestBody) projects them onto the
 //     API request over the session defaults. Tests stub the stream and capture
 //     them.
 //   • ctx.modelOpts is the config/profile model-resolution input (T12); absent
@@ -32,6 +32,7 @@ import type { PromptHookConfig } from '../../../../shared/hooks.js'
 import { mergeCanonicalUsage } from '../usage-merge.js'
 import type { TokenUsage } from '../vocabulary/types.js'
 import type { LoopDeps } from '../loop.js'
+import type { WireStreamRequest } from '../wire/protocol.js'
 import type { HookExecContext } from './command-executor.js'
 import type { HookEvent } from './types.js'
 import type { HookExecResult, SyncHookDecision } from './output.js'
@@ -223,10 +224,10 @@ export async function runPromptHook(
   const onParentAbort = () => controller.abort()
   ctx.signal.addEventListener('abort', onParentAbort, { once: true })
 
-  const req = {
+  const req: WireStreamRequest = {
     model,
     system: isStop ? STOP_SYSTEM : GENERAL_SYSTEM,
-    tools: [] as unknown[],
+    tools: [],
     messages: [{ role: 'user', content: [{ type: 'text', text: userText }] }],
     signal: controller.signal,
     thinking: { type: 'disabled' as const },

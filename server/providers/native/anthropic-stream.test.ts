@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { apiError, buildRequestBody, FAST_MODE_BETA, MAX_API_RETRIES, streamAnthropicMessages, type RequestThinking, type StreamRequest } from './anthropic-stream.js'
+import { apiError, buildRequestBody, FAST_MODE_BETA, streamAnthropicMessages, type RequestThinking, type StreamRequest } from './anthropic-stream.js'
+import { MAX_API_RETRIES } from './wire/retry.js'
 import type { ModelCapabilities } from '../../../shared/model-capability.js'
 
 /** A resolved capability set. Tests state the DECLARED facts explicitly: the

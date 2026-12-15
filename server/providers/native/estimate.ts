@@ -82,8 +82,8 @@ export function estimateMessage(message: { role: string; content: readonly Conte
 }
 
 /** Price the tool-schema part of the wire request — the exact shape the
- *  loop sends (`{ name, description, input_schema }`). Descriptions may be
- *  Chinese, so the serialized JSON rides the CJK-aware density. */
+ *  wire adapter sends (`{ name, description, input_schema }`). Descriptions may
+ *  be Chinese, so the serialized JSON rides the CJK-aware density. */
 export function estimateToolSchema(def: { name: string; description: string; schema: unknown }): number {
   return estimateText(JSON.stringify({
     name: def.name,

@@ -134,7 +134,7 @@ const BUILTIN_ROWS = BUILTIN_COMMANDS.map(({ name, description, argumentHint }) 
 }))
 const BUILTIN_NAMES = BUILTIN_ROWS.map((row) => row.name)
 
-// The retry suppression test drives the real `defaultStream` against a mocked
+// The retry suppression test drives the real `streamFor` against a mocked
 // wire layer: the mock invokes `onRetry` and yields a minimal canonical round.
 // The original function is captured so it can be restored after the test —
 // the module mock would otherwise stay implementation-less for the rest of
@@ -799,8 +799,8 @@ describe('NativeSession', () => {
   it('interrupt during a turn emits exactly one result frame and the session still works', async () => {
     const dir = await tempDir('native-session-')
     const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
-    // Streamer that hangs until its signal aborts — the seam the real
-    // defaultStream honors too (fetch rejects on abort). `streamStarted`
+    // Streamer that hangs until its signal aborts — the seam the real streamer
+    // honors too (fetch rejects on abort). `streamStarted`
     // replaces a fixed sleep: the turn is in flight exactly when the pump
     // calls the streamer, which is stable under parallel test load.
     let streamStarted!: () => void
@@ -6559,7 +6559,7 @@ describe('NativeSession', () => {
     await session.destroy()
   })
 
-  it('defaultStream suppresses api_retry frames for nested streams', async () => {
+  it('streamFor suppresses api_retry frames for nested streams', async () => {
     const dir = await tempDir('native-retry-')
     const origConfig = { ...config }
     __setConfigForTest({ authToken: 'test-token', baseUrl: 'https://api.anthropic.com' })
@@ -6575,17 +6575,17 @@ describe('NativeSession', () => {
     try {
       const internals = coreOf(session) as unknown as {
         output: { drainQueue(): Array<Record<string, unknown>> }
-        defaultStream(
+        streamFor(
           req: { model: string; system: string; tools: unknown[]; messages: unknown[]; signal: AbortSignal },
           opts?: { suppressRetryFrames?: boolean },
         ): AsyncIterable<CanonicalEvent>
       }
       const req = { model: 'm', system: 's', tools: [], messages: [], signal: new AbortController().signal }
 
-      for await (const _event of internals.defaultStream(req, { suppressRetryFrames: true })) { /* drain */ }
+      for await (const _event of internals.streamFor(req, { suppressRetryFrames: true })) { /* drain */ }
       expect(internals.output.drainQueue().filter((f) => f.type === 'api/retry')).toHaveLength(0)
 
-      for await (const _event of internals.defaultStream(req)) { /* drain */ }
+      for await (const _event of internals.streamFor(req)) { /* drain */ }
       const retries = internals.output.drainQueue().filter((f) => f.type === 'api/retry')
       expect(retries).toHaveLength(1)
       // The core emits the NEUTRAL operational frame; the host adapter projects
@@ -6922,10 +6922,10 @@ describe('NativeSession', () => {
   })
 
   describe('suggestion snapshot', () => {
-    /** Capturing seam that keeps the RAW request (no structuredClone): the
-     *  snapshot stores the round's wire arrays by reference, and the wire
-     *  projection builds fresh arrays per round, so reference equality is the
-     *  pin that the snapshot holds exactly the last main request's arrays. */
+    /** Capturing seam that keeps the RAW request (no structuredClone). The
+     *  snapshot stores a NEUTRAL request copy (history array shallow-copied),
+     *  so these pins re-project it through the wire projection and compare
+     *  that against the last main round's prepared wire request. */
     function rawCapturingStreamer(scripts: CanonicalEvent[][], captured: CapturedRequest[]) {
       return async function* (req: CapturedRequest) {
         captured.push(req)
@@ -6963,8 +6963,12 @@ describe('NativeSession', () => {
       expect(snapshot).not.toBeNull()
       expect(snapshot!.model).toBe(captured[1].model)
       expect(snapshot!.system).toBe(captured[1].system)
-      expect(snapshot!.tools).toBe(captured[1].tools)
-      expect(snapshot!.messages).toBe(captured[1].messages)
+      expect(snapshot!.tools.map((t) => t.name)).toEqual(captured[1].tools.map((t) => t.name))
+      // The neutral snapshot re-projects to exactly the last round's wire prefix.
+      expect(await projectNativeHistoryToWire(snapshot!.messages, {}, new AbortController().signal))
+        .toEqual(captured[1].messages)
+      // ...and it is a shallow copy, never the live history array.
+      expect(snapshot!.messages).not.toBe((coreOf(session) as unknown as { history: unknown[] }).history)
       expect(snapshot!.at).toBeGreaterThanOrEqual(before)
       expect(snapshot!.at).toBeLessThanOrEqual(after)
       await session.destroy()
@@ -6995,9 +6999,10 @@ describe('NativeSession', () => {
       expect(snapshot).not.toBeNull()
       expect(snapshot!.model).toBe(captured[1].model)
       expect(snapshot!.system).toBe(captured[1].system)
-      expect(snapshot!.tools).toBe(captured[1].tools)
-      expect(snapshot!.messages).toBe(captured[1].messages)
-      expect(snapshot!.messages).not.toBe(captured[0].messages)
+      expect(snapshot!.tools.map((t) => t.name)).toEqual(captured[1].tools.map((t) => t.name))
+      const wire = await projectNativeHistoryToWire(snapshot!.messages, {}, new AbortController().signal)
+      expect(wire).toEqual(captured[1].messages)
+      expect(wire).not.toEqual(captured[0].messages)
       await session.destroy()
     })
 
@@ -7741,6 +7746,37 @@ describe('NativeSession', () => {
         expect(requests[0].capabilities).toMatchObject({
           thinking: true, effort: ['low', 'high'], fastMode: false, source: 'declared',
         })
+      } finally {
+        await session.destroy()
+      }
+    })
+
+    it('prepares the request with the profile protocol adapter (openai-chat shape)', async () => {
+      const dir = await tempDir('native-openai-profile-')
+      const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+      const requests: CapturedRequest[] = []
+      ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer([textTurn('ok')], requests)
+      const profile = {
+        id: 'oa', name: 'OpenAI', authToken: 'sk-oa', baseUrl: 'https://api.openai.com/v1',
+        modelList: ['gpt-4o'], recapModel: '', protocol: 'openai-chat' as const,
+      }
+      const session = provider.createSession({
+        id: 'openai-profile', cwd: dir, profile,
+      } as Parameters<NativeProvider['createSession']>[0])
+      try {
+        for await (const _ev of seamOf(session).streamFor({
+          model: 'gpt-4o', system: 'sys', tools: [], messages: prefix,
+          signal: new AbortController().signal,
+        })) { /* drain */ }
+        expect(requests).toHaveLength(1)
+        // The test seam receives the protocol-prepared wire view: OpenAI chat
+        // messages (system as a message, plain string user content) — not the
+        // Anthropic block form.
+        expect(requests[0].messages).toEqual([
+          { role: 'system', content: 'sys' },
+          { role: 'user', content: 'prefix question' },
+        ])
+        expect(requests[0].tools).toEqual([])
       } finally {
         await session.destroy()
       }

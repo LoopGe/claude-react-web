@@ -149,7 +149,6 @@ const makeHarness = (opts: {
       requests.push(req)
       return (opts.stream ?? defaultStream)(req)
     },
-    attachmentProjection: {},
     emit: (frame) => {
       expect(frame.type).toBe('task/progress')
       frames.push(frame as ProgressFrame)
@@ -216,7 +215,7 @@ describe('normalizeProgressSummary', () => {
 // ── fork-tail validity ──────────────────────────────────────────────────
 
 describe('fork tail', () => {
-  it('synthesizes tool_result blocks for trailing unmatched tool_use, then the prompt, in ONE user message', async () => {
+  it('synthesizes tool results for trailing unmatched tool_use, then the prompt', async () => {
     const h = makeHarness({
       history: [userMessage('do the task'), assistantFrame([toolCall('tuX', 'Read')]).message],
     })
@@ -225,31 +224,34 @@ describe('fork tail', () => {
     await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS)
     expect(h.requests).toHaveLength(1)
     const req = h.requests[0]
-    // The fork reuses the subagent's own model/system and the IDENTICAL wire
-    // tool projection (loop.ts:208) so the cache prefix matches.
+    // The fork reuses the subagent's own model/system and its neutral ToolDefs;
+    // the wire adapter owns the input_schema mapping (pinned separately) so the
+    // cache prefix matches the subagent's own rounds.
     expect(req.model).toBe('claude-sonnet-4-5')
     expect(req.system).toBe('nested system')
-    expect(req.tools).toEqual([
-      { name: 'Read', description: 'Read tool', input_schema: { type: 'object', properties: {} } },
-      { name: 'Bash', description: 'Bash tool', input_schema: { type: 'object', properties: {} } },
+    expect(req.tools.map((t) => ({ name: t.name, description: t.description, schema: t.schema }))).toEqual([
+      { name: 'Read', description: 'Read tool', schema: { type: 'object', properties: {} } },
+      { name: 'Bash', description: 'Bash tool', schema: { type: 'object', properties: {} } },
     ])
     expect(req.maxTokens).toBe(PROGRESS_MAX_TOKENS)
     expect(req.forkProfile).toBe(true)
     expect(req.thinking).toEqual({ type: 'disabled' })
-    // The projected prefix is the snapshot's wire shape (tool-call → tool_use).
+    // The prefix is the neutral history snapshot.
     expect(req.messages).toHaveLength(2)
-    expect(req.messages[1]).toEqual({
+    expect(req.messages[1]).toMatchObject({
       role: 'assistant',
-      content: [{ type: 'tool_use', id: 'tuX', name: 'Read', input: {} }],
+      content: [{ type: 'tool-call', id: 'tuX', name: 'Read', arguments: '{}' }],
     })
-    // ONE user tail message: synthetic results FIRST, then the summary prompt.
-    expect(req.appendMessages).toEqual([{
-      role: 'user',
-      content: [
-        { type: 'tool_result', tool_use_id: 'tuX', content: '(tool still running)' },
-        { type: 'text', text: PROGRESS_SUMMARY_PROMPT },
-      ],
-    }])
+    // The tail: a synthetic neutral tool result for the unanswered call, then
+    // the summary prompt as its own user message.
+    const tail = req.appendMessages!
+    expect(tail).toHaveLength(2)
+    expect(tail[0]).toMatchObject({
+      role: 'tool',
+      toolCallId: 'tuX',
+      content: [{ type: 'text', text: '(tool still running)' }],
+    })
+    expect(tail[1]).toEqual({ role: 'user', content: [{ type: 'text', text: PROGRESS_SUMMARY_PROMPT }] })
     h.tracker.stop()
   })
 
@@ -291,13 +293,14 @@ describe('fork tail', () => {
     h.tracker.observe(assistantFrame([toolCall('tuA', 'Read'), toolCall('tuB', 'Bash')]))
     h.tracker.start()
     await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS)
-    expect(h.requests[0].appendMessages).toEqual([{
-      role: 'user',
-      content: [
-        { type: 'tool_result', tool_use_id: 'tuB', content: '(tool still running)' },
-        { type: 'text', text: PROGRESS_SUMMARY_PROMPT },
-      ],
-    }])
+    const tail = h.requests[0].appendMessages!
+    expect(tail).toHaveLength(2)
+    expect(tail[0]).toMatchObject({
+      role: 'tool',
+      toolCallId: 'tuB',
+      content: [{ type: 'text', text: '(tool still running)' }],
+    })
+    expect(tail[1]).toEqual({ role: 'user', content: [{ type: 'text', text: PROGRESS_SUMMARY_PROMPT }] })
     h.tracker.stop()
   })
 

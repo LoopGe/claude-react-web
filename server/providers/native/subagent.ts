@@ -5,8 +5,8 @@ import type { CanonicalEvent } from './canonical.js'
 import type { FrameContext } from './vocabulary/frame-context.js'
 import type { NativeTaskManager } from './task-manager.js'
 import type { ToolDef } from './tools/types.js'
-import type { EffortLevel, RequestOutputFormat } from './anthropic-stream.js'
-import type { ThinkingSetting } from '../../../shared/session-info.js'
+import type { EffortLevel } from './anthropic-stream.js'
+import type { NativeStreamRequest } from './wire/protocol.js'
 import { SubagentProgress } from './subagent-progress.js'
 import { profileFromDefinition, type NativeAgentProfile } from './agent-profile.js'
 import { filterToolsForProfile } from './agent-tools.js'
@@ -69,23 +69,12 @@ export interface AgentToolDeps {
    *  frame is always on). The session producer mirrors the claude provider's
    *  `opts.agentProgressSummaries ?? true` default. */
   agentProgressSummaries: boolean
-  /** The session's nested-stream seam. The request mirrors the session's
-   *  streamFor contract: `thinking`/`outputFormat` are per-request overrides,
+  /** The session's nested-stream seam. The request is the neutral
+   *  NativeStreamRequest: `thinking`/`outputFormat` are per-request overrides,
    *  `appendMessages`/`maxTokens`/`forkProfile` are the nested-fork overrides
    *  (the progress-summary fork) — absent → session defaults. */
   streamFor(
-    req: {
-      model: string
-      system: string
-      tools: unknown[]
-      messages: unknown[]
-      signal: AbortSignal
-      thinking?: ThinkingSetting
-      outputFormat?: RequestOutputFormat
-      appendMessages?: unknown[]
-      maxTokens?: number
-      forkProfile?: boolean
-    },
+    req: NativeStreamRequest,
     opts?: { suppressRetryFrames?: boolean; effortLevel?: () => EffortLevel | undefined; supportsRestart?: boolean },
   ): AsyncIterable<CanonicalEvent>
   requestPermission(
@@ -354,7 +343,6 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
         system: nestedSystem,
         tools: nestedTools,
         streamFor: deps.streamFor,
-        attachmentProjection: deps.attachmentProjection,
         emit: deps.emit,
         parentToolUseId: nestedCtx.parentToolUseId ?? null,
         signal: ctx.signal,
@@ -400,7 +388,6 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
           deps.emit(frame, nestedCtx.parentToolUseId ?? null)
         },
         persistToolResult: (result) => deps.persistToolResult(result, nestedCtx.parentToolUseId ?? null),
-        attachmentProjection: deps.attachmentProjection,
         system: nestedSystem,
         emitResult: false,
         // The nested tool loop now reaches the session's hook engine: session

@@ -21,6 +21,7 @@ import type { ProviderInputContentBlock } from '../../agent-message.js'
 import type { FileBlock } from '../../../shared/attachments.js'
 import { ProviderRegistry } from '../registry.js'
 import type { CanonicalEvent } from './canonical.js'
+import type { PreparedWireRequest } from './wire/protocol.js'
 import { NativeProvider } from './native-provider.js'
 import { makeNativePorts } from '../native-host-adapters.js'
 import { NativeSessionLog, loadNativeSessionLogSync } from './session-log/log.js'
@@ -176,11 +177,11 @@ async function makeFixture(stateDir: string): Promise<Fixture> {
   const provider = new NativeProvider({ stateDir, uploadStore, ports: makeNativePorts({ stateDir, uploadStore }) })
   const requests: StreamRequest[] = []
   const scripts: CanonicalEvent[][] = []
-  provider._testStream = async function* (req: StreamRequest) {
+  provider._testStream = async function* (req: PreparedWireRequest) {
     requests.push({
       model: req.model,
       system: req.system,
-      tools: [...req.tools],
+      tools: [...req.tools] as Array<{ name: string }>,
       messages: structuredClone(req.messages) as ModelMessage[],
       signal: req.signal,
     })
@@ -630,7 +631,7 @@ describe('native attachment fidelity end to end', () => {
     const started = new Promise<void>((resolve) => {
       markStarted = resolve
     })
-    fx.provider._testStream = async function* (req: StreamRequest) {
+    fx.provider._testStream = async function* (req: PreparedWireRequest) {
       markStarted()
       await new Promise<void>((_, reject) => {
         if (req.signal.aborted) {

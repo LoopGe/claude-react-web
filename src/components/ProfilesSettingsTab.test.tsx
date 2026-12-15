@@ -96,6 +96,28 @@ describe('ProfilesSettingsTab', () => {
     expect(renderedModelIds()).toEqual(['mb'])
   })
 
+  it('lets a profile switch its wire protocol and saves the choice', async () => {
+    const update = vi.fn().mockResolvedValue(undefined)
+    vi.mocked(useProfiles.useProfiles).mockReturnValue({
+      profiles,
+      activeProfileId: 'a',
+      refresh: vi.fn(),
+      create: vi.fn(),
+      update,
+      remove: vi.fn(),
+      activate: vi.fn(),
+    })
+    render(<ProfilesSettingsTab />)
+    const protocol = screen.getByLabelText('Protocol') as HTMLSelectElement
+    expect(protocol.value).toBe('anthropic')
+    fireEvent.change(protocol, { target: { value: 'openai-chat' } })
+    expect(screen.getByPlaceholderText('https://api.openai.com/v1')).toBeTruthy()
+    fireEvent.click(within(document.querySelector('[data-profile-card="a"]')!).getByRole('button', { name: /^Save( changes)?$/i }))
+    await vi.waitFor(() => {
+      expect(update).toHaveBeenCalledWith('a', expect.objectContaining({ protocol: 'openai-chat' }))
+    })
+  })
+
   describe('drag-reorder (dnd-kit)', () => {
     const multi: ProviderProfile[] = [
       {

@@ -4,7 +4,7 @@
 // stub the stream and script canonical rounds; the production-wiring suite
 // drives a REAL session (no test stream) against a stubbed fetch so the
 // per-request thinking/outputFormat overrides are proven through the real
-// streamFor → defaultStream → buildRequestBody path, not just the stub.
+// streamFor → wire adapter → buildRequestBody path, not just the stub.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -25,7 +25,9 @@ import type { Frame } from '../../native-frames.js'
 interface CapturedReq {
   model: string
   system: string
-  tools: Array<{ name: string; description: string; input_schema: Record<string, unknown> }>
+  /** The hook evaluator's ctx.stream is the NEUTRAL seam: tools are ToolDefs
+   *  (schema, not input_schema) — the wire adapter owns the mapping. */
+  tools: ToolDef[]
   messages: Array<{ role: string; content: unknown }>
   signal: AbortSignal
   thinking?: unknown
@@ -183,7 +185,7 @@ describe('runAgentHook', () => {
       const verdict = tools.find((t) => t.name === 'StructuredOutput')
       expect(verdict).toBeDefined()
       expect(verdict!.description).toContain('You MUST call this tool exactly once at the end')
-      expect(verdict!.input_schema).toEqual({
+      expect(verdict!.schema).toEqual({
         type: 'object',
         properties: {
           ok: { type: 'boolean', description: 'Whether the condition was met' },
@@ -449,7 +451,7 @@ describe('runAgentHook', () => {
 
 // ---------------------------------------------------------------------------
 // Production wiring: a REAL session (no _testStream) drives the hook round
-// through streamFor → defaultStream → streamAnthropicMessages → buildRequestBody.
+// through streamFor → the wire adapter → streamAnthropicMessages → buildRequestBody.
 // Only fetch is stubbed, so the assertions land on the ACTUAL API body.
 // ---------------------------------------------------------------------------
 

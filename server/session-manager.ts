@@ -129,7 +129,7 @@ import type { WsClientDebugRequest } from '../shared/ws-protocol.js'
 import { HttpError, controlHttpError, type ControlWrapOpts } from './errors.js'
 import { filterClientEnv } from './session-env.js'
 import { resolveModelCapabilities, sameCapabilities } from '../shared/model-capability.js'
-import type { ProviderProfile } from '../shared/profile.js'
+import { profileProtocol, type ProviderProfile } from '../shared/profile.js'
 import type { ModelInfo } from '../shared/model-info.js'
 import { coerceThinkingSetting, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
 import { isTerminalTaskStatus, pageTaskResult, taskResultVersionForRecord, type TaskRecordUi, type TaskResultPage, type TaskResultUnavailable } from '../shared/tasks.js'
@@ -6628,6 +6628,12 @@ export class SessionManager {
       if (this.isSessionDeleteTombstoned(s.id)) continue
       if (s.terminatedReason === 'deleted') continue
       if (s.spawnProfile.id !== profileId) continue
+      // A wire-protocol change alters the dialect of every request this session
+      // sends: it must respawn to pick up the new adapter.
+      if (profileProtocol(s.spawnProfile) !== profileProtocol(next)) {
+        ids.push(s.id)
+        continue
+      }
       if (
         s.model !== undefined &&
         s.spawnProfile.modelContextWindows?.[s.model] !== next.modelContextWindows?.[s.model]
@@ -11902,6 +11908,7 @@ export class SessionManager {
         : ''
     return {
       model: override || fallback,
+      protocol: profileProtocol(profile),
       baseUrl: profile.baseUrl,
       authToken: profile.authToken,
     }

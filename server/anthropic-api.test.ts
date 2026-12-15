@@ -327,3 +327,74 @@ describe('callAnthropicMessages', () => {
     }
   })
 })
+
+describe('callAnthropicMessages with an openai-chat target', () => {
+  it('posts to /chat/completions, projects system + text, maps usage and returns the text', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({
+      choices: [{ message: { content: 'openai answer' } }],
+      usage: { prompt_tokens: 100, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 40 } },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const onUsage = vi.fn()
+    const text = await callAnthropicMessages({
+      model: 'gpt-4o',
+      system: 'sys',
+      userContent: 'hi',
+      maxTokens: 100,
+      temperature: 0,
+      caller: 'recap',
+      target: { model: 'gpt-4o', baseUrl: 'https://api.openai.com/v1', authToken: 'sk-x', protocol: 'openai-chat' },
+      onUsage,
+    })
+    expect(text).toBe('openai answer')
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://api.openai.com/v1/chat/completions')
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer sk-x')
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      model: 'gpt-4o',
+      max_tokens: 100,
+      temperature: 0,
+      messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'hi' }],
+    })
+    expect(onUsage).toHaveBeenCalledWith({ inputTokens: 60, outputTokens: 7, cacheReadInputTokens: 40 }, 'gpt-4o')
+  })
+
+  it('projects base64 image blocks to image_url data URLs', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ choices: [{ message: { content: 'seen' } }] }))
+    vi.stubGlobal('fetch', fetchMock)
+    const text = await callAnthropicMessages({
+      model: 'gpt-4o',
+      system: '',
+      userContent: [
+        { type: 'text', text: 'describe' },
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } },
+      ],
+      maxTokens: 100,
+      temperature: 0,
+      caller: 'recap',
+      target: { model: 'gpt-4o', baseUrl: 'https://api.openai.com/v1', authToken: 'sk-x', protocol: 'openai-chat' },
+    })
+    expect(text).toBe('seen')
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    const body = JSON.parse(String(init.body)) as { messages: Array<{ role: string; content: unknown }> }
+    expect(body.messages).toEqual([{
+      role: 'user',
+      content: [
+        { type: 'text', text: 'describe' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,aGVsbG8=' } },
+      ],
+    }])
+  })
+
+  it('rejects document content on the openai-chat branch', async () => {
+    await expect(callAnthropicMessages({
+      model: 'gpt-4o',
+      system: '',
+      userContent: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'QQ==' } }],
+      maxTokens: 100,
+      temperature: 0,
+      caller: 'recap',
+      target: { model: 'gpt-4o', baseUrl: 'https://api.openai.com/v1', authToken: 'sk-x', protocol: 'openai-chat' },
+    })).rejects.toThrow('OpenAI chat protocol does not support "document" content')
+  })
+})

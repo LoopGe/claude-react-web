@@ -19,7 +19,8 @@ import {
   invalidateNativeResumableCache,
   type NativeResumableRow,
 } from '../native-resumable-listing.js'
-import type { LoopDeps } from './loop.js'
+import type { WireStreamSeam } from './wire/protocol.js'
+import { profileProtocol } from '../../../shared/profile.js'
 import type { NativeHostPorts } from './ports.js'
 import { NativeMcpConnections } from './mcp/connections.js'
 import { SharedRegistry } from './mcp/shared-registry.js'
@@ -247,8 +248,9 @@ export class NativeProvider implements AgentProvider {
 
   /** Test seam: when set, replaces the real network streamer for every turn.
    *  Read per turn via the session's streamSupplier, so tests can swap the
-   *  script between turns. Not part of the public contract. */
-  _testStream?: LoopDeps['stream']
+   *  script between turns. Receives the protocol-prepared wire request; not
+   *  part of the public contract. */
+  _testStream?: WireStreamSeam
 
   /** OAuth provider resolver for a remote MCP server (see
    *  NativeMcpConnectionsOptions.authFor). Undefined when the host stores no
@@ -531,6 +533,7 @@ export class NativeProvider implements AgentProvider {
         cwd: req.cwd ?? process.cwd(),
         model: req.model ?? DEFAULT_MODEL,
         credentials: { baseUrl: profile.baseUrl, authToken: profile.authToken },
+        protocol: profileProtocol(profile),
         stream: this._testStream,
       },
       signal,

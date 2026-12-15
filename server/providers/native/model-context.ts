@@ -14,7 +14,9 @@ export interface NativeModelRoute {
   providerId: string
   baseUrl: string
   model: string
-  api: 'anthropic-messages'
+  /** The dialect model discovery may speak: only 'anthropic-messages' has a
+   *  discovery surface; 'openai-chat' skips discovery (overrides/defaults). */
+  api: 'anthropic-messages' | 'openai-chat'
   credentials: () => { baseUrl: string; authToken: string }
 }
 

@@ -55,39 +55,57 @@ interface ContentBlockLike {
   [key: string]: unknown
 }
 
-function isNativeFileBlock(block: unknown): block is ContentBlockLike & { type: 'file'; attachment: NativeFileAttachment } {
+export function isNativeFileBlock(block: unknown): block is ContentBlockLike & { type: 'file'; attachment: NativeFileAttachment } {
   return typeof block === 'object' && block !== null
     && (block as ContentBlockLike).type === 'file'
     && typeof (block as ContentBlockLike).attachment === 'object'
     && (block as ContentBlockLike).attachment !== null
 }
 
-/** Project one store-backed image occurrence to the API's base64 image block.
- *  The prepared handoff wins when a Read produced the block in this same
- *  round; every later round re-verifies from the store (never from history). */
-async function imageModelBlock(
+/** One verified image occurrence resolved to its base64 payload. Shared by
+ *  the Anthropic image-block projection and the OpenAI `image_url` data URL. */
+export interface ResolvedImageAttachment {
+  mediaType: ReturnType<typeof imageModelBlockOf>['source']['media_type']
+  base64: string
+}
+
+/** Resolve one store-backed image occurrence to verified base64 bytes. The
+ *  prepared handoff wins when a Read produced the block in this same round;
+ *  every later round re-verifies from the store (never from history). */
+export async function resolveImageAttachment(
   block: { type: 'image'; attachment: Parameters<NativeImagePort['readImage']>[0] },
   opts: NativeProjectionOptions,
   signal: AbortSignal,
   toolUseId?: string,
-): Promise<unknown> {
+): Promise<ResolvedImageAttachment> {
   const attachment = block.attachment
   if (signal.aborted) throw signal.reason
   if (toolUseId && opts.preparedImages) {
     const prepared = opts.preparedImages.consume(toolUseId, attachment)
-    if (prepared) return prepared
+    if (prepared) return { mediaType: prepared.source.media_type, base64: prepared.source.data }
   }
   if (!opts.imagePort) {
     throw new Error(`image store is unavailable for attachment: ${attachment.id}`)
   }
   try {
     const read = await opts.imagePort.readImage(attachment, signal)
-    return imageModelBlockOf(read.mediaType, read.base64)
+    return { mediaType: read.mediaType, base64: read.base64 }
   } catch (err) {
     if (signal.aborted) throw signal.reason
     log.warn(`image projection failed for attachment ${attachment.id}: ${err instanceof Error ? err.message : String(err)}`)
     throw new Error(`image projection failed for attachment ${attachment.id}: ${safeImageReadReason(err)}`)
   }
+}
+
+/** Project one store-backed image occurrence to the API's base64 image block. */
+async function imageModelBlock(
+  block: { type: 'image'; attachment: Parameters<NativeImagePort['readImage']>[0] },
+  opts: NativeProjectionOptions,
+  signal: AbortSignal,
+  toolUseId?: string,
+): Promise<unknown> {
+  const resolved = await resolveImageAttachment(block, opts, signal, toolUseId)
+  return imageModelBlockOf(resolved.mediaType, resolved.base64)
 }
 
 async function modelBlock(

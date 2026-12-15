@@ -953,3 +953,109 @@ describe('POST /profiles/:id/restart-sessions', () => {
     await fs.rm(dir, { recursive: true, force: true })
   })
 })
+
+describe('profiles router: protocol field', () => {
+  it('creates, reads, validates and updates the wire protocol', async () => {
+    const { promises: fs } = await import('node:fs')
+    const { join } = await import('node:path')
+    const { tmpdir } = await import('node:os')
+    const dir = await fs.mkdtemp(join(tmpdir(), 'crw-profiles-protocol-'))
+    await fs.writeFile(join(dir, 'config.json'), JSON.stringify({
+      profiles: [{
+        id: 'default', name: 'Default', authToken: 'sk-ant', baseUrl: 'https://api.anthropic.com',
+        modelList: ['m1'], recapModel: '',
+      }],
+      activeProfileId: 'default',
+    }))
+    const app = appWith(dir)
+
+    // Absent protocol on disk resolves to anthropic on the wire.
+    const initial = (await (await app.request('/profiles')).json()) as { profiles: Array<{ protocol: string }> }
+    expect(initial.profiles[0].protocol).toBe('anthropic')
+
+    const created = await app.request('/profiles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'OpenAI', authToken: 'sk-openai', baseUrl: 'https://api.openai.com/v1',
+        modelList: ['gpt-4o'], protocol: 'openai-chat',
+      }),
+    })
+    expect(created.status).toBe(201)
+    const createdJson = (await created.json()) as { profile: { id: string; protocol: string } }
+    expect(createdJson.profile.protocol).toBe('openai-chat')
+
+    const badCreate = await app.request('/profiles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Bad', modelList: ['x'], protocol: 'grpc' }),
+    })
+    expect(badCreate.status).toBe(400)
+
+    const id = createdJson.profile.id
+    const badUpdate = await app.request(`/profiles/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ protocol: 'grpc' }),
+    })
+    expect(badUpdate.status).toBe(400)
+
+    // Switching back to anthropic is a dialect change → sessions must respawn.
+    const updated = await app.request(`/profiles/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ protocol: 'anthropic' }),
+    })
+    expect(updated.status).toBe(200)
+    const updatedJson = (await updated.json()) as { profile: { protocol: string }; apply: { changed: boolean } }
+    expect(updatedJson.profile.protocol).toBe('anthropic')
+    expect(updatedJson.apply.changed).toBe(true)
+
+    // Re-saving the same protocol is not a change.
+    const noop = await app.request(`/profiles/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ protocol: 'anthropic' }),
+    })
+    expect(((await noop.json()) as { apply: { changed: boolean } }).apply.changed).toBe(false)
+
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+
+  it('forwards the protocol (and a dirty override) to the test probe', async () => {
+    const { promises: fs } = await import('node:fs')
+    const { join } = await import('node:path')
+    const { tmpdir } = await import('node:os')
+    const dir = await fs.mkdtemp(join(tmpdir(), 'crw-profiles-protocol-test-'))
+    await fs.writeFile(join(dir, 'config.json'), JSON.stringify({
+      profiles: [{
+        id: 'default', name: 'Default', authToken: 'sk-ant', baseUrl: 'https://api.openai.com/v1',
+        modelList: ['gpt-4o'], recapModel: '', protocol: 'openai-chat',
+      }],
+      activeProfileId: 'default',
+    }))
+    await loadConfig(dir)
+    const app = appWith(dir)
+    const { testConnection } = await import('../config-test-connection.js')
+    vi.mocked(testConnection).mockClear()
+
+    const res = await app.request('/profiles/default/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ protocol: 'openai-chat', model: 'gpt-4o' }),
+    })
+    expect(res.status).toBe(200)
+    expect(vi.mocked(testConnection)).toHaveBeenCalledWith('sk-ant', 'https://api.openai.com/v1', {
+      model: 'gpt-4o', protocol: 'openai-chat',
+    })
+
+    const bad = await app.request('/profiles/default/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ protocol: 'grpc' }),
+    })
+    expect(bad.status).toBe(400)
+
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+})

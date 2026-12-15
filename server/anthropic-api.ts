@@ -10,6 +10,8 @@ import { createLogger } from './log.js'
 import { metrics } from './metrics.js'
 import { LOG_PREVIEW_CAP } from './constants.js'
 import type { UsageAuxReading } from '../shared/usage.js'
+import { openAIChatEndpoint } from '../shared/openai-chat.js'
+import type { ProviderProtocol } from '../shared/profile.js'
 
 const log = createLogger('anthropic-api')
 const STREAM_IDLE_TIMEOUT_MS = 60_000
@@ -22,6 +24,9 @@ export interface AuxLlmTarget {
   model?: string
   baseUrl: string
   authToken: string
+  /** The profile's wire protocol; absent = anthropic (the history of this
+   *  caller). openai-chat takes the Chat Completions branch below. */
+  protocol?: ProviderProtocol
 }
 
 type AuxContent = string | unknown[]
@@ -251,6 +256,116 @@ async function readStreamingText(
   }
 }
 
+/** Project one aux-caller content value (string, or Anthropic-shaped blocks:
+ *  text / base64 image) to the OpenAI chat message content. Document/store-ref
+ *  blocks have no OpenAI chat equivalent here — the aux caller has no
+ *  attachment-projection pipeline — and fail loudly. */
+function toOpenAIContent(content: unknown, caller: string): string | Array<Record<string, unknown>> {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) {
+    throw new Error(`OpenAI chat protocol cannot project ${caller} content of type ${typeof content}`)
+  }
+  const parts: Array<Record<string, unknown>> = []
+  for (const raw of content) {
+    if (typeof raw === 'string') {
+      parts.push({ type: 'text', text: raw })
+      continue
+    }
+    if (typeof raw !== 'object' || raw === null) {
+      throw new Error(`OpenAI chat protocol cannot project a ${typeof raw} content item for ${caller} calls`)
+    }
+    const block = raw as { type?: unknown; text?: unknown; source?: { type?: unknown; media_type?: unknown; data?: unknown } }
+    if (block.type === 'text' && typeof block.text === 'string') {
+      parts.push({ type: 'text', text: block.text })
+      continue
+    }
+    if (block.type === 'image' && block.source?.type === 'base64'
+      && typeof block.source.data === 'string' && typeof block.source.media_type === 'string') {
+      parts.push({ type: 'image_url', image_url: { url: `data:${block.source.media_type};base64,${block.source.data}` } })
+      continue
+    }
+    throw new Error(`OpenAI chat protocol does not support "${String(block.type)}" content for ${caller} calls`)
+  }
+  return parts.every((part) => part.type === 'text')
+    ? parts.map((part) => (part as { text: string }).text).join('\n')
+    : parts
+}
+
+/** Chat Completions branch of the auxiliary caller: one non-streaming
+ *  POST /chat/completions, the first choice's text, usage mapped to the
+ *  shared auxiliary reading (same billing semantics as the Anthropic path). */
+async function callOpenAIChatMessages(
+  opts: CallOptions,
+  baseUrl: string,
+  token: string,
+  messages: Array<{ role: string; content: AuxContent | undefined }>,
+): Promise<string> {
+  const caller = opts.caller ?? 'unknown'
+  const openAIMessages: Array<{ role: string; content: unknown }> = [
+    ...(opts.system !== '' ? [{ role: 'system', content: opts.system }] : []),
+    ...messages.map((message) => ({ role: message.role, content: toOpenAIContent(message.content, caller) })),
+  ]
+  const start = Date.now()
+  log.debug(`request protocol=openai-chat model=${opts.model} baseUrl=${baseUrl} maxTokens=${opts.maxTokens}`)
+  try {
+    const res = await fetch(openAIChatEndpoint(baseUrl), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        model: opts.model,
+        max_tokens: opts.maxTokens,
+        temperature: opts.temperature,
+        messages: openAIMessages,
+      }),
+      signal: opts.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+    if (!res.ok) {
+      const body = await res.text().catch(() => '')
+      log.error(`api error status=${res.status} elapsed=${Date.now() - start}ms model=${opts.model} baseUrl=${baseUrl} body=${body.slice(0, LOG_PREVIEW_CAP)}`)
+      throw new Error(`OpenAI API ${res.status}: ${body.slice(0, LOG_PREVIEW_CAP)}`)
+    }
+    const body = (await res.json()) as {
+      choices?: Array<{ message?: { content?: unknown } }>
+      usage?: Record<string, unknown>
+    }
+    // OpenAI usage → Anthropic-semantics counters → the shared aux reading.
+    // `prompt_tokens` includes cached tokens; the reading's inputTokens is the
+    // uncached remainder (matching the Anthropic path's semantics).
+    const rawUsage = body.usage
+    const prompt = typeof rawUsage?.prompt_tokens === 'number' ? rawUsage.prompt_tokens : undefined
+    const completion = typeof rawUsage?.completion_tokens === 'number' ? rawUsage.completion_tokens : undefined
+    const details = rawUsage?.prompt_tokens_details as { cached_tokens?: unknown } | undefined
+    const cached = typeof details?.cached_tokens === 'number' ? details.cached_tokens : undefined
+    const reading = auxReadingOf({
+      ...(prompt !== undefined ? { input_tokens: Math.max(0, prompt - (cached ?? 0)) } : {}),
+      ...(completion !== undefined ? { output_tokens: completion } : {}),
+      ...(cached !== undefined ? { cache_read_input_tokens: cached } : {}),
+    })
+    if (reading) opts.onUsage?.(reading, opts.model)
+    const rawContent = body.choices?.[0]?.message?.content
+    const text = typeof rawContent === 'string'
+      ? rawContent
+      : Array.isArray(rawContent)
+        ? rawContent
+          .map((part) => (typeof part === 'object' && part !== null && typeof (part as { text?: unknown }).text === 'string'
+            ? (part as { text: string }).text
+            : ''))
+          .join('')
+        : undefined
+    if (!text) {
+      log.error(`empty response elapsed=${Date.now() - start}ms model=${opts.model} baseUrl=${baseUrl}`)
+      throw new Error('Empty response from OpenAI API')
+    }
+    log.info(`success protocol=openai-chat model=${opts.model} baseUrl=${baseUrl} elapsed=${Date.now() - start}ms textLen=${text.length}`)
+    return text
+  } finally {
+    metrics.observe('anthropic_api_ms', Date.now() - start, { caller })
+  }
+}
+
 /** POST /v1/messages. Returns the first non-empty text block, skipping
  * reasoning blocks on Anthropic-compatible gateways. */
 export async function callAnthropicMessages(opts: CallOptions): Promise<string> {
@@ -269,6 +384,9 @@ export async function callAnthropicMessages(opts: CallOptions): Promise<string> 
     token = requireAuthToken()
   }
   const messages = opts.messages ?? [{ role: 'user', content: opts.userContent }]
+  if (opts.target?.protocol === 'openai-chat') {
+    return callOpenAIChatMessages(opts, baseUrl, token, messages)
+  }
   const streaming = messages.some((message) => carriesNativeMedia(message.content))
   const start = Date.now()
   log.debug(`request model=${opts.model} baseUrl=${baseUrl} maxTokens=${opts.maxTokens} streaming=${streaming}`)
