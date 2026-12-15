@@ -87,6 +87,8 @@ describe('AgentPresetEditor', () => {
     mockPut.mockResolvedValue({ preset: DETAIL.preset })
     const { onSaved } = renderEditor()
     await screen.findByLabelText('Description')
+    // No source plugins registered in this mock -> the field is hidden.
+    expect(screen.queryByLabelText('Contribution sources')).toBeNull()
 
     fireEvent.click(screen.getByLabelText('All tools'))
     fireEvent.click(
@@ -106,6 +108,29 @@ describe('AgentPresetEditor', () => {
     expect(yaml).toContain('github')
     expect(yaml).toContain('permissionMode: auto')
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
+  })
+
+  it('shows contribution sources only when source plugins are installed', async () => {
+    mockGet.mockImplementation((path: string) => {
+      if (path === '/contribution-sources') {
+        return Promise.resolve({
+          sources: [
+            {
+              sourceId: 's1',
+              name: 'superpowers',
+              description: 'Superpowers bundle',
+              selectionKey: 'superpowers@market',
+            },
+          ],
+        })
+      }
+      if (path === '/tool-servers' || path === '/mcp-config' || path === '/skills' || path === '/config') {
+        return Promise.resolve({ servers: [], skills: [], models: [] })
+      }
+      return Promise.resolve(DETAIL)
+    })
+    renderEditor()
+    expect(await screen.findByLabelText('Contribution sources')).toBeTruthy()
   })
 
   it('loads the preset YAML into the textarea', async () => {

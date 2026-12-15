@@ -357,6 +357,12 @@ export function AgentPresetConfig({
         ? 'none'
         : 'only'
   const sourceSelected = Array.isArray(sourceSelection) ? sourceSelection : []
+  // With no source plugins installed (e.g. claude-plugins removed) the field
+  // has nothing to choose; keep it only when a preset explicitly references it
+  // so an old YAML selection can still be cleared.
+  const hasExplicitSourceSelection =
+    sourceSelection !== undefined && sourceSelection !== 'inherit'
+  const showContributionSources = sourceOptions.length > 0 || hasExplicitSourceSelection
   const sessionMcpSelection = composition.mcpServers
   const sessionMcpMode =
     sessionMcpSelection === undefined || sessionMcpSelection === 'inherit'
@@ -704,38 +710,40 @@ export function AgentPresetConfig({
             </div>
           )}
         </SettingsRow>
-        <SettingsRow
-          title={t('panel.agents.contributionSources')}
-          hint={t('panel.agents.contributionSourcesHint')}
-          stack
-        >
-          <select
-            value={sourceMode}
-            disabled={readOnly}
-            aria-label={t('panel.agents.contributionSources')}
-            onChange={(event) => {
-              const next = event.target.value
-              if (next === 'inherit') onCompositionChange({ contributionSources: undefined })
-              else if (next === 'none') onCompositionChange({ contributionSources: 'none' })
-              else onCompositionChange({ contributionSources: sourceSelected })
-            }}
+        {showContributionSources && (
+          <SettingsRow
+            title={t('panel.agents.contributionSources')}
+            hint={t('panel.agents.contributionSourcesHint')}
+            stack
           >
-            <option value="inherit">{t('panel.agents.modeInherit')}</option>
-            <option value="none">{t('panel.agents.modeNone')}</option>
-            <option value="only">{t('panel.agents.modeOnly')}</option>
-          </select>
-          {sourceMode === 'only' && (
-            <MultiCheck
-              options={sourceOptions}
-              selected={sourceSelected}
-              onChange={(next) => onCompositionChange({ contributionSources: next })}
-              readOnly={readOnly}
-              searchPlaceholder={t('panel.agents.searchSources')}
-              emptyText={t('panel.agents.noContributionSources')}
-            />
-          )}
-          {hasAlwaysOnSources && <span className="hint">{t('panel.agents.alwaysOnSources')}</span>}
-        </SettingsRow>
+            <select
+              value={sourceMode}
+              disabled={readOnly}
+              aria-label={t('panel.agents.contributionSources')}
+              onChange={(event) => {
+                const next = event.target.value
+                if (next === 'inherit') onCompositionChange({ contributionSources: undefined })
+                else if (next === 'none') onCompositionChange({ contributionSources: 'none' })
+                else onCompositionChange({ contributionSources: sourceSelected })
+              }}
+            >
+              <option value="inherit">{t('panel.agents.modeInherit')}</option>
+              <option value="none">{t('panel.agents.modeNone')}</option>
+              <option value="only">{t('panel.agents.modeOnly')}</option>
+            </select>
+            {sourceMode === 'only' && (
+              <MultiCheck
+                options={sourceOptions}
+                selected={sourceSelected}
+                onChange={(next) => onCompositionChange({ contributionSources: next })}
+                readOnly={readOnly}
+                searchPlaceholder={t('panel.agents.searchSources')}
+                emptyText={t('panel.agents.noContributionSources')}
+              />
+            )}
+            {hasAlwaysOnSources && <span className="hint">{t('panel.agents.alwaysOnSources')}</span>}
+          </SettingsRow>
+        )}
         <SettingsRow
           title={t('panel.agents.compositionMcpServers')}
           hint={t('panel.agents.sessionMcpHint')}
