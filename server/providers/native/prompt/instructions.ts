@@ -6,8 +6,7 @@
 
 import type { NativeInstructionFile } from '../ports.js'
 import type { AgentInstructionChange } from '../vocabulary/source.js'
-
-export const INSTRUCTION_CHAIN_MAX_BYTES = 65_536
+import { DEFAULT_WORKSPACE_INSTRUCTION_CONFIG } from '../../../../shared/workspace-instructions.js'
 
 const SYSTEM_REMINDER_OPEN = '<system-reminder>'
 const SYSTEM_REMINDER_CLOSE = '</system-reminder>'
@@ -151,7 +150,7 @@ export function renderInstructionBaseline(
   files: readonly NativeInstructionFile[],
   opts: { maxBytes?: number; replace?: boolean } = {},
 ): RenderedInstructionBaseline {
-  const maxBytes = opts.maxBytes ?? INSTRUCTION_CHAIN_MAX_BYTES
+  const maxBytes = opts.maxBytes ?? DEFAULT_WORKSPACE_INSTRUCTION_CONFIG.maxBytes
   const { selected, omitted, truncated } = selectAll(files, maxBytes, baselineSection)
   const ordered = [...selected.entries()].sort((a, b) => a[0] - b[0]).map(([, value]) => value)
   const represented = ordered.map((entry) => entry.file)
@@ -206,7 +205,7 @@ export function renderInstructionChanges(
   items: readonly InstructionChangeItem[],
   opts: { maxBytes?: number } = {},
 ): RenderedInstructionChanges {
-  const maxBytes = opts.maxBytes ?? INSTRUCTION_CHAIN_MAX_BYTES
+  const maxBytes = opts.maxBytes ?? DEFAULT_WORKSPACE_INSTRUCTION_CONFIG.maxBytes
   const contentItems = items.map((item, index) => ({ item, index }))
     .filter(({ item }) => item.change.action !== 'remove' && item.file !== undefined)
   const result = new Map<number, string>()

@@ -175,9 +175,11 @@ copy plus origin copy). Rejected in favor of pointer resolution + dedup.
 the pointer file; a pure file read replaces the spawn and keeps the reader
 cheap enough to run at every turn boundary.
 
-**DSH's per-chain byte budget and AGENTS.md candidates.** Not adopted: the
-CLI has no chain budget, and native loads CLAUDE.md only. The per-file 1 MiB
-cap is the one DSH limit taken.
+**DSH's per-chain byte budget and AGENTS.md candidates.** Not adopted at the
+time: the CLI had no chain budget, and native loaded CLAUDE.md only. Both are
+now configurable through `workspaceInstructions` (see [workspace instructions
+as messages](../architecture/2026-12-15-workspace-instructions-as-messages.md));
+the per-file 1 MiB cap stayed the default `maxSourceBytes`.
 
 **A blunt "don't cd" prohibition, or the CLI's permission-prompt reason.**
 The `cd` problem is a semantics gap; stating the facts is the actual fix. A

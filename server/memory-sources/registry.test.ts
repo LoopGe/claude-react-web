@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { createHostMemoryPort, MemorySourceRegistry } from './registry.js'
 import type { NativeMemoryPort } from '../providers/native/ports.js'
 import { agentInstructionScopeKey } from '../providers/native/vocabulary/source.js'
+import { DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, type WorkspaceInstructionConfig } from '../../shared/workspace-instructions.js'
 
 const abs = (name: string) => resolve(join(tmpdir(), 'memory-sources-fixture', name))
 
@@ -247,5 +248,75 @@ describe('createHostMemoryPort', () => {
 
     expect(result.files).toEqual([])
     expect(result.unavailableSources).toEqual(['p.bad'])
+  })
+
+  it('forwards the live candidate list and source cap, filtering removed conventional names', async () => {
+    const registry = new MemorySourceRegistry()
+    const seen: Array<{ candidates?: readonly string[]; maxSourceBytes?: number; dirs?: readonly string[] }> = []
+    registry.register({
+      id: 'p.mixed',
+      pluginId: 'p',
+      handler: {
+        read: (params) => {
+          seen.push(params)
+          return {
+            files: [
+              { path: abs('AGENTS.md'), scope: 'project', content: 'A' },
+              { path: abs('CLAUDE.md'), scope: 'project', content: 'C' },
+              { path: abs('rules.md'), scope: 'project', content: 'R' },
+            ],
+          }
+        },
+      },
+    })
+    let current: WorkspaceInstructionConfig = {
+      ...DEFAULT_WORKSPACE_INSTRUCTION_CONFIG,
+      instructionFileCandidates: ['CLAUDE.md'],
+      localInstructionFileCandidates: ['CLAUDE.local.md'],
+      maxSourceBytes: 4096,
+    }
+    const port = createHostMemoryPort({ builtin: builtin([]), registry, config: () => current })
+
+    const first = await port.readInstructions!(abs(''), { activeDirs: [abs('pkg')] })
+    expect(seen[0]).toEqual({
+      cwd: abs(''),
+      candidates: ['CLAUDE.md', 'CLAUDE.local.md'],
+      maxSourceBytes: 4096,
+      dirs: [abs('pkg')],
+    })
+    // AGENTS.md is a removed conventional candidate; the plugin's custom name
+    // stays and sorts after the configured one.
+    expect(first.files.map((f) => f.displayPath)).toEqual(['CLAUDE.md', 'rules.md'])
+
+    current = { ...DEFAULT_WORKSPACE_INSTRUCTION_CONFIG }
+    await port.readInstructions!(abs(''), { activeDirs: [] })
+    expect(seen[1]).toMatchObject({
+      candidates: [
+        'AGENTS.md', 'CLAUDE.md', '.claude/CLAUDE.md', 'AGENTS.local.md', 'CLAUDE.local.md',
+      ],
+      maxSourceBytes: 1_048_576,
+    })
+  })
+
+  it('treats an over-cap plugin file as unavailable instead of dropping it', async () => {
+    const registry = new MemorySourceRegistry()
+    registry.register({
+      id: 'p.over',
+      pluginId: 'p',
+      handler: {
+        read: () => ({ files: [{ path: abs('CLAUDE.md'), scope: 'project', content: '12345' }] }),
+      },
+    })
+    const port = createHostMemoryPort({
+      builtin: builtin([]),
+      registry,
+      config: () => ({ ...DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, maxSourceBytes: 4 }),
+    })
+
+    const result = await port.readInstructions!(abs(''))
+
+    expect(result.files).toEqual([])
+    expect(result.unavailableScopes).toEqual([agentInstructionScopeKey('.', 'CLAUDE.md')])
+    expect(result.unavailableSources).toBeUndefined()
   })
 })

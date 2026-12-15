@@ -456,17 +456,25 @@ export interface PluginCtx extends PluginEffectHost {
   mentions: { register(sourceId: string, handlers: unknown): void }
   transcripts: { register(localId: string, handler: unknown): { dispose(): void } }
   /** Memory source declared in `contributes.memorySources` (needs
-   *  `memory.files.read`). `read({ cwd, dirs? }, { signal })` returns
-   *  `{ files: [{ path, scope, content }], isGitRepo?, unavailable? }`;
-   *  `dirs` asks for nested descendant scopes and `unavailable` reports
-   *  existing-but-unreadable candidates (the host keeps their last visible
-   *  instructions instead of removing them). */
+   *  `memory.files.read`). `read({ cwd, dirs?, candidates?, maxSourceBytes? },
+   *  { signal })` returns `{ files: [{ path, scope, content }], isGitRepo?,
+   *  unavailable? }`; `dirs` asks for nested descendant scopes, `candidates`
+   *  is the configured per-directory project candidate order (sources may
+   *  skip unlisted candidates), `maxSourceBytes` is the configured per-file
+   *  UTF-8 byte cap, and `unavailable` reports existing-but-unreadable or
+   *  over-cap candidates (the host keeps their last visible instructions
+   *  instead of removing them). */
   memory: {
     register(
       localId: string,
       handler: {
         read(
-          params: { cwd: string; dirs?: readonly string[] },
+          params: {
+            cwd: string
+            dirs?: readonly string[]
+            candidates?: readonly string[]
+            maxSourceBytes?: number
+          },
           api: { signal: AbortSignal },
         ):
           | {

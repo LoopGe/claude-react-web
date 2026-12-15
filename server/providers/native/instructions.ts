@@ -28,11 +28,15 @@ import {
   type AgentInstructionsMessageSource,
 } from './vocabulary/source.js'
 import {
-  INSTRUCTION_CHAIN_MAX_BYTES,
   renderInstructionBaseline,
   renderInstructionChanges,
   type InstructionChangeItem,
 } from './prompt/instructions.js'
+import type { WorkspaceInstructionConfig } from '../../../shared/workspace-instructions.js'
+import {
+  DEFAULT_WORKSPACE_INSTRUCTION_CONFIG,
+  serializeWorkspaceInstructionConfig,
+} from '../../../shared/workspace-instructions.js'
 
 export interface InstructionReconcileResult {
   message: UserMessage
@@ -103,7 +107,11 @@ function foldVisible(history: readonly RequestMessage[]): {
  *  instruction-file shape: candidate classification, trimmed dedupe per
  *  directory group, user files first. Identity keys on cwd only so content or
  *  file-set changes surface as change batches, not full replacements. */
-function instructionReadFromLegacy(result: NativeMemoryReadResult, cwd: string): NativeInstructionReadResult {
+function instructionReadFromLegacy(
+  result: NativeMemoryReadResult,
+  cwd: string,
+  maxBytes: number,
+): NativeInstructionReadResult {
   const files: NativeInstructionFile[] = []
   const seenPaths = new Set<string>()
   const seenTrimmed = new Map<string, Set<string>>()
@@ -132,7 +140,7 @@ function instructionReadFromLegacy(result: NativeMemoryReadResult, cwd: string):
     })
   }
   const ordered = [...files.filter((f) => f.scope === 'user'), ...files.filter((f) => f.scope !== 'user')]
-  const identity = JSON.stringify({ legacy: true, cwd: resolve(cwd) })
+  const identity = JSON.stringify({ legacy: true, cwd: resolve(cwd), maxBytes })
   const unavailableScopes: string[] = []
   const seenUnavailable = new Set<string>()
   for (const entry of result.unavailable ?? []) {
@@ -155,7 +163,9 @@ function instructionReadFromLegacy(result: NativeMemoryReadResult, cwd: string):
 export interface NativeInstructionControllerOptions {
   port: NativeMemoryPort
   cwd: () => string
-  maxBytes?: number
+  /** Live workspace-instruction config getter (budget, candidate identity
+   *  via the host read). Absent = built-in defaults. */
+  getConfig?: () => WorkspaceInstructionConfig
 }
 
 /** Directory groups held back this read: every group with an unreadable
@@ -181,7 +191,7 @@ function blockedDirsOf(
 export class NativeInstructionController {
   private readonly port: NativeMemoryPort
   private readonly cwd: () => string
-  private readonly maxBytes: number
+  private readonly getConfig: () => WorkspaceInstructionConfig
   private cachedRead: NativeInstructionReadResult | null = null
   private cachedKey: string | null = null
   private dirty = true
@@ -197,7 +207,14 @@ export class NativeInstructionController {
   constructor(opts: NativeInstructionControllerOptions) {
     this.port = opts.port
     this.cwd = opts.cwd
-    this.maxBytes = opts.maxBytes ?? INSTRUCTION_CHAIN_MAX_BYTES
+    this.getConfig = opts.getConfig ?? (() => DEFAULT_WORKSPACE_INSTRUCTION_CONFIG)
+  }
+
+  /** The live config, or null when workspace instructions are disabled
+   *  (`maxBytes <= 0`). */
+  private currentConfig(): WorkspaceInstructionConfig | null {
+    const config = this.getConfig()
+    return config.maxBytes <= 0 ? null : config
   }
 
   /** Last read's repository fact, for the `# Environment` block. */
@@ -229,8 +246,10 @@ export class NativeInstructionController {
   /** Turn-start refresh: re-reads the chain so edits land on the next turn
    *  (and populates the git fact for the per-turn system overlay). */
   async prepare(history: readonly RequestMessage[]): Promise<void> {
+    const config = this.currentConfig()
+    if (config === null) return
     const { visible } = foldVisible(history)
-    await this.ensureRead(this.activeDirs(visible), true)
+    await this.ensureRead(this.activeDirs(visible), config, true)
   }
 
   private activeDirs(visible: Map<string, VisibleInstruction>): string[] {
@@ -248,15 +267,19 @@ export class NativeInstructionController {
     return [...dirs].sort()
   }
 
-  private async ensureRead(activeDirs: readonly string[], force = false): Promise<NativeInstructionReadResult> {
+  private async ensureRead(
+    activeDirs: readonly string[],
+    config: WorkspaceInstructionConfig,
+    force = false,
+  ): Promise<NativeInstructionReadResult> {
     const cwd = resolve(this.cwd())
-    const key = JSON.stringify({ cwd, activeDirs })
+    const key = JSON.stringify({ cwd, activeDirs, config: serializeWorkspaceInstructionConfig(config) })
     if (!force && !this.dirty && this.cachedRead !== null && this.cachedKey === key) return this.cachedRead
     let result: NativeInstructionReadResult
     if (this.port.readInstructions !== undefined) {
       result = await this.port.readInstructions(cwd, { activeDirs })
     } else {
-      result = instructionReadFromLegacy(await this.port.read(cwd), cwd)
+      result = instructionReadFromLegacy(await this.port.read(cwd), cwd, config.maxBytes)
     }
     this.cachedRead = result
     this.cachedKey = key
@@ -276,8 +299,10 @@ export class NativeInstructionController {
     result: InstructionReconcileResult | null
     blocked: boolean
   }> {
+    const config = this.currentConfig()
+    if (config === null) return { result: null, blocked: false }
     const { visible, baselineIdentity, hasBaseline } = foldVisible(history)
-    const read = await this.ensureRead(this.activeDirs(visible))
+    const read = await this.ensureRead(this.activeDirs(visible), config)
     const desired = new Map<string, NativeInstructionFile>()
     for (const file of read.files) {
       desired.set(agentInstructionScopeKey(file.dirKey, file.candidate), file)
@@ -285,8 +310,8 @@ export class NativeInstructionController {
     const blockedDirs = blockedDirsOf(visible, read)
     const blocked = blockedDirs.size > 0 || (read.unavailableSources?.length ?? 0) > 0
     const result = !hasBaseline || baselineIdentity !== read.identity
-      ? this.reconcileBaseline(visible, hasBaseline, read, desired, blockedDirs)
-      : this.reconcileChanges(visible, read, desired, blockedDirs)
+      ? this.reconcileBaseline(visible, hasBaseline, read, desired, blockedDirs, config.maxBytes)
+      : this.reconcileChanges(visible, read, desired, blockedDirs, config.maxBytes)
     return { result, blocked }
   }
 
@@ -296,13 +321,14 @@ export class NativeInstructionController {
     read: NativeInstructionReadResult,
     desired: Map<string, NativeInstructionFile>,
     blockedDirs: ReadonlySet<string>,
+    maxBytes: number,
   ): InstructionReconcileResult | null {
     // A "complete baseline" must never claim to replace earlier instructions
     // while one of its directory groups is unreadable: the old visible entries
     // cannot be re-rendered (their content is not in history state), so defer
     // the replacement until every group is readable again.
     if (replace && blockedDirs.size > 0) return null
-    const rendered = renderInstructionBaseline(read.files, { maxBytes: this.maxBytes, replace })
+    const rendered = renderInstructionBaseline(read.files, { maxBytes, replace })
     if (!replace && rendered.text === '') return null
     // Suppression only lasts while the desired digest is unchanged.
     for (const scope of [...this.suppressed.keys()]) {
@@ -349,6 +375,7 @@ export class NativeInstructionController {
     read: NativeInstructionReadResult,
     desired: Map<string, NativeInstructionFile>,
     blockedDirs: ReadonlySet<string>,
+    maxBytes: number,
   ): InstructionReconcileResult | null {
     const items: InstructionChangeItem[] = []
     const desiredScopes = new Set(desired.keys())
@@ -397,7 +424,7 @@ export class NativeInstructionController {
       if (!desiredScopes.has(scope)) items.push({ change: { action: 'remove', scope, path: entry.path } })
     }
     if (items.length === 0) return null
-    const rendered = renderInstructionChanges(items, { maxBytes: this.maxBytes })
+    const rendered = renderInstructionChanges(items, { maxBytes })
     for (const omitted of rendered.omitted) {
       const file = desired.get(omitted.scope)
       if (file !== undefined) this.suppressed.set(omitted.scope, file.digest)

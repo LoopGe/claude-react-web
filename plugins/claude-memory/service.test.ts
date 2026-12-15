@@ -114,6 +114,47 @@ describe('createClaudeMemoryReader', () => {
     expect(result.isGitRepo).toBe(true)
   })
 
+  it('filters project candidates by the host list while keeping the user file', async () => {
+    const base = tmp()
+    const configDir = join(base, 'config')
+    write(configDir, 'CLAUDE.md', 'U')
+    const root = repoRoot(base)
+    write(root, 'CLAUDE.md', 'A')
+    write(root, '.claude/CLAUDE.md', 'B')
+    write(root, 'CLAUDE.local.md', 'C')
+
+    const result = await createClaudeMemoryReader({ configDir, fsRoot: base })
+      .read(root, [], { candidates: ['CLAUDE.md'] })
+
+    expect(result.files.map((f) => f.path)).toEqual([
+      join(configDir, 'CLAUDE.md'),
+      join(root, 'CLAUDE.md'),
+    ])
+
+    const reversed = await createClaudeMemoryReader({ configDir, fsRoot: base })
+      .read(root, [], { candidates: ['CLAUDE.local.md', 'CLAUDE.md'] })
+    expect(reversed.files.map((f) => f.path)).toEqual([
+      join(configDir, 'CLAUDE.md'),
+      join(root, 'CLAUDE.local.md'),
+      join(root, 'CLAUDE.md'),
+    ])
+  })
+
+  it('honors the host maxSourceBytes and reports over-cap files as unavailable', async () => {
+    const base = tmp()
+    const configDir = join(base, 'config')
+    mkdirSync(configDir, { recursive: true })
+    const root = repoRoot(base)
+    write(root, 'CLAUDE.md', '12345')
+    write(root, 'CLAUDE.local.md', 'ok')
+
+    const result = await createClaudeMemoryReader({ configDir, fsRoot: base })
+      .read(root, [], { maxSourceBytes: 4 })
+
+    expect(result.files.map((f) => f.content)).toEqual(['ok'])
+    expect(result.unavailable).toEqual([{ path: join(root, 'CLAUDE.md'), scope: 'project' }])
+  })
+
   it('over-cap file is skipped, siblings load', async () => {
     const base = tmp()
     const configDir = join(base, 'config')

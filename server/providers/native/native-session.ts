@@ -1397,6 +1397,7 @@ export class NativeSession implements NativeSessionCore {
       this.instructions = new NativeInstructionController({
         port: this.opts.ports.memory,
         cwd: () => this.workingCwd,
+        getConfig: () => this.opts.ports.config.workspaceInstructions,
       })
       void this.instructions.prepare([])
         .catch((err) => log.warn(`[${this.opts.id}] instruction seed failed:`, err))

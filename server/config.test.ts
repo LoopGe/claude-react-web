@@ -54,6 +54,68 @@ describe('config', () => {
     expect(config.sandbox.mode).toBe('workspace-write')
   })
 
+  it('exports workspace-instruction defaults matching the legacy constants', () => {
+    expect(config.workspaceInstructions).toEqual({
+      maxBytes: 65_536,
+      maxSourceBytes: 1_048_576,
+      projectRootMarkers: ['.git'],
+      instructionFileCandidates: ['AGENTS.md', 'CLAUDE.md', '.claude/CLAUDE.md'],
+      localInstructionFileCandidates: ['AGENTS.local.md', 'CLAUDE.local.md'],
+    })
+    expect(Object.isFrozen(config.workspaceInstructions)).toBe(true)
+    expect(WRITABLE_CONFIG_KEYS).not.toContain('workspaceInstructions')
+  })
+
+  it('loads workspaceInstructions field by field and reverts on removal', async () => {
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({
+      workspaceInstructions: {
+        maxBytes: 4096,
+        instructionFileCandidates: ['AGENTS.md', 'RULES.md'],
+        localInstructionFileCandidates: [],
+      },
+    }))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await loadConfig(dir)
+    expect(config.workspaceInstructions).toEqual({
+      maxBytes: 4096,
+      maxSourceBytes: 1_048_576,
+      projectRootMarkers: ['.git'],
+      instructionFileCandidates: ['AGENTS.md', 'RULES.md'],
+      localInstructionFileCandidates: [],
+    })
+
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ workspaceInstructions: { maxBytes: 0 } }))
+    await loadConfig(dir)
+    expect(config.workspaceInstructions.maxBytes).toBe(0)
+    expect(config.workspaceInstructions.instructionFileCandidates).toEqual(['AGENTS.md', 'CLAUDE.md', '.claude/CLAUDE.md'])
+
+    writeFileSync(join(dir, 'config.json'), '{}')
+    await loadConfig(dir)
+    expect(config.workspaceInstructions.maxBytes).toBe(65_536)
+  })
+
+  it('warns and keeps defaults for invalid workspaceInstructions fields', async () => {
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({
+      workspaceInstructions: {
+        maxBytes: -5,
+        maxSourceBytes: 'big',
+        projectRootMarkers: ['a/b'],
+        instructionFileCandidates: ['../escape.md'],
+      },
+    }))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await loadConfig(dir)
+    expect(config.workspaceInstructions).toEqual({
+      maxBytes: 65_536,
+      maxSourceBytes: 1_048_576,
+      projectRootMarkers: ['.git'],
+      instructionFileCandidates: ['AGENTS.md', 'CLAUDE.md', '.claude/CLAUDE.md'],
+      localInstructionFileCandidates: ['AGENTS.local.md', 'CLAUDE.local.md'],
+    })
+    expect(warn).toHaveBeenCalled()
+  })
+
   it('loads an explicit nativeAttachmentFidelity opt-out without changing the default', async () => {
     writeFileSync(join(dir, 'config.json'), JSON.stringify({ nativeAttachmentFidelity: false }))
     await loadConfig(dir)

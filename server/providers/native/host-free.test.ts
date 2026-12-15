@@ -59,6 +59,7 @@ const NEUTRAL_MODULES = [
   here('../../../shared/skills.ts'),
   here('../../../shared/transcript-format.ts'),
   here('../../../shared/mcp-transport.ts'),
+  here('../../../shared/workspace-instructions.ts'),
 ]
 
 interface ImportRef {

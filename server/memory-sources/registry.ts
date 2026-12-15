@@ -23,13 +23,13 @@ import type {
 } from '../providers/native/ports.js'
 import { composeInstructions } from '../instructions/compose.js'
 import type { MemorySourceReadResult, PluginMemorySourceHandler } from '../../shared/memory-sources.js'
+import type { WorkspaceInstructionConfig } from '../../shared/workspace-instructions.js'
+import { DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, orderedInstructionCandidates } from '../../shared/workspace-instructions.js'
 
 const log = createLogger('memory-sources')
 
 /** Per-source time box. A turn waits for this at most once per source. */
 export const MEMORY_SOURCE_TIMEOUT_MS = 3_000
-/** Same cap as the built-in reader: an over-cap file is dropped, never cut. */
-const MAX_FILE_CHARS = 1_048_576
 const SCOPES = new Set(['user', 'project', 'local'])
 
 export interface MemorySourceEntry {
@@ -65,7 +65,7 @@ export const memorySourceRegistry = new MemorySourceRegistry()
  *  with one warning. A top-level result without a files array is marked
  *  invalid so the caller treats the whole source as failed (unavailable), not
  *  as an empty source that would erase its previous instructions. */
-function sanitize(id: string, raw: unknown): {
+function sanitize(id: string, raw: unknown, maxSourceBytes: number): {
   valid: boolean
   files: NativeMemoryFile[]
   isGitRepo: boolean
@@ -77,20 +77,29 @@ function sanitize(id: string, raw: unknown): {
   }
   const result = raw as MemorySourceReadResult
   const files: NativeMemoryFile[] = []
+  const unavailable: NativeUnavailableInstruction[] = []
   let dropped = 0
+  let overCap = 0
   for (const f of result.files) {
     const ok = f && typeof f === 'object'
       && typeof f.path === 'string' && isAbsolute(f.path)
-      && typeof f.content === 'string' && f.content.length <= MAX_FILE_CHARS
+      && typeof f.content === 'string'
       && SCOPES.has(f.scope)
     if (!ok) {
       dropped += 1
       continue
     }
+    if (Buffer.byteLength(f.content, 'utf8') > maxSourceBytes) {
+      // Over-cap content is unavailable, not absent: the controller keeps the
+      // last visible state for the file's directory group instead of removing it.
+      overCap += 1
+      unavailable.push({ path: resolve(f.path), scope: f.scope })
+      continue
+    }
     files.push({ path: resolve(f.path), scope: f.scope, content: f.content })
   }
   if (dropped > 0) log.warn(`memory source '${id}' returned ${dropped} malformed file(s); dropped`)
-  const unavailable: NativeUnavailableInstruction[] = []
+  if (overCap > 0) log.warn(`memory source '${id}' returned ${overCap} over-cap file(s) (${maxSourceBytes}-byte limit); treated as unavailable`)
   let droppedUnavailable = 0
   const rawUnavailable: unknown = result.unavailable
   if (rawUnavailable !== undefined && !Array.isArray(rawUnavailable)) {
@@ -126,6 +135,7 @@ async function readSource(
   cwd: string,
   dirs: readonly string[],
   timeoutMs: number,
+  config: WorkspaceInstructionConfig,
 ): Promise<SourcePart> {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -137,14 +147,17 @@ async function readSource(
         reject(new Error(`timed out after ${timeoutMs}ms`))
       }, timeoutMs)
     })
+    const params = {
+      cwd,
+      candidates: orderedInstructionCandidates(config),
+      maxSourceBytes: config.maxSourceBytes,
+      ...(dirs.length > 0 ? { dirs } : {}),
+    }
     const raw = await Promise.race([
-      Promise.resolve().then(() => entry.handler.read(
-        dirs.length > 0 ? { cwd, dirs } : { cwd },
-        { signal: controller.signal },
-      )),
+      Promise.resolve().then(() => entry.handler.read(params, { signal: controller.signal })),
       timedOut,
     ])
-    const sanitized = sanitize(entry.id, raw)
+    const sanitized = sanitize(entry.id, raw, config.maxSourceBytes)
     if (!sanitized.valid) {
       return { sourceId: entry.id, files: [], isGitRepo: false, unavailable: [], failed: true }
     }
@@ -170,16 +183,23 @@ export function createHostMemoryPort(opts: {
   builtin: NativeMemoryPort
   registry?: MemorySourceRegistry
   timeoutMs?: number
+  /** Live config getter; defaults to the built-in defaults (shape/limits). */
+  config?: () => WorkspaceInstructionConfig
 }): NativeMemoryPort {
   const registry = opts.registry ?? memorySourceRegistry
   const timeoutMs = opts.timeoutMs ?? MEMORY_SOURCE_TIMEOUT_MS
-  const readParts = async (cwd: string, dirs: readonly string[] = []): Promise<SourcePart[]> => {
+  const getConfig = opts.config ?? (() => DEFAULT_WORKSPACE_INSTRUCTION_CONFIG)
+  const readParts = async (
+    cwd: string,
+    dirs: readonly string[] = [],
+    config: WorkspaceInstructionConfig,
+  ): Promise<SourcePart[]> => {
     const [builtinRead, builtinExtra, ...sources] = await Promise.all([
       opts.builtin.read(cwd),
       dirs.length > 0 && opts.builtin.readDirs
         ? opts.builtin.readDirs(dirs)
         : Promise.resolve<NativeMemoryDirReadResult>({ files: [] }),
-      ...registry.list().map((entry) => readSource(entry, cwd, dirs, timeoutMs)),
+      ...registry.list().map((entry) => readSource(entry, cwd, dirs, timeoutMs, config)),
     ])
     const builtin: SourcePart = {
       sourceId: 'builtin',
@@ -218,19 +238,22 @@ export function createHostMemoryPort(opts: {
   }
   return {
     async read(cwd: string): Promise<NativeMemoryReadResult> {
-      const { merged, isGitRepo, unavailable } = mergedFiles(await readParts(cwd))
+      const config = getConfig()
+      const { merged, isGitRepo, unavailable } = mergedFiles(await readParts(cwd, [], config))
       const files = [...merged.filter((f) => f.scope === 'user'), ...merged.filter((f) => f.scope !== 'user')]
       return { files, isGitRepo, ...(unavailable.length > 0 ? { unavailable } : {}) }
     },
     async readInstructions(cwd: string, options?: NativeInstructionReadOptions): Promise<NativeInstructionReadResult> {
       const dirs = options?.activeDirs ?? []
-      const { merged, isGitRepo, unavailable, failedSources } = mergedFiles(await readParts(cwd, dirs))
+      const config = getConfig()
+      const { merged, isGitRepo, unavailable, failedSources } = mergedFiles(await readParts(cwd, dirs, config))
       const composed = await composeInstructions({
         cwd,
         files: merged,
         isGitRepo,
         unavailable,
         options: { activeDirs: dirs },
+        config,
       })
       return {
         ...composed,

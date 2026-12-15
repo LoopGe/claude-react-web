@@ -6,6 +6,11 @@ import { composeInstructions } from './compose.js'
 import { instructionDigest, trimmedInstructionDigest } from '../providers/native/vocabulary/instruction-files.js'
 import { agentInstructionScopeKey } from '../providers/native/vocabulary/source.js'
 import type { NativeMemoryFile } from '../providers/native/ports.js'
+import { DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, type WorkspaceInstructionConfig } from '../../shared/workspace-instructions.js'
+
+function withConfig(overrides: Partial<WorkspaceInstructionConfig>): WorkspaceInstructionConfig {
+  return { ...DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, ...overrides }
+}
 
 const dirs: string[] = []
 
@@ -168,5 +173,120 @@ describe('composeInstructions', () => {
       agentInstructionScopeKey('user-global', 'CLAUDE.md'),
       agentInstructionScopeKey('sub', 'CLAUDE.local.md'),
     ])
+  })
+
+  it('filters conventional candidates removed from config while keeping custom plugin names', async () => {
+    const root = tmpRepo()
+    const files: NativeMemoryFile[] = [
+      memoryFile(join(root, 'AGENTS.md'), 'A'),
+      memoryFile(join(root, 'CLAUDE.md'), 'C'),
+      memoryFile(join(root, 'AGENTS.local.md'), 'AL', 'local'),
+      memoryFile(join(root, 'CLAUDE.local.md'), 'CL', 'local'),
+      memoryFile(join(root, 'rules.md'), 'CUSTOM'),
+    ]
+    const config = withConfig({
+      instructionFileCandidates: ['CLAUDE.md'],
+      localInstructionFileCandidates: ['CLAUDE.local.md'],
+    })
+
+    const result = await composeInstructions({ cwd: root, files, isGitRepo: true, baseDir: root, config })
+
+    // Unlisted conventional names are dropped; a plugin's custom name stays
+    // and sorts after the configured ones unless the config lists it.
+    expect(result.files.map((f) => f.displayPath)).toEqual(['CLAUDE.md', 'CLAUDE.local.md', 'rules.md'])
+  })
+
+  it('orders candidates by the configured base→local precedence and keeps user files exempt', async () => {
+    const root = tmpRepo()
+    const userFile = join(homedir(), '.claude', 'CLAUDE.md')
+    const files: NativeMemoryFile[] = [
+      memoryFile(userFile, 'USER', 'user'),
+      memoryFile(join(root, 'AGENTS.md'), 'A'),
+      memoryFile(join(root, 'CLAUDE.md'), 'C'),
+      memoryFile(join(root, 'RULES.md'), 'R'),
+    ]
+    const config = withConfig({
+      instructionFileCandidates: ['RULES.md', 'CLAUDE.md'],
+      localInstructionFileCandidates: [],
+    })
+
+    const result = await composeInstructions({ cwd: root, files, isGitRepo: true, baseDir: root, config })
+
+    // Listing RULES.md gives it a configured rank; AGENTS.md is a removed
+    // conventional candidate; the user-global file is unaffected by the list.
+    expect(result.files.map((f) => f.displayPath)).toEqual(['~/.claude/CLAUDE.md', 'RULES.md', 'CLAUDE.md'])
+  })
+
+  it('filters unavailable entries by the same candidate rule', async () => {
+    const root = tmpRepo()
+    const result = await composeInstructions({
+      cwd: root,
+      files: [],
+      isGitRepo: true,
+      baseDir: root,
+      config: withConfig({ instructionFileCandidates: ['AGENTS.md'], localInstructionFileCandidates: [] }),
+      unavailable: [
+        { path: join(root, 'AGENTS.md'), scope: 'project' },
+        { path: join(root, 'CLAUDE.md'), scope: 'project' },
+        { path: join(root, 'rules.md'), scope: 'project' },
+      ],
+    })
+
+    expect(result.unavailableScopes).toEqual([
+      agentInstructionScopeKey('.', 'AGENTS.md'),
+      agentInstructionScopeKey('.', 'rules.md'),
+    ])
+  })
+
+  it('uses configured projectRootMarkers to pick the display base', async () => {
+    const base = tmpdir()
+    const root = mkdtempSync(join(base, 'instructions-marker-'))
+    dirs.push(root)
+    mkdirSync(join(root, '.hg'))
+    const sub = join(root, 'pkg')
+    mkdirSync(sub)
+    const files = [memoryFile(join(root, 'AGENTS.md'), 'ROOT'), memoryFile(join(sub, 'AGENTS.md'), 'SUB')]
+
+    const byDefault = await composeInstructions({
+      cwd: sub,
+      files,
+      isGitRepo: true,
+      config: withConfig({ projectRootMarkers: ['.crw-test-marker-none'] }),
+    })
+    const byMercurial = await composeInstructions({
+      cwd: sub,
+      files,
+      isGitRepo: true,
+      config: withConfig({ projectRootMarkers: ['.hg'] }),
+    })
+
+    // No matching marker: the base falls back to cwd, so the root file keys
+    // as `..`. With `.hg` configured, the base is the repo root.
+    expect(byDefault.files.map((f) => f.displayPath)).toEqual(['../AGENTS.md', 'AGENTS.md'])
+    expect(byMercurial.files.map((f) => f.displayPath)).toEqual(['AGENTS.md', 'pkg/AGENTS.md'])
+    expect(byMercurial.identity).not.toBe(byDefault.identity)
+  })
+
+  it('identity changes when any resolved config field changes', async () => {
+    const root = tmpRepo()
+    const files = [memoryFile(join(root, 'AGENTS.md'), 'V1')]
+    const base = await composeInstructions({ cwd: root, files, isGitRepo: true, baseDir: root })
+    const variants: Partial<WorkspaceInstructionConfig>[] = [
+      { maxBytes: 4096 },
+      { maxSourceBytes: 512 },
+      { projectRootMarkers: ['.hg'] },
+      { instructionFileCandidates: ['AGENTS.md'] },
+      { localInstructionFileCandidates: [] },
+    ]
+    for (const overrides of variants) {
+      const changed = await composeInstructions({
+        cwd: root,
+        files,
+        isGitRepo: true,
+        baseDir: root,
+        config: withConfig(overrides),
+      })
+      expect(changed.identity).not.toBe(base.identity)
+    }
   })
 })

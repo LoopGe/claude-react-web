@@ -16,6 +16,8 @@ import { acquireFileWriteLease } from './file-lease.js'
 import type { SkillLoadMode } from '../shared/skills.js'
 import type { ProviderProfile } from '../shared/profile.js'
 import { DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_ANTHROPIC_MODELS } from '../shared/profile.js'
+import type { WorkspaceInstructionConfig } from '../shared/workspace-instructions.js'
+import { DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, orderedInstructionCandidates, resolveWorkspaceInstructionConfig } from '../shared/workspace-instructions.js'
 import type { RowGapPreset } from '../shared/row-gap.js'
 import { isRowGapPreset, DEFAULT_ROW_GAP } from '../shared/row-gap.js'
 import type { TextSpacingPreset } from '../shared/text-spacing.js'
@@ -242,6 +244,12 @@ interface ConfigFile {
       enabled?: boolean
     }
   }
+  /** Workspace-instruction chain configuration (AGENTS.md / CLAUDE.md), read
+   *  live by the host readers/composer and the native instruction controller.
+   *  Omitted fields keep their defaults; `maxBytes: 0` disables loading.
+   *  Candidate lists filter and order the candidates contributed by memory
+   *  sources; they never transfer ownership of another source's files. */
+  workspaceInstructions?: Partial<WorkspaceInstructionConfig>
 }
 
 export interface ServerConfig {
@@ -266,6 +274,9 @@ export interface ServerConfig {
   /** Process-sandbox configuration — see ConfigFile.sandbox. Frozen; the
    *  mode defaults to workspace-write. */
   readonly sandbox: { readonly mode: SandboxMode }
+  /** Resolved workspace-instruction chain configuration — see
+   *  ConfigFile.workspaceInstructions. Frozen with per-field defaults. */
+  readonly workspaceInstructions: WorkspaceInstructionConfig
   /** Native auto-compact threshold ratio — see
    *  ConfigFile.nativeAutoCompactRatio. Range (0, 1]. Default: 0.9. */
   readonly nativeAutoCompactRatio: number
@@ -388,6 +399,7 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   nativeAttachmentFidelity: true,
   nativePdfDocuments: true,
   sandbox: Object.freeze({ mode: 'workspace-write' as const }),
+  workspaceInstructions: DEFAULT_WORKSPACE_INSTRUCTION_CONFIG,
   nativeAutoCompactRatio: 0.9,
   nativeDefaultContextWindow: 1_000_000,
   nativeDreamAfterMs: 86400000,
@@ -698,6 +710,20 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
     } else {
       log.warn(`ignoring invalid sandbox.mode ${JSON.stringify(sandboxMode)}; expected "off" or "workspace-write"`)
     }
+  }
+
+  // Workspace instructions: field-by-field validation with default fallback;
+  // an explicit empty candidate array is valid, invalid entries warn.
+  const workspaceInstructions = resolveWorkspaceInstructionConfig(file_.workspaceInstructions)
+  for (const warning of workspaceInstructions.warnings) log.warn(warning)
+  ;(merged as { workspaceInstructions: WorkspaceInstructionConfig }).workspaceInstructions = workspaceInstructions.config
+  if (file_.workspaceInstructions !== undefined) {
+    const resolved = workspaceInstructions.config
+    log.info(
+      `workspaceInstructions: maxBytes=${resolved.maxBytes} maxSourceBytes=${resolved.maxSourceBytes}`
+      + ` markers=${resolved.projectRootMarkers.join(',')}`
+      + ` candidates=${orderedInstructionCandidates(resolved).join(',')}`,
+    )
   }
 
   // Ratio is a fraction of the context window; values above 1 are clamped to

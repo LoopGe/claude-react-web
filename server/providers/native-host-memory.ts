@@ -24,14 +24,16 @@ import type {
   NativeMemoryReadResult,
   NativeUnavailableInstruction,
 } from './native/ports.js'
+import type { WorkspaceInstructionConfig } from '../../shared/workspace-instructions.js'
+import {
+  DEFAULT_WORKSPACE_INSTRUCTION_CONFIG,
+  orderedInstructionCandidates,
+} from '../../shared/workspace-instructions.js'
 
 const log = createLogger('native-memory')
 
-/** DSH's DEFAULT_MAX_SOURCE_BYTES, adopted: an over-cap file is skipped and
- *  logged, never truncated into the prompt. */
-const MAX_FILE_BYTES = 1_048_576
-
-/** Built-in project instruction candidates per directory, in candidate order. */
+/** Built-in project instruction candidates per directory, in candidate order.
+ *  The configured candidate lists filter which of these are read. */
 const PROJECT_CANDIDATES = [
   { name: 'AGENTS.md', scope: 'project' },
   { name: 'AGENTS.local.md', scope: 'local' },
@@ -106,12 +108,30 @@ function originRootOf(gitdir: string): string {
 
 /** `fsRoot` is a host-factory test seam: it bounds both upward walks so
  *  fixture tests never read real ancestors above their tmpdirs. Absent =
- *  the real filesystem root (full ancestor coverage). The
- *  neutral port shape is unchanged. */
-export function createMemoryReader(deps?: { fsRoot?: string }): NativeMemoryPort {
+ *  the real filesystem root (full ancestor coverage). `config` is the live
+ *  workspace-instruction config getter (candidates + per-file byte cap);
+ *  absent = built-in defaults. The neutral port shape is unchanged. */
+export function createMemoryReader(deps?: {
+  fsRoot?: string
+  config?: () => WorkspaceInstructionConfig
+}): NativeMemoryPort {
   // Per-instance (path → mtimeMs+size+content) cache: a turn-boundary re-read
   // re-stats every candidate but only re-reads files that actually changed.
   const cache = new Map<string, CacheEntry>()
+
+  function configSnapshot(): {
+    candidates: readonly { name: string; scope: 'project' | 'local' }[]
+    maxSourceBytes: number
+  } {
+    const config = deps?.config?.() ?? DEFAULT_WORKSPACE_INSTRUCTION_CONFIG
+    const byName = new Map<string, { name: string; scope: 'project' | 'local' }>(
+      PROJECT_CANDIDATES.map((candidate) => [candidate.name, candidate]),
+    )
+    const candidates = orderedInstructionCandidates(config)
+      .map((name) => byName.get(name))
+      .filter((candidate): candidate is { name: string; scope: 'project' | 'local' } => candidate !== undefined)
+    return { candidates, maxSourceBytes: config.maxSourceBytes }
+  }
 
   /** Load one candidate into `out`; returns `'loaded'`, `'absent'` (missing /
    *  not a file), or `'unavailable'` (non-absent stat/read error or over-cap).
@@ -124,6 +144,7 @@ export function createMemoryReader(deps?: { fsRoot?: string }): NativeMemoryPort
     unavailable: NativeUnavailableInstruction[],
     path: string,
     scope: NativeMemoryFile['scope'],
+    maxSourceBytes: number,
   ): Promise<'loaded' | 'absent' | 'unavailable'> {
     let st: Stats
     try {
@@ -137,8 +158,8 @@ export function createMemoryReader(deps?: { fsRoot?: string }): NativeMemoryPort
       return 'absent'
     }
     if (!st.isFile()) return 'absent'
-    if (st.size > MAX_FILE_BYTES) {
-      log.warn(`memory file over ${MAX_FILE_BYTES}-byte cap, skipped: ${path} (${st.size} bytes)`)
+    if (st.size > maxSourceBytes) {
+      log.warn(`memory file over ${maxSourceBytes}-byte cap, skipped: ${path} (${st.size} bytes)`)
       unavailable.push({ path, scope })
       return 'unavailable'
     }
@@ -167,6 +188,7 @@ export function createMemoryReader(deps?: { fsRoot?: string }): NativeMemoryPort
     async read(cwd: string): Promise<NativeMemoryReadResult> {
       const out: NativeMemoryFile[] = []
       const unavailable: NativeUnavailableInstruction[] = []
+      const { candidates, maxSourceBytes } = configSnapshot()
       const fsRoot = deps?.fsRoot ? resolve(deps.fsRoot) : null
 
       // Phase 1: cwd upward. A normal `.git` directory records the repo root
@@ -229,7 +251,7 @@ export function createMemoryReader(deps?: { fsRoot?: string }): NativeMemoryPort
       const seen = new Map<string, 'loaded' | 'unavailable'>()
       async function collect(dirs: string[], base: string | null): Promise<void> {
         for (const dir of dirs) {
-          for (const candidate of PROJECT_CANDIDATES) {
+          for (const candidate of candidates) {
             const path = join(dir, candidate.name)
             const key = base && isAtOrBelow(dir, base) ? relative(base, path) : path
             const prior = seen.get(key)
@@ -243,7 +265,7 @@ export function createMemoryReader(deps?: { fsRoot?: string }): NativeMemoryPort
               }
               continue
             }
-            const status = await loadOne(out, unavailable, path, candidate.scope)
+            const status = await loadOne(out, unavailable, path, candidate.scope, maxSourceBytes)
             if (status !== 'absent') seen.set(key, status)
           }
         }
@@ -261,14 +283,15 @@ export function createMemoryReader(deps?: { fsRoot?: string }): NativeMemoryPort
     async readDirs(dirs: readonly string[]): Promise<NativeMemoryDirReadResult> {
       const out: NativeMemoryFile[] = []
       const unavailable: NativeUnavailableInstruction[] = []
+      const { candidates, maxSourceBytes } = configSnapshot()
       const seen = new Set<string>()
       for (const dir of dirs) {
         const resolved = resolve(dir)
-        for (const candidate of PROJECT_CANDIDATES) {
+        for (const candidate of candidates) {
           const path = join(resolved, candidate.name)
           if (seen.has(path)) continue
           seen.add(path)
-          await loadOne(out, unavailable, path, candidate.scope)
+          await loadOne(out, unavailable, path, candidate.scope, maxSourceBytes)
         }
       }
       return { files: out, ...(unavailable.length > 0 ? { unavailable } : {}) }

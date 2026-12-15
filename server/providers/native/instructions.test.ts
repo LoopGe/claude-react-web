@@ -13,6 +13,7 @@ import type {
 } from './ports.js'
 import type { RequestMessage, UserMessage } from './vocabulary/message.js'
 import { agentInstructionScopeKey, type AgentInstructionsMessageSource } from './vocabulary/source.js'
+import { DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, type WorkspaceInstructionConfig } from '../../../shared/workspace-instructions.js'
 
 function instructionDigest(content: string): string {
   return createHash('sha1').update(content, 'utf8').digest('hex')
@@ -211,7 +212,11 @@ describe('NativeInstructionController', () => {
     const root = tmpRoot()
     const small = instFile(root, 'a', 'AGENTS.md', 'SMALL')
     const port = fakePort(readResult(root, [small]))
-    const controller = new NativeInstructionController({ port: port.port, cwd: () => root, maxBytes: 500 })
+    const controller = new NativeInstructionController({
+      port: port.port,
+      cwd: () => root,
+      getConfig: () => ({ ...DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, maxBytes: 500 }),
+    })
     const history: RequestMessage[] = []
     // Seed a baseline with just the small file.
     history.push((await controller.reconcile(history))!.message)
@@ -505,5 +510,59 @@ describe('NativeInstructionController', () => {
     expect(instructionSource(removed!.message).changes).toEqual([
       expect.objectContaining({ action: 'remove', path }),
     ])
+  })
+
+  it('disables loading when maxBytes is 0 and resumes when re-enabled', async () => {
+    const root = tmpRoot()
+    const file = instFile(root, '.', 'AGENTS.md', 'ROOT')
+    const port = fakePort(readResult(root, [file]))
+    let config: WorkspaceInstructionConfig = { ...DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, maxBytes: 0 }
+    const controller = new NativeInstructionController({ port: port.port, cwd: () => root, getConfig: () => config })
+    const history: RequestMessage[] = []
+
+    await controller.prepare(history)
+    expect(await controller.reconcile(history)).toBeNull()
+    expect(port.calls).toHaveLength(0)
+
+    config = DEFAULT_WORKSPACE_INSTRUCTION_CONFIG
+    const baseline = await controller.reconcile(history)
+    expect(baseline).not.toBeNull()
+    history.push(baseline!.message)
+
+    // Disabling mid-session stops injection; the visible baseline stays in history.
+    config = { ...DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, maxBytes: 0 }
+    const before = port.calls.length
+    expect(await controller.reconcile(history)).toBeNull()
+    expect(port.calls).toHaveLength(before)
+  })
+
+  it('re-reads and emits a replacement baseline when the live config changes', async () => {
+    const root = tmpRoot()
+    let config: WorkspaceInstructionConfig = DEFAULT_WORKSPACE_INSTRUCTION_CONFIG
+    let reads = 0
+    const port: NativeMemoryPort = {
+      read: async () => ({ files: [], isGitRepo: false }),
+      readInstructions: async () => {
+        reads += 1
+        return readResult(root, [instFile(root, '.', 'AGENTS.md', 'ROOT')], JSON.stringify(config))
+      },
+    }
+    const controller = new NativeInstructionController({ port, cwd: () => root, getConfig: () => config })
+    const history: RequestMessage[] = []
+    history.push((await controller.reconcile(history))!.message)
+    expect(reads).toBe(1)
+    // Same config: the cached read is reused (no extra port call, no message).
+    expect(await controller.reconcile(history)).toBeNull()
+    expect(reads).toBe(1)
+
+    config = { ...DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, maxSourceBytes: 2048 }
+    const replaced = await controller.reconcile(history)
+    expect(reads).toBe(2)
+    expect(replaced).not.toBeNull()
+    const source = instructionSource(replaced!.message)
+    expect(source.baseline).toBe(true)
+    expect(replaced!.message.content[0]).toMatchObject({
+      text: expect.stringContaining('This complete workspace instruction baseline replaces all earlier workspace instruction baselines.'),
+    })
   })
 })

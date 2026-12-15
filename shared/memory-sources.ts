@@ -39,6 +39,13 @@ export interface MemorySourceReadParams {
    *  (touched/active descendant scopes). Optional: sources that ignore it
    *  simply contribute baseline-chain files only. */
   dirs?: readonly string[]
+  /** Resolved per-directory project candidate order (base files, then local
+   *  overlays). A source may skip candidates outside this list; the host
+   *  filters returned files anyway. User-global files are not affected. */
+  candidates?: readonly string[]
+  /** Configured per-file UTF-8 byte cap; omitted = the source's own default
+   *  (1 MiB). Over-cap files must be reported as unavailable, never truncated. */
+  maxSourceBytes?: number
 }
 
 /** Registered by a plugin through `ctx.memory.register`. `signal` aborts when

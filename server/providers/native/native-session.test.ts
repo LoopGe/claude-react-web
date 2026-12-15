@@ -9649,6 +9649,59 @@ describe('per-turn memory + environment overlay', () => {
     }
   })
 
+  it('a live workspaceInstructions config change emits a replacement baseline next turn', async () => {
+    const dir = await tempDir('native-overlay-config-')
+    await writeFile(join(dir, 'AGENTS.md'), 'ROOT-RULES', 'utf8')
+    const previousConfig = { ...config }
+    const getConfig = () => config.workspaceInstructions
+    const memory = createHostMemoryPort({
+      builtin: createMemoryReader({ fsRoot: dir, config: getConfig }),
+      registry: new MemorySourceRegistry(),
+      config: getConfig,
+    })
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, memory }) })
+    const requests: CapturedRequest[] = []
+    streamerOf(provider, [textTurn('one'), textTurn('two'), textTurn('three')], requests)
+    const session = provider.createSession({
+      id: 'overlay-config',
+      cwd: dir,
+      canUseTool: async (_toolName: unknown, input: unknown) => ({ behavior: 'allow', updatedInput: input }),
+    })
+    const frames: Frame[] = []
+    void drain(session, frames)
+    try {
+      session.enqueueUserMessage(userMsg('first') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1))
+      expect(instructionMessages(requests[0]!).join('\n')).toContain('ROOT-RULES')
+
+      // A changed per-file cap changes the baseline identity, so the next turn
+      // emits a complete replacement baseline instead of a delta.
+      __setConfigForTest({
+        workspaceInstructions: { ...config.workspaceInstructions, maxSourceBytes: 2048 },
+      })
+      session.enqueueUserMessage(userMsg('second') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(2), { timeout: 15000 })
+      const second = requests[1]!.messages.map(wireText).join('\n')
+      expect(second).toContain('This complete workspace instruction baseline replaces all earlier workspace instruction baselines.')
+      expect(second).toContain('ROOT-RULES')
+
+      // Removing AGENTS.md from the configured candidate list drops it from
+      // the next replacement baseline (empty replacement message).
+      __setConfigForTest({
+        workspaceInstructions: { ...config.workspaceInstructions, instructionFileCandidates: ['CLAUDE.md'] },
+      })
+      session.enqueueUserMessage(userMsg('third') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(3), { timeout: 15000 })
+      const third = requests[2]!.messages.map(wireText)
+      const replacement = third.find((text) => text.includes('No workspace instructions are currently active.'))
+      expect(replacement).toBeDefined()
+      expect(replacement).not.toContain('ROOT-RULES')
+    } finally {
+      __setConfigForTest(previousConfig)
+      await session.destroy()
+    }
+  })
+
   it('injects a nested AGENTS.md after a successful relative Read touches its directory', async () => {
     const dir = await tempDir('native-overlay-touch-')
     const pkg = join(dir, 'pkg')

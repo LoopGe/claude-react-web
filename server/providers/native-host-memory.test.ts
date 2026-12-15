@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { createMemoryReader } from './native-host-memory.js'
+import { DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, type WorkspaceInstructionConfig } from '../../shared/workspace-instructions.js'
 
 const dirs: string[] = []
 
@@ -178,5 +179,60 @@ describe('createMemoryReader (AGENTS.md)', () => {
     const result = await createMemoryReader({ fsRoot: root }).read(root)
 
     expect(result.files.map((f) => f.content)).toEqual(['INSIDE'])
+  })
+
+  it('filters candidates by the live config list and honors changes between reads', async () => {
+    const base = tmp()
+    const root = repoRoot(base)
+    write(root, 'AGENTS.md', 'A')
+    write(root, 'AGENTS.local.md', 'L')
+    let current: WorkspaceInstructionConfig = {
+      ...DEFAULT_WORKSPACE_INSTRUCTION_CONFIG,
+      instructionFileCandidates: ['CLAUDE.md'],
+      localInstructionFileCandidates: ['CLAUDE.local.md'],
+    }
+    const reader = createMemoryReader({ fsRoot: base, config: () => current })
+
+    expect((await reader.read(root)).files).toEqual([])
+    expect((await reader.readDirs!([root])).files).toEqual([])
+
+    current = DEFAULT_WORKSPACE_INSTRUCTION_CONFIG
+    expect((await reader.read(root)).files.map((f) => f.content)).toEqual(['A', 'L'])
+    expect((await reader.readDirs!([root])).files.map((f) => f.content)).toEqual(['A', 'L'])
+  })
+
+  it('uses the configured maxSourceBytes for over-cap classification', async () => {
+    const base = tmp()
+    const root = repoRoot(base)
+    write(root, 'AGENTS.md', '12345')
+    write(root, 'AGENTS.local.md', 'ok')
+    const reader = createMemoryReader({
+      fsRoot: base,
+      config: () => ({ ...DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, maxSourceBytes: 4 }),
+    })
+
+    const result = await reader.read(root)
+
+    expect(result.files.map((f) => f.content)).toEqual(['ok'])
+    expect(result.unavailable).toEqual([{ path: join(root, 'AGENTS.md'), scope: 'project' }])
+  })
+
+  it('returns candidates in the configured order', async () => {
+    const base = tmp()
+    const root = repoRoot(base)
+    write(root, 'AGENTS.md', 'A')
+    write(root, 'AGENTS.local.md', 'L')
+    const reader = createMemoryReader({
+      fsRoot: base,
+      config: () => ({
+        ...DEFAULT_WORKSPACE_INSTRUCTION_CONFIG,
+        instructionFileCandidates: ['AGENTS.local.md', 'AGENTS.md'],
+        localInstructionFileCandidates: [],
+      }),
+    })
+
+    const result = await reader.read(root)
+
+    expect(result.files.map((f) => f.content)).toEqual(['L', 'A'])
   })
 })

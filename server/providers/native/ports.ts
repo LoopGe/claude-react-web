@@ -16,6 +16,7 @@ import type { McpTransportTarget } from '../../../shared/mcp-transport.js'
 import type { ResolvedFileAttachment } from '../../../shared/attachment-types.js'
 import type { ImageAttachmentRef } from '../../../shared/image-attachment.js'
 import type { SupportedImageMediaType } from '../../../shared/image-media.js'
+import type { WorkspaceInstructionConfig } from '../../../shared/workspace-instructions.js'
 import type { SandboxMode, SandboxStatus } from '../../../shared/sandbox.js'
 import type { NativeSandboxExecution, NativeSandboxPolicyInput } from './sandbox-types.js'
 import type { SkillRecord, SkillRootInfo } from '../../../shared/skills.js'
@@ -51,6 +52,10 @@ export interface NativeConfigPort {
   /** Minimum same-cwd native sessions touched since the last dream — see
    *  ConfigFile.nativeDreamSessionCount. */
   readonly nativeDreamSessionCount: number
+  /** Resolved workspace-instruction chain configuration — see
+   *  ConfigFile.workspaceInstructions. Live getter: a config reloaded mid-
+   *  session lands on the next reconcile and triggers a replacement baseline. */
+  readonly workspaceInstructions: WorkspaceInstructionConfig
   readonly modelList: readonly string[]
   readonly hasProfiles: boolean
   /** Small-fast model for the prompt/agent hook evaluators (the CLI's

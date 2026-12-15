@@ -19,29 +19,27 @@ import {
   trimmedInstructionDigest,
 } from '../providers/native/vocabulary/instruction-files.js'
 import { agentInstructionScopeKey } from '../providers/native/vocabulary/source.js'
-
-/** Per-directory candidate order (broad base files, dot-dir variant, local overlays). */
-export const INSTRUCTION_CANDIDATES = [
-  'AGENTS.md',
-  'CLAUDE.md',
-  '.claude/CLAUDE.md',
-  'AGENTS.local.md',
-  'CLAUDE.local.md',
-] as const
-
-const CANDIDATE_RANK = new Map<string, number>(INSTRUCTION_CANDIDATES.map((name, index) => [name, index]))
+import type { WorkspaceInstructionConfig } from '../../shared/workspace-instructions.js'
+import {
+  DEFAULT_WORKSPACE_INSTRUCTION_CONFIG,
+  isInstructionCandidateAllowed,
+  orderedInstructionCandidates,
+  serializeWorkspaceInstructionConfig,
+} from '../../shared/workspace-instructions.js'
 
 function posixRelative(from: string, to: string): string {
   return relative(from, to).split(sep).join('/')
 }
 
-/** Nearest `.git` marker (dir or worktree pointer file) marks the display
- *  base; a non-git cwd is its own base. */
-async function findBase(cwd: string): Promise<string> {
+/** Nearest configured project-root marker (dir or worktree pointer file)
+ *  marks the display base; a markerless cwd is its own base. */
+async function findBase(cwd: string, markers: readonly string[]): Promise<string> {
   let current = resolve(cwd)
   for (;;) {
-    const marker = await stat(join(current, '.git')).catch(() => null)
-    if (marker !== null) return current
+    for (const marker of markers) {
+      const hit = await stat(join(current, marker)).catch(() => null)
+      if (hit !== null) return current
+    }
     const up = dirname(current)
     if (up === current) return resolve(cwd)
     current = up
@@ -64,14 +62,23 @@ export interface ComposeInstructionInput {
    *  controller rolls their directory groups back instead of removing them. */
   unavailable?: readonly NativeUnavailableInstruction[]
   options?: NativeInstructionReadOptions
-  /** Override for the display-path base (tests); default = nearest `.git`
-   *  ancestor (worktree root counts as its own base) or cwd. */
+  /** Resolved workspace-instruction config; defaults to the built-in defaults. */
+  config?: WorkspaceInstructionConfig
+  /** Override for the display-path base (tests); default = nearest configured
+   *  project-root marker ancestor (worktree root counts as its own base) or cwd. */
   baseDir?: string
 }
 
 export async function composeInstructions(input: ComposeInstructionInput): Promise<NativeInstructionReadResult> {
   const cwd = resolve(input.cwd)
-  const base = input.baseDir !== undefined ? resolve(input.baseDir) : await findBase(cwd)
+  const config = input.config ?? DEFAULT_WORKSPACE_INSTRUCTION_CONFIG
+  const candidateOrder = orderedInstructionCandidates(config)
+  const candidateRank = new Map<string, number>(candidateOrder.map((name, index) => [name, index]))
+  const configured = new Set(candidateOrder)
+  const unlistedRank = candidateOrder.length
+  const isAllowedEntry = (scope: NativeMemoryFile['scope'], candidate: string): boolean =>
+    scope === 'user' || isInstructionCandidateAllowed(candidate, configured)
+  const base = input.baseDir !== undefined ? resolve(input.baseDir) : await findBase(cwd, config.projectRootMarkers)
 
   // Dedupe by absolute path first, keeping source order.
   const seenPaths = new Set<string>()
@@ -87,6 +94,9 @@ export async function composeInstructions(input: ComposeInstructionInput): Promi
     if (seenPaths.has(resolvedPath)) continue
     seenPaths.add(resolvedPath)
     const { candidate, dir } = classifyInstructionFile(resolvedPath, file.scope)
+    // Candidate lists govern per-directory project candidates; a source's
+    // user-global convention stays fixed (DSH user-global parity).
+    if (!isAllowedEntry(file.scope, candidate)) continue
     classified.push({ file, resolvedPath, dir, candidate, scope: file.scope })
   }
 
@@ -152,7 +162,7 @@ export async function composeInstructions(input: ComposeInstructionInput): Promi
     const dirKey = relDir === '' ? '.' : relDir
     const entries = projectFiles
       .filter((entry) => entry.dir === dir)
-      .sort((a, b) => (CANDIDATE_RANK.get(a.candidate) ?? 99) - (CANDIDATE_RANK.get(b.candidate) ?? 99)
+      .sort((a, b) => (candidateRank.get(a.candidate) ?? unlistedRank) - (candidateRank.get(b.candidate) ?? unlistedRank)
         || a.resolvedPath.localeCompare(b.resolvedPath))
     for (const entry of entries) {
       accept(toFile(entry, dirKey, posixRelative(base, entry.resolvedPath)))
@@ -164,6 +174,7 @@ export async function composeInstructions(input: ComposeInstructionInput): Promi
   for (const entry of input.unavailable ?? []) {
     const resolvedPath = resolve(entry.path)
     const { candidate, dir } = classifyInstructionFile(resolvedPath, entry.scope)
+    if (!isAllowedEntry(entry.scope, candidate)) continue
     const relDir = entry.scope === 'user' ? '' : posixRelative(base, dir)
     const dirKey = entry.scope === 'user' ? 'user-global' : (relDir === '' ? '.' : relDir)
     const scope = agentInstructionScopeKey(dirKey, candidate)
@@ -172,7 +183,7 @@ export async function composeInstructions(input: ComposeInstructionInput): Promi
     unavailableScopes.push(scope)
   }
 
-  const identity = JSON.stringify({ cwd, base, candidates: INSTRUCTION_CANDIDATES })
+  const identity = JSON.stringify({ cwd, base, config: serializeWorkspaceInstructionConfig(config) })
   return {
     files: ordered,
     isGitRepo: input.isGitRepo,

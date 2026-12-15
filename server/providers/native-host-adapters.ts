@@ -100,6 +100,7 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
   // config generation (the frozen binding is replaced on reload), so requests
   // and discovery share one route within a generation.
   const fallbackProfiles = new WeakMap<ServerConfig, ProviderProfile>()
+  const getWorkspaceInstructions = () => config.workspaceInstructions
   const configPort: NativeConfigPort = {
     get nativeAttachmentFidelity() { return config.nativeAttachmentFidelity },
     get nativePdfDocuments() { return config.nativePdfDocuments },
@@ -108,6 +109,7 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
     get nativeDefaultContextWindow() { return config.nativeDefaultContextWindow },
     get nativeDreamAfterMs() { return config.nativeDreamAfterMs },
     get nativeDreamSessionCount() { return config.nativeDreamSessionCount },
+    get workspaceInstructions() { return getWorkspaceInstructions() },
     get modelList() { return config.modelList },
     get hasProfiles() { return config.profiles.length > 0 },
     get smallFastModel() { return config.smallFastModel },
@@ -214,7 +216,10 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
       normalizeSubagentLine: (line, sessionId) => normalizeSubagentLine(line, sessionId),
       projectEventToSdkLine: (event, sessionId) => projectNativeEventToSdkLine(event, sessionId),
     },
-    memory: deps.memory ?? createHostMemoryPort({ builtin: createMemoryReader() }),
+    memory: deps.memory ?? createHostMemoryPort({
+      builtin: createMemoryReader({ config: getWorkspaceInstructions }),
+      config: getWorkspaceInstructions,
+    }),
     autoMemory: deps.autoMemory ?? createAutoMemoryPort({ stateDir }),
     worktree: createWorktreePort(),
     sandbox: new SandboxService({ mode: () => config.sandbox.mode, provider: createLocalSandboxProvider() }),

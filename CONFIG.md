@@ -456,6 +456,41 @@ Must be a positive safe integer; anything else is ignored and the default applie
 
 ---
 
+### `workspaceInstructions`
+
+|         |          |
+| ------- | -------- |
+| Type    | `object` |
+| Default | see the field table below |
+
+Configuration for the native provider's workspace-instruction chain (`AGENTS.md` / `CLAUDE.md`). All fields are optional and default to the built-in behavior. Hand-edit `config.json` — the key is not exposed through the settings panel, `PUT /api/config`, or `cli config set`. Edits reload with the rest of `config.json` and take effect on the next reconcile without a restart: the resolved config participates in the baseline identity, so a change makes active sessions emit a complete replacement baseline on their next turn.
+
+```json
+{
+  "workspaceInstructions": {
+    "maxBytes": 65536,
+    "maxSourceBytes": 1048576,
+    "projectRootMarkers": [".git"],
+    "instructionFileCandidates": ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"],
+    "localInstructionFileCandidates": ["AGENTS.local.md", "CLAUDE.local.md"]
+  }
+}
+```
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `maxBytes` | `number` | `65536` | UTF-8 byte budget for each instruction chain (user-global and project budgeted separately, so one message holding both can reach twice this size). `0` disables workspace-instruction loading: no reads and no new injections, while instructions already visible in a session's history stay there. Anything else must be a non-negative safe integer. |
+| `maxSourceBytes` | `number` | `1048576` | Maximum UTF-8 bytes read from one instruction file. Larger files are skipped and reported as unavailable (their directory group keeps its last visible state) rather than truncated. Positive safe integer. |
+| `projectRootMarkers` | `string[]` | `[".git"]` | Directory-entry names that identify the project base used for display paths and baseline identity while walking upward from the session working directory. Empty = markerless (base is cwd). The ancestor instruction walk itself still reaches the filesystem root, and linked git worktrees still resolve their origin through the `.git` pointer file. |
+| `instructionFileCandidates` | `string[]` | `["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"]` | Ordered per-directory base candidates (relative POSIX paths; no absolute paths, backslashes, or empty/`.`/`..` segments). |
+| `localInstructionFileCandidates` | `string[]` | `["AGENTS.local.md", "CLAUDE.local.md"]` | Ordered per-directory local-overlay candidates read after the base candidates. Empty disables local overlays. |
+
+Candidate lists filter and order the candidates offered by enabled memory sources; they do not transfer file ownership. The built-in reader owns `AGENTS.md` / `AGENTS.local.md`, the bundled `claude-memory` plugin owns `CLAUDE.md` / `.claude/CLAUDE.md` / `CLAUDE.local.md`, and a custom name contributed by a memory-source plugin stays allowed (sorted after the configured candidates unless the config lists it). Removing a conventional name from both lists stops it from loading even if a source still returns it; listing a name no enabled source owns has no effect. User-global files are not filtered by candidate lists.
+
+Invalid fields log a warning and fall back to their default. An explicit empty candidate array is valid; a non-empty array whose entries are all invalid falls back to the default instead of silently disabling loading. A duplicate listed in both candidate arrays is dropped from `localInstructionFileCandidates` with a warning.
+
+---
+
 ### `nativeAttachmentFidelity`
 
 |         |           |

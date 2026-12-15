@@ -9,10 +9,19 @@ export interface ClaudeMemoryUnavailableFile {
   scope: 'user' | 'project' | 'local'
 }
 
+export interface ClaudeMemoryReadOptions {
+  /** Host-configured per-directory project candidate order; user-global
+   *  CLAUDE.md is unaffected. Omitted = all built-in candidates. */
+  candidates?: readonly string[]
+  /** Host-configured per-file UTF-8 byte cap; omitted = 1 MiB. */
+  maxSourceBytes?: number
+}
+
 export interface ClaudeMemoryReader {
   read(
     cwd: string,
     extraDirs?: readonly string[],
+    options?: ClaudeMemoryReadOptions,
   ): Promise<{ files: ClaudeMemoryFile[]; isGitRepo: boolean; unavailable?: ClaudeMemoryUnavailableFile[] }>
 }
 
@@ -31,7 +40,12 @@ declare const service: {
       register(
         id: string,
         handler: {
-          read(params: { cwd: string; dirs?: readonly string[] }): Promise<{
+          read(params: {
+            cwd: string
+            dirs?: readonly string[]
+            candidates?: readonly string[]
+            maxSourceBytes?: number
+          }): Promise<{
             files: ClaudeMemoryFile[]
             isGitRepo: boolean
             unavailable?: ClaudeMemoryUnavailableFile[]

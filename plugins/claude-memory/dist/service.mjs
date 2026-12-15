@@ -18,7 +18,8 @@ import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 
-/** An over-cap file is skipped and logged, never truncated into the prompt. */
+/** Default over-cap limit when the host passes no `maxSourceBytes`; an
+ *  over-cap file is skipped, never truncated into the prompt. */
 const MAX_FILE_BYTES = 1_048_576
 
 const PROJECT_CANDIDATES = ['CLAUDE.md', '.claude/CLAUDE.md', 'CLAUDE.local.md']
@@ -119,7 +120,7 @@ export function createClaudeMemoryReader(deps = {}) {
    *  files also record an unavailable candidate so the host keeps last-good
    *  state. An unavailable candidate still claims its repo-relative key so an
    *  origin copy cannot silently take its place. */
-  async function loadOne(out, unavailable, path, scope) {
+  async function loadOne(out, unavailable, path, scope, maxSourceBytes) {
     let st
     try {
       st = await stat(path)
@@ -132,8 +133,8 @@ export function createClaudeMemoryReader(deps = {}) {
       return 'absent'
     }
     if (!st.isFile()) return 'absent'
-    if (st.size > MAX_FILE_BYTES) {
-      warn(`memory file over ${MAX_FILE_BYTES}-byte cap, skipped: ${path} (${st.size} bytes)`)
+    if (st.size > maxSourceBytes) {
+      warn(`memory file over ${maxSourceBytes}-byte cap, skipped: ${path} (${st.size} bytes)`)
       unavailable.push({ path, scope })
       return 'unavailable'
     }
@@ -159,12 +160,22 @@ export function createClaudeMemoryReader(deps = {}) {
   }
 
   return {
-    async read(cwd, extraDirs = []) {
+    async read(cwd, extraDirs = [], options = {}) {
       const out = []
       const unavailable = []
       const configDir = deps.configDir ?? claudeConfigDir()
       const fsRoot = deps.fsRoot ? resolve(deps.fsRoot) : null
-      await loadOne(out, unavailable, join(configDir, 'CLAUDE.md'), 'user')
+      const maxSourceBytes = typeof options.maxSourceBytes === 'number'
+        && Number.isFinite(options.maxSourceBytes)
+        && options.maxSourceBytes > 0
+        ? options.maxSourceBytes
+        : MAX_FILE_BYTES
+      // Host candidate lists filter the per-directory project candidates; the
+      // user-global CLAUDE.md is a fixed source convention and stays unaffected.
+      const projectCandidates = Array.isArray(options.candidates)
+        ? [...new Set(options.candidates)].filter((candidate) => PROJECT_CANDIDATES.includes(candidate))
+        : PROJECT_CANDIDATES
+      await loadOne(out, unavailable, join(configDir, 'CLAUDE.md'), 'user', maxSourceBytes)
 
       // Phase 1: cwd upward. A normal `.git` directory records the repo root
       // but the walk continues (CLI parity — ancestors above the repo load
@@ -224,7 +235,7 @@ export function createClaudeMemoryReader(deps = {}) {
       const seen = new Map()
       async function collect(dirs, base) {
         for (const dir of dirs) {
-          for (const candidate of PROJECT_CANDIDATES) {
+          for (const candidate of projectCandidates) {
             const path = join(dir, candidate)
             const scope = candidate === 'CLAUDE.local.md' ? 'local' : 'project'
             const key = base && isAtOrBelow(dir, base) ? relative(base, path) : path
@@ -238,7 +249,7 @@ export function createClaudeMemoryReader(deps = {}) {
               }
               continue
             }
-            const status = await loadOne(out, unavailable, path, scope)
+            const status = await loadOne(out, unavailable, path, scope, maxSourceBytes)
             if (status !== 'absent') seen.set(key, status)
           }
         }
@@ -265,7 +276,7 @@ const service = {
   activate(ctx) {
     const reader = createClaudeMemoryReader({ warn: (message) => ctx.log.warn(message) })
     ctx.memory.register('claude-md', {
-      read: ({ cwd, dirs }) => reader.read(cwd, dirs),
+      read: ({ cwd, dirs, candidates, maxSourceBytes }) => reader.read(cwd, dirs, { candidates, maxSourceBytes }),
     })
     // The CLI's project auto-memory store: read-only, provided to the host's
     // audit panel. The plugin owns both the path convention and the title;

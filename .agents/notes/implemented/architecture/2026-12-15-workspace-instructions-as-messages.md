@@ -61,11 +61,12 @@ resolution, per-file 1 MiB cap and behavior sections.
    candidate order `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`,
    `AGENTS.local.md`, `CLAUDE.local.md`, content-deduped by trimmed digest per
    directory group, and emitted with project-relative display paths and a
-   stable discovery identity (`cwd` + base + candidate set; content changes
-   surface as per-file digest transitions, not identity changes). A port that
-   only implements the legacy flat `read` still works through an adapter with
-   the same candidate classification and trimmed dedupe (its identity keys on
-   cwd so file-set changes surface as change batches).
+   stable discovery identity (`cwd` + base + resolved `workspaceInstructions`
+   config; content changes surface as per-file digest transitions, not
+   identity changes). A port that only implements the legacy flat `read` still
+   works through an adapter with the same candidate classification and
+   trimmed dedupe (its identity keys on cwd + `maxBytes` so file-set changes
+   surface as change batches).
    `readInstructions(cwd, { activeDirs? })` forwards those active directories
    to the built-in reader's `readDirs` (`AGENTS.md` + `AGENTS.local.md`) and to
    plugin memory sources through the optional `MemorySourceReadParams.dirs`
@@ -85,7 +86,7 @@ resolution, per-file 1 MiB cap and behavior sections.
    edits land on the next turn (and keeps the `# Environment` repository fact
    fresh); after `session/compact` the spliced history has no baseline, so the
    next round re-emits the baseline; a changed discovery identity (cwd/base/
-   candidates) emits a complete replacement baseline plus removals; resume
+   config) emits a complete replacement baseline plus removals; resume
    reuses a compatible baseline from replayed history without a duplicate;
    fork copies instruction messages with the rest of the prefix.
 7. **Pricing and hooks.** Instruction messages count as history tokens; the
@@ -109,6 +110,26 @@ resolution, per-file 1 MiB cap and behavior sections.
    unchanged. Unreadable candidates still claim their repo-relative key in the
    reader chain, so a lower-precedence worktree/origin copy cannot silently
    take their place.
+9. **Configuration surface.** `config.json` gained `workspaceInstructions`
+   (`maxBytes`, `maxSourceBytes`, `projectRootMarkers`,
+   `instructionFileCandidates`, `localInstructionFileCandidates`; defaults
+   equal the previous constants, documented in `CONFIG.md`). The resolved
+   config is read live through `NativeConfigPort.workspaceInstructions` (the
+   controller reads it each round and includes it in its read-cache key) and
+   participates in the host composer's baseline identity, so a config edit
+   emits a complete replacement baseline on the next turn (resume
+   compatibility follows the same identity); `maxBytes: 0` disables loading
+   while existing visible instructions stay in history. Candidate lists filter
+   and order conventional candidates without taking ownership from sources:
+   removed conventional names are filtered out, the bundled `claude-memory`
+   plugin receives `candidates` + `maxSourceBytes` through
+   `MemorySourceReadParams` and skips unlisted/over-cap probes (the built-in
+   reader reads the same live config through its own getter), and custom names
+   contributed by other memory-source plugins remain allowed
+   (sorted after configured ones unless listed). User-global files are not
+   filtered. `projectRootMarkers` selects the display base and identity only;
+   the ancestor walk still reaches the filesystem root. Invalid fields warn
+   and fall back per field.
 
 ## Alternatives considered
 
@@ -137,6 +158,12 @@ Rejected: a missing or unreadable sibling changes duplicate ownership inside a
 directory (`AGENTS.md` vs `CLAUDE.md`), so the candidate group is held back as
 a unit (DSH group-rollback semantics).
 
+**Let the built-in reader own the configured candidate list (DSH-style).**
+Rejected: the built-in reader reading `CLAUDE.md` would keep the Claude chain
+alive when the bundled `claude-memory` plugin is disabled, breaking the
+plugin-boundary decision. Candidate lists therefore filter and order source
+contributions, and sources receive the list to skip probes.
+
 ## Consequences
 
 - `# Memory Files` is gone from the system prompt; the system prompt stays
@@ -149,7 +176,14 @@ a unit (DSH group-rollback semantics).
   changes; after resume it is re-attempted once.
 - Transient read failures and over-cap files never emit removals; a
   permanently over-cap candidate holds its directory group's delta updates
-  until it is readable again (configurable source caps are a separate gap).
+  until it is readable again.
+- Configuration is global (`config.json` only — no settings-panel UI,
+  `PUT /api/config`, `cli config set`, or per-profile override). Candidate
+  lists cannot make a source read a brand-new conventional name; new names
+  still come from memory-source plugins (listing a custom name only gives it
+  an explicit precedence rank). A port implementing only the legacy flat
+  `read` keeps its old shape (no candidate filtering or source cap; the host
+  owns those on the `readInstructions` path).
 - Source-level failure protection relies on visible entries carrying `source`;
   instruction messages written by older logs before this field existed cannot
   be mapped back to a failed source on the first post-upgrade failure.

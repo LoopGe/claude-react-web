@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { __setConfigForTest, config, DEFAULT_PROFILE } from '../config.js'
 import { resolveActiveProfile } from '../profiles.js'
 import type { ProviderProfile } from '../../shared/profile.js'
+import { DEFAULT_WORKSPACE_INSTRUCTION_CONFIG } from '../../shared/workspace-instructions.js'
 import { normalize, paginateRenderable } from '../history-reader.js'
 import { normalizeSubagentLine } from '../subagent-transcripts.js'
 import { loadSettingsFileHooks } from './native-settings-hooks.js'
@@ -138,6 +139,7 @@ describe('ConfigPort adapter mirrors the provider resolution', () => {
       nativeDefaultContextWindow: 1_000_000,
       nativeDreamAfterMs: 86400000,
       nativeDreamSessionCount: 5,
+      workspaceInstructions: DEFAULT_WORKSPACE_INSTRUCTION_CONFIG,
       modelList: ['injected-model'],
       hasProfiles,
       smallFastModel: '',
