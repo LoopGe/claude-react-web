@@ -41,7 +41,7 @@
   margin: 0 0 var(--space-2);
   color: var(--fg);
   font-size: var(--fs-xl);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 
 .setup-subtitle {
@@ -128,7 +128,7 @@
 .setup-label {
   color: var(--fg);
   font-size: var(--fs-base);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 
 .setup-hint {
@@ -197,7 +197,7 @@
   color: var(--fg);
   font-family: var(--mono);
   font-size: var(--fs-base);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
   line-height: 20px;
 }
 
@@ -209,7 +209,7 @@
 .setup-optional {
   color: var(--fg-muted);
   font-size: var(--fs-sm);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
 }
 
 .setup-link {
@@ -271,7 +271,7 @@
   gap: var(--space-2);
   padding: 0 var(--space-4);
   font-size: var(--fs-md);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 
 .setup-toggle-btn {

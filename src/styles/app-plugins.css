@@ -223,7 +223,7 @@
 .app-plugins-name {
   min-width: 0;
   overflow-wrap: anywhere;
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .app-plugins-row-actions {
   display: flex;
@@ -338,7 +338,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--fg);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .plugin-detail-head {
   display: flex;
@@ -445,7 +445,7 @@
   font-size: var(--fs-sm);
 }
 .app-plugins-config-label {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .app-plugins-config .input {
   width: 100%;
@@ -489,7 +489,7 @@
   width: 360px;
 }
 .plugin-popover-title {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   font-size: var(--fs-sm);
 }
 .plugin-popover-body {
@@ -549,7 +549,7 @@
   gap: var(--space-3);
 }
 .plugin-dialog-title {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   font-size: var(--fs-md);
 }
 .plugin-dialog-body {

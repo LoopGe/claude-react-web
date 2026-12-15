@@ -82,7 +82,7 @@
 }
 
 .update-dialog-release-version {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   font-size: var(--fs-base);
   color: var(--fg);
 }

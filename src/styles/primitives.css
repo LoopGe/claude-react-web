@@ -75,8 +75,8 @@
 .u-fs-md { font-size: var(--fs-md); }
 .u-fs-lg { font-size: var(--fs-lg); }
 .u-mono { font-family: var(--mono); }
-.u-weight-medium { font-weight: 500; }
-.u-weight-semibold { font-weight: 600; }
+.u-weight-medium { font-weight: var(--fw-medium); }
+.u-weight-semibold { font-weight: var(--fw-semibold); }
 .u-text-center { text-align: center; }
 .u-text-left { text-align: left; }
 .u-text-right { text-align: right; }

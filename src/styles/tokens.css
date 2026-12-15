@@ -156,6 +156,12 @@
   --fs-md: calc(14px * var(--fs-scale));
   --fs-lg: calc(16px * var(--fs-scale));
   --fs-xl: calc(22px * var(--fs-scale));
+  /* Weight scale. 900 is the brutalist skin's display weight only. */
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  --fw-black: 900;
   /* Motion tokens: shared durations/easings/distances for UI transitions.
      The base duration values below are overridden inline on <html> by App.tsx
      from the global animation-speed setting (slow/standard/fast): it writes
@@ -172,6 +178,8 @@
      a whole-panel fade must outlast its content's row cascade to read as
      one transition instead of a flash. */
   --motion-duration-panel-enter: 320ms;
+  /* One loop length for every ring spinner. */
+  --motion-duration-spin: 0.8s;
   --motion-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-ease-enter: var(--motion-ease-standard);
   --motion-ease-exit: cubic-bezier(0.4, 0, 1, 1);
@@ -365,11 +373,17 @@
   --accent-glow: 0 0 6px color-mix(in srgb, var(--accent) 50%, transparent);
   /* Stacking scale (low → high): in-panel overlays < drawer < popover <
      overlay < modal < menu < toast < top.
-       --z-panel-overlay (6): in-panel overlays — Settings/Subagent/Workflow
+       Panel tier (inside one chat panel):
+       --z-panel-stack (4): .chat-top-stack (pinned message / recap).
+       --z-panel-sheet (5): full-panel sheets — .git-overlay,
+         .settings-overlay, .search-overlay, .tasks-overlay,
+         .terminal-overlay. DOM order decides between two sheets.
+       --z-panel-overlay (6): in-panel overlays — Subagent/Workflow
          + the PanelOverlay primitive (ResumeSessionDialog panel variant,
-         InputHistoryPanel). .git-overlay stays a raw z-index 5, deliberately
-         one step below so a settings-style overlay can cover it. DOM order
-         in Chat.tsx decides which wins between two z-index-6 overlays.
+         InputHistoryPanel), one step above the sheets so they can cover
+         them. DOM order in Chat.tsx decides between two z-index-6 overlays.
+       --z-panel-prompt (7): .perm-overlay — a pending permission/question
+         prompt sits above every other panel layer.
        --z-drawer-backdrop (40) / --z-drawer (50): mobile sidebar + scrim.
        --z-popover (100): tooltips, dropdowns (profile switcher, context
          menus).
@@ -384,7 +398,10 @@
      In-flow local stacking (0–7, e.g. message blocks, chat internals) stays
      inline — it is scoped to a single component and never competes across
      the app. */
+  --z-panel-stack: 4;
+  --z-panel-sheet: 5;
   --z-panel-overlay: 6;
+  --z-panel-prompt: 7;
   --z-drawer-backdrop: 40;
   --z-drawer: 50;
   /* --z-scheduler (60): the Schedule-time popover's fixed layer — it must

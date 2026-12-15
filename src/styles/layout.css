@@ -96,7 +96,7 @@ body.resizing-col .app-body {
   min-height: var(--app-header-height);
   min-width: 0;
   padding: 0 var(--space-4);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
@@ -198,7 +198,7 @@ body.resizing-col .app-body {
 }
 .dev-trace-menu-title {
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .dev-trace-menu-option {
   display: flex;
@@ -342,7 +342,7 @@ body.resizing-col .app-body {
   background: var(--bg-elev-2);
   color: var(--fg-muted);
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -860,7 +860,7 @@ body.resizing-col .app-body {
   /* KiroCrew's title size (text-sm = 14px); the header's base stays at
      --fs-sm so the chips around it keep their own scale. */
   font-size: var(--fs-md);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1039,7 +1039,7 @@ body.resizing-col .app-body {
   gap: 0;
   padding: var(--space-0-5) var(--space-2);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   /* The accent-tinted chip is uniform across modes (theme色); the mode
      distinction lives in the per-mode label colour rules below, so
      switching modes repaints the chip text but never the composer. */
@@ -1103,7 +1103,7 @@ body.resizing-col .app-body {
   gap: 0;
   padding: var(--space-0-5) var(--space-2);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
   background: transparent;
   border: none;
@@ -1143,7 +1143,7 @@ body.resizing-col .app-body {
   gap: 0;
   padding: var(--space-0-5) var(--space-2);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
   background: transparent;
   border: none;
@@ -1218,7 +1218,7 @@ body.resizing-col .app-body {
   gap: 0;
   padding: var(--space-0-5) var(--space-2);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
   background: transparent;
   border: none;
@@ -1289,7 +1289,7 @@ body.resizing-col .app-body {
   gap: 0;
   padding: var(--space-0-5) var(--space-2);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
   background: transparent;
   border: none;
@@ -1372,12 +1372,12 @@ body.resizing-col .app-body {
 }
 .effort-slider-title {
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
 }
 .effort-slider-value {
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   font-family: var(--mono);
   color: var(--accent-text);
   text-transform: lowercase;
@@ -1442,7 +1442,7 @@ body.resizing-col .app-body {
   transition: color var(--motion-duration-fast) var(--motion-ease-standard), background var(--motion-duration-fast) var(--motion-ease-standard);
 }
 .effort-slider-tick:hover:not(:disabled) { background: var(--bg-elev-2); }
-.effort-slider-tick.active { color: var(--accent-text); font-weight: 600; }
+.effort-slider-tick.active { color: var(--accent-text); font-weight: var(--fw-semibold); }
 .effort-slider-tick:disabled { cursor: not-allowed; }
 
 /* Meta-strip badges — model + git. Both are neutral pills sharing the
@@ -1461,7 +1461,7 @@ body.resizing-col .app-body {
   max-width: 180px;
   padding: var(--space-0-5) var(--space-2);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   font-family: var(--mono);
   color: var(--fg-muted);
   background: transparent;
@@ -1650,7 +1650,7 @@ body.resizing-col .app-body {
   flex-shrink: 0;
   border-radius: var(--radius-circle);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   line-height: 1;
   color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 20%, transparent);
@@ -1692,14 +1692,14 @@ body.resizing-col .app-body {
   flex-shrink: 0;
   border-radius: var(--radius-circle);
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   line-height: 1;
   color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 20%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
 }
 .project-pop-name {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1880,7 +1880,7 @@ body.resizing-col .app-body {
   background: color-mix(in srgb, var(--bg) 65%, transparent);
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
-  z-index: 5;
+  z-index: var(--z-panel-sheet);
   /* Deliberately NOT a scroll container — same invariant as .tasks-overlay
      (tasks-panel.css): the card child is capped by max-height: 100% and a
      scrollable backdrop would turn a mid-animation track poke into a native
@@ -1960,7 +1960,7 @@ body.resizing-col .app-body {
   max-width: 420px;
   padding: 40px var(--space-5);
 }
-.empty-state h2 { color: var(--fg); font-weight: 600; }
+.empty-state h2 { color: var(--fg); font-weight: var(--fw-semibold); }
 /* "Resume session" button on the dormant empty-state. */
 .chat-panel-resume-btn {
   margin-top: var(--space-4);
@@ -1970,7 +1970,7 @@ body.resizing-col .app-body {
   background: var(--btn-bg);
   color: var(--fg);
   font-size: var(--fs-base);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   cursor: pointer;
   transition: background var(--motion-duration-fast) var(--motion-ease-standard),
               border-color var(--motion-duration-fast) var(--motion-ease-standard);
@@ -2050,7 +2050,7 @@ body.resizing-col .app-body {
 .empty-state-cta {
   min-width: 0;
   padding: 9px 18px;
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .empty-state-hint {
   margin-top: var(--space-3-5);
@@ -2109,7 +2109,7 @@ body.resizing-col .app-body {
   margin: 0;
   color: var(--fg);
   font-size: var(--fs-md);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
 }
 .app-loading-subtitle {
   margin: var(--space-0-5) 0 0;

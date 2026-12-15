@@ -19,7 +19,7 @@
 .usage-section-title {
   margin: 0;
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
 }
 
@@ -34,7 +34,7 @@
 
 .usage-model-table th {
   text-align: right;
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
   padding: var(--space-0-5) var(--space-1-5);
   border-bottom: 1px solid var(--border);
@@ -62,7 +62,7 @@
 .usage-total-row td {
   border-bottom: none;
   border-top: 1px solid var(--border);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 
 .usage-aux-hint {

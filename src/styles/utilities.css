@@ -16,7 +16,7 @@
   color: var(--on-accent);
   text-decoration: none;
   border-radius: var(--radius-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   font-size: var(--fs-base);
   /* Off-screen until focused. transform-based hide avoids `display: none`
      which would also remove from the tab order. */
@@ -132,7 +132,7 @@
 }
 .tool-card-title {
   flex: 1 1 0;
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   color: var(--fg);
   font-size: var(--fs-base);
   min-width: 0;
@@ -362,7 +362,7 @@
 }
 .tool-card-filepath-base {
   font-family: var(--mono);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg);
   white-space: nowrap;
   /* Shrinkable with an ellipsis: without `min-width: 0` the nowrap text's
@@ -390,7 +390,7 @@
   font-family: var(--mono);
   font-size: var(--fs-xs);
   color: var(--fg-muted);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -571,7 +571,7 @@
 }
 .tool-card-bash .bash-tool-prompt {
   color: var(--accent-text);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   flex-shrink: 0;
 }
 .tool-card-bash .bash-tool-command {
@@ -855,7 +855,7 @@
   background: var(--btn-hover-bg);
 }
 .diff-stat {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   min-width: 0;
 }
 .diff-stat-del {
@@ -1103,7 +1103,7 @@ button.tool-group-failed-jump:focus-visible {
   color: var(--accent-text);
   font-family: var(--mono);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   line-height: 1;
 }
 .tool-group-names {
@@ -1114,7 +1114,7 @@ button.tool-group-failed-jump:focus-visible {
   font-family: var(--mono);
   font-size: var(--fs-sm);
   color: var(--fg-muted);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
 }
 /* Each entry reads "<name> <target>". The TARGET carries the identity (which
    file, which pattern) while the name is a small repeating vocabulary, so the
@@ -1263,7 +1263,7 @@ button.tool-group-failed-jump:focus-visible {
        .subagent-transcript-spin,
        .settings-card-spin,
        .tool-status-running .icon-loader) {
-  animation: spin 0.8s linear infinite;
+  animation: spin var(--motion-duration-spin) linear infinite;
 }
 /* Ring SHAPE: also grouped by legacy class name so the named ring spinners
    (which don't carry .spinner in the DOM) keep their circle — their own
@@ -1520,7 +1520,7 @@ button.tool-group-failed-jump:focus-visible {
   background: none;
   -webkit-text-fill-color: var(--accent-text);
   color: var(--accent-text);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 [data-motion="off"] .inline-todo-completed .inline-todo-text-shimmer { animation: none; }
 [data-motion="off"] .monitor-text-shimmer {
@@ -1669,7 +1669,7 @@ button.tool-group-failed-jump:focus-visible {
 }
 .empty-state-ui-title {
   font-size: var(--fs-base);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg);
 }
 .empty-state-ui-body {
@@ -1760,7 +1760,7 @@ button.tool-group-failed-jump:focus-visible {
 }
 .plugin-error-name {
   color: var(--danger-text);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .plugin-error-type {
   color: var(--fg-muted);
@@ -1831,7 +1831,7 @@ button.tool-group-failed-jump:focus-visible {
   display: flex;
   gap: var(--space-1-5);
 }
-.settings-kv-row code { font-weight: 500; }
+.settings-kv-row code { font-weight: var(--fw-medium); }
 .settings-kv-source { color: var(--fg-muted); font-size: var(--fs-xs); }
 .settings-kv-tokens { margin-left: auto; color: var(--fg-muted); font-size: var(--fs-xs); }
 /* Loaded-skill rows that open the preview modal: a button chrome reset so
@@ -1948,7 +1948,7 @@ button.tool-group-failed-jump:focus-visible {
   transform-origin: center;
 }
 .settings-card-name {
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   font-size: var(--fs-base);
   flex: 1;
 }
@@ -2002,7 +2002,7 @@ button.tool-group-failed-jump:focus-visible {
 .settings-card-badge.built-in,
 .settings-card-badge.session {
   margin-left: var(--space-1-5);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
 }
 .settings-card-badge.global {
   color: var(--accent-text);
@@ -2039,7 +2039,7 @@ button.tool-group-failed-jump:focus-visible {
 }
 .settings-card-grouplabel {
   font-size: var(--fs-xs);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   color: var(--fg-muted);
   margin-bottom: var(--space-0-5);
 }
@@ -2051,7 +2051,7 @@ button.tool-group-failed-jump:focus-visible {
   gap: var(--space-1-5);
   align-items: baseline;
 }
-.settings-card-item code { font-weight: 500; }
+.settings-card-item code { font-weight: var(--fw-medium); }
 .settings-card-desc {
   color: var(--fg-muted);
   font-size: var(--fs-xs);
@@ -2070,7 +2070,7 @@ button.tool-group-failed-jump:focus-visible {
 .settings-card-error-title {
   padding: var(--space-1) var(--space-2-5) 0;
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--danger-text);
 }
 .settings-card-error-hint {
@@ -2167,7 +2167,7 @@ button.tool-group-failed-jump:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
 }
 .settings-mcp-result.status-connected > span:first-child { color: var(--ok-text); }
 .settings-mcp-result.status-needs-auth > span:first-child { color: var(--warn-text); }
@@ -2209,7 +2209,7 @@ button.tool-group-failed-jump:focus-visible {
 .hooks-categories { display: flex; flex-direction: column; gap: var(--space-0-5); }
 .hooks-category { margin-top: var(--space-0-5); }
 .hooks-category > summary {
-  font-size: var(--fs-sm); font-weight: 500; color: var(--fg); cursor: pointer;
+  font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--fg); cursor: pointer;
   padding: var(--space-1) 0; list-style: none; display: flex; align-items: center; gap: var(--space-2);
 }
 .hooks-category > summary::-webkit-details-marker { display: none; }
@@ -2220,7 +2220,7 @@ button.tool-group-failed-jump:focus-visible {
 }
 .hooks-category[data-state="open"] > summary::before { transform: rotate(90deg); }
 .hooks-category-count {
-  font-size: var(--fs-2xs); color: var(--fg-muted); font-weight: 400;
+  font-size: var(--fs-2xs); color: var(--fg-muted); font-weight: var(--fw-regular);
   padding: 0 5px; border: 1px solid var(--border); border-radius: var(--radius-pill);
 }
 .hooks-category-count.has-hooks { color: var(--accent-text); border-color: var(--accent); }
@@ -2288,7 +2288,7 @@ button.tool-group-failed-jump:focus-visible {
   width: 7px; height: 7px; border-radius: var(--radius-circle); flex-shrink: 0;
   background: var(--dot, var(--fg-muted));
 }
-.hooks-activity-name { font-weight: 500; font-size: var(--fs-sm); flex: 1; }
+.hooks-activity-name { font-weight: var(--fw-medium); font-size: var(--fs-sm); flex: 1; }
 .hooks-activity-status {
   font-size: var(--fs-2xs); text-transform: capitalize;
 }
@@ -2378,7 +2378,7 @@ button.tool-group-failed-jump:focus-visible {
   color: var(--fg-muted);
   background: var(--bg-elev-1);
   font-size: var(--fs-2xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
@@ -2396,7 +2396,7 @@ button.tool-group-failed-jump:focus-visible {
   background: var(--bg-elev-1);
   font-family: var(--mono);
   font-size: var(--fs-sm);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2605,7 +2605,7 @@ button.tool-group-failed-jump:focus-visible {
 .settings-profile-section-label {
   margin: 0;
   font-size: var(--fs-2xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
 }
 .settings-profile-empty {
@@ -3487,7 +3487,7 @@ input[type="checkbox"]:disabled {
   border: none;
   color: var(--fg-muted);
   font-size: var(--fs-base);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   cursor: pointer;
   /* The chips are shrink-to-fit (inline-flex + justify-self: start); when a
    * narrower tab body lets the modal shrink, "Search catalog" must wrap as a
@@ -3514,7 +3514,7 @@ input[type="checkbox"]:disabled {
 .settings-skill-source-btn.active {
   color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .settings-skill-source-btn.active::after {
   display: none;
@@ -3568,7 +3568,7 @@ input[type="checkbox"]:disabled {
   border: none;
   color: var(--fg-muted);
   font-size: var(--fs-base);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   cursor: pointer;
   transition-property: background-color, border-color, color, box-shadow;
   transition-duration: var(--motion-duration-fast);
@@ -3591,7 +3591,7 @@ input[type="checkbox"]:disabled {
 .settings-scope-btn.active {
   color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .settings-scope-btn.active::after {
   display: none;
@@ -3681,7 +3681,7 @@ input[type="checkbox"]:disabled {
   background: var(--bg-elev);
 }
 .settings-skill-result-name {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3710,7 +3710,7 @@ input[type="checkbox"]:disabled {
 .settings-skill-installed-badge {
   color: var(--ok-text);
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   white-space: nowrap;
 }
 .settings-skill-project-badge {
@@ -3758,7 +3758,7 @@ input[type="checkbox"]:disabled {
   border-color: var(--danger);
 }
 .settings-skill-name {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3842,7 +3842,7 @@ input[type="checkbox"]:disabled {
 .settings-skill-frontmatter-title {
   padding: var(--space-2) var(--space-3);
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
   background: var(--bg-elev-1);
   border-bottom: 1px solid var(--border);
@@ -3855,7 +3855,7 @@ input[type="checkbox"]:disabled {
 .settings-skill-fm-key {
   padding: var(--space-1-5) var(--space-3);
   font-family: var(--mono);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--accent-text);
   white-space: nowrap;
   vertical-align: top;
@@ -3928,7 +3928,7 @@ input[type="checkbox"]:disabled {
   gap: var(--space-2);
   white-space: nowrap;
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   cursor: pointer;
 }
 .settings-skill-picker-list {
@@ -3971,7 +3971,7 @@ input[type="checkbox"]:disabled {
   min-width: 0;
 }
 .settings-skill-picker-row strong {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3989,11 +3989,11 @@ input[type="checkbox"]:disabled {
 .settings-skill-picker-status {
   color: var(--ok-text);
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .settings-skill-picker-status.error {
   color: var(--danger-text);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
   max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4095,7 +4095,7 @@ select.input {
 }
 .perf-table th {
   color: var(--fg-muted);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
 }
 .perf-name {
   font-family: var(--mono);
@@ -4103,7 +4103,7 @@ select.input {
 }
 .perf-hot {
   color: var(--warn-text);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .perf-empty {
   color: var(--fg-muted);
@@ -4272,7 +4272,7 @@ select.input {
 .work-run-title {
   flex: none;
   color: var(--fg);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   white-space: nowrap;
 }
 .work-run-card[data-work-run-state="failed"] .work-run-title {

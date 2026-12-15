@@ -328,7 +328,7 @@
 }
 .reset-veil-label {
   color: var(--accent-text);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   letter-spacing: 0.02em;
 }
 .reset-veil-elapsed {
@@ -361,7 +361,7 @@
   border-radius: var(--radius-circle);
   border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
   border-top-color: var(--accent);
-  animation: spin 0.9s linear infinite;
+  animation: spin var(--motion-duration-spin) linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .reset-veil-spinner {
@@ -577,7 +577,7 @@
 }
 .chat-empty-title {
   font-size: var(--fs-md);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg);
 }
 .chat-empty-subtitle {
@@ -873,7 +873,7 @@ button.chat-empty-env-chip:hover {
   flex: 0 0 auto;
 }
 .chat-older-float-spin {
-  animation: spin 1s linear infinite;
+  animation: spin var(--motion-duration-spin) linear infinite;
   transform-box: fill-box;
   transform-origin: center;
   flex: 0 0 auto;
@@ -932,7 +932,7 @@ button.chat-empty-env-chip:hover {
 .runasagent-label {
   font-size: var(--fs-sm);
   color: var(--fg-muted);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
 }
 .runasagent-hint {
   font-size: var(--fs-sm);
@@ -1456,7 +1456,7 @@ button.chat-empty-env-chip:hover {
   background: var(--accent);
   color: var(--on-accent);
   font-family: var(--mono);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
   font-size: var(--fs-sm);
   line-height: 1;
   flex-shrink: 0;
@@ -1640,7 +1640,7 @@ button.chat-empty-env-chip:hover {
   background: transparent;
   color: var(--fg-muted);
   font-size: var(--fs-xs);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
 }
 .composer-shelf > .chat-panel-persona-badge .chat-panel-persona-label {
   grid-template-columns: 1fr;
@@ -1673,7 +1673,7 @@ button.chat-empty-env-chip:hover {
   border-radius: var(--radius-xs);
   color: var(--fg-muted);
   font-size: var(--fs-xs);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
 }
 .composer-shelf > .chat-panel-project:hover {
   color: var(--fg);
@@ -1700,7 +1700,7 @@ button.chat-empty-env-chip:hover {
   color: var(--fg-muted);
   font-family: inherit;
   font-size: var(--fs-xs);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
   white-space: nowrap;
 }
 button.composer-shelf-branch {
@@ -1734,7 +1734,7 @@ button.composer-shelf-branch:hover {
   color: var(--fg-muted);
   font-family: inherit;
   font-size: var(--fs-xs);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
 }
 .composer-shelf > .chat-panel-model-badge .chat-panel-model-badge-value {
   color: inherit;
@@ -1767,7 +1767,7 @@ button.composer-shelf-branch:hover {
   color: var(--accent-text);
   font-family: var(--mono);
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
 }
@@ -2175,7 +2175,7 @@ button.composer-shelf-branch:hover {
   align-items: center;
   gap: var(--space-1-5);
   font-size: var(--fs-base);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .schedule-picker-close {
   margin-left: auto;
@@ -2269,7 +2269,7 @@ button.composer-shelf-branch:hover {
 }
 .enter-plan-marker-label {
   color: var(--accent-text);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   white-space: nowrap;
 }
 /* .enter-plan-marker-sub truncation comes from the `.truncate` utility. */
@@ -2292,7 +2292,7 @@ button.composer-shelf-branch:hover {
 }
 .worktree-marker-label {
   color: var(--ok-text, var(--accent-text));
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   white-space: nowrap;
 }
 /* .worktree-marker-sub truncation comes from the `.truncate` utility. */
@@ -2555,7 +2555,7 @@ button.composer-shelf-branch:hover {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .fold-toggle-chev {
-  transition: transform 150ms ease;
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
 .fold-toggle-chev.open {
   transform: rotate(180deg);
@@ -3149,7 +3149,7 @@ button.file-card-main:hover {
   height: 34px;
   border-radius: var(--radius-sm);
   font-size: var(--fs-lg);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 
 .file-glyph-doc {
@@ -3201,7 +3201,7 @@ button.file-card-main:hover {
 
 .file-card-name {
   font-size: var(--fs-md);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3231,7 +3231,7 @@ button.file-card-main:hover {
   border-radius: var(--radius-3xs);
   vertical-align: baseline;
   user-select: none;
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 
 /* In the composer, an atomic chip must SHOW when it is part of the selection.
@@ -3443,7 +3443,7 @@ button.msg-mention-chip:hover {
 }
 .working-bar-label {
   color: var(--accent-text);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   letter-spacing: 0.02em;
   /* Soft crossfade on phase change: MessageList keys this span by the
      active phase, so it remounts (and replays this entrance) each time the
@@ -3635,7 +3635,7 @@ button.msg-mention-chip:hover {
 }
 .subagent-swarm-count {
   color: var(--accent-text);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   letter-spacing: 0.01em;
 }
 /* Mixed state: some agents were swept to `pending` (still running in the
@@ -3702,7 +3702,7 @@ button.msg-mention-chip:hover {
 }
 .subagent-swarm-pop-title {
   font-size: var(--fs-2xs);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
   color: var(--fg-muted);
 }
 .subagent-swarm-pop-meta {
@@ -3768,7 +3768,7 @@ button.msg-mention-chip:hover {
 .subagent-swarm-row-label {
   font-size: var(--fs-sm);
   font-family: var(--mono);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   color: var(--accent-text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3871,7 +3871,7 @@ button.msg-mention-chip:hover {
 }
 .subagent-card-title {
   font-size: var(--fs-xs);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
   color: var(--fg-muted);
   flex-shrink: 0;
 }
@@ -3882,7 +3882,7 @@ button.msg-mention-chip:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
 }
 .subagent-card-meta {
   display: inline-flex;
@@ -4044,7 +4044,7 @@ button.msg-mention-chip:hover {
 .subagent-child-name {
   font-family: var(--mono);
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   flex: none;
 }
 .subagent-child-arg {
@@ -4205,7 +4205,7 @@ button.msg-mention-chip:hover {
 .subagent-overlay-current-label,
 .workflow-overlay-current-label {
   font-size: var(--fs-base);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg);
   white-space: nowrap;
   overflow: hidden;
@@ -4336,7 +4336,7 @@ button.msg-mention-chip:hover {
 }
 .workflow-card-title {
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
   flex-shrink: 0;
 }
@@ -4347,7 +4347,7 @@ button.msg-mention-chip:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--accent-text);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
 }
 .workflow-card-meta {
   display: inline-flex;
@@ -4459,7 +4459,7 @@ button.msg-mention-chip:hover {
 }
 .workflow-overlay-crumb-current {
   color: var(--fg);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   cursor: default;
 }
 .workflow-overlay-crumb-current:hover {
@@ -4510,7 +4510,7 @@ button.msg-mention-chip:hover {
   min-width: 0;
 }
 .workflow-phase-title {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4671,7 +4671,7 @@ button.msg-mention-chip:hover {
 .side-chat-drawer-title {
   flex: 1;
   font-size: var(--fs-sm);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   color: var(--fg-muted);
 }
 .side-chat-drawer-stage {
@@ -4982,7 +4982,7 @@ button.msg-mention-chip:hover {
   box-shadow: var(--card-shadow);
   color: var(--fg);
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   line-height: 1;
   cursor: pointer;
   user-select: none;

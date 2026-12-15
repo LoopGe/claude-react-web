@@ -108,12 +108,12 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   line-height: normal;
 }
 
 .turn-minimap-card-title .turn-minimap-card-index {
-  font-weight: 400;
+  font-weight: var(--fw-regular);
 }
 
 .turn-minimap-card-response {

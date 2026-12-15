@@ -24,7 +24,7 @@
 .pill--bar {
   padding: var(--pill-pad-bar);
   font-size: var(--fs-sm);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   font-variant-numeric: tabular-nums;
   border: none;
 }
@@ -125,18 +125,18 @@
   margin-left: var(--space-1);
 }
 .turn-tail-provenance { color: var(--fg-muted); }
-.turn-tail-ok { color: var(--ok-text); font-weight: 700; }
+.turn-tail-ok { color: var(--ok-text); font-weight: var(--fw-bold); }
 .turn-tail-warn {
   color: var(--warn-text);
   border-color: color-mix(in srgb, var(--warn) var(--pill-border-tint), var(--border));
   background: color-mix(in srgb, var(--warn) var(--pill-tint), transparent);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
 }
 .turn-tail-danger {
   color: var(--danger-text);
   border-color: color-mix(in srgb, var(--danger) var(--pill-border-tint), var(--border));
   background: color-mix(in srgb, var(--danger) var(--pill-tint), transparent);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
 }
 /* The status row's message: unbounded error text shrinks and ellipsis-truncates;
    the full string rides the HoverHint (the retired error divider's contract). */
@@ -173,7 +173,7 @@
   gap: var(--space-0-5);
   min-width: 0;
 }
-.turn-notice-title { color: var(--warn-text); font-weight: 600; }
+.turn-notice-title { color: var(--warn-text); font-weight: var(--fw-semibold); }
 .turn-notice-hint { color: var(--fg-muted); }
 /* Usage hover card (portalled by HoverPopover). Exact values, tabular figures;
    cache rows are optional — a non-caching transport omits them. */
@@ -192,7 +192,7 @@
 .turn-tail-detail-title > span:last-child {
   color: var(--fg);
   font-family: var(--mono);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   font-variant-numeric: tabular-nums;
 }
 .turn-tail-detail dl {
@@ -371,7 +371,7 @@
   outline: var(--focus-ring);
   outline-offset: -2px;
 }
-.memory-recall-more-chev { transition: transform 150ms ease; }
+.memory-recall-more-chev { transition: transform var(--motion-duration-fast) var(--motion-ease-standard); }
 .memory-recall-more-chev.open { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) {
   .memory-recall-more-chev { transition: none; }
@@ -617,7 +617,7 @@
 :is(.md, .numbered-code, .file-viewer-code) .hljs-title.class_,
 :is(.md, .numbered-code, .file-viewer-code) .hljs-class .hljs-title { color: var(--hljs-yellow); }
 :is(.md, .numbered-code, .file-viewer-code) .hljs-emphasis { font-style: italic; }
-:is(.md, .numbered-code, .file-viewer-code) .hljs-strong { font-weight: bold; }
+:is(.md, .numbered-code, .file-viewer-code) .hljs-strong { font-weight: var(--fw-bold); }
 :is(.md, .numbered-code, .file-viewer-code) .hljs-link { text-decoration: underline; }
 
 /* Markdown renderer (react-markdown output) */
@@ -641,7 +641,7 @@
   tab-size: 4;
 }
 .md p { margin: var(--md-p-mt, var(--space-1-5)) 0 var(--md-p-mb, var(--space-1-5)); line-height: var(--md-lh-p, 1.55); }
-.md h1, .md h2, .md h3, .md h4 { margin: var(--md-head-mt, var(--space-3-5)) 0 var(--md-head-mb, var(--space-1-5)); font-weight: 600; line-height: var(--md-lh-head, 1.3); }
+.md h1, .md h2, .md h3, .md h4 { margin: var(--md-head-mt, var(--space-3-5)) 0 var(--md-head-mb, var(--space-1-5)); font-weight: var(--fw-semibold); line-height: var(--md-lh-head, 1.3); }
 .md h1 { font-size: 1.4em; border-bottom: 1px solid var(--border); padding-bottom: var(--space-1); }
 .md h2 { font-size: 1.22em; }
 .md h3 { font-size: 1.08em; }
@@ -674,7 +674,7 @@
   padding: var(--space-1) var(--space-2-5);
   text-align: left;
 }
-.md table th { background: var(--bg-elev-2); font-weight: 600; }
+.md table th { background: var(--bg-elev-2); font-weight: var(--fw-semibold); }
 .md img { max-width: 100%; border-radius: var(--radius-xs); }
 .md input[type="checkbox"] { margin-right: var(--space-1-5); }
 .tool-input {
@@ -848,7 +848,7 @@
 .settings-panel-header h3 {
   margin: 0;
   font-size: var(--fs-md);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .settings-section {
   padding: var(--space-3-5) var(--space-4);
@@ -1074,7 +1074,7 @@
 }
 .memory-store-title {
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
 }
 .memory-store-off {
@@ -1353,7 +1353,7 @@
   border: none;
   color: var(--fg-muted);
   font-size: var(--fs-sm);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   cursor: pointer;
   position: relative;
   transition:
@@ -1373,7 +1373,7 @@
 .segmented-btn.active {
   color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .segmented-btn.active::after { display: none; }
 .segmented-btn:focus-visible {
@@ -1542,7 +1542,7 @@
   height: 22px;
   border-radius: var(--radius-circle);
   font-size: var(--fs-2xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 20%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
@@ -1558,10 +1558,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 500;
+  font-weight: var(--fw-medium);
 }
 .project-picker-name.placeholder,
-.field-picker-label.placeholder { color: var(--fg-muted); font-weight: 400; }
+.field-picker-label.placeholder { color: var(--fg-muted); font-weight: var(--fw-regular); }
 .project-picker-path,
 .field-picker-sub {
   margin-left: auto;
@@ -1775,7 +1775,7 @@
 .field-picker-heading {
   padding: var(--space-2) var(--space-2) var(--space-1);
   font-size: var(--fs-2xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
 }
 .project-picker-empty,
@@ -1846,7 +1846,7 @@
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border);
 }
-.modal-header h3 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.modal-header h3 { margin: 0; font-size: var(--fs-md); font-weight: var(--fw-semibold); }
 .modal-toolbar {
   display: flex;
   gap: var(--space-1-5);
@@ -2022,7 +2022,7 @@
   padding: var(--space-2) var(--space-3);
   font: inherit;
   font-size: var(--fs-base);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   color: var(--fg-muted);
   cursor: pointer;
   white-space: nowrap;
@@ -2129,7 +2129,7 @@
 }
 .shortcut-table th {
   text-align: left;
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   font-size: var(--fs-xs);
   color: var(--fg-muted);
   padding: var(--space-1) 0 var(--space-2);
@@ -2188,7 +2188,7 @@
 }
 .perm-headline {
   font-size: var(--fs-md);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   line-height: 1.4;
 }
 .perm-sub {
@@ -2369,7 +2369,7 @@
 }
 .todo-panel-title {
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--accent-text);
 }
 .todo-panel-count {
@@ -2642,7 +2642,7 @@
   font-variant-numeric: tabular-nums;
 }
 .todo-detail-subject {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   margin-bottom: var(--space-0-5);
 }
 .todo-detail-active {
@@ -2761,7 +2761,7 @@
 }
 .monitor-bar-title {
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--warn-text);
 }
 .monitor-bar-count {
@@ -2962,7 +2962,7 @@
   font-variant-numeric: tabular-nums;
 }
 .monitor-detail-subject {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   margin-bottom: var(--space-0-5);
   white-space: pre-wrap;
   word-break: break-word;
@@ -3089,7 +3089,7 @@
     background: none;
     -webkit-text-fill-color: var(--accent-text);
     color: var(--accent-text);
-    font-weight: 600;
+    font-weight: var(--fw-semibold);
   }
   /* Reduced-motion: the completed strike shows statically (background-size is
      already 100% in the base rule) — no sweep. */
@@ -3164,7 +3164,7 @@ button.tool-chip.tool-chip-copyable.copied {
 }
 .bash-tool-prompt {
   color: var(--accent-text);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   flex-shrink: 0;
 }
 .bash-tool-command {
@@ -3349,7 +3349,7 @@ details.bash-tool-collapsible > summary::-webkit-details-marker { display: none;
   color: var(--fg-muted);
 }
 .task-mutation-verb {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .task-mutation-verb.verb-create {
   color: var(--ok-text);
@@ -3364,7 +3364,7 @@ details.bash-tool-collapsible > summary::-webkit-details-marker { display: none;
 .task-mutation-id {
   font-family: var(--mono);
   color: var(--fg);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   text-transform: none;
   letter-spacing: 0;
 }
@@ -3398,7 +3398,7 @@ details.bash-tool-collapsible > summary::-webkit-details-marker { display: none;
 }
 .task-mutation-subject {
   font-size: var(--fs-base);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   color: var(--fg);
   line-height: 1.4;
 }
@@ -3439,7 +3439,7 @@ details.bash-tool-collapsible > summary::-webkit-details-marker { display: none;
 .perm-feedback-title {
   color: var(--fg);
   font-size: var(--fs-base);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .decision-actions {
   /* Definite width, not just stretch: Chrome computes an auto-height
@@ -3505,7 +3505,7 @@ details.decision-card[data-state="closed"] .decision-card-chevron {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg);
 }
 .decision-card-status {
@@ -3560,7 +3560,7 @@ details.decision-card[data-state="closed"] .decision-card-chevron {
 }
 .plan-card-allowed-label {
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
   margin-bottom: var(--space-1);
 }
@@ -3688,7 +3688,7 @@ details.decision-card > summary > .decision-card-header {
   font-size: var(--fs-md);
   color: var(--fg);
   line-height: 1.45;
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   /* Question/option text routinely carries paths, URLs and code tokens with
      no break opportunities. `anywhere` (not `break-word`) also shrinks the
      min-content size so flex headers (.question-header chip) can shrink. */
@@ -3740,7 +3740,7 @@ details.decision-card > summary > .decision-card-header {
   gap: var(--space-1);
 }
 .question-option-label {
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   font-size: var(--fs-base);
   overflow-wrap: anywhere;
 }
@@ -3807,7 +3807,7 @@ details.decision-card > summary > .decision-card-header {
 }
 .question-answered-badge {
   color: var(--ok-text);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   text-transform: none;
   letter-spacing: 0;
   display: inline-flex;
@@ -3887,7 +3887,7 @@ details.decision-card > summary > .decision-card-header {
 }
 .elicit-field-label {
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg);
 }
 .elicit-required {
@@ -3954,7 +3954,7 @@ details.question-inline-card.skipped {
   flex: 0 0 auto;
   padding: var(--space-0-5) var(--space-2-5);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   border-radius: var(--radius-pill);
   cursor: pointer;
   background: var(--accent);
@@ -3976,7 +3976,7 @@ details.question-inline-card-minimized {
   flex: 0 0 auto;
   padding: var(--space-0-5) var(--space-2-5);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   border-radius: var(--radius-pill);
   cursor: pointer;
   background: var(--warn);
@@ -3995,7 +3995,7 @@ details.question-inline-card-minimized {
 .tool-card-perm-reopen {
   padding: var(--space-0-5) var(--space-2-5);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   border-radius: var(--radius-pill);
   cursor: pointer;
   background: var(--warn);
@@ -4100,7 +4100,7 @@ details.question-inline-card .question-inline-body {
   gap: var(--space-0-5);
 }
 .question-inline-option-label {
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   color: var(--fg);
   overflow-wrap: anywhere;
 }
@@ -4113,7 +4113,7 @@ details.question-inline-card .question-inline-body {
 .question-inline-option-custom-tag {
   font-size: var(--fs-2xs);
   color: var(--fg-muted);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
   margin-left: var(--space-1);
 }
 
@@ -4138,7 +4138,7 @@ details.question-inline-card .question-inline-body {
   font-size: var(--fs-base);
   color: var(--fg);
 }
-.findings-card-title { font-weight: 600; }
+.findings-card-title { font-weight: var(--fw-semibold); }
 .findings-level-badge {
   background: color-mix(in srgb, var(--accent) var(--pill-tint), var(--bg-elev));
   color: var(--accent-text);
@@ -4287,7 +4287,7 @@ details.question-inline-card .question-inline-body {
   gap: var(--space-2);
 }
 .report-card-title {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg);
 }
 .report-card-metric {

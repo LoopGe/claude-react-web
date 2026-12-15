@@ -165,7 +165,7 @@
 .palette-section-label {
   padding: var(--space-2) var(--space-3-5) var(--space-1);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   letter-spacing: 0.01em;
   color: var(--fg-muted);
 }
@@ -526,7 +526,7 @@
   left: var(--chat-reading-inset);
   right: var(--chat-reading-inset);
   max-height: 45%;
-  z-index: 4;
+  z-index: var(--z-panel-stack);
   gap: var(--space-2);
 }
 /* Pinned "current question" header — single-line, click-to-jump-back. Sits
@@ -601,7 +601,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   font-size: var(--fs-xs);
   color: var(--msg-user-header-fg);
 }
@@ -756,7 +756,7 @@
   overflow: hidden;
   margin-top: var(--space-0-5);
   font-size: var(--fs-xs);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
   line-height: 1.35;
   color: var(--fg-muted);
 }
@@ -766,7 +766,7 @@
 }
 .pinned-user-message-list-item.active {
   color: var(--fg);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 /* During a /clear, reuse the transcript's `clear-blur-fade` keyframes
@@ -796,7 +796,7 @@
   align-items: center;
   gap: var(--space-1-5);
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg);
 }
 /* Retry + close grouped tight (4px) so they read as one cluster; the
@@ -927,7 +927,7 @@
   display: block;
   padding: 3px var(--space-2-5);
   font-size: var(--fs-2xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--out-accent);
   background: color-mix(in srgb, var(--out-accent) 14%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--out-accent) 16%, transparent);
@@ -1049,7 +1049,7 @@ mark.search-hl.search-hl-active {
      card heights), so there is no CSS copy of the offset here. */
   --toast-slide-distance: 12px;
   --toast-ease: cubic-bezier(0.16, 1, 0.3, 1);
-  --toast-move: 220ms var(--toast-ease);
+  --toast-move: var(--motion-duration-moderate) var(--toast-ease);
 
   position: fixed;
   top: 16px;
@@ -1167,7 +1167,7 @@ mark.search-hl.search-hl-active {
 }
 .toast-title {
   font-size: var(--fs-base);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   line-height: 1.35;
   color: var(--fg);
   /* Break long unbroken titles (filenames / URLs / session ids) instead
@@ -1192,7 +1192,7 @@ mark.search-hl.search-hl-active {
    a bare "Settings applied" isn't demoted to a caption. */
 .toast-message-main {
   font-size: var(--fs-base);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   color: var(--fg);
 }
 
@@ -1237,7 +1237,7 @@ mark.search-hl.search-hl-active {
   color: color-mix(in srgb, var(--kind-tint, var(--accent-text)) 70%, var(--fg));
   font: inherit;
   font-size: var(--fs-sm);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -1373,7 +1373,7 @@ mark.search-hl.search-hl-active {
 
 .reset-group-label {
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
   margin-bottom: var(--space-1);
 }
@@ -1413,7 +1413,7 @@ mark.search-hl.search-hl-active {
   flex-shrink: 0;
 }
 .search-panel-title {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .search-panel-meta {
   color: var(--fg-muted);
@@ -1421,7 +1421,7 @@ mark.search-hl.search-hl-active {
 }
 .search-panel-meta b {
   color: var(--fg);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .search-panel-spacer {
   flex: 1;
@@ -1482,7 +1482,7 @@ mark.search-hl.search-hl-active {
   border-radius: var(--radius-circle);
   border: 2px solid var(--border);
   border-top-color: var(--accent);
-  animation: spin .7s linear infinite;
+  animation: spin var(--motion-duration-spin) linear infinite;
 }
 
 .search-panel-list {
@@ -1517,7 +1517,7 @@ mark.search-hl.search-hl-active {
 }
 .search-panel-turn-no {
   color: var(--accent-text);
-  font-weight: 650;
+  font-weight: var(--fw-semibold);
   white-space: nowrap;
 }
 .search-panel-turn-prompt {
@@ -1549,7 +1549,7 @@ mark.search-hl.search-hl-active {
   padding: 1px var(--space-1-5);
   border-radius: var(--radius-pill);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   white-space: nowrap;
   color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
@@ -1649,7 +1649,7 @@ mark.search-hl.search-hl-active {
   flex: 1;
 }
 .search-preview-title {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .search-preview-subtitle {
   overflow: hidden;

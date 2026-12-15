@@ -26,7 +26,7 @@
   gap: var(--space-1);
   color: var(--fg-muted);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   letter-spacing: 0.02em;
   margin-top: var(--space-1);
 }

@@ -70,7 +70,7 @@
   background: color-mix(in srgb, var(--bg) 65%, transparent);
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
-  z-index: 5;
+  z-index: var(--z-panel-sheet);
   /* Deliberately NOT a scroll container — same invariant as .git-overlay /
      .tasks-overlay (the card is capped by max-height:100%). Canonical comment:
      src/utils/overlay-scrollbar.ts. */
@@ -127,7 +127,7 @@
   align-items: center;
   gap: var(--space-1-5);
   font-family: var(--mono);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   font-size: var(--fs-base);
   color: var(--fg);
 }

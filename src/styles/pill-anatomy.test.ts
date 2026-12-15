@@ -111,7 +111,7 @@ describe('pill base anatomy (.pill / .pill--bar)', () => {
     const d = blocks[0]!.decls
     expect(d['padding']).toBe('var(--pill-pad-bar)')
     expect(d['font-size']).toBe('var(--fs-sm)')
-    expect(d['font-weight']).toBe('500')
+    expect(d['font-weight']).toBe('var(--fw-medium)')
     expect(d['border']).toBe('none')
     // Cascade guard: the base must precede the bar modifier and every T2/T3
     // member rule in messages.css, or same-specificity overrides invert.
@@ -170,7 +170,7 @@ describe('inline chip base anatomy (.chip-inline)', () => {
     expect(d['padding']).toBe('0 var(--space-1)')
     expect(d['border-radius']).toBe('var(--radius-3xs)')
     expect(d['border']).toBe('1px solid var(--border)')
-    expect(d['font-weight']).toBe('600')
+    expect(d['font-weight']).toBe('var(--fw-semibold)')
   })
 
   it('precedes its members in the cascade and members keep only surface deltas', () => {

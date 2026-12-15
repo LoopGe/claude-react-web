@@ -53,6 +53,20 @@ The same pass put type and icons on fixed scales, guarded by
   13 → 14, 15 → 16, 18 → 16 for controls (composer, chat shelf, menu) and
   18 → 20 for the plugin card icons, matching the plugin detail head.
 
+- Every `font-weight` is a `--fw-*` token (`regular` 400, `medium` 500,
+  `semibold` 600, `bold` 700, `black` 900 for the brutalist display face);
+  the one 650 became `semibold`. `@font-face` descriptors in brand-fonts.css
+  stay numeric (no `var()` there).
+- Ring spinners share `--motion-duration-spin` (0.8s; the 0.7s, 0.9s and 1s
+  outliers joined it). One-off `150ms ease` / `160ms ease` transitions use
+  `--motion-duration-fast` + `--motion-ease-standard`; the toast move is
+  `--motion-duration-moderate`. Stagger steps, the dnd drop glide (mirrors a
+  JS constant) and ambient loops (shimmer, pulse) keep their own values.
+- Panel-tier z-index has names: `--z-panel-stack` 4, `--z-panel-sheet` 5
+  (git / settings / search / tasks / terminal sheets), `--z-panel-overlay` 6,
+  `--z-panel-prompt` 7. Values are unchanged. In-component stacking (0–3)
+  stays literal, as tokens.css already decided.
+
 ## Alternatives considered
 
 **A wider icon scale (keep 13 and 18).** 13 and 18 each carried a real

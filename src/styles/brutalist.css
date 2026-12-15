@@ -41,7 +41,7 @@
 [data-skin="brutalist"] .appearance-heading,
 [data-skin="brutalist"] .working-bar {
   font-family: var(--bt-display);
-  font-weight: 900;
+  font-weight: var(--fw-black);
   text-transform: uppercase;
   letter-spacing: 0.02em;
 }

@@ -13,7 +13,7 @@
   background: color-mix(in srgb, var(--bg) 65%, transparent);
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
-  z-index: 5;
+  z-index: var(--z-panel-sheet);
   /* Deliberately NOT a scroll container: the panel child is capped by
      max-height: 100%, and the scrollbar module appends its absolutely-
      positioned track to this backdrop, so a scrollable backdrop would turn a
@@ -80,7 +80,7 @@
 
 .tasks-panel-title {
   font-family: var(--mono);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   font-size: var(--fs-base);
   color: var(--fg);
 }
@@ -171,7 +171,7 @@
 
 .tasks-panel-section-title {
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
   padding: var(--space-1) var(--space-0-5);
 }
@@ -211,7 +211,7 @@
 .tasks-panel-section-count {
   font-family: var(--mono);
   font-size: var(--fs-xs);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   color: var(--fg-muted);
   background: var(--bg-elev-2);
   border-radius: var(--radius-pill);
@@ -345,7 +345,7 @@
   background: transparent;
   color: var(--accent-text);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   padding: var(--space-0-5) var(--space-1);
   border-radius: var(--radius-xs);
   cursor: pointer;
@@ -423,7 +423,7 @@
 
 .tasks-detail-title {
   font-size: var(--fs-lg);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   line-height: 1.35;
   color: var(--fg);
   overflow-wrap: anywhere;
@@ -537,7 +537,7 @@
 }
 
 .tasks-detail-card-title {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg);
 }
 
@@ -632,7 +632,7 @@
   border-bottom: 1px solid var(--border);
 }
 .subagent-transcript-title {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   font-size: var(--fs-sm);
   color: var(--fg);
   overflow: hidden;

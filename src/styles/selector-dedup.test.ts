@@ -176,7 +176,7 @@ const GROUPS = [
     name: 'drawer current label',
     file: 'chat.css',
     selectors: ['.subagent-overlay-current-label', '.workflow-overlay-current-label'],
-    body: 'font-size: var(--fs-base); font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;',
+    body: 'font-size: var(--fs-base); font-weight: var(--fw-semibold); color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;',
   },
   {
     name: 'drawer status',

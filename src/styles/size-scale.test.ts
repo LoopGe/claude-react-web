@@ -44,6 +44,23 @@ describe('size scales', () => {
     expect(hits, `Use a --fs-* token:\n${hits.join('\n')}`).toEqual([])
   })
 
+  it('font-weight goes through --fw-* tokens', () => {
+    // brand-fonts.css holds @font-face descriptors, where var() is not allowed.
+    const sheets = files(STYLES, (n) => n.endsWith('.css') && n !== 'tokens.css' && n !== 'brand-fonts.css')
+    const hits = sheets.flatMap((path) =>
+      lineHits(path, /font-weight:\s*([^;}]+)/g, (m) => !/^(var\(--fw-[\w-]+\)|inherit)$/.test(m[1]!.trim())),
+    )
+    expect(hits, `Use a --fw-* token:\n${hits.join('\n')}`).toEqual([])
+  })
+
+  it('every ring spinner shares one loop length', () => {
+    const sheets = files(STYLES, (n) => n.endsWith('.css'))
+    const hits = sheets.flatMap((path) =>
+      lineHits(path, /animation:\s*spin\s+([^\s;]+)/g, (m) => m[1] !== 'var(--motion-duration-spin)'),
+    )
+    expect(hits, `Use var(--motion-duration-spin):\n${hits.join('\n')}`).toEqual([])
+  })
+
   it('icon sizes sit on the 12 / 14 / 16 / 20 scale', () => {
     const sources = files(SRC, (n) => n.endsWith('.tsx') && !n.includes('.test.'))
     const hits = sources.flatMap((path) =>

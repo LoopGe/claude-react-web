@@ -32,7 +32,7 @@
   background: var(--accent);
   color: var(--bg);
   font-size: var(--fs-2xs);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
   line-height: 14px;
   text-align: center;
 }
@@ -580,7 +580,7 @@ body.resizing-col .side-panel {
 .side-card-head h3 {
   margin: 0;
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--accent-text);
 }
 
@@ -797,7 +797,7 @@ body.resizing-col .side-panel {
   width: 1.2em;
   text-align: center;
   font-size: var(--fs-xs);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
   color: var(--fg-muted);
 }
 

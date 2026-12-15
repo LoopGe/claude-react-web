@@ -54,7 +54,7 @@
 
 .turn-changes-title {
   font-size: var(--fs-base);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -188,7 +188,7 @@
 .turn-review-title {
   flex: none;
   font-size: var(--fs-base);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   white-space: nowrap;
 }
 
@@ -219,7 +219,7 @@
 .turn-review-file-select .field-picker-label {
   font-family: var(--mono);
   font-size: var(--fs-sm);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
 }
 
 /* The option rows keep the trigger's mono paths — every other path in this
@@ -227,7 +227,7 @@
 .turn-review-file-select .field-picker-item-name {
   font-family: var(--mono);
   font-size: var(--fs-sm);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
 }
 
 .turn-review-file-select .field-picker-item-sub {
@@ -449,7 +449,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--fs-base);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 
 .delivery-card-sub {

@@ -321,7 +321,7 @@
 }
 .accent-picker-label {
   font-size: var(--fs-2xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
 }
 

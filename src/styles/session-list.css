@@ -57,7 +57,7 @@
 }
 .session-section-header {
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
   padding: var(--space-2) var(--space-3) var(--space-1);
   user-select: none;
@@ -72,7 +72,7 @@
   cursor: pointer;
   user-select: none;
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg);
   /* Joins the card run below it as the run's first row: same faint
      accent-wash surface + hairline as .session-item, square by default,
@@ -170,7 +170,7 @@
 }
 .group-header-count {
   font-size: var(--fs-2xs);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
   color: var(--fg-muted);
   background: var(--bg-elev-2);
   border-radius: var(--radius-xs);
@@ -186,7 +186,7 @@
    fit inside the pill row without wrapping. */
 .group-header-badge {
   font-size: var(--fs-2xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   line-height: 1;
   border-radius: var(--radius-xs);
   padding: var(--space-0-5) var(--space-1-5);
@@ -405,7 +405,7 @@
      must sit above every panel-level overlay so nothing can hide a pending
      permission/question prompt: the pinned-message/recap stack (.chat-top-stack,
      z-index 4), the git overlay (5) and the settings overlay (6). */
-  z-index: 7;
+  z-index: var(--z-panel-prompt);
 }
 .perm-overlay[data-state="open"] { animation: fade-in var(--motion-duration-base) var(--motion-ease-standard) both; }
 .perm-overlay[data-state="closing"] {
@@ -570,14 +570,14 @@
 }
 .ctx-menu-item-rich .ctx-menu-label {
   font-size: var(--fs-base);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   line-height: 1.35;
 }
 .ctx-menu-description {
   margin-top: 1px;
   color: var(--fg-muted);
   font-size: var(--fs-xs);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
   line-height: 1.35;
   white-space: normal;
 }
@@ -670,7 +670,7 @@
 }
 .appearance-heading {
   font-size: var(--fs-2xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
 }
 /* Anthropic skin locks its accent — show a static swatch + label instead
@@ -725,7 +725,7 @@
 .appearance-skin-label {
   min-width: 0;
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
@@ -823,7 +823,7 @@
 .model-picker-heading {
   padding: var(--space-1-5) var(--space-2) var(--space-0-5);
   font-size: var(--fs-2xs);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
   color: var(--fg-muted);
 }
 .model-picker-item {
@@ -931,7 +931,7 @@
 }
 .cmd-picker-name {
   font-family: var(--mono);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--accent-text);
   white-space: nowrap;
 }
@@ -958,7 +958,7 @@
 .cmd-picker-group-header {
   padding: var(--space-1-5) var(--space-2-5) var(--space-0-5);
   font-size: var(--fs-2xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
   user-select: none;
 }
@@ -1043,7 +1043,7 @@
 }
 .file-picker-item.is-dir .file-picker-name {
   color: var(--accent-text);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .file-picker-chevron {
   flex: none;
@@ -1052,7 +1052,7 @@
 .file-picker-group-header {
   padding: var(--space-1-5) var(--space-2-5) var(--space-0-5);
   font-size: var(--fs-2xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--fg-muted);
   user-select: none;
 }
@@ -1188,7 +1188,7 @@
   color: var(--bg);
   font-family: var(--mono);
   font-size: var(--fs-2xs);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
   line-height: 1;
   margin-right: var(--space-1-5);
   /* Pulsing = opacity-ONLY breathing (no transform, no outward box-shadow).
@@ -1281,7 +1281,7 @@
   -webkit-text-fill-color: var(--fg);
   caret-color: var(--accent);
   font: inherit;
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   padding: var(--space-1) var(--space-2);
   outline: none;
   transition: border-color var(--motion-duration-fast) var(--motion-ease-standard),

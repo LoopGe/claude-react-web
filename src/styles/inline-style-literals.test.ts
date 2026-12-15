@@ -53,7 +53,8 @@ function staticStyles(file: string): string[] {
 }
 
 describe('no static inline styles', () => {
-  it('every all-literal style={{…}} has moved to a class', () => {
+  // Parses every candidate .tsx; give it headroom when the full suite shares the CPU.
+  it('every all-literal style={{…}} has moved to a class', { timeout: 30_000 }, () => {
     const hits = tsxFiles(SRC).flatMap(staticStyles)
     expect(hits, `Use u-* primitives (primitives.css) or a component class:\n${hits.join('\n')}`).toEqual([])
   })

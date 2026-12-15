@@ -115,7 +115,7 @@
   background: var(--bg-elev-2);
   color: var(--fg);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   line-height: 1.4;
   white-space: nowrap;
   pointer-events: none;
@@ -134,7 +134,7 @@
    fade-back animates too. Keyframe animations (.chat-panel.entering) are
    unaffected by a transition on opacity. */
 .chat-panel {
-  transition: opacity 160ms ease;
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 /* The session-card ghost's width is set inline by App (live sidebar width

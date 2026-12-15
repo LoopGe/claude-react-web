@@ -9,7 +9,7 @@
   background: color-mix(in srgb, var(--bg) 65%, transparent);
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
-  z-index: 5;
+  z-index: var(--z-panel-sheet);
   /* Deliberately NOT a scroll container — same invariant as .tasks-overlay
      (tasks-panel.css): the panel child is capped by max-height: 100% and a
      scrollable backdrop would turn a mid-animation track poke into a native
@@ -94,7 +94,7 @@
   align-items: center;
   gap: var(--space-1-5);
   font-family: var(--mono);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   font-size: var(--fs-base);
   color: var(--fg);
   background: var(--bg-elev-2);
@@ -132,7 +132,7 @@
 .git-panel-sync-actions .git-panel-icon-btn {
   font-family: var(--mono);
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   width: var(--size-24px);
   height: var(--size-24px);
 }
@@ -236,7 +236,7 @@
   padding: var(--space-2) var(--space-3);
   cursor: pointer;
   user-select: none;
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   font-size: var(--fs-base);
   color: var(--fg);
   list-style: none;
@@ -321,7 +321,7 @@
 
 .git-file-status {
   width: var(--size-14px);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
   text-align: center;
   flex-shrink: 0;
   color: var(--fg-muted);
@@ -455,7 +455,7 @@
 .git-diff-row.del .git-diff-sign { color: var(--danger-text); }
 .git-diff-row.del .git-diff-body { color: var(--danger-text); background: color-mix(in srgb, var(--danger) 14%, transparent); }
 .git-diff-row.hunk { box-shadow: inset 3px 0 0 var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.git-diff-row.hunk .git-diff-body { color: var(--accent-text); font-weight: 600; }
+.git-diff-row.hunk .git-diff-body { color: var(--accent-text); font-weight: var(--fw-semibold); }
 .git-diff-row.meta .git-diff-body { color: var(--fg-muted); }
 .git-diff-row.nonewline .git-diff-body { color: var(--fg-muted); font-style: italic; }
 .git-diff-row.truncated .git-diff-body { color: var(--fg-muted); font-style: italic; }
@@ -839,7 +839,7 @@
 }
 .git-branch-row.current {
   color: var(--accent-text);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   cursor: default;
 }
 .git-branch-mark {
@@ -1190,7 +1190,7 @@
   border-radius: var(--radius-xs);
   color: var(--fg-muted);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   padding: 3px var(--space-2);
   cursor: pointer;
   transition:
