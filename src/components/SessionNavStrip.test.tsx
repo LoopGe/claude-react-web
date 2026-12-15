@@ -150,6 +150,16 @@ describe('SessionNavStrip', () => {
     expect(onActivateGroup).toHaveBeenCalledWith('g1')
   })
 
+  it('routes an empty group chip through open-group and advertises the new-session action', () => {
+    const sections: SidebarSection[] = [
+      { kind: 'group', group: { id: 'g0', name: '空组', sessionIds: [] }, sessions: [] },
+      ...baseSections(),
+    ]
+    const { onActivateGroup } = renderStrip(sections)
+    fireEvent.click(screen.getByRole('button', { name: 'New session in group 空组' }))
+    expect(onActivateGroup).toHaveBeenCalledWith('g0')
+  })
+
   it('closes a group hover after a primary click and pointerleave', () => {
     vi.useFakeTimers()
     try {

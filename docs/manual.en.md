@@ -73,7 +73,7 @@ Three regions: the **left sidebar** (session list), the **panel area** (up to 3 
 | --- | --- |
 | `+ New session` | New session (`Alt+N`). **You can drag a folder in from your file manager** to prefill the working directory |
 | `Filter by title / cwd / id...` | Appears once you have more than 3 sessions |
-| Group row | Each group is a clickable header (e.g. `Client work 2`); `+ New → New group…` creates one. `Alt+1`…`Alt+9` activate a group, `Alt+Shift+↑/↓` move the active group |
+| Group row | Each group is a clickable header (e.g. `Client work 2`); `+ New → New group…` creates one. `Alt+1`…`Alt+9` open a group, `Alt+Shift+↑/↓` move the active group |
 | Session card | Title, working directory, `model · N msgs · N viewers`, status chip, sleep `IconMoon`, delete `IconX` |
 
 **Status chips**: `working` (running), `waiting` (turn ended but a background subagent is still running), `live` (idle, attached), `dormant` (slept), `resuming…`, `ended`, `err`.
@@ -137,6 +137,7 @@ The picker is a **directories-only** browser: `Home` / `Server CWD` / `↑ Up` /
 
 - Click `+ New → New group…`, type a name, press Enter. Right-click a group header for `New session in this group…` (opens the create dialog pre-targeted at that group; disabled when the group is full), `Move up` / `Move down`, `Rename group…` / `Delete group` (**deleting a group never deletes its sessions**).
 - Right-click a session → `Move to group ▸ <name>` to move it in.
+- Clicking a non-empty group header opens the session it last showed (or its first member); clicking an empty group header opens the new-session dialog pre-targeted at that group.
 - Group headers are drag-reorderable, and collapsed state is remembered.
 
 ### 2.3 Searching inside a session
@@ -579,7 +580,7 @@ On narrow screens the layout collapses to a single panel with a drawer sidebar (
 | `Alt+N` | New session |
 | `Alt+W` | Close the focused panel |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Focus slot 1/2/3 |
-| `Alt+1` … `Alt+9` | Activate group N |
+| `Alt+1` … `Alt+9` | Open group N |
 | `Alt+Shift+↑` / `Alt+Shift+↓` | Move the active group up / down |
 | `Shift+Tab` | Cycle permission mode |
 | `Alt+B` | Background the current turn's tasks |

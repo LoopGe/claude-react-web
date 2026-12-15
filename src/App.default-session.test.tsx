@@ -502,14 +502,14 @@ describe('default session creation from the sidebar', () => {
     await waitFor(() => expect(h.create).toHaveBeenCalledOnce())
     const visible = Array.from(document.querySelectorAll('.panel-slot:not(.panel-slot-cached) [data-testid="chat-panel"]'))
     expect(visible.map((panel) => (panel as HTMLElement).dataset.sessionId)).toEqual(['created-default'])
-    expect(screen.getByRole('button', { name: 'Activate group Team' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Open group Team' })).toBeTruthy()
   })
 
   it('adds the default session to the active group when it has capacity', async () => {
     configureGroups([{ id: 'g1', name: 'Team', sessionIds: ['existing'] }])
     renderApp()
     emitSnapshot([session('existing', { provider: 'claude' })])
-    fireEvent.click(await screen.findByRole('button', { name: 'Activate group Team' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open group Team' }))
     await screen.findByTestId('chat-panel')
 
     await clickDefaultCreate()
@@ -534,12 +534,12 @@ describe('default session creation from the sidebar', () => {
       session('a-existing', { provider: 'claude' }),
       session('b-existing', { provider: 'claude' }),
     ])
-    fireEvent.click(await screen.findByRole('button', { name: 'Activate group Alpha' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open group Alpha' }))
     await screen.findByTestId('chat-panel')
 
     await clickDefaultCreate()
     await waitFor(() => expect(h.create).toHaveBeenCalledOnce())
-    fireEvent.click(screen.getByRole('button', { name: 'Activate group Beta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open group Beta' }))
     await waitFor(() => {
       const visible = Array.from(document.querySelectorAll('.panel-slot:not(.panel-slot-cached) [data-testid="chat-panel"]'))
       expect(visible.map((panel) => (panel as HTMLElement).dataset.sessionId)).toEqual(['b-existing'])
@@ -567,7 +567,7 @@ describe('default session creation from the sidebar', () => {
       session('a-existing', { provider: 'claude' }),
       session('b-existing', { provider: 'claude' }),
     ])
-    fireEvent.click(await screen.findByRole('button', { name: 'Activate group Alpha' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open group Alpha' }))
     await screen.findByTestId('chat-panel')
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
@@ -577,7 +577,7 @@ describe('default session creation from the sidebar', () => {
     })
 
     await clickDefaultCreate()
-    fireEvent.click(screen.getByRole('button', { name: 'Activate group Beta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open group Beta' }))
     release()
     await waitFor(() => expect(h.create).toHaveBeenCalledOnce())
 
@@ -600,7 +600,7 @@ describe('default session creation from the sidebar', () => {
       session('a-existing', { provider: 'claude' }),
       session('ungrouped-existing', { provider: 'claude' }),
     ])
-    fireEvent.click(await screen.findByRole('button', { name: 'Activate group Alpha' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open group Alpha' }))
     await screen.findByTestId('chat-panel')
 
     await clickDefaultCreate()
@@ -701,7 +701,7 @@ describe('default session creation from the sidebar', () => {
     configureGroups([{ id: 'g1', name: 'Team', sessionIds: ids }])
     renderApp()
     emitSnapshot(ids.map((id) => session(id, { provider: 'claude' })))
-    fireEvent.click(await screen.findByRole('button', { name: 'Activate group Team' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open group Team' }))
     await waitFor(() => expect(visibleIds()).toEqual(['existing-1']))
 
     await clickDefaultCreate()
@@ -720,21 +720,21 @@ describe('default session creation from the sidebar', () => {
     renderApp()
     emitSnapshot(['a1', 'a2', 'a3', 'b1'].map((id) => session(id, { provider: 'claude' })))
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Activate group Team' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open group Team' }))
     await waitFor(() => expect(visibleIds()).toEqual(['a1']))
     await clickSessionCard('a2')
     await waitFor(() => expect(visibleIds()).toEqual(['a2']))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Activate group Other' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open group Other' }))
     await waitFor(() => expect(visibleIds()).toEqual(['b1']))
-    fireEvent.click(screen.getByRole('button', { name: 'Activate group Team' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open group Team' }))
     await waitFor(() => expect(visibleIds()).toEqual(['a2']))
   })
 })
 
 describe('new session in group from the group context menu', () => {
   async function openGroupMenu(groupName: string) {
-    fireEvent.contextMenu(await screen.findByRole('button', { name: `Activate group ${groupName}` }))
+    fireEvent.contextMenu(await screen.findByRole('button', { name: `Open group ${groupName}` }))
   }
 
   beforeEach(() => {
@@ -752,7 +752,7 @@ describe('new session in group from the group context menu', () => {
       session('a-existing', { provider: 'claude' }),
       session('b-existing', { provider: 'claude' }),
     ])
-    fireEvent.click(await screen.findByRole('button', { name: 'Activate group Alpha' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open group Alpha' }))
     await screen.findByTestId('chat-panel')
 
     await openGroupMenu('Beta')
@@ -772,7 +772,7 @@ describe('new session in group from the group context menu', () => {
       session('a-existing', { provider: 'claude' }),
       session('b-existing', { provider: 'claude' }),
     ])
-    fireEvent.click(await screen.findByRole('button', { name: 'Activate group Alpha' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open group Alpha' }))
     await screen.findByTestId('chat-panel')
 
     await openGroupMenu('Beta')
@@ -801,9 +801,58 @@ describe('new session in group from the group context menu', () => {
   })
 })
 
+describe('empty group header opens the new-session dialog', () => {
+  beforeEach(() => {
+    h.config = config(true)
+    h.refreshedConfig = h.config
+  })
+
+  it('opens the dialog pre-targeted at the empty group on click', async () => {
+    configureGroups([{ id: 'e', name: 'Empty', sessionIds: [] }])
+    renderApp()
+    // The sidebar shows group sections only when at least one session exists.
+    emitSnapshot([session('u1', { provider: 'claude' })])
+
+    fireEvent.click(await screen.findByRole('button', { name: 'New session in group Empty' }))
+    const dialog = await screen.findByRole('dialog', { name: 'New session dialog' })
+    expect(dialog.getAttribute('data-initial-group-id')).toBe('e')
+  })
+
+  it('opens the pre-targeted dialog for an empty group on mobile too', async () => {
+    h.isMobile = true
+    configureGroups([{ id: 'e', name: 'Empty', sessionIds: [] }])
+    renderApp()
+    emitSnapshot([session('u1', { provider: 'claude' })])
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open sessions' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New session in group Empty' }))
+    const dialog = await screen.findByRole('dialog', { name: 'New session dialog' })
+    expect(dialog.getAttribute('data-initial-group-id')).toBe('e')
+  })
+
+  it('opens the dialog from Enter and keeps non-empty groups activating', async () => {
+    configureGroups([
+      { id: 'e', name: 'Empty', sessionIds: [] },
+      { id: 'g1', name: 'Team', sessionIds: ['a1'] },
+    ])
+    renderApp()
+    emitSnapshot([session('a1', { provider: 'claude' })])
+
+    const emptyHeader = await screen.findByRole('button', { name: 'New session in group Empty' })
+    fireEvent.keyDown(emptyHeader, { key: 'Enter' })
+    const dialog = await screen.findByRole('dialog', { name: 'New session dialog' })
+    expect(dialog.getAttribute('data-initial-group-id')).toBe('e')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel dialog' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open group Team' }))
+    await waitFor(() => expect(screen.getByTestId('chat-panel').dataset.sessionId).toBe('a1'))
+  })
+})
+
 describe('delete group from the group context menu', () => {
   async function openDeleteConfirm(groupName: string) {
-    fireEvent.contextMenu(await screen.findByRole('button', { name: `Activate group ${groupName}` }))
+    fireEvent.contextMenu(await screen.findByRole('button', { name: `Open group ${groupName}` }))
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete group' }))
     return screen.findByRole('dialog', { name: 'Delete group?' })
   }
@@ -825,7 +874,7 @@ describe('delete group from the group context menu', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
 
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'Activate group Team' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Open group Team' })).toBeNull()
     })
     // No server DELETE: the sessions become ungrouped, not deleted.
     expect(h.del).not.toHaveBeenCalled()
@@ -848,7 +897,7 @@ describe('delete group from the group context menu', () => {
       expect(h.del).toHaveBeenCalledTimes(2)
     })
     expect(h.del.mock.calls.map((c) => c[0]).sort()).toEqual(['/sessions/e1', '/sessions/e2'])
-    expect(screen.queryByRole('button', { name: 'Activate group Team' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open group Team' })).toBeNull()
   })
 
   it('skips member ids another tab already deleted instead of 404ing', async () => {

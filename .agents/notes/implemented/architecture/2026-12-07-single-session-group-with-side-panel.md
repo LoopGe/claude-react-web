@@ -18,7 +18,7 @@ Status: implemented
 
 ### 模型
 
-- **Group 是纯 UI 分组，不绑定目录，容量不限**（`maxGroupSize = Infinity`）。一个 session 最多属于一个组。组记住上次显示的成员（`SessionGroup.activeSessionId`，经 `ui-state.json` 持久化；`server/ui-state-store.ts` 的 `coerceUiState` 丢弃不再是成员的指针与旧的 `panelRatios`）。工具函数在 `src/utils/group-active.ts`。
+- **Group 是纯 UI 分组，不绑定目录，容量不限**（`maxGroupSize = Infinity`）。一个 session 最多属于一个组。组记住上次显示的成员（`SessionGroup.activeSessionId`，经 `ui-state.json` 持久化；`server/ui-state-store.ts` 的 `coerceUiState` 丢弃不再是成员的指针与旧的 `panelRatios`）。工具函数在 `src/utils/group-active.ts`。分组标题的文案用「打开」而不是「激活」（单会话视图下就是切换视图）。空组（侧栏里没有会话成员）没有可显示的会话：侧栏标题与导航条 chip 的悬停/无障碍文案改为「在分组中新建会话」，点击 / Enter 与 `Alt+1..9` 一样走 `handleActivateGroup`，由它在空组上打开预选该组的新建会话对话框；空组标题的折叠箭头换成加号（没有可折叠的内容）。
 - **一次只看一个 session**（`maxOpen = 1`，复用原先移动端的单面板路径）。关闭视图不改变组成员。标题栏 Tab 列出当前组成员，只有显示中的那个带 ×。Mod+1..3 显示组内第 N 个成员；Mod+Alt+B 开合侧边面板。
 - **`maxGroupPanels` 不再生效**：设置页移除该行，保存时原值照常往返。列宽调整（`usePanelColumnResize`、分隔条、`PANEL_MIN_RATIO_DEFAULT`、`clampMaxOpen`）与面板头拖拽互换已删除。
 

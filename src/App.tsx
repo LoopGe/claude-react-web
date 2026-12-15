@@ -964,8 +964,8 @@ export function App() {
    *  fresh inline arrow would re-render them on every unrelated App-state
    *  churn: drawer, palette, modifier hints, …). */
   const openNewSessionDialog = useCallback(() => setNewSessionDialogOpen(true), [])
-  /** Both group-menu surfaces (sidebar header + nav-strip chip) open the one
-   *  dialog pre-targeted at the right-clicked group. */
+  /** Opens the new-session dialog pre-targeted at a group — the group
+   *  context menu's create row and an empty group opened from any surface. */
   const openNewSessionInGroup = useCallback((groupId: string) => {
     setNewSessionInitialGroupId(groupId)
     setNewSessionDialogOpen(true)
@@ -2485,15 +2485,21 @@ export function App() {
     [sessions, performDelete, toast, swapSession, tRuntime],
   )
 
-  /** Activate a group: show the member it last showed (or its first live
-   *  member) in the main area. */
+  /** Open a group: show the member it last showed (or its first member in
+   *  sidebar list order) in the main area. A group with no member in the
+   *  list has nothing to show, so opening it opens the new-session dialog
+   *  pre-targeted at that group — one rule for the sidebar header, nav-strip
+   *  chip and Alt+1..9. */
   const handleActivateGroup = useCallback(
     (groupId: string) => {
       const group = groups.find((g) => g.id === groupId)
       if (!group) return
       const shown = groupActivationTarget(group, sessions.map((s) => s.id))
-      const valid = shown ? [shown] : []
-      if (valid.length === 0) return
+      if (!shown) {
+        openNewSessionInGroup(group.id)
+        return
+      }
+      const valid = [shown]
       setOpenIds(valid)
       setFocusedId(valid[0])
       setLastSeenTurn((prev) => {
@@ -2527,7 +2533,7 @@ export function App() {
         }
       }
     },
-    [groups, sessions, setLastSeenTurn],
+    [groups, sessions, setLastSeenTurn, openNewSessionInGroup],
   )
 
   /** Resume a dormant session. Handles the resuming-set bookkeeping,

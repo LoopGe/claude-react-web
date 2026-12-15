@@ -32,7 +32,8 @@ export const en = {
 
   'group.hover.expand': 'Expand {name}',
   'group.hover.collapse': 'Collapse {name}',
-  'group.hover.activate': 'Activate {name}',
+  'group.hover.activate': 'Open {name}',
+  'group.hover.newSession': 'New session in {name}',
   'group.hover.contextHint': 'Right-click for rename / delete / reorder',
 
   'group.sessionsSuffix.one': 'session',
@@ -167,7 +168,7 @@ export const en = {
   'newSession.creating': 'Creating…',
 
   // ── Sidebar / session-card extras ──
-  'strip.activate': 'Activate {name} · {count} {sessions}',
+  'strip.activate': 'Open {name} · {count} {sessions}',
   'sessionCard.pendingAria.one': '{count} request awaiting your response',
   'sessionCard.pendingAria.other': '{count} requests awaiting your response',
   'deletePermanent.label': 'Delete permanently',
@@ -207,7 +208,8 @@ export const en = {
   'groupMenu.alsoDelete': 'Also delete the {members} in this group',
   'sessionList.renameFailed': "Couldn't rename session: {message}",
   'sessionList.folderFailed': "Couldn't use that folder: {message}",
-  'group.activate': 'Activate group {name}',
+  'group.activate': 'Open group {name}',
+  'group.newSession': 'New session in group {name}',
   'group.expand': 'Expand group {name}',
   'group.collapse': 'Collapse group {name}',
   'group.pendingBadge.one': '{count} pending permission',
@@ -306,7 +308,7 @@ export const en = {
     'Pick a label for this snippet. The current composer text will be saved as its content.',
   'shell.saveSnippetConfirm': 'Save',
   'shell.snippetLabel': 'Snippet label',
-  'shortcut.activateGroup': 'Activate group {index}',
+  'shortcut.activateGroup': 'Open group {index}',
   'shortcut.moveGroupUp': 'Move active group up',
   'shortcut.moveGroupDown': 'Move active group down',
   'shortcut.showGroupSession': 'Show session {index} of the group',

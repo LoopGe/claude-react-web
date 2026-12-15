@@ -23,7 +23,7 @@ import { HoverValue } from './HoverPopover'
 import type { ConfirmRequest, PromptRequest } from '../hooks/useDialogHosts'
 import { ContextMenu } from './ContextMenu'
 import type { SessionDeleteHandler } from './session-delete-menu'
-import { IconChevronRight, IconChevronDown, IconSquare, IconLayers, IconSquarePen } from './icons/ToolIcons'
+import { IconChevronRight, IconChevronDown, IconSquare, IconLayers, IconSquarePen, IconPlus } from './icons/ToolIcons'
 import { Skeleton } from './Skeleton'
 import { Virtuoso } from 'react-virtuoso'
 import { useExitPresence } from '../hooks/useExitPresence'
@@ -173,7 +173,8 @@ interface Props {
   sidebarSections: SidebarSection[]
   /** Map of groupId → true when the group is collapsed. */
   collapsedGroups: Record<string, boolean>
-  /** Replace the main-area panels with this group's sessions. */
+  /** Open a group: show the member it last showed. An empty group has
+   *  nothing to show — App opens the new-session dialog pre-targeted at it. */
   onActivateGroup: (groupId: string) => void
   /** Create a new empty group and return its id. */
   onCreateGroup: (name: string) => string
@@ -661,6 +662,9 @@ export const SessionList = memo(function SessionList({
             if (sec.kind === 'group') {
               const collapsed = !!collapsedGroups[sec.group.id]
               const active = isGroupActive(sec.group)
+              // A group with no member in the sidebar list (never filled, or
+              // every member was moved out / deleted) has no session to show.
+              const isEmpty = sec.sessions.length === 0
               // Aggregate badges for the collapsed header so a user who has
               // hidden a group still sees something is happening inside it.
               // Unread is "session has a newer turn than user has seen AND
@@ -686,9 +690,11 @@ export const SessionList = memo(function SessionList({
               const groupHover = (
                 <div className="hover-pop-stack">
                   <div>
-                    {isMobile
-                      ? t(collapsed ? 'group.hover.expand' : 'group.hover.collapse', { name: sec.group.name })
-                      : t('group.hover.activate', { name: sec.group.name })}
+                    {isEmpty
+                      ? t('group.hover.newSession', { name: sec.group.name })
+                      : isMobile
+                        ? t(collapsed ? 'group.hover.expand' : 'group.hover.collapse', { name: sec.group.name })
+                        : t('group.hover.activate', { name: sec.group.name })}
                   </div>
                   <div>
                     <HoverValue>{sec.sessions.length}</HoverValue>{' '}
@@ -718,6 +724,14 @@ export const SessionList = memo(function SessionList({
                 </div>
               )
               const groupBodyId = `group-body-${sec.group.id}`
+              const handleHeaderAction = () => {
+                // Opening a group is App's single decision point: non-empty
+                // shows its remembered member; empty opens the new-session
+                // dialog targeted at it. On mobile only a non-empty group has
+                // a body to collapse.
+                if (isMobile && !isEmpty) onToggleGroupCollapse(sec.group.id)
+                else onActivateGroup(sec.group.id)
+              }
               return (
                 // The whole section is the sortable node (live-displaces when
                 // groups reorder); the header strip is the drag activator.
@@ -755,7 +769,7 @@ export const SessionList = memo(function SessionList({
                   >
                   <div
                     ref={setActivatorNodeRef}
-                    className={`session-group-header list-first${collapsed || sec.sessions.length === 0 ? ' list-last' : ''} ${
+                    className={`session-group-header list-first${collapsed || isEmpty ? ' list-last' : ''} ${
                       groupDragging ? 'dragging' : ''
                     } ${
                       isOverDrop ? 'drop-target' : ''
@@ -763,69 +777,77 @@ export const SessionList = memo(function SessionList({
                     role="button"
                     tabIndex={0}
                     aria-label={
-                      isMobile
-                        ? collapsed
-                          ? t('group.expand', { name: sec.group.name })
-                          : t('group.collapse', { name: sec.group.name })
-                        : t('group.activate', { name: sec.group.name })
+                      isEmpty
+                        ? t('group.newSession', { name: sec.group.name })
+                        : isMobile
+                          ? collapsed
+                            ? t('group.expand', { name: sec.group.name })
+                            : t('group.collapse', { name: sec.group.name })
+                          : t('group.activate', { name: sec.group.name })
                     }
                     {...listeners}
-                    aria-controls={groupBodyId}
-                    // On mobile a single panel is shown, so "activating" a group
-                    // (swapping the whole panel set) is meaningless — the header
-                    // toggles collapse instead, and sessions are opened by tapping
-                    // the cards inside. On desktop it activates the group as usual.
-                    onClick={() =>
-                      isMobile
-                        ? onToggleGroupCollapse(sec.group.id)
-                        : onActivateGroup(sec.group.id)
-                    }
+                    aria-controls={isEmpty ? undefined : groupBodyId}
+                    // An empty group has no session to activate: opening it runs
+                    // App's handleActivateGroup, which opens the new-session dialog
+                    // pre-targeted at it. On mobile a single panel is shown, so
+                    // "activating" a non-empty group (swapping the whole panel set)
+                    // is meaningless — the header toggles collapse instead, and
+                    // sessions are opened by tapping the cards inside. On desktop
+                    // it activates the group as usual.
+                    onClick={handleHeaderAction}
                     onKeyDown={(e) => {
-                      // Native button semantics: Space + Enter activate (or,
-                      // on mobile, toggle collapse — see onClick above).
-                      // We don't intercept Tab/Shift+Tab so focus order
+                      // Native button semantics: Space + Enter run the same action
+                      // as click. We don't intercept Tab/Shift+Tab so focus order
                       // stays natural (header → collapse arrow → cards).
                       if (e.target !== e.currentTarget) return
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
-                        if (isMobile) onToggleGroupCollapse(sec.group.id)
-                        else onActivateGroup(sec.group.id)
+                        handleHeaderAction()
                       }
                     }}
                     // Group management (rename / delete / reorder) lives in
                     // this right-click menu — it used to be reachable from the
                     // group pills too, but the pills are gone (creating a group
-                    // is the "New" menu; activating is this header).
+                    // is the "New" menu; opening a group is this header).
                     onContextMenu={(e) => {
                       e.preventDefault()
                       setGroupMenuTarget(sec.group.id)
                       setGroupMenuPos({ x: e.clientX, y: e.clientY })
                     }}
                   >
-                    <button
-                      className="group-collapse-arrow"
-                      onClick={(e) => { e.stopPropagation(); onToggleGroupCollapse(sec.group.id) }}
-                      onKeyDown={(e) => {
-                        // Stop Enter/Space from bubbling to the parent
-                        // header (which would re-activate the group). The
-                        // arrow toggles collapse only.
-                        if (e.key === 'Enter' || e.key === ' ') e.stopPropagation()
-                      }}
-                      title={
-                        collapsed
-                          ? t('group.expand', { name: sec.group.name })
-                          : t('group.collapse', { name: sec.group.name })
-                      }
-                      aria-expanded={!collapsed}
-                      aria-controls={groupBodyId}
-                      aria-label={
-                        collapsed
-                          ? t('group.expand', { name: sec.group.name })
-                          : t('group.collapse', { name: sec.group.name })
-                      }
-                    >
-                      {collapsed ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
-                    </button>
+                    {isEmpty ? (
+                      // No body to collapse — a muted plus marks the header as
+                      // "create a session in this group" while keeping the
+                      // same 16px slot so names stay aligned across groups.
+                      <span className="group-collapse-arrow" aria-hidden>
+                        <IconPlus size={12} />
+                      </span>
+                    ) : (
+                      <button
+                        className="group-collapse-arrow"
+                        onClick={(e) => { e.stopPropagation(); onToggleGroupCollapse(sec.group.id) }}
+                        onKeyDown={(e) => {
+                          // Stop Enter/Space from bubbling to the parent
+                          // header (which would re-activate the group). The
+                          // arrow toggles collapse only.
+                          if (e.key === 'Enter' || e.key === ' ') e.stopPropagation()
+                        }}
+                        title={
+                          collapsed
+                            ? t('group.expand', { name: sec.group.name })
+                            : t('group.collapse', { name: sec.group.name })
+                        }
+                        aria-expanded={!collapsed}
+                        aria-controls={groupBodyId}
+                        aria-label={
+                          collapsed
+                            ? t('group.expand', { name: sec.group.name })
+                            : t('group.collapse', { name: sec.group.name })
+                        }
+                      >
+                        {collapsed ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
+                      </button>
+                    )}
                     <span className="group-header-name">{sec.group.name}</span>
                     <span className="group-header-count">{sec.sessions.length}</span>
                     {collapsed && groupPending > 0 && (

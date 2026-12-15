@@ -137,6 +137,7 @@ npm i -g claude-react-web && claude-react-web
 
 - 点 `+ New → New group…` 输入名字回车即可建组；右键分组标题可用 `New session in this group…`（打开创建对话框并预选该分组；满组时置灰）、`Move up` / `Move down`、`Rename group…` / `Delete group`（**删组不会删会话**）。
 - 会话右键 → `Move to group ▸ <分组名>` 把会话挪进分组。
+- 点击非空分组的标题会打开该分组上次显示的会话（没有记录则取组内第一个）；空分组点击标题会打开已预选该分组的新建会话对话框。
 - 分组标题可拖动排序；折叠状态会被记住。
 
 ### 2.3 搜索会话内的消息
@@ -579,7 +580,7 @@ claude-react-web --host 0.0.0.0
 | `Alt+N` | 新建会话 |
 | `Alt+W` | 关闭当前面板 |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | 聚焦第 1/2/3 个面板 |
-| `Alt+1` … `Alt+9` | 激活第 N 个分组 |
+| `Alt+1` … `Alt+9` | 打开第 N 个分组 |
 | `Alt+Shift+↑` / `Alt+Shift+↓` | 上移/下移当前分组 |
 | `Shift+Tab` | 循环切换权限模式 |
 | `Alt+B` | 把本轮任务扔到后台 |

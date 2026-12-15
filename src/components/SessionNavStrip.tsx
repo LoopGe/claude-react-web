@@ -6,8 +6,9 @@
 //
 // A compact sibling of the sidebar's navigation: every session in sidebar
 // order as a horizontally-scrollable tab row. Groups render as a clickable
-// name chip (activates the group's panel view) followed by their member
-// tabs; ungrouped sessions render as plain tabs. Clicking a tab routes
+// name chip (opens the group's last-shown member; an empty group's chip
+// opens the new-session dialog pre-targeted at it via App) followed by their
+// member tabs; ungrouped sessions render as plain tabs. Clicking a tab routes
 // through the same handler as a sidebar card click (open/switch + group
 // activation + auto-resume + unread clear) — App owns that handler, this
 // component is purely presentational.
@@ -515,6 +516,7 @@ export const SessionNavStrip = memo(function SessionNavStrip({
         <SortableContext items={plan.chipItems} strategy={horizontalListSortingStrategy}>
           {sections.map((sec, i) => {
             const sp = plan.sections[i]
+            const empty = sec.kind === 'group' && sec.sessions.length === 0
             return sec.kind === 'group' ? (
               <div key={`g-${sec.group.id}`} className="session-nav-section">
                 {/* sp.chip is always defined in a group section (the plan
@@ -539,11 +541,15 @@ export const SessionNavStrip = memo(function SessionNavStrip({
                 >
                   {({ isDragging, setActivatorNodeRef, listeners }) => (
                     <HoverHint
-                      label={t('strip.activate', {
-                        name: sec.group.name,
-                        count: sec.sessions.length,
-                        sessions: t.plural('group.sessionsSuffix', sec.sessions.length),
-                      })}
+                      label={
+                        empty
+                          ? t('group.hover.newSession', { name: sec.group.name })
+                          : t('strip.activate', {
+                              name: sec.group.name,
+                              count: sec.sessions.length,
+                              sessions: t.plural('group.sessionsSuffix', sec.sessions.length),
+                            })
+                      }
                       side="bottom"
                       align="start"
                     >
@@ -552,7 +558,8 @@ export const SessionNavStrip = memo(function SessionNavStrip({
                         ref={setActivatorNodeRef}
                         {...listeners}
                         className={`session-nav-chip${activeGroupId === sec.group.id ? ' active' : ''}${isDragging ? ' dragging' : ''}`}
-                        aria-pressed={activeGroupId === sec.group.id}
+                        aria-label={empty ? t('group.newSession', { name: sec.group.name }) : undefined}
+                        aria-pressed={empty ? undefined : activeGroupId === sec.group.id}
                         onClick={() => onActivateGroup(sec.group.id)}
                         onContextMenu={
                           onGroupContextMenu
