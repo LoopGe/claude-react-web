@@ -50,8 +50,6 @@ function defaultGet(url: string): Promise<unknown> {
     return Promise.resolve({ sourceDir: '/tmp/.claude-react-web', exists: false, credentials: null, mcp: [] })
   if (url === '/profiles') return Promise.resolve({ profiles: [], activeProfileId: 'default' })
   if (url === '/mcp-config/claude-import') return Promise.resolve({ servers: [] })
-  if (url === '/config/claude-defaults')
-    return Promise.resolve({ hasKey: true, settingsPath: '/tmp/settings.json' })
   if (url === '/daemon/status')
     return Promise.resolve({
       supported: false,
@@ -118,7 +116,8 @@ describe('SetupPage — desktop wizard (no Autostart step)', () => {
           exists: true,
           credentials: {
             available: true, hasToken: true, profileName: 'Work',
-            authTokenMasked: '****1234', baseUrl: 'https://api.example.com', modelCount: 1,
+            authTokenMasked: '****1234', baseUrl: 'https://api.example.com',
+            protocol: 'anthropic' as const, modelCount: 1,
           },
           mcp: [],
         })
@@ -161,7 +160,8 @@ describe('SetupPage — desktop wizard (no Autostart step)', () => {
           exists: true,
           credentials: {
             available: true, hasToken: true, profileName: 'Work',
-            authTokenMasked: '****1234', baseUrl: 'https://api.example.com', modelCount: 1,
+            authTokenMasked: '****1234', baseUrl: 'https://api.example.com',
+            protocol: 'anthropic' as const, modelCount: 1,
           },
           mcp: [],
         })

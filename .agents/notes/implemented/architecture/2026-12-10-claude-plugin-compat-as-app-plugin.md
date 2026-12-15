@@ -92,9 +92,9 @@ The remaining Claude CLI compatibility is deliberately confined to one seam
 (`server/claude-config-dir.ts` + `server/compat/claude-compat.ts`) and its
 call sites:
 
-- setup prefill (`/config/claude-defaults`) and MCP import
-  (`/mcp-config/claude-import`) — both need a host-side setup-importer API that
-  does not exist yet;
+- MCP import (`/mcp-config/claude-import`) — needs a host-side setup-importer
+  API that does not exist yet (the former setup prefill endpoint
+  `/config/claude-defaults` was removed);
 - the user skills root (`~/.claude/skills`) — changing it would move existing
   users' skills;
 - custom `.claude/commands` discovery — moving it to a contribution source would

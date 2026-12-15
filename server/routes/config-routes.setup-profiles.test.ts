@@ -21,6 +21,7 @@ import { join } from 'node:path'
 import { Hono } from 'hono'
 import { buildConfigRouter } from './config-routes.js'
 import { createErrorHandler } from '../errors.js'
+import { DEFAULT_ANTHROPIC_MODELS } from '../../shared/profile.js'
 import { clearCredentials, config, loadConfig } from '../config.js'
 import { rmRf, tempDir } from '../__test-utils__/index.js'
 import type { SessionManager } from '../session-manager.js'
@@ -64,7 +65,7 @@ const readConfig = (dir: string) =>
     baseUrl?: string
     authToken?: string
     activeProfileId?: string
-    profiles: { id: string; authToken: string; baseUrl?: string; modelList?: string[] }[]
+    profiles: { id: string; authToken: string; baseUrl?: string; protocol?: string; modelList?: string[] }[]
   }
 
 const sm = {} as unknown as SessionManager
@@ -583,6 +584,89 @@ describe('POST /config/setup — write hygiene', () => {
       ]
       expect(readConfig(dir).profiles[0].modelList).toEqual(defaults)
       expect(config.modelList).toEqual(defaults)
+    } finally {
+      rmRf(dir)
+    }
+  })
+})
+
+describe('POST /config/setup — wire protocol', () => {
+  it('writes the chosen protocol and swaps the Anthropic scaffold list for the OpenAI one', async () => {
+    const dir = tempDir('setup-protocol-openai')
+    try {
+      const cfg = twoProfiles(false)
+      cfg.profiles[0].modelList = [...DEFAULT_ANTHROPIC_MODELS]
+      writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg))
+      await loadConfig(dir)
+
+      const res = await setup(sm, dir, { protocol: 'openai-chat', authToken: 'sk-openai' })
+      expect(res.status).toBe(200)
+      const written = readConfig(dir)
+      expect(written.profiles[0].protocol).toBe('openai-chat')
+      expect(written.profiles[0].modelList).toEqual(['gpt-4o', 'gpt-4o-mini'])
+    } finally {
+      rmRf(dir)
+    }
+  })
+
+  it('leaves an edited (non-scaffold) model list alone on an openai-chat switch', async () => {
+    const dir = tempDir('setup-protocol-edited-models')
+    try {
+      writeFileSync(join(dir, 'config.json'), JSON.stringify(twoProfiles(false)))
+      await loadConfig(dir)
+
+      const res = await setup(sm, dir, { protocol: 'openai-chat', authToken: 'sk-openai' })
+      expect(res.status).toBe(200)
+      expect(readConfig(dir).profiles[0].modelList).toEqual(['anthropic/claude-sonnet-4-20250514'])
+    } finally {
+      rmRf(dir)
+    }
+  })
+
+  it('resets the base URL to the new protocol default on a switch unless one is sent', async () => {
+    const dir = tempDir('setup-protocol-base-url')
+    try {
+      writeFileSync(join(dir, 'config.json'), JSON.stringify(twoProfiles(false)))
+      await loadConfig(dir)
+
+      await setup(sm, dir, { protocol: 'openai-chat', authToken: 'sk-openai' })
+      expect(readConfig(dir).profiles[0].baseUrl).toBe('https://api.openai.com/v1')
+
+      await setup(sm, dir, { protocol: 'anthropic', authToken: 'sk-openai' })
+      expect(readConfig(dir).profiles[0].baseUrl).toBe('https://api.anthropic.com')
+
+      await setup(sm, dir, { protocol: 'openai-chat', authToken: 'sk-openai', baseUrl: 'https://gw.example/v1' })
+      expect(readConfig(dir).profiles[0].baseUrl).toBe('https://gw.example/v1')
+    } finally {
+      rmRf(dir)
+    }
+  })
+
+  it('keeps an explicitly-sent model list on an openai-chat profile', async () => {
+    const dir = tempDir('setup-protocol-explicit-models')
+    try {
+      writeFileSync(join(dir, 'config.json'), JSON.stringify(twoProfiles(false)))
+      await loadConfig(dir)
+
+      const res = await setup(sm, dir, {
+        protocol: 'openai-chat', authToken: 'sk-openai', modelList: ['vendor/custom-model'],
+      })
+      expect(res.status).toBe(200)
+      const written = readConfig(dir)
+      expect(written.profiles[0].protocol).toBe('openai-chat')
+      expect(written.profiles[0].modelList).toEqual(['vendor/custom-model'])
+    } finally {
+      rmRf(dir)
+    }
+  })
+
+  it('refuses an unknown protocol', async () => {
+    const dir = tempDir('setup-protocol-invalid')
+    try {
+      writeFileSync(join(dir, 'config.json'), JSON.stringify(twoProfiles(false)))
+      await loadConfig(dir)
+      const res = await setup(sm, dir, { protocol: 'grpc', authToken: 'sk-x' })
+      expect(res.status).toBe(400)
     } finally {
       rmRf(dir)
     }

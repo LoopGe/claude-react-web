@@ -456,4 +456,14 @@ describe('profile protocol coercion', () => {
     expect(entry.profile.protocol).toBeUndefined()
     expect(logWarn).toHaveBeenCalledWith(expect.stringContaining('dropping invalid profile protocol'))
   })
+
+  it('falls back to the protocol scaffold list when modelList is missing or blank', () => {
+    const [openai] = coerceProfileEntries([profile({ protocol: 'openai-chat', modelList: [] })], FALLBACK)
+    expect(openai.profile.modelList).toEqual(['gpt-4o', 'gpt-4o-mini'])
+    expect(openai.profile.baseUrl).toBe('https://api.openai.com/v1')
+    const [anthropic] = coerceProfileEntries([profile({ modelList: [] })], FALLBACK)
+    expect(anthropic.profile.modelList).toEqual([...FALLBACK.modelList])
+    const [withoutUrl] = coerceProfileEntries([profile({ protocol: 'openai-chat', baseUrl: undefined })], FALLBACK)
+    expect(withoutUrl.profile.baseUrl).toBe('https://api.openai.com/v1')
+  })
 })

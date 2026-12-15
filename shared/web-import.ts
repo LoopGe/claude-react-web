@@ -4,6 +4,8 @@
 // commit 模型只由服务端在导入时读取，界面不展示，所以不上线；MCP 只带
 // 行上要显示的几个键（值 / 密钥永不出现）。
 
+import type { ProviderProtocol } from './profile.js'
+
 export interface WebImportCredentialsView {
   /** 源 active profile 里**至少有一个**可写字段（token / baseUrl / 模型列表 /
    *  模型分组 / recap / commit 模型）。false ⇒ 这一行导不进任何东西：客户端
@@ -16,6 +18,9 @@ export interface WebImportCredentialsView {
   /** maskToken() 的结果；源没有 token 时省略。 */
   authTokenMasked?: string
   baseUrl: string
+  /** 源 profile 的接口协议（解析值）：导入时与凭证一起写入目标 profile，
+   *  界面在元信息行展示。 */
+  protocol: ProviderProtocol
   /** 源里确实有可用模型列表时的条数；源没有（或整条活不过 coercion）时省略——
    *  那时的 modelList 是 fallback，条数不是用户的，显示出来就是谎报。 */
   modelCount?: number

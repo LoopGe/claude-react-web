@@ -16,7 +16,6 @@ export const en = {
   'welcome.title': 'Welcome to Claude Web',
 
   'shared.retry': 'Retry',
-  'shared.cliSettingsFile': 'the CLI settings file',
   'status.importing': 'Importing…',
   'status.imported': 'Imported',
   'status.exists': 'Already exists',
@@ -31,7 +30,7 @@ export const en = {
   'progress.state.locked': 'locked',
   'wizard.optional': '(optional)',
 
-  'step.subtitle.1': 'Configure your Anthropic API credentials to get started.',
+  'step.subtitle.1': 'Configure your API credentials to get started.',
   'step.subtitle.2': 'Pick the models you want available in new sessions.',
   'step.subtitle.3': 'Import MCP servers from your Claude CLI config.',
   'step.subtitle.4': 'Decide how you want to be notified when a turn completes.',
@@ -40,28 +39,26 @@ export const en = {
   'step.subtitle.7': "You're ready — let's open your first session.",
 
   // ── Step 1: token + base URL ──
+  'protocol.label': 'Protocol',
+  'protocol.hint': 'The wire protocol this endpoint speaks. Choose OpenAI Chat Completions for OpenAI or compatible gateways.',
   'token.label': 'Auth Token',
   'token.hintPrefix': 'Your Anthropic API key. You can find it at',
+  'token.hintPrefixOpenai': 'Your OpenAI API key. You can find it at',
   'token.show': 'Show',
   'token.hide': 'Hide',
   'token.showHint': 'Show token',
   'token.hideHint': 'Hide token',
-  'token.prefilledPrefix': 'Pre-filled from',
-  'token.prefilledSuffix': '. Edit to override.',
-  'token.alreadyPrefix': 'Key already configured from',
-  'token.alreadySuffix': '. Enter a new one to override.',
   'token.required': 'Auth token is required',
   'token.requiredFix': 'Auth token is required — clear-and-retry: click step 1.',
 
   'baseUrl.label': 'Base URL',
   'baseUrl.hint': 'Override the API endpoint if using a proxy or relay.',
+  'baseUrl.hintOpenai': 'API root of the OpenAI-compatible endpoint, e.g. https://api.openai.com/v1 (/v1 is appended when missing).',
 
   // ── Step 2: models ──
   // The editor's own vocabulary (label / hint / add / recap / commit / default
   // option …) lives in `common` — the profiles tab shows the same controls.
-  // Only the wizard-specific prefill sentence stays here.
-  'models.prefilledPrefix': 'Pre-filled from',
-  'models.prefilledSuffix': '(ANTHROPIC_DEFAULT_*_MODEL). Edit to override.',
+  // Only the wizard-specific sentence stays here.
   'models.laterHint': 'You can edit the model list later from the global settings panel.',
 
   'errors.saveFailed': 'Failed to save config',

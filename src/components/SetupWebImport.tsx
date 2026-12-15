@@ -19,6 +19,7 @@ import { api } from '../hooks/useApi'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { IconCheck } from './icons/ToolIcons'
 import { useT } from '../i18n/useT'
+import { SETUP_PROTOCOL_COPY } from './setup-copy'
 import type { WebImportEnumeration, WebImportMcpView, WebImportResult } from '../../shared/web-import'
 
 type RowStatus = 'idle' | 'importing' | 'imported' | 'exists' | 'failed'
@@ -389,6 +390,7 @@ export function SetupWebImport({ onContinue, onConfigured }: Props) {
                       <code className="setup-code u-fs-sm u-break-anywhere">{data.credentials.profileName}</code>
                       <span className="setup-hint u-fs-xs u-break-anywhere">
                         {t('credentials.meta')}
+                        {' · '}{SETUP_PROTOCOL_COPY[data.credentials.protocol].label}
                         {data.credentials.authTokenMasked ? ` · ${data.credentials.authTokenMasked}` : ''}
                         {/* 源里没有可用列表时服务端就不报条数（那时的列表是
                             fallback），这里跟着不显示——报默认值条数是谎报。 */}

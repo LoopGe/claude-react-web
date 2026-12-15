@@ -2,9 +2,6 @@
 
 import { Hono } from 'hono'
 import { serverDefaultCwd } from '../default-cwd.js'
-import { readFile } from 'node:fs/promises'
-import { join as joinPath } from 'node:path'
-import { claudeConfigDir } from '../claude-config-dir.js'
 import { SessionManager } from '../session-manager.js'
 import { HttpError } from '../errors.js'
 import { createLogger } from '../log.js'
@@ -17,7 +14,7 @@ import {
   enableFileLogging, disableFileLogging, isFileLoggingEnabled, getLogFilePath,
 } from '../log.js'
 import { coerceProfileEntries, maskToken, normalizeModelList, profileFromLegacyFields, resolveActiveProfile, type LegacyProfileFields } from '../profiles.js'
-import { isProviderProtocol, profileProtocol } from '../../shared/profile.js'
+import { defaultBaseUrlForProtocol, defaultModelsForProtocol, isProviderProtocol, profileProtocol, type ProviderProtocol } from '../../shared/profile.js'
 
 export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono {
   const app = new Hono()
@@ -33,7 +30,12 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
       modelList?: string[]
       recapModel?: string
       updateCheckRegistry?: string
+      protocol?: unknown
     }>(c.req)
+    if (body.protocol !== undefined && !isProviderProtocol(body.protocol)) {
+      throw new HttpError(400, 'protocol must be "anthropic" or "openai-chat"')
+    }
+    const nextProtocol = body.protocol as ProviderProtocol | undefined
     // An unreadable config.json is handled by readConfigForWrite inside
     // queueConfigWrite (server/config.ts), which backs the original up rather
     // than letting this write discard it. Deliberately NOT reimplemented here —
@@ -128,8 +130,17 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
         // problem where the real one is a blank token.
         throw new HttpError(400, 'authToken is required')
       }
+      const prevProtocol = profileProtocol(active)
       if (typeof body.baseUrl === 'string' && body.baseUrl.trim()) {
         prof.baseUrl = body.baseUrl.trim().replace(/\/+$/, '')
+      } else if (nextProtocol !== undefined && nextProtocol !== prevProtocol) {
+        // A protocol switch without an explicit Base URL resets the endpoint to
+        // the new dialect's default root instead of keeping the old dialect's
+        // URL on the profile.
+        prof.baseUrl = defaultBaseUrlForProtocol(nextProtocol)
+      }
+      if (nextProtocol !== undefined) {
+        prof.protocol = nextProtocol
       }
       // Only an explicitly-sent, usable list replaces the stored one — absent and
       // all-blank both mean "leave it alone". normalizeModelList filters before
@@ -137,7 +148,20 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
       // reader treats as absent and replaces with the hardcoded DEFAULTS ids,
       // unroutable on a third-party gateway).
       const nextModelList = normalizeModelList(body.modelList, [])
-      if (nextModelList.length > 0) prof.modelList = nextModelList
+      if (nextModelList.length > 0) {
+        prof.modelList = nextModelList
+      } else if (nextProtocol !== undefined && nextProtocol !== prevProtocol) {
+        // The stored list still belongs to the PREVIOUS protocol: swap it only
+        // when it is that protocol's untouched scaffold (empty counts); an
+        // edited list is the user's and stays.
+        const stored = normalizeModelList(prof.modelList, [])
+        const prevScaffold = defaultModelsForProtocol(prevProtocol)
+        const isPrevScaffold = stored.length === 0 || (
+          stored.length === prevScaffold.length
+          && prevScaffold.every((model, index) => stored[index] === model)
+        )
+        if (isPrevScaffold) prof.modelList = [...defaultModelsForProtocol(nextProtocol)]
+      }
       // Stored as '' rather than dropped: '' is the explicit "unset — use
       // the session's own model" value. (A deleted key would resurrect the
       // DEFAULTS value if that ever became a real model id again.)
@@ -193,51 +217,6 @@ export function buildConfigRouter(sm: SessionManager, configDir?: string): Hono 
       ? await testConnection(token, baseUrl, { protocol: body.protocol })
       : await testConnection(token, baseUrl)
     return c.json(result.body, result.status)
-  })
-
-  // Read defaults from <claude config dir>/settings.json so the setup page can
-  // pre-fill the token, base URL, and model list fields. Resolved through
-  // claudeConfigDir() so it follows $CLAUDE_CONFIG_DIR like the CLI does.
-  app.get('/config/claude-defaults', async (c) => {
-    const settingsPath = joinPath(claudeConfigDir(), 'settings.json')
-    try {
-      const raw = JSON.parse(await readFile(settingsPath, 'utf8'))
-      const env = raw?.env ?? {}
-      const key = typeof env.ANTHROPIC_API_KEY === 'string' ? env.ANTHROPIC_API_KEY : undefined
-
-      // Claude Code stores concrete model ids under env.ANTHROPIC_DEFAULT_*_MODEL
-      // and names the active one via the top-level `model` alias (opus/sonnet/
-      // haiku). Surface those ids as the setup model list, ordered so the
-      // alias name by `model` lands first (? becomes the session default).
-      const aliasEnvVar: Record<string, unknown> = {
-        opus: env.ANTHROPIC_DEFAULT_OPUS_MODEL,
-        sonnet: env.ANTHROPIC_DEFAULT_SONNET_MODEL,
-        haiku: env.ANTHROPIC_DEFAULT_HAIKU_MODEL,
-      }
-      const baseOrder = ['opus', 'sonnet', 'haiku']
-      const topAlias = typeof raw.model === 'string' ? raw.model.toLowerCase() : undefined
-      const order = topAlias && baseOrder.includes(topAlias)
-        ? [topAlias, ...baseOrder.filter((a) => a !== topAlias)]
-        : baseOrder
-      const modelList = order
-        .map((a) => aliasEnvVar[a])
-        .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
-        .map((m) => m.trim())
-
-      return c.json({
-        hasKey: !!key,
-        keySuffix: key ? key.slice(-4) : undefined,
-        baseUrl: typeof env.ANTHROPIC_BASE_URL === 'string' ? env.ANTHROPIC_BASE_URL : undefined,
-        modelList: modelList.length > 0 ? modelList : undefined,
-        // The setup page names this file in its "pre-filled from …" hint. Ship
-        // the path we actually read so the hint stays true when the CLI's
-        // config dir has been relocated with CLAUDE_CONFIG_DIR.
-        settingsPath,
-      })
-    } catch {
-      log.debug('claude-defaults: settings.json not found or unreadable')
-      return c.json({})
-    }
   })
 
   // Full config — returns every field the UI needs for the settings modal.

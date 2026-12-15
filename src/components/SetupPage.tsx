@@ -12,15 +12,13 @@ import { IconBell, IconBellOff, IconX, IconCheck } from './icons/ToolIcons'
 import { Switch } from './Switch'
 import { useT } from '../i18n/useT'
 import {
-  ANTHROPIC_API_URL,
-  ANTHROPIC_CONSOLE_HOST,
-  ANTHROPIC_CONSOLE_URL,
-  ANTHROPIC_TOKEN_PLACEHOLDER,
   KEY_ALT,
   KEY_N,
   LATEST_DIST_TAG,
   NPM_REGISTRY_URL,
+  SETUP_PROTOCOL_COPY,
 } from './setup-copy'
+import { PROVIDER_PROTOCOLS, defaultModelsForProtocol, isProviderProtocol, type ProviderProtocol } from '../../shared/profile'
 import {
   FIRST_STEP,
   LAST_STEP,
@@ -68,14 +66,6 @@ interface Props {
   onConfigured: (opts: { openNewSession: boolean }) => void | Promise<void>
 }
 
-/** Same defaults as server/config.ts so the setup page doesn't need an
- *  extra round-trip just to show the scaffold values. */
-const DEFAULT_MODELS = [
-  'anthropic/claude-sonnet-4-20250514',
-  'claude-opus-4-20250514',
-  'claude-haiku-3-5-20241022',
-]
-
 /** A native MCP server discovered in the Claude CLI's global config, as
  *  returned by GET /api/mcp-config/claude-import. Secrets are already masked by
  *  the server; `importErrors` carries allowlist/schema violations that would
@@ -103,19 +93,29 @@ export function SetupPage({ onConfigured }: Props) {
   const [stepDirection, setStepDirection] = useState<'forward' | 'back'>('forward')
 
   // ── Step 1: Auth Token + Base URL ──
+  /** Interface the endpoint speaks. Anthropic is the default; an active
+   *  profile's saved protocol (or a user pick) overrides it. */
+  const [protocol, setProtocol] = useState<ProviderProtocol>('anthropic')
+  const protocolTouchedRef = useRef(false)
   const [authToken, setAuthToken] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
-  const [tokenPrefilled, setTokenPrefilled] = useState(false)
-  const [baseUrlPrefilled, setBaseUrlPrefilled] = useState(false)
-  /** Path the server actually read for the pre-fill, so the hint below names
-   *  the real file even when the CLI's config dir has been relocated. Falls
-   *  back to the bare filename when the server didn't report one. */
-  const [settingsPath, setSettingsPath] = useState<string | undefined>(undefined)
+  /** Where the base URL came from: 'pristine' (empty), 'auto' (prefilled from
+   *  the active profile; cleared/replaced on protocol switch) or 'user'
+   *  (typed; never overwritten). */
+  const [baseUrlOrigin, setBaseUrlOrigin] = useState<'pristine' | 'auto' | 'user'>('pristine')
+  /** Active profile fields used as the initial protocol (and its endpoint /
+   *  model list, applied while the selected protocol matches it). */
+  const [profileDefaults, setProfileDefaults] = useState<{
+    protocol?: ProviderProtocol
+    baseUrl?: string
+    modelList?: string[]
+  } | null>(null)
   const [showToken, setShowToken] = useState(false)
   const tokenInputRef = useRef<HTMLInputElement>(null)
 
   // ── Step 2: Model configuration ──
-  const [modelList, setModelList] = useState<string[]>(DEFAULT_MODELS.slice())
+  const [modelList, setModelList] = useState<string[]>(() => [...defaultModelsForProtocol('anthropic')])
+  const [modelsUserEdited, setModelsUserEdited] = useState(false)
   const [newModel, setNewModel] = useState('')
   const [recapModel, setRecapModel] = useState('')
   // A value is sent only when the user actually touched this select: its
@@ -123,7 +123,6 @@ export function SetupPage({ onConfigured }: Props) {
   // select must not wipe a Recap Model configured in Settings → Profiles.
   const [recapModelTouched, setRecapModelTouched] = useState(false)
   const [duplicateMsg, setDuplicateMsg] = useState<string | null>(null)
-  const [modelsPrefilled, setModelsPrefilled] = useState(false)
 
   // ── Step 3: Notifications ──
   const notifications = useNotifications()
@@ -330,55 +329,58 @@ export function SetupPage({ onConfigured }: Props) {
   // without writing config.json a second time.
   const [setupCompleted, setSetupCompleted] = useState(false)
 
-  // Pre-fill from the CLI's settings.json if available.
-  useEffect(() => {
-    void api
-      .get<{
-        hasKey?: boolean
-        keySuffix?: string
-        baseUrl?: string
-        modelList?: string[]
-        settingsPath?: string
-      }>('/config/claude-defaults')
-      .then((r) => {
-        if (r.settingsPath) setSettingsPath(r.settingsPath)
-        if (r.hasKey) {
-          // Show a visual indicator but don't expose the full key.
-          // The masked value is never submitted — the server keeps the existing key.
-          setAuthToken('')
-          setTokenPrefilled(true)
-        }
-        if (r.baseUrl) {
-          setBaseUrl(r.baseUrl)
-          setBaseUrlPrefilled(true)
-        }
-        if (Array.isArray(r.modelList) && r.modelList.length > 0) {
-          setModelList(r.modelList)
-          setModelsPrefilled(true)
-        }
-      })
-      .catch(() => {})
-  }, [])
-
   // Prefill the recap select from the ACTIVE profile's stored value. Without
   // this the select would render "(default)" while a concrete model is still
   // stored, so the wizard would both misreport the setting and leave the user
   // no way to clear it (the already-selected "(default)" option cannot fire
   // onChange). The touched flag then means "the user changed this" rather than
-  // "we guessed".
+  // "we guessed". The active profile's protocol is also the wizard's starting
+  // protocol (its saved endpoint/model list prefills while the protocol matches).
   useEffect(() => {
     void api
       .get<{
-        profiles?: Array<{ id: string; recapModel?: string }>
+        profiles?: Array<{ id: string; recapModel?: string; protocol?: unknown; baseUrl?: string; modelList?: string[] }>
         activeProfileId?: string
       }>('/profiles')
       .then((r) => {
         const active = r.profiles?.find((p) => p.id === r.activeProfileId) ?? r.profiles?.[0]
         if (!active) return
         if (typeof active.recapModel === 'string') setRecapModel(active.recapModel)
+        const activeProtocol = isProviderProtocol(active.protocol) ? active.protocol : undefined
+        setProfileDefaults({
+          ...(activeProtocol ? { protocol: activeProtocol } : {}),
+          ...(typeof active.baseUrl === 'string' && active.baseUrl ? { baseUrl: active.baseUrl } : {}),
+          ...(Array.isArray(active.modelList) && active.modelList.length > 0 ? { modelList: active.modelList } : {}),
+        })
+        if (activeProtocol !== undefined && !protocolTouchedRef.current) setProtocol(activeProtocol)
       })
       .catch(() => {})
   }, [])
+
+  // Reconcile the protocol-dependent prefill: while the selected protocol
+  // matches the active profile's, its saved endpoint/model list prefills the
+  // form; otherwise the protocol's scaffold model list seeds Step 2. Fields
+  // the user has edited are never overwritten.
+  /* eslint-disable react-hooks/set-state-in-effect -- protocol-switch prefill reconciliation: async profile prefills and the per-protocol scaffold list cannot be derived in render */
+  useEffect(() => {
+    const fromActiveProfile = profileDefaults?.protocol === protocol ? profileDefaults : null
+    if (baseUrlOrigin !== 'user') {
+      if (fromActiveProfile?.baseUrl) {
+        setBaseUrl(fromActiveProfile.baseUrl)
+        setBaseUrlOrigin('auto')
+      } else if (baseUrlOrigin === 'auto') {
+        setBaseUrl('')
+        setBaseUrlOrigin('pristine')
+      }
+    }
+    if (!modelsUserEdited) {
+      const prefilledModels = fromActiveProfile?.modelList && fromActiveProfile.modelList.length > 0
+        ? fromActiveProfile.modelList
+        : undefined
+      setModelList(prefilledModels ? [...prefilledModels] : [...defaultModelsForProtocol(protocol)])
+    }
+  }, [protocol, profileDefaults, baseUrlOrigin, modelsUserEdited])
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   // Single timer slot for the transient duplicateMsg banner. Both
   // addModel and removeModel funnel through `flashDuplicateMsg` so:
@@ -417,12 +419,12 @@ export function SetupPage({ onConfigured }: Props) {
     setModelList([...modelList, m])
     setNewModel('')
     setDuplicateMsg(null)
-    setModelsPrefilled(false)
+    setModelsUserEdited(true)
   }
 
   const removeModel = (model: string) => {
     setModelList(modelList.filter((m) => m !== model))
-    setModelsPrefilled(false)
+    setModelsUserEdited(true)
     // Reset bound selects + show a transient hint so the user knows the
     // dependent selection dropped to (default) — i.e. the session's own
     // model is used from now on. Without the notice, a user removing their
@@ -448,9 +450,7 @@ export function SetupPage({ onConfigured }: Props) {
    *  paths land here. `openNewSession` is forwarded to the parent. */
   const finalize = useCallback(
     async (openNewSession: boolean) => {
-      // Allow proceeding if either the user entered a new token or the
-      // server already has one (tokenPrefilled from the CLI's settings.json).
-      if (!authToken.trim() && !tokenPrefilled) {
+      if (!authToken.trim()) {
         setError(t('token.requiredFix'))
         return
       }
@@ -463,6 +463,7 @@ export function SetupPage({ onConfigured }: Props) {
         // file again. setupCompleted gates that.
         if (!setupCompleted) {
           const res = await api.post<{ ok: boolean; configured: boolean }>('/config/setup', {
+            protocol,
             authToken: authToken.trim() || undefined,
             baseUrl: baseUrl.trim() || undefined,
             modelList: modelList.length > 0 ? modelList : undefined,
@@ -548,12 +549,12 @@ export function SetupPage({ onConfigured }: Props) {
       authToken,
       baseUrl,
       modelList,
+      protocol,
       recapModel,
       recapModelTouched,
       updateRegistry,
       onConfigured,
       setupCompleted,
-      tokenPrefilled,
       daemonEnabled,
       daemonSupported,
       // Locale-dependent: the two error strings below come from `t`, so a
@@ -564,7 +565,13 @@ export function SetupPage({ onConfigured }: Props) {
   )
 
   // ── Navigation helpers ──
-  const tokenValid = authToken.trim().length > 0 || tokenPrefilled
+  const tokenValid = authToken.trim().length > 0
+  const handleProtocolChange = (next: ProviderProtocol) => {
+    protocolTouchedRef.current = true
+    setProtocol(next)
+    if (error) setError(null)
+  }
+  const protocolCopy = SETUP_PROTOCOL_COPY[protocol]
   const goNext = useCallback(() => {
     if (step === 1 && !tokenValid) {
       setError(t('token.required'))
@@ -703,6 +710,28 @@ export function SetupPage({ onConfigured }: Props) {
             {step === 1 && (
               <>
                 <div className="setup-field">
+                  <label className="setup-label" htmlFor="setup-protocol">
+                    {t('protocol.label')}
+                  </label>
+                  <p id="setup-protocol-hint" className="setup-hint">
+                    {t('protocol.hint')}
+                  </p>
+                  <select
+                    id="setup-protocol"
+                    className="input"
+                    value={protocol}
+                    onChange={(e) => handleProtocolChange(e.target.value as ProviderProtocol)}
+                    aria-describedby="setup-protocol-hint"
+                  >
+                    {PROVIDER_PROTOCOLS.map((p) => (
+                      <option key={p} value={p}>
+                        {SETUP_PROTOCOL_COPY[p].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="setup-field">
                   <label className="setup-label" htmlFor="auth-token">
                     {t('token.label')}{' '}
                     <span className="setup-required" aria-hidden="true">
@@ -710,14 +739,14 @@ export function SetupPage({ onConfigured }: Props) {
                     </span>
                   </label>
                   <p id="auth-token-hint" className="setup-hint">
-                    {t('token.hintPrefix')}{' '}
+                    {t(protocolCopy.tokenHintKey)}{' '}
                     <a
-                      href={ANTHROPIC_CONSOLE_URL}
+                      href={protocolCopy.consoleUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="setup-link"
                     >
-                      {ANTHROPIC_CONSOLE_HOST}
+                      {protocolCopy.consoleHost}
                     </a>
                   </p>
                   <div className="setup-token-row">
@@ -728,10 +757,9 @@ export function SetupPage({ onConfigured }: Props) {
                       value={authToken}
                       onChange={(e) => {
                         setAuthToken(e.target.value)
-                        setTokenPrefilled(false)
                         if (error) setError(null)
                       }}
-                      placeholder={ANTHROPIC_TOKEN_PLACEHOLDER}
+                      placeholder={protocolCopy.tokenPlaceholder}
                       className="setup-input"
                       autoFocus
                       aria-required="true"
@@ -753,23 +781,6 @@ export function SetupPage({ onConfigured }: Props) {
                       </button>
                     </HoverHint>
                   </div>
-                  {tokenPrefilled && (
-                    <p className="setup-prefilled-hint">
-                      {authToken.trim() ? (
-                        <>
-                          {t('token.prefilledPrefix')}{' '}
-                          <code className="setup-code">{settingsPath ?? t('shared.cliSettingsFile')}</code>
-                          {t('token.prefilledSuffix')}
-                        </>
-                      ) : (
-                        <>
-                          {t('token.alreadyPrefix')}{' '}
-                          <code className="setup-code">{settingsPath ?? t('shared.cliSettingsFile')}</code>
-                          {t('token.alreadySuffix')}
-                        </>
-                      )}
-                    </p>
-                  )}
                   {/* Error rendering lives in the wizard footer so it
                    *  survives back/forward navigation across steps. The
                    *  auth-token input's aria-describedby still references
@@ -782,7 +793,7 @@ export function SetupPage({ onConfigured }: Props) {
                     {t('baseUrl.label')} <span className="setup-optional">{t('wizard.optional')}</span>
                   </label>
                   <p id="base-url-hint" className="setup-hint">
-                    {t('baseUrl.hint')}
+                    {t(protocolCopy.baseUrlHintKey)}
                   </p>
                   <input
                     id="base-url"
@@ -790,13 +801,13 @@ export function SetupPage({ onConfigured }: Props) {
                     value={baseUrl}
                     onChange={(e) => {
                       setBaseUrl(e.target.value)
-                      setBaseUrlPrefilled(false)
+                      setBaseUrlOrigin('user')
                       // Editing base-url is a plausible recovery from a
                       // /config/setup failure (proxy / relay misconfig), so
                       // clear the lingering error like auth-token does.
                       if (error) setError(null)
                     }}
-                    placeholder={ANTHROPIC_API_URL}
+                    placeholder={protocolCopy.apiUrl}
                     className="setup-input"
                     aria-describedby="base-url-hint"
                     autoComplete="off"
@@ -804,13 +815,6 @@ export function SetupPage({ onConfigured }: Props) {
                     autoCorrect="off"
                     spellCheck={false}
                   />
-                  {baseUrlPrefilled && (
-                    <p className="setup-prefilled-hint">
-                      {t('token.prefilledPrefix')}{' '}
-                      <code className="setup-code">{settingsPath ?? t('shared.cliSettingsFile')}</code>
-                      {t('token.prefilledSuffix')}
-                    </p>
-                  )}
                 </div>
               </>
             )}
@@ -820,13 +824,6 @@ export function SetupPage({ onConfigured }: Props) {
                 <div className="setup-field">
                   <label className="setup-label">{t('models.label')}</label>
                   <p className="setup-hint">{t('models.hint')}</p>
-                  {modelsPrefilled && (
-                    <p className="setup-prefilled-hint">
-                      {t('models.prefilledPrefix')}{' '}
-                      <code className="setup-code">{settingsPath ?? t('shared.cliSettingsFile')}</code>{' '}
-                      {t('models.prefilledSuffix')}
-                    </p>
-                  )}
                   <div className="u-flex u-col u-gap-1">
                     {modelList.map((m, i) => (
                       <div key={m} className="u-flex u-gap-1-5 u-items-center">

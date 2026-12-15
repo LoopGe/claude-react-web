@@ -1058,4 +1058,35 @@ describe('profiles router: protocol field', () => {
 
     await fs.rm(dir, { recursive: true, force: true })
   })
+
+  it('creates an openai-chat profile with the OpenAI endpoint/model defaults', async () => {
+    const { promises: fs } = await import('node:fs')
+    const { join } = await import('node:path')
+    const { tmpdir } = await import('node:os')
+    const dir = await fs.mkdtemp(join(tmpdir(), 'crw-profiles-protocol-defaults-'))
+    await fs.writeFile(join(dir, 'config.json'), JSON.stringify({
+      profiles: [{
+        id: 'default', name: 'Default', authToken: 'sk-ant', baseUrl: 'https://api.anthropic.com',
+        modelList: ['m1'], recapModel: '',
+      }],
+      activeProfileId: 'default',
+    }))
+    await loadConfig(dir)
+    const app = appWith(dir)
+
+    const created = await app.request('/profiles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'OpenAI', authToken: 'sk-openai', protocol: 'openai-chat' }),
+    })
+    expect(created.status).toBe(201)
+    const createdJson = (await created.json()) as {
+      profile: { protocol: string; baseUrl: string; modelList: string[] }
+    }
+    expect(createdJson.profile.protocol).toBe('openai-chat')
+    expect(createdJson.profile.baseUrl).toBe('https://api.openai.com/v1')
+    expect(createdJson.profile.modelList).toEqual(['gpt-4o', 'gpt-4o-mini'])
+
+    await fs.rm(dir, { recursive: true, force: true })
+  })
 })

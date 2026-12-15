@@ -18,7 +18,7 @@ import {
   sameModelMaxOutputTokenMaps,
 } from '../profiles.js'
 import type { ModelCapabilityDeclaration } from '../../shared/model-capability.js'
-import { isProviderProtocol, profileProtocol, type ProviderProtocol } from '../../shared/profile.js'
+import { defaultBaseUrlForProtocol, defaultModelsForProtocol, isProviderProtocol, profileProtocol, type ProviderProtocol } from '../../shared/profile.js'
 import { isPositiveTokenCount } from '../../shared/model-facts.js'
 import { createLogger } from '../log.js'
 import type { SessionManager } from '../session-manager.js'
@@ -140,7 +140,23 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
       }
     }
     const id = 'p_' + Math.random().toString(36).slice(2, 10)
-    const modelList = normalizeModelList(body.modelList, templateSource?.modelList ?? DEFAULT_PROFILE.modelList)
+    const protocol = body.protocol !== undefined
+      ? strictProfileProtocol(body.protocol)
+      : profileProtocol(templateSource ?? DEFAULT_PROFILE)
+    // A same-protocol template's list templates over (custom ids included);
+    // a blank template (Anthropic) on an openai-chat create gets the OpenAI
+    // scaffold list — never the template's Anthropic default ids.
+    const modelList = normalizeModelList(
+      body.modelList,
+      templateSource !== undefined && profileProtocol(templateSource) === protocol
+        ? templateSource.modelList
+        : defaultModelsForProtocol(protocol),
+    )
+    // An endpoint only templates over when the template speaks the same
+    // protocol; otherwise the new profile gets its protocol's default root.
+    const baseUrlDefault = templateSource !== undefined && profileProtocol(templateSource) === protocol
+      ? templateSource.baseUrl
+      : defaultBaseUrlForProtocol(protocol)
     // Declarations are copied from the template only for ids this profile will
     // actually serve: an unreachable declaration would make the new card open
     // in the orphan state a copy is supposed to start without.
@@ -160,10 +176,8 @@ export function buildProfilesRouter(configDir?: string, sm?: SessionManager): Ho
       name,
       authToken: typeof body.authToken === 'string' ? body.authToken.trim() : '',
       baseUrl: typeof body.baseUrl === 'string' && body.baseUrl.trim()
-        ? body.baseUrl.trim().replace(/\/+$/, '') : templateSource?.baseUrl ?? DEFAULT_PROFILE.baseUrl,
-      protocol: body.protocol !== undefined
-        ? strictProfileProtocol(body.protocol)
-        : profileProtocol(templateSource ?? DEFAULT_PROFILE),
+        ? body.baseUrl.trim().replace(/\/+$/, '') : baseUrlDefault,
+      protocol,
       modelList,
       ...(capabilities ? { modelCapabilities: capabilities } : {}),
       ...(contextWindows ? { modelContextWindows: contextWindows } : {}),

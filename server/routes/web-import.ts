@@ -19,6 +19,7 @@ import { maskSecrets, validateMcpServer } from '../mcp-config.js'
 import type { McpConfigStore, StoredMcpServer } from '../mcp-config.js'
 import { readSourceCredentials, readSourceMcp, webStateDir, hasUsableProfileFields } from '../web-import.js'
 import type { WebImportCollectionResult, WebImportEnumeration, WebImportMcpView, WebImportResult } from '../../shared/web-import.js'
+import { profileProtocol } from '../../shared/profile.js'
 
 const log = createLogger('web-import')
 
@@ -125,6 +126,8 @@ export function buildWebImportRouter(deps: WebImportRouterDeps): Hono {
         profileName: cred.profileName,
         ...(cred.authToken ? { authTokenMasked: maskToken(cred.authToken) } : {}),
         baseUrl: cred.baseUrl,
+        // The dialect travels with the credential bundle (display + import).
+        protocol: cred.protocol,
         // 只在源里**确实有**可用列表时报条数：否则 cred.modelList 是 coercion 的
         // fallback（DEFAULT_PROFILE 那份），报出来的是默认值条数，不是用户的。
         ...(cred.present.modelList ? { modelCount: cred.modelList.length } : {}),
@@ -181,7 +184,10 @@ export function buildWebImportRouter(deps: WebImportRouterDeps): Hono {
    *  的目标 profile 一旦漂移，就是 SetupPage 注释里记的那个 P0 缺陷
    *  （token 写进了 profiles[0]，而读的是 active）。
    *
-   *  只写源里确实存在的字段：源没有的保留桌面版现状，不清空。
+   *  只写源里确实存在的字段：源没有的保留桌面版现状，不清空。例外是协议切换：
+   *  协议随凭证包一起写入；新版协议与目标当前协议不同、而源没有显式
+   *  baseUrl / modelList 时，用源解析后的值（新协议的默认端点 / 脚手架列表），
+   *  否则旧协议的端点或模型 id 会留在新协议的 profile 上。
    *
    *  源里一条**可用** profile 都没有时（`profiles: []`、字段全空白的 profile、
    *  或还是 legacy 顶层形状——readSourceCredentials 根本不看那六个顶层键），
@@ -215,6 +221,19 @@ export function buildWebImportRouter(deps: WebImportRouterDeps): Hono {
       if (!hit) throw new HttpError(500, 'no resolvable provider profile after config heal')
       const profilesArr = existing.profiles as unknown[]
       const prof = { ...(profilesArr[hit.index] as Record<string, unknown>) }
+      if (!nothingWritten) {
+        // The wire dialect travels with the credential bundle: an imported
+        // OpenAI key must not stay on an Anthropic profile (or the reverse).
+        // Resolved from the source profile — an absent protocol means anthropic.
+        prof.protocol = cred.protocol
+        if (profileProtocol(active) !== cred.protocol) {
+          // A dialect change invalidates the target's old-protocol endpoint and
+          // model list when the source did not carry explicit ones: use the
+          // source's resolved values (its protocol defaults).
+          if (!cred.present.baseUrl) prof.baseUrl = cred.baseUrl
+          if (!cred.present.modelList) prof.modelList = [...cred.modelList]
+        }
+      }
       if (cred.present.authToken) prof.authToken = cred.authToken
       if (cred.present.baseUrl) prof.baseUrl = cred.baseUrl
       if (cred.present.modelList) prof.modelList = cred.modelList

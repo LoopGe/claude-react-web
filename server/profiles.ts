@@ -4,7 +4,9 @@
 
 import type { ProviderProfile } from './config.js'
 import type { EffortLevel } from '../shared/model-capability.js'
-import { isProviderProtocol, type ProviderProtocol } from '../shared/profile.js'
+import {
+  defaultBaseUrlForProtocol, defaultModelsForProtocol, isProviderProtocol, profileProtocol, type ProviderProtocol,
+} from '../shared/profile.js'
 import {
   declarationIssues,
   type CapabilityIssue,
@@ -362,11 +364,16 @@ export function coerceProfileEntries(raw: unknown, fallback: ProviderProfile): C
       warnedReservedIds.add(id)
       log.warn(`profile id "${id}" collides with a reserved POST /profiles template keyword; that keyword creates a template, not this profile`)
     }
+    const protocol = coerceProfileProtocol(e.protocol)
     const baseUrl = typeof e.baseUrl === 'string' && e.baseUrl.trim()
       ? e.baseUrl.trim().replace(/\/+$/, '')
-      : fallback.baseUrl
-    const protocol = coerceProfileProtocol(e.protocol)
-    const modelList = normalizeModelList(e.modelList, fallback.modelList)
+      : protocol === 'openai-chat' ? defaultBaseUrlForProtocol(protocol) : fallback.baseUrl
+    // A missing/all-blank modelList falls back to the PROTOCOL's scaffold list:
+    // an openai-chat profile must never inherit the Anthropic default ids.
+    const modelList = normalizeModelList(
+      e.modelList,
+      defaultModelsForProtocol(protocol ?? profileProtocol(fallback), fallback.modelList),
+    )
     const modelContextWindows = coerceModelContextWindows(e.modelContextWindows)
     const modelCapabilities = coerceModelCapabilities(e.modelCapabilities)
     const maxOutputTokens = coerceProfileMaxOutputTokens(e.maxOutputTokens)

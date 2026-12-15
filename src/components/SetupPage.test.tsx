@@ -39,9 +39,6 @@ beforeEach(() => {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/profiles') return Promise.resolve({ profiles: [], activeProfileId: 'default' })
     if (url === '/mcp-config/claude-import') return Promise.resolve({ servers: [] })
-    // hasKey:true pre-fills the token, but the tests type one anyway so the path
-    // does not depend on that async pre-fill having landed.
-    if (url === '/config/claude-defaults') return Promise.resolve({ hasKey: true, settingsPath: '/tmp/settings.json' })
     if (url === '/daemon/status') return Promise.resolve({ supported: true, mechanism: 'schtasks', configEnabled: false, osRegistered: false, drift: false, daemonAlive: false, child: null })
     return Promise.resolve({})
   })
@@ -174,12 +171,173 @@ describe('SetupPage — the autostart step', () => {
       }
       if (url === '/profiles') return Promise.resolve({ profiles: [], activeProfileId: 'default' })
       if (url === '/mcp-config/claude-import') return Promise.resolve({ servers: [] })
-      if (url === '/config/claude-defaults') return Promise.resolve({ hasKey: true, settingsPath: '/tmp/settings.json' })
       return Promise.resolve({})
     })
     render(<SetupPage onConfigured={vi.fn(async () => {})} />)
 
     const toggle = await driveToAutostartStep()
     expect(toggle.getAttribute('aria-checked')).toBe('true')
+  })
+})
+
+describe('SetupPage — protocol sync', () => {
+  const modelNames = () =>
+    [...document.querySelectorAll('.setup-model-name')].map((el) => el.textContent)
+
+  it('switches Step 1 to the OpenAI dialect copy and requires an explicit key', async () => {
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === '/profiles') return Promise.resolve({ profiles: [], activeProfileId: 'default' })
+      if (url === '/mcp-config/claude-import') return Promise.resolve({ servers: [] })
+      return Promise.resolve({})
+    })
+    render(<SetupPage onConfigured={vi.fn(async () => {})} />)
+
+    // Anthropic default copy; no token is prefilled, so Next waits for a key.
+    await screen.findByPlaceholderText('sk-ant-...')
+    expect(screen.getByRole('link', { name: 'console.anthropic.com' })).toBeTruthy()
+    const next = screen.getByRole('button', { name: 'Next' }) as HTMLButtonElement
+    expect(next.disabled).toBe(true)
+    expect((screen.getByLabelText(/Base URL/) as HTMLInputElement).value).toBe('')
+
+    // Switching the protocol swaps copy, link and placeholders.
+    fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'openai-chat' } })
+    const openaiToken = await screen.findByPlaceholderText('sk-...')
+    expect(screen.getByRole('link', { name: 'platform.openai.com' })).toBeTruthy()
+    expect((screen.getByLabelText(/Base URL/) as HTMLInputElement).placeholder).toBe('https://api.openai.com/v1')
+    expect(next.disabled).toBe(true)
+
+    // An explicit key advances; Step 2 shows the OpenAI scaffold models.
+    fireEvent.change(openaiToken, { target: { value: 'sk-test' } })
+    expect(next.disabled).toBe(false)
+    fireEvent.click(next)
+    expect(modelNames()).toEqual(['gpt-4o', 'gpt-4o-mini'])
+  })
+
+  it('submits the chosen protocol with the OpenAI scaffold models', async () => {
+    vi.mocked(api.post).mockResolvedValue({ ok: true, configured: true })
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === '/profiles') return Promise.resolve({ profiles: [], activeProfileId: 'default' })
+      if (url === '/mcp-config/claude-import') return Promise.resolve({ servers: [] })
+      return Promise.resolve({})
+    })
+    render(<SetupPage onConfigured={vi.fn(async () => {})} />)
+
+    await screen.findByPlaceholderText('sk-ant-...')
+    fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'openai-chat' } })
+    fireEvent.change(await screen.findByPlaceholderText('sk-...'), { target: { value: 'sk-openai' } })
+    for (let i = 0; i < 6; i++) fireEvent.click(screen.getByText('Next'))
+    fireEvent.click(await screen.findByText('Create New Session'))
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/config/setup', expect.objectContaining({
+      protocol: 'openai-chat',
+      authToken: 'sk-openai',
+      modelList: ['gpt-4o', 'gpt-4o-mini'],
+    })))
+  })
+
+  it('starts on the active profile protocol and prefills an openai-chat profile endpoint/models', async () => {
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === '/profiles') {
+        return Promise.resolve({
+          profiles: [{
+            id: 'p_oa', recapModel: '', protocol: 'openai-chat',
+            baseUrl: 'https://gw.example/v1', modelList: ['m-openai'],
+          }],
+          activeProfileId: 'p_oa',
+        })
+      }
+      if (url === '/mcp-config/claude-import') return Promise.resolve({ servers: [] })
+      return Promise.resolve({})
+    })
+    render(<SetupPage onConfigured={vi.fn(async () => {})} />)
+
+    const token = await screen.findByPlaceholderText('sk-...')
+    await waitFor(() => {
+      expect((screen.getByLabelText('Protocol') as HTMLSelectElement).value).toBe('openai-chat')
+      expect((screen.getByLabelText(/Base URL/) as HTMLInputElement).value).toBe('https://gw.example/v1')
+    })
+    fireEvent.change(token, { target: { value: 'sk-test' } })
+    fireEvent.click(screen.getByText('Next'))
+    expect(modelNames()).toEqual(['m-openai'])
+
+    // Switching back to anthropic clears the auto-prefilled OpenAI endpoint
+    // and restores the Anthropic scaffold list (the user never edited either).
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'anthropic' } })
+    await waitFor(() => {
+      expect((screen.getByLabelText(/Base URL/) as HTMLInputElement).value).toBe('')
+    })
+    fireEvent.click(screen.getByText('Next'))
+    expect(modelNames()).toEqual([
+      'anthropic/claude-sonnet-4-20250514',
+      'claude-opus-4-20250514',
+      'claude-haiku-3-5-20241022',
+    ])
+  })
+
+  it('prefills an Anthropic active profile endpoint/models and submits them', async () => {
+    vi.mocked(api.post).mockResolvedValue({ ok: true, configured: true })
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === '/profiles') {
+        return Promise.resolve({
+          profiles: [{
+            id: 'default', recapModel: '', protocol: 'anthropic',
+            baseUrl: 'https://gw.example', modelList: ['custom-claude'],
+          }],
+          activeProfileId: 'default',
+        })
+      }
+      if (url === '/mcp-config/claude-import') return Promise.resolve({ servers: [] })
+      return Promise.resolve({})
+    })
+    render(<SetupPage onConfigured={vi.fn(async () => {})} />)
+
+    const token = await screen.findByPlaceholderText('sk-ant-...')
+    await waitFor(() => {
+      expect((screen.getByLabelText(/Base URL/) as HTMLInputElement).value).toBe('https://gw.example')
+    })
+    fireEvent.change(token, { target: { value: 'sk-ant-test' } })
+    for (let i = 0; i < 6; i++) fireEvent.click(screen.getByText('Next'))
+    fireEvent.click(await screen.findByText('Create New Session'))
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/config/setup', expect.objectContaining({
+      protocol: 'anthropic',
+      baseUrl: 'https://gw.example',
+      modelList: ['custom-claude'],
+    })))
+  })
+
+  it('keeps user-edited base URL and model list across a protocol switch', async () => {
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === '/profiles') {
+        return Promise.resolve({
+          profiles: [{
+            id: 'p_oa', recapModel: '', protocol: 'openai-chat',
+            baseUrl: 'https://gw.example/v1', modelList: ['m-openai', 'm-extra'],
+          }],
+          activeProfileId: 'p_oa',
+        })
+      }
+      if (url === '/mcp-config/claude-import') return Promise.resolve({ servers: [] })
+      return Promise.resolve({})
+    })
+    render(<SetupPage onConfigured={vi.fn(async () => {})} />)
+
+    const token = await screen.findByPlaceholderText('sk-...')
+    await waitFor(() => {
+      expect((screen.getByLabelText(/Base URL/) as HTMLInputElement).value).toBe('https://gw.example/v1')
+    })
+    fireEvent.change(screen.getByLabelText(/Base URL/), { target: { value: 'https://custom.example/v1' } })
+    fireEvent.change(token, { target: { value: 'sk-test' } })
+    fireEvent.click(screen.getByText('Next'))
+    fireEvent.click(screen.getByLabelText('Remove m-extra'))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'anthropic' } })
+
+    // User-edited endpoint and model list are never overwritten by the switch.
+    await waitFor(() => {
+      expect((screen.getByLabelText(/Base URL/) as HTMLInputElement).value).toBe('https://custom.example/v1')
+    })
+    fireEvent.click(screen.getByText('Next'))
+    expect(modelNames()).toEqual(['m-openai'])
   })
 })

@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { DEFAULT_DIR_NAME } from './json-file-store.js'
 import { DEFAULT_PROFILE } from './config.js'
 import { coerceProfileEntries, normalizeModelList, resolveActiveProfile } from './profiles.js'
+import { profileProtocol, type ProviderProtocol } from '../shared/profile.js'
 import { McpConfigStore, type StoredMcpServer } from './mcp-config.js'
 
 /** 网页版默认 state 目录：`~/.claude-react-web`（与 server/config.ts 的默认、
@@ -44,6 +45,10 @@ export interface SourceCredentials {
   /** 明文，只在服务端内存里存在，绝不进响应体。 */
   authToken: string
   baseUrl: string
+  /** The source profile's wire dialect (resolved; absent = anthropic). The
+   *  dialect travels with the credential bundle: importing an OpenAI key into
+   *  an Anthropic profile (or vice versa) would aim it at the wrong endpoint. */
+  protocol: ProviderProtocol
   modelList: string[]
   modelContextWindows: Record<string, number> | undefined
   recapModel: string
@@ -93,6 +98,7 @@ export async function readSourceCredentials(dir: string): Promise<SourceCredenti
     profileName: active.name,
     authToken: active.authToken,
     baseUrl: active.baseUrl,
+    protocol: profileProtocol(active),
     modelList: [...active.modelList],
     modelContextWindows: modelContextWindows ? { ...modelContextWindows } : undefined,
     recapModel: active.recapModel,

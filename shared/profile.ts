@@ -21,6 +21,37 @@ export function profileProtocol(profile: { protocol?: ProviderProtocol }): Provi
   return profile.protocol ?? 'anthropic'
 }
 
+/** Default model ids per wire protocol — the single source for the server
+ *  defaults (server/config.ts DEFAULTS.modelList) and the setup wizard's
+ *  scaffold list. OpenAI ids are a starting point the user can edit. */
+export const DEFAULT_ANTHROPIC_MODELS: readonly string[] = Object.freeze([
+  'anthropic/claude-sonnet-4-20250514',
+  'claude-opus-4-20250514',
+  'claude-haiku-3-5-20241022',
+])
+
+export const DEFAULT_OPENAI_MODELS: readonly string[] = Object.freeze(['gpt-4o', 'gpt-4o-mini'])
+
+/** The scaffold model list for a profile speaking `protocol`. `fallback` is
+ *  the Anthropic-side list to use when the caller has one (e.g. a template
+ *  profile's list); omitted = the shipped Anthropic scaffold. */
+export function defaultModelsForProtocol(
+  protocol: ProviderProtocol,
+  fallback: readonly string[] = DEFAULT_ANTHROPIC_MODELS,
+): readonly string[] {
+  return protocol === 'openai-chat' ? DEFAULT_OPENAI_MODELS : fallback
+}
+
+/** Default API roots per wire protocol — the single source for profile
+ *  defaults on the server and the setup copy on the client. For openai-chat
+ *  the root includes `/v1` (the adapter appends `/chat/completions`). */
+export const DEFAULT_ANTHROPIC_BASE_URL = 'https://api.anthropic.com'
+export const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1'
+
+export function defaultBaseUrlForProtocol(protocol: ProviderProtocol): string {
+  return protocol === 'openai-chat' ? DEFAULT_OPENAI_BASE_URL : DEFAULT_ANTHROPIC_BASE_URL
+}
+
 /** A named subscription bundle. `modelList[0]` is the profile's default
  *  model. authToken is the Anthropic/gateway API key (NOT the web access
  *  token). */

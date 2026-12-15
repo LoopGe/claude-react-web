@@ -11,7 +11,7 @@ import { SetupWebImport } from './SetupWebImport'
 const ENUMERATION = {
   sourceDir: '/home/me/.claude-react-web',
   exists: true,
-  credentials: { available: true, hasToken: true, profileName: 'Work', authTokenMasked: '****1234', baseUrl: 'https://api.example.com', modelCount: 2 },
+  credentials: { available: true, hasToken: true, profileName: 'Work', authTokenMasked: '****1234', baseUrl: 'https://api.example.com', protocol: 'anthropic' as const, modelCount: 2 },
   mcp: [{ name: 'ctx7', type: 'stdio' as const, command: 'npx', envKeys: ['API_KEY'], exists: false, importErrors: [] }],
 }
 
@@ -36,8 +36,18 @@ describe('SetupWebImport', () => {
     expect(await screen.findByText('Work')).toBeTruthy()
     // 两者不再是一条无头平铺清单：每类都有自己的标题 + 计数。
     expect(screen.getByText('Credentials and models (1)')).toBeTruthy()
+    expect(screen.getByText(/Anthropic Messages/)).toBeTruthy()
     expect(screen.getByText('MCP servers (1)')).toBeTruthy()
     expect(screen.getByText('ctx7')).toBeTruthy()
+  })
+
+  it('labels an openai-chat source profile in the credentials meta row', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      ...ENUMERATION,
+      credentials: { ...ENUMERATION.credentials, protocol: 'openai-chat' },
+    })
+    render(<SetupWebImport onContinue={vi.fn()} onConfigured={vi.fn()} />)
+    expect(await screen.findByText(/OpenAI Chat Completions/)).toBeTruthy()
   })
 
   // 探测成功但源目录里两份可移植文件（config.json / mcp-config.json）
@@ -442,7 +452,7 @@ describe('SetupWebImport', () => {
   it('renders an unusable credentials row as unavailable, and never counts a fallback list', async () => {
     vi.mocked(api.get).mockResolvedValue({
       ...ENUMERATION,
-      credentials: { available: false, hasToken: false, profileName: 'Default', baseUrl: 'https://api.anthropic.com' },
+      credentials: { available: false, hasToken: false, profileName: 'Default', baseUrl: 'https://api.anthropic.com', protocol: 'anthropic' as const },
       mcp: [],
     })
     render(<SetupWebImport onContinue={vi.fn()} onConfigured={vi.fn()} />)

@@ -4,7 +4,6 @@ export const zh = {
   'welcome.title': '欢迎使用 Claude Web',
 
   'shared.retry': '重试',
-  'shared.cliSettingsFile': 'CLI 配置文件',
   'status.importing': '正在导入…',
   'status.imported': '已导入',
   'status.exists': '已存在',
@@ -19,7 +18,7 @@ export const zh = {
   'progress.state.locked': '未解锁',
   'wizard.optional': '（可选）',
 
-  'step.subtitle.1': '配置你的 Anthropic API 凭证以开始使用。',
+  'step.subtitle.1': '配置你的 API 凭证以开始使用。',
   'step.subtitle.2': '选择新建会话中可用的模型。',
   'step.subtitle.3': '从 Claude CLI 配置中导入 MCP 服务器。',
   'step.subtitle.4': '决定一轮对话完成后如何通知你。',
@@ -28,27 +27,25 @@ export const zh = {
   'step.subtitle.7': '已准备就绪 —— 打开你的第一个会话。',
 
   // ── 第 1 步：令牌与 Base URL ──
+  'protocol.label': '协议',
+  'protocol.hint': '该端点使用的接口协议。OpenAI 或兼容网关请选择 OpenAI Chat Completions。',
   'token.label': '认证令牌',
   'token.hintPrefix': '你的 Anthropic API 密钥，可在以下地址获取：',
+  'token.hintPrefixOpenai': '你的 OpenAI API 密钥，可在以下地址获取：',
   'token.show': '显示',
   'token.hide': '隐藏',
   'token.showHint': '显示令牌',
   'token.hideHint': '隐藏令牌',
-  'token.prefilledPrefix': '预填自',
-  'token.prefilledSuffix': '，可修改以覆盖。',
-  'token.alreadyPrefix': '已从此处配置了密钥：',
-  'token.alreadySuffix': '。输入新令牌即可覆盖。',
   'token.required': '必须填写认证令牌',
   'token.requiredFix': '必须填写认证令牌 —— 请回到第 1 步重新填写。',
 
   'baseUrl.label': '基础 URL',
   'baseUrl.hint': '使用代理或中转时，可覆盖 API 端点。',
+  'baseUrl.hintOpenai': 'OpenAI 兼容接口的 API 根地址，例如 https://api.openai.com/v1（缺少 /v1 时自动补全）。',
 
   // ── 第 2 步：模型 ──
   // 编辑器自身的词汇（标题 / 提示 / 添加 / 摘要 / 提交 / 默认项）在 common：
-  // 配置档页签用的是同一套控件。这里只留向导独有的预填句。
-  'models.prefilledPrefix': '预填自',
-  'models.prefilledSuffix': '（ANTHROPIC_DEFAULT_*_MODEL），可修改以覆盖。',
+  // 配置档页签用的是同一套控件。这里只留向导独有的提示句。
   'models.laterHint': '之后可在全局设置面板中修改模型列表。',
 
   'errors.saveFailed': '保存配置失败',

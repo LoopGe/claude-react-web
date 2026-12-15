@@ -15,6 +15,7 @@ import { writeAtomic } from './json-file-store.js'
 import { acquireFileWriteLease } from './file-lease.js'
 import type { SkillLoadMode } from '../shared/skills.js'
 import type { ProviderProfile } from '../shared/profile.js'
+import { DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_ANTHROPIC_MODELS } from '../shared/profile.js'
 import type { RowGapPreset } from '../shared/row-gap.js'
 import { isRowGapPreset, DEFAULT_ROW_GAP } from '../shared/row-gap.js'
 import type { TextSpacingPreset } from '../shared/text-spacing.js'
@@ -372,12 +373,8 @@ export interface ServerConfig {
  *  to the default instead of silently retaining the previously-loaded
  *  value in memory. */
 const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
-  modelList: Object.freeze([
-    'anthropic/claude-sonnet-4-20250514',
-    'claude-opus-4-20250514',
-    'claude-haiku-3-5-20241022',
-  ]),
-  defaultModel: 'anthropic/claude-sonnet-4-20250514',
+  modelList: Object.freeze([...DEFAULT_ANTHROPIC_MODELS]),
+  defaultModel: DEFAULT_ANTHROPIC_MODELS[0]!,
   // Deliberately EMPTY: empty = "use the session's own model". A hardcoded
   // default (previously 'claude-haiku-4-5-20251001') is a model id that a
   // third-party gateway may not serve at all, and the failure surfaces as a
@@ -398,7 +395,7 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   workingStuckMs: 60 * 60 * 1000,
   maxGroupPanels: 3,
   authToken: undefined,
-  baseUrl: 'https://api.anthropic.com',
+  baseUrl: DEFAULT_ANTHROPIC_BASE_URL,
   accessToken: '',
   logToFile: false,
   updateCheckRegistry: 'https://registry.npmjs.org',
