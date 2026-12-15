@@ -1148,6 +1148,18 @@ export const ChatPanel = memo(function ChatPanel({
     // A worktree readout always has a destination: the docked Git page or the
     // per-panel Worktree-changes overlay (no dock required).
     const branchClickable = activeWorktree !== null || gitPageOpenable
+    // Preset provenance. The chip keeps showing the LIVE persona — a
+    // mid-session switch must stay visible — and the preset name rides the
+    // hover hint/title instead. `presetRevision` is provenance only; there is
+    // deliberately no live comparison against the current preset file.
+    const personaHint = session.agent
+      ? t('panel.persona.hint', { name: session.agent })
+      : t('panel.persona.noneHint')
+    const presetHint = session.preset
+      ? session.agent === session.preset
+        ? t('panel.persona.presetHint', { preset: session.preset })
+        : t('panel.persona.presetDiffersHint', { preset: session.preset })
+      : null
     return (
     <>
       {/* Persona control — the custom agent driving the MAIN thread (its
@@ -1156,11 +1168,7 @@ export const ChatPanel = memo(function ChatPanel({
           Always mounted: the Default row keeps the switch reachable before any
           custom agent exists, and an active persona tints the chip. */}
       <HoverHint
-        label={
-          session.agent
-            ? t('panel.persona.hint', { name: session.agent })
-            : t('panel.persona.noneHint')
-        }
+        label={presetHint ? `${personaHint} · ${presetHint}` : personaHint}
         side="top"
       >
         <button
@@ -1168,6 +1176,7 @@ export const ChatPanel = memo(function ChatPanel({
           key={`persona-${session.agent ?? 'none'}`}
           className={`btn btn-icon chat-panel-persona-badge${session.agent ? ' persona-on' : ''}${personaMenu ? ' persona-expanded' : ''}`}
           disabled={chipsDisabled}
+          title={presetHint ?? undefined}
           aria-haspopup="menu"
           aria-expanded={!!personaMenu}
           aria-label={t('panel.persona.aria', {

@@ -9,7 +9,7 @@ import type { MemoryRoots } from './memory-permission.js'
 import type { SessionStore } from './persistence.js'
 import type { McpConfigStore } from './mcp-config.js'
 import type { ContributionRegistry } from './session-contributions/registry.js'
-import type { AgentDefinitionStore } from './agent-definition-store.js'
+import type { AgentStoreReadSurface } from '../shared/agent-definitions.js'
 import type { PluginLoadError, SessionInfoBase, SessionMemorySettings, ThinkingSetting, WorktreeInfo } from '../shared/session-info.js'
 import type { ProviderRegistry } from './providers/registry.js'
 import type { ProviderSessionHandle } from './providers/types.js'
@@ -317,6 +317,13 @@ export interface Session {
    *  session; persisted via SessionMeta so resume/restart/fork keep the
    *  persona (dropped with a warning if its def is later deleted/disabled). */
   agent?: string
+  /** YAML preset this session was composed from. Persisted via SessionMeta so
+   *  the UI label survives resume/restart/fork; resume uses the stored
+   *  composition values and never re-resolves the preset. */
+  preset?: string
+  /** Preset YAML content hash captured at create time (provenance, not a
+   *  re-resolution trigger). Persisted via SessionMeta. */
+  presetRevision?: string
   /** Provider profile id this session is pinned to. Undefined = follow the
    *  active profile. Persisted via SessionMeta; resolved at spawn. */
   profileId?: string
@@ -925,7 +932,7 @@ export interface SessionManagerOptions {
   contributionRegistry?: ContributionRegistry
   /** When set, every new SDK Query is spawned with enabled custom agent
    *  definitions injected into Options.agents. See agent-definition-store. */
-  agentStore?: AgentDefinitionStore
+  agentStore?: AgentStoreReadSurface
   /** Maximum time (ms) a session can stay "working" before the GC
    *  auto-interrupts it. 0 = disabled. */
   workingStuckMs?: number

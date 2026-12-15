@@ -8,6 +8,7 @@
 export const en = {
   // App-level actions and toasts
   'app.createSessionFailed': "Couldn't create session: {message}",
+  'app.presetFallback': 'Preset "{name}" is no longer available; created from the session\'s own snapshot.',
   'app.loadMcpFailed': "Couldn't load MCP servers: {message}",
   'app.forkSessionFailed': "Couldn't fork session: {message}",
   'app.createSideChatFailed': "Couldn't create Side Chat: {message}",

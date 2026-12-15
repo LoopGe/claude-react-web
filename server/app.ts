@@ -20,8 +20,11 @@ import { buildBackgroundRouter } from './background-routes.js'
 import { buildMcpConfigRouter } from './mcp-routes.js'
 import { buildSnippetRouter } from './snippet-routes.js'
 import { buildAgentDefinitionsRouter } from './agent-definition-routes.js'
+import { buildPresetsRouter } from './routes/presets.js'
 import { metrics } from './metrics.js'
-import type { AgentDefinitionStore } from './agent-definition-store.js'
+import type { AgentStoreReadSurface } from '../shared/agent-definitions.js'
+import type { PresetStore } from './preset-store.js'
+import { createPresetResolver, type PresetResolver } from './preset-resolver.js'
 import { buildUiStateRouter } from './routes/ui-state-routes.js'
 import { buildResetRouter } from './routes/reset.js'
 import type { ContributionRegistry } from './session-contributions/registry.js'
@@ -61,10 +64,22 @@ export interface AppOptions {
   /** Composer snippet store. Mounted as /api/snippets. Persists the
    *  user's reusable text macros to disk (previously localStorage-only). */
   snippetStore?: SnippetStore
-  /** Custom agent definition store. Mounted as /api/agent-definitions.
-   *  Provides CRUD over user-defined agent definitions (feed into SDK
-   *  Options.agents at spawn, see agent-definition-store.ts). */
-  agentDefinitionStore?: AgentDefinitionStore
+  /** Read-only agent definition surface (the YAML preset store, or the legacy
+   *  JSON store in tests). Feeds Options.agents at spawn and backs the
+   *  compatibility GET /api/agent-definitions listing. Writes live under
+   *  /api/presets instead. */
+  agentDefinitionStore?: AgentStoreReadSurface
+  /** YAML preset store. The same instance as `agentDefinitionStore` in
+   *  bootstrap; accepted separately for the write surface (preset CRUD). */
+  presetStore?: PresetStore
+  /** Catalog resolver previewing the session options a preset would compose.
+   *  Built by bootstrap against the live plugin/tool-server/MCP catalogs;
+   *  standalone callers may omit it (the mount then resolves against empty
+   *  catalogs, so only presets without composition references succeed). */
+  presetResolver?: PresetResolver
+  /** Notify the host that the preset catalog changed (the settings hub
+   *  publishes its existing `'agents'` frame). */
+  onPresetsChange?: () => void
   /** Uploaded-file registry store. Powered by buildUploadRouter: records
    *  POST /uploads traffic (unified upload route) and mounts GET /uploads,
    *  DELETE /uploads/by-path, DELETE /uploads/:id for the Uploads Manager
@@ -126,12 +141,13 @@ function resolveClientDir(override?: string): string | null {
 }
 
 export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: SessionManager } {
+  const agentStore = opts.agentDefinitionStore ?? opts.presetStore
   const sessionManager =
     opts.sessionManager ??
     new SessionManager({
       store: opts.sessionStore,
       mcpConfigStore: opts.mcpConfigStore,
-      agentStore: opts.agentDefinitionStore,
+      agentStore,
       autoResume: true,
     })
   const app = new Hono()
@@ -240,11 +256,23 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
     }
   })
 
+  // Preset resolver shared by the /api/presets preview route and the session
+  // create route. Bootstrap passes the one it built against the live catalogs;
+  // the fallback keeps standalone buildApp callers mountable (empty catalogs
+  // only matter if such a caller resolves a preset with composition refs).
+  const presetResolver = opts.presetStore
+    ? opts.presetResolver ?? createPresetResolver(opts.presetStore, {
+        selectionTokens: () => [],
+        toolServerNames: () => [],
+        mcpServerNames: () => [],
+      })
+    : undefined
+
   const apiRouter = buildApiRouter(
     sessionManager,
     opts.configDir,
     opts.uploadStore,
-    opts.agentDefinitionStore,
+    agentStore,
     opts.host,
     opts.mcpConfigStore,
     // App plugins own additional mention families (phase 5.3). The adapter is
@@ -252,6 +280,10 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
     // never reaches into the plugin manager directly.
     opts.appPluginManager?.mentionHost(),
     opts.contributionRegistry,
+    // Create-time preset composition; absent presetStore leaves `preset`
+    // unsupported (a 400), never a partial resolution.
+    presetResolver,
+    opts.presetStore,
   )
   // Expose server defaults to the UI (used to prefill the "new session" form).
   // The fallback model string is sent through to the SDK unchanged when the
@@ -316,8 +348,14 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
   if (opts.snippetStore) {
     app.route('/api/snippets', buildSnippetRouter(opts.snippetStore))
   }
-  if (opts.agentDefinitionStore) {
-    app.route('/api/agent-definitions', buildAgentDefinitionsRouter(opts.agentDefinitionStore))
+  if (agentStore) {
+    app.route('/api/agent-definitions', buildAgentDefinitionsRouter(agentStore))
+  }
+  if (opts.presetStore && presetResolver) {
+    app.route(
+      '/api/presets',
+      buildPresetsRouter(opts.presetStore, presetResolver, opts.onPresetsChange ?? (() => {})),
+    )
   }
   if (opts.uiStateStore) {
     app.route('/api/ui-state', buildUiStateRouter(opts.uiStateStore))

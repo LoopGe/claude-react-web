@@ -583,26 +583,64 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
     expect(form.model).toBe('claude-opus-4-20250514')
   })
 
-  it('renders Agent / Effort / Thinking as field pickers', async () => {
+  const presetSummaries = [
+    { name: 'reviewer', description: 'Reviews', enabled: true, source: 'custom', diagnostics: [] },
+  ]
+
+  const mockPresetResolution = (
+    definition: Record<string, unknown>,
+    session: Record<string, unknown> = {},
+  ) => {
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
       if (url === '/mcp-config') return Promise.resolve({ servers: [] })
-      if (url === '/agent-definitions') {
+      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
+      if (url === '/presets') return Promise.resolve({ presets: presetSummaries })
+      if (url === '/presets/reviewer/resolved') {
         return Promise.resolve({
-          agents: [{ name: 'reviewer', description: 'Reviews', prompt: 'P', enabled: true }],
+          preset: {
+            name: 'reviewer',
+            definition: {
+              name: 'reviewer',
+              description: 'Reviews',
+              prompt: 'P',
+              enabled: true,
+              ...definition,
+            },
+            session,
+            diagnostics: [],
+          },
         })
       }
       return Promise.resolve({})
     })
+  }
+
+  const choosePreset = async (name: string) => {
+    await waitFor(() => expect(screen.getByLabelText('Agent')).toBeTruthy())
+    fireEvent.click(screen.getByLabelText('Agent'))
+    await waitFor(() => {
+      expect(
+        Array.from(document.querySelectorAll('.field-picker-item')).some((el) =>
+          el.textContent?.includes(name),
+        ),
+      ).toBe(true)
+    })
+    fireEvent.click(
+      Array.from(document.querySelectorAll('.field-picker-item')).find((el) =>
+        el.textContent?.includes(name),
+      )!,
+    )
+  }
+
+  it('renders Preset / Effort / Thinking as field pickers', async () => {
+    mockPresetResolution({})
     const onSubmit = vi.fn()
     render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
     await waitFor(() => expect(screen.getByLabelText('Agent')).toBeTruthy())
 
     const agentTrigger = screen.getByLabelText('Agent') as HTMLButtonElement
     expect(agentTrigger.className).toContain('field-picker-trigger')
-    fireEvent.click(agentTrigger)
-    expect(fieldItems().some((el) => el.textContent?.includes('reviewer'))).toBe(true)
-    fireEvent.click(fieldItems().find((el) => el.textContent?.includes('reviewer'))!)
+    await choosePreset('reviewer')
 
     // Advanced selects share the same chrome.
     fireEvent.click(screen.getByLabelText('Effort'))
@@ -614,49 +652,23 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
     fireEvent.click(fieldItems().find((el) => el.textContent?.includes('adaptive'))!)
 
     const form = await clickCreate(onSubmit)
-    expect(form.agent).toBe('reviewer')
+    expect(form.preset).toBe('reviewer')
+    expect(form.agent).toBeUndefined()
     expect(form.effort).toBe('xhigh')
-    expect(form.thinking).toBe('adaptive')
+    expect(form.thinking).toEqual({ type: 'adaptive' })
   })
 
-  it('resets agent prefills when the agent is deselected', async () => {
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
-      if (url === '/mcp-config') return Promise.resolve({ servers: [] })
-      if (url === '/agent-definitions') {
-        return Promise.resolve({
-          agents: [
-            {
-              name: 'reviewer',
-              description: 'Reviews',
-              prompt: 'P',
-              enabled: true,
-              model: 'haiku',
-              permissionMode: 'bypassPermissions',
-            },
-          ],
-        })
-      }
-      return Promise.resolve({})
-    })
+  it('resets preset prefills when the preset is deselected', async () => {
+    mockPresetResolution({ model: 'haiku', permissionMode: 'bypassPermissions' })
     const onSubmit = vi.fn()
     render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
-    await waitFor(() => expect(screen.getByLabelText('Agent')).toBeTruthy())
 
-    fireEvent.click(screen.getByLabelText('Agent'))
-    await waitFor(() => {
-      expect(
-        Array.from(document.querySelectorAll('.field-picker-item')).some((el) =>
-          el.textContent?.includes('reviewer'),
-        ),
-      ).toBe(true)
-    })
-    fireEvent.click(
-      Array.from(document.querySelectorAll('.field-picker-item')).find((el) =>
-        el.textContent?.includes('reviewer'),
-      )!,
+    await choosePreset('reviewer')
+    // The resolved definition arrives asynchronously.
+    await waitFor(() =>
+      expect((screen.getByLabelText('Model') as HTMLElement).textContent).toContain('haiku'),
     )
-    // Prefilled from the def…
+    // Prefilled from the preset…
     fireEvent.click(screen.getByLabelText('Agent'))
     fireEvent.click(
       Array.from(document.querySelectorAll('.field-picker-item')).find((el) =>
@@ -665,25 +677,15 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
     )
 
     const form = await clickCreate(onSubmit)
+    expect(form.preset).toBeUndefined()
     expect(form.agent).toBeUndefined()
     // …and reverted, not leaked into the create payload.
     expect(form.model).toBe(baseProps.defaults.model)
     expect(form.permissionMode).toBe('auto')
   })
 
-  it('keeps a manual model pick when the agent is later deselected', async () => {
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url === '/contribution-sources') return Promise.resolve({ sources: [] })
-      if (url === '/mcp-config') return Promise.resolve({ servers: [] })
-      if (url === '/agent-definitions') {
-        return Promise.resolve({
-          agents: [
-            { name: 'reviewer', description: 'Reviews', prompt: 'P', enabled: true, model: 'haiku' },
-          ],
-        })
-      }
-      return Promise.resolve({})
-    })
+  it('keeps a manual model pick when the preset is later deselected', async () => {
+    mockPresetResolution({ model: 'haiku' })
     const onSubmit = vi.fn()
     render(
       <NewSessionDialog
@@ -692,28 +694,18 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
         serverModels={['haiku', 'claude-opus-4-20250514']}
       />,
     )
-    await waitFor(() => expect(screen.getByLabelText('Agent')).toBeTruthy())
-    fireEvent.click(screen.getByLabelText('Agent'))
-    await waitFor(() => {
-      expect(
-        Array.from(document.querySelectorAll('.field-picker-item')).some((el) =>
-          el.textContent?.includes('reviewer'),
-        ),
-      ).toBe(true)
-    })
-    fireEvent.click(
-      Array.from(document.querySelectorAll('.field-picker-item')).find((el) =>
-        el.textContent?.includes('reviewer'),
-      )!,
+    await choosePreset('reviewer')
+    await waitFor(() =>
+      expect((screen.getByLabelText('Model') as HTMLElement).textContent).toContain('haiku'),
     )
-    // User overrides the agent's prefill…
+    // User overrides the preset's prefill…
     fireEvent.click(modelTrigger())
     fireEvent.click(
       fieldItems().find(
         (el) => el.querySelector('.field-picker-item-name')?.textContent === 'claude-opus-4-20250514',
       )!,
     )
-    // …then deselects the agent: the manual pick must survive.
+    // …then deselects the preset: the manual pick must survive.
     fireEvent.click(screen.getByLabelText('Agent'))
     fireEvent.click(
       Array.from(document.querySelectorAll('.field-picker-item')).find((el) =>
@@ -723,7 +715,7 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
 
     const form = await clickCreate(onSubmit)
     expect(form.model).toBe('claude-opus-4-20250514')
-    expect(form.agent).toBeUndefined()
+    expect(form.preset).toBeUndefined()
   })
 })
 

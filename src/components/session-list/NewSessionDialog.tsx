@@ -15,11 +15,13 @@ import {
 import { api } from '../../hooks/useApi'
 import { useRecentCwds, useRecentModels } from '../../hooks/useRecentItems'
 import type { McpServerConfigMeta, NewSessionForm, PermissionMode, SessionGroup } from '../../types'
+import type { ResolvedPreset } from '../../../shared/agent-preset'
 import { parseTaskBudgetInput } from '../../../shared/session-info'
 import { EFFORT_LEVELS } from '../../types'
 import { useExitPresence } from '../../hooks/useExitPresence'
 import { useT } from '../../i18n/useT'
-import { useAgentDefinitions } from '../../hooks/useAgentDefinitions'
+import { usePresets } from '../../hooks/usePresets'
+import { formatError } from '../../utils/format-error'
 import { useAutoHeightTransition } from '../../hooks/useAutoHeightTransition'
 import { measureCappedContentHeight } from '../../utils/capped-height-measure'
 import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
@@ -36,6 +38,65 @@ import { NEW_SESSION_AUTO_COMPACT_WINDOW_KEY } from '../../constants/recentKeys'
 import { clamp } from '../../utils/clamp'
 import { groupNameIssue } from '../../utils/group-name'
 import { groupSizeLabel } from '../../utils/group-active'
+
+/** The create-dialog controls a preset composition can write. */
+interface PresetFieldSnapshot {
+  model: string
+  permissionMode: PermissionMode
+  effort: string
+  enabledMcpServers: Set<string>
+  enabledPlugins: Set<string>
+  firstPartyDiffs: Record<string, boolean>
+}
+
+/** Values each control was set to by the current preset, plus the user's
+ *  choice before the preset. Cleared whenever the preset changes. */
+interface PresetPrefills {
+  scalar: Map<'model' | 'permissionMode' | 'effort', { before: string; after: string }>
+  mcp: { before: Set<string>; after: Set<string> } | null
+  plugins: { before: Set<string>; after: Set<string> } | null
+  /** `names`/`values` are the preset's absolute map (the keys the server will
+   *  otherwise re-apply); `before`/`after` are the dialog's diffs around it. */
+  firstParty: {
+    before: Record<string, boolean>
+    after: Record<string, boolean>
+    names: string[]
+    values: Record<string, boolean>
+  } | null
+}
+
+function emptyPresetPrefills(): PresetPrefills {
+  return { scalar: new Map(), mcp: null, plugins: null, firstParty: null }
+}
+
+function sameMembers(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false
+  for (const value of a) if (!b.has(value)) return false
+  return true
+}
+
+function sameFlags(a: Record<string, boolean>, b: Record<string, boolean>): boolean {
+  const keys = Object.keys(a)
+  if (keys.length !== Object.keys(b).length) return false
+  return keys.every((key) => a[key] === b[key])
+}
+
+/** `composition.toolServers` is an absolute per-session map; the dialog
+ *  submits diffs against the global defaults (absent key = inherit). Keys the
+ *  preset names replace the user's untouched pre-selection so the preset's
+ *  value wins; unrelated manual diffs survive. */
+function firstPartyDiffsFor(
+  current: Record<string, boolean>,
+  resolved: Record<string, boolean>,
+  defaults: Record<string, { enabled: boolean }> | undefined,
+): Record<string, boolean> {
+  const next = { ...current }
+  for (const [name, enabled] of Object.entries(resolved)) {
+    if (defaults?.[name]?.enabled === enabled) delete next[name]
+    else next[name] = enabled
+  }
+  return next
+}
 
 /** The form seeds its state (group pre-target, cwd, model, …) on MOUNT and
  *  does not reset on an `open` rising edge. A host that keeps the component
@@ -118,65 +179,6 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   // user click "Create" twice and spawn duplicate sessions.
   const [submitting, setSubmitting] = useState(false)
 
-  // Custom agent definitions (Task 5). The dropdown lists only ENABLED
-  // definitions — a disabled def can't be used to start a session (the
-  // server 400s on unknown/disabled names), so showing it would dead-end.
-  const { agents } = useAgentDefinitions()
-  const enabledAgents = agents.filter((a) => a.enabled)
-  const [selectedAgent, setSelectedAgent] = useState('')
-
-  /** Value each agent-prefilled field was set to, plus the user's prior
-   *  choice. Reverted on agent change ONLY while the field still holds the
-   *  agent's value — a later manual pick wins and must not be clobbered.
-   *  Revert restores `before` (the user's pick), not the dialog defaults. */
-  const agentPrefillsRef = useRef<
-    Map<'model' | 'permissionMode' | 'effort', { before: string; after: string }>
-  >(new Map())
-
-  /** Selecting an agent PRE-FILLS the model / permission-mode / effort
-   *  fields from the definition (each only when the def declares it). Fields
-   *  the previous agent prefilled AND the user has not since overwritten are
-   *  restored to the user's pre-agent value so deselecting the agent (or
-   *  switching to a def that omits them) cannot leak the old def's values
-   *  into the create request — nor clobber a deliberate Default pick. */
-  const handleAgentChange = (value: string) => {
-    const p = agentPrefillsRef.current
-    const pre = p.get('model')
-    if (pre && pre.after === model) {
-      setModel(pre.before)
-    }
-    const prePerm = p.get('permissionMode')
-    if (prePerm && prePerm.after === permissionMode) {
-      setPermissionMode((prePerm.before || 'default') as PermissionMode)
-    }
-    const preEffort = p.get('effort')
-    if (preEffort && preEffort.after === effort) {
-      setEffort(preEffort.before)
-    }
-    agentPrefillsRef.current = new Map()
-    setSelectedAgent(value)
-    if (!value) return
-    const def = agents.find((a) => a.name === value)
-    if (!def) return
-    if (def.model) {
-      agentPrefillsRef.current.set('model', { before: model, after: def.model })
-      setModel(def.model)
-    }
-    if (def.permissionMode) {
-      const presetMode = canonicalModeForPreset(presetForMode(def.permissionMode))
-      agentPrefillsRef.current.set('permissionMode', {
-        before: permissionMode,
-        after: presetMode,
-      })
-      setPermissionMode(presetMode)
-    }
-    if (def.effort != null && def.effort !== '') {
-      const e = String(def.effort)
-      agentPrefillsRef.current.set('effort', { before: effort, after: e })
-      setEffort(e)
-    }
-  }
-
   // Advanced options
   const [effort, setEffort] = useState('')
   const [thinkingMode, setThinkingMode] = useState('')
@@ -219,6 +221,188 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   // can pass the map verbatim — absent key = inherit global, per the server's
   // per-server override model.
   const [firstPartyDiffs, setFirstPartyDiffs] = useState<Record<string, boolean>>({})
+
+  // YAML agent presets. The dropdown lists only enabled, error-free presets —
+  // the server 400s on unknown/disabled/invalid names, so showing a broken one
+  // would dead-end the create.
+  const { presets } = usePresets()
+  const selectablePresets = presets.filter(
+    (p) => p.enabled && !p.diagnostics.some((d) => d.severity === 'error'),
+  )
+  const [selectedPreset, setSelectedPreset] = useState('')
+  const [presetError, setPresetError] = useState<string | null>(null)
+  // The resolved composition is applied asynchronously. Creating meanwhile
+  // would submit the dialog's all-selected MCP/plugin defaults, and the
+  // server's body-wins rule would use those instead of the preset's
+  // composition — so Create waits for the resolution (or its failure).
+  const [presetResolving, setPresetResolving] = useState(false)
+
+  /** Values each control was set to by the current preset, plus the user's
+   *  prior choice. Reverted on preset change ONLY while the control still
+   *  holds the preset's value — a later manual pick wins and must not be
+   *  clobbered. Revert restores `before` (the user's pick), not the defaults. */
+  const presetPrefillsRef = useRef<PresetPrefills>(emptyPresetPrefills())
+  const presetRequestRef = useRef<{ name: string; controller: AbortController } | null>(null)
+  // Latest committed control values, read by the async resolution so the
+  // "did the user edit while we were fetching?" check sees current state
+  // rather than the render that started the request.
+  const latestPresetValuesRef = useRef<PresetFieldSnapshot | null>(null)
+  useEffect(() => {
+    latestPresetValuesRef.current = {
+      model,
+      permissionMode,
+      effort,
+      enabledMcpServers,
+      enabledPlugins,
+      firstPartyDiffs,
+    }
+  })
+
+  /** Restore every control the preset prefilled, but only where it still
+   *  holds the preset's value. Returns the post-revert values so a replacing
+   *  preset records the user's original choice (not the old preset's) as its
+   *  `before`. */
+  const revertPresetPrefills = (): PresetFieldSnapshot => {
+    const prefills = presetPrefillsRef.current
+    const next: PresetFieldSnapshot = {
+      model,
+      permissionMode,
+      effort,
+      enabledMcpServers,
+      enabledPlugins,
+      firstPartyDiffs,
+    }
+    const modelPrefill = prefills.scalar.get('model')
+    if (modelPrefill && modelPrefill.after === next.model) next.model = modelPrefill.before
+    const permPrefill = prefills.scalar.get('permissionMode')
+    if (permPrefill && permPrefill.after === next.permissionMode) {
+      next.permissionMode = permPrefill.before as PermissionMode
+    }
+    const effortPrefill = prefills.scalar.get('effort')
+    if (effortPrefill && effortPrefill.after === next.effort) next.effort = effortPrefill.before
+    if (prefills.mcp && sameMembers(next.enabledMcpServers, prefills.mcp.after)) {
+      next.enabledMcpServers = prefills.mcp.before
+    }
+    if (prefills.plugins && sameMembers(next.enabledPlugins, prefills.plugins.after)) {
+      next.enabledPlugins = prefills.plugins.before
+    }
+    if (prefills.firstParty) {
+      // Per-key: only rows still holding the preset's effective value revert;
+      // a manual edit wins. Diffs outside the preset's keys are preserved.
+      const nextDiffs = { ...next.firstPartyDiffs }
+      for (const name of prefills.firstParty.names) {
+        const current =
+          nextDiffs[name] ?? firstPartyTools?.[name]?.enabled ?? prefills.firstParty.values[name]
+        if (current !== prefills.firstParty.values[name]) continue
+        if (Object.prototype.hasOwnProperty.call(prefills.firstParty.before, name)) {
+          nextDiffs[name] = prefills.firstParty.before[name]
+        } else {
+          delete nextDiffs[name]
+        }
+      }
+      if (!sameFlags(nextDiffs, next.firstPartyDiffs)) next.firstPartyDiffs = nextDiffs
+    }
+
+    if (next.model !== model) setModel(next.model)
+    if (next.permissionMode !== permissionMode) setPermissionMode(next.permissionMode)
+    if (next.effort !== effort) setEffort(next.effort)
+    if (next.enabledMcpServers !== enabledMcpServers) setEnabledMcpServers(next.enabledMcpServers)
+    if (next.enabledPlugins !== enabledPlugins) setEnabledPlugins(next.enabledPlugins)
+    if (next.firstPartyDiffs !== firstPartyDiffs) setFirstPartyDiffs(next.firstPartyDiffs)
+
+    presetPrefillsRef.current = emptyPresetPrefills()
+    return next
+  }
+
+  /** Write the resolved composition into the dialog controls. Scalar fields
+   *  are skipped when the user changed them after the pick; the MCP/plugin
+   *  selections always apply because the mount fetches that seed the dialog
+   *  defaults can land mid-flight — sending those defaults instead of the
+   *  preset's selection is the regression this guards. */
+  const applyResolvedPreset = (preset: ResolvedPreset, snapshot: PresetFieldSnapshot) => {
+    const latest = latestPresetValuesRef.current ?? snapshot
+    const prefills = presetPrefillsRef.current
+    const def = preset.definition
+    if (def.model && latest.model === snapshot.model) {
+      prefills.scalar.set('model', { before: snapshot.model, after: def.model })
+      setModel(def.model)
+    }
+    if (def.permissionMode && latest.permissionMode === snapshot.permissionMode) {
+      const mode = canonicalModeForPreset(presetForMode(def.permissionMode))
+      prefills.scalar.set('permissionMode', { before: snapshot.permissionMode, after: mode })
+      setPermissionMode(mode)
+    }
+    if (def.effort != null && latest.effort === snapshot.effort) {
+      const value = String(def.effort)
+      prefills.scalar.set('effort', { before: snapshot.effort, after: value })
+      setEffort(value)
+    }
+    const session = preset.session
+    if (session.enabledMcpServers !== undefined) {
+      const after = new Set(session.enabledMcpServers)
+      prefills.mcp = { before: latest.enabledMcpServers, after }
+      setEnabledMcpServers(after)
+    }
+    if (session.enabledPlugins !== undefined) {
+      const after = new Set(session.enabledPlugins)
+      prefills.plugins = { before: latest.enabledPlugins, after }
+      setEnabledPlugins(after)
+    }
+    if (session.firstPartyTools !== undefined) {
+      const after = firstPartyDiffsFor(latest.firstPartyDiffs, session.firstPartyTools, firstPartyTools)
+      prefills.firstParty = {
+        before: latest.firstPartyDiffs,
+        after,
+        names: Object.keys(session.firstPartyTools),
+        values: { ...session.firstPartyTools },
+      }
+      setFirstPartyDiffs(after)
+    }
+  }
+
+  /** Selecting a preset reverts the previous preset's prefills, then fetches
+   *  the resolved composition. A stale response (replaced or cleared pick) is
+   *  discarded; a failed resolution leaves the form untouched and shows a
+   *  non-blocking error instead of selecting a preset the create would reject. */
+  const handlePresetChange = (value: string) => {
+    if (value === selectedPreset) return
+    const snapshot = revertPresetPrefills()
+    setSelectedPreset(value)
+    setPresetError(null)
+    presetRequestRef.current?.controller.abort()
+    presetRequestRef.current = null
+    if (!value) {
+      setPresetResolving(false)
+      return
+    }
+    const controller = new AbortController()
+    presetRequestRef.current = { name: value, controller }
+    setPresetResolving(true)
+    api
+      .get<{ preset: ResolvedPreset }>(`/presets/${encodeURIComponent(value)}/resolved`, {
+        signal: controller.signal,
+      })
+      .then((r) => {
+        if (controller.signal.aborted || presetRequestRef.current?.name !== value) return
+        presetRequestRef.current = null
+        setPresetResolving(false)
+        applyResolvedPreset(r.preset, snapshot)
+      })
+      .catch((e) => {
+        if (controller.signal.aborted) return
+        presetRequestRef.current = null
+        setPresetResolving(false)
+        setSelectedPreset('')
+        setPresetError(formatError(e))
+      })
+  }
+
+  // Abort an in-flight resolution on unmount — its `.then` must not write
+  // controls (or a stale error) into an unmounted dialog.
+  useEffect(() => () => {
+    presetRequestRef.current?.controller.abort()
+    presetRequestRef.current = null
+  }, [])
 
   // rememberNow writes synchronously to localStorage before returning — the
   // dialog unmounts on the same tick as submit() (the parent flips
@@ -383,19 +567,19 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   // Tiny static lists — left un-memoized on purpose so the React Compiler can
   // infer deps. Manual useMemo here made the compiler skip optimizing the
   // whole component (preserve-manual-memoization).
-  const agentOptions: FieldPickerOption[] = [
+  const presetOptions: FieldPickerOption[] = [
     {
       key: '',
       label: t('newSession.none'),
-      selected: selectedAgent === '',
-      onSelect: () => handleAgentChange(''),
+      selected: selectedPreset === '',
+      onSelect: () => handlePresetChange(''),
     },
-    ...enabledAgents.map((a) => ({
-      key: a.name,
-      label: a.name,
-      sub: a.description,
-      selected: selectedAgent === a.name,
-      onSelect: () => handleAgentChange(a.name),
+    ...selectablePresets.map((p) => ({
+      key: p.name,
+      label: p.name,
+      sub: p.description,
+      selected: selectedPreset === p.name,
+      onSelect: () => handlePresetChange(p.name),
     })),
   ]
 
@@ -430,7 +614,10 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   ]
 
   const submit = () => {
-    if (submitting) return
+    // A pending preset resolution would submit the dialog's default
+    // composition while `preset` still asks the server to use the preset's —
+    // the server's body-wins rule would then let the defaults override it.
+    if (submitting || presetResolving) return
     setSubmitting(true)
     rememberModel(model)
     rememberCwd(cwd)
@@ -441,15 +628,17 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       return arr.length > 0 ? arr : undefined
     }
 
-    // Build thinking config from mode + optional budget
+    // Build thinking config from mode + optional budget. The create route
+    // validates the SDK ThinkingConfig object shape — the bare mode strings
+    // the picker uses are dialog vocabulary, not wire values.
     let thinking: NewSessionForm['thinking'] = undefined
-    if (thinkingMode === 'adaptive') thinking = 'adaptive'
-    else if (thinkingMode === 'disabled') thinking = 'disabled'
+    if (thinkingMode === 'adaptive') thinking = { type: 'adaptive' }
+    else if (thinkingMode === 'disabled') thinking = { type: 'disabled' }
     else if (thinkingMode === 'enabled') {
       // Number(), not parseInt: accepts exponent notation ("1e4") like the
       // number input does.
       const budget = thinkingBudget ? Number(thinkingBudget) : NaN
-      thinking = Number.isFinite(budget) && budget > 0 ? { type: 'enabled', budgetTokens: budget } : 'enabled'
+      thinking = Number.isFinite(budget) && budget > 0 ? { type: 'enabled', budgetTokens: budget } : { type: 'enabled' }
     }
 
     // Shared parse: '' → unset; "1e4" → 10000 (never parseInt); garbage →
@@ -491,11 +680,32 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     const envEntries = envRows.filter((r) => r.key.trim()).map((r) => [r.key.trim(), r.value])
     const env = envEntries.length > 0 ? Object.fromEntries(envEntries) : undefined
 
+    // A preset's absolute first-party map is re-applied server-side unless
+    // the body names the key, so preset-named keys always submit their
+    // effective value (the diff, the global default, or the preset value).
+    const firstPartyPrefill = presetPrefillsRef.current.firstParty
+    let firstPartyToolsPayload: Record<string, boolean> | undefined
+    if (firstPartyPrefill) {
+      const merged = { ...firstPartyDiffs }
+      for (const name of firstPartyPrefill.names) {
+        merged[name] =
+          firstPartyDiffs[name] ??
+          firstPartyTools?.[name]?.enabled ??
+          firstPartyPrefill.values[name]
+      }
+      firstPartyToolsPayload = Object.keys(merged).length > 0 ? merged : undefined
+    } else {
+      firstPartyToolsPayload =
+        Object.keys(firstPartyDiffs).length > 0 ? { ...firstPartyDiffs } : undefined
+    }
+
     onSubmit({
       cwd: cwd.trim() || undefined,
       isolateWorktree: isolate || undefined,
       model: model.trim() || undefined,
-      agent: selectedAgent || undefined,
+      // A preset owns the agent: the server resolves it, sets `agent`, and
+      // fills every composition field this body leaves undefined.
+      preset: selectedPreset || undefined,
       permissionMode,
       systemPrompt: systemPrompt.trim() || undefined,
       title: title.trim() || undefined,
@@ -519,12 +729,14 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       // session to whatever is globally enabled at that time. Omitting the
       // field here would mean "no recorded selection" = legacy fallback.
       enabledMcpServers: Array.from(enabledMcpServers),
-      enabledPlugins: enabledPlugins.size === allPluginKeys.length
-        ? undefined
-        : Array.from(enabledPlugins),
-      // Only entries diverging from the global default (the state never
-      // holds agreeing entries) — absent key = inherit global.
-      firstPartyTools: Object.keys(firstPartyDiffs).length > 0 ? { ...firstPartyDiffs } : undefined,
+      // The preset's subset is re-applied server-side when this field is
+      // omitted, so a preset selection must never collapse to "all default"
+      // — even when the user manually checks every source.
+      enabledPlugins:
+        presetPrefillsRef.current.plugins !== null || enabledPlugins.size !== allPluginKeys.length
+          ? Array.from(enabledPlugins)
+          : undefined,
+      firstPartyTools: firstPartyToolsPayload,
       mcpServers,
       env,
     })
@@ -538,7 +750,12 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       .then((r) => {
         setGlobalMcpServers(r.servers)
         // Pre-select all enabled servers
-        setEnabledMcpServers(new Set(r.servers.filter((s) => s.enabled !== false).map((s) => s.name)))
+        const defaults = new Set(r.servers.filter((s) => s.enabled !== false).map((s) => s.name))
+        const prefill = presetPrefillsRef.current.mcp
+        // A preset picked before this fetch landed already chose its set:
+        // keep it, and let a later deselect restore the default.
+        if (prefill) prefill.before = defaults
+        setEnabledMcpServers((prev) => (prefill ? prev : defaults))
       })
       .catch(() => { /* ignore — empty list is fine */ })
     return () => { ac.abort() }
@@ -555,7 +772,10 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
           .map((source) => source.selectionKey)
         setAllPluginKeys(keys)
         // Pre-select all (default = carry every enabled plugin)
-        setEnabledPlugins(new Set(keys))
+        const defaults = new Set(keys)
+        const prefill = presetPrefillsRef.current.plugins
+        if (prefill) prefill.before = defaults
+        setEnabledPlugins((prev) => (prefill ? prev : defaults))
       })
       .catch(() => { /* no enabled plugins is fine */ })
     return () => { ac.abort() }
@@ -710,13 +930,22 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
               <label htmlFor={uid + '-agent'}>{t('newSession.agent')}</label>
               <FieldPicker
                 id={uid + '-agent'}
-                label={selectedAgent}
+                label={selectedPreset}
                 placeholder={t('newSession.none')}
                 menuLabel={t('newSession.agentsMenu')}
                 searchLabel={t('newSession.searchAgents')}
                 searchPlaceholder={t('newSession.searchAgentsPlaceholder')}
-                options={agentOptions}
+                options={presetOptions}
               />
+              {presetError && (
+                <span
+                  className="hint"
+                  role="alert"
+                  style={{ color: 'var(--danger)', display: 'block', marginTop: 4 }}
+                >
+                  {presetError}
+                </span>
+              )}
             </div>
 
             <div className="settings-field">
@@ -1113,7 +1342,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
               <button className="btn" onClick={onCancel} disabled={submitting}>
                 {t('action.cancel')}
               </button>
-              <button className="btn btn-primary" onClick={submit} disabled={submitting}>
+              <button className="btn btn-primary" onClick={submit} disabled={submitting || presetResolving}>
                 {submitting ? t('newSession.creating') : t('action.create')}
               </button>
             </div>

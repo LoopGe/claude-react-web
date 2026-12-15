@@ -36,7 +36,7 @@ import type { ActionCatalogs, ActionMention } from '../shared/mention-actions.js
 import { maskInertRegions } from '../shared/quote-run.js'
 import type { ScheduledSendBody, ScheduledSendContentBlock } from '../shared/scheduled-send.js'
 import type { SessionTranscriptSource } from './session-reference.js'
-import type { AgentDefinitionStore } from './agent-definition-store.js'
+import type { AgentStoreReadSurface } from '../shared/agent-definitions.js'
 import type { ContributionRegistry } from './session-contributions/registry.js'
 import type { SessionManager } from './session-manager.js'
 
@@ -80,7 +80,7 @@ export type OutgoingSessionSource = SessionTranscriptSource
 
 export interface OutgoingMentionOptions {
   sm: OutgoingSessionSource
-  agentDefinitionStore?: AgentDefinitionStore | undefined
+  agentDefinitionStore?: AgentStoreReadSurface | undefined
   contributionRegistry?: ContributionRegistry | undefined
   /** Plugin-contributed sources (phase 5.3); absent on hosts without plugins. */
   mentionHost?: PluginMentionHost | undefined

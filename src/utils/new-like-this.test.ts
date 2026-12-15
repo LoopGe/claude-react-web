@@ -38,6 +38,45 @@ describe('buildNewLikeThisForm', () => {
     expect(form.agent).toBe('reviewer')
   })
 
+  it('carries the preset provenance alongside the copied persona', () => {
+    const form = buildNewLikeThisForm(
+      mkSource({ id: 's1', agent: 'reviewer', preset: 'reviewer', presetRevision: 'rev-1' }),
+      undefined,
+      10,
+    )
+    expect(form.preset).toBe('reviewer')
+    // The revision is server-derived on create, never replayed from the source.
+    expect(form).not.toHaveProperty('presetRevision')
+  })
+
+  it('carries the source thinking config and MCP selection', () => {
+    const form = buildNewLikeThisForm(
+      mkSource({
+        id: 's1',
+        preset: 'reviewer',
+        thinking: { type: 'enabled', budgetTokens: 4096 },
+        mcpServerNames: ['srvA'],
+      }),
+      undefined,
+      10,
+    )
+    expect(form.preset).toBe('reviewer')
+    expect(form.thinking).toEqual({ type: 'enabled', budgetTokens: 4096 })
+    // The create route treats an absent field as no selection — dropping the
+    // source's list would widen the copy to whatever is global later.
+    expect(form.enabledMcpServers).toEqual(['srvA'])
+  })
+
+  it('keeps a switched persona and its preset provenance', () => {
+    const form = buildNewLikeThisForm(
+      mkSource({ id: 's1', agent: 'helper', preset: 'reviewer' }),
+      undefined,
+      10,
+    )
+    expect(form.agent).toBe('helper')
+    expect(form.preset).toBe('reviewer')
+  })
+
   it('omits agent when the source has no persona', () => {
     const form = buildNewLikeThisForm(mkSource({ id: 's1' }), undefined, 10)
     expect(form.agent).toBeUndefined()
@@ -145,8 +184,10 @@ describe('buildRestartSessionBody', () => {
         model: 'claude-sonnet-4-6',
         permissionMode: 'acceptEdits',
         agent: 'reviewer',
+        preset: 'reviewer',
         title: 'Fix bug',
         betas: ['context-1m-2025-08-07'],
+        thinking: { type: 'enabled', budgetTokens: 4096 },
         mcpServerNames: ['srvA'],
         enabledPlugins: ['plugA@mp1'],
         firstPartyTools: { 'git-tools': false },
@@ -160,8 +201,10 @@ describe('buildRestartSessionBody', () => {
       model: 'claude-sonnet-4-6',
       permissionMode: 'acceptEdits',
       agent: 'reviewer',
+      preset: 'reviewer',
       title: 'Fix bug',
       betas: ['context-1m-2025-08-07'],
+      thinking: { type: 'enabled', budgetTokens: 4096 },
       enabledMcpServers: ['srvA'],
       enabledPlugins: ['plugA@mp1'],
       firstPartyTools: { 'git-tools': false },
@@ -175,6 +218,16 @@ describe('buildRestartSessionBody', () => {
   it.each(['claude', 'native'] as const)('leaves agent undefined for a %s source without a persona', (provider) => {
     const body = buildRestartSessionBody(mkSource({ id: 's1', provider }))
     expect(body.agent).toBeUndefined()
+  })
+
+  it('preserves the preset provenance and the live persona after a switch', () => {
+    const body = buildRestartSessionBody(
+      mkSource({ id: 's1', agent: 'helper', preset: 'reviewer', presetRevision: 'rev-1' }),
+    )
+    expect(body.agent).toBe('helper')
+    expect(body.preset).toBe('reviewer')
+    // Server-derived on create; copying the stale revision would be wrong.
+    expect(body).not.toHaveProperty('presetRevision')
   })
 
   it('maps an isolated source cwd to the main repo (never the live worktree)', () => {

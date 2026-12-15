@@ -585,6 +585,18 @@ export async function writeAtomic(dir: string, file: string, data: unknown): Pro
   await renameWithRetry(tmp, file)
 }
 
+/** Atomic UTF-8 text write: same tmp-name + chmod + rename contract as
+ *  writeAtomic, for callers whose payload is already serialized text
+ *  (YAML presets). */
+export async function writeTextAtomic(dir: string, file: string, text: string): Promise<void> {
+  await fs.mkdir(dir, { recursive: true })
+  const suffix = randomBytes(6).toString('hex')
+  const tmp = `${file}.${process.pid}.${suffix}.tmp`
+  await fs.writeFile(tmp, text, { encoding: 'utf8', mode: 0o600 })
+  try { await fs.chmod(tmp, 0o600) } catch { /* Windows: no POSIX perms */ }
+  await renameWithRetry(tmp, file)
+}
+
 /** Durable atomic write (spec §8.3 reset journal): like writeAtomic, but
  *  fsyncs the tmp file BEFORE rename and syncs the directory AFTER, so the
  *  rename is power-loss durable (a plain writeAtomic leaves the rename in the

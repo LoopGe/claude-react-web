@@ -462,6 +462,49 @@ describe('ChatPanel composer session controls', () => {
     expect(screen.getByText('Create one in Global Settings → Agents')).toBeTruthy()
   })
 
+  it('shows the preset as provenance without replacing the live persona', () => {
+    lastChatProps = {}
+    render(
+      <ToastProvider>
+        <ChatPanel
+          {...basePanelProps}
+          session={makeSession('preset-eq', { agent: 'reviewer', preset: 'reviewer' })}
+        />
+      </ToastProvider>,
+    )
+
+    const shelf = lastChatProps.composerShelf as ReactElement | undefined
+    expect(shelf).toBeDefined()
+    const renderedShelf = render(<ToastProvider>{shelf}</ToastProvider>)
+    const persona = renderedShelf.container.querySelector('.chat-panel-persona-badge') as HTMLButtonElement | null
+    expect(persona).not.toBeNull()
+    // The chip still names the persona; the preset rides the title.
+    expect(persona!.textContent).toContain('reviewer')
+    expect(persona!.getAttribute('title')).toContain('Preset: reviewer')
+  })
+
+  it('marks a mid-session persona switch as differing from the preset', () => {
+    lastChatProps = {}
+    render(
+      <ToastProvider>
+        <ChatPanel
+          {...basePanelProps}
+          session={makeSession('preset-switched', { agent: 'helper', preset: 'reviewer' })}
+        />
+      </ToastProvider>,
+    )
+
+    const shelf = lastChatProps.composerShelf as ReactElement | undefined
+    expect(shelf).toBeDefined()
+    const renderedShelf = render(<ToastProvider>{shelf}</ToastProvider>)
+    const persona = renderedShelf.container.querySelector('.chat-panel-persona-badge') as HTMLButtonElement | null
+    expect(persona).not.toBeNull()
+    // The live persona stays the visible label — the preset is provenance.
+    expect(persona!.textContent).toContain('helper')
+    expect(persona!.textContent).not.toContain('reviewer')
+    expect(persona!.getAttribute('title')).toContain('the current persona differs')
+  })
+
   it('keeps the composer slot stable across unrelated panel updates', () => {
     const session = makeSession('main-controls-stable')
     const { rerender } = render(

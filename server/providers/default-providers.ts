@@ -1,4 +1,4 @@
-import type { AgentDefinitionStore } from '../agent-definition-store.js'
+import type { AgentStoreReadSurface } from '../../shared/agent-definitions.js'
 import type { ContributionRegistry } from '../session-contributions/registry.js'
 import { createMcpOAuthProvider, type McpConfigStore } from '../mcp-config.js'
 import type { TaskOutputStore } from '../task-output-store.js'
@@ -10,7 +10,7 @@ import { ProviderRegistry } from './registry.js'
 
 export interface DefaultProvidersOptions {
   contributionRegistry?: ContributionRegistry
-  agentStore?: AgentDefinitionStore
+  agentStore?: AgentStoreReadSurface
   mcpStore?: McpConfigStore
   /** App state directory. The native provider keeps its session logs under
    *  `<stateDir>/native-sessions/`; omitted falls back to the default

@@ -33,13 +33,25 @@ export function buildNewLikeThisForm(
     // name whose definition has since been disabled, which is the intended
     // failure: better a visible 400 than a quietly plain session.
     agent: source.agent,
+    // Preset provenance. The server re-resolves the name, stamps a fresh
+    // `presetRevision`, and fills only composition fields this form leaves
+    // undefined — the copied fields below stay the snapshot the source
+    // actually ran with. A mid-session persona switch is a different `agent`;
+    // the create route lets that explicit agent win over the preset name.
+    preset: source.preset,
     permissionMode: source.permissionMode,
+    // The copy keeps the thinking config the source actually ran with; the
+    // preset only supplies one when this form leaves it undefined.
+    thinking: source.thinking,
     // Deliberately NOT copying `source.title`: the copy gets the server's
     // default (auto-derived) title like any fresh session, so the sidebar
     // doesn't fill up with "(copy)" twins.
     betas: source.betas,
     firstPartyTools: firstPartyOverridesForCreate(source),
     enabledPlugins: source.enabledPlugins,
+    // The create route treats an absent field as no recorded selection —
+    // omitting the source's MCP list would widen the copy later.
+    enabledMcpServers: source.mcpServerNames,
     groupId: sourceGroup?.id,
   }
   if (sourceGroup && sourceGroup.sessionIds.length >= maxGroupSize) {
@@ -51,7 +63,7 @@ export function buildNewLikeThisForm(
 /** The `POST /sessions` body for the "Restart" action: create the replacement
  *  Y, then delete the source X. It carries the former inline restart payload's
  *  fields plus `provider` — NOT every per-session choice; legacy omissions
- *  (systemPrompt, thinking, …) are unchanged here.
+ *  (systemPrompt, …) are unchanged here.
  *  Y gets a fresh id with no persisted meta, so an omitted field that DOES
  *  belong to this payload silently reverts to the global default.
  *  `joinGroupOf` / `evictingSource` make the server tag the
@@ -63,7 +75,9 @@ export type RestartSessionBody = Pick<
   | 'cwd'
   | 'model'
   | 'agent'
+  | 'preset'
   | 'permissionMode'
+  | 'thinking'
   | 'betas'
   | 'firstPartyTools'
   | 'enabledPlugins'
@@ -88,7 +102,15 @@ export function buildRestartSessionBody(source: SessionInfo): RestartSessionBody
     // Restart Y has no persisted selection log, so carry the persona name just
     // like "New like this" instead of silently reverting to a plain session.
     agent: source.agent,
+    // Preset provenance: the server re-resolves the name and stamps a fresh
+    // `presetRevision`. The explicit fields below are the stored composition
+    // and win over the preset's defaults, so Y keeps X's snapshot even if the
+    // preset file changed (or its persona was switched) in the meantime.
+    preset: source.preset,
     permissionMode: source.permissionMode,
+    // Y is a fresh session with no persisted meta: without this, restart
+    // silently reverts the source's explicit thinking config to the default.
+    thinking: source.thinking,
     // Preserve beta flags (notably `context-1m-...`) so restart doesn't
     // silently drop the window from 1M back to 200k.
     betas: source.betas,
