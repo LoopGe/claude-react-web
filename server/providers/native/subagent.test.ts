@@ -16,6 +16,7 @@ import { createReadTool } from './tools/read.js'
 import { NativeReadState } from './read-state.js'
 import { bashTool } from './tools/bash.js'
 import { createSkillTool } from './tools/skill.js'
+import { createUserMessage } from './vocabulary/message.js'
 import type { NativeSkillCatalog, NativeSkillView } from './skills.js'
 import type { EffortLevel } from './anthropic-stream.js'
 import type { PermissionEvidence } from '../../../shared/sandbox-escalation.js'
@@ -249,6 +250,32 @@ describe('createAgentTool', () => {
         isError: false,
       })
     })
+  })
+
+  it('drains nested skill-catalog context in memory after the prompt', async () => {
+    const s = scriptedStreamer([[startStop, ...textBlock(0, 'done'), deltaStop('end_turn')]])
+    const view = skillView()
+    const seen: Array<{ view: NativeSkillView; historyLength: number }> = []
+    const catalogMessage = createUserMessage({
+      content: [{ type: 'text', text: 'CATALOG-CONTEXT' }],
+      source: { kind: 'user' },
+    })
+    const skillCatalogContext: AgentToolDeps['skillCatalogContext'] = async (gotView, history) => {
+      seen.push({ view: gotView, historyLength: history.length })
+      return [catalogMessage]
+    }
+    const agent = createAgentTool(baseDeps({
+      streamFor: s.streamFor.bind(s),
+      skillView: () => view,
+      skillCatalogContext,
+    }))
+    expect(await runAgent(agent, { description: 'd', prompt: 'p' })).toEqual({ text: 'done' })
+    expect(seen).toEqual([{ view, historyLength: 1 }])
+    expect(s.calls).toHaveLength(1)
+    expect(s.calls[0].messages.map((message) => message.content)).toEqual([
+      [{ type: 'text', text: 'p' }],
+      [{ type: 'text', text: 'CATALOG-CONTEXT' }],
+    ])
   })
 
   it('persists the descriptor before the first nested stream call', async () => {

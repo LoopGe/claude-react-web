@@ -466,12 +466,6 @@ function flushInBackground(sessionLog: NativeSessionLog, sessionId: string, what
   void sessionLog.flush().catch((err) => log.warn(`[${sessionId}] failed to flush ${what}:`, err))
 }
 
-/** Append the `<available_skills>` block to a system prompt, or leave it
- *  untouched when nothing is listable (no stray blank line). */
-function withSkillsSection(system: string, section: string): string {
-  return section ? `${system}\n\n${section}` : system
-}
-
 /** Field-wise sum of two usage readings (cache fields only appear when at
  *  least one side carries them). */
 function addUsage(a: Usage, b: Usage): Usage {
@@ -1343,7 +1337,7 @@ export class NativeSession implements NativeSessionCore {
         availableModels: () => this.advertisedModels(),
         effortLevel: () => this.effortLevel,
         permissionMode: () => this.permissionMode,
-        system: (skillView) => this.subagentSystem(skillView),
+        system: () => this.subagentSystem(),
         frameCtx: this.ctx,
         tools: () => this.nestedTools,
         mcpToolServers: () => this.mcpToolServers,
@@ -1363,6 +1357,7 @@ export class NativeSession implements NativeSessionCore {
         },
         persistToolResult: (result, parentToolUseId) => this.persistToolResult(result, parentToolUseId),
         instructionContext: (history) => this.reconcileNestedInstructions(history),
+        skillCatalogContext: (view, history) => this.reconcileNestedSkillCatalog(view, history),
         onToolTouch: (path) => this.instructions.noteTouched(path),
         attachmentProjection: this.attachmentProjection,
         appendDescriptor: async (input) => {
@@ -3019,20 +3014,17 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     return out
   }
 
-  /** The nested (Agent/Task) prompt: the subagent system plus the nested run's
-   *  scoped Skill section. The view reads the shared catalog at call time, so
-   *  a reload reaches the next run without reviving an excluded skill. No
-   *  auto-memory section: recall is main-turn-only (spec §7.1) and the nested
-   *  tools are cwd-contained (no extra roots), so a memory write discipline
-   *  would name a dir the run cannot reach. */
-  private subagentSystem(skillView: NativeSkillView): string {
+  /** The nested (Agent/Task) prompt: the subagent system plus MCP instructions.
+   *  The scoped skill catalog is no longer a system section — it arrives as an
+   *  ephemeral sourced context message reconciled against the nested history.
+   *  No auto-memory section: recall is main-turn-only (spec §7.1) and the
+   *  nested tools are cwd-contained (no extra roots), so a memory write
+   *  discipline would name a dir the run cannot reach. */
+  private subagentSystem(): string {
     return joinPromptParts(
-      withSkillsSection(
-        joinPromptParts(
-          this.opts.subagentSystem ?? this.baseSystem,
-          this.environmentSection(),
-        ),
-        skillView.section(),
+      joinPromptParts(
+        this.opts.subagentSystem ?? this.baseSystem,
+        this.environmentSection(),
       ),
       this.mcpInstructionsSection(),
     )
@@ -5586,6 +5578,19 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       : result.loaded
     if (report.length > 0) this.maybeDispatchInstructionsLoaded(report, 'nested_traversal')
     return [result.message]
+  }
+
+  /** Reconcile the skill catalog against a nested run's own history. Nested
+   *  runs are ephemeral sidechains: the message returns in-memory (no
+   *  main-thread log append) so the nested request gets the scoped initial
+   *  catalog and later replacements while the parent log and transcript stay
+   *  unchanged. */
+  private async reconcileNestedSkillCatalog(
+    view: NativeSkillView,
+    history: readonly RequestMessage[],
+  ): Promise<RequestMessage[]> {
+    const message = reconcileSkillCatalog(view.catalog(), history)
+    return message === null ? [] : [message]
   }
 
   /** Fire InstructionsLoaded for instruction files that entered context.

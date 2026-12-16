@@ -2567,8 +2567,17 @@ describe('NativeSession', () => {
       expect(outcome).toEqual({ text: 'done' })
       expect(requests[0].tools.map((tool) => tool.name)).toEqual(['Skill'])
       expect(requests[0].system).toContain('REVIEW-PROMPT')
-      expect(requests[0].system).toContain('- demo: demo description')
-      expect(requests[0].system).not.toContain('- other: other description')
+      expect(requests[0].system).not.toContain('<available_skills>')
+      expect(lastSkillCatalogText(requests[0])).toContain('- demo: demo description')
+      expect(lastSkillCatalogText(requests[0])).not.toContain('- other: other description')
+      // The same ephemeral catalog is reused on the next nested round, not duplicated.
+      expect(skillCatalogTexts(requests[0])).toHaveLength(1)
+      expect(skillCatalogTexts(requests[1])).toHaveLength(1)
+      expect(lastSkillCatalogText(requests[1])).toContain('- demo: demo description')
+      // The nested catalog is ephemeral: it never enters the parent session log.
+      expect(neutralLogEvents(session).filter((event) => (
+        event.type === 'user/message' && event.data.source.kind === 'skill-catalog'
+      ))).toEqual([])
       const skillResult = legacyViewOf(logOf(session)).find((event) =>
         event.type === 'user' && event.parent_tool_use_id === 'tu-parent')
       expect(skillResult?.message?.content?.[0]).toMatchObject({
@@ -4797,7 +4806,7 @@ describe('NativeSession', () => {
     await session.destroy()
   })
 
-  it('the nested Agent system reads the current skills section through its live getter', async () => {
+  it('the nested Agent receives the current skill catalog through its live view', async () => {
     const dir = await tempDir('native-skill-nested-')
     await writeProjectSkill(dir, 'demo')
     const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
@@ -4829,20 +4838,32 @@ describe('NativeSession', () => {
     await vi.waitFor(() => expect(frames.some((f) => f.type === 'result' && f.result === 'OUTER-1')).toBe(true))
 
     const isParent = (r: { tools: Array<{ name: string }> }) => r.tools.some((t) => t.name === 'Agent')
-    // The parent receives the catalog as a durable message; the nested run
-    // keeps its scoped system-prompt section until the nested-catalog step.
-    expect(lastSkillCatalogText(requests.filter(isParent)[0])).toContain('<available_skills>\n- demo\n</available_skills>')
-    expect(requests.filter((r) => !isParent(r))[0].system).toContain('<available_skills>\n- demo\n</available_skills>')
+    const parentRequest = requests.filter(isParent)[0]
+    const nestedRequest = requests.filter((r) => !isParent(r))[0]
+    // Both parent and nested runs receive the catalog as sourced messages;
+    // neither system prompt carries a skill section.
+    expect(lastSkillCatalogText(parentRequest)).toContain('<available_skills>\n- demo\n</available_skills>')
+    expect(parentRequest.system).not.toContain('<available_skills>')
+    expect(nestedRequest.system).not.toContain('<available_skills>')
+    expect(lastSkillCatalogText(nestedRequest)).toContain('<available_skills>\n- demo\n</available_skills>')
 
     // An override landed AFTER the Agent tool was built must reach the next
-    // nested run — a snapshot taken at construction would keep the section.
+    // nested run — a snapshot taken at construction would keep the old view.
     await session.applyFlagSettings?.({ skillOverrides: { demo: 'off' } })
     session.enqueueUserMessage(userMsg('second') as never)
     await vi.waitFor(() => expect(frames.some((f) => f.type === 'result' && f.result === 'OUTER-2')).toBe(true))
     const nestedRuns = requests.filter((r) => !isParent(r))
     expect(nestedRuns).toHaveLength(2)
-    expect(nestedRuns[0].system).toContain('<available_skills>')
     expect(nestedRuns[1].system).not.toContain('<available_skills>')
+    // An empty complete catalog in a fresh nested history publishes nothing.
+    expect(skillCatalogTexts(nestedRuns[1])).toEqual([])
+    // Only the parent's durable catalog messages (initial + retirement) were
+    // logged; nested catalogs stayed in-memory.
+    const persistedCatalogs = neutralLogEvents(session).filter((event) => (
+      event.type === 'user/message' && event.data.source.kind === 'skill-catalog'
+    ))
+    expect(persistedCatalogs).toHaveLength(2)
+    expect(persistedCatalogs.every((event) => event.parentToolUseId === null)).toBe(true)
     await session.destroy()
   })
 

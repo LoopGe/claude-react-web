@@ -58,8 +58,9 @@ export interface AgentToolDeps {
   /** LIVE getter: an agent without a permission override inherits the parent's
    *  current effective mode, captured when this nested run starts. */
   permissionMode: () => string
-  /** LIVE getter: the subagent prompt plus the scoped Skill section. */
-  system: (skillView: NativeSkillView) => string
+  /** LIVE getter: the subagent system prompt (no skill listing; the scoped
+   *  catalog arrives as an ephemeral sourced message). */
+  system: () => string
   frameCtx: FrameContext
   /** LIVE getter: the session's builtins plus its current MCP/first-party
    *  defs. Read per call so a mid-session MCP change is honoured. */
@@ -98,6 +99,14 @@ export interface AgentToolDeps {
    *  nested run's own history (a fresh history receives the baseline; later
    *  rounds receive deltas after touches). Absent = no instruction context. */
   instructionContext?: (history: readonly RequestMessage[]) => Promise<RequestMessage[]>
+  /** Skill-catalog context for a nested run: reconciles the scoped catalog
+   *  view against the nested run's own history (a fresh history receives the
+   *  initial catalog; later rounds stay quiet unless it changes). Ephemeral
+   *  in-memory only — never appended to the main log. Absent = no catalog. */
+  skillCatalogContext?: (
+    view: NativeSkillView,
+    history: readonly RequestMessage[],
+  ) => Promise<RequestMessage[]>
   /** Touch bubbling: successful first-party file-tool paths report to the
    *  owning session's instruction controller. */
   onToolTouch?: (path: string) => void
@@ -298,8 +307,8 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
       // MCP guidance ordering in the inherited system — promptOrder alone cannot
       // guarantee that once MCP tools are connected.
       const nestedSystem = structured
-        ? `${deps.system(skillView)}\n\n${instruction}\n\n${STRUCTURED_OUTPUT_GUIDANCE}`
-        : `${deps.system(skillView)}\n\n${instruction}`
+        ? `${deps.system()}\n\n${instruction}\n\n${STRUCTURED_OUTPUT_GUIDANCE}`
+        : `${deps.system()}\n\n${instruction}`
       // Depth is capped at one by construction. Replace the stateful Skill
       // instance BEFORE filtering so the scoped view and allow/deny/MCP policy
       // both apply to the complete current nested snapshot.
@@ -394,6 +403,9 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
         system: nestedSystem,
         ...(deps.instructionContext
           ? { drainInstructionContext: () => deps.instructionContext!(nestedHistory) }
+          : {}),
+        ...(deps.skillCatalogContext
+          ? { drainSkillCatalogContext: () => deps.skillCatalogContext!(skillView, nestedHistory) }
           : {}),
         ...(deps.onToolTouch ? { onToolTouch: deps.onToolTouch } : {}),
         emitResult: false,

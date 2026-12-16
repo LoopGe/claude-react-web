@@ -173,13 +173,16 @@ export interface LoopDeps {
    *  NEVER drained here (the session filters them out); they stay idle-only via
    *  the pump's wake branch. Absent for the nested Agent runner. */
   drainInjection?: () => Promise<Array<{ uuid: string; text: string }>>
-  /** Durable workspace-instruction context for the next request, drained at
-   *  the TOP of every round after steering/injections. The session has already
-   *  persisted each returned message to the log; the loop appends it to history
-   *  verbatim (full sourced UserMessage). Absent when no controller is wired. */
+  /** Workspace-instruction context for the next request, drained at the TOP of
+   *  every round after steering/injections: durable and already persisted on
+   *  the main thread, ephemeral in-memory for nested runs. The loop appends
+   *  returned messages verbatim (full sourced UserMessage). Absent when no
+   *  controller is wired. */
   drainInstructionContext?: () => Promise<RequestMessage[]>
-  /** Durable skill-catalog context, drained right after instruction context at
-   *  the top of every round. The session has already persisted the message. */
+  /** Skill-catalog context, drained right after instruction context at the
+   *  top of every round: durable/pre-persisted on the main thread, ephemeral
+   *  in-memory for nested runs. The loop appends returned messages verbatim
+   *  after workspace instructions. */
   drainSkillCatalogContext?: () => Promise<RequestMessage[]>
   /** A first-party Read/Write/Edit completed successfully: report its file
    *  path so nested instruction scopes are discovered on the next round. */
@@ -361,8 +364,9 @@ export async function runTurn(
       const instructionMessages = await deps.drainInstructionContext()
       for (const message of instructionMessages) history.push(message)
     }
-    // Durable skill catalog (initial / replacement / retirement): persisted by
-    // the session before delivery, appended after workspace instructions.
+    // Skill catalog (initial / replacement / retirement): durable and
+    // pre-persisted on the main thread, ephemeral in-memory in nested runs;
+    // appended after workspace instructions.
     if (deps.drainSkillCatalogContext) {
       const skillCatalogMessages = await deps.drainSkillCatalogContext()
       for (const message of skillCatalogMessages) history.push(message)

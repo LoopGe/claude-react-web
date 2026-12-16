@@ -78,10 +78,14 @@ message; this decision adopts the same carrier shape for our native core.
    `skillCatalogDescriptionMaxLength` (live through `NativeConfigPort`)
    changes the entries digest, so a change publishes a replacement catalog
    on the next turn.
-8. **Nested scope remains on the system prompt for now.** Subagent runs still
-   receive their scoped `<available_skills>` section through
-   `subagentSystem` / `withSkillsSection`; giving nested runs an ephemeral
-   skill-catalog message is a separate follow-up change.
+8. **Nested runs get an ephemeral catalog message.** `AgentToolDeps.skillCatalogContext`
+   reconciles the nested run's scoped `skillView.catalog()` against its own
+   ephemeral history through the same `reconcileSkillCatalog` digest; the loop
+   drains it into `nestedHistory` after the prompt (fresh history gets the
+   initial catalog; later rounds stay quiet unless it changes). The nested
+   message is in-memory only — no main-log append and no transcript frame.
+   `subagentSystem()` no longer carries `<available_skills>`, and
+   `withSkillsSection` is removed.
 
 ## Alternatives considered
 
@@ -127,9 +131,11 @@ on the next request; the snapshot still lists only confirmed entries.
   available to the model and `/name` resolution immediately, but the host's
   cached slash picker refreshes only on the next explicit reload/override —
   the retry does not broadcast `commands-changed` (accepted minor lag).
-- `withSkillsSection` and `section()` remain for nested agent runs until the
-  nested-catalog follow-up; the main thread's system prompt no longer uses
-  them.
+- The nested system prompt has no skill listing: each nested run receives an
+  ephemeral initial catalog (and replacements if its scoped view changes
+  mid-run) in its own history, never logged. `NativeSkillCatalog.section()`
+  remains as the standalone `<available_skills>` block renderer retained for
+  tests, not used by prompt assembly on either path.
 - Older binaries reading a v3 log with this source accept the event but
   would render it as a plain user message (same limitation as
   instruction-source messages).
