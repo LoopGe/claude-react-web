@@ -13,11 +13,11 @@ import {
   buildOpenAIBody,
   createOpenAITranslator,
   mapOpenAIUsage,
-  openAIApiError,
   prepareOpenAIRequest,
   streamOpenAIChat,
   OPENAI_CHAT_PROTOCOL,
 } from './openai-chat-protocol.js'
+import { apiHttpError } from '../../../retry.js'
 import type { PreparedWireRequest, WireRuntime } from './protocol.js'
 
 const CAPS: ModelCapabilities = Object.freeze({ thinking: false, effort: [] as const, fastMode: false, source: 'default' })
@@ -270,10 +270,10 @@ describe('usage and errors', () => {
   })
 
   it('classifies api errors like the Anthropic streamer', () => {
-    expect(openAIApiError(500, 'x').retryable).toBe(true)
-    expect(openAIApiError(429, 'x').retryable).toBe(true)
-    expect(openAIApiError(400, 'x').retryable).toBe(false)
-    expect(openAIApiError(429, 'x', '2').retryDelayMs).toBe(2000)
+    expect(apiHttpError('OpenAI API', 500, 'x').retryable).toBe(true)
+    expect(apiHttpError('OpenAI API', 429, 'x').retryable).toBe(true)
+    expect(apiHttpError('OpenAI API', 400, 'x').retryable).toBe(false)
+    expect(apiHttpError('OpenAI API', 429, 'x', '2').retryDelayMs).toBe(2000)
   })
 
   it('resolves the Chat Completions endpoint from both baseUrl spellings', () => {

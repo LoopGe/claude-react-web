@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { __setConfigForTest, config } from './config.js'
 import { callAnthropicMessages } from './anthropic-api.js'
+import { MAX_API_RETRIES } from './retry.js'
 
 // GLM / reasoning-style gateways (e.g. Volcengine Ark) return a `thinking`
 // block BEFORE the text block in `content`. The extraction must skip
@@ -27,12 +28,13 @@ describe('callAnthropicMessages', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     __setConfigForTest(origConfig)
   })
 
-  const call = () =>
+  const call = (extra: Partial<Parameters<typeof callAnthropicMessages>[0]> = {}) =>
     callAnthropicMessages({
       model: 'test-model',
       system: 'sys',
@@ -40,6 +42,7 @@ describe('callAnthropicMessages', () => {
       maxTokens: 100,
       temperature: 0,
       caller: 'recap',
+      ...extra,
     })
 
   it('extracts text when a thinking block precedes the text block', async () => {
@@ -326,6 +329,152 @@ describe('callAnthropicMessages', () => {
       vi.useRealTimers()
     }
   })
+
+  it('retries a 429 honoring retry-after, then succeeds', async () => {
+    vi.useFakeTimers()
+    let attempts = 0
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      attempts++
+      if (attempts === 1) return new Response('rate limited', { status: 429, headers: { 'retry-after': '2' } })
+      return jsonResponse({ content: [{ type: 'text', text: 'ok' }] })
+    }))
+    const pending = call({ retry: true })
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(attempts).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(pending).resolves.toBe('ok')
+    expect(attempts).toBe(2)
+  })
+
+  it('retries a network failure, then succeeds', async () => {
+    vi.useFakeTimers()
+    let attempts = 0
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      attempts++
+      if (attempts === 1) throw new TypeError('fetch failed')
+      return jsonResponse({ content: [{ type: 'text', text: 'ok' }] })
+    }))
+    const pending = call({ retry: true })
+    await vi.advanceTimersByTimeAsync(999)
+    expect(attempts).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(pending).resolves.toBe('ok')
+    expect(attempts).toBe(2)
+  })
+
+  it('stays one-shot unless retry is enabled', async () => {
+    const fetchMock = vi.fn(async () => new Response('down', { status: 500 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(call()).rejects.toThrow('Anthropic API 500')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not retry a 400', async () => {
+    const fetchMock = vi.fn(async () => new Response('bad request', { status: 400 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(call({ retry: true })).rejects.toThrow('Anthropic API 400')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('caps retries at MAX_API_RETRIES', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.fn(async () => new Response('down', { status: 500 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const pending = call({ retry: true })
+    const assertion = expect(pending).rejects.toThrow('Anthropic API 500')
+    for (let i = 0; i < MAX_API_RETRIES + 3; i++) await vi.advanceTimersByTimeAsync(60_000)
+    await assertion
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_API_RETRIES + 1)
+  })
+
+  it('stops retrying when the caller signal aborts during the backoff', async () => {
+    vi.useFakeTimers()
+    const ac = new AbortController()
+    const fetchMock = vi.fn(async () => new Response('down', { status: 503 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const pending = call({ retry: true, signal: ac.signal })
+    const assertion = expect(pending).rejects.toThrow('caller deadline reached')
+    await vi.advanceTimersByTimeAsync(0)
+    ac.abort(new Error('caller deadline reached'))
+    await assertion
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries a transient drop while reading a streaming media response', async () => {
+    vi.useFakeTimers()
+    const encoder = new TextEncoder()
+    let attempts = 0
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      attempts++
+      if (attempts === 1) {
+        return {
+          ok: true,
+          status: 200,
+          body: new ReadableStream<Uint8Array>({
+            start(controller) { controller.error(new TypeError('terminated')) },
+          }),
+        } as unknown as Response
+      }
+      return {
+        ok: true,
+        status: 200,
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(
+              'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"recovered"}}\n\n',
+            ))
+            controller.enqueue(encoder.encode('event: message_stop\ndata: {"type":"message_stop"}\n\n'))
+            controller.close()
+          },
+        }),
+      } as unknown as Response
+    }))
+    const pending = call({
+      retry: true,
+      userContent: [
+        { type: 'text', text: 'describe' },
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } },
+      ],
+    })
+    await vi.advanceTimersByTimeAsync(1000)
+    await expect(pending).resolves.toBe('recovered')
+    expect(attempts).toBe(2)
+  })
+
+  it('keeps the 30s per-attempt cap alongside a retrying caller signal', async () => {
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout')
+    const anySpy = vi.spyOn(AbortSignal, 'any')
+    const ac = new AbortController()
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ content: [{ type: 'text', text: 'ok' }] })))
+    await call({ retry: true, signal: ac.signal })
+    expect(timeoutSpy).toHaveBeenCalledWith(30_000)
+    expect(anySpy).toHaveBeenCalledWith([ac.signal, timeoutSpy.mock.results[0].value])
+  })
+
+  it('does not retry an idle timeout', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchMock = vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        body: new ReadableStream<Uint8Array>({ start() {} }),
+      }) as unknown as Response)
+      vi.stubGlobal('fetch', fetchMock)
+      const pending = call({
+        retry: true,
+        userContent: [
+          { type: 'text', text: 'describe' },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } },
+        ],
+      })
+      const rejection = expect(pending).rejects.toThrow(/60 seconds/i)
+      await vi.advanceTimersByTimeAsync(60_000)
+      await rejection
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('callAnthropicMessages with an openai-chat target', () => {
@@ -384,6 +533,30 @@ describe('callAnthropicMessages with an openai-chat target', () => {
         { type: 'image_url', image_url: { url: 'data:image/png;base64,aGVsbG8=' } },
       ],
     }])
+  })
+
+  it('retries a transient 429 through the shared policy, then succeeds', async () => {
+    let calls = 0
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      calls++
+      if (calls === 1) return new Response('rate limited', { status: 429, headers: { 'retry-after': '0' } })
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }))
+    const text = await callAnthropicMessages({
+      model: 'gpt-4o',
+      system: 'sys',
+      userContent: 'hi',
+      maxTokens: 100,
+      temperature: 0,
+      caller: 'session-title',
+      target: { model: 'gpt-4o', baseUrl: 'https://api.openai.com/v1', authToken: 'sk-x', protocol: 'openai-chat' },
+      retry: true,
+    })
+    expect(text).toBe('ok')
+    expect(calls).toBe(2)
   })
 
   it('rejects document content on the openai-chat branch', async () => {

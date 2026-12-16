@@ -93,6 +93,9 @@ export interface NativeAuxLlmPort {
     target: { model?: string; baseUrl: string; authToken: string }
     /** Observes the response's usage bucket for auxiliary accounting. */
     onUsage?: (usage: UsageAuxReading, model: string) => void
+    /** Opt in to the shared transient-failure retry policy (titles enable it;
+     *  fail-open/local-fallback aux callers stay single-attempt). */
+    retry?: boolean
   }): Promise<string>
 }
 

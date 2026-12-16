@@ -3,8 +3,16 @@ import { EFFORT_LEVEL_VALUES, type ModelCapabilities } from '../../../shared/mod
 import type { ThinkingDisplay, ThinkingSetting } from '../../../shared/session-info.js'
 import { parseSseStream, type SseEvent } from './sse.js'
 import type { CanonicalEvent } from './canonical.js'
-import type { RequestOutputFormat, WireRetryInfo } from './wire/protocol.js'
-import { classifyAttemptFailure, createRetryPolicy, isRetryableStreamDrop, retryAfterDelayMs } from './wire/retry.js'
+import type { RequestOutputFormat } from './wire/protocol.js'
+import {
+  anthropicStreamError,
+  apiHttpError,
+  ApiRequestError,
+  classifyStreamAttemptFailure,
+  createRetryPolicy,
+  streamDropReason,
+  type RetryInfo,
+} from '../../retry.js'
 
 const log = createLogger('native-stream')
 
@@ -72,7 +80,7 @@ export interface StreamRequest {
    *  pathological "hard connection ceiling × many attempts" stall (e.g. a
    *  gateway that kills a stream at ~6 min, so 10 attempts ≈ 60 min). When the
    *  budget is spent the failure is surfaced, not retried. Defaults to
-   *  RETRY_BUDGET_MS (wire/retry.ts). */
+   *  RETRY_BUDGET_MS (server/retry.ts). */
   retryBudgetMs?: number
 }
 
@@ -85,35 +93,6 @@ function fastModeEnabled(req: StreamRequest): boolean {
   return req.fastMode === true && req.capabilities.fastMode
 }
 
-export interface AnthropicApiError extends Error {
-  status: number
-  retryable: boolean
-  retryDelayMs?: number
-}
-
-export function apiError(status: number, body: string, retryAfterHeader?: string | null): AnthropicApiError {
-  const retryable = status === 408 || status === 429 || status >= 500
-  const headerMs = retryAfterDelayMs(retryAfterHeader)
-  const err = new Error(`Anthropic API ${status}: ${body.slice(0, 500)}`) as AnthropicApiError
-  err.status = status
-  err.retryable = retryable
-  if (Number.isFinite(headerMs)) err.retryDelayMs = headerMs
-  return err
-}
-
-/** One mid-stream `error` event type's classification (status + retryability
- *  travel together so adding a type is a single edit). The Anthropic streaming
- *  protocol delivers mid-generation failures as an `error` event on an
- *  otherwise-200 stream: overloaded (529) / rate_limit (429) / api_error (500)
- *  are transient; every other type — invalid request, auth, unknown vendor
- *  types — is a deterministic failure that must surface on its first
- *  occurrence. An unclassified type is deliberately terminal. */
-const STREAM_ERROR_CLASSIFICATION = new Map<string, { status: number; retryable: boolean }>([
-  ['overloaded_error', { status: 529, retryable: true }],
-  ['rate_limit_error', { status: 429, retryable: true }],
-  ['api_error', { status: 500, retryable: true }],
-])
-
 /** The SSE data types the translator intentionally maps to nothing: `ping`
  *  keepalives, and `message_stop` (message_delta already closed the message).
  *  A type outside this set is logged — gateways deliver real failures as
@@ -124,28 +103,14 @@ const KNOWN_DROPPED_SSE_TYPES = new Set(['ping', 'message_stop'])
  *  shape the attempt classifier understands. Dropping the event would end the
  *  attempt "cleanly" with zero canonical events, which the loop settles as an
  *  EMPTY successful assistant turn — the 2026-12-07 silent-stall incident. */
-function streamErrorEvent(data: unknown): AnthropicApiError {
+function streamErrorEvent(data: unknown): ApiRequestError {
   const detail = (data as { error?: { type?: unknown; message?: unknown } } | null)?.error
   const type = typeof detail?.type === 'string' ? detail.type : 'unknown_error'
   const message = typeof detail?.message === 'string' ? detail.message : ''
-  const classification = STREAM_ERROR_CLASSIFICATION.get(type) ?? { status: 400, retryable: false }
-  const err = new Error(`Anthropic stream error (${type})${message !== '' ? `: ${message}` : ''}`) as AnthropicApiError
-  err.status = classification.status
-  err.retryable = classification.retryable
-  return err
+  return anthropicStreamError(type, message)
 }
 
-/** Is this one of OUR stream-error-event errors (status + retryable both set)?
- *  Checked before the drop matcher so an error payload whose TEXT happens to
- *  contain a network keyword (e.g. invalid_request_error "bad network config")
- *  is classified by its declared retryability, never by the string heuristic. */
-function isStreamApiError(err: unknown): err is AnthropicApiError {
-  return err instanceof Error
-    && typeof (err as AnthropicApiError).status === 'number'
-    && typeof (err as AnthropicApiError).retryable === 'boolean'
-}
-
-export type RetryCallback = (info: WireRetryInfo) => Promise<void>
+export type RetryCallback = (info: RetryInfo) => Promise<void>
 
 const EPHEMERAL = { type: 'ephemeral' } as const
 
@@ -322,7 +287,7 @@ function translate(ev: SseEvent): CanonicalEvent | null {
 export async function* streamAnthropicMessages(req: StreamRequest, onRetry: RetryCallback): AsyncIterable<CanonicalEvent> {
   const policy = createRetryPolicy({ signal: req.signal, onRetry, budgetMs: req.retryBudgetMs })
   const classify = (err: Error, yieldedAny: boolean): 'retry' | 'restart' =>
-    classifyAttemptFailure({ signal: req.signal, supportsRestart: req.supportsRestart, policy }, err, yieldedAny)
+    classifyStreamAttemptFailure({ signal: req.signal, supportsRestart: req.supportsRestart, policy }, err, yieldedAny)
   for (;;) {
     let res: Response
     try {
@@ -380,13 +345,12 @@ export async function* streamAnthropicMessages(req: StreamRequest, onRetry: Retr
         // trailing malformed frame AFTER it (the message_delta → message_stop
         // window) must not rewind and replay a finished round.
         if (completed) return
-        const streamError = isStreamApiError(err)
-        if (streamError ? !err.retryable : !isRetryableStreamDrop(err)) throw err
+        const dropReason = streamDropReason(err)
         const plan = classify(err as Error, yieldedAny)
         // Signal the rewind BEFORE the backoff, so the re-issued request's events
         // replay onto a clean assembler.
         if (plan === 'restart') yield { kind: 'restart' }
-        await policy.retry(streamError ? (err as Error).message : `stream dropped (${(err as Error).message})`)
+        await policy.retry(dropReason)
         continue
       }
       if (completed) return
@@ -401,7 +365,7 @@ export async function* streamAnthropicMessages(req: StreamRequest, onRetry: Retr
       continue
     }
     const body = await res.text().catch(() => '')
-    const err = apiError(res.status, body, res.headers.get('retry-after'))
+    const err = apiHttpError('Anthropic API', res.status, body, res.headers.get('retry-after'))
     if (err.retryable && policy.shouldRetry()) {
       await policy.retry(`api ${res.status}`, err.retryDelayMs)
       continue

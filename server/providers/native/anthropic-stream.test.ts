@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { apiError, buildRequestBody, FAST_MODE_BETA, streamAnthropicMessages, type RequestThinking, type StreamRequest } from './anthropic-stream.js'
-import { MAX_API_RETRIES } from './wire/retry.js'
+import { buildRequestBody, FAST_MODE_BETA, streamAnthropicMessages, type RequestThinking, type StreamRequest } from './anthropic-stream.js'
+import { apiHttpError, MAX_API_RETRIES } from '../../retry.js'
 import type { ModelCapabilities } from '../../../shared/model-capability.js'
 
 /** A resolved capability set. Tests state the DECLARED facts explicitly: the
@@ -433,10 +433,10 @@ describe('streamAnthropicMessages retry', () => {
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
   })
 
-  it('apiError marks 5xx retryable and 4xx not', () => {
-    expect(apiError(500, 'x').retryable).toBe(true)
-    expect(apiError(401, 'x').retryable).toBe(false)
-    expect(apiError(429, 'x').retryable).toBe(true)
+  it('apiHttpError marks 5xx retryable and 4xx not', () => {
+    expect(apiHttpError('Anthropic API', 500, 'x').retryable).toBe(true)
+    expect(apiHttpError('Anthropic API', 401, 'x').retryable).toBe(false)
+    expect(apiHttpError('Anthropic API', 429, 'x').retryable).toBe(true)
   })
 })
 

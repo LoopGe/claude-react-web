@@ -81,6 +81,7 @@ function mockFetchError(status: number, body: string) {
   const mock = vi.fn().mockResolvedValue({
     ok: false,
     status,
+    headers: new Headers(),
     text: async () => body,
   })
   vi.stubGlobal('fetch', mock)

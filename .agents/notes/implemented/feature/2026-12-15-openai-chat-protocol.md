@@ -13,7 +13,7 @@ P1 extracted the wire-protocol seam (`WireProtocol` + `wire/protocol.ts`) with e
 ### The adapter (`server/providers/native/wire/openai-chat-protocol.ts`)
 
 - **prepare**: `system` becomes a leading `{role:'system'}` message; neutral user content projects to string text or `text`/`image_url` parts (store-backed image refs reuse the shared verified `resolveImageAttachment`; legacy base64 blocks map directly to `data:` URLs); `file` blocks (handle AND pdf-document) degrade to their handle text because Chat Completions has no document block; neutral assistant messages project text + `tool_calls` (reasoning blocks are dropped — no replay equivalent), and messages with nothing sendable are omitted; neutral `role:'tool'` messages become `{role:'tool', tool_call_id, content}`, with tool-result images lifted into one follow-up user message; `appendMessages` fold into the message list. Tools map to `{type:'function', function:{name, description, parameters}}`; `outputFormat` maps to `response_format` (`json_schema`); a DECLARED effort level maps to `reasoning_effort` (clamped to low/medium/high); `thinking` / `fastMode` are ignored.
-- **stream**: `POST ${baseUrl}/chat/completions` (baseUrl with or without `/v1` — shared `openAIChatEndpoint`), Bearer auth, `stream: true`, `stream_options.include_usage`, `max_tokens`. Retry semantics come from the shared `wire/retry.ts` policy extracted for both dialects (attempt cap 10, 900s budget, capped exponential backoff, `retry-after`, `onRetry` affordance, restart marker for already-yielded drop when `supportsRestart`, clean end without `finish_reason` is a failed attempt).
+- **stream**: `POST ${baseUrl}/chat/completions` (baseUrl with or without `/v1` — shared `openAIChatEndpoint`), Bearer auth, `stream: true`, `stream_options.include_usage`, `max_tokens`. Retry semantics come from the shared `server/retry.ts` policy extracted for both dialects (attempt cap 10, 900s budget, capped exponential backoff, `retry-after`, `onRetry` affordance, restart marker for already-yielded drop when `supportsRestart`, clean end without `finish_reason` is a failed attempt).
 - **translation**: Chunk → canonical events via `createOpenAITranslator` — `delta.content` → text blocks, `delta.reasoning_content`/`reasoning` → thinking blocks, `delta.tool_calls[index]` fragments → `tool_use` blocks + `tool_input` deltas, `finish_reason` (`tool_calls`→`tool_use`, `length`→`max_tokens`, else `end_turn`), usage mapped with `prompt_tokens` — `cached_tokens` as `input_tokens` plus `cache_read_input_tokens` (Anthropic semantics exclude cached input; avoids double counting), `[DONE]` handled via `parseSseStream`'s `rawSentinels` option.
 - **UI stream_event dialect**: `src/session-store/live-turn.ts` only understands Anthropic-shaped `stream_event` payloads (`message_start` / `content_block_*` / `message_delta`). Every canonical event this adapter emits carries a synthesized `raw` of that shape so live draft text, thinking, tool_use phases and token rate work unchanged; OpenAI chunks are never forwarded as `raw`.
 
@@ -36,7 +36,7 @@ P1 extracted the wire-protocol seam (`WireProtocol` + `wire/protocol.ts`) with e
 
 **Forward OpenAI chunks as `raw` and teach the client the OpenAI dialect.** Rejected: the live-turn reducer is deeply Anthropic-shaped; the adapter synthesizing the same stream_event dialect keeps the client and its tests untouched.
 
-**Translate OpenAI chunks into fake Anthropic SSE and reuse `streamAnthropicMessages`.** Rejected: the retry/error/restart state machine is protocol-specific around its wire events; sharing the policy (`wire/retry.ts`) instead of the whole streamer keeps each adapter's framing honest.
+**Translate OpenAI chunks into fake Anthropic SSE and reuse `streamAnthropicMessages`.** Rejected: the retry/error/restart state machine is protocol-specific around its wire events; sharing the policy (`server/retry.ts`) instead of the whole streamer keeps each adapter's framing honest.
 
 **Send `max_completion_tokens` instead of `max_tokens`.** Rejected for P2: the vast majority of OpenAI-compatible gateways accept only `max_tokens`; official OpenAI reasoning models that require `max_completion_tokens` are a known limitation (a profile-declared option is a possible follow-up).
 
@@ -50,7 +50,7 @@ P1 extracted the wire-protocol seam (`WireProtocol` + `wire/protocol.ts`) with e
 - PDF/document inputs degrade to handle text in the native loop and are rejected in the auxiliary caller; there is no OpenAI model discovery yet (context window falls back to declared overrides/defaults).
 - `max_tokens` (not `max_completion_tokens`) is sent; new official OpenAI reasoning models that require the latter are unsupported until a profile-level option lands.
 - `thinking` / `fastMode` are inert on this protocol; `effort` only takes effect when the route declares the level. Reasoning tokens returned via `reasoning_content`/`reasoning` display as thinking blocks and are dropped on replay.
-- The shared retry policy now lives in `wire/retry.ts`; Anthropic's retry/restart tests stayed green after the extraction, and both dialects ride identical attempt/budget/backoff semantics.
+- The shared retry policy now lives in `server/retry.ts`; Anthropic's retry/restart tests stayed green after the extraction, and both dialects ride identical attempt/budget/backoff semantics.
 
 ## Deferred
 
@@ -65,4 +65,5 @@ P1 extracted the wire-protocol seam (`WireProtocol` + `wire/protocol.ts`) with e
 ## Related
 
 - [Wire-protocol seam P1](../architecture/2026-12-15-wire-protocol-adapter-p1.md)
+- [Unified API retry policy](../architecture/2026-12-16-unified-api-retry.md)
 - [Native provider architecture doc](../../../docs/native-provider.md)

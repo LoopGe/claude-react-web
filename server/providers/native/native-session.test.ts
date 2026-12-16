@@ -8170,8 +8170,62 @@ describe('NativeSession', () => {
           userContent: `<request>\ndescribe the session\n</request>${TITLE_SUFFIX}`,
           caller: 'session-title',
           target: { baseUrl: 'https://api.example.test', authToken: 'tok' },
+          retry: true,
+          signal: expect.any(AbortSignal),
         })
       } finally {
+        await session.destroy()
+      }
+    })
+
+    it('generateTitle retries transient API failures through the shared aux retry policy', async () => {
+      const dir = await tempDir('native-title-retry-')
+      const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+      const session = provider.createSession({
+        id: 'title-retry',
+        cwd: dir,
+        model: 'session-model',
+        profile: profile('recap-model'),
+      })
+      let calls = 0
+      vi.stubGlobal('fetch', vi.fn(async () => {
+        calls++
+        if (calls === 1) return new Response('rate limited', { status: 429, headers: { 'retry-after': '0' } })
+        return new Response(JSON.stringify({
+          content: [{ type: 'text', text: '<title>Retried title</title>' }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }))
+      try {
+        await expect(session.generateTitle?.('describe the session')).resolves.toBe('Retried title')
+        expect(calls).toBe(2)
+      } finally {
+        vi.unstubAllGlobals()
+        await session.destroy()
+      }
+    })
+
+    it('generateTitle cancels its retry chain when the session aborts', async () => {
+      vi.useFakeTimers()
+      const dir = await tempDir('native-title-abort-')
+      const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+      const session = provider.createSession({
+        id: 'title-abort',
+        cwd: dir,
+        model: 'session-model',
+        profile: profile('recap-model'),
+      })
+      const fetchMock = vi.fn(async () => new Response('rate limited', { status: 429, headers: { 'retry-after': '5' } }))
+      vi.stubGlobal('fetch', fetchMock)
+      try {
+        const pending = session.generateTitle?.('describe the session')
+        const assertion = expect(pending).rejects.toThrow('aborted')
+        await vi.advanceTimersByTimeAsync(0)
+        session.abort()
+        await assertion
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+      } finally {
+        vi.useRealTimers()
+        vi.unstubAllGlobals()
         await session.destroy()
       }
     })

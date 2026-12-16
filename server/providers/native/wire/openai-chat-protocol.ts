@@ -27,7 +27,13 @@ import type {
   WireProtocol,
   WireRuntime,
 } from './protocol.js'
-import { classifyAttemptFailure, createRetryPolicy, isRetryableStreamDrop, retryAfterDelayMs } from './retry.js'
+import {
+  ApiRequestError,
+  apiHttpError,
+  classifyStreamAttemptFailure,
+  createRetryPolicy,
+  streamDropReason,
+} from '../../../retry.js'
 
 type OpenAIContentPart =
   | { type: 'text'; text: string }
@@ -273,33 +279,11 @@ export function buildOpenAIBody(prepared: PreparedWireRequest, runtime: WireRunt
   return body
 }
 
-export interface OpenAIWireError extends Error {
-  status: number
-  retryable: boolean
-  retryDelayMs?: number
-}
-
-export function openAIApiError(status: number, body: string, retryAfterHeader?: string | null): OpenAIWireError {
-  const retryable = status === 408 || status === 429 || status >= 500
-  const headerMs = retryAfterDelayMs(retryAfterHeader)
-  const err = new Error(`OpenAI API ${status}: ${body.slice(0, 500)}`) as OpenAIWireError
-  err.status = status
-  err.retryable = retryable
-  if (Number.isFinite(headerMs)) err.retryDelayMs = headerMs
-  return err
-}
-
-function isOpenAIWireError(err: unknown): err is OpenAIWireError {
-  return err instanceof Error
-    && typeof (err as OpenAIWireError).status === 'number'
-    && typeof (err as OpenAIWireError).retryable === 'boolean'
-}
-
 /** One mid-stream error payload (a chunk carrying `error`, or a `data:`
  *  payload with an `error` envelope) → retryable/terminal shape. Rate-limit /
  *  server-side failures are retryable; everything else is terminal on first
  *  sight. */
-function openAIStreamError(payload: unknown): OpenAIWireError {
+function openAIStreamError(payload: unknown): ApiRequestError {
   const envelope = payload as { error?: { type?: unknown; code?: unknown; message?: unknown } } | null
   const detail = envelope?.error
   const type = typeof detail?.type === 'string' ? detail.type : typeof detail?.code === 'string' ? detail.code : 'unknown_error'
@@ -311,10 +295,11 @@ function openAIStreamError(payload: unknown): OpenAIWireError {
     || blob.includes('overloaded')
     || blob.includes('timeout')
     || blob.includes('temporar')
-  const err = new Error(`OpenAI stream error (${type})${message !== '' ? `: ${message}` : ''}`) as OpenAIWireError
-  err.status = retryable ? (blob.includes('rate_limit') ? 429 : 500) : 400
-  err.retryable = retryable
-  return err
+  return new ApiRequestError(
+    `OpenAI stream error (${type})${message !== '' ? `: ${message}` : ''}`,
+    retryable ? (blob.includes('rate_limit') ? 429 : 500) : 400,
+    retryable,
+  )
 }
 
 /** OpenAI usage → canonical (Anthropic-shaped) usage. `prompt_tokens`
@@ -524,7 +509,7 @@ export function createOpenAITranslator() {
 export async function* streamOpenAIChat(prepared: PreparedWireRequest, runtime: WireRuntime): AsyncIterable<CanonicalEvent> {
   const policy = createRetryPolicy({ signal: prepared.signal, onRetry: runtime.onRetry, budgetMs: runtime.retryBudgetMs })
   const classify = (err: Error, yieldedAny: boolean): 'retry' | 'restart' =>
-    classifyAttemptFailure({ signal: prepared.signal, supportsRestart: runtime.supportsRestart, policy }, err, yieldedAny)
+    classifyStreamAttemptFailure({ signal: prepared.signal, supportsRestart: runtime.supportsRestart, policy }, err, yieldedAny)
   const endpoint = openAIChatEndpoint(runtime.baseUrl)
   const { authToken } = runtime
   for (;;) {
@@ -571,11 +556,10 @@ export async function* streamOpenAIChat(prepared: PreparedWireRequest, runtime: 
       } catch (err) {
         if (prepared.signal.aborted) throw err
         if (completed) return
-        const streamError = isOpenAIWireError(err)
-        if (streamError ? !err.retryable : !isRetryableStreamDrop(err)) throw err
+        const dropReason = streamDropReason(err)
         const plan = classify(err as Error, yieldedAny)
         if (plan === 'restart') yield { kind: 'restart' }
-        await policy.retry(streamError ? (err as Error).message : `stream dropped (${(err as Error).message})`)
+        await policy.retry(dropReason)
         continue
       }
       if (completed) return
@@ -596,7 +580,7 @@ export async function* streamOpenAIChat(prepared: PreparedWireRequest, runtime: 
       continue
     }
     const body = await res.text().catch(() => '')
-    const err = openAIApiError(res.status, body, res.headers.get('retry-after'))
+    const err = apiHttpError('OpenAI API', res.status, body, res.headers.get('retry-after'))
     if (err.retryable && policy.shouldRetry()) {
       await policy.retry(`api ${res.status}`, err.retryDelayMs)
       continue

@@ -5112,6 +5112,11 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       temperature: 0.3,
       caller: 'session-title',
       target: this.opts.credentials(),
+      signal: this.sessionAbort.signal,
+      // Transient failures retry through the shared aux policy (the same
+      // attempt/budget/backoff/retry-after semantics as the suggestion fork);
+      // the session signal cancels a retry chain on abort/destroy.
+      retry: true,
       onUsage: (usage, usedModel) => this.recordAuxUsage(
         'sessionTitle',
         tokenUsageOfAuxReading(usage),

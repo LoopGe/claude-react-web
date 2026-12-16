@@ -12,6 +12,7 @@
 import type { EffortLevel, ModelCapabilities } from '../../../../shared/model-capability.js'
 import type { ProviderProtocol } from '../../../../shared/profile.js'
 import type { ThinkingDisplay, ThinkingSetting } from '../../../../shared/session-info.js'
+import type { RetryInfo } from '../../../retry.js'
 import type { NativeProjectionOptions } from '../attachment-projection.js'
 import type { CanonicalEvent } from '../canonical.js'
 import type { ToolDef } from '../tools/types.js'
@@ -72,13 +73,6 @@ export interface PreparedWireRequest {
   signal: AbortSignal
 }
 
-/** One retry backoff, surfaced through `WireRuntime.onRetry`. */
-export interface WireRetryInfo {
-  attempt: number
-  maxRetries: number
-  delayMs: number
-}
-
 /** Session-resolved transport facts and defaults. Never part of the seam
  *  view: the test seam bypasses the real streamer exactly as before. */
 export interface WireRuntime {
@@ -93,7 +87,7 @@ export interface WireRuntime {
   fastMode?: boolean
   supportsRestart?: boolean
   retryBudgetMs?: number
-  onRetry: (info: WireRetryInfo) => Promise<void>
+  onRetry: (info: RetryInfo) => Promise<void>
 }
 
 /** The test seam (provider._testStream): receives the prepared wire request,

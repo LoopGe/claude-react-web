@@ -1,14 +1,28 @@
 // Shared Anthropic Messages API caller for the small handful of server
-// features that need an LLM round-trip (recap, commit-message, compact). Text-
-// only calls retain the original JSON response path. Native image/document
-// input uses streaming Messages with a 60-second no-data timeout so a large
-// upload does not inherit the auxiliary caller's 30-second total wait.
+// features that need an LLM round-trip (recap, commit-message, compact,
+// session titles, ...). Text-only calls retain the original JSON response path.
+// Native image/document input uses streaming Messages with a 60-second no-data
+// timeout so a large upload does not inherit the auxiliary caller's 30-second
+// total wait.
+//
+// Retry is opt-in (`retry: true`): when enabled, transient HTTP/network
+// failures run through the same policy as the streaming wire adapters
+// (`server/retry.ts`) — attempt cap, wall-clock budget, backoff and
+// `retry-after`. Callers stay one-shot by default so their fail-open and
+// local-fallback latency contracts are unchanged unless they opt in.
 
 import { config as serverConfig, requireAuthToken } from './config.js'
 import { HttpError } from './errors.js'
 import { createLogger } from './log.js'
 import { metrics } from './metrics.js'
 import { LOG_PREVIEW_CAP } from './constants.js'
+import {
+  ApiRequestError,
+  anthropicStreamError,
+  apiHttpError,
+  createRetryPolicy,
+  isRetryableStreamDrop,
+} from './retry.js'
 import type { UsageAuxReading } from '../shared/usage.js'
 import { openAIChatEndpoint } from '../shared/openai-chat.js'
 import type { ProviderProtocol } from '../shared/profile.js'
@@ -38,10 +52,12 @@ interface CallOptions {
   userContent?: AuxContent
   maxTokens: number
   temperature: number
-  /** Optional caller-owned deadline. Without one, text-only calls get a 30s
-   *  total default and streaming calls the 60s no-data idle cap; a caller
-   *  signal overrides the text-only default (streaming keeps the idle cap
-   *  alongside it). */
+  /** Optional caller-owned deadline for the whole call (retries included).
+   *  Without one, each attempt of a text-only call gets a 30s total default
+   *  and each streaming attempt the 60s no-data idle cap; a caller signal
+   *  overrides the text-only default (streaming keeps the idle cap alongside
+   *  it), while a retrying call keeps the 30s per-attempt cap alongside the
+   *  caller signal so a stalled attempt cannot outlive the retry budget. */
   signal?: AbortSignal
   /** Multi-turn messages. When provided, takes precedence over userContent. */
   messages?: Array<{ role: string; content: AuxContent }>
@@ -50,10 +66,15 @@ interface CallOptions {
   /** Per-session endpoint + credential. See AuxLlmTarget. */
   target?: AuxLlmTarget
   /** Observes the response's usage bucket (input/output/cache) for auxiliary
-   *  accounting. Fires once per request — including a request whose stream
-   *  later fails, because the upstream has already billed it. Extra calls may
-   *  occur only when a streaming attempt is retried. */
+   *  accounting. Fires per answered request — including a stream attempt that
+   *  later fails, because the upstream has already billed it — so a retried
+   *  call reports each attempt that produced usage. */
   onUsage?: (usage: UsageAuxReading, model: string) => void
+  /** Opt in to the shared transient-failure retry policy (`server/retry.ts`):
+   *  10 attempts / 900s budget / capped exponential backoff / `retry-after`.
+   *  Off by default — callers whose failures fall open or fall back locally
+   *  keep their existing single-attempt latency contract. */
+  retry?: boolean
 }
 
 /** Wire usage as the Anthropic API spells it (snake_case). */
@@ -109,6 +130,79 @@ function carriesNativeMedia(value: unknown): boolean {
   return candidate.content !== undefined && carriesNativeMedia(candidate.content)
 }
 
+interface RetryDirective {
+  reason: string
+  delayMs?: number
+}
+
+/** One attempt's outcome: the caller-facing text, or the failure plus the
+ *  retry directive the shared policy needs. Expected transient failures are
+ *  values, not exceptions, so the retry loop never re-parses messages. */
+type AttemptResult =
+  | { ok: true; text: string }
+  | { ok: false; error: Error; retryDirective?: RetryDirective }
+
+/** Fetch deadline: a caller-owned signal replaces the 30s default for
+ *  one-shot calls; a retrying call additionally keeps the 30s per-attempt cap
+ *  alongside it (a cancel signal such as the session abort must not remove
+ *  the stalled-attempt bound). */
+function requestSignal(opts: CallOptions): AbortSignal {
+  if (opts.signal === undefined) return AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  if (!opts.retry) return opts.signal
+  return AbortSignal.any([opts.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
+}
+
+function asError(err: unknown): Error {
+  return err instanceof Error ? err : new Error(String(err))
+}
+
+/** Caller aborts and an attempt's own timeout are terminal — retrying would
+ *  ignore the deadline the caller (or the default cap) chose. */
+function isDeadlineFailure(error: Error, callerSignal?: AbortSignal): boolean {
+  return callerSignal?.aborted === true || error.name === 'TimeoutError'
+}
+
+function fetchFailure(error: Error, callerSignal?: AbortSignal): AttemptResult {
+  return isDeadlineFailure(error, callerSignal)
+    ? { ok: false, error }
+    : { ok: false, error, retryDirective: { reason: 'network error' } }
+}
+
+function apiRequestFailure(error: ApiRequestError): AttemptResult {
+  return error.retryable
+    ? { ok: false, error, retryDirective: { reason: `api ${error.status}`, delayMs: error.retryDelayMs } }
+    : { ok: false, error }
+}
+
+function responseFailure(
+  label: string,
+  res: Response,
+  body: string,
+  model: string,
+  baseUrl: string,
+  attemptStart: number,
+): AttemptResult {
+  log.error(`api error status=${res.status} elapsed=${Date.now() - attemptStart}ms model=${model} baseUrl=${baseUrl} body=${body.slice(0, LOG_PREVIEW_CAP)}`)
+  return apiRequestFailure(apiHttpError(label, res.status, body, res.headers.get('retry-after'), LOG_PREVIEW_CAP))
+}
+
+function emptyResponse(model: string, baseUrl: string, attemptStart: number, message: string): AttemptResult {
+  log.error(`empty response elapsed=${Date.now() - attemptStart}ms model=${model} baseUrl=${baseUrl}`)
+  return { ok: false, error: new Error(message) }
+}
+
+/** A failure while consuming a 2xx body (JSON parse, SSE read, transient
+ *  stream error event). Only declared-retryable stream errors and transport
+ *  drops retry; parse errors, timeouts and aborts stay fail-visible. */
+function bodyFailure(error: Error, callerSignal?: AbortSignal): AttemptResult {
+  if (isDeadlineFailure(error, callerSignal)) return { ok: false, error }
+  if (error instanceof ApiRequestError) return apiRequestFailure(error)
+  if (isRetryableStreamDrop(error)) {
+    return { ok: false, error, retryDirective: { reason: `stream dropped (${error.message})` } }
+  }
+  return { ok: false, error }
+}
+
 /** Resettable deadline for each network read, not for the whole response.
  * Aborting the fetch also reaches real Response readers; the rejection race
  * keeps the deadline authoritative for gateways/test readers that ignore it. */
@@ -126,6 +220,7 @@ class StreamIdleDeadline {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         const error = new Error('Anthropic streaming response had no data for 60 seconds')
+        error.name = 'TimeoutError'
         this.controller.abort(error)
         reject(error)
       }, STREAM_IDLE_TIMEOUT_MS)
@@ -205,10 +300,14 @@ class AnthropicSseText {
       content_block?: { type?: string; text?: string }
       message?: { usage?: unknown }
       usage?: unknown
-      error?: { message?: string }
+      error?: { type?: string; message?: string }
     }
     if (parsed.type === 'error') {
-      throw new Error(`Anthropic API stream error: ${parsed.error?.message ?? 'unknown error'}`)
+      // Same classification as the streaming wire adapter: declared transient
+      // error types retry, everything else (and an untyped error) is terminal.
+      const type = typeof parsed.error?.type === 'string' ? parsed.error.type : 'unknown_error'
+      const message = typeof parsed.error?.message === 'string' ? parsed.error.message : ''
+      throw anthropicStreamError(type, message)
     }
     if (parsed.type === 'message_start') {
       this.usage = mergeApiUsage(this.usage, parsed.message?.usage)
@@ -291,24 +390,30 @@ function toOpenAIContent(content: unknown, caller: string): string | Array<Recor
     : parts
 }
 
+interface OpenAIChatBody {
+  choices?: Array<{ message?: { content?: unknown } }>
+  usage?: Record<string, unknown>
+}
+
 /** Chat Completions branch of the auxiliary caller: one non-streaming
  *  POST /chat/completions, the first choice's text, usage mapped to the
  *  shared auxiliary reading (same billing semantics as the Anthropic path). */
-async function callOpenAIChatMessages(
+async function callOpenAIChatAttempt(
   opts: CallOptions,
   baseUrl: string,
   token: string,
   messages: Array<{ role: string; content: AuxContent | undefined }>,
-): Promise<string> {
+): Promise<AttemptResult> {
   const caller = opts.caller ?? 'unknown'
   const openAIMessages: Array<{ role: string; content: unknown }> = [
     ...(opts.system !== '' ? [{ role: 'system', content: opts.system }] : []),
     ...messages.map((message) => ({ role: message.role, content: toOpenAIContent(message.content, caller) })),
   ]
-  const start = Date.now()
+  const attemptStart = Date.now()
   log.debug(`request protocol=openai-chat model=${opts.model} baseUrl=${baseUrl} maxTokens=${opts.maxTokens}`)
+  let res: Response
   try {
-    const res = await fetch(openAIChatEndpoint(baseUrl), {
+    res = await fetch(openAIChatEndpoint(baseUrl), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -320,54 +425,127 @@ async function callOpenAIChatMessages(
         temperature: opts.temperature,
         messages: openAIMessages,
       }),
-      signal: opts.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: requestSignal(opts),
     })
-    if (!res.ok) {
-      const body = await res.text().catch(() => '')
-      log.error(`api error status=${res.status} elapsed=${Date.now() - start}ms model=${opts.model} baseUrl=${baseUrl} body=${body.slice(0, LOG_PREVIEW_CAP)}`)
-      throw new Error(`OpenAI API ${res.status}: ${body.slice(0, LOG_PREVIEW_CAP)}`)
-    }
-    const body = (await res.json()) as {
-      choices?: Array<{ message?: { content?: unknown } }>
-      usage?: Record<string, unknown>
-    }
-    // OpenAI usage → Anthropic-semantics counters → the shared aux reading.
-    // `prompt_tokens` includes cached tokens; the reading's inputTokens is the
-    // uncached remainder (matching the Anthropic path's semantics).
-    const rawUsage = body.usage
-    const prompt = typeof rawUsage?.prompt_tokens === 'number' ? rawUsage.prompt_tokens : undefined
-    const completion = typeof rawUsage?.completion_tokens === 'number' ? rawUsage.completion_tokens : undefined
-    const details = rawUsage?.prompt_tokens_details as { cached_tokens?: unknown } | undefined
-    const cached = typeof details?.cached_tokens === 'number' ? details.cached_tokens : undefined
-    const reading = auxReadingOf({
-      ...(prompt !== undefined ? { input_tokens: Math.max(0, prompt - (cached ?? 0)) } : {}),
-      ...(completion !== undefined ? { output_tokens: completion } : {}),
-      ...(cached !== undefined ? { cache_read_input_tokens: cached } : {}),
-    })
-    if (reading) opts.onUsage?.(reading, opts.model)
-    const rawContent = body.choices?.[0]?.message?.content
-    const text = typeof rawContent === 'string'
-      ? rawContent
-      : Array.isArray(rawContent)
-        ? rawContent
-          .map((part) => (typeof part === 'object' && part !== null && typeof (part as { text?: unknown }).text === 'string'
-            ? (part as { text: string }).text
-            : ''))
-          .join('')
-        : undefined
-    if (!text) {
-      log.error(`empty response elapsed=${Date.now() - start}ms model=${opts.model} baseUrl=${baseUrl}`)
-      throw new Error('Empty response from OpenAI API')
-    }
-    log.info(`success protocol=openai-chat model=${opts.model} baseUrl=${baseUrl} elapsed=${Date.now() - start}ms textLen=${text.length}`)
-    return text
-  } finally {
-    metrics.observe('anthropic_api_ms', Date.now() - start, { caller })
+  } catch (err) {
+    return fetchFailure(asError(err), opts.signal)
   }
+  if (!res.ok) {
+    const body = await res.text().catch(() => '')
+    return responseFailure('OpenAI API', res, body, opts.model, baseUrl, attemptStart)
+  }
+  let body: OpenAIChatBody
+  try {
+    body = (await res.json()) as OpenAIChatBody
+  } catch (err) {
+    return bodyFailure(asError(err), opts.signal)
+  }
+  // OpenAI usage → Anthropic-semantics counters → the shared aux reading.
+  // `prompt_tokens` includes cached tokens; the reading's inputTokens is the
+  // uncached remainder (matching the Anthropic path's semantics).
+  const rawUsage = body.usage
+  const prompt = typeof rawUsage?.prompt_tokens === 'number' ? rawUsage.prompt_tokens : undefined
+  const completion = typeof rawUsage?.completion_tokens === 'number' ? rawUsage.completion_tokens : undefined
+  const details = rawUsage?.prompt_tokens_details as { cached_tokens?: unknown } | undefined
+  const cached = typeof details?.cached_tokens === 'number' ? details.cached_tokens : undefined
+  const reading = auxReadingOf({
+    ...(prompt !== undefined ? { input_tokens: Math.max(0, prompt - (cached ?? 0)) } : {}),
+    ...(completion !== undefined ? { output_tokens: completion } : {}),
+    ...(cached !== undefined ? { cache_read_input_tokens: cached } : {}),
+  })
+  if (reading) opts.onUsage?.(reading, opts.model)
+  const rawContent = body.choices?.[0]?.message?.content
+  const text = typeof rawContent === 'string'
+    ? rawContent
+    : Array.isArray(rawContent)
+      ? rawContent
+        .map((part) => (typeof part === 'object' && part !== null && typeof (part as { text?: unknown }).text === 'string'
+          ? (part as { text: string }).text
+          : ''))
+        .join('')
+      : undefined
+  if (!text) {
+    return emptyResponse(opts.model, baseUrl, attemptStart, 'Empty response from OpenAI API')
+  }
+  return { ok: true, text }
 }
 
 /** POST /v1/messages. Returns the first non-empty text block, skipping
- * reasoning blocks on Anthropic-compatible gateways. */
+ *  reasoning blocks on Anthropic-compatible gateways. */
+async function callAnthropicAttempt(
+  opts: CallOptions,
+  baseUrl: string,
+  token: string,
+  messages: Array<{ role: string; content: AuxContent | undefined }>,
+): Promise<AttemptResult> {
+  const streaming = messages.some((message) => carriesNativeMedia(message.content))
+  const attemptStart = Date.now()
+  log.debug(`request model=${opts.model} baseUrl=${baseUrl} maxTokens=${opts.maxTokens} streaming=${streaming}`)
+  const idle = streaming ? new StreamIdleDeadline(opts.signal) : undefined
+  try {
+    let res: Response
+    try {
+      const request = fetch(`${baseUrl}/v1/messages`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'anthropic-version': '2023-06-01',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          model: opts.model,
+          max_tokens: opts.maxTokens,
+          temperature: opts.temperature,
+          system: opts.system,
+          messages,
+          ...(streaming ? { stream: true } : {}),
+        }),
+        signal: idle ? idle.controller.signal : requestSignal(opts),
+      })
+      res = idle ? await idle.run(request) : await request
+    } catch (err) {
+      return fetchFailure(asError(err), opts.signal)
+    }
+    if (!res.ok) {
+      let body = ''
+      try {
+        body = idle ? await idle.run(res.text()) : await res.text().catch(() => '')
+      } catch (err) {
+        return bodyFailure(asError(err), opts.signal)
+      }
+      return responseFailure('Anthropic API', res, body, opts.model, baseUrl, attemptStart)
+    }
+    let text: string | undefined
+    try {
+      if (idle) {
+        text = await readStreamingText(res, idle, (usage) => opts.onUsage?.(usage, opts.model))
+      } else {
+        const body = (await res.json()) as {
+          content?: Array<{ type?: string; text?: string }>
+          usage?: unknown
+        }
+        const reading = auxReadingOf(mergeApiUsage({}, body.usage))
+        if (reading) opts.onUsage?.(reading, opts.model)
+        text = firstTextBlock(body.content)
+      }
+    } catch (err) {
+      return bodyFailure(asError(err), opts.signal)
+    }
+    if (!text) {
+      return emptyResponse(opts.model, baseUrl, attemptStart, 'Empty response from Anthropic API')
+    }
+    return { ok: true, text }
+  } finally {
+    idle?.close()
+  }
+}
+
+/** POST /v1/messages (or Chat Completions for an openai-chat target). Returns
+ *  the first non-empty text block, skipping reasoning blocks on
+ *  Anthropic-compatible gateways. With `retry: true`, transient failures run
+ *  through the shared policy (`server/retry.ts`) — the same attempt cap,
+ *  wall-clock budget, backoff and `retry-after` handling as the streaming wire
+ *  adapters. */
 export async function callAnthropicMessages(opts: CallOptions): Promise<string> {
   if (!opts.model) throw new Error(`no model resolved for the ${opts.caller ?? 'unknown'} call`)
   const baseUrl = opts.target?.baseUrl ?? serverConfig.baseUrl
@@ -384,57 +562,26 @@ export async function callAnthropicMessages(opts: CallOptions): Promise<string> 
     token = requireAuthToken()
   }
   const messages = opts.messages ?? [{ role: 'user', content: opts.userContent }]
-  if (opts.target?.protocol === 'openai-chat') {
-    return callOpenAIChatMessages(opts, baseUrl, token, messages)
-  }
-  const streaming = messages.some((message) => carriesNativeMedia(message.content))
+  const protocol: ProviderProtocol = opts.target?.protocol === 'openai-chat' ? 'openai-chat' : 'anthropic'
+  const policy = opts.retry
+    ? createRetryPolicy({ signal: opts.signal, onRetry: async () => {} })
+    : null
   const start = Date.now()
-  log.debug(`request model=${opts.model} baseUrl=${baseUrl} maxTokens=${opts.maxTokens} streaming=${streaming}`)
-  const idle = streaming ? new StreamIdleDeadline(opts.signal) : undefined
-  try {
-    const request = fetch(`${baseUrl}/v1/messages`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'anthropic-version': '2023-06-01',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        model: opts.model,
-        max_tokens: opts.maxTokens,
-        temperature: opts.temperature,
-        system: opts.system,
-        messages,
-        ...(streaming ? { stream: true } : {}),
-      }),
-      signal: idle?.controller.signal ?? opts.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    })
-    const res = idle ? await idle.run(request) : await request
-    if (!res.ok) {
-      const body = idle ? await idle.run(res.text()) : await res.text().catch(() => '')
-      log.error(`api error status=${res.status} elapsed=${Date.now() - start}ms model=${opts.model} baseUrl=${baseUrl} body=${body.slice(0, LOG_PREVIEW_CAP)}`)
-      throw new Error(`Anthropic API ${res.status}: ${body.slice(0, LOG_PREVIEW_CAP)}`)
+  for (;;) {
+    const attemptStart = Date.now()
+    let result: AttemptResult
+    try {
+      result = protocol === 'openai-chat'
+        ? await callOpenAIChatAttempt(opts, baseUrl, token, messages)
+        : await callAnthropicAttempt(opts, baseUrl, token, messages)
+    } finally {
+      metrics.observe('anthropic_api_ms', Date.now() - attemptStart, { caller: opts.caller ?? 'unknown' })
     }
-    let text: string | undefined
-    if (idle) {
-      text = await readStreamingText(res, idle, (usage) => opts.onUsage?.(usage, opts.model))
-    } else {
-      const body = (await res.json()) as {
-        content?: Array<{ type?: string; text?: string }>
-        usage?: unknown
-      }
-      const reading = auxReadingOf(mergeApiUsage({}, body.usage))
-      if (reading) opts.onUsage?.(reading, opts.model)
-      text = firstTextBlock(body.content)
+    if (result.ok) {
+      log.info(`success protocol=${protocol} model=${opts.model} baseUrl=${baseUrl} elapsed=${Date.now() - start}ms textLen=${result.text.length}`)
+      return result.text
     }
-    if (!text) {
-      log.error(`empty response elapsed=${Date.now() - start}ms model=${opts.model} baseUrl=${baseUrl}`)
-      throw new Error('Empty response from Anthropic API')
-    }
-    log.info(`success model=${opts.model} baseUrl=${baseUrl} elapsed=${Date.now() - start}ms textLen=${text.length}`)
-    return text
-  } finally {
-    idle?.close()
-    metrics.observe('anthropic_api_ms', Date.now() - start, { caller: opts.caller ?? 'unknown' })
+    if (policy === null || result.retryDirective === undefined || !policy.shouldRetry()) throw result.error
+    await policy.retry(result.retryDirective.reason, result.retryDirective.delayMs)
   }
 }
