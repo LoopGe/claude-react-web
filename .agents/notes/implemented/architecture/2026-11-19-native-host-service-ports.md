@@ -52,8 +52,10 @@ plus resolved-profile methods; raw credential fields never cross into native.
 interface NativeConfigPort {
   readonly nativeAttachmentFidelity: boolean
   readonly nativePdfDocuments: boolean
+  readonly nativeAutoCompact: boolean
   readonly nativeAutoCompactRatio: number
   readonly nativeAutoCompactHeadroomTokens: number
+  readonly nativeAutoCompactOverflowRetries: number
   readonly modelList: readonly string[]
   readonly hasProfiles: boolean
   activeProfile(): ProviderProfile

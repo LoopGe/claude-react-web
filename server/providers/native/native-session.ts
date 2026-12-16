@@ -3745,14 +3745,15 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
               // compactInPlace can splice the shared history with a turn live.
               beforeRound: async ({ signal }) => {
                 const compact = this.opts.compactDuringTurn
-                if (!compact || signal.aborted) return
+                if (!compact || signal.aborted) return false
                 const pressure = await this.roundPressure(turnModel, this.history)
-                if (pressure === null || signal.aborted) return
+                if (pressure === null || signal.aborted) return false
                 try {
-                  await midTurnCompactionContext.run(true, () =>
+                  return await midTurnCompactionContext.run(true, () =>
                     compact({ trigger: 'pressure', signal, pressure }))
                 } catch (err) {
                   log.warn(`[${this.opts.id}] in-turn compaction failed:`, err)
+                  return false
                 }
               },
               recoverRound: async (error, { signal }) => {

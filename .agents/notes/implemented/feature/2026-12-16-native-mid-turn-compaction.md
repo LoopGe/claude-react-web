@@ -29,7 +29,10 @@ yielding any event; `true` makes the loop retry the same round without
 counting the failed attempt). Only the main-thread turn wires them; subagent
 and structured-run turns are unchanged. A successful overflow recovery skips
 `beforeRound` on the immediate retry so recovery cannot double-compact before
-retrying. The core still does not summarize: the host (`SessionManager`) owns
+retrying. When `beforeRound` returns true (a pressure compaction landed), the
+loop re-enters the round top once — re-running all drains so the compact-reload
+workspace-instruction and skill-catalog baselines the splice removed are
+re-emitted — and skips `beforeRound` on that re-entry. The core still does not summarize: the host (`SessionManager`) owns
 the PreCompact hook, summarizer, `compactInPlace`, and client-facing frames.
 
 **Mid-turn estimate without re-pricing fixed sections.** The core keeps
@@ -78,8 +81,8 @@ external callers stay refused. The core exposes `getLiveCompactionHistory()`
 `getHistoryRevision()` (bumped on every history mutation via the loop's
 `onHistoryMutation` callback plus session pushes/splices), projected by the
 host adapter to `getLiveCompactionInput()` / `getCompactionInputRevision()`.
-The manager's mid-turn path reads the live input, requires the revision getter
-(providers without it fail closed), checks the revision before and after
+The manager's mid-turn path reads the live input and requires both it and the
+revision getter (providers without them fail closed), checks the revision before and after
 summarization, passes the turn AbortSignal to the summarizer, and clears the
 prompt sample while bumping the revision on splice.
 

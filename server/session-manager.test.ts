@@ -3741,6 +3741,21 @@ describe('SessionManager', () => {
         expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
       })
 
+      it('ignores a retained settled compaction entry when starting mid-turn work', async () => {
+        const { info, live } = await fixture()
+        ;(sm as unknown as {
+          autoCompactOperations: WeakMap<Session, { promise: Promise<void>; hasLanded: () => boolean }>
+        }).autoCompactOperations.set(live, { promise: Promise.resolve(), hasLanded: () => true })
+        const result = await callCompactDuringTurn(info.id, {
+          trigger: 'pressure',
+          signal: new AbortController().signal,
+          pressure: { totalTokens: 900, maxTokens: 1000, threshold: 800, model: 'test-model' },
+        })
+        expect(result).toBe(true)
+        expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(1)
+        expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+      })
+
       it('abandons compaction when the live history revision changes during summarization', async () => {
         const { info, live, setRevision } = await fixture()
         vi.mocked(summarizeForCompact).mockImplementationOnce(async () => {

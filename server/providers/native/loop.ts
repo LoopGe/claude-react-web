@@ -188,11 +188,13 @@ export interface LoopDeps {
    *  request is built), except the immediate retry of a recovered overflow
    *  round (the recovery compaction just ran; re-running pressure there would
    *  double-compact before retrying). The host may compact the shared history
-   *  in place; the loop streams with whatever `history` holds when this
-   *  resolves. A throw unwinds the turn as an unrecoverable failure (unlike a
-   *  stream error it is not passed to recoverRound). Absent for nested runners
-   *  (subagents / structured runs), which keep the idle-only compaction path. */
-  beforeRound?: (info: RoundHookInfo) => Promise<void>
+   *  in place; returning true tells the loop to re-enter the round top once
+   *  (re-running the drains so compact-reload instruction/skill baselines are
+   *  re-emitted) while skipping `beforeRound` on that re-entry. A throw unwinds
+   *  the turn as an unrecoverable failure (unlike a stream error it is not
+   *  passed to recoverRound). Absent for nested runners (subagents / structured
+   *  runs), which keep the idle-only compaction path. */
+  beforeRound?: (info: RoundHookInfo) => Promise<boolean | void>
   /** Context-overflow recovery seam: called when a round's stream throws
    *  before yielding any event and the turn signal is still live. Return true
    *  when the host compacted the history and the loop should retry the SAME
@@ -366,8 +368,9 @@ export async function runTurn(
   // Consecutive context-overflow recoveries in this turn; reset by any
   // successfully completed round so distinct overflow episodes each get a try.
   let overflowRetries = 0
-  // Set by a successful overflow recovery; the immediate retry skips the
-  // beforeRound pressure hook so recovery cannot double-compact first.
+  // Set by a successful overflow recovery or a pressure compaction that
+  // replaced the history: the immediate re-entry skips beforeRound so it
+  // cannot double-compact before the drains/request run.
   let skipBeforeRound = false
   for (;;) {
     // A new round is about to stream and the previous round's tools are done,
@@ -412,11 +415,19 @@ export async function runTurn(
       for (const message of skillCatalogMessages) appendHistory(message)
     }
     // Host round hook (in-turn pressure compaction): runs after the drains so
-    // the host measures the context this request is about to send. The loop
-    // only trusts that `history` may have been replaced in place; drains run
-    // again on an overflow retry (they return only new entries).
-    if (skipBeforeRound) skipBeforeRound = false
-    else await deps.beforeRound?.({ round: numTurns + 1, signal })
+    // the host measures the context this request is about to send. When it
+    // reports a landed compaction, re-enter the top of the round once so the
+    // drains re-emit the compact-reload baselines (workspace instructions /
+    // skill catalog) that the splice removed; beforeRound is skipped there.
+    if (skipBeforeRound) {
+      skipBeforeRound = false
+    } else {
+      const compacted = await deps.beforeRound?.({ round: numTurns + 1, signal })
+      if (compacted === true) {
+        skipBeforeRound = true
+        continue
+      }
+    }
     let assembler = new BlockAssembler()
     let bridge = new CanonicalBridge()
     let stopReason: string | null = null

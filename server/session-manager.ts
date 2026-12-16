@@ -6223,15 +6223,23 @@ export class SessionManager {
     if (this.phaseOf(s) !== 'idle') return
     if (s.autoCompacting) return
     s.autoCompacting = true
+    return this.trackAutoCompact(s, this.runAutoCompact(s, pressure, compactInPlace)).then(() => undefined)
+  }
+
+  /** Register a running auto-compact operation (idle auto, manual, or
+   *  mid-turn): record its landed outcome and clear `autoCompacting` in
+   *  finally, so a mid-turn join can trust the outcome even after settlement
+   *  and `autoCompactBeforeSend` can re-loop on operation identity. */
+  private trackAutoCompact(s: Session, operation: Promise<boolean>): Promise<boolean> {
     let landed = false
-    const operation = this.runAutoCompact(s, pressure, compactInPlace).then((result) => {
+    const settled = operation.then((result) => {
       landed = result
       return result
     })
-    const tracked = operation.finally(() => {
+    const tracked = settled.finally(() => {
       s.autoCompacting = false
-    }).then(() => undefined)
-    this.autoCompactOperations.set(s, { promise: tracked, hasLanded: () => landed })
+    })
+    this.autoCompactOperations.set(s, { promise: tracked.then(() => undefined), hasLanded: () => landed })
     return tracked
   }
 
@@ -6310,18 +6318,9 @@ export class SessionManager {
     if (s.autoCompacting) return
     s.manualCompactRequest = undefined
     s.autoCompacting = true
-    let landed = false
-    const operation = this.runInPlaceCompact(
+    return this.trackAutoCompact(s, this.runInPlaceCompact(
       s, compactInPlace, s.lastContextUsage?.totalTokens ?? 0, 'manual', undefined, request.instructions,
-    ).then((result) => {
-      landed = result
-      return result
-    })
-    const tracked = operation.finally(() => {
-      s.autoCompacting = false
-    }).then(() => undefined)
-    this.autoCompactOperations.set(s, { promise: tracked, hasLanded: () => landed })
-    return tracked
+    )).then(() => undefined)
   }
 
   /** The shared in-place compaction tail (auto AND manual, idle OR mid-turn):
@@ -6359,13 +6358,18 @@ export class SessionManager {
     // remain as main-history tool_results), so ring eviction can never starve
     // the summarizer. Providers without these methods fall back to the capped
     // ring slice (ringSliceForCompact), preserving today's behavior.
-    const revision = turnMode ? s.handle.getCompactionInputRevision?.() : undefined
-    // Mid-turn compaction requires the live-history revision guard (native
-    // implements it); fail closed rather than compact without stability proof.
-    if (turnMode && revision === undefined) return false
-    const span = turnMode
-      ? (s.handle.getLiveCompactionInput?.() ?? s.handle.getCompactionInput?.() ?? this.ringSliceForCompact(s))
-      : (s.handle.getCompactionInput?.() ?? this.ringSliceForCompact(s))
+    let span: SDKMessage[]
+    let revision: number | undefined
+    if (turnMode) {
+      // Mid-turn compaction requires the live-history input and its revision
+      // guard (native implements both); fail closed otherwise.
+      revision = s.handle.getCompactionInputRevision?.()
+      const liveInput = s.handle.getLiveCompactionInput?.()
+      if (revision === undefined || liveInput === undefined) return false
+      span = liveInput
+    } else {
+      span = s.handle.getCompactionInput?.() ?? this.ringSliceForCompact(s)
+    }
     const summary = await this.summarizeMergedForCompact(
       s, span, opts?.signal, mergeCompactInstructions(focusInstructions, pre.instructions),
     )
@@ -6426,10 +6430,9 @@ export class SessionManager {
     if (this.transcriptStores.get(s.id)?.degraded === true) return false
     const compactInPlace = s.handle.compactInPlace
     if (!compactInPlace) return false
-    // Turn-mode compaction requires the live-history revision guard (native
-    // implements it); fail closed rather than compact without stability proof.
-    const revisionAtStart = s.handle.getCompactionInputRevision?.()
-    if (revisionAtStart === undefined) return false
+    // Turn-mode compaction requires the live-history input and its revision
+    // guard (native implements both); fail closed otherwise.
+    if (!s.handle.getCompactionInputRevision || !s.handle.getLiveCompactionInput) return false
     const wasCompacting = s.compacting === true
     if (!wasCompacting) {
       s.compacting = true
@@ -6441,44 +6444,31 @@ export class SessionManager {
       // signal (an overflow retry continues from it, pressure re-measures next
       // round). Otherwise start our own compaction: an idle op may have skipped
       // precisely because this turn already made the session non-idle.
-      let joined: Promise<void> | undefined
-      let joinedOp: { promise: Promise<void>; hasLanded: () => boolean } | undefined
-      for (;;) {
+      if (s.autoCompacting) {
         const inFlight = this.autoCompactOperations.get(s)
-        if (inFlight === undefined || inFlight.promise === joined) break
-        try {
-          await inFlight.promise
-        } catch (err) {
-          log.warn(`[session ${s.id}] joined auto-compact failed:`, err)
+        if (inFlight !== undefined) {
+          try {
+            await inFlight.promise
+          } catch (err) {
+            log.warn(`[session ${s.id}] joined auto-compact failed:`, err)
+          }
+          if (req.signal.aborted || this.sessions.get(id) !== s) return false
+          // The joined operation records its own outcome, so a splice that
+          // landed before this join was requested still counts as success.
+          if (inFlight.hasLanded()) return true
         }
-        if (req.signal.aborted || this.sessions.get(id) !== s) return false
-        joined = inFlight.promise
-        joinedOp = inFlight
-      }
-      if (joinedOp !== undefined) {
-        // The joined operation records its own outcome, so a splice that landed
-        // before this join was requested still counts as success.
-        if (joinedOp.hasLanded()) return true
         if (s.autoCompacting) return false
       }
       s.autoCompacting = true
       const preTokens = req.pressure?.totalTokens ?? s.lastContextUsage?.totalTokens ?? 0
       const threshold = req.trigger === 'pressure' ? req.pressure?.threshold : undefined
-      let landed = false
       const operation = this.runInPlaceCompact(
         s, compactInPlace, preTokens, 'auto', threshold, undefined, { mode: 'turn', signal: req.signal },
-      ).then((result) => {
-        landed = result
-        return result
-      }).catch((err) => {
+      ).catch((err) => {
         log.warn(`[session ${s.id}] in-turn compaction failed:`, err)
         return false
       })
-      const tracked = operation.finally(() => {
-        s.autoCompacting = false
-      })
-      this.autoCompactOperations.set(s, { promise: tracked.then(() => undefined), hasLanded: () => landed })
-      return await tracked
+      return await this.trackAutoCompact(s, operation)
     } finally {
       if (!wasCompacting && s.compacting) {
         s.compacting = undefined

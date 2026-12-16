@@ -1500,6 +1500,7 @@ describe('runTurn — per-round hooks and overflow recovery', () => {
     const history: RequestMessage[] = []
     const events: string[] = []
     let drainCalls = 0
+    let mutations = 0
     const res = await runTurn(
       baseDeps({
         stream,
@@ -1516,11 +1517,16 @@ describe('runTurn — per-round hooks and overflow recovery', () => {
           events.push('drain:instruction')
           return drainCalls === 1 ? [userText('instr')] : []
         },
+        drainSkillCatalogContext: async () => {
+          events.push('drain:skill-catalog')
+          return drainCalls === 1 ? [userText('skillcat')] : []
+        },
         beforeRound: async ({ round }) => {
           events.push(`before:${round}:len=${history.length}`)
           if (round === 1) drainCalls++
           if (round === 2) history.splice(0, history.length, userText('COMPACTED'))
         },
+        onHistoryMutation: () => { mutations++ },
         emit: () => {},
       }),
       defaultFrameContext('sess-1'), history, userText('hi'), 'm1', new AbortController().signal,
@@ -1528,15 +1534,72 @@ describe('runTurn — per-round hooks and overflow recovery', () => {
     expect(res.finalText).toBe('done')
     expect(res.numTurns).toBe(2)
     expect(events).toEqual([
-      'drain:supplement', 'drain:injection', 'drain:instruction', 'before:1:len=4',
-      'drain:supplement', 'drain:injection', 'drain:instruction', 'before:2:len=6',
+      'drain:supplement', 'drain:injection', 'drain:instruction', 'drain:skill-catalog', 'before:1:len=5',
+      'drain:supplement', 'drain:injection', 'drain:instruction', 'drain:skill-catalog', 'before:2:len=7',
     ])
+    // initial + four round-1 drains + assistant + tool result + final assistant.
+    expect(mutations).toBe(8)
     expect(seenRequests).toHaveLength(2)
-    for (const expected of ['hi', 'steer', 'notif', 'instr']) {
+    for (const expected of ['hi', 'steer', 'notif', 'instr', 'skillcat']) {
       expect(JSON.stringify(seenRequests[0])).toContain(expected)
     }
     expect(JSON.stringify(seenRequests[1])).toContain('COMPACTED')
     expect(JSON.stringify(seenRequests[1])).not.toContain('hi')
+  })
+
+  it('re-runs the round-top drains once when beforeRound reports a compaction, skipping beforeRound', async () => {
+    const seenRequests: RequestMessage[][] = []
+    let streamCall = 0
+    const stream = async function* (req: WireStreamRequest) {
+      seenRequests.push([...req.messages])
+      const events = streamCall++ === 0
+        ? [startStop, ...toolUseBlock(0, 't1', 'Probe', '{}'), deltaStop('tool_use')]
+        : [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')]
+      for (const ev of events) yield ev
+    }
+    const history: RequestMessage[] = []
+    const events: string[] = []
+    let compacted = false
+    let supplementCalls = 0
+    let beforeCalls = 0
+    const res = await runTurn(
+      baseDeps({
+        stream,
+        tools: [probeTool()],
+        drainSupplement: async () => {
+          events.push('drain')
+          supplementCalls++
+          if (supplementCalls === 1) return [{ uuid: 'u1', text: 'steer' }]
+          if (compacted) {
+            compacted = false
+            return [{ uuid: 'u2', text: 're-emitted' }]
+          }
+          return []
+        },
+        beforeRound: async ({ round }) => {
+          beforeCalls++
+          events.push(`before:${round}`)
+          if (round === 2) {
+            history.splice(0, history.length, userText('SUMMARY'))
+            compacted = true
+            return true
+          }
+          return false
+        },
+        emit: () => {},
+      }),
+      defaultFrameContext('sess-1'), history, userText('hi'), 'm1', new AbortController().signal,
+    )
+    expect(res.finalText).toBe('done')
+    expect(res.numTurns).toBe(2)
+    expect(beforeCalls).toBe(2) // round 1 + round 2; the post-compact re-entry skips it
+    // Round 2 drains twice: the normal top, then the post-compaction re-entry.
+    expect(events).toEqual(['drain', 'before:1', 'drain', 'before:2', 'drain'])
+    expect(seenRequests).toHaveLength(2)
+    const round2 = JSON.stringify(seenRequests[1])
+    expect(round2).toContain('SUMMARY')
+    expect(round2).toContain('re-emitted')
+    expect(round2).not.toContain('hi')
   })
 
   it('recoverRound retries the same round after a zero-yield failure without counting the failed attempt', async () => {
