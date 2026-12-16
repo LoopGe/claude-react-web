@@ -13,6 +13,7 @@
 
 import { memo, useMemo, type ReactNode } from 'react'
 import { AnimatedDetails } from './AnimatedCollapse'
+import { ToolTile } from './ToolCard'
 import { IconClipboardList } from './icons/ToolIcons'
 import { useT, type TFunction } from '../i18n/useT'
 
@@ -117,12 +118,19 @@ export const FindingsCard = memo(function FindingsCard({ input }: Props) {
   const findings = useMemo(() => parseFindings(input?.findings), [input?.findings])
 
   return (
-    <div className="findings-card">
-      <div className="findings-card-header">
-        <IconClipboardList size={14} />
-        <span className="findings-card-title">{t('findings.title')}</span>
-        {levelLabel && <span className="pill findings-level-badge">{levelLabel}</span>}
-        <span className="findings-count">{t.plural('findings.count', findings.length, { count: findings.length })}</span>
+    <div className="findings-card file-card tool-card">
+      <div className="findings-card-header file-card-main">
+        <span className="tool-card-icon" aria-hidden>
+          <ToolTile tone="warn"><IconClipboardList /></ToolTile>
+        </span>
+        <span className="file-card-text">
+          <span className="findings-card-title file-card-name">{t('findings.title')}</span>
+          <span className="file-card-sub">
+            {levelLabel && <span className="findings-level-badge">{levelLabel}</span>}
+            {levelLabel && ' · '}
+            <span className="findings-count">{t.plural('findings.count', findings.length, { count: findings.length })}</span>
+          </span>
+        </span>
       </div>
 
       {findings.length === 0 ? (

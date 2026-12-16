@@ -29,6 +29,38 @@
   border: none;
 }
 } /* @layer base */
+/* Shared status-word pill for card families that carry a lifecycle word
+   (Subagent / Workflow). The .pill base owns the box; only ink + tint vary. */
+.card-status-pill {
+  color: var(--fg-muted);
+  background: color-mix(in srgb, var(--fg-muted) 12%, transparent);
+  border-color: color-mix(in srgb, var(--fg-muted) 35%, transparent);
+}
+.card-status-pill.is-accent {
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.card-status-pill.is-ok {
+  color: var(--ok-text);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+}
+.card-status-pill.is-warn {
+  color: var(--warn-text);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+}
+.card-status-pill.is-danger {
+  color: var(--danger-text);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+}
+.card-status-pill.is-muted {
+  color: var(--fg-muted);
+  background: color-mix(in srgb, var(--fg-muted) 12%, transparent);
+  border-color: color-mix(in srgb, var(--fg-muted) 35%, transparent);
+}
 /* Turn-tail row (turn-tail spec, 2026-11-30): the left-aligned action row that
    replaced the result divider, and the pure status rows for the retired
    divider family's non-turn members. The row owns layout; the capsule members
@@ -3356,27 +3388,6 @@
   border-color: color-mix(in srgb, var(--accent) var(--pill-border-tint), var(--border));
   background: color-mix(in srgb, var(--accent) var(--pill-tint), var(--bg-elev-2));
 }
-/* Copyable path chip (Grep / Glob `in <path>`): a <button> styled as a chip
-   that copies the resolved absolute path on click. Resets button chrome so it
-   reads like the passive chip it replaced, with a hover wash + copied tint. */
-button.tool-chip.tool-chip-copyable {
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-button.tool-chip.tool-chip-copyable:hover {
-  background: var(--btn-hover-bg);
-}
-button.tool-chip.tool-chip-copyable:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: 1px;
-}
-button.tool-chip.tool-chip-copyable.copied {
-  color: var(--ok-text);
-  border-color: color-mix(in srgb, var(--ok) var(--pill-border-tint), var(--border));
-  background: color-mix(in srgb, var(--ok) var(--pill-tint), var(--bg-elev-2));
-}
-
 /* --- Bash inline view ------------------------------------------------ */
 .bash-tool {
   margin-top: var(--space-1);
@@ -3411,19 +3422,6 @@ button.tool-chip.tool-chip-copyable.copied {
   word-break: break-word;
   background: transparent;
   padding: 0;
-}
-.bash-tool-desc {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-1-5);
-  font-size: var(--fs-sm);
-  color: var(--fg-muted);
-  line-height: 1.45;
-}
-.bash-tool-desc-marker {
-  color: var(--fg-muted);
-  opacity: 0.6;
-  flex-shrink: 0;
 }
 details.bash-tool-collapsible {
   display: flex;
@@ -3533,20 +3531,6 @@ details.bash-tool-collapsible > summary::-webkit-details-marker { display: none;
 .web-tool-url:hover {
   text-decoration: underline;
 }
-.web-tool-prompt {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-1-5);
-  font-size: var(--fs-sm);
-  color: var(--fg-muted);
-  line-height: 1.45;
-}
-.web-tool-prompt-marker {
-  color: var(--fg-muted);
-  opacity: 0.6;
-  flex-shrink: 0;
-}
-
 /* --- NotebookEdit inline view --------------------------------------- */
 .notebook-edit-meta {
   display: flex;
@@ -3565,78 +3549,6 @@ details.bash-tool-collapsible > summary::-webkit-details-marker { display: none;
 }
 
 /* --- TaskCreate / TaskUpdate inline view ---------------------------- */
-.task-mutation {
-  margin-top: var(--space-1);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
-  padding: var(--space-2) var(--space-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-.task-mutation-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  font-size: var(--fs-xs);
-  color: var(--fg-muted);
-}
-.task-mutation-verb {
-  font-weight: var(--fw-semibold);
-}
-.task-mutation-verb.verb-create {
-  color: var(--ok-text);
-  border-color: color-mix(in srgb, var(--ok) var(--pill-border-tint), var(--border));
-  background: color-mix(in srgb, var(--ok) var(--pill-tint), var(--bg-elev));
-}
-.task-mutation-verb.verb-update {
-  color: var(--accent-text);
-  border-color: color-mix(in srgb, var(--accent) var(--pill-border-tint), var(--border));
-  background: color-mix(in srgb, var(--accent) var(--pill-tint), var(--bg-elev));
-}
-.task-mutation-id {
-  font-family: var(--mono);
-  color: var(--fg);
-  font-weight: var(--fw-medium);
-  text-transform: none;
-  letter-spacing: 0;
-}
-/* The uppercase header row imposes its casing/spacing on the chip — the base's
-   letter-spacing is re-zeroed here so `in_progress` reads as authored. */
-.task-mutation-status {
-  background: var(--bg-elev-2);
-  text-transform: lowercase;
-  letter-spacing: 0;
-}
-.task-mutation-status.status-completed {
-  color: var(--ok-text);
-  border-color: color-mix(in srgb, var(--ok) var(--pill-border-tint), var(--border));
-  background: color-mix(in srgb, var(--ok) var(--pill-tint), var(--bg-elev-2));
-}
-.task-mutation-status.status-in_progress {
-  color: var(--accent-text);
-  border-color: color-mix(in srgb, var(--accent) var(--pill-border-tint), var(--border));
-  background: color-mix(in srgb, var(--accent) var(--pill-tint), var(--bg-elev-2));
-}
-.task-mutation-status.status-deleted {
-  color: var(--danger-text);
-  border-color: color-mix(in srgb, var(--danger) var(--pill-border-tint), var(--border));
-  background: color-mix(in srgb, var(--danger) var(--pill-tint), var(--bg-elev-2));
-}
-.task-mutation-owner {
-  font-family: var(--mono);
-  text-transform: none;
-  letter-spacing: 0;
-  color: var(--fg);
-}
-.task-mutation-subject {
-  font-size: var(--fs-base);
-  font-weight: var(--fw-medium);
-  color: var(--fg);
-  line-height: 1.4;
-}
 .task-mutation-desc {
   font-size: var(--fs-sm);
   color: var(--fg-muted);
@@ -3709,14 +3621,17 @@ details.bash-tool-collapsible > summary::-webkit-details-marker { display: none;
   align-self: center;
 }
 .decision-card-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   min-width: 0;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--border);
   font-size: var(--fs-base);
+}
+/* Status pill + reopen button + chevron can exceed a very narrow card's
+   width; let the cluster wrap internally (right-aligned) instead of
+   overflowing the card edge. */
+.decision-card-header .tool-card-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+  row-gap: var(--space-1);
 }
 .decision-card-chevron {
   display: inline-flex;
@@ -3732,47 +3647,39 @@ details.decision-card[data-state="closed"] .decision-card-chevron {
     transition: none;
   }
 }
-.decision-card-icon {
-  font-size: var(--fs-md);
-}
 .decision-card-title {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: var(--fw-semibold);
-  color: var(--fg);
 }
 .decision-card-status {
-  margin-left: auto;
   flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--fs-xs);
-  white-space: nowrap;
-}
-.decision-card-status::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-circle);
-  background: currentColor;
+  color: var(--fg-muted);
+  background: color-mix(in srgb, var(--fg-muted) 12%, transparent);
+  border-color: color-mix(in srgb, var(--fg-muted) 35%, transparent);
 }
 .plan-card-status {
   color: var(--warn-text);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
 }
 .plan-card-status.approved {
   color: var(--ok-text);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
 }
 .plan-card-status.rejected {
   color: var(--danger-text);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
 }
 .plan-card-status.revising {
   color: var(--accent-text, var(--warn-text));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 .plan-card-status.dismissed {
-  color: var(--text-tertiary);
+  color: var(--fg-muted);
+  background: color-mix(in srgb, var(--fg-muted) 12%, transparent);
+  border-color: color-mix(in srgb, var(--fg-muted) 35%, transparent);
 }
 .plan-card-body {
   padding: var(--space-1) var(--space-3-5);
@@ -3815,35 +3722,21 @@ details.decision-card[data-state="closed"] .decision-card-chevron {
   border-radius: var(--radius-3xs);
   font-size: var(--fs-xs);
 }
-/* Shared disclosure shell for PlanCard and QuestionCard. The summary
-   doubles as the header; semantic rail colors stay on each card type. */
-details.decision-card {
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--warn);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elev);
-  margin: var(--space-2) 0;
-  overflow: clip;
-}
-details.plan-card-collapsible.approved {
-  border-left-color: var(--ok);
-}
-details.plan-card-collapsible.rejected {
-  border-left-color: var(--danger);
-}
+/* Shared disclosure shell for PlanCard and QuestionCard — the unified
+   file-card/tool-card shell (.file-card.tool-card supplies the card face,
+   radius, border and margin). The summary doubles as the header row. */
 details.decision-card > summary {
   list-style: none;
   cursor: pointer;
-  padding: var(--space-2) var(--space-3);
+  padding: 0;
   user-select: none;
 }
 details.decision-card > summary::-webkit-details-marker { display: none; }
+details.decision-card > summary:hover > .decision-card-header {
+  background: var(--btn-hover-bg);
+}
 details.decision-card[data-state="open"] > summary {
   border-bottom: 1px solid var(--border);
-}
-details.decision-card > summary > .decision-card-header {
-  border-bottom: none;
-  padding: 0;
 }
 /* Override .md pre styles that leak into code blocks inside plan cards.
    Without these, the <pre> gets a duplicate background, border, and
@@ -4164,24 +4057,21 @@ details.decision-card > summary > .decision-card-header {
 /* --- Inline AskUserQuestion card -------------------------------------
    Uses the shared decision-card shell and disclosure header. Accent is
    reserved for pending/clarified questions; answered and skipped states
-   use their semantic rail colors. */
-details.question-inline-card {
-  border-left-color: var(--accent);
-}
-details.question-inline-card.answered {
-  border-left-color: var(--ok);
-}
-details.question-inline-card.skipped {
-  border-left-color: var(--fg-muted);
-}
+   use their semantic ink + tint. */
 .question-inline-status {
   color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 .question-inline-status.answered {
   color: var(--ok-text);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
 }
 .question-inline-status.skipped {
   color: var(--fg-muted);
+  background: color-mix(in srgb, var(--fg-muted) 12%, transparent);
+  border-color: color-mix(in srgb, var(--fg-muted) 35%, transparent);
 }
 /* "Answer questions" pill on a minimized pending question card. Sits after
    the status text (which has margin-left:auto). */
@@ -4203,7 +4093,6 @@ details.question-inline-card.skipped {
 /* A minimized card pulls focus — brighter left rail + subtle ring so the
    user can find their way back to the open question. */
 details.question-inline-card-minimized {
-  border-left-width: 3px;
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 /* "Review plan" pill on a minimized pending plan card. Mirrors question-inline-reopen. */
@@ -4242,7 +4131,6 @@ details.question-inline-card-minimized {
   background: var(--warn-hover);
 }
 details.plan-card-minimized {
-  border-left-width: 3px;
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 35%, transparent);
 }
 /* Compound selector on purpose (precedent: `.composer-rows >
@@ -4353,38 +4241,21 @@ details.question-inline-card .question-inline-body {
 }
 
 /* ── FindingsCard ── bespoke rendering for the ReportFindings tool_use.
- *   Neutral container: no accent stripe on the card itself, because the
- *   severity colour rides on each row's left border (red=confirmed,
- *   amber=plausible, green=fixed). A card-level accent stripe would cover
- *   those per-row colours. */
+ *   Unified file-card/tool-card shell; the header is the shared two-line row
+ *   (tile + title + level/count subtitle). Severity colour rides on each
+ *   row's left border (red=confirmed, amber=plausible, green=fixed). */
 .findings-card {
-  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--bg-elev);
-  margin: var(--space-2) 0;
-  overflow: clip;
 }
 .findings-card-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--border);
   font-size: var(--fs-base);
   color: var(--fg);
 }
-.findings-card-title { font-weight: var(--fw-semibold); }
 .findings-level-badge {
-  background: color-mix(in srgb, var(--accent) var(--pill-tint), var(--bg-elev));
-  color: var(--accent-text);
-  border-color: color-mix(in srgb, var(--accent) var(--pill-border-tint), transparent);
-}
-.findings-count {
-  margin-left: auto;
-  font-size: var(--fs-xs);
   color: var(--fg-muted);
-  font-family: var(--mono);
 }
+
 .findings-empty {
   padding: var(--space-3);
   font-size: var(--fs-sm);
@@ -4506,37 +4377,31 @@ details.question-inline-card .question-inline-body {
   white-space: pre-wrap;
 }
 
-/* --- Structured /context and /usage report cards --------------------- */
+/* --- Structured /context and /usage report cards ---------------------
+   Unified file-card/tool-card shell + shared two-line heading. */
 .report-card {
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: var(--radius-md);
-  background: var(--bg-elev);
-  padding: var(--space-2) var(--space-2-5);
-  margin-top: var(--space-1);
-  font-size: var(--fs-sm);
 }
-.report-card-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-2);
+.report-card-head:has(~ .report-card-rows),
+.report-card-head:has(~ .report-card-warn) {
+  border-bottom: 1px solid var(--border);
 }
 .report-card-title {
-  font-weight: var(--fw-semibold);
-  color: var(--fg);
+  font-weight: var(--fw-medium);
 }
-.report-card-metric {
-  font-family: var(--mono);
+
+.report-card-warn {
+  padding: var(--space-1-5) var(--space-3) 0;
+  color: var(--warn);
   font-size: var(--fs-xs);
-  color: var(--fg-muted);
 }
-.report-card-sub {
-  color: var(--fg-muted);
-  font-size: var(--fs-xs);
-  margin-top: var(--space-0-5);
+.report-card-rows {
+  padding: var(--space-1-5) var(--space-3) var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  font-size: var(--fs-sm);
 }
-.report-card-warn { color: var(--warn); font-size: var(--fs-xs); margin-top: var(--space-0-5); }
-.report-card-rows { margin-top: var(--space-1-5); display: flex; flex-direction: column; gap: var(--space-0-5); }
 .report-card-row {
   display: grid;
   grid-template-columns: 1fr auto auto;

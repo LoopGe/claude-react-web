@@ -7,7 +7,8 @@ const CONTEXT = '[mention-context v1 refs=1 kept=12/12 bytes=2048]\nreferenced b
 describe('MentionContextCard', () => {
   it('summarizes refs and payload size from the envelope header', () => {
     const { container } = render(<MentionContextCard context={CONTEXT} />)
-    expect(container.querySelector('.mention-context-card-summary')?.textContent).toBe(
+    expect(container.querySelector('.mention-context-card-title')?.textContent).toBe('Mention context')
+    expect(container.querySelector('.mention-context-card-summary .file-card-sub')?.textContent).toBe(
       'Referenced 1 item · 2 KB',
     )
   })

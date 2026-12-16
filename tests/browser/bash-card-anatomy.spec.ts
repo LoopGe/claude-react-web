@@ -3,9 +3,9 @@
 import { expect, test } from '@playwright/test'
 
 // The `!` bash-mode card unification, in a real browser: settled, failed and
-// in-flight commands all wear the model Bash tool card's ToolCard anatomy —
-// terminal icon + `$ command` title, exit chip, shared status badge, copy
-// action, and a ghost Stop action while running.
+// in-flight commands all wear the unified ToolCard anatomy — tile + two-line
+// heading (`$ command` title + exit/running subtitle), shared status badge,
+// copy action, and a ghost Stop action while running.
 
 test('bash-mode cards ride ToolCard anatomy across settled/failed/running states', async ({ page }) => {
   const errors: string[] = []
@@ -17,19 +17,19 @@ test('bash-mode cards ride ToolCard anatomy across settled/failed/running states
   // No legacy shell survives.
   await expect(page.locator('.msg.bash-msg')).toHaveCount(0)
 
-  // Settled: exit-0 chip + done badge + stdout region.
-  await expect(cards.nth(0).locator('.bash-msg-exit')).toHaveText('exit 0')
+  // Settled: exit-0 subtitle + done badge + stdout region.
+  await expect(cards.nth(0).locator('.tool-card-subtitle')).toHaveText('exit 0')
   await expect(cards.nth(0).locator('.tool-status-success')).toBeVisible()
   await expect(cards.nth(0).locator('.bash-msg-out--stdout .bash-msg-pre')).toHaveText('all green')
 
-  // Failed: exit-1 chip + failed badge + stderr region.
-  await expect(cards.nth(1).locator('.bash-msg-exit')).toHaveText('exit 1')
+  // Failed: exit-1 subtitle + failed badge + stderr region.
+  await expect(cards.nth(1).locator('.tool-card-subtitle')).toHaveText('exit 1')
   await expect(cards.nth(1).locator('.tool-status-error')).toBeVisible()
   await expect(cards.nth(1).locator('.bash-msg-out--stderr .bash-msg-pre')).toHaveText('1 failed')
 
-  // Running: spinner badge, no exit chip, ghost Stop action wired to onAbort.
+  // Running: spinner badge, running subtitle, ghost Stop action wired to onAbort.
   await expect(cards.nth(2).locator('.tool-status-running')).toBeVisible()
-  await expect(cards.nth(2).locator('.bash-msg-exit')).toHaveCount(0)
+  await expect(cards.nth(2).locator('.tool-card-subtitle')).toHaveText('Running…')
   const stop = cards.nth(2).locator('.action-btn.bash-msg-abort')
   await expect(stop).toBeVisible()
   await stop.click()

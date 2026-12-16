@@ -2,7 +2,7 @@
 //
 // Extracted from ToolUseBlock.tsx for modularity.
 
-import { ToolCard } from '../ToolCard'
+import { ToolCard, ToolTile } from '../ToolCard'
 import { IconDownload } from '../icons/ToolIcons'
 import { formatJson } from '../../utils/format'
 import { truncate } from '../../utils/text'
@@ -35,34 +35,28 @@ export function TaskOutputToolView({ input, toolUseId, searchQuery, activeMatchI
 
   if (!taskId) return <div className="tool-input">{formatJson(input)}</div>
 
-  // Render timeout as a human chip: ms when <1s, seconds otherwise. The
-  // raw ms is preserved in the title for copy/debug.
-  const timeoutChip =
-    timeout != null ? (
-      <span className="pill tool-chip" title={t('time.millis', { value: timeout })}>
-        {timeout >= 1000
-          ? t('time.seconds', { value: (timeout / 1000).toFixed(timeout % 1000 === 0 ? 0 : 1) })
-          : t('time.millis', { value: timeout })}
-      </span>
-    ) : null
+  // Render timeout as a human string: ms when <1s, seconds otherwise.
+  const timeoutText =
+    timeout != null
+      ? timeout >= 1000
+        ? t('time.seconds', { value: (timeout / 1000).toFixed(timeout % 1000 === 0 ? 0 : 1) })
+        : t('time.millis', { value: timeout })
+      : null
 
-  const chips = (
-    <>
-      {block === true && <span className="pill tool-chip tool-chip-accent">{t('tool.blocking')}</span>}
-      {block === false && <span className="pill tool-chip">{t('tool.nonBlocking')}</span>}
-      {timeoutChip}
-    </>
-  )
+  const subtitle = [
+    block === true ? t('tool.blocking') : block === false ? t('tool.nonBlocking') : null,
+    timeoutText,
+  ].filter(Boolean).join(' · ')
 
   return (
     <ToolCard
-      icon={<IconDownload />}
+      icon={<ToolTile tone="neutral"><IconDownload /></ToolTile>}
       title={
         <span className="taskoutput-tool-to" title={taskId}>
           <code>{truncate(taskId, 40)}</code>
         </span>
       }
-      chips={chips}
+      subtitle={subtitle || undefined}
       toolUseId={toolUseId}
       className="tool-card-taskoutput"
       searchQuery={searchQuery}

@@ -68,8 +68,8 @@ createRoot(document.getElementById('root')!).render(
   params.has('inline') ? (
     <QuestionAnswersProvider value={answers}>
       <ReopenQuestionProvider value={reopen}>
-        <main style={{ maxWidth: 760, margin: '0 auto', padding: 16, background: 'var(--bg)' }}>
-          <div data-neutral-probe style={{ background: 'var(--bg-elev)', height: 1 }} />
+        <main style={{ maxWidth: 760, margin: '0 auto', padding: 16, background: 'var(--bg-elev)' }}>
+          <div data-neutral-probe style={{ background: 'var(--bg)', height: 1 }} />
           {Array.from(answers.keys()).map(id => (
             <div key={id} data-question-fixture={id}>
               <QuestionCard input={{ questions }} toolUseId={id} />

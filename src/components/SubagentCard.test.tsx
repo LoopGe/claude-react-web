@@ -43,27 +43,21 @@ describe('SubagentCard summary header', () => {
     const ctx = renderCard(base({ isAsync: false, toolCount: 2, startedAt: 1_000, endedAt: 5_000 }))
     const header = document.querySelector('.subagent-card-header')!
     const details = document.querySelector<HTMLButtonElement>('.subagent-card-details')!
-    const status = document.querySelector('.subagent-card-status-dot')!
+    const status = document.querySelector('.subagent-card-status')!
     const label = document.querySelector('.subagent-card-label')!
-    const title = document.querySelector('.subagent-card-title')!
     const meta = document.querySelector('.subagent-card-meta')!
 
     expect(label.textContent).toBe('analyze auth')
-    expect(title.textContent).toBe('Subagent')
+    expect(status.textContent).toBe('running')
     expect(screen.getByRole('img', { name: 'Subagent status: running' })).toBeTruthy()
-    expect(status.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(label.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(title.compareDocumentPosition(meta) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(label.compareDocumentPosition(meta) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(document.querySelector('.subagent-card-mode-sync')).toBeTruthy()
     expect(document.querySelector('.subagent-card-elapsed')).toBeTruthy()
-    const fullToolCount = document.querySelector('.subagent-card-tools-full')!
-    const compactToolCount = document.querySelector('.subagent-card-tools-compact')!
-    expect(fullToolCount.textContent).toBe('2 tools')
-    expect(compactToolCount.textContent).toBe('2 tools')
-    expect(fullToolCount.getAttribute('aria-hidden')).toBeNull()
-    expect(compactToolCount.getAttribute('aria-hidden')).toBeNull()
+    expect(document.querySelector('.subagent-card-tools')?.textContent).toBe('2 tools')
     expect(document.querySelector('.subagent-card-open .lucide-chevron-right')).toBeTruthy()
-    expect(header.querySelectorAll('button')).toHaveLength(1)
+    // The row's details button plus the trailing ghost open button (the
+    // background action is absent without a background provider).
+    expect(header.querySelectorAll('button')).toHaveLength(2)
 
     fireEvent.click(meta)
     expect(ctx.open).toHaveBeenNthCalledWith(1, 'tu_sa')
@@ -73,7 +67,7 @@ describe('SubagentCard summary header', () => {
 
   it('uses singular tool count and the async mode label', () => {
     renderCard(base({ isAsync: true, toolCount: 1 }))
-    expect(screen.getByText('1 tool')).toBeTruthy()
+    expect(document.querySelector('.subagent-card-tools')?.textContent).toBe('1 tool')
     expect(document.querySelector('.subagent-card-mode-async')).toBeTruthy()
   })
 })
@@ -160,14 +154,14 @@ describe('SubagentCard latest activity', () => {
 
 describe('SubagentCard terminal states', () => {
   it.each([
-    { status: 'done', icon: 'check' },
-    { status: 'rejected', icon: 'triangle-alert' },
-    { status: 'interrupted', icon: 'triangle-alert' },
-  ] as const)('uses a $icon shape instead of color alone for $status', ({ status, icon }) => {
+    { status: 'done', tone: 'ok' },
+    { status: 'rejected', tone: 'danger' },
+    { status: 'interrupted', tone: 'danger' },
+  ] as const)('renders $status as a status-word pill ($tone tone)', ({ status, tone }) => {
     renderCard(base({ status }))
-    expect(document.querySelector('.subagent-card-status-icon')).toBeTruthy()
-    expect(document.querySelector(`.lucide-${icon}`)).toBeTruthy()
-    expect(document.querySelector('.subagent-card-status-dot')).toBeNull()
+    const pill = document.querySelector('.subagent-card-status')!
+    expect(pill.textContent).toBe(status)
+    expect(pill.classList.contains(`is-${tone}`)).toBe(true)
     expect(screen.getByRole('img', { name: `Subagent status: ${status}` })).toBeTruthy()
   })
 

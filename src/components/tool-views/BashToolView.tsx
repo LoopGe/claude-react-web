@@ -6,7 +6,7 @@
 
 import { memo } from 'react'
 import { useBackgroundTool } from '../../hooks/useBackgroundTool'
-import { ToolCard } from '../ToolCard'
+import { ToolCard, ToolTile } from '../ToolCard'
 import { AnimatedDetails } from '../AnimatedCollapse'
 import { IconTerminal } from '../icons/ToolIcons'
 import { formatJson } from '../../utils/format'
@@ -53,16 +53,11 @@ export const BashToolView = memo(function BashToolView({ input, toolName, toolUs
     : lines.slice(0, BASH_PREVIEW_LINES).join('\n')
   const remaining = lines.length - BASH_PREVIEW_LINES
 
-  const chips = (
-    <>
-      {inBackground && <span className="pill tool-chip tool-chip-accent">{t('tool.background')}</span>}
-      {timeoutMs != null && (
-        <span className="pill tool-chip" title={t('tool.timeoutHint')}>
-          {formatBashTimeout(timeoutMs)}
-        </span>
-      )}
-    </>
-  )
+  const subtitle = [
+    description,
+    inBackground ? t('tool.background') : null,
+    timeoutMs != null ? formatBashTimeout(timeoutMs) : null,
+  ].filter(Boolean).join(' · ')
 
   // Title is the first line of the command (the most informative bit at a
   // glance); the body holds the full command (folded if long).
@@ -77,9 +72,11 @@ export const BashToolView = memo(function BashToolView({ input, toolName, toolUs
 
   return (
     <ToolCard
-      icon={<IconTerminal />}
+      icon={<ToolTile tone="neutral"><IconTerminal /></ToolTile>}
       title={titleLine}
-      chips={chips}
+      subtitle={subtitle ? (
+        <span title={description ?? undefined}>{subtitle}</span>
+      ) : undefined}
       toolUseId={toolUseId}
       copyValue={() => command}
       copyLabel={t('copy.command')}
@@ -92,28 +89,20 @@ export const BashToolView = memo(function BashToolView({ input, toolName, toolUs
       searchQuery={searchQuery}
       activeMatchIdx={activeMatchIdx}
     >
-      {(tooLong || description) && (
+      {tooLong && (
         <div className="bash-tool-body">
-          {tooLong && (
-            <AnimatedDetails
-              className="bash-tool-collapsible"
-              summary={(
-                <span className="bash-tool-fold-hint">
-                  {remaining > 0
-                    ? t.plural('diff.moreLines', remaining, { count: remaining, total: lines.length })
-                    : t('cmd.showFull', { chars: command.length })}
-                </span>
-              )}
-            >
-              <pre className="bash-tool-full"><code>{command}</code></pre>
-            </AnimatedDetails>
-          )}
-          {description && (
-            <div className="bash-tool-desc">
-              <span className="bash-tool-desc-marker" aria-hidden>└─</span>
-              <span>{description}</span>
-            </div>
-          )}
+          <AnimatedDetails
+            className="bash-tool-collapsible"
+            summary={(
+              <span className="bash-tool-fold-hint">
+                {remaining > 0
+                  ? t.plural('diff.moreLines', remaining, { count: remaining, total: lines.length })
+                  : t('cmd.showFull', { chars: command.length })}
+              </span>
+            )}
+          >
+            <pre className="bash-tool-full"><code>{command}</code></pre>
+          </AnimatedDetails>
         </div>
       )}
     </ToolCard>

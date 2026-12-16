@@ -436,6 +436,13 @@
 .virtuoso-item-wrapper > .tool-card {
   margin-top: 0;
 }
+/* Standalone row cards have no assistant bubble to supply the lifted host:
+   paint them on the page-hosted face the turn cards use, not the in-bubble
+   --bg hole. Three-class selector out-specifies .file-card.tool-card. */
+.virtuoso-item-wrapper > .file-card.tool-card,
+.virtuoso-item-wrapper > .tool-card {
+  background: var(--bg-elev);
+}
 /* Virtuoso Footer doesn't go through .virtuoso-item-wrapper, so transcript
    metadata needs the same centering padding to align with message rows. */
 .virtuoso-footer-wrapper {
@@ -3217,7 +3224,9 @@ button.mention-card:hover {
 .file-card-main {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-2-5);
+  row-gap: var(--space-1-5);
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -3327,7 +3336,8 @@ button.file-card-main:hover {
   display: flex;
   flex-direction: column;
   gap: var(--space-0-5);
-  min-width: 0;
+  min-width: 64px;
+  flex: 1 1 0;
 }
 
 .file-card-name {
@@ -3419,22 +3429,32 @@ button.msg-mention-chip:hover {
    snapshot stays collapsed here, out of the user's prose. */
 .mention-context-card {
   margin-bottom: var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elev);
-  font-size: var(--fs-sm);
 }
 .mention-context-card > summary {
-  padding: var(--space-1) var(--space-2);
-  color: var(--fg-muted);
+  color: var(--fg);
   cursor: pointer;
   list-style: none;
+}
+.mention-context-card > summary.file-card-main:hover {
+  background: var(--btn-hover-bg);
 }
 .mention-context-card > summary::-webkit-details-marker {
   display: none;
 }
 .mention-context-card[open] > summary {
   border-bottom: 1px solid var(--border);
+}
+.mention-context-card-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-26px);
+  height: var(--size-26px);
+  color: var(--fg-muted);
+  transition: transform var(--motion-duration-base) var(--motion-ease-standard);
+}
+.mention-context-card[open] .mention-context-card-chevron {
+  transform: rotate(180deg);
 }
 .mention-context-card-body {
   max-height: 40vh;
@@ -3947,45 +3967,24 @@ button.msg-mention-chip:hover {
 
 /* Compact subagent summary for Agent / Task / Explore. The header opens the
    full side detail; the inline body never grows with the child tool count. */
+/* Subagent card — the unified file-card/tool-card shell supplies the face,
+   border, radius and margin; the header is the shared two-line row. */
 .subagent-card {
   width: 100%;
-  margin: var(--space-1-5) 0;
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  color: var(--fg);
-  overflow: hidden;
-  container-type: inline-size;
   transition: border-color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 .subagent-card:hover {
   border-color: var(--accent);
 }
-.subagent-card-header {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  padding: var(--space-2) var(--space-3);
-  /* Reserve the absolutely positioned open icon's slot plus a visible gap
-     after the metadata; the icon itself is outside the meta flex layout. */
-  padding-right: calc(var(--space-3) + var(--size-24px) + var(--space-2));
-  background: transparent;
-  border: none;
-  font: inherit;
-  text-align: left;
-  color: inherit;
-  transition: background var(--motion-duration-fast) var(--motion-ease-standard);
-}
 .subagent-card-header:hover {
-  background: var(--bg-elev-2);
+  background: var(--btn-hover-bg);
 }
 .subagent-card-details {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  flex: 1;
+  gap: var(--space-2-5);
+  flex: 1 1 auto;
   min-width: 0;
   padding: 0;
   border: 0;
@@ -3999,111 +3998,16 @@ button.msg-mention-chip:hover {
   cursor: not-allowed;
   opacity: 0.6;
 }
-.subagent-card-title {
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-regular);
-  color: var(--fg-muted);
-  flex-shrink: 0;
-}
 .subagent-card-label {
-  flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--fg);
-  font-weight: var(--fw-medium);
 }
 .subagent-card-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
-  font-size: var(--fs-sm);
-  font-family: var(--mono);
-  color: var(--fg-muted);
+  display: block;
+}
+.subagent-card-mode,
+.subagent-card-tools,
+.subagent-card-elapsed {
   font-variant-numeric: tabular-nums;
-}
-.subagent-card-tools-compact {
-  display: none;
-}
-.subagent-card-status {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 12px;
-  height: 12px;
-  flex: 0 0 12px;
-}
-.subagent-card-status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: var(--radius-circle);
-  background: currentColor;
-}
-.subagent-card-status-icon {
-  display: inline-flex;
-  align-items: center;
-}
-.subagent-card-running .subagent-card-status {
-  color: var(--accent-text);
-}
-.subagent-card-background .subagent-card-status {
-  color: var(--accent-text);
-}
-/* 'pending' = async subagent still running after the parent turn ended; its
-   row is only in the bar's subagent pill (muted there) but the inline card
-   waits for the completion signal. Muted (not accent) so it reads as waiting,
-   not actively in-this-turn. */
-.subagent-card-pending .subagent-card-status {
-  color: var(--fg-muted);
-}
-/* 'dismissed' = user stopped tracking a pending subagent; neutral (not the warn
-   error color used by interrupted/rejected) so it doesn't read as a failure. */
-.subagent-card-dismissed .subagent-card-status {
-  color: var(--fg-muted);
-}
-.subagent-card-done .subagent-card-status {
-  color: var(--ok);
-}
-.subagent-card-rejected .subagent-card-status,
-.subagent-card-interrupted .subagent-card-status {
-  color: var(--warn);
-}
-/* async/sync mode chip — distinguishes background (returns immediately,
-   runs independently) from synchronous (parent waits) subagents. */
-.subagent-card-mode {
-  font-size: var(--fs-2xs);
-  line-height: 1;
-  padding: var(--space-0-5) 5px;
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--border);
-  text-transform: lowercase;
-}
-.subagent-card-mode-async {
-  color: var(--accent-text);
-  border-color: var(--accent-soft, var(--border));
-}
-.subagent-card-mode-sync {
-  color: var(--fg-muted);
-}
-.subagent-card-open {
-  position: absolute;
-  top: 50%;
-  right: var(--space-3);
-  transform: translateY(-50%);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--size-24px);
-  height: var(--size-24px);
-  border-radius: var(--radius-xs);
-  color: var(--fg-muted);
-  font-size: var(--fs-sm);
-}
-.subagent-card-open:hover {
-  background: var(--bg);
-  color: var(--accent-text);
 }
 
 /* The details button owns all non-action header content. Background is its
@@ -4113,22 +4017,6 @@ button.msg-mention-chip:hover {
   align-items: center;
   font-family: var(--sans);
 }
-/* The background verb is icon-only at every width (the utilities.css dense
-   tier that used to hide its label is gone with it). */
-@container (max-width: 470px) {
-  .subagent-card-title,
-  .subagent-card-tools-full {
-    display: none;
-  }
-  .subagent-card-tools-compact {
-    display: inline;
-  }
-}
-@container (max-width: 380px) {
-  .subagent-card-elapsed {
-    display: none;
-  }
-}
 
 /* One compact activity line. Only the latest child is rendered while the
    subagent is live, so its height is independent of the total tool count. */
@@ -4137,7 +4025,8 @@ button.msg-mention-chip:hover {
   align-items: center;
   gap: var(--space-2-5);
   min-width: 0;
-  padding: 5px var(--space-3) var(--space-2) 26px;
+  padding: var(--space-1-5) var(--space-3) var(--space-2) calc(var(--space-3) + 34px + var(--space-2-5));
+  border-top: 1px solid var(--border);
   font-family: var(--mono);
   font-size: var(--fs-sm);
 }
@@ -4418,113 +4307,40 @@ button.msg-mention-chip:hover {
 /* Mirrors .subagent-card visually (icon + title + label + meta row) but with
    a distinct Workflow icon and phase/agent count chips. Clicking opens the
    two-column WorkflowOverlay. */
+/* Workflow card — unified file-card/tool-card shell; the header button is the
+   shared two-line row (button.file-card-main supplies cursor + hover wash). */
 .workflow-card {
   width: 100%;
-  margin: var(--space-1-5) 0;
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--fg);
-  overflow: hidden;
+  border-radius: var(--radius-md);
   transition: border-color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 .workflow-card:hover {
   border-color: var(--accent);
 }
 .workflow-card-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  padding: var(--space-2) var(--space-3);
-  background: transparent;
-  border: none;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
   color: inherit;
-  transition: background var(--motion-duration-fast) var(--motion-ease-standard);
-}
-.workflow-card-header:hover {
-  background: var(--bg-elev-2);
 }
 .workflow-card-header:disabled {
   cursor: not-allowed;
   opacity: 0.6;
 }
-.workflow-card-marker {
-  color: var(--fg-muted);
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-}
-.workflow-card-icon {
-  color: var(--accent-text);
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-}
-.workflow-card-title {
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-  color: var(--fg-muted);
-  flex-shrink: 0;
-}
-.workflow-card-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--accent-text);
-  font-weight: var(--fw-medium);
-}
 .workflow-card-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
-  font-size: var(--fs-sm);
-  font-family: var(--mono);
-  color: var(--fg-muted);
-  font-variant-numeric: tabular-nums;
+  display: block;
 }
 .workflow-card-phase,
-.workflow-card-agents {
-  font-size: var(--fs-xs);
-  padding: 1px var(--space-1-5);
-  border-radius: var(--radius-3xs);
-  background: var(--bg-elev-2);
-  color: var(--fg-muted);
-}
-.workflow-card-status {
-  font-family: inherit;
-  font-size: var(--fs-sm);
-  display: inline-flex;
-  align-items: center;
-}
-.workflow-card-running .workflow-card-status {
-  color: var(--accent-text);
-}
-.workflow-card-done .workflow-card-status {
-  color: var(--ok);
-}
-.workflow-card-rejected .workflow-card-status,
-.workflow-card-interrupted .workflow-card-status {
-  color: var(--warn);
+.workflow-card-agents,
+.workflow-card-remote,
+.workflow-card-elapsed {
+  font-variant-numeric: tabular-nums;
 }
 .workflow-card-open {
-  color: var(--fg-muted);
-  font-size: var(--fs-sm);
   display: inline-flex;
   align-items: center;
-}
-.workflow-card-remote {
-  font-size: var(--fs-xs);
-  padding: 1px var(--space-1-5);
-  border-radius: var(--radius-3xs);
-  background: var(--bg-elev-2);
-  color: var(--accent-text);
+  justify-content: center;
+  width: var(--size-26px);
+  height: var(--size-26px);
+  flex: none;
+  color: var(--fg-muted);
 }
 .workflow-card-remote-link {
   display: flex;

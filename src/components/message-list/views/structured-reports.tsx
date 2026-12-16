@@ -10,6 +10,8 @@
 
 import type { StructuredContextUsage, StructuredUsageReport } from '../../../types'
 import { formatTokens } from '../../../utils/format'
+import { ToolTile } from '../../ToolCard'
+import { IconGauge } from '../../icons/ToolIcons'
 import { useT } from '../../../i18n/useT'
 
 const num = (v: unknown): number | undefined =>
@@ -40,17 +42,20 @@ export function ContextUsageReportCard({ usage }: { usage: StructuredContextUsag
   if (total === undefined && max === undefined && rows.length === 0) return null
   const over = usage.over_limit && num(usage.over_limit.tokens_over) !== undefined
 
+  const metric = `${total !== undefined ? formatTokens(total) : '—'}${max !== undefined ? ` / ${formatTokens(max)}` : ''}${percentage !== undefined ? ` · ${pct(percentage)}` : ''}`
+  const subtitle = [metric, usage.model].filter(Boolean).join(' · ')
+
   return (
-    <div className="report-card" aria-label={t('report.contextUsage')}>
-      <div className="report-card-head">
-        <span className="report-card-title">{t('report.contextUsage')}</span>
-        <span className="report-card-metric">
-          {total !== undefined ? formatTokens(total) : '—'}
-          {max !== undefined ? ` / ${formatTokens(max)}` : ''}
-          {percentage !== undefined ? ` · ${pct(percentage)}` : ''}
+    <div className="report-card file-card tool-card" aria-label={t('report.contextUsage')}>
+      <div className="report-card-head file-card-main">
+        <span className="tool-card-icon" aria-hidden>
+          <ToolTile tone="accent"><IconGauge /></ToolTile>
+        </span>
+        <span className="file-card-text">
+          <span className="report-card-title file-card-name">{t('report.contextUsage')}</span>
+          <span className="report-card-metric file-card-sub">{subtitle}</span>
         </span>
       </div>
-      {usage.model && <div className="report-card-sub">{usage.model}</div>}
       {over && (
         <div className="report-card-warn">
           {t('report.overLimit', { tokens: formatTokens(num(usage.over_limit?.tokens_over) ?? 0) })}
@@ -85,25 +90,28 @@ export function UsageReportCard({ report }: { report: StructuredUsageReport }) {
   const hasSession = session && (num(session.total_cost_usd) !== undefined || num(session.total_duration_ms) !== undefined)
   if (!hasSession && !limits?.length && !extra && models.length === 0) return null
 
+  const sessionMetric = session
+    ? `${cost(num(session.total_cost_usd))}${num(session.total_duration_ms) !== undefined ? ` ${t('report.duration', { seconds: Math.round((num(session.total_duration_ms) ?? 0) / 1000) })}` : ''}`
+    : null
+  const linesText = session && (num(session.total_lines_added) !== undefined || num(session.total_lines_removed) !== undefined)
+    ? t('report.lines', { added: num(session.total_lines_added) ?? 0, removed: num(session.total_lines_removed) ?? 0 })
+    : null
+  const extraText = extra?.is_enabled
+    ? t('report.extraUsage', { used: extra.used_credits ?? '—', limit: extra.monthly_limit ?? '—', currency: extra.currency ?? '' })
+    : null
+  const subtitle = [sessionMetric, linesText, extraText].filter(Boolean).join(' · ')
+
   return (
-    <div className="report-card" aria-label={t('report.usage')}>
-      <div className="report-card-head">
-        <span className="report-card-title">{t('report.usage')}</span>
-        {session && (
-          <span className="report-card-metric">
-            {cost(num(session.total_cost_usd))}
-            {num(session.total_duration_ms) !== undefined ? <>{' '}{t('report.duration', { seconds: Math.round((num(session.total_duration_ms) ?? 0) / 1000) })}</> : ''}
-          </span>
-        )}
+    <div className="report-card file-card tool-card" aria-label={t('report.usage')}>
+      <div className="report-card-head file-card-main">
+        <span className="tool-card-icon" aria-hidden>
+          <ToolTile tone="accent"><IconGauge /></ToolTile>
+        </span>
+        <span className="file-card-text">
+          <span className="report-card-title file-card-name">{t('report.usage')}</span>
+          {subtitle && <span className="report-card-metric file-card-sub">{subtitle}</span>}
+        </span>
       </div>
-      {session && (num(session.total_lines_added) !== undefined || num(session.total_lines_removed) !== undefined) && (
-        <div className="report-card-sub">
-          {t('report.lines', {
-            added: num(session.total_lines_added) ?? 0,
-            removed: num(session.total_lines_removed) ?? 0,
-          })}
-        </div>
-      )}
       {limits && limits.length > 0 && (
         <div className="report-card-rows">
           {limits.map((l, i) => (
@@ -118,15 +126,6 @@ export function UsageReportCard({ report }: { report: StructuredUsageReport }) {
               <span className="report-card-row-value">{pct(num(l.percent))}</span>
             </div>
           ))}
-        </div>
-      )}
-      {extra?.is_enabled && (
-        <div className="report-card-sub">
-          {t('report.extraUsage', {
-            used: extra.used_credits ?? '—',
-            limit: extra.monthly_limit ?? '—',
-            currency: extra.currency ?? '',
-          })}
         </div>
       )}
       {models.length > 0 && (

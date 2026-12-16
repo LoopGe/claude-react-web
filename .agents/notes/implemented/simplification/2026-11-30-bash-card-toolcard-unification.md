@@ -69,3 +69,6 @@ indexing is a separate decision.
   without a bespoke cluster); BashMessage is its first consumer.
 - Tests key on `.tool-card-bash-msg`; a browser fixture + spec pin the
   three states (settled / failed / running+Stop) end-to-end.
+
+> Follow-up (2026-12-16): the bash-mode exit chip became the card subtitle and the header moved to the two-line tile anatomy — see
+> [Unified transcript card anatomy](2026-12-16-card-visual-unification.md).

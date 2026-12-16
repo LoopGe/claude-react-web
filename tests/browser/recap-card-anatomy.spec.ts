@@ -16,13 +16,13 @@ test('recap boundary + summary fuse into one ToolCard with a tool-result-style f
   await expect(card).toHaveCount(1)
   await expect(page.locator('.msg.recap, .msg.compact-summary')).toHaveCount(0)
 
-  // Header: title + token pair + savings + duration chips + copy.
+  // Header: tile + title + token pair/savings/duration subtitle + copy.
+  await expect(card.locator('.tool-card-icon .tool-tile')).toBeVisible()
   await expect(card.locator('.tool-card-title')).toHaveText('Recap (auto)')
-  const chips = card.locator('.pill.tool-chip')
-  await expect(chips).toHaveCount(3)
-  await expect(chips.nth(0)).toHaveText('150k → 24k')
-  await expect(chips.nth(1)).toHaveText('saved 84%')
-  await expect(chips.nth(2)).toHaveText('3200ms')
+  const subtitle = card.locator('.tool-card-subtitle')
+  await expect(subtitle).toContainText('150k → 24k')
+  await expect(subtitle).toContainText('saved 84%')
+  await expect(subtitle).toContainText('3200ms')
   await expect(card.locator('.tool-copy-btn')).toBeVisible()
 
   // Body: collapsed details with a peek summary; click expands the markdown.

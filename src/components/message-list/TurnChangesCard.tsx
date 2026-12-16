@@ -13,6 +13,8 @@ import { useTurnChanges } from '../../hooks/useTurnChanges'
 import { motionSuppressed } from '../../utils/reduced-motion'
 import { revealDurationMs } from '../../utils/reveal-duration'
 import { AnimatedCollapse } from '../AnimatedCollapse'
+import { ToolTile } from '../ToolCard'
+import { IconChevronRight } from '../icons/ToolIcons'
 import { useTurnChangesContext } from './turn-changes-context'
 import { useT } from '../../i18n/useT'
 
@@ -123,24 +125,27 @@ export function TurnChangesCard({ sessionId, resultUuid }: { sessionId?: string;
     <div className="turn-changes-card" data-changed-files inert={summaryArrived && !arrivalReady}>
       <button
         type="button"
-        className="turn-changes-header"
+        className="turn-changes-header file-card-main"
         aria-label={single === undefined
           ? t('turnChanges.viewTurn')
           : t('turnChanges.viewFile', { file: single.display })}
         onClick={() => { openTurnReview(resultUuid, 0) }}
       >
-        <span className="turn-changes-tile" aria-hidden="true">±</span>
-        <span className="turn-changes-titles">
-          <span className="turn-changes-title">
+        <ToolTile tone="accent" className="turn-changes-tile">±</ToolTile>
+        <span className="file-card-text turn-changes-titles">
+          <span className="file-card-name turn-changes-title">
             {single === undefined
               ? t('turnChanges.editedFiles', { count: summary.total })
               : t('turnChanges.editedFile', { name: basename(single.display) })}
           </span>
-          <span className="turn-changes-stat">
+          <span className="file-card-sub turn-changes-stat">
             {single === undefined
               ? <><span className="turn-changes-added">+{summary.added}</span><span className="turn-changes-deleted">−{summary.deleted}</span></>
               : <Counts file={single} />}
           </span>
+        </span>
+        <span className="tool-card-actions">
+          <span className="turn-changes-chevron" aria-hidden="true"><IconChevronRight size={14} /></span>
         </span>
       </button>
       {single === undefined && (

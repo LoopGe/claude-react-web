@@ -151,6 +151,10 @@ minimized-permission contracts unchanged. Search force-expands the fold
 (same rule as before). The path-less fallback keeps the ToolCard chrome
 with a raw-JSON body. NotebookEdit is untouched.
 
+> Follow-up (2026-12-16): the compact two-line anatomy was rolled out to
+> every transcript card, NotebookEdit included — see
+> [Unified transcript card anatomy](2026-12-16-card-visual-unification.md).
+
 Search-probe lockstep: `groupMayMatchSearch`'s basename-only `file_path`
 rule now covers Edit/MultiEdit too (the dir text left the card with
 FilePathTitle); their del/add strings keep matching — only Write skips

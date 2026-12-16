@@ -16,12 +16,10 @@ import { leafRules, parseBlocks, readCss } from './contrast-test-utils'
 const T2_MEMBERS = [
   'tool-chip',
   'memory-recall-scope',
-  'bash-msg-exit',
   'perm-badge',
   'question-chip',
-  'findings-level-badge',
-  'task-mutation-verb',
-  'task-mutation-status',
+  'card-status-pill',
+  'decision-card-status',
   // turn-tail-usage (informational span), turn-tail-ctx (usage ring with a
   // hover-reveal detail) and turn-tail-clock (the turn-end timestamp text) are
   // icon-sized/text-tail indicators, not pills (messages.css) — each owns its

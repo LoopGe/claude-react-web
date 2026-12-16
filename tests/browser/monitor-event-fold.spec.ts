@@ -14,8 +14,8 @@ test('monitor batches fold into the launching Monitor group with ToolCard anatom
   const groups = page.locator('.tool-group-card')
   await expect(groups).toHaveCount(1)
   await expect(groups.first()).toHaveAttribute('data-state', 'closed')
-  // Header: one merged entry — launch + 2 batches, count pill 3.
-  await expect(page.locator('.tool-group-count')).toHaveText('3')
+  // Header: one merged entry — launch + 2 batches, count title + names subtitle.
+  await expect(page.locator('.tool-group-title')).toHaveText('3 tool calls')
   await expect(page.locator('.tool-group-names')).toContainText('Monitor gh run watch 745 +2')
   // No standalone legacy card anywhere.
   await expect(page.locator('.msg.monitor-event')).toHaveCount(0)

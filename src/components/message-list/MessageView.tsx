@@ -18,7 +18,7 @@ import { countMatches, extractPlainText, extractMessagePlainText, extractToolUse
 import { getBlocks, isHumanUserMessage, userMessageOriginKind } from '../../session-store/normalize'
 import { parseMonitorEventBatch } from '../../../shared/user-frames.js'
 import { BlockView, ToolResultBlock } from './blocks'
-import { ToolCard } from '../ToolCard'
+import { ToolCard, ToolTile } from '../ToolCard'
 import { IconMessageCircle } from '../icons/ToolIcons'
 import { DraftTextBody } from './draft-body'
 import { ThinkingBody } from './thinking-body'
@@ -531,7 +531,7 @@ export const MessageView = memo(function MessageView({
       const kind = userMessageOriginKind(msg) ?? 'system'
       return (
         <ToolCard
-          icon={<IconMessageCircle size={14} />}
+          icon={<ToolTile tone="neutral"><IconMessageCircle /></ToolTile>}
           title={kind}
           hideStatus
           className="tool-card-synthetic"

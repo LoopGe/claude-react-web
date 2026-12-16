@@ -3,18 +3,17 @@
 // Extracted from ToolUseBlock.tsx for modularity.
 
 import { memo } from 'react'
-import { ToolCard } from '../ToolCard'
-import { HoverHint } from '../HoverHint'
+import { ToolCard, ToolTile } from '../ToolCard'
 import { IconSearch } from '../icons/ToolIcons'
 import { formatJson } from '../../utils/format'
 import type { ToolViewProps } from './shared'
-import { CopyablePathChip } from './shared'
 import { useT } from '../../i18n/useT'
 
 /**
- * Pattern in quotes (the most important bit visually) plus modifier chips
- * for glob/type/path/output_mode and the case/multiline/-n flags. Order
- * mirrors how a human reads `rg "pattern" --glob='*.tsx' src/`.
+ * Pattern in quotes as the title, and the search modifiers collapsed into
+ * the muted second-line subtitle (path · glob/type · output_mode · flags ·
+ * context · head_limit) — order mirrors how a human reads
+ * `rg "pattern" --glob='*.tsx' src/`.
  */
 export const GrepToolView = memo(function GrepToolView({ input, toolUseId, searchQuery, activeMatchIdx }: ToolViewProps) {
   const t = useT('transcript')
@@ -35,45 +34,30 @@ export const GrepToolView = memo(function GrepToolView({ input, toolUseId, searc
   const after = typeof input['-A'] === 'number' ? (input['-A'] as number) : null
   const context = typeof input['-C'] === 'number' ? (input['-C'] as number) : null
 
-  const chips = (
-    <>
-      {(glob || type) && (
-        <span className="pill tool-chip tool-chip-accent">
-          {glob ? t('tool.globPrefix', { glob }) : t('tool.typePrefix', { type: type ?? '' })}
-        </span>
-      )}
-      {path && <CopyablePathChip path={path} />}
-      {outputMode && outputMode !== 'files_with_matches' && (
-        <span className="pill tool-chip">{outputMode}</span>
-      )}
-      {caseInsensitive && (
-        <HoverHint label={t('tool.caseInsensitive')} side="top">
-          <span className="pill tool-chip">{'-i'}</span>
-        </HoverHint>
-      )}
-      {multiline && (
-        <HoverHint label={t('tool.multilineMode')} side="top">
-          <span className="pill tool-chip">{t('tool.multiline')}</span>
-        </HoverHint>
-      )}
-      {context != null
-        ? <span className="pill tool-chip">±{context}</span>
-        : (before != null || after != null) && (
-            <span className="pill tool-chip">
-              {before != null ? `-B${before}` : ''}
-              {before != null && after != null ? ' ' : ''}
-              {after != null ? `-A${after}` : ''}
-            </span>
-          )}
-      {headLimit != null && <span className="pill tool-chip">{t('tool.headLimit', { limit: headLimit })}</span>}
-    </>
-  )
+  const subtitleParts = [
+    path,
+    glob
+      ? t('tool.globPrefix', { glob })
+      : type
+        ? t('tool.typePrefix', { type })
+        : null,
+    outputMode && outputMode !== 'files_with_matches' ? outputMode : null,
+    caseInsensitive ? '-i' : null,
+    multiline ? t('tool.multiline') : null,
+    context != null
+      ? `±${context}`
+      : before != null || after != null
+        ? [before != null ? `-B${before}` : '', after != null ? `-A${after}` : ''].filter(Boolean).join(' ')
+        : null,
+    headLimit != null ? t('tool.headLimit', { limit: headLimit }) : null,
+  ].filter((part): part is string => Boolean(part))
+  const subtitle = subtitleParts.length > 0 ? subtitleParts.join(' · ') : undefined
 
   return (
     <ToolCard
-      icon={<IconSearch />}
+      icon={<ToolTile tone="accent"><IconSearch /></ToolTile>}
       title={<code className="grep-tool-pattern">{t('msg.quotedText', { text: pattern })}</code>}
-      chips={chips}
+      subtitle={subtitle}
       toolUseId={toolUseId}
       copyValue={() => pattern}
       copyLabel={t('copy.pattern')}

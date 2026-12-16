@@ -11,20 +11,14 @@
 // lands the record is KEPT (status flips to done/interrupted) so the overlay
 // stays reopenable — same keep-on-complete discipline as SubagentCard.
 
-import { memo } from 'react'
+import { Fragment, memo, type ReactNode } from 'react'
 import { useWorkflowContext } from '../hooks/useWorkflowContext'
 import { useEnterOnArrival } from '../hooks/useEnterOnArrival'
 import { ElapsedTimer } from './ElapsedTimer'
 import { HoverHint } from './HoverHint'
-import { ToolResultSection } from './ToolCard'
-import {
-  IconCheck,
-  IconCircleDot,
-  IconAlertTriangle,
-  IconChevronRight,
-  IconExternalLink,
-  IconWorkflow,
-} from './icons/ToolIcons'
+import { ToolResultSection, ToolTile } from './ToolCard'
+import { SUBAGENT_STATUS_KEY, SUBAGENT_STATUS_TONE } from './subagent-status'
+import { IconExternalLink, IconWorkflow } from './icons/ToolIcons'
 import { useT } from '../i18n/useT'
 
 interface Props {
@@ -59,10 +53,40 @@ export const WorkflowCard = memo(function WorkflowCard({ toolUseId, fallbackLabe
   // a running workflow no longer re-renders this whole card once per second
   // inside the virtualized transcript.
 
-  const statusIcon =
-    status === 'running' ? <IconCircleDot size={12} />
-    : status === 'done' ? <IconCheck size={12} />
-    : <IconAlertTriangle size={12} />
+  const statusLabel = t(SUBAGENT_STATUS_KEY[status])
+  const statusTone = SUBAGENT_STATUS_TONE[status]
+
+  const metaParts: ReactNode[] = []
+  if (remote) {
+    metaParts.push(
+      <span key="remote" className="workflow-card-remote" title={t('workflow.remoteHint')}>
+        {t('workflow.remote')}
+      </span>,
+    )
+  }
+  if (phaseCount > 0) {
+    metaParts.push(
+      <span key="phases" className="workflow-card-phase" title={t('workflow.phasesHint')}>
+        {t.plural('workflow.phases', phaseCount, { count: phaseCount })}
+      </span>,
+    )
+  }
+  if (childCount > 0) {
+    metaParts.push(
+      <span key="agents" className="workflow-card-agents" title={t('workflow.agentsHint')}>
+        {t.plural('workflow.agents', childCount, { count: childCount })}
+      </span>,
+    )
+  }
+  metaParts.push(
+    <ElapsedTimer
+      key="elapsed"
+      startedAt={startedAt}
+      endedAt={endedAt}
+      live={isRunning}
+      className="workflow-card-elapsed"
+    />,
+  )
 
   const handleOpen = () => {
     if (!ctx) return
@@ -70,44 +94,28 @@ export const WorkflowCard = memo(function WorkflowCard({ toolUseId, fallbackLabe
   }
 
   return (
-    <div className={`workflow-card workflow-card-${status}`}>
+    <div className={`workflow-card file-card tool-card workflow-card-${status}`}>
       <button
         type="button"
-        className="workflow-card-header"
+        className="workflow-card-header file-card-main"
         onClick={handleOpen}
         disabled={!ctx}
         title={ctx ? t('workflow.openDetails', { label }) : t('workflow.detailsUnavailable')}
       >
-        <span className="workflow-card-marker" aria-hidden><IconChevronRight size={12} /></span>
-        <span className="workflow-card-icon" aria-hidden><IconWorkflow size={14} /></span>
-        <span className="workflow-card-title">{t('workflow.title')}</span>
-        <span className="workflow-card-label">{label}</span>
-        <span className="workflow-card-meta">
-          {remote && (
-            <span className="workflow-card-remote" title={t('workflow.remoteHint')}>
-              {t('workflow.remote')}
-            </span>
-          )}
-          {phaseCount > 0 && (
-            <span className="workflow-card-phase" title={t('workflow.phasesHint')}>
-              {t.plural('workflow.phases', phaseCount, { count: phaseCount })}
-            </span>
-          )}
-          {childCount > 0 && (
-            <span className="workflow-card-agents" title={t('workflow.agentsHint')}>
-              {t.plural('workflow.agents', childCount, { count: childCount })}
-            </span>
-          )}
-          <span className="workflow-card-status" aria-label={status}>
-            {statusIcon}
+        <span className="tool-card-icon" aria-hidden>
+          <ToolTile tone="warn"><IconWorkflow /></ToolTile>
+        </span>
+        <span className="file-card-text">
+          <span className="workflow-card-title file-card-name">{t('workflow.title')} · {label}</span>
+          <span className="workflow-card-meta file-card-sub">
+            {metaParts.map((part, i) => (
+              <Fragment key={i}>{i > 0 ? ' · ' : null}{part}</Fragment>
+            ))}
           </span>
-          <ElapsedTimer
-            startedAt={startedAt}
-            endedAt={endedAt}
-            live={isRunning}
-            className="workflow-card-elapsed"
-          />
-          <span className="workflow-card-open" aria-hidden><IconExternalLink size={12} /></span>
+        </span>
+        <span className="tool-card-actions">
+          <span className={`pill card-status-pill workflow-card-status is-${statusTone}`}>{statusLabel}</span>
+          <span className="workflow-card-open" aria-hidden><IconExternalLink size={14} /></span>
         </span>
       </button>
       {remote && sessionUrl && (

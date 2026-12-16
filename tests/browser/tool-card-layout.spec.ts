@@ -4,8 +4,7 @@ import { expect, test } from '@playwright/test'
 
 const HEADER_PARTS = [
   '.tool-card-icon',
-  '.tool-card-title',
-  '.tool-chip',
+  '.file-card-text',
   '.tool-card-bg-btn',
   '.tool-status',
   '.tool-copy-btn',
@@ -51,24 +50,28 @@ test('tool-use assistant bubbles give contained cards a definite inline size', a
   expect(geometry.cardClientWidth).toBeGreaterThan(300)
 })
 
-test('synchronous subagent keeps background alongside metadata in one header row', async ({ page }) => {
+test('synchronous subagent keeps background in the header action cluster beside the two-line heading', async ({ page }) => {
   await page.setViewportSize({ width: 875, height: 400 })
   await openFixture(page, 'subagent')
 
   const header = page.locator('.subagent-card-header')
   await expect(header.locator('.tool-card-bg-btn')).toBeVisible()
-  await expect(page.locator('.subagent-card-actions')).toHaveCount(0)
+  // State word leads the header's right-aligned action cluster; background
+// and the ghost open button follow it as one unbroken group.
+  await expect(header.locator('.tool-card-actions .subagent-card-status')).toBeVisible()
+  await expect(header.locator('.tool-card-actions .tool-card-bg-btn')).toBeVisible()
+  await expect(header.locator('.tool-card-actions .subagent-card-open')).toBeVisible()
 
   const centers = await header.evaluate((element) => {
     const center = (selector: string) => {
       const rect = element.querySelector(selector)!.getBoundingClientRect()
       return rect.top + rect.height / 2
     }
-    return { metadata: center('.subagent-card-meta'), background: center('.tool-card-bg-btn') }
+    return { heading: center('.file-card-text'), background: center('.tool-card-bg-btn') }
   })
-  expect(Math.abs(centers.metadata - centers.background)).toBeLessThanOrEqual(1)
+  expect(Math.abs(centers.heading - centers.background)).toBeLessThanOrEqual(1)
 
-  await page.getByRole('button', { name: 'Background this subagent' }).click()
+  await page.getByRole('button', { name: 'Background this task' }).click()
   await expect(page.locator('body')).toHaveAttribute('data-background-called', 'true')
 })
 
@@ -76,29 +79,28 @@ test('background lifecycle styling does not turn the card root into an action ro
   await page.setViewportSize({ width: 875, height: 400 })
   await openFixture(page, 'subagent-background')
 
-  await expect(page.locator('.subagent-card.subagent-card-background')).toHaveCSS('display', 'block')
+  const root = page.locator('.subagent-card.subagent-card-background')
+  await expect(root).toHaveCSS('display', 'flex')
+  await expect(root).toHaveCSS('flex-direction', 'column')
 })
 
-test('narrow subagent cards compact metadata without moving the background action', async ({ page }) => {
+test('narrow subagent cards keep the background action in the row while the subtitle clips', async ({ page }) => {
   await page.setViewportSize({ width: 875, height: 400 })
   await openFixture(page, 'subagent-narrow')
 
-  await expect(page.locator('.subagent-card-tools-full')).toBeHidden()
-  await expect(page.locator('.subagent-card-tools-compact')).toBeVisible()
-  await expect(page.locator('.subagent-card-title')).toBeHidden()
-  await expect(page.locator('.subagent-card-elapsed')).toBeHidden()
+  await expect(page.locator('.subagent-card-tools')).toBeVisible()
+  await expect(page.locator('.subagent-card-elapsed')).toBeVisible()
+  await expect(page.locator('.subagent-card-status')).toBeVisible()
 
-  const centers = await page.locator('.subagent-card-header').evaluate((element) => {
-    const center = (selector: string) => {
-      const rect = element.querySelector(selector)!.getBoundingClientRect()
-      return rect.top + rect.height / 2
-    }
-    return { metadata: center('.subagent-card-meta'), background: center('.tool-card-bg-btn') }
+  const geometry = await page.locator('.subagent-card-header').evaluate((element) => {
+    const header = element.getBoundingClientRect()
+    const bg = element.querySelector('.tool-card-bg-btn')!.getBoundingClientRect()
+    return { headerRight: header.right, bgRight: bg.right }
   })
-  expect(Math.abs(centers.metadata - centers.background)).toBeLessThanOrEqual(1)
+  expect(geometry.bgRight).toBeLessThanOrEqual(geometry.headerRight + 1)
 })
 
-test('long shell command shrinks instead of wrapping the header into separate rows', async ({ page }) => {
+test('long shell command shrinks instead of wrapping the two-line header into separate rows', async ({ page }) => {
   await page.setViewportSize({ width: 875, height: 400 })
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await openFixture(page)
@@ -106,8 +108,10 @@ test('long shell command shrinks instead of wrapping the header into separate ro
   const partCenters = await centers(page, HEADER_PARTS)
   const values = Object.values(partCenters)
   expect(Math.max(...values) - Math.min(...values)).toBeLessThanOrEqual(1)
+  await expect(page.locator('.tool-card-header .tool-card-title')).toBeVisible()
+  await expect(page.locator('.tool-card-header .tool-card-subtitle')).toContainText('timeout')
   const headerHeight = await page.locator('.tool-card-header').evaluate((element) => element.clientHeight)
-  expect(headerHeight).toBeLessThanOrEqual(40)
+  expect(headerHeight).toBeLessThanOrEqual(56)
 
   const command = await page.locator('.bash-tool-command').evaluate((element) => ({
     clientWidth: element.clientWidth,
@@ -158,12 +162,23 @@ test('very narrow cards keep the copy button inside the header', async ({ page }
   expect(geometry.copyRight).toBeLessThanOrEqual(geometry.headerRight)
 })
 
-test('a short file path does not turn blank title space into a copy target', async ({ page }) => {
+test('file-path card renders the two-line heading and keeps it inside the header', async ({ page }) => {
   await page.setViewportSize({ width: 875, height: 400 })
   await openFixture(page, 'file')
 
-  const copyTargetWidth = await page.locator('.tool-card-read .tool-card-filepath').evaluate((element) => element.getBoundingClientRect().width)
-  expect(copyTargetWidth).toBeLessThan(300)
+  const card = page.locator('.tool-card-read')
+  await expect(card.locator('.tool-card-icon .file-glyph')).toBeVisible()
+  const heading = card.locator('.tool-card-filepath')
+  await expect(heading.locator('.file-card-name')).toHaveText('Foo.tsx')
+  await expect(heading.locator('.file-card-sub')).toContainText('src')
+  const geometry = await heading.evaluate((element) => {
+    const header = element.closest('.tool-card-header')!.getBoundingClientRect()
+    const rect = element.getBoundingClientRect()
+    return { width: rect.width, right: rect.right, headerRight: header.right }
+  })
+  expect(geometry.right).toBeLessThanOrEqual(geometry.headerRight + 1)
+  // A short path does not turn the blank heading column into a copy target.
+  expect(geometry.width).toBeLessThan(300)
 })
 
 // Edit and Write render the compact file card (no tool-card-header, and

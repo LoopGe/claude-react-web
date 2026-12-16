@@ -137,17 +137,20 @@ describe('WriteToolView compact file card', () => {
     expect(section!.textContent).toContain('File created successfully at')
   })
 
-  it('falls back to the JSON view for non-object input', () => {
+  it('falls back to the unified JSON card view for non-object input', () => {
     const { container } = renderView(undefined)
     expect(container.querySelector('.tool-input')).not.toBeNull()
-    expect(container.querySelector('.file-card')).toBeNull()
+    expect(container.querySelector('.file-card.tool-card')).not.toBeNull()
+    expect(container.querySelector('.tool-card-icon .tool-tile')).not.toBeNull()
+    expect(container.querySelector('.file-card-name')?.textContent).toBe('write')
+    expect(container.querySelector('.file-card-sub')?.textContent).toBe('Raw input')
     expect(container.querySelector('.file-glyph')).toBeNull()
   })
 
-  it('falls back to the JSON view when there is no usable file_path', () => {
+  it('falls back to the unified JSON card view when there is no usable file_path', () => {
     const { container } = renderView({ content: 'orphan text' })
     expect(container.querySelector('.tool-input')).not.toBeNull()
-    expect(container.querySelector('.file-card')).toBeNull()
+    expect(container.querySelector('.file-card.tool-card')).not.toBeNull()
     // The fallback SHOWS the content as escaped JSON — visible, but not
     // searchable text (extractToolUseDiffText never indexes Write; the
     // uncounted direction is the accepted fallback contract).

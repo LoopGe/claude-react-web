@@ -6,10 +6,10 @@
 // Extracted from ToolUseBlock.tsx for modularity — see that file's header
 // comment for the overall dispatch design.
 
-import { type MouseEventHandler } from 'react'
+import { type MouseEventHandler, type ReactNode } from 'react'
 import { useSessionCwd } from '../../hooks/useSessionCwd'
 import { useCopy } from '../../hooks/useCopy'
-import { splitFilePath, shortenDir } from '../../utils/file-display'
+import { splitFilePath } from '../../utils/file-display'
 import { resolveAbsolutePath } from '../../utils/paths'
 import { fileResource } from '../../../shared/resource-address'
 import { useResourceLinkContext } from '../../resources/ResourceLinkContext'
@@ -66,9 +66,9 @@ export function isSafeUrl(url: string): boolean {
  *  + 2s "copied" feedback, and returns the hover `title` and a click handler
  *  that stops propagation (so the click doesn't bubble into card chrome).
  *
- *  Used by both FilePathTitle (file tools) and CopyablePathChip (Grep/Glob
- *  search scope) so the two paths can't drift on tooltip wording, resolution,
- *  or stopPropagation semantics. */
+ *  Used by FilePathTitle (the click-to-copy path heading on Read /
+ *  NotebookEdit) and PreviewOpenButton (absPath resolution) so the two can't
+ *  drift on resolution or stopPropagation semantics. */
 export function useCopyablePath(path: string): {
   copied: boolean
   title: string
@@ -102,69 +102,37 @@ export function readLineParams(
   return { line: offset + 1, endLine: limit != null ? offset + limit : undefined }
 }
 
-/** A two-line file-path display used as the *title* of file-touching tool
- *  cards (Edit, Write, Read, NotebookEdit).  Bold filename on top, muted
- *  parent dir below — so the user's eye lands on the actual file name
- *  before processing the path context.
+/** The two-line heading block for file-path cards (Read, NotebookEdit): bold
+ *  basename on top, muted subtitle (directory · per-card meta) below — the
+ *  same `.file-card-text` rhythm the Edit / Write cards use.
  *
- *  The directory uses middle-ellipsis truncation (see shortenDir) instead
- *  of CSS right-truncate, because the leaf folder is the most informative
- *  segment and `text-overflow: ellipsis` would clip it first.
- *
- *  The whole title is a click-to-copy button: one click copies the full
- *  absolute path (resolved against the session cwd — see useCopyablePath)
- *  to the clipboard, with a 2s "copied" affordance. The untruncated absolute
- *  path + the click hint are in the hover `title` so the user can preview
- *  exactly what they'll get before clicking.
- *
- *  The open-in-preview eye is NOT part of the title anymore — card action
- *  buttons ride the right-aligned `.tool-card-actions` cluster (ToolCard's
- *  `preview` prop renders PreviewOpenButton there). */
+ *  Only the text block itself is the click-to-copy button (fit-content, not
+ *  the whole heading column): one click copies the full absolute path
+ *  (resolved against the session cwd — see useCopyablePath) to the clipboard.
+ *  The untruncated absolute path + click hint live in the hover `title`; the
+ *  copied state tints the name green and the tooltip flips to "Copied!"
+ *  without shifting the two-line layout. */
 export function FilePathTitle({
   path,
-  badge,
+  subtitle,
 }: {
   path: string
-  badge?: string
+  subtitle?: ReactNode
 }) {
   const { copied, title, onClick } = useCopyablePath(path)
-  const t = useT('transcript')
-  const { dir, base } = splitFilePath(path)
-  const shortDir = dir ? shortenDir(dir, 48) : ''
+  const { base } = splitFilePath(path)
   return (
-    <button
-      type="button"
-      className={`tool-card-filepath${copied ? ' copied' : ''}`}
-      title={title}
-      onClick={onClick}
-    >
-      <span className="tool-card-filepath-base">{base || path}</span>
-      {badge && <span className="tool-card-filepath-badge">{badge}</span>}
-      {shortDir && <span className="tool-card-filepath-dir">{shortDir}</span>}
-      {copied && <span className="tool-card-filepath-copied copied-pop">{t('action.copied')}</span>}
-    </button>
-  )
-}
-
-/** A `in <path>` chip used by Grep / Glob whose `path` is a search scope
- *  (not a FilePathTitle). Click copies the resolved absolute path, mirroring
- *  FilePathTitle's click-to-copy semantics so every path-bearing tool card
- *  offers the same copy affordance. The path label stays visible during the
- *  2s "copied" feedback (the chip tints green + the tooltip flips to
- *  "Copied!") rather than being replaced — losing the path context the user
- *  is looking at would be worse than the feedback it signals. */
-export function CopyablePathChip({ path }: { path: string }) {
-  const t = useT('transcript')
-  const { copied, title, onClick } = useCopyablePath(path)
-  return (
-    <button
-      type="button"
-      className={`pill tool-chip tool-chip-copyable${copied ? ' copied' : ''}`}
-      title={title}
-      onClick={onClick}
-    >
-      {t('tool.inPath', { path })}
-    </button>
+    <span className="file-card-text">
+      <button
+        type="button"
+        className={`file-card-heading-btn tool-card-filepath${copied ? ' copied' : ''}`}
+        title={title}
+        onClick={onClick}
+      >
+        <span className="file-card-name">{base || path}</span>
+        {subtitle != null && <span className="file-card-sub">{subtitle}</span>}
+      </button>
+    </span>
   )
 }
 

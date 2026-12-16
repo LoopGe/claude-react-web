@@ -201,7 +201,7 @@ const ROLE_TABLE: Record<string, { token: string; selectors: string[] }> = {
   // the card's md by the nesting rule, same token as row/control (sm).
   tile: {
     token: ROW,
-    selectors: ['.file-glyph'],
+    selectors: ['.file-glyph', '.tool-tile'],
   },
   row: {
     token: ROW,
@@ -245,7 +245,6 @@ const ROLE_TABLE: Record<string, { token: string; selectors: string[] }> = {
       // .action-btn LEFT this role when the labeled verb capsule went
       // full-round with .tool-status (card-button unification follow-up).
       '.search-panel-icon-btn',
-      '.subagent-card-open',
       '.git-action-btn',
       '.git-section-action',
       '.git-diff-show-full',
@@ -273,7 +272,6 @@ const ROLE_TABLE: Record<string, { token: string; selectors: string[] }> = {
       '.marketplace-plugin-status',
       '.group-header-badge',
       '.group-header-count',
-      '.subagent-card-mode',
       '.image-preview-compressed',
     ],
   },

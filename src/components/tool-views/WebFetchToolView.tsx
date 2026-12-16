@@ -2,7 +2,7 @@
 //
 // Extracted from ToolUseBlock.tsx for modularity.
 
-import { ToolCard } from '../ToolCard'
+import { ToolCard, ToolTile } from '../ToolCard'
 import { HoverHint } from '../HoverHint'
 import { IconExternalLink, IconGlobe } from '../icons/ToolIcons'
 import { formatJson } from '../../utils/format'
@@ -12,9 +12,9 @@ import { isSafeUrl } from './shared'
 import { useT } from '../../i18n/useT'
 
 /**
- * URL on top as a real anchor so the user can click through; prompt as
- * a muted body line. The URL itself is the key information — what the
- * model wants from it is secondary.
+ * URL on top as a real anchor so the user can click through; prompt folded
+ * into the muted second-line subtitle. The URL itself is the key
+ * information — what the model wants from it is secondary.
  *
  * The link is hardcoded to noopener/noreferrer + _blank — opening into
  * the chat tab is never what the user wants here, and a webpage that
@@ -30,6 +30,10 @@ export function WebFetchToolView({ input, toolUseId, searchQuery, activeMatchIdx
   if (!url) return <div className="tool-input">{formatJson(input)}</div>
 
   const safe = isSafeUrl(url)
+  const subtitle = [
+    safe ? null : t('tool.unsafeScheme'),
+    prompt ? truncate(prompt, 240) : null,
+  ].filter(Boolean).join(' · ')
   const titleNode = safe ? (
     <HoverHint label={url} side="top">
       <a
@@ -44,38 +48,24 @@ export function WebFetchToolView({ input, toolUseId, searchQuery, activeMatchIdx
       </a>
     </HoverHint>
   ) : (
-    <>
-      <HoverHint label={url} side="top">
-        <code className="web-tool-url">{url}</code>
-      </HoverHint>
-      <HoverHint
-        label={t('tool.unsafeSchemeHint')}
-        side="top"
-      >
-        <span className="pill tool-chip">
-          {t('tool.unsafeScheme')}
-        </span>
-      </HoverHint>
-    </>
+    <HoverHint label={url} side="top">
+      <code className="web-tool-url">{url}</code>
+    </HoverHint>
   )
 
   return (
     <ToolCard
-      icon={<IconGlobe />}
+      icon={<ToolTile tone="accent"><IconGlobe /></ToolTile>}
       title={titleNode}
+      subtitle={subtitle ? (
+        <span title={safe ? undefined : t('tool.unsafeSchemeHint')}>{subtitle}</span>
+      ) : undefined}
       toolUseId={toolUseId}
       copyValue={() => url}
       searchQuery={searchQuery}
       activeMatchIdx={activeMatchIdx}
       copyLabel={t('copy.url')}
       className="tool-card-web"
-    >
-      {prompt && (
-        <div className="web-tool-prompt">
-          <span className="web-tool-prompt-marker" aria-hidden>└─</span>
-          <span>{truncate(prompt, 240)}</span>
-        </div>
-      )}
-    </ToolCard>
+    />
   )
 }

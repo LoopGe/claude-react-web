@@ -4,7 +4,7 @@
 
 import { useToolResult } from '../../hooks/usePlanStatus'
 import { useTaskInfo } from '../../hooks/useTaskInfo'
-import { ToolCard } from '../ToolCard'
+import { ToolCard, ToolTile } from '../ToolCard'
 import { IconClipboardList } from '../icons/ToolIcons'
 import { formatJson } from '../../utils/format'
 import { truncate } from '../../utils/text'
@@ -76,24 +76,18 @@ export function TaskMutationView({ input, toolUseId, searchQuery, activeMatchIdx
         ? t('tool.taskHeading', { id: idLabel })
         : t('tool.noSubject'))
 
-  const chips = (
-    <>
-      <span className={`pill task-mutation-verb verb-${verb}`}>{verb === 'create' ? t('tool.verbCreate') : t('tool.verbUpdate')}</span>
-      {idLabel && !headingIsTaskIdFallback && <span className="task-mutation-id">#{idLabel}</span>}
-      {status && (
-        <span className={`pill task-mutation-status status-${status}`} title={t('tool.statusTitle', { status })}>
-          {status}
-        </span>
-      )}
-      {owner && <span className="task-mutation-owner" title={t('tool.ownerTitle')}>@{owner}</span>}
-    </>
-  )
+  const subtitle = [
+    verb === 'create' ? t('tool.verbCreate') : t('tool.verbUpdate'),
+    idLabel && !headingIsTaskIdFallback ? `#${idLabel}` : null,
+    status,
+    owner ? `@${owner}` : null,
+  ].filter(Boolean).join(' · ')
 
   return (
     <ToolCard
-      icon={<IconClipboardList />}
+      icon={<ToolTile tone="neutral"><IconClipboardList /></ToolTile>}
       title={heading}
-      chips={chips}
+      subtitle={subtitle || undefined}
       toolUseId={toolUseId}
       className="tool-card-task"
       searchQuery={searchQuery}

@@ -72,6 +72,13 @@ export function shortenDir(dir: string, maxLen = 40): string {
   return minimal
 }
 
+/** Muted directory line for two-line file headings (middle-ellipsized so the
+ *  leaf folder survives the cut). */
+export function fileDirLabel(path: string, maxLen = 48): string {
+  const { dir } = splitFilePath(path)
+  return dir ? shortenDir(dir, maxLen) : ''
+}
+
 /** Map a filename's extension to a lowlight language id. The set
  *  matches the languages registered in Markdown.tsx (createLowlight) —
  *  keep them in sync.  Returns `null` for unknown extensions; the

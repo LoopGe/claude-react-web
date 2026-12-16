@@ -1,11 +1,12 @@
 // Shared primitives for tool_use card rendering.
 //
 // Three components live here because they're tightly coupled — every
-// tool card uses the same icon-title-status-body layout, the same copy
-// affordance, and the same status badge semantics. Putting them in
+// tool card uses the same tile + two-line heading + status-body layout, the
+// same copy affordance, and the same status badge semantics. Putting them in
 // separate files would just push the coupling into the import graph.
 //
-//   ToolCard       — the outer chrome (icon + title + chips + status badge)
+//   ToolCard       — the outer chrome (34px tile + two-line heading + actions)
+//   ToolTile       — the 34px tinted glyph square shared by non-file tools
 //   CopyButton     — always-visible copy icon in the card header (only its
 //                    backdrop appears on hover)
 //   ToolStatusBadge — running/success/error icon dot, also used standalone
@@ -353,21 +354,49 @@ function toolResultPreview(content: unknown): string {
 }
 
 // ---------------------------------------------------------------------------
+// ToolTile
+// ---------------------------------------------------------------------------
+
+export type ToolTileTone = 'accent' | 'ok' | 'warn' | 'neutral'
+
+/** 34px tinted glyph square shared by every non-file card's heading. Mirrors
+ *  FileGlyph's card-face tile (same box / radius / hue-over-transparent
+ *  colour pattern) so file cards and tool cards read as one family. */
+export function ToolTile({
+  tone = 'neutral',
+  className = '',
+  children,
+}: {
+  tone?: ToolTileTone
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <span className={`tool-tile tool-tile-${tone} ${className}`.trim()} aria-hidden>
+      {children}
+    </span>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // ToolCard
 // ---------------------------------------------------------------------------
 
 /** Outer chrome shared by every tool_use card.
  *
- *  Layout:
- *    ┌──────────────────────────────────────────────────────┐
- *    │ [icon] title       chip chip chip   [status] [copy]  │  ← header
- *    ├──────────────────────────────────────────────────────┤
- *    │  body…                                               │  ← children
- *    └──────────────────────────────────────────────────────┘
+ *  Layout (the Edit card's compact file-card anatomy, applied to all cards):
+ *    ┌────────────────────────────────────────────────────────────┐
+ *    │ [tile] title                           [status] [copy] [eye]│
+ *    │        subtitle                                             │
+ *    ├────────────────────────────────────────────────────────────┤
+ *    │  body…                                                      │
+ *    └────────────────────────────────────────────────────────────┘
  *
- *  Pass `collapsible=true` to wrap in <details>; otherwise a plain div.
- *  Plan and Question cards bring their own collapsibles because they
- *  also need to remount on status flip — they don't use this primitive.
+ *  `icon` must already be a card-face glyph: a `<ToolTile>` wrapping the
+ *  tool's line icon, or a `<FileGlyph path={…} />` for file tools.
+ *
+ *  The card is a plain div; Plan/Question/Subagent/Workflow bring their own
+ *  interactive wrappers because they also carry their own lifecycles.
  *
  *  The `copyValue` getter (when provided) places a copy button at the
  *  far right of the header. Status badge sits to its left.
@@ -384,7 +413,8 @@ function toolResultPreview(content: unknown): string {
 export const ToolCard = memo(function ToolCard({
   icon,
   title,
-  chips,
+  subtitle,
+  heading,
   toolUseId,
   status,
   hideStatus = false,
@@ -400,7 +430,12 @@ export const ToolCard = memo(function ToolCard({
 }: {
   icon: ReactNode
   title?: ReactNode
-  chips?: ReactNode
+  /** Muted second line under the title — chips / meta collapse into this
+   *  plain text line (the Edit card's ±stat subtitle slot). */
+  subtitle?: ReactNode
+  /** Full custom two-line heading block (overrides title/subtitle) — used by
+   *  file-path cards whose title block keeps the click-to-copy affordance. */
+  heading?: ReactNode
   /** When set, ToolStatusBadge reads from context for live updates. */
   toolUseId?: string
   /** Override status (used by Plan/Question which carry their own). */
@@ -450,13 +485,17 @@ export const ToolCard = memo(function ToolCard({
   const { minimizedPermissionToolUseIds, onReopenPermission } = useReopenQuestion()
   const isPermMinimized = !!toolUseId && minimizedPermissionToolUseIds.has(toolUseId)
   return (
-    <div className={`tool-card ${className}`.trim()}>
+    <div className={`file-card tool-card ${className}`.trim()}>
       <div className="tool-card-header" data-text-interaction-exclude="">
         <span className="tool-card-icon" aria-hidden>
           {icon}
         </span>
-        {title != null && <span className="tool-card-title">{title}</span>}
-        {chips}
+        {heading ?? (
+          <span className="file-card-text">
+            {title != null && <span className="tool-card-title file-card-name">{title}</span>}
+            {subtitle != null && <span className="tool-card-subtitle file-card-sub">{subtitle}</span>}
+          </span>
+        )}
         {/* Right-aligned cluster: the STATE badge leads (it continues the
             title/chips metadata), then every ACTION in one undisturbed group —
             reopen, background, copy, preview eye. The pre-unification order

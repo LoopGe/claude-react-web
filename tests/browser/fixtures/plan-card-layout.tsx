@@ -66,7 +66,7 @@ createRoot(document.getElementById('root')!).render(
     <PlanStatusProvider value={new Map(statuses)}>
       <PlanContentProvider value={new Map()}>
         <ReopenQuestionProvider value={reopen}>
-          <main style={{ maxWidth: 760, margin: '0 auto', padding: 16, background: 'var(--bg)' }}>
+          <main style={{ maxWidth: 760, margin: '0 auto', padding: 16, background: 'var(--bg-elev)' }}>
             {statuses.map(([id, status]) => (
               <div key={id} data-status-fixture={status}>
                 <PlanCard input={{ plan: '# Plan proposal\n- Preserve the current review contract.' }} toolUseId={id} />

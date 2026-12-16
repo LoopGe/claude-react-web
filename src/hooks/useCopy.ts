@@ -3,7 +3,7 @@
 // `writeClipboard` is the only function that writes to the clipboard, and
 // `useCopy` is the only stateful primitive on top of it. Every copy affordance
 // routes through them — tool-card buttons, click-to-copy path titles
-// (FilePathTitle / CopyablePathChip), markdown code blocks, dialog buttons,
+// (FilePathTitle), markdown code blocks, dialog buttons,
 // context-menu items, the crash screen, and (via `allowFallback: false`) the
 // composer's Cut.
 //

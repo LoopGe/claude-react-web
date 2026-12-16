@@ -25,3 +25,6 @@ Answer payloads, draft persistence, clarification, skip, minimize/reopen, keyboa
 - Both AskUserQuestion surfaces now follow the PlanCard visual hierarchy while retaining question-specific status semantics.
 - Component tests pin status copy, disclosure defaults, minimized reopening, dialog naming, action order, and the shared minimize control.
 - Real Chromium tests pin exact status colors, neutral surfaces, every question separator, reduced motion, narrow-card reopening, action reflow, enlarged fonts, disabled minimize feedback, and untruncated labels at the regular dialog width. PlanCard component, static CSS, and browser regressions remain green.
+
+> Follow-up (2026-12-16): the inline Plan / Question card status presentation described here changed (status rails and dot statuses were replaced by word pills in the unified card header) — see
+> [Unified transcript card anatomy](2026-12-16-card-visual-unification.md).

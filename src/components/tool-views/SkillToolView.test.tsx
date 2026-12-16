@@ -48,11 +48,10 @@ function renderView(rec: SkillRecord | null, input: Record<string, unknown> = { 
 }
 
 describe('SkillToolView', () => {
-  it('renders name + namespace chip + args without a drill-in for a context-only call', () => {
+  it('renders name + namespace/args subtitle without a drill-in for a context-only call', () => {
     renderView(record({ namespace: 'superpowers', name: 'brainstorming', rawName: 'superpowers:brainstorming', args: 'idea' }))
     expect(screen.getByText('brainstorming')).toBeTruthy()
-    expect(screen.getByText('superpowers')).toBeTruthy()
-    expect(screen.getByText('idea')).toBeTruthy()
+    expect(screen.getByText('superpowers · idea')).toBeTruthy()
     expect(screen.queryByText('forked execution')).toBeNull()
   })
 

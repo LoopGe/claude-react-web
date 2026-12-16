@@ -2,8 +2,7 @@
 //
 // Extracted from ToolUseBlock.tsx for modularity.
 
-import type { ReactNode } from 'react'
-import { ToolCard } from '../ToolCard'
+import { ToolCard, ToolTile } from '../ToolCard'
 import { IconCheck, IconCircle, IconCircleDot, IconListTodo } from '../icons/ToolIcons'
 import { formatJson } from '../../utils/format'
 import type { ToolViewProps } from './shared'
@@ -24,22 +23,17 @@ export function TodoWriteView({ input, toolUseId, searchQuery, activeMatchIdx }:
     const s = t.status === 'completed' || t.status === 'in_progress' ? t.status : 'pending'
     counts[s]++
   }
-  const chips: ReactNode[] = []
-  if (counts.in_progress > 0) chips.push(
-    <span key="ip" className="pill tool-chip tool-chip-accent">{t('tool.activeCount', { count: counts.in_progress })}</span>,
-  )
-  if (counts.pending > 0) chips.push(
-    <span key="p" className="pill tool-chip">{t('tool.pendingCount', { count: counts.pending })}</span>,
-  )
-  if (counts.completed > 0) chips.push(
-    <span key="c" className="pill tool-chip tool-chip-success">{t('tool.doneCount', { count: counts.completed })}</span>,
-  )
+  const subtitle = [
+    counts.in_progress > 0 ? t('tool.activeCount', { count: counts.in_progress }) : null,
+    counts.pending > 0 ? t('tool.pendingCount', { count: counts.pending }) : null,
+    counts.completed > 0 ? t('tool.doneCount', { count: counts.completed }) : null,
+  ].filter(Boolean).join(' · ')
 
   return (
     <ToolCard
-      icon={<IconListTodo />}
+      icon={<ToolTile tone="neutral"><IconListTodo /></ToolTile>}
       title={t('tool.todoTitle')}
-      chips={<>{chips}</>}
+      subtitle={subtitle || undefined}
       toolUseId={toolUseId}
       className="tool-card-todo"
       searchQuery={searchQuery}

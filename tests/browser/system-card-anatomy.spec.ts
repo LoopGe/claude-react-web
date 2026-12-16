@@ -25,15 +25,26 @@ test('synthetic, command-output and memory-recall cards ride ToolCard anatomy', 
   const mem = page.locator('.tool-card-memory-recall')
   await expect(mem).toHaveCount(1)
   await expect(mem.locator('.tool-card-title')).toHaveText('Recalled from memory')
-  await expect(mem.locator('.pill.tool-chip')).toHaveText('selected files')
+  await expect(mem.locator('.tool-card-subtitle')).toHaveText('selected files')
   await expect(mem.locator('.memory-recall-entry')).toHaveCount(2)
   await expect(mem.locator('.pill.memory-recall-scope').first()).toHaveText('personal')
 
   // No legacy shell survives on any of the three.
   await expect(page.locator('.msg.memory-recall, .msg.local-command-output')).toHaveCount(0)
+  // Standalone row cards have no assistant bubble to sit in: they keep the
+  // lifted page-hosted face (--bg-elev), not the in-bubble --bg hole.
+  const pageFace = await page.evaluate(() => {
+    const probe = document.createElement('div')
+    probe.style.color = 'var(--bg-elev)'
+    document.body.appendChild(probe)
+    const color = getComputedStyle(probe).color
+    probe.remove()
+    return color
+  })
   for (const card of [synthetic, cmd, mem]) {
-    await expect(card.locator('.tool-card-header .tool-card-icon')).toBeVisible()
+    await expect(card.locator('.tool-card-header .tool-card-icon .tool-tile')).toBeVisible()
     await expect(card.locator('.msg-header')).toHaveCount(0)
+    expect(await card.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(pageFace)
   }
 
   expect(errors).toEqual([])

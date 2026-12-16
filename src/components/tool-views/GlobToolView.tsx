@@ -2,16 +2,15 @@
 //
 // Extracted from ToolUseBlock.tsx for modularity.
 
-import { ToolCard } from '../ToolCard'
+import { ToolCard, ToolTile } from '../ToolCard'
 import { IconFolderSearch } from '../icons/ToolIcons'
 import { formatJson } from '../../utils/format'
 import type { ToolViewProps } from './shared'
 import { useT } from '../../i18n/useT'
-import { CopyablePathChip } from './shared'
 
 /**
  * Pattern-only file matcher. Visually a stripped-down Grep — same row
- * layout, same chip vocabulary.
+ * layout, path as the muted second line.
  */
 export function GlobToolView({ input, toolUseId, searchQuery, activeMatchIdx }: ToolViewProps) {
   const t = useT('transcript')
@@ -25,9 +24,9 @@ export function GlobToolView({ input, toolUseId, searchQuery, activeMatchIdx }: 
 
   return (
     <ToolCard
-      icon={<IconFolderSearch />}
+      icon={<ToolTile tone="accent"><IconFolderSearch /></ToolTile>}
       title={<code className="grep-tool-pattern">{pattern}</code>}
-      chips={path ? <CopyablePathChip path={path} /> : null}
+      subtitle={path ?? undefined}
       toolUseId={toolUseId}
       copyValue={() => pattern}
       copyLabel={t('copy.pattern')}

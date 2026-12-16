@@ -42,7 +42,7 @@ import { useT } from '../i18n/useT'
 import { SubagentCard } from './SubagentCard'
 import { WorkflowCard } from './WorkflowCard'
 import { FindingsCard } from './FindingsCard'
-import { ToolCard } from './ToolCard'
+import { ToolCard, ToolTile } from './ToolCard'
 import { IconShield } from './icons/ToolIcons'
 import { formatJson } from '../utils/format'
 import { SUBAGENT_TOOL_NAMES, PLAN_PROPOSAL_TOOL_NAMES, LEGACY_ENTER_PLAN_TOOL_NAMES, ENTER_WORKTREE_TOOL_NAME, EXIT_WORKTREE_TOOL_NAME, WORKFLOW_TOOL_NAME, REPORT_FINDINGS_TOOL_NAME } from '../constants/toolNames'
@@ -186,8 +186,9 @@ export const ToolUseBlock = memo(function ToolUseBlock({ block, searchQuery, act
   // read-only sandboxed render appends below the card.
   const card = (
     <ToolCard
-      icon={<IconShield />}
+      icon={<ToolTile tone="neutral"><IconShield /></ToolTile>}
       title={name ? <code className="tool-card-title-code">{name}</code> : t('tool.fallbackName')}
+      subtitle={t('tool.rawInput')}
       toolUseId={id}
       copyValue={() => formatJson(input)}
       copyLabel={t('tool.copyRawInput')}

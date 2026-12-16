@@ -11,7 +11,7 @@ import { memo, useMemo } from 'react'
 import { useSessionCwd } from '../../hooks/useSessionCwd'
 import { useEditDiffInfo, type EditAnchor } from '../../hooks/useEditDiffInfo'
 import { AnimatedDetails } from '../AnimatedCollapse'
-import { CopyButton, ToolCard, ToolResultSection, ToolStatusBadge } from '../ToolCard'
+import { CopyButton, ToolCard, ToolResultSection, ToolStatusBadge, ToolTile } from '../ToolCard'
 import { useToolResult } from '../../hooks/usePlanStatus'
 import { useT } from '../../i18n/useT'
 import { useEnterOnArrival } from '../../hooks/useEnterOnArrival'
@@ -19,9 +19,9 @@ import { useReopenQuestion } from '../../hooks/useReopenQuestion'
 import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
 import { FileGlyph } from '../FileGlyph'
 
-import { IconAlertCircle, IconFileCode, IconNotebook } from '../icons/ToolIcons'
+import { IconAlertCircle, IconFileCode } from '../icons/ToolIcons'
 import { formatBytes, formatJson } from '../../utils/format'
-import { splitFilePath } from '../../utils/file-display'
+import { fileDirLabel, splitFilePath } from '../../utils/file-display'
 import { useResourceLinkContext } from '../../resources/ResourceLinkContext'
 import { fileResource } from '../../../shared/resource-address'
 import { extractToolUseDiffText } from '../../search'
@@ -143,8 +143,9 @@ export const EditToolView = memo(function EditToolView({ input, toolUseId, searc
   if (!filePath) {
     return (
       <ToolCard
-        icon={<IconFileCode />}
+        icon={<ToolTile tone="ok"><IconFileCode /></ToolTile>}
         title={t('edit.title')}
+        subtitle={t('tool.rawInput')}
         toolUseId={toolUseId}
         copyValue={copyValue}
         copyLabel={t('edit.copyEdit')}
@@ -369,26 +370,31 @@ function WriteFileCard({ path, content, toolUseId, searchQuery, activeMatchIdx }
   )
 }
 
-/** The path-less / malformed-input fallback: raw JSON on the tool-card
- *  surface — and like every Write render, it owns its tool_result (the
- *  SDK InputValidationError text is the whole point of a failed
- *  parameterless Write). */
+/** The path-less / malformed-input fallback: raw JSON on the shared ToolCard
+ *  surface (header + status + perm-reopen + tool_result ownership all come
+ *  from ToolCard; the SDK InputValidationError text is the whole point of a
+ *  failed parameterless Write). */
 function WriteRawView({ input, toolUseId, searchQuery, activeMatchIdx }: {
   input?: Record<string, unknown>
   toolUseId?: string
   searchQuery?: string
   activeMatchIdx?: number
 }) {
-  const result = useToolResult(toolUseId)
-  const resultEntering = useEnterOnArrival(result)
+  const t = useT('transcript')
   return (
-    <div className="tool-card file-card-raw">
+    <ToolCard
+      icon={<ToolTile tone="ok"><IconFileCode /></ToolTile>}
+      title={t('write.title')}
+      subtitle={t('tool.rawInput')}
+      toolUseId={toolUseId}
+      className="file-card-raw"
+      searchQuery={searchQuery}
+      activeMatchIdx={activeMatchIdx}
+    >
       <div className="file-card-raw-body">
         <div className="tool-input">{formatJson(input)}</div>
       </div>
-      <WriteReopenRow toolUseId={toolUseId} />
-      {result && <ToolResultSection result={result} entering={resultEntering} searchQuery={searchQuery} activeMatchIdx={activeMatchIdx} />}
-    </div>
+    </ToolCard>
   )
 }
 
@@ -449,24 +455,19 @@ export function NotebookEditToolView({ input, toolUseId, searchQuery, activeMatc
   const isDelete = editMode === 'delete'
   const lines = newSource.split('\n')
   const totalLines = lines.length
-
-  const chips = (
-    <>
-      <span className={`pill tool-chip tool-chip-${editMode === 'delete' ? 'danger' : 'accent'}`}>
-        {editMode}
-      </span>
-      {cellId && <span className="pill tool-chip">{t('edit.cellChip', { id: cellId })}</span>}
-      {cellType && <span className="pill tool-chip">{cellType}</span>}
-      {!isDelete && <span className="pill tool-chip">{t.plural('edit.lineCount', totalLines)}</span>}
-    </>
-  )
+  const subtitle = [
+    fileDirLabel(filePath),
+    editMode,
+    cellId ? t('edit.cellChip', { id: cellId }) : null,
+    cellType,
+    !isDelete ? t.plural('edit.lineCount', totalLines) : null,
+  ].filter(Boolean).join(' · ')
 
   return (
     <ToolCard
-      icon={<IconNotebook />}
-      title={<FilePathTitle path={filePath} />}
+      icon={<FileGlyph path={filePath} />}
+      heading={<FilePathTitle path={filePath} subtitle={subtitle || undefined} />}
       preview={{ path: filePath }}
-      chips={chips}
       toolUseId={toolUseId}
       copyValue={isDelete ? undefined : () => newSource}
       copyLabel={t('edit.copyCellContent')}

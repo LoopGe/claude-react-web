@@ -12,3 +12,16 @@ export const SUBAGENT_STATUS_KEY: Record<SubagentStatus, `subagent.status.${Suba
   rejected: 'subagent.status.rejected',
   interrupted: 'subagent.status.interrupted',
 }
+
+export type SubagentStatusTone = 'accent' | 'warn' | 'ok' | 'danger' | 'muted'
+
+/** Tone family for a lifecycle status pill (Subagent + Workflow cards). */
+export const SUBAGENT_STATUS_TONE: Record<SubagentStatus, SubagentStatusTone> = {
+  running: 'accent',
+  background: 'accent',
+  pending: 'warn',
+  done: 'ok',
+  rejected: 'danger',
+  interrupted: 'danger',
+  dismissed: 'muted',
+}

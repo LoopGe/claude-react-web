@@ -60,8 +60,6 @@ export const zh = {
   'tool.emptyMessage': '（空消息）',
   'tool.noSubject': '（无标题）',
   'tool.taskHeading': '任务 #{id}',
-  'tool.statusTitle': '状态：{status}',
-  'tool.ownerTitle': '负责人',
   'tool.blocks': '阻塞',
   'tool.blockedBy': '被阻塞于',
   'tool.verbCreate': '创建',
@@ -74,19 +72,15 @@ export const zh = {
   'tool.backgroundAria': '将此任务转入后台',
   'tool.fallbackName': '工具',
   'tool.copyRawInput': '复制原始输入',
+  'tool.rawInput': '原始输入',
   'tool.appUi': '应用界面',
   'tool.globPrefix': 'glob：{glob}',
   'tool.typePrefix': 'type：{type}',
 
   // ── Bash / Grep / Glob / WebSearch 标签 ──
   'tool.background': '后台',
-  'tool.timeoutHint': '超时（毫秒）',
-  'tool.caseInsensitive': '忽略大小写',
-  'tool.multilineMode': '多行模式',
   'tool.multiline': '多行',
   'tool.headLimit': '前 {limit} 条',
-  'tool.allowedDomains': '允许的域名',
-  'tool.blockedDomains': '屏蔽的域名',
   'tool.onlySuffix': '仅：{domains}',
   'tool.blockSuffix': '屏蔽：{domains}',
   'copy.command': '复制命令',
@@ -234,6 +228,7 @@ export const zh = {
 
   // ── 编辑 / 写入 / Notebook 卡 ──
   'edit.title': '编辑',
+  'write.title': '写入',
   'edit.chunkLabel': '编辑 {index}',
   'edit.copyEdit': '复制编辑内容',
   'edit.edits.one': '{count} 处编辑',
@@ -260,8 +255,6 @@ export const zh = {
   'recap.handoff': '交接',
   'recap.manual': '摘要（手动）',
   'recap.auto': '摘要（自动）',
-  'recap.beforeAfterTitle': '压缩前后的上下文字符数',
-  'recap.carriedTitle': '带入新会话的上下文字符数',
   'recap.carried': '带入 {tokens}',
   'recap.saved': '节省 {percent}%',
   'recap.ms': '{ms} 毫秒',
@@ -288,6 +281,7 @@ export const zh = {
   'memory.modeSynthesized': '已合成',
   'memory.modeSelected': '已选文件',
   'memory.recalled': '从记忆中召回',
+  'mention.contextTitle': '引用上下文',
   'memory.showAll': '展开全部 {count} 条',
   'memory.showLess': '收起',
   'rate.typeFiveHour': '5 小时窗口',
@@ -436,7 +430,6 @@ export const zh = {
   'subagent.openDetails': '打开子代理详情——{label}',
   'subagent.detailsUnavailable': '子代理详情不可用',
   'subagent.statusAria': '子代理状态：{status}',
-  'subagent.title': '子代理',
   'subagent.asyncHint': '后台/异步——子代理独立运行，结果会立即返回',
   'subagent.syncHint': '同步——父代理会等待此子代理完成',
   'subagent.async': '异步',
@@ -531,7 +524,6 @@ export const zh = {
 
   // ── 共享工具卡片路径辅助 ──
   'tool.copyPathHint': '点击复制路径\n{path}',
-  'tool.inPath': '位于 {path}',
   'tool.openPreviewHint': '在预览中打开\n{path}',
   'tool.openPreviewAria': '打开 {path}',
 } satisfies Record<TranscriptKey, string>

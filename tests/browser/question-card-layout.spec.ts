@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test'
 
 const fixture = '/tests/browser/fixtures/question-card-layout.html'
 
-test('each question state uses its intended rail and status colors on the neutral surface', async ({ page }) => {
+test('each question state uses its intended status colors on the neutral card surface', async ({ page }) => {
   await page.goto(`${fixture}?inline=1`, { waitUntil: 'domcontentloaded' })
   await expect(page.locator('details.question-inline-card')).toHaveCount(4)
   const colors = await page.evaluate(() => {
@@ -19,12 +19,12 @@ test('each question state uses its intended rail and status colors on the neutra
     const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-question-fixture]')).map(fixture => ({
       id: fixture.dataset.questionFixture,
       background: getComputedStyle(fixture.querySelector('details')!).backgroundColor,
-      rail: getComputedStyle(fixture.querySelector('details')!).borderLeftColor,
       status: getComputedStyle(fixture.querySelector('.question-inline-status')!).color,
     }))
     return {
       cards,
       neutral: getComputedStyle(document.querySelector('[data-neutral-probe]')!).backgroundColor,
+      host: getComputedStyle(document.querySelector('main')!).backgroundColor,
       tokens: {
         accent: readToken('--accent'),
         accentText: readToken('--accent-text'),
@@ -35,25 +35,28 @@ test('each question state uses its intended rail and status colors on the neutra
     }
   })
   const expected = {
-    'question-pending': { rail: colors.tokens.accent, status: colors.tokens.accentText },
-    'question-answered': { rail: colors.tokens.ok, status: colors.tokens.okText },
-    'question-skipped': { rail: colors.tokens.muted, status: colors.tokens.muted },
-    'question-clarified': { rail: colors.tokens.accent, status: colors.tokens.accentText },
+    'question-pending': { status: colors.tokens.accentText },
+    'question-answered': { status: colors.tokens.okText },
+    'question-skipped': { status: colors.tokens.muted },
+    'question-clarified': { status: colors.tokens.accentText },
   }
+  expect(colors.neutral).not.toBe(colors.host)
   for (const card of colors.cards) {
     expect(card.background).toBe(colors.neutral)
-    expect({ rail: card.rail, status: card.status }).toEqual(expected[card.id as keyof typeof expected])
+    expect({ status: card.status }).toEqual(expected[card.id as keyof typeof expected])
   }
 })
 
-test('question status copy and question sections avoid the legacy nested pills and boxes', async ({ page }) => {
+test('question status is a tone-tinted pill while question sections stay borderless', async ({ page }) => {
   await page.goto(`${fixture}?inline=1`, { waitUntil: 'domcontentloaded' })
   const status = page.locator('.question-inline-status').first()
   const statusStyle = await status.evaluate(element => {
     const style = getComputedStyle(element)
     return { background: style.backgroundColor, border: style.borderTopWidth, transform: style.textTransform }
   })
-  expect(statusStyle).toEqual({ background: 'rgba(0, 0, 0, 0)', border: '0px', transform: 'none' })
+  expect(statusStyle.border).toBe('1px')
+  expect(statusStyle.transform).toBe('none')
+  expect(statusStyle.background).not.toBe('rgba(0, 0, 0, 0)')
   const itemStyles = await page.locator('[data-question-fixture="question-pending"] .question-inline-item').evaluateAll(elements => elements.map(element => {
     const style = getComputedStyle(element)
     return {

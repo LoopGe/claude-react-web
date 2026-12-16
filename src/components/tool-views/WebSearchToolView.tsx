@@ -2,17 +2,16 @@
 //
 // Extracted from ToolUseBlock.tsx for modularity.
 
-import { ToolCard } from '../ToolCard'
-import { HoverHint } from '../HoverHint'
+import { ToolCard, ToolTile } from '../ToolCard'
 import { IconSearch } from '../icons/ToolIcons'
 import { formatJson } from '../../utils/format'
 import type { ToolViewProps } from './shared'
 import { useT } from '../../i18n/useT'
 
 /**
- * Query in quotes (mono), allowed/blocked domain filters as muted chips
- * — visually parallels Grep / Glob so the "I'm searching X with these
- *   modifiers" pattern reads consistently across tools.
+ * Query in quotes (mono), allowed/blocked domain filters folded into the
+ * muted second-line subtitle — visually parallels Grep / Glob so the
+ * "I'm searching X with these modifiers" pattern reads consistently.
  */
 export function WebSearchToolView({ input, toolUseId, searchQuery, activeMatchIdx }: ToolViewProps) {
   const t = useT('transcript')
@@ -29,30 +28,16 @@ export function WebSearchToolView({ input, toolUseId, searchQuery, activeMatchId
     ? (input.blocked_domains as string[]).filter((d) => typeof d === 'string')
     : []
 
-  const chips = (
-    <>
-      {allowed.length > 0 && (
-        <HoverHint label={t('tool.allowedDomains')} side="top">
-          <span className="pill tool-chip tool-chip-accent">
-            {t('tool.onlySuffix', { domains: allowed.join(', ') })}
-          </span>
-        </HoverHint>
-      )}
-      {blocked.length > 0 && (
-        <HoverHint label={t('tool.blockedDomains')} side="top">
-          <span className="pill tool-chip">
-            {t('tool.blockSuffix', { domains: blocked.join(', ') })}
-          </span>
-        </HoverHint>
-      )}
-    </>
-  )
+  const subtitle = [
+    allowed.length > 0 ? t('tool.onlySuffix', { domains: allowed.join(', ') }) : null,
+    blocked.length > 0 ? t('tool.blockSuffix', { domains: blocked.join(', ') }) : null,
+  ].filter(Boolean).join(' · ')
 
   return (
     <ToolCard
-      icon={<IconSearch />}
+      icon={<ToolTile tone="accent"><IconSearch /></ToolTile>}
       title={<code className="grep-tool-pattern">{t('msg.quotedText', { text: query })}</code>}
-      chips={chips}
+      subtitle={subtitle || undefined}
       searchQuery={searchQuery}
       activeMatchIdx={activeMatchIdx}
       toolUseId={toolUseId}

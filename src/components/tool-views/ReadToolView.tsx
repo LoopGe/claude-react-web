@@ -4,14 +4,15 @@
 
 import { memo } from 'react'
 import { ToolCard } from '../ToolCard'
-import { IconFileText } from '../icons/ToolIcons'
+import { FileGlyph } from '../FileGlyph'
 import { formatJson } from '../../utils/format'
+import { fileDirLabel } from '../../utils/file-display'
 import type { ToolViewProps } from './shared'
 import { FilePathTitle, readLineParams } from './shared'
 
 /**
- * File-path header (filename + grey dir) plus a "lines N–M" / "pages X–Y"
- * chip when offset/limit/pages are set. Reads have no body — the file path
+ * File-card heading: basename on top, muted subtitle (directory · line range)
+ * below, 34px file-type tile at the left. Reads have no body — the file path
  * + range is the entire useful payload at the tool_use stage.
  */
 export const ReadToolView = memo(function ReadToolView({ input, toolUseId, searchQuery, activeMatchIdx }: ToolViewProps) {
@@ -37,12 +38,13 @@ export const ReadToolView = memo(function ReadToolView({ input, toolUseId, searc
   }
   if (pages) rangeText = rangeText ? `${rangeText} · pages ${pages}` : `pages ${pages}`
 
+  const subtitle = [fileDirLabel(filePath), rangeText].filter(Boolean).join(' · ')
+
   return (
     <ToolCard
-      icon={<IconFileText />}
-      title={<FilePathTitle path={filePath} />}
+      icon={<FileGlyph path={filePath} />}
+      heading={<FilePathTitle path={filePath} subtitle={subtitle || undefined} />}
       preview={{ path: filePath, params: readLineParams(offset, limit) }}
-      chips={rangeText ? <span className="pill tool-chip">{rangeText}</span> : null}
       toolUseId={toolUseId}
       searchQuery={searchQuery}
       activeMatchIdx={activeMatchIdx}

@@ -4735,8 +4735,8 @@ describe('SendMessage tool card', () => {
     // Recipient pill shows the teammate name.
     expect(container.querySelector('.sendmessage-tool-to code')?.textContent).toBe('researcher')
 
-    // Summary chip echoes the sender-provided summary.
-    expect(container.querySelector('.tool-chip')?.textContent).toContain('assign task 1')
+    // Summary echoes in the card's muted second line.
+    expect(container.querySelector('.tool-card-sendmessage .tool-card-subtitle')?.textContent).toContain('assign task 1')
 
     // Collapsed preview is the first line of the message.
     expect(container.querySelector('.sendmessage-tool-summary')?.textContent).toContain('start on task #1')
@@ -4795,12 +4795,13 @@ describe('TaskOutput tool card', () => {
     vi.useRealTimers()
   })
 
-  it('renders a body-less header card with task_id and block/timeout chips', () => {
+  it('renders a body-less header card with task_id and block/timeout subtitle', () => {
     // TaskOutput polls a background task. The input is just an id + wait
     // options; the retrieved output arrives as the tool_result, which
     // ToolCard renders on its own. So the card is a header-only row that
     // surfaces the task_id (so you can see WHICH task is being polled) plus
-    // block/timeout chips — replacing the raw JSON dump that buried the id.
+    // block/timeout copy in the muted subtitle — replacing the raw JSON dump
+    // that buried the id.
     const msgs = [
       makeMsg('assistant', {
         message: {
@@ -4826,15 +4827,15 @@ describe('TaskOutput tool card', () => {
     expect(container.querySelector('.taskoutput-tool-to code')?.textContent).toBe('bash-7')
     // Full id preserved on hover.
     expect(container.querySelector('.taskoutput-tool-to')?.getAttribute('title')).toBe('bash-7')
-    // blocking chip (accent) + timeout rendered as seconds.
-    const chips = Array.from(container.querySelectorAll('.tool-chip')).map((c) => c.textContent)
-    expect(chips).toContain('blocking')
-    expect(chips.some((c) => c === '180s')).toBe(true)
+    // blocking + timeout rendered as seconds in the muted subtitle.
+    const sub = container.querySelector('.tool-card-taskoutput .tool-card-subtitle')?.textContent ?? ''
+    expect(sub).toContain('blocking')
+    expect(sub).toContain('180s')
     // No body of its own — the result section is rendered separately by ToolCard.
     expect(container.querySelector('.tool-card-body')).toBeNull()
   })
 
-  it('renders ms timeout below the 1s threshold and omits the block chip when block is unset', () => {
+  it('renders ms timeout below the 1s threshold and omits the block label when block is unset', () => {
     const msgs = [
       makeMsg('assistant', {
         message: {
@@ -4852,12 +4853,12 @@ describe('TaskOutput tool card', () => {
     const { container } = render(
       <MessageList items={toItems(msgs as SdkMessage[])} />,
     )
-    const chips = Array.from(container.querySelectorAll('.tool-chip')).map((c) => c.textContent)
-    // No block field → neither "blocking" nor "non-blocking" chip.
-    expect(chips).not.toContain('blocking')
-    expect(chips).not.toContain('non-blocking')
+    const sub = container.querySelector('.tool-card-taskoutput .tool-card-subtitle')?.textContent ?? ''
+    // No block field → neither "blocking" nor "non-blocking" in the subtitle.
+    expect(sub).not.toContain('blocking')
+    expect(sub).not.toContain('non-blocking')
     // Sub-second timeout stays in ms.
-    expect(chips.some((c) => c === '500ms')).toBe(true)
+    expect(sub).toContain('500ms')
   })
 
   it('falls back to raw JSON when input lacks a task_id', () => {
@@ -5417,7 +5418,7 @@ describe('file-path click-to-copy', () => {
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('/home/me/proj/src/components/Foo.tsx')
   })
 
-  it('clicking a Grep `in <path>` chip copies the cwd-resolved absolute path', async () => {
+  it('folds the Grep scope path into the card subtitle', () => {
     const items = toItems([
       makeMsg('assistant', {
         message: { content: [{ type: 'tool_use', id: 'gp-1', name: 'Grep', input: { pattern: 'foo', path: 'src/utils' } }] },
@@ -5425,17 +5426,8 @@ describe('file-path click-to-copy', () => {
     ])
     const { container } = render(<MessageList items={items} cwd="/home/me/proj" />)
 
-    const chip = container.querySelector('.tool-chip-copyable') as HTMLButtonElement
-    expect(chip).toBeTruthy()
-    expect(chip.textContent).toContain('in src/utils')
-
-    fireEvent.click(chip)
-
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('/home/me/proj/src/utils')
-    // The path label must stay visible during the copied feedback (it tints
-    // green + flips the tooltip, but the `in src/utils` text is NOT replaced).
-    await waitFor(() => expect(chip.classList.contains('copied')).toBe(true))
-    expect(chip.textContent).toContain('in src/utils')
+    const sub = container.querySelector('.tool-card-grep .tool-card-subtitle')
+    expect(sub?.textContent).toContain('src/utils')
   })
 
   it('returns the raw path when no cwd is in scope', () => {

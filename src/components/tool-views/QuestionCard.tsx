@@ -9,6 +9,7 @@ import { memo } from 'react'
 import { useQuestionAnswers } from '../../hooks/useQuestionAnswers'
 import { useReopenQuestion } from '../../hooks/useReopenQuestion'
 import { AnimatedDetails } from '../AnimatedCollapse'
+import { ToolTile } from '../ToolCard'
 import {
   IconChevronDown,
   IconCheckSquare,
@@ -18,6 +19,7 @@ import {
   IconSquare,
 } from '../icons/ToolIcons'
 import type { QuestionAnswerEntry } from '../../utils/question-answers'
+import { truncate } from '../../utils/text'
 import type { QuestionSpec } from '../../types'
 import { useT } from '../../i18n/useT'
 
@@ -84,42 +86,49 @@ export const QuestionCard = memo(function QuestionCard({
   // `key` forces a remount when status flips so the default-open state
   // re-applies; same trick PlanCard uses.
   const defaultOpen = status === 'pending'
+  const firstQuestion = typeof questions[0]?.question === 'string' ? questions[0].question : ''
+  const subtitle = truncate(firstQuestion, 90) || undefined
 
   return (
     <AnimatedDetails
       key={status}
-      className={`question-inline-card decision-card ${status}${isMinimized ? ' question-inline-card-minimized' : ''}`}
+      className={`question-inline-card decision-card tool-card ${status}${isMinimized ? ' question-inline-card-minimized' : ''}`}
       defaultOpen={defaultOpen}
       summary={(
-        <div className="question-inline-header decision-card-header">
-          <span className="question-inline-chevron decision-card-chevron" aria-hidden>
-            <IconChevronDown size={14} />
+        <div className="question-inline-header decision-card-header file-card-main">
+          <span className="tool-card-icon" aria-hidden>
+            <ToolTile tone="warn"><IconMessageQuestion /></ToolTile>
           </span>
-          <span className="question-inline-icon decision-card-icon" aria-hidden>
-            <IconMessageQuestion size={14} />
+          <span className="file-card-text">
+            <span className="question-inline-title decision-card-title file-card-name">
+              {t.plural('question.titleCount', questions.length)}
+            </span>
+            {subtitle && <span className="file-card-sub">{subtitle}</span>}
           </span>
-          <span className="question-inline-title decision-card-title">
-            {t.plural('question.titleCount', questions.length)}
+          <span className="tool-card-actions">
+            <span className={`pill question-inline-status decision-card-status ${status}`} title={statusTitle}>
+              {statusLabel}
+            </span>
+            {isMinimized && toolUseId && (
+              <button
+                type="button"
+                className="question-inline-reopen"
+                // <summary>'s click toggles the details; stop it so reopening
+                // the dialog does not also collapse/expand the card.
+                onClick={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  onReopen(toolUseId)
+                }}
+                title={t('question.reopen')}
+              >
+                {t('question.answer')}
+              </button>
+            )}
+            <span className="question-inline-chevron decision-card-chevron" aria-hidden>
+              <IconChevronDown size={14} />
+            </span>
           </span>
-          <span className={`question-inline-status decision-card-status ${status}`} title={statusTitle}>
-            {statusLabel}
-          </span>
-          {isMinimized && toolUseId && (
-            <button
-              type="button"
-              className="question-inline-reopen"
-              // <summary>'s click toggles the details; stop it so reopening
-              // the dialog does not also collapse/expand the card.
-              onClick={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-                onReopen(toolUseId)
-              }}
-              title={t('question.reopen')}
-            >
-              {t('question.answer')}
-            </button>
-          )}
         </div>
       )}
       contentClassName="question-inline-body"

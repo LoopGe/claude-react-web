@@ -3,16 +3,17 @@
 // which owns the full conversation, tool history, and result; the inline card only
 // summarizes current work and never grows with the number of child tools.
 
-import { memo, useMemo } from 'react'
+import { Fragment, memo, useMemo, type ReactNode } from 'react'
 import { useSubagentContext } from '../hooks/useSubagentContext'
 import { useBackgroundTool } from '../hooks/useBackgroundTool'
 import { useEnterOnArrival } from '../hooks/useEnterOnArrival'
 import { ElapsedTimer } from './ElapsedTimer'
 import { HoverHint } from './HoverHint'
-import { BackgroundToolButton } from './ToolCard'
+import { BackgroundToolButton, ToolTile } from './ToolCard'
 import { GridClipEnter } from './GridClipEnter'
 import type { SubagentChildCall } from '../session-store/types'
-import { IconCheck, IconAlertTriangle, IconChevronRight } from './icons/ToolIcons'
+import { SUBAGENT_STATUS_KEY, SUBAGENT_STATUS_TONE } from './subagent-status'
+import { IconBot, IconChevronRight } from './icons/ToolIcons'
 import { useT } from '../i18n/useT'
 
 interface Props {
@@ -67,15 +68,45 @@ export const SubagentCard = memo(function SubagentCard({ toolUseId, fallbackLabe
     ctx.open(toolUseId)
   }
 
-  const terminalStatusIcon = status === 'done'
-    ? <IconCheck size={12} />
-    : status === 'rejected' || status === 'interrupted'
-      ? <IconAlertTriangle size={12} />
-      : null
+  const statusLabel = t(SUBAGENT_STATUS_KEY[status])
+  const metaParts: ReactNode[] = []
+  if (isAsync != null) {
+    metaParts.push(
+      <HoverHint
+        key="mode"
+        label={isAsync ? t('subagent.asyncHint') : t('subagent.syncHint')}
+        side="top"
+      >
+        <span className={`subagent-card-mode subagent-card-mode-${isAsync ? 'async' : 'sync'}`}>
+          {isAsync ? t('subagent.async') : t('subagent.sync')}
+        </span>
+      </HoverHint>,
+    )
+  }
+  metaParts.push(
+    <ElapsedTimer
+      key="elapsed"
+      startedAt={startedAt}
+      endedAt={endedAt}
+      live={isRunning}
+      className="subagent-card-elapsed"
+    />,
+  )
+  if (toolCount > 0) {
+    metaParts.push(
+      <span
+        key="tools"
+        className="subagent-card-tools"
+        title={`${toolCount} ${t.plural('subagent.tool', toolCount)}`}
+      >
+        {toolCount} {t.plural('subagent.tool', toolCount)}
+      </span>,
+    )
+  }
 
   return (
-    <div className={`subagent-card subagent-card-${status}`}>
-      <div className="subagent-card-header">
+    <div className={`subagent-card file-card tool-card subagent-card-${status}`}>
+      <div className="subagent-card-header file-card-main">
         <button
           type="button"
           className="subagent-card-details"
@@ -83,58 +114,48 @@ export const SubagentCard = memo(function SubagentCard({ toolUseId, fallbackLabe
           disabled={!ctx}
           title={ctx ? t('subagent.openDetails', { label }) : t('subagent.detailsUnavailable')}
         >
-          <span className="subagent-card-status" role="img" aria-label={t('subagent.statusAria', { status })}>
-            {terminalStatusIcon
-              ? <span className="subagent-card-status-icon" aria-hidden>{terminalStatusIcon}</span>
-              : <span className="subagent-card-status-dot" aria-hidden />}
+          <span className="tool-card-icon" aria-hidden>
+            <ToolTile tone="warn"><IconBot /></ToolTile>
           </span>
-          <span className="subagent-card-label">{label}</span>
-          <span className="subagent-card-title">{t('subagent.title')}</span>
-          <span className="subagent-card-meta">
-            {isAsync != null && (
-              <HoverHint
-                label={isAsync ? t('subagent.asyncHint') : t('subagent.syncHint')}
-                side="top"
-              >
-                <span className={`subagent-card-mode subagent-card-mode-${isAsync ? 'async' : 'sync'}`}>
-                  {isAsync ? t('subagent.async') : t('subagent.sync')}
-                </span>
-              </HoverHint>
-            )}
-            <ElapsedTimer
-              startedAt={startedAt}
-              endedAt={endedAt}
-              live={isRunning}
-              className="subagent-card-elapsed"
-            />
-            {toolCount > 0 && (
-              <span
-                className="subagent-card-tools"
-                title={`${toolCount} ${t.plural('subagent.tool', toolCount)}`}
-              >
-                <span className="subagent-card-tools-full">
-                  {toolCount} {t.plural('subagent.tool', toolCount)}
-                </span>
-                <span className="subagent-card-tools-compact">
-                  {toolCount}
-                  <span className="sr-only"> {t.plural('subagent.tool', toolCount)}</span>
-                </span>
-              </span>
-            )}
-            <span className="subagent-card-open" aria-hidden><IconChevronRight size={12} /></span>
+          <span className="file-card-text">
+            <span className="subagent-card-label file-card-name">{label}</span>
+            <span className="subagent-card-meta file-card-sub">
+              {metaParts.map((part, i) => (
+                <Fragment key={i}>{i > 0 ? ' · ' : null}{part}</Fragment>
+              ))}
+            </span>
           </span>
         </button>
-        {showActions && (
-          <GridClipEnter entering={actionsEntering}>
-            <div className="subagent-card-background-action">
-              <BackgroundToolButton
-                onClick={() => backgroundTool(toolUseId)}
-                title={t('tool.backgroundHint')}
-                ariaLabel={t('tool.backgroundAria')}
-              />
-            </div>
-          </GridClipEnter>
-        )}
+        <span className="tool-card-actions">
+          <span
+            className={`pill card-status-pill subagent-card-status is-${SUBAGENT_STATUS_TONE[status]}`}
+            role="img"
+            aria-label={t('subagent.statusAria', { status })}
+          >
+            {statusLabel}
+          </span>
+          {showActions && (
+            <GridClipEnter entering={actionsEntering}>
+              <div className="subagent-card-background-action">
+                <BackgroundToolButton
+                  onClick={() => backgroundTool(toolUseId)}
+                  title={t('tool.backgroundHint')}
+                  ariaLabel={t('tool.backgroundAria')}
+                />
+              </div>
+            </GridClipEnter>
+          )}
+          <button
+            type="button"
+            className="icon-btn subagent-card-open"
+            onClick={handleOpen}
+            disabled={!ctx}
+            title={ctx ? t('subagent.openDetails', { label }) : t('subagent.detailsUnavailable')}
+            aria-label={ctx ? t('subagent.openDetails', { label }) : t('subagent.detailsUnavailable')}
+          >
+            <IconChevronRight size={14} />
+          </button>
+        </span>
       </div>
       {/* One non-interactive activity line. The full ordered tool history and
           every result remain available through the header's detail drawer. */}

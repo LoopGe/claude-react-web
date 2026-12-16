@@ -11,7 +11,9 @@ import { Markdown } from '../Markdown'
 import { usePlanStatus, usePlanContent } from '../../hooks/usePlanStatus'
 import { useReopenQuestion } from '../../hooks/useReopenQuestion'
 import { AnimatedDetails } from '../AnimatedCollapse'
+import { ToolTile } from '../ToolCard'
 import { IconChevronDown, IconClipboardList } from '../icons/ToolIcons'
+import { truncate } from '../../utils/text'
 import { useT } from '../../i18n/useT'
 
 /**
@@ -77,37 +79,47 @@ export const PlanCard = memo(function PlanCard({
   // the transcript scannable. `key` forces a remount when status flips
   // so the <details> open attribute re-applies.
   const defaultOpen = status === 'pending'
+  const previewLine = body
+    ? (body.split('\n').map((line) => line.replace(/^#+\s*/, '').trim()).find(Boolean) ?? '')
+    : ''
+  const subtitle = truncate(previewLine, 90)
+    || (status === 'pending' ? t('plan.waiting') : t('plan.notEchoed'))
 
   return (
     <AnimatedDetails
       key={status}
-      className={`plan-card-collapsible decision-card ${status}${isMinimized ? ' plan-card-minimized' : ''}`}
+      className={`plan-card-collapsible decision-card tool-card ${status}${isMinimized ? ' plan-card-minimized' : ''}`}
       defaultOpen={defaultOpen}
       summary={(
-        <div className="plan-card-header decision-card-header">
-          <span className="plan-card-chevron decision-card-chevron" aria-hidden>
-            <IconChevronDown size={14} />
+        <div className="plan-card-header decision-card-header file-card-main">
+          <span className="tool-card-icon" aria-hidden>
+            <ToolTile tone="warn"><IconClipboardList /></ToolTile>
           </span>
-          <span className="plan-card-icon decision-card-icon" aria-hidden>
-            <IconClipboardList size={14} />
+          <span className="file-card-text">
+            <span className="plan-card-title decision-card-title file-card-name">{t('plan.proposal')}</span>
+            <span className="file-card-sub">{subtitle}</span>
           </span>
-          <span className="plan-card-title decision-card-title">{t('plan.proposal')}</span>
-          <span className={`plan-card-status decision-card-status ${status}`} title={statusTitle}>
-            {statusLabel}
+          <span className="tool-card-actions">
+            <span className={`pill plan-card-status decision-card-status ${status}`} title={statusTitle}>
+              {statusLabel}
+            </span>
+            {isMinimized && toolUseId && (
+              <button
+                type="button"
+                className="plan-card-reopen"
+                onClick={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  onReopenPlan(toolUseId)
+                }}
+              >
+                {t('plan.review')}
+              </button>
+            )}
+            <span className="plan-card-chevron decision-card-chevron" aria-hidden>
+              <IconChevronDown size={14} />
+            </span>
           </span>
-          {isMinimized && toolUseId && (
-            <button
-              type="button"
-              className="plan-card-reopen"
-              onClick={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-                onReopenPlan(toolUseId)
-              }}
-            >
-              {t('plan.review')}
-            </button>
-          )}
         </div>
       )}
     >

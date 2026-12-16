@@ -20,46 +20,45 @@ function texts(msg: SdkMessage, summaryText?: string) {
   return {
     container,
     title: container.querySelector('.tool-card-title')?.textContent ?? '',
-    chips: Array.from(container.querySelectorAll('.pill.tool-chip')).map((c) => c.textContent ?? ''),
+    subtitle: container.querySelector('.tool-card-subtitle')?.textContent ?? '',
   }
 }
 
 describe('RecapCard — fused recap card', () => {
   it("keeps the 'Recap (manual)' title for non-handoff boundaries", () => {
-    const { title, chips } = texts(boundary({}))
+    const { title, subtitle } = texts(boundary({}))
     expect(title).toContain('Recap (manual)')
-    // pre_tokens without post_tokens → no token chip pair, no savings claim.
-    expect(chips.join(' ')).not.toContain('saved')
+    // pre_tokens without post_tokens → no token pair, no savings claim.
+    expect(subtitle).not.toContain('saved')
   })
 
-  it("renders 'Handoff' with the carried-tokens chip when the handoff flag is set", () => {
-    const { title, chips } = texts(boundary({ handoff: true }))
+  it("renders 'Handoff' with the carried-tokens subtitle when the handoff flag is set", () => {
+    const { title, subtitle } = texts(boundary({ handoff: true }))
     expect(title).toContain('Handoff')
     expect(title).not.toContain('Recap')
-    expect(chips.join(' ')).toContain('150k carried')
+    expect(subtitle).toContain('150k carried')
   })
 
   it("still renders 'Handoff' when trigger is manual and tokens are absent", () => {
-    const { title, chips } = texts(
+    const { title, subtitle } = texts(
       boundary({ handoff: true, compact_metadata: { trigger: 'manual' } }),
     )
     expect(title).toContain('Handoff')
-    expect(chips).toHaveLength(0)
+    expect(subtitle).toBe('')
   })
 
   it('does not claim "0 tokens carried" when no context snapshot was ever reported', () => {
-    const { chips } = texts(boundary({ handoff: true, compact_metadata: { trigger: 'manual', pre_tokens: 0 } }))
-    expect(chips.join(' ')).not.toContain('carried')
+    const { subtitle } = texts(boundary({ handoff: true, compact_metadata: { trigger: 'manual', pre_tokens: 0 } }))
+    expect(subtitle).not.toContain('carried')
   })
 
-  it('renders the token pair + savings + duration chips when both counts exist', () => {
-    const { chips } = texts(boundary({
+  it('renders the token pair + savings + duration in the subtitle when both counts exist', () => {
+    const { subtitle } = texts(boundary({
       compact_metadata: { trigger: 'auto', pre_tokens: 150000, post_tokens: 24000, duration_ms: 3200 },
     }))
-    const joined = chips.join(' ')
-    expect(joined).toContain('150k → 24k')
-    expect(joined).toContain('saved 84%')
-    expect(joined).toContain('3200ms')
+    expect(subtitle).toContain('150k → 24k')
+    expect(subtitle).toContain('saved 84%')
+    expect(subtitle).toContain('3200ms')
   })
 
   it('folds the summary body behind the tool-result-style details affordance', () => {

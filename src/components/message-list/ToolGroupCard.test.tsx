@@ -601,7 +601,7 @@ describe('ToolGroupCard', () => {
     expect(body.getAttribute('id')).toBe(controls)
   })
 
-  it('streamlines the collapsed header — no redundant noun label next to the count', () => {
+  it('shows the call count as the title and the tool names as the subtitle', () => {
     const { container } = renderGroup({
       members: [toolMsg('t1'), toolMsg('t2')],
       toolStatus: new Map<string, ToolStatus>([
@@ -609,11 +609,8 @@ describe('ToolGroupCard', () => {
         ['t2-tu', 'success'],
       ]),
     })
-    // Design A: the accent count pill is the single count signal; the separate
-    // "tool call(s)" noun label was removed (it duplicated the pill).
-    expect(container.textContent).not.toContain('tool call')
-    // The tool-name summary is still the scannable lead inside the header.
-    expect(container.textContent).toContain('Read')
+    expect(container.querySelector('.tool-group-title')?.textContent).toBe('2 tool calls')
+    expect(container.querySelector('.tool-group-names')?.textContent).toBe('Read×2')
   })
 
   it('shows what each tool acted on, not just its name', () => {
@@ -669,7 +666,7 @@ describe('ToolGroupCard', () => {
       ]),
     })
     expect(container.querySelector('.tool-group-names')?.textContent).toBe('Read App.tsx +2')
-    expect(container.querySelector('.tool-group-count')?.textContent).toBe('3')
+    expect(container.querySelector('.tool-group-title')?.textContent).toBe('3 tool calls')
   })
 
   it('folds a lone settled tool too — vertical space beats the doubled header', () => {
@@ -682,9 +679,9 @@ describe('ToolGroupCard', () => {
     })
     expect(container.querySelector('.tool-group-toggle')).not.toBeNull()
     expect(isOpen(container)).toBe(false)
-    // On a single call the tally would only ever read "1"; the width goes to
-    // the target instead.
-    expect(container.querySelector('.tool-group-count')).toBeNull()
+    // On a single call the count title still carries the noun; the names
+    // subtitle keeps the target.
+    expect(container.querySelector('.tool-group-title')?.textContent).toBe('1 tool call')
     expect(container.querySelector('.tool-group-names')?.textContent).toBe('Read App.tsx')
   })
 
@@ -1226,7 +1223,7 @@ describe('ToolGroupCard: monitor event members', () => {
       working: false,
     })
     // 1 tool + 2 batches = 3; the two same-title batches fold into one entry.
-    expect(container.querySelector('.tool-group-count')?.textContent).toBe('3')
+    expect(container.querySelector('.tool-group-title')?.textContent).toBe('3 tool calls')
     const names = container.querySelector('.tool-group-names')?.textContent ?? ''
     expect(names).toContain('Monitor ci watch +2')
   })

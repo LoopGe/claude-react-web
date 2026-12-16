@@ -17,7 +17,7 @@ import { StatusRow } from '../StatusRow'
 import type { SdkMessage } from '../../../types'
 import { formatClockTime, formatTokens } from '../../../utils/format'
 import { IconBrain, IconChevronDown, IconCircleDot, IconScissors, IconSquare, IconTerminal } from '../../icons/ToolIcons'
-import { ToolCard } from '../../ToolCard'
+import { ToolCard, ToolTile } from '../../ToolCard'
 import { AnimatedCollapse, AnimatedDetails } from '../../AnimatedCollapse'
 import { countMatches } from '../../../search'
 import { renderMatchMarks } from '../../../utils/highlight-matches'
@@ -100,20 +100,25 @@ export function BashMessage({ text, sending, onAbort, searchQuery, activeMatchIn
   const running = sending || pending
   const ok = exitCode === 0
   const status = running ? 'running' as const : ok ? 'success' as const : 'error' as const
+  const subtitle = running
+    ? t('msg.running')
+    : timedOut
+      ? t('msg.timeout')
+      : interrupted
+        ? t('msg.interrupted')
+        : exitCode !== null
+          ? t('msg.exitCode', { code: exitCode })
+          : undefined
   return (
     <ToolCard
-      icon={<IconTerminal size={14} />}
+      icon={<ToolTile tone="neutral"><IconTerminal /></ToolTile>}
       title={
         <span className="bash-tool-line" title={command}>
           <span className="bash-tool-prompt" aria-hidden>$</span>
           <code className="bash-tool-command">{tooLong ? previewText : command}</code>
         </span>
       }
-      chips={exitCode !== null ? (
-        <span className={`pill bash-msg-exit ${ok ? 'ok' : 'err'}`}>
-          {timedOut ? t('msg.timeout') : interrupted ? t('msg.interrupted') : t('msg.exitCode', { code: exitCode })}
-        </span>
-      ) : undefined}
+      subtitle={subtitle}
       status={status}
       actions={running && onAbort ? (
         <HoverHint label={t('msg.stopHint')} side="top">
@@ -211,26 +216,14 @@ export function RecapCard({ msg, summaryText, boundary, searchQuery, activeMatch
   const trigger = meta.trigger === 'manual' ? 'manual' : 'auto'
   const title = handoff ? t('recap.handoff') : trigger === 'manual' ? t('recap.manual') : t('recap.auto')
   const hasPair = pre !== undefined && pre > 0 && post !== undefined
-  const chips = (
-    <>
-      {hasPair && (
-        <span className="pill tool-chip" title={t('recap.beforeAfterTitle')}>
-          {formatTokens(pre)} → {formatTokens(post)}
-        </span>
-      )}
-      {handoff && pre !== undefined && pre > 0 && post === undefined && (
-        <span className="pill tool-chip" title={t('recap.carriedTitle')}>
-          {t('recap.carried', { tokens: formatTokens(pre) })}
-        </span>
-      )}
-      {hasPair && (
-        <span className="pill tool-chip tool-chip-accent">{t('recap.saved', { percent: Math.round(((pre - post!) / pre!) * 100) })}</span>
-      )}
-      {typeof meta.duration_ms === 'number' && (
-        <span className="pill tool-chip">{t('recap.ms', { ms: Math.round(meta.duration_ms) })}</span>
-      )}
-    </>
-  )
+  const subtitle = [
+    hasPair ? `${formatTokens(pre)} → ${formatTokens(post)}` : null,
+    handoff && pre !== undefined && pre > 0 && post === undefined
+      ? t('recap.carried', { tokens: formatTokens(pre) })
+      : null,
+    hasPair ? t('recap.saved', { percent: Math.round(((pre - post!) / pre!) * 100) }) : null,
+    typeof meta.duration_ms === 'number' ? t('recap.ms', { ms: Math.round(meta.duration_ms) }) : null,
+  ].filter(Boolean).join(' · ')
   const text = summaryText ?? ''
   const peek = text.slice(0, 140).replace(/\s+/g, ' ').trim()
   // Search parity with ToolResultDetails: a query force-opens the fold and
@@ -240,9 +233,9 @@ export function RecapCard({ msg, summaryText, boundary, searchQuery, activeMatch
   const q = searchQuery?.trim()
   return (
     <ToolCard
-      icon={<IconScissors size={14} />}
+      icon={<ToolTile tone="accent"><IconScissors /></ToolTile>}
       title={title}
-      chips={chips}
+      subtitle={subtitle || undefined}
       hideStatus
       copyValue={text ? () => text : undefined}
       copyLabel={t('recap.copy')}
@@ -277,7 +270,7 @@ export function LocalCommandOutputView({ msg }: { msg: SdkMessage }) {
   if (!body) return null
   return (
     <ToolCard
-      icon={<IconTerminal size={14} />}
+      icon={<ToolTile tone="neutral"><IconTerminal /></ToolTile>}
       title={t('cmd.title')}
       hideStatus
       copyValue={() => body}
@@ -576,9 +569,9 @@ export function MemoryRecallView({ msg }: { msg: SdkMessage }) {
   const modeLabel = msg.mode === 'synthesize' ? t('memory.modeSynthesized') : t('memory.modeSelected')
   return (
     <ToolCard
-      icon={<IconBrain size={14} />}
+      icon={<ToolTile tone="warn"><IconBrain /></ToolTile>}
       title={t('memory.recalled')}
-      chips={<span className="pill tool-chip">{modeLabel}</span>}
+      subtitle={modeLabel}
       hideStatus
       className="tool-card-memory-recall"
     >
@@ -770,15 +763,13 @@ export const MonitorEventView = memo(function MonitorEventView({ batch, searchQu
   }, [q, activeMatchIdx])
   return (
     <ToolCard
-      icon={<IconCircleDot size={14} />}
+      icon={<ToolTile tone="neutral"><IconCircleDot /></ToolTile>}
       title={
         <span className="monitor-event-title" aria-label={t('monitor.ariaTitle', { title: title || t('monitor.watch') })}>
           {q ? renderMatchMarks(title, q, { activeIdx: titleActive }) : title || t('monitor.title')}
         </span>
       }
-      chips={batch.events.length > 1
-        ? <span className="pill tool-chip">{t.plural('monitor.events', batch.events.length)}</span>
-        : undefined}
+      subtitle={batch.events.length > 1 ? t.plural('monitor.events', batch.events.length) : undefined}
       hideStatus
       copyValue={() => batch.events.join('\n')}
       copyLabel={t('monitor.copy')}

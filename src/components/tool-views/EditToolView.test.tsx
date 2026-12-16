@@ -88,11 +88,11 @@ describe('EditToolView compact file card', () => {
     expect(container.querySelector('.edit-diff-details')!.getAttribute('data-state')).toBe('open')
   })
 
-  it('keeps the ToolCard chrome on the path-less fallback', () => {
+  it('keeps the unified ToolCard chrome on the path-less fallback', () => {
     const { container } = renderView({ ...EDIT })
-    expect(container.querySelector('.file-card')).toBeNull()
+    expect(container.querySelector('.file-card.tool-card')).not.toBeNull()
     expect(container.querySelector('.tool-card-header')).not.toBeNull()
-    expect(container.querySelector('.tool-card-icon svg')).not.toBeNull()
+    expect(container.querySelector('.tool-card-icon .tool-tile svg')).not.toBeNull()
     expect(container.querySelector('.tool-input')).not.toBeNull()
   })
 })

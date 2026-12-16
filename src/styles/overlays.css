@@ -875,15 +875,10 @@
 }
 
 /* ── `!` bash-mode message ───────────────────────────────────────────
-   Rides the ToolCard anatomy (tool-card-bash tool-card-bash-msg): terminal
-   icon + `$ command` title + shared status badge + copy action come from
-   .tool-card; only the exit chip, the Stop action's danger semantic and
+   Rides the ToolCard anatomy (tool-card-bash tool-card-bash-msg): tile +
+   `$ command` title + exit-status subtitle + shared status badge + copy
+   action come from .tool-card; only the Stop action's danger semantic and
    the output regions below are bespoke. */
-.bash-msg-exit {
-  flex-shrink: 0;
-}
-.bash-msg-exit.ok { color: var(--ok-text); background: color-mix(in srgb, var(--ok) 8%, var(--bg-elev-2)); }
-.bash-msg-exit.err { color: var(--danger-text); background: color-mix(in srgb, var(--danger) 8%, var(--bg-elev-2)); }
 /* Stop action for an in-flight `!`/`!!` command (Ctrl-C analogue) — an
    .action-btn ghost member in the header actions cluster. Rest is the
    neutral ghost; hover keeps the destructive danger semantic (solid

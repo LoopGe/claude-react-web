@@ -159,16 +159,50 @@ test('More options closes when its panel becomes hidden', async ({ page }) => {
   expect(await page.evaluate(() => window.__planDecisions)).toEqual([])
 })
 
-test('all plan states share a neutral surface while the rail communicates status', async ({ page }) => {
+test('all plan states share the unified card surface while the status pill carries state colour', async ({ page }) => {
   await page.goto(`${fixture}?inline=1`, { waitUntil: 'domcontentloaded' })
-  const cards = page.locator('details.plan-card-collapsible')
-  await expect(cards).toHaveCount(3)
-  const styles = await cards.evaluateAll(elements => elements.map(element => {
-    const style = getComputedStyle(element)
-    return { background: style.backgroundColor, rail: style.borderLeftColor }
-  }))
-  expect(new Set(styles.map(style => style.background)).size).toBe(1)
-  expect(new Set(styles.map(style => style.rail)).size).toBe(3)
+  await expect(page.locator('details.plan-card-collapsible')).toHaveCount(4)
+  const data = await page.evaluate(() => {
+    const readToken = (token: string) => {
+      const probe = document.createElement('div')
+      probe.style.color = `var(${token})`
+      document.body.appendChild(probe)
+      const color = getComputedStyle(probe).color
+      probe.remove()
+      return color
+    }
+    const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-status-fixture]')).map(element => ({
+      id: element.dataset.statusFixture,
+      background: getComputedStyle(element.querySelector('details')!).backgroundColor,
+      borderLeft: getComputedStyle(element.querySelector('details')!).borderLeftWidth,
+      statusColor: getComputedStyle(element.querySelector('.plan-card-status')!).color,
+      statusBackground: getComputedStyle(element.querySelector('.plan-card-status')!).backgroundColor,
+    }))
+    return {
+      cards,
+      face: readToken('--bg'),
+      host: readToken('--bg-elev'),
+      tokens: {
+        warn: readToken('--warn-text'),
+        ok: readToken('--ok-text'),
+        accent: readToken('--accent-text'),
+        muted: readToken('--fg-muted'),
+      },
+    }
+  })
+  expect(data.face).not.toBe(data.host)
+  const expected: Record<string, string> = {
+    pending: data.tokens.warn,
+    approved: data.tokens.ok,
+    revising: data.tokens.accent,
+    dismissed: data.tokens.muted,
+  }
+  for (const card of data.cards) {
+    expect(card.background).toBe(data.face)
+    expect(card.borderLeft).toBe('1px')
+    expect(card.statusColor).toBe(expected[card.id!])
+    expect(card.statusBackground).not.toBe('rgba(0, 0, 0, 0)')
+  }
 })
 
 test('minimized Review plan stays reachable inside a narrow card', async ({ page }) => {

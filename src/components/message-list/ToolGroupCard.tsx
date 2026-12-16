@@ -49,8 +49,10 @@ import {
   IconAlertCircle,
   IconChevronDown,
   IconChevronRight,
+  IconLayers,
   IconLoader,
 } from '../icons/ToolIcons'
+import { ToolTile } from '../ToolCard'
 import { monitorBatchMatchCount, parseMonitorEventBatch, type MonitorEventBatch } from '../../../shared/user-frames'
 import { countMatches } from '../../../shared/search/match'
 import type { Block, SdkMessage } from '../../types'
@@ -551,7 +553,7 @@ function ToolGroupCardInner({
     >
       {/* Two targets, so a real <button> for each rather than one role=button
           row with a nested control (invalid, and it would swallow the jump). */}
-      <div className="tool-group-summary-inner">
+      <div className="tool-group-summary-inner file-card-main">
         <HoverHint label={summary.fullSummary} side="top" disabled={!summary.fullSummary}>
         <button
           type="button"
@@ -564,40 +566,40 @@ function ToolGroupCardInner({
           // the full summary — a nowrap ellipsis line whose tail the budget
           // may have dropped. AT gets the same list via aria-label above.
         >
+          <span className="tool-card-icon" aria-hidden>
+            <ToolTile tone="neutral"><IconLayers /></ToolTile>
+          </span>
+          <span className="file-card-text">
+            <span className="tool-group-title file-card-name">
+              {t.plural('workRun.toolCalls', summary.count, { count: summary.count })}
+            </span>
+            <span className="tool-group-names file-card-sub">
+              {summary.entries.map((entry, i) => (
+                <span key={`${entry.name}-${i}`}>
+                  {i > 0 ? ' · ' : ''}
+                  <span className="tool-group-entry-name">
+                    {entry.target || entry.extra === 0
+                      ? entry.name
+                      : `${entry.name}×${entry.extra + 1}`}
+                  </span>
+                  {entry.target ? (
+                    <>
+                      {' '}
+                      <span className="tool-group-entry-target">{entry.target}</span>
+                    </>
+                  ) : null}
+                  {entry.target && entry.extra > 0 ? ` +${entry.extra}` : ''}
+                </span>
+              ))}
+              {summary.overflow > 0 ? ` +${summary.overflow}` : ''}
+            </span>
+          </span>
           <span className="tool-group-chevron" aria-hidden>
             {open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
           </span>
-          {/* The tally is the group's one count signal — but on a single call
-              it only ever reads "1", which the entry beside it already
-              implies. Give the width to the target instead. */}
-          {summary.count > 1 && (
-            <span className="tool-group-count" aria-hidden>
-              {summary.count}
-            </span>
-          )}
-          <span className="tool-group-names">
-            {summary.entries.map((entry, i) => (
-              <span key={`${entry.name}-${i}`}>
-                {i > 0 ? ' · ' : ''}
-                <span className="tool-group-entry-name">
-                  {entry.target || entry.extra === 0
-                    ? entry.name
-                    : `${entry.name}×${entry.extra + 1}`}
-                </span>
-                {entry.target ? (
-                  <>
-                    {' '}
-                    <span className="tool-group-entry-target">{entry.target}</span>
-                  </>
-                ) : null}
-                {entry.target && entry.extra > 0 ? ` +${entry.extra}` : ''}
-              </span>
-            ))}
-            {summary.overflow > 0 ? ` +${summary.overflow}` : ''}
-          </span>
         </button>
         </HoverHint>
-        {badge}
+        {badge != null && <span className="tool-card-actions">{badge}</span>}
       </div>
       {/* Animated height fold. unmountOnExit=false keeps children mounted so
           nested ToolCard / PlanCard / permission state survives a fold.

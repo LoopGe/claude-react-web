@@ -116,3 +116,6 @@ Two placement constraints are load-bearing:
 
 - [select-to-quote](../feature/2026-11-24-select-to-quote.md) — the quote/paste/mention chip family this note consolidated into `.chip-inline`.
 - [native monitor ack and persistent watches](../feature/2026-11-28-native-monitor-ack-and-persistent.md) — the bar whose pills this note re-factored (no behavior coupling).
+
+> Follow-up (2026-12-16): the T2 member list changed: task-mutation and findings header chips became subtitles, and card-status-pill / decision-card-status joined the .pill tier — see
+> [Unified transcript card anatomy](2026-12-16-card-visual-unification.md).

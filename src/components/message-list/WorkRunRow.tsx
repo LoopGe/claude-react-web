@@ -11,7 +11,8 @@
 import { memo, useId, useMemo, useRef, type ReactNode } from 'react'
 import { AnimatedCollapse } from '../AnimatedCollapse'
 import { ElapsedTimer } from '../ElapsedTimer'
-import { IconChevronRight } from '../icons/ToolIcons'
+import { ToolTile } from '../ToolCard'
+import { IconChevronRight, IconGauge } from '../icons/ToolIcons'
 import { useT } from '../../i18n/useT'
 import { formatElapsed } from '../../utils/format'
 import type { TranscriptRow } from './transcript-rows'
@@ -118,19 +119,31 @@ export const WorkRunRow = memo(function WorkRunRow({
     >
       <button
         type="button"
-        className="work-run-toggle"
+        className="work-run-toggle file-card-main"
         data-testid="work-run-toggle"
         aria-expanded={bodyOpen}
         aria-controls={bodyMounted ? bodyId : undefined}
         onClick={() => onToggle(!bodyOpen)}
       >
-        <span className="work-run-chevron" aria-hidden>
-          <IconChevronRight size={14} />
+        <span className="tool-card-icon" aria-hidden>
+          <ToolTile tone="neutral"><IconGauge /></ToolTile>
         </span>
-        <span className="work-run-dot" data-state={workRun.state} aria-hidden />
-        <span className="work-run-title">{title}</span>
-        {counts !== '' && <span className="work-run-counts">{counts}</span>}
-        {duration}
+        <span className="file-card-text">
+          <span className="work-run-title file-card-name">{title}</span>
+          {(counts !== '' || duration != null) && (
+            <span className="file-card-sub">
+              {counts !== '' && <span className="work-run-counts">{counts}</span>}
+              {counts !== '' && duration != null && ' · '}
+              {duration}
+            </span>
+          )}
+        </span>
+        <span className="tool-card-actions">
+          <span className="work-run-dot" data-state={workRun.state} aria-hidden />
+          <span className="work-run-chevron" aria-hidden>
+            <IconChevronRight size={14} />
+          </span>
+        </span>
       </button>
       <AnimatedCollapse
         open={bodyOpen}

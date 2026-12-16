@@ -2,7 +2,7 @@
 //
 // Extracted from ToolUseBlock.tsx for modularity.
 
-import { ToolCard } from '../ToolCard'
+import { ToolCard, ToolTile } from '../ToolCard'
 import { ElapsedTimer } from '../ElapsedTimer'
 import { IconChevronRight, IconExternalLink, IconSparkles } from '../icons/ToolIcons'
 import { useSkillContext } from '../../hooks/useSkillContext'
@@ -61,15 +61,18 @@ export function SkillToolView({ input, toolUseId, searchQuery, activeMatchIdx }:
   const agentCount = childCalls.filter((c) => SUBAGENT_TOOL_NAMES.has(c.toolName)).length
   const isRunning = record?.status === 'running'
 
-  const chips = namespace ? (
-    <span className="pill tool-chip tool-chip-accent" title={t('tool.skillNamespace')}>{namespace}</span>
-  ) : null
+  const subtitle = [
+    namespace,
+    args ? truncate(args, 400) : null,
+  ].filter(Boolean).join(' · ')
 
   return (
     <ToolCard
-      icon={<IconSparkles />}
+      icon={<ToolTile tone="warn"><IconSparkles /></ToolTile>}
       title={<code className="skill-tool-name">{skillName || raw}</code>}
-      chips={chips}
+      subtitle={subtitle ? (
+        <span title={args || undefined}>{subtitle}</span>
+      ) : undefined}
       toolUseId={toolUseId}
       copyValue={() => raw}
       copyLabel={t('copy.skillName')}
@@ -77,12 +80,6 @@ export function SkillToolView({ input, toolUseId, searchQuery, activeMatchIdx }:
       searchQuery={searchQuery}
       activeMatchIdx={activeMatchIdx}
     >
-      {args && (
-        <div className="skill-tool-args">
-          <span className="skill-tool-args-marker" aria-hidden>└─</span>
-          <span>{truncate(args, 400)}</span>
-        </div>
-      )}
       {forked && toolUseId && (
         <button
           type="button"

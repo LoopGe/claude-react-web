@@ -60,8 +60,6 @@ export const en = {
   'tool.emptyMessage': '(empty message)',
   'tool.noSubject': '(no subject)',
   'tool.taskHeading': 'Task #{id}',
-  'tool.statusTitle': 'Status: {status}',
-  'tool.ownerTitle': 'Owner',
   'tool.blocks': 'blocks',
   'tool.blockedBy': 'blocked by',
   'tool.verbCreate': 'create',
@@ -75,19 +73,15 @@ export const en = {
   'tool.backgroundAria': 'Background this task',
   'tool.fallbackName': 'tool',
   'tool.copyRawInput': 'Copy raw input',
+  'tool.rawInput': 'Raw input',
   'tool.appUi': 'App UI',
   'tool.globPrefix': 'glob:{glob}',
   'tool.typePrefix': 'type:{type}',
 
   // ── Bash / Grep / Glob / WebSearch chips ──
   'tool.background': 'background',
-  'tool.timeoutHint': 'Timeout in milliseconds',
-  'tool.caseInsensitive': 'Case insensitive',
-  'tool.multilineMode': 'Multiline mode',
   'tool.multiline': 'multiline',
   'tool.headLimit': 'head:{limit}',
-  'tool.allowedDomains': 'Allowed domains',
-  'tool.blockedDomains': 'Blocked domains',
   'tool.onlySuffix': 'only: {domains}',
   'tool.blockSuffix': 'block: {domains}',
   'copy.command': 'Copy command',
@@ -235,6 +229,7 @@ export const en = {
 
   // ── Edit / Write / Notebook cards ──
   'edit.title': "edit",
+  'write.title': "write",
   'edit.chunkLabel': "edit {index}",
   'edit.copyEdit': "Copy edit",
   'edit.edits.one': "{count} edit",
@@ -261,8 +256,6 @@ export const en = {
   'recap.handoff': "Handoff",
   'recap.manual': "Recap (manual)",
   'recap.auto': "Recap (auto)",
-  'recap.beforeAfterTitle': "Context tokens before → after compaction",
-  'recap.carriedTitle': "Context tokens carried into the new session",
   'recap.carried': "{tokens} carried",
   'recap.saved': "saved {percent}%",
   'recap.ms': "{ms}ms",
@@ -289,6 +282,7 @@ export const en = {
   'memory.modeSynthesized': "synthesized",
   'memory.modeSelected': "selected files",
   'memory.recalled': "Recalled from memory",
+  'mention.contextTitle': 'Mention context',
   'memory.showAll': "Show all {count}",
   'memory.showLess': "Show fewer",
   'rate.typeFiveHour': "5-hour window",
@@ -439,7 +433,6 @@ export const en = {
   'subagent.openDetails': 'Open subagent details — {label}',
   'subagent.detailsUnavailable': 'Subagent details unavailable',
   'subagent.statusAria': 'Subagent status: {status}',
-  'subagent.title': 'Subagent',
   'subagent.asyncHint': 'Background/async — the subagent runs independently and the result returns immediately',
   'subagent.syncHint': 'Synchronous — the parent agent waits for this subagent to finish',
   'subagent.async': 'async',
@@ -536,7 +529,6 @@ export const en = {
 
   // ── Shared tool-card path helpers ──
   'tool.copyPathHint': 'Click to copy path\n{path}',
-  'tool.inPath': 'in {path}',
   'tool.openPreviewHint': 'Open in preview\n{path}',
   'tool.openPreviewAria': 'Open {path}',
 } as const

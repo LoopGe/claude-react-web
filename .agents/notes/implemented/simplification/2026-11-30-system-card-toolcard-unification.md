@@ -67,3 +67,6 @@ the family's anatomy.
 - Search: unchanged — these system frames were never indexed and no
   search props are threaded. The synthetic fallback keeps its existing
   `searchQuery`/`activeMatchInItem` marks path.
+
+> Follow-up (2026-12-16): memory-recall mode and the other ToolCard chips became two-line subtitles and the card header moved to the tile anatomy — see
+> [Unified transcript card anatomy](2026-12-16-card-visual-unification.md).

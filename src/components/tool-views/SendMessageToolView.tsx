@@ -3,7 +3,7 @@
 // Extracted from ToolUseBlock.tsx for modularity.
 
 import { Markdown } from '../Markdown'
-import { ToolCard } from '../ToolCard'
+import { ToolCard, ToolTile } from '../ToolCard'
 import { AnimatedDetails } from '../AnimatedCollapse'
 import { IconMessageCircle } from '../icons/ToolIcons'
 import { formatJson } from '../../utils/format'
@@ -49,20 +49,16 @@ export function SendMessageToolView({ input, toolUseId, searchQuery, activeMatch
   const preview = firstLine ? truncate(firstLine, 120) : t('tool.emptyMessage')
   const hasSearch = Boolean(searchQuery?.trim())
 
-  const chips = summary ? (
-    <span className="pill tool-chip" title={summary}>{truncate(summary, 80)}</span>
-  ) : null
-
   return (
     <ToolCard
-      icon={<IconMessageCircle />}
+      icon={<ToolTile tone="neutral"><IconMessageCircle /></ToolTile>}
       title={
         <span className="sendmessage-tool-to" title={to ?? undefined}>
           <span className="sendmessage-tool-arrow" aria-hidden>→</span>
           <code>{toLabel}</code>
         </span>
       }
-      chips={chips}
+      subtitle={summary ? truncate(summary, 80) : undefined}
       toolUseId={toolUseId}
       copyValue={message ? () => message : undefined}
       copyLabel={t('copy.message')}
