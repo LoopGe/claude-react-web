@@ -3609,6 +3609,213 @@ describe('SessionManager', () => {
       await expect(pending).rejects.toMatchObject({ status: 409 })
       expect(enqueue).not.toHaveBeenCalled()
     })
+
+    describe('compactDuringTurn (mid-turn host compaction)', () => {
+      type TurnCompactionReq = {
+        trigger: 'pressure' | 'context-overflow'
+        signal: AbortSignal
+        pressure?: { totalTokens: number; maxTokens: number; threshold: number; model: string }
+      }
+      const callCompactDuringTurn = (id: string, req: TurnCompactionReq): Promise<boolean> =>
+        (sm as unknown as { compactDuringTurn(id: string, req: TurnCompactionReq): Promise<boolean> })
+          .compactDuringTurn(id, req)
+      const liveInput = (sessionId: string) => [{
+        type: 'user',
+        message: { role: 'user', content: [{ type: 'text', text: 'LIVE' }] },
+        parent_tool_use_id: null,
+        uuid: 'live-1',
+        session_id: sessionId,
+      }]
+      const cached = (overrides: Partial<Session['lastContextUsage']> = {}) => ({
+        totalTokens: 900, maxTokens: 1000, rawMaxTokens: 1000, percentage: 90, model: 'test-model',
+        ...overrides,
+      })
+      const fixture = async () => {
+        const info = await sm.create({})
+        const live = liveSession(info.id)
+        const liveMessages = liveInput(info.id)
+        let revision = 5
+        live.handle.getLiveCompactionInput = vi.fn(() => liveMessages as never)
+        live.handle.getCompactionInput = vi.fn(() => [{ type: 'user', uuid: 'ring-1' }] as never)
+        live.handle.getCompactionInputRevision = vi.fn(() => revision)
+        live.handle.compactInPlace = vi.fn(async () => { revision++ })
+        live.lastContextUsage = cached()
+        return {
+          info,
+          live,
+          liveMessages,
+          setRevision: (value: number) => { revision = value },
+        }
+      }
+
+      it('summarizes the live history, splices in place, appends frames, and clears usage', async () => {
+        const { info, live, liveMessages } = await fixture()
+        const result = await callCompactDuringTurn(info.id, {
+          trigger: 'pressure',
+          signal: new AbortController().signal,
+          pressure: { totalTokens: 900, maxTokens: 1000, threshold: 800, model: 'test-model' },
+        })
+        expect(result).toBe(true)
+        expect(vi.mocked(summarizeForCompact).mock.calls[0][0]).toBe(liveMessages)
+        expect(live.handle.getCompactionInput).not.toHaveBeenCalled()
+        expect(live.handle.compactInPlace).toHaveBeenCalledWith('MOCK SUMMARY', {
+          uuid: expect.any(String), timestamp: expect.any(String), summaryUuid: expect.any(String), trigger: 'auto',
+        })
+        expect(live.lastContextUsage).toBeUndefined()
+        expect(live.autoCompacting).toBe(false)
+        expect(live.compacting).toBeUndefined()
+        const history = JSON.stringify(live.history)
+        expect(history).toContain('MOCK SUMMARY')
+        expect(live.history.some((frame) => (frame as { subtype?: string }).subtype === 'compact_boundary')).toBe(true)
+      })
+
+      it('shows the compacting state while summarizing and clears it afterwards', async () => {
+        const { info } = await fixture()
+        const updates: Array<{ compacting?: boolean }> = []
+        const globalSub = sm.subscribeGlobal()
+        void (async () => {
+          for await (const event of globalSub.iterable) {
+            const update = event as { kind?: string; session?: { id: string; compacting?: boolean } }
+            if (update.kind === 'update' && update.session?.id === info.id) updates.push(update.session)
+          }
+        })()
+        let release!: (summary: string) => void
+        try {
+          vi.mocked(summarizeForCompact).mockImplementationOnce(
+            () => new Promise<string>((resolve) => { release = resolve }),
+          )
+          const pending = callCompactDuringTurn(info.id, {
+            trigger: 'pressure',
+            signal: new AbortController().signal,
+            pressure: { totalTokens: 900, maxTokens: 1000, threshold: 800, model: 'test-model' },
+          })
+          await vi.waitFor(() => expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(1))
+          expect(sm.get(info.id).compacting).toBe(true)
+          expect(liveSession(info.id).autoCompacting).toBe(true)
+          await vi.waitFor(() => expect(updates.some((session) => session.compacting === true)).toBe(true))
+          release('MID SUMMARY')
+          await expect(pending).resolves.toBe(true)
+          expect(sm.get(info.id).compacting).toBeUndefined()
+          expect(liveSession(info.id).autoCompacting).toBe(false)
+          await vi.waitFor(() => expect(updates.some((session) => session.compacting === undefined)).toBe(true))
+        } finally {
+          globalSub.unsubscribe()
+        }
+      })
+
+      it('joins an in-flight compaction and treats a landed splice as success', async () => {
+        const { info, live } = await fixture()
+        let release!: () => void
+        const gate = new Promise<void>((resolve) => { release = resolve })
+        live.autoCompacting = true
+        const inFlight = gate.then(() => { live.autoCompacting = false })
+        ;(sm as unknown as {
+          autoCompactOperations: WeakMap<Session, { promise: Promise<void>; hasLanded: () => boolean }>
+        }).autoCompactOperations.set(live, { promise: inFlight, hasLanded: () => true })
+        const pending = callCompactDuringTurn(info.id, {
+          trigger: 'context-overflow', signal: new AbortController().signal,
+        })
+        release()
+        await expect(pending).resolves.toBe(true)
+        expect(vi.mocked(summarizeForCompact)).not.toHaveBeenCalled()
+        expect(live.handle.compactInPlace).not.toHaveBeenCalled()
+      })
+
+      it('starts its own compaction after joining an idle attempt that did not land', async () => {
+        const { info, live } = await fixture()
+        let release!: () => void
+        const gate = new Promise<void>((resolve) => { release = resolve })
+        live.autoCompacting = true
+        const inFlight = gate.then(() => { live.autoCompacting = false })
+        ;(sm as unknown as {
+          autoCompactOperations: WeakMap<Session, { promise: Promise<void>; hasLanded: () => boolean }>
+        }).autoCompactOperations.set(live, { promise: inFlight, hasLanded: () => false })
+        const pending = callCompactDuringTurn(info.id, {
+          trigger: 'pressure',
+          signal: new AbortController().signal,
+          pressure: { totalTokens: 900, maxTokens: 1000, threshold: 800, model: 'test-model' },
+        })
+        release()
+        await expect(pending).resolves.toBe(true)
+        expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(1)
+        expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+      })
+
+      it('abandons compaction when the live history revision changes during summarization', async () => {
+        const { info, live, setRevision } = await fixture()
+        vi.mocked(summarizeForCompact).mockImplementationOnce(async () => {
+          setRevision(6)
+          return 'STALE SUMMARY'
+        })
+        const result = await callCompactDuringTurn(info.id, {
+          trigger: 'pressure',
+          signal: new AbortController().signal,
+          pressure: { totalTokens: 900, maxTokens: 1000, threshold: 800, model: 'test-model' },
+        })
+        expect(result).toBe(false)
+        expect(live.handle.compactInPlace).not.toHaveBeenCalled()
+        expect(JSON.stringify(live.history)).not.toContain('STALE SUMMARY')
+      })
+
+      it('abandons compaction when the turn signal aborts during summarization', async () => {
+        const { info, live } = await fixture()
+        const controller = new AbortController()
+        let release!: (summary: string) => void
+        vi.mocked(summarizeForCompact).mockImplementationOnce(
+          () => new Promise<string>((resolve) => { release = resolve }),
+        )
+        const pending = callCompactDuringTurn(info.id, {
+          trigger: 'pressure', signal: controller.signal,
+          pressure: { totalTokens: 900, maxTokens: 1000, threshold: 800, model: 'test-model' },
+        })
+        await vi.waitFor(() => expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(1))
+        controller.abort(new Error('stopped'))
+        release('ABORTED SUMMARY')
+        await expect(pending).resolves.toBe(false)
+        expect(live.handle.compactInPlace).not.toHaveBeenCalled()
+        expect(live.compacting).toBeUndefined()
+        expect(live.autoCompacting).toBe(false)
+      })
+
+      it('returns false on a PreCompact hook block without summarizing', async () => {
+        const { info, live } = await fixture()
+        live.handle.dispatchHook = vi.fn(async () => ({
+          action: 'block' as const, block: { reason: 'no compact now' }, additionalContext: [],
+        })) as never
+        const result = await callCompactDuringTurn(info.id, {
+          trigger: 'context-overflow', signal: new AbortController().signal,
+        })
+        expect(result).toBe(false)
+        expect(vi.mocked(summarizeForCompact)).not.toHaveBeenCalled()
+        expect(live.handle.compactInPlace).not.toHaveBeenCalled()
+      })
+
+      it('is disabled by nativeAutoCompact and by a zero overflow retry cap', async () => {
+        const before = { ...defaultConfig }
+        try {
+          __setConfigForTest({ nativeAutoCompact: false })
+          const first = await fixture()
+          await expect(callCompactDuringTurn(first.info.id, {
+            trigger: 'context-overflow', signal: new AbortController().signal,
+          })).resolves.toBe(false)
+          expect(vi.mocked(summarizeForCompact)).not.toHaveBeenCalled()
+
+          __setConfigForTest({ ...before, nativeAutoCompact: true, nativeAutoCompactOverflowRetries: 0 })
+          const second = await fixture()
+          await expect(callCompactDuringTurn(second.info.id, {
+            trigger: 'context-overflow', signal: new AbortController().signal,
+          })).resolves.toBe(false)
+          expect(vi.mocked(summarizeForCompact)).not.toHaveBeenCalled()
+          // Pressure compaction still works with overflow recovery disabled.
+          await expect(callCompactDuringTurn(second.info.id, {
+            trigger: 'pressure', signal: new AbortController().signal,
+            pressure: { totalTokens: 900, maxTokens: 1000, threshold: 800, model: 'test-model' },
+          })).resolves.toBe(true)
+        } finally {
+          __setConfigForTest(before)
+        }
+      })
+    })
   })
 
   describe('native auto-compact append semantics (retain-history)', () => {

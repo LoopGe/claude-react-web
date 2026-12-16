@@ -1028,8 +1028,11 @@ export class SessionManager {
   private readonly auxUsage = new AuxUsageTracker()
   /** Latest auto-compact operation per session. Retained after settlement so a
    *  pre-dispatch check can detect (and re-read pressure after) a compaction
-   *  that both started and finished while its usage control call was awaited. */
-  private autoCompactOperations = new WeakMap<Session, Promise<void>>()
+   *  that both started and finished while its usage control call was awaited.
+   *  `hasLanded` records the run's own outcome (true only when compaction
+   *  actually ran), so a mid-turn join can trust a landed splice even when the
+   *  splice completed before the join was requested. */
+  private autoCompactOperations = new WeakMap<Session, { promise: Promise<void>; hasLanded: () => boolean }>()
   /** Active deletes and process-wait failures. Completed ordinary and
    *  permanent deletes stay tombstoned so late async work cannot resurrect them. */
   private deletedSessionIds = new Set<string>()
@@ -3846,6 +3849,11 @@ export class SessionManager {
         const s = this.sessions.get(id)
         if (s) s.manualCompactRequest = { instructions }
       },
+      // Host-bound mid-turn compaction (native loop round boundary): pressure
+      // or post-overflow recovery while the turn is live. The session awaits
+      // this callback, so a landed compaction returns true and the loop
+      // continues/retries against the compacted history.
+      compactDuringTurn: (req) => this.compactDuringTurn(id, req),
       // Native plugin-contribution errors (e.g. an MCPB bundle refusal) reach
       // the same pluginErrors surface the claude pump folds from init frames.
       onPluginErrors: (errors) => {
@@ -4261,14 +4269,14 @@ export class SessionManager {
     let joined: Promise<void> | undefined
     for (;;) {
       const inFlight = this.autoCompactOperations.get(s)
-      if (inFlight !== undefined && inFlight !== joined) {
+      if (inFlight !== undefined && inFlight.promise !== joined) {
         try {
-          await inFlight
+          await inFlight.promise
         } catch (err) {
           log.warn(`[session ${s.id}] auto-compact before send failed:`, err)
         }
         this.assertSendCurrent(s, lifecycle)
-        joined = inFlight
+        joined = inFlight.promise
         continue
       }
       const operationBeforeUsage = this.autoCompactOperations.get(s)
@@ -6215,11 +6223,15 @@ export class SessionManager {
     if (this.phaseOf(s) !== 'idle') return
     if (s.autoCompacting) return
     s.autoCompacting = true
-    const operation = this.runAutoCompact(s, pressure, compactInPlace)
+    let landed = false
+    const operation = this.runAutoCompact(s, pressure, compactInPlace).then((result) => {
+      landed = result
+      return result
+    })
     const tracked = operation.finally(() => {
       s.autoCompacting = false
-    })
-    this.autoCompactOperations.set(s, tracked)
+    }).then(() => undefined)
+    this.autoCompactOperations.set(s, { promise: tracked, hasLanded: () => landed })
     return tracked
   }
 
@@ -6255,11 +6267,11 @@ export class SessionManager {
     s: Session,
     pressure: AutoCompactPressure | null | undefined,
     compactInPlace: NonNullable<ProviderSessionHandle['compactInPlace']>,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const usage = pressure === undefined
       ? this.getCachedContextUsage(s.id) ?? s.lastContextUsage
       : pressure
-    if (!usage) return
+    if (!usage) return false
     const threshold = usage.autoCompactThreshold
       ?? Math.floor(usage.maxTokens * defaultConfig.nativeAutoCompactRatio)
     // Gate on the MEASURED prompt tokens, never the priced total: the fixed
@@ -6269,8 +6281,8 @@ export class SessionManager {
     // turn, with nothing left to compact. Providers that report a priced
     // total say so via measuredTotalTokens.
     const measured = usage.measuredTotalTokens ?? usage.totalTokens
-    if (threshold <= 0 || measured < threshold) return
-    await this.runInPlaceCompact(s, compactInPlace, measured, 'auto', threshold)
+    if (threshold <= 0 || measured < threshold) return false
+    return this.runInPlaceCompact(s, compactInPlace, measured, 'auto', threshold)
   }
 
   /** User-invoked `/compact` (the native control turn's recorded request).
@@ -6298,21 +6310,27 @@ export class SessionManager {
     if (s.autoCompacting) return
     s.manualCompactRequest = undefined
     s.autoCompacting = true
+    let landed = false
     const operation = this.runInPlaceCompact(
       s, compactInPlace, s.lastContextUsage?.totalTokens ?? 0, 'manual', undefined, request.instructions,
-    )
+    ).then((result) => {
+      landed = result
+      return result
+    })
     const tracked = operation.finally(() => {
       s.autoCompacting = false
-    })
-    this.autoCompactOperations.set(s, tracked)
+    }).then(() => undefined)
+    this.autoCompactOperations.set(s, { promise: tracked, hasLanded: () => landed })
     return tracked
   }
 
-  /** The shared in-place compaction tail (auto AND manual): summarize the
-   *  authoritative model history (or the capped ring-slice fallback), re-check
-   *  identity + phase after the LLM round-trip, then the provider compact + the
-   *  appended client-facing frames. Compact is an APPEND, not a universe reset
-   *  — see maybeAutoCompact's doc for the retain-history contract. */
+  /** The shared in-place compaction tail (auto AND manual, idle OR mid-turn):
+   *  summarize the authoritative model history (or the capped ring-slice
+   *  fallback), re-check identity + guards after the LLM round-trip, then the
+   *  provider compact + the appended client-facing frames. Returns true only
+   *  when compaction actually landed (the mid-turn loop uses the result to
+   *  decide whether to retry). Compact is an APPEND, not a universe reset —
+   *  see maybeAutoCompact's doc for the retain-history contract. */
   private async runInPlaceCompact(
     s: Session,
     compactInPlace: NonNullable<ProviderSessionHandle['compactInPlace']>,
@@ -6320,7 +6338,9 @@ export class SessionManager {
     trigger: 'auto' | 'manual',
     threshold?: number,
     focusInstructions?: string,
-  ): Promise<void> {
+    opts?: { mode?: 'idle' | 'turn'; signal?: AbortSignal },
+  ): Promise<boolean> {
+    const turnMode = opts?.mode === 'turn'
     // PreCompact BEFORE summarization (RS §13.3): exit-0 stdout shapes the
     // summary (merged custom instructions); exit-2 / decision:block aborts
     // here, before the LLM round. Both triggers ride this shared tail — the
@@ -6330,22 +6350,34 @@ export class SessionManager {
     // the summarizer receives them merged Ryt-style: user text first, hook
     // exit-0 stdout appended after.
     const pre = await this.preCompactDispatch(s, trigger, focusInstructions)
-    if (pre.blockedBy !== undefined) return
-    // Authoritative input first: the provider's UNCAPPED model history
-    // (getCompactionInput — native), already floored at the last compact and
-    // excluding sidechain internals (subagent RESULTS remain as main-history
-    // tool_results). The summarizer therefore never loses the previous summary
-    // or early post-compact content to ring eviction. Providers without an
-    // authoritative model history omit the method and fall back to the capped
+    if (pre.blockedBy !== undefined) return false
+    // Authoritative input first: the provider's model history. An idle compact
+    // reads the uncapped log replay (getCompactionInput — native), already
+    // floored at the last compact; a mid-turn compact reads the LIVE in-memory
+    // history (getLiveCompactionInput), which also carries live-only context
+    // the replay omits. Both exclude sidechain internals (subagent RESULTS
+    // remain as main-history tool_results), so ring eviction can never starve
+    // the summarizer. Providers without these methods fall back to the capped
     // ring slice (ringSliceForCompact), preserving today's behavior.
-    const span = s.handle.getCompactionInput?.() ?? this.ringSliceForCompact(s)
+    const revision = turnMode ? s.handle.getCompactionInputRevision?.() : undefined
+    // Mid-turn compaction requires the live-history revision guard (native
+    // implements it); fail closed rather than compact without stability proof.
+    if (turnMode && revision === undefined) return false
+    const span = turnMode
+      ? (s.handle.getLiveCompactionInput?.() ?? s.handle.getCompactionInput?.() ?? this.ringSliceForCompact(s))
+      : (s.handle.getCompactionInput?.() ?? this.ringSliceForCompact(s))
     const summary = await this.summarizeMergedForCompact(
-      s, span, undefined, mergeCompactInstructions(focusInstructions, pre.instructions),
+      s, span, opts?.signal, mergeCompactInstructions(focusInstructions, pre.instructions),
     )
-    if (!summary) return
+    if (!summary) return false
     // A user turn (or a load/clear/delete) can win the summarization window.
-    // Re-check identity and phase before touching anything.
-    if (this.sessions.get(s.id) !== s || this.phaseOf(s) !== 'idle') return
+    // Idle compacts re-check identity + idle phase; mid-turn compacts re-check
+    // identity, the turn signal, and that the live history did not move.
+    if (this.sessions.get(s.id) !== s) return false
+    if (turnMode) {
+      if (opts?.signal?.aborted) return false
+      if (s.handle.getCompactionInputRevision?.() !== revision) return false
+    } else if (this.phaseOf(s) !== 'idle') return false
     const uuid = randomUUID()
     // D8: one summary identity for both halves — the provider persists it on
     // the session/compact event (the reader synthesizes the disk summary with
@@ -6366,6 +6398,95 @@ export class SessionManager {
       `[session ${s.id}] ${trigger === 'manual' ? 'manual compact' : 'auto-compact'}: appended compact marker, history retained ` +
       `(pre_tokens=${preTokens}${threshold !== undefined ? `, threshold=${threshold}` : ''})`,
     )
+    return true
+  }
+
+  /** Host-bound mid-turn compaction (native loop round boundary). Shares the
+   *  in-place flow with the idle paths but runs while the turn is live: the
+   *  loop awaits it with the shared history quiescent, so no idle-phase
+   *  recheck applies — only session identity, the turn AbortSignal, and the
+   *  live-history revision. Fail-open: every failure logs and returns false so
+   *  the loop keeps its original error/flow. Serialized against idle compactions
+   *  through autoCompacting/autoCompactOperations; shows the working bubble's
+   *  "Recap…" state via `s.compacting` while the host work runs. */
+  private async compactDuringTurn(
+    id: string,
+    req: {
+      trigger: 'pressure' | 'context-overflow'
+      signal: AbortSignal
+      pressure?: { totalTokens: number; maxTokens: number; threshold: number; model: string }
+    },
+  ): Promise<boolean> {
+    if (!defaultConfig.nativeAutoCompact) return false
+    if (req.trigger === 'context-overflow' && defaultConfig.nativeAutoCompactOverflowRetries <= 0) return false
+    if (req.signal.aborted) return false
+    const s = this.sessions.get(id)
+    if (!s) return false
+    // Degraded fence (spec §10): no durable append is accepted here.
+    if (this.transcriptStores.get(s.id)?.degraded === true) return false
+    const compactInPlace = s.handle.compactInPlace
+    if (!compactInPlace) return false
+    // Turn-mode compaction requires the live-history revision guard (native
+    // implements it); fail closed rather than compact without stability proof.
+    const revisionAtStart = s.handle.getCompactionInputRevision?.()
+    if (revisionAtStart === undefined) return false
+    const wasCompacting = s.compacting === true
+    if (!wasCompacting) {
+      s.compacting = true
+      this.broadcastGlobal({ kind: 'update', session: this.info(s) })
+    }
+    try {
+      // Join any in-flight idle compaction instead of racing its history
+      // splice. If it landed while we waited, the splice itself is the success
+      // signal (an overflow retry continues from it, pressure re-measures next
+      // round). Otherwise start our own compaction: an idle op may have skipped
+      // precisely because this turn already made the session non-idle.
+      let joined: Promise<void> | undefined
+      let joinedOp: { promise: Promise<void>; hasLanded: () => boolean } | undefined
+      for (;;) {
+        const inFlight = this.autoCompactOperations.get(s)
+        if (inFlight === undefined || inFlight.promise === joined) break
+        try {
+          await inFlight.promise
+        } catch (err) {
+          log.warn(`[session ${s.id}] joined auto-compact failed:`, err)
+        }
+        if (req.signal.aborted || this.sessions.get(id) !== s) return false
+        joined = inFlight.promise
+        joinedOp = inFlight
+      }
+      if (joinedOp !== undefined) {
+        // The joined operation records its own outcome, so a splice that landed
+        // before this join was requested still counts as success.
+        if (joinedOp.hasLanded()) return true
+        if (s.autoCompacting) return false
+      }
+      s.autoCompacting = true
+      const preTokens = req.pressure?.totalTokens ?? s.lastContextUsage?.totalTokens ?? 0
+      const threshold = req.trigger === 'pressure' ? req.pressure?.threshold : undefined
+      let landed = false
+      const operation = this.runInPlaceCompact(
+        s, compactInPlace, preTokens, 'auto', threshold, undefined, { mode: 'turn', signal: req.signal },
+      ).then((result) => {
+        landed = result
+        return result
+      }).catch((err) => {
+        log.warn(`[session ${s.id}] in-turn compaction failed:`, err)
+        return false
+      })
+      const tracked = operation.finally(() => {
+        s.autoCompacting = false
+      })
+      this.autoCompactOperations.set(s, { promise: tracked.then(() => undefined), hasLanded: () => landed })
+      return await tracked
+    } finally {
+      if (!wasCompacting && s.compacting) {
+        s.compacting = undefined
+        if (this.sessions.get(s.id) === s) {
+          this.broadcastGlobal({ kind: 'update', session: this.info(s) })
+        }
+      }
+    }
   }
 
   /** Fallback summarizer input for providers without an authoritative model
@@ -13426,6 +13547,10 @@ export class SessionManager {
         const s = this.sessions.get(session.id)
         if (s) s.manualCompactRequest = { instructions }
       },
+      // Same mid-turn compaction binding as the spawn funnel: an in-place
+      // respawn must re-bind it or a recovered native session loses in-turn
+      // pressure compaction and overflow recovery.
+      compactDuringTurn: (req) => this.compactDuringTurn(session.id, req),
       onPluginErrors: (errors) => {
         const s = this.sessions.get(session.id)
         if (s && !pluginErrorsEqual(s.pluginErrors, errors)) {

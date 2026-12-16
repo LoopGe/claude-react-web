@@ -371,12 +371,12 @@ export interface Session {
    *  undefined = no model set yet → UI shows the chip; false = hide it.
    *  Recomputed at spawn and on every model switch, like effortLevels. */
   fastModeSupported?: boolean
-  /** SDK-reported runtime compaction state — true while the CLI is compacting
-   *  the transcript (`system/status` frames with `status: 'compacting'`), so
-   *  the WorkingBubble can show "Recap…" instead of a stale phase.
-   *  Mirrors fastModeState: read-only, transient, not persisted; the SDK
-   *  re-reports it via a later status frame after respawn. Cleared at turn
-   *  end as a lifecycle bound (compaction is a mid-turn phenomenon). */
+  /** Runtime compaction state — true while compaction of the transcript is in
+   *  flight, so the WorkingBubble can show "Recap…" instead of a stale phase.
+   *  Set by the SDK's `system/status` (`status: 'compacting'`) and by the
+   *  manager during a native in-turn compaction (both with an update
+   *  broadcast); transient, not persisted. Cleared at turn end as a lifecycle
+   *  bound (compaction is a mid-turn phenomenon). */
   compacting?: boolean
   /** True while the manager's native in-place auto-compact
    *  (maybeAutoCompact) is running for this session. Guards against a second

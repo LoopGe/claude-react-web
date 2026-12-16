@@ -57,7 +57,7 @@ applies the ratio policy and output reserve to it. The original formula was
 `autoCompactThreshold = min(floor(effectiveWindow × nativeAutoCompactRatio),
 effectiveWindow − outputReserve)`, or `0` when the reserved window
 (`effectiveWindow − outputReserve`) was non-positive. The follow-up
-[in-turn pressure compaction proposal](../../proposed/feature/2026-12-16-native-mid-turn-compaction.md)
+[in-turn pressure compaction](2026-12-16-native-mid-turn-compaction.md)
 adds extra headroom and changes the ratio default, so the threshold is now
 `min(floor(effectiveWindow × ratio), effectiveWindow − outputReserve − headroom)`
 (default ratio `0.8`, headroom `65536`), still `0` when
