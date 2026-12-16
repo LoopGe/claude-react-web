@@ -28,6 +28,7 @@ import type { Session } from './session-types.js'
 import type { SessionRecap } from './session-types.js'
 import type { WsMessageConsumed, WsMessageSteered, WsMessageQueued, WsMessagesWithdrawn, WsMessagesEvicted, WsTurnChanges, WsGitSnapshot, WsTasklistSnapshot } from './ws-protocol.js'
 import type { HookRunRecord, HookRuntimeEvent } from '../shared/hooks.js'
+import type { SessionStats } from '../shared/session-stats.js'
 import { projectTasksSnapshot, type TaskRecordUi } from '../shared/tasks.js'
 import type { Pushable } from './pushable.js'
 import { createPushable } from './pushable.js'
@@ -111,6 +112,16 @@ export class SessionEventBroadcaster {
     if (!s) return null
     const sub = this.subscribePushableSet(s, s.contextUsageSubscribers, 'ctx', 50)
     return { iterable: sub.iterable, snapshot: s.lastContextUsage, unsubscribe: sub.unsubscribe }
+  }
+
+  /** AsyncIterable of whole-log session-statistics snapshots for one session.
+   *  Mirrors subscribeContextUsage: `snapshot` is the last pushed value so a
+   *  fresh subscriber paints immediately; `null` when the session is not live. */
+  subscribeSessionStats(id: string): { iterable: AsyncIterable<SessionStats>; snapshot?: SessionStats | undefined; unsubscribe: () => void } | null {
+    const s = this.sessions.get(id)
+    if (!s) return null
+    const sub = this.subscribePushableSet(s, s.sessionStatsSubscribers, 'stats', 20)
+    return { iterable: sub.iterable, snapshot: s.lastSessionStats, unsubscribe: sub.unsubscribe }
   }
 
   /** AsyncIterable of prompt-suggestion batches for one session.

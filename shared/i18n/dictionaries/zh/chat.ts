@@ -483,4 +483,23 @@ export const zh = {
   'devTrace.option.reactInput': 'React 与输入',
   'devTrace.option.foldScroll': '折叠与滚动几何',
   'devTrace.option.visual': '视觉移动',
+
+  // ── 会话统计条（输入框下方，整日志统计）──
+  'stats.counts': '{turns} 轮 {steps} 步',
+  'stats.tokens': '{count} tok',
+  'stats.tokensPerSecond': '{tps} tok/s',
+  'stats.cacheHit': '缓存命中 {percent}%',
+  'stats.dialog.title': '会话统计',
+  'stats.dialog.usageTitle': 'Token 用量',
+  'stats.dialog.llmTime': '模型用时',
+  'stats.dialog.toolTime': '工具调用用时',
+  'stats.dialog.ttft': '首 token 平均（TTFT）',
+  'stats.dialog.speed': '输出速度（TPS）',
+  'stats.dialog.cacheHit': '缓存命中',
+  'stats.dialog.input': '未缓存输入',
+  'stats.dialog.cacheRead': '缓存读取',
+  'stats.dialog.cacheWrite': '缓存写入',
+  'stats.dialog.output': '输出',
+  'stats.durationSeconds': '{seconds}秒',
+  'stats.durationMinutes': '{minutes}分{seconds}秒',
 } satisfies Record<ChatKey, string>

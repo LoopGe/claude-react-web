@@ -166,6 +166,7 @@ const ROLE_TABLE: Record<string, { token: string; selectors: string[] }> = {
       '.hover-pop',
       '.subagent-swarm-pop',
       '.schedule-picker',
+      '.stats-pop',
     ],
   },
   card: {

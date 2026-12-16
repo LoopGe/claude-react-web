@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
   updateLiveTurnMirror,
   flushLiveTurn,
@@ -165,10 +165,9 @@ describe('updateLiveTurnMirror: phase transitions', () => {
     expect(out.liveTurn?.phase).toBe('thinking')
   })
 
-  it('classifies a text content_block_start as the writing phase and seeds writingStartedAt', () => {
+  it('classifies a text content_block_start as the writing phase', () => {
     const out = updateLiveTurnMirror(fresh(), blockStartMsg('se-w', 'text'))
     expect(out.liveTurn?.phase).toBe('writing')
-    expect(out.liveTurn?.writingStartedAt).not.toBeNull()
   })
 
   it('classifies a tool_use content_block_start as a tool_use phase carrying the tool name', () => {
@@ -190,16 +189,11 @@ describe('updateLiveTurnMirror: parent-vs-sidechain isolation', () => {
     expect(out.liveTurn?.phase).toBe('writing')
   })
 
-  it('seeds writingStartedAt on a sidechain text start (so the delta char-estimate path can fire)', () => {
-    const seeded = updateLiveTurnMirror(fresh(), blockStartMsg('se-w', 'text'))
-    const before = seeded.liveTurn?.writingStartedAt
-    expect(before).not.toBeNull()
-    const out = updateLiveTurnMirror(
-      seeded,
-      blockStartMsg('se-sub-w', 'text', { sidechain: true }),
-    )
-    // writingStartedAt was already set, so it must stay the same reference value.
-    expect(out.liveTurn?.writingStartedAt).toBe(before)
+  it('keeps the parent phase on a sidechain text start', () => {
+    const seeded = updateLiveTurnMirror(fresh(), blockStartMsg('se-t', 'thinking'))
+    expect(seeded.liveTurn?.phase).toBe('thinking')
+    const out = updateLiveTurnMirror(seeded, blockStartMsg('se-sub-w', 'text', { sidechain: true }))
+    expect(out.liveTurn?.phase).toBe('thinking')
   })
 
   it('tags sidechain text deltas with sidechain=true and does not flip phase', () => {
@@ -213,117 +207,6 @@ describe('updateLiveTurnMirror: parent-vs-sidechain isolation', () => {
   it('tags main-thread text deltas with sidechain=false', () => {
     const out = updateLiveTurnMirror(fresh(), streamEventMsg('se-1', 'main '))
     expect(out.liveTurn?.textChunks).toEqual([{ text: 'main ', sidechain: false }])
-  })
-})
-
-describe('updateLiveTurnMirror: real token rate', () => {
-  beforeEach(() => {
-    vi.useFakeTimers()
-    vi.setSystemTime(1_000)
-  })
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
-  it('records the first real output_tokens sample and flips hasRealTokens (rate stays null until 2 real samples)', () => {
-    const seeded = updateLiveTurnMirror(fresh(), blockStartMsg('se-w', 'text'))
-    const out = updateLiveTurnMirror(seeded, messageDeltaMsg('se-md1', 50))
-    expect(out.liveTurn?.hasRealTokens).toBe(true)
-    expect(out.liveTurn?.samples).toEqual([{ t: 1_000, tokens: 50 }])
-    expect(out.liveTurn?.tokenRate).toBeNull()
-    expect(out.liveTurn?.outputTokens).toBe(50)
-  })
-
-  it('computes tok/s once two real samples are in the window', () => {
-    let m = updateLiveTurnMirror(fresh(), blockStartMsg('se-w', 'text'))
-    m = updateLiveTurnMirror(m, messageDeltaMsg('se-md1', 100))
-    vi.setSystemTime(2_000) // +1s
-    m = updateLiveTurnMirror(m, messageDeltaMsg('se-md2', 300))
-    // dt=1s, dtokens=200 → 200 tok/s
-    expect(m.liveTurn?.tokenRate).toBe(200)
-    expect(m.liveTurn?.samples).toHaveLength(2)
-  })
-
-  it('first real sample RESETS the window so prior char-estimate samples are discarded', () => {
-    // Seed writingStartedAt so the char-estimate path is eligible, then push a
-    // char-estimated sample by flowing text deltas across the throttle window.
-    // (The first delta at the liveTurn's creation instant can't push —
-    // lastRateUpdate is initialized to the creation time, so the throttle
-    // window hasn't elapsed. Advance past it before the estimating delta.)
-    let m = updateLiveTurnMirror(fresh(), blockStartMsg('se-w', 'text'))
-    vi.setSystemTime(1_500) // past RATE_CHAR_THROTTLE_MS (500)
-    // 16 chars → ~4 estimated tokens (CHARS_PER_TOKEN=4)
-    m = updateLiveTurnMirror(m, streamEventMsg('se-d1', 'aaaaaaaaaaaaaaaa'))
-    expect(m.liveTurn?.samples).toEqual([{ t: 1_500, tokens: 4 }])
-    expect(m.liveTurn?.hasRealTokens).toBe(false)
-    // First real sample drops the estimate and resets the window to just it.
-    const out = updateLiveTurnMirror(m, messageDeltaMsg('se-md', 42))
-    expect(out.liveTurn?.hasRealTokens).toBe(true)
-    expect(out.liveTurn?.samples).toEqual([{ t: 1_500, tokens: 42 }])
-    // The displayed rate was kept as-is (null) until 2 real samples exist.
-    expect(out.liveTurn?.tokenRate).toBeNull()
-  })
-
-  it('prunes samples older than RATE_WINDOW_MS (3s)', () => {
-    let m = updateLiveTurnMirror(fresh(), blockStartMsg('se-w', 'text'))
-    m = updateLiveTurnMirror(m, messageDeltaMsg('se-md1', 10))
-    vi.setSystemTime(2_000)
-    m = updateLiveTurnMirror(m, messageDeltaMsg('se-md2', 20))
-    vi.setSystemTime(5_000) // +4s from sample 1 — outside the 3s window
-    m = updateLiveTurnMirror(m, messageDeltaMsg('se-md3', 30))
-    // sample @1_000 must be pruned; only @2_000 and @5_000 survive
-    const ts = m.liveTurn?.samples.map((s) => s.t)
-    expect(ts).not.toContain(1_000)
-    expect(ts).toContain(2_000)
-    expect(ts).toContain(5_000)
-  })
-})
-
-describe('updateLiveTurnMirror: estimated token rate (char path)', () => {
-  beforeEach(() => {
-    vi.useFakeTimers()
-    vi.setSystemTime(1_000)
-  })
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
-  it('pushes a char-estimated sample when in writing phase, throttled, and no real tokens yet', () => {
-    let m = updateLiveTurnMirror(fresh(), blockStartMsg('se-w', 'text'))
-    // The first delta at the liveTurn's creation instant can't push —
-    // lastRateUpdate starts at the creation time, so the throttle window
-    // hasn't elapsed. Advance past it before the estimating delta.
-    vi.setSystemTime(1_500) // past RATE_CHAR_THROTTLE_MS (500)
-    m = updateLiveTurnMirror(m, streamEventMsg('se-d1', 'aaaaaaaa')) // 8 chars → 2 tokens
-    expect(m.liveTurn?.hasRealTokens).toBe(false)
-    expect(m.liveTurn?.samples).toEqual([{ t: 1_500, tokens: 2 }])
-    expect(m.liveTurn?.totalChars).toBe(8)
-  })
-
-  it('throttles char-estimate pushes to RATE_CHAR_THROTTLE_MS (500ms)', () => {
-    let m = updateLiveTurnMirror(fresh(), blockStartMsg('se-w', 'text'))
-    // First delta at t=1000 — under throttle (0ms elapsed), no sample pushed.
-    m = updateLiveTurnMirror(m, streamEventMsg('se-d1', 'aaaaaaaa')) // +8 chars, no sample
-    expect(m.liveTurn?.samples).toHaveLength(0)
-    expect(m.liveTurn?.totalChars).toBe(8)
-    // +200ms — still under throttle, no new sample pushed (but totalChars grows).
-    vi.setSystemTime(1_200)
-    m = updateLiveTurnMirror(m, streamEventMsg('se-d2', 'aaaa')) // +4 chars → total 12
-    expect(m.liveTurn?.samples).toHaveLength(0)
-    expect(m.liveTurn?.totalChars).toBe(12)
-    // +500ms — at/over throttle, sample pushed (estimated 3 tokens at 12 chars).
-    vi.setSystemTime(1_500)
-    m = updateLiveTurnMirror(m, streamEventMsg('se-d3', 'aaaa')) // +4 chars → total 12+4=16 → 4 tokens
-    expect(m.liveTurn?.samples).toHaveLength(1)
-    expect(m.liveTurn?.samples[m.liveTurn?.samples.length - 1].tokens).toBe(4)
-    expect(m.liveTurn?.lastRateUpdate).toBe(1_500)
-  })
-
-  it('does NOT push a char estimate when no writingStartedAt (e.g. thinking-only turn)', () => {
-    let m = updateLiveTurnMirror(fresh(), blockStartMsg('se-t', 'thinking'))
-    m = updateLiveTurnMirror(m, streamEventMsg('se-d1', 'aaaaaaaa'))
-    expect(m.liveTurn?.samples).toEqual([])
-    expect(m.liveTurn?.totalChars).toBe(8)
   })
 })
 
@@ -382,7 +265,7 @@ describe('pruneFinalizedLiveTurnText', () => {
     expect(out.liveTurn?.textChunks).toEqual([])
   })
 
-  it('keeps liveTurn itself alive (phase/tokenRate source) — only text segments are pruned', () => {
+  it('keeps liveTurn itself alive (phase source) — only text segments are pruned', () => {
     // Pre-seed the writing phase via a content_block_start, then stream mixed.
     const seeded = updateLiveTurnMirror(fresh(), blockStartMsg('se-w', 'text'))
     const m = streamMixedThenFlush(seeded)
@@ -584,10 +467,9 @@ describe('updateLiveTurnMirror: thinking accumulation', () => {
     expect(m.thinkingDraft).toBeNull()
   })
 
-  it('thinking deltas do NOT touch totalChars / textChunks / flushedText', () => {
+  it('thinking deltas do NOT touch textChunks / flushedText', () => {
     let m = updateLiveTurnMirror(fresh(), thinkingDeltaMsg('se-1', 'abcd'))
     m = flushLiveTurn(m)
-    expect(m.liveTurn?.totalChars).toBe(0)
     expect(m.liveTurn?.textChunks).toEqual([])
     expect(m.liveTurn?.flushedText).toEqual([])
   })

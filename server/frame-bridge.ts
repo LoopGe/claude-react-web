@@ -21,6 +21,7 @@
 // served here (the seq-window protocol pages it over REST).
 
 import type { SessionBroadcaster } from './session-types.js'
+import type { SessionStats } from '../shared/session-stats.js'
 import { taskSnapshotRevision } from './session-broadcaster.js'
 import type { AppPluginBroadcaster } from './app-plugins/event-bus.js'
 import type { SubagentTranscriptSource } from './subagent-transcript-source.js'
@@ -938,6 +939,8 @@ export class SessionConnection {
     let dialogSub: { unsubscribe: () => void } | null = null
     let ctxSub: { iterable: AsyncIterable<unknown>; snapshot?: unknown; unsubscribe: () => void } | null = null
     let ctxIter: AsyncIterator<unknown> | null = null
+    let statsSub: { iterable: AsyncIterable<SessionStats>; snapshot?: SessionStats | undefined; unsubscribe: () => void } | null = null
+    let statsIter: AsyncIterator<SessionStats> | null = null
     let gitSub: { iterable: AsyncIterable<unknown>; unsubscribe: () => void } | null = null
     let gitIter: AsyncIterator<unknown> | null = null
     let msgStatSub: { iterable: AsyncIterable<unknown>; unsubscribe: () => void } | null = null
@@ -1042,6 +1045,9 @@ export class SessionConnection {
       step = 'subscribeContextUsage'
       ctxSub = this.sm.subscribeContextUsage(sessionId)
       ctxIter = ctxSub?.iterable[Symbol.asyncIterator]() ?? null
+      step = 'subscribeSessionStats'
+      statsSub = this.sm.subscribeSessionStats(sessionId)
+      statsIter = statsSub?.iterable[Symbol.asyncIterator]() ?? null
       step = 'subscribeGitStatus'
       gitSub = this.sm.subscribeGitStatus(sessionId)
       gitIter = gitSub?.iterable[Symbol.asyncIterator]() ?? null
@@ -1101,6 +1107,13 @@ export class SessionConnection {
         this.sm.ensureContextUsageSeed?.(sessionId)
       }
 
+      // 2.6b) Cached whole-log session statistics, when a snapshot was already
+      //       pushed for this session. Fresh subscribers with no cached value
+      //       hydrate over REST (`GET /sessions/:id/stats`) on mount.
+      if (statsSub?.snapshot) {
+        this.sink.send({ kind: 'session-stats', sessionId, stats: statsSub.snapshot })
+      }
+
       // 2.7) Send the cached prompt-suggestion snapshot if there is one.
       if (psugSub?.snapshot) {
         const frame = promptSuggestionFrameOf(sessionId, {
@@ -1113,14 +1126,14 @@ export class SessionConnection {
       let stopped = false
       const taskAbort = new AbortController()
       const isStopped = () => stopped
-      const _iterCleanup: AsyncIterator<unknown>[] = [ctxIter, gitIter, msgStatIter, recapIter, clearedIter, cmdIter, hookIter, psugIter, taskIter, tasklistIter]
+      const _iterCleanup: AsyncIterator<unknown>[] = [ctxIter, statsIter, gitIter, msgStatIter, recapIter, clearedIter, cmdIter, hookIter, psugIter, taskIter, tasklistIter]
         .filter((it): it is AsyncIterator<unknown> => !!it)
       const stop = () => {
         if (stopped) return
         stopped = true
         taskAbort.abort()
         this.taskResultUpgradeWarned.delete(sessionId)
-        for (const sub of [msgSub, permSub, elicitSub, dialogSub, ctxSub, gitSub, msgStatSub, recapSub, clearedSub, cmdSub, hookSub, psugSub, taskSub, tasklistSub]) sub?.unsubscribe()
+        for (const sub of [msgSub, permSub, elicitSub, dialogSub, ctxSub, statsSub, gitSub, msgStatSub, recapSub, clearedSub, cmdSub, hookSub, psugSub, taskSub, tasklistSub]) sub?.unsubscribe()
         for (const iter of _iterCleanup) void iter.return?.()
       }
       const entry: SessionSub = { sessionId, cleanup: stop, taskSend: Promise.resolve(), taskAbort }
@@ -1270,6 +1283,9 @@ export class SessionConnection {
             generation: ev.generation,
           })
       })
+      drive(statsIter, (value) => {
+        this.sink.send({ kind: 'session-stats', sessionId, stats: value })
+      })
       drive(ctxIter, (value) => {
         this.sink.send({ kind: 'context-usage', sessionId, usage: value })
       })
@@ -1360,6 +1376,7 @@ export class SessionConnection {
       elicitSub?.unsubscribe()
       dialogSub?.unsubscribe()
       ctxSub?.unsubscribe()
+      statsSub?.unsubscribe()
       gitSub?.unsubscribe()
       msgStatSub?.unsubscribe()
       recapSub?.unsubscribe()

@@ -285,6 +285,7 @@ const CAPABILITIES: ProviderCapabilities = {
   supportsAgents: true,
   supportsContextUsage: true,
   supportsUsage: true,
+  supportsSessionStats: false,
   supportsSessionTitle: true,
   supportsTaskControl: true,
   supportsStructuredOutput: true,

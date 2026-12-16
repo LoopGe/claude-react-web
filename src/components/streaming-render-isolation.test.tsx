@@ -264,17 +264,16 @@ describe('live-turn streaming re-renders only the leaves', () => {
     unsub()
 
     const flushes = seen.size
-    // The window really did stream: several flushes, and the token rate moved.
+    // The window really did stream: several flushes landed.
     expect(flushes).toBeGreaterThanOrEqual(5)
-    expect(store.getSnapshot().tokenRate).not.toBeNull()
     // The heavy parents never rendered…
     expect(counts.Chat).toBe(0)
     expect(counts.MessageList).toBe(0)
     // …while the draft body leaf re-rendered once per published flush (memo
-    // bail-outs aside, never fewer), and the WorkingBubble leaf followed the
-    // rate.
+    // bail-outs aside, never fewer). The working bubble took no token-rate
+    // feed, so the delta flood leaves its leaf untouched too.
     expect(counts.DraftTextBody).toBeGreaterThanOrEqual(flushes)
-    expect(counts.LiveWorkingBubble).toBeGreaterThan(0)
+    expect(counts.LiveWorkingBubble).toBe(0)
     expect(commits.n).toBeGreaterThanOrEqual(flushes)
     // And the draft card shows the whole streamed text. (No trailing-space
     // assertion on the last word: the draft renders markdown, and markdown

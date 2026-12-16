@@ -196,6 +196,9 @@ import { publishTranscriptLog } from './transcript-importers/publish.js'
 import { claudeConfigDir } from './claude-config-dir.js'
 import type { ImportableTranscriptsResponse, TranscriptImportResponse, TranscriptRootId } from '../shared/transcript-importers.js'
 import { hasNativeSessionLog, loadNativeSessionLog } from './providers/native/session-log/log.js'
+import { neutralEventsOf } from './providers/native/session-log/neutral-read.js'
+import { foldSessionStats, sameSessionStats } from './providers/native/session-stats.js'
+import type { SessionStats } from '../shared/session-stats.js'
 import { findRanges } from '../shared/search/match.js'
 import { extractMessageSearchSegments } from '../shared/search/extract.js'
 import { countMessageSearchMatches, locateMessageSearchMatch } from '../shared/search/segments.js'
@@ -3548,6 +3551,8 @@ export class SessionManager {
       autoCompacting: false,
       contextUsageSubscribers: new Set(),
       lastContextUsage: undefined,
+      sessionStatsSubscribers: new Set(),
+      lastSessionStats: undefined,
       lastSdkAutoCompact: undefined,
       promptSuggestionSubscribers: new Set(),
       lastPromptSuggestion: undefined,
@@ -8205,6 +8210,55 @@ export class SessionManager {
     return { ...(payload as Record<string, unknown>), auxiliary }
   }
 
+  /** Whole-log session statistics for one session: folded live from the
+   *  provider's neutral log when the session is live, or from the durable log
+   *  on disk for dormant / terminated sessions. Null when no native log
+   *  exists. */
+  async sessionStats(id: string): Promise<SessionStats | null> {
+    const live = this.sessions.get(id)
+    if (
+      live
+      && !live.terminated
+      && this.capsOf(live.provider).supportsSessionStats
+    ) {
+      const fn = this.requireHandleMethod<() => Promise<unknown>>(
+        live,
+        'getSessionStats',
+        'session stats',
+        'supportsSessionStats',
+      )
+      return (await this.timeSdkControl(id, 'getSessionStats', fn)) as SessionStats
+    }
+    const stateDir = this.store?.getDir()
+    if (!stateDir) return null
+    const snapshot = await loadNativeSessionLog(stateDir, id)
+    if (snapshot == null) return null
+    return foldSessionStats(neutralEventsOf(snapshot))
+  }
+
+  /** Recompute + push session statistics after a step/tool/turn settles.
+   *  Fire-and-forget: sequence-guarded so a stale fold never overwrites a
+   *  newer snapshot, equality-guarded so subscribers only see real movement. */
+  refreshSessionStats(id: string): void {
+    const s = this.sessions.get(id)
+    const handle = s?.handle
+    if (!s || !handle || typeof handle.getSessionStats !== 'function') return
+    if (!this.capsOf(s.provider).supportsSessionStats) return
+    const seq = (s.sessionStatsRefreshSeq ?? 0) + 1
+    s.sessionStatsRefreshSeq = seq
+    void handle.getSessionStats().then((raw) => {
+      if (s.sessionStatsRefreshSeq !== seq || this.sessions.get(id) !== s) return
+      const stats = raw as SessionStats
+      if (s.lastSessionStats !== undefined && sameSessionStats(s.lastSessionStats, stats)) return
+      s.lastSessionStats = stats
+      for (const sub of s.sessionStatsSubscribers) {
+        try { sub.push(stats) } catch { /* subscriber dead — skip */ }
+      }
+    }).catch((err: unknown) => {
+      log.debug(`[session ${id}] session stats refresh failed:`, err)
+    })
+  }
+
   /** Record one auxiliary LLM call's usage for a session (recap is wired via
    *  RecapManager; manager-level callers such as commit-message and plugin AI
    *  call this directly). Safe for dormant sessions: the entry survives until
@@ -8740,6 +8794,10 @@ export class SessionManager {
 
   subscribeContextUsage(id: string): { iterable: AsyncIterable<unknown>; snapshot?: import('./session-pump.js').LiteContextUsage | undefined; unsubscribe: () => void } | null {
     return this.broadcaster.subscribeContextUsage(id)
+  }
+
+  subscribeSessionStats(id: string): { iterable: AsyncIterable<SessionStats>; snapshot?: SessionStats | undefined; unsubscribe: () => void } | null {
+    return this.broadcaster.subscribeSessionStats(id)
   }
 
   subscribePromptSuggestion(id: string): { iterable: AsyncIterable<unknown>; snapshot?: string | null; snapshotSuggestions?: string[] | null; unsubscribe: () => void } | null {
@@ -12643,6 +12701,9 @@ export class SessionManager {
         // Task* tool_result / genuine user echo → re-derive the tasklist
         // snapshot and push it to the session's tasklist channel.
         onTaskListChanged: (id) => this.broadcaster.broadcastTaskListChanged(id),
+        // Whole-log session stats: recompute + push after a step, tool
+        // result, or turn settles (the pump gates on the frame types).
+        refreshSessionStats: (id) => this.refreshSessionStats(id),
         onTaskNotification: (sessionId, toolUseId) =>
           this.cancelBackgroundWatcher(sessionId, toolUseId),
         // Background-task terminal (spec §8.1, Task 4): a settled background task

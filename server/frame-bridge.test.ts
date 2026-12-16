@@ -313,6 +313,13 @@ class FakeBroadcaster implements SessionBroadcaster {
   listPendingDialogs() { return this.pendingDialogs }
 
   subscribeContextUsage() { return this.ctxUsageSub }
+  subscribeSessionStats() { return this.statsSub }
+  /** When non-null, subscribeSessionStats hands this to the connection. */
+  statsSub: {
+    iterable: AsyncIterable<import('../shared/session-stats.js').SessionStats>
+    snapshot?: import('../shared/session-stats.js').SessionStats
+    unsubscribe: () => void
+  } | null = null
   /** When non-null, subscribeContextUsage hands this to the connection (the
    *  cached-snapshot seeding path); null = no context channel at all. */
   ctxUsageSub: {
@@ -756,6 +763,40 @@ describe('SessionConnection (in-memory sink)', () => {
     const frame = sink.kinds('context-usage')[0]
     expect(frame).toMatchObject({ kind: 'context-usage', sessionId: 's1' })
     expect(sm.ensureContextUsageSeeds).toEqual([])
+  })
+
+  it('subscribe serves the cached session-stats snapshot when one exists', async () => {
+    const sm = new FakeBroadcaster()
+    sm.addSession('s1', { running: true })
+    const snapshot = {
+      turns: 1, steps: 1, llmMs: 3000, toolMs: 0, ttftMs: 2700, ttftSteps: 1, decodeMs: 1000, decodeTokens: 190,
+      usage: { uncachedInputTokens: 10, outputTokens: 5, cacheReadTokens: 90, cacheWriteTokens: 0 },
+    }
+    sm.statsSub = { iterable: (async function* () { /* no live pushes */ })(), snapshot, unsubscribe: () => {} }
+    const { sink, conn } = setup(sm)
+    conn.start()
+
+    send(conn, { kind: 'subscribe', sessionId: 's1' })
+    await tick()
+
+    expect(sink.kinds('session-stats')[0]).toMatchObject({ kind: 'session-stats', sessionId: 's1', stats: snapshot })
+  })
+
+  it('forwards live session-stats pushes from the session channel', async () => {
+    const sm = new FakeBroadcaster()
+    sm.addSession('s1', { running: true })
+    const pushed = {
+      turns: 2, steps: 3, llmMs: 4000, toolMs: 100, ttftMs: 500, ttftSteps: 2, decodeMs: 2000, decodeTokens: 80,
+      usage: { uncachedInputTokens: 20, outputTokens: 10, cacheReadTokens: 40, cacheWriteTokens: 0 },
+    }
+    sm.statsSub = { iterable: (async function* () { yield pushed })(), unsubscribe: () => {} }
+    const { sink, conn } = setup(sm)
+    conn.start()
+
+    send(conn, { kind: 'subscribe', sessionId: 's1' })
+    await tick()
+
+    expect(sink.kinds('session-stats')[0]).toMatchObject({ kind: 'session-stats', sessionId: 's1', stats: pushed })
   })
 
   it('replies to ping with pong echoing the nonce', () => {

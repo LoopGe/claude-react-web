@@ -2947,7 +2947,7 @@ export const Chat = memo(function Chat({
           <AnimatePresence initial={false}>
             {mountWorkingBubble && (
               <BottomCardMotion key="working-bubble" fixed>
-                {/* tokenRate / activePhase (dwelled) / thinkingTokens are
+                {/* activePhase (dwelled) / thinkingTokens are
                     subscribed inside the leaf — see LiveWorkingBubble. */}
                 <SessionWorkingBubble
                   sessionId={session.id}

@@ -14,8 +14,10 @@ import type { NativeAgentBase, NativeAgentProfile, NativeAgentSelectionEvent } f
 import type { NativeFileAttachment, NativeFileBlock } from '../../attachment-types.js'
 import type {
   AssistantStreamRecord,
+  AssistantTiming,
   NativeSessionEvent,
   SessionEventMap,
+  ToolResultTiming,
 } from '../vocabulary/session-event.js'
 import { parseToolInput, type ContentBlock, type TokenUsage } from '../vocabulary/types.js'
 import type { AssistantMessage, ToolResultMessage, UserMessage } from '../vocabulary/message.js'
@@ -927,6 +929,32 @@ function requireV3Usage(value: unknown, type: string, sessionId: string, path: s
   return value as unknown as TokenUsage
 }
 
+/** Validate the optional model-round wall-clock block on `assistant/message`.
+ *  Absent on logs written before the field existed; malformed values are
+ *  corruption like any other v3 field. */
+function requireV3AssistantTiming(value: unknown, sessionId: string, path: string): AssistantTiming {
+  if (!isObject(value)) corrupt(sessionId, path, 'assistant/message data.timing must be an object')
+  if (typeof value.requestStartedAt !== 'number' || !Number.isFinite(value.requestStartedAt)) {
+    corrupt(sessionId, path, 'assistant/message data.timing.requestStartedAt must be a finite number')
+  }
+  if (value.firstTokenAt !== null && (typeof value.firstTokenAt !== 'number' || !Number.isFinite(value.firstTokenAt))) {
+    corrupt(sessionId, path, 'assistant/message data.timing.firstTokenAt must be a finite number or null')
+  }
+  return { requestStartedAt: value.requestStartedAt, firstTokenAt: value.firstTokenAt }
+}
+
+/** Validate the optional tool execution wall-clock block on `tool/result`. */
+function requireV3ToolTiming(value: unknown, sessionId: string, path: string): ToolResultTiming {
+  if (!isObject(value)) corrupt(sessionId, path, 'tool/result data.timing must be an object')
+  if (typeof value.startedAt !== 'number' || !Number.isFinite(value.startedAt)) {
+    corrupt(sessionId, path, 'tool/result data.timing.startedAt must be a finite number')
+  }
+  if (typeof value.completedAt !== 'number' || !Number.isFinite(value.completedAt)) {
+    corrupt(sessionId, path, 'tool/result data.timing.completedAt must be a finite number')
+  }
+  return { startedAt: value.startedAt, completedAt: value.completedAt }
+}
+
 /** Validate one packed AssistantStreamRecord. Run records honor the inter-arrival
  *  convention dt[0] === 0 (chunk i lands at time0 + sum(dt[0..i])); texts/args
  *  align 1:1 with dt. The single-chunk `chunk` variant carries a StreamChunk
@@ -973,6 +1001,7 @@ function parseV3AssistantMessage(data: JsonObject, sessionId: string, path: stri
     stream,
   }
   if (data.usage !== undefined) out.usage = requireV3Usage(data.usage, 'assistant/message', sessionId, path)
+  if (data.timing !== undefined) out.timing = requireV3AssistantTiming(data.timing, sessionId, path)
   if (data.interrupted !== undefined) {
     if (data.interrupted !== true) corrupt(sessionId, path, 'assistant/message data.interrupted must be true')
     out.interrupted = true
@@ -990,6 +1019,7 @@ function parseV3ToolResult(data: JsonObject, sessionId: string, path: string): S
   requireV3Message(data.message, 'tool', 'tool/result', sessionId, path)
   requireV3String(data.message, 'toolCallId', 'tool/result', sessionId, path)
   const out: SessionEventMap['tool/result'] = { message: data.message as unknown as ToolResultMessage }
+  if (data.timing !== undefined) out.timing = requireV3ToolTiming(data.timing, sessionId, path)
   if (data.error !== undefined) {
     if (!isObject(data.error)) corrupt(sessionId, path, 'tool/result data.error must be an object')
     requireV3String(data.error, 'name', 'tool/result error', sessionId, path)

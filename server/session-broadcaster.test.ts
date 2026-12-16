@@ -3,6 +3,7 @@ import { SessionEventBroadcaster } from './session-broadcaster.js'
 import type { Session } from './session-types.js'
 import type { WsGitSnapshot } from './ws-protocol.js'
 import type { GitStatus } from '../shared/git-types.js'
+import type { SessionStats } from '../shared/session-stats.js'
 
 vi.mock('./git.js', () => {
   const repoStatus = (branch = 'main') => ({
@@ -57,6 +58,7 @@ function makeSession(id: string, cwd: string, repoRoot?: string): Session {
     gitStatusSubscribers: new Set(),
     tasklistSubscribers: new Set(),
     sessionClearedSubscribers: new Set(),
+    sessionStatsSubscribers: new Set(),
     terminated: false,
   } as unknown as Session
 }
@@ -436,5 +438,30 @@ describe('SessionEventBroadcaster tasklist-snapshot', () => {
     const sub = bc.subscribeTaskList('a')!
     const first = await sub.iterable[Symbol.asyncIterator]().next()
     expect((first.value as { rev: number }).rev).toBe(0)
+  })
+})
+
+describe('SessionEventBroadcaster session-stats channel', () => {
+  const cached: SessionStats = {
+    turns: 1, steps: 1, llmMs: 3000, toolMs: 0, ttftMs: 2700, ttftSteps: 1, decodeMs: 1000, decodeTokens: 190,
+    usage: { uncachedInputTokens: 10, outputTokens: 5, cacheReadTokens: 90, cacheWriteTokens: 0 },
+  }
+
+  it('returns null for an unknown session', () => {
+    const bc = new SessionEventBroadcaster(new Map())
+    expect(bc.subscribeSessionStats('missing')).toBeNull()
+  })
+
+  it('seeds the cached snapshot and streams live pushes', async () => {
+    const s = makeSession('a', '/repo')
+    s.lastSessionStats = cached
+    const bc = new SessionEventBroadcaster(new Map([['a', s]]))
+    const sub = bc.subscribeSessionStats('a')!
+    expect(sub.snapshot).toEqual(cached)
+    const next = sub.iterable[Symbol.asyncIterator]().next()
+    const pushed: SessionStats = { ...cached, turns: 2 }
+    for (const p of s.sessionStatsSubscribers) p.push(pushed)
+    await expect(next).resolves.toEqual({ done: false, value: pushed })
+    sub.unsubscribe()
   })
 })

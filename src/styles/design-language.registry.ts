@@ -35,6 +35,7 @@ export const FLOATING_SURFACES = [
   'ctx-orb-pop',
   'monitor-detail-pop',
   'todo-detail-pop',
+  'stats-pop',
   'quote-selection-toolbar',
   'lightbox-toolbar',
   'tasks-panel',

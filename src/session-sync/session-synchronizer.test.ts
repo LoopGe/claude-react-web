@@ -419,6 +419,29 @@ describe('SessionSynchronizer protocol', () => {
     sync.stop()
   })
 
+  it('updates session-stats', () => {
+    const sid = 's1'
+    const store = getSessionStore(sid)
+    const sync = newSync({
+      sessionId: sid,
+      store,
+      hub: fakeHub,
+      get: fakeGet,
+      post: fakePost,
+      handlers: noopHandlers,
+    })
+    sync.start()
+
+    const stats = {
+      turns: 1, steps: 2, llmMs: 0, toolMs: 0, ttftMs: 0, ttftSteps: 0, decodeMs: 0, decodeTokens: 0,
+      usage: { uncachedInputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 0 },
+    }
+    dispatchToSession(sid, { kind: 'session-stats', sessionId: sid, stats } as WsServerFrame)
+
+    expect(store.getSnapshot().sessionStats).toEqual(stats)
+    sync.stop()
+  })
+
   it('dispatches prompt-suggestion', () => {
     const sid = 's1'
     const store = getSessionStore(sid)

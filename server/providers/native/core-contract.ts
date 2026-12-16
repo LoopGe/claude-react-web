@@ -205,6 +205,8 @@ export interface NativeSessionCore {
   getSandboxStatus?(): SandboxStatus | undefined
   getResetBaseSettings?(): NativeResetBaseSettings
   getUsage?(): Promise<unknown>
+  /** Whole-log session statistics (see shared/session-stats.ts). */
+  getSessionStats?(): Promise<unknown>
   /** `force` re-appends the durable session/title event when one already
    *  exists (the explicit regenerate path); the default keeps the first. */
   generateTitle?(description: string, images?: readonly ImageAttachmentRef[], opts?: { force?: boolean }): Promise<unknown>

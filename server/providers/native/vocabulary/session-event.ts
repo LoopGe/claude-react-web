@@ -63,6 +63,28 @@ export type AssistantStreamRecord =
   | { type: 'tool-call-chunks'; time0: number; index: number; dt: readonly number[]; id: ToolCallId; name?: string; args: readonly string[] }
   | { type: 'chunk'; time: number; chunk: StreamChunk }
 
+/** Wall-clock facts of one model round, persisted alongside a settled
+ *  `assistant/message` so session statistics can be folded from the durable
+ *  log. `requestStartedAt` is stamped right before the round's request is
+ *  issued; `firstTokenAt` is the arrival of the round's first non-empty
+ *  content delta (null when the round settled without one). Optional: logs
+ *  written before these fields existed carry none and fold no timing. */
+export interface AssistantTiming {
+  requestStartedAt: number
+  firstTokenAt: number | null
+}
+
+/** Execution wall-clock of one executed tool call, persisted on the
+ *  `tool/result` event: `startedAt` is stamped when execution begins (after
+ *  hook/permission resolution) and `completedAt` when it returns, so
+ *  `completedAt - startedAt` is the call's execution time — the envelope's
+ *  `time` stays the persistence stamp. Optional for the same pre-timing-log
+ *  reason as {@link AssistantTiming}. */
+export interface ToolResultTiming {
+  startedAt: number
+  completedAt: number
+}
+
 /** The durable event language, keyed by event type. Merge-extensible
  *  (declaration merging) like ContentBlockMap / MessageSourceMap: an
  *  extension adds a key here and NativeSessionEvent widens automatically.
@@ -95,12 +117,12 @@ export interface SessionEventMap {
    *  carry an id INDEPENDENT of the event uuid (`msg_<M>`, M ≠ uuid — the
    *  pre-neutral frames.ts minted a fresh random). The legacy projection
    *  reconstructs that original id rather than rebuilding `msg_<uuid>`. */
-  'assistant/message': { message: AssistantMessage; stream: AssistantStreamRecord[]; usage?: TokenUsage; interrupted?: true; rawStopReason?: string; meta?: JsonValue }
+  'assistant/message': { message: AssistantMessage; stream: AssistantStreamRecord[]; usage?: TokenUsage; timing?: AssistantTiming; interrupted?: true; rawStopReason?: string; meta?: JsonValue }
   /** A first-class tool result (v1/v2 persisted these as tool_result blocks
    *  inside user content). `error` names a structured tool failure; `meta`
    *  is adapter-owned opaque JSON (SDK-only representation lives here, never
    *  in the message). */
-  'tool/result': { message: ToolResultMessage; error?: { name: string; code: string; reason?: string }; meta?: JsonValue }
+  'tool/result': { message: ToolResultMessage; timing?: ToolResultTiming; error?: { name: string; code: string; reason?: string }; meta?: JsonValue }
   /** Opening/refreshed session context text (v1/v2 `session/context`). */
   'session/context': { text: string }
   /** Turn boundary (v1/v2 `turn/end`). */

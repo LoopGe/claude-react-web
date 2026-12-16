@@ -454,6 +454,7 @@ const capabilities = {
   supportsAgents: false,
   supportsContextUsage: false,
   supportsUsage: false,
+  supportsSessionStats: false,
   supportsAccountInfo: false,
   supportsSessionTitle: false,
   supportsTaskControl: false,

@@ -49,7 +49,7 @@
    timers / mono unchanged) — only the bar's label goes display. */
 [data-skin="brutalist"] .working-timer,
 [data-skin="brutalist"] .working-retry-pill,
-[data-skin="brutalist"] .working-rate {
+[data-skin="brutalist"] .working-thinking {
   text-transform: none;
 }
 
@@ -160,7 +160,7 @@
    sticker), so its --fg-muted ink reads ~2:1 on yellow in dark — the one
    chip the "chips carry their own grounds" rule does not cover. Re-ink the
    text, leave the wash. */
-[data-skin="brutalist"] .working-rate {
+[data-skin="brutalist"] .working-thinking {
   color: var(--bt-on-yellow);
 }
 /* The waiting state dims its label — keep the distinction as an ink mix

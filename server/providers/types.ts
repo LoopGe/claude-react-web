@@ -407,6 +407,7 @@ export interface ProviderSessionHandle {
    *  non-REPL, RS §12.2). */
   dispatchHook?(event: HookEvent, input: Record<string, unknown>): Promise<HookDecision>
   getUsage?(): Promise<unknown>
+  getSessionStats?(): Promise<unknown>
   /** Auto-generate a session title through the provider's title control.
    *  `description` is a short text the provider's naming model uses to
    *  synthesize a title; `images` are durable image refs (the first message's
@@ -455,6 +456,7 @@ export interface ProviderCapabilities {
   supportsAgents: boolean
   supportsContextUsage: boolean
   supportsUsage: boolean
+  supportsSessionStats: boolean
   supportsSessionTitle: boolean
   supportsTaskControl: boolean
   supportsStructuredOutput: boolean

@@ -77,6 +77,7 @@ import { NativeSessionLog, loadNativeSessionLogSync, type NativeSeed } from './s
 import { buildForkSeed } from './session-log/fork.js'
 import { contextSnapshot, historyFromEvents, repairInterruptedTurn } from './session-log/replay.js'
 import { neutralEventsOf, neutralFileOccurrences } from './session-log/neutral-read.js'
+import { foldSessionStats } from './session-stats.js'
 import { NativeSessionStorageError } from './session-log/errors.js'
 import { HttpError } from '../../errors.js'
 import { nativeSessionLogPath } from './session-log/paths.js'
@@ -2752,6 +2753,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
         message: frame.message,
         stream: packAssistantStream(frame.message.content, time0, frame.stopReason),
         usage: frame.usage,
+        ...(frame.timing !== undefined ? { timing: frame.timing } : {}),
         // The verbatim API stop reason rides the durable event so rare reasons
         // the closed FinishReason union cannot express (stop_sequence,
         // pause_turn, refusal, …) survive live → durable → legacy projection
@@ -2791,7 +2793,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       type: 'tool/result',
       time: Date.now(),
       parentToolUseId,
-      data: { message },
+      data: { message, ...(record.timing !== undefined ? { timing: record.timing } : {}) },
     })
     this.preparedPdfs.confirmPersisted(message.toolCallId)
     const retainedImages = new Set<string>()
@@ -5014,6 +5016,13 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       model,
       calls,
     })
+  }
+
+  /** Whole-log session statistics folded over the durable neutral events
+   *  (counts, wall times, token buckets). Recomputed on demand — the fold is
+   *  cheap and the log is append-only, so there is no cache to invalidate. */
+  async getSessionStats(): Promise<unknown> {
+    return foldSessionStats(neutralEventsOf(this.log))
   }
 
   async getUsage(): Promise<unknown> {

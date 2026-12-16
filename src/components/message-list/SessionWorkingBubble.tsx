@@ -6,8 +6,8 @@
 // off the whole `ChatStream` aggregate just to forward them as props.
 //
 // `LiveWorkingBubble` already subscribes to its OWN live-turn telemetry
-// (`tokenRate`, `activePhase`, opt-in `thinkingTokens`) via
-// `useSessionField` — that leaf-isolation contract is unchanged. This
+// (`activePhase`, opt-in `thinkingTokens`) via `useSessionField` — that
+// leaf-isolation contract is unchanged. This
 // wrapper adds the two fields `LiveWorkingBubble` still takes as PROPS:
 //   - `activeSubagents` — the swarm-pill list (running + background +
 //     pending subagents, full-filtered by the store snapshot). Changes
@@ -19,8 +19,8 @@
 //     here via a dedicated subscription keeps the wrapper from
 //     re-rendering on every transcript append.
 //
-// The wrapper does NOT subscribe to `tokenRate` / `activePhase` /
-// `thinkingTokens` — `LiveWorkingBubble` owns those itself (it has its
+// The wrapper does NOT subscribe to `activePhase` / `thinkingTokens` —
+// `LiveWorkingBubble` owns those itself (it has its
 // own freeze-while-exiting and dwell-phase logic that this wrapper
 // intentionally does not duplicate).
 

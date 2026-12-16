@@ -98,6 +98,7 @@ function makeFakeSession(overrides: Partial<Session> = {}): Session {
     history: [],
     subagentHistory: [],
     contextUsageSubscribers: new Set(),
+    sessionStatsSubscribers: new Set(),
     promptSuggestionSubscribers: new Set(),
     tasks: new Map(),
     taskSubscribers: new Set(),

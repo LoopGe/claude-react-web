@@ -1481,6 +1481,15 @@ export function buildSessionRouter(
     return c.json({ usage })
   })
 
+  // Whole-log session statistics (counts, wall times, token buckets). Live
+  // sessions fold the provider's neutral log; dormant/terminated sessions
+  // fold the durable native log on disk. `stats: null` when no native log
+  // exists (legacy / unknown session).
+  app.get('/sessions/:id/stats', async (c) => {
+    const stats = await sm.sessionStats(c.req.param('id'))
+    return c.json({ stats })
+  })
+
   // Restore files to their state at a user message via the shadow-repo
   // snapshot sidecar. `messageId` is the app-level user-message uuid.
   // `dryRun: true` previews the diff without modifying files — used by

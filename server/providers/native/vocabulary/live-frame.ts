@@ -21,6 +21,7 @@ import type { TokenUsage } from './types.js'
 import type { StreamChunk, RawStreamEvent } from './stream.js'
 import type { ReplayEnvelope } from './source.js'
 import type { HookRuntimeEvent } from '../../../../shared/hooks.js'
+import type { AssistantTiming } from './session-event.js'
 
 /** The neutral live assistant emission: the settled message plus its round
  *  usage and the first-class finish facts. The vocabulary's AssistantMessage
@@ -36,6 +37,9 @@ export interface AssistantFrame {
   usage: TokenUsage
   stopReason: string | null
   model: string
+  /** Round wall-clock facts the session persists on the durable event (see
+   *  `AssistantTiming`); absent when the producer has no timing to report. */
+  timing?: AssistantTiming
   replayState?: ReplayEnvelope
 }
 

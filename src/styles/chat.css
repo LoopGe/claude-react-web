@@ -1745,6 +1745,126 @@ button.composer-shelf-branch:hover {
   color: var(--fg);
   background: color-mix(in srgb, var(--bg-elev-2) 84%, var(--fg));
 }
+/* Whole-log session statistics strip under the floating composer card (DSH's
+   composer dock): quiet tertiary readings, tabular numbers, a transparent
+   pill that only takes a hover plate when it can open a dialog. The row pays
+   its own top gap (card → stats); the shelf below keeps its own padding. */
+.composer-stats {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  min-height: 22px;
+  padding: var(--space-1-5) 0 0;
+}
+.stats-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--fs-sm);
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.stats-pill svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.stats-pill-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stats-pill-sep {
+  color: var(--border);
+  margin: 0 2px;
+}
+button.stats-pill {
+  cursor: pointer;
+}
+@media (hover: hover) {
+  button.stats-pill:hover {
+    background: var(--btn-hover-bg);
+    color: var(--fg);
+  }
+}
+button.stats-pill[aria-expanded='true'] {
+  background: var(--btn-hover-bg);
+  color: var(--fg);
+}
+/* Detail dialog for the stats pills (portaled, anchored above the trigger by
+   AnchoredPopover; the glass material recipe lives in glass-v2.css). */
+.stats-pop {
+  position: fixed;
+  z-index: var(--z-overlay);
+  box-sizing: border-box;
+  width: max-content;
+  min-width: min(260px, calc(100vw - 24px));
+  max-width: min(360px, calc(100vw - 24px));
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--card-shadow);
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+  pointer-events: auto;
+}
+.stats-pop-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-4);
+  margin-bottom: var(--space-2);
+  color: var(--fg);
+  font-weight: var(--fw-medium);
+}
+.stats-pop-title-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.stats-pop-title-label svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.stats-pop-title-value {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.stats-pop-rule {
+  margin-bottom: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+.stats-pop-details {
+  display: grid;
+  grid-template-columns: minmax(76px, auto) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+.stats-pop-details dt,
+.stats-pop-details dd {
+  min-width: 0;
+  margin: 0;
+}
+.stats-pop-details dd {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
 /* Send is a circle rather than the square .btn-icon default — matches the
    floating-card language (and the mock's round CTA). Fixed 32×32 so the
    morph between send/interrupt never resizes the bar. */
@@ -3461,10 +3581,10 @@ button.msg-mention-chip:hover {
   background: color-mix(in srgb, var(--accent) var(--pill-tint), var(--bg-elev));
   text-transform: none;
 }
-/* Live output token rate badge, shown next to the working timer.
+/* Live thinking-token estimate badge, shown next to the working timer.
    Uses a muted transparent-ground fill to avoid competing with the timer's
    accent colour (the one bar member that intentionally skips bg-elev). */
-.working-rate {
+.working-thinking {
   color: var(--fg-muted);
   background: color-mix(in srgb, var(--fg-muted) var(--pill-tint), transparent);
 }

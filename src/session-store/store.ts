@@ -173,8 +173,8 @@ export class SessionStore {
       thinkingDraft: mirror.thinkingDraft,
       thinkingDraftKey: mirror.thinkingDraft?.key ?? null,
       activePhase: mirror.liveTurn?.phase ?? null,
-      tokenRate: mirror.liveTurn?.tokenRate ?? null,
       contextUsage: mirror.contextUsage,
+      sessionStats: mirror.sessionStats,
       promptSuggestion: mirror.promptSuggestion ?? null,
       promptSuggestions: mirror.promptSuggestions ?? [],
       tasks: mirror.tasks,
@@ -740,18 +740,12 @@ if (typeof window !== 'undefined') {
         const liveTurn = state.mirror.liveTurn
         const now = Date.now()
         const elapsed = liveTurn?.startedAt ? ((now - liveTurn.startedAt) / 1000).toFixed(2) : 'N/A'
-        const writingElapsed = liveTurn?.writingStartedAt
-          ? ((now - liveTurn.writingStartedAt) / 1000).toFixed(2)
-          : 'N/A'
         console.log(`Session ${sessionId} (store ${i++}):`, {
           liveTurn,
-          tokenRate: liveTurn?.tokenRate ?? null,
           outputTokens: liveTurn?.outputTokens ?? undefined,
           phase: liveTurn?.phase ?? null,
           hasTextSegments: liveTurn?.textChunks?.length ?? 0,
-          totalChars: liveTurn?.totalChars ?? 0,
           elapsed: `${elapsed}s`,
-          writingElapsed: `${writingElapsed}s`,
         })
       }
     }

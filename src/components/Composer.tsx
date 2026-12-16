@@ -44,6 +44,7 @@ import { ContextMenu, type ContextMenuItem } from './ContextMenu'
 import { Markdown } from './Markdown'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useCountUp } from '../hooks/useCountUp'
+import { SessionStatsPills } from './SessionStatsPills'
 import { IconPaperclip, IconX, IconScissors, IconCopy, IconDownload, IconPencil, IconSettings, IconArrowUp, IconSquare, IconLoader, IconFileText, IconClock, IconAlertTriangle, IconListTodo, IconTerminal } from './icons/ToolIcons'
 import type { ScheduledSendsApi } from '../hooks/useScheduledSends'
 import type { TranscriptRecovery } from '../session-sync/session-synchronizer'
@@ -1807,6 +1808,11 @@ export const Composer = memo(function Composer({
         </HoverHint>
       </div>
       </div>
+      {/* Whole-log session statistics strip BELOW the floating card: the
+          activity pill (turns/steps + decode TPS) and usage pill (tokens +
+          cache hit). The leaf subscribes to its own stats field, so composer
+          keystrokes never churn it and stat pushes never churn the composer. */}
+      {sessionId && <SessionStatsPills sessionId={sessionId} />}
       {/* Directory + model pickers — a quiet full-width shelf BELOW the
           floating card (KiroCrew's composer shelf), not another toolbar row
           inside it. */}

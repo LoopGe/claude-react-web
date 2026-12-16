@@ -541,6 +541,7 @@ describe('SessionManager', () => {
       supportsAgents: false,
       supportsContextUsage: false,
       supportsUsage: false,
+      supportsSessionStats: false,
       supportsSessionTitle: false,
       supportsTaskControl: false,
       supportsStructuredOutput: true,

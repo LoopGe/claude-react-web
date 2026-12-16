@@ -26,6 +26,7 @@ import type {
   UserDialogRequestUi,
 } from '../types'
 import type { ContextUsage } from '../types/context-usage'
+import type { SessionStats } from '../../shared/session-stats'
 import { extractMessagePlainText } from '../../shared/search/extract'
 import type { TaskRecordUi } from '../../shared/tasks'
 
@@ -712,6 +713,10 @@ export class SessionSynchronizer {
       }
       case 'context-usage': {
         store.dispatch({ type: 'CONTEXT_USAGE', usage: frame.usage as ContextUsage })
+        break
+      }
+      case 'session-stats': {
+        store.dispatch({ type: 'SESSION_STATS', stats: frame.stats as SessionStats })
         break
       }
       case 'rebuild-waiting': {

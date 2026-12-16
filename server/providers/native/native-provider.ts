@@ -215,6 +215,7 @@ export class NativeProvider implements AgentProvider {
     supportsAgents: true,
     supportsContextUsage: true,
     supportsUsage: true,
+    supportsSessionStats: true,
     supportsSessionTitle: true,
     supportsTaskControl: true,
     supportsStructuredOutput: true,

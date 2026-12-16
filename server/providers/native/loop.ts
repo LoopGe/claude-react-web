@@ -20,6 +20,7 @@ import {
 import { finishReasonOf, parseToolInput, type ContentBlock, type TokenUsage, type ToolCallBlock } from './vocabulary/types.js'
 import type { StreamChunk } from './vocabulary/stream.js'
 import type { NativeCoreFrame, TurnPhase } from './vocabulary/live-frame.js'
+import type { ToolResultTiming } from './vocabulary/session-event.js'
 import { BlockAssembler } from './vocabulary/assembler.js'
 import { brandString } from './vocabulary/brand.js'
 import type { CanonicalEvent, CanonicalUsagePartial } from './canonical.js'
@@ -54,6 +55,9 @@ export interface PersistedToolResult {
    *  pre-execution on the action), so delivery to a classifier is a follow-up
    *  vocabulary/session seam — carrying it here keeps it bound to the call. */
   classifierContext?: string
+  /** Execution wall-clock for the durable `tool/result` timing (absent for
+   *  results that never executed: denials, aborts, capped calls). */
+  timing?: ToolResultTiming
 }
 
 /** The working directory NOW: a getter-backed session cwd (EnterWorktree
@@ -254,6 +258,21 @@ interface NeutralToolResult {
   /** PostToolUse classifier assertion accompanying the result (RS §3); carried
    *  to the durable record, never fed to the model (it is not a delivery channel). */
   classifierContext?: string
+  /** Execution wall-clock (stamped around the tool run; absent for calls that
+   *  never executed). */
+  timing?: ToolResultTiming
+}
+
+/** True when a stream delta carries model-produced content (text, reasoning,
+ *  or tool-call arguments) — the "first token" signal for round timing.
+ *  Signature deltas and block boundaries carry no content. */
+function isContentDelta(delta: NonNullable<Extract<CanonicalEvent, { kind: 'block_delta' }>['delta']>): boolean {
+  switch (delta.type) {
+    case 'text': return delta.text.length > 0
+    case 'thinking': return delta.thinking.length > 0
+    case 'tool_input': return delta.json.length > 0
+    case 'signature': return false
+  }
 }
 
 /** One agent turn: stream → assemble → execute tools → repeat until the
@@ -346,6 +365,11 @@ export async function runTurn(
     // round that produced it. Carrying fields over from the previous round
     // would double-count cache buckets when an adapter omits them.
     let roundUsage: TokenUsage = { inputTokens: 0, outputTokens: 0 }
+    // Per-round wall-clock facts for session statistics: request issue time
+    // and first non-empty content delta arrival. A mid-stream restart re-issues
+    // the request, so both reset with the other round accumulators.
+    let requestStartedAt = Date.now()
+    let firstTokenAt: number | null = null
     for await (const ev of deps.stream({
       model, system: deps.system, tools: deps.tools, messages: history, signal,
     })) {
@@ -368,7 +392,12 @@ export async function runTurn(
         bridge = new CanonicalBridge()
         stopReason = null
         roundUsage = { inputTokens: 0, outputTokens: 0 }
+        requestStartedAt = Date.now()
+        firstTokenAt = null
         continue
+      }
+      if (firstTokenAt === null && ev.kind === 'block_delta' && isContentDelta(ev.delta)) {
+        firstTokenAt = Date.now()
       }
       if ((ev.kind === 'message_start' || ev.kind === 'message_end') && ev.usage) {
         roundUsage = mergeUsage(roundUsage, ev.usage)
@@ -407,6 +436,7 @@ export async function runTurn(
       // misalignment).
       stopReason,
       model,
+      timing: { requestStartedAt, firstTokenAt },
       ...(replayState !== undefined ? { replayState } : {}),
     })
     history.push(message)
@@ -592,6 +622,9 @@ export async function runTurn(
       // Distinct from `runFailed`, which is ALSO true for a soft isError normal
       // return — only a genuine throw sets this.
       let toolThrew = false
+      // Execution wall-clock starts here — after hook and permission resolution,
+      // so waiting on the user's approval is not counted as tool time.
+      const startedAt = Date.now()
       try {
         // Pre-execution input validation. A backgroundable tool's describe()
         // reads the input BEFORE run() validates, so malformed input must be
@@ -653,6 +686,7 @@ export async function runTurn(
         runFailed = true
         toolThrew = true
       }
+      const completedAt = Date.now()
       // A successful first-party filesystem call can reveal nested instruction
       // files (AGENTS.md in a descendant directory). Record the touch now; the
       // next round's instruction drain reconciles it (step-end commit, DSH).
@@ -715,6 +749,7 @@ export async function runTurn(
         callId: call.id,
         content: resultContent ?? [{ type: 'text', text }],
         isError: runFailed,
+        timing: { startedAt, completedAt },
         ...(postClassifierContext !== undefined ? { classifierContext: postClassifierContext } : {}),
       })
     }
@@ -738,6 +773,7 @@ export async function runTurn(
         uuid,
         message: historyMessage,
         ...(result.classifierContext !== undefined ? { classifierContext: result.classifierContext } : {}),
+        ...(result.timing !== undefined ? { timing: result.timing } : {}),
       })
       const liveContent: ContentBlock[] = []
       for (const block of result.content) {

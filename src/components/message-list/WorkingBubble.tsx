@@ -16,7 +16,6 @@ import { useOptionalSessionField, useSessionField } from '../../session-store/se
 import type { SdkMessage } from '../../types'
 import { formatTokens } from '../../utils/format'
 import { ElapsedTimer } from '../ElapsedTimer'
-import { useCountUp } from '../../hooks/useCountUp'
 import { usePhaseDwell } from '../../hooks/usePhaseDwell'
 import { SubagentSwarmPill } from './SubagentSwarm'
 import { PluginStatusIndicator } from '../../app-plugins/PluginStatusIndicator'
@@ -146,11 +145,10 @@ function RetryPill({ msg }: { msg: SdkMessage }) {
 export interface WorkingBubbleProps {
   startedAt?: number
   activeSubagents?: ActiveSubagent[]
-  tokenRate?: number | null
   /** Live thinking-token estimate for the current thinking block
-   *  (`system/thinking_tokens` frames — thinking-phase progress, where
-   *  tokenRate stays silent because no text deltas stream). Approximate;
-   *  cleared when the thinking block ends / at turn end. */
+   *  (`system/thinking_tokens` frames — thinking-phase progress; no text
+   *  deltas stream during thinking). Approximate; cleared when the thinking
+   *  block ends / at turn end. */
   thinkingTokens?: number | null
   activePhase?: ActivePhase
   /** True while the CLI is compacting the transcript mid-turn (SDK
@@ -164,7 +162,7 @@ export interface WorkingBubbleProps {
   /** Transient `api_retry` frame (rate-limit retry indicator) from the
    *  `mirror.apiRetry` slot, or null when no retry is in flight. While set
    *  (and not `waiting`) an amber retry pill (RetryPill) renders to the
-   *  right of the timer / token-rate chips; the phase label keeps its slot. */
+   *  right of the timer chip; the phase label keeps its slot. */
   apiRetry?: SdkMessage | null
   /** True when the parent turn has ended but `pending` background subagents
    *  are still in flight. The bubble stays mounted and shows "Waiting..."
@@ -187,7 +185,6 @@ export interface WorkingBubbleProps {
 export const WorkingBubble = memo(function WorkingBubble({
   startedAt,
   activeSubagents,
-  tokenRate,
   thinkingTokens,
   activePhase,
   recapping,
@@ -252,21 +249,9 @@ export const WorkingBubble = memo(function WorkingBubble({
               : tStatus('working.calling', { tool: phaseKey })
             : tStatus('working.label')
 
-  // Live counters ease toward their targets (see useCountUp) so the
-  // token-rate readout glides instead of jumping.
-  const countRate = Math.round(useCountUp(tokenRate ?? 0, 250))
-
-  // The two chips are mutually exclusive, and the thinking estimate WINS
-  // while the phase is 'thinking'. `tokenRate` is never reset mid-turn, so
-  // its absence is not a reliable "no rate yet" signal: after the turn has
-  // streamed any text, a frozen M tok/s would otherwise crowd the estimate
-  // out (the old `tokenRate == null` gate) and keep rendering under the
-  // "Thinking..." label where it measures nothing. The `tokenRate == null`
-  // fallback keeps phase-less configs (includePartialMessages:false) working.
-  const estimateTok = thinkingTokens != null && thinkingTokens > 0
-    && (activePhase === 'thinking' || tokenRate == null)
-    ? thinkingTokens
-    : null
+  // The thinking-phase progress pill. Session throughput lives in the
+  // composer stats strip now — the working bar shows no token rate.
+  const estimateTok = thinkingTokens != null && thinkingTokens > 0 ? thinkingTokens : null
 
   // The idle collapse (turn ended, not waiting) used to keep the tasks pill
   // alive as the TasksPanel entry; that entry now lives in the composer bar,
@@ -291,7 +276,7 @@ export const WorkingBubble = memo(function WorkingBubble({
       }
     >
       {/* A plugin statusIndicators override replaces the leading dot + label
-          (the corner), not the timer / rate / swarm chrome. Waiting and idle
+          (the corner), not the timer / swarm chrome. Waiting and idle
           states are host-owned, so they never accept an override. */}
       <PluginStatusIndicator sessionWorking={!waiting && !idle}>
         <>
@@ -318,27 +303,22 @@ export const WorkingBubble = memo(function WorkingBubble({
         // stamped a start.
         <ElapsedTimer startedAt={startedAt} live fallbackToMount className="pill pill--bar working-timer" />
       )}
-      {!waiting && !idle && estimateTok == null && tokenRate != null && tokenRate > 0 && (
-        <span className="pill pill--bar working-rate">
-          {t('msg.tokenRate', { rate: countRate })}
-        </span>
-      )}
-      {/* Thinking-phase progress: no text deltas stream (tokenRate stays
-          silent), so the SDK's own token estimate is the only signal. "~"
-          marks it as an approximation of the current thinking block. */}
+      {/* Thinking-phase progress: no text deltas stream during thinking, so
+          the SDK's own token estimate is the only signal. "~" marks it as an
+          approximation of the current thinking block. */}
       {!waiting && !idle && estimateTok != null && (
-        <span className="pill pill--bar working-rate">
+        <span className="pill pill--bar working-thinking">
           {t('msg.tokenEstimate', { count: formatTokens(estimateTok) })}
         </span>
       )}
       {/* Retry pill: wait time + attempt count ("26s 7/10"), to the right of
-          the timer / token-rate chips. A 429'd auto-compact can fire api_retry
+          the timer chip. A 429'd auto-compact can fire api_retry
           while `recapping` is set — the pill is the newer, more specific
           state, but it coexists with the label rather than replacing it. */}
       {!idle && retrying && apiRetry && (
         <RetryPill msg={apiRetry} />
       )}
-      {/* Divider between the status chrome (dots/label/timer/rate) and the
+      {/* Divider between the status chrome (dots/label/timer) and the
           subagent group — it belongs to the swarm side (pinned by the
           SubagentSwarm tests: drains with the fan-out, never dangles). */}
       {hasSubagents && (
@@ -354,7 +334,7 @@ export const WorkingBubble = memo(function WorkingBubble({
   )
 })
 
-export type LiveWorkingBubbleProps = Omit<WorkingBubbleProps, 'tokenRate' | 'activePhase' | 'thinkingTokens'> & {
+export type LiveWorkingBubbleProps = Omit<WorkingBubbleProps, 'activePhase' | 'thinkingTokens'> & {
   /** Session whose live-turn telemetry this bubble shows. */
   sessionId: string
   /** Hold the phase label until a new phase has been stable for 300ms
@@ -367,15 +347,13 @@ export type LiveWorkingBubbleProps = Omit<WorkingBubbleProps, 'tokenRate' | 'act
 }
 
 /** WorkingBubble that subscribes to the live-turn telemetry ITSELF —
- *  `tokenRate`, `activePhase` and (opt-in) `thinkingTokens` — instead of
- *  receiving them from the panel. Those fields change many times per turn (a
- *  rate sample every ~500ms, a phase per content block, a thinking estimate
- *  per delta), and taking them as props meant the whole host (Chat, or
- *  ChatPanel for the side chat) re-rendered for each one. Here only this leaf
- *  and the memoized bubble do.
+ *  `activePhase` and (opt-in) `thinkingTokens` — instead of receiving them
+ *  from the panel. Those fields change many times per turn (a phase per
+ *  content block, a thinking estimate per delta), and taking them as props
+ *  meant the whole host (Chat, or ChatPanel for the side chat) re-rendered
+ *  for each one. Here only this leaf and the memoized bubble do.
  *
- *  Parity with the old prop-fed path, which is why this is more than three
- *  `useSessionField` calls:
+ *  Parity with the old prop-fed path:
  *    - `dwellPhase` runs the same `usePhaseDwell` the panel used to run. The
  *      dwell state now lives with the bubble instead of the panel, which is
  *      equivalent: a non-null → non-null phase transition can only happen
@@ -386,9 +364,9 @@ export type LiveWorkingBubbleProps = Omit<WorkingBubbleProps, 'tokenRate' | 'act
  *    - While AnimatePresence plays the bubble's EXIT, the old bubble was a
  *      retained element whose props were frozen at its last present render;
  *      a live subscription would keep updating through the fade (e.g. the
- *      turn-end sweep nulling the rate mid-fade). `useIsPresent` freezes the
- *      three values for the exit, so the fading bubble shows exactly what the
- *      old one did. Outside a presence context (tests) it is always present. */
+ *      turn-end sweep nulling the phase mid-fade). `useIsPresent` freezes the
+ *      values for the exit, so the fading bubble shows exactly what the old
+ *      one did. Outside a presence context (tests) it is always present. */
 export const LiveWorkingBubble = memo(function LiveWorkingBubble({
   sessionId,
   dwellPhase = false,
@@ -396,7 +374,6 @@ export const LiveWorkingBubble = memo(function LiveWorkingBubble({
   ...bubbleProps
 }: LiveWorkingBubbleProps) {
   const isPresent = useIsPresent()
-  const liveTokenRate = useSessionField(sessionId, 'tokenRate')
   const rawPhase = useSessionField(sessionId, 'activePhase')
   // Inert subscription (null) when not shown — no re-render per estimate.
   const liveThinkingTokens = useOptionalSessionField(showThinkingTokens ? sessionId : undefined, 'thinkingTokens')
@@ -405,20 +382,18 @@ export const LiveWorkingBubble = memo(function LiveWorkingBubble({
   const livePhase = dwellPhase ? dwelledPhase : rawPhase
   // Last values seen while present — React's "adjust state during render"
   // pattern (same as usePhaseDwell / MessageList's presence state).
-  const [frozen, setFrozen] = useState(() => ({ tokenRate: liveTokenRate, activePhase: livePhase, thinkingTokens: liveThinkingTokens }))
+  const [frozen, setFrozen] = useState(() => ({ activePhase: livePhase, thinkingTokens: liveThinkingTokens }))
   if (
     isPresent &&
-    (frozen.tokenRate !== liveTokenRate || frozen.activePhase !== livePhase || frozen.thinkingTokens !== liveThinkingTokens)
+    (frozen.activePhase !== livePhase || frozen.thinkingTokens !== liveThinkingTokens)
   ) {
-    setFrozen({ tokenRate: liveTokenRate, activePhase: livePhase, thinkingTokens: liveThinkingTokens })
+    setFrozen({ activePhase: livePhase, thinkingTokens: liveThinkingTokens })
   }
-  const tokenRate = isPresent ? liveTokenRate : frozen.tokenRate
   const activePhase = isPresent ? livePhase : frozen.activePhase
   const thinkingTokens = isPresent ? liveThinkingTokens : frozen.thinkingTokens
   return (
     <WorkingBubble
       {...bubbleProps}
-      tokenRate={tokenRate}
       activePhase={activePhase}
       thinkingTokens={showThinkingTokens ? thinkingTokens : undefined}
     />

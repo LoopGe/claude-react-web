@@ -966,6 +966,9 @@ export interface PumpDeps {
   /** Task* tool_result landed / genuine user message landed — rederive and
    *  broadcast the tasklist snapshot. Optional so test fixtures can omit it. */
   onTaskListChanged?: (sessionId: string) => void
+  /** A step (assistant message), tool result, or turn end settled — recompute
+   *  and push whole-log session statistics. Optional so test fixtures omit it. */
+  refreshSessionStats?: (sessionId: string) => void
   /** Called when a REAL SDK task_notification frame arrives (as opposed to
    *  the watcher's synthesized one, which never passes through the pump).
    *  The SessionManager uses it to cancel the matching subagent watcher so
@@ -1807,6 +1810,19 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
               catch (err) { log.warn(`[session ${session.id}] onTranscriptEvict threw: ${err}`) }
             }
           }
+        }
+        // Whole-log session stats refresh. Durable events land before their
+        // live frames reach the pump (assistant/message precedes the live
+        // assistant frame; tool/result precedes the live tool-result frame),
+        // so a fold now already sees them. Ephemeral frames (stream_event,
+        // thinking_tokens, task progress) never move stats.
+        if (
+          msg.type === 'assistant'
+          || msg.type === 'result'
+          || (msg.type === 'user' && toolResultIds(msg).length > 0)
+        ) {
+          try { deps.refreshSessionStats?.(session.id) }
+          catch (err) { log.warn(`[session ${session.id}] refreshSessionStats threw: ${err}`) }
         }
         msgCount++
         // Also derive a snapshot from each main-thread `assistant` message

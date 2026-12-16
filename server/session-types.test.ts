@@ -7,7 +7,7 @@ function fakeSession(): Session {
     handle: {} as any, pumpTask: Promise.resolve(), running: true, terminated: false,
     subscribers: new Map(), permissionSubscribers: new Map(),
     elicitationSubscribers: new Map(), dialogSubscribers: new Map(),
-    contextUsageSubscribers: new Map(), promptSuggestionSubscribers: new Map(),
+    contextUsageSubscribers: new Map(), sessionStatsSubscribers: new Map(), promptSuggestionSubscribers: new Map(),
     taskSubscribers: new Map(), gitStatusSubscribers: new Map(),
     messageStatusSubscribers: new Map(), commandSubscribers: new Map(),
     hookRunSubscribers: new Map(), recapSubscribers: new Map(),

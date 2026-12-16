@@ -11,7 +11,7 @@ Every metadata capsule in the transcript — working-bar timers, tool flags, per
 Three anatomy tiers, each defined exactly once by a base class the DOM composes onto every render site:
 
 - **`.pill` (T2 status pill)** — the card-header tier: `tool-chip`, `perm-badge`, `question-chip`, `findings-level-badge`, `task-mutation-verb`, `task-mutation-status`. Mono, `--fs-2xs`, `--pill-pad` (2px 8px), 1px `--border`, `--radius-pill`.
-- **`.pill--bar` (T3 working-bar pill)** — layers over `.pill` for the bar family: `working-timer`, `working-rate`, `working-retry-pill`, `subagent-swarm`. Borderless, `--fs-sm`, weight 500, `--pill-pad-bar` (1px 6px), tabular digits.
+- **`.pill--bar` (T3 working-bar pill)** — layers over `.pill` for the bar family: `working-timer`, `working-thinking`, `working-retry-pill`, `subagent-swarm`. Borderless, `--fs-sm`, weight 500, `--pill-pad-bar` (1px 6px), tabular digits.
 - **`.chip-inline` (T1 prose chip)** — the text-flow family: `msg-mention-chip`, `quote-chip`, `file-mention-chip`, `pasted-text-chip` (composer chips arrive through the `richPromptDom` class constants, which QuotePreview shares). `--radius-3xs`, `0 var(--space-1)` padding, weight 600, baseline ride.
 
 Render sites compose base + semantic class (`class="pill tool-chip tool-chip-accent"`, `class="pill pill--bar working-timer"`, `class="chip-inline quote-chip"`). The original classes are **kept** and reduced to pure semantic deltas (color, background, text-case, per-context behavior), so every existing test selector, e2e locator, and `[data-skin]` override keeps matching unchanged.
@@ -31,7 +31,7 @@ Two placement constraints are load-bearing:
 
 ## Accepted visual deltas
 
-`perm-badge` square→pill and 12px→10px; `question-chip` gains a border and 11px→10px; `subagent-swarm` loses its border (hover/open feedback now rides the 22% background step alone) and its asymmetric padding; `working-rate` tint 8%→14% on transparent ground; sent `msg-mention-chip` gains weight 600 (aligning it with the composer family it mirrors). These were explicitly reviewed and approved; everything else moves ≤2px.
+`perm-badge` square→pill and 12px→10px; `question-chip` gains a border and 11px→10px; `subagent-swarm` loses its border (hover/open feedback now rides the 22% background step alone) and its asymmetric padding; `working-thinking` tint 8%→14% on transparent ground; sent `msg-mention-chip` gains weight 600 (aligning it with the composer family it mirrors). These were explicitly reviewed and approved; everything else moves ≤2px.
 
 ## Alternatives considered
 

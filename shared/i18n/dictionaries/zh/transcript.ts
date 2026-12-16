@@ -156,7 +156,6 @@ export const zh = {
   'question.titleCount.other': '有 {count} 个问题需要你回答',
   // ── 轮次 / 工作气泡 ──
   'msg.retrying': '正在重试',
-  'msg.tokenRate': '{rate} token/秒',
   'msg.tokenEstimate': '约 {count} 个 token',
   'diff.moreLines.one': '…… 还有 1 行未显示（共 {total} 行）',
   'diff.moreLines.other': '…… 还有 {count} 行未显示（共 {total} 行）',

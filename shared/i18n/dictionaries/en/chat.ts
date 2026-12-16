@@ -521,6 +521,25 @@ export const en = {
   'devTrace.option.reactInput': 'React & input',
   'devTrace.option.foldScroll': 'Fold & scroll geometry',
   'devTrace.option.visual': 'Visual movement',
+
+  // ── Session statistics strip (composer, whole-log) ──
+  'stats.counts': '{turns} turns {steps} steps',
+  'stats.tokens': '{count} tok',
+  'stats.tokensPerSecond': '{tps} tok/s',
+  'stats.cacheHit': 'Cache hit {percent}%',
+  'stats.dialog.title': 'Session statistics',
+  'stats.dialog.usageTitle': 'Token usage',
+  'stats.dialog.llmTime': 'LLM time',
+  'stats.dialog.toolTime': 'Tool time',
+  'stats.dialog.ttft': 'Avg time to first token (TTFT)',
+  'stats.dialog.speed': 'Tokens per second (TPS)',
+  'stats.dialog.cacheHit': 'Cache hit',
+  'stats.dialog.input': 'Uncached input',
+  'stats.dialog.cacheRead': 'Cached input',
+  'stats.dialog.cacheWrite': 'Cache write',
+  'stats.dialog.output': 'Output',
+  'stats.durationSeconds': '{seconds}s',
+  'stats.durationMinutes': '{minutes}m{seconds}s',
 } as const
 
 export type ChatKey = keyof typeof en

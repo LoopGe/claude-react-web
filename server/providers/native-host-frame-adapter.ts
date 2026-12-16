@@ -1069,6 +1069,7 @@ export function wrapNativeCore(
     }
   }
   if (core.getUsage) handle.getUsage = () => core.getUsage!()
+  if (core.getSessionStats) handle.getSessionStats = () => core.getSessionStats!()
   if (core.generateTitle) handle.generateTitle = (description, images, opts) => core.generateTitle!(description, images, opts)
   if (core.backgroundTasks) handle.backgroundTasks = (toolUseId) => core.backgroundTasks!(toolUseId)
   if (core.stopTask) handle.stopTask = (taskId) => core.stopTask!(taskId)

@@ -157,7 +157,6 @@ export const en = {
   'question.titleCount.other': '{count} questions for you',
   // ── Turn / working bubble ──
   'msg.retrying': 'retrying',
-  'msg.tokenRate': '{rate} tok/s',
   'msg.tokenEstimate': '~{count} tok',
   'diff.moreLines.one': '... show 1 more line ({total} total)',
   'diff.moreLines.other': '... show {count} more lines ({total} total)',

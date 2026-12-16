@@ -94,6 +94,8 @@ export function reduceSessionState(state: SessionState, action: SessionAction): 
       return applyPermissionResolved(state, action.id, action.decision)
     case 'CONTEXT_USAGE':
       return withMirror(state, { ...state.mirror, contextUsage: action.usage })
+    case 'SESSION_STATS':
+      return withMirror(state, { ...state.mirror, sessionStats: action.stats })
     case 'PROMPT_SUGGESTION': {
       // The batch is the source of truth; a caller that only knows the older
       // single value still gets a one-entry strip. Clearing drops both.

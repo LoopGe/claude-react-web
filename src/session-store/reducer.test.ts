@@ -5150,7 +5150,7 @@ describe('live turn finalized-text pruning', () => {
     expect(state.mirror.liveTurn?.textChunks).toEqual([])
   })
 
-  it('keeps liveTurn itself alive (phase/tokenRate source) — only text segments are pruned', () => {
+  it('keeps liveTurn itself alive (phase source) — only text segments are pruned', () => {
     let state = createInitialSessionState('s')
     state = reduceSessionState(state, { type: 'MESSAGE', message: blockStartMsg('se-0', 'text') })
     state = streamMixedTurn(state)

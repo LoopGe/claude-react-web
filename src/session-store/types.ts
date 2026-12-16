@@ -1,6 +1,7 @@
 import type { PermissionRequest, SdkMessage, TaskRecordUi } from '../types'
 import type { RebuildBlocker } from '../../shared/ws-protocol'
 import type { ContextUsage } from '../types/context-usage'
+import type { SessionStats } from '../../shared/session-stats'
 import type { QuestionAnswerEntry } from '../utils/question-answers'
 import { emptyWindow, type WindowState } from './seq-window'
 import type { DraftState, ThinkingDraftState, FrozenDraft } from './draft-state'
@@ -383,9 +384,8 @@ export interface LiveTurnState {
   textChunks: LiveTurnSegment[]
   /** Unflushed stream-event THINKING deltas, origin-tagged like textChunks.
    *  Drained into `mirror.thinkingDraft` by LIVE_TURN_FLUSH (main-thread
-   *  only; sidechain chunks are dropped). Never feeds flushedText /
-   *  totalChars / token rate — the rate's writingStartedAt gate semantics
-   *  are unchanged. See 2026-11-23-streaming-thinking-design.md §5.3. */
+   *  only; sidechain chunks are dropped). Never feeds flushedText.
+   *  See 2026-11-23-streaming-thinking-design.md §5.3. */
   thinkingChunks: LiveTurnSegment[]
   /** Block index of the main-thread thinking block currently streaming
    *  (set at its content_block_start, cleared at the matching
@@ -405,35 +405,9 @@ export interface LiveTurnState {
    *  to in-flight text. */
   flushedText: LiveTurnSegment[]
   outputTokens?: number
-  /** Output token rate in tok/s. A sliding-window rate over the most recent
-   *  RATE_WINDOW_MS of samples (real output_tokens or char-estimated total),
-   *  so it reflects recent output speed rather than the turn's lifetime
-   *  average. Frozen while idle (no samples pushed). Null until the first
-   *  real message_delta (or the char-flow fallback) lands. */
-  tokenRate: number | null
   startedAt: number
   lastDeltaAt: number
   dirty: boolean
-  /** Total characters received in content_block_delta events.
-   *  Used to estimate token rate from character flow when message_delta
-   *  events arrive too infrequently (e.g., only at turn end). Converted to
-   *  tokens at 4 chars/token — see reducer for rationale. */
-  totalChars: number
-  /** Timestamp of last tokenRate update from character-based estimation.
-   *  Throttled to avoid jitter (minimum 500ms between updates). */
-  lastRateUpdate: number
-  /** Timestamp when the first text content_block_start arrived.
-   *  Excludes thinking phase time from rate calculation. */
-  writingStartedAt: number | null
-  /** Sliding-window samples: (t, cumulative token count). Both the real
-   *  output_tokens and the char-estimated total feed this ring; the rate is
-   *  (last.tokens - first.tokens) / (last.t - first.t) across samples within
-   *  RATE_WINDOW_MS. Pruned on every push; hard cap RATE_SAMPLE_CAP. */
-  samples: Array<{ t: number; tokens: number }>
-  /** True once a real output_tokens sample has been recorded. Gates the
-   *  char-estimate path off, and the FIRST real sample resets the window so
-   *  the estimate→real switch cannot produce a level jump. */
-  hasRealTokens: boolean
 }
 
 /** The agent is currently isolating work in a worktree opened by
@@ -496,6 +470,10 @@ export interface ServerMirror {
   eventCount: number
   liveTurn: LiveTurnState | null
   contextUsage: ContextUsage | null
+  /** Whole-log session statistics pushed from the server (`session-stats`
+   *  frames) or hydrated from `GET /sessions/:id/stats`. Null until the
+   *  first snapshot arrives. */
+  sessionStats: SessionStats | null
   /** Predicted next-user-prompt from the SDK. Ephemeral — cleared when the
    *  user sends a new message or the transcript is cleared. */
   promptSuggestion: string | null
@@ -738,6 +716,7 @@ export type SessionAction =
       decision: { behavior: 'allow' | 'deny'; persisted: boolean; message?: string; questionResolution?: 'clarified' }
     }
   | { type: 'CONTEXT_USAGE'; usage: ContextUsage }
+  | { type: 'SESSION_STATS'; stats: SessionStats }
   /** Predicted next-user-prompt from the SDK, or null to clear. `suggestions`
    *  carries the batch (first entry === `suggestion`); omit it for the
    *  older single-value shape. */
@@ -922,8 +901,8 @@ export interface SessionSnapshot {
   thinkingDraft: ThinkingDraftState | null
   thinkingDraftKey: string | null
   activePhase: ActivePhase
-  tokenRate: number | null
   contextUsage: ContextUsage | null
+  sessionStats: SessionStats | null
   promptSuggestion: string | null
   /** The batch behind `promptSuggestion` (first entry === that string). */
   promptSuggestions: string[]
@@ -1009,6 +988,7 @@ export function createInitialServerMirror(): ServerMirror {
     eventCount: 0,
     liveTurn: null,
     contextUsage: null,
+    sessionStats: null,
     promptSuggestion: null,
     promptSuggestions: [],
     tasks: [],

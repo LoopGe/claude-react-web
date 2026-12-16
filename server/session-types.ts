@@ -25,6 +25,7 @@ import type { TerminalSnapshot } from '../shared/terminal.js'
 import type { UserDialogDecision, UserDialogRequestUi } from '../shared/user-dialog.js'
 import type { FirstPartyToolStatus } from '../shared/first-party.js'
 import type { TaskOutputDelta, TaskOutputStreamUnavailableReason } from '../shared/task-output.js'
+import type { SessionStats } from '../shared/session-stats.js'
 
 /** CLI subprocess diagnostics for one session (SDK stderr tail + the
  *  optional per-session CLI debug log file). */
@@ -596,6 +597,15 @@ export interface Session {
    *  Each WS subscriber gets its own pushable to avoid waiter overwrite
    *  when multiple tabs are connected to the same session. */
   contextUsageSubscribers: Set<Pushable<unknown>>
+  /** Per-subscriber pushables for whole-log session statistics (`session-stats`
+   *  frames). Mirrors contextUsageSubscribers. */
+  sessionStatsSubscribers: Set<Pushable<SessionStats>>
+  /** Last pushed session-statistics snapshot, served to a fresh subscriber so
+   *  a reconnect paints immediately instead of waiting for the next settle. */
+  lastSessionStats?: SessionStats
+  /** Monotonic refresh sequence: a slower recompute that resolves after a
+   *  newer one is dropped instead of overwriting the newer snapshot. */
+  sessionStatsRefreshSeq?: number
   /** Last context-usage snapshot pushed to subscribers. Cached so a freshly
    *  subscribed tab (reconnect / new panel / refresh+resume) gets the current
    *  value immediately via subscribeContextUsage's snapshot, instead of
@@ -895,6 +905,7 @@ export function endAllSubscribers(s: Session): void {
   endAndClear(s.dialogSubscribers)
   endAndClear(s.pluginSubscribers)
   endAndClear(s.contextUsageSubscribers)
+  endAndClear(s.sessionStatsSubscribers)
   endAndClear(s.promptSuggestionSubscribers)
   endAndClear(s.taskSubscribers)
   endAndClear(s.gitStatusSubscribers)
@@ -1093,6 +1104,10 @@ export interface SessionBroadcaster {
    *  staleness) live manager-side. */
   ensureContextUsageSeed?(sessionId: string): void
   subscribeContextUsage(sessionId: string): { iterable: AsyncIterable<unknown>; snapshot?: import('./session-pump.js').LiteContextUsage | undefined; unsubscribe: () => void } | null
+  /** Per-session subscription for whole-log session statistics. A fresh
+   *  subscriber is seeded with the last pushed snapshot when one exists.
+   *  Returns null when the session is not live (callers use the REST read). */
+  subscribeSessionStats(sessionId: string): { iterable: AsyncIterable<SessionStats>; snapshot?: SessionStats | undefined; unsubscribe: () => void } | null
   subscribePromptSuggestion(sessionId: string): { iterable: AsyncIterable<unknown>; snapshot?: string | null; snapshotSuggestions?: string[] | null; unsubscribe: () => void } | null
   subscribeTasks(sessionId: string): { iterable: AsyncIterable<unknown>; snapshot: import('../shared/tasks.js').TaskRecordUi[]; revision?: number; currentRevision?: () => number; unsubscribe: () => void } | null
   subscribeGitStatus(sessionId: string): { iterable: AsyncIterable<import('./ws-protocol.js').WsGitSnapshot>; unsubscribe: () => void } | null

@@ -31,7 +31,7 @@ const T2_MEMBERS = [
   'turn-tail-warn',
   'turn-tail-danger',
 ]
-const T3_MEMBERS = ['working-timer', 'working-rate', 'working-retry-pill', 'subagent-swarm']
+const T3_MEMBERS = ['working-timer', 'working-thinking', 'working-retry-pill', 'subagent-swarm']
 const T1_MEMBERS = ['msg-mention-chip', 'quote-chip', 'file-mention-chip', 'pasted-text-chip']
 
 /** Properties the base classes own; a member rule (standalone or grouped head)

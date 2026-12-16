@@ -15,6 +15,7 @@ import type { TerminalSnapshot, TerminalState } from './terminal.js'
 import type { TaskOutputDelta, TaskOutputStreamUnavailableReason } from './task-output.js'
 import type { WsTurnChanges } from './turn-changes.js'
 import type { SettingsStoreKind } from './settings-sync.js'
+import type { SessionStats } from './session-stats.js'
 
 export type { WsTurnChanges } from './turn-changes.js'
 
@@ -452,6 +453,14 @@ export interface WsDialogResolved {
    *  a stale resolution must not evict same-uuid new-generation rows
    *  (spec §8.3). Optional for pre-rebase servers. */
   generation?: number
+}
+
+/** Whole-log session statistics pushed from the server (seeded on subscribe,
+ *  re-pushed whenever a step, tool result, or turn settles). */
+export interface WsSessionStats {
+  kind: 'session-stats'
+  sessionId: string
+  stats: SessionStats
 }
 
 /** Fresh context-usage snapshot pushed from the server. Shape is
@@ -909,6 +918,7 @@ export type WsServerFrame<Session, Msg, Perm, Decision, Recap, Command = never, 
   | WsDialogRequest
   | WsDialogResolved
   | WsContextUsage
+  | WsSessionStats
   | WsPromptSuggestion
   | WsTasksSnapshot
   | WsTasksSnapshotChunk

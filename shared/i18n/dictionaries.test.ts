@@ -41,6 +41,8 @@ const IDENTICAL_OK = new Set([
   // Pure format templates: placeholders plus punctuation or a unit marker.
   '{count}/{max}',
   '{value}k',
+  '{count} tok',
+  '{tps} tok/s',
   '·',
   '“{text}”',
   'v{version}',

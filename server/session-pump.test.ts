@@ -5101,3 +5101,39 @@ describe('pump: model_refusal_fallback retraction hook', () => {
     await pump(s2, makePumpDeps({ onTranscriptEvict: () => { throw new Error('boom') } }))
   })
 })
+
+describe('pump: session stats refresh trigger', () => {
+  const streamEvent = {
+    type: 'stream_event', uuid: 'se-1', parent_tool_use_id: null,
+    event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'x' } },
+  } as unknown as SDKMessage
+  const assistant = {
+    type: 'assistant', uuid: 'a-1', parent_tool_use_id: null,
+    message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }] },
+  } as unknown as SDKMessage
+  const toolResult = {
+    type: 'user', uuid: 'u-1', parent_tool_use_id: null,
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu-1', content: 'ok', is_error: false }] },
+  } as unknown as SDKMessage
+  const plainUser = {
+    type: 'user', uuid: 'u-2', parent_tool_use_id: null,
+    message: { role: 'user', content: [{ type: 'text', text: 'hello' }] },
+  } as unknown as SDKMessage
+  const result = { type: 'result', subtype: 'success', uuid: 'r-1', is_error: false, num_turns: 1 } as unknown as SDKMessage
+
+  it('refreshes on assistant, tool-result user, and result frames only', async () => {
+    const refreshSessionStats = vi.fn()
+    const { session } = makePumpSession([streamEvent, assistant, toolResult, plainUser, result])
+    await pump(session, makePumpDeps({ refreshSessionStats }))
+    expect(refreshSessionStats).toHaveBeenCalledTimes(3)
+    expect(refreshSessionStats.mock.calls.every((call) => call[0] === 's-pump')).toBe(true)
+  })
+
+  it('a throwing refresh dep does not kill the pump', async () => {
+    const { session, broadcasts } = makePumpSession([
+      { type: 'result', subtype: 'success', uuid: 'r1' } as unknown as SDKMessage,
+    ])
+    await pump(session, makePumpDeps({ refreshSessionStats: () => { throw new Error('boom') } }))
+    expect(broadcasts.length).toBeGreaterThan(0)
+  })
+})
