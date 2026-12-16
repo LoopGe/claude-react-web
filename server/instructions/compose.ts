@@ -16,6 +16,7 @@ import {
   classifyInstructionFile,
   instructionCandidateGroupKey,
   instructionDigest,
+  isAbsentPathError,
   isWithinDirectory,
   scopedInstructionFileKey,
   trimmedInstructionDigest,
@@ -34,13 +35,23 @@ function posixRelative(from: string, to: string): string {
 }
 
 /** Nearest configured project-root marker (dir or worktree pointer file)
- *  marks the display base; a markerless cwd is its own base. */
-async function findBase(cwd: string, markers: readonly string[]): Promise<string> {
+ *  marks the display base; a markerless cwd is its own base. Only confirmed
+ *  absence (ENOENT/ENOTDIR) continues the walk; any other marker stat error
+ *  (permission, I/O) is rethrown unchanged instead of selecting an ancestor. */
+export async function findProjectBase(
+  cwd: string,
+  markers: readonly string[],
+  statPath: (path: string) => Promise<unknown> = stat,
+): Promise<string> {
   let current = resolve(cwd)
   for (;;) {
     for (const marker of markers) {
-      const hit = await stat(join(current, marker)).catch(() => null)
-      if (hit !== null) return current
+      try {
+        await statPath(join(current, marker))
+        return current
+      } catch (err) {
+        if (!isAbsentPathError(err)) throw err
+      }
     }
     const up = dirname(current)
     if (up === current) return resolve(cwd)
@@ -84,7 +95,7 @@ export async function composeInstructions(input: ComposeInstructionInput): Promi
   const unlistedRank = candidateOrder.length
   const isAllowedEntry = (scope: NativeMemoryFile['scope'], candidate: string): boolean =>
     scope === 'user' || isInstructionCandidateAllowed(candidate, configured)
-  const base = input.baseDir !== undefined ? resolve(input.baseDir) : await findBase(cwd, config.projectRootMarkers)
+  const base = input.baseDir !== undefined ? resolve(input.baseDir) : await findProjectBase(cwd, config.projectRootMarkers)
 
   // Dedupe by absolute path first, keeping source order.
   const seenPaths = new Set<string>()

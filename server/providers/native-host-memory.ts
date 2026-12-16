@@ -5,13 +5,16 @@
 // Lives OUTSIDE native/ on purpose: fs reads, worktree origin resolution and
 // per-file caching are host concerns; the neutral core receives text only.
 //
-// Chain shape: project ancestors root→cwd, each directory contributing
-// AGENTS.md. There is no user-level file. A `.git` POINTER FILE
-// marks a linked worktree: the physical ancestors above the worktree root
-// are not the repo's ancestors, so the reader parses the pointer's `gitdir:`
-// line (pure fs — no git subprocess), resolves the origin repo root and
-// continues the chain from there. Files dedup by repo-relative path so the
-// worktree's checked-out version wins and nothing is injected twice.
+// Chain shape: the fixed user-global roots (`<stateDir>/AGENTS.md` and
+// `~/.agents/AGENTS.md`) first, then project ancestors root→cwd with the
+// configured project candidates (default AGENTS.md / AGENTS.local.md). A
+// `.git` POINTER FILE marks a linked worktree: the physical ancestors above
+// the worktree root are not the repo's ancestors, so the reader parses the
+// pointer's `gitdir:` line (pure fs — no git subprocess), resolves the origin
+// repo root and continues the chain from there. Files dedup by repo-relative
+// path so the worktree's checked-out version wins and nothing is injected
+// twice. Root-marker metadata failures (non-absent `.git` stat/read errors)
+// reject the read unchanged instead of being treated as absence.
 
 import { readFile, stat } from 'node:fs/promises'
 import type { Stats } from 'node:fs'
@@ -30,6 +33,7 @@ import {
   orderedInstructionCandidates,
 } from '../../shared/workspace-instructions.js'
 import type { UserInstructionRoot } from '../instructions/user-roots.js'
+import { isAbsentPathError } from './native/vocabulary/instruction-files.js'
 
 const log = createLogger('native-memory')
 
@@ -50,26 +54,23 @@ interface CacheEntry {
   content: string
 }
 
-/** ENOENT/ENOTDIR are the expected absent states (skip silently); anything
- *  else is a real failure the caller logs. */
-function isAbsent(err: unknown): boolean {
-  const code = (err as NodeJS.ErrnoException).code
-  return code === 'ENOENT' || code === 'ENOTDIR'
-}
+type StatFile = (path: string) => Promise<Stats>
+type ReadTextFile = (path: string, encoding: 'utf8') => Promise<string>
 
 function isAtOrBelow(dir: string, base: string): boolean {
   return dir === base || dir.startsWith(base.endsWith(sep) ? base : base + sep)
 }
 
-/** The `.git` marker kind at a directory, or null when absent. stat, not
- *  lstat, so a symlinked marker resolves to its target's kind. */
-async function gitMarker(dir: string): Promise<'file' | 'dir' | null> {
+/** The `.git` marker kind at a directory, or null when confirmed absent.
+ *  stat, not lstat, so a symlinked marker resolves to its target's kind.
+ *  Non-absent stat errors reject (unavailable metadata is not absence). */
+async function gitMarker(dir: string, statFile: StatFile): Promise<'file' | 'dir' | null> {
   const path = join(dir, '.git')
   let st: Stats
   try {
-    st = await stat(path)
+    st = await statFile(path)
   } catch (err) {
-    if (!isAbsent(err)) log.warn(`.git stat failed: ${path}`, err)
+    if (!isAbsentPathError(err)) throw err
     return null
   }
   if (st.isFile()) return 'file'
@@ -77,15 +78,16 @@ async function gitMarker(dir: string): Promise<'file' | 'dir' | null> {
   return null
 }
 
-/** Parse a worktree pointer file to its resolved gitdir path. A malformed
+/** Parse a worktree pointer file to its resolved gitdir path. A non-absent
+ *  read error rejects (unavailable metadata is not absence); a malformed
  *  pointer warns and returns null — the caller treats it as a boundary stop. */
-async function readPointer(dir: string): Promise<string | null> {
+async function readPointer(dir: string, readTextFile: ReadTextFile): Promise<string | null> {
   const path = join(dir, '.git')
   let text: string
   try {
-    text = await readFile(path, 'utf8')
+    text = await readTextFile(path, 'utf8')
   } catch (err) {
-    if (!isAbsent(err)) log.warn(`worktree pointer read failed: ${path}`, err)
+    if (!isAbsentPathError(err)) throw err
     return null
   }
   const m = /^gitdir:\s*(.+)$/m.exec(text)
@@ -113,15 +115,20 @@ function originRootOf(gitdir: string): string {
  *  workspace-instruction config getter (candidates + per-file byte cap);
  *  absent = built-in defaults. `userRoots` are the fixed user-global roots
  *  (`<stateDir>/AGENTS.md`, `~/.agents/AGENTS.md`); absent = none (hermetic
- *  fixtures). The neutral port shape is unchanged. */
+ *  fixtures). `statFile`/`readFile` are optional fs overrides for tests
+ *  (defaults: node:fs/promises). The neutral port shape is unchanged. */
 export function createMemoryReader(deps?: {
   fsRoot?: string
   config?: () => WorkspaceInstructionConfig
   userRoots?: readonly UserInstructionRoot[]
+  statFile?: StatFile
+  readFile?: ReadTextFile
 }): NativeMemoryPort {
   // Per-instance (path → mtimeMs+size+content) cache: a turn-boundary re-read
   // re-stats every candidate but only re-reads files that actually changed.
   const cache = new Map<string, CacheEntry>()
+  const statFile: StatFile = deps?.statFile ?? stat
+  const readTextFile: ReadTextFile = deps?.readFile ?? readFile
 
   function configSnapshot(): {
     candidates: readonly { name: string; scope: 'project' | 'local' }[]
@@ -152,9 +159,9 @@ export function createMemoryReader(deps?: {
   ): Promise<'loaded' | 'absent' | 'unavailable'> {
     let st: Stats
     try {
-      st = await stat(path)
+      st = await statFile(path)
     } catch (err) {
-      if (!isAbsent(err)) {
+      if (!isAbsentPathError(err)) {
         log.warn(`memory file stat failed: ${path}`, err)
         unavailable.push({ path, scope })
         return 'unavailable'
@@ -174,9 +181,9 @@ export function createMemoryReader(deps?: {
     }
     let content: string
     try {
-      content = await readFile(path, 'utf8')
+      content = await readTextFile(path, 'utf8')
     } catch (err) {
-      if (!isAbsent(err)) {
+      if (!isAbsentPathError(err)) {
         log.warn(`memory file read failed: ${path}`, err)
         unavailable.push({ path, scope })
         return 'unavailable'
@@ -214,10 +221,10 @@ export function createMemoryReader(deps?: {
       for (;;) {
         if (fsRoot && !isAtOrBelow(current, fsRoot)) break
         chain1.push(current)
-        const marker = await gitMarker(current)
+        const marker = await gitMarker(current, statFile)
         if (marker === 'file') {
           worktreeRoot = current
-          const gitdir = await readPointer(current)
+          const gitdir = await readPointer(current, readTextFile)
           if (gitdir) originRoot = originRootOf(gitdir)
           break
         }
@@ -242,9 +249,9 @@ export function createMemoryReader(deps?: {
           if (visited.has(cur)) break
           visited.add(cur)
           chain2.push(cur)
-          const marker = await gitMarker(cur)
+          const marker = await gitMarker(cur, statFile)
           if (marker === 'file') {
-            const gitdir = await readPointer(cur)
+            const gitdir = await readPointer(cur, readTextFile)
             if (!gitdir) break
             hops += 1
             if (hops > MAX_POINTER_HOPS) break

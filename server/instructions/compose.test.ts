@@ -1,8 +1,8 @@
 import { describe, expect, it, afterEach } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { composeInstructions } from './compose.js'
+import { join, resolve } from 'node:path'
+import { composeInstructions, findProjectBase } from './compose.js'
 import { resolveUserInstructionRoots } from './user-roots.js'
 import {
   AGENTS_GLOBAL_DIR_KEY,
@@ -401,5 +401,75 @@ describe('composeInstructions', () => {
     })
 
     expect(result.files.map((f) => f.content)).toEqual(['STATE', 'SHARED'])
+  })
+})
+
+describe('findProjectBase', () => {
+  const root = resolve('/repo-root-marker-fixture')
+  const sub = join(root, 'packages', 'app')
+
+  it('continues upward only on confirmed absence (ENOENT/ENOTDIR)', async () => {
+    const seen: string[] = []
+    const statPath = async (path: string) => {
+      seen.push(path)
+      if (path === join(root, '.git')) return {}
+      throw Object.assign(new Error('absent'), {
+        code: path === join(root, 'packages', '.git') ? 'ENOTDIR' : 'ENOENT',
+      })
+    }
+
+    await expect(findProjectBase(sub, ['.git'], statPath)).resolves.toBe(root)
+    expect(seen).toEqual([
+      join(sub, '.git'),
+      join(root, 'packages', '.git'),
+      join(root, '.git'),
+    ])
+  })
+
+  it('rethrows a non-absent marker stat error without consulting ancestors', async () => {
+    const eacces = Object.assign(new Error('denied'), { code: 'EACCES' })
+    const seen: string[] = []
+    const statPath = async (path: string) => {
+      seen.push(path)
+      if (path === join(sub, '.git')) throw eacces
+      return {}
+    }
+
+    await expect(findProjectBase(sub, ['.git'], statPath)).rejects.toBe(eacces)
+    expect(seen).toEqual([join(sub, '.git')])
+  })
+
+  it('throws immediately on the first unavailable marker without trying later markers', async () => {
+    const eio = Object.assign(new Error('io'), { code: 'EIO' })
+    const seen: string[] = []
+    const statPath = async (path: string) => {
+      seen.push(path)
+      throw eio
+    }
+
+    await expect(findProjectBase(sub, ['.git', '.hg'], statPath)).rejects.toBe(eio)
+    expect(seen).toEqual([join(sub, '.git')])
+  })
+
+  it('returns cwd when no markers are configured', async () => {
+    let calls = 0
+    const result = await findProjectBase(sub, [], async () => {
+      calls += 1
+      return {}
+    })
+    expect(result).toBe(sub)
+    expect(calls).toBe(0)
+  })
+
+  it('finds a later configured marker when an earlier one is confirmed absent', async () => {
+    const statPath = async (path: string) => {
+      if (path === join(sub, '.git')) {
+        throw Object.assign(new Error('absent'), { code: 'ENOENT' })
+      }
+      if (path === join(sub, '.hg')) return {}
+      throw new Error(`unexpected probe: ${path}`)
+    }
+
+    await expect(findProjectBase(sub, ['.git', '.hg'], statPath)).resolves.toBe(sub)
   })
 })

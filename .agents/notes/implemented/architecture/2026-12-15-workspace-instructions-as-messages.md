@@ -152,6 +152,22 @@ resolution, per-file 1 MiB cap and behavior sections.
     `./<dirKey>` in scope keys only (display scope keeps the real relative
     name). A port implementing only the legacy flat `read` does not gain user
     roots.
+11. **Root-marker metadata failures reject the read.** Marker discovery follows
+    DSH's root-marker semantics: only confirmed absence (`ENOENT`/`ENOTDIR`)
+    continues upward / counts as no marker; every other stat or read error
+    (permission, I/O) is rethrown unchanged and rejects that instruction read
+    — neither falling back to cwd nor selecting an ancestor base/identity.
+    Covers the composer's configured `projectRootMarkers` walk
+    (`server/instructions/compose.ts`) and the built-in reader's `.git` marker
+    / worktree-pointer reads (`server/providers/native-host-memory.ts`); the
+    bundled `claude-memory` plugin applies the same rule, where the
+    memory-source contract turns the throw into `unavailableSources` + warning
+    + last-good rollback instead of failing the whole read. Instruction
+    candidate files keep their separate `unavailable` policy; a malformed
+    worktree pointer stays a warn + boundary stop. Turn-start `prepare` /
+    round-top reconcile failures surface through the existing turn error
+    result (no instruction event is written), and a later healthy read
+    reconciles normally.
 
 ## Alternatives considered
 
@@ -209,6 +225,12 @@ contributions, and sources receive the list to skip probes.
 - Source-level failure protection relies on visible entries carrying `source`;
   instruction messages written by older logs before this field existed cannot
   be mapped back to a failed source on the first post-upgrade failure.
+- A non-missing stat/read error on a root marker fails the instruction read
+  with the original error (surfaced as the turn's error result) instead of
+  continuing with a possibly wrong ancestor identity; plugin-owned chains
+  surface the same condition as `unavailableSources`, and already-visible
+  instructions remain in history for the next healthy read to reconcile
+  against.
 - The host reads the chain at each turn start and on touched-scope rounds
   through the existing per-reader stat cache.
 - Older binaries reading a v3 log with an instruction-source user message

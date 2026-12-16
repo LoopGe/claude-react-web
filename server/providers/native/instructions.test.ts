@@ -649,4 +649,33 @@ describe('NativeInstructionController', () => {
     expect(blocked.result).toBeNull()
     expect(blocked.blocked).toBe(true)
   })
+
+  it('propagates a read rejection unchanged and does not cache the failed read', async () => {
+    const root = tmpRoot()
+    const file = instFile(root, '.', 'AGENTS.md', 'ROOT')
+    const eacces = Object.assign(new Error('denied'), { code: 'EACCES' })
+    let fail = true
+    let reads = 0
+    const port: NativeMemoryPort = {
+      read: async () => ({ files: [], isGitRepo: false }),
+      readInstructions: async () => {
+        reads += 1
+        if (fail) throw eacces
+        return readResult(root, [file])
+      },
+    }
+    const controller = new NativeInstructionController({ port, cwd: () => root })
+    const history: RequestMessage[] = []
+
+    await expect(controller.reconcile(history)).rejects.toBe(eacces)
+    expect(history).toEqual([])
+    await expect(controller.prepare(history)).rejects.toBe(eacces)
+    expect(reads).toBe(2)
+
+    fail = false
+    const baseline = await controller.reconcile(history)
+    expect(baseline).not.toBeNull()
+    expect(instructionSource(baseline!.message).baseline).toBe(true)
+    expect(reads).toBe(3)
+  })
 })

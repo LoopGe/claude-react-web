@@ -6,6 +6,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import type { Stats } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { createMemoryReader } from './native-host-memory.js'
@@ -32,6 +33,15 @@ function write(dir: string, rel: string, content: string): string {
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, content)
   return path
+}
+
+function fakeStats(kind: 'file' | 'dir' | 'none'): Stats {
+  return {
+    isFile: () => kind === 'file',
+    isDirectory: () => kind === 'dir',
+    size: 0,
+    mtimeMs: 0,
+  } as unknown as Stats
 }
 
 /** A normal repo root: a real `.git` DIRECTORY. */
@@ -285,5 +295,84 @@ describe('createMemoryReader (AGENTS.md)', () => {
 
     expect(result.files.map((f) => f.content)).toEqual(['ok'])
     expect(result.unavailable).toEqual([{ path: join(stateDir, 'AGENTS.md'), scope: 'user' }])
+  })
+
+  it('rejects with the original error when a .git marker cannot be statted', async () => {
+    const base = tmp()
+    const cwd = join(base, 'repo', 'sub')
+    mkdirSync(cwd, { recursive: true })
+    const eacces = Object.assign(new Error('denied'), { code: 'EACCES' })
+    const markerPath = join(base, 'repo', '.git')
+    const reader = createMemoryReader({
+      fsRoot: base,
+      statFile: async (path) => {
+        if (path === markerPath) throw eacces
+        return fakeStats('none')
+      },
+    })
+
+    await expect(reader.read(cwd)).rejects.toBe(eacces)
+  })
+
+  it('rejects with the original error when a .git pointer file cannot be read', async () => {
+    const base = tmp()
+    const cwd = join(base, 'wt')
+    mkdirSync(cwd, { recursive: true })
+    const eio = Object.assign(new Error('io'), { code: 'EIO' })
+    const pointerPath = join(cwd, '.git')
+    const reader = createMemoryReader({
+      fsRoot: base,
+      statFile: async (path) => fakeStats(path === pointerPath ? 'file' : 'none'),
+      readFile: async (path) => {
+        if (path === pointerPath) throw eio
+        return ''
+      },
+    })
+
+    await expect(reader.read(cwd)).rejects.toBe(eio)
+  })
+
+  it('keeps candidate-file metadata failures as unavailable instead of rejecting', async () => {
+    const base = tmp()
+    const root = repoRoot(base)
+    const candidatePath = join(root, 'AGENTS.md')
+    const eacces = Object.assign(new Error('denied'), { code: 'EACCES' })
+    const markerPath = join(root, '.git')
+    const reader = createMemoryReader({
+      fsRoot: base,
+      statFile: async (path) => {
+        if (path === candidatePath) throw eacces
+        if (path === markerPath) return fakeStats('dir')
+        return fakeStats('none')
+      },
+    })
+
+    const result = await reader.read(root)
+
+    expect(result.files).toEqual([])
+    expect(result.unavailable).toEqual([{ path: candidatePath, scope: 'project' }])
+    expect(result.isGitRepo).toBe(true)
+  })
+
+  it('rejects with the original error when an origin worktree marker cannot be statted', async () => {
+    const base = tmp()
+    const origin = join(base, 'origin')
+    const wt = join(base, 'wt')
+    const gitdir = join(origin, '.git', 'worktrees', 'wt')
+    mkdirSync(gitdir, { recursive: true })
+    mkdirSync(wt, { recursive: true })
+    const eio = Object.assign(new Error('io'), { code: 'EIO' })
+    const wtPointer = join(wt, '.git')
+    const originMarker = join(origin, '.git')
+    const reader = createMemoryReader({
+      fsRoot: base,
+      statFile: async (path) => {
+        if (path === originMarker) throw eio
+        return fakeStats(path === wtPointer ? 'file' : 'none')
+      },
+      readFile: async (path) => (path === wtPointer ? `gitdir: ${gitdir}\n` : ''),
+    })
+
+    await expect(reader.read(wt)).rejects.toBe(eio)
   })
 })

@@ -59,15 +59,16 @@ function isAtOrBelow(dir, base) {
   return dir === base || dir.startsWith(base.endsWith(sep) ? base : base + sep)
 }
 
-/** The `.git` marker kind at a directory, or null when absent. stat, not
- *  lstat, so a symlinked marker resolves to its target's kind. */
-async function gitMarker(dir, warn) {
+/** The `.git` marker kind at a directory, or null when confirmed absent.
+ *  stat, not lstat, so a symlinked marker resolves to its target's kind.
+ *  Non-absent stat errors reject (unavailable metadata is not absence). */
+async function gitMarker(dir, statFile) {
   const path = join(dir, '.git')
   let st
   try {
-    st = await stat(path)
+    st = await statFile(path)
   } catch (err) {
-    if (!isAbsent(err)) warn(`.git stat failed: ${path}: ${err.message}`)
+    if (!isAbsent(err)) throw err
     return null
   }
   if (st.isFile()) return 'file'
@@ -75,15 +76,16 @@ async function gitMarker(dir, warn) {
   return null
 }
 
-/** Parse a worktree pointer file to its resolved gitdir path. A malformed
+/** Parse a worktree pointer file to its resolved gitdir path. A non-absent
+ *  read error rejects (unavailable metadata is not absence); a malformed
  *  pointer warns and returns null — the caller treats it as a boundary stop. */
-async function readPointer(dir, warn) {
+async function readPointer(dir, readTextFile, warn) {
   const path = join(dir, '.git')
   let text
   try {
-    text = await readFile(path, 'utf8')
+    text = await readTextFile(path, 'utf8')
   } catch (err) {
-    if (!isAbsent(err)) warn(`worktree pointer read failed: ${path}: ${err.message}`)
+    if (!isAbsent(err)) throw err
     return null
   }
   const m = /^gitdir:\s*(.+)$/m.exec(text)
@@ -110,6 +112,8 @@ function originRootOf(gitdir) {
  *  ancestors above their tmpdirs. `warn` receives skip/failure diagnostics. */
 export function createClaudeMemoryReader(deps = {}) {
   const warn = deps.warn ?? (() => {})
+  const statFile = deps.statFile ?? stat
+  const readTextFile = deps.readFile ?? readFile
   // Per-instance (path → mtimeMs+size+content) cache: a turn-boundary re-read
   // re-stats every candidate but only re-reads files that actually changed.
   const cache = new Map()
@@ -123,7 +127,7 @@ export function createClaudeMemoryReader(deps = {}) {
   async function loadOne(out, unavailable, path, scope, maxSourceBytes) {
     let st
     try {
-      st = await stat(path)
+      st = await statFile(path)
     } catch (err) {
       if (!isAbsent(err)) {
         warn(`memory file stat failed: ${path}: ${err.message}`)
@@ -145,7 +149,7 @@ export function createClaudeMemoryReader(deps = {}) {
     }
     let content
     try {
-      content = await readFile(path, 'utf8')
+      content = await readTextFile(path, 'utf8')
     } catch (err) {
       if (!isAbsent(err)) {
         warn(`memory file read failed: ${path}: ${err.message}`)
@@ -188,10 +192,10 @@ export function createClaudeMemoryReader(deps = {}) {
       for (;;) {
         if (fsRoot && !isAtOrBelow(current, fsRoot)) break
         chain1.push(current)
-        const marker = await gitMarker(current, warn)
+        const marker = await gitMarker(current, statFile)
         if (marker === 'file') {
           worktreeRoot = current
-          const gitdir = await readPointer(current, warn)
+          const gitdir = await readPointer(current, readTextFile, warn)
           if (gitdir) originRoot = originRootOf(gitdir)
           break
         }
@@ -214,9 +218,9 @@ export function createClaudeMemoryReader(deps = {}) {
           if (visited.has(cur)) break
           visited.add(cur)
           chain2.push(cur)
-          const marker = await gitMarker(cur, warn)
+          const marker = await gitMarker(cur, statFile)
           if (marker === 'file') {
-            const gitdir = await readPointer(cur, warn)
+            const gitdir = await readPointer(cur, readTextFile, warn)
             if (!gitdir) break
             hops += 1
             if (hops > MAX_POINTER_HOPS) break

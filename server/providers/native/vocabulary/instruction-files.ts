@@ -8,6 +8,14 @@ import { agentInstructionScopeKey } from './source.js'
 
 export type InstructionFileScope = 'user' | 'project' | 'local'
 
+/** True only for the confirmed-absence errno codes of a path probe
+ *  (ENOENT/ENOTDIR). Every other error — permission, I/O, provider failure —
+ *  means metadata is unavailable and must not be treated as absence. */
+export function isAbsentPathError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null | undefined)?.code
+  return code === 'ENOENT' || code === 'ENOTDIR'
+}
+
 /** Logical directory keys for the two fixed user-global instruction roots:
  *  `user-global` is the harness state dir (and the fallback for other
  *  user-scope sources such as the Claude memory plugin); `agents-global` is

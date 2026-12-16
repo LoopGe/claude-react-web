@@ -9802,6 +9802,105 @@ describe('per-turn memory + environment overlay', () => {
     }
   })
 
+  it('surfaces a root-marker read failure as the turn error and emits the baseline after recovery', async () => {
+    const dir = await tempDir('native-overlay-marker-error-')
+    await writeFile(join(dir, 'AGENTS.md'), 'ROOT-RULES', 'utf8')
+    let fail = true
+    const sentinel = Object.assign(new Error('root marker denied'), { code: 'EACCES' })
+    const baseMemory = createHostMemoryPort({
+      builtin: createMemoryReader({ fsRoot: dir }),
+      registry: new MemorySourceRegistry(),
+    })
+    const memory: NativeMemoryPort = {
+      read: (cwd) => baseMemory.read(cwd),
+      readInstructions: async (cwd, opts) => {
+        if (fail) throw sentinel
+        return baseMemory.readInstructions!(cwd, opts)
+      },
+    }
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, memory }) })
+    const requests: CapturedRequest[] = []
+    streamerOf(provider, [textTurn('one')], requests)
+    const session = provider.createSession({
+      id: 'overlay-marker-error',
+      cwd: dir,
+      canUseTool: async (_toolName: unknown, input: unknown) => ({ behavior: 'allow', updatedInput: input }),
+    })
+    const frames: Frame[] = []
+    void drain(session, frames)
+    try {
+      session.enqueueUserMessage(userMsg('first') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1))
+      const failed = frames.find((f) => f.type === 'result')!
+      expect(failed.is_error).toBe(true)
+      expect(failed.result).toContain('root marker denied')
+      expect(requests).toHaveLength(0)
+      expect(readFileSync(nativeSessionLogPath(dir, 'overlay-marker-error'), 'utf8'))
+        .not.toContain('agent-instructions')
+
+      fail = false
+      session.enqueueUserMessage(userMsg('second') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(2), { timeout: 15000 })
+      expect(instructionMessages(requests[0]!).join('\n')).toContain('ROOT-RULES')
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('surfaces a round-top instruction read failure after a tool touch and recovers next turn', async () => {
+    const dir = await tempDir('native-overlay-round-fail-')
+    const pkg = join(dir, 'pkg')
+    await mkdir(pkg, { recursive: true })
+    await writeFile(join(dir, 'AGENTS.md'), 'ROOT-RULES', 'utf8')
+    await writeFile(join(pkg, 'file.ts'), 'export const x = 1\n', 'utf8')
+    let calls = 0
+    const sentinel = Object.assign(new Error('round marker denied'), { code: 'EACCES' })
+    const baseMemory = createHostMemoryPort({
+      builtin: createMemoryReader({ fsRoot: dir }),
+      registry: new MemorySourceRegistry(),
+    })
+    const memory: NativeMemoryPort = {
+      read: (cwd) => baseMemory.read(cwd),
+      readInstructions: async (cwd, opts) => {
+        calls += 1
+        if (calls === 3) throw sentinel
+        return baseMemory.readInstructions!(cwd, opts)
+      },
+    }
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, memory }) })
+    const requests: CapturedRequest[] = []
+    const readTurn: CanonicalEvent[] = [
+      { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 } },
+      { kind: 'block_start', index: 0, block: { type: 'tool_use', id: 'tu-read', name: 'Read' } },
+      { kind: 'block_delta', index: 0, delta: { type: 'tool_input', json: JSON.stringify({ file_path: 'pkg/file.ts' }) } },
+      { kind: 'block_end', index: 0 },
+      { kind: 'message_end', stopReason: 'tool_use', usage: { output_tokens: 5 } },
+    ]
+    streamerOf(provider, [readTurn, textTurn('after')], requests)
+    const session = provider.createSession({
+      id: 'overlay-round-fail',
+      cwd: dir,
+      canUseTool: async (_toolName: unknown, input: unknown) => ({ behavior: 'allow', updatedInput: input }),
+    })
+    const frames: Frame[] = []
+    void drain(session, frames)
+    try {
+      session.enqueueUserMessage(userMsg('first') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1), { timeout: 15000 })
+      const failed = frames.find((f) => f.type === 'result')!
+      expect(failed.is_error).toBe(true)
+      expect(failed.result).toContain('round marker denied')
+      expect(requests).toHaveLength(1)
+
+      session.enqueueUserMessage(userMsg('second') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(2), { timeout: 15000 })
+      expect(frames.filter((f) => f.type === 'result')[1]!.is_error).toBeFalsy()
+      expect(requests).toHaveLength(2)
+    } finally {
+      await session.destroy()
+    }
+  })
+
   it('injects a nested AGENTS.md after a successful relative Read touches its directory', async () => {
     const dir = await tempDir('native-overlay-touch-')
     const pkg = join(dir, 'pkg')

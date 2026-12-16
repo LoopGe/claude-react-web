@@ -347,4 +347,80 @@ describe('service.activate', () => {
     const result = await registered[0].read({ cwd: root })
     expect(result.files.map((f) => f.content).slice(0, 2)).toEqual(['U', 'R'])
   })
+
+  it('rejects with the original error when a .git marker cannot be statted', async () => {
+    const base = tmp()
+    const configDir = join(base, 'config')
+    mkdirSync(configDir, { recursive: true })
+    const cwd = join(base, 'repo', 'sub')
+    mkdirSync(cwd, { recursive: true })
+    const eacces = Object.assign(new Error('denied'), { code: 'EACCES' })
+    const markerPath = join(base, 'repo', '.git')
+    const reader = createClaudeMemoryReader({
+      configDir,
+      fsRoot: base,
+      statFile: async (path) => {
+        if (path === markerPath) throw eacces
+        return { isFile: () => false, isDirectory: () => false, size: 0, mtimeMs: 0 }
+      },
+    })
+
+    await expect(reader.read(cwd)).rejects.toBe(eacces)
+  })
+
+  it('rejects with the original error when a .git pointer file cannot be read', async () => {
+    const base = tmp()
+    const configDir = join(base, 'config')
+    mkdirSync(configDir, { recursive: true })
+    const cwd = join(base, 'wt')
+    mkdirSync(cwd, { recursive: true })
+    const eio = Object.assign(new Error('io'), { code: 'EIO' })
+    const pointerPath = join(cwd, '.git')
+    const reader = createClaudeMemoryReader({
+      configDir,
+      fsRoot: base,
+      statFile: async (path) => ({
+        isFile: () => path === pointerPath,
+        isDirectory: () => false,
+        size: 0,
+        mtimeMs: 0,
+      }),
+      readFile: async (path) => {
+        if (path === pointerPath) throw eio
+        return ''
+      },
+    })
+
+    await expect(reader.read(cwd)).rejects.toBe(eio)
+  })
+
+  it('rejects with the original error when an origin worktree marker cannot be statted', async () => {
+    const base = tmp()
+    const configDir = join(base, 'config')
+    mkdirSync(configDir, { recursive: true })
+    const origin = join(base, 'origin')
+    const wt = join(base, 'wt')
+    const gitdir = join(origin, '.git', 'worktrees', 'wt')
+    mkdirSync(gitdir, { recursive: true })
+    mkdirSync(wt, { recursive: true })
+    const eio = Object.assign(new Error('io'), { code: 'EIO' })
+    const wtPointer = join(wt, '.git')
+    const originMarker = join(origin, '.git')
+    const reader = createClaudeMemoryReader({
+      configDir,
+      fsRoot: base,
+      statFile: async (path) => {
+        if (path === originMarker) throw eio
+        return {
+          isFile: () => path === wtPointer,
+          isDirectory: () => false,
+          size: 0,
+          mtimeMs: 0,
+        }
+      },
+      readFile: async (path) => (path === wtPointer ? `gitdir: ${gitdir}\n` : ''),
+    })
+
+    await expect(reader.read(wt)).rejects.toBe(eio)
+  })
 })

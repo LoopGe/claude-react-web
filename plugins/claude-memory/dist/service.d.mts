@@ -31,6 +31,13 @@ export function createClaudeMemoryReader(deps?: {
   configDir?: string
   fsRoot?: string
   warn?: (message: string) => void
+  statFile?: (path: string) => Promise<{
+    isFile(): boolean
+    isDirectory(): boolean
+    size: number
+    mtimeMs: number
+  }>
+  readFile?: (path: string, encoding: 'utf8') => Promise<string>
 }): ClaudeMemoryReader
 
 declare const service: {
