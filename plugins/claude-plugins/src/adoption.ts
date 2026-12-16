@@ -1,19 +1,30 @@
-// Claude CLI adoption plugin (server-side v2 service). It owns Claude JSONL
-// interpretation: scanning the declared Claude projects root, reading head/
-// tail windows for rows, and converting one file to neutral v3 events. The
-// host owns validation, publication, and the source-file stat fence.
+// Claude CLI adoption — server-side transcript importer for `claude-plugins`.
 //
-// The converter is a standalone copy of the CLI mapping contract; it must
-// never import host modules, so the plugin stays portable and can be replaced
-// or disabled without leaving Claude parsing in the core.
+// Owns Claude JSONL interpretation: scanning the declared Claude projects
+// root, reading head/tail windows for rows, and converting one file to neutral
+// v3 events. The host owns validation, publication, and the source-file stat
+// fence.
+//
+// This module must never import host modules, so the plugin stays portable and
+// the feature can be toggled off without leaving Claude parsing in the core.
+
+import type {
+  PluginTranscriptImporterHandler,
+  PluginTranscriptProposal,
+  TranscriptCandidate,
+  TranscriptFileInfo,
+  TranscriptIO,
+} from '../../../shared/transcript-importers.js'
+
+type Obj = Record<string, unknown>
 
 const MAX_IMPORT_SOURCE_BYTES = 64 * 1024 * 1024
 const SCAN_WINDOW_BYTES = 64 * 1024
 const MAX_FILES = 2000
 const MAX_DEPTH = 2
-const ROOT = 'claude.projects'
+const ROOT = 'claude.projects' as const
 
-const SKIP_LINE_TYPES = new Set([
+const SKIP_LINE_TYPES = new Set<string>([
   // Claude Code 2.1 bookkeeping records. They carry UI/session metadata, not
   // conversation content; refusing on one blocks the whole transcript.
   'file-history-snapshot', 'file-history-delta', 'queue-operation', 'summary', 'progress',
@@ -31,15 +42,15 @@ const SYNTHETIC_FRAME_PREFIX_RE =
 const INTERRUPT_PLACEHOLDER_RE = /^\s*\[Request interrupted by user[^\]]*\]\s*$/
 const PROMPT_PREVIEW_MAX_CHARS = 120
 
-function isObj(v) {
+function isObj(v: unknown): v is Obj {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
-function clone(value) {
+function clone<T>(value: T): T {
   return structuredClone(value)
 }
 
-function condense(text) {
+function condense(text: string): string {
   const joined = String(text).replace(/\s+/g, ' ').trim()
   if (!joined) return ''
   const chars = Array.from(joined)
@@ -48,7 +59,7 @@ function condense(text) {
     : joined
 }
 
-function isInterruptPlaceholder(content) {
+function isInterruptPlaceholder(content: unknown): boolean {
   if (typeof content === 'string') return INTERRUPT_PLACEHOLDER_RE.test(content)
   if (!Array.isArray(content)) return false
   let saw = false
@@ -60,16 +71,16 @@ function isInterruptPlaceholder(content) {
   return saw
 }
 
-function parseLastPrompt(tail) {
+function parseLastPrompt(tail: string): string | undefined {
   if (!tail.trim()) return undefined
-  let lastPrompt = null
-  let userHit = null
+  let lastPrompt: { index: number; text: string | undefined } | null = null
+  let userHit: { index: number; text: string } | null = null
   const lines = tail.split('\n')
   for (let i = lines.length - 1; i >= 0; i--) {
     if (lastPrompt && userHit) break
     const line = lines[i].trim()
     if (!line) continue
-    let obj
+    let obj: unknown
     try {
       obj = JSON.parse(line)
     } catch {
@@ -85,7 +96,8 @@ function parseLastPrompt(tail) {
     }
     if (userHit === null && obj.type === 'user' && obj.isMeta !== true
       && obj.isSidechain !== true && obj.isCompactSummary !== true) {
-      const content = obj.message?.content
+      const message = obj.message
+      const content = isObj(message) ? message.content : undefined
       if (typeof content === 'string') {
         if (!isInterruptPlaceholder(content) && !SYNTHETIC_FRAME_PREFIX_RE.test(content)) {
           const text = condense(content)
@@ -93,7 +105,7 @@ function parseLastPrompt(tail) {
         }
       } else if (Array.isArray(content) && !isInterruptPlaceholder(content)) {
         let hasToolResult = false
-        const texts = []
+        const texts: string[] = []
         for (const block of content) {
           if (!isObj(block)) continue
           if (block.type === 'tool_result') hasToolResult = true
@@ -110,12 +122,12 @@ function parseLastPrompt(tail) {
   return userHit?.text
 }
 
-function firstCwd(head) {
+function firstCwd(head: string): string | undefined {
   for (const raw of head.split('\n')) {
     const line = raw.trim()
     if (!line) continue
     try {
-      const obj = JSON.parse(line)
+      const obj: unknown = JSON.parse(line)
       if (isObj(obj) && typeof obj.cwd === 'string' && isAbsolutePath(obj.cwd)) return obj.cwd
     } catch {
       // A head window can end mid-line; ignore it and keep looking.
@@ -124,11 +136,11 @@ function firstCwd(head) {
   return undefined
 }
 
-function isAbsolutePath(p) {
+function isAbsolutePath(p: string): boolean {
   return p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p)
 }
 
-function isImageRefBlock(block) {
+function isImageRefBlock(block: unknown): boolean {
   if (!isObj(block) || block.type !== 'image' || !isObj(block.attachment)) return false
   const ref = block.attachment
   return typeof ref.id === 'string' && IMAGE_REF_ID.test(ref.id)
@@ -138,7 +150,10 @@ function isImageRefBlock(block) {
     && typeof ref.height === 'number' && Number.isInteger(ref.height) && ref.height > 0
 }
 
-function mapBlock(b) {
+type MappedBlock = { type: string } & Obj
+type BlockResult = MappedBlock | { error: string }
+
+function mapBlock(b: unknown): BlockResult {
   if (!isObj(b)) return { error: 'content block is not an object' }
   switch (b.type) {
     case 'text':
@@ -172,9 +187,19 @@ function mapBlock(b) {
   }
 }
 
-function mapUsage(u) {
+function mapUsage(u: unknown): {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+} | undefined {
   if (!isObj(u)) return undefined
-  const usage = {
+  const usage: {
+    inputTokens: number
+    outputTokens: number
+    cacheReadTokens?: number
+    cacheWriteTokens?: number
+  } = {
     inputTokens: typeof u.input_tokens === 'number' ? u.input_tokens : 0,
     outputTokens: typeof u.output_tokens === 'number' ? u.output_tokens : 0,
   }
@@ -183,22 +208,31 @@ function mapUsage(u) {
   return usage
 }
 
-function contextSnapshot(cwd) {
+function contextSnapshot(cwd: string): string {
   return `<system-reminder>Working directory: ${cwd}\nCurrent time: ${new Date().toISOString()}</system-reminder>`
 }
 
-function refuse(reason, index) {
+function refuse(reason: string, index: number): PluginTranscriptProposal {
   return { ok: false, reason, index }
 }
 
-async function convertLines(lines, facts) {
-  const events = []
+async function convertLines(lines: unknown[], facts: { cwd: string }): Promise<PluginTranscriptProposal> {
+  const events: unknown[] = []
   let seq = 0
-  let pendingBoundary
-  let pendingAssistant
-  let lastSpawnerId
+  let pendingBoundary: { uuid: string; time: number } | undefined
+  let pendingAssistant: {
+    identity: string
+    lastLineUuid: string
+    time: number
+    parent: string | null
+    model: string
+    blocks: MappedBlock[]
+    usage: ReturnType<typeof mapUsage>
+    stopReason: string | undefined
+  } | undefined
+  let lastSpawnerId: string | undefined
 
-  const push = (event) => {
+  const push = (event: Obj) => {
     events.push({ ...event, seq: seq++ })
   }
   const flushAssistant = () => {
@@ -221,18 +255,18 @@ async function convertLines(lines, facts) {
       },
     })
   }
-  const lineTime = (line, index) => {
+  const lineTime = (line: Obj, index: number): number | { error: string } => {
     const t = typeof line.timestamp === 'string' ? Date.parse(line.timestamp) : NaN
     return Number.isFinite(t) ? t : { error: `line ${index} has no valid timestamp` }
   }
-  const parentOf = (line) => {
+  const parentOf = (line: Obj): string | null => {
     if (typeof line.parent_tool_use_id === 'string') return line.parent_tool_use_id
     if (line.isSidechain === true) return lastSpawnerId ?? 'sidechain:unknown'
     return null
   }
 
   for (let i = 0; i < lines.length; i++) {
-    if (i > 0 && i % 500 === 0) await new Promise((resolve) => setImmediate(resolve))
+    if (i > 0 && i % 500 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
     const raw = lines[i]
     if (!isObj(raw)) return refuse(`line ${i} is not an object`, i)
     const line = raw
@@ -262,13 +296,15 @@ async function convertLines(lines, facts) {
       if (pendingBoundary) return refuse(`compact boundary before assistant line ${i} has no summary`, i)
       if (!Array.isArray(content)) return refuse(`assistant line ${i} content is not an array`, i)
       const identity = typeof message.id === 'string' ? message.id : uuid
-      const blocks = []
+      const blocks: MappedBlock[] = []
       for (const b of content) {
         const mapped = mapBlock(b)
         if ('error' in mapped) return refuse(`assistant line ${i}: ${mapped.error}`, i)
-        if (mapped.type === 'text' && mapped.text.length === 0) continue
+        if (mapped.type === 'text' && typeof mapped.text === 'string' && mapped.text.length === 0) continue
         blocks.push(mapped)
-        if (mapped.type === 'tool-call' && parent === null && SIDECHAIN_SPAWNERS.has(mapped.name)) {
+        if (mapped.type === 'tool-call' && parent === null
+          && typeof mapped.name === 'string' && SIDECHAIN_SPAWNERS.has(mapped.name)
+          && typeof mapped.id === 'string') {
           lastSpawnerId = mapped.id
         }
       }
@@ -317,9 +353,9 @@ async function convertLines(lines, facts) {
       return refuse(`user line ${i} content is neither string nor array`, i)
     }
     if (typeof content === 'string' && content.length === 0) continue
-    const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content
-    const userBlocks = []
-    const resultEvents = []
+    const blocks: unknown[] = typeof content === 'string' ? [{ type: 'text', text: content }] : content
+    const userBlocks: MappedBlock[] = []
+    const resultEvents: Obj[] = []
     for (const b of blocks) {
       if (isObj(b) && b.type === 'tool_result') {
         if (typeof b.tool_use_id !== 'string') return refuse(`user line ${i}: tool_result without tool_use_id`, i)
@@ -327,8 +363,8 @@ async function convertLines(lines, facts) {
         if (rc !== undefined && rc !== null && typeof rc !== 'string' && !Array.isArray(rc)) {
           return refuse(`user line ${i}: tool_result content is neither string nor array`, i)
         }
-        const rRaw = typeof rc === 'string' ? [{ type: 'text', text: rc }] : Array.isArray(rc) ? rc : []
-        const rBlocks = []
+        const rRaw: unknown[] = typeof rc === 'string' ? [{ type: 'text', text: rc }] : Array.isArray(rc) ? rc : []
+        const rBlocks: MappedBlock[] = []
         for (const rb of rRaw) {
           const mapped = mapBlock(rb)
           if ('error' in mapped) return refuse(`user line ${i} tool_result: ${mapped.error}`, i)
@@ -351,7 +387,7 @@ async function convertLines(lines, facts) {
       }
       const mapped = mapBlock(b)
       if ('error' in mapped) return refuse(`user line ${i}: ${mapped.error}`, i)
-      if (mapped.type === 'text' && mapped.text.length === 0) continue
+      if (mapped.type === 'text' && typeof mapped.text === 'string' && mapped.text.length === 0) continue
       userBlocks.push(mapped)
     }
     for (const event of resultEvents) push(event)
@@ -367,7 +403,11 @@ async function convertLines(lines, facts) {
   return { ok: true, events }
 }
 
-async function candidateFor(file, io, withPreview) {
+async function candidateFor(
+  file: TranscriptFileInfo,
+  io: TranscriptIO,
+  withPreview: boolean,
+): Promise<TranscriptCandidate | undefined> {
   const parts = file.relPath.split('/')
   if (parts.length !== 2) return undefined
   const fileName = parts[1]
@@ -377,7 +417,7 @@ async function candidateFor(file, io, withPreview) {
   const head = await io.read(file, { maxBytes: SCAN_WINDOW_BYTES, from: 'start' })
   const cwd = firstCwd(head)
   if (!cwd) return undefined
-  let preview
+  let preview: string | undefined
   if (withPreview) {
     const tail = await io.read(file, { maxBytes: SCAN_WINDOW_BYTES, from: 'end' })
     preview = parseLastPrompt(tail)
@@ -393,10 +433,10 @@ async function candidateFor(file, io, withPreview) {
   }
 }
 
-const handler = {
+const handler: PluginTranscriptImporterHandler = {
   async scan(io) {
     const files = await io.walk(ROOT, { maxDepth: MAX_DEPTH, maxFiles: MAX_FILES })
-    const best = new Map()
+    const best = new Map<string, TranscriptCandidate>()
     for (const file of files) {
       try {
         const candidate = await candidateFor(file, io, true)
@@ -412,7 +452,7 @@ const handler = {
 
   async lookup(sourceId, io) {
     const files = await io.walk(ROOT, { maxDepth: MAX_DEPTH, maxFiles: MAX_FILES })
-    let best
+    let best: TranscriptCandidate | undefined
     for (const file of files) {
       if (file.relPath.split('/')[1] !== `${sourceId}.jsonl`) continue
       try {
@@ -426,19 +466,19 @@ const handler = {
   },
 
   async convert(candidate, io) {
-    let raw
+    let raw: string
     try {
       raw = await io.read(candidate, { maxBytes: MAX_IMPORT_SOURCE_BYTES })
     } catch (err) {
-      const code = err && typeof err === 'object' && 'code' in err ? err.code : undefined
-      return refuse(`cannot read CLI transcript${code ? ` (${code})` : ''}`, 0)
+      const code = err && typeof err === 'object' && 'code' in err ? (err as { code?: unknown }).code : undefined
+      return refuse(`cannot read CLI transcript${code ? ` (${String(code)})` : ''}`, 0)
     }
-    let lines
+    let lines: unknown[]
     try {
       const rawLines = raw.split('\n').filter((line) => line.trim().length > 0)
       lines = []
       for (let i = 0; i < rawLines.length; i++) {
-        if (i > 0 && i % 500 === 0) await new Promise((resolve) => setImmediate(resolve))
+        if (i > 0 && i % 500 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
         lines.push(JSON.parse(rawLines[i]))
       }
     } catch (err) {
@@ -448,8 +488,4 @@ const handler = {
   },
 }
 
-export default {
-  activate(ctx) {
-    ctx.transcripts.register('claude-cli', handler)
-  },
-}
+export { handler as claudeCliTranscriptHandler }

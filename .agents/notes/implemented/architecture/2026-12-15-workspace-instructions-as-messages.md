@@ -71,7 +71,7 @@ resolution, per-file 1 MiB cap and behavior sections.
    `readInstructions(cwd, { activeDirs? })` forwards those active directories
    to the built-in reader's `readDirs` (`AGENTS.md` + `AGENTS.local.md`) and to
    plugin memory sources through the optional `MemorySourceReadParams.dirs`
-   (`plugins/claude-memory` probes its CLAUDE.md candidates in them), so nested
+   (`plugins/claude-plugins` probes its CLAUDE.md candidates in them), so nested
    directories are read from disk, not only reordered.
 5. **Touches discover nested scopes.** Successful first-party
    `Read`/`Write`/`Edit` results report their path (`LoopDeps.onToolTouch`);
@@ -122,8 +122,8 @@ resolution, per-file 1 MiB cap and behavior sections.
    compatibility follows the same identity); `maxBytes: 0` disables loading
    while existing visible instructions stay in history. Candidate lists filter
    and order conventional candidates without taking ownership from sources:
-   removed conventional names are filtered out, the bundled `claude-memory`
-   plugin receives `candidates` + `maxSourceBytes` through
+   removed conventional names are filtered out, the bundled `claude-plugins`
+   plugin's memory source receives `candidates` + `maxSourceBytes` through
    `MemorySourceReadParams` and skips unlisted/over-cap probes (the built-in
    reader reads the same live config through its own getter), and custom names
    contributed by other memory-source plugins remain allowed
@@ -136,7 +136,7 @@ resolution, per-file 1 MiB cap and behavior sections.
     `~/.agents/AGENTS.md` (logical dir `agents-global`, the shared root used
     by `agents-user` skills) before the project chain; each root contributes
     the fixed `AGENTS.md` only (no user-level local overlay). User-scope files
-    from every source — both built-in roots plus `claude-memory`'s
+    from every source — both built-in roots plus `claude-plugins`'s
     `~/.claude/CLAUDE.md` — share one candidate/dedupe/rollback group
     (`user-global`, precedence state dir → `~/.agents` → plugin user file)
     while keeping distinct persisted scope keys (`user-global\0AGENTS.md`,
@@ -160,7 +160,7 @@ resolution, per-file 1 MiB cap and behavior sections.
     Covers the composer's configured `projectRootMarkers` walk
     (`server/instructions/compose.ts`) and the built-in reader's `.git` marker
     / worktree-pointer reads (`server/providers/native-host-memory.ts`); the
-    bundled `claude-memory` plugin applies the same rule, where the
+    bundled `claude-plugins` plugin's memory source applies the same rule, where the
     memory-source contract turns the throw into `unavailableSources` + warning
     + last-good rollback instead of failing the whole read. Instruction
     candidate files keep their separate `unavailable` policy; a malformed
@@ -198,7 +198,7 @@ a unit (DSH group-rollback semantics).
 
 **Let the built-in reader own the configured candidate list (DSH-style).**
 Rejected: the built-in reader reading `CLAUDE.md` would keep the Claude chain
-alive when the bundled `claude-memory` plugin is disabled, breaking the
+alive when the bundled `claude-plugins` plugin's memory switch is off, breaking the
 plugin-boundary decision. Candidate lists therefore filter and order source
 contributions, and sources receive the list to skip probes.
 

@@ -28,8 +28,6 @@ export const BUNDLED_PLUGIN_IDS = new Set([
   'system-stats.claude-react-web',
   'quota-monitor.claude-react-web',
   'git-tools.claude-react-web',
-  'claude-adoption.claude-react-web',
-  'claude-memory.claude-react-web',
   'claude-plugins.claude-react-web',
 ])
 

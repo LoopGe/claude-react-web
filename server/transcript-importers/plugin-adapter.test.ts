@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import service from '../../plugins/claude-adoption/dist/service.mjs'
+import { claudeCliTranscriptHandler } from '../../plugins/claude-plugins/src/adoption.js'
 import { createPluginTranscriptAdapter } from './plugin-adapter.js'
 import { TranscriptImporterRegistry } from './registry.js'
 
@@ -14,19 +14,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
-
-function handlerFromPlugin(): any {
-  let handler: any
-  service.activate({
-    transcripts: {
-      register(_id: string, value: unknown) {
-        handler = value
-        return { dispose() {} }
-      },
-    },
-  })
-  return handler
-}
 
 async function fixture(cwd: string, text = 'hello'): Promise<string> {
   const dir = join(root, 'projects', 'project-alpha')
@@ -45,10 +32,10 @@ async function adapter(cwd: string) {
     id: 'claude-cli',
     title: 'Claude CLI',
     format: 'claude-cli',
-    pluginId: 'claude-adoption.claude-react-web',
+    pluginId: 'claude-plugins.claude-react-web',
     roots: ['claude.projects'],
     adoptOnResume: true,
-    handler: handlerFromPlugin(),
+    handler: claudeCliTranscriptHandler,
     rootPaths: { 'claude.projects': join(root, 'projects') },
     isWindows: process.platform === 'win32',
   })
@@ -109,7 +96,7 @@ describe('plugin transcript adapter + registry', () => {
     await mkdir(projects, { recursive: true })
     const a = createPluginTranscriptAdapter({
       id: 'claude-cli', title: 'Claude CLI', format: 'claude-cli',
-      pluginId: 'claude-adoption.claude-react-web',
+      pluginId: 'claude-plugins.claude-react-web',
       roots: ['claude.projects'], adoptOnResume: false,
       rootPaths: { 'claude.projects': projects },
       handler: {

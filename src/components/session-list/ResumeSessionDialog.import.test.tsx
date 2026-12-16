@@ -9,7 +9,7 @@ vi.mock('../../utils/capped-height-measure', () => ({ measureCappedContentHeight
 
 const IMPORTABLE: ImportableTranscript[] = [
   {
-    importerId: 'claude-adoption.claude-react-web.claude-cli',
+    importerId: 'claude-plugins.claude-react-web.claude-cli',
     importerTitle: 'Claude Code',
     format: 'claude-cli',
     ref: 'ref-1',
@@ -197,7 +197,7 @@ describe('ResumeSessionDialog — importable plugin rows', () => {
         return {
           sessions: IMPORTABLE,
           diagnostics: [
-            { importerId: 'claude-adoption.claude-react-web.claude-cli', message: 'root unavailable' },
+            { importerId: 'claude-plugins.claude-react-web.claude-cli', message: 'root unavailable' },
           ],
         } as never
       }

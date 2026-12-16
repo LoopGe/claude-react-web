@@ -14,7 +14,7 @@ import { rmRf } from './__test-utils__/index.js'
 import { SUBSCRIBER_QUEUE_CAP } from './async-subscription.js'
 import { encodeCwd, subagentTranscriptPath } from './subagent-watcher.js'
 import { hasNativeSessionLog } from './providers/native/session-log/log.js'
-import service from '../plugins/claude-adoption/dist/service.mjs'
+import { claudeCliTranscriptHandler } from '../plugins/claude-plugins/src/adoption.js'
 import { createPluginTranscriptAdapter } from './transcript-importers/plugin-adapter.js'
 import type { TaskOutputStore } from './task-output-store.js'
 import type { AgentProvider, ProviderCapabilities, ProviderSessionHandle } from './providers/types.js'
@@ -714,23 +714,14 @@ describe('SessionManager', () => {
       message: { role: 'user', content: text }, parent_tool_use_id: null,
     })
     function registerClaudeAdoption(sm: SessionManager): void {
-      let handler: unknown
-      service.activate({
-        transcripts: {
-          register(_id: string, value: unknown) {
-            handler = value
-            return { dispose() {} }
-          },
-        },
-      })
       sm.getTranscriptImporterRegistry().register(createPluginTranscriptAdapter({
         id: 'claude-cli',
         title: 'Claude CLI',
         format: 'claude-cli',
-        pluginId: 'claude-adoption.claude-react-web',
+        pluginId: 'claude-plugins.claude-react-web',
         roots: ['claude.projects'],
         adoptOnResume: true,
-        handler: handler as never,
+        handler: claudeCliTranscriptHandler,
         rootPaths: sm.getTranscriptRootPaths(),
         isWindows: process.platform === 'win32',
       }))

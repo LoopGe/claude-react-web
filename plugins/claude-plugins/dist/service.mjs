@@ -1,13 +1,673 @@
+// src/adoption.ts
+var MAX_IMPORT_SOURCE_BYTES = 64 * 1024 * 1024;
+var SCAN_WINDOW_BYTES = 64 * 1024;
+var MAX_FILES = 2e3;
+var MAX_DEPTH = 2;
+var ROOT = "claude.projects";
+var SKIP_LINE_TYPES = /* @__PURE__ */ new Set([
+  // Claude Code 2.1 bookkeeping records. They carry UI/session metadata, not
+  // conversation content; refusing on one blocks the whole transcript.
+  "file-history-snapshot",
+  "file-history-delta",
+  "queue-operation",
+  "summary",
+  "progress",
+  "last-prompt",
+  "attachment",
+  "ai-title",
+  "custom-title",
+  "agent-name",
+  "tool_use_summary",
+  "tool_progress",
+  "atis-latch",
+  "bridge-session",
+  "frame-link",
+  "cost-state",
+  "mode",
+  "permission-mode",
+  "pr-link",
+  "isolation-latch",
+  "relocated",
+  "launched",
+  "started",
+  "result",
+  "api-request",
+  "api-request-blob",
+  "api-request-shape",
+  "worktree-state",
+  "tools-used"
+]);
+var SIDECHAIN_SPAWNERS = /* @__PURE__ */ new Set(["Agent", "Task", "Explore"]);
+var IMAGE_MEDIA_TYPES = /* @__PURE__ */ new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+var IMAGE_REF_ID = /^sha256:[a-f0-9]{64}$/;
+var SYNTHETIC_FRAME_PREFIX_RE = /^\s*<(command-name|command-message|command-args|bash-input|bash-stdout|bash-stderr|local-command-stdout|local-command-stderr)>/;
+var INTERRUPT_PLACEHOLDER_RE = /^\s*\[Request interrupted by user[^\]]*\]\s*$/;
+var PROMPT_PREVIEW_MAX_CHARS = 120;
+function isObj(v) {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function clone(value) {
+  return structuredClone(value);
+}
+function condense(text) {
+  const joined = String(text).replace(/\s+/g, " ").trim();
+  if (!joined) return "";
+  const chars = Array.from(joined);
+  return chars.length > PROMPT_PREVIEW_MAX_CHARS ? `${chars.slice(0, PROMPT_PREVIEW_MAX_CHARS).join("")}\u2026` : joined;
+}
+function isInterruptPlaceholder(content) {
+  if (typeof content === "string") return INTERRUPT_PLACEHOLDER_RE.test(content);
+  if (!Array.isArray(content)) return false;
+  let saw = false;
+  for (const block of content) {
+    if (!isObj(block) || block.type !== "text" || typeof block.text !== "string") return false;
+    if (!INTERRUPT_PLACEHOLDER_RE.test(block.text)) return false;
+    saw = true;
+  }
+  return saw;
+}
+function parseLastPrompt(tail) {
+  if (!tail.trim()) return void 0;
+  let lastPrompt = null;
+  let userHit = null;
+  const lines = tail.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (lastPrompt && userHit) break;
+    const line = lines[i].trim();
+    if (!line) continue;
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!isObj(obj)) continue;
+    if (obj.type === "last-prompt" && lastPrompt === null) {
+      lastPrompt = {
+        index: i,
+        text: typeof obj.lastPrompt === "string" ? condense(obj.lastPrompt) || void 0 : void 0
+      };
+      continue;
+    }
+    if (userHit === null && obj.type === "user" && obj.isMeta !== true && obj.isSidechain !== true && obj.isCompactSummary !== true) {
+      const message2 = obj.message;
+      const content = isObj(message2) ? message2.content : void 0;
+      if (typeof content === "string") {
+        if (!isInterruptPlaceholder(content) && !SYNTHETIC_FRAME_PREFIX_RE.test(content)) {
+          const text = condense(content);
+          if (text) userHit = { index: i, text };
+        }
+      } else if (Array.isArray(content) && !isInterruptPlaceholder(content)) {
+        let hasToolResult = false;
+        const texts = [];
+        for (const block of content) {
+          if (!isObj(block)) continue;
+          if (block.type === "tool_result") hasToolResult = true;
+          else if (block.type === "text" && typeof block.text === "string") texts.push(block.text);
+        }
+        if (!hasToolResult) {
+          const text = condense(texts.join(" "));
+          if (text && !SYNTHETIC_FRAME_PREFIX_RE.test(text)) userHit = { index: i, text };
+        }
+      }
+    }
+  }
+  if (lastPrompt && (!userHit || lastPrompt.index > userHit.index)) return lastPrompt.text;
+  return userHit?.text;
+}
+function firstCwd(head) {
+  for (const raw of head.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    try {
+      const obj = JSON.parse(line);
+      if (isObj(obj) && typeof obj.cwd === "string" && isAbsolutePath(obj.cwd)) return obj.cwd;
+    } catch {
+    }
+  }
+  return void 0;
+}
+function isAbsolutePath(p) {
+  return p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p);
+}
+function isImageRefBlock(block) {
+  if (!isObj(block) || block.type !== "image" || !isObj(block.attachment)) return false;
+  const ref = block.attachment;
+  return typeof ref.id === "string" && IMAGE_REF_ID.test(ref.id) && typeof ref.mediaType === "string" && IMAGE_MEDIA_TYPES.has(ref.mediaType) && typeof ref.bytes === "number" && Number.isFinite(ref.bytes) && ref.bytes >= 0 && typeof ref.width === "number" && Number.isInteger(ref.width) && ref.width > 0 && typeof ref.height === "number" && Number.isInteger(ref.height) && ref.height > 0;
+}
+function mapBlock(b) {
+  if (!isObj(b)) return { error: "content block is not an object" };
+  switch (b.type) {
+    case "text":
+      return typeof b.text === "string" ? { type: "text", text: b.text } : { error: "text block has no string text" };
+    case "thinking":
+      if (typeof b.thinking !== "string") return { error: "thinking block has no string thinking" };
+      return {
+        type: "reasoning",
+        text: b.thinking,
+        ...typeof b.signature === "string" ? { signature: b.signature } : {}
+      };
+    case "redacted_thinking":
+      if (typeof b.data !== "string") return { error: "redacted_thinking block has no string data" };
+      return { type: "reasoning", text: "", redacted: true, data: b.data };
+    case "tool_use":
+      if (typeof b.id !== "string" || typeof b.name !== "string") return { error: "tool_use block missing id/name" };
+      if (!isObj(b.input)) return { error: `tool_use ${b.name} has no object input` };
+      return { type: "tool-call", id: b.id, name: b.name, arguments: JSON.stringify(b.input) };
+    case "image": {
+      if (isObj(b.attachment)) {
+        const block = { type: "image", attachment: b.attachment };
+        return isImageRefBlock(block) ? block : { error: "image attachment ref is malformed" };
+      }
+      if (isObj(b.source) && b.source.type === "base64" && typeof b.source.data === "string" && typeof b.source.media_type === "string" && IMAGE_MEDIA_TYPES.has(b.source.media_type)) {
+        return { type: "image", source: { type: "base64", data: b.source.data, media_type: b.source.media_type } };
+      }
+      return { error: "image block has neither a valid ref nor a supported base64 source" };
+    }
+    default:
+      return { error: `unknown content block type ${String(b.type)}` };
+  }
+}
+function mapUsage(u) {
+  if (!isObj(u)) return void 0;
+  const usage = {
+    inputTokens: typeof u.input_tokens === "number" ? u.input_tokens : 0,
+    outputTokens: typeof u.output_tokens === "number" ? u.output_tokens : 0
+  };
+  if (typeof u.cache_read_input_tokens === "number") usage.cacheReadTokens = u.cache_read_input_tokens;
+  if (typeof u.cache_creation_input_tokens === "number") usage.cacheWriteTokens = u.cache_creation_input_tokens;
+  return usage;
+}
+function contextSnapshot(cwd) {
+  return `<system-reminder>Working directory: ${cwd}
+Current time: ${(/* @__PURE__ */ new Date()).toISOString()}</system-reminder>`;
+}
+function refuse(reason, index) {
+  return { ok: false, reason, index };
+}
+async function convertLines(lines, facts) {
+  const events = [];
+  let seq = 0;
+  let pendingBoundary;
+  let pendingAssistant;
+  let lastSpawnerId;
+  const push = (event) => {
+    events.push({ ...event, seq: seq++ });
+  };
+  const flushAssistant = () => {
+    if (!pendingAssistant) return;
+    const p = pendingAssistant;
+    pendingAssistant = void 0;
+    if (p.blocks.length === 0) return;
+    push({
+      type: "assistant/message",
+      time: p.time,
+      parentToolUseId: p.parent,
+      data: {
+        message: {
+          role: "assistant",
+          id: p.lastLineUuid,
+          content: p.blocks,
+          source: { kind: "model", provider: "claude", model: p.model }
+        },
+        stream: [],
+        ...p.usage ? { usage: p.usage } : {},
+        ...p.stopReason ? { rawStopReason: p.stopReason } : {}
+      }
+    });
+  };
+  const lineTime = (line, index) => {
+    const t = typeof line.timestamp === "string" ? Date.parse(line.timestamp) : NaN;
+    return Number.isFinite(t) ? t : { error: `line ${index} has no valid timestamp` };
+  };
+  const parentOf = (line) => {
+    if (typeof line.parent_tool_use_id === "string") return line.parent_tool_use_id;
+    if (line.isSidechain === true) return lastSpawnerId ?? "sidechain:unknown";
+    return null;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    if (i > 0 && i % 500 === 0) await new Promise((resolve6) => setImmediate(resolve6));
+    const raw = lines[i];
+    if (!isObj(raw)) return refuse(`line ${i} is not an object`, i);
+    const line = raw;
+    const type = line.type;
+    if (typeof type !== "string") return refuse(`line ${i} has no type`, i);
+    if (SKIP_LINE_TYPES.has(type) || type.startsWith("artifact-")) continue;
+    if (type === "system") {
+      if (line.subtype === "compact_boundary") {
+        flushAssistant();
+        const time2 = lineTime(line, i);
+        if (typeof time2 !== "number") return refuse(time2.error, i);
+        pendingBoundary = { uuid: typeof line.uuid === "string" ? line.uuid : `compact-${i}`, time: time2 };
+      }
+      continue;
+    }
+    if (type !== "user" && type !== "assistant") return refuse(`unknown line type ${type}`, i);
+    const time = lineTime(line, i);
+    if (typeof time !== "number") return refuse(time.error, i);
+    const uuid = typeof line.uuid === "string" ? line.uuid : void 0;
+    if (!uuid) return refuse(`line ${i} (${type}) has no uuid`, i);
+    const message2 = line.message;
+    if (!isObj(message2)) return refuse(`line ${i} (${type}) has no message object`, i);
+    const parent = parentOf(line);
+    const content = message2.content;
+    if (type === "assistant") {
+      if (pendingBoundary) return refuse(`compact boundary before assistant line ${i} has no summary`, i);
+      if (!Array.isArray(content)) return refuse(`assistant line ${i} content is not an array`, i);
+      const identity = typeof message2.id === "string" ? message2.id : uuid;
+      const blocks2 = [];
+      for (const b of content) {
+        const mapped = mapBlock(b);
+        if ("error" in mapped) return refuse(`assistant line ${i}: ${mapped.error}`, i);
+        if (mapped.type === "text" && typeof mapped.text === "string" && mapped.text.length === 0) continue;
+        blocks2.push(mapped);
+        if (mapped.type === "tool-call" && parent === null && typeof mapped.name === "string" && SIDECHAIN_SPAWNERS.has(mapped.name) && typeof mapped.id === "string") {
+          lastSpawnerId = mapped.id;
+        }
+      }
+      const usage = mapUsage(message2.usage);
+      const stopReason = typeof message2.stop_reason === "string" ? message2.stop_reason : void 0;
+      if (pendingAssistant && pendingAssistant.identity === identity && pendingAssistant.parent === parent) {
+        pendingAssistant.blocks.push(...blocks2);
+        pendingAssistant.usage ??= usage;
+        if (stopReason) pendingAssistant.stopReason = stopReason;
+        pendingAssistant.lastLineUuid = uuid;
+      } else {
+        flushAssistant();
+        pendingAssistant = {
+          identity,
+          lastLineUuid: uuid,
+          time,
+          parent,
+          model: typeof message2.model === "string" ? message2.model : "unknown",
+          blocks: blocks2,
+          usage,
+          stopReason
+        };
+      }
+      continue;
+    }
+    flushAssistant();
+    const isSummary = line.isCompactSummary === true;
+    if (isSummary) {
+      const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((b) => isObj(b) && b.type === "text" && typeof b.text === "string" ? b.text : "").join("") : "";
+      const boundary = pendingBoundary;
+      pendingBoundary = void 0;
+      push({
+        type: "session/compact",
+        time: boundary?.time ?? time,
+        parentToolUseId: parent,
+        data: {
+          text,
+          context: contextSnapshot(facts.cwd),
+          uuid: boundary?.uuid ?? uuid,
+          timestamp: new Date(boundary?.time ?? time).toISOString()
+        }
+      });
+      continue;
+    }
+    if (pendingBoundary) return refuse(`compact boundary before user line ${i} has no summary`, i);
+    if (line.isMeta === true) continue;
+    if (!Array.isArray(content) && typeof content !== "string") {
+      return refuse(`user line ${i} content is neither string nor array`, i);
+    }
+    if (typeof content === "string" && content.length === 0) continue;
+    const blocks = typeof content === "string" ? [{ type: "text", text: content }] : content;
+    const userBlocks = [];
+    const resultEvents = [];
+    for (const b of blocks) {
+      if (isObj(b) && b.type === "tool_result") {
+        if (typeof b.tool_use_id !== "string") return refuse(`user line ${i}: tool_result without tool_use_id`, i);
+        const rc = b.content;
+        if (rc !== void 0 && rc !== null && typeof rc !== "string" && !Array.isArray(rc)) {
+          return refuse(`user line ${i}: tool_result content is neither string nor array`, i);
+        }
+        const rRaw = typeof rc === "string" ? [{ type: "text", text: rc }] : Array.isArray(rc) ? rc : [];
+        const rBlocks = [];
+        for (const rb of rRaw) {
+          const mapped2 = mapBlock(rb);
+          if ("error" in mapped2) return refuse(`user line ${i} tool_result: ${mapped2.error}`, i);
+          rBlocks.push(mapped2);
+        }
+        resultEvents.push({
+          type: "tool/result",
+          time,
+          parentToolUseId: parent,
+          data: {
+            message: clone({
+              role: "tool",
+              id: `${uuid}:${b.tool_use_id}`,
+              toolCallId: b.tool_use_id,
+              content: rBlocks,
+              source: { kind: "tool", callId: b.tool_use_id },
+              ...b.is_error === true ? { isError: true } : {}
+            })
+          }
+        });
+        continue;
+      }
+      const mapped = mapBlock(b);
+      if ("error" in mapped) return refuse(`user line ${i}: ${mapped.error}`, i);
+      if (mapped.type === "text" && typeof mapped.text === "string" && mapped.text.length === 0) continue;
+      userBlocks.push(mapped);
+    }
+    for (const event of resultEvents) push(event);
+    if (userBlocks.length > 0) {
+      push({
+        type: "user/message",
+        time,
+        parentToolUseId: parent,
+        data: clone({ role: "user", id: uuid, content: userBlocks, source: { kind: "user" } })
+      });
+    }
+  }
+  flushAssistant();
+  if (pendingBoundary) return refuse("transcript ends with an unpaired compact boundary", lines.length - 1);
+  return { ok: true, events };
+}
+async function candidateFor(file, io, withPreview) {
+  const parts = file.relPath.split("/");
+  if (parts.length !== 2) return void 0;
+  const fileName = parts[1];
+  if (!fileName.endsWith(".jsonl")) return void 0;
+  const sourceId = fileName.slice(0, -".jsonl".length);
+  if (!/^[A-Za-z0-9_-]+$/.test(sourceId)) return void 0;
+  const head = await io.read(file, { maxBytes: SCAN_WINDOW_BYTES, from: "start" });
+  const cwd = firstCwd(head);
+  if (!cwd) return void 0;
+  let preview;
+  if (withPreview) {
+    const tail = await io.read(file, { maxBytes: SCAN_WINDOW_BYTES, from: "end" });
+    preview = parseLastPrompt(tail);
+  }
+  return {
+    ref: file.ref,
+    sourceId,
+    cwd,
+    updatedAt: file.mtimeMs,
+    ...preview === void 0 ? {} : { preview },
+    bytes: file.bytes,
+    mtimeMs: file.mtimeMs
+  };
+}
+var handler = {
+  async scan(io) {
+    const files = await io.walk(ROOT, { maxDepth: MAX_DEPTH, maxFiles: MAX_FILES });
+    const best = /* @__PURE__ */ new Map();
+    for (const file of files) {
+      try {
+        const candidate = await candidateFor(file, io, true);
+        if (!candidate) continue;
+        const prev = best.get(candidate.sourceId);
+        if (!prev || candidate.mtimeMs > prev.mtimeMs) best.set(candidate.sourceId, candidate);
+      } catch {
+      }
+    }
+    return Array.from(best.values());
+  },
+  async lookup(sourceId, io) {
+    const files = await io.walk(ROOT, { maxDepth: MAX_DEPTH, maxFiles: MAX_FILES });
+    let best;
+    for (const file of files) {
+      if (file.relPath.split("/")[1] !== `${sourceId}.jsonl`) continue;
+      try {
+        const candidate = await candidateFor(file, io, false);
+        if (candidate && (!best || candidate.mtimeMs > best.mtimeMs)) best = candidate;
+      } catch {
+      }
+    }
+    return best;
+  },
+  async convert(candidate, io) {
+    let raw;
+    try {
+      raw = await io.read(candidate, { maxBytes: MAX_IMPORT_SOURCE_BYTES });
+    } catch (err2) {
+      const code = err2 && typeof err2 === "object" && "code" in err2 ? err2.code : void 0;
+      return refuse(`cannot read CLI transcript${code ? ` (${String(code)})` : ""}`, 0);
+    }
+    let lines;
+    try {
+      const rawLines = raw.split("\n").filter((line) => line.trim().length > 0);
+      lines = [];
+      for (let i = 0; i < rawLines.length; i++) {
+        if (i > 0 && i % 500 === 0) await new Promise((resolve6) => setImmediate(resolve6));
+        lines.push(JSON.parse(rawLines[i]));
+      }
+    } catch (err2) {
+      return refuse(`malformed CLI transcript JSON (${err2 instanceof Error ? err2.message : String(err2)})`, 0);
+    }
+    return convertLines(lines, { cwd: candidate.cwd });
+  }
+};
+
+// src/memory.ts
+import { readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+
+// ../../shared/project-slug.ts
+var SLUG_MAX_LENGTH = 200;
+function projectSlug(cwd) {
+  const base = cwd.replace(/[/\\]+$/, "").replace(/[^a-zA-Z0-9]/g, "-");
+  if (base.length <= SLUG_MAX_LENGTH) return base;
+  let h = 0;
+  for (let i = 0; i < cwd.length; i++) {
+    h = (h << 5) - h + cwd.charCodeAt(i) | 0;
+  }
+  return `${base.slice(0, SLUG_MAX_LENGTH)}-${Math.abs(h).toString(36)}`;
+}
+
+// src/memory.ts
+var MAX_FILE_BYTES = 1048576;
+var PROJECT_CANDIDATES = ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"];
+var MAX_POINTER_HOPS = 8;
+function claudeConfigDir(env = process.env, home = homedir()) {
+  const override = env.CLAUDE_CONFIG_DIR;
+  const raw = override !== void 0 && override.trim() !== "" ? resolve(override) : join(home, ".claude");
+  return raw.normalize("NFC");
+}
+function isAbsent(err2) {
+  const code = err2?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+function isAtOrBelow(dir, base) {
+  return dir === base || dir.startsWith(base.endsWith(sep) ? base : base + sep);
+}
+async function gitMarker(dir, statFile) {
+  const path = join(dir, ".git");
+  let st;
+  try {
+    st = await statFile(path);
+  } catch (err2) {
+    if (!isAbsent(err2)) throw err2;
+    return null;
+  }
+  if (st.isFile()) return "file";
+  if (st.isDirectory()) return "dir";
+  return null;
+}
+async function readPointer(dir, readTextFile, warn) {
+  const path = join(dir, ".git");
+  let text;
+  try {
+    text = await readTextFile(path, "utf8");
+  } catch (err2) {
+    if (!isAbsent(err2)) throw err2;
+    return null;
+  }
+  const m = /^gitdir:\s*(.+)$/m.exec(text);
+  if (!m) {
+    warn(`malformed worktree pointer (no gitdir: line): ${path}`);
+    return null;
+  }
+  return resolve(dir, m[1].trim());
+}
+function originRootOf(gitdir) {
+  let root = gitdir;
+  if (basename(dirname(root)) === "worktrees") root = dirname(dirname(root));
+  if (basename(root) === ".git") root = dirname(root);
+  return root;
+}
+function createClaudeMemoryReader(deps = {}) {
+  const warn = deps.warn ?? (() => {
+  });
+  const statFile = deps.statFile ?? ((path) => stat(path));
+  const readTextFile = deps.readFile ?? ((path, encoding) => readFile(path, encoding));
+  const cache = /* @__PURE__ */ new Map();
+  async function loadOne(out, unavailable, path, scope, maxSourceBytes) {
+    let st;
+    try {
+      st = await statFile(path);
+    } catch (err2) {
+      if (!isAbsent(err2)) {
+        warn(`memory file stat failed: ${path}: ${err2.message}`);
+        unavailable.push({ path, scope });
+        return "unavailable";
+      }
+      return "absent";
+    }
+    if (!st.isFile()) return "absent";
+    if (st.size > maxSourceBytes) {
+      warn(`memory file over ${maxSourceBytes}-byte cap, skipped: ${path} (${st.size} bytes)`);
+      unavailable.push({ path, scope });
+      return "unavailable";
+    }
+    const hit = cache.get(path);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+      out.push({ path, scope, content: hit.content });
+      return "loaded";
+    }
+    let content;
+    try {
+      content = await readTextFile(path, "utf8");
+    } catch (err2) {
+      if (!isAbsent(err2)) {
+        warn(`memory file read failed: ${path}: ${err2.message}`);
+        unavailable.push({ path, scope });
+        return "unavailable";
+      }
+      return "absent";
+    }
+    cache.set(path, { mtimeMs: st.mtimeMs, size: st.size, content });
+    out.push({ path, scope, content });
+    return "loaded";
+  }
+  return {
+    async read(cwd, extraDirs = [], options = {}) {
+      const out = [];
+      const unavailable = [];
+      const configDir = deps.configDir ?? claudeConfigDir();
+      const fsRoot = deps.fsRoot ? resolve(deps.fsRoot) : null;
+      const maxSourceBytes = typeof options.maxSourceBytes === "number" && Number.isFinite(options.maxSourceBytes) && options.maxSourceBytes > 0 ? options.maxSourceBytes : MAX_FILE_BYTES;
+      const projectCandidates = Array.isArray(options.candidates) ? [...new Set(options.candidates)].filter((candidate) => PROJECT_CANDIDATES.includes(candidate)) : PROJECT_CANDIDATES;
+      await loadOne(out, unavailable, join(configDir, "CLAUDE.md"), "user", maxSourceBytes);
+      const chain1 = [];
+      let current = resolve(cwd);
+      let worktreeRoot = null;
+      let repoRoot = null;
+      let originRoot = null;
+      for (; ; ) {
+        if (fsRoot && !isAtOrBelow(current, fsRoot)) break;
+        chain1.push(current);
+        const marker = await gitMarker(current, statFile);
+        if (marker === "file") {
+          worktreeRoot = current;
+          const gitdir = await readPointer(current, readTextFile, warn);
+          if (gitdir) originRoot = originRootOf(gitdir);
+          break;
+        }
+        if (marker === "dir") repoRoot = current;
+        const up = dirname(current);
+        if (up === current) break;
+        current = up;
+      }
+      const chain2 = [];
+      if (worktreeRoot && originRoot) {
+        const visited = /* @__PURE__ */ new Set([worktreeRoot]);
+        let cur = originRoot;
+        let hops = 0;
+        for (; ; ) {
+          if (fsRoot && !isAtOrBelow(cur, fsRoot)) break;
+          if (visited.has(cur)) break;
+          visited.add(cur);
+          chain2.push(cur);
+          const marker = await gitMarker(cur, statFile);
+          if (marker === "file") {
+            const gitdir = await readPointer(cur, readTextFile, warn);
+            if (!gitdir) break;
+            hops += 1;
+            if (hops > MAX_POINTER_HOPS) break;
+            cur = originRootOf(gitdir);
+            continue;
+          }
+          const up = dirname(cur);
+          if (up === cur) break;
+          cur = up;
+        }
+      }
+      const seen = /* @__PURE__ */ new Map();
+      async function collect2(dirs, base) {
+        for (const dir of dirs) {
+          for (const candidate of projectCandidates) {
+            const path = join(dir, candidate);
+            const scope = candidate === "CLAUDE.local.md" ? "local" : "project";
+            const key = base && isAtOrBelow(dir, base) ? relative(base, path) : path;
+            const prior = seen.get(key);
+            if (prior === "loaded") continue;
+            if (prior === "unavailable") {
+              if (!unavailable.some((entry) => entry.path === path && entry.scope === scope)) {
+                unavailable.push({ path, scope });
+              }
+              continue;
+            }
+            const status = await loadOne(out, unavailable, path, scope, maxSourceBytes);
+            if (status !== "absent") seen.set(key, status);
+          }
+        }
+      }
+      await collect2([...chain1].reverse(), worktreeRoot ?? repoRoot);
+      await collect2(chain2, originRoot);
+      for (const dir of extraDirs ?? []) {
+        await collect2([resolve(dir)], worktreeRoot ?? repoRoot);
+      }
+      return {
+        files: out,
+        isGitRepo: worktreeRoot !== null || repoRoot !== null,
+        ...unavailable.length > 0 ? { unavailable } : {}
+      };
+    }
+  };
+}
+function claudeProjectMemoryDir(cwd) {
+  return join(claudeConfigDir(), "projects", projectSlug(cwd), "memory");
+}
+function registerClaudeMemory(ctx2) {
+  const reader = createClaudeMemoryReader({ warn: (message2) => ctx2.log.warn(message2) });
+  const sourceLease = ctx2.memory.register("claude-md", {
+    read: ({ cwd, dirs, candidates, maxSourceBytes }) => reader.read(cwd, dirs, { candidates, maxSourceBytes })
+  });
+  const storeLease = ctx2.memoryStores.register("claude", {
+    resolve: (cwd) => claudeProjectMemoryDir(cwd)
+  });
+  return {
+    dispose() {
+      sourceLease.dispose();
+      storeLease.dispose();
+    }
+  };
+}
+
 // src/store.ts
 import { promises as fs3, existsSync as existsSync2 } from "node:fs";
 import { rm } from "node:fs/promises";
-import { resolve as resolvePath2, join as join4 } from "node:path";
+import { resolve as resolvePath2, join as join5 } from "node:path";
 import { createHash as createHash2 } from "node:crypto";
 
 // ../../server/json-file-store.ts
 import { promises as fs } from "node:fs";
-import { join as join2, resolve as resolvePath } from "node:path";
-import { homedir } from "node:os";
+import { join as join3, resolve as resolvePath } from "node:path";
+import { homedir as homedir2 } from "node:os";
 import { randomBytes } from "node:crypto";
 
 // ../../server/log.ts
@@ -174,7 +834,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { hostname } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename as basename2, dirname as dirname2, join as join2, resolve as resolve2 } from "node:path";
 var log = createLogger("file-lease");
 var GATE_VERSION = 1;
 var GATE_GRACE_MS = 5e3;
@@ -197,15 +857,15 @@ function isFresh(mtimeMs, now) {
   return now - mtimeMs < GATE_GRACE_MS;
 }
 function canonicalPath(requested) {
-  const directory = dirname(requested);
+  const directory = dirname2(requested);
   mkdirSync2(directory, { recursive: true, mode: 448 });
   let canonicalDir;
   try {
     canonicalDir = realpathSync.native(directory);
   } catch {
-    canonicalDir = resolve(directory);
+    canonicalDir = resolve2(directory);
   }
-  return join(canonicalDir, basename(requested));
+  return join2(canonicalDir, basename2(requested));
 }
 function leaseKey(lockPath) {
   return process.platform === "win32" ? lockPath.toLowerCase() : lockPath;
@@ -690,8 +1350,8 @@ var JsonFileStore = class {
    *  before the read-only poll sees them; this queue preserves that diff. */
   adoptedRemote = { created: [], updated: [], removed: [] };
   constructor(opts, fileName, defaultDirName = DEFAULT_DIR_NAME, label) {
-    this.dir = resolvePath(opts.stateDir ?? join2(homedir(), defaultDirName));
-    this.file = join2(this.dir, fileName);
+    this.dir = resolvePath(opts.stateDir ?? join3(homedir2(), defaultDirName));
+    this.file = join3(this.dir, fileName);
     this.label = label ?? fileName;
     this.storeLog = createLogger(this.label);
   }
@@ -860,7 +1520,7 @@ var JsonFileStore = class {
         );
       } catch (err2) {
         if (!(err2 instanceof StoreFileLockedError)) throw err2;
-        await new Promise((resolve5) => setTimeout(resolve5, 10));
+        await new Promise((resolve6) => setTimeout(resolve6, 10));
         continue;
       }
       try {
@@ -1115,7 +1775,7 @@ async function renameWithRetry(src, dest, attempts = 5) {
 // src/parser.ts
 import { promises as fs2 } from "node:fs";
 import { existsSync } from "node:fs";
-import { isAbsolute, join as join3, normalize, resolve as resolve2, sep } from "node:path";
+import { isAbsolute, join as join4, normalize, resolve as resolve3, sep as sep2 } from "node:path";
 var MANIFEST_REL_PATH = ".claude-plugin/marketplace.json";
 var PLUGIN_MANIFEST_REL_PATH = ".claude-plugin/plugin.json";
 var PLUGIN_NAME_RE = /^[a-zA-Z0-9._-]+$/;
@@ -1143,13 +1803,13 @@ function isValidParsedSource(source) {
 function validateRelativePath(p) {
   if (typeof p !== "string" || !p) return null;
   if (isAbsolute(p)) return null;
-  const normalised = normalize(p).split(sep).join("/");
+  const normalised = normalize(p).split(sep2).join("/");
   if (normalised.startsWith("/") || normalised.startsWith("../")) return null;
   if (normalised.split("/").some((seg) => seg === "..")) return null;
   return normalised;
 }
 async function parseMarketplace(repoRoot) {
-  const manifestPath = join3(repoRoot, MANIFEST_REL_PATH);
+  const manifestPath = join4(repoRoot, MANIFEST_REL_PATH);
   let raw;
   try {
     raw = await fs2.readFile(manifestPath, "utf8");
@@ -1290,7 +1950,7 @@ async function parseMarketplace(repoRoot) {
         relDir = validated;
       }
     }
-    const absDir = resolve2(repoRoot, relDir);
+    const absDir = resolve3(repoRoot, relDir);
     if (!existsSync(absDir)) {
       warnings.push({
         kind: "plugin-dir-not-found",
@@ -1310,7 +1970,7 @@ async function parseMarketplace(repoRoot) {
   };
 }
 async function parseSinglePlugin(repoRoot) {
-  const manifestPath = join3(repoRoot, PLUGIN_MANIFEST_REL_PATH);
+  const manifestPath = join4(repoRoot, PLUGIN_MANIFEST_REL_PATH);
   let raw;
   try {
     raw = await fs2.readFile(manifestPath, "utf8");
@@ -1365,10 +2025,10 @@ async function parseSinglePlugin(repoRoot) {
   };
 }
 async function parseRepoManifest(repoRoot) {
-  if (existsSync(join3(repoRoot, MANIFEST_REL_PATH))) {
+  if (existsSync(join4(repoRoot, MANIFEST_REL_PATH))) {
     return parseMarketplace(repoRoot);
   }
-  if (existsSync(join3(repoRoot, PLUGIN_MANIFEST_REL_PATH))) {
+  if (existsSync(join4(repoRoot, PLUGIN_MANIFEST_REL_PATH))) {
     return parseSinglePlugin(repoRoot);
   }
   throw new Error(
@@ -1416,15 +2076,15 @@ var MpStore = class _MpStore extends JsonFileStore {
   externalCacheDir;
   constructor(opts = {}) {
     super(opts, "marketplaces.json", DEFAULT_DIR_NAME, "mp-store");
-    this.cacheDir = join4(this.dir, "marketplace-cache");
-    this.externalCacheDir = join4(this.dir, "external-cache");
+    this.cacheDir = join5(this.dir, "marketplace-cache");
+    this.externalCacheDir = join5(this.dir, "external-cache");
   }
   /** Deterministic on-disk dir for an external repo pinned at `sha`. Same
    *  (url, sha) → same dir, so multiple git-subdir plugins from one repo
    *  clone it once. */
   externalCloneDir(url, sha) {
     const hash = createHash2("sha256").update(`${url}\0${sha}`).digest("hex").slice(0, 16);
-    return join4(this.externalCacheDir, hash);
+    return join5(this.externalCacheDir, hash);
   }
   getKey(entry) {
     return entry.id;
@@ -1580,7 +2240,7 @@ var MpStore = class _MpStore extends JsonFileStore {
    *  so the cache dir is created on first write — we mkdir defensively
    *  before the clone in the route layer). */
   cloneDirFor(id) {
-    return join4(this.cacheDir, id);
+    return join5(this.cacheDir, id);
   }
   /** Remove every marketplace, all enabled-plugin flags, and the clone cache dirs. */
   async clearAll() {
@@ -1765,7 +2425,7 @@ var MpStore = class _MpStore extends JsonFileStore {
     try {
       const entries2 = await fs3.readdir(this.externalCacheDir);
       for (const name of entries2) {
-        const full = join4(this.externalCacheDir, name);
+        const full = join5(this.externalCacheDir, name);
         if (!referenced.has(full)) {
           await rm(full, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {
           });
@@ -1870,8 +2530,8 @@ var MpStore = class _MpStore extends JsonFileStore {
   async reparseCachedManifests(entries2) {
     let changed = false;
     for (const entry of entries2) {
-      const hasMarketplace = existsSync2(join4(entry.cloneDir, MANIFEST_REL_PATH));
-      const hasPlugin = existsSync2(join4(entry.cloneDir, PLUGIN_MANIFEST_REL_PATH));
+      const hasMarketplace = existsSync2(join5(entry.cloneDir, MANIFEST_REL_PATH));
+      const hasPlugin = existsSync2(join5(entry.cloneDir, PLUGIN_MANIFEST_REL_PATH));
       if (!hasMarketplace && !hasPlugin) continue;
       try {
         const { manifest } = await parseRepoManifest(entry.cloneDir);
@@ -1941,11 +2601,11 @@ function sameEnabledMap(a, b) {
 
 // src/source.ts
 import { promises as fs6 } from "node:fs";
-import { join as join7 } from "node:path";
+import { join as join8 } from "node:path";
 
 // src/contributions.ts
 import { promises as fs4 } from "node:fs";
-import { basename as basename2, isAbsolute as isAbsolute2, join as join5, relative, resolve as resolve3, sep as sep2 } from "node:path";
+import { basename as basename3, isAbsolute as isAbsolute2, join as join6, relative as relative2, resolve as resolve4, sep as sep3 } from "node:path";
 
 // ../../shared/skills.ts
 var MAX_SKILL_BYTES = 1024 * 1024;
@@ -2418,10 +3078,10 @@ function coerceStoredAgentDefinition(raw) {
 
 // src/contributions.ts
 var log4 = createLogger("claude-plugin-contributions");
-var MANIFEST_FILE = join5(".claude-plugin", "plugin.json");
+var MANIFEST_FILE = join6(".claude-plugin", "plugin.json");
 var COMMANDS_DIR = "commands";
 var AGENTS_DIR = "agents";
-var HOOKS_FILE = join5("hooks", "hooks.json");
+var HOOKS_FILE = join6("hooks", "hooks.json");
 var MCP_FILE = ".mcp.json";
 var SKILL_FILE = "SKILL.md";
 var MAX_SCAN_DEPTH = 8;
@@ -2469,7 +3129,7 @@ function optionalString2(value) {
 async function readPluginManifest(dir, errors) {
   let raw;
   try {
-    raw = await fs4.readFile(join5(dir, MANIFEST_FILE), "utf8");
+    raw = await fs4.readFile(join6(dir, MANIFEST_FILE), "utf8");
   } catch (err2) {
     if (err2.code === "ENOENT") return void 0;
     throw err2;
@@ -2514,9 +3174,9 @@ async function readPluginManifest(dir, errors) {
   };
 }
 function lexicalTarget(dir, raw, kind, errors) {
-  const target = resolve3(dir, raw);
-  const rel = relative(dir, target);
-  if (rel === ".." || rel.startsWith(`..${sep2}`) || isAbsolute2(rel)) {
+  const target = resolve4(dir, raw);
+  const rel = relative2(dir, target);
+  if (rel === ".." || rel.startsWith(`..${sep3}`) || isAbsolute2(rel)) {
     report(errors, "traversal", `${kind} entry escapes the plugin dir, skipping: ${raw}`);
     return null;
   }
@@ -2531,8 +3191,8 @@ async function realInside(pluginReal, target, kind, errors) {
     report(errors, kind, `${target}: ${message(err2)}`);
     return null;
   }
-  const rel = relative(pluginReal, real);
-  if (rel === ".." || rel.startsWith(`..${sep2}`) || isAbsolute2(rel)) {
+  const rel = relative2(pluginReal, real);
+  if (rel === ".." || rel.startsWith(`..${sep3}`) || isAbsolute2(rel)) {
     report(errors, "traversal", `${kind} target resolves outside the plugin dir, skipping: ${target}`);
     return null;
   }
@@ -2583,20 +3243,20 @@ async function walkMarkdown(root, pluginReal, kind, errors, stopAtSkillDir) {
         }
         return;
       }
-      const full = join5(dir, name);
+      const full = join6(dir, name);
       const real = await realInside(pluginReal, full, kind, errors);
       if (!real) continue;
-      let stat;
+      let stat2;
       try {
-        stat = await fs4.stat(real);
+        stat2 = await fs4.stat(real);
       } catch (err2) {
         report(errors, kind, `${full}: ${message(err2)}`);
         continue;
       }
-      if (stat.isFile()) {
+      if (stat2.isFile()) {
         if (!name.endsWith(".md") || stopAtSkillDir && name === SKILL_FILE) continue;
-        out.push({ file: real, name: [...segments, sanitizeName(basename2(name, ".md"))].join(":") });
-      } else if (stat.isDirectory()) {
+        out.push({ file: real, name: [...segments, sanitizeName(basename3(name, ".md"))].join(":") });
+      } else if (stat2.isDirectory()) {
         if (depth + 1 > MAX_SCAN_DEPTH) {
           report(errors, kind, `${full}: depth cap ${MAX_SCAN_DEPTH} reached, subtree omitted`);
           continue;
@@ -2613,15 +3273,15 @@ async function manifestMarkdownFiles(raw, dir, pluginReal, kind, errors, stopAtS
   if (!target) return [];
   const real = await realInside(pluginReal, target, kind, errors);
   if (!real) return [];
-  let stat;
+  let stat2;
   try {
-    stat = await fs4.stat(real);
+    stat2 = await fs4.stat(real);
   } catch (err2) {
     report(errors, kind, `${real}: ${message(err2)}`);
     return [];
   }
-  if (stat.isDirectory()) return walkMarkdown(real, pluginReal, kind, errors, stopAtSkillDir);
-  return [{ file: real, name: sanitizeName(basename2(real, ".md")) }];
+  if (stat2.isDirectory()) return walkMarkdown(real, pluginReal, kind, errors, stopAtSkillDir);
+  return [{ file: real, name: sanitizeName(basename3(real, ".md")) }];
 }
 function parseCommandDocument(content) {
   const normalized = content.replace(/^\uFEFF/, "");
@@ -2641,12 +3301,12 @@ function parseCommandDocument(content) {
 async function readCommandFile(file, name, overrides, errors) {
   let content;
   try {
-    const stat = await fs4.stat(file);
-    if (!stat.isFile()) {
+    const stat2 = await fs4.stat(file);
+    if (!stat2.isFile()) {
       report(errors, "commands", `${file}: not a regular file`);
       return null;
     }
-    if (stat.size > MAX_SKILL_BYTES) {
+    if (stat2.size > MAX_SKILL_BYTES) {
       report(errors, "commands", `${file}: over ${MAX_SKILL_BYTES} bytes, omitting`);
       return null;
     }
@@ -2688,7 +3348,7 @@ async function scanCommands(dir, pluginReal, manifest, errors) {
       files.push(...await manifestMarkdownFiles(raw, dir, pluginReal, "commands", errors, true));
     }
   } else {
-    files.push(...await walkMarkdown(join5(dir, COMMANDS_DIR), pluginReal, "commands", errors, true));
+    files.push(...await walkMarkdown(join6(dir, COMMANDS_DIR), pluginReal, "commands", errors, true));
   }
   for (const { file, name } of files) {
     const cmd = await readCommandFile(file, name, {}, errors);
@@ -2787,16 +3447,16 @@ async function readAgentFile(file, name, errors) {
   let content;
   let mtimeMs;
   try {
-    const stat = await fs4.stat(file);
-    if (!stat.isFile()) {
+    const stat2 = await fs4.stat(file);
+    if (!stat2.isFile()) {
       report(errors, "agents", `${file}: not a regular file`);
       return null;
     }
-    if (stat.size > MAX_SKILL_BYTES) {
+    if (stat2.size > MAX_SKILL_BYTES) {
       report(errors, "agents", `${file}: over ${MAX_SKILL_BYTES} bytes, omitting`);
       return null;
     }
-    mtimeMs = stat.mtimeMs;
+    mtimeMs = stat2.mtimeMs;
     content = await fs4.readFile(file, "utf8");
   } catch (err2) {
     report(errors, "agents", `${file}: ${message(err2)}`);
@@ -2825,7 +3485,7 @@ async function scanAgents(dir, pluginReal, manifest, errors) {
       files.push(...await manifestMarkdownFiles(raw, dir, pluginReal, "agents", errors, false));
     }
   } else {
-    files.push(...await walkMarkdown(join5(dir, AGENTS_DIR), pluginReal, "agents", errors, false));
+    files.push(...await walkMarkdown(join6(dir, AGENTS_DIR), pluginReal, "agents", errors, false));
   }
   const out = [];
   const claim = nameClaimer("agents", errors);
@@ -2868,7 +3528,7 @@ async function applyHooksDocument(file, declared, pluginReal, errors, target, se
 async function scanHooks(dir, pluginReal, manifest, errors) {
   const hooks = {};
   const seen = /* @__PURE__ */ new Set();
-  await applyHooksDocument(join5(dir, HOOKS_FILE), false, pluginReal, errors, hooks, seen);
+  await applyHooksDocument(join6(dir, HOOKS_FILE), false, pluginReal, errors, hooks, seen);
   for (const addition of manifest?.hooks ?? []) {
     if ("inline" in addition) {
       const value = validateHooks(addition.inline, `${dir}: manifest hooks`, errors);
@@ -2893,7 +3553,7 @@ function mergeMcpServers(target, raw, source, dir, errors) {
 }
 async function scanMcpServers(dir, pluginReal, manifest, errors) {
   const servers = /* @__PURE__ */ Object.create(null);
-  const base = await realInside(pluginReal, join5(dir, MCP_FILE), "mcp", errors);
+  const base = await realInside(pluginReal, join6(dir, MCP_FILE), "mcp", errors);
   const baseDoc = base ? await readJsonDocument(base, "mcp", false, errors) : null;
   if (baseDoc) mergeMcpServers(servers, baseDoc.mcpServers, MCP_FILE, dir, errors);
   for (const addition of manifest?.mcpServers ?? []) {
@@ -2930,7 +3590,7 @@ async function scanClaudePlugin(entry) {
   try {
     manifest = await readPluginManifest(dir, errors);
   } catch (err2) {
-    report(errors, "manifest", `${join5(dir, MANIFEST_FILE)}: ${message(err2)}`);
+    report(errors, "manifest", `${join6(dir, MANIFEST_FILE)}: ${message(err2)}`);
   }
   const name = manifest?.name ?? entry.name;
   const commands = await collect("commands", [], errors, () => scanCommands(dir, pluginReal, manifest, errors));
@@ -2965,7 +3625,7 @@ async function listClaudePluginContributions(source, enabledPlugins) {
 
 // src/skills.ts
 import { promises as fs5, realpathSync as realpathSync2 } from "node:fs";
-import { basename as basename3, dirname as dirname2, isAbsolute as isAbsolute3, join as join6, relative as relative2, resolve as resolve4, sep as sep3 } from "node:path";
+import { basename as basename4, dirname as dirname3, isAbsolute as isAbsolute3, join as join7, relative as relative3, resolve as resolve5, sep as sep4 } from "node:path";
 var log5 = createLogger("claude-plugin-skills");
 var SKILL_FILE2 = "SKILL.md";
 var DEFAULT_SKILLS_DIR = "skills";
@@ -2976,12 +3636,12 @@ function sanitizeSkillName(name) {
 function singleDirSkillName(prefix, frontmatterName, dir) {
   const trimmed = frontmatterName?.trim() ?? "";
   const stripped = trimmed.startsWith(`${prefix}:`) ? trimmed.slice(prefix.length + 1) : trimmed;
-  return sanitizeSkillName(stripped || basename3(dir));
+  return sanitizeSkillName(stripped || basename4(dir));
 }
 async function readPluginManifest2(dir) {
   let raw;
   try {
-    raw = await fs5.readFile(join6(dir, ".claude-plugin", "plugin.json"), "utf8");
+    raw = await fs5.readFile(join7(dir, ".claude-plugin", "plugin.json"), "utf8");
   } catch (err2) {
     if (err2.code === "ENOENT") return void 0;
     throw err2;
@@ -3019,17 +3679,17 @@ async function isDirectory(path) {
   }
 }
 async function readPluginSkill(file, pluginDir, prefix, seen, deriveName) {
-  let stat;
+  let stat2;
   try {
-    stat = await fs5.stat(file);
+    stat2 = await fs5.stat(file);
   } catch (err2) {
     if (err2.code !== "ENOENT") {
       log5.warn(`plugin skill stat failed ${file}: ${err2.message ?? err2}`);
     }
     return null;
   }
-  if (!stat.isFile()) return null;
-  if (stat.size > MAX_SKILL_BYTES) {
+  if (!stat2.isFile()) return null;
+  if (stat2.size > MAX_SKILL_BYTES) {
     log5.warn(`plugin skill over ${MAX_SKILL_BYTES} bytes, omitting: ${file}`);
     return null;
   }
@@ -3054,18 +3714,18 @@ async function readPluginSkill(file, pluginDir, prefix, seen, deriveName) {
   seen.add(key);
   const parsed = parseSkillFrontmatter(content);
   const errors = parsed.errors.filter((e) => e !== FRONTMATTER_NAME_ERROR);
-  const skillName = deriveName(parsed.name, dirname2(file));
+  const skillName = deriveName(parsed.name, dirname3(file));
   return {
     scope: "plugin",
     name: `${prefix}:${skillName}`,
     description: parsed.description ?? "",
     path: file,
-    relativePath: relative2(pluginDir, file),
+    relativePath: relative3(pluginDir, file),
     readOnly: true,
     valid: errors.length === 0,
     errors,
-    updatedAt: stat.mtimeMs,
-    size: stat.size,
+    updatedAt: stat2.mtimeMs,
+    size: stat2.size,
     plugin: prefix,
     ...parsed.disableModelInvocation !== void 0 ? { disableModelInvocation: parsed.disableModelInvocation } : {},
     ...parsed.userInvocable !== void 0 ? { userInvocable: parsed.userInvocable } : {},
@@ -3084,18 +3744,18 @@ async function scanSkillsRoot(root, pluginDir, prefix, seen) {
   const out = [];
   for (const entry of dirs) {
     const record = await readPluginSkill(
-      join6(root, entry.name, SKILL_FILE2),
+      join7(root, entry.name, SKILL_FILE2),
       pluginDir,
       prefix,
       seen,
-      (_frontmatterName, dir) => sanitizeSkillName(basename3(dir))
+      (_frontmatterName, dir) => sanitizeSkillName(basename4(dir))
     );
     if (record) out.push(record);
   }
   return out;
 }
 async function scanManifestEntry(target, pluginDir, prefix, seen) {
-  const direct = join6(target, SKILL_FILE2);
+  const direct = join7(target, SKILL_FILE2);
   if (await isFile(direct)) {
     const record = await readPluginSkill(direct, pluginDir, prefix, seen, (fmName, dir) => singleDirSkillName(prefix, fmName, dir));
     return record ? [record] : [];
@@ -3107,17 +3767,17 @@ async function scanPlugin(entry, seen) {
   const manifest = await readPluginManifest2(dir);
   const prefix = manifest?.name ?? entry.name;
   const isRoot = dir === entry.cloneDir;
-  const defaultRoot = resolve4(dir, DEFAULT_SKILLS_DIR);
+  const defaultRoot = resolve5(dir, DEFAULT_SKILLS_DIR);
   const resolvedEntries = [];
   for (const raw of manifest?.skillEntries ?? []) {
-    const target = resolve4(dir, raw);
-    const rel = relative2(dir, target);
-    if (rel === ".." || rel.startsWith(`..${sep3}`) || isAbsolute3(rel)) {
+    const target = resolve5(dir, raw);
+    const rel = relative3(dir, target);
+    if (rel === ".." || rel.startsWith(`..${sep4}`) || isAbsolute3(rel)) {
       log5.warn(`plugin ${prefix}: manifest skills entry escapes the plugin dir, skipping: ${raw}`);
       continue;
     }
     if (target === defaultRoot) continue;
-    if (isRoot && target === resolve4(dir)) continue;
+    if (isRoot && target === resolve5(dir)) continue;
     resolvedEntries.push(target);
   }
   const out = [];
@@ -3128,9 +3788,9 @@ async function scanPlugin(entry, seen) {
   for (const target of resolvedEntries) {
     out.push(...await scanManifestEntry(target, dir, prefix, seen));
   }
-  if (!isRoot && !defaultExists && !manifest?.skillsDeclared && await isFile(join6(dir, SKILL_FILE2))) {
+  if (!isRoot && !defaultExists && !manifest?.skillsDeclared && await isFile(join7(dir, SKILL_FILE2))) {
     const record = await readPluginSkill(
-      join6(dir, SKILL_FILE2),
+      join7(dir, SKILL_FILE2),
       dir,
       prefix,
       seen,
@@ -3165,7 +3825,7 @@ async function mcpServerNames(dir) {
   if (hit !== void 0 && now - hit.at < MCP_NAMES_CACHE_TTL_MS) return hit.names;
   let names = [];
   try {
-    const raw = await fs6.readFile(join7(dir, ".mcp.json"), "utf8");
+    const raw = await fs6.readFile(join8(dir, ".mcp.json"), "utf8");
     const parsed = JSON.parse(raw);
     const servers = parsed?.mcpServers;
     if (servers !== null && typeof servers === "object" && !Array.isArray(servers)) {
@@ -3220,7 +3880,7 @@ function createClaudeMarketplaceSource(store2, entry, pluginId) {
 // src/ops.ts
 import { mkdir as mkdir2, rm as rm2 } from "node:fs/promises";
 import { existsSync as existsSync3 } from "node:fs";
-import { dirname as dirname4, join as join9 } from "node:path";
+import { dirname as dirname5, join as join10 } from "node:path";
 
 // ../../server/git-clone.ts
 import { execFile as execFile2 } from "node:child_process";
@@ -3412,20 +4072,20 @@ async function gitLsRemoteHead(url, ref) {
 
 // src/locks.ts
 import { mkdir } from "node:fs/promises";
-import { dirname as dirname3, join as join8 } from "node:path";
+import { dirname as dirname4, join as join9 } from "node:path";
 var WAIT_MS = 12e4;
 var RETRY_MS = 25;
 var localQueues = /* @__PURE__ */ new Map();
 function marketplaceOpsLockPath(stateDir) {
-  return join8(stateDir, "marketplace-locks", "ops.lock");
+  return join9(stateDir, "marketplace-locks", "ops.lock");
 }
 async function withMarketplaceOpsLock(stateDir, operation) {
   const lockPath = marketplaceOpsLockPath(stateDir);
-  await mkdir(dirname3(lockPath), { recursive: true });
+  await mkdir(dirname4(lockPath), { recursive: true });
   const previous = localQueues.get(lockPath) ?? Promise.resolve();
   let releaseLocal;
-  const gate = new Promise((resolve5) => {
-    releaseLocal = resolve5;
+  const gate = new Promise((resolve6) => {
+    releaseLocal = resolve6;
   });
   localQueues.set(lockPath, previous.then(() => gate));
   await previous;
@@ -3441,7 +4101,7 @@ async function withMarketplaceOpsLock(stateDir, operation) {
         break;
       } catch (err2) {
         if (Date.now() >= deadline) throw err2;
-        await new Promise((resolve5) => setTimeout(resolve5, RETRY_MS));
+        await new Promise((resolve6) => setTimeout(resolve6, RETRY_MS));
       }
     }
     return await operation();
@@ -3551,7 +4211,7 @@ async function removeMarketplace(store2, id) {
 async function ensureExternalCloneInternal(store2, src) {
   const cloneDir = store2.externalCloneDir(src.url, src.sha);
   if (existsSync3(cloneDir)) {
-    if (existsSync3(join9(cloneDir, ".git"))) {
+    if (existsSync3(join10(cloneDir, ".git"))) {
       try {
         const head = await gitGetHeadSha(cloneDir);
         if (head === src.sha || head.startsWith(src.sha)) return;
@@ -3561,7 +4221,7 @@ async function ensureExternalCloneInternal(store2, src) {
     await rm2(cloneDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {
     });
   }
-  await mkdir2(dirname4(cloneDir), { recursive: true });
+  await mkdir2(dirname5(cloneDir), { recursive: true });
   try {
     await gitCloneAtSha(src.url, cloneDir, { sha: src.sha, ref: src.ref });
   } catch (err2) {
@@ -3577,7 +4237,7 @@ async function addMarketplaceByUrl(store2, opts) {
     await store2.syncFromDisk();
     const id = store2.generateId(url);
     const cloneDir = store2.cloneDirFor(id);
-    await mkdir2(dirname4(cloneDir), { recursive: true });
+    await mkdir2(dirname5(cloneDir), { recursive: true });
     await gitClone(url, cloneDir, { ref });
     let parseResult;
     try {
@@ -3722,9 +4382,18 @@ function buildMarketplaceTools(host, api) {
 // src/service.ts
 var log9 = createLogger("claude-plugins");
 var SYNC_INTERVAL_MS = 2e3;
+var FEATURE_CONFIG_KEYS = {
+  marketplace: "claude-plugins.claude-react-web.marketplace",
+  adoption: "claude-plugins.claude-react-web.adoption",
+  memory: "claude-plugins.claude-react-web.memory"
+};
 var ctx;
 var store;
+var features = { marketplace: true, adoption: true, memory: true };
 var sourceLeases = /* @__PURE__ */ new Map();
+var toolLease = null;
+var transcriptLease = null;
+var memoryLease = null;
 function paramsOf(context) {
   const value = context.params;
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -3754,7 +4423,23 @@ function requireString(params, key) {
   if (typeof value !== "string" || value.trim() === "") throw new Error(`${key} is required`);
   return value.trim();
 }
+function requireMarketplace() {
+  if (!features.marketplace) throw new Error("Marketplace compatibility is turned off in plugin settings");
+}
+async function readFeatures() {
+  const config = await ctx.config.get();
+  return {
+    marketplace: config[FEATURE_CONFIG_KEYS.marketplace] !== false,
+    adoption: config[FEATURE_CONFIG_KEYS.adoption] !== false,
+    memory: config[FEATURE_CONFIG_KEYS.memory] !== false
+  };
+}
 function syncSources() {
+  if (!features.marketplace) {
+    disposeSources();
+    ctx.contributions.refresh();
+    return;
+  }
   const enabled = new Map(store.getEnabledPluginEntries().map((entry) => [entry.key, entry]));
   for (const [key, lease] of Array.from(sourceLeases)) {
     if (enabled.has(key)) continue;
@@ -3774,16 +4459,65 @@ function disposeSources() {
   for (const lease of sourceLeases.values()) lease.dispose();
   sourceLeases.clear();
 }
+function registerMarketplaceTools() {
+  return ctx.tools.register(MARKETPLACE_TOOLS_SERVER_NAME, {
+    tools: buildMarketplaceTools({
+      list: () => listMarketplaces(store),
+      plugins: (id) => listMarketplacePlugins(store, id),
+      add: async (url, ref) => {
+        const { entry, warnings } = await addMarketplaceByUrl(store, { url, ...ref !== void 0 ? { ref } : {} });
+        syncSources();
+        return { id: entry.id, displayName: entry.displayName, plugins: listMarketplacePlugins(store, entry.id), warnings };
+      },
+      checkUpdates: () => checkMarketplaceUpdates(store),
+      setPluginEnabled: async (id, plugin, enabled) => {
+        const item = await setMarketplacePluginEnabled(store, id, plugin, enabled);
+        syncSources();
+        return item;
+      },
+      remove: async (id) => {
+        await removeMarketplace(store, id);
+        syncSources();
+      }
+    }, { z: ctx.tools.z, defineTool: ctx.tools.defineTool })
+  });
+}
+function syncLease(current, enabled, acquire) {
+  if (enabled) return current ?? acquire();
+  current?.dispose();
+  return null;
+}
+function syncMarketplaceSurface() {
+  toolLease = syncLease(toolLease, features.marketplace, registerMarketplaceTools);
+  syncSources();
+}
+function syncTranscript() {
+  transcriptLease = syncLease(
+    transcriptLease,
+    features.adoption,
+    () => ctx.transcripts.register("claude-cli", handler)
+  );
+}
+function syncMemory() {
+  memoryLease = syncLease(memoryLease, features.memory, () => registerClaudeMemory(ctx));
+}
+function applyFeatures(next) {
+  const prev = features;
+  features = next;
+  if (prev.marketplace !== next.marketplace) syncMarketplaceSurface();
+  if (prev.adoption !== next.adoption) syncTranscript();
+  if (prev.memory !== next.memory) syncMemory();
+}
 async function loadStore() {
   store = new MpStore({ stateDir: ctx.paths.stateDir });
   await store.load();
 }
-var syncTimer = null;
-function stopSync() {
-  if (syncTimer) {
-    clearInterval(syncTimer);
-    syncTimer = null;
-  }
+function disposeFeatureLeases() {
+  for (const lease of [toolLease, transcriptLease, memoryLease]) lease?.dispose();
+  toolLease = null;
+  transcriptLease = null;
+  memoryLease = null;
+  disposeSources();
 }
 async function syncFromDisk() {
   const diff = await store.syncFromDisk();
@@ -3804,45 +4538,33 @@ async function syncFromDisk() {
   }
   if (changed.size > 0 || enabledChanged) syncSources();
 }
+async function syncTick() {
+  if (ctx.signal.aborted) return;
+  const next = await readFeatures();
+  if (ctx.signal.aborted) return;
+  applyFeatures(next);
+  if (features.marketplace) await syncFromDisk();
+}
 var service_default = {
   async activate(context) {
     ctx = context;
+    ctx.effect(() => () => disposeFeatureLeases(), "feature-leases");
+    features = await readFeatures();
     await loadStore();
-    syncSources();
-    stopSync();
-    syncTimer = setInterval(() => {
-      void syncFromDisk().catch((err2) => log9.warn(`marketplace sync failed: ${err2.message}`));
-    }, SYNC_INTERVAL_MS);
-    syncTimer.unref?.();
-    ctx.tools.register(MARKETPLACE_TOOLS_SERVER_NAME, {
-      tools: buildMarketplaceTools({
-        list: () => listMarketplaces(store),
-        plugins: (id) => listMarketplacePlugins(store, id),
-        add: async (url, ref) => {
-          const { entry, warnings } = await addMarketplaceByUrl(store, { url, ...ref !== void 0 ? { ref } : {} });
-          syncSources();
-          return { id: entry.id, displayName: entry.displayName, plugins: listMarketplacePlugins(store, entry.id), warnings };
-        },
-        checkUpdates: () => checkMarketplaceUpdates(store),
-        setPluginEnabled: async (id, plugin, enabled) => {
-          const item = await setMarketplacePluginEnabled(store, id, plugin, enabled);
-          syncSources();
-          return item;
-        },
-        remove: async (id) => {
-          await removeMarketplace(store, id);
-          syncSources();
-        }
-      }, { z: ctx.tools.z, defineTool: ctx.tools.defineTool })
-    });
-    ctx.commands.register("list", command(async () => ({ marketplaces: listMarketplaces(store) })));
-    ctx.commands.register("plugins", command(async (params) => ({
-      plugins: listMarketplacePlugins(store, requireString(params, "id"))
-    })));
-    ctx.commands.register("check-updates", command(async () => ({
-      updates: await checkMarketplaceUpdates(store)
-    })));
+    syncMarketplaceSurface();
+    syncTranscript();
+    syncMemory();
+    ctx.commands.register("list", command(async () => features.marketplace ? { marketplaces: listMarketplaces(store) } : { marketplaces: [], disabled: true }));
+    ctx.commands.register("plugins", command(async (params) => {
+      requireMarketplace();
+      return { plugins: listMarketplacePlugins(store, requireString(params, "id")) };
+    }));
+    ctx.commands.register("check-updates", command(async () => {
+      requireMarketplace();
+      return { updates: await checkMarketplaceUpdates(store) };
+    }));
     ctx.commands.register("add", command(async (params) => {
+      requireMarketplace();
       const { entry, warnings } = await addMarketplaceByUrl(store, {
         url: requireString(params, "url"),
         ...typeof params.ref === "string" && params.ref.trim() !== "" ? { ref: params.ref.trim() } : {}
@@ -3851,17 +4573,20 @@ var service_default = {
       return { entry: toMpListItem(entry, store), warnings };
     }));
     ctx.commands.register("refresh", command(async (params) => {
+      requireMarketplace();
       const result = await refreshMarketplace(store, requireString(params, "id"));
       syncSources();
       return { entry: toMpListItem(result.entry, store), updated: result.updated, warnings: result.warnings };
     }));
     ctx.commands.register("remove", command(async (params) => {
+      requireMarketplace();
       if (params.confirm !== true) throw new Error("confirm: true required for destructive remove");
       await removeMarketplace(store, requireString(params, "id"));
       syncSources();
       return { ok: true };
     }));
     ctx.commands.register("toggle", command(async (params) => {
+      requireMarketplace();
       if (typeof params.enabled !== "boolean") throw new Error("enabled boolean required");
       const item = await setMarketplacePluginEnabled(
         store,
@@ -3873,15 +4598,19 @@ var service_default = {
       return { plugin: item };
     }));
     ctx.commands.register("reset", command(async () => {
+      requireMarketplace();
       disposeSources();
       await withMarketplaceOpsLock(store.getDir(), () => store.clearAll());
       syncSources();
       return { ok: true };
     }));
-  },
-  deactivate() {
-    stopSync();
-    disposeSources();
+    ctx.effect(() => {
+      const timer = setInterval(() => {
+        void syncTick().catch((err2) => log9.warn(`claude-plugins sync failed: ${err2.message}`));
+      }, SYNC_INTERVAL_MS);
+      timer.unref?.();
+      return () => clearInterval(timer);
+    }, "sync-timer");
   }
 };
 export {

@@ -4,7 +4,7 @@ import { TranscriptImporterRegistry } from '../../transcript-importers/registry.
 import type { PluginTranscriptImporterContribution } from '../../../shared/app-plugins/contributions.js'
 
 const declared: PluginTranscriptImporterContribution[] = [{
-  id: 'claude-adoption.claude-react-web.claude-cli',
+  id: 'claude-plugins.claude-react-web.claude-cli',
   title: 'Claude CLI',
   format: 'claude-cli',
   roots: ['claude.projects'],
@@ -23,7 +23,7 @@ describe('createTranscriptsService', () => {
     const registry = new TranscriptImporterRegistry()
     const checker = { assert: vi.fn() }
     const service = createTranscriptsService({
-      pluginId: 'claude-adoption.claude-react-web',
+      pluginId: 'claude-plugins.claude-react-web',
       declared,
       registry,
       checker: checker as any,
@@ -31,7 +31,7 @@ describe('createTranscriptsService', () => {
     })
     const lease = service.register('claude-cli', handler())
     expect(registry.list()).toHaveLength(1)
-    expect(registry.list()[0]).toMatchObject({ id: 'claude-adoption.claude-react-web.claude-cli', active: true })
+    expect(registry.list()[0]).toMatchObject({ id: 'claude-plugins.claude-react-web.claude-cli', active: true })
     expect(checker.assert.mock.calls.map((c) => c[0])).toEqual([
       'sessions.transcript.read',
       'sessions.transcript.import',
@@ -45,7 +45,7 @@ describe('createTranscriptsService', () => {
   it('refuses an undeclared id and a duplicate local registration', () => {
     const registry = new TranscriptImporterRegistry()
     const service = createTranscriptsService({
-      pluginId: 'claude-adoption.claude-react-web',
+      pluginId: 'claude-plugins.claude-react-web',
       declared,
       registry,
       checker: { assert: vi.fn() } as any,
@@ -59,7 +59,7 @@ describe('createTranscriptsService', () => {
   it('does not register when the read permission is missing', () => {
     const registry = new TranscriptImporterRegistry()
     const service = createTranscriptsService({
-      pluginId: 'claude-adoption.claude-react-web',
+      pluginId: 'claude-plugins.claude-react-web',
       declared,
       registry,
       checker: { assert: () => { throw new Error('missing permission') } } as any,

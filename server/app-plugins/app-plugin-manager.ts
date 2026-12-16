@@ -53,8 +53,6 @@ const log = createLogger('app-plugins')
  *  (a handled plugin is NOT reinstalled), while an id added to this list in a
  *  later release still gets its first pass on an existing install. */
 const DEFAULT_INSTALLED_BUNDLED = [
-  { id: 'claude-adoption.claude-react-web', pluginName: 'claude-adoption' },
-  { id: 'claude-memory.claude-react-web', pluginName: 'claude-memory' },
   { id: 'claude-plugins.claude-react-web', pluginName: 'claude-plugins' },
 ] as const
 const DEFAULTS_MARKER = 'default-installed.json'
@@ -63,7 +61,11 @@ const LEGACY_MARKER_IDS = ['claude-adoption.claude-react-web'] as const
 /** Bundled plugins removed from the app. Their installed record points at
  *  the shipped directory, which no longer exists, so it is dropped on boot
  *  instead of surfacing as a corrupted entry in the Plugin Center. */
-const RETIRED_BUNDLED_PLUGIN_IDS = new Set(['git-panel.claude-react-web'])
+const RETIRED_BUNDLED_PLUGIN_IDS = new Set([
+  'git-panel.claude-react-web',
+  'claude-adoption.claude-react-web',
+  'claude-memory.claude-react-web',
+])
 
 export interface AppPluginManagerOptions {
   store: AppPluginStore

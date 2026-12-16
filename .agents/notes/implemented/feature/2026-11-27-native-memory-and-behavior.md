@@ -40,7 +40,7 @@ AGENTS.md reader in `server/providers/native-host-memory.ts` with plugin
 memory sources), wired through `native-host-adapters.ts` (a `deps.memory`
 override lets tests inject fixture-backed readers).
 
-**File set superseded.** Since [the CLAUDE.md memory plugin](../../implemented/architecture/2026-12-07-claude-memory-plugin.md), the port is `createHostMemoryPort` (`server/memory-sources/registry.ts`): the host reader loads only `AGENTS.md`, and the CLAUDE.md chain below lives in the bundled `plugins/claude-memory` plugin as a `memorySources` contribution. The chain shape, worktree resolution and ordering described below are unchanged inside that plugin.
+**File set superseded.** Since [the CLAUDE.md memory plugin](../../implemented/architecture/2026-12-07-claude-memory-plugin.md), the port is `createHostMemoryPort` (`server/memory-sources/registry.ts`): the host reader loads only `AGENTS.md`, and the CLAUDE.md chain below lives in the bundled `plugins/claude-plugins` plugin's memory source as a `memorySources` contribution. The chain shape, worktree resolution and ordering described below are unchanged inside that plugin.
 
 The chain matches the CLI's core sources (order verified against the pinned
 CLI 2.1.311 binary): the user file (`claudeConfigDir()/CLAUDE.md`, respecting
@@ -227,7 +227,7 @@ Knowingly left out, with the reason:
 
 ## Testing
 
-The CLAUDE.md chain tests now live in `plugins/claude-memory/service.test.ts`
+The CLAUDE.md chain tests live in `plugins/claude-plugins/src/memory.test.ts`
 (`createClaudeMemoryReader`); `server/providers/native-host-memory.test.ts`
 pins the host's AGENTS.md-only reader. Both are hermetic through two seams:
 injected `configDir` (plugin only; the developer's real `~/.claude` is never

@@ -1,4 +1,4 @@
-// Behavior pin for the claude-memory plugin's CLAUDE.md chain reader. Every
+// Behavior pin for the claude-plugins memory module's CLAUDE.md chain reader. Every
 // test builds real fixture dirs and injects configDir, so the developer's own
 // ~/.claude is never read; fsRoot bounds the ancestor walks
 // at the fixture root, so no real tmpdir ancestor is ever read either.
@@ -7,8 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import service, { claudeConfigDir, createClaudeMemoryReader } from './dist/service.mjs'
-import { projectSlug } from '../../shared/project-slug.js'
+import { claudeConfigDir, createClaudeMemoryReader, registerClaudeMemory } from './memory.js'
+import { projectSlug } from '../../../shared/project-slug.js'
 
 const dirs: string[] = []
 
@@ -315,7 +315,7 @@ describe('claudeConfigDir', () => {
   })
 })
 
-describe('service.activate', () => {
+describe('registerClaudeMemory', () => {
   it('registers the declared claude-md source and reads through it', async () => {
     const base = tmp()
     const root = repoRoot(base)
@@ -325,7 +325,7 @@ describe('service.activate', () => {
     vi.stubEnv('CLAUDE_CONFIG_DIR', configDir)
     const registered: Array<{ id: string; read: (p: { cwd: string }) => Promise<{ files: Array<{ content: string }> }> }> = []
     const stores: Array<{ id: string; resolve: (cwd: string) => string | null }> = []
-    service.activate({
+    registerClaudeMemory({
       log: { warn: () => {} },
       memory: {
         register: (id, handler) => {
@@ -343,7 +343,7 @@ describe('service.activate', () => {
     expect(registered.map((r) => r.id)).toEqual(['claude-md'])
     expect(stores.map((s) => s.id)).toEqual(['claude'])
     expect(stores[0].resolve(root)).toBe(join(configDir, 'projects', projectSlug(root), 'memory'))
-    // No fsRoot here (the real service), so only the fixture files are pinned.
+    // No fsRoot here (the real registration), so only the fixture files are pinned.
     const result = await registered[0].read({ cwd: root })
     expect(result.files.map((f) => f.content).slice(0, 2)).toEqual(['U', 'R'])
   })

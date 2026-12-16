@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createMemoryStoresService } from './memory-stores.js'
 import { MemoryStoreRegistry } from '../../memory-stores/registry.js'
 
-const pluginId = 'claude-memory.claude-react-web'
+const pluginId = 'claude-plugins.claude-react-web'
 const declared = [{ id: `${pluginId}.claude`, title: { en: 'Claude Code · read-only', zh: 'Claude Code · 只读' } }]
 const storeDir = resolve(tmpdir(), 'crw-plugin-memory-store')
 const cwd = resolve(tmpdir(), 'crw-plugin-memory-cwd')

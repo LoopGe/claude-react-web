@@ -16,7 +16,7 @@ import type { HookExecResult } from './output.js'
 import type { HookSource } from './types.js'
 import { NativeProvider } from '../native-provider.js'
 import { makeNativePorts } from '../../native-host-adapters.js'
-import { createClaudeMemoryReader } from '../../../../plugins/claude-memory/dist/service.mjs'
+import { createClaudeMemoryReader } from '../../../../plugins/claude-plugins/src/memory.js'
 import type { CanonicalEvent } from '../canonical.js'
 import type { Frame } from '../../native-frames.js'
 import { QUESTION_RESULT } from '../../../permission-broker.js'
@@ -386,8 +386,8 @@ describe('InstructionsLoaded seam — CLAUDE.md chain', () => {
       // Command hooks receive the JSON input on stdin; append it verbatim.
       InstructionsLoaded: [{ hooks: [command(`cat >> ${marker}`, { shell: 'bash' })] }],
     }
-    // makeNativePorts stubs memory unless one is supplied; the claude-memory
-    // plugin's reader is what loads `<cwd>/CLAUDE.md`, and the config dir
+    // makeNativePorts stubs memory unless one is supplied; the claude-plugins
+    // memory reader is what loads `<cwd>/CLAUDE.md`, and the config dir
     // redirect keeps the developer's own user-memory files out of the chain.
     const provider = new NativeProvider({
       stateDir: dir,

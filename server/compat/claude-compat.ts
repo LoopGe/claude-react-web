@@ -6,9 +6,10 @@
 //   1. config dir     — `<home>/.claude` and its `.config.json`, used ONLY to
 //                       locate CLI artifacts (CLAUDE_CONFIG_DIR honoured).
 //   2. commands       — `<cwd>/.claude/commands/*.md` + `<userRoot>/commands`.
-//   3. memory         — moved to the bundled claude-memory plugin (the
+//   3. memory         — moved to the bundled claude-plugins plugin (the
 //                       CLAUDE.md chain is a `memorySources` contribution).
-//   4. transcripts    — parsing/adoption moved to claude-adoption; the native
+//   4. transcripts    — parsing/adoption moved to the same plugin
+//                       (`transcriptImporters`); the native
 //                       fallbacks that still locate CLI JSONL files (history
 //                       page cache, subagent reads, permanent delete) are pinned
 //                       by an allowlist in claude-compat.test.ts.
@@ -77,8 +78,9 @@ export async function discoverClaudeCompatCommands(cwd: string | undefined, user
 
 // ── 3. memory ─────────────────────────────────────────────────────
 //
-// The CLAUDE.md chain moved to the bundled claude-memory plugin (a
-// `memorySources` contribution). The host keeps only its AGENTS.md reader.
+// The CLAUDE.md chain moved to the bundled claude-plugins plugin (a
+// `memorySources` contribution; its memory switch gates it). The host keeps
+// only its AGENTS.md reader.
 
 // ── 4. CLI transcript files ────────────────────────────────────────
 //

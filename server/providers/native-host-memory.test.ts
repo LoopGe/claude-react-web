@@ -1,8 +1,8 @@
 // Behavior pin for the host built-in AGENTS.md chain reader (the always-on
 // part of the native memory port). Every test builds real fixture dirs;
 // fsRoot bounds the ancestor walks at the fixture root, so no real tmpdir
-// ancestor is ever read. The CLAUDE.md chain is the claude-memory plugin's
-// (plugins/claude-memory/service.test.ts).
+// ancestor is ever read. The CLAUDE.md chain is the claude-plugins memory
+// module's (plugins/claude-plugins/src/memory.test.ts).
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'

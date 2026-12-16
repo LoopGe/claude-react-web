@@ -1,6 +1,6 @@
 // Host built-in AGENTS.md chain reader — the always-on part of the native
 // provider's memory port (native/ports.ts NativeMemoryPort). Plugin memory
-// sources (e.g. the bundled claude-memory plugin's CLAUDE.md chain) run
+// sources (e.g. the bundled claude-plugins plugin's CLAUDE.md chain) run
 // beside it through server/memory-sources/registry.ts createHostMemoryPort.
 // Lives OUTSIDE native/ on purpose: fs reads, worktree origin resolution and
 // per-file caching are host concerns; the neutral core receives text only.

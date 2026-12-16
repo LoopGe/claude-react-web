@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createMemoryService } from './memory.js'
 import { MemorySourceRegistry } from '../../memory-sources/registry.js'
 
-const pluginId = 'claude-memory.claude-react-web'
+const pluginId = 'claude-plugins.claude-react-web'
 const declared = [{ id: `${pluginId}.claude-md`, title: 'CLAUDE.md' }]
 const handler = { read: () => ({ files: [] }) }
 

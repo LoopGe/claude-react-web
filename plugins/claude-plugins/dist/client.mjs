@@ -79,9 +79,12 @@ function page(host) {
     async function refreshList() {
       try {
         const data = await call("list");
+        const disabled = data.disabled === true;
         items = data.marketplaces ?? [];
+        addRow.style.display = disabled ? "none" : "flex";
         render();
-        say(items.length === 0 ? "No marketplaces added yet." : `${items.length} marketplace(s).`);
+        if (disabled) say("Marketplace compatibility is turned off in plugin settings.");
+        else say(items.length === 0 ? "No marketplaces added yet." : `${items.length} marketplace(s).`);
       } catch (err) {
         say(`Could not load marketplaces: ${err.message}`, true);
       }

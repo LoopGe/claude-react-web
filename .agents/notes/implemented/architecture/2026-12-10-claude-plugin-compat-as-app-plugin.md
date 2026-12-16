@@ -66,12 +66,13 @@ was removed without the generic `crw plugin command` replacement; and the
 The Claude read-only auto-memory store follows the same rule: core's auto-memory
 port resolves the writable own store plus every plugin-provided
 `contributes.memoryStores` directory, and the audit panel renders each store's
-manifest title. The bundled `claude-memory` plugin supplies
-`~/.claude/projects/<slug>/memory` and its localized title. Core no longer
+manifest title. The bundled `claude-plugins` plugin supplies
+`~/.claude/projects/<slug>/memory` and its localized title (through its memory
+switch; originally the standalone `claude-memory` plugin). Core no longer
 imports `claudeConfigDir` or a Claude-named slug for memory; the shared
 `projectSlug` names the encoding neutrally, and the override write-isolation
 guard rejects any external store directory rather than a Claude config dir.
-Disabling the plugin removes the store row; the own store and AGENTS.md remain.
+Turning the memory switch off or uninstalling the plugin removes the store row; the own store and AGENTS.md remain.
 
 ## Phase 4 final state
 
@@ -82,9 +83,8 @@ that still import `claude-config-dir` directly as an explicit allowlist, fixed
 the bundled-plugin roster (`claude-plugins` was missing from
 `BUNDLED_PLUGIN_IDS`, which failed the catalog test and marked its contribution
 sources as installed rather than bundled), synced
-`@claude-react-web/plugin-api` to 2.3.0 and the bundled catalog's
-`claude-memory` entry (a new catalog test now pins entry versions to the plugin
-manifests), and restored the plugin-api README (a 2.2 commit had globally
+`@claude-react-web/plugin-api` to 2.3.0 and the bundled catalog
+entries (a new catalog test now pins entry versions to the plugin manifests), and restored the plugin-api README (a 2.2 commit had globally
 replaced `t` with `h`, breaking every link). Assistant-facing tool-status copy
 now says "the assistant" instead of "Claude".
 
@@ -101,7 +101,8 @@ call sites:
   rename every slash command (`/<plugin>:<name>`), so the neutral core keeps a
   host-supplied `commandsUserRoot`;
 - the opt-in `claudeHooksPath` settings-file hooks bridge;
-- the `claude.projects` transcript root for `claude-adoption` and the native
+- the `claude.projects` transcript root for the bundled `claude-plugins`
+  transcript importer (originally `claude-adoption`) and the native
   transcript-reader fallbacks.
 
 These are documented gaps, not marketplace/memory knowledge leaking back into
@@ -125,6 +126,9 @@ first-wins dedupe and the conflict report deterministic.
 
 ## Consequences
 
+- The three Claude compatibility plugins were later folded into one
+  `claude-plugins` plugin with per-capability configuration switches; see
+  [consolidate Claude compatibility plugins](2026-12-16-consolidate-claude-compat-plugins.md).
 - The cutover shipped: `claude-plugins` owns the marketplace store, parser,
   ops, contribution sources, `marketplace-tools`, and the Plugin Center settings
   page. Uninstalling it removes the marketplace capability and its agent

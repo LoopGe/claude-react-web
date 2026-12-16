@@ -5,9 +5,9 @@
 // last-prompt/attachment/ai-title non-content lines.
 
 import { describe, expect, it } from 'vitest'
-import service from './dist/service.mjs'
-import { historyFromEvents } from '../../server/providers/native/session-log/replay.js'
-import type { NativeSessionEvent } from '../../server/providers/native/vocabulary/session-event.js'
+import { claudeCliTranscriptHandler } from './adoption.js'
+import { historyFromEvents } from '../../../server/providers/native/session-log/replay.js'
+import type { NativeSessionEvent } from '../../../server/providers/native/vocabulary/session-event.js'
 
 const T0 = 1_700_000_000_000
 const ts = (i: number) => new Date(T0 + i * 1000).toISOString()
@@ -32,26 +32,12 @@ function assistantWholeLine(uuid: string, content: unknown[], extra: Record<stri
   }
 }
 
-function activate() {
-  let handler: any
-  service.activate({
-    transcripts: {
-      register(_id: string, value: unknown) {
-        handler = value
-        return { dispose() {} }
-      },
-    },
-  })
-  return handler
-}
-
 async function convertCliTranscript(lines: readonly unknown[]) {
-  const handler = activate()
   const raw = lines.length > 0 ? lines.map((line) => JSON.stringify(line)).join('\n') + '\n' : ''
   const candidate = {
     ref: 'f1', sourceId: 'adopt-test', cwd: '/repo', updatedAt: T0, bytes: raw.length, mtimeMs: T0,
   }
-  return handler.convert(candidate, {
+  return claudeCliTranscriptHandler.convert(candidate, {
     async walk() { return [] },
     async read() { return raw },
   })

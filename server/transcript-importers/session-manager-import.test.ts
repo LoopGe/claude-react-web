@@ -6,7 +6,7 @@ import { SessionManager } from '../session-manager.js'
 import { SessionStore } from '../persistence.js'
 import type { SessionMeta } from '../persistence.js'
 import { NativeSessionLog, loadNativeSessionLog } from '../providers/native/session-log/log.js'
-import service from '../../plugins/claude-adoption/dist/service.mjs'
+import { claudeCliTranscriptHandler } from '../../plugins/claude-plugins/src/adoption.js'
 import { createPluginTranscriptAdapter } from './plugin-adapter.js'
 
 vi.mock('../providers/native-availability.js', async (importOriginal) => {
@@ -15,23 +15,14 @@ vi.mock('../providers/native-availability.js', async (importOriginal) => {
 })
 
 function registerClaudePlugin(sm: SessionManager): void {
-  let handler: any
-  service.activate({
-    transcripts: {
-      register(_id: string, value: unknown) {
-        handler = value
-        return { dispose() {} }
-      },
-    },
-  })
   sm.getTranscriptImporterRegistry().register(createPluginTranscriptAdapter({
     id: 'claude-cli',
     title: 'Claude CLI',
     format: 'claude-cli',
-    pluginId: 'claude-adoption.claude-react-web',
+    pluginId: 'claude-plugins.claude-react-web',
     roots: ['claude.projects'],
     adoptOnResume: true,
-    handler,
+    handler: claudeCliTranscriptHandler,
     rootPaths: sm.getTranscriptRootPaths(),
     isWindows: process.platform === 'win32',
   }))

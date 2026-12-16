@@ -134,10 +134,13 @@ function page(host: HostApi): (container: HTMLElement) => () => void {
 
     async function refreshList(): Promise<void> {
       try {
-        const data = (await call('list')) as { marketplaces: MpItem[] }
+        const data = (await call('list')) as { marketplaces: MpItem[]; disabled?: boolean }
+        const disabled = data.disabled === true
         items = data.marketplaces ?? []
+        addRow.style.display = disabled ? 'none' : 'flex'
         render()
-        say(items.length === 0 ? 'No marketplaces added yet.' : `${items.length} marketplace(s).`)
+        if (disabled) say('Marketplace compatibility is turned off in plugin settings.')
+        else say(items.length === 0 ? 'No marketplaces added yet.' : `${items.length} marketplace(s).`)
       } catch (err) {
         say(`Could not load marketplaces: ${(err as Error).message}`, true)
       }

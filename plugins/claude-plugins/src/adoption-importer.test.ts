@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import service from './dist/service.mjs'
+import { claudeCliTranscriptHandler } from './adoption.js'
 
 function sourceIo(opts: { head: string; tail: string; full?: string; files?: Array<{ ref: string; relPath: string; bytes: number; mtimeMs: number }> }) {
   const files = opts.files ?? [{ ref: 'f1', relPath: 'project-alpha/session-a.jsonl', bytes: 64, mtimeMs: 1000 }]
@@ -16,22 +16,9 @@ function sourceIo(opts: { head: string; tail: string; full?: string; files?: Arr
   }
 }
 
-function activate() {
-  let handler: any
-  service.activate({
-    transcripts: {
-      register(id: string, value: unknown) {
-        handler = value
-        return { dispose() {} }
-      },
-    },
-  })
-  return handler
-}
-
 describe('Claude adoption plugin', () => {
   it('scans a declared project file and builds a row', async () => {
-    const handler = activate()
+    const handler = claudeCliTranscriptHandler
     const head = `${JSON.stringify({
       type: 'user', uuid: 'u1', timestamp: '2026-01-01T00:00:00.000Z',
       cwd: '/repo', message: { role: 'user', content: 'hello' },
@@ -45,7 +32,7 @@ describe('Claude adoption plugin', () => {
   })
 
   it('converts a multi-line transcript to the neutral event shape', async () => {
-    const handler = activate()
+    const handler = claudeCliTranscriptHandler
     const head = `${JSON.stringify({
       type: 'user', uuid: 'u1', timestamp: '2026-01-01T00:00:00.000Z',
       cwd: '/repo', message: { role: 'user', content: 'hello' },
@@ -88,7 +75,7 @@ describe('Claude adoption plugin', () => {
   })
 
   it('looks up one session id without a full scan', async () => {
-    const handler = activate()
+    const handler = claudeCliTranscriptHandler
     const head = `${JSON.stringify({
       type: 'user', uuid: 'u1', timestamp: '2026-01-01T00:00:00.000Z',
       cwd: '/repo', message: { role: 'user', content: 'hello' },
@@ -100,7 +87,7 @@ describe('Claude adoption plugin', () => {
   })
 
   it('refuses an unknown line without emitting a partial proposal', async () => {
-    const handler = activate()
+    const handler = claudeCliTranscriptHandler
     const full = `${JSON.stringify({
       type: 'user', uuid: 'u1', timestamp: '2026-01-01T00:00:00.000Z',
       cwd: '/repo', message: { role: 'user', content: 'hello' },
