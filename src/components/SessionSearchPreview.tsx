@@ -16,6 +16,7 @@ import { useMessagePreview, type MessagePreviewTarget } from '../hooks/useMessag
 import { useT, type TFunction } from '../i18n/useT'
 import type { TranscriptItem } from '../session-store/types'
 import type { SdkMessage } from '../types'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 
 interface Props {
   sessionId: string
@@ -28,6 +29,8 @@ interface Props {
   ariaLabel?: string
   /** Back button's accessible name — "Back to results" only fits search. */
   backLabel?: string
+  /** Owning session's resolved transcript detail mode. */
+  transcriptDetail?: TranscriptDetailMode
 }
 
 function roleLabel(role: string, t: TFunction<'transcript'>): string {
@@ -58,6 +61,7 @@ export function SessionSearchPreview({
   cwd,
   ariaLabel,
   backLabel,
+  transcriptDetail,
 }: Props) {
   const t = useT('transcript')
   const preview = useMessagePreview(sessionId, target)
@@ -228,6 +232,7 @@ export function SessionSearchPreview({
       items={items}
       sessionId={sessionId}
       cwd={cwd}
+      transcriptDetail={transcriptDetail}
       toolStatus={lifecycle.toolStatus}
       toolResults={lifecycle.toolResults}
       planStatus={lifecycle.planStatus}
@@ -286,6 +291,7 @@ export function SessionSearchPreview({
       subagent={sidechainSubagent}
       sessionId={sessionId}
       cwd={cwd}
+      transcriptDetail={transcriptDetail}
       toolStatus={lifecycle.toolStatus}
       toolResults={lifecycle.toolResults}
       planStatus={lifecycle.planStatus}

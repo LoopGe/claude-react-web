@@ -9,6 +9,7 @@ import {
   hasAssistantText,
   isAlwaysVisibleRow,
   isProcessRow,
+  workRunStateForStatus,
   type WorkRunPresentation,
 } from './work-run'
 
@@ -442,6 +443,99 @@ describe('foldTurnWorkRows: visible boundaries', () => {
     })
 
     expect(ids(folded.rows)).toEqual(['u1', 'work:u1:start', 'e1', 'f1', 'res1'])
+  })
+})
+
+describe('foldTurnWorkRows: single turn (drill-ins)', () => {
+  const presentation: WorkRunPresentation = {
+    workRun: 'auto',
+    intermediateReplies: 'visible',
+    liveTailRows: 5,
+    settleHoldMs: 1200,
+  }
+
+  function drillInRows(): TranscriptRow[] {
+    return buildTranscriptRows({
+      items: [
+        user('prompt', 'do the task'),
+        thinking('t1'),
+        toolOnly('r1', 'Read'),
+        toolOnly('b1', 'Bash'),
+        assistant('m1', 'intermediate reply'),
+        toolOnly('e1', 'Edit'),
+        toolOnly('g1', 'Grep'),
+        assistant('f1', 'final answer'),
+      ],
+      isResultConsumed: never,
+      toolGrouping: 'flat',
+    }).rows
+  }
+
+  it('folds process runs around visible replies with the supplied state', () => {
+    const folded = foldTurnWorkRows(drillInRows(), {
+      presentation,
+      workRunOverrides: new Map(),
+      working: false,
+      singleTurn: { key: 'sub-1', state: 'done' },
+    })
+    expect(folded.workRuns.map((r) => [r.id, r.state])).toEqual([
+      ['work:sub-1:prompt', 'done'],
+      ['work:sub-1:m1', 'done'],
+    ])
+    // Prompt, intermediate reply and final answer stay visible; flat tool rows
+    // are the folded process members.
+    expect(folded.rows.filter((r) => !r.workRun).map((r) => r.id)).toEqual(['prompt', 'm1', 'f1'])
+    const first = folded.rows.find((r) => r.id === 'work:sub-1:prompt')!
+    expect(first.workRun!.summary.toolCalls).toBe(2)
+    expect(first.workRun!.summary.commands).toBe(1)
+    expect(first.workRun!.summary.reads).toBe(1)
+    expect(first.workRun!.summary.thoughts).toBe(1)
+  })
+
+  it('keeps a running single turn live with a live tail', () => {
+    const folded = foldTurnWorkRows(drillInRows().filter((r) => r.id !== 'f1' && r.id !== 'e1' && r.id !== 'g1'), {
+      presentation,
+      workRunOverrides: new Map(),
+      working: true,
+      singleTurn: { key: 'sub-1', state: 'running' },
+    })
+    const head = folded.rows.find((r) => r.workRun)!
+    expect(folded.workRuns[0]?.state).toBe('running')
+    expect(head.workRun?.open).toBe(false)
+    expect(head.workRun?.liveTail).toBe(3)
+  })
+
+  it('keeps a lone tool row verbatim (single-row guard)', () => {
+    const items = [user('prompt', 'do the task'), toolOnly('r1', 'Read')]
+    const folded = foldTurnWorkRows(rows(items), {
+      presentation,
+      workRunOverrides: new Map(),
+      working: false,
+      singleTurn: { key: 'sub-1', state: 'done' },
+    })
+    expect(folded.workRuns).toEqual([])
+    expect(ids(folded.rows)).toEqual(['prompt', 'r1'])
+  })
+
+  it('keeps the record state even when an inner row looks live', () => {
+    const folded = foldTurnWorkRows(drillInRows(), {
+      presentation,
+      workRunOverrides: new Map(),
+      working: false,
+      isLiveWorkRow: () => true,
+      singleTurn: { key: 'sub-1', state: 'failed' },
+    })
+    expect(folded.workRuns.every((r) => r.state === 'failed')).toBe(true)
+  })
+
+  it('maps subagent lifecycle status onto Work Run states', () => {
+    expect(workRunStateForStatus('running')).toBe('running')
+    expect(workRunStateForStatus('background')).toBe('running')
+    expect(workRunStateForStatus('pending')).toBe('running')
+    expect(workRunStateForStatus('done')).toBe('done')
+    expect(workRunStateForStatus('interrupted')).toBe('failed')
+    expect(workRunStateForStatus('rejected')).toBe('failed')
+    expect(workRunStateForStatus('dismissed')).toBe('stopped')
   })
 })
 

@@ -33,6 +33,7 @@ import {
   resourceTitle,
 } from '../../shared/resource-address'
 import type { FileReadResult } from '../../shared/read-file'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 import { FilePreviewBody } from '../components/file-preview/FilePreviewBody'
 import { FileGlyph } from '../components/FileGlyph'
 import { IconDownload, IconX } from '../components/icons/ToolIcons'
@@ -58,6 +59,8 @@ import { useSlidingLens } from '../hooks/useSlidingLens'
 type ResourceModalProps = {
   sessionId: string
   cwd?: string
+  /** Owning session's resolved transcript detail mode. */
+  transcriptDetail?: TranscriptDetailMode
   visible: boolean
 }
 
@@ -71,12 +74,15 @@ export function ResourceModal(props: ResourceModalProps) {
 function ResourceModalHost({
   sessionId,
   cwd,
+  transcriptDetail,
   visible,
 }: {
   sessionId: string
   /** Session working directory — forwarded to mirror-backed bodies so relative
    *  paths in agent transcripts resolve (tool-row open buttons / links). */
   cwd?: string
+  /** Owning session's resolved transcript detail mode. */
+  transcriptDetail?: TranscriptDetailMode
   /** False while the hosting Chat panel is hidden (keep-alive cache / switch). */
   visible: boolean
 }) {
@@ -142,6 +148,7 @@ function ResourceModalHost({
           revision={navigation?.revision ?? 0}
           labelOf={labelOf}
           cwd={cwd}
+          transcriptDetail={transcriptDetail}
           upload={activeUpload}
           onClose={close}
         />
@@ -166,6 +173,7 @@ function ResourceModalSurface({
   revision,
   labelOf,
   cwd,
+  transcriptDetail,
   upload,
   onClose,
 }: {
@@ -177,6 +185,8 @@ function ResourceModalSurface({
   revision: number
   labelOf: string[]
   cwd?: string
+  /** Owning session's resolved transcript detail mode. */
+  transcriptDetail?: TranscriptDetailMode
   /** Parsed active-tab upload (null = not an upload tab): drives the header's
    *  Download anchor on the durable content route. */
   upload: { id: string; name: string; size: number } | null
@@ -328,7 +338,7 @@ function ResourceModalSurface({
         ref={bodyRef}
       >
         <div className="resource-modal-content" ref={contentRef}>
-          <ResourceBody tab={active} params={params} revision={revision} cwd={cwd} />
+          <ResourceBody tab={active} params={params} revision={revision} cwd={cwd} transcriptDetail={transcriptDetail} />
         </div>
       </div>
     </>
@@ -352,11 +362,14 @@ export function ResourceBody({
   params,
   revision,
   cwd,
+  transcriptDetail,
 }: {
   tab: ResourceTab
   params?: ResourceParams
   revision: number
   cwd?: string
+  /** Owning session's resolved transcript detail mode. */
+  transcriptDetail?: TranscriptDetailMode
 }) {
   const t = useT('resources')
   switch (tab.kind) {
@@ -369,9 +382,9 @@ export function ResourceBody({
     case 'turn-diff':
       return <ResourceTurnDiffBody address={tab.address} params={params} revision={revision} />
     case 'task':
-      return <ResourceTaskBody address={tab.address} cwd={cwd} />
+      return <ResourceTaskBody address={tab.address} cwd={cwd} transcriptDetail={transcriptDetail} />
     case 'subagent':
-      return <ResourceSubagentBody address={tab.address} cwd={cwd} />
+      return <ResourceSubagentBody address={tab.address} cwd={cwd} transcriptDetail={transcriptDetail} />
     // Keyed per address: switching between two upload tabs must reset the
     // body's internal state (image error hint, markdown source toggle).
     case 'upload':

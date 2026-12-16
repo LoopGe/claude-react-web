@@ -29,6 +29,8 @@ const FLAT_WORK_RUN: WorkRunPresentation = {
 }
 
 const PRESENTATIONS: Readonly<Record<TranscriptDetailMode, TranscriptPresentation>> = {
+  // Standard: Work Run is the single fold layer, so tool calls stay flat
+  // inside it (no nested ToolGroupCard).
   standard: {
     mode: 'standard',
     workRun: {
@@ -37,7 +39,7 @@ const PRESENTATIONS: Readonly<Record<TranscriptDetailMode, TranscriptPresentatio
       liveTailRows: 5,
       settleHoldMs: 1200,
     },
-    toolGroups: { grouping: 'grouped', settled: 'auto', settleHoldMs: 2200 },
+    toolGroups: { grouping: 'flat', settled: 'auto', settleHoldMs: 2200 },
     thinking: { settled: 'collapsed', preview: true },
   },
   // The pre-Work-Run transcript: L1 tool groups still fold, L2 never runs.

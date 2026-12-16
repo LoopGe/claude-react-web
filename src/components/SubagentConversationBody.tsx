@@ -7,6 +7,8 @@
 
 import { MessageList } from './MessageList'
 import { McpAppsProvider } from '../hooks/useMcpApps'
+import { workRunStateForStatus } from './message-list/work-run'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 import type {
   ActiveSubagent,
   PlanStatus,
@@ -30,6 +32,7 @@ export function SubagentConversationBody({
   onBackgroundTool,
   replayReady = true,
   cwd,
+  transcriptDetail,
 }: {
   sessionId: string
   cwd?: string
@@ -45,8 +48,11 @@ export function SubagentConversationBody({
   onBackgroundTool?: (toolUseId: string) => void
   /** Gates the empty state until the main history replay lands. */
   replayReady?: boolean
+  /** Owning session's resolved transcript detail mode. */
+  transcriptDetail?: TranscriptDetailMode
 }) {
   const t = useT('transcript')
+  const turnState = workRunStateForStatus(current.status)
   return (
     // Same-session MCP Apps context: a subagent can call the session's mcp
     // tools too, and its transcript renders through the same ToolUseBlock.
@@ -67,6 +73,9 @@ export function SubagentConversationBody({
         questionAnswers={questionAnswers}
         onBackgroundTool={onBackgroundTool}
         replayReady={replayReady}
+        transcriptDetail={transcriptDetail}
+        workRunTurnKey={currentId}
+        workRunTurnState={turnState}
         // Subagents are not interactive — you can't type into them. The
         // default ChatEmptyState ("Type a message below…") would mislead, so
         // override with copy that explains why the body is empty.

@@ -20,6 +20,7 @@ import type {
   TranscriptItem,
 } from '../session-store/types'
 import type { QuestionAnswerEntry } from '../utils/question-answers'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 import { cx } from '../utils/cx'
 import { useSubagentTaskResult } from '../hooks/useSubagentTaskResult'
 import { TaskResultView } from './TaskResultView'
@@ -71,6 +72,8 @@ interface Props {
    *  against it (tool-row open buttons / Markdown links). */
   cwd?: string
   visible?: boolean
+  /** Owning session's resolved transcript detail mode. */
+  transcriptDetail?: TranscriptDetailMode
 }
 
 export const SubagentOverlay = memo(function SubagentOverlay({
@@ -92,6 +95,7 @@ export const SubagentOverlay = memo(function SubagentOverlay({
   sessionId,
   cwd,
   visible = true,
+  transcriptDetail,
 }: Props) {
   const t = useT('transcript')
   const currentId = stack[stack.length - 1]
@@ -247,6 +251,7 @@ export const SubagentOverlay = memo(function SubagentOverlay({
           questionAnswers={questionAnswers}
           onBackgroundTool={onBackgroundTool}
           cwd={cwd}
+          transcriptDetail={transcriptDetail}
         />
       </div>
     </TranscriptDrawerShell>

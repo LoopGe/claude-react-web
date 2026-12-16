@@ -6955,6 +6955,66 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
   })
 
+  it('renders flat tool rows under standard (no ToolGroupCard inside Work Run)', () => {
+    const { container } = render(
+      <MessageList items={workRunItems()} transcriptDetail="standard" />,
+    )
+    expect(container.querySelector('[data-work-run-id="work:u1:start"]')).toBeTruthy()
+    expect(container.querySelector('.tool-group-card')).toBeNull()
+    fireEvent.click(container.querySelector('[data-testid="work-run-toggle"]') as HTMLElement)
+    expect(container.querySelector('[data-message-id="item-2"]')).toBeTruthy()
+    expect(container.querySelector('[data-message-id="item-3"]')).toBeTruthy()
+    expect(container.querySelector('.tool-group-card')).toBeNull()
+  })
+
+  it('folds a drill-in single turn from workRunTurnKey/State under standard', () => {
+    const drillIn = toItems([
+      makeMsg('user', { uuid: 'p1', parent_tool_use_id: 'sub', message: { content: [{ type: 'text', text: 'do the task' }] } }),
+      makeMsg('assistant', {
+        uuid: 'd1',
+        parent_tool_use_id: 'sub',
+        message: { content: [{ type: 'tool_use', id: 'd1-tu', name: 'Read', input: {} }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'd2',
+        parent_tool_use_id: 'sub',
+        message: { content: [{ type: 'tool_use', id: 'd2-tu', name: 'Bash', input: {} }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'd3',
+        parent_tool_use_id: 'sub',
+        message: { content: [{ type: 'text', text: 'final answer' }] },
+      }),
+    ] as SdkMessage[])
+    const { container, rerender } = render(
+      <MessageList
+        items={drillIn}
+        parentToolUseIdFilter="sub"
+        transcriptDetail="standard"
+        workRunTurnKey="sub"
+        workRunTurnState="done"
+      />,
+    )
+    expect(container.querySelector('[data-work-run-id="work:sub:item-0"]')).toBeTruthy()
+    expect(container.querySelector('.tool-group-card')).toBeNull()
+    expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
+    expect(container.querySelector('[data-message-id="item-3"]')).toBeTruthy()
+
+    rerender(
+      <MessageList
+        items={drillIn}
+        parentToolUseIdFilter="sub"
+        transcriptDetail="classic"
+        workRunTurnKey="sub"
+        workRunTurnState="done"
+      />,
+    )
+    expect(container.querySelector('[data-work-run-id]')).toBeNull()
+    // Sidechain tool rows never enter ToolGroupCard (parent gate); classic
+    // leaves them as plain rows.
+    expect(container.querySelector('[data-message-id="item-1"]')).toBeTruthy()
+  })
+
   it('folds a mixed message reasoning while keeping its reply under standard', () => {
     const items = toItems([
       makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),

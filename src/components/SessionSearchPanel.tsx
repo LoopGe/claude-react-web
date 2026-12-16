@@ -12,6 +12,7 @@ import { useT, type TFunction } from '../i18n/useT'
 import type { MessagePreviewTarget } from '../hooks/useMessagePreview'
 import { renderMatchMarks } from '../utils/highlight-matches'
 import type { SessionSearchHit, SessionSearchRole } from '../../shared/session-search'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 
 interface Props {
   sessionId: string
@@ -20,6 +21,8 @@ interface Props {
   initialTarget?: MessagePreviewTarget
   /** Session cwd for resource/file links in the preview. */
   cwd?: string
+  /** Owning session's resolved transcript detail mode. */
+  transcriptDetail?: TranscriptDetailMode
   /** The panel is on screen. A docked panel stays mounted while another
    *  side-panel page shows; it re-focuses its input when shown again. */
   shown?: boolean
@@ -51,6 +54,7 @@ export function SessionSearchPanel({
   initialQuery,
   initialTarget,
   cwd,
+  transcriptDetail,
   shown = true,
   onClose,
 }: Props) {
@@ -174,6 +178,7 @@ export function SessionSearchPanel({
           sessionId={sessionId}
           target={preview}
           cwd={cwd}
+          transcriptDetail={transcriptDetail}
           onBack={() => setPreview(null)}
         />
       ) : (

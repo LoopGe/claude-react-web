@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import type { SessionInfo } from '../types'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 import { pageResource, parsePageResource, parsePluginPageResource, parseUploadResource, resourceDescription, type SidePanelPage } from '../../shared/resource-address'
 import { useResourcePaneStore } from '../resources/context'
 import { ResourceBody, TabGlyph } from '../resources/ResourceModal'
@@ -61,6 +62,8 @@ const ADD_MENU_CLOSED = 5
 
 export interface SidePanelProps {
   session: SessionInfo | null
+  /** Owning session's resolved transcript detail mode. */
+  transcriptDetail?: TranscriptDetailMode
   open: boolean
   onOpenChange: (open: boolean) => void
   /** Stored panel width (one width shared by every page). */
@@ -72,7 +75,7 @@ export interface SidePanelProps {
 }
 
 export function SidePanel(props: SidePanelProps) {
-  const { session, open, onOpenChange } = props
+  const { session, transcriptDetail, open, onOpenChange } = props
   const t = useT('chat')
   const store = useResourcePaneStore()
   const sessionId = session?.id ?? null
@@ -148,6 +151,7 @@ export function SidePanel(props: SidePanelProps) {
           <div className="side-main">
             <SidePanelTabs
               session={session}
+              transcriptDetail={transcriptDetail}
               tabs={state.tabs}
               activeTabId={state.activeTabId}
               closed={state.closed}
@@ -199,6 +203,7 @@ type MenuState =
 
 function SidePanelTabs({
   session,
+  transcriptDetail,
   tabs,
   activeTabId,
   closed,
@@ -206,6 +211,7 @@ function SidePanelTabs({
   pluginPages,
 }: {
   session: SessionInfo
+  transcriptDetail?: TranscriptDetailMode
   tabs: ResourceTab[]
   activeTabId: string | null
   closed: ClosedTab[]
@@ -532,6 +538,7 @@ function SidePanelTabs({
               params={navigation?.params}
               revision={navigation?.revision ?? 0}
               cwd={session.cwd}
+              transcriptDetail={transcriptDetail}
             />
           </div>
         )}

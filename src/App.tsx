@@ -149,7 +149,7 @@ import {
   LAST_SEEN_TURN_KEY,
 } from './constants/storageKeys'
 import type { Defaults, ConfigResponse, GlobalPrefs, DisplayPresetPrefs } from './types/config'
-import { DEFAULT_GLOBAL_PREFS, globalPrefsFromConfig, sameGlobalPrefs } from './types/config'
+import { DEFAULT_GLOBAL_PREFS, globalPrefsFromConfig, resolveSessionPrefs, sameGlobalPrefs } from './types/config'
 import { onProfilesChanged } from './utils/profiles-events'
 import { fetchConfig, markConfigStale, patchConfigCache, peekConfig, subscribeModelOptions } from './state/modelOptionsStore'
 import { ROW_GAP_PX } from '../shared/row-gap'
@@ -5657,6 +5657,9 @@ export function App() {
         {sidePanelDocked && (
           <SidePanel
             session={openSessions[0] ?? null}
+            transcriptDetail={openSessions[0]
+              ? resolveSessionPrefs(openSessions[0], globalPrefs).transcriptDetail
+              : undefined}
             open={sidePanel.open}
             onOpenChange={sidePanel.setOpen}
             width={sidePanel.width}

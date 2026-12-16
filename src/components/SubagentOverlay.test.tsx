@@ -216,4 +216,39 @@ describe('SubagentOverlay → MessageList wiring', () => {
     expect(props?.parentToolUseIdFilter).toBe('b')
     expect(props?.subagent).toBe(index.get('b'))
   })
+
+  it('forwards transcript detail and the single-turn Work Run state to MessageList', () => {
+    const index = new Map([['a', subagent('a', { status: 'done' })]])
+    render(
+      <SubagentOverlay
+        stack={['a']}
+        sessionId="s-test"
+        items={[]}
+        index={index}
+        transcriptDetail="standard"
+        onClose={vi.fn()}
+        onPop={vi.fn()}
+      />,
+    )
+    const props = messageListProps.at(-1)
+    expect(props?.transcriptDetail).toBe('standard')
+    expect(props?.workRunTurnKey).toBe('a')
+    expect(props?.workRunTurnState).toBe('done')
+  })
+
+  it('marks a running subagent as a live Work Run turn', () => {
+    const index = new Map([['a', subagent('a', { status: 'background' })]])
+    render(
+      <SubagentOverlay
+        stack={['a']}
+        sessionId="s-test"
+        items={[]}
+        index={index}
+        onClose={vi.fn()}
+        onPop={vi.fn()}
+      />,
+    )
+    const props = messageListProps.at(-1)
+    expect(props?.workRunTurnState).toBe('running')
+  })
 })

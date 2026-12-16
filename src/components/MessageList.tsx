@@ -117,15 +117,6 @@ export { WorkingBubble, LiveWorkingBubble } from './message-list/WorkingBubble'
  *  times per second for nothing. */
 const EMPTY_VIRT_IDX = new Map<number, number>()
 
-/** Production default until the detail policy is wired (step 7): the Work Run
- *  pipeline still runs, but emits no headers. */
-const FLAT_WORK_RUN_PRESENTATION: WorkRunPresentation = {
-  workRun: 'flat',
-  intermediateReplies: 'visible',
-  liveTailRows: 0,
-  settleHoldMs: 0,
-}
-
 const EMPTY_WORK_RUN_BY_ITEM_INDEX: ReadonlyMap<number, string> = new Map()
 const EMPTY_WORK_RUN_BY_ROW_ID: ReadonlyMap<string, string> = new Map()
 const EMPTY_WORK_RUN_METAS: readonly WorkRunMeta[] = []
@@ -384,9 +375,14 @@ interface Props {
   /** Work Run presentation override for tests/embedders. Production passes
    *  `transcriptDetail` instead so all three consumers share one policy. */
   workRunPresentation?: WorkRunPresentation
-  /** Persisted Transcript detail mode. Undefined keeps the legacy flat Work
-   *  Run path for lists that have not been wired to the setting yet. */
+  /** Persisted Transcript detail mode. Undefined keeps the pre-Work-Run
+   *  (classic) layout for lists that have not been wired to the setting. */
   transcriptDetail?: TranscriptDetailMode
+  /** Drill-in transcript identity + lifecycle state. Subagent and workflow
+   *  conversations have no main-thread `result` frames; when both are set, the
+   *  Work Run pass folds the whole list as one turn in this state. */
+  workRunTurnKey?: string
+  workRunTurnState?: WorkRunState
 }
 
 /** Stable empty-Map sentinels. Using `= new Map()` in the parameter
@@ -481,7 +477,7 @@ function resolveSplitRoute(
   return null
 }
 
-export const MessageList = memo(function MessageList({ items, working, clearing, bottomOverlay, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, copyTextForTurn, onForkTurn, onRewindTurn, isRewindable, resolveForkAnchor, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist, workRunPresentation, transcriptDetail }: Props) {
+export const MessageList = memo(function MessageList({ items, working, clearing, bottomOverlay, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, copyTextForTurn, onForkTurn, onRewindTurn, isRewindable, resolveForkAnchor, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist, workRunPresentation, transcriptDetail, workRunTurnKey, workRunTurnState }: Props) {
   const virtuosoRef = useRef<VirtuosoHandle>(null)
 
   // Overlay scrollbar: hides the native bar and floats a thumb over
@@ -643,9 +639,8 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   // is still working. The Work Run must stay in its running/live-tail form
   // until those records settle, otherwise the density fold hides live work.
   const isLiveWorkRow = useCallback((row: TranscriptRow): boolean => {
-    const group = row.toolGroup
-    if (!group) return false
-    for (const message of group.members) {
+    const messages = row.toolGroup ? row.toolGroup.members : [row.msg]
+    for (const message of messages) {
       if (message.type !== 'assistant') continue
       for (const block of getBlocks(message)) {
         if (block.type !== 'tool_use') continue
@@ -751,16 +746,17 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   /* eslint-enable react-hooks/refs */
 
   // One policy for Work Run / ToolGroupCard / ThinkingBody. `transcriptDetail`
-  // is the production input; `workRunPresentation` is the test/embed override
-  // (and also keeps legacy callers flat until they pass a detail mode).
+  // is the production input; `workRunPresentation` is the test/embed override.
+  // Callers that have not opted into a detail mode keep the classic layout
+  // (grouped tool cards, no Work Run) so embeds/tests don't silently change.
   const transcriptPresentation = useMemo(() => {
     if (workRunPresentation !== undefined) {
-      return { ...transcriptPresentationFor('standard'), workRun: workRunPresentation }
+      return { ...transcriptPresentationFor('classic'), workRun: workRunPresentation }
     }
     if (transcriptDetail !== undefined) {
       return transcriptPresentationFor(transcriptDetail)
     }
-    return { ...transcriptPresentationFor('standard'), workRun: FLAT_WORK_RUN_PRESENTATION }
+    return transcriptPresentationFor('classic')
   }, [transcriptDetail, workRunPresentation])
 
   const builtRows = useMemo(
@@ -837,6 +833,9 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       searchActiveMsgIdx,
       isStatic,
       isLiveWorkRow,
+      singleTurn: workRunTurnKey !== undefined && workRunTurnState !== undefined
+        ? { key: workRunTurnKey, state: workRunTurnState }
+        : undefined,
     })
     // Stable empty maps/arrays: a fresh object per flat pass would churn every
     // consumer that reads these as memo/effect dependencies.
@@ -886,7 +885,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   }, [
     builtRows, showsRootDrafts, draftKey, frozenDrafts, thinkingDraftKey, items,
     working, searchActiveMsgIdx, isStatic, transcriptPresentation, workRunOverrides,
-    heldWorkRuns, isLiveWorkRow,
+    heldWorkRuns, isLiveWorkRow, workRunTurnKey, workRunTurnState,
   ])
 
   // The easter-egg game can only open from the default empty state, so fetch

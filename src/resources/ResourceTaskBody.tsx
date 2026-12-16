@@ -18,30 +18,36 @@ import { useTaskResult } from '../hooks/useTaskResult'
 import { canonicalResultText, hasRicherCanonicalResult as hasRicherResult } from '../utils/task-result'
 import { useOptionalOpenResource } from './context'
 import { useT } from '../i18n/useT'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 
 export function ResourceTaskBody({
   address,
   cwd,
+  transcriptDetail,
 }: {
   address: string
   /** Session working directory — relative paths in a subagent transcript
    *  resolve against it. */
   cwd?: string
+  /** Owning session's resolved transcript detail mode. */
+  transcriptDetail?: TranscriptDetailMode
 }) {
   const t = useT('tasks')
   const parsed = useMemo(() => parseTaskResource(address), [address])
   if (!parsed) return <div className="hint">{t('resource.invalidAddress')}</div>
-  return <TaskBody sessionId={parsed.sessionId} taskId={parsed.taskId} cwd={cwd} />
+  return <TaskBody sessionId={parsed.sessionId} taskId={parsed.taskId} cwd={cwd} transcriptDetail={transcriptDetail} />
 }
 
 function TaskBody({
   sessionId,
   taskId,
   cwd,
+  transcriptDetail,
 }: {
   sessionId: string
   taskId: string
   cwd?: string
+  transcriptDetail?: TranscriptDetailMode
 }) {
   const t = useT('tasks')
   const tasks = useSessionField(sessionId, 'tasks')
@@ -127,6 +133,7 @@ function TaskBody({
             suppressResult={Boolean(displayResult || record.resultRef?.totalChars || record.result)}
             variant="fill"
             cwd={cwd}
+            transcriptDetail={transcriptDetail}
           />
         </>
       ) : (

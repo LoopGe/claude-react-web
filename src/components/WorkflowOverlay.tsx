@@ -21,6 +21,8 @@
 import { memo, useMemo, useState } from 'react'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { MessageList } from './MessageList'
+import { workRunStateForStatus } from './message-list/work-run'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 import { TranscriptDrawerShell } from './TranscriptDrawerShell'
 import { ElapsedTimer } from './ElapsedTimer'
 import { IconX, IconWorkflow, IconChevronRight } from './icons/ToolIcons'
@@ -55,6 +57,8 @@ interface Props {
   planStatus?: ReadonlyMap<string, PlanStatus>
   planContent?: ReadonlyMap<string, string>
   questionAnswers?: ReadonlyMap<string, QuestionAnswerEntry[]>
+  /** Owning session's resolved transcript detail mode. */
+  transcriptDetail?: TranscriptDetailMode
 }
 
 const UNGROUPED = '\u0000ungrouped'
@@ -70,6 +74,7 @@ export const WorkflowOverlay = memo(function WorkflowOverlay({
   planStatus,
   planContent,
   questionAnswers,
+  transcriptDetail,
 }: Props) {
   const t = useT('transcript')
   const setPhaseTreeOs = useOverlayScrollbar({ autoHide: 'leave' })
@@ -136,6 +141,7 @@ export const WorkflowOverlay = memo(function WorkflowOverlay({
   const focusedChildRecord = focusedChild
     ? record.childAgents.find((c) => c.toolUseId === focusedChild)
     : null
+  const turnState = workRunStateForStatus(focusedChildRecord?.status ?? record.status)
 
   return (
     <TranscriptDrawerShell
@@ -215,6 +221,9 @@ export const WorkflowOverlay = memo(function WorkflowOverlay({
             items={items}
             parentToolUseIdFilter={filterId}
             transcriptRevealKey={`workflow:${filterId}`}
+            transcriptDetail={transcriptDetail}
+            workRunTurnKey={filterId}
+            workRunTurnState={turnState}
             toolStatus={toolStatus}
             toolResults={toolResults}
             planStatus={planStatus}

@@ -22,10 +22,22 @@ The owner (`MessageList`) handles the lifecycle around the pure pass: live tail 
 
 `TranscriptDetailMode` (`shared/transcript-detail.ts`) maps to one `TranscriptPresentation` object that Work Run, `ToolGroupCard`, and `ThinkingBody` all read:
 
-- **standard** — the default: completed work holds briefly (1.2s) then folds; intermediate replies stay visible; reasoning preview on.
-- **classic** — the pre-Work-Run layout: no Work Run at all, but L1 tool groups still fold with the shipped auto-settle behavior.
+- **standard** — the default: completed work holds briefly (1.2s) then folds; intermediate replies stay visible; reasoning preview on. Work Run is the single fold layer, so tool calls stay flat inside it (`toolGroups.grouping: 'flat'`, no nested ToolGroupCard).
+- **classic** — the pre-Work-Run layout: no Work Run at all, but L1 tool groups still fold with the shipped auto-settle behavior (`grouping: 'grouped'`).
 
-The mode is a global config value with a per-session override (session Settings → Appearance, including reset-to-inherit). Exactly two modes ship: Standard (Work Run on) and Classic (Work Run off, pre-Work-Run layout). The presentation engine still supports the intermediate-reply fold and flat-tool-group switches for explicit presentation overrides/tests; no shipped preset uses them.
+The mode is a global config value with a per-session override (session Settings → Appearance, including reset-to-inherit). Exactly two modes ship: Standard (Work Run on, flat tools) and Classic (Work Run off, tool groups on). The presentation engine still supports the intermediate-reply fold switch for explicit presentation overrides/tests; no shipped preset uses it.
+
+## Drill-in surfaces
+
+Subagent and workflow conversations have no main-thread `result` frames and no human user turns — the row list is one agent turn. `foldTurnWorkRows` accepts a `singleTurn` descriptor (`{ key, state }`) that skips result-frame scanning and folds the whole filtered row list as one turn through the same rules (process segments around visible replies, single-row guard, live tail, search force-open). The state comes from the owning lifecycle record (`workRunStateForStatus`: running/background/pending → running, done → done, interrupted/rejected → failed, dismissed → stopped):
+
+- `SubagentConversationBody` (overlay + resource preview): key = toolUseId, state = `ActiveSubagent.status`.
+- `SubagentTranscriptBody` (disk transcript dialog + resource preview): key = the resolved subagent's toolUseId (or agentId), state from the same record.
+- `WorkflowOverlay`: key = the right column's current `parentToolUseIdFilter` (workflow id at the top level, focused child id when drilled in), state from the focused child record or the workflow record.
+
+All transcript hosts — main chat, side chat, subagent/workflow drill-ins, disk-transcript dialog/resource, and the search preview (both the search panel and the outline preview) — receive the session's resolved `transcriptDetail`. Callers that omit it (tests/embeds) keep the classic layout. The search preview remains static: `isStatic` returns rows unchanged so Work Run never folds there, while its tool grouping follows the mode (flat under standard, grouped under classic). Classic drill-ins keep their pre-existing plain rows: sidechain rows (`parent_tool_use_id` set) are excluded from ToolGroupCard eligibility by the parent gate, so only the main transcript folds tool groups under classic.
+
+Flat tool rows are real rows in the Work Run pass: `summarizeWorkRun` counts tool calls on non-grouped assistant rows, and `isLiveWorkRow` checks each row's message (not only tool-group members) so background-live detection also works with flat tools. In single-turn mode the supplied record state is authoritative — the background-live override applies only to main-transcript result-frame turns, so stale inner tool statuses cannot mask a failed/stopped record.
 
 ## Pagination and anchors
 
@@ -51,14 +63,15 @@ The mode is a global config value with a per-session override (session Settings 
 - The single-row guard is reasoning-aware: a segment of one reasoning row becomes a Work Run; a segment of one tool group or monitor event stays verbatim.
 - Split-run ids (`<item>:rN`) and search ordinals are derived from the same run enumeration as `routeSplitItemOrdinal`; the settled draft's DOM alias follows the content/reply run (`isContentRun`), not a preceding reasoning run.
 - Search and navigation force the target's run open before seeking; a collapsed run still exposes all member item indices through `workRunByItemIndex` so a jump can open then land on the member row.
-- Chat and the side-chat drawer pass the resolved `transcriptDetail`; the subagent/workflow drill-ins and the static search preview still render the flat fallback (no Work Run), and static previews never fold regardless of mode. `MessageList` keeps the `workRunPresentation` override for tests/embeds.
-- Static previews do not fold; a search target can never be hidden by Work Run.
+- Chat, the side-chat drawer, the subagent/workflow drill-ins, the disk-transcript dialog/resource, and the search preview all receive the resolved `transcriptDetail`. Drill-ins fold as a single turn under standard (and have no Work Run under classic); static search previews never fold regardless of mode. `MessageList` keeps the `workRunPresentation` override for tests/embeds.
+- Static previews do not fold; a search target can never be hidden by Work Run. Under standard their tool calls are flat; under classic they keep ToolGroupCard grouping.
 - The zero-row prepend limit above is inherited from the tool-group anchor and is not solved by this change.
 
 ## Testing
 
-- `src/components/message-list/work-run.test.ts` — pure fold classification, id stability, overrides/search/live-tail, the intermediate-reply fold override, the reasoning/reply split, work after the final/latest prose, and `loadOlder` anchor regressions over folded rows.
-- `src/components/MessageList.test.tsx` — rendered headers, toggle/search reveal, completion hold, background-live, the reply-fold override, the mixed-message reasoning fold, and a `firstItemIndex` prepend integration test.
+- `src/components/message-list/work-run.test.ts` — pure fold classification, id stability, overrides/search/live-tail, the intermediate-reply fold override, the reasoning/reply split, work after the final/latest prose, single-turn drill-in folding + status mapping, and `loadOlder` anchor regressions over folded rows.
+- `src/components/MessageList.test.tsx` — rendered headers, toggle/search reveal, completion hold, background-live, the reply-fold override, the mixed-message reasoning fold, flat tool rows under standard, single-turn drill-in rendering, and a `firstItemIndex` prepend integration test.
+- `src/components/SubagentOverlay.test.tsx` / `WorkflowOverlay.test.tsx` — `transcriptDetail` and single-turn Work Run state forwarding.
 - `src/components/message-list/transcript-presentation.test.ts` — the preset matrix, including `classic`.
 - `src/components/message-list/message-split.test.ts` — reasoning / content / tool run splitting and redacted-thinking placement.
 - `src/components/message-list/transcript-rows.test.ts` — split row ids and the reply-run draft heir.

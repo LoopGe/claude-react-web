@@ -20,7 +20,12 @@ The fold and the running-group auto-expand are no longer settings; both
 behaviors are unconditional.
 
 1. `buildTranscriptRows` always runs `foldToolGroupRows`; there is no
-   unfolded row model.
+   unfolded row model. (Partially superseded 2026-12-16: the standard
+   transcript-detail preset now uses the flat tool-group row model again so
+   Work Run is the single fold layer — see
+   [Work Run turn-level transcript density](../feature/2026-12-09-work-run-transcript-density.md).
+   The removed user settings stay removed; classic and the legacy fallback
+   still fold tool groups.)
 2. `ToolGroupCard` always treats `summary.anyRunning` as the live signal:
    a running member force-opens the group and the turn latch keeps it open
    through the turn, then the settle-hold collapses it. A running group's

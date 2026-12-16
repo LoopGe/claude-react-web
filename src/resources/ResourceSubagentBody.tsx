@@ -15,30 +15,36 @@ import { useSubagentTaskResult } from '../hooks/useSubagentTaskResult'
 import { TaskResultView } from '../components/TaskResultView'
 import { SUBAGENT_STATUS_KEY } from '../components/subagent-status'
 import { useT } from '../i18n/useT'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 
 export function ResourceSubagentBody({
   address,
   cwd,
+  transcriptDetail,
 }: {
   address: string
   /** Session working directory — relative paths in the conversation resolve
    *  against it (tool-row open buttons / Markdown links). */
   cwd?: string
+  /** Owning session's resolved transcript detail mode. */
+  transcriptDetail?: TranscriptDetailMode
 }) {
   const t = useT('transcript')
   const parsed = useMemo(() => parseSubagentResource(address), [address])
   if (!parsed) return <div className="hint">{t('subagent.invalidAddress')}</div>
-  return <AgentBody sessionId={parsed.sessionId} toolUseId={parsed.toolUseId} cwd={cwd} />
+  return <AgentBody sessionId={parsed.sessionId} toolUseId={parsed.toolUseId} cwd={cwd} transcriptDetail={transcriptDetail} />
 }
 
 function AgentBody({
   sessionId,
   toolUseId,
   cwd,
+  transcriptDetail,
 }: {
   sessionId: string
   toolUseId: string
   cwd?: string
+  transcriptDetail?: TranscriptDetailMode
 }) {
   const t = useT('transcript')
   const index = useSessionField(sessionId, 'subagentIndex')
@@ -102,6 +108,7 @@ function AgentBody({
           subagent={current}
           variant="fill"
           cwd={cwd}
+          transcriptDetail={transcriptDetail}
         />
       ) : (
         <MirrorConversation
@@ -109,6 +116,7 @@ function AgentBody({
           toolUseId={toolUseId}
           current={current}
           cwd={cwd}
+          transcriptDetail={transcriptDetail}
         />
       )}
     </div>
@@ -122,11 +130,13 @@ function MirrorConversation({
   toolUseId,
   current,
   cwd,
+  transcriptDetail,
 }: {
   sessionId: string
   toolUseId: string
   current: import('../session-store/types').ActiveSubagent
   cwd?: string
+  transcriptDetail?: TranscriptDetailMode
 }) {
   const items = useSessionField(sessionId, 'items')
   const toolStatus = useSessionField(sessionId, 'toolStatus')
@@ -154,6 +164,7 @@ function MirrorConversation({
         questionAnswers={questionAnswers}
         replayReady={ready}
         cwd={cwd}
+        transcriptDetail={transcriptDetail}
       />
     </div>
   )

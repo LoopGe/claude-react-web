@@ -15,6 +15,8 @@ import type { TaskRecordUi } from '../types'
 import { isTerminalTaskStatus } from '../../shared/tasks'
 import { MessageList } from './MessageList'
 import { useSubagentSyntheticRows } from './message-list/useSubagentSyntheticRows'
+import { workRunStateForStatus } from './message-list/work-run'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 import { useTaskResult } from '../hooks/useTaskResult'
 import { TaskResultView, type TaskResultState } from './TaskResultView'
 import { canonicalResultText, hasRicherCanonicalResult as hasRicherResult } from '../utils/task-result'
@@ -54,6 +56,7 @@ export function SubagentTranscriptBody({
   visible = true,
   cwd,
   variant = 'fill',
+  transcriptDetail,
 }: {
   sessionId: string
   agentId: string
@@ -72,6 +75,8 @@ export function SubagentTranscriptBody({
   cwd?: string
   /** 'dialog' keeps the historical fixed-height body; 'fill' fills its host. */
   variant?: 'dialog' | 'fill'
+  /** Owning session's resolved transcript detail mode. */
+  transcriptDetail?: TranscriptDetailMode
 }) {
   const t = useT('transcript')
   const { replayReady, error } = useSubagentTranscriptStore(sessionId, agentId)
@@ -131,6 +136,10 @@ export function SubagentTranscriptBody({
     }
     return indexed ?? taskResult
   }, [indexedSubagent, task, resultPreview, hasRicherCanonicalResult])
+  // Without a lifecycle record there is no authoritative state to label the
+  // run; leave the timeline flat rather than guess.
+  const turnState = resolvedSubagent ? workRunStateForStatus(resolvedSubagent.status) : undefined
+  const turnKey = resolvedSubagent ? (resolvedSubagent.toolUseId || agentId) : undefined
   const showPagedResult = !suppressResult && task?.resultRef?.projection === 'partial' &&
     !hasRicherCanonicalResult
   const resultSubagent = useMemo(() => {
@@ -208,6 +217,10 @@ export function SubagentTranscriptBody({
             sessionId={sessionId}
             cwd={cwd}
             replayReady={replayReady}
+            working={turnState === 'running'}
+            transcriptDetail={transcriptDetail}
+            workRunTurnKey={turnKey}
+            workRunTurnState={turnState}
             // Gate the empty state on the REST bootstrap: without this the
             // "No transcript on disk" card flashes before the store's
             // replayReady flips.

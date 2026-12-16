@@ -107,4 +107,21 @@ describe('WorkflowOverlay escape stack', () => {
     expect(onBubble).not.toHaveBeenCalled()
     window.removeEventListener('keydown', onBubble)
   })
+
+  it('forwards transcript detail and a single-turn Work Run state for the focused frame', () => {
+    const rec = record({
+      status: 'done',
+      childAgents: [
+        { toolUseId: 'child-1', label: 'Child', toolName: 'agent', phase: null, status: 'interrupted', toolCount: 0 },
+      ],
+    })
+    render(<WorkflowOverlay record={rec} items={[]} transcriptDetail="standard" onClose={vi.fn()} />)
+    expect(messageListProps.last?.transcriptDetail).toBe('standard')
+    expect(messageListProps.last?.workRunTurnKey).toBe('wf-1')
+    expect(messageListProps.last?.workRunTurnState).toBe('done')
+
+    fireEvent.click(screen.getByRole('button', { name: /Child/ }))
+    expect(messageListProps.last?.workRunTurnKey).toBe('child-1')
+    expect(messageListProps.last?.workRunTurnState).toBe('failed')
+  })
 })

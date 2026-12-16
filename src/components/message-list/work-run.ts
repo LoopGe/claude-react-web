@@ -16,6 +16,7 @@
  */
 
 import type { SdkMessage } from '../../types'
+import type { SubagentStatus } from '../../session-store/types'
 import {
   MARKER_TOOL_NAMES,
   PLAN_PROPOSAL_TOOL_NAMES,
@@ -43,6 +44,32 @@ export interface WorkRunPresentation {
   liveTailRows: number
   /** Caller-owned grace before an `auto` run folds after completion. */
   settleHoldMs?: number
+}
+
+/** A drill-in surface (subagent / workflow conversation) has no main-thread
+ *  `result` frames and no human user turns: the whole filtered row list is one
+ *  agent turn whose state comes from the owning lifecycle record. */
+export interface WorkRunSingleTurn {
+  /** Stable identity prefix for the emitted run ids. */
+  key: string
+  state: WorkRunState
+}
+
+/** Map a subagent / workflow lifecycle status onto a Work Run header state. */
+export function workRunStateForStatus(status: SubagentStatus): WorkRunState {
+  switch (status) {
+    case 'running':
+    case 'background':
+    case 'pending':
+      return 'running'
+    case 'done':
+      return 'done'
+    case 'interrupted':
+    case 'rejected':
+      return 'failed'
+    case 'dismissed':
+      return 'stopped'
+  }
 }
 
 export interface WorkRunSummary {
@@ -108,6 +135,9 @@ export interface FoldTurnWorkOptions {
   isStatic?: boolean
   /** A background tool/subagent can outlive the turn's result frame. */
   isLiveWorkRow?: (row: TranscriptRow) => boolean
+  /** Drill-in surfaces fold the whole row list as one turn instead of
+   *  deriving turns from main-thread `result` frames. */
+  singleTurn?: WorkRunSingleTurn
 }
 
 export interface FoldTurnWorkResult {
@@ -263,6 +293,8 @@ export function summarizeWorkRun(rows: readonly TranscriptRow[]): WorkRunSummary
     }
 
     if (row.msg.type !== 'assistant') continue
+    // Flat tool rows are not wrapped in a toolGroup, so they reach this branch.
+    countToolUse(summary, row.msg)
     const blocks = getBlocks(row.msg)
     if (blocks.length > 0 && blocks.every(block => block.type === 'thinking')) {
       summary.thoughts += 1
@@ -378,7 +410,9 @@ export function foldTurnWorkRows(
     const memberIds = segment.flatMap(rowIds)
     const memberItemIndices = segment.flatMap(rowItemIndices)
     const summary = summarizeWorkRun(segment)
-    const live = options.isLiveWorkRow !== undefined && segment.some(options.isLiveWorkRow)
+    // A drill-in single turn gets its state from the owning lifecycle record;
+    // stale inner tool statuses must not mask a failed/stopped record.
+    const live = !options.singleTurn && options.isLiveWorkRow !== undefined && segment.some(options.isLiveWorkRow)
     const state = live ? 'running' : context.state
 
     const searchOpen = options.searchActiveMsgIdx !== undefined
@@ -540,6 +574,11 @@ export function foldTurnWorkRows(
       lastVisibleId = answer.id
       emitRegion(regionAll.slice(finalIdx + 1), { turnKey, state: 'running' })
     }
+  }
+
+  if (options.singleTurn) {
+    emitRegion(rows, { turnKey: options.singleTurn.key, state: options.singleTurn.state })
+    return { rows: out, workRuns, workRunByItemIndex, workRunByRowId }
   }
 
   let turnStart = 0

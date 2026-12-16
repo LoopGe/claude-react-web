@@ -37,6 +37,7 @@ import { formatElapsed } from '../utils/format'
 import type { TaskRecordUi } from '../types'
 import { isSubagentTask, isTerminalTaskStatus } from '../../shared/tasks.js'
 import { SubagentTranscriptDialog } from './SubagentTranscriptDialog'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 import { IconArrowLeft, IconChevronRight, IconCopy, IconEye, IconFileText, IconLoader, IconX } from './icons/ToolIcons'
 import { taskResource } from '../../shared/resource-address'
 import { useOptionalOpenResource } from '../resources/context'
@@ -129,6 +130,7 @@ const RowTimer = memo(function RowTimer({ startedAt }: { startedAt?: number }) {
 export const TasksPanel = memo(function TasksPanel({
   sessionId,
   cwd,
+  transcriptDetail,
   panelVisible = true,
   liveOutputSupported = true,
   onClose,
@@ -137,6 +139,8 @@ export const TasksPanel = memo(function TasksPanel({
   /** Session working directory — forwarded to the transcript dialog so its
    *  tool rows can resolve relative paths. */
   cwd?: string
+  /** Owning session's resolved transcript detail mode. */
+  transcriptDetail?: TranscriptDetailMode
   panelVisible?: boolean
   /** Provider can stream a running shell/monitor's stdout/stderr. Claude
    *  sessions pass false and keep the terminal-result-only UI. */
@@ -406,6 +410,7 @@ export const TasksPanel = memo(function TasksPanel({
           label={transcript.label}
           visible={panelVisible}
           cwd={cwd}
+          transcriptDetail={transcriptDetail}
           onClose={() => setTranscript(null)}
         />
       )}

@@ -6,6 +6,7 @@
 // transcript fills in live.
 
 import { SubagentTranscriptBody } from './SubagentTranscriptBody'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 import { Overlay } from './Overlay'
 import { IconX } from './icons/ToolIcons'
 import { useT } from '../i18n/useT'
@@ -16,6 +17,7 @@ export const SubagentTranscriptDialog = function SubagentTranscriptDialog({
   label,
   visible = true,
   cwd,
+  transcriptDetail,
   onClose,
 }: {
   sessionId: string
@@ -25,6 +27,8 @@ export const SubagentTranscriptDialog = function SubagentTranscriptDialog({
   /** Session working directory — relative paths in the transcript resolve
    *  against it. */
   cwd?: string
+  /** Owning session's resolved transcript detail mode. */
+  transcriptDetail?: TranscriptDetailMode
   onClose: () => void
 }) {
   const t = useT('transcript')
@@ -55,6 +59,7 @@ export const SubagentTranscriptDialog = function SubagentTranscriptDialog({
           sessionId={sessionId}
           agentId={agentId}
           cwd={cwd}
+          transcriptDetail={transcriptDetail}
           visible={visible}
           variant="dialog"
         />

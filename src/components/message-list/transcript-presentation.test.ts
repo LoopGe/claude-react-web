@@ -8,11 +8,11 @@ describe('transcriptPresentationFor', () => {
     expect(TRANSCRIPT_DETAIL_MODES).toEqual(['standard', 'classic'])
   })
 
-  it('keeps Standard on the shipped tool-group/reasoning defaults', () => {
+  it('keeps Standard on Work Run with flat tools and the reasoning defaults', () => {
     const policy = transcriptPresentationFor('standard')
     expect(policy.workRun.workRun).toBe('auto')
     expect(policy.workRun.settleHoldMs).toBe(1200)
-    expect(policy.toolGroups).toEqual({ grouping: 'grouped', settled: 'auto', settleHoldMs: 2200 })
+    expect(policy.toolGroups).toEqual({ grouping: 'flat', settled: 'auto', settleHoldMs: 2200 })
     expect(policy.thinking).toEqual({ settled: 'collapsed', preview: true })
   })
 

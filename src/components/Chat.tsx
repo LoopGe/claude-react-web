@@ -2362,6 +2362,7 @@ export const Chat = memo(function Chat({
       key={session.id}
       sessionId={session.id}
       cwd={session.cwd}
+      transcriptDetail={effectiveTranscriptDetail}
       panelVisible={panelVisible !== false && (!tasksSlot || tasksShown)}
       liveOutputSupported={session.taskOutputStreamSupported !== false}
       onClose={onClose}
@@ -2375,6 +2376,7 @@ export const Chat = memo(function Chat({
       shown={!searchSlot || searchShown}
       initialTarget={initialSearchTarget}
       cwd={session.cwd}
+      transcriptDetail={effectiveTranscriptDetail}
       onClose={onClose}
     />
   )
@@ -3263,6 +3265,7 @@ export const Chat = memo(function Chat({
               backLabel={tChat('panel.closePreview')}
               target={outlinePreviewTarget}
               cwd={session.cwd}
+              transcriptDetail={effectiveTranscriptDetail}
               onBack={() => setOutlinePreviewUuid(null)}
             />
           )}
@@ -3380,6 +3383,7 @@ export const Chat = memo(function Chat({
             stack={subagentStack}
             sessionId={session.id}
             cwd={session.cwd}
+            transcriptDetail={effectiveTranscriptDetail}
             visible={panelVisible !== false}
             items={items}
             index={overlayIndex}
@@ -3411,6 +3415,7 @@ export const Chat = memo(function Chat({
             <WorkflowOverlay
               record={workflowCtxValue.index.get(workflowOpenId)!}
               items={items}
+              transcriptDetail={effectiveTranscriptDetail}
               onClose={closeWorkflow}
               isExiting={workflowClosing}
               onExited={handleWorkflowExited}
@@ -3453,7 +3458,7 @@ export const Chat = memo(function Chat({
           host can collapse a latched `expanded` when this panel is hidden
           (keep-alive cache / session switch); it renders itself only when
           visible. */}
-      <ResourceModal sessionId={session.id} cwd={session.cwd} visible={panelVisible !== false} />
+      <ResourceModal sessionId={session.id} cwd={session.cwd} transcriptDetail={effectiveTranscriptDetail} visible={panelVisible !== false} />
     </div>
   )
 })
