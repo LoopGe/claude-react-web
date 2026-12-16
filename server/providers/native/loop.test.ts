@@ -1572,7 +1572,8 @@ describe('runTurn — per-round hooks and overflow recovery', () => {
     )
     expect(res).toMatchObject({ finalText: 'ok', numTurns: 1, isError: false })
     expect(recoverRound).toHaveBeenCalledTimes(1)
-    expect(beforeRound).toHaveBeenCalledTimes(2)
+    // The recovery retry skips beforeRound so it cannot pressure-compact again.
+    expect(beforeRound).toHaveBeenCalledTimes(1)
     expect(seenRequests).toHaveLength(2)
     expect(JSON.stringify(seenRequests[1])).toContain('SUMMARY')
     expect(JSON.stringify(seenRequests[1])).not.toContain('hi')

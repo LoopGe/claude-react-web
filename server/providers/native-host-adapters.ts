@@ -109,8 +109,10 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
   const configPort: NativeConfigPort = {
     get nativeAttachmentFidelity() { return config.nativeAttachmentFidelity },
     get nativePdfDocuments() { return config.nativePdfDocuments },
+    get nativeAutoCompact() { return config.nativeAutoCompact },
     get nativeAutoCompactRatio() { return config.nativeAutoCompactRatio },
     get nativeAutoCompactHeadroomTokens() { return config.nativeAutoCompactHeadroomTokens },
+    get nativeAutoCompactOverflowRetries() { return config.nativeAutoCompactOverflowRetries },
     get maxOutputTokens() { return config.maxOutputTokens },
     get nativeDefaultContextWindow() { return config.nativeDefaultContextWindow },
     get nativeDreamAfterMs() { return config.nativeDreamAfterMs },

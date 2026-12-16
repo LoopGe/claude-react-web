@@ -41,8 +41,10 @@ import type { TaskOutputStore } from '../../task-output-store.js'
 import { resolveModelCapabilities, type ModelCapabilities } from '../../../shared/model-capability.js'
 import { isImageRefBlock } from '../../../shared/image-attachment.js'
 import { AUTOCOMPACT_MAX_OUTPUT_FLOOR } from '../../../shared/auto-compact.js'
+import { isContextWindowExceededError } from '../../../shared/context-overflow.js'
 import { DEFAULT_OUTPUT_CAP, resolveOutputCap, type OutputCapResolution } from '../../../shared/model-output.js'
 import { isAbsolute, join, resolve } from 'node:path'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type {
   NativeSessionCore,
   NativeAttachmentOccurrence,
@@ -51,6 +53,8 @@ import type {
   NativeEffectiveSettings,
   NativePersistenceOutcome,
   NativeDrainMode,
+  NativeTurnCompactionPressure,
+  NativeTurnCompactionRequest,
 } from './core-contract.js'
 import { runTurn, updatedInputRefusal, type LoopDeps, type NativeLoopFrame, type PersistedToolResult, type TurnResult, type TurnStats } from './loop.js'
 import { estimateText, estimateMessage, estimateToolSchema, ROLE_OVERHEAD } from './estimate.js'
@@ -74,6 +78,12 @@ import type { CanonicalEvent } from './canonical.js'
 import { mergeCanonicalUsage } from './usage-merge.js'
 import type { UsageAuxCaller, UsageAuxReading } from '../../../shared/usage.js'
 import { defaultFrameContext, type FrameContext } from './vocabulary/frame-context.js'
+
+/** Marks the async context of an armed mid-turn compaction callback, so ONLY
+ *  the host compaction call made from inside that callback may bypass the
+ *  turn-in-flight / queued-input guards in compactInPlace. Any concurrent
+ *  caller runs in its own async context (no store) and stays refused. */
+const midTurnCompactionContext = new AsyncLocalStorage<true>()
 import { NativeSessionLog, loadNativeSessionLogSync, type NativeSeed } from './session-log/log.js'
 import { buildForkSeed } from './session-log/fork.js'
 import { contextSnapshot, historyFromEvents, repairInterruptedTurn } from './session-log/replay.js'
@@ -269,6 +279,12 @@ function sdkUsageOf(usage: TokenUsage): Usage {
     ...(usage.cacheReadTokens !== undefined ? { cache_read_input_tokens: usage.cacheReadTokens } : {}),
     ...(usage.cacheWriteTokens !== undefined ? { cache_creation_input_tokens: usage.cacheWriteTokens } : {}),
   }
+}
+
+/** Prompt tokens of one API round: input plus both cache buckets (the output
+ *  is not part of the next request's window). */
+function promptTokensOfUsage(usage: TokenUsage): number {
+  return usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
 }
 
 /** Shared auxiliary reading → the neutral TokenUsage the host tracker takes. */
@@ -637,6 +653,12 @@ export interface NativeSessionOptions {
    *  the core without a host manager (the control turn then simply completes
    *  with no compaction). */
   requestCompact?: (instructions?: string) => Promise<void>
+  /** Host-bound mid-turn compaction request: the loop calls this at a round
+   *  boundary when the next request's estimated context crosses the window
+   *  (`pressure`) or after a provider-confirmed context overflow. The host
+   *  summarizes, calls compactInPlace, appends client frames, and resolves true
+   *  only when the history was actually replaced. Absent in unit sessions. */
+  compactDuringTurn?: (req: NativeTurnCompactionRequest) => Promise<boolean>
   /** Host callback for plugin-contribution load errors, fired after each
    *  plugin discovery commit with the errors mapped to the shared
    *  PluginLoadError shape (plugin key / error kind / detail). The manager
@@ -721,6 +743,12 @@ export class NativeSession implements NativeSessionCore {
    *  by runTurn; projected to the wire request by the protocol adapter inside
    *  streamFor). */
   private readonly history: RequestMessage[] = []
+  /** API-measured prompt reading of the last completed main-thread round, with
+   *  the history length that produced it (pre-round pressure estimation). */
+  private lastPromptSample: { tokens: number; historyLength: number } | null = null
+  /** Monotonic revision bumped on every mutation of the shared history; the
+   *  host compares it before/after summarization for compaction stability. */
+  private historyRevision = 0
   private readonly pdfBudgets: PdfBudgetLedger
   private readonly preparedPdfs: PreparedPdfStore
   private readonly preparedImages: PreparedImageStore
@@ -1720,7 +1748,7 @@ export class NativeSession implements NativeSessionCore {
       resume: false,
       seed: { events: selection ? [context, selection] : [context], inheritedEventCount: 0, isSeeded: false },
     })
-    this.history.push(...historyFromEvents(neutralEventsOf(log)))
+    this.appendModelHistory(...historyFromEvents(neutralEventsOf(log)))
     if (selection) {
       // Context and selection share the initial synchronous seed write: the
       // next-turn profile is durable before createSession returns.
@@ -1803,7 +1831,7 @@ export class NativeSession implements NativeSessionCore {
     // `append` mutated the log's event streams, so this is the original prefix
     // plus the synthetic results (now seq-numbered). `turn/end` is bookkeeping
     // and is skipped by `historyFromEvents`.
-    this.history.push(...historyFromEvents(neutralEventsOf(log)))
+    this.appendModelHistory(...historyFromEvents(neutralEventsOf(log)))
     this.restoreWorktreeFromHistory()
     this.restoreAgentSelection(neutralEventsOf(log), log)
     this.restoreUsage(events)
@@ -1861,7 +1889,7 @@ export class NativeSession implements NativeSessionCore {
       resume: false,
       seed,
     })
-    this.history.push(...historyFromEvents(neutralEventsOf(log)))
+    this.appendModelHistory(...historyFromEvents(neutralEventsOf(log)))
     this.restoreAgentSelection(seedEvents, log)
     // Match what a restart of this child would see: its copied prefix's
     // usage-bearing `turn/end` events define last/total (the `{forked}` close
@@ -2759,7 +2787,15 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     // reading for the suggestion cache-evidence gate (overwritten every round).
     // Nested runners share this persist path with a non-null parent — their
     // usage must not clobber the main-thread evidence the snapshot pairs with.
-    if (parentToolUseId === null) this.lastRoundUsage = frame.usage
+    if (parentToolUseId === null) {
+      this.lastRoundUsage = frame.usage
+      // Captured BEFORE the loop appends this assistant message to history, so
+      // `history.length` is exactly the prompt length the usage describes.
+      this.lastPromptSample = {
+        tokens: promptTokensOfUsage(frame.usage),
+        historyLength: this.history.length,
+      }
+    }
     const time = Date.now()
     const time0 = this.roundFirstChunkAt ?? time
     this.roundFirstChunkAt = null
@@ -2843,7 +2879,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       // model history ungrouped (the wire adapter regroups consecutive ones).
       const message = event.data.message
       this.output.push({ type: 'enveloped-conversation', frame: message, parentToolUseId: null })
-      this.history.push(message)
+      this.appendModelHistory(message)
     }
   }
 
@@ -3599,7 +3635,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
           // SessionStart seed / UserPromptSubmit context riding initialMessages
           // still belongs there (a first-turn /compact must not discard them).
           if (controlPromptMessage) {
-            this.history.push(...initialMessages.filter((m) => m !== controlPromptMessage))
+            this.appendModelHistory(...initialMessages.filter((m) => m !== controlPromptMessage))
           }
           this.emitFrame({
             type: 'result',
@@ -3702,6 +3738,37 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
               drainSkillCatalogContext: () => this.injectSkillCatalogContext(skillView),
               onToolTouch: (path) => this.instructions.noteTouched(path),
               onInitialMessagesOwned: () => { initialMessagesOwned = true },
+              onHistoryMutation: () => { this.historyRevision++ },
+              maxOverflowRetries: this.opts.ports.config.nativeAutoCompactOverflowRetries,
+              // Host-bound mid-turn compaction: the loop pauses at the round
+              // boundary, so arming the window here is the only way the host's
+              // compactInPlace can splice the shared history with a turn live.
+              beforeRound: async ({ signal }) => {
+                const compact = this.opts.compactDuringTurn
+                if (!compact || signal.aborted) return
+                const pressure = await this.roundPressure(turnModel, this.history)
+                if (pressure === null || signal.aborted) return
+                try {
+                  await midTurnCompactionContext.run(true, () =>
+                    compact({ trigger: 'pressure', signal, pressure }))
+                } catch (err) {
+                  log.warn(`[${this.opts.id}] in-turn compaction failed:`, err)
+                }
+              },
+              recoverRound: async (error, { signal }) => {
+                const compact = this.opts.compactDuringTurn
+                if (!compact) return false
+                if (signal.aborted || !isContextWindowExceededError(error)) return false
+                if (!this.opts.ports.config.nativeAutoCompact) return false
+                if (this.opts.ports.config.nativeAutoCompactOverflowRetries <= 0) return false
+                try {
+                  return await midTurnCompactionContext.run(true, () =>
+                    compact({ trigger: 'context-overflow', signal }))
+                } catch (err) {
+                  log.warn(`[${this.opts.id}] context-overflow compaction failed:`, err)
+                  return false
+                }
+              },
               // T23 (RS §4.4): only a hook-rewake turn IS stop-hook feedback —
               // its first Stop dispatch carries stop_hook_active:true so a
               // well-behaved asyncRewake Stop hook terminates instead of
@@ -3740,7 +3807,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
         // just it from the restore (matches the replay exclusion), keeping the
         // hook-supplied seed/context that ride appendedInitialMessages.
         if (!initialMessagesOwned) {
-          this.history.push(...(controlPromptMessage
+          this.appendModelHistory(...(controlPromptMessage
             ? appendedInitialMessages.filter((m) => m !== controlPromptMessage)
             : appendedInitialMessages))
         }
@@ -4016,7 +4083,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     })
     this.syncAttachmentReferences()
     flushInBackground(this.log, this.opts.id, 'compact summary')
-    this.history.push(createUserMessage({ content: message.content, source: { kind: 'user' } }))
+    this.appendModelHistory(createUserMessage({ content: message.content, source: { kind: 'user' } }))
   }
 
   getAttachmentOccurrences(): readonly NativeAttachmentOccurrence[] {
@@ -4087,7 +4154,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     })
     await this.log.flush()
     this.syncAttachmentReferences()
-    this.history.push(createUserMessage({ content: [{ type: 'text', text: summary }], source: { kind: 'user' } }))
+    this.appendModelHistory(createUserMessage({ content: [{ type: 'text', text: summary }], source: { kind: 'user' } }))
   }
 
   /** Compaction-only projection of the durable raw-user → instruction pairs.
@@ -4117,12 +4184,31 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     return entries
   }
 
+  /** Append model-history messages and advance the stability revision. */
+  private appendModelHistory(...messages: RequestMessage[]): void {
+    this.history.push(...messages)
+    this.historyRevision++
+  }
+
   /** Authoritative neutral model history for the host's compaction input: the
    *  uncapped replay, floored at the last compact, sidechain excluded. The host
    *  adapter owns the SDK projection + floor-summary identity recovery; the
    *  core returns only neutral messages (no SDK import). */
   getCompactionHistory(): RequestMessage[] {
     return historyFromEvents(neutralEventsOf(this.log))
+  }
+
+  /** LIVE in-memory model history for a mid-turn compaction: already floored
+   *  at the last compact and main-thread only, and includes live-only context
+   *  messages the durable log replay omits. */
+  getLiveCompactionHistory(): RequestMessage[] {
+    return this.history.slice()
+  }
+
+  /** Monotonic revision of the live model history (path: drains, assistant
+   *  commits, tool results, seeded summaries, in-place compact). */
+  getHistoryRevision(): number {
+    return this.historyRevision
   }
 
   /** The last compact boundary's neutral facts (summary text + context
@@ -4164,8 +4250,11 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
    *  once, never lost and never duplicated. */
   async compactInPlace(summary: string, opts: { uuid: string; timestamp: string; summaryUuid?: string; trigger?: 'auto' | 'manual' }): Promise<void> {
     if (this._closed) throw new Error('session is closed')
-    if (this.turnAbort !== null) throw new Error('a turn is in flight')
-    if (this.queueDepth > 0) throw new Error('input is queued')
+    // Mid-turn compaction runs inside the loop's armed round-boundary context
+    // (history quiescent, loop awaiting it); every other caller must be idle.
+    const midTurnArmed = midTurnCompactionContext.getStore() === true
+    if (this.turnAbort !== null && !midTurnArmed) throw new Error('a turn is in flight')
+    if (this.queueDepth > 0 && !midTurnArmed) throw new Error('input is queued')
     // An empty summary would persist a `session/compact` line the parser
     // rejects as corrupt (it requires a non-empty `text`), bricking resume.
     if (!summary.trim()) throw new Error('empty summary')
@@ -4193,6 +4282,10 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       createUserMessage({ content: [{ type: 'text', text: context }], source: { kind: 'user' } }),
       createUserMessage({ content: [{ type: 'text', text: summary }], source: { kind: 'user' } }),
     )
+    this.historyRevision++
+    // The old sample indexed the pre-splice history; drop it until the next
+    // completed round provides a fresh API-measured reading.
+    this.lastPromptSample = null
     // The next turn's memory read is the post-compact reload; report the files
     // it re-injects with load_reason `compact` (InstructionsLoaded, RS §3).
     this.instructionReloadReason = 'compact'
@@ -4881,6 +4974,47 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     return Math.min(Math.floor(effectiveWindow * this.opts.ports.config.nativeAutoCompactRatio), reservedWindow)
   }
 
+  /** Effective auto-compact window: the spawn pin clamped under the model
+   *  window (the raw window when no positive pin is set). Shared by
+   *  getContextUsage and the pre-round pressure estimate. */
+  private effectiveAutoCompactWindow(contextWindow: number): number {
+    const pin = this.opts.autoCompactWindow
+    return pin !== undefined && pin > 0 ? Math.min(contextWindow, pin) : contextWindow
+  }
+
+  /** Estimate the NEXT request's prompt pressure against `model`'s threshold.
+   *  With a sample: the last API-measured prompt plus the CJK-aware estimate of
+   *  every message appended since that sample. Without one: the priced
+   *  fixed+history total, only when the fixed sections alone leave room below
+   *  the threshold (a price that includes sections compaction cannot remove
+   *  must not re-trigger forever). Returns null when disabled, when the
+   *  threshold is non-positive, or when pressure is below the threshold. */
+  private async roundPressure(model: string, history: readonly RequestMessage[]): Promise<NativeTurnCompactionPressure | null> {
+    if (!this.opts.ports.config.nativeAutoCompact) return null
+    const contextWindow = this.opts.modelContext
+      ? (await this.opts.modelContext.resolve(this.routeForModel(model))).contextWindow
+      : this.opts.ports.config.nativeDefaultContextWindow
+    const effectiveWindow = this.effectiveAutoCompactWindow(contextWindow)
+    const threshold = this.autoCompactThresholdFor(effectiveWindow, this.currentOutputCap(model).cap)
+    if (threshold <= 0) return null
+    const sample = this.lastPromptSample
+    let totalTokens: number
+    if (sample !== null && sample.historyLength <= history.length) {
+      let growth = 0
+      for (let i = sample.historyLength; i < history.length; i++) {
+        const message = history[i]
+        if (message !== undefined) growth += estimateMessage(message)
+      }
+      totalTokens = sample.tokens + growth
+    } else {
+      const priced = this.priceContextSections()
+      if (priced.fixedTokens >= threshold) return null
+      totalTokens = priced.fixedTokens + priced.historyTokens
+    }
+    if (totalTokens < threshold) return null
+    return { totalTokens, maxTokens: contextWindow, threshold, model }
+  }
+
   async getContextUsage(opts?: { detail?: 'summary' | 'full' }): Promise<unknown> {
     for (;;) {
       const generation = this.modelGeneration
@@ -4899,8 +5033,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       // The spawn pin is a policy ceiling clamped under the model window; the
       // ratio policy, output reserve and headroom apply to that effective
       // window. The bar denominator (maxTokens) stays the resolved model window.
-      const pin = this.opts.autoCompactWindow
-      const effectiveWindow = pin !== undefined && pin > 0 ? Math.min(contextWindow, pin) : contextWindow
+      const effectiveWindow = this.effectiveAutoCompactWindow(contextWindow)
       const outputCap = this.currentOutputCap()
       const measured = this.measuredContextTokens()
       // A { detail: 'summary' } probe reads only the lite fields + auto-compact

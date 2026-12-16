@@ -364,7 +364,7 @@ Must be a non-negative integer.
 | Type    | `boolean` |
 | Default | `true`    |
 
-Enable the **native provider's** in-place auto-compact. When an idle native session's context crosses the auto-compact window, the host summarizes the conversation and resets the model history in place (same session id; the log gains an append-only `session/compact` boundary). Native is the only provider, so this flag governs every session.
+Enable the **native provider's** in-place auto-compact. When a native session's context crosses the auto-compact window — while idle, between API rounds inside a running turn, or after a provider-confirmed context-overflow error — the host summarizes the conversation and resets the model history in place (same session id; the log gains an append-only `session/compact` boundary). The same switch gates context-overflow recovery (`nativeAutoCompactOverflowRetries`). Native is the only provider, so this flag governs every session.
 
 ```json
 {
@@ -413,6 +413,25 @@ Extra headroom (tokens) subtracted from the effective window alongside the outpu
 ```
 
 Must be a non-negative safe integer; anything else is ignored and the default applies. Read live (config reload-safe).
+
+---
+
+### `nativeAutoCompactOverflowRetries`
+
+|         |          |
+| ------- | -------- |
+| Type    | `number` |
+| Default | `1`      |
+
+Maximum consecutive context-overflow recoveries per turn: when a model request fails with a provider-confirmed context-window overflow, the host compacts the model history in place and retries the failed round, up to this many times until a round succeeds. `0` disables overflow recovery while leaving idle and in-turn pressure compaction governed by `nativeAutoCompact`. Recovery failures preserve the original request error.
+
+```json
+{
+  "nativeAutoCompactOverflowRetries": 1
+}
+```
+
+Must be a non-negative safe integer; anything else is ignored and the default applies. Read live (config reload-safe); a change to the cap applies from the next turn.
 
 ---
 

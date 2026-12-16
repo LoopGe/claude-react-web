@@ -57,6 +57,25 @@ export interface NativeInterruptReceipt {
   cancelledQueued?: string[]
 }
 
+/** Estimated pressure of the round about to stream, passed to the host with
+ *  a `pressure` compaction request. */
+export interface NativeTurnCompactionPressure {
+  totalTokens: number
+  maxTokens: number
+  threshold: number
+  model: string
+}
+
+/** Host-bound mid-turn compaction request: the native loop asks the host to
+ *  compact the shared model history at a round boundary (pressure) or after a
+ *  provider-confirmed context overflow. Resolves true only when the host
+ *  actually replaced the history in place. */
+export interface NativeTurnCompactionRequest {
+  trigger: 'pressure' | 'context-overflow'
+  signal: AbortSignal
+  pressure?: NativeTurnCompactionPressure
+}
+
 /** Neutral effective settings the NEXT main-thread turn will use. */
 export interface NativeEffectiveSettings {
   model: string
@@ -175,6 +194,13 @@ export interface NativeSessionCore {
    *  The host adapter projects this to SDK shape and recovers the floor summary
    *  identity — the core exposes ONLY neutral RequestMessage[], never SDK. */
   getCompactionHistory?(): RequestMessage[]
+  /** The LIVE in-memory model history for a mid-turn compaction started at a
+   *  round boundary: already floored at the last compact, main-thread only,
+   *  and includes live-only context messages the log replay omits. */
+  getLiveCompactionHistory?(): RequestMessage[]
+  /** Monotonic revision of the live model history; bumped on every mutation so
+   *  the host can verify the summary input stayed stable before splicing. */
+  getHistoryRevision?(): number
   /** The LAST compact boundary's neutral facts — the summary text the model
    *  continues from and the context snapshot captured at compaction time — or
    *  null when the log has no compact. The adapter matches these against the

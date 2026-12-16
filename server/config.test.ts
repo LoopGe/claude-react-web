@@ -416,6 +416,7 @@ describe('config', () => {
     expect(config.nativeAutoCompact).toBe(true)
     expect(config.nativeAutoCompactRatio).toBe(0.8)
     expect(config.nativeAutoCompactHeadroomTokens).toBe(65536)
+    expect(config.nativeAutoCompactOverflowRetries).toBe(1)
     expect(config.nativeDefaultContextWindow).toBe(1_000_000)
   })
 
@@ -456,7 +457,24 @@ describe('config', () => {
     expect(config.nativeAutoCompactHeadroomTokens).toBe(65536)
   })
 
+  it('loadConfig applies a zero native auto-compact overflow retry cap', async () => {
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ nativeAutoCompactOverflowRetries: 0 }))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await loadConfig(dir)
+    expect(config.nativeAutoCompactOverflowRetries).toBe(0)
+  })
 
+  it.each([
+    ['negative', -1],
+    ['fractional', 0.5],
+    ['null', null],
+    ['unsafe integer', Number.MAX_SAFE_INTEGER + 1],
+  ])('loadConfig keeps the default overflow retry cap for an invalid nativeAutoCompactOverflowRetries (%s)', async (_name, value) => {
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ nativeAutoCompactOverflowRetries: value }))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await loadConfig(dir)
+    expect(config.nativeAutoCompactOverflowRetries).toBe(1)
+  })
 
   it('loadConfig accepts a positive-integer nativeDefaultContextWindow', async () => {
     writeFileSync(join(dir, 'config.json'), JSON.stringify({ nativeDefaultContextWindow: 256_000 }))

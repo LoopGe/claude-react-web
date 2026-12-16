@@ -1038,6 +1038,16 @@ export function wrapNativeCore(
       core.sessionId,
     )
   }
+  if (core.getLiveCompactionHistory) {
+    handle.getLiveCompactionInput = () => projectCompactionInput(
+      core.getLiveCompactionHistory!(),
+      core.getCompactionBoundary?.() ?? null,
+      core.sessionId,
+    )
+  }
+  if (core.getHistoryRevision) {
+    handle.getCompactionInputRevision = () => core.getHistoryRevision!()
+  }
   if (core.getContextUsage) handle.getContextUsage = (opts) => core.getContextUsage!(opts)
   if (core.autoMemoryRoots !== undefined) handle.getAutoMemoryRoots = () => core.autoMemoryRoots ?? null
   if (core.getMemoryStore) handle.getMemoryStore = () => core.getMemoryStore!()

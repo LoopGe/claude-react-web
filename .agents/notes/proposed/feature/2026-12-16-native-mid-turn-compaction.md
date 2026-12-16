@@ -63,10 +63,14 @@ retries at most the configured consecutive count; a successful round resets it;
 failure preserves the original error.
 
 **Armed mid-turn guard and stability.** `NativeSession.compactInPlace` keeps
-refusing a turn in flight or queued input for external callers. Only the await
-window around the host `compactDuringTurn` callback arms
-`midTurnCompactArmed`, letting the session splice the shared `history` array
-while the loop is paused. The host reads live model history
+refusing a turn in flight or queued input for external callers. The host
+`compactDuringTurn` callback runs inside a module-level
+`AsyncLocalStorage<true>` (`midTurnCompactionContext`); only a
+`compactInPlace` call made inside that async context bypasses the guards, so
+the session can splice the shared `history` array while the loop is paused
+while concurrent external callers stay refused. The immediate retry of a
+recovered overflow round skips `beforeRound` so recovery cannot double-compact
+before retrying. The host reads live model history
 (`getLiveCompactionHistory` → `getLiveCompactionInput`, including live-only
 hook context), checks `getHistoryRevision` before/after summarization (exposed
 through optional handle methods), sets `s.compacting` while summarizing so the

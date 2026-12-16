@@ -120,6 +120,23 @@ export interface CreateSessionOptions {
    *  fresh-session continuation. The manager binds it on every spawn path;
    *  the claude provider ignores it (the CLI handles /compact internally). */
   requestCompact?: (instructions?: string) => Promise<void>
+  /** Host-bound mid-turn compaction request (native): called from the turn
+   *  loop's round boundary when the next request's estimated context crosses
+   *  the auto-compact threshold (`pressure`) or after a provider-confirmed
+   *  context-overflow error (`context-overflow`). The host summarizes, calls
+   *  handle.compactInPlace, appends the client-facing frames, and resolves
+   *  true only when the history was actually replaced. Absent in sessions
+   *  without a host manager. */
+  compactDuringTurn?: (req: {
+    trigger: 'pressure' | 'context-overflow'
+    signal: AbortSignal
+    pressure?: {
+      totalTokens: number
+      maxTokens: number
+      threshold: number
+      model: string
+    }
+  }) => Promise<boolean>
   /** Native plugin-contribution load errors (e.g. an MCPB bundle refusal),
    *  emitted after each plugin discovery commit. The manager folds them into
    *  the session's pluginErrors surface (parity with the claude pump's
@@ -374,6 +391,13 @@ export interface ProviderSessionHandle {
    *  prior summary to ring eviction. Providers without an authoritative model
    *  history omit it (the manager falls back to the ring slice). */
   getCompactionInput?(): AgentMessage[]
+  /** Live in-memory model-history input for a mid-turn compaction (native).
+   *  Same projection as getCompactionInput but read from the live history, so
+   *  live-only context messages the log replay omits are included. */
+  getLiveCompactionInput?(): AgentMessage[]
+  /** Revision of the live model history for the host's compaction stability
+   *  check: compare before/after summarization; a change abandons the compact. */
+  getCompactionInputRevision?(): number
   /** Full-log attachment occurrences for compact hydration. Public top-level
    * FileBlocks join by message UUID + blockPath; nested tool-result occurrences
    * use the provider's resolved metadata directly. */

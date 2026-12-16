@@ -185,11 +185,13 @@ export interface LoopDeps {
    *  after workspace instructions. */
   drainSkillCatalogContext?: () => Promise<RequestMessage[]>
   /** Called at the top of every round (after the context drains, before the
-   *  request is built). The host may compact the shared history in place; the
-   *  loop streams with whatever `history` holds when this resolves. A throw
-   *  unwinds the turn as an unrecoverable failure (unlike a stream error it is
-   *  not passed to recoverRound). Absent for nested runners (subagents /
-   *  structured runs), which keep the idle-only compaction path. */
+   *  request is built), except the immediate retry of a recovered overflow
+   *  round (the recovery compaction just ran; re-running pressure there would
+   *  double-compact before retrying). The host may compact the shared history
+   *  in place; the loop streams with whatever `history` holds when this
+   *  resolves. A throw unwinds the turn as an unrecoverable failure (unlike a
+   *  stream error it is not passed to recoverRound). Absent for nested runners
+   *  (subagents / structured runs), which keep the idle-only compaction path. */
   beforeRound?: (info: RoundHookInfo) => Promise<void>
   /** Context-overflow recovery seam: called when a round's stream throws
    *  before yielding any event and the turn signal is still live. Return true
@@ -200,6 +202,10 @@ export interface LoopDeps {
   /** Maximum consecutive recoverRound retries in one turn; a successfully
    *  completed round resets the counter. Default 0 (no retries) when absent. */
   maxOverflowRetries?: number
+  /** Called after every append to the shared model history (initial prompt,
+   *  drains, assistant commit, tool results, hook feedback). The session uses
+   *  it to advance its compaction stability revision. */
+  onHistoryMutation?: () => void
   /** A first-party Read/Write/Edit completed successfully: report its file
    *  path so nested instruction scopes are discovered on the next round. */
   onToolTouch?: (path: string) => void
@@ -321,6 +327,10 @@ export async function runTurn(
   }
   const ctx = frameCtx
   const toolByName = new Map(deps.tools.map((t) => [t.name, t]))
+  const appendHistory = (...messages: RequestMessage[]): void => {
+    history.push(...messages)
+    deps.onHistoryMutation?.()
+  }
   const turnStartedAt = deps.turnStats?.startedAt ?? Date.now()
   let usage: TokenUsage = { inputTokens: 0, outputTokens: 0 }
   // Turn-accumulated usage for the RESULT frame (claude/DSH parity — the
@@ -351,11 +361,14 @@ export async function runTurn(
   let stopHookActive = deps.initialStopHookActive === true
   let stopBlockCount = 0
   const initialMessages = Array.isArray(turnInput) ? turnInput : [turnInput]
-  history.push(...initialMessages)
+  appendHistory(...initialMessages)
   deps.onInitialMessagesOwned?.()
   // Consecutive context-overflow recoveries in this turn; reset by any
   // successfully completed round so distinct overflow episodes each get a try.
   let overflowRetries = 0
+  // Set by a successful overflow recovery; the immediate retry skips the
+  // beforeRound pressure hook so recovery cannot double-compact first.
+  let skipBeforeRound = false
   for (;;) {
     // A new round is about to stream and the previous round's tools are done,
     // so stamp the phase BEFORE the supplement drain: the drain awaits the
@@ -369,7 +382,7 @@ export async function runTurn(
     if (deps.drainSupplement) {
       const entries = await deps.drainSupplement()
       for (const entry of entries) {
-        history.push({ role: 'user', content: [{ type: 'text', text: entry.text }] })
+        appendHistory({ role: 'user', content: [{ type: 'text', text: entry.text }] })
       }
     }
     // Mid-turn task-notification / Monitor delivery: anything queued since the
@@ -381,7 +394,7 @@ export async function runTurn(
     if (deps.drainInjection) {
       const injections = await deps.drainInjection()
       for (const entry of injections) {
-        history.push({ role: 'user', content: [{ type: 'text', text: entry.text }] })
+        appendHistory({ role: 'user', content: [{ type: 'text', text: entry.text }] })
       }
     }
     // Workspace instructions (baseline / touched-scope deltas): durable sourced
@@ -389,7 +402,7 @@ export async function runTurn(
     // request. The initial user prompt already sits ahead of them in history.
     if (deps.drainInstructionContext) {
       const instructionMessages = await deps.drainInstructionContext()
-      for (const message of instructionMessages) history.push(message)
+      for (const message of instructionMessages) appendHistory(message)
     }
     // Skill catalog (initial / replacement / retirement): durable and
     // pre-persisted on the main thread, ephemeral in-memory in nested runs;
@@ -400,10 +413,10 @@ export async function runTurn(
     }
     // Host round hook (in-turn pressure compaction): runs after the drains so
     // the host measures the context this request is about to send. The loop
-    // only trusts that `history` may have been replaced in place; a retry
-    // re-enters this sequence (drains return only new entries) and re-checks
-    // pressure against the compacted history.
-    await deps.beforeRound?.({ round: numTurns + 1, signal })
+    // only trusts that `history` may have been replaced in place; drains run
+    // again on an overflow retry (they return only new entries).
+    if (skipBeforeRound) skipBeforeRound = false
+    else await deps.beforeRound?.({ round: numTurns + 1, signal })
     let assembler = new BlockAssembler()
     let bridge = new CanonicalBridge()
     let stopReason: string | null = null
@@ -480,6 +493,7 @@ export async function runTurn(
       // re-enter the round hooks or issue another request.
       if (signal.aborted || !retry) throw err
       overflowRetries++
+      skipBeforeRound = true
       continue
     }
     // A completed round starts a fresh overflow-recovery sequence.
@@ -509,7 +523,7 @@ export async function runTurn(
       timing: { requestStartedAt, firstTokenAt },
       ...(replayState !== undefined ? { replayState } : {}),
     })
-    history.push(message)
+    appendHistory(message)
     // DSH parity: the output cap is a turn outcome, checked BEFORE the
     // no-tool-calls → completed branch. The assembler already dropped any
     // truncated tool-call blocks (max-tokens settlement), so a truncated
@@ -566,7 +580,7 @@ export async function runTurn(
               })
               break
             }
-            history.push({ role: 'user', content: [{ type: 'text', text: feedback.join('\n') }] })
+            appendHistory({ role: 'user', content: [{ type: 'text', text: feedback.join('\n') }] })
             continue
           }
         }
@@ -874,7 +888,7 @@ export async function runTurn(
         isError: result.isError,
       })
       deps.emit(liveFrame)
-      history.push(historyMessage)
+      appendHistory(historyMessage)
     }
     // The round's collected hook feedback (PreToolUse / PostToolUse /
     // PostToolUseFailure additionalContext + post-tool exit-2 block reasons)
@@ -882,7 +896,7 @@ export async function runTurn(
     // boundary as steering supplements), so the next model round sees it. One
     // user message carries the round's collected context.
     if (hookContext.length > 0) {
-      history.push({ role: 'user', content: [{ type: 'text', text: hookContext.join('\n') }] })
+      appendHistory({ role: 'user', content: [{ type: 'text', text: hookContext.join('\n') }] })
     }
     // A permission interrupt ends the turn after the denial results are durable
     // (no recovery round); the terminal result reports the abnormal end.

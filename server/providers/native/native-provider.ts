@@ -499,6 +499,7 @@ export class NativeProvider implements AgentProvider {
         subagentSystem,
         canUseTool: opts.canUseTool,
         requestCompact: opts.requestCompact,
+        compactDuringTurn: opts.compactDuringTurn,
         onPluginErrors: opts.onPluginErrors,
         onElicitation: hostElicitation,
         streamSupplier: () => this._testStream,

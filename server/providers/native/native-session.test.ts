@@ -12991,3 +12991,208 @@ describe('native session sandbox nested roots', () => {
     }
   })
 })
+
+describe('NativeSession mid-turn compaction', () => {
+  type CompactableCore = {
+    compactInPlace(summary: string, opts: { uuid: string; timestamp: string; summaryUuid?: string; trigger?: 'auto' | 'manual' }): Promise<void>
+  }
+
+  it('compacts at a round boundary when the pre-round estimate crosses the threshold', async () => {
+    const dir = await tempDir('native-midturn-pressure-')
+    const previous = { ...config }
+    __setConfigForTest({ nativeAutoCompactHeadroomTokens: 0, nativeAutoCompactOverflowRetries: 1 })
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+    const requests: CapturedRequest[] = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer(
+      [pricedTurn('first reply', 90_000), textTurn('second reply')],
+      requests,
+    )
+    const calls: Array<{
+      trigger: string
+      pressure?: { totalTokens: number; maxTokens: number; threshold: number; model: string }
+    }> = []
+    const holder: { core?: unknown } = {}
+    const session = provider.createSession({
+      id: 'midturn-pressure', cwd: dir,
+      providerExtras: { sdkOptions: { settings: { autoCompactWindow: 100_000 } } },
+      compactDuringTurn: async (req) => {
+        calls.push({ trigger: req.trigger, ...(req.pressure !== undefined ? { pressure: req.pressure } : {}) })
+        const compactable = holder.core as unknown as CompactableCore
+        await compactable.compactInPlace('IN-TURN SUMMARY', {
+          uuid: 'mt-1', timestamp: '2026-12-16T00:00:00.000Z', summaryUuid: 'mts-1', trigger: 'auto',
+        })
+        return true
+      },
+    })
+    holder.core = coreOf(session)
+    const frames: Frame[] = []
+    void (async () => { for await (const f of session.messages) frames.push(f as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('first') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1))
+      session.enqueueUserMessage(userMsg('second') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(2))
+      expect(calls).toHaveLength(1)
+      // Pin 100000, headroom 0, output reserve 20000 → threshold 80000.
+      expect(calls[0]).toMatchObject({ trigger: 'pressure', pressure: { maxTokens: 1_000_000, threshold: 80_000 } })
+      expect(calls[0].pressure!.totalTokens).toBeGreaterThanOrEqual(80_000)
+      // The second request is built from the compacted history.
+      expect(JSON.stringify(requests[1].messages)).toContain('IN-TURN SUMMARY')
+      expect(JSON.stringify(requests[1].messages)).not.toContain('first reply')
+      expect(session.getCompactionInputRevision?.()).toBeGreaterThan(0)
+      expect(JSON.stringify(session.getLiveCompactionInput?.())).toContain('IN-TURN SUMMARY')
+    } finally {
+      await session.destroy()
+      __setConfigForTest(previous)
+    }
+  })
+
+  it('skips the in-turn hook when pressure stays below the threshold', async () => {
+    const dir = await tempDir('native-midturn-below-')
+    const previous = { ...config }
+    __setConfigForTest({ nativeAutoCompactHeadroomTokens: 0 })
+    const provider = providerWithStreamer([pricedTurn('first reply', 10), textTurn('second reply')], dir)
+    const calls: string[] = []
+    const session = provider.createSession({
+      id: 'midturn-below', cwd: dir,
+      providerExtras: { sdkOptions: { settings: { autoCompactWindow: 100_000 } } },
+      compactDuringTurn: async (req) => { calls.push(req.trigger); return false },
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const f of session.messages) frames.push(f as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('first') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1))
+      session.enqueueUserMessage(userMsg('second') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(2))
+      expect(calls).toEqual([])
+    } finally {
+      await session.destroy()
+      __setConfigForTest(previous)
+    }
+  })
+
+  it('skips the in-turn hook when nativeAutoCompact is disabled', async () => {
+    const dir = await tempDir('native-midturn-off-')
+    const previous = { ...config }
+    __setConfigForTest({ nativeAutoCompact: false, nativeAutoCompactHeadroomTokens: 0 })
+    const provider = providerWithStreamer([pricedTurn('first reply', 90_000), textTurn('second reply')], dir)
+    const calls: string[] = []
+    const session = provider.createSession({
+      id: 'midturn-off', cwd: dir,
+      providerExtras: { sdkOptions: { settings: { autoCompactWindow: 100_000 } } },
+      compactDuringTurn: async (req) => { calls.push(req.trigger); return false },
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const f of session.messages) frames.push(f as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('first') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1))
+      session.enqueueUserMessage(userMsg('second') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(2))
+      expect(calls).toEqual([])
+    } finally {
+      await session.destroy()
+      __setConfigForTest(previous)
+    }
+  })
+
+  it('recovers a context-overflow round through compactDuringTurn and retries with the compacted history', async () => {
+    const dir = await tempDir('native-midturn-overflow-')
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+    const requests: Array<{ messages: unknown[] }> = []
+    const overflow = Object.assign(new Error('prompt is too long'), { code: 'CONTEXT_WINDOW_EXCEEDED' })
+    let attempts = 0
+    ;(provider as unknown as { _testStream: unknown })._testStream = async function* (req: { messages: unknown[] }) {
+      requests.push({ messages: structuredClone(req.messages) })
+      if (attempts++ === 0) throw overflow
+      for (const ev of textTurn('recovered')) yield ev
+    }
+    const calls: string[] = []
+    const holder: { core?: unknown } = {}
+    const session = provider.createSession({
+      id: 'midturn-overflow', cwd: dir,
+      compactDuringTurn: async (req) => {
+        calls.push(req.trigger)
+        const compactable = holder.core as unknown as CompactableCore
+        await compactable.compactInPlace('OVERFLOW SUMMARY', {
+          uuid: 'of-1', timestamp: '2026-12-16T00:00:00.000Z', summaryUuid: 'ofs-1', trigger: 'auto',
+        })
+        return true
+      },
+    })
+    holder.core = coreOf(session)
+    const frames: Frame[] = []
+    void (async () => { for await (const f of session.messages) frames.push(f as Frame) })()
+    try {
+      session.enqueueUserMessage(userMsg('hi') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1))
+      expect(calls).toEqual(['context-overflow'])
+      expect(requests).toHaveLength(2)
+      expect(JSON.stringify(requests[1].messages)).toContain('OVERFLOW SUMMARY')
+      expect(frames.find((f) => f.type === 'result')?.result).toBe('recovered')
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('does not invoke compactDuringTurn for a non-overflow error or when overflow recovery is disabled', async () => {
+    const dir = await tempDir('native-midturn-overflow-off-')
+    const previous = { ...config }
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+    const calls: string[] = []
+    const collect = (session: ReturnType<typeof provider.createSession>): Frame[] => {
+      const frames: Frame[] = []
+      void (async () => { for await (const f of session.messages) frames.push(f as Frame) })()
+      return frames
+    }
+    try {
+      const bad = Object.assign(new Error('bad request'), { code: 'SOMETHING_ELSE' })
+      ;(provider as unknown as { _testStream: unknown })._testStream = async function* () {
+        yield* [] as CanonicalEvent[]
+        throw bad
+      }
+      const first = provider.createSession({
+        id: 'midturn-no-recover', cwd: dir,
+        compactDuringTurn: async (req) => { calls.push(req.trigger); return true },
+      })
+      const firstFrames = collect(first)
+      first.enqueueUserMessage(userMsg('hi') as never)
+      await vi.waitFor(() => expect(firstFrames.some((f) => f.type === 'result')).toBe(true))
+      expect(calls).toEqual([])
+      await first.destroy()
+
+      __setConfigForTest({ ...previous, nativeAutoCompactOverflowRetries: 0 })
+      const overflow = Object.assign(new Error('prompt is too long'), { code: 'CONTEXT_WINDOW_EXCEEDED' })
+      ;(provider as unknown as { _testStream: unknown })._testStream = async function* () {
+        yield* [] as CanonicalEvent[]
+        throw overflow
+      }
+      const second = provider.createSession({
+        id: 'midturn-recover-off', cwd: dir,
+        compactDuringTurn: async (req) => { calls.push(req.trigger); return true },
+      })
+      const secondFrames = collect(second)
+      second.enqueueUserMessage(userMsg('hi') as never)
+      await vi.waitFor(() => expect(secondFrames.some((f) => f.type === 'result')).toBe(true))
+
+      expect(calls).toEqual([])
+      await second.destroy()
+
+      // The master switch disables overflow recovery too, even with retries left.
+      __setConfigForTest({ ...previous, nativeAutoCompact: false, nativeAutoCompactOverflowRetries: 1 })
+      const third = provider.createSession({
+        id: 'midturn-master-off', cwd: dir,
+        compactDuringTurn: async (req) => { calls.push(req.trigger); return true },
+      })
+      const thirdFrames = collect(third)
+      third.enqueueUserMessage(userMsg('hi') as never)
+      await vi.waitFor(() => expect(thirdFrames.some((f) => f.type === 'result')).toBe(true))
+      expect(calls).toEqual([])
+      expect(thirdFrames.find((f) => f.type === 'result')?.is_error).toBe(true)
+      await third.destroy()
+    } finally {
+      __setConfigForTest(previous)
+    }
+  })
+})

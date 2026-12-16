@@ -78,10 +78,12 @@ interface ConfigFile {
    *  Range 2–5. Renamed from `maxOpenPanels` to reflect that the grid is
    *  group-centric (a group fans out that many panels). */
   maxGroupPanels?: number
-  /** Enable the native provider's in-place auto-compact: when an idle session
-   *  crosses the auto-compact window, summarize + reset its model history in
-   *  place (same session id, append-only log boundary). Native is the only
-   *  provider, so this governs every session. Default: true. */
+  /** Enable the native provider's in-place auto-compact: summarize + reset the
+   *  model history in place (same session id, append-only log boundary) when a
+   *  session crosses the auto-compact window — idle, between API rounds inside
+   *  a running turn, or after a provider-confirmed context-overflow error. Also
+   *  gates overflow recovery (see nativeAutoCompactOverflowRetries). Native is
+   *  the only provider, so this governs every session. Default: true. */
   nativeAutoCompact?: boolean
   /** Preserve resolved file blocks for the native attachment-fidelity pipeline.
    *  Default: true. Disable only to retain legacy handle input for new sends. */
@@ -106,6 +108,10 @@ interface ConfigFile {
   /** Extra headroom (tokens) the native auto-compact threshold subtracts beyond
    *  the output reserve. Non-negative safe integer. Default: 65536. */
   nativeAutoCompactHeadroomTokens?: number
+  /** Maximum consecutive context-overflow recoveries (compact, then retry the
+   *  failed round) per turn. Non-negative safe integer; 0 disables overflow
+   *  recovery. Default: 1. */
+  nativeAutoCompactOverflowRetries?: number
   /** Context window (tokens) the native provider assumes when a model has
    *  neither a `profile.modelContextWindows` override nor a successful
    *  endpoint discovery (`GET {baseUrl}/v1/models/{model}` → max_input_tokens).
@@ -294,6 +300,9 @@ export interface ServerConfig {
   /** Native auto-compact extra headroom — see
    *  ConfigFile.nativeAutoCompactHeadroomTokens. Default: 65536. */
   readonly nativeAutoCompactHeadroomTokens: number
+  /** Native context-overflow recovery retry cap — see
+   *  ConfigFile.nativeAutoCompactOverflowRetries. Default: 1. */
+  readonly nativeAutoCompactOverflowRetries: number
   /** Native fallback context window — see
    *  ConfigFile.nativeDefaultContextWindow. Default: 1000000. */
   readonly nativeDefaultContextWindow: number
@@ -419,6 +428,7 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   workspaceInstructions: DEFAULT_WORKSPACE_INSTRUCTION_CONFIG,
   nativeAutoCompactRatio: 0.8,
   nativeAutoCompactHeadroomTokens: 65536,
+  nativeAutoCompactOverflowRetries: 1,
   nativeDefaultContextWindow: 1_000_000,
   nativeDreamAfterMs: 86400000,
   nativeDreamSessionCount: 5,
@@ -767,6 +777,18 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
     ;(merged as { nativeAutoCompactHeadroomTokens: number }).nativeAutoCompactHeadroomTokens =
       file_.nativeAutoCompactHeadroomTokens
     log.info(`nativeAutoCompactHeadroomTokens: ${merged.nativeAutoCompactHeadroomTokens}`)
+  }
+
+  // Overflow recovery retry cap: a non-negative safe integer only; 0 disables
+  // overflow recovery while leaving idle/turn pressure compaction untouched.
+  if (
+    typeof file_.nativeAutoCompactOverflowRetries === 'number'
+    && Number.isSafeInteger(file_.nativeAutoCompactOverflowRetries)
+    && file_.nativeAutoCompactOverflowRetries >= 0
+  ) {
+    ;(merged as { nativeAutoCompactOverflowRetries: number }).nativeAutoCompactOverflowRetries =
+      file_.nativeAutoCompactOverflowRetries
+    log.info(`nativeAutoCompactOverflowRetries: ${merged.nativeAutoCompactOverflowRetries}`)
   }
 
   // Fallback context window: a positive safe integer only — anything else
