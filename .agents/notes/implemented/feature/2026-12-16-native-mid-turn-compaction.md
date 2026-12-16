@@ -153,8 +153,13 @@ UI; manual compaction is not part of the starvation fix.
 
 - Retained-tail partial compaction (DSH `retainRatio`) — needs a
   `session/compact` schema addition and balanced tool-pair selection.
-- Durable tool-result pruning (only meaningful with tail retention) and
-  summarizer-input pruning for oversized tool outputs.
+- Durable tool-result pruning (only meaningful with tail retention). A
+  summarizer-input text-tool prune was evaluated and rejected as a no-op: the
+  summarizer transcript (`extractHistory` + `buildTranscript`) skips
+  `tool_result` messages entirely, truncates user/assistant text to 500 chars,
+  and budgets the transcript to 12,000 chars, so oversized tool-result text
+  never reaches the summary request; only attachment hydration or a future
+  retained-tail design could make pruning meaningful.
 - Image offload on request errors (`IMAGE_OFFLOAD_REQUIRED`).
 
 ## Related
