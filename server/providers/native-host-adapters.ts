@@ -115,6 +115,7 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
     get nativeDreamAfterMs() { return config.nativeDreamAfterMs },
     get nativeDreamSessionCount() { return config.nativeDreamSessionCount },
     get workspaceInstructions() { return getWorkspaceInstructions() },
+    get skillCatalogDescriptionMaxLength() { return config.skillCatalogDescriptionMaxLength },
     get modelList() { return config.modelList },
     get hasProfiles() { return config.profiles.length > 0 },
     get smallFastModel() { return config.smallFastModel },

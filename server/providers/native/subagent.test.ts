@@ -95,6 +95,7 @@ function namedTool(name: string): ToolDef {
 function skillView(policy?: readonly string[] | 'all'): NativeSkillView {
   return {
     section: () => '',
+    catalog: () => ({ entries: [], lines: [], incomplete: false }),
     bodyOf: (name) => ({ text: `${Array.isArray(policy) ? policy.join(',') : policy}: ${name}` }),
     commands: () => [],
     listing: () => ({ total: 0, listed: [] }),

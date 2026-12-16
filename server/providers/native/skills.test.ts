@@ -598,3 +598,140 @@ describe('NativeSkillCatalog — plugin scope', () => {
     expect(listSkills).toHaveBeenCalledWith(project, [])
   })
 })
+
+describe('NativeSkillCatalog — structured catalog and completeness', () => {
+  it('normalizes and caps descriptions shared by catalog(), section() and listing()', async () => {
+    await writeSkill('alpha')
+    const path = join(project, '.claude', 'skills', 'alpha', 'SKILL.md')
+    const long = 'word '.repeat(30).trim()
+    const record: SkillRecord = {
+      scope: 'project',
+      name: 'alpha',
+      description: `  multi   space\tand\nnewline ${long}  `,
+      path,
+      relativePath: '.claude/skills/alpha/SKILL.md',
+      readOnly: false,
+      valid: true,
+      errors: [],
+    }
+    const catalog = new NativeSkillCatalog(project, { listSkills: async () => ({ roots: [], skills: [record] }) })
+    catalog.configure('all')
+    catalog.setDescriptionMaxLength(40)
+    await catalog.reload()
+
+    const data = catalog.view('all').catalog()
+    const description = data.entries[0]!.description
+    expect(description).toHaveLength(40)
+    expect(description.startsWith('multi space and newline')).toBe(true)
+    expect(description.endsWith('...')).toBe(true)
+    expect(description).not.toMatch(/\s{2,}/)
+    expect(data.entries).toEqual([{ name: 'alpha', description }])
+    expect(data.lines).toEqual([`- alpha: ${description}`])
+    expect(data.incomplete).toBe(false)
+    expect(catalog.section()).toBe(`<available_skills>\n- alpha: ${description}\n</available_skills>`)
+    expect(catalog.view('all').listing().listed[0]!.line).toBe(`- alpha: ${description}`)
+    // User-facing command picker descriptions stay uncapped.
+    expect(catalog.commands()[0]!.description).toBe(record.description)
+  })
+
+  it('marks name-only entries with empty descriptions', async () => {
+    await writeSkill('alpha')
+    await writeSkill('beta')
+    const catalog = await load(undefined)
+    expect(catalog.view().catalog()).toEqual({
+      entries: [{ name: 'alpha', description: '' }, { name: 'beta', description: '' }],
+      lines: ['- alpha', '- beta'],
+      incomplete: false,
+    })
+  })
+
+  it('marks incomplete when the port reports incomplete discovery or a body read is skipped', async () => {
+    const incomplete = new NativeSkillCatalog(project, {
+      listSkills: async () => ({ roots: [], skills: [], incomplete: true }),
+    })
+    await incomplete.reload()
+    expect(incomplete.isIncomplete()).toBe(true)
+    expect(incomplete.view().catalog().incomplete).toBe(true)
+
+    const missingPath = join(project, '.claude', 'skills', 'ghost', 'SKILL.md')
+    const missing = new NativeSkillCatalog(project, {
+      listSkills: async () => ({
+        roots: [],
+        skills: [{
+          scope: 'project',
+          name: 'ghost',
+          description: 'Ghost',
+          path: missingPath,
+          relativePath: '.claude/skills/ghost/SKILL.md',
+          readOnly: false,
+          valid: true,
+          errors: [],
+        }],
+      }),
+    })
+    await missing.reload()
+    expect(missing.isIncomplete()).toBe(true)
+    expect(missing.view().catalog()).toEqual({ entries: [], lines: [], incomplete: true })
+  })
+
+  it('caps descriptions by Unicode code points without splitting surrogate pairs', async () => {
+    await writeSkill('emoji')
+    const path = join(project, '.claude', 'skills', 'emoji', 'SKILL.md')
+    const record: SkillRecord = {
+      scope: 'project',
+      name: 'emoji',
+      description: '😀😀😀😀😀😀',
+      path,
+      relativePath: '.claude/skills/emoji/SKILL.md',
+      readOnly: false,
+      valid: true,
+      errors: [],
+    }
+    const catalog = new NativeSkillCatalog(project, { listSkills: async () => ({ roots: [], skills: [record] }) })
+    catalog.configure('all')
+    catalog.setDescriptionMaxLength(5)
+    await catalog.reload()
+
+    expect(catalog.view('all').catalog().entries[0]!.description).toBe('😀😀...')
+  })
+
+  it('keeps the described form for an on skill with an empty description', async () => {
+    await writeSkill('empty')
+    const path = join(project, '.claude', 'skills', 'empty', 'SKILL.md')
+    const record: SkillRecord = {
+      scope: 'project',
+      name: 'empty',
+      description: '',
+      path,
+      relativePath: '.claude/skills/empty/SKILL.md',
+      readOnly: false,
+      valid: true,
+      errors: [],
+    }
+    const catalog = new NativeSkillCatalog(project, { listSkills: async () => ({ roots: [], skills: [record] }) })
+    catalog.configure('all')
+    await catalog.reload()
+    expect(catalog.view('all').catalog()).toEqual({
+      entries: [{ name: 'empty', description: '' }],
+      lines: ['- empty: '],
+      incomplete: false,
+    })
+  })
+
+  it('snapshot preserves completeness and the description cap', async () => {
+    await writeSkill('alpha')
+    const real = await load('all')
+    real.setDescriptionMaxLength(12)
+    const capped = real.snapshot('all').catalog()
+    const description = capped.entries[0]!.description
+    expect(Array.from(description)).toHaveLength(12)
+    expect(description.endsWith('...')).toBe(true)
+    expect(capped.lines).toEqual([`- alpha: ${description}`])
+
+    const incompleteCatalog = new NativeSkillCatalog(project, {
+      listSkills: async () => ({ roots: [], skills: [], incomplete: true }),
+    })
+    await incompleteCatalog.reload()
+    expect(incompleteCatalog.snapshot().catalog().incomplete).toBe(true)
+  })
+})

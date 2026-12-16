@@ -14,6 +14,10 @@ import { homedir } from 'node:os'
 import { writeAtomic } from './json-file-store.js'
 import { acquireFileWriteLease } from './file-lease.js'
 import type { SkillLoadMode } from '../shared/skills.js'
+import {
+  DEFAULT_SKILL_CATALOG_DESCRIPTION_MAX_LENGTH,
+  MIN_SKILL_CATALOG_DESCRIPTION_MAX_LENGTH,
+} from '../shared/skills.js'
 import type { ProviderProfile } from '../shared/profile.js'
 import { DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_ANTHROPIC_MODELS } from '../shared/profile.js'
 import type { WorkspaceInstructionConfig } from '../shared/workspace-instructions.js'
@@ -153,6 +157,10 @@ interface ConfigFile {
   updateCheckIntervalMs?: number
   skillLoadMode: string
   enabledSkills: string[]
+  /** Maximum characters of each catalog description rendered for the model
+   *  (whitespace collapsed, long descriptions truncated with `...`). Integer
+   *  >= 3; invalid values warn and keep the default 500. */
+  skillCatalogDescriptionMaxLength?: number
   /** Model for the auto-mode permission classifier. EMPTY = use the
    *  session's own model (the classifier fails closed to the human prompt
    *  when neither is set). Empty is the default — see DEFAULTS. */
@@ -309,6 +317,9 @@ export interface ServerConfig {
   readonly updateCheckIntervalMs: number
   readonly skillLoadMode: SkillLoadMode
   readonly enabledSkills: readonly string[]
+  /** Catalog description length cap — see
+   *  ConfigFile.skillCatalogDescriptionMaxLength. Default: 500. */
+  readonly skillCatalogDescriptionMaxLength: number
   /** Model used by the auto-mode security classifier. EMPTY (the default)
    *  means "use the session's own model"; pin a fast, cheap model here when
    *  the session model is a large/slow one, since the classifier must answer
@@ -414,6 +425,7 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   updateCheckIntervalMs: 12 * 60 * 60 * 1000,
   skillLoadMode: 'default',
   enabledSkills: Object.freeze([]),
+  skillCatalogDescriptionMaxLength: DEFAULT_SKILL_CATALOG_DESCRIPTION_MAX_LENGTH,
   autoClassifierModel: '',
   smallFastModel: '',
   claudeHooksPath: '',
@@ -804,6 +816,23 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
   if (Array.isArray(file_.enabledSkills)) {
     const enabledSkills = file_.enabledSkills.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim())
     ;(merged as { enabledSkills: readonly string[] }).enabledSkills = Object.freeze([...new Set(enabledSkills)])
+  }
+
+  if (file_.skillCatalogDescriptionMaxLength !== undefined) {
+    const value = file_.skillCatalogDescriptionMaxLength
+    if (
+      typeof value === 'number'
+      && Number.isSafeInteger(value)
+      && value >= MIN_SKILL_CATALOG_DESCRIPTION_MAX_LENGTH
+    ) {
+      ;(merged as { skillCatalogDescriptionMaxLength: number }).skillCatalogDescriptionMaxLength = value
+      log.info(`skillCatalogDescriptionMaxLength: ${value}`)
+    } else {
+      log.warn(
+        `ignoring invalid skillCatalogDescriptionMaxLength ${JSON.stringify(value)};`
+        + ` expected an integer >= ${MIN_SKILL_CATALOG_DESCRIPTION_MAX_LENGTH}`,
+      )
+    }
   }
 
   if (typeof file_.updateCheckRegistry === 'string') {

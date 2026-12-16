@@ -61,6 +61,11 @@ export interface SkillRootInfo {
 
 export const MAX_SKILL_BYTES = 1024 * 1024
 
+/** Default and minimum for the catalog description length cap
+ *  (`skillCatalogDescriptionMaxLength` in config.json). */
+export const DEFAULT_SKILL_CATALOG_DESCRIPTION_MAX_LENGTH = 500
+export const MIN_SKILL_CATALOG_DESCRIPTION_MAX_LENGTH = 3
+
 export const VALID_SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/
 
 /** The CLI's canonical skill/command-name grammar: a bare name, optionally

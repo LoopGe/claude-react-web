@@ -141,6 +141,7 @@ describe('ConfigPort adapter mirrors the provider resolution', () => {
       nativeDreamAfterMs: 86400000,
       nativeDreamSessionCount: 5,
       workspaceInstructions: DEFAULT_WORKSPACE_INSTRUCTION_CONFIG,
+      skillCatalogDescriptionMaxLength: 500,
       modelList: ['injected-model'],
       hasProfiles,
       smallFastModel: '',
@@ -186,6 +187,7 @@ describe('ConfigPort adapter cache + live-view semantics', () => {
       nativeDreamAfterMs: 3_600_000,
       nativeDreamSessionCount: 2,
       modelList: ['reloaded-model'],
+      skillCatalogDescriptionMaxLength: 300,
       profiles: [],
     })
     expect(ports.config.nativeAttachmentFidelity).toBe(false)
@@ -196,6 +198,7 @@ describe('ConfigPort adapter cache + live-view semantics', () => {
     expect(ports.config.nativeDreamAfterMs).toBe(3_600_000)
     expect(ports.config.nativeDreamSessionCount).toBe(2)
     expect(ports.config.modelList).toEqual(['reloaded-model'])
+    expect(ports.config.skillCatalogDescriptionMaxLength).toBe(300)
     expect(ports.config.hasProfiles).toBe(false)
     __setConfigForTest({
       nativeAttachmentFidelity: true,
@@ -204,6 +207,7 @@ describe('ConfigPort adapter cache + live-view semantics', () => {
       nativeDefaultContextWindow: 1_000_000,
       nativeDreamAfterMs: 86400000,
       nativeDreamSessionCount: 5,
+      skillCatalogDescriptionMaxLength: 500,
       profiles: [profileOf('reloaded')],
       activeProfileId: 'reloaded',
     })
@@ -213,6 +217,7 @@ describe('ConfigPort adapter cache + live-view semantics', () => {
     expect(ports.config.nativeDefaultContextWindow).toBe(1_000_000)
     expect(ports.config.nativeDreamAfterMs).toBe(86400000)
     expect(ports.config.nativeDreamSessionCount).toBe(5)
+    expect(ports.config.skillCatalogDescriptionMaxLength).toBe(500)
     expect(ports.config.hasProfiles).toBe(true)
     expect(ports.config.activeProfile().id).toBe('reloaded')
   })

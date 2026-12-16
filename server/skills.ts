@@ -161,16 +161,31 @@ async function readSkill(scope: SkillScope, name: string, cwd?: string, includeC
   }
 }
 
-async function listScope(scope: SkillScope, cwd?: string): Promise<SkillRecord[]> {
+function isMissingDir(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | null | undefined)?.code
+  return code === 'ENOENT'
+}
+
+interface ScopeListing {
+  skills: SkillRecord[]
+  incomplete: boolean
+}
+
+async function listScope(scope: SkillScope, cwd?: string): Promise<ScopeListing> {
   const root = skillRoot(scope, cwd)
   let entries
   try {
     entries = await fs.readdir(root, { withFileTypes: true })
   } catch (err) {
+    // ENOENT is the normal "no skills root here" case; any other failure
+    // (permission/I/O, or the root path is not a directory) means discovery
+    // could not check this scope and is reported incomplete.
+    if (isMissingDir(err)) return { skills: [], incomplete: false }
     log.warn(`listScope readdir failed scope=${scope} root=${root}: ${(err as Error).message ?? err}`)
-    return []
+    return { skills: [], incomplete: true }
   }
   const skills: SkillRecord[] = []
+  let incomplete = false
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
     const name = basename(entry.name)
@@ -190,10 +205,18 @@ async function listScope(scope: SkillScope, cwd?: string): Promise<SkillRecord[]
           valid: false,
           errors: ['Skill file is too large'],
         })
+      } else {
+        // A skill directory whose SKILL.md could not be read (race, I/O) is
+        // skipped, but discovery is reported incomplete for this pass.
+        log.warn(`listScope read failed scope=${scope} name=${name}: ${(err as Error).message ?? err}`)
+        incomplete = true
       }
     }
   }
-  return skills.sort((a, b) => a.name.localeCompare(b.name) || a.scope.localeCompare(b.scope))
+  return {
+    skills: skills.sort((a, b) => a.name.localeCompare(b.name) || a.scope.localeCompare(b.scope)),
+    incomplete,
+  }
 }
 
 export function getSkillRoots(cwd?: string): SkillRootInfo[] {
@@ -216,17 +239,21 @@ function realpathOrNull(path: string): string | null {
   }
 }
 
-export async function listSkills(cwd?: string, contributed: readonly SkillRecord[] = []): Promise<{ roots: SkillRootInfo[]; skills: SkillRecord[] }> {
+export async function listSkills(
+  cwd?: string,
+  contributed: readonly SkillRecord[] = [],
+): Promise<{ roots: SkillRootInfo[]; skills: SkillRecord[]; incomplete?: true }> {
   // Scan order IS the same-name precedence contract: the native catalog
   // dedupes last-wins, so project .claude > project .agents > user .claude >
   // user .agents (client-native wins a level, project wins over user).
-  const [agentsUserSkills, userSkills, agentsProjectSkills, projectSkills] = await Promise.all([
+  const results = await Promise.all([
     listScope('agents-user', cwd),
     listScope('user', cwd),
     listScope('agents-project', cwd),
     listScope('project', cwd),
   ])
-  const skills = [...agentsUserSkills, ...userSkills, ...agentsProjectSkills, ...projectSkills]
+  const incomplete = results.some((result) => result.incomplete)
+  const skills = results.flatMap((result) => result.skills)
   if (contributed.length > 0) {
     // The writable user/project record wins a realpath collision (§5.8 Eze:
     // contributed skills dedup against the user-level realpath set first).
@@ -243,7 +270,11 @@ export async function listSkills(cwd?: string, contributed: readonly SkillRecord
     }
   }
   // roots stays the four writable roots — contributed skills add no root.
-  return { roots: getSkillRoots(cwd), skills }
+  return {
+    roots: getSkillRoots(cwd),
+    skills,
+    ...(incomplete ? { incomplete: true as const } : {}),
+  }
 }
 
 export async function getSkill(scope: SkillScope, name: string, cwd?: string): Promise<SkillRecord> {

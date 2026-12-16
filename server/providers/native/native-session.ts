@@ -1346,7 +1346,7 @@ export class NativeSession implements NativeSessionCore {
         frameCtx: this.ctx,
         tools: () => this.nestedTools,
         mcpToolServers: () => this.mcpToolServers,
-        skillView: (policy) => this.skills.view(policy ?? this.baseSkillPolicy),
+        skillView: (policy) => this.skillCatalogView(policy ?? this.baseSkillPolicy),
         skillToolFor: (view) => this.skillToolFor(view),
         tasks: this.tasks,
         // The dep request (per-request + fork overrides) forwards unchanged
@@ -1485,8 +1485,20 @@ export class NativeSession implements NativeSessionCore {
     }
   }
 
+  /** Live-config skill view. Every reader/writer path goes through these two
+   *  chokepoints so the live description cap can never be stale. */
+  private skillCatalogView(policy?: readonly string[] | 'all'): ReturnType<NativeSkillCatalog['view']> {
+    this.skills.setDescriptionMaxLength(this.opts.ports.config.skillCatalogDescriptionMaxLength)
+    return this.skills.view(policy)
+  }
+
+  private skillCatalogSnapshot(policy?: readonly string[] | 'all'): NativeSkillInvocationView {
+    this.skills.setDescriptionMaxLength(this.opts.ports.config.skillCatalogDescriptionMaxLength)
+    return this.skills.snapshot(policy)
+  }
+
   private currentSkillView(): ReturnType<NativeSkillCatalog['view']> {
-    return this.skills.view(this.currentProfile?.skills ?? this.baseSkillPolicy)
+    return this.skillCatalogView(this.currentProfile?.skills ?? this.baseSkillPolicy)
   }
 
   private skillToolFor(view: NativeSkillView): ToolDef {
@@ -3261,7 +3273,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
           let skillError: unknown
           try {
             await this.skillsReady
-            turnSkillView = this.skills.snapshot(turnSkillPolicy)
+            turnSkillView = this.skillCatalogSnapshot(turnSkillPolicy)
           } catch (err) {
             skillError = err
           }
@@ -3319,7 +3331,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
             await this.commandsReady
             // Freeze the freshly discovered caches BEFORE resolving the invocation.
             // Invocation, available_skills and the Skill tool now share one view.
-            turnSkillView = this.skills.snapshot(turnSkillPolicy)
+            turnSkillView = this.skillCatalogSnapshot(turnSkillPolicy)
             // Interception order contract: a control-action interception belongs
             // ahead of prompt expansion — `/compact` routes to the host
             // compaction callback and never reaches the catalog (its builtin

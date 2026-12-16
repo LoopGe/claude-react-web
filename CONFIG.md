@@ -539,6 +539,25 @@ The switch is read when a new occurrence is persisted. It never rewrites an exis
 
 ---
 
+### `skillCatalogDescriptionMaxLength`
+
+|         |          |
+| ------- | -------- |
+| Type    | `number` |
+| Default | `500`    |
+
+Maximum characters of each skill description rendered in the model-facing skill catalog. Descriptions are normalized first (whitespace collapsed and trimmed), then truncated with `...`; names are never truncated or dropped. Applies only to the model catalog (the Skills UI and `/` command descriptions stay uncapped).
+
+```json
+{
+  "skillCatalogDescriptionMaxLength": 500
+}
+```
+
+Must be an integer `>= 3`; invalid values log a warning and keep the default. Read live (config reload-safe): a change applies from the next turn. Skill exclusion is controlled by `skillLoadMode` / `enabledSkills` / `skillOverrides`, not this key.
+
+---
+
 ### `maxGroupPanels`
 
 |         |          |

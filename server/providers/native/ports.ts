@@ -56,6 +56,9 @@ export interface NativeConfigPort {
    *  ConfigFile.workspaceInstructions. Live getter: a config reloaded mid-
    *  session lands on the next reconcile and triggers a replacement baseline. */
   readonly workspaceInstructions: WorkspaceInstructionConfig
+  /** Skill catalog description length cap — see
+   *  ConfigFile.skillCatalogDescriptionMaxLength. Live getter. */
+  readonly skillCatalogDescriptionMaxLength: number
   readonly modelList: readonly string[]
   readonly hasProfiles: boolean
   /** Small-fast model for the prompt/agent hook evaluators (the CLI's
@@ -163,7 +166,12 @@ export interface NativeImagePort {
  *  the host applies its writable-root dedupe against them. Plugin discovery
  *  itself never happens here — it enters through the contribution port. */
 export interface NativeSkillPort {
-  listSkills(cwd?: string, contributed?: readonly SkillRecord[]): Promise<{ roots: SkillRootInfo[]; skills: SkillRecord[] }>
+  /** `incomplete` is true when at least one skill root or skill file could not
+   *  be checked (I/O or listing failure); confirmed skills are still returned. */
+  listSkills(
+    cwd?: string,
+    contributed?: readonly SkillRecord[],
+  ): Promise<{ roots: SkillRootInfo[]; skills: SkillRecord[]; incomplete?: true }>
 }
 
 /** Everything third-party sources contribute to one session, already ordered,

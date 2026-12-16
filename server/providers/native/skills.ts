@@ -13,7 +13,11 @@
 
 import { promises as fs } from 'node:fs'
 import { dirname } from 'node:path'
-import { MAX_SKILL_BYTES } from '../../../shared/skills.js'
+import {
+  DEFAULT_SKILL_CATALOG_DESCRIPTION_MAX_LENGTH,
+  MAX_SKILL_BYTES,
+  MIN_SKILL_CATALOG_DESCRIPTION_MAX_LENGTH,
+} from '../../../shared/skills.js'
 import type { SkillRecord, SkillScope } from '../../../shared/skills.js'
 import { createLogger } from '../../log.js'
 import { estimateText } from './estimate.js'
@@ -53,6 +57,9 @@ interface CatalogEntry {
 
 export interface NativeSkillView {
   section(): string
+  /** Structured model-facing catalog entries after policy + budget, plus
+   *  whether the last discovery was incomplete. */
+  catalog(): NativeSkillCatalogData
   /** The skill body with the invocation's positional arguments substituted;
    *  omitted args render the unsubstituted canonical body. */
   bodyOf(name: string, args?: string): { text: string; isError?: boolean }
@@ -62,6 +69,26 @@ export interface NativeSkillView {
    *  skill with its exact rendered line, plus the catalog's total entry
    *  count (listed + hidden). Reads the same snapshot the section renders. */
   listing(): { total: number; listed: Array<{ name: string; source: SkillScope; line: string }> }
+}
+
+export interface NativeSkillCatalogEntry {
+  name: string
+  /** Normalized/capped description; empty for name-only entries. */
+  description: string
+}
+
+export interface NativeSkillCatalogData {
+  entries: NativeSkillCatalogEntry[]
+  lines: string[]
+  incomplete: boolean
+}
+
+interface CatalogRow {
+  name: string
+  source: SkillScope
+  description: string
+  line: string
+  described: boolean
 }
 
 /** Invocation-capable view returned by the catalog. The base interface keeps
@@ -90,6 +117,10 @@ export class NativeSkillCatalog {
   /** Token cap for the model-facing listing, refreshed by the session from
    *  its resolved context window. The default holds until the first resolve. */
   private listingBudget = DEFAULT_LISTING_BUDGET_TOKENS
+  /** Per-description character cap; the session pushes the live config value. */
+  private descriptionMaxLength = DEFAULT_SKILL_CATALOG_DESCRIPTION_MAX_LENGTH
+  /** True when the last discovery pass could not check every skill root/file. */
+  private incomplete = false
 
   constructor(cwd: string | undefined, skillPort: NativeSkillPort) {
     this.cwd = cwd
@@ -128,10 +159,24 @@ export class NativeSkillCatalog {
     this.listingBudget = tokens
   }
 
+  /** Set the per-description character cap (config skillCatalogDescriptionMaxLength). */
+  setDescriptionMaxLength(maxLength: number): void {
+    this.descriptionMaxLength = Number.isFinite(maxLength)
+      ? Math.max(MIN_SKILL_CATALOG_DESCRIPTION_MAX_LENGTH, Math.trunc(maxLength))
+      : DEFAULT_SKILL_CATALOG_DESCRIPTION_MAX_LENGTH
+  }
+
+  /** Whether the last discovery pass could not check every skill root/file. */
+  isIncomplete(): boolean {
+    return this.incomplete
+  }
+
   /** Re-read every skill root and cache each valid skill's body. */
   async reload(): Promise<void> {
     const generation = ++this.nextGeneration
-    const { skills } = await this.skillPort.listSkills(this.cwd, this.contributedSkills)
+    const listing = await this.skillPort.listSkills(this.cwd, this.contributedSkills)
+    let incomplete = listing.incomplete === true
+    const { skills } = listing
     // The skill port's listSkills returns the four writable roots in dedup
     // order — agents-user, user, agents-project, project — so a later record
     // wins: project .claude > project .agents > user .claude > user .agents
@@ -149,13 +194,17 @@ export class NativeSkillCatalog {
         // The port's listSkills already rejects oversized files; a file that
         // grew since then is skipped rather than failing the whole catalog.
         const stat = await fs.stat(record.path)
-        if (stat.size > MAX_SKILL_BYTES) continue
+        if (stat.size > MAX_SKILL_BYTES) {
+          incomplete = true
+          continue
+        }
         document = await fs.readFile(record.path, 'utf8')
       } catch (err) {
         // Deleted or made unreadable between the listing and this read. Skip
         // just this record like the oversized case: rejecting the pass would
         // leave `skillsReady` rejected for every later turn.
         log.warn(`reload: skipping unreadable skill ${record.name} (${record.path}):`, err)
+        incomplete = true
         continue
       }
       entries.push({ record, document })
@@ -164,6 +213,7 @@ export class NativeSkillCatalog {
     if (generation <= this.committedGeneration) return
     this.entries = entries
     this.byName = new Map(entries.map((entry) => [entry.record.name, entry]))
+    this.incomplete = incomplete
     this.committedGeneration = generation
   }
 
@@ -177,6 +227,8 @@ export class NativeSkillCatalog {
     snapshot.entries = [...this.entries]
     snapshot.byName = new Map(this.byName)
     snapshot.listingBudget = this.listingBudget
+    snapshot.descriptionMaxLength = this.descriptionMaxLength
+    snapshot.incomplete = this.incomplete
     return snapshot.view(policy)
   }
 
@@ -187,6 +239,7 @@ export class NativeSkillCatalog {
     const scopedPolicy = Array.isArray(policy) ? [...policy] : policy
     return {
       section: () => this.sectionFor(scopedPolicy),
+      catalog: () => this.catalogFor(scopedPolicy),
       bodyOf: (name, args) => this.bodyOfFor(name, scopedPolicy, args),
       expand: (name, args) => this.expandFor(name, scopedPolicy, args),
       commands: () => this.commandsFor(scopedPolicy),
@@ -219,34 +272,29 @@ export class NativeSkillCatalog {
     return this.view(this.policy).expand(name, args)
   }
 
-  /** The one listing-line renderer: `sectionFor` and `listingFor` share it
-   *  so the per-skill rows can never drift from the prompt section. Null
-   *  for states the model never sees listed. */
-  private lineFor(entry: CatalogEntry, policy: readonly string[] | 'all' | undefined): string | null {
-    const state = this.stateOf(entry, policy)
-    if (state === 'on') return `- ${entry.record.name}: ${entry.record.description}`
-    if (state === 'name-only') return `- ${entry.record.name}`
-    return null
-  }
-
-  /** The ONE budgeted listing renderer behind both `sectionFor` and
-   *  `listingFor`, so the prompt section and the per-skill rows can never
-   *  drift — under budget or not. Renders the full lines, then while the
-   *  section exceeds the budget converts the LAST still-described row
-   *  (entries are alphabetical, so this is reverse alphabetical) to its
+  /** The ONE budgeted listing renderer behind `sectionFor`, `catalogFor` and
+   *  `listingFor`, so the prompt section, structured catalog and per-skill
+   *  rows can never drift — under budget or not. Renders the full lines, then
+   *  while the section exceeds the budget converts the LAST still-described
+   *  row (entries are alphabetical, so this is reverse alphabetical) to its
    *  name-only line. A skill NAME is never dropped: at the name-only floor
    *  the section is best-effort over budget. Name-only (default) listings
    *  carry no descriptions, so the budget is a no-op for them. */
-  private budgetedLines(policy: readonly string[] | 'all' | undefined): Array<{ name: string; source: SkillScope; line: string }> {
-    const rows: Array<{ name: string; source: SkillScope; line: string; described: boolean }> = []
+  private catalogRows(policy: readonly string[] | 'all' | undefined): CatalogRow[] {
+    const rows: CatalogRow[] = []
     for (const entry of this.entries) {
-      const line = this.lineFor(entry, policy)
-      if (line === null) continue
+      const state = this.stateOf(entry, policy)
+      if (state !== 'on' && state !== 'name-only') continue
+      const described = state === 'on'
+      const description = described
+        ? catalogDescription(entry.record.description, this.descriptionMaxLength)
+        : ''
       rows.push({
         name: entry.record.name,
         source: entry.record.scope,
-        line,
-        described: this.stateOf(entry, policy) === 'on',
+        description,
+        line: described ? `- ${entry.record.name}: ${description}` : `- ${entry.record.name}`,
+        described,
       })
     }
     while (estimateText(sectionTextOf(rows.map((row) => row.line))) > this.listingBudget) {
@@ -258,21 +306,34 @@ export class NativeSkillCatalog {
         }
       }
       if (last === -1) break
+      rows[last].description = ''
       rows[last].line = `- ${rows[last].name}`
       rows[last].described = false
     }
-    return rows.map(({ name, source, line }) => ({ name, source, line }))
+    return rows
   }
 
   private sectionFor(policy: readonly string[] | 'all' | undefined): string {
-    return sectionTextOf(this.budgetedLines(policy).map((row) => row.line))
+    return sectionTextOf(this.catalogRows(policy).map((row) => row.line))
+  }
+
+  private catalogFor(policy: readonly string[] | 'all' | undefined): NativeSkillCatalogData {
+    const rows = this.catalogRows(policy)
+    return {
+      entries: rows.map(({ name, description }) => ({ name, description })),
+      lines: rows.map((row) => row.line),
+      incomplete: this.incomplete,
+    }
   }
 
   private listingFor(policy: readonly string[] | 'all' | undefined): {
     total: number
     listed: Array<{ name: string; source: SkillScope; line: string }>
   } {
-    return { total: this.entries.length, listed: this.budgetedLines(policy) }
+    return {
+      total: this.entries.length,
+      listed: this.catalogRows(policy).map(({ name, source, line }) => ({ name, source, line })),
+    }
   }
 
   private commandsFor(policy: readonly string[] | 'all' | undefined): NativeSkillCommand[] {
@@ -343,6 +404,15 @@ export class NativeSkillCatalog {
 function sectionTextOf(lines: readonly string[]): string {
   if (lines.length === 0) return ''
   return `<available_skills>\n${lines.join('\n')}\n</available_skills>`
+}
+
+/** Collapse whitespace and cap one catalog description (DSH semantics:
+ *  normalized first, then truncated with a three-dot suffix). Characters are
+ *  counted as Unicode code points so CJK/emoji are never split. */
+function catalogDescription(value: string, maxLength: number): string {
+  const normalized = value.replace(/\s+/g, ' ').trim()
+  const chars = Array.from(normalized)
+  return chars.length <= maxLength ? normalized : `${chars.slice(0, maxLength - 3).join('')}...`
 }
 
 function unknownSkill(name: string): { text: string; isError: true } {

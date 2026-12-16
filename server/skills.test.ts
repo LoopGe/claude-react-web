@@ -364,4 +364,45 @@ describe('agents shared roots', () => {
       await cleanup()
     }
   })
+
+  it('treats missing skill roots as confirmed empty, not incomplete', async () => {
+    const { root, home, project, cleanup } = await setup()
+    try {
+      await rm(join(root, 'config', 'skills'), { recursive: true, force: true })
+      await rm(join(home, '.agents', 'skills'), { recursive: true, force: true })
+      await rm(join(project, '.claude', 'skills'), { recursive: true, force: true })
+      await rm(join(project, '.agents', 'skills'), { recursive: true, force: true })
+      const result = await withHome(home, () => listSkills(project))
+      expect(result.incomplete).toBeUndefined()
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('reports incomplete when a skill root path is not a directory', async () => {
+    const { home, project, cleanup } = await setup()
+    try {
+      await rm(join(project, '.claude', 'skills'), { recursive: true, force: true })
+      await writeFile(join(project, '.claude', 'skills'), 'not a directory', 'utf8')
+      const result = await withHome(home, () => listSkills(project))
+      expect(result.incomplete).toBe(true)
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('skips an unreadable skill, keeps confirmed skills, and reports incomplete', async () => {
+    const { home, project, cleanup } = await setup()
+    try {
+      await mkdir(join(project, '.claude', 'skills', 'good'), { recursive: true })
+      await writeFile(join(project, '.claude', 'skills', 'good', 'SKILL.md'), skillMd('good'), 'utf8')
+      // SKILL.md as a directory makes readSkill fail with a non-413 error.
+      await mkdir(join(project, '.claude', 'skills', 'broken', 'SKILL.md'), { recursive: true })
+      const result = await withHome(home, () => listSkills(project))
+      expect(result.skills.map((s) => s.name)).toEqual(['good'])
+      expect(result.incomplete).toBe(true)
+    } finally {
+      await cleanup()
+    }
+  })
 })

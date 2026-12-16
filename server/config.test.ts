@@ -116,6 +116,28 @@ describe('config', () => {
     expect(warn).toHaveBeenCalled()
   })
 
+  it('loads skillCatalogDescriptionMaxLength and falls back for invalid values', async () => {
+    expect(config.skillCatalogDescriptionMaxLength).toBe(500)
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ skillCatalogDescriptionMaxLength: 120 }))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await loadConfig(dir)
+    expect(config.skillCatalogDescriptionMaxLength).toBe(120)
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (const bad of [2, 1.5, '500', null]) {
+      writeFileSync(join(dir, 'config.json'), JSON.stringify({ skillCatalogDescriptionMaxLength: bad }))
+      await loadConfig(dir)
+      expect(config.skillCatalogDescriptionMaxLength).toBe(500)
+    }
+    expect(warn).toHaveBeenCalled()
+
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ skillCatalogDescriptionMaxLength: 50 }))
+    await loadConfig(dir)
+    writeFileSync(join(dir, 'config.json'), '{}')
+    await loadConfig(dir)
+    expect(config.skillCatalogDescriptionMaxLength).toBe(500)
+  })
+
   it('loads an explicit nativeAttachmentFidelity opt-out without changing the default', async () => {
     writeFileSync(join(dir, 'config.json'), JSON.stringify({ nativeAttachmentFidelity: false }))
     await loadConfig(dir)
