@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { createMemoryReader } from './native-host-memory.js'
+import { resolveUserInstructionRoots } from '../instructions/user-roots.js'
 import { DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, type WorkspaceInstructionConfig } from '../../shared/workspace-instructions.js'
 
 const dirs: string[] = []
@@ -234,5 +235,55 @@ describe('createMemoryReader (AGENTS.md)', () => {
     const result = await reader.read(root)
 
     expect(result.files.map((f) => f.content)).toEqual(['L', 'A'])
+  })
+
+  it('loads the fixed user-global AGENTS.md roots before the project chain', async () => {
+    const base = tmp()
+    const home = join(base, 'home')
+    const stateDir = join(base, 'state')
+    mkdirSync(home, { recursive: true })
+    mkdirSync(stateDir, { recursive: true })
+    write(home, '.agents/AGENTS.md', 'SHARED')
+    write(home, '.agents/AGENTS.local.md', 'NO-LOCAL')
+    write(stateDir, 'AGENTS.md', 'STATE')
+    write(stateDir, 'AGENTS.local.md', 'NO-USER-LOCAL')
+    const root = repoRoot(base)
+    write(root, 'AGENTS.md', 'ROOT')
+    write(root, 'AGENTS.local.md', 'LOCAL')
+    const reader = createMemoryReader({
+      fsRoot: base,
+      userRoots: resolveUserInstructionRoots({ stateDir, home }),
+    })
+
+    const result = await reader.read(root)
+
+    expect(result.files.map((f) => [f.scope, f.content])).toEqual([
+      ['user', 'STATE'],
+      ['user', 'SHARED'],
+      ['project', 'ROOT'],
+      ['local', 'LOCAL'],
+    ])
+  })
+
+  it('applies maxSourceBytes to user-root files and reports over-cap as unavailable', async () => {
+    const base = tmp()
+    const home = join(base, 'home')
+    const stateDir = join(base, 'state')
+    mkdirSync(home, { recursive: true })
+    mkdirSync(stateDir, { recursive: true })
+    write(stateDir, 'AGENTS.md', '12345')
+    write(home, '.agents/AGENTS.md', 'ok')
+    const cwd = join(base, 'plain')
+    mkdirSync(cwd, { recursive: true })
+    const reader = createMemoryReader({
+      fsRoot: base,
+      userRoots: resolveUserInstructionRoots({ stateDir, home }),
+      config: () => ({ ...DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, maxSourceBytes: 4 }),
+    })
+
+    const result = await reader.read(cwd)
+
+    expect(result.files.map((f) => f.content)).toEqual(['ok'])
+    expect(result.unavailable).toEqual([{ path: join(stateDir, 'AGENTS.md'), scope: 'user' }])
   })
 })

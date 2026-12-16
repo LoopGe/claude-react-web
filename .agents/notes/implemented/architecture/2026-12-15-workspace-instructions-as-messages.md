@@ -56,7 +56,8 @@ resolution, per-file 1 MiB cap and behavior sections.
    `NativeMemoryPort.readInstructions`, implemented by `createHostMemoryPort`
    in `server/memory-sources/registry.ts`): the built-in reader
    (`server/providers/native-host-memory.ts`, now `AGENTS.md` +
-   `AGENTS.local.md`, worktree-origin aware) and plugin memory sources are
+   `AGENTS.local.md` plus the fixed user-global roots in item 10,
+   worktree-origin aware) and plugin memory sources are
    classified into per-directory candidates, ordered broad→specific with
    candidate order `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`,
    `AGENTS.local.md`, `CLAUDE.local.md`, content-deduped by trimmed digest per
@@ -130,6 +131,27 @@ resolution, per-file 1 MiB cap and behavior sections.
    filtered. `projectRootMarkers` selects the display base and identity only;
    the ancestor walk still reaches the filesystem root. Invalid fields warn
    and fall back per field.
+10. **Fixed user-global AGENTS.md roots.** The built-in reader loads
+    `<stateDir>/AGENTS.md` (logical dir `user-global`, harness home) then
+    `~/.agents/AGENTS.md` (logical dir `agents-global`, the shared root used
+    by `agents-user` skills) before the project chain; each root contributes
+    the fixed `AGENTS.md` only (no user-level local overlay). User-scope files
+    from every source — both built-in roots plus `claude-memory`'s
+    `~/.claude/CLAUDE.md` — share one candidate/dedupe/rollback group
+    (`user-global`, precedence state dir → `~/.agents` → plugin user file)
+    while keeping distinct persisted scope keys (`user-global\0AGENTS.md`,
+    `agents-global\0AGENTS.md`, `user-global\0CLAUDE.md`); the shared group
+    means an unreadable `~/.agents` root holds state-dir/plugin user changes
+    back too, matching DSH group-rollback semantics. Roots are host policy
+    resolved in `server/instructions/user-roots.ts` and injected by
+    `native-host-adapters.ts` (`NativeHostPortsDeps.userRoots` test seam) —
+    not `workspaceInstructions` config, no env override. User files stay
+    exempt from project candidate lists and `projectRootMarkers`, but count
+    against `maxBytes` (user-global chain) and `maxSourceBytes`. Project
+    directory keys colliding with the reserved user keys are escaped to
+    `./<dirKey>` in scope keys only (display scope keeps the real relative
+    name). A port implementing only the legacy flat `read` does not gain user
+    roots.
 
 ## Alternatives considered
 

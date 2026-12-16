@@ -4,8 +4,53 @@
 
 import { createHash } from 'node:crypto'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { agentInstructionScopeKey } from './source.js'
 
 export type InstructionFileScope = 'user' | 'project' | 'local'
+
+/** Logical directory keys for the two fixed user-global instruction roots:
+ *  `user-global` is the harness state dir (and the fallback for other
+ *  user-scope sources such as the Claude memory plugin); `agents-global` is
+ *  the shared ~/.agents root. */
+export const USER_GLOBAL_DIR_KEY = 'user-global'
+export const AGENTS_GLOBAL_DIR_KEY = 'agents-global'
+
+const RESERVED_USER_DIR_KEYS: ReadonlySet<string> = new Set([USER_GLOBAL_DIR_KEY, AGENTS_GLOBAL_DIR_KEY])
+
+/** Directory part used in a persisted instruction scope key. User-scope roots
+ *  keep their logical key; a project directory whose relative key collides
+ *  with a reserved user key is escaped with a leading `./` (a relative path
+ *  never starts with one) so it cannot share a scope key with a user root. */
+export function instructionScopeDirKey(dirKey: string, scope: InstructionFileScope): string {
+  if (scope === 'user') return dirKey
+  return RESERVED_USER_DIR_KEYS.has(dirKey) ? `./${dirKey}` : dirKey
+}
+
+/** Candidate/dedupe group shared by scope keys and rollback: all user-scope
+ *  files form one group (both user-global roots and plugin user files), while
+ *  every project directory keeps its own (escaped) group. */
+export function instructionCandidateGroupKey(dirKey: string, scope: InstructionFileScope): string {
+  if (scope === 'user') return USER_GLOBAL_DIR_KEY
+  return instructionScopeDirKey(dirKey, scope)
+}
+
+/** Rollback/candidate group for an already-parsed scope-key directory: every
+ *  reserved user-root dir key shares the user-global group; project keys are
+ *  already escaped by {@link instructionScopeDirKey}. */
+export function instructionGroupOfScopeDir(scopeDirKey: string): string {
+  return RESERVED_USER_DIR_KEYS.has(scopeDirKey) ? USER_GLOBAL_DIR_KEY : scopeDirKey
+}
+
+/** Persisted scope key for one candidate file: the directory part escapes
+ *  project dirs colliding with reserved user keys, user roots keep distinct
+ *  logical keys (`user-global` / `agents-global`). */
+export function scopedInstructionFileKey(
+  dirKey: string,
+  scope: InstructionFileScope,
+  candidate: string,
+): string {
+  return agentInstructionScopeKey(instructionScopeDirKey(dirKey, scope), candidate)
+}
 
 export function instructionDigest(content: string): string {
   return createHash('sha1').update(content, 'utf8').digest('hex')

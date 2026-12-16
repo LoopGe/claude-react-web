@@ -22,6 +22,7 @@ import { normalizeSubagentLine } from '../subagent-transcripts.js'
 import { projectNativeEventToSdkLine } from './native-host-frame-adapter.js'
 import { createMemoryReader } from './native-host-memory.js'
 import { createHostMemoryPort } from '../memory-sources/registry.js'
+import { resolveUserInstructionRoots, type UserInstructionRoot } from '../instructions/user-roots.js'
 import { loadSettingsFileHooks } from './native-settings-hooks.js'
 import { createAutoMemoryPort, resolveMemoryRoots } from './native-host-auto-memory.js'
 import { SandboxService, createLocalSandboxProvider } from '../sandbox/index.js'
@@ -64,6 +65,9 @@ export interface NativeHostPortsDeps {
    *  the built-in AGENTS.md reader merged with every registered plugin memory
    *  source (createHostMemoryPort over the process-wide registry). */
   memory?: NativeMemoryPort
+  /** Fixed user-global instruction roots override (tests); absent =
+   *  `<stateDir>/AGENTS.md` + `~/.agents/AGENTS.md`. */
+  userRoots?: readonly UserInstructionRoot[]
   /** Auto-memory port override (tests inject fixture-backed ports); absent =
    *  the real host port over the resolved stateDir. */
   autoMemory?: NativeAutoMemoryPort
@@ -94,6 +98,7 @@ function makeContributionPort(registry: ContributionRegistry): NativeContributio
  *  WeakMap it mirrors. */
 export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHostPorts {
   const stateDir = resolveNativeStateDir(deps.stateDir)
+  const userRoots = deps.userRoots ?? resolveUserInstructionRoots({ stateDir })
   const objects = new AttachmentObjectStore(stateDir)
   const contributionRegistry = deps.contributionRegistry ?? sessionContributionRegistry
   // Mirrors native-provider.ts's per-config fallback cache: one snapshot per
@@ -217,8 +222,9 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
       projectEventToSdkLine: (event, sessionId) => projectNativeEventToSdkLine(event, sessionId),
     },
     memory: deps.memory ?? createHostMemoryPort({
-      builtin: createMemoryReader({ config: getWorkspaceInstructions }),
+      builtin: createMemoryReader({ config: getWorkspaceInstructions, userRoots }),
       config: getWorkspaceInstructions,
+      userRoots,
     }),
     autoMemory: deps.autoMemory ?? createAutoMemoryPort({ stateDir }),
     worktree: createWorktreePort(),

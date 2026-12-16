@@ -22,6 +22,7 @@ import type {
   NativeUnavailableInstruction,
 } from '../providers/native/ports.js'
 import { composeInstructions } from '../instructions/compose.js'
+import type { UserInstructionRoot } from '../instructions/user-roots.js'
 import type { MemorySourceReadResult, PluginMemorySourceHandler } from '../../shared/memory-sources.js'
 import type { WorkspaceInstructionConfig } from '../../shared/workspace-instructions.js'
 import { DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, orderedInstructionCandidates } from '../../shared/workspace-instructions.js'
@@ -185,10 +186,13 @@ export function createHostMemoryPort(opts: {
   timeoutMs?: number
   /** Live config getter; defaults to the built-in defaults (shape/limits). */
   config?: () => WorkspaceInstructionConfig
+  /** Fixed user-global instruction roots; absent = none (hermetic fixtures). */
+  userRoots?: readonly UserInstructionRoot[]
 }): NativeMemoryPort {
   const registry = opts.registry ?? memorySourceRegistry
   const timeoutMs = opts.timeoutMs ?? MEMORY_SOURCE_TIMEOUT_MS
   const getConfig = opts.config ?? (() => DEFAULT_WORKSPACE_INSTRUCTION_CONFIG)
+  const userRoots = opts.userRoots ?? []
   const readParts = async (
     cwd: string,
     dirs: readonly string[] = [],
@@ -254,6 +258,7 @@ export function createHostMemoryPort(opts: {
         unavailable,
         options: { activeDirs: dirs },
         config,
+        userRoots,
       })
       return {
         ...composed,

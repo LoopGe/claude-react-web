@@ -14,11 +14,13 @@ import type {
 } from '../providers/native/ports.js'
 import {
   classifyInstructionFile,
+  instructionCandidateGroupKey,
   instructionDigest,
   isWithinDirectory,
+  scopedInstructionFileKey,
   trimmedInstructionDigest,
 } from '../providers/native/vocabulary/instruction-files.js'
-import { agentInstructionScopeKey } from '../providers/native/vocabulary/source.js'
+import { userInstructionDirKey, type UserInstructionRoot } from './user-roots.js'
 import type { WorkspaceInstructionConfig } from '../../shared/workspace-instructions.js'
 import {
   DEFAULT_WORKSPACE_INSTRUCTION_CONFIG,
@@ -64,6 +66,9 @@ export interface ComposeInstructionInput {
   options?: NativeInstructionReadOptions
   /** Resolved workspace-instruction config; defaults to the built-in defaults. */
   config?: WorkspaceInstructionConfig
+  /** Fixed user-global roots; absent = plugin user files only (all
+   *  `user-global`). */
+  userRoots?: readonly UserInstructionRoot[]
   /** Override for the display-path base (tests); default = nearest configured
    *  project-root marker ancestor (worktree root counts as its own base) or cwd. */
   baseDir?: string
@@ -72,6 +77,7 @@ export interface ComposeInstructionInput {
 export async function composeInstructions(input: ComposeInstructionInput): Promise<NativeInstructionReadResult> {
   const cwd = resolve(input.cwd)
   const config = input.config ?? DEFAULT_WORKSPACE_INSTRUCTION_CONFIG
+  const userRoots = input.userRoots ?? []
   const candidateOrder = orderedInstructionCandidates(config)
   const candidateRank = new Map<string, number>(candidateOrder.map((name, index) => [name, index]))
   const configured = new Set(candidateOrder)
@@ -147,15 +153,17 @@ export async function composeInstructions(input: ComposeInstructionInput): Promi
   // duplicates (or symlinks) its AGENTS.md renders once.
   const seenTrimmed = new Map<string, Set<string>>()
   const accept = (file: NativeInstructionFile): void => {
-    const kept = seenTrimmed.get(file.dirKey) ?? new Set<string>()
+    const group = instructionCandidateGroupKey(file.dirKey, file.scope)
+    const kept = seenTrimmed.get(group) ?? new Set<string>()
     if (kept.has(file.trimmedDigest)) return
     kept.add(file.trimmedDigest)
-    seenTrimmed.set(file.dirKey, kept)
+    seenTrimmed.set(group, kept)
     ordered.push(file)
   }
 
   for (const entry of userFiles) {
-    accept(toFile(entry, 'user-global', userDisplayPath(entry.resolvedPath)))
+    const dirKey = userInstructionDirKey(entry.resolvedPath, userRoots)
+    accept(toFile(entry, dirKey, userDisplayPath(entry.resolvedPath)))
   }
   for (const dir of dirOrder) {
     const relDir = posixRelative(base, dir)
@@ -176,8 +184,10 @@ export async function composeInstructions(input: ComposeInstructionInput): Promi
     const { candidate, dir } = classifyInstructionFile(resolvedPath, entry.scope)
     if (!isAllowedEntry(entry.scope, candidate)) continue
     const relDir = entry.scope === 'user' ? '' : posixRelative(base, dir)
-    const dirKey = entry.scope === 'user' ? 'user-global' : (relDir === '' ? '.' : relDir)
-    const scope = agentInstructionScopeKey(dirKey, candidate)
+    const dirKey = entry.scope === 'user'
+      ? userInstructionDirKey(resolvedPath, userRoots)
+      : (relDir === '' ? '.' : relDir)
+    const scope = scopedInstructionFileKey(dirKey, entry.scope, candidate)
     if (seenUnavailable.has(scope)) continue
     seenUnavailable.add(scope)
     unavailableScopes.push(scope)

@@ -487,6 +487,8 @@ Configuration for the native provider's workspace-instruction chain (`AGENTS.md`
 
 Candidate lists filter and order the candidates offered by enabled memory sources; they do not transfer file ownership. The built-in reader owns `AGENTS.md` / `AGENTS.local.md`, the bundled `claude-memory` plugin owns `CLAUDE.md` / `.claude/CLAUDE.md` / `CLAUDE.local.md`, and a custom name contributed by a memory-source plugin stays allowed (sorted after the configured candidates unless the config lists it). Removing a conventional name from both lists stops it from loading even if a source still returns it; listing a name no enabled source owns has no effect. User-global files are not filtered by candidate lists.
 
+User-global instruction files come from fixed host roots and are not controlled by this object: `<stateDir>/AGENTS.md` (the app state directory, default `~/.claude-react-web`) and `~/.agents/AGENTS.md` (fixed `AGENTS.md` only, no local overlay), followed by the bundled `claude-memory` plugin's `~/.claude/CLAUDE.md`. They apply to every project, are not filtered by the candidate lists or `projectRootMarkers`, and still count against `maxBytes` (user-global chain) and `maxSourceBytes`. Identical trimmed content across user-global files renders once, with precedence state dir → `~/.agents` → plugin user file.
+
 Invalid fields log a warning and fall back to their default. An explicit empty candidate array is valid; a non-empty array whose entries are all invalid falls back to the default instead of silently disabling loading. A duplicate listed in both candidate arrays is dropped from `localInstructionFileCandidates` with a warning.
 
 ---

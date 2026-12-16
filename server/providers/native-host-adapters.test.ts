@@ -8,13 +8,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { __setConfigForTest, config, DEFAULT_PROFILE } from '../config.js'
 import { resolveActiveProfile } from '../profiles.js'
 import type { ProviderProfile } from '../../shared/profile.js'
 import { DEFAULT_WORKSPACE_INSTRUCTION_CONFIG } from '../../shared/workspace-instructions.js'
+import { resolveUserInstructionRoots } from '../instructions/user-roots.js'
 import { normalize, paginateRenderable } from '../history-reader.js'
 import { normalizeSubagentLine } from '../subagent-transcripts.js'
 import { loadSettingsFileHooks } from './native-settings-hooks.js'
@@ -286,5 +287,35 @@ describe('host adapters aggregate', () => {
     await log.close()
     expect(await ports.autoMemory.listSessionsTouchedSince('D:\\repo', 0))
       .toEqual([{ id, logPath: nativeSessionLogPath(dir, id) }])
+  })
+
+  it('createNativeHostPorts wires injected user roots into the real host memory port', async () => {
+    const stateDir = await tempDir()
+    const home = await tempDir()
+    const cwd = await tempDir()
+    await writeFile(join(stateDir, 'AGENTS.md'), 'STATE-USER', 'utf8')
+    await mkdir(join(home, '.agents'), { recursive: true })
+    await writeFile(join(home, '.agents', 'AGENTS.md'), 'SHARED-USER', 'utf8')
+    const ports = createNativeHostPorts({
+      stateDir,
+      userRoots: resolveUserInstructionRoots({ stateDir, home }),
+    })
+
+    const result = await ports.memory.read(cwd)
+
+    expect(result.files.filter((f) => f.scope === 'user').map((f) => f.content)).toEqual([
+      'STATE-USER',
+      'SHARED-USER',
+    ])
+
+    // The composer (readInstructions) must receive the same roots: distinct
+    // dirKeys prove userRoots reached composeInstructions, not only the reader.
+    const instructions = await ports.memory.readInstructions!(cwd)
+    expect(instructions.files
+      .filter((f) => f.scope === 'user')
+      .map((f) => [f.dirKey, f.content])).toEqual([
+      ['user-global', 'STATE-USER'],
+      ['agents-global', 'SHARED-USER'],
+    ])
   })
 })

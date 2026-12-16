@@ -62,6 +62,25 @@ function instFile(
   }
 }
 
+function instUserFile(
+  displayPath: string,
+  content: string,
+  dirKey = 'user-global',
+): NativeInstructionFile {
+  const path = join('/home/user', displayPath.replace(/^~\/?/, ''))
+  return {
+    path,
+    displayPath,
+    scope: 'user',
+    dirKey,
+    candidate: 'AGENTS.md',
+    content,
+    digest: instructionDigest(content),
+    trimmedDigest: trimmedInstructionDigest(content),
+    dir: dirname(path),
+  }
+}
+
 function readResult(
   root: string,
   files: NativeInstructionFile[],
@@ -564,5 +583,70 @@ describe('NativeInstructionController', () => {
     expect(replaced!.message.content[0]).toMatchObject({
       text: expect.stringContaining('This complete workspace instruction baseline replaces all earlier workspace instruction baselines.'),
     })
+  })
+
+  it('keeps the two user-global roots as distinct scopes in one baseline', async () => {
+    const root = tmpRoot()
+    const stateFile = instUserFile('~/.claude-react-web/AGENTS.md', 'STATE-GLOBAL')
+    const agentsFile = instUserFile('~/.agents/AGENTS.md', 'SHARED-GLOBAL', 'agents-global')
+    const port = fakePort(readResult(root, [stateFile, agentsFile]))
+    const controller = new NativeInstructionController({ port: port.port, cwd: () => root })
+
+    const baseline = await controller.reconcile([])
+
+    expect(baseline).not.toBeNull()
+    const source = instructionSource(baseline!.message)
+    expect(source.changes.map((change) => change.scope)).toEqual([
+      agentInstructionScopeKey('user-global', 'AGENTS.md'),
+      agentInstructionScopeKey('agents-global', 'AGENTS.md'),
+    ])
+    expect(baseline!.message.content[0]).toMatchObject({
+      text: expect.stringContaining('Instructions from: ~/.claude-react-web/AGENTS.md'),
+    })
+    expect(baseline!.message.content[0]).toMatchObject({
+      text: expect.stringContaining('Instructions from: ~/.agents/AGENTS.md'),
+    })
+  })
+
+  it('escapes a project directory that collides with a reserved user dir key', async () => {
+    const root = tmpRoot()
+    const userAgents = instUserFile('~/.agents/AGENTS.md', 'SHARED', 'agents-global')
+    const projectFile = instFile(root, 'agents-global', 'AGENTS.md', 'PROJECT-AGENTS')
+    const port = fakePort(readResult(root, [userAgents, projectFile]))
+    const controller = new NativeInstructionController({ port: port.port, cwd: () => root })
+
+    const baseline = await controller.reconcile([])
+
+    expect(baseline).not.toBeNull()
+    expect(instructionSource(baseline!.message).changes.map((change) => change.scope)).toEqual([
+      agentInstructionScopeKey('agents-global', 'AGENTS.md'),
+      agentInstructionScopeKey('./agents-global', 'AGENTS.md'),
+    ])
+  })
+
+  it('holds the whole user group when the shared root is unavailable', async () => {
+    const root = tmpRoot()
+    const port = fakePort(readResult(root, [
+      instUserFile('~/.claude-react-web/AGENTS.md', 'STATE-V1'),
+      instUserFile('~/.agents/AGENTS.md', 'SHARED-V1', 'agents-global'),
+    ]))
+    const controller = new NativeInstructionController({ port: port.port, cwd: () => root })
+    const history: RequestMessage[] = []
+    history.push((await controller.reconcile(history))!.message)
+
+    port.set(readResult(
+      root,
+      [
+        instUserFile('~/.claude-react-web/AGENTS.md', 'STATE-V2'),
+        instUserFile('~/.agents/AGENTS.md', 'SHARED-V1', 'agents-global'),
+      ],
+      `id:${root}`,
+      { unavailableScopes: [agentInstructionScopeKey('agents-global', 'AGENTS.md')] },
+    ))
+    await controller.prepare(history)
+    const blocked = await controller.reconcileWithStatus(history)
+
+    expect(blocked.result).toBeNull()
+    expect(blocked.blocked).toBe(true)
   })
 })

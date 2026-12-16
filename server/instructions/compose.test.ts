@@ -3,7 +3,13 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { composeInstructions } from './compose.js'
-import { instructionDigest, trimmedInstructionDigest } from '../providers/native/vocabulary/instruction-files.js'
+import { resolveUserInstructionRoots } from './user-roots.js'
+import {
+  AGENTS_GLOBAL_DIR_KEY,
+  USER_GLOBAL_DIR_KEY,
+  instructionDigest,
+  trimmedInstructionDigest,
+} from '../providers/native/vocabulary/instruction-files.js'
 import { agentInstructionScopeKey } from '../providers/native/vocabulary/source.js'
 import type { NativeMemoryFile } from '../providers/native/ports.js'
 import { DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, type WorkspaceInstructionConfig } from '../../shared/workspace-instructions.js'
@@ -18,6 +24,12 @@ function tmpRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), 'instructions-compose-'))
   dirs.push(dir)
   mkdirSync(join(dir, '.git'))
+  return dir
+}
+
+function tmpDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  dirs.push(dir)
   return dir
 }
 
@@ -288,5 +300,106 @@ describe('composeInstructions', () => {
       })
       expect(changed.identity).not.toBe(base.identity)
     }
+  })
+
+  it('assigns the two user-global roots distinct scope dir keys and shares one candidate group', async () => {
+    const root = tmpRepo()
+    const home = tmpDir('instructions-home-')
+    const stateDir = tmpDir('instructions-state-')
+    const userRoots = resolveUserInstructionRoots({ stateDir, home })
+    const files: NativeMemoryFile[] = [
+      memoryFile(join(stateDir, 'AGENTS.md'), 'STATE', 'user'),
+      memoryFile(join(home, '.agents', 'AGENTS.md'), 'SHARED', 'user'),
+      memoryFile(join(home, '.claude', 'CLAUDE.md'), 'CLAUDE', 'user'),
+      memoryFile(join(root, 'AGENTS.md'), 'ROOT'),
+    ]
+
+    const result = await composeInstructions({ cwd: root, files, isGitRepo: true, baseDir: root, userRoots })
+
+    expect(result.files.map((f) => f.dirKey)).toEqual([
+      USER_GLOBAL_DIR_KEY, AGENTS_GLOBAL_DIR_KEY, USER_GLOBAL_DIR_KEY, '.',
+    ])
+    expect(result.files.map((f) => f.candidate)).toEqual(['AGENTS.md', 'AGENTS.md', 'CLAUDE.md', 'AGENTS.md'])
+    expect(result.files.map((f) => f.scope)).toEqual(['user', 'user', 'user', 'project'])
+  })
+
+  it('dedupes identical user-root content (state dir wins) and promotes the shared root when it disappears', async () => {
+    const root = tmpRepo()
+    const home = tmpDir('instructions-home-')
+    const stateDir = tmpDir('instructions-state-')
+    const userRoots = resolveUserInstructionRoots({ stateDir, home })
+    const stateFile = memoryFile(join(stateDir, 'AGENTS.md'), 'SAME', 'user')
+    const sharedFile = memoryFile(join(home, '.agents', 'AGENTS.md'), 'SAME\n', 'user')
+
+    const both = await composeInstructions({
+      cwd: root,
+      files: [stateFile, sharedFile],
+      isGitRepo: true,
+      baseDir: root,
+      userRoots,
+    })
+    expect(both.files.map((f) => [f.dirKey, f.content])).toEqual([[USER_GLOBAL_DIR_KEY, 'SAME']])
+
+    const promoted = await composeInstructions({
+      cwd: root,
+      files: [sharedFile],
+      isGitRepo: true,
+      baseDir: root,
+      userRoots,
+    })
+    expect(promoted.files.map((f) => [f.dirKey, f.content])).toEqual([[AGENTS_GLOBAL_DIR_KEY, 'SAME\n']])
+  })
+
+  it('maps unavailable user-root candidates to their own dir keys and keeps project dirs from colliding', async () => {
+    const root = tmpRepo()
+    const home = tmpDir('instructions-home-')
+    const stateDir = tmpDir('instructions-state-')
+    const userRoots = resolveUserInstructionRoots({ stateDir, home })
+
+    const result = await composeInstructions({
+      cwd: root,
+      files: [],
+      isGitRepo: true,
+      baseDir: root,
+      userRoots,
+      unavailable: [
+        { path: join(stateDir, 'AGENTS.md'), scope: 'user' },
+        { path: join(home, '.agents', 'AGENTS.md'), scope: 'user' },
+        { path: join(home, '.claude', 'CLAUDE.md'), scope: 'user' },
+        { path: join(root, 'agents-global', 'AGENTS.md'), scope: 'project' },
+        { path: join(root, 'user-global', 'AGENTS.md'), scope: 'project' },
+      ],
+    })
+
+    expect(result.unavailableScopes).toEqual([
+      agentInstructionScopeKey(USER_GLOBAL_DIR_KEY, 'AGENTS.md'),
+      agentInstructionScopeKey(AGENTS_GLOBAL_DIR_KEY, 'AGENTS.md'),
+      agentInstructionScopeKey(USER_GLOBAL_DIR_KEY, 'CLAUDE.md'),
+      agentInstructionScopeKey('./agents-global', 'AGENTS.md'),
+      agentInstructionScopeKey('./user-global', 'AGENTS.md'),
+    ])
+  })
+
+  it('keeps user-root AGENTS.md files exempt from project candidate lists', async () => {
+    const root = tmpRepo()
+    const home = tmpDir('instructions-home-')
+    const stateDir = tmpDir('instructions-state-')
+    const userRoots = resolveUserInstructionRoots({ stateDir, home })
+    const files = [
+      memoryFile(join(stateDir, 'AGENTS.md'), 'STATE', 'user'),
+      memoryFile(join(home, '.agents', 'AGENTS.md'), 'SHARED', 'user'),
+      memoryFile(join(root, 'AGENTS.md'), 'ROOT'),
+    ]
+
+    const result = await composeInstructions({
+      cwd: root,
+      files,
+      isGitRepo: true,
+      baseDir: root,
+      userRoots,
+      config: withConfig({ instructionFileCandidates: ['CLAUDE.md'], localInstructionFileCandidates: [] }),
+    })
+
+    expect(result.files.map((f) => f.content)).toEqual(['STATE', 'SHARED'])
   })
 })

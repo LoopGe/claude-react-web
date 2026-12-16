@@ -29,6 +29,7 @@ import {
   DEFAULT_WORKSPACE_INSTRUCTION_CONFIG,
   orderedInstructionCandidates,
 } from '../../shared/workspace-instructions.js'
+import type { UserInstructionRoot } from '../instructions/user-roots.js'
 
 const log = createLogger('native-memory')
 
@@ -110,10 +111,13 @@ function originRootOf(gitdir: string): string {
  *  fixture tests never read real ancestors above their tmpdirs. Absent =
  *  the real filesystem root (full ancestor coverage). `config` is the live
  *  workspace-instruction config getter (candidates + per-file byte cap);
- *  absent = built-in defaults. The neutral port shape is unchanged. */
+ *  absent = built-in defaults. `userRoots` are the fixed user-global roots
+ *  (`<stateDir>/AGENTS.md`, `~/.agents/AGENTS.md`); absent = none (hermetic
+ *  fixtures). The neutral port shape is unchanged. */
 export function createMemoryReader(deps?: {
   fsRoot?: string
   config?: () => WorkspaceInstructionConfig
+  userRoots?: readonly UserInstructionRoot[]
 }): NativeMemoryPort {
   // Per-instance (path → mtimeMs+size+content) cache: a turn-boundary re-read
   // re-stats every candidate but only re-reads files that actually changed.
@@ -190,6 +194,14 @@ export function createMemoryReader(deps?: {
       const unavailable: NativeUnavailableInstruction[] = []
       const { candidates, maxSourceBytes } = configSnapshot()
       const fsRoot = deps?.fsRoot ? resolve(deps.fsRoot) : null
+
+      // Fixed user-global roots: `<stateDir>/AGENTS.md` then
+      // `<home>/.agents/AGENTS.md`, candidate AGENTS.md only (no local
+      // overlay). Loaded before the project chain; over-cap/unreadable files
+      // are recorded as unavailable like any other candidate.
+      for (const root of deps?.userRoots ?? []) {
+        await loadOne(out, unavailable, join(root.dir, 'AGENTS.md'), 'user', maxSourceBytes)
+      }
 
       // Phase 1: cwd upward. A normal `.git` directory records the repo root
       // but the walk continues (ancestors above the repo load too). A `.git`

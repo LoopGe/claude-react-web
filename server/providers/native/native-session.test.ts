@@ -21,6 +21,7 @@ import { NativeSessionStorageError } from './session-log/errors.js'
 import { NativeSessionLog, appendSessionTitle, loadNativeSessionLogSync } from './session-log/log.js'
 import { createMemoryReader } from '../native-host-memory.js'
 import { createHostMemoryPort, MemorySourceRegistry } from '../../memory-sources/registry.js'
+import { resolveUserInstructionRoots } from '../../instructions/user-roots.js'
 import { nativeSessionDir, nativeSessionLogPath } from './session-log/paths.js'
 import { historyFromEvents } from './session-log/replay.js'
 import { nativeCoreOf } from '../native-host-frame-adapter.js'
@@ -9698,6 +9699,51 @@ describe('per-turn memory + environment overlay', () => {
       expect(replacement).not.toContain('ROOT-RULES')
     } finally {
       __setConfigForTest(previousConfig)
+      await session.destroy()
+    }
+  })
+
+  it('injects the fixed user-global AGENTS.md roots and updates them next turn', async () => {
+    const dir = await tempDir('native-overlay-user-roots-')
+    const home = await tempDir('native-overlay-user-home-')
+    const stateRoot = await tempDir('native-overlay-user-state-')
+    await writeFile(join(dir, 'AGENTS.md'), 'ROOT-RULES', 'utf8')
+    await writeFile(join(stateRoot, 'AGENTS.md'), 'STATE-GLOBAL-V1', 'utf8')
+    await mkdir(join(home, '.agents'), { recursive: true })
+    await writeFile(join(home, '.agents', 'AGENTS.md'), 'SHARED-GLOBAL', 'utf8')
+    const userRoots = resolveUserInstructionRoots({ stateDir: stateRoot, home })
+    const getConfig = () => config.workspaceInstructions
+    const memory = createHostMemoryPort({
+      builtin: createMemoryReader({ fsRoot: dir, config: getConfig, userRoots }),
+      registry: new MemorySourceRegistry(),
+      config: getConfig,
+      userRoots,
+    })
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, memory }) })
+    const requests: CapturedRequest[] = []
+    streamerOf(provider, [textTurn('one'), textTurn('two')], requests)
+    const session = provider.createSession({
+      id: 'overlay-user-roots',
+      cwd: dir,
+      canUseTool: async (_toolName: unknown, input: unknown) => ({ behavior: 'allow', updatedInput: input }),
+    })
+    const frames: Frame[] = []
+    void drain(session, frames)
+    try {
+      session.enqueueUserMessage(userMsg('first') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1))
+      const first = instructionMessages(requests[0]!).join('\n')
+      expect(first).toContain('STATE-GLOBAL-V1')
+      expect(first).toContain('SHARED-GLOBAL')
+      expect(first).toContain('ROOT-RULES')
+
+      await writeFile(join(stateRoot, 'AGENTS.md'), 'STATE-GLOBAL-V2', 'utf8')
+      session.enqueueUserMessage(userMsg('second') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(2), { timeout: 15000 })
+      const latest = instructionMessages(requests[1]!).at(-1)
+      expect(latest).toContain('Updated instructions from:')
+      expect(latest).toContain('STATE-GLOBAL-V2')
+    } finally {
       await session.destroy()
     }
   })

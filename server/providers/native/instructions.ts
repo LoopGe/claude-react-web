@@ -14,14 +14,17 @@ import type {
 import { createUserMessage, type RequestMessage, type UserMessage } from './vocabulary/message.js'
 import {
   classifyInstructionFile,
+  instructionCandidateGroupKey,
   instructionDigest,
   instructionDirOfCandidate,
+  instructionGroupOfScopeDir,
   isWithinDirectory,
   resolveInstructionTouch,
+  scopedInstructionFileKey,
   trimmedInstructionDigest,
+  USER_GLOBAL_DIR_KEY,
 } from './vocabulary/instruction-files.js'
 import {
-  agentInstructionScopeKey,
   isAgentInstructionsSource,
   parseAgentInstructionScopeKey,
   type AgentInstructionChange,
@@ -120,12 +123,13 @@ function instructionReadFromLegacy(
     if (seenPaths.has(path)) continue
     seenPaths.add(path)
     const { candidate, dir } = classifyInstructionFile(path, file.scope)
-    const dirKey = file.scope === 'user' ? 'user-global' : dir
+    const dirKey = file.scope === 'user' ? USER_GLOBAL_DIR_KEY : dir
+    const group = instructionCandidateGroupKey(dirKey, file.scope)
     const trimmedDigest = trimmedInstructionDigest(file.content)
-    const kept = seenTrimmed.get(dirKey) ?? new Set<string>()
+    const kept = seenTrimmed.get(group) ?? new Set<string>()
     if (kept.has(trimmedDigest)) continue
     kept.add(trimmedDigest)
-    seenTrimmed.set(dirKey, kept)
+    seenTrimmed.set(group, kept)
     files.push({
       path,
       displayPath: file.path,
@@ -146,8 +150,8 @@ function instructionReadFromLegacy(
   for (const entry of result.unavailable ?? []) {
     const path = resolve(entry.path)
     const { candidate, dir } = classifyInstructionFile(path, entry.scope)
-    const dirKey = entry.scope === 'user' ? 'user-global' : dir
-    const scope = agentInstructionScopeKey(dirKey, candidate)
+    const dirKey = entry.scope === 'user' ? USER_GLOBAL_DIR_KEY : dir
+    const scope = scopedInstructionFileKey(dirKey, entry.scope, candidate)
     if (seenUnavailable.has(scope)) continue
     seenUnavailable.add(scope)
     unavailableScopes.push(scope)
@@ -158,6 +162,13 @@ function instructionReadFromLegacy(
     identity,
     ...(unavailableScopes.length > 0 ? { unavailableScopes } : {}),
   }
+}
+
+/** Persisted scope key for one instruction file: project directories that
+ *  collide with reserved user dir keys are escaped here, user roots keep their
+ *  distinct logical keys (`user-global` / `agents-global`). */
+function scopeKeyOf(file: Pick<NativeInstructionFile, 'dirKey' | 'scope' | 'candidate'>): string {
+  return scopedInstructionFileKey(file.dirKey, file.scope, file.candidate)
 }
 
 export interface NativeInstructionControllerOptions {
@@ -177,12 +188,14 @@ function blockedDirsOf(
 ): Set<string> {
   const blocked = new Set<string>()
   for (const scope of read.unavailableScopes ?? []) {
-    blocked.add(parseAgentInstructionScopeKey(scope).dirKey)
+    blocked.add(instructionGroupOfScopeDir(parseAgentInstructionScopeKey(scope).dirKey))
   }
   const failedSources = new Set(read.unavailableSources ?? [])
   if (failedSources.size > 0) {
     for (const entry of visible.values()) {
-      if (entry.source !== undefined && failedSources.has(entry.source)) blocked.add(entry.dirKey)
+      if (entry.source !== undefined && failedSources.has(entry.source)) {
+        blocked.add(instructionCandidateGroupKey(entry.dirKey, entry.fileScope ?? 'project'))
+      }
     }
   }
   return blocked
@@ -305,7 +318,7 @@ export class NativeInstructionController {
     const read = await this.ensureRead(this.activeDirs(visible), config)
     const desired = new Map<string, NativeInstructionFile>()
     for (const file of read.files) {
-      desired.set(agentInstructionScopeKey(file.dirKey, file.candidate), file)
+      desired.set(scopeKeyOf(file), file)
     }
     const blockedDirs = blockedDirsOf(visible, read)
     const blocked = blockedDirs.size > 0 || (read.unavailableSources?.length ?? 0) > 0
@@ -338,7 +351,7 @@ export class NativeInstructionController {
     const changes: AgentInstructionChange[] = []
     const representedScopes = new Set<string>()
     for (const file of rendered.represented) {
-      const scope = agentInstructionScopeKey(file.dirKey, file.candidate)
+      const scope = scopeKeyOf(file)
       representedScopes.add(scope)
       this.suppressed.delete(scope)
       changes.push({
@@ -387,8 +400,8 @@ export class NativeInstructionController {
     for (const file of read.files) {
       // Group rollback: a directory with an unreadable candidate holds all of
       // its changes until every candidate in the group is readable again.
-      if (blockedDirs.has(file.dirKey)) continue
-      const scope = agentInstructionScopeKey(file.dirKey, file.candidate)
+      if (blockedDirs.has(instructionCandidateGroupKey(file.dirKey, file.scope))) continue
+      const scope = scopeKeyOf(file)
       if (this.suppressed.get(scope) === file.digest) continue
       const entry = visible.get(scope)
       if (entry === undefined) {
@@ -420,7 +433,7 @@ export class NativeInstructionController {
       }
     }
     for (const [scope, entry] of visible) {
-      if (blockedDirs.has(entry.dirKey)) continue
+      if (blockedDirs.has(instructionCandidateGroupKey(entry.dirKey, entry.fileScope ?? 'project'))) continue
       if (!desiredScopes.has(scope)) items.push({ change: { action: 'remove', scope, path: entry.path } })
     }
     if (items.length === 0) return null

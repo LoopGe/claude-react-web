@@ -5,6 +5,7 @@ import { createHostMemoryPort, MemorySourceRegistry } from './registry.js'
 import type { NativeMemoryPort } from '../providers/native/ports.js'
 import { agentInstructionScopeKey } from '../providers/native/vocabulary/source.js'
 import { DEFAULT_WORKSPACE_INSTRUCTION_CONFIG, type WorkspaceInstructionConfig } from '../../shared/workspace-instructions.js'
+import { resolveUserInstructionRoots } from '../instructions/user-roots.js'
 
 const abs = (name: string) => resolve(join(tmpdir(), 'memory-sources-fixture', name))
 
@@ -318,5 +319,36 @@ describe('createHostMemoryPort', () => {
     expect(result.files).toEqual([])
     expect(result.unavailableScopes).toEqual([agentInstructionScopeKey('.', 'CLAUDE.md')])
     expect(result.unavailableSources).toBeUndefined()
+  })
+
+  it('forwards user roots to the composer and keeps built-in user files ahead of plugin user files', async () => {
+    const home = abs('home')
+    const stateDir = abs('state')
+    const userRoots = resolveUserInstructionRoots({ stateDir, home })
+    const registry = new MemorySourceRegistry()
+    registry.register({
+      id: 'p.claude-md',
+      pluginId: 'p',
+      handler: {
+        read: () => ({
+          files: [{ path: join(home, '.claude', 'CLAUDE.md'), scope: 'user', content: 'CLAUDE' }],
+        }),
+      },
+    })
+    const builtinPort = builtin([
+      { path: join(stateDir, 'AGENTS.md'), scope: 'user', content: 'STATE' },
+      { path: join(home, '.agents', 'AGENTS.md'), scope: 'user', content: 'SHARED' },
+      { path: abs('AGENTS.md'), scope: 'project', content: 'ROOT' },
+    ], true)
+    const port = createHostMemoryPort({ builtin: builtinPort, registry, userRoots })
+
+    const result = await port.readInstructions!(abs(''))
+
+    expect(result.files.map((f) => `${f.dirKey}:${f.content}`)).toEqual([
+      'user-global:STATE',
+      'agents-global:SHARED',
+      'user-global:CLAUDE',
+      '.:ROOT',
+    ])
   })
 })
