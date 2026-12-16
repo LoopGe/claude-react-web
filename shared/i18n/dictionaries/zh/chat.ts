@@ -500,6 +500,7 @@ export const zh = {
   'stats.dialog.cacheRead': '缓存读取',
   'stats.dialog.cacheWrite': '缓存写入',
   'stats.dialog.output': '输出',
+  'stats.dialog.noTiming': '该会话暂无计时数据',
   'stats.durationSeconds': '{seconds}秒',
   'stats.durationMinutes': '{minutes}分{seconds}秒',
 } satisfies Record<ChatKey, string>

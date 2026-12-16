@@ -445,10 +445,11 @@
   box-shadow: var(--v2-control-hover-shadow);
 }
 
-/* ── Composer shelf chips (persona / project / branch / model) ─────── */
+/* ── Composer shelf chips (persona / project / branch / stats / model) ─ */
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-persona-badge,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-project,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .composer-shelf-branch,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .composer-stats .stats-pill,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-model-badge {
   /* Same corner + same V2 surface as the input card: the shelf reads as a
      row of small pieces of the input's glass, not as grey chip chrome. */
@@ -465,6 +466,8 @@
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-persona-badge:hover:not(:disabled),
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-project:hover,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .composer-shelf-branch:hover,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .composer-stats button.stats-pill:hover:not(:disabled),
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .composer-stats button.stats-pill[aria-expanded="true"],
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-model-badge:hover:not(:disabled) {
   background-color: var(--v2-control-hover-fill);
   border-color: var(--v2-glass-border);

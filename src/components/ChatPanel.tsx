@@ -14,6 +14,7 @@ import { ContextMenu } from './ContextMenu'
 import type { SessionDeleteHandler } from './session-delete-menu'
 import { DialogHosts } from './DialogHosts'
 import { HoverHint } from './HoverHint'
+import { SessionStatsPills } from './SessionStatsPills'
 import { api } from '../hooks/useApi'
 import { useToast } from '../hooks/useToast'
 import { useT } from '../i18n/useT'
@@ -1256,6 +1257,11 @@ export const ChatPanel = memo(function ChatPanel({
           <span className="composer-shelf-branch-name">{gitBranch}</span>
         </span>
       ))}
+      {/* Whole-log session statistics (activity + usage), inline on the shelf
+          immediately left of the model badge. The leaf subscribes to its own
+          stats field, so panel updates don't churn the stats and stat pushes
+          don't churn the shelf. */}
+      <SessionStatsPills sessionId={session.id} />
       <HoverHint
         label={
           modelSwitchLabel !== null

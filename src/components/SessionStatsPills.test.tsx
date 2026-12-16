@@ -137,8 +137,8 @@ describe('SessionStatsPills', () => {
     expect(usageDialog.textContent).toContain('Output')
   })
 
-  it('keeps the activity pill a plain reading when the log carries no timing', () => {
-    const { container, queryByRole } = render(<SessionStatsPills sessionId={SID} />)
+  it('keeps the activity pill clickable with a note when the log carries no timing', () => {
+    const { container, getByRole } = render(<SessionStatsPills sessionId={SID} />)
     push(stats({
       turns: 1,
       steps: 1,
@@ -147,11 +147,16 @@ describe('SessionStatsPills', () => {
     const row = container.querySelector('.composer-stats') as HTMLElement
     expect(row.textContent).toContain('1 turns 1 steps')
     expect(row.textContent).not.toContain('tok/s')
-    // The activity reading is a span, not a dialog trigger; usage still is.
-    expect(row.querySelectorAll('button')).toHaveLength(1)
-    expect(queryByRole('dialog')).toBeNull()
+    expect(row.querySelectorAll('button')).toHaveLength(2)
     // Cache hit over 15 prompt input tokens = 0%, still rendered in the reading.
     expect(row.textContent).toContain('Cache hit 0%')
+
+    const activityButton = getByRole('button', { name: '1 turns 1 steps' })
+    stubTriggerRect(activityButton)
+    fireEvent.click(activityButton)
+    const activityDialog = getByRole('dialog', { name: 'Session statistics' })
+    expect(activityDialog.textContent).toContain('1 turns 1 steps')
+    expect(activityDialog.textContent).toContain('No timing data recorded for this session')
   })
 
   it('renders nothing for a session without activity', () => {

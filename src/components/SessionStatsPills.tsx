@@ -74,6 +74,7 @@ function DialogPill({
   title,
   titleValue,
   rows,
+  emptyNote,
 }: {
   icon: ReactNode
   label: ReactNode
@@ -81,6 +82,7 @@ function DialogPill({
   title: string
   titleValue: string
   rows: Array<{ label: string; value: string }>
+  emptyNote?: string
 }) {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
@@ -108,14 +110,18 @@ function DialogPill({
             <span className="stats-pop-title-value">{titleValue}</span>
           </div>
           <div className="stats-pop-rule" aria-hidden />
-          <dl className="stats-pop-details">
-            {rows.map((row) => (
-              <Fragment key={row.label}>
-                <dt>{row.label}</dt>
-                <dd>{row.value}</dd>
-              </Fragment>
-            ))}
-          </dl>
+          {rows.length > 0 ? (
+            <dl className="stats-pop-details">
+              {rows.map((row) => (
+                <Fragment key={row.label}>
+                  <dt>{row.label}</dt>
+                  <dd>{row.value}</dd>
+                </Fragment>
+              ))}
+            </dl>
+          ) : (
+            emptyNote && <p className="stats-pop-note">{emptyNote}</p>
+          )}
         </AnchoredPopover>
       )}
     </>
@@ -136,16 +142,6 @@ function ActivityPill({ stats }: { stats: SessionStats }) {
   if (speed !== null) rows.push({ label: t('stats.dialog.speed'), value: speed })
   const icon = <GaugeIcon />
   const label = joinSegments(counts, speed)
-  // A session without a timed figure has no dialog rows — the pill stays a
-  // plain reading instead of a button that opens an empty dialog.
-  if (rows.length === 0) {
-    return (
-      <span className="stats-pill stats-pill-static">
-        {icon}
-        <span className="stats-pill-label">{label}</span>
-      </span>
-    )
-  }
   return (
     <DialogPill
       icon={icon}
@@ -154,6 +150,7 @@ function ActivityPill({ stats }: { stats: SessionStats }) {
       title={t('stats.dialog.title')}
       titleValue={counts}
       rows={rows}
+      emptyNote={t('stats.dialog.noTiming')}
     />
   )
 }

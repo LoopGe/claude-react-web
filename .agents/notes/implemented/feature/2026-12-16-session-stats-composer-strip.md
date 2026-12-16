@@ -32,9 +32,9 @@ Two gaps blocked a direct port. The client transcript is paged (200-message tail
 
 ### UI
 
-`src/components/SessionStatsPills.tsx`, rendered by `Composer` below `.composer-card` (above `.composer-shelf`):
+`src/components/SessionStatsPills.tsx`, rendered by `ChatPanel` inline inside `.composer-shelf` immediately left of the model chip (the same single row as persona / project / branch), not as a separate strip under the card. On the shelf it shares the chips' 28px height, `--fs-xs` metadata voice, hover plate and, in the V2 skin, glass pill surface:
 
-- ActivityPill: gauge icon + `{turns} 轮 {steps} 步 · {tps} tok/s`; click opens a `Session statistics` dialog through the existing `AnchoredPopover` (`.stats-pop`, registered in the design-language glass roster) with rows LLM time, tool time, avg TTFT, TPS — zero rows omitted. With no timed figure the pill is a plain span (no empty dialog).
+- ActivityPill: gauge icon + `{turns} 轮 {steps} 步 · {tps} tok/s`; always a button that opens a `Session statistics` dialog through the existing `AnchoredPopover` (`.stats-pop`, registered in the design-language glass roster) with rows LLM time, tool time, avg TTFT, TPS — zero rows omitted. A legacy log without timing fields still opens the dialog and shows the `stats.dialog.noTiming` note instead of an empty table.
 - UsagePill: database icon + `{total} tok · Cache hit {pct}%`; dialog shows the exact total, cache hit, uncached input, cached input, cache write (when non-zero), output. Hidden when no token activity.
 - Formatting lives in `src/utils/session-stats-format.ts`: compact K/M tokens, comma-exact counts, decode TPS (whole from 10 up, one decimal below), duration (tenths under a minute, `m s` after), and a cache-hit percentage that never rounds a partial hit up to 100%.
 - No compact/detailed preference, no cost, no auxiliary-call rows. Copy lives in the `stats.*` chat dictionary keys (en/zh).

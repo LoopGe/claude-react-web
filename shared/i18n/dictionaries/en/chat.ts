@@ -538,6 +538,7 @@ export const en = {
   'stats.dialog.cacheRead': 'Cached input',
   'stats.dialog.cacheWrite': 'Cache write',
   'stats.dialog.output': 'Output',
+  'stats.dialog.noTiming': 'No timing data recorded for this session',
   'stats.durationSeconds': '{seconds}s',
   'stats.durationMinutes': '{minutes}m{seconds}s',
 } as const

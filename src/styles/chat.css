@@ -1718,8 +1718,15 @@ button.composer-shelf-branch:hover {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Model label anchors the right end of the shelf; it is the only child with
-   an auto margin, so a session without a cwd still right-aligns it. */
+/* Stats + model form one right-aligned group: the stats take the auto margin
+   so they sit immediately left of the model chip; when no stats are rendered
+   the model chip keeps its own auto margin as the sole right-end item. */
+.composer-shelf > .composer-stats {
+  margin-left: auto;
+}
+.composer-shelf > .composer-stats + .chat-panel-model-badge {
+  margin-left: 0;
+}
 .composer-shelf > .chat-panel-model-badge {
   margin-left: auto;
   height: 28px;
@@ -1745,40 +1752,41 @@ button.composer-shelf-branch:hover {
   color: var(--fg);
   background: color-mix(in srgb, var(--bg-elev-2) 84%, var(--fg));
 }
-/* Whole-log session statistics strip under the floating composer card (DSH's
-   composer dock): quiet tertiary readings, tabular numbers, a transparent
-   pill that only takes a hover plate when it can open a dialog. The row pays
-   its own top gap (card → stats); the shelf below keeps its own padding. */
+/* Whole-log session statistics on the composer shelf: a quiet group sitting
+   directly left of the model chip, sharing the shelf chips' 28px hit height,
+   11px metadata voice, line-icon weight and hover plate. The two readings
+   stay separate dialog triggers but shrink together on narrow panels. */
 .composer-stats {
   display: flex;
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
-  min-height: 22px;
-  padding: var(--space-1-5) 0 0;
+  flex: 0 1 auto;
 }
 .stats-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   box-sizing: border-box;
+  height: 28px;
   min-width: 0;
   max-width: 100%;
-  padding: 1px 8px;
+  flex: 0 1 auto;
+  padding: 0 var(--space-2);
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--fg-muted);
   font: inherit;
-  font-size: var(--fs-sm);
-  line-height: 20px;
-  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
   white-space: nowrap;
 }
 .stats-pill svg {
   width: 14px;
   height: 14px;
   flex: none;
+  opacity: 0.7;
 }
 .stats-pill-label {
   min-width: 0;
@@ -1794,12 +1802,12 @@ button.stats-pill {
 }
 @media (hover: hover) {
   button.stats-pill:hover {
-    background: var(--btn-hover-bg);
+    background: color-mix(in srgb, var(--bg-elev-2) 84%, var(--fg));
     color: var(--fg);
   }
 }
 button.stats-pill[aria-expanded='true'] {
-  background: var(--btn-hover-bg);
+  background: color-mix(in srgb, var(--bg-elev-2) 84%, var(--fg));
   color: var(--fg);
 }
 /* Detail dialog for the stats pills (portaled, anchored above the trigger by
@@ -1864,6 +1872,9 @@ button.stats-pill[aria-expanded='true'] {
   color: var(--fg);
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+.stats-pop-note {
+  margin: 0;
 }
 /* Send is a circle rather than the square .btn-icon default — matches the
    floating-card language (and the mock's round CTA). Fixed 32×32 so the

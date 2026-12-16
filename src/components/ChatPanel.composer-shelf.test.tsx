@@ -78,6 +78,12 @@ vi.mock('./Chat', () => ({
   ),
 }))
 
+vi.mock('./SessionStatsPills', () => ({
+  SessionStatsPills: ({ sessionId }: { sessionId: string }) => (
+    <div data-testid="session-stats" data-session={sessionId} />
+  ),
+}))
+
 import { ChatPanel } from './ChatPanel'
 import { ToastProvider } from './ToastProvider'
 import { SidePanelDockContext } from '../side-panel/dock-context'
@@ -205,5 +211,15 @@ describe('composer shelf branch readout', () => {
     expect(el.querySelector('svg')?.getAttribute('class')).toContain('git-branch')
     // No dock and no resource host in this harness: a plain readout.
     expect(el.tagName).toBe('SPAN')
+  })
+
+  it('mounts session stats on the same shelf row, immediately left of the model chip', () => {
+    const { container } = renderPanel()
+    const stats = container.querySelector('[data-testid="session-stats"]')
+    const model = container.querySelector('.chat-panel-model-badge')
+    expect(stats).not.toBeNull()
+    expect(stats?.getAttribute('data-session')).toBe('s1')
+    expect(model).not.toBeNull()
+    expect(stats?.nextElementSibling).toBe(model)
   })
 })
