@@ -34,6 +34,8 @@ namespace Crw.Cua
         private readonly ManualResetEventSlim _stop = new ManualResetEventSlim(false);
         private readonly HelperLimits _limits = new HelperLimits();
         private readonly WindowRegistry _windows = new WindowRegistry();
+        private readonly SnapshotStore _snapshots = new SnapshotStore();
+        private readonly CaptureStore _captures = new CaptureStore();
         private ActiveRequest _active;
         private volatile bool _hardStop;
         private int _parentPid;
@@ -50,7 +52,7 @@ namespace Crw.Cua
             return Json.Map(
                 "interactiveDesktop", DesktopSession.IsInteractive(),
                 "uia", true,
-                "capture", "printWindow",
+                "capture", CaptureService.PrimaryBackendName(),
                 "input", "sendInput");
         }
 
@@ -64,6 +66,7 @@ namespace Crw.Cua
             var worker = new Thread(WorkerLoop);
             worker.IsBackground = true;
             worker.Name = "helper-worker";
+            worker.SetApartmentState(ApartmentState.MTA);
             worker.Start();
 
             _stop.Wait();
@@ -222,6 +225,8 @@ namespace Crw.Cua
             {
                 case "ping": return HandlePing(context);
                 case "listWindows": return WindowService.ListWindows(_windows, context);
+                case "observe": return AccessibilityService.Observe(_windows, _snapshots, _limits, request.Params, context);
+                case "screenshot": return CaptureService.Screenshot(_windows, _captures, _limits, request.Params, context);
                 default: throw new NativeFailure("UNKNOWN_METHOD", "Unknown method: " + request.Method);
             }
         }

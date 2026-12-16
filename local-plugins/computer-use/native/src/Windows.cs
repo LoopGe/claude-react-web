@@ -194,6 +194,11 @@ namespace Crw.Cua
             return NativeMethods.GetWindowRect(hwnd, out rect);
         }
 
+        public static string Title(IntPtr hwnd)
+        {
+            return ReadTitle(hwnd);
+        }
+
         private static string ReadTitle(IntPtr hwnd)
         {
             int length = NativeMethods.GetWindowTextLengthW(hwnd);

@@ -42,6 +42,7 @@ describe.skipIf(!available)('CuaHelper.exe integration', () => {
       expect(info.protocol).toBe(1)
       expect(info.osBuild).toBeGreaterThanOrEqual(19041)
       expect(info.capabilities.uia).toBe(true)
+      expect(['wgc', 'printWindow']).toContain(info.capabilities.capture)
 
       const pong = await client.call<{ pong: boolean; pid: number }>('ping')
       expect(pong.pong).toBe(true)
@@ -51,6 +52,8 @@ describe.skipIf(!available)('CuaHelper.exe integration', () => {
       expect(Array.isArray(listed.windows)).toBe(true)
       expect(typeof listed.truncated).toBe('boolean')
 
+      await expect(client.call('observe', { windowId: 'w999999' })).rejects.toMatchObject({ code: 'WINDOW_NOT_FOUND' })
+      await expect(client.call('screenshot', { windowId: 'w999999' })).rejects.toMatchObject({ code: 'WINDOW_NOT_FOUND' })
       await expect(client.call('doesNotExist')).rejects.toMatchObject({ code: 'UNKNOWN_METHOD' })
     } finally {
       await client.dispose()
