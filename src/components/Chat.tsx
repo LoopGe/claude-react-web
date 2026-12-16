@@ -1681,6 +1681,17 @@ export const Chat = memo(function Chat({
     onHandoffSession(sessionId)
   }, [clearError, onHandoffSession])
 
+  // MessageList registers its scroll navigator here so the send paths below,
+  // the chat-area right-click menu ("Scroll to previous/next user message")
+  // and App's Alt+↑ / Alt+↓ shortcuts can drive the transcript without
+  // prop-threading through the message list. The navigator is also forwarded
+  // to App's per-session registry (keyed by session id, same shape as the
+  // recap/background registrations). MessageList re-invokes registerNavigate
+  // whenever the navigator's identity changes, so the registry entry is
+  // refreshed in lockstep; the disposer ref plus the unmount effect keep the
+  // registry free of entries for closed panels.
+  const scrollNavRef = useRef<ScrollNavigator | null>(null)
+
   /** Run a `!`/`!!` bash command: optimistic placeholder → POST /exec →
    *  ack/rollback. `share:true` (`!!`) injects the result into the SDK
    *  transcript so the model sees it (triggers a model turn); the default
@@ -1690,6 +1701,8 @@ export const Chat = memo(function Chat({
     clearError()
     const placeholder = `<bash-input>${command}</bash-input>`
     const pendingId = insertUserMessage(placeholder, turnActiveRef.current)
+    // A user send always returns to the live tail and re-arms follow.
+    scrollNavRef.current?.toBottom()
     sendingRef.current = true
     setSending(true)
     // Shared bash (`!!`) triggers a real model turn — bridge the WorkingBubble
@@ -1808,6 +1821,9 @@ export const Chat = memo(function Chat({
     // drafts; the fire-and-forget title call below reads this pre-clear array.
     const titleImages = isFirstUserTurn ? autoTitleImages(pastedImages.images) : []
     const pendingId = insertUserMessage('content' in outgoing ? outgoing.content : outgoing.text, turnActiveRef.current)
+    // A user send always returns to the live tail and re-arms follow — also
+    // for a mid-turn queued send, so its materialized row stays in view.
+    scrollNavRef.current?.toBottom()
     // Idempotency key for the POST (spec §8.3): the optimistic placeholder id.
     // Every send now inserts a placeholder (a text-less images/files-only send
     // carries the attachment array), so the key is always the placeholder id.
@@ -2022,17 +2038,6 @@ export const Chat = memo(function Chat({
     history.reset()
     setComposerFocusSignal((n) => n + 1)
   }, [setInput, recallHistoryEntryImages, history, setComposerFocusSignal])
-
-  // MessageList registers its prev/next-user-message navigator here so the
-  // chat-area right-click menu ("Scroll to previous/next user message") and
-  // App's Alt+↑ / Alt+↓ shortcuts can drive it without prop-threading
-  // through the message list. The navigator is also forwarded to App's
-  // per-session registry (keyed by session id, same shape as the
-  // recap/background registrations). MessageList re-invokes this whenever
-  // the navigator's identity changes, so the registry entry is refreshed in
-  // lockstep; the disposer ref plus the unmount effect below keep the
-  // registry free of entries for closed panels.
-  const scrollNavRef = useRef<ScrollNavigator | null>(null)
 
   /** Pinned-dropdown primary action for a row the transcript has never
    *  loaded: page backwards until its seq is on screen, then land on it.
