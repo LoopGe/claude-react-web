@@ -1,0 +1,60 @@
+import { existsSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import { CuaHelperClient } from '../src/helper-client.js'
+
+const helperPath = fileURLToPath(new URL('../bin/win-x64/CuaHelper.exe', import.meta.url))
+const available = process.platform === 'win32' && existsSync(helperPath)
+
+describe.skipIf(!available)('CuaHelper.exe integration', () => {
+  it('reports its version and passes its self-test', () => {
+    const version = spawnSync(helperPath, ['--version'], { encoding: 'utf8' })
+    expect(version.status).toBe(0)
+    const parsed = JSON.parse(version.stdout) as { name: string; version: string; protocol: number }
+    expect(parsed.name).toBe('crw-cua-helper')
+    expect(parsed.protocol).toBe(1)
+
+    const selfTest = spawnSync(helperPath, ['--self-test'], { encoding: 'utf8' })
+    expect(selfTest.status).toBe(0)
+    expect(selfTest.stdout).toMatch(/SELFTEST OK \d+/)
+  })
+
+  it('runs the probe without a host', () => {
+    const probe = spawnSync(helperPath, ['--probe'], { encoding: 'utf8' })
+    expect(probe.status).toBe(0)
+    const parsed = JSON.parse(probe.stdout) as {
+      protocol: number
+      supported: boolean
+      osBuild: number
+      capabilities: { input: string; capture: string }
+    }
+    expect(parsed.protocol).toBe(1)
+    expect(parsed.supported).toBe(true)
+    expect(parsed.osBuild).toBeGreaterThanOrEqual(19041)
+    expect(parsed.capabilities.input).toBe('sendInput')
+  })
+
+  it('handshakes, pings, lists windows and shuts down', async () => {
+    const client = new CuaHelperClient({ executablePath: helperPath, cancelGraceMs: 300, shutdownGraceMs: 2_000 })
+    try {
+      const info = await client.start()
+      expect(info.protocol).toBe(1)
+      expect(info.osBuild).toBeGreaterThanOrEqual(19041)
+      expect(info.capabilities.uia).toBe(true)
+
+      const pong = await client.call<{ pong: boolean; pid: number }>('ping')
+      expect(pong.pong).toBe(true)
+      expect(pong.pid).toBe(info.pid)
+
+      const listed = await client.call<{ windows: unknown[]; truncated: boolean }>('listWindows', {}, { retryOnExit: true })
+      expect(Array.isArray(listed.windows)).toBe(true)
+      expect(typeof listed.truncated).toBe('boolean')
+
+      await expect(client.call('doesNotExist')).rejects.toMatchObject({ code: 'UNKNOWN_METHOD' })
+    } finally {
+      await client.dispose()
+    }
+    expect(client.running).toBe(false)
+  })
+})
