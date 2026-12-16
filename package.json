@@ -127,9 +127,9 @@
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^4.3.0",
     "concurrently": "^9.1.0",
-    "electron": "^33.4.11",
-    "electron-builder": "^25.1.8",
-    "electron-updater": "^6.8.9",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
     "esbuild": "^0.25.0",
     "eslint": "^9.39.4",
     "eslint-config-prettier": "^10.1.8",
@@ -150,9 +150,6 @@
   },
   "engines": {
     "node": ">=20.0.0"
-  },
-  "allowScripts": {
-    "electron@33.4.11": true
   },
   "optionalDependencies": {
     "@deepseek-ai/node-addon-system-linux-arm64": "0.1.2",
