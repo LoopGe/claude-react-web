@@ -10,6 +10,7 @@ import { dndData, dndPayloadOf } from '../dnd/payload'
 import { SortableNode } from '../dnd/SortableNode'
 import { prepareSessionMoveFlip } from '../utils/flip'
 import { isWaiting } from '../utils/session-status'
+import { sameSidebarBand } from '../utils/session-sort'
 import { api } from '../hooks/useApi'
 import { useToast } from '../hooks/useToast'
 import type { NewSessionForm, SessionGroup, SessionInfo, SidebarSection } from '../types'
@@ -114,6 +115,8 @@ interface Props {
   /** Put a live, idle session into dormant state (release the SDK
    *  subprocess) without deleting it. Reversible via resume. */
   onSleep: (id: string) => void
+  /** Pin/unpin a session to the top of its sidebar section. */
+  onTogglePin?: (id: string) => void
   /** Close the panel for a session if it's currently open in the main grid.
    *  No-op when the session isn't open. Used by the right-click menu. */
   onClosePanel?: (id: string) => void
@@ -227,6 +230,7 @@ export const SessionList = memo(function SessionList({
   firstPartyTools,
   onDelete,
   onSleep,
+  onTogglePin,
   onClosePanel,
   onFork,
   onNewLikeThis,
@@ -562,21 +566,16 @@ export const SessionList = memo(function SessionList({
       if (!sib) return
       const idx = sib.list.findIndex((s) => s.id === id)
       if (idx < 0) return
-      if (direction === 'up') {
-        if (idx === 0) return
-        const animateMove = prepareMoveAnimation()
-        const target = sib.list[idx - 1]
-        if (sib.groupId && onReorderInGroup) onReorderInGroup(id, target.id, 'before', sib.groupId)
-        else onReorder?.(id, target.id, 'before')
-        animateMove()
-      } else {
-        if (idx >= sib.list.length - 1) return
-        const animateMove = prepareMoveAnimation()
-        const target = sib.list[idx + 1]
-        if (sib.groupId && onReorderInGroup) onReorderInGroup(id, target.id, 'after', sib.groupId)
-        else onReorder?.(id, target.id, 'after')
-        animateMove()
-      }
+      const offset = direction === 'up' ? -1 : 1
+      const target = sib.list[idx + offset]
+      // Section order is bucket-partitioned (pinned -> active -> dormant):
+      // edges and band boundaries are both no-ops (pin/unpin changes bands).
+      if (!target || !sameSidebarBand(target, sib.list[idx])) return
+      const animateMove = prepareMoveAnimation()
+      const position = direction === 'up' ? 'before' : 'after'
+      if (sib.groupId && onReorderInGroup) onReorderInGroup(id, target.id, position, sib.groupId)
+      else onReorder?.(id, target.id, position)
+      animateMove()
     },
     [resolveSiblings, onReorder, onReorderInGroup, prepareMoveAnimation],
   )
@@ -933,8 +932,13 @@ export const SessionList = memo(function SessionList({
       {menu && (() => {
         const sib = resolveSiblings(menu.id)
         const idx = sib ? sib.list.findIndex((s) => s.id === menu.id) : -1
-        const canMoveUp = !!onReorder && idx > 0
-        const canMoveDown = !!onReorder && idx >= 0 && idx < (sib?.list.length ?? 0) - 1
+        const sameBand = (offset: number) => {
+          if (!sib || idx < 0) return false
+          const neighbour = sib.list[idx + offset]
+          return !!neighbour && sameSidebarBand(neighbour, sib.list[idx])
+        }
+        const canMoveUp = !!onReorder && sameBand(-1)
+        const canMoveDown = !!onReorder && sameBand(1)
         return <SessionContextMenu
         anchor={menu}
         session={sessions.find((s) => s.id === menu.id)}
@@ -944,6 +948,7 @@ export const SessionList = memo(function SessionList({
         onClosePanel={(id) => onClosePanel?.(id)}
         onDelete={onDelete}
         onSleep={(id) => onSleep(id)}
+        onTogglePin={onTogglePin}
         onMove={handleMove}
         canMoveUp={canMoveUp}
         canMoveDown={canMoveDown}

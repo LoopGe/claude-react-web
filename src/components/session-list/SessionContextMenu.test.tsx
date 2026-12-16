@@ -78,6 +78,28 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
+describe('SessionContextMenu pin', () => {
+  it('offers Pin to top for an unpinned session and calls onTogglePin', () => {
+    const onTogglePin = vi.fn()
+    render(<SessionContextMenu {...baseProps} onTogglePin={onTogglePin} />)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Pin to top' }))
+    expect(onTogglePin).toHaveBeenCalledWith(session.id)
+  })
+
+  it('shows Unpin for a pinned session', () => {
+    const onTogglePin = vi.fn()
+    render(
+      <SessionContextMenu
+        {...baseProps}
+        session={{ ...session, pinned: true }}
+        onTogglePin={onTogglePin}
+      />,
+    )
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Unpin' }))
+    expect(onTogglePin).toHaveBeenCalledWith(session.id)
+  })
+})
+
 describe('SessionContextMenu delete warning', () => {
   const wtSession = () => ({
     ...session,

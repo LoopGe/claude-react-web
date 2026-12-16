@@ -69,6 +69,16 @@ describe('SessionStore', () => {
     expect((m as unknown as Record<string, unknown>).sandbox).toBeUndefined()
   })
 
+  it('round-trips the pinned flag', async () => {
+    const store = new SessionStore({ stateDir: dir })
+    await store.load()
+    store.upsert(makeMeta('pinned', { pinned: true }))
+    await store.flush()
+    const store2 = new SessionStore({ stateDir: dir })
+    const loaded = await store2.load()
+    expect(loaded.find((m) => m.id === 'pinned')?.pinned).toBe(true)
+  })
+
   it('is tolerant to a corrupt JSON file', async () => {
     writeFileSync(join(dir, 'sessions.json'), '{not json')
     const store = new SessionStore({ stateDir: dir })

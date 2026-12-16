@@ -167,6 +167,11 @@ describe('buildNewLikeThisForm', () => {
     const form = buildNewLikeThisForm(mkSource({ id: 's1', provider: 'native' }), undefined, 10)
     expect(form.provider).toBe('native')
   })
+
+  it('does not inherit the source pin', () => {
+    const form = buildNewLikeThisForm(mkSource({ id: 's1', pinned: true }), undefined, 10)
+    expect('pinned' in form).toBe(false)
+  })
 })
 
 describe('buildRestartSessionBody', () => {
@@ -193,6 +198,7 @@ describe('buildRestartSessionBody', () => {
         firstPartyTools: { 'git-tools': false },
         showPinnedUserMessage: false,
         autoRecap: true,
+        pinned: true,
       }),
     )
     expect(body).toEqual({
@@ -210,6 +216,7 @@ describe('buildRestartSessionBody', () => {
       firstPartyTools: { 'git-tools': false },
       showPinnedUserMessage: false,
       autoRecap: true,
+      pinned: true,
       joinGroupOf: 's1',
       evictingSource: true,
     })

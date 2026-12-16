@@ -86,6 +86,7 @@ export type RestartSessionBody = Pick<
 > & {
   showPinnedUserMessage?: boolean
   autoRecap?: boolean
+  pinned?: boolean
   joinGroupOf: string
   evictingSource: true
 }
@@ -129,6 +130,8 @@ export function buildRestartSessionBody(source: SessionInfo): RestartSessionBody
     // dropped by JSON.stringify, which the create route treats as inherit.
     showPinnedUserMessage: source.showPinnedUserMessage,
     autoRecap: source.autoRecap,
+    // Restart replaces the same sidebar slot, so keep the user's pin.
+    pinned: source.pinned,
     title: source.title,
     joinGroupOf: source.id,
     // X is being evicted by this restart (swapSession replaces X→Y), so the

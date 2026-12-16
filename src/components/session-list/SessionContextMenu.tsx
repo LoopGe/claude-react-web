@@ -30,6 +30,8 @@ import {
   IconMoon,
   IconLayers,
   IconExternalLink,
+  IconPin,
+  IconPinOff,
 } from '../icons/ToolIcons'
 
 export interface SessionContextMenuProps {
@@ -43,6 +45,8 @@ export interface SessionContextMenuProps {
   /** Put a live, idle session into dormant state (release the SDK
    *  subprocess) without deleting it. Reversible via resume. */
   onSleep: (id: string) => void
+  /** Pin/unpin a session to the top of its sidebar section. */
+  onTogglePin?: (id: string) => void
   /** Keyboard-accessible alternative to drag-reorder. Moves the session
    *  one step up/down within its current sidebar section. `canMoveUp` /
    *  `canMoveDown` reflect whether a neighbour exists in that direction
@@ -86,6 +90,7 @@ export function SessionContextMenu({
   onClosePanel,
   onDelete,
   onSleep,
+  onTogglePin,
   onMove,
   canMoveUp,
   canMoveDown,
@@ -121,6 +126,13 @@ export function SessionContextMenu({
       onClick: () => onRename(session),
       disabled: !!session.parentId,
     },
+    ...(onTogglePin
+      ? [{
+          label: session.pinned ? t('menu.unpin') : t('menu.pin'),
+          icon: session.pinned ? <IconPinOff size={14} /> : <IconPin size={14} />,
+          onClick: () => onTogglePin(anchor.id),
+        } as ContextMenuItem]
+      : []),
     {
       label: t('menu.fork'),
       icon: <IconGitFork size={14} />,

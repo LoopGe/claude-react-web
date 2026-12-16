@@ -1239,6 +1239,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Pinned marker: a compact glyph after the label so a pinned row stays
+   scannable while the action itself lives in the right-click menu. */
+.session-item-pin {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: var(--space-1);
+  color: var(--accent-text);
+}
 /* Rename commit: the new title wipes in from the left. SessionCard latches
    `.session-item-title-reveal` only when the title prop changes after mount,
    then clears it on animationend, so the mask never sits on resting text.

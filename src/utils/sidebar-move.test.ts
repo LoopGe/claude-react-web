@@ -72,4 +72,21 @@ describe('sidebarMoveTarget', () => {
   it('returns null for empty sections', () => {
     expect(sidebarMoveTarget([], 'a', 'up')).toBeNull()
   })
+
+  it('does not move across a pinned/dormant band boundary', () => {
+    const banded: SidebarSection[] = [
+      {
+        kind: 'ungrouped',
+        sessions: [
+          { ...session('pinned'), pinned: true },
+          session('live'),
+          { ...session('sleep'), phase: 'dormant' },
+        ],
+      },
+    ]
+    expect(sidebarMoveTarget(banded, 'pinned', 'down')).toBeNull()
+    expect(sidebarMoveTarget(banded, 'live', 'up')).toBeNull()
+    expect(sidebarMoveTarget(banded, 'live', 'down')).toBeNull()
+    expect(sidebarMoveTarget(banded, 'sleep', 'up')).toBeNull()
+  })
 })

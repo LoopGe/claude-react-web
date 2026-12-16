@@ -8,6 +8,7 @@
 // mid-deletion and must not be consulted).
 
 import type { SidebarSection } from '../types'
+import { sameSidebarBand } from './session-sort'
 
 export function sidebarMoveTarget(
   sections: SidebarSection[],
@@ -19,6 +20,10 @@ export function sidebarMoveTarget(
     if (idx < 0) continue
     const nextIdx = direction === 'up' ? idx - 1 : idx + 1
     if (nextIdx < 0 || nextIdx >= sec.sessions.length) return null
+    // Section order is bucket-partitioned (pinned -> active -> dormant).
+    // Crossing a bucket boundary cannot be persisted into the underlying
+    // order — pin/unpin is the explicit way to change bands.
+    if (!sameSidebarBand(sec.sessions[idx], sec.sessions[nextIdx])) return null
     return {
       targetId: sec.sessions[nextIdx].id,
       ...(sec.kind === 'group' ? { groupId: sec.group.id } : {}),

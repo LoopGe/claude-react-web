@@ -45,6 +45,8 @@ export const zh = {
   'group.unreadSuffix.other': '条未读更新',
 
   'menu.rename': '重命名',
+  'menu.pin': '置顶',
+  'menu.unpin': '取消置顶',
   'menu.fork': '从此处派生',
   'menu.newLikeThis': '以相同设置新建会话',
   'menu.groupFull.title': '分组已满',
@@ -160,6 +162,7 @@ export const zh = {
   'newSession.escHint': '按 Esc 或点击外部取消。',
   'newSession.creating': '创建中…',
   'strip.activate': '打开 {name} · {count} {sessions}',
+  'sessionCard.pinnedAria': '已置顶',
   'sessionCard.pendingAria.one': '{count} 个请求等待你的响应',
   'sessionCard.pendingAria.other': '{count} 个请求等待你的响应',
   'deletePermanent.label': '永久删除',

@@ -44,6 +44,7 @@ import type { PromptRequest } from '../hooks/useDialogHosts'
 import { useExitRetention } from '../hooks/useExitRetention'
 import { NAV_ITEM_ID_ATTR } from '../utils/flip'
 import { motionSuppressed } from '../utils/reduced-motion'
+import { PinnedGlyph } from './PinnedGlyph'
 
 interface Props {
   sections: SidebarSection[]
@@ -249,6 +250,7 @@ function SessionNavTab({
   const content = (
     <>
       <span className="session-nav-label">{label}</span>
+      {session.pinned && <PinnedGlyph className="session-nav-pin" />}
       <NavTabDots status={status} unread={unread} />
     </>
   )
@@ -314,6 +316,7 @@ export function SessionNavTabGhost({ session, unread }: { session: SessionInfo; 
     // a full-opacity ghost over a dimmed source would read as a different tab.
     <span className={`session-nav-tab session-nav-tab-ghost${status === 'dormant' ? ' dormant' : ''}`}>
       <span className="session-nav-label">{label}</span>
+      {session.pinned && <PinnedGlyph className="session-nav-pin" />}
       <NavTabDots status={status} unread={unread} />
     </span>
   )

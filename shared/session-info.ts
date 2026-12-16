@@ -452,6 +452,9 @@ export interface SessionInfoBase<PM = string> {
    *  explicit click / drop / Resume-button still wakes it (and clears the
    *  flag). Persisted so the intent survives a server restart. */
   slept?: boolean
+  /** True when the user pinned this session to the top of its sidebar
+   *  section. Persisted so the pin survives resume / server restart / clear. */
+  pinned?: boolean
 }
 
 /** Build the create-time `firstPartyTools` override map that carries a

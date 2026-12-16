@@ -1625,6 +1625,7 @@ export class SessionManager {
       appToolsGit: s.appToolsGit,
       firstPartyTools: s.firstPartyTools,
       slept: s.slept,
+      pinned: s.pinned,
     })
   }
 
@@ -1839,16 +1840,19 @@ export class SessionManager {
       showPinnedUserMessage?: boolean
       autoRecap?: boolean
       transcriptDetail?: TranscriptDetailMode
+      pinned?: boolean
     }
     const createPrefs = firstParty || uiPrefs.showPinnedUserMessage !== undefined
       || uiPrefs.autoRecap !== undefined
       || uiPrefs.transcriptDetail !== undefined
+      || uiPrefs.pinned !== undefined
       ? {
           showPinnedUserMessage: uiPrefs.showPinnedUserMessage,
           autoRecap: uiPrefs.autoRecap,
           transcriptDetail: uiPrefs.transcriptDetail,
           appToolsGit: firstParty?.[APP_TOOLS_SERVER_NAME],
           firstPartyTools: firstParty,
+          pinned: uiPrefs.pinned,
         }
       : undefined
     // Worktree isolation (方案 A"创建即替换"): provision BEFORE spawn so
@@ -3376,7 +3380,7 @@ export class SessionManager {
     customEnv?: Record<string, string>,
     historySeed?: SDKMessage[],
     skillOverride?: SessionSkillOverride,
-    prefs?: { showPinnedUserMessage?: boolean; autoRecap?: boolean; transcriptDetail?: TranscriptDetailMode; appToolsGit?: boolean; firstPartyTools?: Record<string, boolean | null> },
+    prefs?: { showPinnedUserMessage?: boolean; autoRecap?: boolean; transcriptDetail?: TranscriptDetailMode; appToolsGit?: boolean; firstPartyTools?: Record<string, boolean | null>; pinned?: boolean },
     /** When this spawn is a fresh Y that should land in an existing session
      *  X's sidebar group, pass X's id here so the `created` broadcast carries
      *  `joinGroupOf: X`. Set by `/clear`, restart, and fork. Append
@@ -3598,6 +3602,7 @@ export class SessionManager {
       cliDebug: existingMeta?.cliDebug ?? metaSnapshot.cliDebug,
       appToolsGit: prefs?.appToolsGit ?? existingMeta?.appToolsGit,
       firstPartyTools: prefs?.firstPartyTools ?? existingMeta?.firstPartyTools,
+      pinned: (prefs?.pinned ?? existingMeta?.pinned) ? true : undefined,
       hooks: existingMeta?.hooks ?? metaSnapshot.hooks,
       // Additional working directories. Same-id resume keeps the persisted
       // list (spawn opts carry it too, but the explicit fallback keeps a
@@ -5793,12 +5798,14 @@ export class SessionManager {
         || s.transcriptDetail !== undefined
         || s.appToolsGit !== undefined
         || s.firstPartyTools !== undefined
+        || s.pinned !== undefined
         ? {
             showPinnedUserMessage: s.showPinnedUserMessage,
             autoRecap: s.autoRecap,
             transcriptDetail: s.transcriptDetail,
             appToolsGit: s.appToolsGit,
             firstPartyTools: s.firstPartyTools,
+            pinned: s.pinned,
           }
         : undefined
 
@@ -6942,6 +6949,29 @@ export class SessionManager {
       const info = this.infoFromMeta(nextMeta)
       this.broadcastGlobal({ kind: 'update', session: info })
       this.trackTitleWrite(id, () => this.persistTitleToTranscript(meta.provider, id, trimmed))
+      return info
+    })
+  }
+
+  /** Pin or unpin a session in the sidebar. Accepts both live and dormant
+   *  sessions (pure UI metadata — no SDK call needed). Deliberately does NOT
+   *  touch lastActivityAt: toggling a pin must not reorder the session by
+   *  activity. Under the op lock so a pin during a resume applies to the
+   *  freshly-spawned live session. */
+  async setPinned(id: string, pinned: boolean): Promise<SessionInfo> {
+    const value = pinned ? true : undefined
+    return this.opLock.run(id, () => {
+      const live = this.sessions.get(id)
+      if (live) {
+        live.pinned = value
+        this.persist(live)
+        return this.info(live)
+      }
+      if (!this.store) throw new HttpError(404, `session ${id} not found`)
+      const nextMeta = this.store.patch(id, { pinned: value })
+      if (!nextMeta) throw new HttpError(404, `session ${id} not found`)
+      const info = this.infoFromMeta(nextMeta)
+      this.broadcastGlobal({ kind: 'update', session: info })
       return info
     })
   }
@@ -12356,6 +12386,7 @@ export class SessionManager {
     firstPartyTools?: Record<string, boolean | null>
     firstPartyRevision?: string
     slept?: boolean
+    pinned?: boolean
   }) {
     const caps = this.capsOf(x.provider ?? this.defaultProvider)
     return {
@@ -12422,6 +12453,7 @@ export class SessionManager {
       firstPartyTools: x.firstPartyTools,
       firstPartyRevision: x.firstPartyRevision,
       slept: x.slept,
+      pinned: x.pinned,
     }
   }
 
@@ -12847,7 +12879,7 @@ export class SessionManager {
    *    clear             — a concurrent clear while one is in flight still
    *                        returns the current info at once (s.clearing fast
    *                        path, checked before queueing)
-   *    restart, sleep, setCwd, rename
+   *    restart, sleep, setCwd, rename, setPinned
    *    delete            — queueing bounded by deleteLockMaxWaitMs, then runs
    *                        anyway (escape hatch vs a setter wedged on an SDK
    *                        control request that never answers)

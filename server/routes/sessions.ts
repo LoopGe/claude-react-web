@@ -142,7 +142,7 @@ const CREATE_BODY_FIELDS = new Set([
   'tools', 'allowedTools', 'disallowedTools', 'toolAliases', 'toolConfig',
   'includePartialMessages', 'includeHookEvents', 'settings', 'memory',
   'cliDebug', 'firstPartyTools',
-  'showPinnedUserMessage', 'autoRecap', 'transcriptDetail',
+  'showPinnedUserMessage', 'autoRecap', 'transcriptDetail', 'pinned',
   'mcpServers', 'enabledMcpServers', 'enabledPlugins',
   'isolateWorktree',
   // App-level preset snapshot. Set by the route after a successful resolution;
@@ -321,7 +321,7 @@ function narrowCreateBody(body: Record<string, unknown>): { ok: true; value: Rec
   // flow sends these so the replacement session keeps the panel's overrides
   // instead of silently reverting to the global defaults. Absent = inherit
   // (never `null` — that form belongs to the /prefs route).
-  for (const name of ['showPinnedUserMessage', 'autoRecap']) {
+  for (const name of ['showPinnedUserMessage', 'autoRecap', 'pinned']) {
     const v = rest[name]
     if (v !== undefined && typeof v !== 'boolean') {
       return { ok: false, error: `${name} must be a boolean` }
@@ -659,17 +659,21 @@ export function buildSessionRouter(
     }
   })
 
-  // Patch session metadata (title and/or cwd). `cwd` is how a user recovers
-  // a session whose project directory was moved — without it the only fix is
-  // hand-editing sessions.json (which a live server overwrites).
+  // Patch session metadata (title, cwd and/or pinned). `cwd` is how a user
+  // recovers a session whose project directory was moved — without it the only
+  // fix is hand-editing sessions.json (which a live server overwrites).
   app.patch('/sessions/:id', async (c) => {
     const id = c.req.param('id')
-    const body = await safeJson<{ title?: string; cwd?: string; additionalDirectories?: unknown }>(c.req)
+    const body = await safeJson<{ title?: string; cwd?: string; additionalDirectories?: unknown; pinned?: boolean }>(c.req)
     const hasTitle = typeof body.title === 'string'
     const hasCwd = typeof body.cwd === 'string'
     const hasAddDirs = body.additionalDirectories !== undefined
-    if (!hasTitle && !hasCwd && !hasAddDirs) {
-      return c.json({ error: 'title, cwd or additionalDirectories is required' }, 400)
+    const hasPinned = body.pinned !== undefined
+    if (hasPinned && typeof body.pinned !== 'boolean') {
+      return c.json({ error: 'pinned must be a boolean' }, 400)
+    }
+    if (!hasTitle && !hasCwd && !hasAddDirs && !hasPinned) {
+      return c.json({ error: 'title, cwd, additionalDirectories or pinned is required' }, 400)
     }
     if (hasAddDirs) {
       const err = validateStringArray('additionalDirectories', body.additionalDirectories)
@@ -686,6 +690,7 @@ export function buildSessionRouter(
     // After cwd: relative entries resolve against the (possibly new) cwd.
     if (hasAddDirs) info = await sm.setAdditionalDirectories(id, body.additionalDirectories)
     if (hasTitle) info = await sm.rename(id, body.title as string)
+    if (hasPinned) info = await sm.setPinned(id, body.pinned as boolean)
     return c.json({ session: info })
   })
 

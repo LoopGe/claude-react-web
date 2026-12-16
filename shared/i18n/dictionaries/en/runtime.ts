@@ -18,6 +18,7 @@ export const en = {
   'app.sessionInUse': 'This session is in use by another running instance (web or desktop). Close it there and retry.',
   'app.sleepBusy': 'The current turn is still running — try sleeping again after it finishes',
   'app.sleepSessionFailed': "Couldn't sleep session: {message}",
+  'app.pinSessionFailed': "Couldn't update pin: {message}",
   'app.terminalUnavailable': 'Terminal is unavailable on this host',
   'app.groupDeleted.one': 'Deleted group "{name}" and {count} session',
   'app.groupDeleted.other': 'Deleted group "{name}" and {count} sessions',

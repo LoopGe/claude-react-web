@@ -67,6 +67,16 @@ describe('SessionCard single-line layout', () => {
     expect(container.textContent).toContain('Test Session')
   })
 
+  it('shows a pin glyph only for pinned sessions', () => {
+    const { container, unmount } = render(<SessionCard {...baseProps} />)
+    expect(container.querySelector('.session-item-pin')).toBeNull()
+    unmount()
+    const pinned = render(
+      <SessionCard {...baseProps} session={makeSession({ pinned: true })} />,
+    )
+    expect(pinned.container.querySelector('.session-item-pin')).toBeTruthy()
+  })
+
   it('does not render the cwd, model, message count, or viewer count', () => {
     const { container } = render(<SessionCard {...baseProps} />)
     expect(container.textContent).not.toContain('project')

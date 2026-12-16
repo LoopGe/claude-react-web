@@ -17,6 +17,7 @@ import type { SessionInfo } from '../../types'
 import { HoverPopover } from '../HoverPopover'
 import { SessionHoverContent } from './SessionHoverContent'
 import { PermissionModeIcon, permissionModeLabel } from '../permission-mode-display'
+import { PinnedGlyph } from '../PinnedGlyph'
 
 export interface SessionCardProps {
   session: SessionInfo
@@ -209,6 +210,7 @@ export const SessionCard = memo(function SessionCard({
             >
               {s.title ?? <span className="session-item-id">{s.id.slice(0, 8)}</span>}
             </span>
+            {s.pinned && <PinnedGlyph className="session-item-pin" />}
           </strong>
           {dot !== null && (
             <span

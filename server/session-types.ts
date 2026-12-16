@@ -833,6 +833,9 @@ export interface Session {
    *  Set by sleep(), cleared by spawn() (resume / fresh). Persisted via
    *  SessionMeta and mirrored into SessionInfo. */
   slept?: boolean
+  /** True when the user pinned this session to the top of its sidebar
+   *  section. Persisted via SessionMeta and mirrored into SessionInfo. */
+  pinned?: boolean
   /** In-memory mirror of the promptUuids sidecar (server/prompt-uuid-store.ts):
    *  the server-minted uuid + content hash of each top-level prompt ever sent,
    *  newest-capped to historyCap. Loaded from the sidecar on resume, empty on a

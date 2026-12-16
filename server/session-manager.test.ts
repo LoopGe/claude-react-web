@@ -7611,6 +7611,47 @@ describe('SessionManager', () => {
     expect(store.get(info.id)?.title).toBe('dormant-renamed')
   })
 
+  it('setPinned() toggles a live session without touching lastActivityAt', async () => {
+    const info = await sm.create({ cwd: TEST_CWD })
+    const before = sm.get(info.id).lastActivityAt
+    const pinned = await sm.setPinned(info.id, true)
+    expect(pinned.pinned).toBe(true)
+    expect(sm.get(info.id).pinned).toBe(true)
+    expect(sm.get(info.id).lastActivityAt).toBe(before)
+    expect(store.get(info.id)?.pinned).toBe(true)
+    const unpinned = await sm.setPinned(info.id, false)
+    expect(unpinned.pinned).toBeUndefined()
+    expect(store.get(info.id)?.pinned).toBeUndefined()
+  })
+
+  it('setPinned() works on a dormant session and survives resume', async () => {
+    const info = await sm.create({ cwd: TEST_CWD })
+    await sm.unload(info.id)
+    const before = sm.get(info.id).lastActivityAt
+    const pinned = await sm.setPinned(info.id, true)
+    expect(pinned.phase).toBe('dormant')
+    expect(pinned.pinned).toBe(true)
+    expect(sm.get(info.id).lastActivityAt).toBe(before)
+    expect(store.get(info.id)?.pinned).toBe(true)
+    const resumed = await sm.resume(info.id)
+    expect(resumed.pinned).toBe(true)
+  })
+
+  it('create() accepts a pinned flag for the restart carry path', async () => {
+    const info = await sm.create({ cwd: TEST_CWD, pinned: true } as Parameters<SessionManager['create']>[0])
+    expect(info.pinned).toBe(true)
+    // Explicit false is normalized to the absent/unpinned representation.
+    const unpinned = await sm.create({ cwd: TEST_CWD, pinned: false } as Parameters<SessionManager['create']>[0])
+    expect(unpinned.pinned).toBeUndefined()
+  })
+
+  it('clear() carries the pin onto the replacement session', async () => {
+    const info = await sm.create({ cwd: TEST_CWD })
+    await sm.setPinned(info.id, true)
+    const cleared = await sm.clear(info.id)
+    expect(cleared.pinned).toBe(true)
+  })
+
   it('rename() with blank string clears the title', async () => {
     const info = await sm.create({ title: 'keep me' })
     const updated = await sm.rename(info.id, '   ')

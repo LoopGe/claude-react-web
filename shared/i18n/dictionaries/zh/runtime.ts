@@ -16,6 +16,7 @@ export const zh = {
   'app.sessionInUse': '该会话正在被另一个运行中的实例使用（网页版或桌面版），请关闭该实例后重试。',
   'app.sleepBusy': '当前回合仍在运行——请等它结束后再休眠',
   'app.sleepSessionFailed': '无法休眠会话：{message}',
+  'app.pinSessionFailed': '无法更新置顶：{message}',
   'app.terminalUnavailable': '此主机不支持终端',
   'app.groupDeleted.one': '已删除分组“{name}”及其 {count} 个会话',
   'app.groupDeleted.other': '已删除分组“{name}”及其 {count} 个会话',

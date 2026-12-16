@@ -405,6 +405,12 @@ body.resizing-col .app-body {
   white-space: nowrap;
   min-width: 0;
 }
+.session-nav-pin {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--accent-text);
+}
 /* Working pulse (accent) vs unread (bright accent): trailing dots after the
    label, mirroring the titlebar tab rhythm. */
 .session-nav-dot {

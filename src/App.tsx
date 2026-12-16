@@ -15,6 +15,7 @@ import { DialogHosts } from './components/DialogHosts'
 import { HoverHint } from './components/HoverHint'
 import { useDialogHosts } from './hooks/useDialogHosts'
 import { sidebarMoveTarget } from './utils/sidebar-move'
+import { mergeSidebarOrder, reorderSidebarIds, sameSidebarBand, sortSessionsForSidebar } from './utils/session-sort'
 import { PANEL_CACHE_EXTRA, evictFromCache, ghostableIds, mergeOpenIntoCache, renderedPanelIds } from './utils/panel-cache'
 import { SessionDeleteQueue } from './utils/session-delete-queue'
 import { isSetupRequiredError, notifySetupRequired, SETUP_REQUIRED_EVENT } from './setup-required'
@@ -2627,6 +2628,26 @@ export function App() {
     [toast, tRuntime],
   )
 
+  /** Pin/unpin a session in the sidebar. Optimistic — reverts on failure;
+   *  supports both live and dormant sessions (the server does not touch
+   *  lastActivityAt). */
+  const togglePin = useCallback(
+    async (id: string) => {
+      const prev = sessionsRef.current.find((s) => s.id === id)
+      if (!prev) return
+      const pinned = prev.pinned !== true
+      setSessions((cur) => cur.map((s) => (s.id === id ? { ...s, pinned: pinned ? true : undefined } : s)))
+      try {
+        const res = await api.patch<{ session: SessionInfo }>(`/sessions/${id}`, { pinned })
+        setSessions((cur) => cur.map((s) => (s.id === id ? res.session : s)))
+      } catch (e) {
+        setSessions((cur) => cur.map((s) => (s.id === id ? prev : s)))
+        toast.error(tRuntime('app.pinSessionFailed', { message: (e as Error).message }))
+      }
+    },
+    [toast, tRuntime],
+  )
+
   /** Select a session. Dormant (not running, not terminated) sessions are
    *  resumed first — the server spins up a fresh Query with
    *  `options.resume`, then the SSE replay fills in the transcript.
@@ -3547,26 +3568,22 @@ export function App() {
     )
   useKeyboardShortcuts(shortcuts)
 
-  /** Final sidebar order: sidebarOrder[] wins for ids it contains; anything
+  /** Raw sidebar order: sidebarOrder[] wins for ids it contains; anything
    *  not listed falls back to the server's lastActivityAt sort. Ids in the
-   *  saved order but no longer present on the server are dropped. */
-  const orderedSessions = useMemo(() => {
-    // Side Chat sessions are ephemeral — they only exist in panels, never
-    // in the sidebar.
-    const visible = sessions.filter((s) => !s.parentId)
-    const byId = new Map(visible.map((s) => [s.id, s]))
-    const ordered: SessionInfo[] = []
-    const seen = new Set<string>()
-    for (const id of sidebarOrder) {
-      const s = byId.get(id)
-      if (s) {
-        ordered.push(s)
-        seen.add(id)
-      }
-    }
-    for (const s of visible) if (!seen.has(s.id)) ordered.push(s)
-    return ordered
-  }, [sessions, sidebarOrder])
+   *  saved order but no longer present on the server are dropped. This is the
+   *  order reorder handlers edit — band sorting is display-only, so dormant
+   *  items keep their underlying slots. */
+  const sidebarBaseOrder = useMemo(
+    () => mergeSidebarOrder(sessions, sidebarOrder),
+    [sessions, sidebarOrder],
+  )
+
+  /** Rendered sidebar order: pinned first, dormant last, stable inside each
+   *  band. Derived from sidebarBaseOrder without rewriting it. */
+  const orderedSessions = useMemo(
+    () => sortSessionsForSidebar(sidebarBaseOrder),
+    [sidebarBaseOrder],
+  )
 
   // ── App Plugin command palette merge ───────────────────────────────
   // Global, palette-visible plugin commands are merged into the Command
@@ -3709,7 +3726,7 @@ export function App() {
           groupedIds.add(id)
         }
       }
-      sections.push({ kind: 'group', group: g, sessions: groupSessions })
+      sections.push({ kind: 'group', group: g, sessions: sortSessionsForSidebar(groupSessions) })
     }
 
     // 2. Ungrouped sessions (not in any group).
@@ -3730,12 +3747,18 @@ export function App() {
   const handleReorderSidebar = useCallback(
     (draggedId: string, targetId: string, position: 'before' | 'after') => {
       if (draggedId === targetId) return
-      const currentIds = orderedSessions.map((s) => s.id)
-      const without = currentIds.filter((id) => id !== draggedId)
-      const targetIdx = without.indexOf(targetId)
-      if (targetIdx < 0) return
-      const insertAt = position === 'before' ? targetIdx : targetIdx + 1
-      without.splice(insertAt, 0, draggedId)
+      const dragged = sidebarBaseOrder.find((s) => s.id === draggedId)
+      const target = sidebarBaseOrder.find((s) => s.id === targetId)
+      // Cross-band drops would vanish after the next re-bucket — pin/unpin is
+      // the only way to change bands.
+      if (dragged && target && !sameSidebarBand(dragged, target)) return
+      const without = reorderSidebarIds(
+        sidebarBaseOrder.map((s) => s.id),
+        draggedId,
+        targetId,
+        position,
+      )
+      if (!without) return
       setSidebarOrder(() => without)
       // If the dragged session was in a group, remove it from that group's
       // membership — dropping onto an ungrouped (or different-group) target
@@ -3774,7 +3797,7 @@ export function App() {
         }
       }
     },
-    [orderedSessions, setSidebarOrder, setGroups, setOpenIds],
+    [sidebarBaseOrder, setSidebarOrder, setGroups, setOpenIds],
   )
 
   /** Reorder the `groups` array by moving `draggedId` before/after
@@ -3905,6 +3928,11 @@ export function App() {
   const handleReorderInGroup = useCallback(
     (draggedId: string, targetId: string, position: 'before' | 'after', groupId: string) => {
       if (draggedId === targetId) return
+      // Section order is bucket-partitioned (pinned -> active -> dormant):
+      // cross-band drops cannot be represented in the raw member order.
+      const draggedSession = sessionsRef.current.find((s) => s.id === draggedId)
+      const targetSession = sessionsRef.current.find((s) => s.id === targetId)
+      if (draggedSession && targetSession && !sameSidebarBand(draggedSession, targetSession)) return
       // Compute next groups synchronously from the ref (setGroups's updater
       // runs on React's schedule — a `let newIds` assigned inside it would
       // still be empty when we reach the openIds sync below).
@@ -5279,6 +5307,7 @@ export function App() {
                 onClosePanel={closeSession}
                 onDelete={handleDelete}
                 onSleep={sleepSession}
+                onTogglePin={togglePin}
                 onMove={handleStripMove}
                 canMoveUp={sidebarMoveTarget(sidebarSections, stripMenu.id, 'up') !== null}
                 canMoveDown={sidebarMoveTarget(sidebarSections, stripMenu.id, 'down') !== null}
@@ -5422,6 +5451,7 @@ export function App() {
           firstPartyTools={globalPrefs.firstPartyTools}
           onDelete={handleDelete}
           onSleep={sleepSession}
+          onTogglePin={togglePin}
           onClosePanel={closeSession}
           onFork={handleFork}
           onNewLikeThis={handleNewLikeThis}

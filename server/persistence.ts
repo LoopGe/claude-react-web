@@ -168,6 +168,9 @@ export interface SessionMeta {
    *  restart/crash dormant state so the client can skip auto-resume paths.
    *  Cleared on resume. Persisted so the intent survives a restart. */
   slept?: boolean
+  /** True when the user pinned this session to the top of its sidebar
+   *  section. Persisted so the pin survives resume / server restart. */
+  pinned?: boolean
 }
 
 const FILE_NAME = 'sessions.json'
@@ -364,6 +367,7 @@ function coerceMeta(raw: unknown): SessionMeta | null {
       return Object.keys(migrated).length > 0 ? migrated : undefined
     })(),
     slept: typeof r.slept === 'boolean' ? r.slept : undefined,
+    pinned: typeof r.pinned === 'boolean' ? r.pinned : undefined,
   }
 }
 
