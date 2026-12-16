@@ -21,11 +21,15 @@ import {
   DESKTOP_OPEN_EXTERNAL_CHANNEL,
   DESKTOP_MENU_LOCALE_CHANNEL,
   DESKTOP_TITLEBAR_THEME_CHANNEL,
+  DESKTOP_UPDATE_ACTION_CHANNEL,
+  DESKTOP_UPDATE_GET_STATE_CHANNEL,
+  DESKTOP_UPDATE_STATE_CHANNEL,
   DESKTOP_VIEW_ACTION_CHANNEL,
   DESKTOP_WINDOW_ACTION_CHANNEL,
   type DesktopEditAction,
   type DesktopMenuCommand,
   type DesktopPlatform,
+  type DesktopUpdateState,
   type DesktopViewAction,
   type DesktopWindowAction,
   type TitlebarThemePayload,
@@ -63,6 +67,13 @@ interface DesktopBridge {
   requestMaximizeState(): void
   /** Tell main which locale to build the native (mac/linux) menu with. */
   setMenuLocale(locale: string): void
+  /** Current desktop auto-update state (seed for the update button). */
+  updateState(): Promise<DesktopUpdateState>
+  /** Subscribe to update-state changes. Returns an unsubscribe fn. */
+  onUpdateState(handler: (state: DesktopUpdateState) => void): () => void
+  /** The update button was clicked: available → download, ready → reopen
+   *  the install confirmation. */
+  updateAction(): void
 }
 
 /** One live connection at a time (the hub opens exactly one). */
@@ -109,6 +120,20 @@ const bridge: DesktopBridge = {
 
   setMenuLocale(locale: string) {
     ipcRenderer.send(DESKTOP_MENU_LOCALE_CHANNEL, locale)
+  },
+
+  updateState() {
+    return ipcRenderer.invoke(DESKTOP_UPDATE_GET_STATE_CHANNEL) as Promise<DesktopUpdateState>
+  },
+
+  onUpdateState(handler: (state: DesktopUpdateState) => void) {
+    const listener = (_ev: IpcRendererEvent, state: DesktopUpdateState) => handler(state)
+    ipcRenderer.on(DESKTOP_UPDATE_STATE_CHANNEL, listener)
+    return () => ipcRenderer.off(DESKTOP_UPDATE_STATE_CHANNEL, listener)
+  },
+
+  updateAction() {
+    ipcRenderer.send(DESKTOP_UPDATE_ACTION_CHANNEL)
   },
 
   connect(handlers: FrameHandlers) {

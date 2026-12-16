@@ -47,6 +47,16 @@ await build({
   outfile: 'dist/desktop/preload.cjs',
 })
 
+// Update-dialog preload — CommonJS, same reasoning. Separate bundle so the
+// dialog window's bridge stays the narrow three-call surface
+// (desktop/preload-update-dialog.ts).
+await build({
+  ...shared,
+  entryPoints: ['desktop/preload-update-dialog.ts'],
+  format: 'cjs',
+  outfile: 'dist/desktop/preload-update-dialog.cjs',
+})
+
 // The packaged app ships this filtered marketplace copy through electron-
 // builder (`files`), so the built-in marketplace seeds on first launch of the
 // installed desktop app — resolvePluginsDirFrom finds it one level above

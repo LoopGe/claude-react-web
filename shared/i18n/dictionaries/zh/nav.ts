@@ -26,6 +26,13 @@ export const zh = {
   // 品牌行右侧的搜索按钮，打开 Ctrl+K 命令面板。
   'brand.search': '搜索',
 
+  // 品牌行的桌面端更新按钮（仅桌面宿主；web 端沿用自己的 npm 提醒链）。
+  'brand.updateAvailable': '更新',
+  'brand.updateAvailableHint': '新版本 {version} 可用，点击下载',
+  'brand.updateDownloadingHint': '正在下载新版本 {version} — {percent}%',
+  'brand.updateReady': '安装',
+  'brand.updateReadyHint': '新版本 {version} 已下载，点击安装并重启',
+
   'empty.none': '还没有会话。',
   'section.ungrouped': '未分组',
 

@@ -13,6 +13,7 @@ import type { SessionDeleteHandler, SessionDeleteOptions } from './components/se
 import { closeAllContextMenus } from './hooks/floating-surface-registry'
 import { DialogHosts } from './components/DialogHosts'
 import { HoverHint } from './components/HoverHint'
+import { DesktopUpdateButton } from './components/DesktopUpdateButton'
 import { useDialogHosts } from './hooks/useDialogHosts'
 import { sidebarMoveTarget } from './utils/sidebar-move'
 import { mergeSidebarOrder, reorderSidebarIds, sameSidebarBand, sortSessionsForSidebar } from './utils/session-sort'
@@ -5148,6 +5149,9 @@ export function App() {
     <div className="brand">
       <span className="brand-dot" />
       <span className="brand-name">claude-react-web</span>
+      {/* Desktop auto-update entry: a resident chip that appears only when
+          an update is known (web host renders nothing — no bridge). */}
+      <DesktopUpdateButton />
       {/* Right-aligned header actions: the palette's mouse entry point
           (Ctrl+K opens the same surface) and, on desktop, the sidebar
           hide/show toggle. Both ride the shared .icon-btn ghost tier so

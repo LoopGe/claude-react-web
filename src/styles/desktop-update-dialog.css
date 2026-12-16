@@ -1,0 +1,99 @@
+/* Desktop update dialog window (crw://app/update-dialog.html).
+ *
+ * The page mounts ONE card as the shared `.modal` surface — glass fill,
+ * radius, and elevation come from the material sheets (glass-v2 chains onto
+ * `.modal`; the three skin exclusions and transparency modes apply there).
+ * This sheet only pins the window-level layout: a transparent page with a
+ * shadow gutter, the card filling it, and the dialog's own rows. Every value
+ * is a theme token (CLAUDE.md rule). */
+
+/* The window is transparent and frameless; the page must not paint over the
+   rounded card. `html body` (0,0,2) outranks the sheets that style `body`
+   earlier in the cascade regardless of import order. */
+html body {
+  background: transparent;
+  margin: 0;
+  overflow: hidden;
+}
+
+#root {
+  height: 100vh;
+  /* Shadow gutter: the card's drop shadow needs room inside the window. */
+  padding: 14px;
+  box-sizing: border-box;
+}
+
+/* Plain-browser review harness (class added only under import.meta.env.DEV
+   when no preload bridge exists): the real dialog is a 480×300 window, so
+   pin the card to that size centered over a backdrop instead of letting it
+   fill the whole tab. Inert in the packaged app. */
+body.desktop-update-dialog-demo {
+  background: var(--bg);
+}
+.desktop-update-dialog-demo #root {
+  height: 300px;
+  width: 480px;
+  margin: auto;
+  position: absolute;
+  inset: 0;
+}
+
+/* Overrides .modal's standalone sizing (min(680px, 92vw) / 84vh): here the
+   card IS the window. The compound selector wins over the single-class
+   .modal rules the same way .modal.update-dialog-card does. */
+.modal.desktop-update-dialog {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  /* Frameless window: the card is the drag surface. */
+  -webkit-app-region: drag;
+  user-select: none;
+  animation: overlay-panel-in var(--motion-duration-base) var(--motion-ease-enter) both;
+}
+
+/* The close control rides the shared .icon-btn ghost archetype (size, ink,
+   reserved border box, hover); this sheet only pins its corner. */
+.desktop-update-dialog-close {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  -webkit-app-region: no-drag;
+}
+
+.desktop-update-dialog-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-5);
+  min-height: 0;
+}
+
+.desktop-update-dialog-title {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  color: var(--fg);
+}
+
+.desktop-update-dialog-detail {
+  margin: 0;
+  font-size: var(--fs-base);
+  line-height: 1.55;
+  color: var(--fg);
+}
+
+.desktop-update-dialog-footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0 var(--space-5) var(--space-5);
+  -webkit-app-region: no-drag;
+}
+
+.desktop-update-dialog-primary {
+  width: 100%;
+}

@@ -12,6 +12,7 @@ import type {
   DesktopEditAction,
   DesktopMenuCommand,
   DesktopPlatform,
+  DesktopUpdateState,
   DesktopViewAction,
   DesktopWindowAction,
   TitlebarThemePayload,
@@ -54,6 +55,10 @@ export interface DesktopBridge extends DesktopRealtimeBridge {
   requestMaximizeState?(): void
   /** Native (mac/linux) menu labels follow the UI language; Windows has none. */
   setMenuLocale?(locale: string): void
+  /** Desktop auto-update: state seed, change subscription, button click. */
+  updateState?(): Promise<DesktopUpdateState>
+  onUpdateState?(handler: (state: DesktopUpdateState) => void): () => void
+  updateAction?(): void
 }
 
 declare global {

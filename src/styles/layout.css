@@ -142,6 +142,25 @@ body.resizing-col .app-body {
   flex-shrink: 0;
 }
 
+/* Desktop update chip in the brand row (desktop host only). A compact
+   .btn-sm that must not squeeze the wordmark: it yields before the name
+   truncates. The ready state (download finished, install pending) takes the
+   accent so it reads as the one actionable entry in the row. */
+.brand-update {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  -webkit-app-region: no-drag;
+}
+.brand-update-ready {
+  color: var(--accent-text);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.brand-update-label {
+  font-variant-numeric: tabular-nums;
+}
+
 .main {
   display: flex;
   flex-direction: column;

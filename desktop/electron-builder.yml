@@ -3,7 +3,8 @@
 #   npm run build:desktop && npx electron-builder --config desktop/electron-builder.yml
 #
 # Packaged layout:
-#   - dist/desktop/{main.mjs,preload.cjs}   the host (from desktop/build.mjs)
+#   - dist/desktop/{main.mjs,preload.cjs,preload-update-dialog.cjs}
+#                                         the host (from desktop/build.mjs)
 #   - dist/plugins                          bundled App Plugin marketplace
 #   - dist/client                           the renderer
 #
@@ -22,6 +23,7 @@ directories:
 files:
   - dist/desktop/main.mjs
   - dist/desktop/preload.cjs
+  - dist/desktop/preload-update-dialog.cjs
   - dist/desktop/sandbox-runner.mjs
   - dist/plugins/**
   - dist/client/**

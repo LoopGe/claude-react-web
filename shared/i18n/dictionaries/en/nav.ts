@@ -27,6 +27,14 @@ export const en = {
   // Brand-row magnifier that opens the command palette (Ctrl+K).
   'brand.search': 'Search',
 
+  // Brand-row desktop update button (desktop host only; the web host keeps
+  // its own npm nag chain).
+  'brand.updateAvailable': 'Update',
+  'brand.updateAvailableHint': 'Version {version} is available — click to download',
+  'brand.updateDownloadingHint': 'Downloading version {version} — {percent}%',
+  'brand.updateReady': 'Install',
+  'brand.updateReadyHint': 'Version {version} is ready — click to install and restart',
+
   'empty.none': 'No sessions yet.',
   'section.ungrouped': 'Ungrouped',
 

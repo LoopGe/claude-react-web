@@ -85,6 +85,13 @@ export const zh = {
   'desktop.quit.title': '退出 {name}？',
   'desktop.quit.activeTasks': '正在运行的任务将被中断',
 
+  // 桌面端更新对话框（desktop/update-dialog.ts）。主进程字符串，推送到
+  // 对话框窗口时已本地化；只有下载完成的安装确认会打开它。
+  'desktop.update.downloadedTitle': '新版本 {version} 已准备就绪',
+  'desktop.update.downloadedDetail':
+    '更新期间应用将暂时关闭，完成后会自动打开。\n\n更新可能需要一些时间，请耐心等待，期间请勿重复启动应用。',
+  'desktop.update.restart': '安装并重启',
+
   'nav.sections': '设置分组',
   'nav.tabsSuffix': '页签',
 

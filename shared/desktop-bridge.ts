@@ -62,3 +62,24 @@ export const DESKTOP_MENU_LOCALE_CHANNEL = 'crw:menu-locale'
  *  (the brand/main-header rows the drag strip is made of) — the Windows
  *  caption overlay, the drag strip, and those rows all key off it. */
 export const TITLEBAR_HEIGHT_PX = 43
+
+// ── Desktop auto-update ──────────────────────────────────────────────
+//
+// The desktop channel never pops a dialog on discovery: the main process
+// publishes this state, the renderer shows a resident button in the brand
+// row, and the only dialog is the download-complete install confirmation
+// (desktop/update-dialog.ts). `idle` means nothing to offer (or no feed).
+
+export type DesktopUpdateState =
+  | { kind: 'idle' }
+  | { kind: 'available'; version: string }
+  | { kind: 'downloading'; version: string; percent: number }
+  | { kind: 'ready'; version: string }
+
+/** main → renderer (push): the update state changed. */
+export const DESKTOP_UPDATE_STATE_CHANNEL = 'crw:update-state-changed'
+/** Renderer → main (invoke): pull the current state (initial mount). */
+export const DESKTOP_UPDATE_GET_STATE_CHANNEL = 'crw:update-state-get'
+/** Renderer → main: the update button was clicked (available → download,
+ *  ready → reopen the install dialog). */
+export const DESKTOP_UPDATE_ACTION_CHANNEL = 'crw:update-action'

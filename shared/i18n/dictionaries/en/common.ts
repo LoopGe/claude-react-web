@@ -108,6 +108,14 @@ export const en = {
   'desktop.quit.title': 'Quit {name}?',
   'desktop.quit.activeTasks': 'Running tasks will be interrupted.',
 
+  // Desktop update dialog (desktop/update-dialog.ts). Main-process strings
+  // pushed into the dialog window pre-localized; only the download-complete
+  // install confirmation ever opens it.
+  'desktop.update.downloadedTitle': 'Version {version} is ready',
+  'desktop.update.downloadedDetail':
+    'The app will close during the update and reopen automatically when it finishes.\n\nThe update may take a while — please wait patiently and avoid relaunching the app during it.',
+  'desktop.update.restart': 'Install and restart',
+
   // Two-level settings navigation (`SettingsTabNav`), shared by the global
   // modal and the session panel. The group label itself is a React node, so the
   // caller renders `${label} ${t('nav.tabsSuffix')}` instead of interpolating.

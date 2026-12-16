@@ -147,6 +147,7 @@ Given up, knowingly:
 
 ## Related
 
+- Partially superseded on the desktop host: [2026-12-16-desktop-update-button-and-install-dialog.md](2026-12-16-desktop-update-button-and-install-dialog.md) (the desktop three-button dialog, per-run dedup, and persisted skip are replaced by a passive brand-row update button; the web three-state nag described here stands).
 - Design spec: `docs/superpowers/specs/2026-11-24-update-check-subsystem-design.md`
 - Implementation plan: `docs/superpowers/plans/2026-11-24-update-check-subsystem.md`
 - Prior art studied: DeepSeek Harness `apps/desktop/src/update-schedule.ts`,

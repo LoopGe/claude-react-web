@@ -4,7 +4,7 @@
 // desktop app instead updates its own bundle, so the two hosts have separate
 // update channels. This module owns the desktop channel.
 //
-// It is deliberately conservative:
+// It is deliberately conservative and quiet:
 //   - No-op in development (`app.isPackaged === false`), where there is no
 //     installed feed and autoUpdater would throw on a missing app-update.yml.
 //   - No-op when the build carried no publish feed (local `--dir` packages),
@@ -14,31 +14,49 @@
 //
 // Policy: check on launch, then periodically (config.updateCheckIntervalMs,
 // default 12 h, completion-based with backoff + jitter — shared semantics
-// with the web host's npm scheduler). An available update is offered through
-// a three-button native dialog — Download / Remind me later / Skip this
-// version — once per version per run; download only on confirmation (an
-// unsolicited multi-hundred MB download on a metered connection is hostile),
-// then offer to restart. "Later" is stateless (a restart re-offers); "Skip"
-// persists across restarts; a failed download re-offers next tick. Periodic
-// checks stand down while a dialog or download is live.
+// with the web host's npm scheduler). Discovery is PASSIVE: no dialog ever
+// pops on an available update. Instead the state is published to the
+// renderer, which shows a resident update button in the brand row; clicking
+// it starts a silent download (autoDownload stays off — a transfer only
+// ever starts from that click), the button shows progress, and only the
+// completed download opens the install-confirmation dialog
+// (desktop/update-dialog.ts). Dismissing that dialog is "later":
+// autoInstallOnAppQuit still installs on the next quit. A failed download
+// is not a dismissal — the button returns to its available state and the
+// next click retries. Periodic checks stand down while a transfer runs.
 
-import { app, dialog } from 'electron'
+import { app } from 'electron'
+import type { BrowserWindow } from 'electron'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { createLogger } from '../server/log.js'
 import { config } from '../server/config.js'
 import { UpdateSchedule, resolveUpdateScheduleConfig } from '../server/update-schedule.js'
-import { DesktopUpdateOffer } from './update-offer.js'
-import { createUpdateSkipStore } from './update-skip-store.js'
+import { DesktopUpdateDialog, type UpdateDialogContent, type UpdatePrompt } from './update-dialog.js'
+import type { DesktopUpdateState } from '../shared/desktop-bridge.js'
+import { DICTIONARIES } from '../shared/i18n/dictionaries/index.js'
+import { translate } from '../shared/i18n/translate.js'
+import type { CommonKey } from '../shared/i18n/dictionaries/en/common.js'
 
 const log = createLogger('desktop')
 
-/** True when this build has a publish feed the updater can read. Packaged
- *  `--dir` builds have none; published installers embed app-update.yml. */
+/** Packaged builds embed app-update.yml; local `--dir` packages have none
+ *  and no feed to check. */
 function hasUpdateFeed(): boolean {
   if (!app.isPackaged) return false
-  const resources = process.resourcesPath
-  return existsSync(join(resources, 'app-update.yml'))
+  return existsSync(join(process.resourcesPath, 'app-update.yml'))
+}
+
+type ShellText = (key: CommonKey, params?: Readonly<Record<string, string | number>>) => string
+
+/** English fallback for callers that pass no shell locale (tests, tools). */
+const englishShellText: ShellText = (key, params) => translate(DICTIONARIES, 'en', 'common', key, params)
+
+/** What main.ts can drive after setup: the update button was clicked. */
+export interface DesktopUpdateController {
+  /** available → start the silent download; ready → reopen the install
+   *  confirmation; anything else is a no-op. */
+  action(): void
 }
 
 export interface SetupAutoUpdateOptions {
@@ -46,13 +64,23 @@ export interface SetupAutoUpdateOptions {
    *  desktop host arms its quit-confirmation bypass here: an update restart
    *  already has the user's approval and must not stack a task warning. */
   readonly beforeQuitAndInstall?: () => void
+  /** Shell-localized strings; main.ts tracks the renderer's locale. */
+  readonly shellText?: ShellText
+  /** The window the install dialog centers on; null/omitted → screen center. */
+  readonly parentWindow?: () => BrowserWindow | null
+  /** The install-confirmation surface; tests inject a fake. */
+  readonly dialog?: UpdatePrompt
+  /** Receives every state change for the renderer update button. */
+  readonly publish?: (state: DesktopUpdateState) => void
 }
 
-/** Wire auto-update. Returns immediately when there is nothing to do. */
-export async function setupAutoUpdate(options: SetupAutoUpdateOptions = {}): Promise<void> {
+/** Wire auto-update. Returns null when there is nothing to do. */
+export async function setupAutoUpdate(
+  options: SetupAutoUpdateOptions = {},
+): Promise<DesktopUpdateController | null> {
   if (!hasUpdateFeed()) {
     log.info('auto-update disabled (unpackaged build or no update feed)')
-    return
+    return null
   }
 
   // Imported lazily so a checkout without the dependency (or a build that
@@ -63,49 +91,39 @@ export async function setupAutoUpdate(options: SetupAutoUpdateOptions = {}): Pro
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = true
 
-  const skipStore = createUpdateSkipStore(join(app.getPath('userData'), 'update-skipped.json'))
-  const offer = new DesktopUpdateOffer({
-    download: async () => {
-      try {
-        await autoUpdater.downloadUpdate()
-      } catch (err) {
-        log.warn('update download failed:', (err as Error).message)
-        throw err // the offer clears its dedup so the next tick re-offers
-      }
-    },
-    showDialog: async (kind, version) => {
-      if (kind === 'available') {
-        const { response } = await dialog.showMessageBox({
-          type: 'info',
-          buttons: ['Download', 'Remind me later', 'Skip this version'],
-          defaultId: 0,
-          cancelId: 1,
-          message: `A new version (${version}) is available.`,
-          detail: 'Download it now? The app will keep working while it downloads.',
-        })
-        return response === 0 ? 'download' : response === 2 ? 'skip' : 'later'
-      }
-      const { response } = await dialog.showMessageBox({
-        type: 'info',
-        buttons: ['Restart Now', 'Later'],
-        defaultId: 0,
-        cancelId: 1,
-        message: `Version ${version} has been downloaded.`,
-        detail: 'Restart the app to finish installing it.',
-      })
-      return response === 0 ? 'download' : 'later'
-    },
-    quitAndInstall: () => {
-      try {
-        options.beforeQuitAndInstall?.()
-        autoUpdater.quitAndInstall()
-      } catch (err) {
-        log.warn('quitAndInstall failed:', (err as Error).message)
-      }
-    },
-    isSkipped: skipStore.isSkipped,
-    skip: skipStore.skip,
+  const shellText = options.shellText ?? englishShellText
+  const dialog: UpdatePrompt =
+    options.dialog ?? new DesktopUpdateDialog({ parentWindow: options.parentWindow })
+  const publish = options.publish ?? (() => {})
+
+  let state: DesktopUpdateState = { kind: 'idle' }
+  const setState = (next: DesktopUpdateState): void => {
+    state = next
+    publish(next)
+  }
+
+  const installContent = (version: string): UpdateDialogContent => ({
+    title: shellText('desktop.update.downloadedTitle', { version }),
+    detail: shellText('desktop.update.downloadedDetail'),
+    buttons: [{ answer: 'restart', label: shellText('desktop.update.restart'), primary: true }],
+    closeLabel: shellText('action.close'),
   })
+
+  /** Open the install confirmation for a downloaded version; `restart`
+   *  installs, any dismissal is "later" (install-on-quit still applies).
+   *  The dialog owns its window: an answer destroys it. */
+  const promptInstall = async (version: string): Promise<void> => {
+    const answer = await dialog.prompt(installContent(version))
+    if (answer !== 'restart') return
+    try {
+      options.beforeQuitAndInstall?.()
+      // Silent install + relaunch: the dialog's copy promises the app
+      // reopens when the update finishes.
+      autoUpdater.quitAndInstall(true, true)
+    } catch (err) {
+      log.warn('quitAndInstall failed:', (err as Error).message)
+    }
+  }
 
   autoUpdater.on('error', (err) => {
     // Never surface a transport error as a crash; log and move on.
@@ -114,21 +132,51 @@ export async function setupAutoUpdate(options: SetupAutoUpdateOptions = {}): Pro
 
   autoUpdater.on('update-available', (info) => {
     log.info(`update available: ${info.version}`)
-    void offer.offer(info.version).catch((err) => {
-      log.warn('update offer failed:', (err as Error).message)
-    })
+    // Passive: the renderer button appears; nothing pops. A newer release
+    // replaces a not-yet-downloaded offer, but never supersedes a transfer
+    // or a finished download (that one is already installing on quit).
+    if (state.kind === 'downloading' || state.kind === 'ready') return
+    setState({ kind: 'available', version: info.version })
+  })
+
+  autoUpdater.on('download-progress', (progress) => {
+    if (state.kind !== 'downloading') return
+    const percent = Math.min(100, Math.max(0, Math.round(progress.percent)))
+    setState({ kind: 'downloading', version: state.version, percent })
   })
 
   autoUpdater.on('update-downloaded', (info) => {
     log.info(`update downloaded: ${info.version}`)
-    void offer.downloaded(info.version).catch((err) => {
-      log.warn('update restart dialog failed:', (err as Error).message)
+    setState({ kind: 'ready', version: info.version })
+    void promptInstall(info.version).catch((err) => {
+      log.warn('update install dialog failed:', (err as Error).message)
     })
   })
 
   autoUpdater.on('update-not-available', () => {
     log.info('update check: already up to date')
   })
+
+  const controller: DesktopUpdateController = {
+    action() {
+      if (state.kind === 'available') {
+        const version = state.version
+        setState({ kind: 'downloading', version, percent: 0 })
+        autoUpdater.downloadUpdate().catch((err) => {
+          // The user asked for this transfer — a failure is not a
+          // dismissal. Back to available; the next click retries.
+          log.warn('update download failed:', (err as Error).message)
+          setState({ kind: 'available', version })
+        })
+        return
+      }
+      if (state.kind === 'ready') {
+        void promptInstall(state.version).catch((err) => {
+          log.warn('update install dialog failed:', (err as Error).message)
+        })
+      }
+    },
+  }
 
   try {
     await autoUpdater.checkForUpdates()
@@ -137,15 +185,14 @@ export async function setupAutoUpdate(options: SetupAutoUpdateOptions = {}): Pro
   }
 
   // Periodic feed checks take over from the launch check's completion
-  // (completion-based). A busy offer (dialog pending / download in flight)
-  // makes the tick a no-op so checks never stack dialogs or supersede a
-  // transfer. Interval 0 → no schedule at all.
+  // (completion-based). A transfer in flight makes the tick a no-op so a
+  // check never supersedes it. Interval 0 → no schedule at all.
   const scheduleConfig = resolveUpdateScheduleConfig(config.updateCheckIntervalMs)
   if (scheduleConfig) {
     const schedule = new UpdateSchedule(
       {
         check: async () => {
-          if (offer.busy) return { ok: true }
+          if (state.kind === 'downloading') return { ok: true }
           try {
             await autoUpdater.checkForUpdates()
             return { ok: true }
@@ -160,4 +207,6 @@ export async function setupAutoUpdate(options: SetupAutoUpdateOptions = {}): Pro
     )
     schedule.arm()
   }
+
+  return controller
 }

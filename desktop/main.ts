@@ -28,8 +28,8 @@ import { SessionConnection } from '../server/frame-bridge.js'
 import { PortFrameSink } from './frame-sink-ipc.js'
 import { installAppMenu, nativeMenuLocale } from './menu.js'
 import { attachMaximizeMirror, wireWindowControls } from './window-controls.js'
-import { DESKTOP_MENU_LOCALE_CHANNEL, TITLEBAR_HEIGHT_PX } from '../shared/desktop-bridge.js'
-import { setupAutoUpdate } from './updater.js'
+import { DESKTOP_MENU_LOCALE_CHANNEL, DESKTOP_UPDATE_ACTION_CHANNEL, DESKTOP_UPDATE_GET_STATE_CHANNEL, DESKTOP_UPDATE_STATE_CHANNEL, TITLEBAR_HEIGHT_PX, type DesktopUpdateState } from '../shared/desktop-bridge.js'
+import { setupAutoUpdate, type DesktopUpdateController } from './updater.js'
 import { prepareDesktopStateDir } from './state.js'
 import { DesktopTray } from './tray.js'
 import { DesktopBackgroundNotice } from './background-notice.js'
@@ -81,6 +81,10 @@ let sessionEnding = false
 let skipQuitConfirmation = false
 /** In-flight quit decision, so repeated quit requests join it. */
 let quitDecision: Promise<void> | null = null
+/** Latest desktop update state; the renderer's GET seeds from it. */
+let updateState: DesktopUpdateState = { kind: 'idle' }
+/** Set once setupAutoUpdate wired a feed; the update button's action entry. */
+let updateController: DesktopUpdateController | null = null
 /** Live realtime connections, keyed by an incrementing id. `owner` is the
  *  renderer's webContents id so a disconnect tears down only its own. */
 const connections = new Map<number, { conn: SessionConnection; owner: number }>()
@@ -361,6 +365,10 @@ function wireIpc(): void {
     conn.start()
   })
 
+  // --- Auto-update: state seed + the update button's click ----------------
+  ipcMain.handle(DESKTOP_UPDATE_GET_STATE_CHANNEL, () => updateState)
+  ipcMain.on(DESKTOP_UPDATE_ACTION_CHANNEL, () => { updateController?.action() })
+
   ipcMain.on('crw:disconnect', (evt) => {
     // Close only the connections owned by the renderer that asked.
     const owner = evt.sender.id
@@ -513,7 +521,19 @@ async function boot(): Promise<void> {  // Pin the process cwd before anything r
   // never blocks the window. Errors are handled inside setupAutoUpdate.
   // An update restart already has the user's approval; arm the one-shot quit
   // bypass so it cannot stack a task confirmation.
-  void setupAutoUpdate({ beforeQuitAndInstall: () => { skipQuitConfirmation = true } })
+  const updateSetup = setupAutoUpdate({
+    beforeQuitAndInstall: () => { skipQuitConfirmation = true },
+    publish: (next) => {
+      updateState = next
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(DESKTOP_UPDATE_STATE_CHANNEL, next)
+      }
+    },
+    shellText,
+    parentWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
+  })
+
+  void updateSetup.then((controller) => { updateController = controller })
 
   booted = true
   app.on('activate', () => { showPrimaryWindow() })

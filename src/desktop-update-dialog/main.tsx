@@ -1,0 +1,83 @@
+// Entry for the desktop update dialog window (crw://app/update-dialog.html).
+//
+// The window is same-origin with the app, so it boots the same theme the
+// main window persisted (localStorage): light/dark, skin, accent, and
+// transparency. All copy arrives pre-localized from the main process — the
+// packaged path mounts no LocaleProvider and reads no config; only the DEV
+// plain-browser harness (no preload bridge) pins a zh LocaleContext for
+// review.
+import ReactDOM from 'react-dom/client'
+import { ACCENT_COLOR_KEY, accentStrongFor, isHexColor, onAccentFor } from '../theme'
+import {
+  applySkin,
+  applyTheme,
+  applyTransparency,
+  getStoredSkin,
+  getStoredTheme,
+  isAccentLocked,
+  isTransparencyMode,
+  onSystemThemeChange,
+  TRANSPARENCY_KEY,
+  type TransparencyMode,
+} from '../utils/theme'
+import '../styles.css'
+import { LocaleContext } from '../i18n/useT'
+import { DesktopUpdateDialogWindow } from './DesktopUpdateDialogWindow'
+
+/** useLocalStorage persists JSON; parse with the same guards. */
+function readStored<T>(key: string, accept: (v: unknown) => v is T): T | null {
+  try {
+    const raw = window.localStorage.getItem(key)
+    if (raw === null) return null
+    const v: unknown = JSON.parse(raw)
+    return accept(v) ? v : null
+  } catch {
+    return null
+  }
+}
+
+/** Mirrors useTransparencyMode's legacy boolean normalization. */
+function storedTransparency(): TransparencyMode {
+  try {
+    const raw = window.localStorage.getItem(TRANSPARENCY_KEY)
+    if (raw === null) return 'glass'
+    const v: unknown = JSON.parse(raw)
+    if (v === true) return 'glass'
+    if (v === false) return 'no-frost'
+    return isTransparencyMode(v) ? v : 'glass'
+  } catch {
+    return 'glass'
+  }
+}
+
+function boot(): void {
+  applyTheme(getStoredTheme())
+  onSystemThemeChange(() => {
+    if (getStoredTheme() === 'system') applyTheme('system')
+  })
+  const skin = getStoredSkin()
+  applySkin(skin)
+  const accent = readStored(ACCENT_COLOR_KEY, (v): v is string => typeof v === 'string' && isHexColor(v))
+  if (!isAccentLocked(skin) && accent !== null) {
+    const root = document.documentElement.style
+    root.setProperty('--accent', accent)
+    root.setProperty('--accent-strong', accentStrongFor(accent))
+    root.setProperty('--on-accent', onAccentFor(accent))
+  }
+  applyTransparency(storedTransparency())
+}
+
+boot()
+
+// Plain-browser harness (`vite` at /update-dialog.html, no preload) pins
+// the demo copy to zh so review matches the shipped Chinese dialog.
+const demo = import.meta.env.DEV && window.__CRW_UPDATE_DIALOG__ === undefined
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  demo ? (
+    <LocaleContext.Provider value="zh">
+      <DesktopUpdateDialogWindow />
+    </LocaleContext.Provider>
+  ) : (
+    <DesktopUpdateDialogWindow />
+  ),
+)

@@ -34,6 +34,13 @@ export default defineConfig({
     emptyOutDir: true,
     sourcemap: false,
     rollupOptions: {
+      // Two documents: the app shell (index.html) and the desktop update
+      // dialog window (update-dialog.html, loaded by desktop/update-dialog.ts
+      // into its own frameless BrowserWindow with the narrow update preload).
+      input: {
+        index: 'index.html',
+        'update-dialog': 'update-dialog.html',
+      },
       output: {
         // Split vendor code into stable chunks that change rarely, so
         // browser caching works across deploys.  React + react-dom are
