@@ -276,6 +276,30 @@ function userTextMessage(text: string): { role: string; content: unknown } {
   return { role: 'user', content: [{ type: 'text', text }] }
 }
 
+function messageTextOf(message: { content: unknown }): string {
+  if (typeof message.content === 'string') return message.content
+  if (!Array.isArray(message.content)) return ''
+  return message.content
+    .map((block) => (block !== null && typeof block === 'object' && 'text' in block
+      ? String((block as { text?: unknown }).text ?? '')
+      : ''))
+    .join('')
+}
+
+/** Skill-catalog context is model-visible, not a slash-expansion message. */
+function nonCatalogMessages(
+  messages: ReadonlyArray<{ role: string; content: unknown }>,
+): Array<{ role: string; content: unknown }> {
+  return messages.filter((message) => {
+    const text = messageTextOf(message)
+    return !(text.includes('<system-reminder>') && (
+      text.includes('<available_skills>')
+      || text.includes('No skills are currently available')
+      || text.includes('No skills could be confirmed')
+    ))
+  })
+}
+
 describe('native slash surface end to end through SessionManager', () => {
   it('supportedCommands lists builtin + custom + skill rows', async () => {
     const { project, stateDir } = await makeEnv()
@@ -366,7 +390,7 @@ describe('native slash surface end to end through SessionManager', () => {
 
     fx.scripts.push(textTurn('expanded'))
     await sendAndWait(fx, id, frames, '/demo do X', 1)
-    expect(fx.requests[0].messages.slice(-2)).toEqual([
+    expect(nonCatalogMessages(fx.requests[0].messages).slice(-2)).toEqual([
       userTextMessage('/demo do X'),
       userTextMessage(canonicalDemoBody(project) + '\n\nARGUMENTS: do X'),
     ])
@@ -408,7 +432,7 @@ describe('native slash surface end to end through SessionManager', () => {
 
     fx.scripts.push(textTurn('command won'))
     await sendAndWait(fx, id, frames, '/demo go', 1)
-    expect(fx.requests[0].messages.slice(-2)).toEqual([
+    expect(nonCatalogMessages(fx.requests[0].messages).slice(-2)).toEqual([
       userTextMessage('/demo go'),
       userTextMessage('COMMAND BODY\n\nARGUMENTS: go'),
     ])

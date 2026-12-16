@@ -201,6 +201,23 @@ describe('previews', () => {
     expect(rows[0].lastPrompt).toBe('human prompt')
   })
 
+  it('skips skill-catalog context messages in previews', async () => {
+    const stateDir = await freshStateDir()
+    const id = randomUUID()
+    const catalog = createUserMessage({
+      content: [{ type: 'text', text: '<system-reminder>\n<available_skills>\n- demo\n</available_skills>\n</system-reminder>' }],
+      source: { kind: 'skill-catalog', form: 'catalog', entries: [{ name: 'demo', description: '' }] },
+    })
+    await writeFixture(stateDir, id, '/repo', [
+      userEvent('human prompt'),
+      { type: 'user/message', time: Date.now(), parentToolUseId: null, data: catalog },
+    ])
+    const rows = await listNativeResumableRows(stateDir)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].firstPrompt).toBe('human prompt')
+    expect(rows[0].lastPrompt).toBe('human prompt')
+  })
+
   it('never emits an empty-string preview for whitespace-only text (reference parity)', async () => {
     const stateDir = await freshStateDir()
     const id = randomUUID()

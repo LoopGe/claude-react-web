@@ -281,6 +281,19 @@ function userFramesText(frames: unknown): string {
   return Array.isArray(frames) ? frames.map(userText).join('\n') : userText(frames)
 }
 
+/** Skill-catalog context is model-visible, not a user turn; tests about the
+ *  user/skill message order ignore it (its own tests pin its publication). */
+function nonCatalogMessages(messages: readonly ModelMessage[]): ModelMessage[] {
+  return messages.filter((message) => {
+    const text = contentText(message.content)
+    return !(text.includes('<system-reminder>') && (
+      text.includes('<available_skills>')
+      || text.includes('No skills are currently available')
+      || text.includes('No skills could be confirmed')
+    ))
+  })
+}
+
 function projectMessages(messages: readonly ModelMessage[]): Array<{ role: string; content: unknown }> {
   return messages.map((message) => ({
     role: message.role,
@@ -365,11 +378,11 @@ describe('native skill invocation recovery end to end', () => {
     first.scripts.push(textTurn('SLASH REPLY'))
     await sendAndWait(first, id, seen.frames, '/demo do X')
     expect(first.requests).toHaveLength(1)
-    expect(first.requests[0].messages.slice(-2)).toEqual([
+    expect(nonCatalogMessages(first.requests[0].messages).slice(-2)).toEqual([
       userMessage('/demo do X'),
       { role: 'user', content: [{ type: 'text', text: body }] },
     ])
-    expect(JSON.stringify(first.requests[0].messages.slice(-2)).match(/do X/g)).toHaveLength(2)
+    expect(JSON.stringify(nonCatalogMessages(first.requests[0].messages).slice(-2)).match(/do X/g)).toHaveLength(2)
     expect(body).not.toContain('name: demo')
 
     const sourceLog = loadNativeSessionLogSync(stateDir, id)!
@@ -410,9 +423,9 @@ describe('native skill invocation recovery end to end', () => {
     first.scripts.push(textTurn('FORK REPLY'))
     await sendAndWait(first, fork.id, forkSeen.frames, 'fork next')
     const forkRequest = first.requests[3]
-    expect(projectMessages(forkRequest.messages.slice(0, first.requests[0].messages.length)))
-      .toEqual(projectMessages(first.requests[0].messages))
-    expect(forkRequest.messages.at(-1)).toEqual(userMessage('fork next'))
+    expect(projectMessages(nonCatalogMessages(forkRequest.messages).slice(0, nonCatalogMessages(first.requests[0].messages).length)))
+      .toEqual(projectMessages(nonCatalogMessages(first.requests[0].messages)))
+    expect(nonCatalogMessages(forkRequest.messages).at(-1)).toEqual(userMessage('fork next'))
     const forkEvents = legacyEventsOf(loadNativeSessionLogSync(stateDir, fork.id))
     const forkRaw = forkEvents.findIndex((event) => event.type === 'user' && event.uuid === rawUuid)
     expect(forkEvents[forkRaw + 1]).toMatchObject({ type: 'session/skill', name: 'demo', body })
@@ -462,7 +475,7 @@ describe('native skill invocation recovery end to end', () => {
 
     fx.scripts.push(textTurn('V1 DONE'))
     await sendAndWait(fx, id, seen.frames, '/demo first')
-    expect(fx.requests[0].messages.at(-1)).toEqual({
+    expect(nonCatalogMessages(fx.requests[0].messages).at(-1)).toEqual({
       role: 'user', content: [{ type: 'text', text: canonicalBody(cwd, 'demo', 'DEMO-V1\n') + '\n\nARGUMENTS: first' }],
     })
 
@@ -471,7 +484,7 @@ describe('native skill invocation recovery end to end', () => {
     expect(await commandNames(fx.sm, id)).toContain('other')
     fx.scripts.push(textTurn('PERSONA EXCLUDED'))
     await sendAndWait(fx, id, seen.frames, '/demo excluded')
-    expect(fx.requests[1].messages.at(-1)).toEqual(userMessage('/demo excluded'))
+    expect(nonCatalogMessages(fx.requests[1].messages).at(-1)).toEqual(userMessage('/demo excluded'))
     expect(skillEvents(legacyEventsOf(loadNativeSessionLogSync(stateDir, id)))).toHaveLength(1)
 
     await fx.sm.setAgent(id, null)
@@ -480,7 +493,7 @@ describe('native skill invocation recovery end to end', () => {
     await fx.sm.reloadSkills(id)
     fx.scripts.push(textTurn('V2 DONE'))
     await sendAndWait(fx, id, seen.frames, '/demo second')
-    expect(fx.requests[2].messages.at(-1)).toEqual({
+    expect(nonCatalogMessages(fx.requests[2].messages).at(-1)).toEqual({
       role: 'user', content: [{ type: 'text', text: canonicalBody(cwd, 'demo', 'DEMO-V2\n') + '\n\nARGUMENTS: second' }],
     })
     expect(skillEvents(legacyEventsOf(loadNativeSessionLogSync(stateDir, id))).map((event) => event.body)).toEqual([
@@ -490,7 +503,7 @@ describe('native skill invocation recovery end to end', () => {
 
     fx.scripts.push(textTurn('MODEL OFF SLASH'))
     await sendAndWait(fx, id, seen.frames, '/model-off user allowed')
-    expect(fx.requests[3].messages.at(-1)).toEqual({
+    expect(nonCatalogMessages(fx.requests[3].messages).at(-1)).toEqual({
       role: 'user', content: [{ type: 'text', text: canonicalBody(cwd, 'model-off', 'MODEL-OFF\n') + '\n\nARGUMENTS: user allowed' }],
     })
     fx.scripts.push(
@@ -504,7 +517,7 @@ describe('native skill invocation recovery end to end', () => {
 
     fx.scripts.push(textTurn('MODEL ONLY SLASH IS TEXT'))
     await sendAndWait(fx, id, seen.frames, '/model-only slash refused')
-    expect(fx.requests[6].messages.at(-1)).toEqual(userMessage('/model-only slash refused'))
+    expect(nonCatalogMessages(fx.requests[6].messages).at(-1)).toEqual(userMessage('/model-only slash refused'))
     fx.scripts.push(
       toolUseTurn('model-only-tool', 'Skill', { skill: 'model-only', args: 'MODEL ARGS' }),
       textTurn('MODEL ONLY TOOL LOADED'),
@@ -518,7 +531,7 @@ describe('native skill invocation recovery end to end', () => {
     fx.scripts.push(textTurn('UNKNOWN IS TEXT'))
     const unknownResult = await sendAndWait(fx, id, seen.frames, '/does-not-exist anything')
     expect(unknownResult.is_error).not.toBe(true)
-    expect(fx.requests[9].messages.at(-1)).toEqual(userMessage('/does-not-exist anything'))
+    expect(nonCatalogMessages(fx.requests[9].messages).at(-1)).toEqual(userMessage('/does-not-exist anything'))
     expect(skillEvents(legacyEventsOf(loadNativeSessionLogSync(stateDir, id)))).toHaveLength(3)
     seen.unsubscribe()
   })
@@ -545,7 +558,7 @@ describe('native skill invocation recovery end to end', () => {
 
     fx.scripts.push(textTurn('EXCLUDED BEFORE RELOAD'))
     await sendAndWait(fx, id, seen.frames, '/demo before reload')
-    expect(fx.requests[0].messages.at(-1)).toEqual(userMessage('/demo before reload'))
+    expect(nonCatalogMessages(fx.requests[0].messages).at(-1)).toEqual(userMessage('/demo before reload'))
 
     const changes: Frame[] = []
     const sub = fx.sm.subscribeCommandChanges(id)!
@@ -558,10 +571,10 @@ describe('native skill invocation recovery end to end', () => {
 
     fx.scripts.push(textTurn('EXCLUDED AFTER RELOAD'))
     await sendAndWait(fx, id, seen.frames, '/demo after reload')
-    expect(fx.requests[1].messages.at(-1)).toEqual(userMessage('/demo after reload'))
+    expect(nonCatalogMessages(fx.requests[1].messages).at(-1)).toEqual(userMessage('/demo after reload'))
     fx.scripts.push(textTurn('OTHER AFTER RELOAD'))
     await sendAndWait(fx, id, seen.frames, '/other still works')
-    expect(fx.requests[2].messages.slice(-2)).toEqual([
+    expect(nonCatalogMessages(fx.requests[2].messages).slice(-2)).toEqual([
       userMessage('/other still works'),
       { role: 'user', content: [{ type: 'text', text: canonicalBody(cwd, 'other', 'OTHER\n') + '\n\nARGUMENTS: still works' }] },
     ])
@@ -589,7 +602,7 @@ describe('native skill invocation recovery end to end', () => {
     first.scripts.push(textTurn('RECOVERED LIVE'))
     await sendAndWait(first, id, seen.frames, 'next live')
     expect(first.requests).toHaveLength(1)
-    expect(first.requests[0].messages.slice(-3)).toEqual([
+    expect(nonCatalogMessages(first.requests[0].messages).slice(-3)).toEqual([
       userMessage('/demo survives failure'),
       { role: 'user', content: [{ type: 'text', text: body }] },
       userMessage('next live'),
@@ -648,7 +661,7 @@ describe('native skill invocation recovery end to end', () => {
     const seen = collect(second.sm, crashedId)
     second.scripts.push(textTurn('AFTER CRASH'))
     await sendAndWait(second, crashedId, seen.frames, 'after crash')
-    expect(second.requests[0].messages.slice(-2)).toEqual([
+    expect(nonCatalogMessages(second.requests[0].messages).slice(-2)).toEqual([
       { role: 'user', content: [{ type: 'text', text: '/demo crashed before injection' }] },
       userMessage('after crash'),
     ])
@@ -749,7 +762,7 @@ describe('native mention skill injection (phase 7.4)', () => {
       expect(seen.frames.filter((frame) => frame.type === 'result')).toHaveLength(1)
     }, { timeout: 5000 })
 
-    expect(fx.requests[0].messages.slice(-2)).toEqual([
+    expect(nonCatalogMessages(fx.requests[0].messages).slice(-2)).toEqual([
       userMessage('$demo run this'),
       userMessage(body),
     ])
@@ -780,7 +793,7 @@ describe('native mention skill injection (phase 7.4)', () => {
       expect(seen.frames.filter((frame) => frame.type === 'result')).toHaveLength(1)
     }, { timeout: 5000 })
 
-    expect(fx.requests[0].messages.slice(-3)).toEqual([
+    expect(nonCatalogMessages(fx.requests[0].messages).slice(-3)).toEqual([
       userMessage('$alpha then $beta'),
       userMessage(alpha),
       userMessage(beta),
@@ -813,7 +826,7 @@ describe('native mention skill injection (phase 7.4)', () => {
       expect(seen.frames.filter((frame) => frame.type === 'result')).toHaveLength(1)
     }, { timeout: 5000 })
 
-    expect(fx.requests[0].messages.slice(-2)).toEqual([
+    expect(nonCatalogMessages(fx.requests[0].messages).slice(-2)).toEqual([
       userMessage('$huge $tiny'),
       userMessage(tiny),
     ])
@@ -834,7 +847,7 @@ describe('native mention skill injection (phase 7.4)', () => {
       expect(seen.frames.filter((frame) => frame.type === 'result')).toHaveLength(1)
     }, { timeout: 5000 })
 
-    expect(fx.requests[0].messages.at(-1)).toEqual(userMessage('$big go'))
+    expect(nonCatalogMessages(fx.requests[0].messages).at(-1)).toEqual(userMessage('$big go'))
     expect(skillEvents(legacyEventsOf(loadNativeSessionLogSync(stateDir, id)))).toEqual([])
     seen.unsubscribe()
   })
@@ -853,7 +866,7 @@ describe('native mention skill injection (phase 7.4)', () => {
     }, { timeout: 5000 })
 
     expect(skillEvents(legacyEventsOf(loadNativeSessionLogSync(stateDir, id)))).toHaveLength(1)
-    expect(fx.requests[0].messages.slice(-2)).toEqual([
+    expect(nonCatalogMessages(fx.requests[0].messages).slice(-2)).toEqual([
       userMessage('/demo do X'),
       userMessage(canonicalBody(cwd, 'demo', 'DEDUPE BODY\n') + '\n\nARGUMENTS: do X'),
     ])

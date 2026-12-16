@@ -1171,9 +1171,11 @@ export function parseEventLineV3(
 export function eventRequiresV3(event: NativeSessionEvent): boolean {
   if (event.ignorable === true) return true
   switch (event.type) {
-    // An instruction-context user message carries a v3-only typed source; a
-    // v1/v2 write-compat projection would drop it.
-    case 'user/message': return event.data.source.kind === 'agent-instructions'
+    // An instruction-context or skill-catalog user message carries a v3-only
+    // typed source; a v1/v2 write-compat projection would drop it.
+    case 'user/message':
+      return event.data.source.kind === 'agent-instructions'
+        || event.data.source.kind === 'skill-catalog'
     case 'assistant/message': return event.data.stream.length > 0 || event.data.interrupted === true
     case 'tool/result': return event.data.error !== undefined || event.data.meta !== undefined
     case 'session/end-seed': return event.data.inherited === true

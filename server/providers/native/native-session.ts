@@ -64,7 +64,8 @@ import type { MemoryCandidate, NativeHostPorts } from './ports.js'
 import type { SessionContributionSnapshot } from '../../../shared/session-contributions/types.js'
 import { joinPromptParts, renderAutoMemorySection, renderEnvironment } from './prompt/overlay.js'
 import { NativeInstructionController } from './instructions.js'
-import { isAgentInstructionsSource } from './vocabulary/source.js'
+import { reconcileSkillCatalog } from './skill-catalog.js'
+import { isAgentInstructionsSource, isSkillCatalogSource } from './vocabulary/source.js'
 import { readNativeEnvironment, type NativeEnvironmentFacts } from './prompt/environment.js'
 import { EFFORT_LEVELS, type EffortLevel } from './anthropic-stream.js'
 import { wireProtocolFor } from './wire/protocols.js'
@@ -1495,6 +1496,16 @@ export class NativeSession implements NativeSessionCore {
   private skillCatalogSnapshot(policy?: readonly string[] | 'all'): NativeSkillInvocationView {
     this.skills.setDescriptionMaxLength(this.opts.ports.config.skillCatalogDescriptionMaxLength)
     return this.skills.snapshot(policy)
+  }
+
+  /** Incomplete skill discovery is retried once on the next turn before
+   *  snapshotting; a failed retry keeps the incomplete snapshot (warn only).
+   *  Re-reads the skill roots directly: `reloadSkills()` would replace
+   *  `skillsReady`/`commandsReady` with the retry promise, and a failed retry
+   *  would then fail every later turn's discovery await. */
+  private async retryIncompleteSkillDiscovery(): Promise<void> {
+    if (!this.skills.isIncomplete()) return
+    await this.skills.reload().catch((err) => log.warn(`[${this.opts.id}] skill discovery retry failed:`, err))
   }
 
   private currentSkillView(): ReturnType<NativeSkillCatalog['view']> {
@@ -3273,6 +3284,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
           let skillError: unknown
           try {
             await this.skillsReady
+            await this.retryIncompleteSkillDiscovery()
             turnSkillView = this.skillCatalogSnapshot(turnSkillPolicy)
           } catch (err) {
             skillError = err
@@ -3329,6 +3341,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
             // snapshot.
             await this.skillsReady
             await this.commandsReady
+            await this.retryIncompleteSkillDiscovery()
             // Freeze the freshly discovered caches BEFORE resolving the invocation.
             // Invocation, available_skills and the Skill tool now share one view.
             turnSkillView = this.skillCatalogSnapshot(turnSkillPolicy)
@@ -3628,23 +3641,19 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
             turnProfile,
             turnBaseToolProfile,
           )
-          // Workspace instructions are no longer part of the system prompt: the
-          // controller emits them as durable sourced user messages (baseline on
-          // the first round, change batches after touches). Turn-start prepare
-          // refreshes the chain so edits land on the next turn and populates the
-          // repository fact for `# Environment`.
+          // Workspace instructions and the skill catalog are no longer part of
+          // the system prompt: they ride durable sourced user messages. Turn-start
+          // prepare refreshes the instruction chain so edits land on the next
+          // turn and populates the repository fact for `# Environment`.
           await this.instructions.prepare(this.history)
           const turnSystem = joinPromptParts(
-            withSkillsSection(
-              joinPromptParts(
-                turnProfile?.instruction
-                  ? `${this.baseSystem}\n\n${turnProfile.instruction}`
-                  : this.baseSystem,
-                this.autoMemorySection(),
-                this.environmentSection(),
-                this.sandboxSection(),
-              ),
-              skillView.section(),
+            joinPromptParts(
+              turnProfile?.instruction
+                ? `${this.baseSystem}\n\n${turnProfile.instruction}`
+                : this.baseSystem,
+              this.autoMemorySection(),
+              this.environmentSection(),
+              this.sandboxSection(),
             ),
             this.mcpInstructionsSection(),
           )
@@ -3698,6 +3707,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
               drainSupplement: () => this.injectSupplements(),
               drainInjection: () => this.injectTaskNotifications(),
               drainInstructionContext: () => this.injectInstructionContext(),
+              drainSkillCatalogContext: () => this.injectSkillCatalogContext(skillView),
               onToolTouch: (path) => this.instructions.noteTouched(path),
               onInitialMessagesOwned: () => { initialMessagesOwned = true },
               // T23 (RS §4.4): only a hook-rewake turn IS stop-hook feedback —
@@ -4740,12 +4750,12 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     autoMemoryTokens: number
     mcpPrices: Map<string, number>
   } {
-    const skillSection = this.currentSkillView().section()
     const persona = this.currentProfile?.instruction
-    // Instruction files ride history as sourced user messages, so their
-    // tokens are part of historyTokens; the controller keeps a separate price
-    // for the 'Memory Files' row of the breakdown.
+    // Instruction files and the skill catalog ride history as sourced user
+    // messages, so their tokens are part of historyTokens; each keeps its own
+    // breakdown row carved out of the conversation residual.
     const memoryTokens = this.instructionHistoryTokens()
+    const skillTokens = this.skillCatalogHistoryTokens()
     // The auto-memory section prices the same session-level snapshot the
     // per-turn overlay renders (its own category, distinct from the
     // instruction chain).
@@ -4759,7 +4769,6 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     const mcpInstructions = this.mcpInstructionsSection()
     const mcpInstructionsTokens = mcpInstructions ? estimateText(mcpInstructions) + ROLE_OVERHEAD : 0
     const autoMemoryTokens = autoMemorySection ? estimateText(autoMemorySection) + ROLE_OVERHEAD : 0
-    const skillTokens = skillSection ? estimateText(skillSection) + ROLE_OVERHEAD : 0
     const builtinTools = this.tools.filter((t) => !this.mcpToolServers.has(t.name))
     const mcpTools = this.tools.filter((t) => this.mcpToolServers.has(t.name))
     const systemToolsTokens = builtinTools.reduce((s, t) => s + estimateToolSchema(t), 0)
@@ -4770,7 +4779,6 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       fixedTokens:
         systemTokens +
         mcpInstructionsTokens +
-        skillTokens +
         systemToolsTokens +
         mcpToolsTokens +
         autoMemoryTokens,
@@ -4973,11 +4981,13 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     // fit), the rows over-state and Messages + Free sit at 0 — a genuinely
     // over-capacity request has no honest smaller split.
     const rawMessagesTokens = Math.max(0, totalTokens - estimated)
-    // Instruction messages live in history, so the 'Memory Files' row is
-    // carved out of the conversation residual (clamped when a sample is
-    // smaller than the estimate); the rows still sum to totalTokens.
+    // Instruction and skill-catalog messages live in history, so the
+    // 'Memory Files' and 'Skills' rows are carved out of the conversation
+    // residual (clamped when a sample is smaller than the estimate); the rows
+    // still sum to totalTokens.
     const memoryUsed = Math.min(memoryTokens, rawMessagesTokens)
-    const messagesTokens = rawMessagesTokens - memoryUsed
+    const skillUsed = Math.min(skillTokens, rawMessagesTokens - memoryUsed)
+    const messagesTokens = rawMessagesTokens - memoryUsed - skillUsed
     const bufferTokens = autoCompactThreshold > 0 ? maxTokens - autoCompactThreshold : 0
     const freeTokens = Math.max(0, maxTokens - totalTokens - bufferTokens)
 
@@ -4988,7 +4998,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       ...(mcpInstructionsTokens > 0
         ? [{ name: 'MCP server instructions', tokens: mcpInstructionsTokens, kind: 'used' as const }]
         : []),
-      ...(skillTokens > 0 ? [{ name: 'Skills', tokens: skillTokens, kind: 'used' as const }] : []),
+      ...(skillUsed > 0 ? [{ name: 'Skills', tokens: skillUsed, kind: 'used' as const }] : []),
       ...(memoryUsed > 0 ? [{ name: 'Memory Files', tokens: memoryUsed, kind: 'used' as const }] : []),
       ...(autoMemoryTokens > 0 ? [{ name: 'Memory', tokens: autoMemoryTokens, kind: 'used' as const }] : []),
       { name: 'Messages', tokens: messagesTokens, kind: 'used' },
@@ -4997,11 +5007,11 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     ]
 
     const listing = skillView.listing()
-    const skills = listing.total > 0
+    const skills = listing.total > 0 && skillUsed > 0
       ? {
           includedSkills: listing.listed.length,
           totalSkills: listing.total,
-          tokenCount: skillTokens,
+          tokenCount: skillUsed,
           skillFrontmatter: listing.listed.map((s) => ({ name: s.name, source: s.source, tokens: estimateText(s.line) })),
         }
       : undefined
@@ -5485,10 +5495,48 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     return total
   }
 
+  /** Estimated tokens of the skill-catalog messages currently visible in
+   *  model history (the 'Skills' breakdown row); 0 when none exist. */
+  private skillCatalogHistoryTokens(): number {
+    let total = 0
+    for (const message of this.history) {
+      if (message.role !== 'user') continue
+      const source = (message as { source?: unknown }).source
+      if (!isSkillCatalogSource(source)) continue
+      total += estimateMessage(message)
+    }
+    return total
+  }
+
+  /** Persist one skill-catalog message and hand it to the loop's round-top
+   *  drain. Durable first (atomic append with rollback on write failure), then
+   *  delivered; a write failure throws into the turn with no phantom event, so
+   *  the next reconcile re-derives the delta and resume matches live. No live
+   *  transcript frame: the read path filters this source. */
+  private async injectSkillCatalogContext(view: NativeSkillInvocationView): Promise<RequestMessage[]> {
+    const message = reconcileSkillCatalog(view.catalog(), this.history)
+    if (message === null) return []
+    const source = message.source
+    if (!isSkillCatalogSource(source)) return []
+    await this.log.appendDurable({
+      type: 'user/message',
+      time: Date.now(),
+      parentToolUseId: null,
+      data: {
+        role: 'user',
+        id: message.id,
+        content: message.content,
+        source,
+      },
+    })
+    return [message]
+  }
+
   /** Persist one instruction-context message and hand it to the loop's
-   *  round-top drain. Durable first (log append + flush), then delivered; a
-   *  flush failure throws into the turn so the next reconcile re-derives the
-   *  delta. No live transcript frame: the read path filters this source. */
+   *  round-top drain. Durable first (atomic append with rollback on write
+   *  failure), then delivered; a write failure throws into the turn with no
+   *  phantom event, so the next reconcile re-derives the delta. No live
+   *  transcript frame: the read path filters this source. */
   private async injectInstructionContext(): Promise<RequestMessage[]> {
     const { result, blocked } = await this.instructions.reconcileWithStatus(this.history)
     if (result === null) {
@@ -5501,7 +5549,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     const { message, loaded } = result
     const source = message.source
     if (!isAgentInstructionsSource(source)) return []
-    this.log.append({
+    await this.log.appendDurable({
       type: 'user/message',
       time: Date.now(),
       parentToolUseId: null,
@@ -5512,7 +5560,6 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
         source,
       },
     })
-    await this.log.flush()
     const baseline = source.baseline === true
     this.maybeDispatchInstructionsLoaded(
       loaded,

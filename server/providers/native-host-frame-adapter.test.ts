@@ -658,6 +658,22 @@ describe('projectNativeEventToSdkLine — history read seam (T13)', () => {
     expect(projectNativeEventToSdkLine(event, SESSION)).toBeNull()
   })
 
+  it('hides a skill-catalog user message from the transcript read seam', () => {
+    const event: NativeSessionEvent = {
+      type: 'user/message', seq: 5, time: TIME, parentToolUseId: null,
+      data: {
+        role: 'user', id: brandString<'MessageId'>('u-skill'),
+        content: [{ type: 'text', text: '<system-reminder>\n<available_skills>\n- demo\n</available_skills>\n</system-reminder>' }],
+        source: {
+          kind: 'skill-catalog',
+          form: 'catalog',
+          entries: [{ name: 'demo', description: '' }],
+        },
+      },
+    }
+    expect(projectNativeEventToSdkLine(event, SESSION)).toBeNull()
+  })
+
   it('a local-command user event still renders for the UI (model exclusion is replay-only)', () => {
     // isLocalCommand excludes the event from MODEL history (historyFromEvents),
     // not from the transcript render face — the user still sees the /compact turn.

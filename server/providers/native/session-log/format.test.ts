@@ -597,6 +597,14 @@ describe('session log format v3 (neutral)', () => {
       },
     }
     expect(eventRequiresV3(instructionMessage)).toBe(true) // typed source is v3-only
+    const skillCatalogMessage: NativeSessionEvent = {
+      type: 'user/message', seq: 0, time: 0, parentToolUseId: null,
+      data: {
+        role: 'user', id: 'u-skill' as never, content: [{ type: 'text', text: 'skills' }],
+        source: { kind: 'skill-catalog', form: 'catalog', entries: [] },
+      },
+    }
+    expect(eventRequiresV3(skillCatalogMessage)).toBe(true) // typed source is v3-only
     const plainUser = { ...instructionMessage, data: { ...instructionMessage.data, source: { kind: 'user' } } } as NativeSessionEvent
     expect(eventRequiresV3(plainUser)).toBe(false)
   })

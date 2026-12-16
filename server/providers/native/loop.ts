@@ -178,6 +178,9 @@ export interface LoopDeps {
    *  persisted each returned message to the log; the loop appends it to history
    *  verbatim (full sourced UserMessage). Absent when no controller is wired. */
   drainInstructionContext?: () => Promise<RequestMessage[]>
+  /** Durable skill-catalog context, drained right after instruction context at
+   *  the top of every round. The session has already persisted the message. */
+  drainSkillCatalogContext?: () => Promise<RequestMessage[]>
   /** A first-party Read/Write/Edit completed successfully: report its file
    *  path so nested instruction scopes are discovered on the next round. */
   onToolTouch?: (path: string) => void
@@ -357,6 +360,12 @@ export async function runTurn(
     if (deps.drainInstructionContext) {
       const instructionMessages = await deps.drainInstructionContext()
       for (const message of instructionMessages) history.push(message)
+    }
+    // Durable skill catalog (initial / replacement / retirement): persisted by
+    // the session before delivery, appended after workspace instructions.
+    if (deps.drainSkillCatalogContext) {
+      const skillCatalogMessages = await deps.drainSkillCatalogContext()
+      for (const message of skillCatalogMessages) history.push(message)
     }
     let assembler = new BlockAssembler()
     let bridge = new CanonicalBridge()

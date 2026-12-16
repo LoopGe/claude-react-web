@@ -679,7 +679,13 @@ describe('native subagent transcripts end to end', () => {
       const agentId = `agent-${failure}`
       if (failure === 'descriptor-write') {
         const log = (nativeCoreOf(liveSession(fx.sm, id).handle) as unknown as { log: NativeSessionLog }).log
-        vi.spyOn(log, 'appendDurable').mockRejectedValueOnce(new Error('descriptor write failed'))
+        const originalAppendDurable = log.appendDurable.bind(log)
+        vi.spyOn(log, 'appendDurable').mockImplementation(async (input) => {
+          if ((input as { type?: string }).type === 'subagent/descriptor') {
+            throw new Error('descriptor write failed')
+          }
+          return originalAppendDurable(input)
+        })
       }
       const seen = collect(fx.sm, id)
       fx.scripts.push(

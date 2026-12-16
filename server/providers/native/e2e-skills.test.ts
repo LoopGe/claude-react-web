@@ -86,6 +86,30 @@ interface StreamRequest {
   messages: Array<{ role: string; content: unknown }>
 }
 
+function messageTextOf(message: { content: unknown }): string {
+  if (typeof message.content === 'string') return message.content
+  if (!Array.isArray(message.content)) return ''
+  return message.content
+    .map((block) => (block !== null && typeof block === 'object' && 'text' in block
+      ? String((block as { text?: unknown }).text ?? '')
+      : ''))
+    .join('')
+}
+
+function skillCatalogTexts(request: StreamRequest): string[] {
+  return request.messages
+    .map(messageTextOf)
+    .filter((text) => text.includes('<system-reminder>') && (
+      text.includes('<available_skills>')
+      || text.includes('No skills are currently available')
+      || text.includes('No skills could be confirmed')
+    ))
+}
+
+function lastSkillCatalogText(request: StreamRequest): string {
+  return skillCatalogTexts(request).at(-1) ?? ''
+}
+
 interface CapturedToolResult {
   tool_use_id: string
   text: string
@@ -288,9 +312,11 @@ describe('native skills end to end through SessionManager', () => {
 
     expect(fx.requests[0].tools.map((t) => t.name)).toContain('Skill')
     // Spawn default (`Options.skills` undefined) = the CLI's name-only
-    // surfacing: the name is listed WITHOUT its description.
-    expect(fx.requests[0].system).toContain('<available_skills>\n- demo\n</available_skills>')
-    expect(fx.requests[0].system).not.toContain(SKILL_DESCRIPTION)
+    // surfacing: the name is listed WITHOUT its description in a durable
+    // catalog message (never in the system prompt).
+    expect(lastSkillCatalogText(fx.requests[0])).toContain('<available_skills>\n- demo\n</available_skills>')
+    expect(lastSkillCatalogText(fx.requests[0])).not.toContain(SKILL_DESCRIPTION)
+    expect(fx.requests[0].system).not.toContain('<available_skills>')
     expect(toolResultsOf(fx.requests[1]).filter((r) => r.tool_use_id === 'sk1')).toEqual([
       { tool_use_id: 'sk1', text: canonicalDemoBody(project), is_error: false },
     ])
@@ -323,6 +349,7 @@ describe('native skills end to end through SessionManager', () => {
     await fx.sm.setSkillOverride(id, { kind: 'disabled' })
     fx.scripts.push(toolUseTurn('sk2', 'Skill', JSON.stringify({ skill: 'demo' })), textTurn('refused'))
     await sendAndWait(fx, id, frames, 'load it while disabled', 1)
+    expect(skillCatalogTexts(fx.requests[0])).toEqual([])
     expect(fx.requests[0].system).not.toContain('<available_skills>')
     expect(toolResultsOf(fx.requests[1]).filter((r) => r.tool_use_id === 'sk2')).toEqual([
       { tool_use_id: 'sk2', text: 'unknown skill: demo', is_error: true },
@@ -333,7 +360,7 @@ describe('native skills end to end through SessionManager', () => {
     await fx.sm.setSkillOverride(id, undefined)
     fx.scripts.push(toolUseTurn('sk3', 'Skill', JSON.stringify({ skill: 'demo' })), textTurn('restored'))
     await sendAndWait(fx, id, frames, 'load it again', 2)
-    expect(fx.requests[2].system).toContain('<available_skills>\n- demo\n</available_skills>')
+    expect(lastSkillCatalogText(fx.requests[2])).toContain('<available_skills>\n- demo\n</available_skills>')
     expect(toolResultsOf(fx.requests[3]).filter((r) => r.tool_use_id === 'sk3')).toEqual([
       { tool_use_id: 'sk3', text: canonicalDemoBody(project), is_error: false },
     ])
@@ -380,10 +407,10 @@ describe('native skills end to end through SessionManager', () => {
     const allow = collectFrames(fx.sm, allowId)
     fx.scripts.push(textTurn('allowlisted'))
     await sendAndWait(fx, allowId, allow.frames, 'hello', 1)
-    expect(fx.requests[0].system).toContain(
+    expect(lastSkillCatalogText(fx.requests[0])).toContain(
       `<available_skills>\n- demo: ${SKILL_DESCRIPTION}\n</available_skills>`,
     )
-    expect(fx.requests[0].system).not.toContain('Other skill')
+    expect(lastSkillCatalogText(fx.requests[0])).not.toContain('Other skill')
     allow.unsubscribe()
 
     // Disabled ⇒ Options.skills = [] (the projection of
@@ -392,6 +419,7 @@ describe('native skills end to end through SessionManager', () => {
     const disabled = collectFrames(fx.sm, disabledId)
     fx.scripts.push(textTurn('disabled'))
     await sendAndWait(fx, disabledId, disabled.frames, 'hello', 1)
+    expect(skillCatalogTexts(fx.requests[1])).toEqual([])
     expect(fx.requests[1].system).not.toContain('<available_skills>')
     disabled.unsubscribe()
   })
@@ -429,12 +457,19 @@ describe('native skills end to end through SessionManager', () => {
     }).sessions.get(id)
     expect(live).toBeDefined()
     const modelHistory = (nativeCoreOf(live!.handle as unknown as ProviderSessionHandle) as unknown as { history: unknown[] }).history as Array<{ role: string; content: unknown }>
-    expect(modelHistory).toHaveLength(4)
+    expect(modelHistory).toHaveLength(5)
     // Neutral messages carry minted id/source; compare the conversation shape.
     const shape = (ms: unknown[]) => (ms as Array<Record<string, unknown>>).map(({ id: _id, source: _source, ...rest }) => rest)
-    expect(shape(modelHistory.slice(1))).toEqual([
+    const shaped = shape(modelHistory.slice(1)) as Array<{ role: string; content: Array<{ type: string; text?: string }> }>
+    expect(shaped.slice(0, 2)).toEqual([
       { role: 'user', content: [{ type: 'text', text: '/demo do X' }] },
       { role: 'user', content: [{ type: 'text', text: canonicalDemoBody(project) + '\n\nARGUMENTS: do X' }] },
+    ])
+    // The durable skill catalog replayed too (hidden from the transcript, present
+    // in the model history).
+    expect(shaped[2]!.role).toBe('user')
+    expect(shaped[2]!.content[0]!.text).toContain('<available_skills>')
+    expect(shaped.slice(3)).toEqual([
       { role: 'assistant', content: [{ type: 'text', text: 'expanded' }] },
     ])
   }, 20000)

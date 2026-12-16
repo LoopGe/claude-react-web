@@ -80,6 +80,32 @@ export interface AgentInstructionsMessageSource {
   changes: readonly AgentInstructionChange[]
 }
 
+/** One published skill-catalog entry: normalized/capped description, '' for
+ *  name-only entries. */
+export interface SkillCatalogEntry {
+  readonly name: string
+  readonly description: string
+}
+
+/** Durable skill-catalog context: a sourced user message carrying the serialized
+ *  model-facing skill listing (initial or replacement). */
+export interface SkillCatalogSource {
+  kind: 'skill-catalog'
+  form: 'catalog'
+  /** Marks a replacement catalog rather than this session's first publication. */
+  update?: true
+  /** Some discovery failed; entries contain only confirmed skills. */
+  incomplete?: true
+  entries: readonly SkillCatalogEntry[]
+}
+
+/** Narrow an arbitrary message source to the skill-catalog source. */
+export function isSkillCatalogSource(source: unknown): source is SkillCatalogSource {
+  return source !== null
+    && typeof source === 'object'
+    && (source as { kind?: unknown }).kind === 'skill-catalog'
+}
+
 /** Merge-extensible (declaration merging): native producers declare their
  *  OWN source kinds here (subagent continuation, compact summary, skill
  *  injection, supplement) — there is deliberately no catch-all kind, so an
@@ -90,6 +116,7 @@ export interface MessageSourceMap {
   tool: ToolMessageSource
   'system-prompt': SystemPromptMessageSource
   'agent-instructions': AgentInstructionsMessageSource
+  'skill-catalog': SkillCatalogSource
 }
 
 /** Derived from the mergeable map, so it widens as producers merge kinds in. */

@@ -54,6 +54,28 @@ interface StreamRequest {
   messages: Array<{ role: string; content: unknown }>
 }
 
+function messageTextOf(message: { content: unknown }): string {
+  if (typeof message.content === 'string') return message.content
+  if (!Array.isArray(message.content)) return ''
+  return message.content
+    .map((block) => (block !== null && typeof block === 'object' && 'text' in block
+      ? String((block as { text?: unknown }).text ?? '')
+      : ''))
+    .join('')
+}
+
+/** The model-visible skill catalog now rides a durable sourced user message. */
+function skillCatalogText(request: StreamRequest): string {
+  return request.messages
+    .map(messageTextOf)
+    .filter((text) => text.includes('<system-reminder>') && (
+      text.includes('<available_skills>')
+      || text.includes('No skills are currently available')
+      || text.includes('No skills could be confirmed')
+    ))
+    .at(-1) ?? ''
+}
+
 interface Fixture {
   sm: SessionManager
   store: SessionStore
@@ -311,8 +333,9 @@ describe('native agent profiles end to end through SessionManager', () => {
     const request = fx.requests[0]
     expect(request.model).toBe('reviewer-model')
     expect(request.system).toContain('REVIEWER-FULL-PROMPT')
-    expect(request.system).toContain('- demo: demo description')
-    expect(request.system).not.toContain('other description')
+    expect(request.system).not.toContain('<available_skills>')
+    expect(skillCatalogText(request)).toContain('- demo: demo description')
+    expect(skillCatalogText(request)).not.toContain('other description')
     expect([...toolNames(request)].sort()).toEqual(['Read', 'Skill', 'mcp__a__echo'].sort())
     expect(fx.sm.get(id)).toMatchObject({
       agent: 'reviewer',
@@ -470,8 +493,9 @@ describe('native agent profiles end to end through SessionManager', () => {
     seen.unsubscribe()
     expect(fx.requests[0].model).toBe('base-model')
     expect(fx.requests[0].system).not.toContain('CLEAR-PERSONA-PROMPT')
-    expect(fx.requests[0].system).toContain('- demo: demo description')
-    expect(fx.requests[0].system).not.toContain('other description')
+    expect(fx.requests[0].system).not.toContain('<available_skills>')
+    expect(skillCatalogText(fx.requests[0])).toContain('- demo: demo description')
+    expect(skillCatalogText(fx.requests[0])).not.toContain('other description')
     expect([...toolNames(fx.requests[0])].sort()).toEqual(['Read', 'Skill'])
   }, 30_000)
 

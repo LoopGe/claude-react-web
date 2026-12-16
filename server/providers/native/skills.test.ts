@@ -695,7 +695,7 @@ describe('NativeSkillCatalog — structured catalog and completeness', () => {
     expect(catalog.view('all').catalog().entries[0]!.description).toBe('😀😀...')
   })
 
-  it('keeps the described form for an on skill with an empty description', async () => {
+  it('renders an on skill with an empty description as the name-only line', async () => {
     await writeSkill('empty')
     const path = join(project, '.claude', 'skills', 'empty', 'SKILL.md')
     const record: SkillRecord = {
@@ -713,7 +713,7 @@ describe('NativeSkillCatalog — structured catalog and completeness', () => {
     await catalog.reload()
     expect(catalog.view('all').catalog()).toEqual({
       entries: [{ name: 'empty', description: '' }],
-      lines: ['- empty: '],
+      lines: ['- empty'],
       incomplete: false,
     })
   })

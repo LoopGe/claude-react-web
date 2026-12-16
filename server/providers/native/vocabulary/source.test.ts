@@ -12,6 +12,7 @@ import {
   type MessageSourceMap,
   type ModelMessageSource,
   type ReplayEnvelope,
+  type SkillCatalogSource,
   type SystemPromptMessageSource,
   type ToolMessageSource,
 } from './source.js'
@@ -22,7 +23,7 @@ import {
 // the production MessageSource that exhaustive consumers switch over.
 
 /** Exhaustive switch over MessageSource with NO default: compiles only when
- *  the union is exactly the five core kinds and each case narrows to its own
+ *  the union is exactly the six core kinds and each case narrows to its own
  *  shape. A merged producer kind leaking into this production program would
  *  leave the endpoint reachable (TS2366) — a permanent leak detector. */
 function sourceDetail(source: MessageSource): string {
@@ -32,6 +33,7 @@ function sourceDetail(source: MessageSource): string {
     case 'tool': return source.callId
     case 'system-prompt': return 'system-prompt'
     case 'agent-instructions': return `instructions:${source.changes.length}`
+    case 'skill-catalog': return `skill-catalog:${source.entries.length}`
   }
 }
 
@@ -50,15 +52,18 @@ function contextFormedDetail(formed: ContextFormed): string {
 }
 
 describe('MessageSource', () => {
-  it('discriminates the five core kinds by kind', () => {
+  it('discriminates the six core kinds by kind', () => {
     const sources: MessageSource[] = [
       { kind: 'user' },
       { kind: 'model', provider: 'anthropic', model: 'claude-test' },
       { kind: 'tool', callId: brandString('toolu_01') },
       { kind: 'system-prompt' },
       { kind: 'agent-instructions', form: 'instructions', changes: [] },
+      { kind: 'skill-catalog', form: 'catalog', entries: [{ name: 'demo', description: 'Demo' }] },
     ]
-    expect(sources.map(sourceDetail)).toEqual(['user', 'anthropic/claude-test', 'toolu_01', 'system-prompt', 'instructions:0'])
+    expect(sources.map(sourceDetail)).toEqual([
+      'user', 'anthropic/claude-test', 'toolu_01', 'system-prompt', 'instructions:0', 'skill-catalog:1',
+    ])
   })
 
   it('derives MessageSource from the merge-extensible map', () => {
@@ -67,11 +72,13 @@ describe('MessageSource', () => {
     expectTypeOf<MessageSourceMap['tool']>().toEqualTypeOf<ToolMessageSource>()
     expectTypeOf<MessageSourceMap['system-prompt']>().toEqualTypeOf<SystemPromptMessageSource>()
     expectTypeOf<MessageSourceMap['agent-instructions']>().toEqualTypeOf<AgentInstructionsMessageSource>()
+    expectTypeOf<MessageSourceMap['skill-catalog']>().toEqualTypeOf<SkillCatalogSource>()
     expectTypeOf<{ kind: 'user' }>().toMatchTypeOf<MessageSource>()
     expectTypeOf<ModelMessageSource>().toMatchTypeOf<MessageSource>()
     expectTypeOf<ToolMessageSource>().toMatchTypeOf<MessageSource>()
     expectTypeOf<SystemPromptMessageSource>().toMatchTypeOf<MessageSource>()
     expectTypeOf<AgentInstructionsMessageSource>().toMatchTypeOf<MessageSource>()
+    expectTypeOf<SkillCatalogSource>().toMatchTypeOf<MessageSource>()
   })
 
   it('ModelMessageSource extends AssistantProviderMetadata with kind: model', () => {

@@ -293,7 +293,7 @@ export class NativeSkillCatalog {
         name: entry.record.name,
         source: entry.record.scope,
         description,
-        line: described ? `- ${entry.record.name}: ${description}` : `- ${entry.record.name}`,
+        line: described && description !== '' ? `- ${entry.record.name}: ${description}` : `- ${entry.record.name}`,
         described,
       })
     }

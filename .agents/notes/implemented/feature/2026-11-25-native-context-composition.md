@@ -27,35 +27,41 @@ neutral core, from the parts the next request will send:
   CJK arm too.
 - Categories follow the CLI's display names and order: System prompt
   (base system + current persona instruction + the environment block),
-  System tools and MCP tools (the EFFECTIVE `this.tools` list, split by
-  `mcpToolServers` ownership — a restrictive persona prices only the
-  schemas actually injected), Skills (the `<available_skills>` section),
-  Memory Files (the CLAUDE.md chain loaded through the memory port),
-  Messages, Autocompact buffer (`maxTokens − autoCompactThreshold`,
-  omitted at threshold 0), Free space. Empty MCP/Skills/Memory Files rows
-  are omitted rather than fabricated as zero rows; native's MCP
-  connections surface no instructions, so that category stays absent.
-- Memory and environment price the cached `memorySnapshot` — the memory
-  port's read result, refreshed on every turn and seeded fire-and-forget
-  in the constructor. The Memory Files row prices `renderMemorySection`
-  with the same density rule (+ one role overhead); the environment block
-  rides inside the System prompt row. A probe before the seed lands
-  (snapshot null) omits both — the same display-only non-atomicity
-  documented below, with the constructor seed keeping the window small.
-- **Messages is a residual**: `max(0, totalTokens − Σ the other used
-  estimates)`, anchored to the last real API usage sample. The used rows
-  sum to `totalTokens` by construction; only the split is heuristic. With
-  no sample yet (fresh session), Messages prices `this.history` directly —
-  which includes the spawn-seeded environment reminder.
-- The `skills` payload reads a new `listing()` accessor on the skill view
-  that shares the section's line renderer, and the `mcpTools` payload
-  reuses the same per-FQN prices as the MCP row (bare tool names from
-  `NativeMcpToolInfo.name`, never parsed from sanitized/hashed FQNs).
+  System tools, MCP tools and MCP server instructions (the EFFECTIVE
+  `this.tools` list, split by `mcpToolServers` ownership — a restrictive
+  persona prices only the schemas actually injected), Skills (visible
+  skill-catalog messages in model history), Memory Files (visible
+  workspace-instruction messages in model history), Memory (the auto-memory
+  section), Messages, Autocompact buffer (`maxTokens − autoCompactThreshold`,
+  omitted at threshold 0), Free space. Empty MCP/Skills/Memory Files/Memory
+  rows are omitted rather than fabricated as zero rows.
+- Auto-memory prices the cached session-level snapshot
+  (`renderAutoMemorySection`) as its own `Memory` row; the environment block
+  rides inside the System prompt row. Workspace instruction files and the
+  skill catalog ride durable sourced user messages in model history
+  ([workspace instructions as messages](../architecture/2026-12-15-workspace-instructions-as-messages.md),
+  [skill catalog as durable message](../architecture/2026-12-16-skill-catalog-as-durable-message.md));
+  their visible messages are priced as history tokens and the `Memory Files`
+  and `Skills` rows are carved out of the conversation residual (Memory
+  Files first, clamped so rows still sum to `totalTokens`).
+- **Messages is a residual**: `max(0, totalTokens − Σ the other fixed used
+  estimates)` minus the carved history rows, anchored to the last real API
+  usage sample. The used rows sum to `totalTokens` by construction; only
+  the split is heuristic. With no sample yet (fresh session), `totalTokens`
+  prices `fixedTokens + historyTokens`, so Messages covers the remaining
+  history.
+- The `skills` payload reads `listing()` on the skill view that shares the
+  section's line renderer (`tokenCount` reports the carved `Skills` row
+  value, while `skillFrontmatter` prices the listing rows), and the
+  `mcpTools` payload reuses the same per-FQN prices as the MCP row (bare
+  tool names from `NativeMcpToolInfo.name`, never parsed from
+  sanitized/hashed FQNs).
 
-The whole assembly is O(prompt + tools), never O(history): the manager
-fires `getContextUsage` as a post-turn reconcile/seed probe, so a history
-walk per probe would be a per-turn cost. The four lite fields and the
-generation-retry loop are unchanged; the client needed no changes.
+The assembly prices the prompt, the tool schemas and the visible history
+(including the instruction/catalog message walks), linear in those inputs;
+the manager fires `getContextUsage` as a post-turn reconcile/seed probe.
+The four lite fields and the generation-retry loop are unchanged; the
+client needed no changes.
 
 The composition is non-atomic by design: `totalTokens` describes the last
 completed request while the estimates describe the next one (an MCP

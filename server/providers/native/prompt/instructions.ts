@@ -7,9 +7,8 @@
 import type { NativeInstructionFile } from '../ports.js'
 import type { AgentInstructionChange } from '../vocabulary/source.js'
 import { DEFAULT_WORKSPACE_INSTRUCTION_CONFIG } from '../../../../shared/workspace-instructions.js'
+import { escapeReminderBody, systemReminderFrame } from './frame.js'
 
-const SYSTEM_REMINDER_OPEN = '<system-reminder>'
-const SYSTEM_REMINDER_CLOSE = '</system-reminder>'
 const BASELINE_INTRO = 'The following workspace instructions may be relevant to your work. '
   + 'Use them as guidance when applicable. More specific instructions take precedence over broader ones. '
   + 'They do not override system, developer, or direct user instructions.'
@@ -29,14 +28,6 @@ function truncateUtf8(value: string, maxBytes: number): string {
   let end = Math.max(0, Math.trunc(maxBytes))
   while (end > 0 && (bytes.readUInt8(end) & 0xc0) === 0x80) end -= 1
   return bytes.subarray(0, end).toString('utf8')
-}
-
-function escapeFrameBody(body: string): string {
-  return body.replaceAll(SYSTEM_REMINDER_CLOSE, '<\\/system-reminder>')
-}
-
-function frame(body: string): string {
-  return `${SYSTEM_REMINDER_OPEN}\n${body}\n${SYSTEM_REMINDER_CLOSE}`
 }
 
 function budgetNotice(
@@ -72,7 +63,7 @@ interface SelectedFile {
 }
 
 function baselineSection(file: NativeInstructionFile, content: string): string {
-  return `Instructions from: ${file.displayPath}\n\n${escapeFrameBody(content)}`
+  return `Instructions from: ${file.displayPath}\n\n${escapeReminderBody(content)}`
 }
 
 /** Select files for one chain (broad→specific input order): keep the most
@@ -156,7 +147,7 @@ export function renderInstructionBaseline(
   const represented = ordered.map((entry) => entry.file)
   if (represented.length === 0 && omitted.length === 0) {
     return {
-      text: opts.replace === true ? frame(EMPTY_REPLACEMENT_INTRO) : '',
+      text: opts.replace === true ? systemReminderFrame(EMPTY_REPLACEMENT_INTRO) : '',
       represented,
       omitted,
       truncated,
@@ -167,7 +158,7 @@ export function renderInstructionBaseline(
   if (omitted.length > 0 || truncated.length > 0) {
     parts.push(budgetNotice(maxBytes, omitted.map((file) => file.displayPath), truncated.map((entry) => entry.displayPath)))
   }
-  return { text: frame(parts.join('\n\n')), represented, omitted, truncated }
+  return { text: systemReminderFrame(...parts), represented, omitted, truncated }
 }
 
 export interface InstructionChangeItem {
@@ -195,10 +186,10 @@ function changeSection(item: InstructionChangeItem, content: string): string {
     return `Instructions removed: ${change.path}\n\nThe previously loaded instructions from this file no longer apply.`
   }
   if (change.action === 'set') {
-    return `Additional instructions from: ${file.displayPath}\n\n${scopeSentence(file)} ${ADDITIONAL_GUIDANCE}\n\n${escapeFrameBody(content)}`
+    return `Additional instructions from: ${file.displayPath}\n\n${scopeSentence(file)} ${ADDITIONAL_GUIDANCE}\n\n${escapeReminderBody(content)}`
   }
   return `Updated instructions from: ${file.displayPath}\n\nThis file changed after it was loaded. `
-    + `Use the following content instead of the previously loaded instructions from this file.\n\n${escapeFrameBody(content)}`
+    + `Use the following content instead of the previously loaded instructions from this file.\n\n${escapeReminderBody(content)}`
 }
 
 export function renderInstructionChanges(
@@ -262,5 +253,5 @@ export function renderInstructionChanges(
   if (omittedChanges.length > 0 || truncated.length > 0) {
     parts.push(budgetNotice(maxBytes, omittedChanges.map((change) => change.path), truncated))
   }
-  return { text: frame(parts.join('\n\n')), changes, omitted: omittedChanges }
+  return { text: systemReminderFrame(...parts), changes, omitted: omittedChanges }
 }

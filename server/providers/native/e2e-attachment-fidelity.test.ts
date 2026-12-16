@@ -311,6 +311,29 @@ function contentBlocks(message: ModelMessage | undefined): Frame[] {
   return message.content as Frame[]
 }
 
+function messageTextOf(message: ModelMessage | undefined): string {
+  if (!message) return ''
+  if (typeof message.content === 'string') return message.content
+  if (!Array.isArray(message.content)) return ''
+  return message.content
+    .map((block) => (block !== null && typeof block === 'object' && 'text' in block
+      ? String((block as { text?: unknown }).text ?? '')
+      : ''))
+    .join('')
+}
+
+/** Skill-catalog context is model-visible, not a user/attachment message. */
+function nonCatalogMessages(messages: readonly ModelMessage[]): ModelMessage[] {
+  return messages.filter((message) => {
+    const text = messageTextOf(message)
+    return !(text.includes('<system-reminder>') && (
+      text.includes('<available_skills>')
+      || text.includes('No skills are currently available')
+      || text.includes('No skills could be confirmed')
+    ))
+  })
+}
+
 function projectMessages(messages: readonly ModelMessage[]): ModelMessage[] {
   return messages.map((message) => ({
     role: message.role,
@@ -391,7 +414,7 @@ describe('native attachment fidelity end to end', () => {
     ])
     expect(initial.result.is_error).not.toBe(true)
     expect(first.requests).toHaveLength(1)
-    const initialRaw = first.requests[0].messages.at(-2)!
+    const initialRaw = nonCatalogMessages(first.requests[0].messages).at(-2)!
     expect(contentBlocks(initialRaw).map((block) => block.type)).toEqual(['text', 'text', 'document', 'text'])
     expect(contentBlocks(initialRaw)[0].text).toContain(`Upload id: ${text.id}`)
     expect(contentBlocks(initialRaw)[1]).toEqual({ type: 'text', text: '/demo retain these args' })
@@ -402,7 +425,7 @@ describe('native attachment fidelity end to end', () => {
       source: { type: 'base64', media_type: 'application/pdf', data: pdfBytes.toString('base64') },
     })
     expect(contentBlocks(initialRaw)[3].text).toContain(`Upload id: ${text.id}`)
-    expect(first.requests[0].messages.at(-1)).toEqual({
+    expect(nonCatalogMessages(first.requests[0].messages).at(-1)).toEqual({
       role: 'user',
       content: [{ type: 'text', text: canonicalSkillBody(cwd, 'demo', 'DEMO SKILL BODY\n') + '\n\nARGUMENTS: retain these args' }],
     })
@@ -723,7 +746,7 @@ describe('native attachment fidelity end to end', () => {
     ])
     expect(sent.result.is_error).not.toBe(true)
     const firstRequest = fx.requests[0]
-    const projected = contentBlocks(firstRequest.messages.at(-1))
+    const projected = contentBlocks(nonCatalogMessages(firstRequest.messages).at(-1))
     expect(projected.map((block) => block.type)).toEqual(['document', 'text', 'text'])
     expect(projected[0].source.data).toHaveLength(4 * Math.ceil(largeBytes.length / 3))
     expect(projected[1].text).toContain(`Upload id: ${small.id}`)
@@ -789,7 +812,7 @@ describe('native attachment fidelity end to end', () => {
     fx.scripts.push(textTurn('X STILL WORKS'))
     const result = await sendAndWait(fx, id, seen.frames, 'after failed seed')
     expect(result.is_error).not.toBe(true)
-    expect(fx.requests.at(-1)!.messages.at(-1)).toEqual({ role: 'user', content: [{ type: 'text', text: 'after failed seed' }] })
+    expect(nonCatalogMessages(fx.requests.at(-1)!.messages).at(-1)).toEqual({ role: 'user', content: [{ type: 'text', text: 'after failed seed' }] })
     seen.unsubscribe()
   }, 30000)
 })

@@ -32,7 +32,9 @@ catalog carrier moves to a durable sourced message.
   trimmed, then capped (code-point safe) to
   `skillCatalogDescriptionMaxLength` with a `...` suffix; name-only or
   budget-downgraded entries carry `description: ''` and the old name-only
-  line. An `on` entry with an empty description keeps the `- name: ` form.
+  line. An `on` entry with an empty description renders the name-only
+  `- name` line, so the published entries alone determine the rendered
+  listing and the durable-message digest.
 - `config.json` gains `skillCatalogDescriptionMaxLength` (default 500, minimum
   3; invalid values warn and keep the default; not in `WRITABLE_CONFIG_KEYS`).
   It is read live through `NativeConfigPort` and pushed through the session's
@@ -62,9 +64,10 @@ size without a code change.
 
 ## Consequences
 
-- The incomplete flag is exposed in `catalogFor()` / `view.catalog()` but not
-  yet rendered to the model or retried automatically; the durable skill-catalog
-  message step adds the visible warning and next-turn retry.
+- The incomplete flag is exposed in `catalogFor()` / `view.catalog()`; the
+  durable skill-catalog message renders the visible warning and retries
+  incomplete discovery on the next turn
+  ([skill catalog as durable messages](../architecture/2026-12-16-skill-catalog-as-durable-message.md)).
 - A description-cap change applies from the next turn; user-facing `/`
   command descriptions and the Skills UI remain uncapped.
 - Skill-root absence is `ENOENT`-only; an `ENOTDIR` root (a file where the
@@ -73,7 +76,10 @@ size without a code change.
 
 ## Related
 
+- [Skill catalog rides a durable sourced user message](../architecture/2026-12-16-skill-catalog-as-durable-message.md)
+  — the message carrier, visible incomplete warning and next-turn retry.
 - [Native provider context composition](2026-11-25-native-context-composition.md)
-  — the `Skills` breakdown row priced from the listing.
+  — the composition table and Skills payload; after the durable-message step
+  the `Skills` row prices visible catalog messages.
 - [Shared `.agents/skills` roots](2026-11-30-agents-skills-shared-root.md) —
   the four-root scan order this classification feeds.

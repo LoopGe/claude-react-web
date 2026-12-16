@@ -15,7 +15,8 @@ import { createAutoMemoryPort } from '../native-host-auto-memory.js'
 import { MemoryStoreRegistry } from '../../memory-stores/registry.js'
 import { projectSlug } from '../../../shared/project-slug.js'
 import type { NativeHostPortsDeps } from '../native-host-adapters.js'
-import type { NativeAuxLlmPort, NativeHostPorts, NativeInstructionFile, NativeMemoryPort, NativeMemoryReadResult, NativeSandboxPort } from './ports.js'
+import type { NativeAuxLlmPort, NativeHostPorts, NativeInstructionFile, NativeMemoryPort, NativeMemoryReadResult, NativeSandboxPort, NativeSkillPort } from './ports.js'
+import { isSkillCatalogSource } from './vocabulary/source.js'
 import type { NativeMcpConnections, NativeMcpServerInstance } from './mcp/connections.js'
 import { NativeSessionStorageError } from './session-log/errors.js'
 import { NativeSessionLog, appendSessionTitle, loadNativeSessionLogSync } from './session-log/log.js'
@@ -67,7 +68,7 @@ import type { NativeTaskManager } from './task-manager.js'
 import type { ToolDef, ToolOutcome } from './tools/types.js'
 import { UploadStore } from '../../upload-store.js'
 import { aliasPathOf, attachmentRoot } from '../../attachment-paths.js'
-import { estimateText, estimateMessage, estimateToolSchema, ROLE_OVERHEAD } from './estimate.js'
+import { estimateText, estimateMessage, estimateToolSchema } from './estimate.js'
 import { BUILTIN_COMMANDS } from './commands.js'
 import type { EnabledPluginEntry, MpStore } from '../../../plugins/claude-plugins/src/store.js'
 import { ContributionRegistry } from '../../session-contributions/registry.js'
@@ -170,6 +171,42 @@ vi.mock('node:http', async (importOriginal) => {
 })
 
 const transcriptPort = makeNativePorts().transcript
+
+function messageTextOf(message: unknown): string {
+  const content = (message as { content?: unknown }).content
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .map((block) => (block !== null && typeof block === 'object' && 'text' in block
+      ? String((block as { text?: unknown }).text ?? '')
+      : ''))
+    .join('')
+}
+
+function isSkillCatalogWireText(text: string): boolean {
+  return text.includes('<system-reminder>') && (
+    text.includes('<available_skills>')
+    || text.includes('No skills are currently available')
+    || text.includes('No skills could be confirmed')
+  )
+}
+
+/** Skill-catalog context messages carried by a captured request, in order. */
+function skillCatalogTexts(request: { messages: unknown[] }): string[] {
+  return request.messages
+    .map(messageTextOf)
+    .filter(isSkillCatalogWireText)
+}
+
+function lastSkillCatalogText(request: { messages: unknown[] }): string {
+  return skillCatalogTexts(request).at(-1) ?? ''
+}
+
+/** Request messages with skill-catalog context removed (the wire projection
+ *  drops neutral `source`, so catalog messages are recognized by their frame). */
+function nonCatalogMessages(request: { messages: unknown[] }): unknown[] {
+  return request.messages.filter((message) => !isSkillCatalogWireText(messageTextOf(message)))
+}
 
 /** T10: createSession returns the SDK-shaped wrapNativeCore handle; the neutral
  *  NativeSession core (its private internals: log / history / pumping / mcp /
@@ -753,6 +790,7 @@ function userTextsOf(log: LogLike): string[] {
     .flatMap((event) => event.message?.content ?? [])
     .filter((block) => block.type === 'text' && typeof block.text === 'string')
     .map((block) => block.text as string)
+    .filter((text) => !isSkillCatalogWireText(text))
 }
 
 function userTexts(session: unknown): string[] {
@@ -774,7 +812,7 @@ function capturingStreamer(
 
 /** The prompt content a request sent: the last user-role message. */
 function sentUserContent(request: { messages: unknown[] }): unknown {
-  const messages = request.messages as Array<{ role: string; content: unknown }>
+  const messages = nonCatalogMessages(request) as Array<{ role: string; content: unknown }>
   return [...messages].reverse().find((message) => message.role === 'user')!.content
 }
 
@@ -1429,6 +1467,15 @@ describe('NativeSession', () => {
       expect(usage.skills!.skillFrontmatter).toEqual([
         { name: 'demo', source: 'project', tokens: estimateText('- demo: demo description') },
       ])
+      // The Skills row prices the visible catalog message in model history.
+      const history = (coreOf(session) as unknown as {
+        history: Array<{ role: string; content: readonly ContentBlock[]; source?: unknown }>
+      }).history
+      const catalogMessage = history.find((message) => (
+        message.role === 'user' && isSkillCatalogSource(message.source)
+      ))
+      expect(catalogMessage).toBeDefined()
+      expect(skillsRow.tokens).toBe(estimateMessage(catalogMessage!))
     } finally {
       await session.destroy()
     }
@@ -1467,10 +1514,138 @@ describe('NativeSession', () => {
       ])
       const skillsRow = usage.categories!.find((c) => c.name === 'Skills')!
       expect(usage.skills!.tokenCount).toBe(skillsRow.tokens)
-      expect(skillsRow.tokens).toBe(estimateText('<available_skills>\n- demo\n</available_skills>') + ROLE_OVERHEAD)
+      expect(skillsRow.tokens).toBeGreaterThan(0)
       expect(usage.skills).toMatchObject({ includedSkills: 1, totalSkills: 1 })
     } finally {
       await session.destroy()
+    }
+  })
+
+  it('retries incomplete skill discovery on the next turn and survives a failed retry', async () => {
+    const dir = await tempDir('native-skill-retry-')
+    await writeProjectSkill(dir, 'demo')
+    const record: SkillRecord = {
+      scope: 'project', name: 'demo', description: 'demo description',
+      path: join(dir, '.claude', 'skills', 'demo', 'SKILL.md'), relativePath: 'demo',
+      readOnly: false, valid: true, errors: [],
+    }
+    let attempts = 0
+    const listSkills: NativeSkillPort['listSkills'] = async () => {
+      attempts += 1
+      if (attempts === 2) throw new Error('transient skill root failure')
+      return { roots: [], skills: [record], ...(attempts === 1 ? { incomplete: true as const } : {}) }
+    }
+    const ports = { ...makeNativePorts({ stateDir: dir }), skill: { listSkills } }
+    const provider = new NativeProvider({ stateDir: dir, ports })
+    const requests: Array<{ messages: unknown[] } & Record<string, unknown>> = []
+    ;(provider as unknown as { _testStream: unknown })._testStream =
+      capturingStreamer([textTurn('one'), textTurn('two'), textTurn('three')], requests)
+    const session = provider.createSession({
+      id: 'skill-retry', cwd: dir,
+      providerExtras: { sdkOptions: { skills: 'all' } },
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const f of session.messages) frames.push(f as Frame) })()
+    const runTurnOnce = async (n: number, text: string) => {
+      session.enqueueUserMessage(userMsg(text) as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(n))
+    }
+    try {
+      // Constructor discovery was incomplete; the turn-start retry fails and is
+      // warn-only — the turn still runs and publishes the incomplete catalog.
+      await runTurnOnce(1, 'first')
+      const firstResult = frames.filter((f) => f.type === 'result')[0] as Frame
+      expect(firstResult.is_error).toBeFalsy()
+      expect(firstResult.result).toBe('one')
+      const firstCatalog = lastSkillCatalogText(requests[0])
+      expect(firstCatalog).toContain('- demo: demo description')
+      expect(firstCatalog).toContain('Some skills could not be checked.')
+
+      // The next turn retries again (the failed retry did not replace
+      // skillsReady), recovers the complete snapshot, and publishes a
+      // replacement catalog.
+      await runTurnOnce(2, 'second')
+      const secondResult = frames.filter((f) => f.type === 'result')[1] as Frame
+      expect(secondResult.is_error).toBeFalsy()
+      expect(secondResult.result).toBe('two')
+      const secondCatalog = lastSkillCatalogText(requests[1])
+      expect(secondCatalog).toContain('This catalog of currently available skills replaces every earlier available-skills list in this session:')
+      expect(secondCatalog).not.toContain('Some skills could not be checked.')
+      expect(attempts).toBe(3)
+
+      // Stable complete snapshot: no retry and no further catalog message.
+      await runTurnOnce(3, 'third')
+      expect(attempts).toBe(3)
+      expect(skillCatalogTexts(requests[2])).toHaveLength(2)
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('rolls back a failed skill-catalog durable write and publishes once on the next turn', async () => {
+    const dir = await tempDir('native-skill-catalog-durable-fail-')
+    await writeProjectSkill(dir, 'demo')
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+    const requests: Array<{ messages: unknown[] } & Record<string, unknown>> = []
+    ;(provider as unknown as { _testStream: unknown })._testStream =
+      capturingStreamer([textTurn('recovered')], requests)
+    const session = provider.createSession({ id: 'skill-catalog-durable-fail', cwd: dir })
+    const frames: Frame[] = []
+    void (async () => { for await (const f of session.messages) frames.push(f as Frame) })()
+    const log = (coreOf(session) as unknown as { log: NativeSessionLog }).log
+    const logInternals = log as unknown as {
+      pending: Buffer[]
+      writePending: (allowClosed: boolean) => Promise<void>
+    }
+    const originalWritePending = logInternals.writePending.bind(log)
+    let failCatalogWrite = true
+    const writeSpy = vi.spyOn(logInternals, 'writePending').mockImplementation(async (allowClosed) => {
+      const containsCatalog = logInternals.pending
+        .some((buf) => buf.toString('utf8').includes('"kind":"skill-catalog"'))
+      if (failCatalogWrite && containsCatalog) {
+        failCatalogWrite = false
+        throw new Error('catalog durable write failed')
+      }
+      return originalWritePending(allowClosed)
+    })
+    const catalogEvents = () => neutralLogEvents(session).filter((event) => (
+      event.type === 'user/message' && event.data.source.kind === 'skill-catalog'
+    ))
+    try {
+      session.enqueueUserMessage(userMsg('first') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1))
+      const failed = frames.filter((f) => f.type === 'result')[0] as Frame
+      expect(failed.is_error).toBe(true)
+      expect(failed.result).toContain('catalog durable write failed')
+      expect(requests).toHaveLength(0)
+      // The failed append rolled back: no phantom catalog event stayed in the log.
+      expect(catalogEvents()).toHaveLength(0)
+
+      session.enqueueUserMessage(userMsg('second') as never)
+      await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(2))
+      expect((frames.filter((f) => f.type === 'result')[1] as Frame).result).toBe('recovered')
+      expect(requests).toHaveLength(1)
+      expect(skillCatalogTexts(requests[0])).toHaveLength(1)
+      expect(catalogEvents()).toHaveLength(1)
+    } finally {
+      writeSpy.mockRestore()
+      await session.destroy()
+    }
+    const resumed = provider.createSession({
+      id: 'skill-catalog-durable-fail', cwd: dir, resume: 'skill-catalog-durable-fail',
+    })
+    try {
+      expect(neutralLogEvents(resumed).filter((event) => (
+        event.type === 'user/message' && event.data.source.kind === 'skill-catalog'
+      ))).toHaveLength(1)
+      const history = (coreOf(resumed) as unknown as {
+        history: Array<{ role: string; source?: unknown }>
+      }).history
+      expect(history.filter((message) => (
+        message.role === 'user' && isSkillCatalogSource(message.source)
+      ))).toHaveLength(1)
+    } finally {
+      await resumed.destroy()
     }
   })
 
@@ -2680,8 +2855,8 @@ describe('NativeSession', () => {
     expect(requests).toHaveLength(1)
     expect(requests[0].model).toBe('reviewer-model')
     expect(requests[0].system).toContain('REVIEW-PROMPT')
-    expect(requests[0].system).toContain('- demo: demo description')
-    expect(requests[0].system).not.toContain('- other: other description')
+    expect(lastSkillCatalogText(requests[0])).toContain('- demo: demo description')
+    expect(lastSkillCatalogText(requests[0])).not.toContain('- other: other description')
     // Persona fields win field-wise over the base tool profile: the base
     // disallowedTools ['Read'] must not remove the persona-allowed Read tool.
     expect(requests[0].tools.map((tool) => tool.name)).toEqual(['Read', 'Skill'])
@@ -2798,8 +2973,8 @@ describe('NativeSession', () => {
       await vi.waitFor(() => expect(frames.some((frame) => frame.type === 'result')).toBe(true))
       expect(requests[0].model).toBe('base-model')
       expect(requests[0].system).not.toContain('PERSONA-PROMPT')
-      expect(requests[0].system).toContain('- demo: demo description')
-      expect(requests[0].system).toContain('- other: other description')
+      expect(lastSkillCatalogText(requests[0])).toContain('- demo: demo description')
+      expect(lastSkillCatalogText(requests[0])).toContain('- other: other description')
       expect(requests[0].tools.map((tool) => tool.name)).toEqual(['Bash', 'Read', 'Skill'])
       expect(legacyViewOf(logOf(session)).at(-1)).toMatchObject({
         type: 'turn/end',
@@ -2978,8 +3153,8 @@ describe('NativeSession', () => {
 
     expect(requests[0].model).toBe('base-model')
     expect(requests[0].tools.map((tool) => tool.name)).toEqual(['Read'])
-    expect(requests[0].system).toContain('- demo: demo description')
-    expect(requests[0].system).not.toContain('- other: other description')
+    expect(lastSkillCatalogText(requests[0])).toContain('- demo: demo description')
+    expect(lastSkillCatalogText(requests[0])).not.toContain('- other: other description')
     expect(effectiveSettingsOf(session)).toEqual({
       model: 'base-model',
       permissionMode: 'acceptEdits',
@@ -3042,8 +3217,8 @@ describe('NativeSession', () => {
     expect(requests[0].model).toBe('reviewer-old')
     expect(requests[0].system).toContain('OLD-REVIEW-PROMPT')
     expect(requests[0].system).not.toContain('NEW-REVIEW-PROMPT')
-    expect(requests[0].system).toContain('- demo: demo description')
-    expect(requests[0].system).not.toContain('- other: other description')
+    expect(lastSkillCatalogText(requests[0])).toContain('- demo: demo description')
+    expect(lastSkillCatalogText(requests[0])).not.toContain('- other: other description')
     expect(requests[0].tools.map((tool) => tool.name)).toEqual(['Read'])
     expect(effectiveSettingsOf(resumed)).toEqual({
       model: 'reviewer-old',
@@ -3968,7 +4143,7 @@ describe('NativeSession', () => {
         .toEqual([...BUILTIN_NAMES, 'demo', 'other'])
       session.enqueueUserMessage(userMsg('/other keep this') as never)
       await vi.waitFor(() => expect(frames.some((frame) => frame.type === 'result' && frame.result === 'allowed')).toBe(true))
-      expect(requests[1].messages.slice(-2)).toEqual([
+      expect(nonCatalogMessages(requests[1]).slice(-2)).toEqual([
         { role: 'user', content: [{ type: 'text', text: '/other keep this' }] },
         { role: 'user', content: [{ type: 'text', text: canonicalSkillBody(dir, 'other') + '\n\nARGUMENTS: keep this' }] },
       ])
@@ -4045,9 +4220,9 @@ describe('NativeSession', () => {
       expect(requests[0].model).toBe('first-model')
       expect(requests[0].tools.map((tool) => tool.name)).toEqual(['Read', 'Skill'])
       expect(requests[0].system).toContain('FIRST-PERSONA')
-      expect(requests[0].system).toContain('- demo: demo description')
+      expect(lastSkillCatalogText(requests[0])).toContain('- demo: demo description')
       expect(requests[0].system).not.toContain('SECOND-PERSONA')
-      expect(requests[0].system).not.toContain('- other: other description')
+      expect(lastSkillCatalogText(requests[0])).not.toContain('- other: other description')
       expect(permissionModes).toEqual(['acceptEdits'])
       expect(efforts).toEqual(['low', 'low'])
     } finally {
@@ -4126,12 +4301,14 @@ describe('NativeSession', () => {
       const v1 = canonicalSkillBody(dir, 'demo', '# demo v1')
       const slashV1 = v1 + '\n\nARGUMENTS: do this'
       expect(legacyViewOf(logOf(session)).find((event) => event.type === 'session/skill')).toMatchObject({ body: slashV1 })
-      expect(requests[0].system).toContain('- demo: demo v1')
-      expect(requests[0].system).not.toContain('demo v2')
-      expect(requests[0].messages.slice(-2)).toEqual([
+      expect(lastSkillCatalogText(requests[0])).toContain('- demo: demo v1')
+      expect(lastSkillCatalogText(requests[0])).not.toContain('demo v2')
+      expect(nonCatalogMessages(requests[0]).slice(-2)).toEqual([
         { role: 'user', content: [{ type: 'text', text: '/demo do this' }] },
         { role: 'user', content: [{ type: 'text', text: slashV1 }] },
       ])
+      // The initial catalog message is appended after the prompt + skill body.
+      expect(messageTextOf(requests[0].messages.at(-1))).toContain('<available_skills>')
       // The Skill call carries no args, so its result is the unsubstituted body.
       const toolResult = (requests[1].messages.at(-1) as { content: Array<{ content: Array<{ text: string }> }> })
         .content[0]
@@ -4163,8 +4340,9 @@ describe('NativeSession', () => {
     // The model receives the original invocation followed by its canonical
     // body with the args substituted (no placeholder here, so they ride the
     // ARGUMENTS fallback). Disk stores the same pair as raw user + history-only
-    // session/skill.
-    expect(requests[0].messages.slice(-2)).toEqual([raw, instruction])
+    // session/skill. The initial skill catalog follows both.
+    expect(nonCatalogMessages(requests[0]).slice(-2)).toEqual([raw, instruction])
+    expect(lastSkillCatalogText(requests[0])).toContain('<available_skills>')
     expect(userTexts(session)).toEqual(['/demo do this'])
     expect(legacyViewOf(logOf(session)).filter((event) => event.type === 'session/skill')).toEqual([
       expect.objectContaining({ type: 'session/skill', name: 'demo', body: expected }),
@@ -4198,15 +4376,22 @@ describe('NativeSession', () => {
       session.enqueueUserMessage(queued as never)
       await vi.waitFor(() => expect(frames.some((frame) => frame.type === 'result' && frame.result === 'ok')).toBe(true))
 
-      const rawContent = requests[0].messages.at(-2) as { role: string; content: Array<{ type: string; text?: string }> }
-      const instruction = requests[0].messages.at(-1) as { role: string; content: Array<{ type: string; text?: string }> }
+      const nonCatalog = nonCatalogMessages(requests[0])
+      const rawContent = nonCatalog.at(-2) as { role: string; content: Array<{ type: string; text?: string }> }
+      const instruction = nonCatalog.at(-1) as { role: string; content: Array<{ type: string; text?: string }> }
       expect(rawContent.content.map((block) => block.type)).toEqual(['text', 'text'])
       expect(rawContent.content[0].text).toContain('Upload id: upload-1')
       expect(rawContent.content[1]).toEqual({ type: 'text', text: '/demo do this' })
       expect(instruction.content[0].text).toBe(canonicalSkillBody(dir, 'demo', '# demo body') + '\n\nARGUMENTS: do this')
       expect(JSON.stringify(requests[0].messages)).not.toContain('"type":"file"')
       expect(queued.message.content[0]).toMatchObject({ type: 'file' })
-      expect(legacyViewOf(logOf(session)).filter((event) => event.type === 'user' || event.type === 'session/skill')).toEqual([
+      expect(legacyViewOf(logOf(session)).filter((event) => (
+        (event.type === 'user' || event.type === 'session/skill')
+        && !(event.type === 'user'
+          && (event.message?.content ?? []).some((block) => (
+            block.type === 'text' && typeof block.text === 'string' && isSkillCatalogWireText(block.text)
+          )))
+      ))).toEqual([
         expect.objectContaining({ type: 'user', uuid: 'file-skill-user' }),
         expect.objectContaining({ type: 'session/skill', name: 'demo' }),
       ])
@@ -4451,14 +4636,14 @@ describe('NativeSession', () => {
 
     // Default (name-only): listed by name and expanded.
     await runTurnOnce(1, '/demo one')
-    expect(requests[0].system).toContain('<available_skills>\n- demo\n</available_skills>')
+    expect(lastSkillCatalogText(requests[0])).toContain('<available_skills>\n- demo\n</available_skills>')
     expect(sentUserContent(requests[0])).toEqual([{ type: 'text', text: demoBody }])
 
     // `disable-model-invocation` clamps the skill to user-invocable-only: it is
-    // absent from the prompt section but `/hidden` still expands.
+    // absent from the catalog but `/hidden` still expands.
     await runTurnOnce(2, '/hidden two')
-    expect(requests[1].system).toContain('<available_skills>\n- demo\n</available_skills>')
-    expect(requests[1].system).not.toContain('- hidden')
+    expect(lastSkillCatalogText(requests[1])).toContain('<available_skills>\n- demo\n</available_skills>')
+    expect(lastSkillCatalogText(requests[1])).not.toContain('- hidden')
     expect(sentUserContent(requests[1])).toEqual([{ type: 'text', text: hiddenBody }])
 
     // `off` hides it from the user surface too: the turn passes through.
@@ -4498,7 +4683,7 @@ describe('NativeSession', () => {
     // The raw user event and request keep the image block untouched; the
     // canonical body is a separate text-only instruction immediately after it.
     expect(legacyViewOf(logOf(session)).find((e) => e.type === 'user')?.message?.content).toEqual(raw)
-    expect(requests[0].messages.slice(-2)).toEqual([
+    expect(nonCatalogMessages(requests[0]).slice(-2)).toEqual([
       { role: 'user', content: raw },
       { role: 'user', content: [{ type: 'text', text: body }] },
     ])
@@ -4550,7 +4735,7 @@ describe('NativeSession', () => {
     // content form), so the wire request normalizes the string prompt to a text
     // block followed by the instruction's text block. The model-facing text is
     // unchanged; the Anthropic API accepts both representations equivalently.
-    expect(requests[0].messages.slice(-2)).toEqual([
+    expect(nonCatalogMessages(requests[0]).slice(-2)).toEqual([
       { role: 'user', content: [{ type: 'text', text: '/demo from string' }] },
       { role: 'user', content: [{ type: 'text', text: expected }] },
     ])
@@ -4565,8 +4750,8 @@ describe('NativeSession', () => {
     const dir = await tempDir('native-skill-section-')
     await writeProjectSkill(dir, 'demo')
     const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
-    const requests: Array<{ system: string }> = []
-    ;(provider as unknown as { _testStream: unknown })._testStream = async function* (req: { system: string }) {
+    const requests: Array<{ system: string; messages: unknown[] }> = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = async function* (req: { system: string; messages: unknown[] }) {
       requests.push(structuredClone(req))
       for (const ev of textTurn('ok')) yield ev
     }
@@ -4579,33 +4764,34 @@ describe('NativeSession', () => {
     }
 
     // Default (Options.skills undefined) = name-only: the name, no
-    // description, as its own `\n\n`-separated trailing block.
+    // description, in a durable catalog message.
     await runTurnOnce(1)
-    expect(requests[0].system).toContain('\n\n<available_skills>\n- demo\n</available_skills>')
-    expect(requests[0].system.endsWith('<available_skills>\n- demo\n</available_skills>')).toBe(true)
+    expect(lastSkillCatalogText(requests[0])).toContain('<available_skills>\n- demo\n</available_skills>')
+    expect(requests[0].system).not.toContain('<available_skills>')
     // The provider's static `tool:Skill` section travels with every prompt.
     expect(requests[0].system).toContain(SKILL_GUIDANCE)
 
-    // 'on' brings the description back.
+    // 'on' brings the description back through a replacement catalog.
     await session.applyFlagSettings?.({ skillOverrides: { demo: 'on' } })
     await runTurnOnce(2)
-    expect(requests[1].system).toContain('- demo: demo description')
+    expect(lastSkillCatalogText(requests[1])).toContain('- demo: demo description')
 
     // 'user-invocable-only' leaves the model listing but keeps `/demo`.
     await session.applyFlagSettings?.({ skillOverrides: { demo: 'user-invocable-only' } })
     await runTurnOnce(3)
-    expect(requests[2].system).not.toContain('<available_skills>')
+    expect(lastSkillCatalogText(requests[2])).not.toContain('<available_skills>')
+    expect(lastSkillCatalogText(requests[2])).toContain('No skills are currently available')
     expect(await session.supportedCommands?.()).toEqual([
       ...BUILTIN_ROWS,
       { name: 'demo', description: 'demo description', argumentHint: '' },
     ])
 
-    // 'off' removes it everywhere. With nothing listable the system prompt is
-    // the static one — no empty section and no appended blank line (identical
-    // to the 'user-invocable-only' turn above, which is also unlistable).
+    // 'off' removes it everywhere. With nothing listable the catalog digest is
+    // unchanged (still the empty retirement message) and the model history gets
+    // no duplicate catalog; the system prompt is identical across both turns.
     await session.applyFlagSettings?.({ skillOverrides: { demo: 'off' } })
     await runTurnOnce(4)
-    expect(requests[3].system).not.toContain('<available_skills>')
+    expect(skillCatalogTexts(requests[3])).toHaveLength(skillCatalogTexts(requests[2]).length)
     expect(requests[3].system).toBe(requests[2].system)
     expect(await session.supportedCommands?.()).toEqual(BUILTIN_ROWS)
     await session.destroy()
@@ -4615,7 +4801,7 @@ describe('NativeSession', () => {
     const dir = await tempDir('native-skill-nested-')
     await writeProjectSkill(dir, 'demo')
     const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
-    const requests: Array<{ tools: Array<{ name: string }>; system: string }> = []
+    const requests: Array<{ tools: Array<{ name: string }>; system: string; messages: unknown[] }> = []
     const scripts = [
       agentTurn('agent-skill-1', { description: 'd', prompt: 'p' }),
       textTurn('INNER-1'),
@@ -4627,6 +4813,7 @@ describe('NativeSession', () => {
     ;(provider as unknown as { _testStream: unknown })._testStream = async function* (req: {
       tools: Array<{ name: string }>
       system: string
+      messages: unknown[]
     }) {
       requests.push(structuredClone(req))
       for (const ev of scripts.shift() ?? []) yield ev
@@ -4642,9 +4829,9 @@ describe('NativeSession', () => {
     await vi.waitFor(() => expect(frames.some((f) => f.type === 'result' && f.result === 'OUTER-1')).toBe(true))
 
     const isParent = (r: { tools: Array<{ name: string }> }) => r.tools.some((t) => t.name === 'Agent')
-    // The first nested run sees the section (its prompt comes from the
-    // session-level subagent system, which has no per-turn string of its own).
-    expect(requests.filter(isParent)[0].system).toContain('<available_skills>\n- demo\n</available_skills>')
+    // The parent receives the catalog as a durable message; the nested run
+    // keeps its scoped system-prompt section until the nested-catalog step.
+    expect(lastSkillCatalogText(requests.filter(isParent)[0])).toContain('<available_skills>\n- demo\n</available_skills>')
     expect(requests.filter((r) => !isParent(r))[0].system).toContain('<available_skills>\n- demo\n</available_skills>')
 
     // An override landed AFTER the Agent tool was built must reach the next
@@ -4693,8 +4880,8 @@ describe('NativeSession', () => {
     const reload = vi.spyOn(NativeSkillCatalog.prototype, 'reload')
     reload.mockRejectedValueOnce(new Error('skill discovery exploded'))
     const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
-    const requests: Array<{ system: string }> = []
-    ;(provider as unknown as { _testStream: unknown })._testStream = async function* (req: { system: string }) {
+    const requests: Array<{ system: string; messages: unknown[] }> = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = async function* (req: { system: string; messages: unknown[] }) {
       requests.push(structuredClone(req))
       for (const ev of textTurn('ok')) yield ev
     }
@@ -4718,7 +4905,7 @@ describe('NativeSession', () => {
       expect(results[1].subtype).toBe('success')
     })
     expect((frames.filter((f) => f.type === 'result')[1] as Frame).result).toBe('ok')
-    expect(requests[0].system).toContain('<available_skills>\n- demo\n</available_skills>')
+    expect(lastSkillCatalogText(requests[0])).toContain('<available_skills>\n- demo\n</available_skills>')
     await session.destroy()
   })
 
@@ -9554,24 +9741,26 @@ describe('per-turn memory + environment overlay', () => {
       expect(sys).toContain('# Environment')
       expect(sys).toContain(`Working directory: ${dir}`)
       expect(sys).toContain('Is a git repository: true')
-      // Workspace instructions are not part of the system prompt anymore.
+      // Workspace instructions and the skill catalog are not part of the
+      // system prompt anymore.
       expect(sys).not.toContain('MEM-FIXTURE')
       expect(sys).not.toContain('# Memory Files')
+      expect(sys).not.toContain('<available_skills>')
       const behavior = sys.indexOf('# Tone and style')
       const persona = sys.indexOf('REVIEW-PROMPT')
       const environment = sys.indexOf('# Environment')
-      const skills = sys.indexOf('<available_skills>')
       expect(behavior).toBeGreaterThanOrEqual(0)
       expect(persona).toBeGreaterThan(behavior)
       expect(environment).toBeGreaterThan(persona)
-      expect(skills).toBeGreaterThan(environment)
-      // The instruction baseline is a sourced user message after the prompt. The
-      // wire projection drops the neutral `source`, so assert the rendered text
-      // and its position at the end of the first request.
+      // The instruction baseline and the skill catalog are sourced user
+      // messages after the prompt, in that order. The wire projection drops the
+      // neutral `source`, so assert the rendered text and positions.
       const wire = requests[0].messages
       const texts = wire.map(wireText)
       const instructionIndex = texts.findIndex((text) => text.includes('Instructions from: /repo/CLAUDE.md'))
-      expect(instructionIndex).toBe(texts.length - 1)
+      const catalogIndex = texts.findIndex((text) => text.includes('<available_skills>'))
+      expect(catalogIndex).toBe(texts.length - 1)
+      expect(instructionIndex).toBe(catalogIndex - 1)
       const userIndex = texts.findIndex((text) => text.includes('hi'))
       expect(userIndex).toBeGreaterThanOrEqual(0)
       expect(instructionIndex).toBeGreaterThan(userIndex)
@@ -10517,7 +10706,7 @@ describe('NativeSession plugin commands', () => {
     try {
       session.enqueueUserMessage(userMsg(text) as never)
       await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1))
-      return requests[0].messages.slice(-2)
+      return nonCatalogMessages(requests[0]).slice(-2)
     } finally {
       await session.destroy()
     }

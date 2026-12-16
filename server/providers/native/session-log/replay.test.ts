@@ -76,6 +76,32 @@ describe('neutral replay', () => {
     })
   })
 
+  it('keeps a skill-catalog user message with its typed source', () => {
+    const event: NativeSessionEvent = {
+      type: 'user/message', seq: 0, time: TIME, parentToolUseId: null,
+      data: {
+        role: 'user', id: msgId('u-skill'),
+        content: [{ type: 'text', text: '<available_skills>\n- demo\n</available_skills>' }],
+        source: {
+          kind: 'skill-catalog',
+          form: 'catalog',
+          update: true,
+          incomplete: true,
+          entries: [{ name: 'demo', description: '' }],
+        },
+      },
+    }
+    const history = historyFromEvents([event])
+    expect(history).toHaveLength(1)
+    expect((history[0] as { source?: Record<string, unknown> }).source).toEqual({
+      kind: 'skill-catalog',
+      form: 'catalog',
+      update: true,
+      incomplete: true,
+      entries: [{ name: 'demo', description: '' }],
+    })
+  })
+
   it('rebuilds neutral history, keeps unsigned thinking and keeps tool results FIRST-CLASS (ungrouped)', async () => {
     const events = [
       context(0, 'ctx'), user(1, 'hi'),
