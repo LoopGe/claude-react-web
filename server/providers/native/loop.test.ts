@@ -1480,3 +1480,223 @@ describe('runTurn — permission evidence and sandbox escalation grants', () => 
     ])
   })
 })
+
+describe('runTurn — per-round hooks and overflow recovery', () => {
+  const probeTool = (): ToolDef => ({
+    name: 'Probe', description: 'd', guidance: 'g', promptOrder: 1, schema: {},
+    async run() { return { text: 'tool-out' } },
+  })
+
+  it('calls beforeRound at the top of each round after all drains and streams the mutated history', async () => {
+    const seenRequests: RequestMessage[][] = []
+    let streamCall = 0
+    const stream = async function* (req: WireStreamRequest) {
+      seenRequests.push([...req.messages])
+      const events = streamCall++ === 0
+        ? [startStop, ...toolUseBlock(0, 't1', 'Probe', '{}'), deltaStop('tool_use')]
+        : [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')]
+      for (const ev of events) yield ev
+    }
+    const history: RequestMessage[] = []
+    const events: string[] = []
+    let drainCalls = 0
+    const res = await runTurn(
+      baseDeps({
+        stream,
+        tools: [probeTool()],
+        drainSupplement: async () => {
+          events.push('drain:supplement')
+          return drainCalls++ === 0 ? [{ uuid: 'u1', text: 'steer' }] : []
+        },
+        drainInjection: async () => {
+          events.push('drain:injection')
+          return drainCalls === 1 ? [{ uuid: 'u2', text: 'notif' }] : []
+        },
+        drainInstructionContext: async () => {
+          events.push('drain:instruction')
+          return drainCalls === 1 ? [userText('instr')] : []
+        },
+        beforeRound: async ({ round }) => {
+          events.push(`before:${round}:len=${history.length}`)
+          if (round === 1) drainCalls++
+          if (round === 2) history.splice(0, history.length, userText('COMPACTED'))
+        },
+        emit: () => {},
+      }),
+      defaultFrameContext('sess-1'), history, userText('hi'), 'm1', new AbortController().signal,
+    )
+    expect(res.finalText).toBe('done')
+    expect(res.numTurns).toBe(2)
+    expect(events).toEqual([
+      'drain:supplement', 'drain:injection', 'drain:instruction', 'before:1:len=4',
+      'drain:supplement', 'drain:injection', 'drain:instruction', 'before:2:len=6',
+    ])
+    expect(seenRequests).toHaveLength(2)
+    for (const expected of ['hi', 'steer', 'notif', 'instr']) {
+      expect(JSON.stringify(seenRequests[0])).toContain(expected)
+    }
+    expect(JSON.stringify(seenRequests[1])).toContain('COMPACTED')
+    expect(JSON.stringify(seenRequests[1])).not.toContain('hi')
+  })
+
+  it('recoverRound retries the same round after a zero-yield failure without counting the failed attempt', async () => {
+    const signals: AbortSignal[] = []
+    const seenRequests: RequestMessage[][] = []
+    let calls = 0
+    const stream = async function* (req: WireStreamRequest) {
+      signals.push(req.signal)
+      seenRequests.push([...req.messages])
+      if (calls++ === 0) throw new Error('prompt is too long')
+      for (const ev of [startStop, ...textBlock(0, 'ok'), deltaStop('end_turn')]) yield ev
+    }
+    const history: RequestMessage[] = []
+    const emitted: NativeLoopFrame[] = []
+    const stats: TurnStats = { startedAt: Date.now(), rounds: 0, phase: 'streaming', usage: { inputTokens: 0, outputTokens: 0 } }
+    const recoverRound = vi.fn(async (err: unknown, info: { round: number; signal: AbortSignal }) => {
+      expect((err as Error).message).toBe('prompt is too long')
+      expect(info.round).toBe(1)
+      history.splice(0, history.length, userText('SUMMARY'))
+      return true
+    })
+    const beforeRound = vi.fn(async () => {})
+    const res = await runTurn(
+      baseDeps({
+        stream,
+        recoverRound,
+        maxOverflowRetries: 1,
+        beforeRound,
+        emit: (f) => emitted.push(f),
+        turnStats: stats,
+      }),
+      defaultFrameContext('sess-1'), history, userText('hi'), 'm1', new AbortController().signal,
+    )
+    expect(res).toMatchObject({ finalText: 'ok', numTurns: 1, isError: false })
+    expect(recoverRound).toHaveBeenCalledTimes(1)
+    expect(beforeRound).toHaveBeenCalledTimes(2)
+    expect(seenRequests).toHaveLength(2)
+    expect(JSON.stringify(seenRequests[1])).toContain('SUMMARY')
+    expect(JSON.stringify(seenRequests[1])).not.toContain('hi')
+    expect(stats.rounds).toBe(1)
+    expect(res.usage).toEqual({ inputTokens: 10, outputTokens: 5 })
+    expect(emitted.filter(isAssistant)).toHaveLength(1)
+    expect(assistantOf(emitted).message.content).toEqual([{ type: 'text', text: 'ok' }])
+  })
+
+  it('caps consecutive recoveries, and a completed round resets the counter', async () => {
+    const tool = probeTool()
+    const errors: string[] = []
+    let call = 0
+    const stream = async function* () {
+      const index = call++
+      if (index === 0) throw new Error('overflow-1')
+      if (index === 1) {
+        for (const ev of [startStop, ...toolUseBlock(0, 't1', 'Probe', '{}'), deltaStop('tool_use')]) yield ev
+        return
+      }
+      if (index === 2) throw new Error('overflow-2')
+      for (const ev of [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')]) yield ev
+    }
+    const history: RequestMessage[] = []
+    const recoverRound = vi.fn(async (err: unknown) => {
+      errors.push((err as Error).message)
+      history.splice(0, history.length, userText('SUMMARY'))
+      return true
+    })
+    const res = await runTurn(
+      baseDeps({ stream, tools: [tool], recoverRound, maxOverflowRetries: 1 }),
+      defaultFrameContext('sess-1'), history, userText('hi'), 'm1', new AbortController().signal,
+    )
+    expect(res.finalText).toBe('done')
+    expect(res.numTurns).toBe(2)
+    expect(errors).toEqual(['overflow-1', 'overflow-2'])
+    expect(recoverRound).toHaveBeenCalledTimes(2)
+
+    // Cap: no successful round between failures → the second failure surfaces.
+    let attempts = 0
+    const alwaysThrows = async function* () {
+      yield* [] as CanonicalEvent[]
+      attempts++
+      throw new Error(`overflow-${attempts}`)
+    }
+    const capRecover = vi.fn(async () => true)
+    await expect(runTurn(
+      baseDeps({ stream: alwaysThrows, recoverRound: capRecover, maxOverflowRetries: 1 }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )).rejects.toThrow('overflow-2')
+    expect(capRecover).toHaveBeenCalledTimes(1)
+    expect(attempts).toBe(2)
+  })
+
+  it('preserves the original error when recovery declines, throws, or is not allowed', async () => {
+    const failStream = async function* () {
+      yield* [] as CanonicalEvent[]
+      throw new Error('original-request-error')
+    }
+    await expect(runTurn(
+      baseDeps({ stream: failStream, recoverRound: async () => false, maxOverflowRetries: 1 }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )).rejects.toThrow('original-request-error')
+
+    const throwingRecovery = vi.fn(async () => { throw new Error('recovery boom') })
+    await expect(runTurn(
+      baseDeps({ stream: failStream, recoverRound: throwingRecovery, maxOverflowRetries: 1 }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )).rejects.toThrow('original-request-error')
+    expect(throwingRecovery).toHaveBeenCalledTimes(1)
+
+    const notCalled = vi.fn(async () => true)
+    await expect(runTurn(
+      baseDeps({ stream: failStream, recoverRound: notCalled, maxOverflowRetries: 0 }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )).rejects.toThrow('original-request-error')
+    expect(notCalled).not.toHaveBeenCalled()
+  })
+
+  it('never calls recoverRound after events were yielded or after an abort', async () => {
+    const recover = vi.fn(async () => true)
+    const yieldedThenThrow = async function* () {
+      yield startStop
+      throw new Error('late failure')
+    }
+    await expect(runTurn(
+      baseDeps({ stream: yieldedThenThrow, recoverRound: recover, maxOverflowRetries: 1 }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )).rejects.toThrow('late failure')
+    expect(recover).not.toHaveBeenCalled()
+
+    const controller = new AbortController()
+    const abortedStream = async function* () {
+      yield* [] as CanonicalEvent[]
+      controller.abort(new Error('stopped'))
+      throw new Error('aborted stream failure')
+    }
+    await expect(runTurn(
+      baseDeps({ stream: abortedStream, recoverRound: recover, maxOverflowRetries: 1 }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', controller.signal,
+    )).rejects.toThrow('aborted stream failure')
+    expect(recover).not.toHaveBeenCalled()
+  })
+
+  it('does not retry when the turn aborts while recoverRound is pending', async () => {
+    const controller = new AbortController()
+    const failed = async function* () {
+      yield* [] as CanonicalEvent[]
+      throw new Error('overflow')
+    }
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const recoverRound = vi.fn(async () => { await gate; return true })
+    const beforeRound = vi.fn(async () => {})
+    const running = runTurn(
+      baseDeps({ stream: failed, recoverRound, maxOverflowRetries: 1, beforeRound }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', controller.signal,
+    )
+    await vi.waitFor(() => expect(recoverRound).toHaveBeenCalledTimes(1))
+    const assertion = expect(running).rejects.toThrow('overflow')
+    controller.abort(new Error('stopped'))
+    release()
+    await assertion
+    expect(beforeRound).toHaveBeenCalledTimes(1)
+    expect(recoverRound).toHaveBeenCalledTimes(1)
+  })
+})

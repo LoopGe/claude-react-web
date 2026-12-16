@@ -184,6 +184,22 @@ export interface LoopDeps {
    *  in-memory for nested runs. The loop appends returned messages verbatim
    *  after workspace instructions. */
   drainSkillCatalogContext?: () => Promise<RequestMessage[]>
+  /** Called at the top of every round (after the context drains, before the
+   *  request is built). The host may compact the shared history in place; the
+   *  loop streams with whatever `history` holds when this resolves. A throw
+   *  unwinds the turn as an unrecoverable failure (unlike a stream error it is
+   *  not passed to recoverRound). Absent for nested runners (subagents /
+   *  structured runs), which keep the idle-only compaction path. */
+  beforeRound?: (info: RoundHookInfo) => Promise<void>
+  /** Context-overflow recovery seam: called when a round's stream throws
+   *  before yielding any event and the turn signal is still live. Return true
+   *  when the host compacted the history and the loop should retry the SAME
+   *  round (fresh assembler/usage, failed attempt not counted); false rethrows
+   *  the original error. Absent = no recovery. */
+  recoverRound?: (error: unknown, info: RoundHookInfo) => Promise<boolean>
+  /** Maximum consecutive recoverRound retries in one turn; a successfully
+   *  completed round resets the counter. Default 0 (no retries) when absent. */
+  maxOverflowRetries?: number
   /** A first-party Read/Write/Edit completed successfully: report its file
    *  path so nested instruction scopes are discovered on the next round. */
   onToolTouch?: (path: string) => void
@@ -197,6 +213,14 @@ export interface LoopDeps {
    *  rewake Stop hook checks it and terminates instead of re-waking forever.
    *  Absent/false = an ordinary user turn (fresh guard). */
   initialStopHookActive?: boolean
+}
+
+/** Per-round facts shared by the beforeRound / recoverRound hooks. `round` is
+ *  the 1-based number of the round about to run (the failed attempt being
+ *  retried keeps the same number). */
+export interface RoundHookInfo {
+  round: number
+  signal: AbortSignal
 }
 
 export interface TurnResult {
@@ -329,6 +353,9 @@ export async function runTurn(
   const initialMessages = Array.isArray(turnInput) ? turnInput : [turnInput]
   history.push(...initialMessages)
   deps.onInitialMessagesOwned?.()
+  // Consecutive context-overflow recoveries in this turn; reset by any
+  // successfully completed round so distinct overflow episodes each get a try.
+  let overflowRetries = 0
   for (;;) {
     // A new round is about to stream and the previous round's tools are done,
     // so stamp the phase BEFORE the supplement drain: the drain awaits the
@@ -371,6 +398,12 @@ export async function runTurn(
       const skillCatalogMessages = await deps.drainSkillCatalogContext()
       for (const message of skillCatalogMessages) history.push(message)
     }
+    // Host round hook (in-turn pressure compaction): runs after the drains so
+    // the host measures the context this request is about to send. The loop
+    // only trusts that `history` may have been replaced in place; a retry
+    // re-enters this sequence (drains return only new entries) and re-checks
+    // pressure against the compacted history.
+    await deps.beforeRound?.({ round: numTurns + 1, signal })
     let assembler = new BlockAssembler()
     let bridge = new CanonicalBridge()
     let stopReason: string | null = null
@@ -383,50 +416,74 @@ export async function runTurn(
     // the request, so both reset with the other round accumulators.
     let requestStartedAt = Date.now()
     let firstTokenAt: number | null = null
-    for await (const ev of deps.stream({
-      model, system: deps.system, tools: deps.tools, messages: history, signal,
-    })) {
-      // Mid-stream round replay: the wire layer dropped the response after
-      // yielding some events and re-issued the request, signalling rewind.
-      // Discard the aborted round's accumulators so the replayed content commits
-      // exactly once — `history` was never touched for this round (pushed only
-      // after the round completes), so the replayed request is byte-identical and
-      // no tool of the dropped round has run. Do NOT forward the marker to the
-      // client; the replayed message_start resets the growing draft.
-      if (ev.kind === 'restart') {
-        // Discard the aborted round's CONTENT, but NOT its billing fact: the
-        // upstream charged for the dropped attempt, so fold its usage into the
-        // turn total before the rewind. The committed assistant-frame keeps only
-        // the replayed round's usage (set fresh below); the turn-level
-        // accumulator is the cost-bearing one.
-        if (deps.turnStats) deps.turnStats.usage = addUsage(deps.turnStats.usage, roundUsage)
-        turnUsage = addUsage(turnUsage, roundUsage)
-        assembler = new BlockAssembler()
-        bridge = new CanonicalBridge()
-        stopReason = null
-        roundUsage = { inputTokens: 0, outputTokens: 0 }
-        requestStartedAt = Date.now()
-        firstTokenAt = null
-        continue
+    let yieldedAny = false
+    try {
+      for await (const ev of deps.stream({
+        model, system: deps.system, tools: deps.tools, messages: history, signal,
+      })) {
+        yieldedAny = true
+        // Mid-stream round replay: the wire layer dropped the response after
+        // yielding some events and re-issued the request, signalling rewind.
+        // Discard the aborted round's accumulators so the replayed content commits
+        // exactly once — `history` was never touched for this round (pushed only
+        // after the round completes), so the replayed request is byte-identical and
+        // no tool of the dropped round has run. Do NOT forward the marker to the
+        // client; the replayed message_start resets the growing draft.
+        if (ev.kind === 'restart') {
+          // Discard the aborted round's CONTENT, but NOT its billing fact: the
+          // upstream charged for the dropped attempt, so fold its usage into the
+          // turn total before the rewind. The committed assistant-frame keeps only
+          // the replayed round's usage (set fresh below); the turn-level
+          // accumulator is the cost-bearing one.
+          if (deps.turnStats) deps.turnStats.usage = addUsage(deps.turnStats.usage, roundUsage)
+          turnUsage = addUsage(turnUsage, roundUsage)
+          assembler = new BlockAssembler()
+          bridge = new CanonicalBridge()
+          stopReason = null
+          roundUsage = { inputTokens: 0, outputTokens: 0 }
+          requestStartedAt = Date.now()
+          firstTokenAt = null
+          continue
+        }
+        if (firstTokenAt === null && ev.kind === 'block_delta' && isContentDelta(ev.delta)) {
+          firstTokenAt = Date.now()
+        }
+        if ((ev.kind === 'message_start' || ev.kind === 'message_end') && ev.usage) {
+          roundUsage = mergeUsage(roundUsage, ev.usage)
+          assembler.push({ type: 'usage', usage: roundUsage })
+        }
+        if (ev.kind === 'message_end') {
+          stopReason = ev.stopReason
+          assembler.push({ type: 'finish', reason: finishReasonOf(stopReason) })
+        }
+        for (const chunk of bridge.translate(ev)) assembler.push(chunk)
+        // R2 UI passthrough: prefer the protocol-native event so the client's
+        // existing stream_event phase parser keeps working byte-identically;
+        // canonical shapes are a valid fallback for adapters without a raw
+        // payload. The core never inspects the event.
+        deps.emit({ type: 'raw-stream-event', event: ev.raw ?? ev })
       }
-      if (firstTokenAt === null && ev.kind === 'block_delta' && isContentDelta(ev.delta)) {
-        firstTokenAt = Date.now()
+    } catch (err) {
+      if (signal.aborted) throw err
+      // Only a zero-yield failure is retryable here: an attempt that already
+      // emitted content or raw events would need a restart marker to rewind.
+      if (yieldedAny || deps.recoverRound === undefined) throw err
+      if (overflowRetries >= (deps.maxOverflowRetries ?? 0)) throw err
+      let retry = false
+      try {
+        retry = await deps.recoverRound(err, { round: numTurns + 1, signal })
+      } catch {
+        // A failed recovery must preserve the original request error.
+        retry = false
       }
-      if ((ev.kind === 'message_start' || ev.kind === 'message_end') && ev.usage) {
-        roundUsage = mergeUsage(roundUsage, ev.usage)
-        assembler.push({ type: 'usage', usage: roundUsage })
-      }
-      if (ev.kind === 'message_end') {
-        stopReason = ev.stopReason
-        assembler.push({ type: 'finish', reason: finishReasonOf(stopReason) })
-      }
-      for (const chunk of bridge.translate(ev)) assembler.push(chunk)
-      // R2 UI passthrough: prefer the protocol-native event so the client's
-      // existing stream_event phase parser keeps working byte-identically;
-      // canonical shapes are a valid fallback for adapters without a raw
-      // payload. The core never inspects the event.
-      deps.emit({ type: 'raw-stream-event', event: ev.raw ?? ev })
+      // An abort that landed while recovery was awaiting still wins: never
+      // re-enter the round hooks or issue another request.
+      if (signal.aborted || !retry) throw err
+      overflowRetries++
+      continue
     }
+    // A completed round starts a fresh overflow-recovery sequence.
+    overflowRetries = 0
     numTurns++
     usage = roundUsage
     turnUsage = addUsage(turnUsage, roundUsage)
