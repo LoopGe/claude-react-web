@@ -68,7 +68,7 @@ import type {
 import type { SupplementOutcome } from './steering-format.js'
 import type { FileAttachmentRef } from '../../shared/attachments.js'
 import type { HookRunStatus } from '../../shared/hooks.js'
-import type { ImageAttachmentRef, LegacyImageBlock } from '../../shared/image-attachment.js'
+import { isImageRefBlock, type ImageAttachmentRef, type LegacyImageBlock } from '../../shared/image-attachment.js'
 import { freezeMessage, type RequestMessage, type ToolResultMessage, type UserMessage } from './native/vocabulary/message.js'
 import { brandString } from './native/vocabulary/brand.js'
 import { parseToolInput, type ContentBlock, type TokenUsage } from './native/vocabulary/types.js'
@@ -257,14 +257,13 @@ function projectUserInjection(message: UserMessage, env: NativeFrameEnvelope): A
 }
 
 function projectToolResult(message: ToolResultMessage, env: NativeFrameEnvelope): AgentMessage {
-  // The live tool-result frame is the TEXT summary the loop emits (canonical
-  // file content travels the persistence path, never the UI frame). A non-text
-  // block here is a contract violation, surfaced loudly.
+  // The live tool-result frame carries text plus store-backed image refs; file
+  // blocks and other internal blocks travel the persistence path only and stay
+  // a contract violation on the live UI channel.
   const content = message.content.map((block) => {
-    if (block.type !== 'text') {
-      throw new Error(`native host adapter: tool-result block kind "${block.type}" is not a live UI emission`)
-    }
-    return { type: 'text', text: block.text }
+    if (block.type === 'text') return { type: 'text', text: block.text }
+    if (isImageRefBlock(block)) return { type: 'image', attachment: block.attachment }
+    throw new Error(`native host adapter: tool-result block kind "${block.type}" is not a live UI emission`)
   })
   return {
     ...frameEnvelope(env, 'user'),

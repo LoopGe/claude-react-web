@@ -295,12 +295,14 @@ export class NativeMcpConnections {
   }
 
   /** Invoke a tool by its model-facing FQN. A transport throw propagates — the
-   *  loop turns it into an error tool_result. */
+   *  loop turns it into an error tool_result. Content blocks are returned in
+   *  source order so the tool adapter can ingest image blocks; `text` keeps the
+   *  capped text-only summary/fallback for callers and tests that need it. */
   async call(
     fqn: string,
     args: Record<string, unknown>,
     signal: AbortSignal,
-  ): Promise<{ text: string; isError?: boolean }> {
+  ): Promise<NativeMcpCallResult> {
     await this.queue
     const found = this.findTool(fqn)
     if (!found) throw new Error(`unknown MCP tool: ${fqn}`)
@@ -332,12 +334,13 @@ export class NativeMcpConnections {
     }
     const parts: string[] = []
     for (const block of result.content) {
-      // Text blocks are the payload; anything else (image / audio / embedded
-      // resource) is preserved verbatim so the model sees its structure.
+      // Text plus legacy non-image blocks feed the text summary; image blocks
+      // stay structured in `content` so the tool adapter ingests them instead
+      // of flattening base64 into a JSON text blob.
       if (block.type === 'text') parts.push(block.text)
-      else parts.push(JSON.stringify(block))
+      else if (block.type !== 'image') parts.push(JSON.stringify(block))
     }
-    const out: { text: string; isError?: boolean } = { text: capToolText(textOf(result, parts)) }
+    const out: NativeMcpCallResult = { content: result.content, text: capToolText(textOf(result, parts)) }
     if (result.isError === true) out.isError = true
     return out
   }
@@ -1026,6 +1029,15 @@ export class NativeMcpConnections {
     }
     return undefined
   }
+}
+
+/** Structured result of one MCP tool call. */
+export interface NativeMcpCallResult {
+  /** MCP content blocks in source order (text, image, audio, resource...). */
+  content: CallToolResult['content']
+  /** Capped text summary/fallback (text blocks, structuredContent, `(no output)`). */
+  text: string
+  isError?: boolean
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────

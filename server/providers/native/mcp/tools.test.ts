@@ -42,7 +42,8 @@ function fakeConnections(infos: NativeMcpToolInfo[]) {
     tools: () => infos,
     call: async (fqn: string, input: Record<string, unknown>, signal: AbortSignal) => {
       calls.push({ fqn, input, signal })
-      return { text: `ok:${fqn}` }
+      const text = `ok:${fqn}`
+      return { content: [{ type: 'text', text }], text }
     },
   } as unknown as NativeMcpConnections
   return { conns, calls }
@@ -79,6 +80,19 @@ describe('mcpToolDefs', () => {
     expect(mcpToolDefs(conns).map((def) => def.readOnlyHint)).toEqual([
       true, false, false, false, false,
     ])
+  })
+
+  it('throws MCP isError results before projecting any image blocks', async () => {
+    const conns = {
+      tools: () => [echoInfo],
+      call: async () => ({
+        content: [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }],
+        text: 'boom',
+        isError: true,
+      }),
+    } as unknown as NativeMcpConnections
+    const defs = mcpToolDefs(conns)
+    await expect(defs[0].run({}, { cwd: '/tmp', signal: new AbortController().signal })).rejects.toThrow('boom')
   })
 
   it('delegates run(input, ctx) to the connection with its signal', async () => {

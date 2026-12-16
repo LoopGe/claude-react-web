@@ -213,6 +213,36 @@ describe('projectNativeFrameToSdk — user tool_result reconstruction', () => {
     expect(projectNativeFrameToSdk(message, env())).toEqual(golden)
   })
 
+  it('projects durable image refs and still rejects file blocks on the live channel', () => {
+    const attachment = {
+      id: `sha256:${'ab'.repeat(32)}`,
+      mediaType: 'image/png' as const,
+      bytes: 4,
+      width: 2,
+      height: 3,
+    }
+    const message = createToolResultMessage({
+      callId: brandString<'ToolCallId'>('toolu_img'),
+      content: [
+        { type: 'text', text: 'shot' },
+        { type: 'image', attachment, offloaded: true },
+      ],
+      isError: false,
+    })
+    const projected = projectNativeFrameToSdk(message, env()) as Record<string, any>
+    expect(projected.message.content[0].content).toEqual([
+      { type: 'text', text: 'shot' },
+      { type: 'image', attachment },
+    ])
+
+    const fileMessage = createToolResultMessage({
+      callId: brandString<'ToolCallId'>('toolu_file'),
+      content: [{ type: 'file', attachment: { id: 'upload-1', name: 'private.pdf', size: 1 } }],
+      isError: false,
+    })
+    expect(() => projectNativeFrameToSdk(fileMessage, env())).toThrow(/not a live UI emission/)
+  })
+
   it('preserves the sidechain parent on a tool_result envelope', () => {
     const golden = toolResultFrame(ctx(PARENT), 'toolu_03', 'nested', false, UUID)
     const message = createToolResultMessage({

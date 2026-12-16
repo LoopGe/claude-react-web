@@ -144,6 +144,51 @@ describe('NativeMcpConnections', () => {
     await conns.closeAll()
   }, 15_000)
 
+  it('preserves image content blocks in source order instead of flattening them', async () => {
+    const conns = new NativeMcpConnections({ transportPort })
+    const server = new McpServer({ name: 'image-server', version: '1.0.0' })
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+    server.registerTool(
+      'shot',
+      { description: 'Return text plus an image.' },
+      async () => ({
+        content: [
+          { type: 'text', text: 'screenshot taken' },
+          { type: 'image', data: pngBase64, mimeType: 'image/png' },
+        ],
+      }),
+    )
+    conns.load({ img: { type: 'sdk', instance: server } })
+    await conns.whenReady()
+
+    const result = await conns.call('mcp__img__shot', {}, abortSignal())
+    expect(result.text).toBe('screenshot taken')
+    expect(result.content).toEqual([
+      { type: 'text', text: 'screenshot taken' },
+      { type: 'image', data: pngBase64, mimeType: 'image/png' },
+    ])
+
+    await conns.closeAll()
+  }, 15_000)
+
+  it('keeps legacy non-image non-text blocks in the text summary', async () => {
+    const conns = new NativeMcpConnections({ transportPort })
+    const server = new McpServer({ name: 'audio-server', version: '1.0.0' })
+    server.registerTool(
+      'sound',
+      { description: 'Return audio only.' },
+      async () => ({ content: [{ type: 'audio', data: 'AAAA', mimeType: 'audio/wav' }] }),
+    )
+    conns.load({ audio: { type: 'sdk', instance: server } })
+    await conns.whenReady()
+
+    const result = await conns.call('mcp__audio__sound', {}, abortSignal())
+    expect(result.text).toContain('"type":"audio"')
+    expect(result.content).toHaveLength(1)
+
+    await conns.closeAll()
+  }, 15_000)
+
   it('falls back to structured content when a tool returns no content blocks', async () => {
     const conns = new NativeMcpConnections({ transportPort })
     const structured = new McpServer({ name: 'structured-server', version: '1.0.0' })

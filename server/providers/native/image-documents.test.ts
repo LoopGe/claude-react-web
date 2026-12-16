@@ -138,6 +138,46 @@ describe('PreparedImageStore', () => {
     )).toThrow(/session budget exceeded/)
   })
 
+  it('holds several distinct images for one tool_use and consumes each once', () => {
+    const ledger = new PdfBudgetLedger()
+    const store = new PreparedImageStore(ledger)
+    const firstMeta = { ...meta, bytes: 10 }
+    const secondMeta = { ...meta, bytes: 20 }
+    const firstAttempt = ledger.reserveImageBudget('main', 10, digestOf('multi-1'))
+    const secondAttempt = ledger.reserveImageBudget('main', 20, digestOf('multi-2'))
+    if (!firstAttempt.ok || !secondAttempt.ok) throw new Error('expected reservations')
+    const firstAttachment = imageRefBlockOf(digestOf('multi-1'), firstMeta).attachment
+    const secondAttachment = imageRefBlockOf(digestOf('multi-2'), secondMeta).attachment
+    const first = store.reserve('multi', firstAttachment, firstAttempt.reservation)
+    const second = store.reserve('multi', secondAttachment, secondAttempt.reservation)
+    store.complete(first, { type: 'image', source: { type: 'base64', data: 'A'.repeat(16), media_type: 'image/png' } })
+    store.complete(second, { type: 'image', source: { type: 'base64', data: 'B'.repeat(28), media_type: 'image/png' } })
+    store.confirmPersisted('multi')
+    expect(store.consume('multi', firstAttachment)?.source.data).toBe('A'.repeat(16))
+    expect(store.consume('multi', secondAttachment)?.source.data).toBe('B'.repeat(28))
+    expect(store.consume('multi', firstAttachment)).toBeUndefined()
+  })
+
+  it('releases slots whose attachments are absent when confirming retained images', () => {
+    const ledger = new PdfBudgetLedger()
+    const store = new PreparedImageStore(ledger)
+    const keptMeta = { ...meta, bytes: 10 }
+    const droppedMeta = { ...meta, bytes: 20 }
+    const keptAttempt = ledger.reserveImageBudget('main', 10, digestOf('kept'))
+    const droppedAttempt = ledger.reserveImageBudget('main', 20, digestOf('dropped'))
+    if (!keptAttempt.ok || !droppedAttempt.ok) throw new Error('expected reservations')
+    const keptAttachment = imageRefBlockOf(digestOf('kept'), keptMeta).attachment
+    const droppedAttachment = imageRefBlockOf(digestOf('dropped'), droppedMeta).attachment
+    const kept = store.reserve('rewrite', keptAttachment, keptAttempt.reservation)
+    const dropped = store.reserve('rewrite', droppedAttachment, droppedAttempt.reservation)
+    store.complete(kept, { type: 'image', source: { type: 'base64', data: 'A'.repeat(16), media_type: 'image/png' } })
+    store.complete(dropped, { type: 'image', source: { type: 'base64', data: 'B'.repeat(28), media_type: 'image/png' } })
+    store.confirmPersisted('rewrite', new Set([keptAttachment.id]))
+    expect(store.consume('rewrite', droppedAttachment)).toBeUndefined()
+    // The dropped image's request-media room was returned to the ledger.
+    expect(ledger.reserveImageBudget('main', 20, digestOf('dropped')).ok).toBe(true)
+  })
+
   it('counts a single image at exactly the API per-image byte cap', () => {
     expect(IMAGE_MAX_BYTES).toBe(5 * 1024 * 1024)
   })

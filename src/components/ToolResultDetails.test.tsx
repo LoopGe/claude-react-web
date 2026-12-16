@@ -3,10 +3,11 @@
 // show up instead of a base64 JSON blob), while still joining + truncating the
 // text blocks. Runs in jsdom (src/** .tsx).
 
-import { describe, it, expect, afterEach } from 'vitest'
-import { render, cleanup, fireEvent } from '@testing-library/react'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
+import { render, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { ToolResultDetails } from './ToolCard'
 import { ImageViewerProvider } from '../hooks/useImageViewer'
+import { _clearImageContentCacheForTests } from '../hooks/useImageContent'
 
 afterEach(() => cleanup())
 
@@ -103,5 +104,81 @@ describe('ToolResultDetails images', () => {
     // …and prev navigates to the first image of the same run (grouped).
     fireEvent.click(document.body.querySelector('.lightbox-nav-prev') as HTMLButtonElement)
     expect((document.body.querySelector('img.lightbox-img') as HTMLImageElement).getAttribute('src')).toBe(`data:image/png;base64,${PNG_1PX}#a`)
+  })
+})
+
+describe('ToolResultDetails durable image refs', () => {
+  const REF = { id: `sha256:${'cd'.repeat(32)}`, mediaType: 'image/webp' as const, bytes: 4, width: 10, height: 20 }
+  const DIGEST = REF.id.slice('sha256:'.length)
+  const REF_BLOCK = { type: 'image', attachment: REF }
+  let urlCounter = 0
+
+  beforeEach(() => {
+    urlCounter = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (!url.startsWith('/api/attachments/images/')) throw new Error(`unexpected fetch: ${url}`)
+      return new Response(new Uint8Array([1, 2, 3, 4]), { headers: { 'Content-Type': 'image/webp' } }) as Response
+    }))
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: vi.fn(() => `blob:content-${++urlCounter}`), configurable: true, writable: true,
+    })
+    Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true, writable: true })
+    _clearImageContentCacheForTests()
+  })
+
+  afterEach(() => {
+    _clearImageContentCacheForTests()
+    vi.unstubAllGlobals()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    delete (URL as any).createObjectURL
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    delete (URL as any).revokeObjectURL
+  })
+
+  it('resolves a durable ref through the content route (placeholder then blob URL)', async () => {
+    const { container } = render(<ToolResultDetails content={[{ type: 'text', text: 'shot' }, REF_BLOCK]} />)
+    const placeholder = container.querySelector('.msg-image-loading') as HTMLElement
+    expect(placeholder).not.toBeNull()
+    expect(placeholder.getAttribute('role')).toBe('img')
+    await waitFor(() => {
+      const img = container.querySelector('img.msg-image') as HTMLImageElement
+      expect(img).not.toBeNull()
+      expect(img.getAttribute('src')).toBe('blob:content-1')
+    })
+    expect(fetch).toHaveBeenCalledWith(`/api/attachments/images/${DIGEST}`)
+    expect(container.querySelector('.msg-image-loading')).toBeNull()
+  })
+
+  it('shows the unavailable text when the content route refuses a ref', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('gone', { status: 404 }) as Response))
+    const { container } = render(<ToolResultDetails content={[REF_BLOCK]} />)
+    await waitFor(() => {
+      expect(container.textContent).toContain('[image: unavailable]')
+    })
+    expect(container.querySelector('img.msg-image')).toBeNull()
+  })
+
+  it('groups legacy and ref images in source order for the viewer', async () => {
+    const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+    const content = [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_1PX } },
+      REF_BLOCK,
+    ]
+    const { container } = render(
+      <ImageViewerProvider>
+        <ToolResultDetails content={content} />
+      </ImageViewerProvider>,
+    )
+    await waitFor(() => {
+      expect(container.querySelectorAll('img.msg-image')).toHaveLength(2)
+    })
+    const imgs = container.querySelectorAll('img.msg-image')
+    expect(imgs[0].getAttribute('src')).toBe(`data:image/png;base64,${PNG_1PX}`)
+    expect(imgs[1].getAttribute('src')).toBe('blob:content-1')
+    fireEvent.click(imgs[1])
+    expect((document.body.querySelector('img.lightbox-img') as HTMLImageElement).getAttribute('src')).toBe('blob:content-1')
+    fireEvent.click(document.body.querySelector('.lightbox-nav-prev') as HTMLButtonElement)
+    expect((document.body.querySelector('img.lightbox-img') as HTMLImageElement).getAttribute('src')).toBe(`data:image/png;base64,${PNG_1PX}`)
   })
 })

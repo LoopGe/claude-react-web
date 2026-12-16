@@ -1530,6 +1530,18 @@ describe('trimLargeToolResults', () => {
     expect(content[0]).toBe(img) // same reference — untouched
   })
 
+  it('keeps durable image ref blocks untouched (no base64 to cap)', () => {
+    const refBlock = {
+      type: 'image',
+      attachment: { id: `sha256:${'ef'.repeat(32)}`, mediaType: 'image/png', bytes: 4, width: 10, height: 20 },
+    }
+    const msg = userMsg([{ type: 'tool_result', tool_use_id: 'tu_refimg', content: [{ type: 'text', text: 'shot' }, refBlock] }])
+    trimLargeToolResults(msg)
+    const content = (msg as { message: { content: Array<{ content: Array<unknown> }> } })
+      .message.content[0].content
+    expect(content[1]).toBe(refBlock)
+  })
+
   it('keeps an image at exactly the 2M cap and replaces one char over', () => {
     const atLimit = 'a'.repeat(2_000_000)
     const over = 'b'.repeat(2_000_001)

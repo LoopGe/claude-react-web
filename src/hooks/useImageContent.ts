@@ -160,3 +160,55 @@ export function useImageContent(ref: ImageAttachmentRef | null): ImageContentSta
 
   return state
 }
+
+/** Resolve an ordered run of durable refs (e.g. one tool-result image run) to
+ *  renderable blob URLs. Shares the single-ref cache/inflight/subscriber
+ *  bookkeeping so mixed ref runs and single images never duplicate fetches. */
+export function useImageContents(refs: readonly ImageAttachmentRef[]): ImageContentState[] {
+  const key = refs.map((ref) => ref.id).join('|')
+  const [states, setStates] = useState<Record<string, ImageContentState>>(() => {
+    const next: Record<string, ImageContentState> = {}
+    for (const ref of refs) next[ref.id] = cachedState(ref.id)
+    return next
+  })
+  const [trackedKey, setTrackedKey] = useState(key)
+  if (trackedKey !== key) {
+    setTrackedKey(key)
+    const next: Record<string, ImageContentState> = {}
+    for (const ref of refs) next[ref.id] = cachedState(ref.id)
+    setStates(next)
+  }
+
+  useEffect(() => {
+    // No ref id (sha256:<hex>) contains the delimiter, so the serialized key
+    // is a lossless list of this effect's dependencies.
+    const ids = key === '' ? [] : [...new Set(key.split('|'))]
+    if (ids.length === 0) return
+    let active = true
+    for (const id of ids) subscribers.set(id, (subscribers.get(id) ?? 0) + 1)
+    for (const id of ids) {
+      const cached = cache.get(id)
+      if (cached !== undefined) touch(id, cached)
+      const resolved = cached !== undefined ? Promise.resolve(cached) : load(id)
+      resolved.then(
+        (entry) => {
+          if (active) setStates((prev) => ({ ...prev, [id]: { url: entry.url, failed: false } }))
+        },
+        () => {
+          if (active) setStates((prev) => ({ ...prev, [id]: { url: null, failed: true } }))
+        },
+      )
+    }
+    return () => {
+      active = false
+      for (const id of ids) {
+        const remaining = (subscribers.get(id) ?? 1) - 1
+        if (remaining <= 0) subscribers.delete(id)
+        else subscribers.set(id, remaining)
+      }
+      evict()
+    }
+  }, [key])
+
+  return refs.map((ref) => states[ref.id] ?? LOADING)
+}

@@ -4,7 +4,7 @@
 // host paths. Keep these shapes in sync with `shared/app-plugins/*` and
 // `server/app-plugins/runtime-v2/types.ts`.
 
-export const PLUGIN_API_VERSION = '2.3.0'
+export const PLUGIN_API_VERSION = '2.4.0'
 export const MANIFEST_VERSION = 2
 export const MANIFEST_FILE = 'crw-plugin.json'
 
@@ -274,8 +274,28 @@ export interface ToolAnnotations {
   openWorldHint?: boolean
 }
 
+/** Text content block in a tool result. */
+export interface CallToolTextContent {
+  type: 'text'
+  text: string
+}
+
+/** Image content block in a tool result (standard MCP image content). The host
+ *  validates the bytes (JPEG, PNG, GIF or WebP; at most 5 MiB and 8000 px per
+ *  side) and stores them as a durable reference; an invalid or oversized image
+ *  fails the tool call with an actionable error. */
+export interface CallToolImageContent {
+  type: 'image'
+  /** Base64-encoded image bytes. */
+  data: string
+  /** Declared MIME type of the image, e.g. `image/png`. */
+  mimeType: string
+}
+
+export type CallToolContent = CallToolTextContent | CallToolImageContent
+
 export interface CallToolResult {
-  content: Array<{ type: 'text'; text: string }>
+  content: CallToolContent[]
   isError?: boolean
 }
 

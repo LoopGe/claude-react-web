@@ -21,12 +21,18 @@ import type { NativeSandboxExecution } from './sandbox-types.js'
  *  the NEUTRAL request; the harness projects the messages to their wire shape
  *  (exactly what the real adapter does) so request assertions stay SDK-shaped
  *  even though the loop's history and emission are neutral. */
+const wireImagePort = {
+  publishImage: async () => ({ digest: 'd'.repeat(64), bytes: 4 }),
+  readImage: async (attachment: { mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' }) =>
+    ({ mediaType: attachment.mediaType, base64: 'AAAA' }),
+}
+
 function scriptedStreamer(scripts: CanonicalEvent[][]) {
   let call = 0
   return {
     calls: [] as unknown[],
     async *stream(req: WireStreamRequest) {
-      this.calls.push(structuredClone(await projectNativeHistoryToWire(req.messages, {}, req.signal)))
+      this.calls.push(structuredClone(await projectNativeHistoryToWire(req.messages, { imagePort: wireImagePort }, req.signal)))
       for (const ev of scripts[call++] ?? []) yield ev
     },
   }
@@ -861,6 +867,42 @@ describe('runTurn — neutral emission + neutral history', () => {
     // The neutral history keeps the structured file in the first-class tool message.
     const historyTool = history.find((m) => m.role === 'tool') as ToolResultMessage
     expect(JSON.stringify(historyTool.content)).toContain('"type":"file"')
+  })
+
+  it('carries durable image refs in the live tool result frame', async () => {
+    const attachment = { id: `sha256:${'cd'.repeat(32)}`, mediaType: 'image/png' as const, bytes: 4, width: 2, height: 3 }
+    const tool: ToolDef = {
+      name: 'Read', description: 'd', guidance: 'g', promptOrder: 1, schema: {},
+      async run() {
+        return {
+          text: 'Image: shot.png',
+          content: [
+            { type: 'text', text: 'Image: shot.png' },
+            { type: 'image', attachment, offloaded: true },
+          ],
+        }
+      },
+    }
+    const s = scriptedStreamer([
+      [startStop, ...toolUseBlock(0, 't1', 'Read', '{}'), deltaStop('tool_use')],
+      [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')],
+    ])
+    const emitted: NativeLoopFrame[] = []
+    const persisted: Array<{ uuid: string; message: ToolResultMessage }> = []
+    const history: RequestMessage[] = []
+    await runTurn(
+      baseDeps({ stream: s.stream.bind(s), tools: [tool], emit: (frame) => emitted.push(frame), persistToolResult: (record) => persisted.push(record) }),
+      defaultFrameContext('sess-1'), history, userText('hi'), 'm1', new AbortController().signal,
+    )
+    const liveFrame = toolResultsOf(emitted)[0]
+    expect(liveFrame.content).toEqual([
+      { type: 'text', text: 'Image: shot.png' },
+      { type: 'image', attachment, offloaded: true },
+    ])
+    expect(persisted[0].message.content).toEqual(liveFrame.content)
+    // The next round's wire projection resolves the ref to a base64 image block.
+    expect(JSON.stringify(s.calls[1])).toContain('"type":"image"')
+    expect(JSON.stringify(s.calls[1])).toContain('"data":"AAAA"')
   })
 })
 

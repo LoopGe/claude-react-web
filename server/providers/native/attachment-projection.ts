@@ -27,8 +27,8 @@ export interface NativeProjectionOptions {
   /** Verified image bytes over the content-addressed store. Required only by
    * histories that carry an image occurrence. */
   imagePort?: NativeImagePort
-  /** The immediate-projection handoff for one just-read image; same one-shot
-   * contract as preparedPdfs. */
+  /** The immediate-projection handoff for images read by the preceding tool
+   *  call (one slot per attachment); same contract as preparedPdfs. */
   preparedImages?: PreparedImageStore
 }
 

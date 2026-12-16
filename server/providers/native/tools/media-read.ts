@@ -25,9 +25,10 @@ import {
   pdfDocumentBlockOf,
   safePdfReadReason,
   type PdfBudgetLedger,
+  type PdfBudgetReservation,
   type PreparedPdfStore,
 } from '../pdf-documents.js'
-import type { NativeAttachmentPort, NativeImagePort } from '../ports.js'
+import type { ImageMeta, NativeAttachmentPort, NativeImagePort } from '../ports.js'
 import { ToolInputError, type ToolContext, type ToolOutcome } from './types.js'
 
 export interface NativeMediaReadDeps {
@@ -57,14 +58,30 @@ export function safeMediaReadReason(err: unknown): string | undefined {
   return undefined
 }
 
-/** A new occurrence of image bytes: validate against the API caps, publish it
- *  to the content-addressed store, claim request-media room, and hand back the
- *  neutral ref block that the next projection consumes. */
-export async function imageOutcomeFromBytes(
+/** One image occurrence ready for the next projection. */
+export interface IngestedImage {
+  readonly ref: ReturnType<typeof imageRefBlockOf>
+  readonly meta: ImageMeta
+  readonly bytes: number
+  /** Present when no prepared slot owns the reservation (no tool_use id or no
+   *  prepared store); a caller that aborts must release it. */
+  readonly budget?: PdfBudgetReservation
+}
+
+export type IngestImageOutcome =
+  | { readonly kind: 'ready'; readonly image: IngestedImage }
+  | { readonly kind: 'duplicate'; readonly meta: ImageMeta }
+
+/** Validate one image occurrence, publish it to the content-addressed store,
+ *  claim request-media room and (when a tool_use id and prepared store exist)
+ *  prepare the immediate-projection handoff. Shared by Read/AttachmentRead and
+ *  the MCP tool-result projector so every image entry point enforces the same
+ *  caps, dedupe and budget rules. */
+export async function ingestImageBytes(
   deps: NativeMediaReadDeps,
   ctx: ToolContext,
   input: { bytes: Buffer; name: string },
-): Promise<ToolOutcome> {
+): Promise<IngestImageOutcome> {
   const imagePort = deps.imagePort
   const ledger = deps.pdfBudgets
   if (!imagePort || !ledger) {
@@ -78,33 +95,17 @@ export async function imageOutcomeFromBytes(
   const attachment = imageRefBlockOf(published.digest, { ...meta, bytes: published.bytes }).attachment
   const attempt = ledger.reserveImageBudget(historyKeyOf(ctx), published.bytes, published.digest)
   if (!attempt.ok) {
-    if (attempt.reason === 'duplicate') {
-      return {
-        text: `Image ${input.name} is already included in the conversation above (${meta.width}x${meta.height} ${meta.mediaType}); refer to it there instead of re-reading it.`,
-      }
-    }
+    if (attempt.reason === 'duplicate') return { kind: 'duplicate', meta }
     throw new ToolInputError(
       `the request media budget of ${PDF_MAX_BASE64_CHARS.toLocaleString('en-US')} base64 characters is exhausted; images and PDF documents share it, so start a new session or remove earlier media`,
     )
   }
-  const text = [
-    `Image: ${input.name}`,
-    `Media type: ${meta.mediaType}`,
-    `Dimensions: ${meta.width}x${meta.height}`,
-    `Size: ${formatBytes(published.bytes)}`,
-  ].join('\n')
-
+  const ref = imageRefBlockOf(published.digest, { ...meta, bytes: published.bytes })
   const toolUseId = ctx.toolUseId
   if (!toolUseId || !deps.preparedImages) {
     // No tool id (or no prepared store): the projection re-verifies from the
     // store on this and every later round. Correct, only bytes are re-read.
-    return {
-      text,
-      content: [
-        { type: 'text', text },
-        imageRefBlockOf(published.digest, { ...meta, bytes: published.bytes }),
-      ],
-    }
+    return { kind: 'ready', image: { ref, meta, bytes: published.bytes, budget: attempt.reservation } }
   }
   let prepared: ReturnType<PreparedImageStore['reserve']>
   try {
@@ -115,16 +116,45 @@ export async function imageOutcomeFromBytes(
   }
   try {
     deps.preparedImages.complete(prepared, imageModelBlockOf(meta.mediaType, input.bytes.toString('base64')))
-    return {
-      text,
-      content: [
-        { type: 'text', text },
-        imageRefBlockOf(published.digest, { ...meta, bytes: published.bytes }),
-      ],
-    }
   } catch (err) {
+    // One tool call may prepare several images; a failure aborts the whole
+    // call, so release every slot this tool_use owns.
+    ledger.release(attempt.reservation)
     deps.preparedImages.release(toolUseId)
     throw err
+  }
+  return { kind: 'ready', image: { ref, meta, bytes: published.bytes } }
+}
+
+/** Human-readable image metadata line shared by media outcomes and MCP results. */
+export function imageSummaryText(name: string, meta: ImageMeta, bytes: number): string {
+  return [
+    `Image: ${name}`,
+    `Media type: ${meta.mediaType}`,
+    `Dimensions: ${meta.width}x${meta.height}`,
+    `Size: ${formatBytes(bytes)}`,
+  ].join('\n')
+}
+
+/** A new occurrence of image bytes: validate against the API caps, publish it
+ *  to the content-addressed store, claim request-media room, and hand back the
+ *  neutral ref block that the next projection consumes. */
+export async function imageOutcomeFromBytes(
+  deps: NativeMediaReadDeps,
+  ctx: ToolContext,
+  input: { bytes: Buffer; name: string },
+): Promise<ToolOutcome> {
+  const ingested = await ingestImageBytes(deps, ctx, input)
+  if (ingested.kind === 'duplicate') {
+    const { meta } = ingested
+    return {
+      text: `Image ${input.name} is already included in the conversation above (${meta.width}x${meta.height} ${meta.mediaType}); refer to it there instead of re-reading it.`,
+    }
+  }
+  const text = imageSummaryText(input.name, ingested.image.meta, ingested.image.bytes)
+  return {
+    text,
+    content: [{ type: 'text', text }, ingested.image.ref],
   }
 }
 

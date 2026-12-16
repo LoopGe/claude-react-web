@@ -30,8 +30,9 @@ import { useCopy } from '../hooks/useCopy'
 import type { ToolResultEntry, ToolStatus } from '../session-store/types'
 import type { Block } from '../types'
 import { truncate, stripAnsi } from '../utils/text'
-import { toolResultBodyParts } from '../../shared/tool-result-text'
+import { toolResultBodyParts, type ToolResultImage } from '../../shared/tool-result-text'
 import { countMatches } from '../../shared/search/match'
+import { useImageContents } from '../hooks/useImageContent'
 import { MsgImage } from './MsgImage'
 import { AnsiText } from './AnsiText'
 import { PreviewOpenButton } from './tool-views/shared'
@@ -286,19 +287,52 @@ export const ToolResultDetails = memo(function ToolResultDetails({
           }
           // The WHOLE image run is one navigable viewer group, shared by every
           // MsgImage in the row (click image N → viewer opens at N with ←/→).
-          const group = part.srcs.map((src) => ({ src }))
-          return (
-            <div key={`imgs-${i}`} className="tool-result-images">
-              {part.srcs.map((src, j) => (
-                <MsgImage key={j} src={src} alt={t('tool.resultImageAlt')} decoding="async" group={group} index={j} />
-              ))}
-            </div>
-          )
+          return <ToolResultImageRun key={`imgs-${i}`} images={part.images} alt={t('tool.resultImageAlt')} />
         })}
       </div>
     </AnimatedDetails>
   )
 })
+
+/** One tool-result image run: legacy data URLs render synchronously, durable
+ *  refs resolve through the content route, and every ready image shares one
+ *  Lightbox group in source order. */
+function ToolResultImageRun({ images, alt }: { images: readonly ToolResultImage[]; alt: string }) {
+  const t = useT('transcript')
+  const refs = images.flatMap((image) => (image.kind === 'ref' ? [image.ref] : []))
+  const resolved = useImageContents(refs)
+  let refCursor = 0
+  const entries = images.map((image) => {
+    if (image.kind === 'src') return { kind: 'src' as const, src: image.src }
+    const state = resolved[refCursor++]
+    return { kind: 'ref' as const, ref: image.ref, ...state }
+  })
+  const readySrcs = entries.flatMap((entry) => entry.kind === 'src' ? [entry.src] : entry.url !== null ? [entry.url] : [])
+  const group = readySrcs.map((src) => ({ src }))
+  let imageIndex = 0
+  return (
+    <div className="tool-result-images">
+      {entries.map((entry, i) => {
+        if (entry.kind === 'src') {
+          return <MsgImage key={i} src={entry.src} alt={alt} decoding="async" group={group} index={imageIndex++} />
+        }
+        if (entry.failed) return <div key={i} className="tool-input">{t('msg.imageUnavailable')}</div>
+        if (entry.url === null) {
+          return (
+            <div
+              key={i}
+              className="msg-image-loading"
+              role="img"
+              aria-label={t('msg.imageLoading')}
+              style={{ aspectRatio: `${entry.ref.width} / ${entry.ref.height}`, width: `min(100%, 600px, ${entry.ref.width}px)` }}
+            />
+          )
+        }
+        return <MsgImage key={i} src={entry.url} alt={alt} decoding="async" group={group} index={imageIndex++} />
+      })}
+    </div>
+  )
+}
 
 /** One-line preview for the collapsed <summary>.
  *  Keeps the transcript scannable when many tool results are present. */

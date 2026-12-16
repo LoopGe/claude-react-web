@@ -39,6 +39,7 @@ import {
 } from '../../../shared/sandbox-escalation.js'
 import type { TaskOutputStore } from '../../task-output-store.js'
 import { resolveModelCapabilities, type ModelCapabilities } from '../../../shared/model-capability.js'
+import { isImageRefBlock } from '../../../shared/image-attachment.js'
 import { AUTOCOMPACT_MAX_OUTPUT_FLOOR } from '../../../shared/auto-compact.js'
 import { DEFAULT_OUTPUT_CAP, resolveOutputCap, type OutputCapResolution } from '../../../shared/model-output.js'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -2725,8 +2726,8 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
    *  writes NEUTRAL — the session-log writer owns the neutral→legacy version
    *  compat for a not-yet-migrated v1/v2 log (T12 migrates eager-at-open). Raw
    *  passthrough frames only arm the round's first-chunk time; canonical tool
-   *  results use `persistToolResult` below (their structured content is not on
-   *  the deliberately text-only UI frame). */
+   *  results use `persistToolResult` below (their structured content travels
+   *  persistence; the live UI frame carries only text plus image refs). */
   private persistFrame(frame: NativeLoopFrame, parentToolUseId: string | null): void {
     if (!('type' in frame)) return
     if (frame.type === 'raw-stream-event') {
@@ -2782,8 +2783,9 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
   private persistToolResult(record: PersistedToolResult, parentToolUseId: string | null): void {
     // Write the neutral first-class `tool/result` event. The durable identity is
     // record.uuid (shared with the live UI frame), so re-key the loop's history
-    // message onto it; the full canonical content (text + structured files) is
-    // persisted while the live UI frame stays text-only.
+    // message onto it; the full canonical content (text, image refs, structured
+    // files) is persisted while the live UI frame carries only text plus image
+    // refs (no internal file blocks).
     const message = freezeMessage({ ...record.message, id: brandString<'MessageId'>(record.uuid) })
     this.log.append({
       type: 'tool/result',
@@ -2792,7 +2794,11 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       data: { message },
     })
     this.preparedPdfs.confirmPersisted(message.toolCallId)
-    this.preparedImages.confirmPersisted(message.toolCallId)
+    const retainedImages = new Set<string>()
+    for (const block of message.content) {
+      if (isImageRefBlock(block)) retainedImages.add(block.attachment.id)
+    }
+    this.preparedImages.confirmPersisted(message.toolCallId, retainedImages)
     this.syncAttachmentReferences()
     flushInBackground(this.log, this.opts.id, 'tool result')
   }
@@ -3066,7 +3072,11 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     const mcpToolServers = new Map<string, { name: string; source: 'sdk' | 'dynamic' }>()
     if (this.mcp) {
       const infos = this.mcp.tools()
-      tools.push(...mcpToolDefs(this.mcp))
+      tools.push(...mcpToolDefs(this.mcp, {
+        imagePort: this.opts.ports.image,
+        pdfBudgets: this.pdfBudgets,
+        preparedImages: this.preparedImages,
+      }))
       const sdkServers = new Set(
         this.mcp.statuses().filter((status) => status.source === 'sdk').map((status) => status.name),
       )

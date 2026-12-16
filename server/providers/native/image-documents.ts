@@ -139,10 +139,15 @@ export class PreparedImageReservation {
   constructor(/** @internal */ readonly _slot: PreparedImageSlot) {}
 }
 
+function imageSlotKey(toolUseId: string, attachmentId: string): string {
+  return JSON.stringify([toolUseId, attachmentId])
+}
+
 /** Session-wide backpressure for verified image bytes held between a read and
  *  the immediately following projection. Mirrors PreparedPdfStore: the caller
  *  reserves, completes with the API block, confirms at persistence, and the
- *  projection consumes exactly once. */
+ *  projection consumes exactly once. One tool call may carry multiple images;
+ *  each (toolUseId, attachment.id) pair owns its own slot. */
 export class PreparedImageStore {
   private readonly slots = new Map<string, PreparedImageSlot>()
   private rawBytes = 0
@@ -156,7 +161,9 @@ export class PreparedImageStore {
     budget: PdfBudgetReservation,
   ): PreparedImageReservation {
     if (!toolUseId) throw new Error('PreparedImage requires a tool_use id')
-    if (this.slots.has(toolUseId)) throw new Error(`PreparedImage already exists for tool_use: ${toolUseId}`)
+    if (this.slots.has(imageSlotKey(toolUseId, attachment.id))) {
+      throw new Error(`PreparedImage already exists for tool_use: ${toolUseId}`)
+    }
     const encodedChars = imageBase64Length(attachment.bytes)
     if (this.rawBytes + attachment.bytes > PREPARED_IMAGE_MAX_BYTES) {
       throw new Error('PreparedImage session budget exceeded: 20 MiB raw bytes')
@@ -168,7 +175,7 @@ export class PreparedImageStore {
       base64Chars: encodedChars,
       persisted: false,
     }
-    this.slots.set(toolUseId, slot)
+    this.slots.set(imageSlotKey(toolUseId, attachment.id), slot)
     this.rawBytes += attachment.bytes
     this.base64Chars += encodedChars
     return new PreparedImageReservation(slot)
@@ -176,7 +183,9 @@ export class PreparedImageStore {
 
   complete(reservation: PreparedImageReservation, block: ReturnType<typeof imageModelBlockOf>): void {
     const slot = reservation._slot
-    if (this.slots.get(slot.toolUseId) !== slot) throw new Error('PreparedImage reservation is no longer active')
+    if (this.slots.get(imageSlotKey(slot.toolUseId, slot.attachment.id)) !== slot) {
+      throw new Error('PreparedImage reservation is no longer active')
+    }
     if (slot.block) throw new Error(`PreparedImage is already complete for tool_use: ${slot.toolUseId}`)
     if (block.source.data.length !== slot.base64Chars) {
       throw new Error(`PreparedImage base64 length mismatch for tool_use: ${slot.toolUseId}`)
@@ -184,18 +193,30 @@ export class PreparedImageStore {
     slot.block = block
   }
 
-  confirmPersisted(toolUseId: string): void {
-    const slot = this.slots.get(toolUseId)
-    if (!slot || slot.persisted) return
-    this.ledger.confirm(slot.budget)
-    slot.persisted = true
+  /**
+   * Confirm the images persisted by one tool call. When `retained` is given,
+   * slots for attachments no longer in the persisted result are released
+   * instead (a PostToolUse rewrite may drop image blocks).
+   */
+  confirmPersisted(toolUseId: string, retained?: ReadonlySet<string>): void {
+    for (const slot of [...this.slots.values()]) {
+      if (slot.toolUseId !== toolUseId) continue
+      if (retained !== undefined && !retained.has(slot.attachment.id)) {
+        if (!slot.persisted) this.ledger.release(slot.budget)
+        this.remove(slot)
+        continue
+      }
+      if (slot.persisted) continue
+      this.ledger.confirm(slot.budget)
+      slot.persisted = true
+    }
   }
 
   consume(toolUseId: string, attachment: ImageAttachmentRef): ReturnType<typeof imageModelBlockOf> | undefined {
-    const slot = this.slots.get(toolUseId)
+    const slot = this.slots.get(imageSlotKey(toolUseId, attachment.id))
     if (!slot) return undefined
     if (!slot.persisted || !slot.block) throw new Error(`PreparedImage is not ready for tool_use: ${toolUseId}`)
-    if (slot.attachment.id !== attachment.id || slot.attachment.bytes !== attachment.bytes) {
+    if (slot.attachment.bytes !== attachment.bytes) {
       throw new Error(`PreparedImage attachment mismatch for tool_use: ${toolUseId}`)
     }
     const block = slot.block
@@ -204,10 +225,11 @@ export class PreparedImageStore {
   }
 
   release(toolUseId: string): void {
-    const slot = this.slots.get(toolUseId)
-    if (!slot) return
-    if (!slot.persisted) this.ledger.release(slot.budget)
-    this.remove(slot)
+    for (const slot of [...this.slots.values()]) {
+      if (slot.toolUseId !== toolUseId) continue
+      if (!slot.persisted) this.ledger.release(slot.budget)
+      this.remove(slot)
+    }
   }
 
   clearHistory(historyKey: string): void {
@@ -217,7 +239,7 @@ export class PreparedImageStore {
   }
 
   private remove(slot: PreparedImageSlot): void {
-    this.slots.delete(slot.toolUseId)
+    this.slots.delete(imageSlotKey(slot.toolUseId, slot.attachment.id))
     this.rawBytes -= slot.attachment.bytes
     this.base64Chars -= slot.base64Chars
   }

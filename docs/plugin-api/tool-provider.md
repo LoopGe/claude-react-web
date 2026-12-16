@@ -84,6 +84,38 @@ Return `ok(value)` / `json(value)` / `fail(message)` from the SDK (or an MCP
 `CallToolResult` directly). Handler exceptions are caught by the registry and
 converted to `{ isError: true }`; they never crash the session.
 
+### Image results (plugin API 2.4+)
+
+A result's `content` array accepts standard MCP image blocks alongside text
+blocks, in any interleaved order:
+
+```ts
+handler: async (_args, ctx) => {
+  const png = await capturePng(ctx) // Buffer
+  return {
+    content: [
+      { type: 'text', text: 'Captured the main window.' },
+      { type: 'image', data: png.toString('base64'), mimeType: 'image/png' },
+    ],
+  }
+}
+```
+
+- The host validates the bytes (JPEG, PNG, GIF or WebP; at most 5 MiB and
+  8000 px per side), stores them in the content-addressed image store, and
+  saves a durable reference in the session log — never the base64 payload.
+- The model receives real image blocks on the following request, and the tool
+  card renders the image (with a viewer) both live and on history replay.
+- Limits per tool result: at most 8 image blocks and 20 MiB decoded total.
+  An invalid, corrupt or oversized image fails the whole tool call with an
+  actionable error and releases any images already ingested for that call.
+- A repeated image (same bytes already in the conversation) is replaced with a
+  short text note instead of being re-sent.
+- `isError: true` results keep the text-only error path; images on an error
+  result are not ingested.
+- The host does not resize images: downscale or re-encode in the plugin before
+  returning anything over the limits.
+
 ## Diagnostics
 
 `GET /api/tool-servers` returns every registered server with:

@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
 import {
   useImageContent,
+  useImageContents,
   _setImageContentCapsForTests,
   _clearImageContentCacheForTests,
 } from './useImageContent'
@@ -239,5 +240,46 @@ describe('useImageContent', () => {
       await flushMicrotasks()
     })
     expect(result.current).toEqual({ url: 'blob:content-1', failed: false })
+  })
+})
+
+describe('useImageContents', () => {
+  it('resolves an ordered run of refs in source order', async () => {
+    const fetchMock = stubFetch()
+    const { result } = renderHook(() => useImageContents([REF_B, REF_A]))
+    expect(result.current).toEqual([
+      { url: null, failed: false },
+      { url: null, failed: false },
+    ])
+    await waitFor(() => {
+      expect(result.current.map((state) => state.url)).toEqual(['blob:content-1', 'blob:content-2'])
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(String(fetchMock.mock.calls[0][0])).toBe(`/api/attachments/images/${digestOf(REF_B)}`)
+    expect(String(fetchMock.mock.calls[1][0])).toBe(`/api/attachments/images/${digestOf(REF_A)}`)
+  })
+
+  it('shares cached fetches with useImageContent and dedupes repeated refs', async () => {
+    const fetchMock = stubFetch()
+    const first = renderHook(() => useImageContent(REF_A))
+    await waitFor(() => expect(first.result.current.url).toBe('blob:content-1'))
+    const run = renderHook(() => useImageContents([REF_A, REF_A]))
+    // Both entries reuse the cached URL synchronously; no extra fetch.
+    expect(run.result.current.map((state) => state.url)).toEqual(['blob:content-1', 'blob:content-1'])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('surfaces a per-ref failure without dropping the sibling image', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith(digestOf(REF_B))) return new Response('gone', { status: 404 }) as Response
+      return new Response(new Uint8Array([1, 2, 3, 4])) as Response
+    }))
+    const { result } = renderHook(() => useImageContents([REF_A, REF_B]))
+    await waitFor(() => {
+      expect(result.current[0].url).toBe('blob:content-1')
+      expect(result.current[1].failed).toBe(true)
+    })
+    expect(result.current[1].url).toBeNull()
   })
 })

@@ -111,6 +111,23 @@ function elicitingServer(name = 'asker'): McpServer {
   return server
 }
 
+/** A real in-process MCP server whose shot tool returns text + a real 1x1 PNG. */
+const SHOT_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+function imageServer(name = 'image-server'): McpServer {
+  const server = new McpServer({ name, version: '1.0.0' })
+  server.registerTool(
+    'shot',
+    { description: 'Return a screenshot image.' },
+    async () => ({
+      content: [
+        { type: 'text', text: 'shot ok' },
+        { type: 'image', data: SHOT_PNG_BASE64, mimeType: 'image/png' },
+      ],
+    }),
+  )
+  return server
+}
+
 /** A real in-process MCP server with one required-argument prompt. */
 function promptServer(name = 'prompter'): McpServer {
   const server = new McpServer(
@@ -781,6 +798,36 @@ describe('native MCP resource tools end to end', () => {
     // `/context` prices the section as its own row (CLI's category name).
     const usage = (await fx.sm.contextUsage(id)) as { categories?: Array<{ name: string }> }
     expect(usage.categories?.some((category) => category.name === 'MCP server instructions')).toBe(true)
+  })
+})
+
+// ── MCP image results end to end ──────────────────────────────────────────
+describe('native MCP image results end to end', () => {
+  it('delivers an in-process MCP image block to the next model request as a wire image', async () => {
+    const { cwd, stateDir } = await makeEnv()
+    const fx = await makeFixture(stateDir)
+    fx.scripts.push(
+      toolUseTurn('shot1', 'mcp__img__shot'),
+      textTurn('described'),
+    )
+    const id = await createSession(fx, cwd, {
+      mcpServers: { img: { type: 'sdk', instance: imageServer() } },
+      canUseTool: allowingCanUseTool([]),
+    })
+    const { frames, unsubscribe } = collectFrames(fx.sm, id)
+    await sendAndWait(fx, id, frames, 'take a shot', 1)
+    unsubscribe()
+
+    expect(fx.requests).toHaveLength(2)
+    const toolResult = fx.requests[1].messages
+      .flatMap((message) => (Array.isArray(message.content) ? message.content as Array<Record<string, unknown>> : []))
+      .find((block) => block.type === 'tool_result') as { content: unknown[]; is_error: boolean } | undefined
+    expect(toolResult).toBeDefined()
+    expect(toolResult?.is_error).toBe(false)
+    expect(toolResult?.content).toEqual([
+      { type: 'text', text: 'shot ok' },
+      { type: 'image', source: { type: 'base64', data: SHOT_PNG_BASE64, media_type: 'image/png' } },
+    ])
   })
 })
 

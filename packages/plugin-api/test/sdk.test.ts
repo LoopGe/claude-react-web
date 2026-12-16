@@ -6,6 +6,7 @@ import {
   defineToolServer,
   fail,
   ok,
+  type CallToolResult,
   PLUGIN_API_VERSION,
   z,
 } from '../src/index.js'
@@ -23,7 +24,7 @@ describe('plugin SDK v2', () => {
       contributes: {},
     })
     expect(manifest.id).toBe('com.example.hello')
-    expect(PLUGIN_API_VERSION).toBe('2.3.0')
+    expect(PLUGIN_API_VERSION).toBe('2.4.0')
   })
 
   it('rejects a v1 manifest and a manifest without a runtime entry', () => {
@@ -59,9 +60,21 @@ describe('plugin SDK v2', () => {
     expect(() => defineToolServer({ tools: [ping, ping] })).toThrow(/duplicate/)
   })
 
+  it('accepts text and image content blocks', () => {
+    const result: CallToolResult = {
+      content: [
+        { type: 'text', text: 'screenshot' },
+        { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' },
+      ],
+    }
+    expect(result.content).toHaveLength(2)
+    expect(result.content[1]).toEqual({ type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' })
+  })
+
   it('builds MCP results without importing the MCP SDK', () => {
     expect(ok('hello').content[0]).toEqual({ type: 'text', text: 'hello' })
-    expect(ok({ a: 1 }).content[0]!.text).toBe('{\n  "a": 1\n}')
+    const json = ok({ a: 1 }).content[0]
+    expect(json?.type === 'text' ? json.text : null).toBe('{\n  "a": 1\n}')
     expect(fail('boom').isError).toBe(true)
   })
 })

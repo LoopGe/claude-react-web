@@ -5,6 +5,8 @@ import { formatJson } from './format.js'
 
 const PNG = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }
 const pngUrl = 'data:image/png;base64,AAAA'
+const REF = { id: `sha256:${'a'.repeat(64)}`, mediaType: 'image/png' as const, bytes: 4, width: 10, height: 20 }
+const REF_BLOCK = { type: 'image', attachment: REF }
 const fileBlock = {
   type: 'file',
   attachment: { id: 'internal', name: 'private.pdf', size: 99, digest: 'b'.repeat(64) },
@@ -59,7 +61,7 @@ describe('toolResultBodyParts — interleaved text + image', () => {
     const content = [{ type: 'text', text: 'before' }, PNG, { type: 'text', text: 'after' }]
     const parts: ToolResultPart[] = [
       { kind: 'text', text: 'before' },
-      { kind: 'images', srcs: [pngUrl] },
+      { kind: 'images', images: [{ kind: 'src', src: pngUrl }] },
       { kind: 'text', text: 'after' },
     ]
     expect(toolResultBodyParts(content)).toEqual(parts)
@@ -70,13 +72,33 @@ describe('toolResultBodyParts — interleaved text + image', () => {
     const second = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'BBBB' } }
     const content = [PNG, second]
     expect(toolResultBodyParts(content)).toEqual([
-      { kind: 'images', srcs: [pngUrl, 'data:image/png;base64,BBBB'] },
+      { kind: 'images', images: [{ kind: 'src', src: pngUrl }, { kind: 'src', src: 'data:image/png;base64,BBBB' }] },
     ])
     expect(toolResultTextRuns(content)).toEqual([])
   })
 
   it('renders an image-only result as just an images part (no text run)', () => {
     expect(toolResultTextRuns([PNG])).toEqual([])
+  })
+
+  it('recognizes durable image refs and groups them with legacy blocks in order', () => {
+    const content = [
+      { type: 'text', text: 'shot' },
+      REF_BLOCK,
+      PNG,
+      { type: 'text', text: 'after' },
+    ]
+    expect(toolResultBodyParts(content)).toEqual([
+      { kind: 'text', text: 'shot' },
+      { kind: 'images', images: [{ kind: 'ref', ref: REF }, { kind: 'src', src: pngUrl }] },
+      { kind: 'text', text: 'after' },
+    ])
+    expect(toolResultTextRuns(content)).toEqual(['shot', 'after'])
+  })
+
+  it('treats a malformed image attachment as the generic text fallback', () => {
+    const invalid = { type: 'image', attachment: { id: 'not-a-ref' } }
+    expect(toolResultBodyParts([invalid])).toEqual([{ kind: 'text', text: formatJson(invalid) }])
   })
 })
 

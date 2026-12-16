@@ -35,6 +35,11 @@ export default definePlugin({
 esbuild src/service.ts --bundle --format=esm --platform=node --outfile=dist/service.mjs
 ```
 
+Tool results may also carry standard MCP image blocks
+(`{ type: 'image', data: base64, mimeType }`) next to text blocks; the host
+validates them, stores durable references, and delivers real images to the
+model and the transcript UI. See [`docs/plugin-api/tool-provider.md`](../../docs/plugin-api/tool-provider.md#image-results-plugin-api-24).
+
 ## Manifest (v2)
 
 ```json

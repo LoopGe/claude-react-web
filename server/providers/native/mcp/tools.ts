@@ -12,6 +12,7 @@
 // builtins). MCP guidance lives in the tool definition (`description`).
 
 import type { NativeMcpConnections } from './connections.js'
+import { projectMcpToolResult, type McpResultMediaDeps } from './result.js'
 import type { ToolDef } from '../tools/types.js'
 
 /** Base prompt order for MCP tool defs. The builtins stay well below this
@@ -19,8 +20,9 @@ import type { ToolDef } from '../tools/types.js'
 export const MCP_PROMPT_ORDER_BASE = 200
 
 /** One `ToolDef` per tool the connection manager has discovered, in the order
- *  `tools()` returns (server name, then listing order). */
-export function mcpToolDefs(conns: NativeMcpConnections): ToolDef[] {
+ *  `tools()` returns (server name, then listing order). `media` wires the
+ *  session's image store/budget so MCP image blocks become durable refs. */
+export function mcpToolDefs(conns: NativeMcpConnections, media: McpResultMediaDeps = {}): ToolDef[] {
   return conns.tools().map((info, index) => ({
     name: info.fqn,
     description: info.description,
@@ -37,7 +39,7 @@ export function mcpToolDefs(conns: NativeMcpConnections): ToolDef[] {
       // still reports it as a flag, and the loop's catch turns the message into
       // the error tool_result (same model-facing text as the prior soft return).
       if (out.isError === true) throw new Error(out.text)
-      return out
+      return projectMcpToolResult(out, media, ctx)
     },
   }))
 }

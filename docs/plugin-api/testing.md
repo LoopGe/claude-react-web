@@ -18,7 +18,7 @@ const ping = defineTool({
 
 it('runs the handler against a bound session', async () => {
   const result = await invokeTool(ping, {}, createTestToolContext({ sessionId: 's-1' }))
-  expect(result.content[0]!.text).toBe('s-1')
+  expect(result.content).toEqual([{ type: 'text', text: 's-1' }])
 })
 ```
 

@@ -14,8 +14,11 @@ function ping() {
 describe('plugin-testkit', () => {
   it('invokes a tool with a session-bound fake context', async () => {
     const result = await invokeTool(ping(), { message: 'hi' }, createTestToolContext({ sessionId: 's-1' }))
-    expect(result.content[0]!.text).toContain('"sessionId": "s-1"')
-    expect(result.content[0]!.text).toContain('"message": "hi"')
+    const first = result.content[0]
+    expect(first?.type).toBe('text')
+    const text = first?.type === 'text' ? first.text : ''
+    expect(text).toContain('"sessionId": "s-1"')
+    expect(text).toContain('"message": "hi"')
   })
 
   it('never gives the handler a cwd-scoped git escape hatch', () => {

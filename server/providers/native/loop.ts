@@ -32,6 +32,7 @@ import { withoutSandboxEscalationFields, type PermissionEvidence, type SandboxBo
 import type { HookDecision, HookEvent } from './hooks/types.js'
 import type { HookDispatchContext } from './hooks/engine.js'
 import { isPlainObject } from '../../../shared/type-guards.js'
+import { isImageRefBlock } from '../../../shared/image-attachment.js'
 
 /** The loop's live emission union: the core frame language plus a first-class
  *  tool result. Tool results travel as a ToolResultMessage (the host adapter's
@@ -141,7 +142,7 @@ export interface LoopDeps {
   suppressStopHook?: boolean
   emit(frame: NativeLoopFrame): void
   /** Append the canonical result exactly once. The same UUID is passed to the
-   * text-only UI frame, so disk replay and live rendering share identity. */
+   * live UI frame, so disk replay and live rendering share identity. */
   persistToolResult(result: PersistedToolResult): void
   system: string
   /** Emit the terminal result frame at the end of the turn (default true). A
@@ -726,8 +727,9 @@ export async function runTurn(
     }
     // tool_result frames are built with the caller's frameCtx, so they carry
     // the REAL session id. Persistence and the UI share one minted UUID; the
-    // live frame deliberately carries only the text summary, never internal
-    // files (the full canonical content travels the persistence path + history).
+    // live frame carries text plus image references (no internal file blocks,
+    // no image bytes — the full canonical content also travels the persistence
+    // path + history).
     for (const result of results) {
       const uuid = ctx.uuid()
       const callId = brandString<'ToolCallId'>(result.callId)
@@ -737,15 +739,32 @@ export async function runTurn(
         message: historyMessage,
         ...(result.classifierContext !== undefined ? { classifierContext: result.classifierContext } : {}),
       })
-      const summary = result.content.find((block): block is { type: 'text'; text: string } => block.type === 'text')?.text ?? ''
-      // The live UI frame is a text-only tool message keyed by the SAME uuid as
-      // the persisted result, so disk replay and live rendering share identity.
+      const liveContent: ContentBlock[] = []
+      for (const block of result.content) {
+        if (block.type === 'text') {
+          if (block.text !== '') liveContent.push({ type: 'text', text: block.text })
+        } else if (isImageRefBlock(block)) {
+          liveContent.push(block)
+        }
+      }
+      if (!liveContent.some((block) => block.type === 'text')) {
+        const summary = result.content.find((block): block is { type: 'text'; text: string } => block.type === 'text')?.text ?? ''
+        const image = liveContent.find((block) => isImageRefBlock(block))
+        const fallback = summary !== ''
+          ? summary
+          : image !== undefined
+            ? `Image: ${image.attachment.mediaType} ${image.attachment.width}x${image.attachment.height}`
+            : ''
+        liveContent.unshift({ type: 'text', text: fallback })
+      }
+      // The live UI frame is keyed by the SAME uuid as the persisted result, so
+      // disk replay and live rendering share identity.
       const liveFrame = freezeMessage({
         role: 'tool',
         id: brandString<'MessageId'>(uuid),
         source: { kind: 'tool', callId },
         toolCallId: callId,
-        content: [{ type: 'text', text: summary }],
+        content: liveContent,
         isError: result.isError,
       })
       deps.emit(liveFrame)
