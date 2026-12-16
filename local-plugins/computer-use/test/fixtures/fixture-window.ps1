@@ -40,6 +40,14 @@ $status.Width = 360
 $status.Height = 24
 $form.Controls.Add($status)
 
+$passwordBox = New-Object System.Windows.Forms.TextBox
+$passwordBox.Name = 'PasswordBox'
+$passwordBox.Location = New-Object System.Drawing.Point(24, 150)
+$passwordBox.Width = 260
+$passwordBox.UseSystemPasswordChar = $true
+$passwordBox.Text = 'secret123'
+$form.Controls.Add($passwordBox)
+
 $clickButton.Add_Click({
   $script:clicks = $script:clicks + 1
   $status.Text = "clicks: $($script:clicks)"

@@ -275,5 +275,76 @@ namespace Crw.Cua
             if (!(value is bool)) throw new NativeFailure("INVALID_ARGUMENT", key + " must be a boolean");
             return (bool)value;
         }
+
+        public static double Number(Dictionary<string, object> obj, string key)
+        {
+            object value;
+            if (!obj.TryGetValue(key, out value) || value == null)
+                throw new NativeFailure("INVALID_ARGUMENT", key + " is required");
+            double result;
+            if (!TryNumber(value, out result))
+                throw new NativeFailure("INVALID_ARGUMENT", key + " must be a finite number");
+            return result;
+        }
+
+        public static double OptNumber(Dictionary<string, object> obj, string key, double fallback)
+        {
+            object value;
+            if (!obj.TryGetValue(key, out value) || value == null) return fallback;
+            double result;
+            if (!TryNumber(value, out result))
+                throw new NativeFailure("INVALID_ARGUMENT", key + " must be a finite number");
+            return result;
+        }
+
+        public static bool TryNumber(object value, out double result)
+        {
+            result = 0;
+            if (value is long) { result = (long)value; return true; }
+            if (value is int) { result = (int)value; return true; }
+            if (value is double)
+            {
+                double d = (double)value;
+                if (double.IsNaN(d) || double.IsInfinity(d)) return false;
+                result = d;
+                return true;
+            }
+            return false;
+        }
+
+        public static Dictionary<string, object> Object(Dictionary<string, object> obj, string key)
+        {
+            object value;
+            if (!obj.TryGetValue(key, out value) || value == null)
+                throw new NativeFailure("INVALID_ARGUMENT", key + " is required");
+            var result = value as Dictionary<string, object>;
+            if (result == null) throw new NativeFailure("INVALID_ARGUMENT", key + " must be an object");
+            return result;
+        }
+
+        public static Dictionary<string, object> OptObject(Dictionary<string, object> obj, string key)
+        {
+            object value;
+            if (!obj.TryGetValue(key, out value) || value == null) return null;
+            var result = value as Dictionary<string, object>;
+            if (result == null) throw new NativeFailure("INVALID_ARGUMENT", key + " must be an object");
+            return result;
+        }
+
+        public static List<string> OptStringList(Dictionary<string, object> obj, string key)
+        {
+            var result = new List<string>();
+            object value;
+            if (!obj.TryGetValue(key, out value) || value == null) return result;
+            var list = value as List<object>;
+            if (list == null) throw new NativeFailure("INVALID_ARGUMENT", key + " must be an array of strings");
+            foreach (var item in list)
+            {
+                var text = item as string;
+                if (text == null) throw new NativeFailure("INVALID_ARGUMENT", key + " must be an array of strings");
+                result.Add(text);
+            }
+            return result;
+        }
     }
 }

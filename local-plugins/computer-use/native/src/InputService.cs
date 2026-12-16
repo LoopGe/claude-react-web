@@ -1,0 +1,670 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows;
+using System.Windows.Automation;
+
+namespace Crw.Cua
+{
+    internal static class TargetResolver
+    {
+        public static NativeMethods.POINT Resolve(
+            SnapshotStore snapshots,
+            CaptureStore captures,
+            ResolvedWindow window,
+            Dictionary<string, object> target)
+        {
+            if (target == null) throw new NativeFailure("INVALID_ARGUMENT", "target is required");
+            string windowId = WindowIds.Format(window.Entry.Id);
+            string snapshotId = Arg.OptString(target, "snapshotId", null);
+            string elementId = Arg.OptString(target, "elementId", null);
+            string captureId = Arg.OptString(target, "captureId", null);
+            object xValue;
+            object yValue;
+            bool hasX = target.TryGetValue("x", out xValue) && xValue != null;
+            bool hasY = target.TryGetValue("y", out yValue) && yValue != null;
+            bool hasElement = snapshotId != null || elementId != null;
+            bool hasPoint = captureId != null || hasX || hasY;
+            if (hasElement == hasPoint)
+                throw new NativeFailure("INVALID_ARGUMENT", "target must specify either snapshotId+elementId or captureId+x+y");
+            if (hasElement)
+            {
+                if (snapshotId == null || elementId == null)
+                    throw new NativeFailure("INVALID_ARGUMENT", "element targets require snapshotId and elementId");
+                SnapshotRecord record;
+                SnapshotElement element = AccessibilityService.RequireElementForWindow(
+                    snapshots, snapshotId, elementId, windowId, out record);
+                AccessibilityService.RequireGeometryUnchanged(record, window);
+                if (!element.HasBounds)
+                    throw new NativeFailure("ELEMENT_NOT_CLICKABLE", "The element has no usable bounds; observe again or use a screenshot coordinate");
+                if (element.Offscreen)
+                    throw new NativeFailure("ELEMENT_NOT_CLICKABLE", "The element is offscreen; scroll it into view first");
+                Rect liveRect;
+                bool liveOffscreen;
+                try
+                {
+                    object liveBoundsValue = element.Element.GetCurrentPropertyValue(AutomationElement.BoundingRectangleProperty);
+                    if (!(liveBoundsValue is Rect))
+                        throw new NativeFailure("ELEMENT_NOT_CLICKABLE", "The element has no usable bounds; observe again or use a screenshot coordinate");
+                    liveRect = (Rect)liveBoundsValue;
+                    object offscreenValue = element.Element.GetCurrentPropertyValue(AutomationElement.IsOffscreenProperty);
+                    liveOffscreen = offscreenValue is bool && (bool)offscreenValue;
+                }
+                catch (ElementNotAvailableException)
+                {
+                    throw new NativeFailure("STALE_SNAPSHOT", "The element is no longer available; observe again");
+                }
+                catch (InvalidOperationException)
+                {
+                    throw new NativeFailure("STALE_SNAPSHOT", "The element is no longer available; observe again");
+                }
+                catch (COMException error)
+                {
+                    throw new NativeFailure("UIA_FAILED", "UI Automation could not read the element (0x" + error.HResult.ToString("x8", CultureInfo.InvariantCulture) + ")");
+                }
+                if (liveOffscreen || liveRect.IsEmpty || liveRect.Width <= 0 || liveRect.Height <= 0 ||
+                    double.IsNaN(liveRect.X) || double.IsNaN(liveRect.Y) || double.IsNaN(liveRect.Width) || double.IsNaN(liveRect.Height) ||
+                    double.IsInfinity(liveRect.X) || double.IsInfinity(liveRect.Y) || double.IsInfinity(liveRect.Width) || double.IsInfinity(liveRect.Height))
+                    throw new NativeFailure("ELEMENT_NOT_CLICKABLE", "The element is offscreen or has no usable bounds; observe again or use a screenshot coordinate");
+                NativeMethods.POINT point;
+                point.X = (int)Math.Round(liveRect.X + liveRect.Width / 2);
+                point.Y = (int)Math.Round(liveRect.Y + liveRect.Height / 2);
+                int right = record.WindowLeft + record.WindowWidth;
+                int bottom = record.WindowTop + record.WindowHeight;
+                if (point.X < record.WindowLeft || point.X >= right || point.Y < record.WindowTop || point.Y >= bottom)
+                    throw new NativeFailure("ELEMENT_NOT_CLICKABLE", "The element center is outside the target window; observe again or scroll it into view");
+                return point;
+            }
+            if (captureId == null || !hasX || !hasY)
+                throw new NativeFailure("INVALID_ARGUMENT", "point targets require captureId, x and y");
+            CaptureRecord capture = captures.Require(captureId);
+            if (capture.WindowId != windowId)
+                throw new NativeFailure("STALE_SNAPSHOT", "The capture belongs to another window; take a screenshot of this window");
+            WindowGeometry geometry = WindowGeometry.Capture(window.Hwnd);
+            if (geometry.Bounds.Left != capture.Bounds.Left || geometry.Bounds.Top != capture.Bounds.Top ||
+                geometry.Width != capture.WindowWidth || geometry.Height != capture.WindowHeight || geometry.Dpi != capture.Dpi)
+                throw new NativeFailure("WINDOW_CHANGED", "The window changed bounds or display scale since the screenshot; take a new screenshot");
+            double x = Arg.Number(target, "x");
+            double y = Arg.Number(target, "y");
+            if (x < 0 || y < 0 || x >= capture.PixelWidth || y >= capture.PixelHeight)
+                throw new NativeFailure("INVALID_ARGUMENT", "point is outside the referenced screenshot");
+            int localX = (int)Math.Floor(x / capture.Scale);
+            int localY = (int)Math.Floor(y / capture.Scale);
+            if (localX < 0 || localX >= capture.WindowWidth || localY < 0 || localY >= capture.WindowHeight)
+                throw new NativeFailure("INVALID_ARGUMENT", "point is outside the captured window");
+            NativeMethods.POINT screen;
+            screen.X = capture.Bounds.Left + localX;
+            screen.Y = capture.Bounds.Top + localY;
+            return screen;
+        }
+    }
+
+    internal static class InputService
+    {
+        private const int MaxTextLength = 8000;
+        private const int MaxScrollNotches = 50;
+
+        public static void RequireInputAllowed(ResolvedWindow window)
+        {
+            DesktopSession.RequireInteractive();
+            int? helperRid = Integrity.HelperIntegrityRid();
+            int? targetRid = window.Process.IntegrityRid;
+            if (!helperRid.HasValue || !targetRid.HasValue)
+                throw new NativeFailure("PERMISSION_DENIED", "The helper or target process integrity level could not be determined");
+            if (targetRid.Value > helperRid.Value)
+                throw new NativeFailure("PERMISSION_DENIED", "The target window runs at a higher integrity level (e.g. elevated); input cannot be sent to it");
+        }
+
+        public static Dictionary<string, object> ActivateWindow(WindowRegistry registry, Dictionary<string, object> parameters, RequestContext context)
+        {
+            string requestedId = Arg.String(parameters, "windowId");
+            ResolvedWindow window = registry.Resolve(requestedId);
+            RequireInputAllowed(window);
+            EnsureForeground(window, context);
+            return Json.Map("activated", true, "windowId", WindowIds.Format(window.Entry.Id));
+        }
+
+        public static Dictionary<string, object> LaunchApp(Dictionary<string, object> parameters, RequestContext context)
+        {
+            context.Check();
+            string path = Arg.String(parameters, "path");
+            string fullPath = NormalizePathArgument(path, "path", "a fully qualified executable path");
+            if (!fullPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                throw new NativeFailure("INVALID_ARGUMENT", "only absolute .exe paths are supported");
+            if (!File.Exists(fullPath))
+                throw new NativeFailure("INVALID_ARGUMENT", "path does not exist");
+            List<string> args = Arg.OptStringList(parameters, "args");
+            if (args.Count > 64)
+                throw new NativeFailure("INVALID_ARGUMENT", "too many launch arguments");
+            string cwd = Arg.OptString(parameters, "cwd", null);
+            if (cwd != null)
+            {
+                cwd = NormalizePathArgument(cwd, "cwd", "a fully qualified path");
+                if (!Directory.Exists(cwd))
+                    throw new NativeFailure("INVALID_ARGUMENT", "cwd does not exist");
+            }
+            DesktopSession.RequireInteractive();
+
+            var startInfo = new ProcessStartInfo();
+            startInfo.FileName = fullPath;
+            startInfo.UseShellExecute = false;
+            startInfo.WorkingDirectory = cwd ?? (Path.GetDirectoryName(fullPath) ?? string.Empty);
+            var arguments = new StringBuilder();
+            for (int i = 0; i < args.Count; i++)
+            {
+                if (i > 0) arguments.Append(' ');
+                arguments.Append(QuoteArgument(args[i]));
+            }
+            startInfo.Arguments = arguments.ToString();
+            try
+            {
+                Process process = Process.Start(startInfo);
+                int pid = process != null ? process.Id : 0;
+                if (process != null) process.Dispose();
+                return Json.Map("pid", pid, "path", fullPath);
+            }
+            catch (Exception error)
+            {
+                throw new NativeFailure("LAUNCH_FAILED", "Could not start the application: " + error.Message);
+            }
+        }
+
+        public static Dictionary<string, object> Click(
+            WindowRegistry registry,
+            SnapshotStore snapshots,
+            CaptureStore captures,
+            Dictionary<string, object> parameters,
+            RequestContext context)
+        {
+            string requestedId = Arg.String(parameters, "windowId");
+            ResolvedWindow window = registry.Resolve(requestedId);
+            RequireInputAllowed(window);
+            Dictionary<string, object> target = Arg.Object(parameters, "target");
+            string button = Arg.OptString(parameters, "button", "left").ToLowerInvariant();
+            uint downFlag;
+            uint upFlag;
+            ButtonFlags(button, out downFlag, out upFlag);
+            int count = Arg.OptInt(parameters, "count", 1);
+            if (count < 1 || count > 3)
+                throw new NativeFailure("INVALID_ARGUMENT", "count must be between 1 and 3");
+            List<ushort> modifiers = KeyChord.ParseModifiers(Arg.OptStringList(parameters, "modifiers"));
+            NativeMethods.POINT point = TargetResolver.Resolve(snapshots, captures, window, target);
+            ValidateScreenPoint(point);
+            EnsureForeground(window, context);
+
+            bool buttonDown = false;
+            var pressed = new List<ushort>();
+            try
+            {
+                foreach (ushort modifier in modifiers)
+                {
+                    context.Check();
+                    Send(new NativeMethods.INPUT[] { KeyEvent(modifier, false, false) });
+                    pressed.Add(modifier);
+                }
+                Send(new NativeMethods.INPUT[] { MoveEvent(point.X, point.Y) });
+                Thread.Sleep(15);
+                for (int i = 0; i < count; i++)
+                {
+                    context.Check();
+                    RequireStillForeground(window);
+                    Send(new NativeMethods.INPUT[] { MouseEvent(downFlag, 0) });
+                    buttonDown = true;
+                    Thread.Sleep(20);
+                    Send(new NativeMethods.INPUT[] { MouseEvent(upFlag, 0) });
+                    buttonDown = false;
+                    if (i + 1 < count) Thread.Sleep(60);
+                }
+                for (int i = pressed.Count - 1; i >= 0; i--)
+                {
+                    Send(new NativeMethods.INPUT[] { KeyEvent(pressed[i], false, true) });
+                    pressed.RemoveAt(i);
+                }
+            }
+            finally
+            {
+                if (buttonDown) TrySend(MouseEvent(upFlag, 0));
+                for (int i = pressed.Count - 1; i >= 0; i--) TrySend(KeyEvent(pressed[i], false, true));
+            }
+            return Json.Map("clicked", true, "button", button, "count", count, "x", point.X, "y", point.Y);
+        }
+
+        public static Dictionary<string, object> Drag(
+            WindowRegistry registry,
+            SnapshotStore snapshots,
+            CaptureStore captures,
+            Dictionary<string, object> parameters,
+            RequestContext context)
+        {
+            string requestedId = Arg.String(parameters, "windowId");
+            ResolvedWindow window = registry.Resolve(requestedId);
+            RequireInputAllowed(window);
+            Dictionary<string, object> fromTarget = Arg.Object(parameters, "from");
+            Dictionary<string, object> toTarget = Arg.Object(parameters, "to");
+            string button = Arg.OptString(parameters, "button", "left").ToLowerInvariant();
+            uint downFlag;
+            uint upFlag;
+            ButtonFlags(button, out downFlag, out upFlag);
+            int durationMs = Arg.OptInt(parameters, "durationMs", 400);
+            if (durationMs < 50) durationMs = 50;
+            if (durationMs > 5000) durationMs = 5000;
+            NativeMethods.POINT from = TargetResolver.Resolve(snapshots, captures, window, fromTarget);
+            NativeMethods.POINT to = TargetResolver.Resolve(snapshots, captures, window, toTarget);
+            ValidateScreenPoint(from);
+            ValidateScreenPoint(to);
+            EnsureForeground(window, context);
+
+            int steps = Math.Max(2, Math.Min(60, (int)Math.Round(durationMs / 16.0)));
+            int stepDelay = Math.Max(1, durationMs / steps);
+            bool buttonDown = false;
+            try
+            {
+                Send(new NativeMethods.INPUT[] { MoveEvent(from.X, from.Y) });
+                Thread.Sleep(15);
+                RequireStillForeground(window);
+                Send(new NativeMethods.INPUT[] { MouseEvent(downFlag, 0) });
+                buttonDown = true;
+                for (int i = 1; i <= steps; i++)
+                {
+                    context.Check();
+                    RequireStillForeground(window);
+                    double t = (double)i / steps;
+                    int x = (int)Math.Round(from.X + (to.X - from.X) * t);
+                    int y = (int)Math.Round(from.Y + (to.Y - from.Y) * t);
+                    Send(new NativeMethods.INPUT[] { MoveEvent(x, y) });
+                    Thread.Sleep(stepDelay);
+                }
+                Send(new NativeMethods.INPUT[] { MouseEvent(upFlag, 0) });
+                buttonDown = false;
+            }
+            finally
+            {
+                if (buttonDown) TrySend(MouseEvent(upFlag, 0));
+            }
+            return Json.Map("dragged", true, "button", button, "fromX", from.X, "fromY", from.Y, "toX", to.X, "toY", to.Y);
+        }
+
+        public static Dictionary<string, object> Scroll(
+            WindowRegistry registry,
+            SnapshotStore snapshots,
+            CaptureStore captures,
+            Dictionary<string, object> parameters,
+            RequestContext context)
+        {
+            string requestedId = Arg.String(parameters, "windowId");
+            ResolvedWindow window = registry.Resolve(requestedId);
+            RequireInputAllowed(window);
+            int dx = Arg.OptInt(parameters, "dx", 0);
+            int dy = Arg.OptInt(parameters, "dy", 0);
+            if (dx < -MaxScrollNotches || dx > MaxScrollNotches || dy < -MaxScrollNotches || dy > MaxScrollNotches)
+                throw new NativeFailure("INVALID_ARGUMENT", "dx and dy are limited to 50 notches per call");
+            if (dx == 0 && dy == 0)
+                throw new NativeFailure("INVALID_ARGUMENT", "dx or dy must be non-zero");
+            Dictionary<string, object> at = Arg.OptObject(parameters, "at");
+            NativeMethods.POINT point;
+            if (at != null)
+            {
+                point = TargetResolver.Resolve(snapshots, captures, window, at);
+                ValidateScreenPoint(point);
+            }
+            else
+            {
+                WindowGeometry geometry = WindowGeometry.Capture(window.Hwnd);
+                point = new NativeMethods.POINT
+                {
+                    X = geometry.Bounds.Left + geometry.Width / 2,
+                    Y = geometry.Bounds.Top + geometry.Height / 2
+                };
+                ValidateScreenPoint(point);
+            }
+            EnsureForeground(window, context);
+            Send(new NativeMethods.INPUT[] { MoveEvent(point.X, point.Y) });
+            Thread.Sleep(15);
+            for (int i = 0; i < Math.Abs(dy); i++)
+            {
+                context.Check();
+                RequireStillForeground(window);
+                Send(new NativeMethods.INPUT[] { MouseEvent(NativeMethods.MOUSEEVENTF_WHEEL, unchecked((uint)(-120 * Math.Sign(dy)))) });
+                Thread.Sleep(10);
+            }
+            for (int i = 0; i < Math.Abs(dx); i++)
+            {
+                context.Check();
+                RequireStillForeground(window);
+                Send(new NativeMethods.INPUT[] { MouseEvent(NativeMethods.MOUSEEVENTF_HWHEEL, unchecked((uint)(120 * Math.Sign(dx)))) });
+                Thread.Sleep(10);
+            }
+            return Json.Map("scrolled", true, "dx", dx, "dy", dy, "x", point.X, "y", point.Y);
+        }
+
+        public static Dictionary<string, object> TypeText(
+            WindowRegistry registry,
+            Dictionary<string, object> parameters,
+            RequestContext context)
+        {
+            string requestedId = Arg.String(parameters, "windowId");
+            ResolvedWindow window = registry.Resolve(requestedId);
+            RequireInputAllowed(window);
+            string text = Arg.String(parameters, "text");
+            if (text.Length == 0)
+                throw new NativeFailure("INVALID_ARGUMENT", "text must not be empty");
+            if (text.Length > MaxTextLength)
+                throw new NativeFailure("INVALID_ARGUMENT", "text exceeds 8000 characters; split it into smaller calls");
+            int intervalMs = Arg.OptInt(parameters, "intervalMs", 0);
+            if (intervalMs < 0) intervalMs = 0;
+            if (intervalMs > 50) intervalMs = 50;
+            EnsureForeground(window, context);
+            RequireStillForeground(window);
+
+            int index = 0;
+            while (index < text.Length)
+            {
+                context.Check();
+                RequireStillForeground(window);
+                int chunk = Math.Min(64, text.Length - index);
+                var inputs = new NativeMethods.INPUT[chunk * 2];
+                for (int i = 0; i < chunk; i++)
+                {
+                    ushort unit = text[index + i];
+                    inputs[i * 2] = UnicodeEvent(unit, false);
+                    inputs[i * 2 + 1] = UnicodeEvent(unit, true);
+                }
+                try
+                {
+                    Send(inputs);
+                }
+                catch
+                {
+                    for (int i = 0; i < chunk; i++) TrySend(UnicodeEvent(text[index + i], true));
+                    throw;
+                }
+                index += chunk;
+                if (intervalMs > 0 && index < text.Length) Thread.Sleep(intervalMs);
+            }
+            return Json.Map("typed", text.Length);
+        }
+
+        public static Dictionary<string, object> PressKey(
+            WindowRegistry registry,
+            Dictionary<string, object> parameters,
+            RequestContext context)
+        {
+            string requestedId = Arg.String(parameters, "windowId");
+            ResolvedWindow window = registry.Resolve(requestedId);
+            RequireInputAllowed(window);
+            string chordText = Arg.String(parameters, "chord");
+            KeyChord chord = KeyChord.Parse(chordText);
+            EnsureForeground(window, context);
+            RequireStillForeground(window);
+
+            var inputs = new List<NativeMethods.INPUT>();
+            foreach (ushort modifier in chord.ModifierVks) inputs.Add(KeyEvent(modifier, false, false));
+            inputs.Add(KeyEvent(chord.KeyVk, chord.KeyExtended, false));
+            inputs.Add(KeyEvent(chord.KeyVk, chord.KeyExtended, true));
+            for (int i = chord.ModifierVks.Count - 1; i >= 0; i--)
+                inputs.Add(KeyEvent(chord.ModifierVks[i], false, true));
+            try
+            {
+                Send(inputs.ToArray());
+            }
+            catch
+            {
+                TrySend(KeyEvent(chord.KeyVk, chord.KeyExtended, true));
+                for (int i = chord.ModifierVks.Count - 1; i >= 0; i--)
+                    TrySend(KeyEvent(chord.ModifierVks[i], false, true));
+                throw;
+            }
+            return Json.Map("pressed", chordText);
+        }
+
+        public static void EnsureForeground(ResolvedWindow window, RequestContext context)
+        {
+            if (NativeMethods.IsIconic(window.Hwnd))
+            {
+                NativeMethods.ShowWindow(window.Hwnd, (int)NativeMethods.SW_RESTORE);
+                Thread.Sleep(50);
+                context.Check();
+            }
+            if (IsForeground(window.Hwnd)) return;
+            EnsureMessageQueue();
+            for (int attempt = 0; attempt < 12; attempt++)
+            {
+                context.Check();
+                if (IsForeground(window.Hwnd)) return;
+                ForceForeground(window.Hwnd);
+                Thread.Sleep(30);
+            }
+            throw new NativeFailure("ACTIVATION_FAILED", "Could not bring the target window to the foreground");
+        }
+
+        public static int NormalizeAbsolute(int coordinate, int origin, int size)
+        {
+            if (size <= 1) return 0;
+            double normalized = (coordinate - origin) * 65535.0 / (size - 1);
+            if (normalized <= 0) return 0;
+            if (normalized >= 65535) return 65535;
+            return (int)Math.Round(normalized);
+        }
+
+        private static bool IsForeground(IntPtr hwnd)
+        {
+            return NativeMethods.GetForegroundWindow() == hwnd;
+        }
+
+        internal static bool IsFullyQualifiedWindowsPath(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            if (path.Length >= 3 && char.IsLetter(path[0]) && path[1] == ':' &&
+                (path[2] == '\\' || path[2] == '/')) return true;
+            if (path.Length >= 2 && (path[0] == '\\' || path[0] == '/') && (path[1] == '\\' || path[1] == '/')) return true;
+            return false;
+        }
+
+        internal static string NormalizePathArgument(string path, string field, string requirement)
+        {
+            if (!IsFullyQualifiedWindowsPath(path))
+                throw new NativeFailure("INVALID_ARGUMENT", field + " must be " + requirement);
+            try
+            {
+                return Path.GetFullPath(path);
+            }
+            catch (ArgumentException)
+            {
+                throw new NativeFailure("INVALID_ARGUMENT", field + " is not a valid Windows path");
+            }
+            catch (NotSupportedException)
+            {
+                throw new NativeFailure("INVALID_ARGUMENT", field + " is not a valid Windows path");
+            }
+            catch (PathTooLongException)
+            {
+                throw new NativeFailure("INVALID_ARGUMENT", field + " is too long");
+            }
+        }
+
+        private static void RequireStillForeground(ResolvedWindow window)
+        {
+            if (!IsForeground(window.Hwnd))
+                throw new NativeFailure("ACTIVATION_FAILED", "The target window lost foreground focus; activate it and retry");
+        }
+
+        private static void EnsureMessageQueue()
+        {
+            NativeMethods.MSG message;
+            NativeMethods.PeekMessageW(out message, IntPtr.Zero, 0, 0, 0);
+        }
+
+        private static void ForceForeground(IntPtr target)
+        {
+            IntPtr foreground = NativeMethods.GetForegroundWindow();
+            uint dummy;
+            uint currentThread = NativeMethods.GetCurrentThreadId();
+            uint targetThread = NativeMethods.GetWindowThreadProcessId(target, out dummy);
+            uint foregroundThread = foreground != IntPtr.Zero
+                ? NativeMethods.GetWindowThreadProcessId(foreground, out dummy)
+                : 0;
+            bool attachedForeground = false;
+            bool attachedTarget = false;
+            try
+            {
+                if (foregroundThread != 0 && foregroundThread != currentThread)
+                    attachedForeground = NativeMethods.AttachThreadInput(currentThread, foregroundThread, true);
+                if (targetThread != 0 && targetThread != currentThread && targetThread != foregroundThread)
+                    attachedTarget = NativeMethods.AttachThreadInput(currentThread, targetThread, true);
+                NativeMethods.BringWindowToTop(target);
+                NativeMethods.SetForegroundWindow(target);
+            }
+            finally
+            {
+                if (attachedTarget) NativeMethods.AttachThreadInput(currentThread, targetThread, false);
+                if (attachedForeground) NativeMethods.AttachThreadInput(currentThread, foregroundThread, false);
+            }
+        }
+
+        private static void Send(NativeMethods.INPUT[] inputs)
+        {
+            if (inputs.Length == 0) return;
+            uint sent = NativeMethods.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(NativeMethods.INPUT)));
+            if (sent != inputs.Length)
+                throw new NativeFailure("INPUT_BLOCKED", "Windows did not dispatch all input; the target may be elevated, on a secure desktop, or user input may have intervened");
+        }
+
+        private static void TrySend(NativeMethods.INPUT input)
+        {
+            try
+            {
+                NativeMethods.SendInput(1, new NativeMethods.INPUT[] { input }, Marshal.SizeOf(typeof(NativeMethods.INPUT)));
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private static void ButtonFlags(string button, out uint down, out uint up)
+        {
+            switch (button)
+            {
+                case "left": down = NativeMethods.MOUSEEVENTF_LEFTDOWN; up = NativeMethods.MOUSEEVENTF_LEFTUP; return;
+                case "right": down = NativeMethods.MOUSEEVENTF_RIGHTDOWN; up = NativeMethods.MOUSEEVENTF_RIGHTUP; return;
+                case "middle": down = NativeMethods.MOUSEEVENTF_MIDDLEDOWN; up = NativeMethods.MOUSEEVENTF_MIDDLEUP; return;
+                default: throw new NativeFailure("INVALID_ARGUMENT", "button must be left, right or middle");
+            }
+        }
+
+        private static void ValidateScreenPoint(NativeMethods.POINT point)
+        {
+            int left = NativeMethods.GetSystemMetrics(NativeMethods.SM_XVIRTUALSCREEN);
+            int top = NativeMethods.GetSystemMetrics(NativeMethods.SM_YVIRTUALSCREEN);
+            int width = NativeMethods.GetSystemMetrics(NativeMethods.SM_CXVIRTUALSCREEN);
+            int height = NativeMethods.GetSystemMetrics(NativeMethods.SM_CYVIRTUALSCREEN);
+            if (point.X < left || point.X >= left + width || point.Y < top || point.Y >= top + height)
+                throw new NativeFailure("INVALID_ARGUMENT", "point is outside the virtual desktop");
+        }
+
+        private static NativeMethods.INPUT MouseEvent(uint flags, uint mouseData)
+        {
+            var input = new NativeMethods.INPUT { type = NativeMethods.INPUT_MOUSE };
+            input.U.mi = new NativeMethods.MOUSEINPUT
+            {
+                dx = 0,
+                dy = 0,
+                mouseData = mouseData,
+                dwFlags = flags,
+                time = 0,
+                dwExtraInfo = IntPtr.Zero
+            };
+            return input;
+        }
+
+        private static NativeMethods.INPUT MoveEvent(int screenX, int screenY)
+        {
+            int left = NativeMethods.GetSystemMetrics(NativeMethods.SM_XVIRTUALSCREEN);
+            int top = NativeMethods.GetSystemMetrics(NativeMethods.SM_YVIRTUALSCREEN);
+            int width = NativeMethods.GetSystemMetrics(NativeMethods.SM_CXVIRTUALSCREEN);
+            int height = NativeMethods.GetSystemMetrics(NativeMethods.SM_CYVIRTUALSCREEN);
+            var input = new NativeMethods.INPUT { type = NativeMethods.INPUT_MOUSE };
+            input.U.mi = new NativeMethods.MOUSEINPUT
+            {
+                dx = NormalizeAbsolute(screenX, left, width),
+                dy = NormalizeAbsolute(screenY, top, height),
+                mouseData = 0,
+                dwFlags = NativeMethods.MOUSEEVENTF_MOVE | NativeMethods.MOUSEEVENTF_ABSOLUTE | NativeMethods.MOUSEEVENTF_VIRTUALDESK,
+                time = 0,
+                dwExtraInfo = IntPtr.Zero
+            };
+            return input;
+        }
+
+        private static NativeMethods.INPUT KeyEvent(ushort vk, bool extended, bool keyUp)
+        {
+            ushort scan = (ushort)(NativeMethods.MapVirtualKeyW(vk, NativeMethods.MAPVK_VK_TO_VSC) & 0xFF);
+            uint flags = 0;
+            if (extended) flags |= NativeMethods.KEYEVENTF_EXTENDEDKEY;
+            if (keyUp) flags |= NativeMethods.KEYEVENTF_KEYUP;
+            var input = new NativeMethods.INPUT { type = NativeMethods.INPUT_KEYBOARD };
+            input.U.ki = new NativeMethods.KEYBDINPUT
+            {
+                wVk = vk,
+                wScan = scan,
+                dwFlags = flags,
+                time = 0,
+                dwExtraInfo = IntPtr.Zero
+            };
+            return input;
+        }
+
+        private static NativeMethods.INPUT UnicodeEvent(ushort codeUnit, bool keyUp)
+        {
+            uint flags = NativeMethods.KEYEVENTF_UNICODE | (keyUp ? NativeMethods.KEYEVENTF_KEYUP : 0);
+            var input = new NativeMethods.INPUT { type = NativeMethods.INPUT_KEYBOARD };
+            input.U.ki = new NativeMethods.KEYBDINPUT
+            {
+                wVk = 0,
+                wScan = codeUnit,
+                dwFlags = flags,
+                time = 0,
+                dwExtraInfo = IntPtr.Zero
+            };
+            return input;
+        }
+
+        private static string QuoteArgument(string argument)
+        {
+            string value = argument ?? string.Empty;
+            if (value.Length > 0 && value.IndexOfAny(new char[] { ' ', '\t', '"', '\n', '\v' }) < 0)
+                return value;
+            var builder = new StringBuilder();
+            builder.Append('"');
+            int backslashes = 0;
+            foreach (char c in value)
+            {
+                if (c == '\\')
+                {
+                    backslashes++;
+                    continue;
+                }
+                if (c == '"')
+                {
+                    builder.Append('\\', backslashes * 2 + 1);
+                    builder.Append('"');
+                    backslashes = 0;
+                    continue;
+                }
+                if (backslashes > 0)
+                {
+                    builder.Append('\\', backslashes);
+                    backslashes = 0;
+                }
+                builder.Append(c);
+            }
+            if (backslashes > 0) builder.Append('\\', backslashes * 2);
+            builder.Append('"');
+            return builder.ToString();
+        }
+    }
+}

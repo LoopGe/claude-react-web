@@ -48,13 +48,24 @@ describe.skipIf(!available)('CuaHelper.exe integration', () => {
       expect(pong.pong).toBe(true)
       expect(pong.pid).toBe(info.pid)
 
-      const listed = await client.call<{ windows: unknown[]; truncated: boolean }>('listWindows', {}, { retryOnExit: true })
+      const listed = await client.call<{ windows: Array<{ windowId: string }>; truncated: boolean }>(
+        'listWindows',
+        {},
+        { retryOnExit: true },
+      )
       expect(Array.isArray(listed.windows)).toBe(true)
       expect(typeof listed.truncated).toBe('boolean')
 
       await expect(client.call('observe', { windowId: 'w999999' })).rejects.toMatchObject({ code: 'WINDOW_NOT_FOUND' })
       await expect(client.call('screenshot', { windowId: 'w999999' })).rejects.toMatchObject({ code: 'WINDOW_NOT_FOUND' })
       await expect(client.call('doesNotExist')).rejects.toMatchObject({ code: 'UNKNOWN_METHOD' })
+      await expect(client.call('launchApp', { path: 'relative.exe' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      await expect(client.call('launchApp', { path: 'C:relative.exe' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      if (!info.capabilities.interactiveDesktop && listed.windows.length > 0) {
+        await expect(
+          client.call('activateWindow', { windowId: listed.windows[0].windowId }),
+        ).rejects.toMatchObject({ code: 'NO_INTERACTIVE_DESKTOP' })
+      }
     } finally {
       await client.dispose()
     }

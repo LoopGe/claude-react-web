@@ -47,6 +47,21 @@ namespace Crw.Cua
     {
         public static bool IsInteractive()
         {
+            if (!InputDesktopIsActive()) return false;
+            if (!SessionActiveAndUnlocked()) return false;
+            if (LockScreenOwnsForeground()) return false;
+            return true;
+        }
+
+        public static void RequireInteractive()
+        {
+            if (!IsInteractive())
+                throw new NativeFailure("NO_INTERACTIVE_DESKTOP",
+                    "The helper is not attached to the active interactive desktop (the session may be locked, disconnected, or non-interactive)");
+        }
+
+        private static bool InputDesktopIsActive()
+        {
             IntPtr inputDesktop = NativeMethods.OpenInputDesktop(0, false, NativeMethods.DESKTOP_READOBJECTS);
             if (inputDesktop == IntPtr.Zero) return false;
             try
@@ -64,11 +79,43 @@ namespace Crw.Cua
             }
         }
 
-        public static void RequireInteractive()
+        private static bool SessionActiveAndUnlocked()
         {
-            if (!IsInteractive())
-                throw new NativeFailure("NO_INTERACTIVE_DESKTOP",
-                    "The helper is not attached to the active interactive desktop (the session may be locked, disconnected, or non-interactive)");
+            const int WTS_INFO_CLASS_WTSSessionInfoEx = 25;
+            const int WTS_CURRENT_SESSION = -1;
+            const int WTS_ACTIVE = 0;
+            const int WTS_SESSIONSTATE_UNLOCK = 1;
+            IntPtr buffer;
+            int bytes;
+            if (!NativeMethods.WTSQuerySessionInformationW(IntPtr.Zero, WTS_CURRENT_SESSION, WTS_INFO_CLASS_WTSSessionInfoEx, out buffer, out bytes))
+                return false;
+            try
+            {
+                if (buffer == IntPtr.Zero || bytes < 20) return false;
+                if (Marshal.ReadInt32(buffer, 0) != 1) return false;
+                // x64 WTSINFOEX_LEVEL1_W: union starts at 8; SessionState at 12, SessionFlags at 16.
+                int sessionState = Marshal.ReadInt32(buffer, 12);
+                int sessionFlags = Marshal.ReadInt32(buffer, 16);
+                return sessionState == WTS_ACTIVE && sessionFlags == WTS_SESSIONSTATE_UNLOCK;
+            }
+            finally
+            {
+                if (buffer != IntPtr.Zero) NativeMethods.WTSFreeMemory(buffer);
+            }
+        }
+
+        private static bool LockScreenOwnsForeground()
+        {
+            IntPtr foreground = NativeMethods.GetForegroundWindow();
+            if (foreground == IntPtr.Zero) return false;
+            uint pid;
+            NativeMethods.GetWindowThreadProcessId(foreground, out pid);
+            if (pid == 0) return false;
+            ProcessInfo info = ProcessQuery.Query(pid);
+            if (string.IsNullOrEmpty(info.ProcessName)) return false;
+            string name = Path.GetFileNameWithoutExtension(info.ProcessName);
+            return string.Equals(name, "LockApp", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(name, "LogonUI", StringComparison.OrdinalIgnoreCase);
         }
 
         private static string DesktopName(IntPtr desktop)

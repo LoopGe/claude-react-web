@@ -21,6 +21,7 @@ namespace Crw.Cua
         public bool Password;
         public bool Enabled;
         public bool Focused;
+        public bool Offscreen;
         public bool HasBounds;
         public int BoundsX;
         public int BoundsY;
@@ -226,6 +227,7 @@ namespace Crw.Cua
             cache.Add(AutomationElement.IsPasswordProperty);
             cache.Add(AutomationElement.IsEnabledProperty);
             cache.Add(AutomationElement.HasKeyboardFocusProperty);
+            cache.Add(AutomationElement.IsOffscreenProperty);
             cache.Add(AutomationElement.BoundingRectangleProperty);
             cache.Add(AutomationElement.IsInvokePatternAvailableProperty);
             cache.Add(AutomationElement.IsTogglePatternAvailableProperty);
@@ -321,6 +323,7 @@ namespace Crw.Cua
                     Password = password,
                     Enabled = Flag(element, AutomationElement.IsEnabledProperty),
                     Focused = Flag(element, AutomationElement.HasKeyboardFocusProperty),
+                    Offscreen = Flag(element, AutomationElement.IsOffscreenProperty),
                     CanInvoke = canInvoke,
                     CanToggle = canToggle,
                     CanSelect = canSelect,
@@ -389,6 +392,7 @@ namespace Crw.Cua
             if (node.Value != null) map["value"] = node.Value;
             if (node.Password) map["password"] = true;
             if (node.Focused) map["focused"] = true;
+            if (node.Offscreen) map["offscreen"] = true;
             if (node.PatternNames.Count > 0) map["patterns"] = node.PatternNames;
             if (node.HasBounds)
             {

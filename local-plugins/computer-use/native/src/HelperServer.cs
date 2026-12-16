@@ -227,6 +227,15 @@ namespace Crw.Cua
                 case "listWindows": return WindowService.ListWindows(_windows, context);
                 case "observe": return AccessibilityService.Observe(_windows, _snapshots, _limits, request.Params, context);
                 case "screenshot": return CaptureService.Screenshot(_windows, _captures, _limits, request.Params, context);
+                case "activateWindow": return InputService.ActivateWindow(_windows, request.Params, context);
+                case "launchApp": return InputService.LaunchApp(request.Params, context);
+                case "click": return InputService.Click(_windows, _snapshots, _captures, request.Params, context);
+                case "drag": return InputService.Drag(_windows, _snapshots, _captures, request.Params, context);
+                case "scroll": return InputService.Scroll(_windows, _snapshots, _captures, request.Params, context);
+                case "typeText": return InputService.TypeText(_windows, request.Params, context);
+                case "pressKey": return InputService.PressKey(_windows, request.Params, context);
+                case "invokeElement": return AccessibilityActions.InvokeElement(_windows, _snapshots, request.Params, context);
+                case "setValue": return AccessibilityActions.SetValue(_windows, _snapshots, request.Params, context);
                 default: throw new NativeFailure("UNKNOWN_METHOD", "Unknown method: " + request.Method);
             }
         }

@@ -25,6 +25,7 @@ namespace Crw.Cua
                 WindowRegistryKeepsStableIdentities();
                 SnapshotStoreBehaves();
                 ImageBudgetScales();
+                InputPrimitives();
                 NativeLayoutIsSane();
                 Console.Out.WriteLine("SELFTEST OK " + _passed);
                 return 0;
@@ -259,6 +260,42 @@ namespace Crw.Cua
                     Check(CaptureService.NormalizeVirtualizedContent(opaque, context) == null, "full-size capture unchanged");
                 }
             }
+        }
+
+        private static void InputPrimitives()
+        {
+            Check(Marshal.SizeOf(typeof(NativeMethods.INPUT)) == 40, "INPUT size");
+            Check(Marshal.SizeOf(typeof(NativeMethods.MOUSEINPUT)) == 32, "MOUSEINPUT size");
+            Check(Marshal.SizeOf(typeof(NativeMethods.KEYBDINPUT)) == 24, "KEYBDINPUT size");
+
+            KeyChord chord = KeyChord.Parse("ctrl+shift+t");
+            Check(chord.ModifierVks.Count == 2 && chord.ModifierVks.Contains(KeyChord.VkControl) &&
+                  chord.ModifierVks.Contains(KeyChord.VkShift), "chord modifiers");
+            Check(chord.KeyVk == 0x54 && !chord.KeyExtended, "chord key");
+            KeyChord altF4 = KeyChord.Parse("Alt+F4");
+            Check(altF4.KeyVk == 0x73 && altF4.ModifierVks.Count == 1 && altF4.ModifierVks[0] == KeyChord.VkMenu, "f-key chord");
+            KeyChord plus = KeyChord.Parse("ctrl+plus");
+            Check(plus.ModifierVks.Contains(KeyChord.VkControl) &&
+                  plus.KeyVk == (ushort)(NativeMethods.VkKeyScanW('+') & 0xFF), "plus resolves through the current layout");
+            KeyChord delete = KeyChord.Parse("delete");
+            Check(delete.KeyVk == 0x2E && delete.KeyExtended, "extended key");
+            ExpectFailure("INVALID_ARGUMENT", delegate { KeyChord.Parse("ctrl"); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { KeyChord.Parse("a+b"); });
+
+            Check(InputService.NormalizeAbsolute(-1920, -1920, 3840) == 0, "absolute left");
+            Check(InputService.NormalizeAbsolute(1919, -1920, 3840) == 65535, "absolute right");
+            Check(InputService.NormalizeAbsolute(50, 0, 101) == 32768, "absolute center");
+            Check(InputService.NormalizeAbsolute(500, 0, 1) == 0, "degenerate virtual screen");
+
+            Check(InputService.IsFullyQualifiedWindowsPath("C:\\Tools\\app.exe"), "drive path is absolute");
+            Check(InputService.IsFullyQualifiedWindowsPath("\\\\server\\share\\app.exe"), "UNC path is absolute");
+            Check(!InputService.IsFullyQualifiedWindowsPath("C:app.exe"), "drive-relative path rejected");
+            Check(!InputService.IsFullyQualifiedWindowsPath("\\app.exe"), "root-relative path rejected");
+            Check(!InputService.IsFullyQualifiedWindowsPath("app.exe"), "relative path rejected");
+            ExpectFailure("INVALID_ARGUMENT", delegate
+            {
+                InputService.NormalizePathArgument("\\\\server", "path", "a fully qualified path");
+            });
         }
 
         private static void NativeLayoutIsSane()

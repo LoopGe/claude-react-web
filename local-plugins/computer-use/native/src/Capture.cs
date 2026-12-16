@@ -208,11 +208,7 @@ namespace Crw.Cua
 
         private static bool IsForeground(IntPtr hwnd)
         {
-            IntPtr foreground = NativeMethods.GetForegroundWindow();
-            if (foreground == IntPtr.Zero) return false;
-            if (foreground == hwnd) return true;
-            IntPtr owner = NativeMethods.GetWindow(foreground, NativeMethods.GW_OWNER);
-            return owner != IntPtr.Zero && owner == hwnd;
+            return NativeMethods.GetForegroundWindow() == hwnd;
         }
 
         private static byte[] CaptureFromScreen(WindowGeometry geometry, RequestContext context)
