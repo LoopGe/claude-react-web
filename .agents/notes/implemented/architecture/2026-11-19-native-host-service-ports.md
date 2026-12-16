@@ -53,6 +53,7 @@ interface NativeConfigPort {
   readonly nativeAttachmentFidelity: boolean
   readonly nativePdfDocuments: boolean
   readonly nativeAutoCompactRatio: number
+  readonly nativeAutoCompactHeadroomTokens: number
   readonly modelList: readonly string[]
   readonly hasProfiles: boolean
   activeProfile(): ProviderProfile

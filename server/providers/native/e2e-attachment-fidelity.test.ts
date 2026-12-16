@@ -395,11 +395,11 @@ describe('native attachment fidelity end to end', () => {
     const { cwd, stateDir } = await makeEnv('chain')
     await writeSkill(cwd, 'demo', 'DEMO SKILL BODY\n')
     const first = await makeFixture(stateDir)
-    // The pin derives threshold min(floor(0.8 × 66384), 66384 − 16384) = 50000
+    // The pin derives threshold min(floor(0.8 × 100000), 100000 − 20000 − 65536) = 14464
     // and the fork below inherits it through SessionMeta: the source's and the
     // fork's usage-10 turns stay below, only the scripted usage-100000 trigger
     // turn crosses it.
-    const id = await createSession(first, cwd, { settings: { autoCompactWindow: 66384 } })
+    const id = await createSession(first, cwd, { settings: { autoCompactWindow: 100000 } })
     const seen = collect(first.sm, id)
     const text = await postUpload(first, id, 'ATTACHMENT TEXT BODY\nline two\n', 'notes.txt')
     const pdfBytes = Buffer.from('%PDF-1.7\nPDF E2E BODY')
@@ -548,7 +548,7 @@ describe('native attachment fidelity end to end', () => {
     await waitForDiskMarker(resumed, manual.id, 'MANUAL READ DONE')
 
     // The scripted usage-100000 trigger turn crosses the inherited pin's
-    // threshold (50000); the usage-10 read turns before and after stay below.
+    // threshold (14464); the usage-10 read turns before and after stay below.
     let autoInput: unknown
     vi.mocked(callAnthropicMessages).mockImplementationOnce(async (options) => {
       autoInput = structuredClone(options.userContent)

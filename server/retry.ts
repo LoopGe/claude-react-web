@@ -6,6 +6,7 @@
 // `onRetry` affordance so no transport can drift from the others.
 
 import { createLogger } from './log.js'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, isContextWindowExceededResponse } from '../shared/context-overflow.js'
 
 const log = createLogger('api-retry')
 
@@ -95,13 +96,18 @@ export class ApiRequestError extends Error {
   readonly status: number
   readonly retryable: boolean
   readonly retryDelayMs?: number
+  /** Structured failure code for a provider-confirmed condition the host can
+   *  act on (e.g. CONTEXT_WINDOW_EXCEEDED for context-overflow recovery).
+   *  Never parsed by retry classification itself. */
+  readonly code?: string
 
-  constructor(message: string, status: number, retryable: boolean, retryDelayMs?: number) {
+  constructor(message: string, status: number, retryable: boolean, retryDelayMs?: number, code?: string) {
     super(message)
     this.name = 'ApiRequestError'
     this.status = status
     this.retryable = retryable
     if (retryDelayMs !== undefined) this.retryDelayMs = retryDelayMs
+    if (code !== undefined) this.code = code
   }
 }
 
@@ -120,6 +126,7 @@ export function apiHttpError(
     status,
     isRetryableHttpStatus(status),
     Number.isFinite(headerMs) ? headerMs : undefined,
+    isContextWindowExceededResponse(status, body) ? CONTEXT_WINDOW_EXCEEDED_CODE : undefined,
   )
 }
 
@@ -138,6 +145,8 @@ export function anthropicStreamError(type: string, message: string): ApiRequestE
     `Anthropic stream error (${type})${message !== '' ? `: ${message}` : ''}`,
     classification.status,
     classification.retryable,
+    undefined,
+    isContextWindowExceededResponse(classification.status, message) ? CONTEXT_WINDOW_EXCEEDED_CODE : undefined,
   )
 }
 

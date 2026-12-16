@@ -11,7 +11,7 @@ Retry semantics existed only in the streaming wire path. `native/wire/retry.ts` 
 `server/retry.ts` is the single retry module for every model API request in the app. It owns:
 
 - the policy state machine (`createRetryPolicy`: 10 attempts, 900s wall-clock budget, exponent-1s backoff capped at 60s, `retry-after` override, abortable wait, `onRetry` affordance) with the abort check inside `shouldRetry`;
-- the shared error shape (`ApiRequestError` / `apiHttpError`: status-driven retryability, 408/429/5xx, optional `retryDelayMs`);
+- the shared error shape (`ApiRequestError` / `apiHttpError`: status-driven retryability, 408/429/5xx, optional `retryDelayMs`, optional structured `code` — e.g. `CONTEXT_WINDOW_EXCEEDED` — set by the wire boundary without changing retryability);
 - the shared classifiers (`anthropicStreamError`, `isRetryableStreamDrop`, `classifyStreamAttemptFailure`).
 
 Both streaming wire dialects consume this module as before; `native/wire/retry.ts` is deleted. The auxiliary caller opts into the same policy with `CallOptions.retry: true`:

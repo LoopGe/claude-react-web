@@ -11,6 +11,7 @@
 // OpenAI chunk objects themselves would be invisible to the live draft UI.
 
 import { openAIChatEndpoint } from '../../../../shared/openai-chat.js'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, isContextWindowExceededResponse } from '../../../../shared/context-overflow.js'
 import {
   isNativeFileBlock,
   nativeFileHandleText,
@@ -295,10 +296,15 @@ function openAIStreamError(payload: unknown): ApiRequestError {
     || blob.includes('overloaded')
     || blob.includes('timeout')
     || blob.includes('temporar')
+  const status = retryable ? (blob.includes('rate_limit') ? 429 : 500) : 400
   return new ApiRequestError(
     `OpenAI stream error (${type})${message !== '' ? `: ${message}` : ''}`,
-    retryable ? (blob.includes('rate_limit') ? 429 : 500) : 400,
+    status,
     retryable,
+    undefined,
+    isContextWindowExceededResponse(status, `${type} ${code} ${message}`)
+      ? CONTEXT_WINDOW_EXCEEDED_CODE
+      : undefined,
   )
 }
 

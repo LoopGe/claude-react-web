@@ -80,9 +80,8 @@ interface ConfigFile {
   maxGroupPanels?: number
   /** Enable the native provider's in-place auto-compact: when an idle session
    *  crosses the auto-compact window, summarize + reset its model history in
-   *  place (same session id, append-only log boundary). The claude provider
-   *  has no in-place compaction path, so this only affects native sessions.
-   *  Default: true. */
+   *  place (same session id, append-only log boundary). Native is the only
+   *  provider, so this governs every session. Default: true. */
   nativeAutoCompact?: boolean
   /** Preserve resolved file blocks for the native attachment-fidelity pipeline.
    *  Default: true. Disable only to retain legacy handle input for new sends. */
@@ -99,10 +98,14 @@ interface ConfigFile {
   sandbox?: {
     mode?: string
   }
-  /** Fraction of the context window at which the native auto-compact trigger
-   *  fires when the session has no explicit `autoCompactWindow`
-   *  (`totalTokens >= maxTokens * ratio`). Range (0, 1]. Default: 0.9. */
+  /** Fraction of the effective window (`min(model window, autoCompactWindow)`)
+   *  used by the native auto-compact threshold:
+   *  `min(floor(effectiveWindow × ratio), effectiveWindow − outputReserve − headroom)`.
+   *  Range (0, 1]. Default: 0.8. */
   nativeAutoCompactRatio?: number
+  /** Extra headroom (tokens) the native auto-compact threshold subtracts beyond
+   *  the output reserve. Non-negative safe integer. Default: 65536. */
+  nativeAutoCompactHeadroomTokens?: number
   /** Context window (tokens) the native provider assumes when a model has
    *  neither a `profile.modelContextWindows` override nor a successful
    *  endpoint discovery (`GET {baseUrl}/v1/models/{model}` → max_input_tokens).
@@ -286,8 +289,11 @@ export interface ServerConfig {
    *  ConfigFile.workspaceInstructions. Frozen with per-field defaults. */
   readonly workspaceInstructions: WorkspaceInstructionConfig
   /** Native auto-compact threshold ratio — see
-   *  ConfigFile.nativeAutoCompactRatio. Range (0, 1]. Default: 0.9. */
+   *  ConfigFile.nativeAutoCompactRatio. Range (0, 1]. Default: 0.8. */
   readonly nativeAutoCompactRatio: number
+  /** Native auto-compact extra headroom — see
+   *  ConfigFile.nativeAutoCompactHeadroomTokens. Default: 65536. */
+  readonly nativeAutoCompactHeadroomTokens: number
   /** Native fallback context window — see
    *  ConfigFile.nativeDefaultContextWindow. Default: 1000000. */
   readonly nativeDefaultContextWindow: number
@@ -411,7 +417,8 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   nativePdfDocuments: true,
   sandbox: Object.freeze({ mode: 'workspace-write' as const }),
   workspaceInstructions: DEFAULT_WORKSPACE_INSTRUCTION_CONFIG,
-  nativeAutoCompactRatio: 0.9,
+  nativeAutoCompactRatio: 0.8,
+  nativeAutoCompactHeadroomTokens: 65536,
   nativeDefaultContextWindow: 1_000_000,
   nativeDreamAfterMs: 86400000,
   nativeDreamSessionCount: 5,
@@ -748,6 +755,18 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
     ;(merged as { nativeAutoCompactRatio: number }).nativeAutoCompactRatio =
       Math.min(1, file_.nativeAutoCompactRatio)
     log.info(`nativeAutoCompactRatio: ${merged.nativeAutoCompactRatio}`)
+  }
+
+  // Extra threshold headroom: a non-negative safe integer only; 0 is valid
+  // (disables the extra headroom beyond the output reserve).
+  if (
+    typeof file_.nativeAutoCompactHeadroomTokens === 'number'
+    && Number.isSafeInteger(file_.nativeAutoCompactHeadroomTokens)
+    && file_.nativeAutoCompactHeadroomTokens >= 0
+  ) {
+    ;(merged as { nativeAutoCompactHeadroomTokens: number }).nativeAutoCompactHeadroomTokens =
+      file_.nativeAutoCompactHeadroomTokens
+    log.info(`nativeAutoCompactHeadroomTokens: ${merged.nativeAutoCompactHeadroomTokens}`)
   }
 
   // Fallback context window: a positive safe integer only — anything else

@@ -4866,6 +4866,21 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     return resolution
   }
 
+  /** Native auto-compact trigger for an effective window (`min(model window,
+   *  autoCompactWindow pin)`): `min(floor(window × ratio), window − outputReserve
+   *  − headroom)`. The output reserve is HEADROOM POLICY, not the configured
+   *  cap itself: max_tokens is an upper bound the model rarely reaches, and
+   *  reserving the full cap would move a 200k window's trigger to 72k. The 20k
+   *  floor is the CLI's own discipline; a deliberately small cap reserves only
+   *  that cap. Headroom adds one-round growth margin (DSH parity). When the
+   *  reserved window is non-positive, proactive compaction is disabled (0). */
+  private autoCompactThresholdFor(effectiveWindow: number, outputCap: number): number {
+    const outputReserve = Math.min(outputCap, AUTOCOMPACT_MAX_OUTPUT_FLOOR)
+    const reservedWindow = effectiveWindow - outputReserve - this.opts.ports.config.nativeAutoCompactHeadroomTokens
+    if (reservedWindow <= 0) return 0
+    return Math.min(Math.floor(effectiveWindow * this.opts.ports.config.nativeAutoCompactRatio), reservedWindow)
+  }
+
   async getContextUsage(opts?: { detail?: 'summary' | 'full' }): Promise<unknown> {
     for (;;) {
       const generation = this.modelGeneration
@@ -4882,18 +4897,11 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       // same budgeted section the next request will send.
       this.skills.setListingBudget(Math.floor(contextWindow * LISTING_BUDGET_FRACTION))
       // The spawn pin is a policy ceiling clamped under the model window; the
-      // ratio policy and output reserve apply to that effective window. The
-      // bar denominator (maxTokens) stays the resolved model window.
+      // ratio policy, output reserve and headroom apply to that effective
+      // window. The bar denominator (maxTokens) stays the resolved model window.
       const pin = this.opts.autoCompactWindow
       const effectiveWindow = pin !== undefined && pin > 0 ? Math.min(contextWindow, pin) : contextWindow
-      // The output reserve is HEADROOM POLICY, not the configured cap itself:
-      // max_tokens is an upper bound the model rarely reaches, and reserving
-      // the full cap would move a 200k window's trigger to 72k. The 20k floor
-      // is the CLI's own discipline (`window − min(maxOutput, 20000) − …`); a
-      // deliberately small cap still reserves only that cap.
       const outputCap = this.currentOutputCap()
-      const outputReserve = Math.min(outputCap.cap, AUTOCOMPACT_MAX_OUTPUT_FLOOR)
-      const outputReservedWindow = effectiveWindow - outputReserve
       const measured = this.measuredContextTokens()
       // A { detail: 'summary' } probe reads only the lite fields + auto-compact
       // facts, so it skips the breakdown — but the no-sample total still needs
@@ -4914,9 +4922,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       // The authoritative lens for the compaction gate: `totalTokens` may be
       // priced, and a price must never buy a summary round-trip.
       const measuredTotalTokens = measured
-      const autoCompactThreshold = outputReservedWindow > 0
-        ? Math.min(Math.floor(effectiveWindow * this.opts.ports.config.nativeAutoCompactRatio), outputReservedWindow)
-        : 0
+      const autoCompactThreshold = this.autoCompactThresholdFor(effectiveWindow, outputCap.cap)
       return {
         totalTokens,
         measuredTotalTokens,

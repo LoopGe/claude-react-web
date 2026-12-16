@@ -400,6 +400,21 @@ describe('createOpenAITranslator', () => {
       expect((err as { status: number }).status).toBe(500)
     }
   })
+
+  it('tags a context-overflow error chunk with the structured code while staying non-retryable', () => {
+    const tr = createOpenAITranslator()
+    try {
+      tr.push({
+        error: {
+          code: 'context_length_exceeded',
+          message: "This model's maximum context length is 128000 tokens.",
+        },
+      })
+      expect.unreachable()
+    } catch (err) {
+      expect(err).toMatchObject({ status: 400, retryable: false, code: 'CONTEXT_WINDOW_EXCEEDED' })
+    }
+  })
 })
 
 describe('streamOpenAIChat', () => {

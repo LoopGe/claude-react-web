@@ -414,7 +414,8 @@ describe('config', () => {
 
   it('exports sensible native auto-compact defaults', () => {
     expect(config.nativeAutoCompact).toBe(true)
-    expect(config.nativeAutoCompactRatio).toBe(0.9)
+    expect(config.nativeAutoCompactRatio).toBe(0.8)
+    expect(config.nativeAutoCompactHeadroomTokens).toBe(65536)
     expect(config.nativeDefaultContextWindow).toBe(1_000_000)
   })
 
@@ -428,13 +429,34 @@ describe('config', () => {
 
   it('loadConfig falls back to the default ratio for a non-positive value', async () => {
     // Same revert-to-default semantics as maxGroupPanels: an explicit 0 means
-    // "no override", which falls back to the hardcoded 0.9 — it must not leave
+    // "no override", which falls back to the hardcoded 0.8 — it must not leave
     // a previously loaded ratio in place.
     writeFileSync(join(dir, 'config.json'), JSON.stringify({ nativeAutoCompactRatio: 0 }))
     vi.spyOn(console, 'log').mockImplementation(() => {})
     await loadConfig(dir)
-    expect(config.nativeAutoCompactRatio).toBe(0.9)
+    expect(config.nativeAutoCompactRatio).toBe(0.8)
   })
+
+  it('loadConfig applies a zero native auto-compact headroom', async () => {
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ nativeAutoCompactHeadroomTokens: 0 }))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await loadConfig(dir)
+    expect(config.nativeAutoCompactHeadroomTokens).toBe(0)
+  })
+
+  it.each([
+    ['negative', -1],
+    ['fractional', 1.5],
+    ['null', null],
+    ['unsafe integer', Number.MAX_SAFE_INTEGER + 1],
+  ])('loadConfig keeps the default headroom for an invalid nativeAutoCompactHeadroomTokens (%s)', async (_name, value) => {
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ nativeAutoCompactHeadroomTokens: value }))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await loadConfig(dir)
+    expect(config.nativeAutoCompactHeadroomTokens).toBe(65536)
+  })
+
+
 
   it('loadConfig accepts a positive-integer nativeDefaultContextWindow', async () => {
     writeFileSync(join(dir, 'config.json'), JSON.stringify({ nativeDefaultContextWindow: 256_000 }))

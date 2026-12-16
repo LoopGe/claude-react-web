@@ -39,6 +39,9 @@ export interface NativeConfigPort {
   readonly nativeAttachmentFidelity: boolean
   readonly nativePdfDocuments: boolean
   readonly nativeAutoCompactRatio: number
+  /** Extra headroom (tokens) subtracted from the effective window alongside
+   *  the output reserve — see ConfigFile.nativeAutoCompactHeadroomTokens. */
+  readonly nativeAutoCompactHeadroomTokens: number
   /** Global default per-request output cap — see ConfigFile.maxOutputTokens.
    *  0 = unset (the resolver falls back to DEFAULT_MAX_TOKENS). A live getter:
    *  a global edit lands on the next request without a respawn. */

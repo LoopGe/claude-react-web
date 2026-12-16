@@ -401,9 +401,9 @@ describe('native provider persistence through SessionManager', () => {
       title: 'auto-compact',
       // `autoCompactWindow` rides Options.settings (the only spawn channel).
       // The provider derives the threshold from the pinned effective window:
-      // min(floor(0.9 × 20001), 20001 − 20000) = 1 — the 20k output reserve
-      // binds, so any post-turn usage ≥ 1 crosses it deterministically.
-      settings: { autoCompactWindow: 20001 },
+      // min(floor(0.8 × 85537), 85537 − 20000 − 65536) = 1 — output reserve +
+      // headroom bind, so any post-turn usage ≥ 1 crosses it deterministically.
+      settings: { autoCompactWindow: 85537 },
     } as unknown as Parameters<typeof sm.create>[0])
     sessionIds.push({ sm, id: info.id })
     await sendTurn(sm, info.id)
@@ -457,11 +457,11 @@ describe('native provider persistence through SessionManager', () => {
       provider: 'native',
       title: 'auto-compact-resume',
       // Same spawn channel as the test above. The pin derives threshold
-      // min(floor(0.8 × 66384), 66384 − 16384) = 50000: the first turn is
-      // scripted at usage 100000 to cross it, while the resumed post-compact
-      // turn (usage 10) stays below — no re-compaction floors the reply this
-      // test asserts. The pin persists in SessionMeta and re-applies on resume.
-      settings: { autoCompactWindow: 66384 },
+      // min(floor(0.8 × 100000), 100000 − 20000 − 65536) = 14464: the first
+      // turn is scripted at usage 100000 to cross it, while the resumed
+      // post-compact turn (usage 10) stays below — no re-compaction floors the
+      // reply this test asserts. The pin persists in SessionMeta and re-applies on resume.
+      settings: { autoCompactWindow: 100000 },
     } as unknown as Parameters<typeof first.sm.create>[0])
     armStream(first.provider, REPLY, 100_000)
     await sendTurn(first.sm, info.id)
@@ -530,7 +530,8 @@ describe('native provider persistence through SessionManager', () => {
       model: 'test-model',
       provider: 'native',
       title: 'compact-single-card',
-      settings: { autoCompactWindow: 66384 },
+      // Threshold 14464 (100000 − 20000 − 65536); the scripted usage-100000 turn crosses it.
+      settings: { autoCompactWindow: 100000 },
     } as unknown as Parameters<typeof first.sm.create>[0])
     armStream(first.provider, REPLY, 100_000)
     await sendTurn(first.sm, info.id)

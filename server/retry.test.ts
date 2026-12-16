@@ -86,6 +86,19 @@ describe('shared API retry policy', () => {
     expect(error.retryDelayMs).toBe(3000)
     expect(error.message).toBe(`Anthropic API 429: ${'x'.repeat(200)}`)
     expect(apiHttpError('Anthropic API', 400, 'bad').retryable).toBe(false)
+    expect(apiHttpError('Anthropic API', 400, 'bad').code).toBeUndefined()
+  })
+
+  it('apiHttpError tags provider-confirmed context overflow while staying non-retryable', () => {
+    const error = apiHttpError(
+      'Anthropic API',
+      400,
+      '{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 210000 tokens > 200000 maximum"}}',
+    )
+    expect(error.retryable).toBe(false)
+    expect(error.code).toBe('CONTEXT_WINDOW_EXCEEDED')
+    expect(apiHttpError('OpenAI API', 400, '{"error":{"code":"context_length_exceeded"}}').code)
+      .toBe('CONTEXT_WINDOW_EXCEEDED')
   })
 
   it('classifies Anthropic stream error events', () => {
@@ -94,6 +107,9 @@ describe('shared API retry policy', () => {
     expect(anthropicStreamError('api_error', 'boom')).toMatchObject({ status: 500, retryable: true })
     expect(anthropicStreamError('invalid_request_error', 'bad')).toMatchObject({ status: 400, retryable: false })
     expect(anthropicStreamError('unknown_error', '')).toMatchObject({ status: 400, retryable: false })
+    expect(anthropicStreamError('invalid_request_error', 'prompt is too long: 1 tokens > 0 maximum').code)
+      .toBe('CONTEXT_WINDOW_EXCEEDED')
+    expect(anthropicStreamError('invalid_request_error', 'bad').code).toBeUndefined()
   })
 
   it('classifies transient transport drops by message and cause', () => {

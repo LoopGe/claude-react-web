@@ -53,10 +53,15 @@ core does no speculative re-validation.
 
 **Pin-aware reporting.** `NativeSession.getContextUsage()` computes
 `effectiveWindow = min(contextWindow, pin)` (the raw window when no pin), then
-applies the unchanged ratio policy and output reserve to it:
+applies the ratio policy and output reserve to it. The original formula was
 `autoCompactThreshold = min(floor(effectiveWindow × nativeAutoCompactRatio),
-effectiveWindow − outputReserve)`, or `0` when the output reserve is
-non-positive. The reserve was `DEFAULT_MAX_TOKENS` (16,384) at the time of this
+effectiveWindow − outputReserve)`, or `0` when the reserved window
+(`effectiveWindow − outputReserve`) was non-positive. The follow-up
+[in-turn pressure compaction proposal](../../proposed/feature/2026-12-16-native-mid-turn-compaction.md)
+adds extra headroom and changes the ratio default, so the threshold is now
+`min(floor(effectiveWindow × ratio), effectiveWindow − outputReserve − headroom)`
+(default ratio `0.8`, headroom `65536`), still `0` when
+`effectiveWindow − outputReserve − headroom` is non-positive. The reserve was `DEFAULT_MAX_TOKENS` (16,384) at the time of this
 note; the later [output-cap change](../architecture/2026-12-08-native-output-cap.md)
 made it `min(resolvedOutputCap, 20000)` — identical at the old 16k cap, and a
 fixed 20k headroom when the cap is larger. `maxTokens` stays the resolved model
@@ -122,8 +127,9 @@ scope.
 ## Consequences
 
 A pinned native session's compaction trigger moves from `pin` to
-`min(floor(pin × ratio), pin − outputReserve)` — e.g. pin 150000 at ratio
-0.8 fires at 120000 instead of 150000. This is earlier, matches the window
+`min(floor(pin × ratio), pin − outputReserve)` at this note's change — e.g.
+pin 150000 at ratio 0.8 fired at 120000 instead of 150000 (with the later
+headroom it becomes `min(120000, 150000 − 20000 − 65536) = 64464`). This is earlier, matches the window
 semantics the form promises, and matches the claude side's shape (trigger
 always below the window). Persisted pin values are unchanged; their meaning
 shifts from "trigger point" to "policy window". This is a real, accepted,

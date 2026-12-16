@@ -381,19 +381,38 @@ Read at trigger time, so a restart is not required.
 |         |          |
 | ------- | -------- |
 | Type    | `number` |
-| Default | `0.9`    |
+| Default | `0.8`    |
 
-Fraction used by the native provider's default auto-compact threshold. Native reserves its request output cap and returns `min(floor(maxTokens × ratio), maxTokens - 16384)`; when no positive proactive threshold is viable it returns `autoCompactThreshold: 0` and skips proactive compaction.
+Fraction used by the native provider's auto-compact threshold. With the effective window `W = min(model window, session autoCompactWindow pin)`, output reserve `O = min(output cap, 20000)`, and extra headroom `B = nativeAutoCompactHeadroomTokens`, the threshold is `min(floor(W × ratio), W − O − B)`. When `W − O − B <= 0` the provider returns `autoCompactThreshold: 0`, which skips proactive compaction. Small windows therefore need a smaller `nativeAutoCompactHeadroomTokens` (or `0`).
 
-An explicit session `autoCompactWindow` wins over the provider threshold. The direct `totalTokens >= maxTokens × ratio` manager calculation is only a compatibility fallback for old cached snapshots whose threshold is `undefined`; a provider threshold of `0` must not fall back to this ratio.
+An explicit session `autoCompactWindow` caps the effective window; it does not bypass the threshold formula. The direct `totalTokens >= maxTokens × ratio` manager calculation is only a compatibility fallback for old cached snapshots whose threshold is `undefined`; a provider threshold of `0` must not fall back to this ratio.
 
 ```json
 {
-  "nativeAutoCompactRatio": 0.9
+  "nativeAutoCompactRatio": 0.8
 }
 ```
 
-Must be greater than `0`; values above `1` are clamped to `1`. A value of `0` (or any non-positive number) is ignored and the default `0.9` applies.
+Must be greater than `0`; values above `1` are clamped to `1`. A value of `0` (or any non-positive number) is ignored and the default `0.8` applies.
+
+---
+
+### `nativeAutoCompactHeadroomTokens`
+
+|         |          |
+| ------- | -------- |
+| Type    | `number` |
+| Default | `65536`  |
+
+Extra headroom (tokens) subtracted from the effective window alongside the output reserve when computing the native auto-compact threshold. Set to `0` to disable the extra headroom; small context windows (or small `autoCompactWindow` pins) may need a smaller value or `0` so the threshold stays positive.
+
+```json
+{
+  "nativeAutoCompactHeadroomTokens": 65536
+}
+```
+
+Must be a non-negative safe integer; anything else is ignored and the default applies. Read live (config reload-safe).
 
 ---
 

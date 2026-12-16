@@ -26,7 +26,7 @@ The cap is also coupled to the thinking-budget clamp (`budget_tokens < max_token
 | Global default | `config.maxOutputTokens` (128,000), live for running sessions |
 | Profile surface | `maxOutputTokens` (ceiling/default) + `modelMaxOutputTokens` (exact-id map) |
 | Auto-compact reserve | `min(cap, 20,000)` tokens — NOT a percentage, NOT the full cap |
-| Percentage headroom | stays `nativeAutoCompactRatio` (0.9); a percentage reserve would algebraically collapse into it |
+| Percentage headroom | stays `nativeAutoCompactRatio` (default `0.8` after the [in-turn compaction proposal](../../proposed/feature/2026-12-16-native-mid-turn-compaction.md)'s shipped foundation; `nativeAutoCompactHeadroomTokens` default `65536` joins the output reserve); a percentage reserve would algebraically collapse into the ratio |
 | Thinking budget | unchanged; `budget_tokens` clamps to `max_tokens − 1` automatically |
 | Aux calls | unchanged explicit caps (title/memory/suggestion 1024, progress 64, forks 1024, structured output 16k) |
 
@@ -122,8 +122,8 @@ A model-id rename migrates the per-model entry; removing a model deletes it; orp
 ```ts
 const outputReserve = min(currentOutputCap().cap, AUTOCOMPACT_MAX_OUTPUT_FLOOR) // 20_000
 const autoCompactThreshold = min(
-  floor(effectiveWindow × nativeAutoCompactRatio),
-  effectiveWindow − outputReserve,   // 0 when non-positive
+  floor(effectiveWindow × nativeAutoCompactRatio), // ratio default 0.8
+  effectiveWindow − outputReserve − nativeAutoCompactHeadroomTokens, // headroom default 65_536; 0 when non-positive
 )
 ```
 
@@ -131,7 +131,7 @@ Why this shape:
 
 - The reserve represents headroom for one reply, not the theoretical maximum a reply could be. `max_tokens` is an upper bound; reserving the full configured cap would make a 200k window with a 128k cap compact at 72k (36% usage).
 - `AUTOCOMPACT_MAX_OUTPUT_FLOOR` (20,000) is the same discipline the CLI uses (`window − min(maxOutput, 20000) − …`). At the old 16k cap every existing threshold is byte-identical; a larger cap leaves the trigger where it was up to the 20k ceiling.
-- A percentage reserve would be algebraically redundant: `min(ratio·W, W − p·W) = W · min(ratio, 1 − p)`. The percentage knob already exists as `nativeAutoCompactRatio`.
+- A percentage reserve would be algebraically redundant: `min(ratio·W, W − p·W) = W · min(ratio, 1 − p)`. The percentage knob already exists as `nativeAutoCompactRatio`. The [in-turn compaction proposal](../../proposed/feature/2026-12-16-native-mid-turn-compaction.md)'s shipped foundation adds an absolute headroom knob (`nativeAutoCompactHeadroomTokens`, default 65536) and moves the ratio default to 0.8; the output reserve itself is unchanged.
 
 `getContextUsage` also returns `outputMaxTokens` and `outputCapSource`. Appdebug and the raw usage payload show them; the Context tab does **not** render the cap yet (deferred — see Consequences).
 
