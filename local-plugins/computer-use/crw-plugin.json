@@ -1,0 +1,80 @@
+{
+  "$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json",
+  "manifestVersion": 2,
+  "id": "dev.example.computer-use",
+  "name": "Computer Use",
+  "description": "Observe and operate Windows desktop windows through a native helper.",
+  "version": "0.1.0",
+  "publisher": "personal",
+  "license": "MIT",
+  "engines": {
+    "claudeReactWeb": "^0.8.0",
+    "pluginApi": "^2.4.0",
+    "node": ">=20"
+  },
+  "runtime": {
+    "service": "dist/service.mjs",
+    "client": "dist/client.mjs"
+  },
+  "activationEvents": ["onStartup"],
+  "permissions": ["process.execute"],
+  "contributes": {
+    "commands": [
+      {
+        "id": "dev.example.computer-use.rpc",
+        "title": "Computer Use RPC",
+        "showInPalette": false,
+        "clientData": true
+      }
+    ],
+    "toolServers": [
+      {
+        "id": "example-computer-use",
+        "title": "Computer Use",
+        "description": "Windows desktop observation and input tools.",
+        "defaultEnabled": true,
+        "requiresCwd": false
+      }
+    ],
+    "panels": [
+      {
+        "id": "computer-use",
+        "title": { "en": "Computer Use", "zh": "电脑操作" },
+        "location": "session.side",
+        "order": 60
+      }
+    ],
+    "headerChips": [
+      {
+        "id": "computer-use",
+        "title": { "en": "Computer Use", "zh": "电脑操作" },
+        "panelId": "computer-use",
+        "when": "session.active == true"
+      }
+    ],
+    "configuration": {
+      "properties": [
+        {
+          "key": "dev.example.computer-use.maxImageSide",
+          "type": "number",
+          "title": { "en": "Screenshot max side (px)", "zh": "截图最大边长（像素）" },
+          "description": {
+            "en": "Longest side of screenshots sent to the model (64-8000).",
+            "zh": "发送给模型的截图最长边长（64-8000）。"
+          },
+          "default": 2000
+        },
+        {
+          "key": "dev.example.computer-use.maxScreenshotBytes",
+          "type": "number",
+          "title": { "en": "Screenshot byte budget", "zh": "截图字节预算" },
+          "description": {
+            "en": "Maximum encoded screenshot size in bytes before downscaling (65536-5242880).",
+            "zh": "缩放前的截图编码字节上限（65536-5242880）。"
+          },
+          "default": 4718592
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,503 @@
+import type {
+  CallToolResult,
+  PluginToolContext,
+  PluginToolDefinition,
+} from '@claude-react-web/plugin-api'
+import { CuaHelperError } from './helper-client.js'
+import type {
+  ComputerUseService,
+  ModifierName,
+  MouseButton,
+  RawObserve,
+  WindowsResult,
+} from './computer-use-service.js'
+
+type DefineTool = <Input extends Record<string, unknown>>(
+  def: PluginToolDefinition<Input>,
+) => PluginToolDefinition<Input>
+
+interface ListWindowsArgs {
+  [key: string]: never
+}
+
+interface ObserveToolArgs {
+  window_id: string
+  max_nodes?: number
+  max_depth?: number
+}
+
+interface ScreenshotToolArgs {
+  window_id?: string
+  max_side?: number
+}
+
+interface ClickToolArgs {
+  element_id?: string
+  x?: number
+  y?: number
+  button?: MouseButton
+  count?: number
+  modifiers?: ModifierName[]
+}
+
+interface DragToolArgs {
+  from_element_id?: string
+  from_x?: number
+  from_y?: number
+  to_element_id?: string
+  to_x?: number
+  to_y?: number
+  button?: MouseButton
+  duration_ms?: number
+}
+
+interface ScrollToolArgs {
+  dx?: number
+  dy?: number
+  at_element_id?: string
+  at_x?: number
+  at_y?: number
+}
+
+interface TypeToolArgs {
+  text: string
+}
+
+interface KeyToolArgs {
+  chord: string
+}
+
+interface InvokeToolArgs {
+  element_id: string
+}
+
+interface SetValueToolArgs {
+  element_id: string
+  value: string | number
+}
+
+interface ActivateToolArgs {
+  window_id?: string
+}
+
+interface LaunchToolArgs {
+  path: string
+  args?: string[]
+  cwd?: string
+}
+
+const SUMMARY_MAX = 200
+
+function summarize(value: string): string {
+  return value.length > SUMMARY_MAX ? `${value.slice(0, SUMMARY_MAX)}…` : value
+}
+
+function formatError(error: unknown): string {
+  if (error instanceof CuaHelperError) return `${error.code}: ${error.message}`
+  if (error instanceof Error) return error.message || 'Unexpected error'
+  return String(error)
+}
+
+export function formatWindows(result: WindowsResult): string {
+  if (result.windows.length === 0) {
+    return result.truncated ? 'No windows listed (window list truncated).' : 'No visible windows.'
+  }
+  const lines = result.windows.map((window) => {
+    const parts = [window.windowId, JSON.stringify(window.title ?? '')]
+    if (window.processName) {
+      parts.push(`(${window.processName}${window.pid ? ` pid ${window.pid}` : ''})`)
+    } else if (window.pid) {
+      parts.push(`(pid ${window.pid})`)
+    }
+    if (window.bounds) {
+      parts.push(`at ${window.bounds.x},${window.bounds.y} ${window.bounds.width}x${window.bounds.height}`)
+    }
+    if (window.foreground) parts.push('foreground')
+    if (window.minimized) parts.push('minimized')
+    if (window.maximized) parts.push('maximized')
+    if (window.elevated === true) parts.push('elevated')
+    else if (window.elevated === null) parts.push('integrity=unknown')
+    else if (window.integrity && window.integrity !== 'medium') parts.push(`integrity=${window.integrity}`)
+    return parts.join(' ')
+  })
+  if (result.truncated) lines.push('(window list truncated)')
+  return lines.join('\n')
+}
+
+export function formatObservation(result: RawObserve): string {
+  const size = result.width && result.height ? ` · ${result.width}x${result.height}` : ''
+  const truncated = result.truncated ? ' · truncated' : ''
+  const header = `snapshot ${result.snapshotId} · window ${result.windowId} ${JSON.stringify(result.title ?? '')}${size} · ${result.nodeCount ?? result.elements.length} nodes${truncated}`
+  const lines = [header]
+  const byId = new Map(result.elements.map((element) => [element.elementId, element]))
+  for (const element of result.elements) {
+    let depth = 0
+    let parentId = element.parentId
+    const seen = new Set<string>()
+    while (parentId && !seen.has(parentId)) {
+      seen.add(parentId)
+      depth += 1
+      parentId = byId.get(parentId)?.parentId
+      if (depth > 32) break
+    }
+    const parts: string[] = [element.elementId, element.role]
+    if (element.name) parts.push(JSON.stringify(element.name))
+    if (!element.password && element.value !== undefined && element.value !== null) {
+      parts.push(`value=${JSON.stringify(element.value)}`)
+    }
+    if (element.password) parts.push('password')
+    if (element.enabled === false) parts.push('disabled')
+    if (element.focused) parts.push('focused')
+    if (element.offscreen) parts.push('offscreen')
+    if (element.patterns && element.patterns.length > 0) parts.push(`[${element.patterns.join(',')}]`)
+    if (element.bounds) {
+      parts.push(`@${element.bounds.x},${element.bounds.y} ${element.bounds.width}x${element.bounds.height}`)
+    }
+    lines.push(`${'  '.repeat(depth)}${parts.join(' ')}`)
+  }
+  if (result.hasUnreadableElements) lines.push('(some elements could not be read)')
+  if (result.truncated) lines.push('(truncated: increase max_nodes or max_depth for more)')
+  return lines.join('\n')
+}
+
+function targetSummary(elementId?: string, x?: number, y?: number): string {
+  if (elementId) return `element=${elementId}`
+  if (x !== undefined || y !== undefined) return `${x ?? '?'},${y ?? '?'}`
+  return 'none'
+}
+
+export function buildComputerUseTools(
+  z: typeof import('zod'),
+  defineTool: DefineTool,
+  service: ComputerUseService,
+): PluginToolDefinition[] {
+  const readOnly = { readOnlyHint: true } as const
+
+  async function run(
+    ctx: PluginToolContext,
+    tool: string,
+    argsSummary: string,
+    body: () => Promise<{ result: CallToolResult; summary: string }>,
+  ): Promise<CallToolResult> {
+    const started = Date.now()
+    try {
+      const { result, summary } = await body()
+      if (tool !== 'cua_list_windows') service.noteDesktopAvailability(true)
+      service.recordActivity(ctx.sessionId, {
+        tool,
+        argsSummary: summarize(argsSummary),
+        durationMs: Date.now() - started,
+        ok: true,
+        resultSummary: summarize(summary),
+        ts: Date.now(),
+      })
+      return result
+    } catch (error) {
+      if (error instanceof CuaHelperError && error.code === 'NO_INTERACTIVE_DESKTOP') {
+        service.noteDesktopAvailability(false)
+      }
+      const message = formatError(error)
+      service.recordActivity(ctx.sessionId, {
+        tool,
+        argsSummary: summarize(argsSummary),
+        durationMs: Date.now() - started,
+        ok: false,
+        resultSummary: summarize(message),
+        ts: Date.now(),
+      })
+      return { isError: true, content: [{ type: 'text', text: message }] }
+    }
+  }
+
+  const windowIdParam = z.string().describe('Window id from cua_list_windows (for example "w3").')
+  const elementIdParam = z.string().describe('Element id from the latest cua_observe.')
+  const buttonParam = z.enum(['left', 'right', 'middle']).describe('Mouse button (default left).')
+
+  return [
+    defineTool({
+      name: 'cua_list_windows',
+      description:
+        'List visible top-level desktop windows with ids, titles, apps, bounds, and focus/elevation flags.',
+      input: {},
+      annotations: readOnly,
+      handler: async (_args: ListWindowsArgs, ctx) =>
+        run(ctx, 'cua_list_windows', 'list', async () => {
+          const result = await service.listWindows(ctx.signal)
+          return { result: { content: [{ type: 'text', text: formatWindows(result) }] }, summary: `${result.windows.length} window(s)` }
+        }),
+    }),
+
+    defineTool({
+      name: 'cua_observe',
+      description:
+        'Read UI Automation elements of a window and make it the active window. Element ids come from the latest observation.',
+      input: {
+        window_id: windowIdParam,
+        max_nodes: z.number().describe('Maximum elements to return (1-2000, default 500).').optional(),
+        max_depth: z.number().describe('Maximum tree depth (1-32, default 12).').optional(),
+      },
+      annotations: readOnly,
+      handler: async (args: ObserveToolArgs, ctx) =>
+        run(
+          ctx,
+          'cua_observe',
+          `window=${args.window_id}${args.max_nodes !== undefined ? ` max_nodes=${args.max_nodes}` : ''}${args.max_depth !== undefined ? ` max_depth=${args.max_depth}` : ''}`,
+          async () => {
+            const observed = await service.observe(ctx.sessionId, ctx.signal, {
+              windowId: args.window_id,
+              maxNodes: args.max_nodes,
+              maxDepth: args.max_depth,
+            })
+            return {
+              result: { content: [{ type: 'text', text: formatObservation(observed) }] },
+              summary: `${observed.nodeCount ?? observed.elements.length} nodes${observed.truncated ? ' truncated' : ''}`,
+            }
+          },
+        ),
+    }),
+
+    defineTool({
+      name: 'cua_screenshot',
+      description:
+        'Capture the active window (or window_id) as an image and make it the active window. Coordinates for cua_click, cua_drag, and cua_scroll target this screenshot.',
+      input: {
+        window_id: z.string().describe('Window id from cua_list_windows; defaults to the active window.').optional(),
+        max_side: z.number().describe('Longest image side in pixels; clamped to the configured max side.').optional(),
+      },
+      annotations: readOnly,
+      handler: async (args: ScreenshotToolArgs, ctx) =>
+        run(ctx, 'cua_screenshot', `window=${args.window_id ?? 'active'}${args.max_side !== undefined ? ` max_side=${args.max_side}` : ''}`, async () => {
+          const shot = await service.screenshot(ctx.sessionId, ctx.signal, {
+            windowId: args.window_id,
+            maxSide: args.max_side,
+          })
+          const scale = Number(shot.scale.toFixed(3))
+          const text = `Screenshot ${shot.pixelWidth}x${shot.pixelHeight} of window ${shot.windowId} (${shot.mimeType}, scale ${scale}; window ${shot.windowWidth}x${shot.windowHeight}). Point coordinates use this ${shot.pixelWidth}x${shot.pixelHeight} image.`
+          const content: CallToolResult['content'] = [
+            { type: 'text', text },
+            { type: 'image', data: shot.data, mimeType: shot.mimeType },
+          ]
+          return { result: { content }, summary: `${shot.pixelWidth}x${shot.pixelHeight} ${shot.mimeType}` }
+        }),
+    }),
+
+    defineTool({
+      name: 'cua_click',
+      description:
+        'Click in the active window with foreground pointer input, which brings the window to front and moves the pointer.',
+      input: {
+        element_id: z.string().describe('Element id from the latest cua_observe; mutually exclusive with x/y.').optional(),
+        x: z.number().describe('Horizontal point in the latest screenshot pixel coordinates; requires y.').optional(),
+        y: z.number().describe('Vertical point in the latest screenshot pixel coordinates; requires x.').optional(),
+        button: buttonParam.optional(),
+        count: z.number().describe('Number of clicks (1-3, default 1).').optional(),
+        modifiers: z.array(z.enum(['ctrl', 'shift', 'alt', 'win'])).describe('Modifier keys held during the click.').optional(),
+      },
+      handler: async (args: ClickToolArgs, ctx) =>
+        run(
+          ctx,
+          'cua_click',
+          `target=${targetSummary(args.element_id, args.x, args.y)} button=${args.button ?? 'left'} count=${args.count ?? 1}${args.modifiers?.length ? ` modifiers=${args.modifiers.join('+')}` : ''}`,
+          async () => {
+            await service.click(ctx.sessionId, ctx.signal, {
+              elementId: args.element_id,
+              x: args.x,
+              y: args.y,
+              button: args.button,
+              count: args.count,
+              modifiers: args.modifiers,
+            })
+            const where = args.element_id ? `element ${args.element_id}` : `(${args.x},${args.y})`
+            return { result: { content: [{ type: 'text', text: `Clicked ${args.button ?? 'left'} on ${where}.` }] }, summary: 'clicked' }
+          },
+        ),
+    }),
+
+    defineTool({
+      name: 'cua_drag',
+      description: 'Drag in the active window with foreground pointer input.',
+      input: {
+        from_element_id: z.string().describe('Element id from the latest cua_observe for the drag start.').optional(),
+        from_x: z.number().describe('Start x in the latest screenshot pixel coordinates; requires from_y.').optional(),
+        from_y: z.number().describe('Start y in the latest screenshot pixel coordinates; requires from_x.').optional(),
+        to_element_id: z.string().describe('Element id from the latest cua_observe for the drag end.').optional(),
+        to_x: z.number().describe('End x in the latest screenshot pixel coordinates; requires to_y.').optional(),
+        to_y: z.number().describe('End y in the latest screenshot pixel coordinates; requires to_x.').optional(),
+        button: buttonParam.optional(),
+        duration_ms: z.number().describe('Drag duration in milliseconds (50-5000, default 400).').optional(),
+      },
+      handler: async (args: DragToolArgs, ctx) =>
+        run(
+          ctx,
+          'cua_drag',
+          `from=${targetSummary(args.from_element_id, args.from_x, args.from_y)} to=${targetSummary(args.to_element_id, args.to_x, args.to_y)} button=${args.button ?? 'left'}`,
+          async () => {
+            await service.drag(ctx.sessionId, ctx.signal, {
+              fromElementId: args.from_element_id,
+              fromX: args.from_x,
+              fromY: args.from_y,
+              toElementId: args.to_element_id,
+              toX: args.to_x,
+              toY: args.to_y,
+              button: args.button,
+              durationMs: args.duration_ms,
+            })
+            return {
+              result: {
+                content: [
+                  {
+                    type: 'text',
+                    text: `Dragged ${args.button ?? 'left'} from ${targetSummary(args.from_element_id, args.from_x, args.from_y)} to ${targetSummary(args.to_element_id, args.to_x, args.to_y)}.`,
+                  },
+                ],
+              },
+              summary: 'dragged',
+            }
+          },
+        ),
+    }),
+
+    defineTool({
+      name: 'cua_scroll',
+      description: 'Scroll the active window with the mouse wheel at a point, element, or the window center.',
+      input: {
+        dx: z.number().describe('Horizontal notches (positive scrolls right, -50..50); at least one of dx or dy must be non-zero.').optional(),
+        dy: z.number().describe('Vertical notches (positive scrolls down, -50..50); at least one of dx or dy must be non-zero.').optional(),
+        at_element_id: z.string().describe('Element id from the latest cua_observe to scroll over.').optional(),
+        at_x: z.number().describe('X in the latest screenshot pixel coordinates; requires at_y.').optional(),
+        at_y: z.number().describe('Y in the latest screenshot pixel coordinates; requires at_x.').optional(),
+      },
+      handler: async (args: ScrollToolArgs, ctx) =>
+        run(
+          ctx,
+          'cua_scroll',
+          `dx=${args.dx ?? 0} dy=${args.dy ?? 0}${args.at_element_id || args.at_x !== undefined || args.at_y !== undefined ? ` at=${targetSummary(args.at_element_id, args.at_x, args.at_y)}` : ''}`,
+          async () => {
+            const result = await service.scroll(ctx.sessionId, ctx.signal, {
+              dx: args.dx,
+              dy: args.dy,
+              atElementId: args.at_element_id,
+              atX: args.at_x,
+              atY: args.at_y,
+            })
+            return {
+              result: {
+                content: [{ type: 'text', text: `Scrolled dx=${String(result.dx ?? args.dx ?? 0)} dy=${String(result.dy ?? args.dy ?? 0)}.` }],
+              },
+              summary: 'scrolled',
+            }
+          },
+        ),
+    }),
+
+    defineTool({
+      name: 'cua_type',
+      description:
+        'Type Unicode text into the focused control of the active window. Click a field first; input bypasses IME composition.',
+      input: {
+        text: z.string().describe('Text to type (1-8000 characters per call).'),
+      },
+      handler: async (args: TypeToolArgs, ctx) =>
+        run(ctx, 'cua_type', `text(${args.text.length} chars)`, async () => {
+          const result = await service.typeText(ctx.sessionId, ctx.signal, args.text)
+          return {
+            result: { content: [{ type: 'text', text: `Typed ${String(result.typed ?? args.text.length)} characters.` }] },
+            summary: `${args.text.length} chars`,
+          }
+        }),
+    }),
+
+    defineTool({
+      name: 'cua_key',
+      description: 'Press a key or key combination in the active window.',
+      input: {
+        chord: z.string().describe('Chord such as "enter", "ctrl+a", "shift+tab", or "alt+f4".'),
+      },
+      handler: async (args: KeyToolArgs, ctx) =>
+        run(ctx, 'cua_key', `chord=${args.chord}`, async () => {
+          await service.pressKey(ctx.sessionId, ctx.signal, args.chord)
+          return { result: { content: [{ type: 'text', text: `Pressed ${args.chord}.` }] }, summary: `pressed ${args.chord}` }
+        }),
+    }),
+
+    defineTool({
+      name: 'cua_invoke',
+      description:
+        "Perform an element's default UI Automation action (invoke, toggle, select, or expand) in the active window.",
+      input: { element_id: elementIdParam },
+      handler: async (args: InvokeToolArgs, ctx) =>
+        run(ctx, 'cua_invoke', `element=${args.element_id}`, async () => {
+          const result = await service.invoke(ctx.sessionId, ctx.signal, args.element_id)
+          const performed = typeof result.performed === 'string' ? result.performed : 'action'
+          return {
+            result: { content: [{ type: 'text', text: `Performed ${performed} on ${args.element_id}.` }] },
+            summary: performed,
+          }
+        }),
+    }),
+
+    defineTool({
+      name: 'cua_set_value',
+      description:
+        "Set an element's value through UI Automation in the active window; only writable value controls are supported.",
+      input: {
+        element_id: elementIdParam,
+        value: z.union([z.string(), z.number()]).describe('Replacement value (string up to 10000 characters, or finite number).'),
+      },
+      handler: async (args: SetValueToolArgs, ctx) =>
+        run(ctx, 'cua_set_value', `element=${args.element_id}`, async () => {
+          await service.setValue(ctx.sessionId, ctx.signal, args.element_id, args.value)
+          return {
+            result: { content: [{ type: 'text', text: `Set value on ${args.element_id}.` }] },
+            summary: 'value set',
+          }
+        }),
+    }),
+
+    defineTool({
+      name: 'cua_activate',
+      description:
+        'Bring a window to the foreground (restoring it if minimized) and make it the active window.',
+      input: {
+        window_id: z.string().describe('Window id from cua_list_windows; defaults to the active window.').optional(),
+      },
+      handler: async (args: ActivateToolArgs, ctx) =>
+        run(ctx, 'cua_activate', `window=${args.window_id ?? 'active'}`, async () => {
+          await service.activate(ctx.sessionId, ctx.signal, args.window_id)
+          return {
+            result: {
+              content: [{ type: 'text', text: `Activated window ${args.window_id ?? 'active'}.` }],
+            },
+            summary: 'activated',
+          }
+        }),
+    }),
+
+    defineTool({
+      name: 'cua_launch',
+      description:
+        'Launch an executable on the desktop and return its PID; use cua_list_windows to find its window.',
+      input: {
+        path: z.string().describe('Fully qualified path to an .exe file.'),
+        args: z.array(z.string()).describe('Command-line arguments (up to 64).').optional(),
+        cwd: z.string().describe('Absolute working directory.').optional(),
+      },
+      handler: async (args: LaunchToolArgs, ctx) =>
+        run(ctx, 'cua_launch', `path=${args.path}${args.args?.length ? ` args=${args.args.length}` : ''}`, async () => {
+          const result = await service.launch(ctx.signal, {
+            path: args.path,
+            args: args.args,
+            cwd: args.cwd,
+          })
+          const pid = typeof result.pid === 'number' ? result.pid : null
+          const launchedPath = typeof result.path === 'string' ? result.path : args.path
+          return {
+            result: {
+              content: [{ type: 'text', text: `Launched ${launchedPath}${pid !== null ? ` (pid ${pid})` : ''}.` }],
+            },
+            summary: 'launched',
+          }
+        }),
+    }),
+  ]
+}

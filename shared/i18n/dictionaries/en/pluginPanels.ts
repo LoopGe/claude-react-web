@@ -39,6 +39,24 @@ export const en = {
   'trace.spikeNote':
     "Spike: ui.perfetto.dev is a remote page (requires network). Use its search bar with ':' for SQL. Trace bytes stay in the embedded page context; the plugin does not upload them.",
   'trace.close': 'Close trace',
+  'cua.title': 'Computer Use',
+  'cua.refresh': 'Refresh',
+  'cua.safety':
+    'Actions drive the foreground mouse and keyboard and move the pointer. Elevated or secure windows are refused.',
+  'cua.helper': 'Helper',
+  'cua.helperRunning': 'running ({capture})',
+  'cua.helperStopped': 'not started',
+  'cua.helperUnsupported': 'Helper unavailable',
+  'cua.desktopLocked': 'Desktop was locked or not interactive at the last check.',
+  'cua.target': 'Active window',
+  'cua.noTarget': 'No active window yet. Ask the assistant to list and observe windows.',
+  'cua.preview': 'Latest screenshot',
+  'cua.previewAlt': 'Latest window screenshot',
+  'cua.noPreview': 'No screenshot yet.',
+  'cua.activity': 'Computer Use activity',
+  'cua.noCalls': 'No tool calls yet.',
+  'cua.ok': 'ok',
+  'cua.failed': 'failed',
 } as const
 
 export type PluginPanelKey = keyof typeof en

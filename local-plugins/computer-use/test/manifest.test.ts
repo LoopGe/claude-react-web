@@ -1,0 +1,25 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import { validateManifest } from '../../../shared/app-plugins/manifest-validator.js'
+
+const manifest = JSON.parse(
+  readFileSync(fileURLToPath(new URL('../crw-plugin.json', import.meta.url)), 'utf8'),
+) as unknown
+const hostPackage = JSON.parse(
+  readFileSync(fileURLToPath(new URL('../../../package.json', import.meta.url)), 'utf8'),
+) as { version: string }
+
+describe('computer-use manifest', () => {
+  it('passes the host App Plugin v2 validator', () => {
+    const hostNodeMajor = Number(process.versions.node.split('.')[0])
+    const result = validateManifest(manifest, {
+      isWindows: process.platform === 'win32',
+      hostVersion: hostPackage.version,
+      hostNodeMajor,
+    })
+    expect(result.errors).toEqual([])
+    expect(result.ok).toBe(true)
+    expect(result.permissions.map((permission) => permission.permission)).toContain('process.execute')
+  })
+})

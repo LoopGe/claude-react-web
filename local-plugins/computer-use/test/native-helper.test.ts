@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { CuaHelperClient } from '../src/helper-client.js'
 
-const helperPath = fileURLToPath(new URL('../bin/win-x64/CuaHelper.exe', import.meta.url))
+const helperPath = fileURLToPath(new URL('../dist/win-x64/CuaHelper.exe', import.meta.url))
 const available = process.platform === 'win32' && existsSync(helperPath)
 
 describe.skipIf(!available)('CuaHelper.exe integration', () => {

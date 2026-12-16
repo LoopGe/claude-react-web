@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { CuaHelperClient, CuaHelperError } from '../src/helper-client.js'
 
-const helperPath = fileURLToPath(new URL('../bin/win-x64/CuaHelper.exe', import.meta.url))
+const helperPath = fileURLToPath(new URL('../dist/win-x64/CuaHelper.exe', import.meta.url))
 const fixtureScript = fileURLToPath(new URL('./fixtures/fixture-window.ps1', import.meta.url))
 const enabled =
   process.platform === 'win32' && process.env.CUA_INTERACTIVE_TESTS === '1' && existsSync(helperPath)

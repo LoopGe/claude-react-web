@@ -16,7 +16,7 @@ const root = dirname(fileURLToPath(import.meta.url))
 const pluginRoot = resolve(root, '..')
 const srcDir = resolve(root, 'src')
 const manifest = resolve(root, 'app.manifest')
-const outDir = resolve(pluginRoot, 'bin', 'win-x64')
+const outDir = resolve(pluginRoot, 'dist', 'win-x64')
 const outExe = join(outDir, 'CuaHelper.exe')
 
 function safeReaddir(path) {
