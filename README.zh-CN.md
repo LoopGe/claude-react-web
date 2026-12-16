@@ -2,7 +2,7 @@
 
 <h1>claude-react-web</h1>
 
-<p><b>在浏览器里运行并驾驭 Claude Agent —— 多会话、权限可控、深度集成 Git。</b></p>
+<p><b>在浏览器里运行并驾驭 AI 编程 Agent —— 多会话、权限可控、深度集成 Git。</b></p>
 
 <p>
   <a href="https://www.npmjs.com/package/claude-react-web"><img src="https://img.shields.io/npm/v/claude-react-web.svg" alt="npm 版本"></a>
@@ -36,7 +36,7 @@
 
 <!-- 维护提示：本文件与 README.md 一一对应，改动请同步两份。 -->
 
-claude-react-web 是 Anthropic API 的本地浏览器界面。一条 `npx` 命令启动一个服务，同时提供 API 和 React 客户端，让你在浏览器标签页里使用 Claude Code 式的 Agent。
+claude-react-web 是 AI 编程 Agent 的本地浏览器与桌面界面，支持 Anthropic Messages API 和 OpenAI Chat Completions 兼容协议。一条 `npx` 命令启动一个服务，同时提供 API 和 React 客户端，让你在浏览器标签页里使用编程 Agent。
 
 每个会话在服务进程内运行自己的 Agent 循环。工具调用、子代理、打断、切换模型和权限都在进程内完成，没有 CLI 子进程，也不需要额外安装二进制。
 
@@ -50,7 +50,7 @@ claude-react-web 是 Anthropic API 的本地浏览器界面。一条 `npx` 命�
 
 ## 快速开始
 
-需要 **Node.js 20+** 和一份 **Anthropic API key**（或兼容 Anthropic 协议的网关 key）。
+需要 **Node.js 20+** 和一份 API key（**Anthropic** 或 **OpenAI Chat Completions 兼容协议**均可）。
 
 ```bash
 npx claude-react-web
@@ -91,7 +91,7 @@ npm run start
 }
 ```
 
-`authToken` 以 Bearer token 形式发送，因此官方 API 和 Anthropic 兼容代理都能用（把 `baseUrl` 指向中转即可）。全部字段见 [CONFIG.md](./CONFIG.md)，[`config.example.json`](./config.example.json) 可作为起点模板。
+`authToken` 以 Bearer token 形式发送，因此官方 API 和兼容网关都能用（把 `baseUrl` 指向中转即可）。全部字段见 [CONFIG.md](./CONFIG.md)，[`config.example.json`](./config.example.json) 可作为起点模板。
 
 ## 功能
 

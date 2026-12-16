@@ -2,7 +2,7 @@
 
 <h1>claude-react-web</h1>
 
-<p><b>Run and steer Claude agents from your browser — multi-session, permission-gated, git-aware.</b></p>
+<p><b>Run and steer AI coding agents from your browser — multi-session, permission-gated, git-aware.</b></p>
 
 <p>
   <a href="https://www.npmjs.com/package/claude-react-web"><img src="https://img.shields.io/npm/v/claude-react-web.svg" alt="npm version"></a>
@@ -36,7 +36,7 @@
 
 <!-- Maintainers: README.zh-CN.md mirrors this file. Update both together. -->
 
-claude-react-web is a local browser UI for the Anthropic API. One `npx` command starts a server that hosts both the API and the React client, giving you a Claude Code-style agent in a real browser tab.
+claude-react-web is a local browser and desktop UI for AI coding agents. It works with Anthropic's Messages API and OpenAI Chat Completions-compatible endpoints. One `npx` command starts a server that hosts both the API and the React client, giving you a coding agent in a real browser tab.
 
 Each session runs its own agent loop inside the server process. Tool calls, subagents, interrupts, model switches, and permission changes all happen in-process. There is no CLI subprocess and no extra binary to install.
 
@@ -50,7 +50,7 @@ Each session runs its own agent loop inside the server process. Tool calls, suba
 
 ## Quick start
 
-You need **Node.js 20+** and an **Anthropic API key** (or a key for an Anthropic-compatible gateway).
+You need **Node.js 20+** and an API key for either **Anthropic** or an **OpenAI Chat Completions-compatible** endpoint.
 
 ```bash
 npx claude-react-web
@@ -91,7 +91,7 @@ You can also skip the wizard and write the credentials yourself. They live in `~
 }
 ```
 
-`authToken` is sent as a Bearer token, so it works with the official API and with Anthropic-compatible proxies (point `baseUrl` at the relay). [CONFIG.md](./CONFIG.md) documents every field, and [`config.example.json`](./config.example.json) is a starting template.
+`authToken` is sent as a Bearer token, so it works with the official APIs and with compatible gateways (point `baseUrl` at the relay). [CONFIG.md](./CONFIG.md) documents every field, and [`config.example.json`](./config.example.json) is a starting template.
 
 ## Features
 

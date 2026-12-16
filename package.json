@@ -1,7 +1,7 @@
 {
   "name": "claude-react-web",
   "version": "0.8.0",
-  "description": "Local interactive chat platform for the Anthropic API (native provider)",
+  "description": "AI Coding Agents Platform",
   "type": "module",
   "license": "MIT",
   "author": "LoopGe",
