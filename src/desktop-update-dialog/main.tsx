@@ -21,6 +21,7 @@ import {
   type TransparencyMode,
 } from '../utils/theme'
 import '../styles.css'
+import '../styles/desktop-update-dialog.css'
 import { LocaleContext } from '../i18n/useT'
 import { DesktopUpdateDialogWindow } from './DesktopUpdateDialogWindow'
 
