@@ -409,7 +409,7 @@ export async function runTurn(
     // appended after workspace instructions.
     if (deps.drainSkillCatalogContext) {
       const skillCatalogMessages = await deps.drainSkillCatalogContext()
-      for (const message of skillCatalogMessages) history.push(message)
+      for (const message of skillCatalogMessages) appendHistory(message)
     }
     // Host round hook (in-turn pressure compaction): runs after the drains so
     // the host measures the context this request is about to send. The loop
