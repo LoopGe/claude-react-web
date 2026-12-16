@@ -1,7 +1,7 @@
 // Tool-server contracts shared by the host's built-in servers.
 //
-// The host built-ins (`skills-tools` / `mcp-tools` / `marketplace-tools` and
-// the dev-only `history-tools` / `appdebug`) register into the generic
+// The host built-ins (`skills-tools` / `mcp-tools` / `agent-tools` and the
+// dev-only `history-tools` / `appdebug`) register into the generic
 // ToolServerRegistry exactly like plugin-contributed servers, under the
 // synthetic HOST_TOOL_PLUGIN_ID owner. `HostBuiltinToolServer` is the static
 // descriptor each factory returns; `InProcessToolDefinition` is the local

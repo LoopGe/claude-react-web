@@ -43,6 +43,14 @@ Settings' first-party section:
   `set_plugin_enabled` for the Claude plugin marketplace. Enabling a plugin is
   installing it, and the flag is pushed to every live session.
 
+Later changes kept the separate-server decision but moved registration to the
+unified `ToolServerRegistry` ([Phase H registry
+unification](2026-12-07-phase-h-tool-registry-unification.md)) and moved
+`marketplace-tools` to the `claude-plugins` App Plugin. `agent-tools` (custom
+agent-preset CRUD over the YAML preset catalog) now ships alongside
+`skills-tools` and `mcp-tools` ([agent preset
+tools](../feature/2026-12-16-agent-preset-tools.md)).
+
 `registerConfigToolServers` runs from `createServerContext` once the
 `SessionManager` and both stores exist, skipping names that are already
 registered. The mutating store logic is extracted into `server/mcp-ops.ts` and

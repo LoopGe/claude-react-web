@@ -1,7 +1,7 @@
 // Host-registered built-in tool servers.
 //
 // The host's own in-process servers (`skills-tools` / `mcp-tools` /
-// `marketplace-tools`, plus the dev-only `history-tools` / `appdebug`) register
+// `agent-tools`, plus the dev-only `history-tools` / `appdebug`) register
 // through the same ToolServerRegistry plugin contributions use, under the
 // synthetic HOST_TOOL_PLUGIN_ID owner. Nothing about them is special-cased in
 // the session MCP manager any more: one registry, one injection path.

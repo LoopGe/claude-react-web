@@ -242,13 +242,21 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   }, SETTINGS_SYNC_MS)
   settingsSyncTimer.unref?.()
 
-  // The config-management tool servers (skills / MCP / marketplace) are
+  // The config-management tool servers (skills / MCP / agents) are
   // production features, not dev tooling: register them as soon as the
-  // SessionManager and the two global stores exist, so every session spawned
+  // SessionManager and the global stores exist, so every session spawned
   // afterwards — new or resumed — injects them. They register into the same
   // generic ToolServerRegistry plugin tool servers use, under the synthetic
   // host identity.
-  registerConfigToolServers({ registry: toolServerRegistry, sm: sessionManager, mcpStore, stateDir })
+  registerConfigToolServers({
+    registry: toolServerRegistry,
+    sm: sessionManager,
+    mcpStore,
+    presetStore: agentDefinitionStore,
+    presetResolver,
+    onAgentsChange: () => settingsChangeHub.publish('agents'),
+    stateDir,
+  })
 
   // The runtime signal alone (not the --dev/--no-dev tool override) decides
   // whether the Vite dev origins are trusted: `npm run dev` always proxies
