@@ -1,27 +1,33 @@
 import { describe, expect, it } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
-import { forgetBrowserTabTitle, setBrowserTabTitle, useBrowserTabTitle } from './tab-titles'
+import { forgetBrowserTabTitle, setBrowserTabTitle, useBrowserTabTitles } from './tab-titles'
 
 describe('browser tab titles', () => {
   it('publishes, trims, clears and forgets per-address titles', () => {
-    const { result } = renderHook(() => useBrowserTabTitle('crw-resource://browser/s/a'))
-    expect(result.current).toBeNull()
-    act(() => setBrowserTabTitle('crw-resource://browser/s/a', '  Example  '))
-    expect(result.current).toBe('Example')
-    act(() => setBrowserTabTitle('crw-resource://browser/s/a', ''))
-    expect(result.current).toBeNull()
-    act(() => setBrowserTabTitle('crw-resource://browser/s/a', 'Again'))
-    expect(result.current).toBe('Again')
-    act(() => forgetBrowserTabTitle('crw-resource://browser/s/a'))
-    expect(result.current).toBeNull()
+    const { result } = renderHook(() => useBrowserTabTitles())
+    const address = 'crw-resource://browser/s/a'
+    expect(result.current.get(address)).toBeUndefined()
+    act(() => setBrowserTabTitle(address, '  Example  '))
+    expect(result.current.get(address)).toBe('Example')
+    act(() => setBrowserTabTitle(address, ''))
+    expect(result.current.get(address)).toBeUndefined()
+    act(() => setBrowserTabTitle(address, 'Again'))
+    expect(result.current.get(address)).toBe('Again')
+    act(() => forgetBrowserTabTitle(address))
+    expect(result.current.get(address)).toBeUndefined()
   })
 
-  it('keeps tabs independent', () => {
-    const a = renderHook(() => useBrowserTabTitle('crw-resource://browser/s/a'))
-    const b = renderHook(() => useBrowserTabTitle('crw-resource://browser/s/b'))
+  it('keeps tabs independent and hands out a fresh snapshot per change', () => {
+    const { result } = renderHook(() => useBrowserTabTitles())
+    const before = result.current
     act(() => setBrowserTabTitle('crw-resource://browser/s/a', 'Only A'))
-    expect(a.result.current).toBe('Only A')
-    expect(b.result.current).toBeNull()
+    expect(result.current).not.toBe(before)
+    expect(result.current.get('crw-resource://browser/s/a')).toBe('Only A')
+    expect(result.current.get('crw-resource://browser/s/b')).toBeUndefined()
+    // A no-op write keeps the snapshot identity.
+    const after = result.current
+    act(() => setBrowserTabTitle('crw-resource://browser/s/a', 'Only A'))
+    expect(result.current).toBe(after)
     act(() => forgetBrowserTabTitle('crw-resource://browser/s/a'))
   })
 })

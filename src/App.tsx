@@ -93,6 +93,7 @@ import { useAppOverlays, type PanelOverlayKind } from './app/useAppOverlays'
 import { useAppShowToBottom } from './app/useAppShowToBottom'
 import { scrollNavShortcuts } from './app/scroll-nav-shortcuts'
 import { terminalToggleShortcut } from './app/terminal-shortcut'
+import { newBrowserTabShortcut } from './app/browser-shortcut'
 import type { ScrollNavigator } from './components/MessageList'
 import { useExitPresence } from './hooks/useExitPresence'
 import { AnimatePresence } from 'motion/react'
@@ -103,6 +104,7 @@ import { notifySettingsChanged, subscribeSettingsChanged } from './utils/setting
 import { groupActivationTarget, rememberActiveSession } from './utils/group-active'
 import { SidePanel } from './side-panel/SidePanel'
 import { REOPEN_TAB_COMBO } from './side-panel/pages'
+import { newBrowserTabAddress } from './side-panel/browser/browser-tab'
 import { SidePanelDockContext, SidePanelToggleContext, type SidePanelToggleValue } from './side-panel/dock-context'
 import { useSidePanelLayout } from './side-panel/useSidePanelLayout'
 import { pageResource, parsePageResource, type SidePanelPage } from '../shared/resource-address'
@@ -3291,6 +3293,14 @@ export function App() {
           handler: () => reopenClosedTabRef.current(),
           description: tNav('shortcut.reopenClosedTab'),
         },
+        newBrowserTabShortcut({
+          focusedId,
+          description: tNav('shortcut.newBrowserTab'),
+          // open() raises the reveal request, so the dock expands itself.
+          onOpen: (sessionId) => {
+            resourcePaneStore.open(sessionId, newBrowserTabAddress(sessionId))
+          },
+        }),
         {
           combo: 'alt+w',
           handler: () => {
@@ -3582,7 +3592,7 @@ export function App() {
       // [handleCloseSettings, handleCloseWorktree]), so the omission only
       // affects eslint's static analysis, not runtime behaviour.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      [groups.length, handleActivateGroup, closeSession, toggleShortcutHelp, handleCloseSettings, handleCloseWorktree, toggleSidebarCollapsed, focusedId, focusedTaskControlSupported, scrollNavRegistry, sideChat, focusedTerminalSupported, effectiveTerminalOpenFor, terminalModalOpen, handleOpenTerminal, closeTerminal, notifyTerminalUnsupported, tNav],
+      [groups.length, handleActivateGroup, closeSession, toggleShortcutHelp, handleCloseSettings, handleCloseWorktree, toggleSidebarCollapsed, focusedId, focusedTaskControlSupported, scrollNavRegistry, sideChat, focusedTerminalSupported, effectiveTerminalOpenFor, terminalModalOpen, handleOpenTerminal, closeTerminal, notifyTerminalUnsupported, resourcePaneStore, tNav],
     )
   useKeyboardShortcuts(shortcuts)
 

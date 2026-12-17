@@ -11,18 +11,21 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import type { SessionInfo } from '../types'
 import type { TranscriptDetailMode } from '../../shared/transcript-detail'
-import { pageResource, parsePageResource, parsePluginPageResource, parseUploadResource, resourceDescription, type SidePanelPage } from '../../shared/resource-address'
+import { pageResource, parseBrowserResource, parsePageResource, parsePluginPageResource, parseUploadResource, resourceDescription, type SidePanelPage } from '../../shared/resource-address'
 import { useResourcePaneStore } from '../resources/context'
 import { ResourceBody, TabGlyph } from '../resources/ResourceModal'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useSlidingLens } from '../hooks/useSlidingLens'
 import { resourceTabLabels } from '../resources/tab-labels'
 import type { ClosedTab, ResourceTab } from '../resources/tab-store'
-import { IconChevronDown, IconDownload, IconPin, IconPinOff, IconPlus, IconRotateCcw, IconX } from '../components/icons/ToolIcons'
+import { IconChevronDown, IconDownload, IconGlobe, IconPin, IconPinOff, IconPlus, IconRotateCcw, IconX } from '../components/icons/ToolIcons'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { OverviewPage } from './OverviewPage'
 import { FilesPage } from './FilesPage'
 import { TeamPage } from './TeamPage'
+import { BrowserBody } from './browser/BrowserBody'
+import { newBrowserTabAddress } from './browser/browser-tab'
+import { useBrowserTabTitles } from './browser/tab-titles'
 import { isChatOwnedPage, pluginSlotKey, registerPageSlot, setShownDockPage, type DockSlotKey } from './page-slots'
 import { pluginPageIcon, useSidePluginPages, type SidePluginPage } from './plugin-pages'
 import { useLocalizedText } from '../i18n/localizedText'
@@ -175,22 +178,35 @@ export function SidePanel(props: SidePanelProps) {
 
 /** How a tab presents: its label and leading icon. Pages use the page table,
  *  plugin pages their manifest title/icon (the plugin id while the plugin
- *  is not loaded), resources the address-derived label. */
+ *  is not loaded), a browser tab its observed page title, resources the
+ *  address-derived label. The lookup context is built once per render by
+ *  SidePanelTabs so a new tab kind does not widen this signature again. */
+interface TabViewContext {
+  pluginByAddress: ReadonlyMap<string, SidePluginPage>
+  browserTitles: ReadonlyMap<string, string>
+  text: (value: LocalizedText) => string | undefined
+  t: TFunction<'chat'>
+}
+
 function tabView(
   address: string,
   fallback: string,
-  pluginByAddress: ReadonlyMap<string, SidePluginPage>,
-  text: (value: LocalizedText) => string | undefined,
-  t: TFunction<'chat'>,
+  ctx: TabViewContext,
 ): { label: string; icon: React.ReactNode } {
   const page = parsePageResource(address)
-  if (page) return { label: t(PAGE_LABELS[page]), icon: pageIcon(page) }
+  if (page) return { label: ctx.t(PAGE_LABELS[page]), icon: pageIcon(page) }
   const pluginRef = parsePluginPageResource(address)
   if (pluginRef) {
-    const plugin = pluginByAddress.get(address)
+    const plugin = ctx.pluginByAddress.get(address)
     return {
-      label: (plugin && text(plugin.title)) || pluginRef.panelId,
+      label: (plugin && ctx.text(plugin.title)) || pluginRef.panelId,
       icon: pluginPageIcon(plugin?.icon),
+    }
+  }
+  if (parseBrowserResource(address)) {
+    return {
+      label: ctx.browserTitles.get(address) || ctx.t('sidePanel.page.browser'),
+      icon: <IconGlobe size={14} />,
     }
   }
   return { label: fallback, icon: <TabGlyph address={address} /> }
@@ -234,10 +250,12 @@ function SidePanelTabs({
 }) {
   const t = useT('chat')
   const text = useLocalizedText()
+  const browserTitles = useBrowserTabTitles()
   const pluginByAddress = useMemo(
     () => new Map(pluginPages.map((p) => [p.address, p] as const)),
     [pluginPages],
   )
+  const viewCtx: TabViewContext = { pluginByAddress, browserTitles, text, t }
   const [menu, setMenu] = useState<MenuState | null>(null)
   const addRef = useRef<HTMLButtonElement>(null)
   const switchRef = useRef<HTMLButtonElement>(null)
@@ -306,6 +324,12 @@ function SidePanelTabs({
     store.open(session.id, pageResource(p))
   }
 
+  // Every activation opens ANOTHER browser tab (fresh uid) — unlike the
+  // one-per-kind pages above, browser tabs coexist side by side.
+  const openBrowserTab = () => {
+    store.open(session.id, newBrowserTabAddress(session.id))
+  }
+
   const reopen = (index: number) => {
     const result = store.reopenClosed(session.id, index)
     if (result.status !== 'none') focusChip(result.tabId)
@@ -329,6 +353,15 @@ function SidePanelTabs({
           onClick: () => openPage(p),
         })
       }
+      // The browser joins the search/side-chat/terminal group without being a
+      // page kind (it is a multi-instance resource protocol).
+      if ((group as readonly SidePanelPage[]).includes('terminal')) {
+        items.push({
+          label: t('sidePanel.page.browser'),
+          icon: <IconGlobe size={14} />,
+          onClick: openBrowserTab,
+        })
+      }
     }
     if (pluginPages.length > 0) {
       items.push({ label: '' })
@@ -347,7 +380,7 @@ function SidePanelTabs({
       items.push({ label: '' })
       items.push({ label: t('sidePanel.recentlyClosed'), disabled: true })
       recent.forEach((entry, i) => {
-        const view = tabView(entry.address, closedLabels[i], pluginByAddress, text, t)
+        const view = tabView(entry.address, closedLabels[i], viewCtx)
         items.push({ label: view.label, icon: view.icon, onClick: () => reopen(i) })
       })
     }
@@ -357,7 +390,7 @@ function SidePanelTabs({
   /** The switch-tab dropdown: every open tab in strip order, active one checked. */
   const tabsMenuItems = (): ContextMenuItem[] =>
     tabs.map((tab, index) => {
-      const view = tabView(tab.address, labels[index], pluginByAddress, text, t)
+      const view = tabView(tab.address, labels[index], viewCtx)
       return {
         label: view.label,
         icon: view.icon,
@@ -436,8 +469,8 @@ function SidePanelTabs({
           const selected = tab.id === active.id
           const tabPage = parsePageResource(tab.address)
           const pinned = Boolean(tab.pinned)
-          const { label, icon: glyph } = tabView(tab.address, labels[index], pluginByAddress, text, t)
-          const named = tabPage !== null || tab.kind === 'plugin'
+          const { label, icon: glyph } = tabView(tab.address, labels[index], viewCtx)
+          const named = tabPage !== null || tab.kind === 'plugin' || tab.kind === 'browser'
           return (
             <div
               key={tab.id}
@@ -537,6 +570,22 @@ function SidePanelTabs({
         {slotKeys.map((key) => (
           <PageSlot key={key} slot={key} hidden={key !== activeSlot} />
         ))}
+        {/* Browser tabs stay mounted like the Chat-owned slots (hidden, not
+            unmounted): a live page must survive switching tabs or collapsing
+            the panel. Deliberate deviation from the remount-on-switch rule
+            the other resource bodies follow — a page reload per switch would
+            make the feature useless. */}
+        {tabs
+          .filter((tab) => tab.kind === 'browser')
+          .map((tab) => (
+            <div
+              key={tab.id}
+              className="side-browser-slot"
+              hidden={tab.id !== active.id || !shown}
+            >
+              <BrowserBody tab={tab} />
+            </div>
+          ))}
         {!shown || activeSlot !== null ? null : page === 'overview' ? (
           <OverviewPage session={session} />
         ) : page === 'files' ? (
@@ -548,7 +597,7 @@ function SidePanelTabs({
             sessions={sessions ?? [session]}
             onSelectSession={onSelectSession}
           />
-        ) : (
+        ) : active.kind === 'browser' ? null : (
           // Keyed per tab so a tab switch remounts the wrapper and replays
           // the enter fade (the body inside is per-kind anyway).
           <div key={active.id} className="side-resource file-viewer-body">

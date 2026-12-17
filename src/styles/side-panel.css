@@ -266,7 +266,8 @@ body.resizing-col .side-panel {
    and the dock-rendered pages (overview / files) have no visible slot and keep
    the body as their scroller. The body's overlay uses respectHiddenOverflow:
    true, so this hidden state also suppresses the floating thumb. */
-.side-body:has(> .side-page-slot:not([hidden])) {
+.side-body:has(> .side-page-slot:not([hidden])),
+.side-body:has(> .side-browser-slot:not([hidden])) {
   overflow: hidden;
 }
 
@@ -1046,4 +1047,151 @@ body.resizing-col .side-panel {
   .side-meter-fill {
     animation: none;
   }
+}
+
+/* ── Browser tabs (side-panel/browser) ────────────────────────────────────
+   The slot mirrors `.side-page-slot`: every open browser tab keeps a mounted
+   body (hidden, not unmounted) so the live page survives tab switches. The
+   toolbar is plain side-panel chrome — no new material surface; the Restore
+   card reuses `.side-card`. The framed document supplies its own colours. */
+
+.side-browser-slot {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.side-browser-slot[hidden] {
+  display: none;
+}
+
+.browser-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.browser-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  padding: var(--space-1) var(--space-2);
+}
+
+.browser-address-box {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* Composes the shared `.input` control base (border, radius, colors, focus
+   ring live in controls.css); only layout and compactness deltas here. */
+.browser-address {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--fs-sm);
+  background-color: var(--bg);
+}
+
+.browser-address-unknown {
+  color: var(--warn-text);
+}
+
+.browser-address-changed {
+  flex: 0 0 auto;
+  font-size: var(--fs-2xs);
+  color: var(--warn-text);
+  white-space: nowrap;
+}
+
+.browser-sandbox-off {
+  color: var(--warn-text);
+}
+
+/* Status notices follow the `.approval-warning` precedent (radius-sm, not a
+   radius-table role surface — inline banners stay outside the table). */
+.browser-sandbox-warning,
+.browser-failure {
+  flex: 0 0 auto;
+  margin: 0 var(--space-2) var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--fs-xs);
+  border-radius: var(--radius-sm);
+}
+
+.browser-sandbox-warning {
+  color: var(--warn-text);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+
+.browser-failure {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.browser-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  margin: 0 var(--space-2) var(--space-2);
+}
+
+.browser-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  border: 1px solid var(--code-block-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.browser-empty {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+}
+
+.browser-restore {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+}
+
+.browser-restore .side-card {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.browser-restore-title {
+  margin: 0 0 var(--space-0-5);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--fg);
+}
+
+.browser-restore-url {
+  margin: 0 0 var(--space-2);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.browser-limit {
+  flex: 0 0 auto;
+  margin: 0 var(--space-2) var(--space-1-5);
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
 }
