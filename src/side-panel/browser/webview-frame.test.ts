@@ -75,6 +75,7 @@ function fakeBridge(): FakeBridge {
       openListeners.set(lease, listener)
       return () => openListeners.delete(lease)
     },
+    onShortcut: () => () => {},
   }
 }
 
