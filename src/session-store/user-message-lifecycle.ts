@@ -7,7 +7,7 @@
  *
  *    - Intent-only writes (placeholder re-derivation, ack re-keying,
  *      clearSendingPlaceholders) live HERE.
- *    - Mirror-only writes (items/messages/activeWorktree stamps for consumed
+ *    - Mirror-only writes (items/messages stamps for consumed
  *      and steered) live in `transcript-log.stampMessageConsumed` /
  *      `stampMessageSteered`, which this module delegates to.
  *
@@ -233,7 +233,7 @@ export function ackUserMessage(
  *      server echo / REST ack.
  *    - MIRROR path: otherwise, delegate to
  *      `transcript-log.stampMessageConsumed` for the items/messages/
- *      activeWorktree/pendingConsumedMessages update.
+ *      pendingConsumedMessages update.
  *
  *  No-op when neither path applies (a duplicate consumed frame, or a
  *  pre-broadcast signal that already parked). */

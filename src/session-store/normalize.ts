@@ -1,7 +1,6 @@
 import type { Block, PastedImage, SdkMessage } from '../types'
 import type {
   ActiveSubagent,
-  ActiveWorktree,
   PlanStatus,
   SkillRecord,
   SubagentChildCall,
@@ -10,7 +9,7 @@ import type {
   WorkflowPhaseMeta,
   WorkflowRecord,
 } from './types'
-import { PLAN_PROPOSAL_TOOL_NAMES, SUBAGENT_TOOL_NAMES, SKILL_TOOL_NAME, LEGACY_ENTER_PLAN_TOOL_NAMES, WORKFLOW_TOOL_NAME, ENTER_WORKTREE_TOOL_NAME, EXIT_WORKTREE_TOOL_NAME } from '../constants/toolNames'
+import { PLAN_PROPOSAL_TOOL_NAMES, SUBAGENT_TOOL_NAMES, SKILL_TOOL_NAME, LEGACY_ENTER_PLAN_TOOL_NAMES, WORKFLOW_TOOL_NAME } from '../constants/toolNames'
 import { randomId } from '../utils/uuid'
 import { extractMessagePlainText, extractMessageSearchSegments } from '../search'
 import { countMessageSearchMatches, type MessageSearchSegment } from '../../shared/search/segments.js'
@@ -631,95 +630,10 @@ export function getSubagentChildStarts(
   return { parentId, children }
 }
 
-// `ActiveWorktree` is now DEFINED in `types.ts` (moved to break the type-only
-// `types ↔ normalize` import cycle — `types.ts` no longer imports from this
-// module). Re-exported here so existing importers (`selectors.ts` imports
-// `type ActiveWorktree` from `./normalize`) keep resolving without a churn-
-// inducing extra-file edit; the canonical definition lives in `./types`.
-export type { ActiveWorktree }
-
-/** Fold a transcript's EnterWorktree/ExitWorktree tool_use calls into the
- *  "currently isolated in a worktree" state. Enter sets the active worktree,
- *  a later Exit clears it; repeated Enters keep the most recent unmatched
- *  one. Returns null when no Enter is still open. */
-export function getActiveWorktree(messages: readonly SdkMessage[]): ActiveWorktree | null {
-  let active: ActiveWorktree | null = null
-  for (const msg of messages) {
-    if (msg.type !== 'assistant') continue
-    for (const block of getBlocks(msg)) {
-      const toolName = block.name
-      if (toolName === ENTER_WORKTREE_TOOL_NAME) {
-        const input = block.input as Record<string, unknown> | undefined
-        const rawName = typeof input?.name === 'string' && input.name ? input.name : null
-        const rawPath = typeof input?.path === 'string' && input.path ? input.path : null
-        const name =
-          rawName ??
-          (rawPath ? rawPath.split(/[/\\]/).filter(Boolean).pop() ?? null : null) ??
-          'worktree'
-        active = { name, enterMsgId: msg.uuid ?? '' }
-      } else if (toolName === EXIT_WORKTREE_TOOL_NAME) {
-        active = null
-      }
-    }
-  }
-  return active
-}
-
-/** True when `msg` carries a block that `getActiveWorktree` would act on — the
- *  exact same predicate (assistant frames only, any block whose `name` is the
- *  Enter or Exit tool), so the two can never disagree about which messages
- *  matter. */
-export function messageTouchesWorktree(msg: SdkMessage): boolean {
-  if (msg.type !== 'assistant') return false
-  for (const block of getBlocks(msg)) {
-    const toolName = block.name
-    if (toolName === ENTER_WORKTREE_TOOL_NAME || toolName === EXIT_WORKTREE_TOOL_NAME) return true
-  }
-  return false
-}
-
-/** Structural equality for the two-field ActiveWorktree (null-safe). */
-export function sameActiveWorktree(a: ActiveWorktree | null, b: ActiveWorktree | null): boolean {
-  if (a === b) return true
-  if (!a || !b) return false
-  return a.name === b.name && a.enterMsgId === b.enterMsgId
-}
-
-/** One step of the `getActiveWorktree` fold: the state after appending `msg`
- *  to a transcript whose state was `prev`.
- *
- *  The fold is last-writer-wins — every Enter/Exit block overwrites the state
- *  outright — so a message that carries at least one worktree block decides
- *  the result on its own (`getActiveWorktree([msg])`, the reference applied to
- *  that message alone), and any other message leaves `prev` untouched. That
- *  is exactly `getActiveWorktree([...messages, msg])` given
- *  `prev === getActiveWorktree(messages)`, at O(blocks of msg) instead of
- *  O(transcript). The reducer's append path uses it to keep
- *  `ServerMirror.activeWorktree` current without rescanning; every other path
- *  that mutates `messages` (prepend, trim, evict, reorder, replace) rescans
- *  with `recomputeActiveWorktree`.
- *
- *  Returns `prev` itself when the value is structurally unchanged, so the
- *  mirror field (and the chip that renders it) keeps a stable identity. */
-export function foldActiveWorktree(prev: ActiveWorktree | null, msg: SdkMessage): ActiveWorktree | null {
-  if (!messageTouchesWorktree(msg)) return prev
-  const next = getActiveWorktree([msg])
-  return sameActiveWorktree(prev, next) ? prev : next
-}
-
-/** Full-scan recompute for the non-append paths, reusing `prev`'s identity
- *  when the value did not change. */
-export function recomputeActiveWorktree(
-  prev: ActiveWorktree | null,
-  messages: readonly SdkMessage[],
-): ActiveWorktree | null {
-  const next = getActiveWorktree(messages)
-  return sameActiveWorktree(prev, next) ? prev : next
-}
-
 /** Split a raw `input.skill` value into its namespace prefix and bare name.
  *
  *  Plugin-qualified skills arrive as `plugin:skill`
+
  *  (`superpowers:brainstorming`); project/user skills arrive bare
  *  (`code-review`). Only the FIRST colon separates — a name containing further
  *  colons keeps them. Shared by the record builder and the card so the chip

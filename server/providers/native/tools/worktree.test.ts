@@ -1,9 +1,10 @@
 // server/providers/native/tools/worktree.test.ts
 //
 // EnterWorktree/ExitWorktree own the MODEL contract (schema, validation,
-// refusals, CLI phrasing); git lives behind NativeWorktreePort. The client
-// derives its worktree chip from the tool_use blocks alone, so the tool names
-// and the `name`/`path` input fields are pinned here as a client contract.
+// refusals, CLI phrasing); git lives behind NativeWorktreePort. The session
+// reports the entered worktree to the host (SessionInfo.activeWorktree), so
+// the tool names, the `name`/`path` input fields, and the name resolution
+// pinned here are a host contract.
 import { describe, expect, it } from 'vitest'
 import type { NativeWorktreePort } from '../ports.js'
 import {
@@ -12,6 +13,7 @@ import {
   type WorktreeSession,
 } from './worktree.js'
 import { ToolInputError, type ToolContext } from './types.js'
+import type { ActiveWorktreeInfo } from '../../../../shared/session-info.js'
 
 const ctx = (cwd = '/repo'): ToolContext => ({ cwd, signal: new AbortController().signal })
 
@@ -46,7 +48,7 @@ function fakePort(overrides: Partial<NativeWorktreePort> = {}) {
 
 /** The session's cwd state, exactly what native-session maintains. */
 function fakeSession() {
-  let active: { path: string; branch: string | null } | null = null
+  let active: ActiveWorktreeInfo | null = null
   const session: WorktreeSession = {
     cwd: () => active?.path ?? '/repo',
     mainCwd: () => '/repo',
@@ -103,7 +105,7 @@ describe('EnterWorktree', () => {
         + 'Use ExitWorktree to leave mid-session, or exit the session to be prompted.',
     })
     // The state change IS the feature: following tools read this as cwd.
-    expect(state.active()).toEqual({ path: '/repo/.claude/worktrees/p0-fixes', branch: 'worktree-p0-fixes' })
+    expect(state.active()).toEqual({ name: 'p0-fixes', path: '/repo/.claude/worktrees/p0-fixes', branch: 'worktree-p0-fixes' })
     expect(state.session.cwd()).toBe('/repo/.claude/worktrees/p0-fixes')
   })
 
@@ -121,7 +123,7 @@ describe('EnterWorktree', () => {
   it('refuses a second worktree without path, in the CLI\'s own words', async () => {
     const { port, calls } = fakePort()
     const state = fakeSession()
-    state.session.enter({ path: '/repo/.claude/worktrees/one', branch: 'worktree-one' })
+    state.session.enter({ name: 'one', path: '/repo/.claude/worktrees/one', branch: 'worktree-one' })
     const tool = createEnterWorktreeTool({ port, session: state.session })
 
     const result = await tool.run({ name: 'two' }, ctx())
@@ -148,7 +150,7 @@ describe('EnterWorktree', () => {
   it('switches from one worktree into another when path is given', async () => {
     const { port } = fakePort()
     const state = fakeSession()
-    state.session.enter({ path: '/repo/.claude/worktrees/one', branch: 'worktree-one' })
+    state.session.enter({ name: 'one', path: '/repo/.claude/worktrees/one', branch: 'worktree-one' })
     const tool = createEnterWorktreeTool({ port, session: state.session })
 
     const result = await tool.run({ path: '/repo/.claude/worktrees/two' }, ctx('/repo/.claude/worktrees/one'))
@@ -200,7 +202,7 @@ describe('ExitWorktree', () => {
   it('keeps the worktree on disk and returns to the launch directory', async () => {
     const { port, calls } = fakePort()
     const state = fakeSession()
-    state.session.enter({ path: '/repo/.claude/worktrees/keep', branch: 'worktree-keep' })
+    state.session.enter({ name: 'keep', path: '/repo/.claude/worktrees/keep', branch: 'worktree-keep' })
     const tool = createExitWorktreeTool({ port, session: state.session })
 
     const result = await tool.run({ action: 'keep' }, ctx('/repo/.claude/worktrees/keep'))
@@ -224,7 +226,7 @@ describe('ExitWorktree', () => {
       },
     })
     const state = fakeSession()
-    state.session.enter({ path: '/repo/.claude/worktrees/dirty', branch: 'worktree-dirty' })
+    state.session.enter({ name: 'dirty', path: '/repo/.claude/worktrees/dirty', branch: 'worktree-dirty' })
     const tool = createExitWorktreeTool({ port, session: state.session })
 
     const result = await tool.run({ action: 'remove' }, ctx('/repo/.claude/worktrees/dirty'))
@@ -240,7 +242,7 @@ describe('ExitWorktree', () => {
   it('never calls the dirty check "refusing" for a single file (CLI plural rules)', async () => {
     const { port } = fakePort({ async inspect() { return { dirtyFiles: [' M a.ts'], unmergedCommits: 0 } } })
     const state = fakeSession()
-    state.session.enter({ path: '/repo/.claude/worktrees/one', branch: 'worktree-one' })
+    state.session.enter({ name: 'one', path: '/repo/.claude/worktrees/one', branch: 'worktree-one' })
     const tool = createExitWorktreeTool({ port, session: state.session })
 
     const result = await tool.run({ action: 'remove' }, ctx('/repo/.claude/worktrees/one'))
@@ -252,7 +254,7 @@ describe('ExitWorktree', () => {
   it('removes a clean worktree without discarding anything', async () => {
     const { port, calls } = fakePort()
     const state = fakeSession()
-    state.session.enter({ path: '/repo/.claude/worktrees/clean', branch: 'worktree-clean' })
+    state.session.enter({ name: 'clean', path: '/repo/.claude/worktrees/clean', branch: 'worktree-clean' })
     const tool = createExitWorktreeTool({ port, session: state.session })
 
     const result = await tool.run({ action: 'remove' }, ctx('/repo/.claude/worktrees/clean'))
@@ -273,7 +275,7 @@ describe('ExitWorktree', () => {
       async inspect() { return { dirtyFiles: [' M a.ts', ' M b.ts'], unmergedCommits: 1 } },
     })
     const state = fakeSession()
-    state.session.enter({ path: '/repo/.claude/worktrees/dirty', branch: 'worktree-dirty' })
+    state.session.enter({ name: 'dirty', path: '/repo/.claude/worktrees/dirty', branch: 'worktree-dirty' })
     const tool = createExitWorktreeTool({ port, session: state.session })
 
     const result = await tool.run({ action: 'remove', discard_changes: true }, ctx('/repo/.claude/worktrees/dirty'))
@@ -290,7 +292,7 @@ describe('ExitWorktree', () => {
   it('resolves a branch-less resumed worktree through the port', async () => {
     const { port, calls } = fakePort()
     const state = fakeSession()
-    state.session.enter({ path: '/repo/.claude/worktrees/resumed', branch: null })
+    state.session.enter({ name: 'resumed', path: '/repo/.claude/worktrees/resumed', branch: null })
     const tool = createExitWorktreeTool({ port, session: state.session })
 
     const result = await tool.run({ action: 'remove' }, ctx('/repo/.claude/worktrees/resumed'))
@@ -306,7 +308,7 @@ describe('ExitWorktree', () => {
       async remove() { throw new Error('fatal: working trees containing submodules cannot be moved') },
     })
     const state = fakeSession()
-    state.session.enter({ path: '/repo/.claude/worktrees/broken', branch: null })
+    state.session.enter({ name: 'broken', path: '/repo/.claude/worktrees/broken', branch: null })
     const tool = createExitWorktreeTool({ port, session: state.session })
 
     const result = await tool.run({ action: 'remove' }, ctx('/repo/.claude/worktrees/broken'))

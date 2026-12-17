@@ -18,7 +18,6 @@ import { SessionStatsPills } from './SessionStatsPills'
 import { api } from '../hooks/useApi'
 import { useToast } from '../hooks/useToast'
 import { useT } from '../i18n/useT'
-import { useSessionActiveWorktree } from '../session-store/selectors'
 import { sessionStoreRegistry } from '../session-store/registry'
 import { titleRegenerationInput } from '../session-store/normalize'
 import { useDraggable, useDroppable } from '@dnd-kit/core'
@@ -63,26 +62,10 @@ import type { EffortLevel, PermissionMode, SessionInfo, SlashCommand, ThinkingDi
 import type { Skin } from '../utils/theme'
 import type { ClearSessionOptions, SettingsTabName } from '../local-commands'
 import { EFFORT_LEVELS, DEFAULT_EFFORT_LEVEL } from '../types'
-import type { GitStatus } from '../../shared/git-types'
 import type { MessageJumpTarget } from '../../shared/message-jump'
 import type { GlobalPrefs } from '../types/config'
 import { resolveSessionPrefs } from '../types/config'
 import type { ComposerSnippetsApi } from '../hooks/useComposerSnippets'
-
-/** Reconcile the agent's EnterWorktree intent (a name) against the git
- *  fact of what worktrees actually exist, matching by the conventional
- *  `worktree-<name>` branch or the worktree path basename. Returns the
- *  matched worktree (branch, lock state) or null when git has no such
- *  worktree yet — a timing gap right after Enter, or a stale claim. */
-function worktreeMatch(
-  active: { name: string },
-  wts: GitStatus['linkedWorktrees'] | undefined,
-): GitStatus['linkedWorktrees'][number] | null {
-  if (!wts) return null
-  const byBranch = wts.find((w) => w.branch === `worktree-${active.name}`)
-  if (byBranch) return byBranch
-  return wts.find((w) => w.path.split(/[/\\]/).filter(Boolean).pop() === active.name) ?? null
-}
 
 /** How long a model switch may be in flight before the chip swaps its glyph
  *  for a spinner. Ordinary switches measured on this gateway (state-dir logs,
@@ -686,26 +669,27 @@ export const ChatPanel = memo(function ChatPanel({
       })
   }, [canRegenerateTitle, session.id, session.title, toast, t])
 
-  // Agent-driven worktree isolation state, folded from EnterWorktree /
-  // ExitWorktree in this session's transcript, reconciled against the git
-  // fact (what worktrees actually exist + their lock state).
-  const activeWorktree = useSessionActiveWorktree(session.id)
-  const activeWorktreeMatch = useMemo(() => {
-    if (!activeWorktree) return null
-    const wts = gitStatus.data?.isRepo === true ? gitStatus.data.linkedWorktrees : undefined
-    return worktreeMatch(activeWorktree, wts)
-  }, [activeWorktree, gitStatus.data])
+  // Agent-driven worktree isolation state. The provider owns it and reports it
+  // on SessionInfo.activeWorktree (persisted as last-known; EnterWorktree /
+  // ExitWorktree transitions and the resume restore arrive as session-update),
+  // so a trimmed transcript can never drop the claim.
+  const activeWorktree = session.activeWorktree ?? null
+  // Shared label used by both the composer chip and the overlay inputs: the
+  // provider's branch, or the EnterWorktree convention when it could not
+  // resolve one.
+  const activeWorktreeBranch = activeWorktree
+    ? (activeWorktree.branch ?? `worktree-${activeWorktree.name}`)
+    : null
   // EnterWorktree is not in the pump's mutating-tool set, so entering a
   // worktree never broadcasts a git snapshot on its own. Refresh once when the
-  // active worktree changes so the linkedWorktrees list gains it promptly; the
-  // composer branch readout and the worktree view both reconcile against it.
-  const activeWorktreeName = activeWorktree?.name ?? null
+  // active worktree changes so the linkedWorktrees list gains it promptly.
+  const activeWorktreePath = activeWorktree?.path ?? null
   const refreshGitStatus = gitStatus.refresh
   useEffect(() => {
-    if (activeWorktreeName) refreshGitStatus()
-  }, [activeWorktreeName, refreshGitStatus])
+    if (activeWorktreePath) refreshGitStatus()
+  }, [activeWorktreePath, refreshGitStatus])
   // Data for the Worktree-changes overlay. Precomputed here (the header chip
-  // already owns the match) and threaded into <Chat>, which hosts the overlay
+  // already owns the worktree) and threaded into <Chat>, which hosts the overlay
   // inside .chat so its .git-overlay fills the body below the header — the
   // same positioning as the Git overlay. Memoized so Chat's memo() doesn't
   // re-render on every parent render when nothing relevant changed.
@@ -713,13 +697,13 @@ export const ChatPanel = memo(function ChatPanel({
     () =>
       activeWorktree
         ? {
-            cwd: activeWorktreeMatch?.path ?? null,
-            branchName: activeWorktreeMatch?.branch ?? null,
+            cwd: activeWorktree.path,
+            branchName: activeWorktreeBranch,
             baseRef: gitStatus.data?.isRepo === true ? (gitStatus.data.branch ?? 'main') : 'main',
             displayName: activeWorktree.name,
           }
         : null,
-    [activeWorktree, activeWorktreeMatch, gitStatus.data],
+    [activeWorktree, activeWorktreeBranch, gitStatus.data],
   )
   // Close the Worktree overlay the moment the worktree it was showing goes
   // away (ExitWorktree / transcript cleared). The open flag lives at the App
@@ -1129,14 +1113,10 @@ export const ChatPanel = memo(function ChatPanel({
   // off the header / toolbar.
   const composerShelf = useMemo(() => {
     // The readout follows the session's EFFECTIVE checkout: while the agent is
-    // isolated in an EnterWorktree worktree, the launch checkout's branch is no
-    // longer where edits land. The transcript's claim is reconciled against
-    // git's linked-worktree list; until git confirms it (the snapshot can
-    // predate the creation), EnterWorktree creates branch `worktree-<name>`, so
-    // that convention is the truthful interim label.
-    const worktreeBranch = activeWorktree
-      ? (activeWorktreeMatch?.branch ?? `worktree-${activeWorktree.name}`)
-      : null
+    // isolated in a worktree, the provider-reported activeWorktree names that
+    // worktree's branch (falling back to the EnterWorktree convention
+    // `worktree-<name>` when the provider could not resolve one).
+    const worktreeBranch = activeWorktreeBranch
     const gitBranch = worktreeBranch ?? (gitStatus.data?.isRepo === true
       ? (gitStatus.data.detached
           ? tGit('status.detached')
@@ -1310,7 +1290,7 @@ export const ChatPanel = memo(function ChatPanel({
       </HoverHint>
     </>
     )
-  }, [activeWorktree, activeWorktreeMatch, chipsDisabled, gitStatus.data, modelMenu, modelSwitchLabel, modelSwitching, onOpenWorktree, openResource, personaMenu, projectOpen, refreshAgentDefs, session, sidePanelDocked, t, tGit, tNav, tStatus])
+  }, [activeWorktree, activeWorktreeBranch, chipsDisabled, gitStatus.data, modelMenu, modelSwitchLabel, modelSwitching, onOpenWorktree, openResource, personaMenu, projectOpen, refreshAgentDefs, session, sidePanelDocked, t, tGit, tNav, tStatus])
 
   return (
     <section

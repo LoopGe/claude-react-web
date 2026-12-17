@@ -1,4 +1,4 @@
-// Transcript log — the ordered render log (items/messages/activeWorktree),
+// Transcript log — the ordered render log (items/messages),
 // the prepend/trim/evict/stamp operations, and the WINDOW_* handlers.
 //
 // The WINDOW_* handlers (`windowLive` / `windowPage` / `windowEvict`) moved
@@ -17,8 +17,6 @@
 //   - trim boundary/cap: front-trim snaps to the first isTrimBoundary frame,
 //     respects the cap + slack hysteresis, and prunes indexes via
 //     pruneIndexesToLive (no direct cross-owner map writes).
-//   - activeWorktree recompute/fold: append folds one message; prepend/trim/
-//     evict rescan with recomputeActiveWorktree.
 //   - pruneIndexesToLive delegation: trim/evict call the index-pipeline helper
 //     instead of touching the lifecycle maps directly.
 
@@ -39,7 +37,6 @@ import {
   type SessionAction,
   type TranscriptItem,
 } from './types'
-import { getActiveWorktree } from './normalize'
 import { emptyWindow } from './seq-window'
 import type { SdkMessage } from '../types'
 
@@ -77,15 +74,6 @@ function userMsg(
 
 function textMsg(uuid: string, text: string, receivedAt = 1_000): SdkMessage {
   return assistant([{ type: 'text', text }], uuid, null, receivedAt)
-}
-
-function enterWorktreeMsg(uuid: string, name: string): SdkMessage {
-  return assistant(
-    [{ type: 'tool_use', id: `tu-${uuid}`, name: 'EnterWorktree', input: { name } }],
-    uuid,
-    null,
-    1_000,
-  )
 }
 
 function resultMsg(uuid: string): SdkMessage {
@@ -213,18 +201,6 @@ describe('windowLive', () => {
     const before = state
     state = dispatch(state, { type: 'WINDOW_LIVE', seq: 2, generation: 9, message: textMsg('a-2', 'wrong-gen') })
     expect(state).toBe(before)
-  })
-
-  it('folds activeWorktree for the appended message', () => {
-    let state = seedGeneration(freshState())
-    state = dispatch(state, {
-      type: 'WINDOW_LIVE',
-      seq: 2,
-      generation: 0,
-      message: enterWorktreeMsg('a-wt', 'feature-x'),
-    })
-    expect(state.mirror.activeWorktree).toEqual({ name: 'feature-x', enterMsgId: 'a-wt' })
-    expect(getActiveWorktree(state.mirror.messages)).toEqual(state.mirror.activeWorktree)
   })
 })
 
@@ -435,23 +411,6 @@ describe('prependMessages', () => {
     expect(state.mirror.messages.map((m) => m.uuid)).toEqual(['old-1', 'old-ua', 'ua', 'ub'])
   })
 
-  it('recomputes activeWorktree over the prepended batch (older Enter survives)', () => {
-    let state = freshState()
-    state = dispatch(state, {
-      type: 'WINDOW_PAGE',
-      at: 'tail',
-      generation: 0,
-      headSeq: 2,
-      messages: [{ seq: 1, msg: textMsg('tail-1', 'tail', 2_000) }],
-      hasMore: true,
-      tombstones: [],
-    })
-    const older = [enterWorktreeMsg('old-enter', 'early-wt')]
-    state = prependMessages(state, older)
-    expect(state.mirror.activeWorktree).toEqual({ name: 'early-wt', enterMsgId: 'old-enter' })
-    expect(getActiveWorktree(state.mirror.messages)).toEqual(state.mirror.activeWorktree)
-  })
-
   it('additively rebuilds indexes over only the prepended batch (no full rebuild)', () => {
     // A live tool_use (running) is on screen. A prepended OLDER batch carries
     // a different tool_use. The prepend must NOT clobber the live tool's
@@ -567,33 +526,6 @@ describe('trimFront', () => {
     // oldestSeq tracks the first retained item.
     expect(trimmed.mirror.window.oldestSeq).toBe(count - MEMORY_ITEM_CAP)
   })
-
-  it('recomputes activeWorktree after trim (a trimmed-away Enter clears the field)', () => {
-    // Build a mirror whose first item is an Enter, then pad with text frames.
-    const enterMsg = enterWorktreeMsg('enter-0', 'early')
-    const enterItem: TranscriptItem = { id: 'enter-0', msg: enterMsg, plainText: null, isCompactSummary: false, hiddenByDefault: false }
-    const padCount = MEMORY_ITEM_CAP + 300
-    const baseMirror = buildMirrorWithItems(padCount)
-    const win = emptyWindow(0, padCount + 1)
-    win.window.set(0, enterMsg)
-    for (let i = 0; i < padCount; i++) win.window.set(i + 1, baseMirror.messages[i])
-    win.oldestSeq = 0
-    win.newestSeq = padCount
-    const state: SessionState = {
-      sessionId: 's1',
-      mirror: {
-        ...baseMirror,
-        items: [enterItem, ...baseMirror.items],
-        messages: [enterMsg, ...baseMirror.messages],
-        activeWorktree: { name: 'early', enterMsgId: 'enter-0' },
-        window: win,
-      },
-      intent: createInitialSessionState('s1').intent,
-    }
-    const trimmed = trimFront(state)
-    expect(trimmed.mirror.activeWorktree).toBeNull()
-    expect(getActiveWorktree(trimmed.mirror.messages)).toBeNull()
-  })
 })
 
 // ── evictMessages ───────────────────────────────────────────────────────────
@@ -686,36 +618,16 @@ describe('evictMessages', () => {
     expect(state).toBe(before)
   })
 
-  it('recomputes activeWorktree after eviction', () => {
-    let state = freshState()
-    state = dispatch(state, {
-      type: 'WINDOW_PAGE',
-      at: 'tail',
-      generation: 0,
-      headSeq: 2,
-      messages: [
-        { seq: 0, msg: enterWorktreeMsg('enter-0', 'feature') },
-        { seq: 1, msg: textMsg('after', 'after', 2_000) },
-      ],
-      hasMore: false,
-      tombstones: [],
-    })
-    expect(state.mirror.activeWorktree).toEqual({ name: 'feature', enterMsgId: 'enter-0' })
-    state = evictMessages(state, ['enter-0'])
-    expect(state.mirror.activeWorktree).toBeNull()
-    expect(getActiveWorktree(state.mirror.messages)).toBeNull()
-  })
 })
 
 // ── updateTranscriptMirror ──────────────────────────────────────────────────
 
 describe('updateTranscriptMirror', () => {
-  it('appends a renderable message to items/messages and folds activeWorktree', () => {
+  it('appends a renderable message to items/messages', () => {
     const state = freshState()
-    const next = updateTranscriptMirror(state.mirror, enterWorktreeMsg('wt-1', 'alpha'))
+    const next = updateTranscriptMirror(state.mirror, textMsg('wt-1', 'alpha'))
     expect(next.items.map((it) => it.id)).toEqual(['wt-1'])
     expect(next.messages.map((m) => m.uuid)).toEqual(['wt-1'])
-    expect(next.activeWorktree).toEqual({ name: 'alpha', enterMsgId: 'wt-1' })
   })
 
   it('is a no-op for a frame toTranscriptItem rejects (api_retry)', () => {

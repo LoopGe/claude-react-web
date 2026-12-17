@@ -87,8 +87,10 @@ runs, skills, memory, log cwd). Worktree isolation is a mid-session `chdir`.
    the existing checkout freezing; the tools, hooks and subagents all use the
    live cwd.
 5. **Host-side session cwd does not follow** (GitPanel / git snapshot
-   repoGroup / session list keep the launch directory). The chip is derived
-   from the transcript, so it stays correct.
+   repoGroup / session list keep the launch directory). The chip reads the
+   provider-owned `SessionInfo.activeWorktree` (2026-12-17; previously a
+   client transcript fold that lost the claim once the EnterWorktree frame
+   was trimmed and could also mistake a refused Enter for an active one).
 6. **"Unmerged commits" is measured against the main checkout's current
    HEAD**, not a recorded base ref.
 7. **A resumed worktree starts branch-less** (branch resolved lazily through
@@ -110,8 +112,11 @@ runs, skills, memory, log cwd). Worktree isolation is a mid-session `chdir`.
   seam.
 - **Persisting the worktree as a `session/*` event type** instead of folding
   history. Durable and cheaper to restore, but it invents a second source of
-  truth for something the transcript already carries and the client already
-  folds; the model-history fold stays correct across forks for free.
+  truth for something the transcript already carries; the model-history fold
+  stays correct across forks for free. (2026-12-17: the provider now reports
+  the live state via `onActiveWorktree` and the host persists the last-known
+  `SessionMeta.activeWorktree` for dormant-session display; resume still
+  re-derives the authoritative value from model history.)
 - **`fresh` branch base (origin's default branch).** Rejected: requires a
   network fetch and silently drops local unpushed commits; `Head` is the
   offline-safe equivalent and is what the tools promise.
@@ -119,8 +124,9 @@ runs, skills, memory, log cwd). Worktree isolation is a mid-session `chdir`.
 ## Consequences
 
 - Worktree isolation works for the whole session surface: file/shell tools,
-  hooks, subagents, and same-turn follow-ups, with the ChatPanel chip
-  (client-side, unchanged) telling the truth after a resume.
+  hooks, subagents, and same-turn follow-ups, with the ChatPanel chip reading
+  the provider-owned `activeWorktree` (persisted last-known, restored on
+  resume) so it survives transcript trimming, reloads and refused Enters.
 - Two extra tools appear in every native session the host runs (the port is
   always wired in production), so tool-list pins moved by two names.
 - The architecture now has a "session cwd can change mid-turn" seam: any new
@@ -143,10 +149,11 @@ runs, skills, memory, log cwd). Worktree isolation is a mid-session `chdir`.
   layout + real checkout, nested names, existing-path refusal, occupied
   branch name, adopt boundary, dirty/unmerged inspection, clean remove +
   branch deletion, forced remove.
-- `e2e-worktree.test.ts`: 3 session-level cases — same-turn `Bash pwd`
+- `e2e-worktree.test.ts`: session-level cases — same-turn `Bash pwd`
   inside the worktree, resume re-entry (the canonical-arguments bug above was
-  found by this test), and `ExitWorktree keep` returning to the launch
-  checkout while leaving the directory on disk.
+  found by this test), `ExitWorktree keep` returning to the launch checkout
+  while leaving the directory on disk, and `SessionInfo.activeWorktree` after
+  enter / exit / resume (plus a refused Enter reporting nothing).
 - `native-session.test.ts` tool-list pins gained the two names;
   `native-host-adapters.test.ts` now pins ten ports.
 - `tsc -p tsconfig.json` / `tsconfig.node.json` clean; eslint clean on the

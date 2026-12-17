@@ -37,7 +37,6 @@ import {
 import {
   msgTime,
   hasStructuredUserFiles,
-  recomputeActiveWorktree,
   toTranscriptItem,
 } from './normalize'
 import { promptContentFingerprint } from '../../shared/prompt-fingerprint.js'
@@ -410,7 +409,6 @@ function replaceStaleCachedMessages(state: SessionState, incoming: SdkMessage[])
     ...mirror,
     items,
     messages,
-    activeWorktree: recomputeActiveWorktree(mirror.activeWorktree, messages),
   })
 }
 
@@ -577,8 +575,6 @@ function repairChronology(state: SessionState): SessionState {
     ...mirror,
     items,
     messages,
-    // A reorder can change which worktree block is last — rescan.
-    activeWorktree: recomputeActiveWorktree(mirror.activeWorktree, messages),
   })
 }
 

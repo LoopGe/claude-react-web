@@ -21,7 +21,7 @@ import type { JsonFileStoreOptions } from './json-file-store.js'
 import { createLogger } from './log.js'
 import { normalizeAdditionalDirectories } from './additional-directories.js'
 import { validateSessionHooksConfig, type SessionHooksConfig } from '../shared/hooks.js'
-import { coerceThinkingSetting, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
+import { coerceThinkingSetting, type ActiveWorktreeInfo, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
 import { migrateLegacyGitToolsKey } from '../shared/first-party.js'
 import { isValidTeamMemberName, TEAM_LEAD_NAME } from '../shared/team.js'
 import type { TranscriptDetailMode } from '../shared/transcript-detail.js'
@@ -122,6 +122,9 @@ export interface SessionMeta {
   /** Worktree isolation metadata. Undefined = the session runs in the user's
    *  own checkout. Persisted; survives resume/restart. */
   worktree?: WorktreeInfo
+  /** Agent-entered worktree (EnterWorktree until ExitWorktree), last-known.
+   *  Re-derived by the provider on resume. */
+  activeWorktree?: ActiveWorktreeInfo
   /** When present, this session is a Side Chat forked from the
    *  indicated parent session. Undefined for normal sessions. */
   parentId?: string
@@ -353,6 +356,7 @@ function coerceMeta(raw: unknown): SessionMeta | null {
     gitStartSha: typeof r.gitStartSha === 'string' ? r.gitStartSha : undefined,
     repoRoot: typeof r.repoRoot === 'string' ? r.repoRoot : undefined,
     worktree: coerceWorktree(r.worktree),
+    activeWorktree: coerceActiveWorktree(r.activeWorktree),
     parentId: typeof r.parentId === 'string' ? r.parentId : undefined,
     forkBoundaryUuid: typeof r.forkBoundaryUuid === 'string' ? r.forkBoundaryUuid : undefined,
     mcpServerNames: Array.isArray(r.mcpServerNames) && r.mcpServerNames.every((n: unknown) => typeof n === 'string')
@@ -444,4 +448,14 @@ function coerceWorktree(raw: unknown): WorktreeInfo | undefined {
   const out: WorktreeInfo = { mainRepoPath: w.mainRepoPath, branch: w.branch, baseSha: w.baseSha }
   if (typeof w.path === 'string' && w.path) out.path = w.path
   return out
+}
+
+/** Narrow untrusted JSON into the provider-owned ActiveWorktreeInfo. A
+ *  malformed record drops whole rather than keeping a half-truth. */
+function coerceActiveWorktree(raw: unknown): ActiveWorktreeInfo | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const w = raw as Record<string, unknown>
+  if (typeof w.name !== 'string' || !w.name || typeof w.path !== 'string' || !w.path) return undefined
+  if (w.branch !== null && typeof w.branch !== 'string') return undefined
+  return { name: w.name, path: w.path, branch: w.branch }
 }

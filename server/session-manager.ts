@@ -132,7 +132,7 @@ import { filterClientEnv } from './session-env.js'
 import { resolveModelCapabilities, sameCapabilities } from '../shared/model-capability.js'
 import { profileProtocol, type ProviderProfile } from '../shared/profile.js'
 import type { ModelInfo } from '../shared/model-info.js'
-import { coerceThinkingSetting, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
+import { coerceThinkingSetting, sameActiveWorktreeInfo, type ActiveWorktreeInfo, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
 import { isTerminalTaskStatus, pageTaskResult, taskResultVersionForRecord, type TaskRecordUi, type TaskResultPage, type TaskResultUnavailable } from '../shared/tasks.js'
 import { sessionInterruptsQuit } from './session-quit.js'
 import { type RewindFilesResult } from '../shared/rewind.js'
@@ -1579,6 +1579,16 @@ export class SessionManager {
     this.broadcastGlobal({ kind: 'update', session: this.info(s) })
   }
 
+  /** Provider-reported active worktree (EnterWorktree/ExitWorktree or the
+   *  resume restore). Persist as last-known and broadcast on real change. */
+  private applyActiveWorktree(id: string, next: ActiveWorktreeInfo | null): void {
+    const s = this.sessions.get(id)
+    if (!s) return
+    if (sameActiveWorktreeInfo(s.activeWorktree ?? null, next)) return
+    s.activeWorktree = next ?? undefined
+    this.persist(s)
+  }
+
   /** Flush any pending debounced session-meta writes to disk. Used by the
    *  reset route to ensure deletions are persisted before responding —
    *  without this, a crash within the debounce window silently loses the
@@ -1682,6 +1692,7 @@ export class SessionManager {
       gitStartSha: s.gitStartSha,
       repoRoot: s.repoRoot,
       worktree: s.worktree,
+      activeWorktree: s.activeWorktree,
       parentId: s.parentId,
       forkBoundaryUuid: s.forkBoundaryUuid,
       mcpServerNames: s.mcpServerNames,
@@ -3597,6 +3608,10 @@ export class SessionManager {
       title: existingMeta?.title ?? metaSnapshot.title,
       cwd: existingMeta?.cwd ?? metaSnapshot.cwd,
       worktree: existingMeta?.worktree ?? metaSnapshot.worktree,
+      // Last-known active worktree: keeps the created/resumed SessionInfo (and
+      // the on-disk claim) truthful until the provider's async restore settles
+      // and reports the authoritative value (or null to clear a stale one).
+      activeWorktree: existingMeta?.activeWorktree,
       // Carry a spawn-scoped tool-surface profile. A caller-supplied profile
       // (/clear, fork) wins; otherwise capture any create-body passthrough so
       // it too survives a later /clear. RAM-only — see Session.toolProfile.
@@ -3947,6 +3962,7 @@ export class SessionManager {
           this.broadcastGlobal({ kind: 'update', session: this.info(s) })
         }
       },
+      onActiveWorktree: (worktree) => this.applyActiveWorktree(id, worktree),
       onElicitation: fullOpts.onElicitation as ((...args: unknown[]) => Promise<unknown>) | undefined,
       // Atomic pair: the SDK requires onUserDialog whenever
       // supportedDialogKinds is non-empty, so the two always travel together.
@@ -12992,6 +13008,7 @@ export class SessionManager {
     lastTurnAt?: number
     gitStartSha?: string
     worktree?: WorktreeInfo
+    activeWorktree?: ActiveWorktreeInfo
     additionalDirectories?: string[]
     parentId?: string
     mcpServerNames?: string[]
@@ -13061,6 +13078,7 @@ export class SessionManager {
       lastTurnAt: x.lastTurnAt,
       gitStartSha: x.gitStartSha,
       worktree: x.worktree,
+      activeWorktree: x.activeWorktree,
       // Known root for ranged file mentions (alongside cwd). Present on both
       // Session and SessionMeta, so the dormant projection reports it too.
       additionalDirectories: x.additionalDirectories,
@@ -14068,6 +14086,7 @@ export class SessionManager {
           this.broadcastGlobal({ kind: 'update', session: this.info(s) })
         }
       },
+      onActiveWorktree: (worktree) => this.applyActiveWorktree(session.id, worktree),
       onElicitation: session.onElicitation as ((...args: unknown[]) => Promise<unknown>) | undefined,
       onUserDialog: session.onUserDialog as ((...args: unknown[]) => Promise<unknown>) | undefined,
       supportedDialogKinds: session.onUserDialog ? [...SUPPORTED_DIALOG_KINDS] : undefined,

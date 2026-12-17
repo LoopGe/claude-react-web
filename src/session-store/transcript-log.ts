@@ -1,14 +1,9 @@
-/** Transcript log owner: the ordered render log (items / messages /
- *  activeWorktree) plus the prepend/trim/evict/stamp operations that mutate
- *  it.
+/** Transcript log owner: the ordered render log (items / messages) plus the
+ *  prepend/trim/evict/stamp operations that mutate it.
  *
  *  The mirror fields this module owns (per the reducer-state-owners design):
  *    - `items` / `messages` — the ordered transcript rows and their backing
  *      messages, kept in lockstep with `mirror.window` by construction.
- *    - `activeWorktree` — the Enter/Exit worktree fold, maintained
- *      incrementally on the append path (`foldActiveWorktree`) and rescanned
- *      on every other path that rewrites `messages` (prepend / trim / evict /
- *      chronology repair / stale-copy replace).
  *    - `pendingConsumedMessages` — the message-consumed signals that arrived
  *      before their matching user-message broadcast. Co-owned with the
  *      user-message-lifecycle (Task 7); this module prunes the entries on
@@ -47,9 +42,6 @@
  *  (a retracted leg's records must go even if still in-flight).
  *
  *  `updateTranscriptMirror` is the single append site for the ordered log.
- *  It folds just the new message into `activeWorktree` (O(its blocks));
- *  every other path that rewrites `messages` rescans with
- *  `recomputeActiveWorktree`.
  *
  *  `stampMessageConsumed` / `stampMessageSteered` are the mirror-only stamp
  *  entry points the user-message-lifecycle delegates to (Task 7). They keep
@@ -66,10 +58,7 @@ import {
   withMirror,
 } from './types'
 import {
-  foldActiveWorktree,
   isTrimBoundary,
-  messageTouchesWorktree,
-  recomputeActiveWorktree,
   retractedUuidsOf,
   toTranscriptItem,
   topLevelUserPromptSignature,
@@ -166,9 +155,6 @@ export function prependMessages(
     ...mirror,
     items: [...newItems, ...mirror.items],
     messages,
-    // Older frames only decide the state when nothing after them touches a
-    // worktree — not knowable from the current value alone, so rescan.
-    activeWorktree: recomputeActiveWorktree(mirror.activeWorktree, messages),
   })
   // Additive index update over just the prepended batch.
   next = rebuildIndexesFromMessages(next, newMessages)
@@ -336,9 +322,6 @@ export function trimFront(state: SessionState): SessionState {
     items,
     messages,
     window,
-    // Rescan the retained window (once per MEMORY_TRIM_SLACK appends): the
-    // Enter that set the current value may be among the dropped frames.
-    activeWorktree: recomputeActiveWorktree(mirror.activeWorktree, messages),
   })
 }
 
@@ -392,7 +375,6 @@ export function evictMessages(state: SessionState, uuids: string[]): SessionStat
       items,
       messages,
       window,
-      activeWorktree: recomputeActiveWorktree(mirror.activeWorktree, messages),
       pendingConsumedMessages,
     },
     intent,
@@ -403,10 +385,8 @@ export function evictMessages(state: SessionState, uuids: string[]): SessionStat
 //
 // Moved from reducer.ts. The single append site for the ordered log.
 
-/** Append one message to the ordered log: derive its TranscriptItem, append
- *  to both items and messages, and fold just the new message into
- *  activeWorktree (O(its blocks)). The one append site — every other path
- *  that rewrites `messages` rescans with recomputeActiveWorktree. */
+/** Append one message to the ordered log: derive its TranscriptItem and append
+ *  to both items and messages. */
 export function updateTranscriptMirror(mirror: ServerMirror, message: SdkMessage): ServerMirror {
   const item = toTranscriptItem(message)
   if (!item) return mirror
@@ -415,9 +395,6 @@ export function updateTranscriptMirror(mirror: ServerMirror, message: SdkMessage
     ...mirror,
     items: [...mirror.items, item],
     messages: [...mirror.messages, item.msg],
-    // The one append site: fold just the new message (O(its blocks)) — see
-    // ServerMirror.activeWorktree for the invariant every other path keeps.
-    activeWorktree: foldActiveWorktree(mirror.activeWorktree, item.msg),
   }
 }
 
@@ -488,8 +465,7 @@ function rememberPendingConsumed(
 
 /** Mirror-only consumed stamp: flips the matching item's deliveryStatus to
  *  'consumed', stamps msg.consumedAt, syncs the parallel `messages` array,
- *  prunes the pendingConsumedMessages entry for this uuid, and rescans
- *  activeWorktree when either side touches a worktree.
+ *  and prunes the pendingConsumedMessages entry for this uuid.
  *
  *  When the uuid is NOT in mirror.items (the message broadcast hasn't landed
  *  yet), the consumed signal parks in `pendingConsumedMessages` instead —
@@ -532,11 +508,6 @@ export function stampMessageConsumed(
     (m) => (typeof m.uuid === 'string' ? m.uuid : null) === uuid,
   )
   const messages = mIdx >= 0 ? mirror.messages.slice() : mirror.messages
-  // The swapped-in copy only differs by `consumedAt`, but it is built from the
-  // ITEM's msg, which need not be the very object `messages[mIdx]` held — so
-  // rescan whenever either side touches a worktree (O(1) otherwise).
-  const worktreeTouched = mIdx >= 0 &&
-    (messageTouchesWorktree(mirror.messages[mIdx]) || messageTouchesWorktree(nextMsg))
   if (mIdx >= 0) messages[mIdx] = nextMsg
   let pendingConsumedMessages: ReadonlyMap<string, number> = mirror.pendingConsumedMessages
   if (pendingConsumedMessages.has(uuid)) {
@@ -549,16 +520,12 @@ export function stampMessageConsumed(
     items,
     messages,
     pendingConsumedMessages,
-    activeWorktree: worktreeTouched
-      ? recomputeActiveWorktree(mirror.activeWorktree, messages)
-      : mirror.activeWorktree,
   }
 }
 
 /** Mirror-only steered stamp: stamps `injectedAt` (state='injected') or
  *  `requeuedAt` (state='requeued') on the matching item's msg, flips
- *  deliveryStatus accordingly, syncs the parallel `messages` array, and
- *  rescans activeWorktree when either side touches a worktree.
+ *  deliveryStatus accordingly, and syncs the parallel `messages` array.
  *
  *  Simpler than stampMessageConsumed: the initial broadcast carries
  *  steeredAt (the 'injecting' state never arrives via this action), and the
@@ -591,17 +558,10 @@ export function stampMessageSteered(
   // entry (mIdx >= 0); otherwise preserve the original reference so a
   // messages/items invariant violation doesn't trigger spurious store emits.
   const messages = mIdx >= 0 ? mirror.messages.slice() : mirror.messages
-  // Same rule as stampMessageConsumed: the swapped-in copy is built from the
-  // ITEM's msg, so rescan only if either side touches a worktree.
-  const worktreeTouched = mIdx >= 0 &&
-    (messageTouchesWorktree(mirror.messages[mIdx]) || messageTouchesWorktree(nextMsg))
   if (mIdx >= 0) messages[mIdx] = nextMsg
   return {
     ...mirror,
     items,
     messages,
-    activeWorktree: worktreeTouched
-      ? recomputeActiveWorktree(mirror.activeWorktree, messages)
-      : mirror.activeWorktree,
   }
 }

@@ -14,6 +14,7 @@ import { createEnterWorktreeTool, createExitWorktreeTool, type WorktreeSession }
 import type { NativeWorktreePort } from '../ports.js'
 import type { ToolContext } from './types.js'
 import type { ToolHookPort } from './hook-port.js'
+import type { ActiveWorktreeInfo } from '../../../../shared/session-info.js'
 
 const ctx = (): ToolContext => ({ cwd: '/repo', signal: new AbortController().signal })
 
@@ -141,7 +142,7 @@ function fakePort(overrides: Partial<NativeWorktreePort> = {}) {
 }
 
 function fakeSession() {
-  let active: { path: string; branch: string | null } | null = null
+  let active: ActiveWorktreeInfo | null = null
   const session: WorktreeSession = {
     cwd: () => active?.path ?? '/repo',
     mainCwd: () => '/repo',
@@ -167,7 +168,7 @@ describe('WorktreeCreate / WorktreeRemove', () => {
 
     expect(calls.map((c) => c.method)).toEqual([])
     expect(dispatches).toEqual([{ event: 'WorktreeCreate', fields: { name: 'wt' } }])
-    expect(active()).toEqual({ path: '/hooks/tree/wt', branch: null })
+    expect(active()).toEqual({ name: 'wt', path: '/hooks/tree/wt', branch: null })
     expect(result.text).toContain('/hooks/tree/wt')
   })
 
@@ -225,13 +226,13 @@ describe('WorktreeCreate / WorktreeRemove', () => {
 
     expect(calls).toEqual([{ method: 'create', args: ['/repo', 'wt'] }])
     expect(dispatches).toEqual([])
-    expect(active()).toEqual({ path: '/repo/.claude/worktrees/wt', branch: 'worktree-wt' })
+    expect(active()).toEqual({ name: 'wt', path: '/repo/.claude/worktrees/wt', branch: 'worktree-wt' })
   })
 
   it('ExitWorktree remove dispatches WorktreeRemove and ignores its decision', async () => {
     const { port, calls } = fakePort()
     const { session } = fakeSession()
-    session.enter({ path: '/repo/.claude/worktrees/wt', branch: 'worktree-wt' })
+    session.enter({ name: 'wt', path: '/repo/.claude/worktrees/wt', branch: 'worktree-wt' })
     const { port: hooks, dispatches } = fakeHooks({
       decide: () => ({ action: 'block', block: { reason: 'ignored', target: 'user' }, additionalContext: [] }),
     })

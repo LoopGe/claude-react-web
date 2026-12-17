@@ -410,24 +410,6 @@ export interface LiveTurnState {
   dirty: boolean
 }
 
-/** The agent is currently isolating work in a worktree opened by
- *  EnterWorktree and not yet closed by ExitWorktree. `name` is the
- *  worktree's name (from input.name, or the input.path basename when the
- *  agent switched to an existing one); `enterMsgId` is the message uuid
- *  that carried the Enter, so callers can anchor on the transition.
- *
- *  Owned by `types.ts` (moved here from `normalize.ts` to break the
- *  type-only `types ↔ normalize` import cycle — `types.ts` no longer
- *  imports from `normalize.ts`). The fold functions that PRODUCE this
- *  value (`getActiveWorktree` / `foldActiveWorktree` /
- *  `recomputeActiveWorktree` / `sameActiveWorktree`) still live in
- *  `normalize.ts`; `normalize.ts` re-exports the type so existing
- *  importers (`selectors.ts`) keep resolving. */
-export interface ActiveWorktree {
-  name: string
-  enterMsgId: string
-}
-
 /** Server-authored fields. Everything here is derived purely from WS frames
  *  (replay, message, permission-*, context-usage, message-consumed, error).
  *  The client never originates writes into this layer; the reducer routes
@@ -451,22 +433,6 @@ export interface ServerMirror {
   replayReady: boolean
   items: TranscriptItem[]
   messages: SdkMessage[]
-  /** The session's "isolated in a worktree" state, folded from the
-   *  EnterWorktree / ExitWorktree tool_use blocks in `messages`. Derived
-   *  state with one invariant: it always equals
-   *  `getActiveWorktree(messages)` (normalize.ts — the reference fold).
-   *  Maintained by the reducer instead of being rescanned per read: the
-   *  append path folds just the new message (`foldActiveWorktree`), every
-   *  other path that rewrites `messages` (prepend, front-trim, evict,
-   *  chronology repair, stale-copy replace) rescans with
-   *  `recomputeActiveWorktree`, the consumed / steered stamp swaps rescan
-   *  only when a worktree block is involved, and every mirror reset starts
-   *  from `createInitialServerMirror` (null over empty messages). Both helpers reuse the previous object when the
-   *  value is unchanged (a composite action whose intermediate step changed
-   *  it may still land on a fresh, equal object — `useSessionActiveWorktree`
-   *  dedups by value for its subscribers). The selector is an O(1) read on
-   *  every store emit, including every stream_event delta. */
-  activeWorktree: ActiveWorktree | null
   eventCount: number
   liveTurn: LiveTurnState | null
   contextUsage: ContextUsage | null
@@ -984,7 +950,6 @@ export function createInitialServerMirror(): ServerMirror {
     replayReady: false,
     items: [],
     messages: [],
-    activeWorktree: null,
     eventCount: 0,
     liveTurn: null,
     contextUsage: null,

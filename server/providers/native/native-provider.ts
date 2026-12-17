@@ -505,6 +505,7 @@ export class NativeProvider implements AgentProvider {
         requestCompact: opts.requestCompact,
         compactDuringTurn: opts.compactDuringTurn,
         onPluginErrors: opts.onPluginErrors,
+        onActiveWorktree: opts.onActiveWorktree,
         onElicitation: hostElicitation,
         streamSupplier: () => this._testStream,
       })

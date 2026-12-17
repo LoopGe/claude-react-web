@@ -173,6 +173,27 @@ export interface WorktreeInfo {
   path?: string
 }
 
+/** The worktree the agent is currently isolated in (EnterWorktree until
+ *  ExitWorktree), owned by the provider — every tool call runs in `path`
+ *  while it is set. Distinct from `WorktreeInfo` (a session created in its
+ *  own worktree at creation time, whose `cwd` IS the worktree). */
+export interface ActiveWorktreeInfo {
+  /** EnterWorktree name, or the worktree directory basename when entered by
+   *  path / hook-provided. */
+  name: string
+  /** Absolute worktree directory. */
+  path: string
+  /** Checked-out branch; null when detached or the provider could not name it. */
+  branch: string | null
+}
+
+/** Structural equality for ActiveWorktreeInfo (null-safe). */
+export function sameActiveWorktreeInfo(a: ActiveWorktreeInfo | null, b: ActiveWorktreeInfo | null): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.name === b.name && a.path === b.path && a.branch === b.branch
+}
+
 export interface SessionInfoBase<PM = string> {
   id: string
   provider?: string
@@ -375,6 +396,10 @@ export interface SessionInfoBase<PM = string> {
   /** Worktree isolation metadata. Undefined = the session runs in the user's
    *  own checkout. Persisted; survives resume/restart. */
   worktree?: WorktreeInfo
+  /** Agent-entered worktree (EnterWorktree until ExitWorktree). Owned by the
+   *  provider and pushed on session-update; persisted as last-known so dormant
+   *  sessions keep the chip truthful, then recomputed by the provider on resume. */
+  activeWorktree?: ActiveWorktreeInfo
   /** Directories the session may access beyond its cwd (SDK
    *  `Options.additionalDirectories` / CLI `--add-dir`), normalized to absolute
    *  paths at spawn. Persisted. The permission broker treats edits there as

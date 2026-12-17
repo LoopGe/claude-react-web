@@ -11,7 +11,7 @@ import type { McpConfigStore } from './mcp-config.js'
 import type { ManagedMcpRegistry } from './mcp/managed-registry.js'
 import type { ContributionRegistry } from './session-contributions/registry.js'
 import type { AgentStoreReadSurface } from '../shared/agent-definitions.js'
-import type { PluginLoadError, SessionInfoBase, SessionMemorySettings, ThinkingSetting, WorktreeInfo } from '../shared/session-info.js'
+import type { ActiveWorktreeInfo, PluginLoadError, SessionInfoBase, SessionMemorySettings, ThinkingSetting, WorktreeInfo } from '../shared/session-info.js'
 import type { ProviderRegistry } from './providers/registry.js'
 import type { ProviderSessionHandle } from './providers/types.js'
 import type { FileCopy } from './snapshot/capture.js'
@@ -583,6 +583,10 @@ export interface Session {
   /** Worktree isolation metadata. Undefined = the session runs in the user's
    *  own checkout. Persisted; survives resume/restart. */
   worktree?: WorktreeInfo
+  /** Agent-entered worktree (EnterWorktree until ExitWorktree), reported by
+   *  the provider's onActiveWorktree callback. Persisted as last-known via
+   *  SessionMeta; authoritative value is re-derived on resume. */
+  activeWorktree?: ActiveWorktreeInfo
   /** When present, this session is a Side Chat forked from the
    *  indicated parent session. Set by createSideChat(), persisted via
    *  SessionMeta, and mirrored into SessionInfo. */

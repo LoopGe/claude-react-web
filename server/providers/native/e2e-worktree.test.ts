@@ -173,6 +173,35 @@ describe('native worktree isolation end to end', () => {
     expect(toolResultText(box.frames, 'tu-pwd')).toContain(worktreeOf(repo, 'iso'))
     // And the worktree is a real checkout of HEAD.
     await expect(runGit(worktreeOf(repo, 'iso'), ['rev-parse', '--abbrev-ref', 'HEAD'])).resolves.toMatchObject({ stdout: expect.stringContaining('worktree-iso') })
+    // The provider-reported worktree reaches SessionInfo (the client chip's
+    // single source of truth) with the resolved name/path/branch.
+    await vi.waitFor(() => {
+      expect(fx.sm.get(id)?.activeWorktree).toEqual({
+        name: 'iso',
+        path: worktreeOf(repo, 'iso'),
+        branch: 'worktree-iso',
+      })
+    })
+    box.unsubscribe()
+  })
+
+  it('a refused EnterWorktree never reports a worktree', async () => {
+    const repo = await makeRepo()
+    const stateDir = await mkdtemp(join(tmpdir(), 'native-worktree-refused-state-'))
+    dirs.push(stateDir)
+    const fx = await makeFixture(stateDir)
+    fx.setStream((_req, round) => {
+      if (round === 1) return toolUseTurn('tu-bad', 'EnterWorktree', { path: '/tmp/outside-managed-root' })
+      return textTurn('done')
+    })
+    const id = await createSession(fx.sm, repo)
+    const box = collectFrames(fx.sm, id)
+
+    await sendAndSettle(fx.sm, id, 'try an invalid worktree', box)
+
+    // The tool refused (soft error) — no active worktree is claimed on the
+    // session (the transcript fold would have claimed one from the tool_use).
+    expect(fx.sm.get(id)?.activeWorktree).toBeUndefined()
     box.unsubscribe()
   })
 
@@ -207,6 +236,16 @@ describe('native worktree isolation end to end', () => {
     if (process.env.WT_DEBUG) console.log('RESUMED-MSGS', JSON.stringify(resumed.requests[0]?.messages ?? []))
 
     expect(toolResultText(resumedBox.frames, 'tu-pwd')).toContain(worktreeOf(repo, 'resume-iso'))
+    // The resume restore reports the worktree to the host (SessionInfo), so a
+    // freshly loaded client gets the worktree chip without scanning a window
+    // that no longer contains the EnterWorktree frame.
+    await vi.waitFor(() => {
+      const restored = resumed.sm.get(id)?.activeWorktree
+      expect(restored?.name).toBe('resume-iso')
+      // git reports paths with forward slashes even on Windows.
+      expect(restored?.path.replaceAll('\\', '/')).toBe(worktreeOf(repo, 'resume-iso').replaceAll('\\', '/'))
+      expect(restored?.branch).toBe('worktree-resume-iso')
+    })
     resumedBox.unsubscribe()
     // Resume recreates/re-enters a real git worktree before the turn can run;
     // that is slower than the 5s default and sendAndSettle itself allows 8s.
@@ -230,6 +269,7 @@ describe('native worktree isolation end to end', () => {
 
     expect(toolResultText(box.frames, 'tu-exit')).toContain(`Left the worktree at “${worktreeOf(repo, 'keep-me')}”`)
     expect(toolResultText(box.frames, 'tu-pwd')).toContain(`${repo}\n`)
+    expect(fx.sm.get(id)?.activeWorktree).toBeUndefined()
     // "keep" left the directory on disk.
     await expect(runGit(repo, ['worktree', 'list', '--porcelain'])).resolves.toMatchObject({
       stdout: expect.stringContaining(worktreeOf(repo, 'keep-me')),

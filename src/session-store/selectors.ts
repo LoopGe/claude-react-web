@@ -2,7 +2,7 @@ import { useCallback, useRef, useSyncExternalStore } from 'react'
 import { sessionStoreRegistry } from './registry'
 import type { SessionSnapshot } from './types'
 import type { TaskRecordUi } from '../types'
-import { countTaskActivity, type ActiveWorktree } from './normalize'
+import { countTaskActivity } from './normalize'
 import { taskResultHasResultForRecord, taskResultVersionForRecord } from '../../shared/tasks.js'
 
 // ── Module-level (referentially stable) selectors ──────────────────
@@ -219,35 +219,6 @@ export function useTaskResultVersions(sessionId: string | undefined): ReadonlyMa
 }
 
 const EMPTY_TASK_RESULT_VERSIONS: ReadonlyMap<string, number> = new Map()
-
-/** Reactive subscription to the session's current "isolated in a
- *  worktree" state, folded from EnterWorktree/ExitWorktree in the
- *  mirrored transcript. Reference-stable when the derived value is
- *  unchanged, so appending unrelated messages doesn't re-render chips
- *  that merely show this.
- *
- *  O(1) per store emit: it reads `ServerMirror.activeWorktree`, which the
- *  reducer maintains incrementally (see that field's doc). It used to run
- *  `getActiveWorktree` over the whole transcript inside getSnapshot — once
- *  per emit, i.e. per stream_event delta, per open panel. */
-export function useSessionActiveWorktree(sessionId: string): ActiveWorktree | null {
-  const store = sessionStoreRegistry.getOrCreate(sessionId)
-  const prevRef = useRef<ActiveWorktree | null>(null)
-  const subscribe = useCallback((listener: () => void) => store.subscribe(listener), [store])
-  const getSnapshot = useCallback(() => {
-    const active = store.getState().mirror.activeWorktree
-    if (
-      prevRef.current &&
-      prevRef.current.name === active?.name &&
-      prevRef.current.enterMsgId === active?.enterMsgId
-    ) {
-      return prevRef.current
-    }
-    prevRef.current = active
-    return prevRef.current
-  }, [store])
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
-}
 
 export function getSessionStore(sessionId: string) {
   return sessionStoreRegistry.getOrCreate(sessionId)

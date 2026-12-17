@@ -6,7 +6,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { fireEvent, render } from '@testing-library/react'
 
-const mockActive = vi.hoisted(() => ({ value: null as { name: string; enterMsgId: string } | null }))
 const refreshSpy = vi.hoisted(() => vi.fn())
 const status = vi.hoisted(() => ({
   value: {
@@ -63,11 +62,6 @@ vi.mock('../hooks/useGitStatus', () => ({
   useGitStatus: () => ({ ...status.value, refresh: refreshSpy }),
 }))
 
-vi.mock('../session-store/selectors', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../session-store/selectors')>()
-  return { ...actual, useSessionActiveWorktree: () => mockActive.value }
-})
-
 // The heavy <Chat> owns the transcript; the shelf is the one prop this test
 // needs rendered, so the stub forwards it and exposes the docked Git segment.
 vi.mock('./Chat', () => ({
@@ -90,11 +84,12 @@ import { SidePanelDockContext } from '../side-panel/dock-context'
 import { ResourcePaneContext } from '../resources/context'
 import { sessionStoreRegistry } from '../session-store/registry'
 import { DEFAULT_GLOBAL_PREFS } from '../types/config'
+import type { ActiveWorktreeInfo } from '../../shared/session-info'
 import type { SessionInfo } from '../types'
 
 const noop = () => {}
 
-function makeSession(id: string): SessionInfo {
+function makeSession(id: string, activeWorktree?: ActiveWorktreeInfo): SessionInfo {
   return {
     id,
     title: id,
@@ -107,6 +102,7 @@ function makeSession(id: string): SessionInfo {
     model: 'test-model',
     createdAt: Date.now(),
     lastActivityAt: Date.now(),
+    ...(activeWorktree ? { activeWorktree } : {}),
   } as unknown as SessionInfo
 }
 
@@ -138,7 +134,6 @@ const basePanelProps = {
 }
 
 beforeEach(() => {
-  mockActive.value = null
   refreshSpy.mockClear()
   ;(basePanelProps.onOpenWorktree as ReturnType<typeof vi.fn>).mockClear()
   void sessionStoreRegistry.clear()
@@ -148,13 +143,20 @@ afterEach(async () => {
   await sessionStoreRegistry.clear()
 })
 
-function renderPanel() {
+function renderPanel(activeWorktree?: ActiveWorktreeInfo) {
   return render(
     <ToastProvider>
-      <ChatPanel {...basePanelProps} session={makeSession('s1')} />
+      <ChatPanel {...basePanelProps} session={makeSession('s1', activeWorktree)} />
     </ToastProvider>,
   )
 }
+
+const worktree = (overrides: Partial<ActiveWorktreeInfo> = {}): ActiveWorktreeInfo => ({
+  name: 'phase2-claude-plugins',
+  path: '/repo/.claude/worktrees/phase2-claude-plugins',
+  branch: 'worktree-phase2-claude-plugins',
+  ...overrides,
+})
 
 function chip(container: HTMLElement): HTMLElement {
   const el = container.querySelector<HTMLElement>('.composer-shelf-branch')
@@ -163,9 +165,8 @@ function chip(container: HTMLElement): HTMLElement {
 }
 
 describe('composer shelf branch readout', () => {
-  it('follows the active worktree branch and opens the worktree view', () => {
-    mockActive.value = { name: 'phase2-claude-plugins', enterMsgId: 'm1' }
-    const { container } = renderPanel()
+  it('follows the server-reported worktree branch and opens the worktree view', () => {
+    const { container } = renderPanel(worktree())
     const el = chip(container)
 
     expect(el.textContent).toBe('worktree-phase2-claude-plugins')
@@ -177,20 +178,28 @@ describe('composer shelf branch readout', () => {
     expect(basePanelProps.onOpenWorktree).toHaveBeenCalledWith('s1')
   })
 
+  it('shows the provider-reported branch name verbatim (renamed worktree branch)', () => {
+    const { container } = renderPanel(worktree({ name: 'cua-windows-helper', branch: 'm1-app-auth' }))
+    expect(chip(container).textContent).toBe('m1-app-auth')
+  })
+
+  it('falls back to the EnterWorktree branch convention when the provider has no branch', () => {
+    const { container } = renderPanel(worktree({ branch: null }))
+    expect(chip(container).textContent).toBe('worktree-phase2-claude-plugins')
+  })
+
   it('refreshes the git snapshot when a worktree becomes active', () => {
-    mockActive.value = { name: 'phase2-claude-plugins', enterMsgId: 'm1' }
-    renderPanel()
+    renderPanel(worktree())
     expect(refreshSpy).toHaveBeenCalled()
   })
 
   it('reveals the docked Git worktree segment when the dock is available', () => {
-    mockActive.value = { name: 'phase2-claude-plugins', enterMsgId: 'm1' }
     const openResource = vi.fn(() => ({ status: 'opened' as const, tabId: 't1' }))
     const { container } = render(
       <ToastProvider>
         <SidePanelDockContext.Provider value={true}>
           <ResourcePaneContext.Provider value={{ store: {} as never, registry: {} as never, openResource }}>
-            <ChatPanel {...basePanelProps} session={makeSession('s1')} />
+            <ChatPanel {...basePanelProps} session={makeSession('s1', worktree())} />
           </ResourcePaneContext.Provider>
         </SidePanelDockContext.Provider>
       </ToastProvider>,

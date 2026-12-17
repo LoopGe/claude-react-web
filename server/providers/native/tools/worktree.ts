@@ -6,9 +6,10 @@
 // "already in a worktree" / "nothing to exit" refusals); the host owns git
 // (`NativeWorktreePort`). The session owns the one piece of state: its
 // working directory. Entering changes it for every following tool call in the
-// same turn (`LoopDeps.cwd` is a live getter), and the client derives the
-// isolated-worktree chip from the tool_use blocks alone — so the TOOL NAMES
-// and the `name`/`path` input fields are a client contract, not cosmetics.
+// same turn (`LoopDeps.cwd` is a live getter), and the session reports the
+// entered worktree to the host (persisted + pushed as SessionInfo.activeWorktree)
+// so the client chip reads the provider's own state rather than re-deriving it
+// from the transcript.
 //
 // Creation follows the CLI's layout: `<repo>/.claude/worktrees/<name>` on
 // branch `worktree-<name>`. `path` adopts an existing worktree under that
@@ -19,15 +20,22 @@ import { isAbsolute, resolve } from 'node:path'
 import { ToolInputError, type ToolContext, type ToolDef, type ToolOutcome } from './types.js'
 import type { ToolHookPort } from './hook-port.js'
 import type { NativeWorktreePort } from '../ports.js'
+import type { ActiveWorktreeInfo } from '../../../../shared/session-info.js'
 
 export interface WorktreeSession {
   /** Where the session works NOW (the worktree when one is entered). */
   cwd(): string
   /** The launch directory the session returns to on exit. */
   mainCwd(): string
-  active(): { path: string; branch: string | null } | null
-  enter(entry: { path: string; branch: string | null }): void
+  active(): ActiveWorktreeInfo | null
+  enter(entry: ActiveWorktreeInfo): void
   leave(): void
+}
+
+/** The display/identity name for a worktree entered by path (or supplied by a
+ *  WorktreeCreate hook): its directory basename. */
+export function worktreeNameFromPath(path: string): string {
+  return path.split(/[/\\]/).filter(Boolean).pop() ?? 'worktree'
 }
 
 export interface WorktreeToolDeps {
@@ -111,7 +119,7 @@ export function createEnterWorktreeTool(deps: WorktreeToolDeps): ToolDef<EnterWo
         if (path !== undefined) {
           const abs = isAbsolute(path) ? path : resolve(session.cwd(), path)
           const adopted = await deps.port.adopt(session.cwd(), abs)
-          session.enter(adopted)
+          session.enter({ name: worktreeNameFromPath(adopted.path), path: adopted.path, branch: adopted.branch })
           return {
             text: `${active === null ? 'Entered the worktree at' : 'Switched into the worktree at'} ${quote(adopted.path)}${branchSuffix(adopted.branch)}. The session is now working in the worktree. Use ExitWorktree to leave mid-session, or exit the session to be prompted.`,
           }
@@ -136,13 +144,13 @@ export function createEnterWorktreeTool(deps: WorktreeToolDeps): ToolDef<EnterWo
             }
           }
           const path = isAbsolute(provided) ? provided : resolve(session.cwd(), provided)
-          session.enter({ path, branch: null })
+          session.enter({ name: worktreeNameFromPath(path), path, branch: null })
           return {
             text: `Created worktree at ${quote(path)} (provided by the WorktreeCreate hook). The session is now working in the worktree. Use ExitWorktree to leave mid-session, or exit the session to be prompted.`,
           }
         }
         const created = await deps.port.create(session.cwd(), resolvedName)
-        session.enter(created)
+        session.enter({ name: resolvedName, path: created.path, branch: created.branch })
         return {
           text: `Created worktree at ${quote(created.path)} on branch ${quote(created.branch)}. The session is now working in the worktree. Use ExitWorktree to leave mid-session, or exit the session to be prompted.`,
         }

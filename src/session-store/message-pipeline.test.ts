@@ -6,7 +6,7 @@
 //   2. compute effectiveConsumedAt
 //   3. route apiRetry / thinkingTokens transient slots
 //   4. update live-turn
-//   5. update transcript items/messages + activeWorktree
+//   5. update transcript items/messages
 //   6. update tool/sidechain indexes
 //   7. drain pendingResults (index-pipeline only)
 //   8. prune finalized live-turn text
@@ -32,7 +32,6 @@ import {
 } from './types'
 import { MEMORY_ITEM_CAP } from './transcript-log'
 import { flushLiveTurn } from './live-turn'
-import { getActiveWorktree } from './normalize'
 import type { SdkMessage } from '../types'
 
 // ── Message builders ────────────────────────────────────────────────────────
@@ -114,19 +113,6 @@ function streamEventMsg(uuid: string, text = 'delta'): SdkMessage {
     type: 'stream_event',
     uuid,
     event: { type: 'content_block_delta', delta: { type: 'text_delta', text } },
-  } as unknown as SdkMessage
-}
-
-function enterWorktreeMsg(uuid: string, name: string): SdkMessage {
-  return {
-    type: 'assistant',
-    uuid,
-    parent_tool_use_id: null,
-    receivedAt: 1_000,
-    message: {
-      role: 'assistant',
-      content: [{ type: 'tool_use', id: `tu-${uuid}`, name: 'EnterWorktree', input: { name } }],
-    },
   } as unknown as SdkMessage
 }
 
@@ -393,22 +379,14 @@ describe('applyMessage step 4: live-turn update (stream_event routes to liveTurn
   })
 })
 
-// ── Step 5: transcript append + activeWorktree fold ─────────────────────────
+// ── Step 5: transcript append ────────────────────────────────────────────────
 
-describe('applyMessage step 5: transcript append + activeWorktree fold', () => {
+describe('applyMessage step 5: transcript append', () => {
   it('appends a renderable assistant message to items/messages', () => {
     let state = freshState()
     state = applyMessage(state, asstMsg('a-1', 'hello'))
     expect(ids(state)).toEqual(['a-1'])
     expect(state.mirror.messages.map((m) => m.uuid)).toEqual(['a-1'])
-  })
-
-  it('folds activeWorktree for the appended message (EnterWorktree seeds the field)', () => {
-    let state = freshState()
-    state = applyMessage(state, enterWorktreeMsg('a-wt', 'feature-x'))
-    expect(state.mirror.activeWorktree).toEqual({ name: 'feature-x', enterMsgId: 'a-wt' })
-    // Invariant: activeWorktree === getActiveWorktree(messages).
-    expect(getActiveWorktree(state.mirror.messages)).toEqual(state.mirror.activeWorktree)
   })
 })
 

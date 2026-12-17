@@ -4,7 +4,7 @@
 // These tests prove the brief's contract:
 //   - optimistic/ack own the intent.pendingPlaceholders map (intent-only);
 //   - consumed: the intent placeholder path stays in user-message-lifecycle,
-//     while the mirror items/messages/activeWorktree stamp is delegated to
+//     while the mirror items/messages stamp is delegated to
 //     transcript-log.stampMessageConsumed (mirror-only);
 //   - steered: the mirror-only stamp is delegated to
 //     transcript-log.stampMessageSteered (no intent changes);

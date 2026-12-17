@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { shouldHideByDefault, isLocalCommandLogUserMessage, isHumanUserMessage, computeWaiting, computeTurnActive, countTaskActivity, countQueuedUserTurns, getActiveWorktree, subagentChildArgSummary, getSubagentChildStarts, toTranscriptItem, autoTitleDescription, autoTitleImages, titleRegenerationInput, parseTaskNotification } from './normalize'
+import { shouldHideByDefault, isLocalCommandLogUserMessage, isHumanUserMessage, computeWaiting, computeTurnActive, countTaskActivity, countQueuedUserTurns, subagentChildArgSummary, getSubagentChildStarts, toTranscriptItem, autoTitleDescription, autoTitleImages, titleRegenerationInput, parseTaskNotification } from './normalize'
 import type { SdkMessage, TaskRecordUi } from '../types'
 import type { ImageAttachmentRef } from '../../shared/image-attachment'
 import { TERMINAL_TASK_STATUSES } from '../../shared/tasks.js'
@@ -39,9 +39,6 @@ function asstTools(blocks: Array<Record<string, unknown>>, uuid = 'a1'): SdkMess
     parent_tool_use_id: null,
   } as unknown as SdkMessage
 }
-
-const enterWorktree = (input: Record<string, unknown>, id = 'wt-1') => ({ type: 'tool_use', id, name: 'EnterWorktree', input })
-const exitWorktree = (id = 'wt-x') => ({ type: 'tool_use', id, name: 'ExitWorktree', input: { action: 'keep' } })
 
 describe('parseTaskNotification', () => {
   it('forwards the inline result from a system task notification', () => {
@@ -447,6 +444,13 @@ describe('countQueuedUserTurns', () => {
     ])).toBe(0)
   })
 
+  it('does not count acknowledged Agent Team messages or notices as queued human input', () => {
+    expect(countQueuedUserTurns([
+      userWith({ receivedAt: 100, origin: { kind: 'team-message', from: 'worker' } }, 'team-1'),
+      userWith({ receivedAt: 100, origin: { kind: 'team-notice', from: 'worker' } }, 'team-2'),
+    ])).toBe(0)
+  })
+
   it('does not count tool_result or task-notification user frames even when parent is null', () => {
     // SDK 0.3.143 delivers MAIN-THREAD tool_results with parent_tool_use_id
     // null, and harness task-notification injections are null-parent text
@@ -462,58 +466,6 @@ describe('countQueuedUserTurns', () => {
         message: { role: 'user', content: [{ type: 'text', text: '<task-notification><task-id>t</task-id><status>completed</status></task-notification>' }] },
       } as unknown as SdkMessage,
     ])).toBe(0)
-  })
-})
-
-describe('getActiveWorktree', () => {
-  it('returns null for an empty or non-worktree transcript', () => {
-    expect(getActiveWorktree([])).toBeNull()
-    expect(getActiveWorktree([
-      asstTools([{ type: 'tool_use', id: 'e1', name: 'Edit', input: { file_path: 'a.txt' } }]),
-      userMsgBlocks('ok'),
-    ])).toBeNull()
-  })
-
-  it('is active with the entered name + enter message uuid after EnterWorktree', () => {
-    const enter = asstTools([enterWorktree({ name: 'feature-auth' })], 'a-enter')
-    expect(getActiveWorktree([enter])).toEqual({ name: 'feature-auth', enterMsgId: 'a-enter' })
-  })
-
-  it('falls back to the path basename when EnterWorktree carries only input.path', () => {
-    expect(getActiveWorktree([
-      asstTools([enterWorktree({ path: '/repo/.claude/worktrees/feishu-plugin' })], 'a-enter'),
-    ])).toEqual({ name: 'feishu-plugin', enterMsgId: 'a-enter' })
-  })
-
-  it('clears to null once a later ExitWorktree lands', () => {
-    const msgs = [
-      asstTools([enterWorktree({ name: 'feature-auth' })], 'a-enter'),
-      asstTools([exitWorktree()], 'a-exit'),
-    ]
-    expect(getActiveWorktree(msgs)).toBeNull()
-  })
-
-  it('is still active after EnterWorktree with no later Exit (live or replay join)', () => {
-    expect(getActiveWorktree([
-      userMsgBlocks('start'),
-      asstTools([enterWorktree({ name: 'feature-auth' })], 'a-enter'),
-      userMsgBlocks('more work'),
-    ])).toEqual({ name: 'feature-auth', enterMsgId: 'a-enter' })
-  })
-
-  it('keeps the most recent unmatched Enter over multiple EnterWorktree calls', () => {
-    const msgs = [
-      asstTools([enterWorktree({ name: 'one' })], 'a1'),
-      asstTools([enterWorktree({ name: 'two' })], 'a2'),
-    ]
-    expect(getActiveWorktree(msgs)).toEqual({ name: 'two', enterMsgId: 'a2' })
-  })
-
-  it('ignores non-assistant frames and does not treat them as exits', () => {
-    expect(getActiveWorktree([
-      asstTools([enterWorktree({ name: 'feature-auth' })], 'a-enter'),
-      userMsgBlocks('interrupt note'),
-    ])).toEqual({ name: 'feature-auth', enterMsgId: 'a-enter' })
   })
 })
 

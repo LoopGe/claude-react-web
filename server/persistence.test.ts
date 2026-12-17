@@ -679,4 +679,61 @@ describe('SessionStore', () => {
     })
     expect(Object.keys(loaded[0].worktree!)).toEqual(['mainRepoPath', 'branch', 'baseSha'])
   })
+
+  // ── activeWorktree (provider-owned EnterWorktree state) persistence ──
+  it('round-trips a valid activeWorktree object (branch null allowed)', async () => {
+    const store = new SessionStore({ stateDir: dir })
+    await store.load()
+    const wt: NonNullable<SessionMeta['activeWorktree']> = {
+      name: 'cua-windows-helper',
+      path: '/repo/.claude/worktrees/cua-windows-helper',
+      branch: 'm1-app-auth',
+    }
+    const detached: NonNullable<SessionMeta['activeWorktree']> = {
+      name: 'wt-detached',
+      path: '/repo/.claude/worktrees/wt-detached',
+      branch: null,
+    }
+    store.upsert(makeMeta('a', { activeWorktree: wt }))
+    store.upsert(makeMeta('b', { activeWorktree: detached }))
+    await store.flush()
+
+    const store2 = new SessionStore({ stateDir: dir })
+    await store2.load()
+    expect(store2.get('a')?.activeWorktree).toEqual(wt)
+    expect(store2.get('b')?.activeWorktree).toEqual(detached)
+  })
+
+  it('drops malformed activeWorktree shapes during coerce', async () => {
+    writeFileSync(
+      join(dir, 'sessions.json'),
+      JSON.stringify([
+        { id: 'a', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false, activeWorktree: { path: '/p', branch: 'b' } },
+        { id: 'b', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false, activeWorktree: { name: 'n', path: '', branch: 'b' } },
+        { id: 'c', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false, activeWorktree: { name: 'n', path: '/p', branch: 42 } },
+        { id: 'd', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false, activeWorktree: 'worktree-x' },
+        { id: 'e', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false, activeWorktree: null },
+        { id: 'f', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false, activeWorktree: ['x'] },
+      ]),
+    )
+    const store = new SessionStore({ stateDir: dir })
+    const loaded = await store.load()
+    for (const m of loaded) expect(m.activeWorktree).toBeUndefined()
+  })
+
+  it('strips unknown extra keys from an activeWorktree object', async () => {
+    writeFileSync(
+      join(dir, 'sessions.json'),
+      JSON.stringify([
+        {
+          id: 'a', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false,
+          activeWorktree: { name: 'n', path: '/p', branch: 'b', enterMsgId: 'stale-client-field' },
+        },
+      ]),
+    )
+    const store = new SessionStore({ stateDir: dir })
+    const loaded = await store.load()
+    expect(loaded[0].activeWorktree).toEqual({ name: 'n', path: '/p', branch: 'b' })
+    expect(Object.keys(loaded[0].activeWorktree!)).toEqual(['name', 'path', 'branch'])
+  })
 })

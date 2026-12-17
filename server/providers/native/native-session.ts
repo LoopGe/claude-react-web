@@ -122,7 +122,7 @@ import { renderMcpPromptMessages } from './mcp/prompt-render.js'
 import { createSkillTool } from './tools/skill.js'
 import { createTaskOutputTool } from './tools/task-output.js'
 import { createTaskStopTool } from './tools/task-stop.js'
-import { createEnterWorktreeTool, createExitWorktreeTool, type WorktreeSession } from './tools/worktree.js'
+import { createEnterWorktreeTool, createExitWorktreeTool, worktreeNameFromPath, type WorktreeSession } from './tools/worktree.js'
 import { createMonitorTool, createNodeMonitorSpawn } from './tools/monitor.js'
 import type { NativeSandboxExecution } from './sandbox-types.js'
 import {
@@ -175,7 +175,7 @@ import { isQuestionResult } from '../../../shared/question-result.js'
 import { isBypassImmuneInteractiveTool, SUBMIT_PLAN_TOOL_NAME } from '../../../shared/interactive-tools.js'
 import { extractEnvelopedTitle, AUTO_TITLE_MAX_IMAGES } from '../../../shared/auto-title.js'
 import type { ImageAttachmentRef } from '../../../shared/image-attachment.js'
-import type { PluginLoadError, SessionMemorySettings, ThinkingDisplay, ThinkingSetting } from '../../../shared/session-info.js'
+import { sameActiveWorktreeInfo, type ActiveWorktreeInfo, type PluginLoadError, type SessionMemorySettings, type ThinkingDisplay, type ThinkingSetting } from '../../../shared/session-info.js'
 import type { UploadStore } from '../../upload-store.js'
 import type { NativeAttachmentReferenceIndex } from './attachment-reference-index.js'
 import {
@@ -672,6 +672,10 @@ export interface NativeSessionOptions {
    *  surfaces them on the session's pluginErrors channel. Absent in unit
    *  sessions without a host manager. */
   onPluginErrors?: (errors: PluginLoadError[]) => void
+  /** Host callback for the active-worktree transitions (EnterWorktree /
+   *  ExitWorktree success, and the resume restore's settlement). Absent in
+   *  unit sessions without a host manager. */
+  onActiveWorktree?: (worktree: ActiveWorktreeInfo | null) => void
   /** The host consumes this session's terminal `result` frames through the
    *  session pump and acks each one (noteHostTurnSettled). Armed only when the
    *  host opts in: the ack holds an injection-only turn until the host has
@@ -796,8 +800,9 @@ export class NativeSession implements NativeSessionCore {
   private readonly enterWorktreeTool?: ToolDef
   private readonly exitWorktreeTool?: ToolDef
   /** The active linked worktree (branch is resolved on enter; a resumed entry
-   *  starts branch-less and ExitWorktree resolves it through the port). */
-  private worktree: { path: string; branch: string | null } | null = null
+   *  starts branch-less and ExitWorktree resolves it through the port). `name`
+   *  is the EnterWorktree name or the path basename. */
+  private worktree: ActiveWorktreeInfo | null = null
   /** Resume/fork restore of the isolation above — awaited before the first
    *  turn so no tool can run in the launch checkout while the transcript (and
    *  the client's worktree chip) says otherwise. */
@@ -1356,8 +1361,8 @@ export class NativeSession implements NativeSessionCore {
           cwd: () => this.workingCwd,
           mainCwd: () => this.opts.cwd,
           active: () => this.worktree,
-          enter: (entry) => { this.worktree = entry },
-          leave: () => { this.worktree = null },
+          enter: (entry) => { this.setWorktree(entry) },
+          leave: () => { this.setWorktree(null) },
         }
         this.enterWorktreeTool = createEnterWorktreeTool({ port: worktreePort, session: sessionState, hooks: toolHooks })
         this.exitWorktreeTool = createExitWorktreeTool({ port: worktreePort, session: sessionState, hooks: toolHooks })
@@ -1777,16 +1782,42 @@ export class NativeSession implements NativeSessionCore {
     return this.worktree?.path ?? this.opts.cwd
   }
 
+  /** Transition writer for the active-worktree state: a real change notifies
+   *  the host (persist + session-update) so the client chip reads a fact
+   *  instead of re-deriving one from a possibly trimmed transcript. The resume
+   *  restore assigns `this.worktree` directly and reports once settled. */
+  private setWorktree(next: ActiveWorktreeInfo | null): void {
+    if (sameActiveWorktreeInfo(this.worktree, next)) return
+    this.worktree = next
+    this.notifyWorktree()
+  }
+
+  /** Unconditional report of the current state (the resume restore calls this
+   *  once settled, including a settled-to-null result that must clear a stale
+   *  persisted claim). */
+  private notifyWorktree(): void {
+    this.opts.onActiveWorktree?.(this.worktree)
+  }
+
+  /** Report the resume restore's settled result on the next microtask: the
+   *  synchronous part of createSession runs before the host has registered
+   *  the session, so an immediate report would be dropped. */
+  private reportWorktreeSettled(): void {
+    void Promise.resolve().then(() => this.notifyWorktree())
+  }
+
   /** Resume/fork: re-enter the worktree the transcript's last EnterWorktree
-   *  left open, so a resumed session cannot quietly edit the launch checkout
-   *  while the client chip still says "worktree". Read from MODEL HISTORY (the
-   *  canonical `tool-call` blocks, whose arguments stay RAW JSON — parsed at
-   *  this boundary), which is what the client's fold reads too; a folded-away
-   *  prefix or a vanished directory means no restore — the chip is the
-   *  transcript's claim, and a mismatch is surfaced rather than invented. */
+   *  left open, so a resumed session cannot quietly edit the launch checkout.
+   *  Read from MODEL HISTORY (the canonical `tool-call` blocks, whose arguments
+   *  stay RAW JSON — parsed at this boundary). A folded-away prefix or a
+   *  vanished directory means no restore; the settled result is reported to
+   *  the host either way. */
   private restoreWorktreeFromHistory(): void {
     const port = this.opts.ports.worktree
-    if (!port) return
+    if (!port) {
+      this.reportWorktreeSettled()
+      return
+    }
     let pending: { name?: unknown; path?: unknown } | null = null
     for (const message of this.history) {
       if (message.role !== 'assistant' || !Array.isArray(message.content)) continue
@@ -1802,14 +1833,17 @@ export class NativeSession implements NativeSessionCore {
         else if (name === 'ExitWorktree') pending = null
       }
     }
-    if (pending === null) return
+    if (pending === null) {
+      this.reportWorktreeSettled()
+      return
+    }
     const entry = pending
     this.worktreeReady = (async () => {
       try {
         if (typeof entry.path === 'string' && entry.path !== '') {
           const target = isAbsolute(entry.path) ? entry.path : resolve(this.opts.cwd, entry.path)
           const adopted = await port.adopt(this.opts.cwd, target)
-          this.worktree = { path: adopted.path, branch: adopted.branch }
+          this.worktree = { name: worktreeNameFromPath(adopted.path), path: adopted.path, branch: adopted.branch }
           return
         }
         if (typeof entry.name !== 'string' || entry.name === '') return
@@ -1819,10 +1853,12 @@ export class NativeSession implements NativeSessionCore {
         const entries = await port.list(this.opts.cwd)
         const suffix = join('.claude', 'worktrees', entry.name).replaceAll('\\', '/')
         const match = entries?.find((candidate) => candidate.path.replaceAll('\\', '/').endsWith(`/${suffix}`))
-        if (match) this.worktree = { path: match.path, branch: match.branch }
+        if (match) this.worktree = { name: entry.name, path: match.path, branch: match.branch }
         else log.warn(`[${this.opts.id}] worktree restore: no managed worktree named ${entry.name}`)
       } catch (err) {
         log.warn(`[${this.opts.id}] worktree restore failed:`, err)
+      } finally {
+        this.reportWorktreeSettled()
       }
     })()
   }

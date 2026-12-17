@@ -2,7 +2,7 @@ import type { AgentMessage, AgentUserMessage } from '../agent-message.js'
 import type { HistoryEntry, HistoryPage, HistoryReadResult } from '../history-reader.js'
 import type { SessionMeta } from '../persistence.js'
 import type { ResumableSession } from '../session-types.js'
-import type { PluginLoadError, SessionMemorySettings, ThinkingSetting } from '../../shared/session-info.js'
+import type { ActiveWorktreeInfo, PluginLoadError, SessionMemorySettings, ThinkingSetting } from '../../shared/session-info.js'
 import type { SandboxStatus } from '../../shared/sandbox.js'
 import type { MemoryExternalStore, MemoryStoreSnapshot } from '../../shared/memory-store.js'
 import type { TaskOutputDelta } from '../../shared/task-output.js'
@@ -143,6 +143,12 @@ export interface CreateSessionOptions {
    *  the session's pluginErrors surface (parity with the claude pump's
    *  init-frame plugin_errors). The claude provider ignores it. */
   onPluginErrors?: (errors: PluginLoadError[]) => void
+  /** Provider-owned active worktree (EnterWorktree until ExitWorktree, plus
+   *  the resume restore). Fired on real transitions; null = back in the
+   *  launch checkout. The manager persists it as last-known and broadcasts a
+   *  session-update so the client chip never re-derives it from a trimmed
+   *  transcript. */
+  onActiveWorktree?: (worktree: ActiveWorktreeInfo | null) => void
   /** MCP elicitation (OAuth auth / server-initiated form) callback.
    *  SDK-agnostic loose signature mirroring canUseTool — the claude provider
    *  casts it to the SDK's OnElicitation when forwarding to query(). */

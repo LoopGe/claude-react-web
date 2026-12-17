@@ -33,11 +33,6 @@ vi.mock('../search', async (importOriginal) => {
 
 import { extractMessagePlainText, extractMessageSearchSegments } from '../search'
 import { countCachedMessageSearchMatches, toTranscriptItem, topLevelUserPromptSignature } from './normalize'
-// Compile-time type-ownership check: `ActiveWorktree` is now DEFINED and
-// exported from `types.ts` (moved out of `normalize.ts` to break the
-// type-only `types ↔ normalize` import cycle). If the interface is still
-// only in `normalize.ts`, this import fails typecheck.
-import type { ActiveWorktree } from './types'
 import type { SdkMessage } from '../types'
 
 const mockedExtract = vi.mocked(extractMessagePlainText)
@@ -69,18 +64,6 @@ function imageOnlyUser(): SdkMessage {
     message: { content: [{ type: 'image', source: { type: 'base64' } }] },
   } as unknown as SdkMessage
 }
-
-describe('ActiveWorktree type ownership', () => {
-  it('is defined and exported from types.ts (not normalize.ts)', () => {
-    // Compile-time check: `ActiveWorktree` must be importable from `./types`.
-    // If the interface is still only defined in `normalize.ts` (not moved
-    // here), the import at the top of this file fails typecheck. The
-    // annotation below additionally pins the two-field shape so an accidental
-    // field change surfaces here too.
-    const aw: ActiveWorktree = { name: 'owner-check', enterMsgId: 'm1' }
-    expect(aw).toEqual({ name: 'owner-check', enterMsgId: 'm1' })
-  })
-})
 
 describe('toTranscriptItem keeps plainText lazy', () => {
   beforeEach(() => {

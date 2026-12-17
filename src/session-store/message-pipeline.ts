@@ -1,6 +1,6 @@
 /** Message pipeline owner: the full `applyMessage` orchestration.
  *
- *  Composes transcript-log (items/messages/activeWorktree append + evict +
+ *  Composes transcript-log (items/messages append + evict +
  *  trim), live-turn (delta/rate/prune), index-pipeline (tool/sidechain
  *  indexes + pendingResults drain), turn-status (turn-end sweep), and
  *  user-message-lifecycle (clearAbandonedPlaceholders in the result branch)
@@ -11,7 +11,7 @@
  *    2.  compute effectiveConsumedAt
  *    3.  route apiRetry / thinkingTokens transient slots
  *    4.  update live-turn
- *    5.  update transcript items/messages + activeWorktree
+ *    5.  update transcript items/messages
  *    6.  update tool/sidechain indexes
  *    7.  drain pendingResults (index-pipeline only)
  *    8.  prune finalized live-turn text
