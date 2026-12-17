@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import * as z from 'zod'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { PluginToolContext, PluginToolDefinition } from '@claude-react-web/plugin-api'
+import type { CallToolResult, PluginToolContext, PluginToolDefinition } from '@claude-react-web/plugin-api'
 import { TraceService } from '../src/trace-service.js'
 import { buildTraceTools } from '../src/tools.js'
 
@@ -21,7 +21,12 @@ describe('trace tools', () => {
     if (!tool) throw new Error(`missing tool ${name}`)
     return tool.handler(args, context)
   }
-  const payload = (result: { content: Array<{ text: string }> }) => JSON.parse(result.content[0].text)
+  const textOf = (result: CallToolResult): string => {
+    const block = result.content[0]
+    if (!block || block.type !== 'text') throw new Error('expected a text content block')
+    return block.text
+  }
+  const payload = (result: CallToolResult) => JSON.parse(textOf(result))
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'trace-tools-'))
@@ -71,19 +76,19 @@ describe('trace tools', () => {
   it('returns an isError result for a path escape and records the failure', async () => {
     const result = await call('trace_open', { path: '../outside.json' })
     expect(result.isError).toBe(true)
-    expect(result.content[0].text).toMatch(/relative to the session cwd/)
+    expect(textOf(result)).toMatch(/relative to the session cwd/)
     expect(service.activity('sess-1')[0]).toMatchObject({ tool: 'trace_open', ok: false })
   })
 
   it('returns an isError result when the session has no cwd', async () => {
     const result = await call('trace_open', { path: 'tiny.json' }, { sessionId: 'sess-1', cwd: null } as unknown as PluginToolContext)
     expect(result.isError).toBe(true)
-    expect(result.content[0].text).toMatch(/no cwd/)
+    expect(textOf(result)).toMatch(/no cwd/)
   })
 
   it('rejects a SQL string over 20,000 characters before querying', async () => {
     const result = await call('trace_sql', { sql: 'x'.repeat(20_001) })
     expect(result.isError).toBe(true)
-    expect(result.content[0].text).toMatch(/20000 characters/)
+    expect(textOf(result)).toMatch(/20000 characters/)
   })
 })
