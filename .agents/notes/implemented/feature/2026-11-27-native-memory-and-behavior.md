@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-**Superseded (injection vehicle) by [Workspace instructions ride durable sourced user messages](../architecture/2026-12-15-workspace-instructions-as-messages.md).** Workspace instruction files are durable sourced user messages now, not a per-turn system overlay; the chain shape, worktree resolution, per-file cap, behavior sections and auto-memory below still hold.
+**Superseded (injection vehicle) by [Workspace instructions ride durable sourced user messages](../architecture/2026-12-15-workspace-instructions-as-messages.md).** Workspace instruction files are durable sourced user messages now, not a per-turn system overlay; the chain shape, worktree resolution, per-file cap and auto-memory below still hold. **Behavior sections superseded by [Remove native behavior prompt sections](../simplification/2026-12-17-remove-native-behavior-sections.md).**
 
 Two failures proven from real use in this repo, plus a guidance gap:
 
@@ -85,8 +85,10 @@ next turn without a respawn.
 
 ### Injection: per-turn system overlay, not a reminder message
 
-The stable base (`renderSystem`, built once per session) is identity + the
-seven behavior sections (orders 10–70) + tool guidance + `systemPromptAppend`.
+The stable base (`renderSystem`, built once per session) is identity +
+tool guidance + `systemPromptAppend`; it carried seven behavior sections
+(orders 10–70) until they were removed (see [Remove native behavior prompt
+sections](../simplification/2026-12-17-remove-native-behavior-sections.md)).
 The per-turn overlay (`native-session.ts` `turnSystem`) appends, in order:
 persona instruction, `# Memory Files`, `# Environment`, `<available_skills>`;
 plan guidance stays per-round, appended last. `prompt/overlay.ts` holds the
@@ -111,6 +113,10 @@ is authoritative. Subagents inherit the parent's snapshot through
 load memory identically (same cwd).
 
 ### Behavior sections
+
+**Superseded by [Remove native behavior prompt sections](../simplification/2026-12-17-remove-native-behavior-sections.md).** `BEHAVIOR_SECTIONS` is
+kept as an empty array; the seven section texts were removed on 2026-12-17.
+The original decision follows for history.
 
 `prompt/behavior.ts` ports seven sections adapted from the pinned CLI's
 texts: Communicating with the user, Tone and style, Doing tasks, Executing
@@ -240,16 +246,16 @@ over-cap skip, both worktree layouts (dedup, worktree-version-wins, origin
 local recovery, nested-subdir cwd), mtime invalidation on a same-size rewrite,
 the malformed-pointer boundary stop, and the fsRoot bound itself.
 
-`native-session.test.ts` pins the overlay order (behavior < persona < memory
-< environment < skills), a memory edit landing on the next turn, byte-stable
-same-day system strings, empty-chain section omission, subagent inheritance
-(memory + environment + behavior, without the Agent guidance), and the Memory
+`native-session.test.ts` pins the overlay order (persona < environment; behavior
+sections are covered as empty), a memory edit landing on the next turn,
+byte-stable same-day system strings, empty-chain section omission, subagent
+inheritance (environment, without the Agent guidance), and the Memory
 Files row summing into the used total / omitted when empty. `makeNativePorts`
 (the test-only ports entry point) defaults memory to an empty stub for all
 test ports, so tests never read the real chain; `native-session.test.ts`
 additionally injects controllable fixtures.
-`behavior.test.ts`, `overlay.test.ts` and `bash.test.ts` pin section order and
-substance, the absence of product references, exact renderer formats (the
+`behavior.test.ts` pins the empty behavior list, `overlay.test.ts` and
+`bash.test.ts` pin exact renderer formats (the
 environment date is the LOCAL calendar day, pinned against UTC-day
 rendering), and the Bash semantics sentence (including the absence of the
 permission-prompt rationale). `host-free.test.ts` bans `native-host-memory`

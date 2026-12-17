@@ -8,7 +8,7 @@ The native provider injects project memory into every turn's system prompt. The 
 
 That is Claude CLI compatibility, yet it lived in the host. Session import had already moved out: the bundled Claude compatibility plugin contributes `transcriptImporters` (originally `claude-adoption`; see [consolidate Claude compatibility plugins](2026-12-16-consolidate-claude-compat-plugins.md)) ([native-only removal](../../implemented/architecture/2026-11-30-native-only-provider-removal.md), [adopt on resume](../../implemented/feature/2026-11-30-native-adopt-on-resume.md)). The memory reader was the remaining Claude-specific piece in the host, and the host had no way to read the project's own convention, `AGENTS.md`, without hard-coding another name.
 
-The reader's earlier shape is recorded in [native memory loading and behavior](../../implemented/feature/2026-11-27-native-memory-and-behavior.md) (the seventh host port). This note supersedes that note's memory-chain FILE SET; its port shape, worktree resolution, overlay and behavior guidance still hold. [Native auto-memory](../../implemented/feature/2026-11-27-native-auto-memory.md) is a separate subsystem and is untouched.
+The reader's earlier shape is recorded in [native memory loading and behavior](../../implemented/feature/2026-11-27-native-memory-and-behavior.md) (the seventh host port). This note supersedes that note's memory-chain FILE SET; its port shape, worktree resolution and overlay still hold (its behavior guidance was later removed — see [Remove native behavior prompt sections](../simplification/2026-12-17-remove-native-behavior-sections.md)). [Native auto-memory](../../implemented/feature/2026-11-27-native-auto-memory.md) is a separate subsystem and is untouched.
 
 ## Decision
 

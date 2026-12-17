@@ -9800,7 +9800,7 @@ describe('per-turn memory + environment overlay', () => {
     return request.messages.map(wireText).filter((text) => marker.test(text))
   }
 
-  it('system carries behavior + environment in order; instructions ride a sourced message after the prompt', async () => {
+  it('system carries persona + environment in order; instructions ride a sourced message after the prompt', async () => {
     const dir = await tempDir('native-overlay-order-')
     await writeProjectSkill(dir, 'demo')
     const stub = memoryStub(MEM_FIXTURE)
@@ -9818,7 +9818,9 @@ describe('per-turn memory + environment overlay', () => {
       session.enqueueUserMessage(userMsg('hi') as never)
       await vi.waitFor(() => expect(frames.some((f) => f.type === 'result')).toBe(true))
       const sys = requests[0].system
-      expect(sys).toContain('# Tone and style')
+      // Behavior sections are intentionally empty; the base starts at identity
+      // and tool guidance, then the persona instruction and environment overlay.
+      expect(sys).not.toContain('# Tone and style')
       expect(sys).toContain('# Environment')
       expect(sys).toContain(`Working directory: ${dir}`)
       expect(sys).toContain('Is a git repository: true')
@@ -9827,11 +9829,11 @@ describe('per-turn memory + environment overlay', () => {
       expect(sys).not.toContain('MEM-FIXTURE')
       expect(sys).not.toContain('# Memory Files')
       expect(sys).not.toContain('<available_skills>')
-      const behavior = sys.indexOf('# Tone and style')
+      const identity = sys.indexOf('You are an AI agent powered by claude-react-web.')
       const persona = sys.indexOf('REVIEW-PROMPT')
       const environment = sys.indexOf('# Environment')
-      expect(behavior).toBeGreaterThanOrEqual(0)
-      expect(persona).toBeGreaterThan(behavior)
+      expect(identity).toBeGreaterThanOrEqual(0)
+      expect(persona).toBeGreaterThan(identity)
       expect(environment).toBeGreaterThan(persona)
       // The instruction baseline and the skill catalog are sourced user
       // messages after the prompt, in that order. The wire projection drops the
@@ -9933,7 +9935,7 @@ describe('per-turn memory + environment overlay', () => {
     }
   })
 
-  it('subagent system inherits memory + environment (and behavior), without delegation guidance', async () => {
+  it('subagent system inherits environment, without delegation guidance', async () => {
     const dir = await tempDir('native-overlay-subagent-')
     const stub = memoryStub(MEM_FIXTURE)
     const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir, memory: stub.port }) })
@@ -9962,8 +9964,7 @@ describe('per-turn memory + environment overlay', () => {
       expect(instructionMessages(nested)[0]).toContain('MEM-FIXTURE')
       expect(nested.system).toContain('# Environment')
       expect(nested.system).toContain(`Working directory: ${dir}`)
-      // Both prompt variants carry the behavior sections (Task 2 coverage nit).
-      expect(nested.system).toContain('# Tone and style')
+      expect(nested.system).not.toContain('# Tone and style')
       expect(nested.system).not.toContain(AGENT_GUIDANCE)
       expect(instructionMessages(requests[0])[0]).toContain('MEM-FIXTURE')
       expect(requests[0].system).not.toContain('MEM-FIXTURE')

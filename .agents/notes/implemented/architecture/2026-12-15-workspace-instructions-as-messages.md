@@ -20,7 +20,8 @@ per-turn system-prompt overlay (`# Memory Files`). That model had four gaps:
 The [native memory note](../feature/2026-11-27-native-memory-and-behavior.md)
 chose the per-turn overlay over a reminder message; this decision supersedes
 that injection-vehicle choice while keeping its chain shape, worktree-aware
-resolution, per-file 1 MiB cap and behavior sections.
+resolution and per-file 1 MiB cap. (Its behavior sections were later removed —
+see [Remove native behavior prompt sections](../simplification/2026-12-17-remove-native-behavior-sections.md).)
 
 ## Decision
 
@@ -239,6 +240,8 @@ contributions, and sources receive the list to skip probes.
 - `renderMemorySection` and its overlay tests are deleted; `prompt/overlay.ts`
   keeps only the auto-memory and environment renderers.
 - The [native memory note](../feature/2026-11-27-native-memory-and-behavior.md)
-  keeps its chain shape, worktree resolution, per-file cap and behavior
-  sections; its "per-turn system overlay, not a reminder message" choice is
+  keeps its chain shape, worktree resolution and per-file cap; its behavior
+  sections were later removed ([Remove native behavior prompt
+  sections](../simplification/2026-12-17-remove-native-behavior-sections.md)),
+  and its "per-turn system overlay, not a reminder message" choice is
   superseded by this record.
