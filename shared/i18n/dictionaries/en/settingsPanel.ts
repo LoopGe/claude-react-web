@@ -54,8 +54,7 @@ export const en = {
   'panel.memory.autoTitle': 'Auto-memory',
   'panel.memory.autoHint':
     "Lets the assistant read from and write to this project's auto-memory directory; recalled memories appear in the transcript.",
-  'panel.memory.notSetProject': 'Not set (following project default).',
-  'panel.memory.notSetServer': 'Not set (following server default).',
+  'panel.memory.notSetDefault': 'Not set (enabled by default).',
   'panel.memory.isEnabled': 'Enabled.',
   'panel.memory.isDisabled': 'Disabled.',
   'panel.memory.resetDefault': 'Reset (use default)',

@@ -44,8 +44,7 @@ export const zh = {
   'panel.memory.autoTitle': '自动记忆',
   'panel.memory.autoHint':
     '允许助手读写本项目的自动记忆目录；被回忆起来的记忆会出现在转录中。',
-  'panel.memory.notSetProject': '未设置（跟随项目默认）。',
-  'panel.memory.notSetServer': '未设置（跟随服务端默认）。',
+  'panel.memory.notSetDefault': '未设置（默认开启）。',
   'panel.memory.isEnabled': '已启用。',
   'panel.memory.isDisabled': '已关闭。',
   'panel.memory.resetDefault': '重置（使用默认）',

@@ -1133,6 +1133,35 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     expect(notice(container)).toBeNull()
   })
 
+  it('unset memory switches render the effective default (on) and toggle off in one click', async () => {
+    const { container } = renderPanel({ session: claudeSession, tab: 'general' })
+    await waitFor(() => expect(container.textContent).toContain('Live controls'))
+    const auto = switchEl(container, 'Auto-memory')!
+    const dream = switchEl(container, 'Background memory consolidation')!
+    expect(auto.getAttribute('aria-checked')).toBe('true')
+    expect(dream.getAttribute('aria-checked')).toBe('true')
+    expect(container.textContent).toContain('Not set (enabled by default).')
+    fireEvent.click(auto)
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/sessions/s1/memory', { autoMemoryEnabled: false }))
+    // The write disables both controls while in flight; wait for it to clear.
+    await waitFor(() => expect(dream.disabled).toBe(false))
+    fireEvent.click(dream)
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/sessions/s1/memory', { autoDreamEnabled: false }))
+  })
+
+  it('explicitly disabled memory switches render off', async () => {
+    const session = {
+      ...claudeSession,
+      memory: { autoMemoryEnabled: false, autoDreamEnabled: false },
+    } as SessionInfo
+    const { container } = renderPanel({ session, tab: 'general' })
+    await waitFor(() => expect(container.textContent).toContain('Live controls'))
+    expect(switchEl(container, 'Auto-memory')!.getAttribute('aria-checked')).toBe('false')
+    expect(switchEl(container, 'Background memory consolidation')!.getAttribute('aria-checked')).toBe('false')
+  })
+
   // ── Each surface gates on its OWN boolean, not a shared provider check ──
 
   it('a single false boolean locks only its own surface', async () => {

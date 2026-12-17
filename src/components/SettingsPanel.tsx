@@ -594,6 +594,8 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // the panel cannot know about writes that never crossed this route).
   const [memoryRefreshToken, setMemoryRefreshToken] = useState(0)
 
+  // Both memory switches default ON on the server (`=== false` is the only
+  // off state), so an unset session renders as checked.
   const changeMemory = (
     partial: { autoMemoryEnabled?: boolean | null; autoMemoryDirectory?: string | null; autoDreamEnabled?: boolean | null },
   ) =>
@@ -1196,7 +1198,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
           title={t('panel.memory.autoTitle')}
           hint={<>{t('panel.memory.autoHint')}{' '}
             {session.memory?.autoMemoryEnabled === undefined
-              ? t('panel.memory.notSetProject')
+              ? t('panel.memory.notSetDefault')
               : session.memory.autoMemoryEnabled
                 ? t('panel.memory.isEnabled')
                 : t('panel.memory.isDisabled')}
@@ -1213,7 +1215,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
         >
           <Switch
             label={t('panel.memory.autoTitle')}
-            checked={session.memory?.autoMemoryEnabled === true}
+            checked={session.memory?.autoMemoryEnabled !== false}
             disabled={memoryDisabled}
             onChange={(next) => void changeMemory({ autoMemoryEnabled: next })}
           />
@@ -1248,7 +1250,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
           title={t('panel.memory.dreamTitle')}
           hint={<>{t('panel.memory.dreamHint')}{' '}
             {session.memory?.autoDreamEnabled === undefined
-              ? t('panel.memory.notSetServer')
+              ? t('panel.memory.notSetDefault')
               : session.memory.autoDreamEnabled
                 ? t('panel.memory.isEnabled')
                 : t('panel.memory.isDisabled')}
@@ -1265,7 +1267,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
         >
           <Switch
             label={t('panel.memory.dreamTitle')}
-            checked={session.memory?.autoDreamEnabled === true}
+            checked={session.memory?.autoDreamEnabled !== false}
             disabled={memoryDisabled}
             onChange={(next) => void changeMemory({ autoDreamEnabled: next })}
           />
