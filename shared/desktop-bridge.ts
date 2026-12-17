@@ -126,4 +126,23 @@ export interface DesktopBrowserBridgeSurface {
   release(lease: DesktopBrowserLeaseId): Promise<void>
   /** Approved popup URLs from one guest. Returns an unsubscribe fn. */
   onOpenRequested(lease: DesktopBrowserLeaseId, listener: (url: string) => void): () => void
+  /** App shortcuts pressed while a guest holds focus (main intercepts them
+   *  on `before-input-event` and forwards the canonical combo). */
+  onShortcut(listener: (combo: string) => void): () => void
 }
+
+/** main → renderer (push): one canonical app-shortcut combo pressed inside an
+ *  approved guest; the renderer replays it into its own dispatcher. */
+export const DESKTOP_BROWSER_SHORTCUT_CHANNEL = 'crw:browser-shortcut'
+
+/** App combos the main process intercepts inside browser guests. A focused
+ *  webview swallows key events, so these stay reachable from the page: open
+ *  another browser tab, toggle the side panel, reopen a closed tab, the
+ *  command palette, and the terminal overlay. Escape stays with the page. */
+export const DESKTOP_BROWSER_GUEST_SHORTCUTS = [
+  'mod+alt+n',
+  'mod+alt+b',
+  'mod+alt+t',
+  'mod+k',
+  'ctrl+`',
+] as const

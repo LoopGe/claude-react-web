@@ -17,6 +17,7 @@ import {
   DESKTOP_BROWSER_ACQUIRE_CHANNEL,
   DESKTOP_BROWSER_OPEN_REQUESTED_CHANNEL,
   DESKTOP_BROWSER_RELEASE_CHANNEL,
+  DESKTOP_BROWSER_SHORTCUT_CHANNEL,
   DESKTOP_MAXIMIZE_CHANNEL,
   DESKTOP_MENU_CHANNEL,
   DESKTOP_EDIT_ACTION_CHANNEL,
@@ -112,6 +113,19 @@ ipcRenderer.on(DESKTOP_BROWSER_OPEN_REQUESTED_CHANNEL, (_event, request: unknown
   }
 })
 
+/** Guest shortcut presses, fanned out to the app's dispatcher bridge. */
+const browserShortcutListeners = new Set<(combo: string) => void>()
+ipcRenderer.on(DESKTOP_BROWSER_SHORTCUT_CHANNEL, (_event, combo: unknown) => {
+  if (typeof combo !== 'string') return
+  for (const callback of [...browserShortcutListeners]) {
+    try {
+      callback(combo)
+    } catch (error) {
+      console.error('Desktop browser shortcut handler failed', error)
+    }
+  }
+})
+
 const bridge: DesktopBridge = {
   platform: process.platform as DesktopPlatform,
 
@@ -188,6 +202,12 @@ const bridge: DesktopBridge = {
         if (callbacks.size === 0 && browserOpenListeners.get(lease) === callbacks) {
           browserOpenListeners.delete(lease)
         }
+      }
+    },
+    onShortcut(listener: (combo: string) => void) {
+      browserShortcutListeners.add(listener)
+      return () => {
+        browserShortcutListeners.delete(listener)
       }
     },
   },

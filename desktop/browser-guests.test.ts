@@ -63,7 +63,7 @@ vi.mock('electron', () => ({
   },
 }))
 
-import { DesktopBrowserGuests } from './browser-guests'
+import { DesktopBrowserGuests, guestShortcutOf } from './browser-guests'
 
 class FakeOwner extends EventEmitter {
   sent: Array<{ channel: string; payload: unknown }> = []
@@ -271,5 +271,63 @@ describe('DesktopBrowserGuests', () => {
     expect(cancel('crw://app/index.html')).toBe(true)
     expect(cancel('file:///x')).toBe(true)
     expect(cancel('about:blank')).toBe(false)
+  })
+
+  it('intercepts the app shortcuts inside a focused guest', () => {
+    const { guests, owner } = bind()
+    const reservation = guests.acquire(owner as never, 'cwd:/repo')
+    attach(owner, reservation.lease, reservation.partition)
+    const guest = new FakeGuest()
+    owner.emit('did-attach-webview', {}, guest)
+    guest.url = `about:blank#${reservation.lease}`
+    guest.emit('dom-ready')
+    // Mod+Alt+N on win32: ctrl+alt+n.
+    let prevented = false
+    guest.emit(
+      'before-input-event',
+      { preventDefault: () => { prevented = true } },
+      { type: 'keyDown', key: 'n', control: true, alt: true, meta: false, shift: false },
+    )
+    expect(prevented).toBe(true)
+    expect(owner.sent).toEqual([
+      { channel: 'crw:browser-shortcut', payload: 'mod+alt+n' },
+    ])
+    // An ordinary page shortcut (ctrl+c) passes through untouched.
+    prevented = false
+    guest.emit(
+      'before-input-event',
+      { preventDefault: () => { prevented = true } },
+      { type: 'keyDown', key: 'c', control: true, alt: false, meta: false, shift: false },
+    )
+    expect(prevented).toBe(false)
+    expect(owner.sent).toHaveLength(1)
+  })
+})
+
+describe('guestShortcutOf', () => {
+  const key = (overrides: Partial<Parameters<typeof guestShortcutOf>[0]>) => ({
+    type: 'keyDown',
+    key: 'n',
+    control: false,
+    alt: false,
+    meta: false,
+    shift: false,
+    ...overrides,
+  })
+
+  it('matches mod with either primary modifier and keeps ctrl literal', () => {
+    expect(guestShortcutOf(key({ control: true, alt: true }))).toBe('mod+alt+n')
+    expect(guestShortcutOf(key({ meta: true, alt: true }))).toBe('mod+alt+n')
+    expect(guestShortcutOf(key({ control: true, meta: true, alt: true }))).toBe('mod+alt+n')
+    expect(guestShortcutOf(key({ key: '`', control: true }))).toBe('ctrl+`')
+    expect(guestShortcutOf(key({ key: 'k', control: true }))).toBe('mod+k')
+    expect(guestShortcutOf(key({ key: 'k', meta: true }))).toBe('mod+k')
+  })
+
+  it('ignores key-ups, bare keys and non-listed combos', () => {
+    expect(guestShortcutOf(key({ type: 'keyUp', control: true, alt: true }))).toBeUndefined()
+    expect(guestShortcutOf(key({}))).toBeUndefined()
+    expect(guestShortcutOf(key({ control: true, key: 'c' }))).toBeUndefined()
+    expect(guestShortcutOf(key({ control: true, alt: true, shift: true }))).toBeUndefined()
   })
 })

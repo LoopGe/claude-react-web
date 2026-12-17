@@ -105,6 +105,8 @@ import { groupActivationTarget, rememberActiveSession } from './utils/group-acti
 import { SidePanel } from './side-panel/SidePanel'
 import { REOPEN_TAB_COMBO } from './side-panel/pages'
 import { newBrowserTabAddress } from './side-panel/browser/browser-tab'
+import { forwardGuestShortcuts } from './app/guest-shortcut-forwarding'
+import { desktopBrowserSurface } from './host-capabilities'
 import { SidePanelDockContext, SidePanelToggleContext, type SidePanelToggleValue } from './side-panel/dock-context'
 import { useSidePanelLayout } from './side-panel/useSidePanelLayout'
 import { pageResource, parsePageResource, type SidePanelPage } from '../shared/resource-address'
@@ -1067,6 +1069,12 @@ export function App() {
   // Resource-pane state at App level (provider lives in main.tsx, above App),
   // so a deleted session's persisted tab layout can be purged here.
   const resourcePaneStore = useResourcePaneStore()
+  // Desktop browser guests swallow key events while focused; main forwards
+  // the app's intercepted combos and this replays them into the dispatcher.
+  useEffect(
+    () => forwardGuestShortcuts(desktopBrowserSurface()?.onShortcut, hostCaps.desktopPlatform === 'darwin'),
+    [hostCaps.desktopPlatform],
+  )
   // Docked, the terminal is the side panel's Terminal PAGE of the shown
   // session: "open" means that page is the active tab and the panel shows.
   // Narrow viewports keep the per-panel overlay union.

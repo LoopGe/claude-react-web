@@ -10,7 +10,9 @@
 import { randomUUID } from 'node:crypto'
 import { app, session, type BrowserWindow, type Session, type WebContents } from 'electron'
 import {
+  DESKTOP_BROWSER_GUEST_SHORTCUTS,
   DESKTOP_BROWSER_OPEN_REQUESTED_CHANNEL,
+  DESKTOP_BROWSER_SHORTCUT_CHANNEL,
   type DesktopBrowserLeaseId,
   type DesktopBrowserOpenRequest,
   type DesktopBrowserReservation,
@@ -125,6 +127,14 @@ export class DesktopBrowserGuests {
         lease.guest = guest
         attachedLease = id
         guest.once('destroyed', () => this.leases.delete(id))
+        // A focused guest swallows key events; the app's shortcuts stay
+        // reachable by intercepting them here and replaying in the renderer.
+        guest.on('before-input-event', (event, input) => {
+          const combo = guestShortcutOf(input)
+          if (combo === undefined || owner.isDestroyed()) return
+          event.preventDefault()
+          owner.send(DESKTOP_BROWSER_SHORTCUT_CHANNEL, combo)
+        })
       })
       guest.setWindowOpenHandler(({ url, postBody }) => {
         const lease = attachedLease === undefined ? undefined : this.leases.get(attachedLease)
@@ -202,4 +212,38 @@ export class DesktopBrowserGuests {
     const url = new URL(value)
     return ['http:', 'https:'].includes(url.protocol) && url.username === '' && url.password === ''
   }
+}
+
+/** Normalize one guest key event to the canonical combo spelling, or
+ *  undefined when it is not an intercepted app shortcut. Matching mirrors
+ *  the renderer dispatcher: the `mod` spellings accept either primary
+ *  modifier (Ctrl, Meta, or both), and platform-fixed spellings (`ctrl+\``)
+ *  match the concrete modifiers. */
+export function guestShortcutOf(input: {
+  type: string
+  key: string
+  control: boolean
+  alt: boolean
+  meta: boolean
+  shift: boolean
+}): string | undefined {
+  if (input.type !== 'keyDown') return undefined
+  const key = input.key.toLowerCase()
+  if (key === '' || key === 'dead' || key === 'process') return undefined
+  const mods: string[] = []
+  if (input.control) mods.push('ctrl')
+  if (input.meta) mods.push('meta')
+  if (input.alt) mods.push('alt')
+  if (input.shift) mods.push('shift')
+  if (mods.length === 0) return undefined
+  const list = DESKTOP_BROWSER_GUEST_SHORTCUTS as readonly string[]
+  const concrete = [...mods, key].join('+')
+  if (list.includes(concrete)) return concrete
+  // Collapse every primary modifier into one `mod`, like eventCombo does.
+  if (input.control || input.meta) {
+    const rest = mods.filter((m) => m !== 'ctrl' && m !== 'meta')
+    const collapsed = ['mod', ...rest, key].join('+')
+    if (list.includes(collapsed)) return collapsed
+  }
+  return undefined
 }
