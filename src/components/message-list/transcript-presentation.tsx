@@ -36,7 +36,7 @@ const PRESENTATIONS: Readonly<Record<TranscriptDetailMode, TranscriptPresentatio
     workRun: {
       workRun: 'auto',
       intermediateReplies: 'visible',
-      liveTailRows: 5,
+      liveTailRows: 1,
       settleHoldMs: 1200,
     },
     toolGroups: { grouping: 'flat', settled: 'auto', settleHoldMs: 2200 },
