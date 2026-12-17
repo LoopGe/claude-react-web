@@ -87,6 +87,7 @@ const midTurnCompactionContext = new AsyncLocalStorage<true>()
 import { NativeSessionLog, loadNativeSessionLogSync, type NativeSeed } from './session-log/log.js'
 import { buildForkSeed } from './session-log/fork.js'
 import { contextSnapshot, historyFromEvents, repairInterruptedTurn } from './session-log/replay.js'
+import { persistInterruptedTurnRepair } from './session-log/repair-apply.js'
 import { neutralEventsOf, neutralFileOccurrences } from './session-log/neutral-read.js'
 import { foldSessionStats } from './session-stats.js'
 import { NativeSessionStorageError } from './session-log/errors.js'
@@ -1816,16 +1817,15 @@ export class NativeSession implements NativeSessionCore {
   /** Resume: rebuild model history from the persisted events, repairing any
    *  tool_use a crash left unanswered (the API rejects invalid tool history).
    *  The synthetic results are appended so they survive the next restart too,
-   *  and the repaired turn is durably closed with `turn/end { interrupted }`. */
+   *  and a turn the process left open is durably closed with a marked
+   *  `turn/end { reason: interrupted, repaired: true, resultUuid }` that the
+   *  host history-read seam projects as an interrupted result frame. */
   private openResumeLog(opts: NativeSessionOptions): NativeSessionLog {
     const log = NativeSessionLog.open({ stateDir: opts.stateDir, id: opts.id, cwd: opts.cwd, resume: true })
     // Snapshot the neutral prefix BEFORE the repair appends: for a v3 log the
     // helper returns the live baseline by reference, which the repair mutates.
     const events = neutralEventsOf(log).slice()
-    const { synthetic } = repairInterruptedTurn(neutralEventsOf(log))
-    if (synthetic.length > 0) {
-      for (const event of synthetic) log.append(event)
-      log.append({ type: 'turn/end', time: 0, data: { reason: 'interrupted' } })
+    if (persistInterruptedTurnRepair(log)) {
       flushInBackground(log, opts.id, 'interrupted-turn repair')
     }
     // `append` mutated the log's event streams, so this is the original prefix

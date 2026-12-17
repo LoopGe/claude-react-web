@@ -45,6 +45,12 @@ export type SyntheticToolResultEvent = Omit<SessionEvent<'tool/result'>, 'seq'>
 
 export interface RepairResult {
   synthetic: SyntheticToolResultEvent[]
+  /** Present iff the main-thread stream after the last `turn/end` shows an
+   *  open turn (the owning process died before it settled). The caller
+   *  persists a marked `turn/end { interrupted, repaired, resultUuid }` with
+   *  this identity/time; `resultUuid` is minted once here so later reads are
+   *  stable. */
+  close?: { resultUuid: string; time: number }
 }
 
 /** Index of the last compact boundary, or -1 when the log has none. */
@@ -53,6 +59,52 @@ function lastCompactIndex(events: readonly NativeSessionEvent[]): number {
     if (events[i].type === 'session/compact') return i
   }
   return -1
+}
+
+/** Index of the last `turn/end` boundary, or -1 when the log has none. */
+function lastTurnEndIndex(events: readonly NativeSessionEvent[]): number {
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i].type === 'turn/end') return i
+  }
+  return -1
+}
+
+/** True when events after the last `turn/end` can only belong to a turn in
+ *  progress: a turn-head user message, an assistant frame, a tool result or a
+ *  steering supplement. Sidechain (nested-runner) events are excluded — they
+ *  belong to the transcript UI, not the main turn. The compact seed
+ *  (`isCompactSummary`) is appended between turns without starting one, and
+ *  metadata-only events (context/title/agent/attachments/skill) never open a
+ *  turn. Compaction is mid-turn, NOT a turn boundary, so this scan is not
+ *  floored at the last compact. */
+function hasOpenTurn(events: readonly NativeSessionEvent[]): boolean {
+  for (let i = lastTurnEndIndex(events) + 1; i < events.length; i++) {
+    const event = events[i]
+    if (isSidechainEvent(event)) continue
+    switch (event.type) {
+      case 'user/message':
+        if (event.data.isCompactSummary === true) continue
+        return true
+      case 'assistant/message':
+      case 'tool/result':
+      case 'session/supplement':
+        return true
+      default:
+        continue
+    }
+  }
+  return false
+}
+
+/** Latest positive event timestamp after the last turn/end, used as the
+ *  repaired close's time (a more honest "when the process died" bound than
+ *  the repair moment, which can be hours later). */
+function lastEventTimeAfter(lastIndex: number, events: readonly NativeSessionEvent[]): number | null {
+  for (let i = events.length - 1; i > lastIndex; i--) {
+    const t = events[i].time
+    if (typeof t === 'number' && Number.isFinite(t) && t > 0) return t
+  }
+  return null
 }
 
 /** `<system-reminder>` context line shared by fresh, resumed and forked
@@ -217,12 +269,19 @@ function collectOpenToolUses(events: readonly NativeSessionEvent[]): OpenToolUse
  * synthetic. The synthetic message's minted id IS the durable uuid the legacy
  * projection stamps, so live emission, disk replay and the seq store share one
  * identity.
+ *
+ * Independently of unanswered tool calls (a crash while streaming text or
+ * between rounds leaves none), `close` reports a main-thread turn the process
+ * exited before settling. The caller persists it as a marked `turn/end` so
+ * the history-read seam can project an interrupted result for it.
  */
 export function repairInterruptedTurn(
   events: readonly NativeSessionEvent[],
   opts?: { now?: () => Date },
 ): RepairResult {
   const time = (opts?.now?.() ?? new Date()).getTime()
+  const lastEnd = lastTurnEndIndex(events)
+  const openTurn = hasOpenTurn(events)
   return {
     synthetic: collectOpenToolUses(events).map((open) => {
       const callId = brandString<'ToolCallId'>(open.id)
@@ -239,6 +298,14 @@ export function repairInterruptedTurn(
         },
       }
     }),
+    ...(openTurn
+      ? {
+          close: {
+            resultUuid: randomUUID(),
+            time: lastEventTimeAfter(lastEnd, events) ?? time,
+          },
+        }
+      : {}),
   }
 }
 

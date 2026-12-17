@@ -546,6 +546,23 @@ describe('ordered reconcile history snapshot (spec §4/§5.3/§7.1)', () => {
     expect(out.error).toBe('boom')
   })
 
+  it('normalize carries result-frame top-level outcome fields and usage', () => {
+    const out = normalize({
+      type: 'result', subtype: 'error_during_execution', uuid: 'r1', session_id: SID,
+      parent_tool_use_id: null, runtime: 'native', result: 'Session ended before this turn completed.',
+      is_error: true, terminal_reason: 'session_ended', num_turns: 2, duration_ms: 50,
+      timestamp: '2026-11-09T00:00:00.000Z',
+      usage: { input_tokens: 3, output_tokens: 4, ignored: 'x' },
+    } as never, SID, false) as Record<string, unknown>
+    expect(out).toMatchObject({
+      type: 'result', subtype: 'error_during_execution', uuid: 'r1', parent_tool_use_id: null,
+      runtime: 'native', result: 'Session ended before this turn completed.',
+      is_error: true, terminal_reason: 'session_ended', num_turns: 2, duration_ms: 50,
+      restoredFromDisk: true, receivedAt: Date.parse('2026-11-09T00:00:00.000Z'),
+      usage: { input_tokens: 3, output_tokens: 4 },
+    })
+  })
+
   it('normalize carries top-level memory_recall mode/memories', () => {
     const memories = [{ path: 'm.md', scope: 'personal', content: 'body' }]
     const out = normalize({ type: 'system', subtype: 'memory_recall', uuid: 'm', mode: 'select', memories } as never, SID, false) as { mode?: unknown; memories?: unknown }

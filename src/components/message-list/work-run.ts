@@ -316,7 +316,11 @@ export function summarizeWorkRun(rows: readonly TranscriptRow[]): WorkRunSummary
 
 function resultState(msg: SdkMessage): WorkRunState {
   const ext = msg as { is_error?: unknown; terminal_reason?: unknown }
-  if (ext.terminal_reason === 'aborted_streaming' || ext.terminal_reason === 'aborted_tools') {
+  if (
+    ext.terminal_reason === 'aborted_streaming'
+    || ext.terminal_reason === 'aborted_tools'
+    || ext.terminal_reason === 'session_ended'
+  ) {
     return 'stopped'
   }
   if (ext.is_error === true || ext.terminal_reason === 'error') return 'failed'

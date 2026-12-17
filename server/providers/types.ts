@@ -573,6 +573,12 @@ export interface AgentProvider {
    *  Unlike readHistoryEntries (tolerant search recall), mid-file corruption
    *  throws and IO errors are not swallowed into an empty history. */
   readHistoryForReconcile?(id: string, opts: { afterUuid?: string }): Promise<HistoryReadResult>
+  /** Durably close any turn a dead owning process left open, BEFORE the host
+   *  reads the resume history seed / reconciles the transcript, so the
+   *  history read seam can project the interrupted turn's terminal result.
+   *  Idempotent; called only for dormant sessions. Providers without a
+   *  durable turn log omit it. */
+  prepareResume?(id: string): Promise<void>
   /** Provider-owned standalone subagent catalog/transcript reads. Unlike the
    *  compatibility handle method, these need no live Query and resolve the
    *  on-disk location from the session reference. */

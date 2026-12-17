@@ -467,6 +467,22 @@ describe('session log format v3 (neutral)', () => {
     expect(() => parseEventLineV3({ ...neutralEvents[0], seq: 5 }, 0, 's1', 'p')).toThrow(/seq/)
   })
 
+  it('parses and round-trips a repaired turn/end close', () => {
+    const repaired = {
+      type: 'turn/end', seq: 0, time: 1004,
+      data: { reason: 'interrupted', repaired: true, resultUuid: 'r-interrupted' },
+    }
+    const parsed = parseEventLineV3(JSON.parse(serializeEvent(repaired as never)), 0, 's1', 'p')
+    expect(parsed).toEqual(repaired)
+  })
+
+  it('rejects malformed repaired turn/end fields', () => {
+    expectCorruptV3({ type: 'turn/end', seq: 0, time: 1004, data: { reason: 'interrupted', repaired: false } })
+    expectCorruptV3({ type: 'turn/end', seq: 0, time: 1004, data: { reason: 'interrupted', repaired: true } })
+    expectCorruptV3({ type: 'turn/end', seq: 0, time: 1004, data: { reason: 'interrupted', repaired: true, resultUuid: '' } })
+    expectCorruptV3({ type: 'turn/end', seq: 0, time: 1004, data: { reason: 'interrupted', resultUuid: 'r1' } })
+  })
+
   it('preserves the parent null-vs-string distinction on message events', () => {
     for (const type of ['user/message', 'assistant/message', 'tool/result'] as const) {
       const base = neutralEvents.find((e) => e.type === type)!

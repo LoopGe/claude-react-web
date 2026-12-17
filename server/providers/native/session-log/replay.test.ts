@@ -369,6 +369,48 @@ describe('repairInterruptedTurn (neutral)', () => {
     const { synthetic } = repairInterruptedTurn([assistant(0, [toolCall('t1')])], { now })
     expect(synthetic[0].time).toBe(Date.parse('2026-11-09T00:00:00.000Z'))
   })
+  it('closes an open turn even when no tool call is unanswered', () => {
+    const events = [user(0, 'go'), assistant(1, [text('partial')])]
+    const { synthetic, close } = repairInterruptedTurn(events)
+    expect(synthetic).toEqual([])
+    expect(close?.resultUuid).toBeTruthy()
+    expect(close?.time).toBe(TIME)
+  })
+  it('closes an open turn that stopped between rounds (after a tool result)', () => {
+    const events = [user(0, 'go'), assistant(1, [toolCall('t1')]), toolResult(2, 't1')]
+    const repair = repairInterruptedTurn(events)
+    expect(repair.synthetic).toEqual([])
+    expect(repair.close?.resultUuid).toBeTruthy()
+  })
+  it('has no close for a closed turn', () => {
+    const events = [user(0, 'go'), assistant(1, [text('ok')]), turnEnd(2)]
+    expect(repairInterruptedTurn(events).close).toBeUndefined()
+  })
+  it('does not treat sidechain or metadata-only tail events as an open turn', () => {
+    const afterTurnEnd = [user(0, 'go'), turnEnd(1)]
+    expect(repairInterruptedTurn([...afterTurnEnd, assistant(2, [text('inner')], 'sa2', 'agent1')]).close).toBeUndefined()
+    expect(repairInterruptedTurn([...afterTurnEnd, title(2, 'T')]).close).toBeUndefined()
+    expect(repairInterruptedTurn([...afterTurnEnd, context(2, 'ctx')]).close).toBeUndefined()
+  })
+  it('does not treat a compact-summary seed as a turn head', () => {
+    const seed: NativeSessionEvent = {
+      type: 'user/message', seq: 2, time: TIME, parentToolUseId: null,
+      data: { role: 'user', id: msgId('seed'), content: [{ type: 'text', text: 'SUMMARY' }], source: { kind: 'user' }, isCompactSummary: true },
+    }
+    expect(repairInterruptedTurn([user(0, 'go'), turnEnd(1), seed]).close).toBeUndefined()
+  })
+  it('does not floor open-turn detection at a mid-turn compact', () => {
+    const events = [user(0, 'go'), compact(1, 'SUMMARY'), assistant(2, [text('still working')])]
+    expect(repairInterruptedTurn(events).close?.resultUuid).toBeTruthy()
+  })
+  it('falls back to the injected clock when the open turn has no positive event time', () => {
+    const now = () => new Date('2026-11-09T00:00:00.000Z')
+    const zeroTimeUser: NativeSessionEvent = {
+      type: 'user/message', seq: 0, time: 0, parentToolUseId: null,
+      data: { role: 'user', id: msgId('u0'), content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } },
+    }
+    expect(repairInterruptedTurn([zeroTimeUser], { now }).close?.time).toBe(Date.parse('2026-11-09T00:00:00.000Z'))
+  })
 })
 
 describe('repairRenderableLines', () => {

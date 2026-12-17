@@ -389,6 +389,7 @@ export interface SdkMessage {
     | 'model_error'
     | 'aborted_streaming'
     | 'aborted_tools'
+    | 'session_ended'
     | 'stop_hook_prevented'
     | 'hook_stopped'
     | 'tool_deferred'

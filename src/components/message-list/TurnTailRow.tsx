@@ -115,7 +115,9 @@ export function TurnTailRow({
   if (isEmptyResultFrame(msg)) return null
 
   const isInterrupted =
-    msg.terminal_reason === 'aborted_streaming' || msg.terminal_reason === 'aborted_tools'
+    msg.terminal_reason === 'aborted_streaming'
+    || msg.terminal_reason === 'aborted_tools'
+    || msg.terminal_reason === 'session_ended'
   // A failed turn (native reason:'error', error_max_turns, …) is NOT a quiet
   // success: with the green ok tick retired, silence would actively mislabel
   // it. Danger pill + truncated error text, full text on hover.

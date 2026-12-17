@@ -174,6 +174,22 @@ describe('foldTurnWorkRows: completed turn', () => {
     })
   })
 
+  it('maps a session_ended result to a stopped Work Run', () => {
+    const items = [
+      user('u1', 'do the work'),
+      thinking('t1'),
+      toolOnly('r1', 'Read'),
+      assistant('f1', 'partial'),
+      result('res1', { subtype: 'error_during_execution', is_error: true, terminal_reason: 'session_ended' }),
+    ]
+    const folded = foldTurnWorkRows(rows(items), {
+      presentation: visibleStandard,
+      workRunOverrides: new Map(),
+      working: false,
+    })
+    expect(folded.workRuns[0]!.state).toBe('stopped')
+  })
+
   it('folds intermediate replies into one run when compact asks for it', () => {
     const folded = foldTurnWorkRows(rows(longTurn()), {
       presentation: foldCompact,

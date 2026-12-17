@@ -487,6 +487,19 @@ function pickTopLevel(o: RawLine, fields: string[]): Record<string, unknown> {
   return out
 }
 
+/** Pick the numeric usage buckets off a `result` frame's `usage` object.
+ *  Returns undefined when nothing recognizable is present. */
+function pickResultUsage(usage: unknown): Record<string, number> | undefined {
+  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return undefined
+  const raw = usage as Record<string, unknown>
+  const out: Record<string, number> = {}
+  for (const key of ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']) {
+    const v = raw[key]
+    if (typeof v === 'number') out[key] = v
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 /** Pick the known scalar fields of a `compact_metadata` object (the only
  *  nested object a renderable system frame carries at the top level).
  *  Returns `{}` when nothing of the right shape is present. */
@@ -596,6 +609,7 @@ export function normalize(o: RawLine, sessionId: string, trim: boolean): unknown
   // rendering via toTranscriptItem's undefined fallback.
   const ts = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) : NaN
   const hasTs = Number.isFinite(ts)
+  const resultUsage = o.type === 'result' ? pickResultUsage(o.usage) : undefined
   const out = {
     type: o.type,
     ...(typeof o.subtype === 'string' ? { subtype: o.subtype } : {}),
@@ -706,6 +720,16 @@ export function normalize(o: RawLine, sessionId: string, trim: boolean): unknown
       ? {
         ...(typeof o.mode === 'string' ? { mode: o.mode } : {}),
         ...(Array.isArray(o.memories) ? { memories: o.memories } : {}),
+      }
+      : {}),
+    // `result` frames reach disk history only through the resume-repair close
+    // projection (a marked turn/end → interrupted result RawLine). Their turn
+    // outcome lives at the TOP LEVEL (no `message` payload), so carry the
+    // fields the client renders (Work Run state, turn tail, fork anchor).
+    ...(o.type === 'result'
+      ? {
+        ...pickTopLevel(o, ['result', 'is_error', 'num_turns', 'duration_ms', 'terminal_reason', 'runtime', 'fast_mode_state']),
+        ...(resultUsage !== undefined ? { usage: resultUsage } : {}),
       }
       : {}),
   }

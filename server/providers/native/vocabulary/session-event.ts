@@ -125,8 +125,11 @@ export interface SessionEventMap {
   'tool/result': { message: ToolResultMessage; timing?: ToolResultTiming; error?: { name: string; code: string; reason?: string }; meta?: JsonValue }
   /** Opening/refreshed session context text (v1/v2 `session/context`). */
   'session/context': { text: string }
-  /** Turn boundary (v1/v2 `turn/end`). */
-  'turn/end': { reason: NativeTurnEndReason; usage?: TokenUsage }
+  /** Turn boundary (v1/v2 `turn/end`). `repaired` + `resultUuid` are set only
+   *  by resume repair when the owning process exited before the turn settled;
+   *  the host history-read seam projects that close as an interrupted result
+   *  frame. The live turn path never sets them. */
+  'turn/end': { reason: NativeTurnEndReason; usage?: TokenUsage; repaired?: true; resultUuid?: string }
   /** End of the seeded (inherited) prefix (v1/v2 `session/end-seed`). */
   'session/end-seed': { inherited?: true }
   /** Append-only compaction boundary (v1/v2 `session/compact`): `text` is

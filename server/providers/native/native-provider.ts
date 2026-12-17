@@ -43,7 +43,10 @@ import { SKILL_GUIDANCE } from './tools/skill.js'
 import { TASK_OUTPUT_GUIDANCE } from './tools/task-output.js'
 import { TASK_STOP_GUIDANCE } from './tools/task-stop.js'
 import { nativeHistoryCache } from './session-log/cache.js'
-import { appendSessionTitle, deleteNativeSessionLog, hasNativeSessionLog } from './session-log/log.js'
+import { appendSessionTitle, deleteNativeSessionLog, hasNativeSessionLog, loadNativeSessionLogSync, NativeSessionLog } from './session-log/log.js'
+import { neutralEventsOf } from './session-log/neutral-read.js'
+import { repairInterruptedTurn } from './session-log/replay.js'
+import { applyInterruptedTurnRepair } from './session-log/repair-apply.js'
 import { NativeSessionStorageError } from './session-log/errors.js'
 import { resolveNativeStateDir } from './session-log/paths.js'
 import { readNativeHistoryEntries, readNativeHistoryPage, readNativeHistorySnapshot } from './session-log/reader.js'
@@ -561,6 +564,23 @@ export class NativeProvider implements AgentProvider {
 
   hasTranscript(meta: SessionMeta): Promise<boolean> {
     return hasNativeSessionLog(this.stateDir, meta.id)
+  }
+
+  /** Close a turn the previous process left open in the durable log before the
+   *  host reads resume history (seed + seq reconcile). No-op when the last
+   *  turn is already closed. Idempotent: the persisted marked turn/end makes
+   *  every later call return immediately. */
+  async prepareResume(id: string): Promise<void> {
+    const snapshot = loadNativeSessionLogSync(this.stateDir, id)
+    if (!snapshot) return
+    const repair = repairInterruptedTurn(neutralEventsOf(snapshot))
+    if (repair.synthetic.length === 0 && !repair.close) return
+    const log = NativeSessionLog.open({ stateDir: this.stateDir, id, cwd: snapshot.header.cwd, resume: true })
+    try {
+      if (applyInterruptedTurnRepair(log, repair)) await log.flush()
+    } finally {
+      await log.close()
+    }
   }
 
   /** Disk-session discovery for the /resume picker. Maps the host-side listing

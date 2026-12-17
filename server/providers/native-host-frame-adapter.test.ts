@@ -743,6 +743,28 @@ describe('projectNativeEventToSdkLine — history read seam (T13)', () => {
     expect(projectNativeEventToSdkLine(titleEvent, SESSION)).toBeNull()
   })
 
+  it('returns null for an ordinary turn/end, and projects a repaired close as an interrupted result', () => {
+    const plain: NativeSessionEvent = { type: 'turn/end', seq: 6, time: TIME, data: { reason: 'interrupted' } }
+    expect(projectNativeEventToSdkLine(plain, SESSION)).toBeNull()
+    const repaired: NativeSessionEvent = {
+      type: 'turn/end', seq: 7, time: TIME,
+      data: { reason: 'interrupted', repaired: true, resultUuid: 'r-repaired' },
+    }
+    expect(projectNativeEventToSdkLine(repaired, SESSION)).toEqual({
+      type: 'result',
+      subtype: 'error_during_execution',
+      seq: 7,
+      session_id: SESSION,
+      uuid: 'r-repaired',
+      parent_tool_use_id: null,
+      runtime: 'native',
+      result: 'Session ended before this turn completed.',
+      is_error: true,
+      terminal_reason: 'session_ended',
+      timestamp: TS,
+    })
+  })
+
   it('round-trips a migrated legacy message event back to the identical SDK line', () => {
     const legacy = [
       { seq: 0, type: 'user', uuid: 'u1', session_id: SESSION, parent_tool_use_id: null, timestamp: TS, message: { role: 'user', content: [{ type: 'text', text: 'hi' }, { type: 'image', source: { type: 'base64', data: 'AAAA', media_type: 'image/png' } }] } },

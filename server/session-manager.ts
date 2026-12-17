@@ -2107,6 +2107,16 @@ export class SessionManager {
     // Transcript exists → safe to resume even if our lastTurnAt proxy is
     // stale. Fall through to build resumeOpts with `resume: id`.
     const provider = meta.provider ?? this.defaultProvider
+    // Durable turn-boundary repair BEFORE any history read: a dead process may
+    // have left a turn open in its log. The provider closes it (marked
+    // turn/end) so the seed page and seq reconcile below project the
+    // interrupted turn's terminal result on this very first resume. Idempotent;
+    // failures fall through to the ordinary read/spawn paths.
+    try {
+      await this.providers.get(provider)?.prepareResume?.(id)
+    } catch (err) {
+      log.warn(`[session ${id}] prepareResume failed:`, err)
+    }
     // Read the history seed FIRST so we can extract the model from the
     // transcript's first assistant frame when meta.model is missing (a
     // CLI-created session adopted from disk has no model in its meta — the

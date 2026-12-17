@@ -6188,11 +6188,68 @@ describe('NativeSession', () => {
     const resumed = provider.createSession({ id: 'open', cwd: dir, resume: 'open' })
     expect(legacyViewOf(logOf(resumed)).some((e) => JSON.stringify(e).includes('tool result missing'))).toBe(true)
     expect(legacyViewOf(logOf(resumed)).some((e) => e.type === 'turn/end' && e.reason === 'interrupted')).toBe(true)
+    const close = neutralLogEvents(resumed).find((e) => e.type === 'turn/end')
+    expect(close).toMatchObject({ type: 'turn/end', data: { reason: 'interrupted', repaired: true } })
+    if (close?.type === 'turn/end') expect(typeof close.data.resultUuid).toBe('string')
     await resumed.destroy()
 
     const snapshot = loadNativeSessionLogSync(dir, 'open')!
     expect(legacyViewOf(snapshot).some((e) => JSON.stringify(e).includes('tool result missing'))).toBe(true)
     expect(legacyViewOf(snapshot).some((e) => e.type === 'turn/end' && e.reason === 'interrupted')).toBe(true)
+  })
+
+  it('closes an open text-only turn on resume even when no tool call is unanswered', async () => {
+    const dir = await tempDir('native-open-text-')
+    const seed = NativeSessionLog.open({ stateDir: dir, id: 'open-text', cwd: dir, resume: false })
+    seed.append({ type: 'session/context', text: 'ctx' })
+    seed.append({ type: 'user', uuid: 'u', session_id: 'open-text', parent_tool_use_id: null, timestamp: '2026-11-09T00:00:00.000Z', message: { role: 'user', content: [{ type: 'text', text: 'go' }] } })
+    seed.append({ type: 'assistant', uuid: 'a', session_id: 'open-text', parent_tool_use_id: null, timestamp: '2026-11-09T00:00:01.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'partial' }] } })
+    await seed.flush(); await seed.close()
+
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+    const resumed = provider.createSession({ id: 'open-text', cwd: dir, resume: 'open-text' })
+    const events = neutralLogEvents(resumed)
+    expect(events.filter((e) => e.type === 'tool/result')).toHaveLength(0)
+    const close = events.find((e) => e.type === 'turn/end')
+    expect(close).toMatchObject({ type: 'turn/end', data: { reason: 'interrupted', repaired: true } })
+    if (close?.type === 'turn/end') expect(typeof close.data.resultUuid).toBe('string')
+    await resumed.destroy()
+
+    // Re-resuming is idempotent: the persisted close marks the turn settled.
+    const again = provider.createSession({ id: 'open-text', cwd: dir, resume: 'open-text' })
+    expect(neutralLogEvents(again).filter((e) => e.type === 'turn/end')).toHaveLength(1)
+    await again.destroy()
+  })
+
+  it('prepareResume closes an open turn before history reads and projects its result', async () => {
+    const dir = await tempDir('native-prepare-resume-')
+    const seed = NativeSessionLog.open({ stateDir: dir, id: 'prep', cwd: dir, resume: false })
+    seed.append({ type: 'session/context', text: 'ctx' })
+    seed.append({ type: 'user', uuid: 'u', session_id: 'prep', parent_tool_use_id: null, timestamp: '2026-11-09T00:00:00.000Z', message: { role: 'user', content: [{ type: 'text', text: 'go' }] } })
+    seed.append({ type: 'assistant', uuid: 'a', session_id: 'prep', parent_tool_use_id: null, timestamp: '2026-11-09T00:00:01.000Z', message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Read', input: {} }] } })
+    await seed.flush(); await seed.close()
+
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+    await provider.prepareResume('prep')
+    const page = await provider.readHistoryPage('prep', { limit: 10 })
+    const messages = page.messages as Array<Record<string, unknown>>
+    const result = messages.find((m) => m.type === 'result')
+    expect(result).toMatchObject({
+      type: 'result',
+      subtype: 'error_during_execution',
+      is_error: true,
+      terminal_reason: 'session_ended',
+      runtime: 'native',
+      result: 'Session ended before this turn completed.',
+    })
+    expect(typeof result?.uuid).toBe('string')
+    // The result sits at the turn terminal (after the synthetic tool result).
+    expect(messages[messages.length - 1]?.type).toBe('result')
+
+    // Idempotent: a second prepareResume appends nothing.
+    const before = loadNativeSessionLogSync(dir, 'prep')!.neutralEvents!.length
+    await provider.prepareResume('prep')
+    expect(loadNativeSessionLogSync(dir, 'prep')!.neutralEvents!.length).toBe(before)
   })
 
   it('forks from the source log and writes a seeded child log', async () => {

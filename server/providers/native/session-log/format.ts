@@ -1085,6 +1085,16 @@ export function parseEventLineV3(
       }
       const payload: SessionEventMap['turn/end'] = { reason: data.reason as NativeTurnEndReason }
       if (data.usage !== undefined) payload.usage = requireV3Usage(data.usage, type, sessionId, path)
+      if (data.repaired !== undefined) {
+        if (data.repaired !== true) corrupt(sessionId, path, 'turn/end data.repaired must be true')
+        if (typeof data.resultUuid !== 'string' || data.resultUuid === '') {
+          corrupt(sessionId, path, 'turn/end data.resultUuid must be a non-empty string when repaired is set')
+        }
+        payload.repaired = true
+        payload.resultUuid = data.resultUuid
+      } else if (data.resultUuid !== undefined) {
+        corrupt(sessionId, path, 'turn/end data.resultUuid requires data.repaired')
+      }
       return { type, ...envelope, data: payload } as NativeSessionEvent
     }
     case 'session/end-seed': {

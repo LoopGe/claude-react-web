@@ -74,6 +74,59 @@ describe('native history reader', () => {
     expect(entries.map((e) => (e.message as { uuid: string }).uuid)).toEqual(['u1', 'a1', 'u2'])
     expect((entries[0].message as { receivedAt?: number }).receivedAt).toBe(Date.parse('2026-11-09T00:00:00.000Z'))
   })
+  it('projects a repaired turn/end close as a normalized interrupted result line', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-reader-'))
+    const log = NativeSessionLog.open({ stateDir: dir, id: 's1', cwd: '/repo', resume: false })
+    log.append({
+      type: 'user/message', time: 1797400000000, parentToolUseId: null,
+      data: { role: 'user', id: 'u1' as never, content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } },
+    } as never)
+    log.append({
+      type: 'turn/end', time: 1797400000500,
+      data: { reason: 'interrupted', repaired: true, resultUuid: 'r-interrupted' },
+    } as never)
+    await log.flush(); await log.close()
+
+    const page = await readNativeHistoryPage(dir, 's1', transcriptPort, { limit: 10 })
+    const msgs = page.messages as Array<Record<string, unknown>>
+    expect(msgs.map((m) => m.type)).toEqual(['user', 'result'])
+    expect(msgs[1]).toMatchObject({
+      type: 'result',
+      subtype: 'error_during_execution',
+      uuid: 'r-interrupted',
+      session_id: 's1',
+      parent_tool_use_id: null,
+      runtime: 'native',
+      result: 'Session ended before this turn completed.',
+      is_error: true,
+      terminal_reason: 'session_ended',
+      restoredFromDisk: true,
+      receivedAt: 1797400000500,
+    })
+    const entries = await readNativeHistoryEntries(dir, 's1', transcriptPort)
+    expect(entries.map((e) => (e.message as { type?: string }).type)).toEqual(['user', 'result'])
+    const snapshot = await readNativeHistorySnapshot(dir, 's1', transcriptPort)
+    expect(snapshot.status).toBe('ok')
+    if (snapshot.status === 'ok') {
+      expect(snapshot.entries.some((e) => (e.message as { uuid?: string }).uuid === 'r-interrupted')).toBe(true)
+    }
+  })
+  it('keeps a repaired result line after a legacy compact floor', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-reader-'))
+    const log = NativeSessionLog.open({ stateDir: dir, id: 's1', cwd: '/repo', resume: false })
+    const append = (e: unknown) => log.append(e as never)
+    append({ type: 'user/message', time: 1797400000000, parentToolUseId: null, data: { role: 'user', id: 'p1', content: [{ type: 'text', text: 'pre-compact' }], source: { kind: 'user' } } })
+    append({ type: 'session/compact', time: 1797400000100, data: { text: 'SUMMARY', context: 'CTX', uuid: 'c1', timestamp: '2026-12-17T00:00:00.100Z' } })
+    append({ type: 'user/message', time: 1797400000200, parentToolUseId: null, data: { role: 'user', id: 'u2', content: [{ type: 'text', text: 'post-compact' }], source: { kind: 'user' } } })
+    append({ type: 'turn/end', time: 1797400000500, data: { reason: 'interrupted', repaired: true, resultUuid: 'r-interrupted' } })
+    await log.flush(); await log.close()
+
+    const page = await readNativeHistoryPage(dir, 's1', transcriptPort, { limit: 10 })
+    const msgs = page.messages as Array<Record<string, unknown>>
+    expect(JSON.stringify(msgs)).not.toContain('pre-compact')
+    expect(msgs.map((m) => m.type)).toEqual(['user', 'user', 'result'])
+    expect(msgs[msgs.length - 1]?.uuid).toBe('r-interrupted')
+  })
   it('pages and searches only after the last compact', async () => {
     await seedLogWithCompact()
     const page = await readNativeHistoryPage(dir, 's1', transcriptPort, { limit: 10 })

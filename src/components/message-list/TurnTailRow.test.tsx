@@ -130,6 +130,18 @@ describe('TurnTailRow', () => {
     expect(screen.getByTitle('Fork from here')).toBeTruthy()
   })
 
+  it('session-ended turn: warn status pill, no error pill or raw text', () => {
+    const { container } = renderTail(resultMsg({
+      terminal_reason: 'session_ended',
+      subtype: 'error_during_execution',
+      is_error: true,
+      result: 'Session ended before this turn completed.',
+    }))
+    expect(screen.getByText('! interrupted')).toBeTruthy()
+    expect(screen.queryByText('✕ error')).toBeNull()
+    expect(container.textContent).not.toContain('Session ended before this turn completed.')
+  })
+
   it('anchor gating: missing anchors / unavailable rewind hide the dependent buttons', () => {
     const { unmount } = renderTail(resultMsg(), { anchors: { userUuid: null, assistantUuid: null }, forkAnchorUuid: null })
     expect(screen.queryByTitle('Copy reply')).toBeNull()

@@ -466,9 +466,12 @@ export function projectNativeEventToSdk(event: NativeSessionEvent | OperationalF
  *  content. `seq` rides along so the reader's compact floor can key on it.
  *
  *  Durable operational events (context / compact / skill / supplement /
- *  descriptor / attachments / agent / turn-end / end-seed) are NOT renderable
- *  transcript lines: the reader synthesizes the compact boundary + summary
- *  occurrences itself and ignores the rest, so they project to null. */
+ *  descriptor / attachments / agent / end-seed) are NOT renderable transcript
+ *  lines: the reader synthesizes the compact boundary + summary occurrences
+ *  itself and ignores the rest, so they project to null. A `turn/end` projects
+ *  to null too EXCEPT a resume-repair close (`repaired: true`): that close
+ *  stands in for the terminal `result` the dead process never emitted, so it
+ *  projects as an interrupted result line. */
 export function projectNativeEventToSdkLine(event: NativeSessionEvent, sessionId: string): RawLine | null {
   switch (event.type) {
     case 'user/message':
@@ -482,6 +485,22 @@ export function projectNativeEventToSdkLine(event: NativeSessionEvent, sessionId
     case 'assistant/message':
     case 'tool/result':
       return projectNeutralEventToLegacy(event, sessionId) as unknown as RawLine
+    case 'turn/end': {
+      if (event.data.repaired !== true || typeof event.data.resultUuid !== 'string') return null
+      return {
+        type: 'result',
+        subtype: 'error_during_execution',
+        seq: event.seq,
+        session_id: sessionId,
+        uuid: event.data.resultUuid,
+        parent_tool_use_id: null,
+        runtime: 'native',
+        result: 'Session ended before this turn completed.',
+        is_error: true,
+        terminal_reason: 'session_ended',
+        timestamp: new Date(event.time).toISOString(),
+      }
+    }
     default:
       return null
   }
