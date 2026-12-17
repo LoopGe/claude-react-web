@@ -60,6 +60,7 @@ interface PluginToolContext {
   toolCallId: string
   signal: AbortSignal
   git: SessionGitApi        // already bound to sessionId
+  dialogs                   // host approval dialog, bound to this session + call signal
   workspace / storage / secrets / config / session / network / ai
 }
 ```
@@ -115,6 +116,54 @@ handler: async (_args, ctx) => {
   result are not ingested.
 - The host does not resize images: downscale or re-encode in the plugin before
   returning anything over the limits.
+
+### Approval dialogs (plugin API 2.5+)
+
+A plugin can ask the user to approve an action through the host's blocking
+approval dialog. The manifest must declare the `ui.dialogs` permission.
+
+```ts
+handler: async (args, ctx) => {
+  const result = await ctx.dialogs.approve({
+    title: { en: 'Allow control of Notepad?', zh: '允许控制记事本吗？' },
+    detail: 'Read, capture, and control this application.',
+    warning: 'The assistant can operate this app in the background.',
+    subject: {
+      name: 'Notepad',
+      detail: 'C:\\Windows\\notepad.exe',
+      icon: 'data:image/png;base64,iVBORw0KGgo…', // optional, ≤ 96 KiB
+    },
+    remember: true,
+  })
+  if (result.outcome !== 'approved') return fail('User denied access.')
+  // result.remember === true when the user picked "Always allow".
+  return ok('…')
+}
+```
+
+The service half calls `ctx.dialogs.approve(sessionId, request, { signal })`.
+
+- The host renders the dialog on the session's pending-question channel: it
+  appears like an AskUserQuestion overlay, counts toward pending badges, fires
+  the same desktop notification, blocks the composer, and is independent of
+  the session permission mode.
+- `title` carries the question; `detail`, `warning`, `subject` and `remember`
+  are optional. `title`, `detail` and `warning` accept plain strings or locale
+  maps (`{ en, zh }`) resolved on the client; `subject` fields are plain
+  strings (its optional `icon` is a small `data:image/...;base64,...` URL and
+  falls back to a generic glyph when absent or unreadable). The four action
+  labels are host-owned translations.
+- `remember: true` offers "Always allow" / "Always deny"; the result's
+  `remember` flag reports which the user chose. When `remember` is omitted or
+  false only the session/request decisions are offered.
+- Outcomes: `{ outcome: 'approved' | 'denied', remember }`, `cancelled`
+  (dialog closed, tool call aborted, session unloaded or a malformed answer),
+  and `unavailable` (the session has no live interactive surface). Free text
+  and dismissed dialogs never return `approved`. The plugin owns the meaning
+  and persistence of the decision; the host only renders and answers.
+- Cancellation is wired to the calling tool's abort signal (combined with an
+  optional `api.signal`). A session close/termination resolves `cancelled` or
+  `unavailable`, never a grant.
 
 ## Diagnostics
 

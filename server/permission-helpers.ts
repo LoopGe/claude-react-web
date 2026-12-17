@@ -17,6 +17,8 @@ export function toSnapshot(p: PendingPermission): PermissionRequestSnapshot {
       id: p.id,
       toolName: p.toolName,
       questions: p.questions,
+      ...(p.approval !== undefined ? { approval: p.approval } : {}),
+      ...(p.origin !== undefined ? { origin: p.origin } : {}),
       toolUseID: p.toolUseID,
       createdAt: p.createdAt,
     }

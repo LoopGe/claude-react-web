@@ -3951,6 +3951,85 @@ details.decision-card[data-state="open"] > summary {
   color: var(--fg);
   overflow-wrap: anywhere;
 }
+/* Plugin approval variant (plugin API 2.5): the dialog's question body shows
+   the requesting subject, supporting copy and an optional risk callout;
+   decision buttons live in the shared footer action rows. */
+.approval-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.approval-subject {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2-5) var(--space-3);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.approval-subject-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+.approval-subject-fallback {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+}
+.approval-subject-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.approval-subject-name {
+  font-size: var(--fs-base);
+  font-weight: var(--fw-semibold);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.approval-subject-detail {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+.approval-detail {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--fg-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.approval-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-3);
+  background: color-mix(in srgb, var(--warn) 10%, var(--bg-elev));
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border));
+  border-radius: var(--radius-sm);
+  color: var(--warn-text);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.approval-warning-icon {
+  flex: none;
+  display: inline-flex;
+  margin-top: 1px;
+}
 
 /* --- MCP elicitation dialog (ElicitationDialog) -----------------------
    Rendered as a perm-variant overlay when an MCP server requests user

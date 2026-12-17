@@ -32,6 +32,7 @@ function baseCtx(
     workspace: { read: deny, write: deny },
     git: { forSession: deny },
     network: { fetch: deny },
+    dialogs: { approve: deny },
     commands: { register: register as PluginCtx['commands']['register'] },
     mentions: { register: registerMention as PluginCtx['mentions']['register'] },
     transcripts: { register: deny },

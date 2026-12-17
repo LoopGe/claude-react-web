@@ -8889,6 +8889,53 @@ describe('SessionManager', () => {
     )
   })
 
+  it('requestPluginApproval parks on the question channel and resolves through answerQuestion', async () => {
+    const info = await sm.create({})
+    const resultPromise = sm.requestPluginApproval(
+      info.id,
+      {
+        title: { en: 'Allow control of Notepad?', zh: '允许控制记事本？' },
+        subject: { name: 'Notepad', detail: 'C:\\Windows\\notepad.exe' },
+        remember: true,
+      },
+      { pluginId: 'dev.example.computer-use', toolCallId: 'call-1' },
+    )
+    await tick()
+    const pending = sm.listPending(info.id)
+    expect(pending).toHaveLength(1)
+    expect(pending[0]).toMatchObject({
+      kind: 'question',
+      toolName: 'plugin:dev.example.computer-use',
+      origin: 'plugin',
+      toolUseID: 'call-1',
+      questions: [],
+      approval: {
+        title: { en: 'Allow control of Notepad?', zh: '允许控制记事本？' },
+        subject: { name: 'Notepad', detail: 'C:\\Windows\\notepad.exe' },
+        remember: true,
+      },
+    })
+    sm.answerQuestion(info.id, pending[0].id, ['allow-session'])
+    await expect(resultPromise).resolves.toEqual({ outcome: 'approved', remember: false })
+    expect(sm.listPending(info.id)).toHaveLength(0)
+  })
+
+  it('requestPluginApproval returns unavailable for an unknown session and rejects malformed requests', async () => {
+    await expect(
+      sm.requestPluginApproval('missing-session', { title: 'Allow?' }, { pluginId: 'p' }),
+    ).resolves.toEqual({ outcome: 'unavailable', reason: 'Session is not active.' })
+    const info = await sm.create({})
+    await expect(
+      sm.requestPluginApproval(info.id, { title: '' }, { pluginId: 'p' }),
+    ).rejects.toThrow(/invalid plugin approval request/)
+    const ctrl = new AbortController()
+    ctrl.abort()
+    await expect(
+      sm.requestPluginApproval(info.id, { title: 'Allow?' }, { pluginId: 'p', signal: ctrl.signal }),
+    ).resolves.toEqual({ outcome: 'cancelled' })
+    expect(sm.listPending(info.id)).toHaveLength(0)
+  })
+
   it('approving a plan review allows SubmitPlan without touching the permission mode', async () => {
     const info = await sm.create({ permissionMode: 'acceptEdits' })
     const canUseTool = mockHandles[0].options.canUseTool as (

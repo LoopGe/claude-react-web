@@ -22,8 +22,20 @@ import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
 import { useMergedRef } from '../utils/mergedRef'
 import { Overlay } from './Overlay'
-import { IconMessageCircle, IconCheckSquare, IconSquare, IconCircleDot, IconCircle, IconMinus } from './icons/ToolIcons'
+import {
+  IconAlertTriangle,
+  IconCheckSquare,
+  IconCircle,
+  IconCircleDot,
+  IconMessageCircle,
+  IconMinus,
+  IconMonitor,
+  IconShield,
+  IconSquare,
+} from './icons/ToolIcons'
 import { useT } from '../i18n/useT'
+import { useLocalizedText } from '../i18n/localizedText'
+import { APPROVAL_ANSWER, type ApprovalAnswer } from '../../shared/permission-request'
 
 /** Narrowed to the question variant of the union. */
 type QuestionRequest = Extract<PermissionRequest, { kind: 'question' }>
@@ -61,6 +73,19 @@ interface Props {
 
 export function QuestionDialog({ open = true, request, onSubmit, onClarify, onSkipAll, onMinimize, initialDraft, onDraftChange }: Props) {
   const t = useT('transcript')
+  const localize = useLocalizedText()
+  // Plugin-originated approvals reuse this dialog's overlay shell but render a
+  // dedicated decision layout (no question options, no free text, no minimize:
+  // there is no inline tool card to reopen a minimized approval from).
+  const approval = request.approval
+  const isApproval = approval !== undefined
+  const approvalTitle = approval ? localize(approval.title) ?? '' : ''
+  const approvalDetail = approval ? localize(approval.detail) : undefined
+  const approvalWarning = approval ? localize(approval.warning) : undefined
+  const subjectIcon = approval?.subject?.icon
+  // A data URL can pass shape validation yet fail to decode; fall back to the
+  // generic glyph instead of showing a broken image.
+  const [failedIcon, setFailedIcon] = useState<string | null>(null)
   // Map question index → chosen label (or array for multi-select).
   // `null` means the user hasn't chosen anything for this question yet —
   // treated as "skip" on submit.
@@ -213,6 +238,12 @@ export function QuestionDialog({ open = true, request, onSubmit, onClarify, onSk
     onSubmit(choices)
   }, [busy, choices, onSubmit, open])
 
+  const decideApproval = useCallback((answer: ApprovalAnswer) => {
+    if (!open || busy) return
+    setBusy(true)
+    onSubmit([answer])
+  }, [busy, onSubmit, open])
+
   const clarify = useCallback(() => {
     const text = feedback.trim()
     if (!open || busy || !text) return
@@ -261,14 +292,16 @@ export function QuestionDialog({ open = true, request, onSubmit, onClarify, onSk
   }, [])
   useAutoHeightTransition(
     bodyRef,
-    `${request.id}|${clarifying}|${otherActive.join(',')}|${(request.questions ?? []).length}`,
+    isApproval
+      ? `${request.id}|approval`
+      : `${request.id}|${clarifying}|${otherActive.join(',')}|${(request.questions ?? []).length}`,
     { measureTargetHeight: measureBodyHeight, observe: bodyContentRef },
   )
 
   return (
     <Overlay
       variant="perm"
-      ariaLabel={t('question.answer')}
+      ariaLabel={isApproval ? t('question.approval.dialogLabel') : t('question.answer')}
       open={open}
       onClose={cancel}
       backdropDismiss={false}
@@ -280,24 +313,66 @@ export function QuestionDialog({ open = true, request, onSubmit, onClarify, onSk
     >
       <div className="modal-header">
         <h3 className="u-flex u-items-center u-gap-2-5">
-          <span aria-hidden className="u-inline-flex"><IconMessageCircle size={16} /></span>
-          {t('question.answer')}
+          <span aria-hidden className="u-inline-flex">
+            {isApproval ? <IconShield size={16} /> : <IconMessageCircle size={16} />}
+          </span>
+          {isApproval ? t('question.approval.heading') : t('question.answer')}
         </h3>
-        <button
-          type="button"
-          className="btn-icon"
-          onClick={onMinimize}
-          disabled={busy}
-          aria-label={t('dialog.minimize')}
-          title={t('question.dialog.minimizeHint')}
-        >
-          <IconMinus size={14} />
-        </button>
+        {!isApproval && request.origin !== 'plugin' && (
+          <button
+            type="button"
+            className="btn-icon"
+            onClick={onMinimize}
+            disabled={busy}
+            aria-label={t('dialog.minimize')}
+            title={t('question.dialog.minimizeHint')}
+          >
+            <IconMinus size={14} />
+          </button>
+        )}
       </div>
 
       <div className="modal-section question-body" ref={bodyRefMerged}>
         <div className="question-body-content" ref={bodyContentRef} role="presentation">
-          {clarifying ? (
+          {isApproval ? (
+            <div className="approval-block">
+              <div className="question-text">{approvalTitle}</div>
+              {approval.subject && (
+                <div className="approval-subject">
+                  {subjectIcon !== undefined && failedIcon !== subjectIcon ? (
+                    <img
+                      className="approval-subject-icon"
+                      src={subjectIcon}
+                      alt=""
+                      width={32}
+                      height={32}
+                      draggable={false}
+                      onError={() => setFailedIcon(subjectIcon)}
+                    />
+                  ) : (
+                    <span className="approval-subject-fallback" aria-hidden>
+                      <IconMonitor size={20} />
+                    </span>
+                  )}
+                  <span className="approval-subject-text">
+                    <span className="approval-subject-name">{approval.subject.name}</span>
+                    {approval.subject.detail && (
+                      <span className="approval-subject-detail">{approval.subject.detail}</span>
+                    )}
+                  </span>
+                </div>
+              )}
+              {approvalDetail && <p className="approval-detail">{approvalDetail}</p>}
+              {approvalWarning && (
+                <div className="approval-warning" role="note">
+                  <span className="approval-warning-icon" aria-hidden>
+                    <IconAlertTriangle size={16} />
+                  </span>
+                  <span>{approvalWarning}</span>
+                </div>
+              )}
+            </div>
+          ) : clarifying ? (
             <>
               <label className="hint" htmlFor="question-clarification">{t('question.dialog.clarifyLabel')}</label>
               <textarea
@@ -331,33 +406,71 @@ export function QuestionDialog({ open = true, request, onSubmit, onClarify, onSk
         </div>
       </div>
 
-      <div className="modal-footer u-col u-items-stretch u-gap-2">
-        <span className="hint u-text-center">
-          {clarifying ? t('question.dialog.clarifyHint') : t('question.dialog.answersHint')}
-        </span>
-        <div className="question-actions decision-actions">
-          <button
-            className="btn btn-primary"
-            onClick={clarifying ? clarify : submit}
-            disabled={busy || (clarifying ? !feedback.trim() : !hasAnyAnswer)}
-          >
-            {clarifying ? t('question.dialog.sendClarification') : t('question.dialog.sendAnswers')}
-          </button>
-          {!clarifying && (
-            <button className="btn" onClick={enterClarification} disabled={busy}>
-              {t('question.dialog.chatAbout')}
+      {isApproval ? (
+        <div className="modal-footer u-col u-items-stretch u-gap-2">
+          <span className="hint u-text-center">
+            {approval.remember ? t('question.approval.rememberHint') : t('question.approval.sessionHint')}
+          </span>
+          <div className="question-actions decision-actions">
+            <button
+              className="btn btn-primary"
+              onClick={() => decideApproval(APPROVAL_ANSWER.allowSession)}
+              disabled={busy}
+            >
+              {t('question.approval.allowSession')}
             </button>
+            <button className="btn" onClick={() => decideApproval(APPROVAL_ANSWER.deny)} disabled={busy}>
+              {t('question.approval.deny')}
+            </button>
+          </div>
+          {approval.remember && (
+            <div className="question-actions decision-actions">
+              <button
+                className="btn"
+                onClick={() => decideApproval(APPROVAL_ANSWER.allowAlways)}
+                disabled={busy}
+              >
+                {t('question.approval.allowAlways')}
+              </button>
+              <button
+                className="btn"
+                onClick={() => decideApproval(APPROVAL_ANSWER.denyAlways)}
+                disabled={busy}
+              >
+                {t('question.approval.denyAlways')}
+              </button>
+            </div>
           )}
-          <button
-            className="btn"
-            onClick={cancel}
-            disabled={busy}
-            title={clarifying ? t('question.dialog.backHint') : t('question.dialog.skipAllHint')}
-          >
-            {clarifying ? t('dialog.back') : t('question.dialog.skipAll')}
-          </button>
         </div>
-      </div>
+      ) : (
+        <div className="modal-footer u-col u-items-stretch u-gap-2">
+          <span className="hint u-text-center">
+            {clarifying ? t('question.dialog.clarifyHint') : t('question.dialog.answersHint')}
+          </span>
+          <div className="question-actions decision-actions">
+            <button
+              className="btn btn-primary"
+              onClick={clarifying ? clarify : submit}
+              disabled={busy || (clarifying ? !feedback.trim() : !hasAnyAnswer)}
+            >
+              {clarifying ? t('question.dialog.sendClarification') : t('question.dialog.sendAnswers')}
+            </button>
+            {!clarifying && (
+              <button className="btn" onClick={enterClarification} disabled={busy}>
+                {t('question.dialog.chatAbout')}
+              </button>
+            )}
+            <button
+              className="btn"
+              onClick={cancel}
+              disabled={busy}
+              title={clarifying ? t('question.dialog.backHint') : t('question.dialog.skipAllHint')}
+            >
+              {clarifying ? t('dialog.back') : t('question.dialog.skipAll')}
+            </button>
+          </div>
+        </div>
+      )}
     </Overlay>
   )
 }

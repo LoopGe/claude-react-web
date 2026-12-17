@@ -249,6 +249,7 @@ beforeAll(async () => {
             workspace: {} as never,
             session: {} as never,
             network: { fetch } as never,
+            dialogs: { approve: async () => ({ outcome: 'unavailable' as const, reason: 'test' }) },
           }),
         })
         return gitToolsLease

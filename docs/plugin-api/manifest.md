@@ -27,7 +27,7 @@ the manifest for editor completion; the host never fetches it.
 | `id` | yes | Lowercase reverse-DNS, immutable after install, max 128 chars. |
 | `name` / `version` | yes | Version must be SemVer (`1.0.0`, pre-release suffixes allowed). |
 | `engines.claudeReactWeb` | yes | SemVer range checked against the host package version. |
-| `engines.pluginApi` | yes | SemVer range **enforced** against the host's `@claude-react-web/plugin-api` version. Current contract: `^2.4.0` (2.4 added image content blocks in tool results; 2.3 added client-safe `sessionRpc` + the `clientData` command flag; a 2.4 host still accepts `^2.0.0` / `^2.1.0` / `^2.2.0` / `^2.3.0`). |
+| `engines.pluginApi` | yes | SemVer range **enforced** against the host's `@claude-react-web/plugin-api` version. Current contract: `^2.5.0` (2.5 added plugin approval dialogs via `ui.dialogs`; 2.4 added image content blocks in tool results; 2.3 added client-safe `sessionRpc` + the `clientData` command flag; a 2.5 host still accepts `^2.0.0` / `^2.1.0` / `^2.2.0` / `^2.3.0` / `^2.4.0`). |
 | `engines.node` | yes | SemVer range checked against the running Node major. |
 | `runtime.service` | one of service/client | Pre-built ESM `.mjs`, relative to the plugin root. Runs in-process. |
 | `runtime.client` | one of service/client | Pre-built ESM `.mjs`, default-exports `activate(hostApi)`. |

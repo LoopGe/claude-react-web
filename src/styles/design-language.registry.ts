@@ -62,6 +62,7 @@ export const PAPER_SURFACES = [
   'settings-skill-frontmatter',
   'settings-skill-picker-row',
   'perm-preview',
+  'approval-subject',
   'workflow-phase-group',
   'lightbox-error',
   'turn-minimap-card',

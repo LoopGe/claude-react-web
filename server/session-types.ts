@@ -26,6 +26,8 @@ import type { UserDialogDecision, UserDialogRequestUi } from '../shared/user-dia
 import type { FirstPartyToolStatus } from '../shared/first-party.js'
 import type { TaskOutputDelta, TaskOutputStreamUnavailableReason } from '../shared/task-output.js'
 import type { SessionStats } from '../shared/session-stats.js'
+import type { PermissionApproval } from '../shared/permission-request.js'
+import type { PluginApprovalResult } from '../shared/app-plugins/plugin-approval.js'
 
 /** CLI subprocess diagnostics for one session (SDK stderr tail + the
  *  optional per-session CLI debug log file). */
@@ -198,18 +200,38 @@ export type PermissionDecisionSummary = PermissionDecision
  *  the user skipped (we forward a "user skipped" note to the model). */
 export type QuestionAnswer = string | string[] | null
 
-/** Internal server-side state per pending request. Carries the SDK
- *  resolver + signal alongside the JSON-serializable snapshot so the
- *  single `pending` map can hold both flavours. */
-export type PendingPermission = PermissionRequestSnapshot & {
-  resolve: (r: PermissionResult) => void
+/** Server-only lifecycle fields shared by every pending request. */
+interface PendingLifecycle {
   signal: AbortSignal
   abortHandler: () => void
-  /** Server-only: the pending's tool is escalation-capable, so
-   *  `sandbox_permissions`/`justification` are engine control fields to strip
-   *  on allow. Never serialized into the snapshot. */
-  sandboxControlFields?: boolean
 }
+
+/** Internal server-side state per pending request. Carries the SDK
+ *  resolver + signal alongside the JSON-serializable snapshot so the
+ *  single `pending` map can hold every pending flavour. Plugin approvals
+ *  resolve a structured `PluginApprovalResult` instead of an SDK permission
+ *  result, so they carry `resolveApproval` and no `resolve`. */
+export type PendingPermission =
+  | (Extract<PermissionRequestSnapshot, { kind: 'permission' }> & PendingLifecycle & {
+      resolve: (r: PermissionResult) => void
+      /** Server-only: the pending's tool is escalation-capable, so
+       *  `sandbox_permissions`/`justification` are engine control fields to strip
+       *  on allow. Never serialized into the snapshot. */
+      sandboxControlFields?: boolean
+    })
+  | (Extract<PermissionRequestSnapshot, { kind: 'plan-review' }> & PendingLifecycle & {
+      resolve: (r: PermissionResult) => void
+    })
+  | (Extract<PermissionRequestSnapshot, { kind: 'question' }> & PendingLifecycle & {
+      origin?: undefined
+      approval?: undefined
+      resolve: (r: PermissionResult) => void
+    })
+  | (Extract<PermissionRequestSnapshot, { kind: 'question' }> & PendingLifecycle & {
+      origin: 'plugin'
+      approval: PermissionApproval
+      resolveApproval: (r: PluginApprovalResult) => void
+    })
 
 /** Internal server-side state per pending MCP elicitation. Carries the SDK
  *  resolver + signal alongside the JSON-serializable snapshot, mirroring

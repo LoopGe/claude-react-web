@@ -1,5 +1,21 @@
 import type { QuestionSpec } from './question-spec.js'
 import type { SandboxEscalationRequest } from './sandbox-escalation.js'
+import type { PluginApprovalRequest } from './app-plugins/plugin-approval.js'
+
+/** Normalized approval metadata carried by a plugin-originated question
+ *  pending. The host renders this instead of the `questions` form. */
+export type PermissionApproval = Omit<PluginApprovalRequest, 'remember'> & { remember: boolean }
+
+/** Stable, locale-independent answer tokens submitted through the existing
+ *  answer-question route for an approval pending. */
+export const APPROVAL_ANSWER = {
+  allowSession: 'allow-session',
+  allowAlways: 'allow-always',
+  deny: 'deny',
+  denyAlways: 'deny-always',
+} as const
+
+export type ApprovalAnswer = (typeof APPROVAL_ANSWER)[keyof typeof APPROVAL_ANSWER]
 
 /** Canonical shape for a pending permission request OR interactive question.
  *  Generic over `S` (the suggestions type) so the server can use the SDK's
@@ -39,8 +55,16 @@ export type PermissionRequestBase<S> =
   | {
       kind: 'question'
       id: string
-      toolName: 'AskUserQuestion'
+      /** `AskUserQuestion` for a model tool call; `plugin:<pluginId>` for a
+       *  plugin-raised approval. */
+      toolName: string
       questions: QuestionSpec[]
+      /** Present on plugin-originated approvals (plugin API 2.5). The dialog
+       *  renders the approval layout instead of the `questions` form. */
+      approval?: PermissionApproval
+      /** Plugin-originated questions have no AskUserQuestion tool call in the
+       *  transcript, so there is no inline card to reopen them from. */
+      origin?: 'plugin'
       toolUseID: string
       createdAt: number
     }

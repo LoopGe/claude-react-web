@@ -49,6 +49,7 @@ function ctx(git: ReturnType<typeof fakeGit>): PluginToolContext {
     workspace: { read: vi.fn(), write: vi.fn() },
     session: { read: vi.fn(), send: vi.fn(), interrupt: vi.fn(), list: vi.fn(), contextUsage: vi.fn(), compact: vi.fn() },
     network: { fetch: vi.fn() },
+    dialogs: { approve: vi.fn(async () => ({ outcome: 'unavailable' as const, reason: 'test' })) },
   }
 }
 

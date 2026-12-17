@@ -44,6 +44,8 @@ import { resolveWritableTarget } from './providers/native/path-fence.js'
 import { isMemoryRootWrite, isMemoryRootRead, type MemoryRoots } from './memory-permission.js'
 import { toolServerRegistry } from './tool-servers/registry.js'
 import { SUBMIT_PLAN_TOOL_NAME } from '../shared/interactive-tools.js'
+import { APPROVAL_ANSWER, type PermissionApproval } from '../shared/permission-request.js'
+import type { PluginApprovalResult } from '../shared/app-plugins/plugin-approval.js'
 
 /** In-process tool FQNs declared read-only (e.g. `mcp__git-tools__git_status`,
  *  `mcp__appdebug__logs`). These are safe in every permission mode the way the
@@ -73,6 +75,35 @@ import { QUESTION_RESULT } from '../shared/question-result.js'
 // (neutral, host-free); the broker stamps the marker and re-exports both so
 // host consumers can keep importing them from here.
 export { QUESTION_RESULT, isQuestionResult } from '../shared/question-result.js'
+
+/** True for a plugin-raised approval parked on the question channel. */
+function isPluginApprovalPending(
+  p: PendingPermission,
+): p is Extract<PendingPermission, { origin: 'plugin' }> {
+  return p.kind === 'question' && p.origin === 'plugin'
+}
+
+/** Decode the answer-question payload for a plugin approval. Free text,
+ *  skipped questions, multiple selections and unoffered "always" tokens all
+ *  fail closed as a cancelled request. */
+function approvalResult(approval: PermissionApproval, answers: QuestionAnswer[]): PluginApprovalResult {
+  const selected = answers.length === 1 ? answers[0] : null
+  if (selected === APPROVAL_ANSWER.allowSession) return { outcome: 'approved', remember: false }
+  if (selected === APPROVAL_ANSWER.deny) return { outcome: 'denied', remember: false }
+  if (approval.remember && selected === APPROVAL_ANSWER.allowAlways) return { outcome: 'approved', remember: true }
+  if (approval.remember && selected === APPROVAL_ANSWER.denyAlways) return { outcome: 'denied', remember: true }
+  return { outcome: 'cancelled' }
+}
+
+function approvalDecisionSummary(result: PluginApprovalResult): PermissionDecisionSummary {
+  if (result.outcome === 'approved') {
+    return { behavior: 'allow', persisted: result.remember, message: 'approval granted' }
+  }
+  if (result.outcome === 'denied') {
+    return { behavior: 'deny', persisted: result.remember, message: 'approval denied' }
+  }
+  return { behavior: 'deny', persisted: false, message: 'approval cancelled' }
+}
 
 /** A broker result that may carry the internal question-result marker or a
  *  one-shot sandbox escalation grant (plain optional field — native-session
@@ -240,7 +271,7 @@ export class PermissionBroker {
    *  decide() / answerQuestion() / denyAll() paths are NOT covered here
    *  because the manager already wraps them with persist() / unload-time
    *  broadcasts. */
-  private createPendingRequest<P extends PendingPermission>(
+  private createPending<P extends PendingPermission, R>(
     session: Session,
     ctx: { toolUseID: string; signal: AbortSignal },
     broadcastReq: (s: Session, p: PendingPermission) => void,
@@ -248,19 +279,20 @@ export class PermissionBroker {
     notifyPendingChanged: (s: Session) => void,
     buildPending: (
       pid: string,
-      resolve: (result: PermissionResult) => void,
+      resolve: (result: R) => void,
       abortHandler: () => void,
     ) => P,
+    abortedResult: (toolUseID: string) => R,
     label?: string,
-  ): Promise<PermissionResult> {
-    return new Promise<PermissionResult>((resolve) => {
+  ): Promise<R> {
+    return new Promise<R>((resolve) => {
       const pid = randomUUID()
       if (label) log.info(`[session ${session.id}] ${label} ${pid}`)
       const abortHandler = () => {
         if (!session.pending.has(pid)) return
         session.pending.delete(pid)
         log.info(`[session ${session.id}] permission ${pid} aborted (interrupt)`)
-        resolve({ behavior: 'deny', message: 'aborted', interrupt: false, toolUseID: ctx.toolUseID })
+        resolve(abortedResult(ctx.toolUseID))
         broadcastRes(session, pid, {
           behavior: 'deny',
           persisted: false,
@@ -274,6 +306,78 @@ export class PermissionBroker {
       broadcastReq(session, pending)
       notifyPendingChanged(session)
     })
+  }
+
+  private createPendingRequest<P extends PendingPermission>(
+    session: Session,
+    ctx: { toolUseID: string; signal: AbortSignal },
+    broadcastReq: (s: Session, p: PendingPermission) => void,
+    broadcastRes: (s: Session, pid: string, d: PermissionDecisionSummary) => void,
+    notifyPendingChanged: (s: Session) => void,
+    buildPending: (
+      pid: string,
+      resolve: (result: PermissionResult) => void,
+      abortHandler: () => void,
+    ) => P,
+    label?: string,
+  ): Promise<PermissionResult> {
+    return this.createPending<P, PermissionResult>(
+      session,
+      ctx,
+      broadcastReq,
+      broadcastRes,
+      notifyPendingChanged,
+      buildPending,
+      (toolUseID) => ({ behavior: 'deny', message: 'aborted', interrupt: false, toolUseID }),
+      label,
+    )
+  }
+
+  /**
+   * Park a plugin-originated approval on the session's pending-question
+   * channel. The host renders it through the question dialog and resolves it
+   * with the user's decision; cancellation by abort, session close or an
+   * unsupported dismissal resolves `cancelled`, never a grant.
+   */
+  requestApproval(
+    session: Session,
+    request: PermissionApproval,
+    ctx: { signal: AbortSignal; toolName: string; toolUseID?: string },
+    onPermissionRequest: (session: Session, snapshot: PermissionRequestSnapshot) => void,
+    onPendingChanged: (session: Session) => void,
+  ): Promise<PluginApprovalResult> {
+    if (ctx.signal.aborted) return Promise.resolve({ outcome: 'cancelled' })
+    const toolUseID = ctx.toolUseID ?? ''
+    const broadcastReq = (s: Session, p: PendingPermission) => {
+      const snapshot = toSnapshot(p)
+      this.broadcastPermissionRequest(s, p, snapshot)
+      onPermissionRequest(s, snapshot)
+    }
+    const broadcastRes = (s: Session, pid: string, d: PermissionDecisionSummary) => {
+      this.broadcastPermissionResolved(s, pid, d)
+    }
+    return this.createPending<Extract<PendingPermission, { origin: 'plugin' }>, PluginApprovalResult>(
+      session,
+      { toolUseID, signal: ctx.signal },
+      broadcastReq,
+      broadcastRes,
+      onPendingChanged,
+      (pid, resolveApproval, abortHandler) => ({
+        kind: 'question',
+        id: pid,
+        toolName: ctx.toolName,
+        questions: [],
+        approval: request,
+        origin: 'plugin',
+        toolUseID,
+        createdAt: Date.now(),
+        resolveApproval,
+        signal: ctx.signal,
+        abortHandler,
+      }),
+      () => ({ outcome: 'cancelled' }),
+      `plugin approval request (${request.subject?.name ?? 'unscoped'})`,
+    )
   }
 
   /** Build the canUseTool callback for a session.
@@ -908,6 +1012,13 @@ export class PermissionBroker {
     this.cleanupPending(p)
     session.pending.delete(pid)
 
+    if (isPluginApprovalPending(p)) {
+      const outcome = approvalResult(p.approval, answers)
+      p.resolveApproval(outcome)
+      this.broadcastPermissionResolved(session, pid, approvalDecisionSummary(outcome))
+      return
+    }
+
     const message = formatQuestionAnswers(p.questions, answers)
     const result: BrokerPermissionResult = {
       behavior: 'deny',
@@ -937,6 +1048,13 @@ export class PermissionBroker {
     }
     this.cleanupPending(p)
     session.pending.delete(pid)
+    if (isPluginApprovalPending(p)) {
+      // Free text never grants an approval; treat it as a cancelled request.
+      const outcome = { outcome: 'cancelled' as const }
+      p.resolveApproval(outcome)
+      this.broadcastPermissionResolved(session, pid, approvalDecisionSummary(outcome))
+      return
+    }
     const message = formatQuestionClarification(p.questions, normalized)
     const result: BrokerPermissionResult = {
       behavior: 'deny',
@@ -960,7 +1078,11 @@ export class PermissionBroker {
     for (const [pid, p] of session.pending) {
       this.cleanupPending(p)
       try {
-        p.resolve({ behavior: 'deny', message: 'session closed', interrupt: false, toolUseID: p.toolUseID })
+        if (isPluginApprovalPending(p)) {
+          p.resolveApproval({ outcome: 'cancelled' })
+        } else {
+          p.resolve({ behavior: 'deny', message: 'session closed', interrupt: false, toolUseID: p.toolUseID })
+        }
         this.broadcastPermissionResolved(session, pid, {
           behavior: 'deny',
           persisted: false,

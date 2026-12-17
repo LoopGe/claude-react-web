@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { PermissionBroker, firstPartyReadOnlyTools, isQuestionResult, type BrokerPermissionResult } from './permission-broker.js'
 import type { PermissionSandboxFacts } from '../shared/sandbox-escalation.js'
+import { APPROVAL_ANSWER, type PermissionApproval } from '../shared/permission-request.js'
 import { toolServerRegistry } from './tool-servers/registry.js'
 import type { PluginToolContext, PluginToolDefinition } from './tool-servers/types.js'
 
@@ -121,9 +122,12 @@ function makeFakeSession(overrides: Partial<Session> = {}): Session {
   }
 }
 
-function makeToolPermission(overrides: Partial<PendingPermission> = {}): PendingPermission {
+type ToolPermissionPending = Extract<PendingPermission, { kind: 'permission' }>
+type QuestionPermissionPending = Extract<PendingPermission, { kind: 'question'; origin?: undefined }>
+
+function makeToolPermission(overrides: Partial<ToolPermissionPending> = {}): ToolPermissionPending {
   const ac = new AbortController()
-  const base: PendingPermission = {
+  const base: ToolPermissionPending = {
     kind: 'permission',
     id: 'perm-1',
     toolName: 'Bash',
@@ -134,16 +138,16 @@ function makeToolPermission(overrides: Partial<PendingPermission> = {}): Pending
     suggestions: [],
     toolUseID: 'tu-1',
     createdAt: Date.now(),
-    resolve: vi.fn() as PendingPermission['resolve'],
+    resolve: vi.fn() as ToolPermissionPending['resolve'],
     signal: ac.signal,
     abortHandler: vi.fn(),
   }
-  return { ...base, ...overrides } as PendingPermission
+  return { ...base, ...overrides }
 }
 
-function makeQuestionPermission(overrides: Record<string, unknown> = {}): PendingPermission {
+function makeQuestionPermission(overrides: Partial<QuestionPermissionPending> = {}): QuestionPermissionPending {
   const ac = new AbortController()
-  const base: Record<string, unknown> = {
+  const base: QuestionPermissionPending = {
     kind: 'question',
     id: 'q-1',
     toolName: 'AskUserQuestion',
@@ -158,11 +162,11 @@ function makeQuestionPermission(overrides: Record<string, unknown> = {}): Pendin
     ],
     toolUseID: 'tu-q1',
     createdAt: Date.now(),
-    resolve: vi.fn(),
+    resolve: vi.fn() as QuestionPermissionPending['resolve'],
     signal: ac.signal,
     abortHandler: vi.fn(),
   }
-  return { ...base, ...overrides } as unknown as PendingPermission
+  return { ...base, ...overrides }
 }
 
 // 鈹€鈹€鈹€ Tests 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
@@ -1436,6 +1440,179 @@ describe('PermissionBroker', () => {
       expect(session.permissionSubscribers.size).toBe(1)
       unsubscribe()
       expect(session.permissionSubscribers.size).toBe(0)
+    })
+  })
+
+  // ─── plugin approval (plugin API 2.5) ─────────────────────────────
+
+  describe('requestApproval', () => {
+    const approval = (overrides: Partial<PermissionApproval> = {}): PermissionApproval => ({
+      title: { en: 'Allow control of Notepad?', zh: '允许控制记事本？' },
+      detail: 'Read, capture, and control this application.',
+      warning: 'The assistant can operate this app in the background.',
+      subject: { name: 'Notepad', detail: 'C:\\Windows\\notepad.exe' },
+      remember: true,
+      ...overrides,
+    })
+
+    function start(session: Session, request = approval(), signal = new AbortController().signal) {
+      const globalRequests: unknown[] = []
+      const pendingChanged = vi.fn()
+      const promise = broker.requestApproval(
+        session,
+        request,
+        { signal, toolName: 'plugin:dev.example.computer-use', toolUseID: 'call-1' },
+        (_s, snapshot) => globalRequests.push(snapshot),
+        pendingChanged,
+      )
+      return { promise, globalRequests, pendingChanged }
+    }
+
+    it('parks a question pending carrying the approval metadata and broadcasts it', () => {
+      const session = makeFakeSession()
+      const { promise, globalRequests, pendingChanged } = start(session)
+      const subscription = broker.subscribePermissions(session)
+
+      expect(session.pending.size).toBe(1)
+      const snapshot = broker.listPending(session)[0]
+      expect(snapshot).toEqual({
+        kind: 'question',
+        id: snapshot.id,
+        toolName: 'plugin:dev.example.computer-use',
+        questions: [],
+        approval: approval(),
+        origin: 'plugin',
+        toolUseID: 'call-1',
+        createdAt: expect.any(Number),
+      })
+      expect(globalRequests).toEqual([snapshot])
+      expect(pendingChanged).toHaveBeenCalledTimes(1)
+      expect(subscription.snapshot).toEqual([snapshot])
+      expect(promise).toBeInstanceOf(Promise)
+      subscription.unsubscribe()
+    })
+
+    it.each([
+      [APPROVAL_ANSWER.allowSession, { outcome: 'approved', remember: false }],
+      [APPROVAL_ANSWER.allowAlways, { outcome: 'approved', remember: true }],
+      [APPROVAL_ANSWER.deny, { outcome: 'denied', remember: false }],
+      [APPROVAL_ANSWER.denyAlways, { outcome: 'denied', remember: true }],
+    ] as const)('maps the %s answer to %j', async (answer, expected) => {
+      const session = makeFakeSession()
+      const { promise } = start(session)
+      const pending = Array.from(session.pending.values())[0]
+
+      broker.answerQuestion(session, pending.id, [answer])
+
+      await expect(promise).resolves.toEqual(expected)
+      expect(session.pending.size).toBe(0)
+    })
+
+    it.each([
+      ['free text', ['Allow always']],
+      ['two selections', [APPROVAL_ANSWER.allowSession, APPROVAL_ANSWER.deny]],
+      ['a skipped answer', [null]],
+      ['an array selection', [[APPROVAL_ANSWER.allowSession]]],
+      ['an unknown token', ['yes']],
+      ['no answers', []],
+    ] as const)('fails closed as cancelled for %s', async (_label, answers) => {
+      const session = makeFakeSession()
+      const { promise } = start(session)
+      const pending = Array.from(session.pending.values())[0]
+
+      broker.answerQuestion(session, pending.id, answers as never)
+
+      await expect(promise).resolves.toEqual({ outcome: 'cancelled' })
+    })
+
+    it('rejects always tokens when remember was not offered', async () => {
+      const session = makeFakeSession()
+      const { promise } = start(session, approval({ remember: false }))
+      const pending = Array.from(session.pending.values())[0]
+
+      broker.answerQuestion(session, pending.id, [APPROVAL_ANSWER.allowAlways])
+
+      await expect(promise).resolves.toEqual({ outcome: 'cancelled' })
+    })
+
+    it('broadcasts a resolved decision to subscribers', async () => {
+      const session = makeFakeSession()
+      const subscription = broker.subscribePermissions(session)
+      const iterator = subscription.iterable[Symbol.asyncIterator]()
+      const { promise } = start(session)
+      const requestEvent = await iterator.next()
+      expect(requestEvent.value).toEqual({
+        kind: 'request',
+        payload: expect.objectContaining({ origin: 'plugin', approval: approval() }),
+      })
+      const pending = Array.from(session.pending.values())[0]
+
+      const resolvedEvent = iterator.next()
+      broker.answerQuestion(session, pending.id, [APPROVAL_ANSWER.allowAlways])
+
+      await expect(promise).resolves.toEqual({ outcome: 'approved', remember: true })
+      await expect(resolvedEvent).resolves.toEqual(expect.objectContaining({
+        value: expect.objectContaining({
+          kind: 'resolved',
+          pid: pending.id,
+          decision: expect.objectContaining({ behavior: 'allow', persisted: true }),
+        }),
+      }))
+      subscription.unsubscribe()
+    })
+
+    it('resolves cancelled and removes the pending when the signal aborts', async () => {
+      const session = makeFakeSession()
+      const ac = new AbortController()
+      const { promise } = start(session, approval(), ac.signal)
+      expect(session.pending.size).toBe(1)
+
+      ac.abort()
+
+      await expect(promise).resolves.toEqual({ outcome: 'cancelled' })
+      expect(session.pending.size).toBe(0)
+    })
+
+    it('resolves cancelled without parking when the signal is already aborted', async () => {
+      const session = makeFakeSession()
+      const ac = new AbortController()
+      ac.abort()
+
+      const { promise, globalRequests, pendingChanged } = start(session, approval(), ac.signal)
+
+      await expect(promise).resolves.toEqual({ outcome: 'cancelled' })
+      expect(session.pending.size).toBe(0)
+      expect(globalRequests).toEqual([])
+      expect(pendingChanged).not.toHaveBeenCalled()
+    })
+
+    it('treats clarification as a cancelled request — free text never grants', async () => {
+      const session = makeFakeSession()
+      const { promise } = start(session)
+      const pending = Array.from(session.pending.values())[0]
+
+      broker.clarifyQuestion(session, pending.id, 'always allow it')
+
+      await expect(promise).resolves.toEqual({ outcome: 'cancelled' })
+      expect(session.pending.size).toBe(0)
+    })
+
+    it('resolves cancelled on denyAll', async () => {
+      const session = makeFakeSession()
+      const { promise } = start(session)
+
+      broker.denyAll(session)
+
+      await expect(promise).resolves.toEqual({ outcome: 'cancelled' })
+      expect(session.pending.size).toBe(0)
+    })
+
+    it('rejects decide/answerQuestion mismatches for an approval pending', () => {
+      const session = makeFakeSession()
+      start(session)
+      const pending = Array.from(session.pending.values())[0]
+      expect(() => broker.decide(session, pending.id, { behavior: 'allow' })).toThrow('interactive question')
+      expect(() => broker.answerQuestion(session, 'missing', [APPROVAL_ANSWER.deny])).toThrow('not found')
     })
   })
 })

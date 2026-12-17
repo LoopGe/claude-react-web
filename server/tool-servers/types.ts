@@ -10,6 +10,7 @@ import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/
 import type { SessionGitApi } from '../../shared/git-api.js'
 import type { LocalizedText } from '../../shared/app-plugins/localized-text.js'
 import type { StatGridPayload } from '../../shared/app-plugins/widget.js'
+import type { PluginDialogsApi } from '../../shared/app-plugins/plugin-approval.js'
 import type { PluginCommandHandler } from '../app-plugins/runtime-v2/types.js'
 
 export interface PluginToolLogger {
@@ -47,6 +48,9 @@ export interface PluginToolContext {
     compact(): Promise<unknown>
   }
   network: { fetch(params: unknown): Promise<unknown> }
+  /** Host approval dialog, already bound to `sessionId` and this call's
+   *  abort signal (needs `ui.dialogs`). */
+  dialogs: PluginDialogsApi
 }
 
 export interface PluginToolDefinition<Schema extends z.ZodRawShape = z.ZodRawShape> {

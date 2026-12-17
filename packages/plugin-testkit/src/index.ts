@@ -5,6 +5,8 @@
 
 import type {
   CallToolResult,
+  PluginApprovalRequest,
+  PluginApprovalResult,
   PluginContributionSource,
   PluginCtx,
   PluginDisposable,
@@ -28,6 +30,8 @@ export interface TestToolContextOptions {
     set(scope: string, key: string, value: unknown): Promise<unknown>
     delete(scope: string, key: string): Promise<unknown>
   }
+  /** Stub for the host approval dialog; defaults to `unavailable`. */
+  approve?: (request: PluginApprovalRequest, api?: { signal?: AbortSignal }) => Promise<PluginApprovalResult>
 }
 
 export function createTestToolContext(options: TestToolContextOptions = {}): PluginToolContext {
@@ -69,6 +73,9 @@ export function createTestToolContext(options: TestToolContextOptions = {}): Plu
       compact: async () => ({ ok: true as const, sessionId }),
     },
     network: { fetch: async () => ({ status: 200, headers: {}, body: '', truncated: false }) },
+    dialogs: {
+      approve: options.approve ?? (async () => ({ outcome: 'unavailable' as const, reason: 'testkit' })),
+    },
   }
 }
 
@@ -193,6 +200,7 @@ export function createTestPluginContext(options: {
   stateDir?: string
   tools?: PluginToolDefinition<any>[]
   config?: Record<string, unknown>
+  approve?: (sessionId: string, request: PluginApprovalRequest, api?: { signal?: AbortSignal }) => Promise<PluginApprovalResult>
 } = {}): PluginCtx & {
   registeredToolServers: Array<{ id: string; tools: PluginToolDefinition<any>[] }>
   registeredContributionSources: Array<{ familyId: string; source: PluginContributionSource }>
@@ -238,6 +246,11 @@ export function createTestPluginContext(options: {
       },
     },
     network: { fetch: async () => ({}) },
+    dialogs: {
+      approve:
+        options.approve ??
+        (async () => ({ outcome: 'unavailable' as const, reason: 'testkit' })),
+    },
     commands: { register: () => {} },
     mentions: { register: () => {} },
     transcripts: { register: () => ({ dispose: () => {} }) },

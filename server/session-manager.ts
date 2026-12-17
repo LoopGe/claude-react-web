@@ -140,6 +140,10 @@ import { coerceReadFileOutput, type FileReadResult } from '../shared/read-file.j
 import { APP_TOOLS_SERVER_NAME } from './sdk-tools/app-tools.js'
 import { migrateLegacyGitToolsKey } from '../shared/first-party.js'
 import { PermissionBroker, type BrokerCanUseTool } from './permission-broker.js'
+import {
+  normalizeApprovalRequest,
+  type PluginApprovalResult,
+} from '../shared/app-plugins/plugin-approval.js'
 import { ClientDebugBroker } from './client-debug-broker.js'
 import { ElicitationBroker } from './elicitation-broker.js'
 import { DialogBroker } from './user-dialog-broker.js'
@@ -3663,18 +3667,8 @@ export class SessionManager {
     if (!fullOpts.canUseTool) {
       const broker = this.permBroker.buildCanUseTool(
         session,
-        (s, snapshot) => {
-          // Global broadcast — for desktop notifications on dormant sessions
-          this.broadcastGlobal({ kind: 'permission_request', sessionId: s.id, request: snapshot })
-        },
-        // Pending count changed (enqueue / timeout / abort). Rebroadcast
-        // the SessionInfo so the sidebar's pendingPermissionCount badge
-        // updates. Skip if the session was unloaded mid-flight — info(s)
-        // would still work but the broadcast would race the `removed`.
-        (s) => {
-          if (!this.sessions.has(s.id)) return
-          this.broadcastGlobal({ kind: 'update', session: this.info(s) })
-        },
+        (s, snapshot) => this.notifyGlobalPermissionRequest(s, snapshot),
+        (s) => this.notifyPermissionPendingChanged(s),
       )
       // The snapshot barrier rides the same callback: it runs before the
       // broker resolves, so the first tool of a turn cannot outrun the
@@ -8894,6 +8888,48 @@ export class SessionManager {
     this.permBroker.clarifyQuestion(s, pid, feedback)
     s.lastActivityAt = Date.now()
     this.persist(s)
+  }
+
+  /**
+   * Park a plugin-raised approval (plugin API 2.5) on the session's
+   * pending-question channel. The browser renders it through QuestionDialog
+   * and answers via the existing answer-question route. Returns `unavailable`
+   * when the session is not live; never throws for an absent answerer.
+   */
+  async requestPluginApproval(
+    sid: string,
+    request: unknown,
+    options: { signal?: AbortSignal; pluginId: string; toolCallId?: string },
+  ): Promise<PluginApprovalResult> {
+    const normalized = normalizeApprovalRequest(request)
+    if (!normalized) throw new HttpError(400, 'invalid plugin approval request')
+    const s = this.sessions.get(sid)
+    if (!s || s.terminated) return { outcome: 'unavailable', reason: 'Session is not active.' }
+    const signal = options.signal ?? new AbortController().signal
+    if (signal.aborted) return { outcome: 'cancelled' }
+    const approval = { ...normalized, remember: normalized.remember === true }
+    return this.permBroker.requestApproval(
+      s,
+      approval,
+      { signal, toolName: `plugin:${options.pluginId}`, toolUseID: options.toolCallId },
+      (session, snapshot) => this.notifyGlobalPermissionRequest(session, snapshot),
+      (session) => this.notifyPermissionPendingChanged(session),
+    )
+  }
+
+  /** Global permission-request mirror — for desktop notifications on dormant
+   *  sessions. Shared by tool permissions, questions, and plugin approvals. */
+  private notifyGlobalPermissionRequest(s: Session, snapshot: PermissionRequestSnapshot): void {
+    this.broadcastGlobal({ kind: 'permission_request', sessionId: s.id, request: snapshot })
+  }
+
+  /** Pending count changed (enqueue / timeout / abort). Rebroadcast the
+   *  SessionInfo so the sidebar's pendingPermissionCount badge updates. Skip
+   *  if the session was unloaded mid-flight — info(s) would still work but the
+   *  broadcast would race the `removed`. */
+  private notifyPermissionPendingChanged(s: Session): void {
+    if (!this.sessions.has(s.id)) return
+    this.broadcastGlobal({ kind: 'update', session: this.info(s) })
   }
 
   /** Subscription for permission-channel events. */

@@ -4,7 +4,7 @@
 // host paths. Keep these shapes in sync with `shared/app-plugins/*` and
 // `server/app-plugins/runtime-v2/types.ts`.
 
-export const PLUGIN_API_VERSION = '2.4.0'
+export const PLUGIN_API_VERSION = '2.5.0'
 export const MANIFEST_VERSION = 2
 export const MANIFEST_FILE = 'crw-plugin.json'
 
@@ -308,6 +308,43 @@ export interface PluginGitApi {
   [operation: string]: unknown
 }
 
+/** User-visible text resolved by the client for its active language. Same
+ *  shape as the manifest's localized fields: plain string or locale map. */
+export type PluginLocalizedText = string | { [localeTag: string]: string | undefined }
+
+/** Generic approval dialog request (plugin API 2.5, `ui.dialogs` permission).
+ *  The host renders localized standard actions (allow for this session /
+ *  always allow / deny / always deny); the plugin owns what the decision
+ *  grants. Free text and cancelled dialogs never return `approved`. */
+export interface PluginApprovalRequest {
+  /** Main question shown in the dialog body. */
+  title: PluginLocalizedText
+  /** Supporting sentence under the title/subject. */
+  detail?: PluginLocalizedText
+  /** Risk notice shown as a callout. */
+  warning?: PluginLocalizedText
+  /** Entity being approved (e.g. an application name, path and icon). */
+  subject?: {
+    name: string
+    detail?: string
+    /** Optional small raster icon as a `data:image/...;base64,...` URL
+     *  (PNG/JPEG/WebP/GIF, at most 96 KiB of encoded characters). */
+    icon?: string
+  }
+  /** Offer the persistent "Always allow" / "Always deny" choices. */
+  remember?: boolean
+}
+
+export type PluginApprovalResult =
+  | { outcome: 'approved'; remember: boolean }
+  | { outcome: 'denied'; remember: boolean }
+  | { outcome: 'cancelled' }
+  | { outcome: 'unavailable'; reason: string }
+
+export interface PluginDialogsApi {
+  approve(request: PluginApprovalRequest, api?: { signal?: AbortSignal }): Promise<PluginApprovalResult>
+}
+
 export interface PluginToolContext {
   pluginId: string
   sessionId: string
@@ -335,6 +372,9 @@ export interface PluginToolContext {
     compact(): Promise<unknown>
   }
   network: { fetch(params: unknown): Promise<unknown> }
+  /** Host approval dialog, already bound to `sessionId` and this call's
+   *  abort signal (needs `ui.dialogs`). */
+  dialogs: PluginDialogsApi
 }
 
 export interface PluginToolDefinition<Input extends Record<string, unknown> = Record<string, unknown>> {
@@ -472,6 +512,12 @@ export interface PluginCtx extends PluginEffectHost {
     register(serverId: string, provider: PluginToolServerProvider): PluginToolServerLease
   }
   network: { fetch(params: unknown): Promise<unknown> }
+  /** Ask the user to approve an action through the host's approval dialog
+   *  (needs `ui.dialogs`). Resolves with the decision; a session without an
+   *  interactive answerer returns `unavailable`, never a grant. */
+  dialogs: {
+    approve(sessionId: string, request: PluginApprovalRequest, api?: { signal?: AbortSignal }): Promise<PluginApprovalResult>
+  }
   commands: { register(commandId: string, handler: PluginCommandHandler): void }
   mentions: { register(sourceId: string, handlers: unknown): void }
   transcripts: { register(localId: string, handler: unknown): { dispose(): void } }

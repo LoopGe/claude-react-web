@@ -46,5 +46,12 @@ export function buildHostToolContext(input: HostToolContextInput): PluginToolCon
       compact: () => services.session.compact(sessionId),
     },
     network: services.network,
+    dialogs: {
+      approve: (request, api) =>
+        services.dialogs.approve(sessionId, request, {
+          signal: api?.signal ? AbortSignal.any([api.signal, signal]) : signal,
+          toolCallId,
+        }),
+    },
   }
 }

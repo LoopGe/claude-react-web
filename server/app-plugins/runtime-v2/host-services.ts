@@ -24,7 +24,18 @@ import { appPluginHostRoot, resolveAppPluginHostId, type AppPluginHostId } from 
 import type { SessionManager } from '../../session-manager.js'
 import type { NormalisedPermission } from '../../../shared/app-plugins/permissions.js'
 import type { PluginConfigurationProperty } from '../../../shared/app-plugins/contributions.js'
+import type {
+  PluginApprovalOptions,
+  PluginApprovalRequest,
+  PluginApprovalResult,
+} from '../../../shared/app-plugins/plugin-approval.js'
 import type { PluginCtx } from './types.js'
+
+/** Tool-call options the host adds to the public approval API: the awaiting
+ *  tool call id lands in the pending snapshot for tracing. */
+export interface HostApprovalOptions extends PluginApprovalOptions {
+  toolCallId?: string
+}
 
 export interface HostServiceInput {
   pluginId: string
@@ -44,7 +55,15 @@ export interface HostServiceBundle {
    *  `mentions` / `memory` / `contributions` (the pool supplies those per
    *  activation; they need the plugin's declared contributions) and
    *  `effect` / `signal` (bound to the activation's EffectScope). */
-  services: Omit<PluginCtx, 'commands' | 'widgets' | 'tools' | 'transcripts' | 'memory' | 'memoryStores' | 'mentions' | 'contributions' | 'effect' | 'signal'>
+  services: Omit<PluginCtx, 'commands' | 'widgets' | 'tools' | 'transcripts' | 'memory' | 'memoryStores' | 'mentions' | 'contributions' | 'effect' | 'signal' | 'dialogs'> & {
+    dialogs: {
+      approve(
+        sessionId: string,
+        request: PluginApprovalRequest,
+        api?: HostApprovalOptions,
+      ): Promise<PluginApprovalResult>
+    }
+  }
   checker: PermissionChecker
 }
 
@@ -83,13 +102,23 @@ export function createHostServices(input: HostServiceInput): HostServiceBundle {
     else pluginLog[level](message)
   }
 
-  const services: Omit<
-    PluginCtx,
-    'commands' | 'widgets' | 'tools' | 'transcripts' | 'memory' | 'memoryStores' | 'mentions' | 'contributions' | 'effect' | 'signal'
-  > = {
+  const services: HostServiceBundle['services'] = {
     pluginId: input.pluginId,
     dataDir: input.dataDir,
     paths: { stateDir: input.stateDir },
+    dialogs: {
+      approve: async (sessionId, request, api) => {
+        checker.assert('ui.dialogs')
+        if (typeof sessionId !== 'string' || sessionId.length === 0) {
+          throw new Error('sessionId is required')
+        }
+        return input.sm.requestPluginApproval(sessionId, request, {
+          signal: api?.signal,
+          pluginId: input.pluginId,
+          toolCallId: api?.toolCallId,
+        })
+      },
+    },
     log: {
       info: (m) => emitLog('info', m),
       warn: (m) => emitLog('warn', m),

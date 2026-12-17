@@ -82,6 +82,7 @@ export function pluginToolCtx(overrides: Partial<PluginToolContext> = {}): Plugi
       compact: async () => ({ ok: true, sessionId: 's1' }),
     },
     network: { fetch: async () => ({}) },
+    dialogs: { approve: async () => ({ outcome: 'unavailable', reason: 'test' }) },
     ...overrides,
   }
 }

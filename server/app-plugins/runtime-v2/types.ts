@@ -23,6 +23,7 @@ import type { SessionGitApi, GitCallOptions } from '../../../shared/git-api.js'
 import type { PluginTranscriptImporterHandler } from '../../../shared/transcript-importers.js'
 import type { PluginMemorySourceHandler } from '../../../shared/memory-sources.js'
 import type { PluginContributionSource } from '../../../shared/session-contributions/types.js'
+import type { PluginDialogsService } from '../../../shared/app-plugins/plugin-approval.js'
 import type { z } from 'zod'
 import type {
   PluginToolDefinition,
@@ -103,6 +104,10 @@ export interface PluginCtx extends PluginEffectHost {
     register(serverId: string, provider: PluginToolServerProvider): PluginToolServerLease
   }
   network: { fetch(params: PluginNetworkRequest): Promise<unknown> }
+  /** Ask the user to approve an action through the host approval dialog
+   *  (needs `ui.dialogs`). Resolves with the decision; a session without an
+   *  interactive answerer returns `unavailable`, never a grant. */
+  dialogs: PluginDialogsService
   /** Register the handler for a manifest-declared command
    *  (`contributes.commands[].id`). A second registration of the same id is
    *  rejected so a buggy double-activate cannot silently swap implementations. */
