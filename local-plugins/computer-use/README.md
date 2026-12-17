@@ -4,14 +4,16 @@ A personal CRW App Plugin (manifest v2) that lets an assistant list Windows desk
 
 ## Layout
 
-- `crw-plugin.json` — manifest: `process.execute`, one tool server (`example-computer-use`), a `session.side` panel, and screenshot limit settings.
+- `crw-plugin.json` — manifest: `process.execute`, `storage`, and `ui.dialogs`, one tool server (`example-computer-use`), a `session.side` panel, and screenshot limit settings.
 - `dist/win-x64/CuaHelper.exe` — prebuilt helper inside the host-copied `dist/` tree; `node native/build.mjs` rebuilds it from `native/src/`.
 - `src/service.ts` — plugin activation, config clamping, tool/command registration.
-- `src/computer-use-service.ts` — helper client lifecycle, per-session active window/snapshot/capture/preview, activity log.
+- `src/app-identity.ts` — canonical executable identity, weak process-name fallback.
+- `src/app-permissions.ts` — per-application consent store, approval flow, leases, revocation, audit.
+- `src/computer-use-service.ts` — helper client lifecycle, per-session active window/snapshot/capture/preview, window-to-application mapping, authorization gates, activity log.
 - `src/tools.ts` — model-facing `cua_*` tools and text formatting.
 - `src/rpc.ts` — session RPC `status` for the panel; `src/client.ts` — panel UI.
 - `dist/service.mjs`, `dist/client.mjs` — prebuilt bundles (`node build.mjs`).
-- Tests — `test/helper-client.test.ts`, `tools.test.ts`, `client.test.ts`, `manifest.test.ts`, `native-helper.test.ts`, opt-in `interactive.test.ts`.
+- Tests — `test/helper-client.test.ts`, `app-identity.test.ts`, `app-permissions.test.ts`, `tools.test.ts`, `client.test.ts`, `manifest.test.ts`, `native-helper.test.ts`, opt-in `interactive.test.ts`.
 
 ## Model tools
 
@@ -30,6 +32,16 @@ Workflow: `cua_list_windows` → `cua_observe` and/or `cua_screenshot` on a wind
 
 Element ids belong to the latest `cua_observe` of the active window; switching windows clears the previous snapshot and capture. Actions requiring a missing observation fail with `OBSERVATION_REQUIRED` / `NO_ACTIVE_WINDOW`. Tool failures return `code: message` as an `isError` result and are recorded in the panel activity list without typing or value contents.
 
+## Application authorization
+
+`cua_list_windows` is metadata only. The first observation, screenshot, activation, input, or launch of an application asks the user for approval through the host approval dialog (plugin API 2.5); the card shows the application name, executable path, and optional icon from the helper's `appIcon` method, with session, persistent, and deny choices.
+
+- **Identity**: a canonical SHA-256 digest of the executable path (`realpath` + normalized lowercase); windows and `cua_launch` targets of the same executable share one consent. A process without a readable executable path falls back to a weak process-name identity, which is never offered persistent "Always" choices. An unresolved identity fails with `APP_IDENTITY_UNAVAILABLE`.
+- **Decisions**: "Allow for this session" records a session grant; "Always allow" records a global grant and a session grant (revoking the always grant later does not interrupt active sessions); "Deny" refuses only that request; "Always deny" records a persistent block, clears all grants for the application, and aborts in-flight work. Free text, cancellation, and malformed answers never grant.
+- **Enforcement**: every helper dispatch runs under a lease checked against fresh shared permission state, including session expiry, before and after the call; revocation cancels the helper request and clears the affected session's active window, snapshot, and capture. Revocations observed from the other host on a fresh check abort matching work the same way, and a helper process respawn clears all cached session targets so recycled window ids cannot target a different application. Local argument validation runs before any approval prompt. Application identity is independent of the session tool-permission mode.
+- **Persistence and audit**: the permission document (`permissions.v1`) lives in the plugin's shared `global` storage; session decisions are pruned after 30 days (max 200 per application) and the last 100 grant/deny/revoke decisions are kept in an audit ring. If storage is unavailable or a write fails, the plugin degrades to session-only decisions in memory without persistent allow/deny flags.
+- **Errors**: `APP_ACCESS_DENIED`, `APP_ACCESS_REVOKED`, `APP_ACCESS_CANCELLED`, `APP_APPROVAL_UNAVAILABLE`, `APP_IDENTITY_UNAVAILABLE`. The tool descriptions instruct the model to stop rather than bypass a denial. Activity entries carry the active window's application name.
+
 ## Configuration
 
 - `dev.example.computer-use.maxImageSide` — longest screenshot side in pixels, default 2000, clamped to 64–8000.
@@ -43,9 +55,9 @@ The `Computer Use` page in the session side panel polls the session RPC `status`
 
 The plugin service spawns one `CuaHelper.exe` per activation on first tool use with piped stdio. Requests and responses are length-prefixed JSON frames: 4-byte little-endian length then UTF-8 JSON, capped at 1 MiB per request and 16 MiB per response. One worker executes operations serially; a reader thread handles cancellation. The helper exits on stdin EOF, `shutdown`, or parent-process loss.
 
-Observation returns window ids bound to HWND/PID/process creation time; snapshots retain UI Automation elements for live element checks. Screenshots use Windows Graphics Capture, falling back to a foreground screen capture or PrintWindow (with DPI-virtualization normalization). Actions validate the active interactive desktop (active input desktop, WTS session active and unlocked, foreground not LockApp/LogonUI), compare target integrity with the helper's (rejecting higher-integrity windows), require the exact target HWND to be foreground, re-check live element bounds inside the window, release injected keys/buttons on every path, and reject changed window bounds or display scale since the observation/capture. The helper is `asInvoker`, writes no files, opens no network listeners, and never reads the clipboard.
+Observation returns window ids bound to HWND/PID/process creation time; snapshots retain UI Automation elements for live element checks. Screenshots use Windows Graphics Capture, falling back to a foreground screen capture or PrintWindow (with DPI-virtualization normalization). Actions validate the active interactive desktop (active input desktop, WTS session active and unlocked, foreground not LockApp/LogonUI), compare target integrity with the helper's (rejecting higher-integrity windows), require the exact target HWND to be foreground, re-check live element bounds inside the window, release injected keys/buttons on every path, and reject changed window bounds or display scale since the observation/capture. `appIcon` returns an optional PNG data URL (≤64 KiB) for the consent card (null when the executable has no readable icon). The helper is `asInvoker`, writes no files, opens no network listeners, and never reads the clipboard.
 
-Error codes surfaced by the helper and tools include `INVALID_ARGUMENT`, `UNSUPPORTED`, `NO_INTERACTIVE_DESKTOP`, `WINDOW_NOT_FOUND`, `WINDOW_CHANGED`, `WINDOW_MINIMIZED`, `OBSERVATION_REQUIRED`, `STALE_SNAPSHOT`, `ELEMENT_NOT_FOUND`, `ELEMENT_NOT_CLICKABLE`, `ELEMENT_NOT_INVOKABLE`, `PERMISSION_DENIED`, `ACTIVATION_FAILED`, `INPUT_BLOCKED`, `SCREENSHOT_FAILED`, `SCREENSHOT_TIMEOUT`, `UIA_FAILED`, `HELPER_HUNG`, `HELPER_EXITED`, `HELPER_SPAWN_FAILED`, `PROTOCOL_ERROR`, `HELPER_DISPOSED`, `CANCELLED`, `NO_ACTIVE_WINDOW`, and `LAUNCH_FAILED`.
+Error codes surfaced by the helper and tools include `INVALID_ARGUMENT`, `UNSUPPORTED`, `NO_INTERACTIVE_DESKTOP`, `WINDOW_NOT_FOUND`, `WINDOW_CHANGED`, `WINDOW_MINIMIZED`, `OBSERVATION_REQUIRED`, `STALE_SNAPSHOT`, `ELEMENT_NOT_FOUND`, `ELEMENT_NOT_CLICKABLE`, `ELEMENT_NOT_INVOKABLE`, `PERMISSION_DENIED`, `ACTIVATION_FAILED`, `INPUT_BLOCKED`, `SCREENSHOT_FAILED`, `SCREENSHOT_TIMEOUT`, `UIA_FAILED`, `HELPER_HUNG`, `HELPER_EXITED`, `HELPER_SPAWN_FAILED`, `PROTOCOL_ERROR`, `HELPER_DISPOSED`, `CANCELLED`, `NO_ACTIVE_WINDOW`, `LAUNCH_FAILED`, `APP_ACCESS_DENIED`, `APP_ACCESS_REVOKED`, `APP_ACCESS_CANCELLED`, `APP_APPROVAL_UNAVAILABLE`, and `APP_IDENTITY_UNAVAILABLE`.
 
 ## Build and test
 
@@ -62,7 +74,9 @@ The opt-in interactive test creates a WinForms fixture window (`test/fixtures/fi
 
 ## Known limits and deliberate gaps
 
-- There is no per-application authorization UI; the helper performs mechanical safety checks only, and app-level consent remains a host capability gap.
+- Grant management is not yet exposed in the panel or plugin settings (no list/revoke UI yet): session and persistent grants live in the plugin's shared storage (`permissions.v1`), session records expire after 30 days, and revocations made on another host are honored at the next operation.
+- Consent is per application, not per window; identity is path-based, so an application updated to a new path or a copied executable asks again. Launches share the application grant rather than having a separate launch-entry grant.
+- Input already delivered to the desktop cannot be undone; revocation cancels pending helper requests and (for persistent denials / session revocations, including ones observed from the other host) aborts matching in-flight work and clears cached active state. A revocation made on the other host is noticed at the next fresh permission check.
 - There is no PTC/code execution surface, floating preview overlay, or animation support.
 - Elevated windows, UAC prompts, the lock screen, and disconnected/non-interactive sessions cannot be operated. Input requires the target window itself to be foreground; owned dialogs and popups must be selected as their own window.
 - Available UIA actions are the built-in .NET patterns (Invoke, Toggle, SelectionItem, ExpandCollapse, Value); `LegacyIAccessiblePattern` is not present in .NET Framework's UIAutomationClient.

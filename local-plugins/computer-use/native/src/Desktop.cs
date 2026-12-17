@@ -214,7 +214,11 @@ namespace Crw.Cua
             var info = new ProcessInfo { Pid = pid };
             if (pid == 0) return info;
             IntPtr handle = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-            if (handle == IntPtr.Zero) return info;
+            if (handle == IntPtr.Zero)
+            {
+                FillProcessNameFallback(info, pid);
+                return info;
+            }
             try
             {
                 var path = new StringBuilder(32768);
@@ -239,7 +243,24 @@ namespace Crw.Cua
             {
                 NativeMethods.CloseHandle(handle);
             }
+            if (string.IsNullOrEmpty(info.ProcessName)) FillProcessNameFallback(info, pid);
             return info;
+        }
+
+        private static void FillProcessNameFallback(ProcessInfo info, uint pid)
+        {
+            try
+            {
+                using (var process = System.Diagnostics.Process.GetProcessById((int)pid))
+                {
+                    string name = process.ProcessName;
+                    if (string.IsNullOrEmpty(name)) return;
+                    info.ProcessName = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name : name + ".exe";
+                }
+            }
+            catch (ArgumentException) { }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
         }
     }
 }

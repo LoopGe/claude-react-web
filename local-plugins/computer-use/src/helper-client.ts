@@ -10,13 +10,14 @@ export const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 export const DEFAULT_MAX_SCREENSHOT_BYTES = 4_718_592
 export const DEFAULT_MAX_IMAGE_SIDE = 2000
 
-export const READ_ONLY_METHODS: ReadonlySet<string> = new Set(['ping', 'listWindows', 'observe', 'screenshot'])
+export const READ_ONLY_METHODS: ReadonlySet<string> = new Set(['ping', 'listWindows', 'observe', 'screenshot', 'appIcon'])
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true })
 
 export const DEFAULT_HELPER_TIMEOUTS: Readonly<Record<string, number>> = {
   hello: 5_000,
   ping: 3_000,
   listWindows: 10_000,
+  appIcon: 5_000,
   observe: 15_000,
   screenshot: 10_000,
   activateWindow: 5_000,

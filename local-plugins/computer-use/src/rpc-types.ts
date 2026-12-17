@@ -8,6 +8,8 @@ export interface ActivityEntry {
   ok: boolean
   resultSummary: string
   ts: number
+  /** Application the active window belonged to when the call ran. */
+  appName?: string
 }
 
 export interface PanelPreview {
@@ -31,6 +33,8 @@ export interface PanelStatus {
   problem: string | null
   running: boolean
   helper: PanelHelperInfo | null
+  appId: string | null
+  appName: string | null
   windowId: string | null
   windowTitle: string | null
   snapshotId: string | null

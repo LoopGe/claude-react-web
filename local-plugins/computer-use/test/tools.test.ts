@@ -1,10 +1,16 @@
 import * as z from 'zod'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type {
   CallToolResult,
+  PluginApprovalRequest,
+  PluginApprovalResult,
   PluginToolContext,
   PluginToolDefinition,
 } from '@claude-react-web/plugin-api'
+import type {
+  PermissionDoc,
+  PermissionStorage,
+} from '../src/app-permissions.js'
 import {
   ComputerUseService,
   type HelperClient,
@@ -52,30 +58,63 @@ class FakeHelper implements HelperClient {
   }
 }
 
-function context(sessionId = 'sess-1'): PluginToolContext {
+function memoryStorage(): PermissionStorage & { doc: () => PermissionDoc | undefined } {
+  let raw: unknown
   return {
-    sessionId,
-    cwd: 'C:\\work',
-    signal: new AbortController().signal,
-  } as unknown as PluginToolContext
+    get: async () => (raw === undefined ? { found: false as const } : { value: raw }),
+    set: async (_scope, _key, value) => {
+      raw = value
+      return { ok: true as const }
+    },
+    doc: () => raw as PermissionDoc | undefined,
+  }
+}
+
+function windowFixture(windowId: string, title: string, processName: string, executablePath: string) {
+  return {
+    windowId,
+    title,
+    processName,
+    executablePath,
+    pid: 42,
+    bounds: { x: 0, y: 0, width: 800, height: 600 },
+    foreground: false,
+    elevated: false,
+    integrity: 'medium',
+  }
 }
 
 function setup(options: {
   helper?: FakeHelper
   platform?: NodeJS.Platform
   exists?: (path: string) => boolean
+  isDirectory?: (path: string) => boolean
   maxImageSide?: number
   maxScreenshotBytes?: number
   createClient?: (config: CuaHelperClientOptions) => HelperClient
+  approve?: (request: PluginApprovalRequest) => Promise<PluginApprovalResult> | PluginApprovalResult
+  storage?: PermissionStorage
+  now?: () => number
 }) {
   const helper = options.helper ?? new FakeHelper()
   let capturedOptions: CuaHelperClientOptions | undefined
+  const storage = options.storage ?? memoryStorage()
+  helper.responses.listWindows = () => ({
+    windows: [
+      windowFixture('w1', 'Editor', 'Editor.exe', 'C:\\Apps\\Editor.exe'),
+      windowFixture('w2', 'Second', 'Second.exe', 'C:\\Apps\\Second.exe'),
+    ],
+  })
+  helper.responses.appIcon = () => ({ icon: null })
   const service = new ComputerUseService({
     helperPath: 'C:/plugin/CuaHelper.exe',
     platform: options.platform ?? 'win32',
     exists: options.exists ?? (() => true),
+    isDirectory: options.isDirectory ?? (() => true),
     maxImageSide: options.maxImageSide,
     maxScreenshotBytes: options.maxScreenshotBytes,
+    storage,
+    now: options.now,
     createClient: (config) => {
       capturedOptions = config
       return options.createClient ? options.createClient(config) : helper
@@ -84,12 +123,27 @@ function setup(options: {
   const tools = new Map(
     buildComputerUseTools(z, (definition) => definition, service).map((tool) => [tool.name, tool]),
   )
-  async function call(name: string, args: Record<string, unknown>, ctx = context()): Promise<CallToolResult> {
+  function contextFor(sessionId = 'sess-1'): PluginToolContext {
+    return {
+      sessionId,
+      cwd: 'C:\\work',
+      signal: new AbortController().signal,
+      dialogs: {
+        approve: async (request: PluginApprovalRequest) =>
+          options.approve ? options.approve(request) : { outcome: 'approved' as const, remember: false },
+      },
+    } as unknown as PluginToolContext
+  }
+  async function call(
+    name: string,
+    args: Record<string, unknown>,
+    ctx = contextFor(),
+  ): Promise<CallToolResult> {
     const tool: PluginToolDefinition | undefined = tools.get(name)
     if (!tool) throw new Error(`missing tool ${name}`)
     return tool.handler(args, ctx)
   }
-  return { helper, service, tools, call, clientOptions: () => capturedOptions }
+  return { helper, service, tools, call, contextFor, clientOptions: () => capturedOptions, storage }
 }
 
 function textOf(result: CallToolResult): string {
@@ -416,6 +470,125 @@ describe('Computer Use tools', () => {
     expect(switched.preview).toBeNull()
   })
 
+  it('rejects invalid arguments before prompting or calling the helper', async () => {
+    const approve = vi.fn(async (_request: PluginApprovalRequest): Promise<PluginApprovalResult> => ({
+      outcome: 'approved',
+      remember: false,
+    }))
+    const helper = new FakeHelper()
+    const { call } = setup({ helper, approve, isDirectory: (path) => path === 'C:\\Tools' })
+    helper.responses.observe = () => ({
+      snapshotId: 's1',
+      windowId: 'w1',
+      title: 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+    await call('cua_observe', { window_id: 'w1' })
+    expect(approve).toHaveBeenCalledTimes(1)
+    expect(helper.calls.some((entry) => entry.method === 'observe')).toBe(true)
+
+    const invalid: Array<[string, Record<string, unknown>, string]> = [
+      ['cua_click', { element_id: 'e1', count: 4 }, 'INVALID_ARGUMENT'],
+      ['cua_scroll', { dx: 51 }, 'INVALID_ARGUMENT'],
+      ['cua_scroll', {}, 'INVALID_ARGUMENT'],
+      ['cua_type', { text: '' }, 'INVALID_ARGUMENT'],
+      ['cua_key', { chord: 'ctrl' }, 'INVALID_ARGUMENT'],
+      ['cua_key', { chord: 'hyper+a' }, 'UNSUPPORTED'],
+      ['cua_launch', { path: 'C:\\Tools\\app.exe', args: Array.from({ length: 65 }, () => 'x') }, 'INVALID_ARGUMENT'],
+      ['cua_launch', { path: 'C:\\Tools\\app.exe', cwd: 'relative\\dir' }, 'INVALID_ARGUMENT'],
+      ['cua_launch', { path: 'C:\\Tools\\app.exe', cwd: 'C:\\Missing' }, 'INVALID_ARGUMENT'],
+    ]
+    for (const [tool, args, code] of invalid) {
+      const result = await call(tool, args)
+      expect(result.isError).toBe(true)
+      expect(textOf(result)).toContain(`${code}:`)
+    }
+    expect(approve).toHaveBeenCalledTimes(1)
+    expect(helper.calls.some((entry) => ['click', 'scroll', 'typeText', 'pressKey', 'launchApp'].includes(entry.method))).toBe(false)
+
+    const fresh = setup({ approve: vi.fn() })
+    const fractional = await fresh.call('cua_observe', { window_id: 'w1', max_nodes: 1.5 })
+    expect(fractional.isError).toBe(true)
+    expect(textOf(fractional)).toContain('INVALID_ARGUMENT')
+    const huge = await fresh.call('cua_observe', { window_id: 'w1', max_nodes: 3_000_000_000 })
+    expect(huge.isError).toBe(true)
+    expect(textOf(huge)).toContain('INVALID_ARGUMENT')
+    expect(fresh.helper.calls).toHaveLength(0)
+  })
+
+  it('resets cached targets when the helper process is replaced', async () => {
+    const helper = new FakeHelper()
+    helper.info = {
+      protocol: 1,
+      name: 'crw-cua-helper',
+      helperVersion: '0.1.0',
+      pid: 100,
+      arch: 'x64',
+      osBuild: 26300,
+      capabilities: { interactiveDesktop: true, uia: true, capture: 'wgc', input: 'sendInput' },
+      limits: { maxRequestBytes: 1024, maxResponseBytes: 1024, maxScreenshotBytes: 1024, maxImageSide: 2000 },
+    }
+    const { call, service } = setup({ helper })
+    helper.responses.observe = () => ({
+      snapshotId: 's1',
+      windowId: 'w1',
+      title: 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+    await call('cua_observe', { window_id: 'w1' })
+    expect(service.status('sess-1')).toMatchObject({ windowId: 'w1', appName: 'Editor' })
+
+    helper.info = { ...helper.info, pid: 200 }
+    expect(service.status('sess-1')).toMatchObject({
+      appId: null,
+      appName: null,
+      windowId: null,
+      windowTitle: null,
+      snapshotId: null,
+      captureId: null,
+    })
+    const click = await call('cua_click', { element_id: 'e1' })
+    expect(click.isError).toBe(true)
+    expect(textOf(click)).toContain('NO_ACTIVE_WINDOW')
+  })
+
+  it('records the active window application name on activity entries', async () => {
+    const { helper, service, call } = setup({})
+    helper.responses.observe = (params) => ({
+      snapshotId: 's1',
+      windowId: params.windowId,
+      title: params.windowId === 'w2' ? 'Second' : 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+    helper.responses.click = () => ({ clicked: true })
+    helper.responses.launchApp = () => ({ pid: 123, path: 'C:\\Tools\\app.exe' })
+    const lastAppName = () => service.status('sess-1').activity.at(-1)?.appName
+
+    await call('cua_list_windows', {})
+    expect(lastAppName()).toBeUndefined()
+
+    await call('cua_observe', { window_id: 'w1' })
+    expect(lastAppName()).toBe('Editor')
+
+    await call('cua_list_windows', {})
+    expect(lastAppName()).toBe('Editor')
+
+    await call('cua_click', {})
+    expect(service.status('sess-1').activity.at(-1)).toMatchObject({ tool: 'cua_click', ok: false, appName: 'Editor' })
+
+    await call('cua_observe', { window_id: 'w2' })
+    expect(lastAppName()).toBe('Second')
+
+    await call('cua_launch', { path: 'C:\\Tools\\app.exe' })
+    expect(lastAppName()).toBe('Second')
+  })
+
   it('maps helper failures to error results and records failed activity', async () => {
     const { helper, service, call } = setup({})
     helper.responses.observe = () => ({
@@ -559,5 +732,221 @@ describe('Computer Use tools', () => {
     const observed = await call('cua_observe', { window_id: 'w1' })
     expect(observed.isError).toBeFalsy()
     expect(service.status('sess-1').helper?.interactiveDesktop).toBe(true)
+  })
+
+  it('asks approval before observing and never calls the helper when denied', async () => {
+    const approve = vi.fn(async (_request: PluginApprovalRequest): Promise<PluginApprovalResult> => ({ outcome: 'denied', remember: false }))
+    const { helper, call } = setup({ approve })
+    const result = await call('cua_observe', { window_id: 'w1' })
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('APP_ACCESS_DENIED')
+    expect(approve).toHaveBeenCalledTimes(1)
+    expect(approve.mock.calls[0][0]).toMatchObject({
+      remember: true,
+      subject: { name: 'Editor', detail: 'C:\\Apps\\Editor.exe' },
+    })
+    expect(helper.calls.some((helperCall) => helperCall.method === 'observe')).toBe(false)
+  })
+
+  it('reuses a session grant, separates sessions, and does not prompt for listing', async () => {
+    const approve = vi.fn(async (_request: PluginApprovalRequest): Promise<PluginApprovalResult> => ({ outcome: 'approved', remember: false }))
+    const { helper, call, contextFor } = setup({ approve })
+    helper.responses.observe = () => ({
+      snapshotId: 's1',
+      windowId: 'w1',
+      title: 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+
+    await call('cua_list_windows', {})
+    expect(approve).not.toHaveBeenCalled()
+    await call('cua_observe', { window_id: 'w1' })
+    await call('cua_observe', { window_id: 'w1' })
+    expect(approve).toHaveBeenCalledTimes(1)
+    await call('cua_observe', { window_id: 'w1' }, contextFor('sess-2'))
+    expect(approve).toHaveBeenCalledTimes(2)
+  })
+
+  it('auto-allows another session after an always approval and passes helper icons', async () => {
+    const approve = vi.fn(async (_request: PluginApprovalRequest): Promise<PluginApprovalResult> => ({ outcome: 'approved', remember: true }))
+    const { helper, call, contextFor } = setup({ approve })
+    helper.responses.appIcon = (params) => ({
+      icon: params.path === 'C:\\Apps\\Editor.exe' ? 'data:image/png;base64,AA==' : null,
+    })
+    helper.responses.observe = () => ({
+      snapshotId: 's1',
+      windowId: 'w1',
+      title: 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+
+    await call('cua_observe', { window_id: 'w1' })
+    expect(approve.mock.calls[0][0].subject).toMatchObject({ icon: 'data:image/png;base64,AA==' })
+    await call('cua_observe', { window_id: 'w1' }, contextFor('sess-2'))
+    expect(approve).toHaveBeenCalledTimes(1)
+  })
+
+  it('omits remember for a weak process-only identity', async () => {
+    const approve = vi.fn(async (_request: PluginApprovalRequest): Promise<PluginApprovalResult> => ({ outcome: 'approved', remember: false }))
+    const { helper, call } = setup({ approve })
+    helper.responses.listWindows = () => ({
+      windows: [{ windowId: 'w1', title: 'Editor', processName: 'editor.exe', pid: 42 }],
+    })
+    helper.responses.observe = () => ({
+      snapshotId: 's1',
+      windowId: 'w1',
+      title: 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+
+    await call('cua_observe', { window_id: 'w1' })
+    expect(approve.mock.calls[0][0]).toMatchObject({
+      remember: false,
+      subject: { name: 'editor' },
+    })
+    expect(approve.mock.calls[0][0].subject).not.toHaveProperty('detail')
+  })
+
+  it('prompts with launch wording, skips the spawn when denied, and skips invalid paths', async () => {
+    const approve = vi.fn(async (_request: PluginApprovalRequest): Promise<PluginApprovalResult> => ({ outcome: 'denied', remember: false }))
+    const { helper, call } = setup({ approve })
+    const denied = await call('cua_launch', { path: 'C:\\Tools\\app.exe' })
+    expect(denied.isError).toBe(true)
+    expect(textOf(denied)).toContain('APP_ACCESS_DENIED')
+    expect(approve.mock.calls[0][0].title).toMatchObject({
+      en: 'Allow computer use to launch and control "app"?',
+    })
+    expect(approve.mock.calls[0][0].subject).toEqual({
+      name: 'app',
+      detail: 'C:\\Tools\\app.exe',
+    })
+    expect(helper.calls.some((helperCall) => helperCall.method === 'launchApp')).toBe(false)
+
+    const relative = await call('cua_launch', { path: 'app.exe' })
+    expect(relative.isError).toBe(true)
+    expect(textOf(relative)).toContain('INVALID_ARGUMENT')
+    expect(approve).toHaveBeenCalledTimes(1)
+  })
+
+  it('maps unavailable dialogs to APP_APPROVAL_UNAVAILABLE without observing', async () => {
+    const { helper, call } = setup({ approve: async () => ({ outcome: 'unavailable', reason: 'no session' }) })
+    const result = await call('cua_observe', { window_id: 'w1' })
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('APP_APPROVAL_UNAVAILABLE')
+    expect(helper.calls.some((helperCall) => helperCall.method === 'observe')).toBe(false)
+  })
+
+  it('reports APP_IDENTITY_UNAVAILABLE for a window with no process metadata', async () => {
+    const approve = vi.fn()
+    const { helper, call } = setup({ approve })
+    helper.responses.listWindows = () => ({
+      windows: [{ windowId: 'w1', title: 'Mystery', pid: 42 }],
+    })
+    const refreshed = await call('cua_observe', { window_id: 'w1' })
+    expect(refreshed.isError).toBe(true)
+    expect(textOf(refreshed)).toContain('APP_IDENTITY_UNAVAILABLE')
+    const cached = await call('cua_observe', { window_id: 'w1' })
+    expect(cached.isError).toBe(true)
+    expect(textOf(cached)).toContain('APP_IDENTITY_UNAVAILABLE')
+    expect(approve).not.toHaveBeenCalled()
+    expect(helper.calls.some((helperCall) => helperCall.method === 'observe')).toBe(false)
+  })
+
+  it('clears the active target when a lease loses access during an operation', async () => {
+    const storage = memoryStorage()
+    const { helper, call, service } = setup({ storage })
+    helper.responses.observe = () => ({
+      snapshotId: 's1',
+      windowId: 'w1',
+      title: 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+    helper.responses.click = async () => {
+      const doc = storage.doc()!
+      const record = doc.apps[Object.keys(doc.apps)[0]]
+      await storage.set('global', 'permissions.v1', {
+        ...doc,
+        apps: { ...doc.apps, [record.id]: { ...record, sessions: {}, revoked: record.revoked + 1 } },
+      })
+      return { clicked: true }
+    }
+    await call('cua_observe', { window_id: 'w1' })
+    const result = await call('cua_click', { element_id: 'e1' })
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('APP_ACCESS_REVOKED')
+    expect(service.status('sess-1')).toMatchObject({ windowId: null, snapshotId: null, appId: null })
+  })
+
+  it('clears cached targets in every session when another host persistent-denies the app', async () => {
+    const storage = memoryStorage()
+    const approve = vi.fn(async (_request: PluginApprovalRequest): Promise<PluginApprovalResult> => ({
+      outcome: 'approved',
+      remember: false,
+    }))
+    const { helper, call, contextFor, service } = setup({ storage, approve })
+    helper.responses.observe = () => ({
+      snapshotId: 's1',
+      windowId: 'w1',
+      title: 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+    await call('cua_observe', { window_id: 'w1' })
+    await call('cua_observe', { window_id: 'w1' }, contextFor('sess-2'))
+    const appId = service.status('sess-1').appId
+    expect(appId).toBeTruthy()
+    expect(service.status('sess-2').windowId).toBe('w1')
+
+    const doc = storage.doc()!
+    const record = doc.apps[appId!]
+    await storage.set('global', 'permissions.v1', {
+      ...doc,
+      apps: {
+        ...doc.apps,
+        [appId!]: { ...record, always: false, alwaysDeny: true, revoked: record.revoked + 1, sessions: {} },
+      },
+    })
+
+    const denied = await call('cua_observe', { window_id: 'w1' }, contextFor('sess-3'))
+    expect(denied.isError).toBe(true)
+    expect(textOf(denied)).toContain('APP_ACCESS_DENIED')
+    expect(service.status('sess-1')).toMatchObject({ appId: null, windowId: null, snapshotId: null })
+    expect(service.status('sess-2')).toMatchObject({ appId: null, windowId: null, snapshotId: null })
+  })
+
+  it('clears the active target when a session grant is revoked', async () => {
+    const approve = vi.fn(async (_request: PluginApprovalRequest): Promise<PluginApprovalResult> => ({ outcome: 'approved', remember: false }))
+    const { helper, call, service } = setup({ approve })
+    helper.responses.observe = () => ({
+      snapshotId: 's1',
+      windowId: 'w1',
+      title: 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+
+    await call('cua_observe', { window_id: 'w1' })
+    const appId = service.status('sess-1').appId
+    expect(appId).toBeTruthy()
+    expect(await service.revokeSession('sess-1', appId!)).toBe(true)
+    expect(service.status('sess-1')).toMatchObject({
+      appId: null,
+      appName: null,
+      windowId: null,
+      snapshotId: null,
+    })
+    const click = await call('cua_click', { element_id: 'e1' })
+    expect(click.isError).toBe(true)
+    expect(textOf(click)).toContain('NO_ACTIVE_WINDOW')
   })
 })

@@ -20,6 +20,8 @@ describe('computer-use manifest', () => {
     })
     expect(result.errors).toEqual([])
     expect(result.ok).toBe(true)
-    expect(result.permissions.map((permission) => permission.permission)).toContain('process.execute')
+    expect(result.permissions.map((permission) => permission.permission)).toEqual(
+      expect.arrayContaining(['process.execute', 'storage', 'ui.dialogs']),
+    )
   })
 })

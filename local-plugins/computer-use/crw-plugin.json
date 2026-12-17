@@ -3,13 +3,13 @@
   "manifestVersion": 2,
   "id": "dev.example.computer-use",
   "name": "Computer Use",
-  "description": "Observe and operate Windows desktop windows through a native helper.",
-  "version": "0.1.0",
+  "description": "Observe and operate Windows desktop windows through a native helper with per-application approval.",
+  "version": "0.2.0",
   "publisher": "personal",
   "license": "MIT",
   "engines": {
     "claudeReactWeb": "^0.8.0",
-    "pluginApi": "^2.4.0",
+    "pluginApi": "^2.5.0",
     "node": ">=20"
   },
   "runtime": {
@@ -17,7 +17,7 @@
     "client": "dist/client.mjs"
   },
   "activationEvents": ["onStartup"],
-  "permissions": ["process.execute"],
+  "permissions": ["process.execute", "storage", "ui.dialogs"],
   "contributes": {
     "commands": [
       {

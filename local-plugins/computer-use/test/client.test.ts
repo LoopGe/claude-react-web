@@ -20,6 +20,8 @@ function baseStatus(overrides: Partial<PanelStatus> = {}): PanelStatus {
       interactiveDesktop: true,
       maxImageSide: 2000,
     },
+    appId: 'app-1',
+    appName: 'Editor',
     windowId: 'w3',
     windowTitle: 'Editor',
     snapshotId: 's1',

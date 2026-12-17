@@ -22,7 +22,7 @@ function defineToolServer(provider) {
 }
 
 // local-plugins/computer-use/src/computer-use-service.ts
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 
 // local-plugins/computer-use/src/helper-client.ts
 import { spawn } from "node:child_process";
@@ -33,12 +33,13 @@ var MIN_RESPONSE_BYTES = 64 * 1024;
 var DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 var DEFAULT_MAX_SCREENSHOT_BYTES = 4718592;
 var DEFAULT_MAX_IMAGE_SIDE = 2e3;
-var READ_ONLY_METHODS = /* @__PURE__ */ new Set(["ping", "listWindows", "observe", "screenshot"]);
+var READ_ONLY_METHODS = /* @__PURE__ */ new Set(["ping", "listWindows", "observe", "screenshot", "appIcon"]);
 var utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 var DEFAULT_HELPER_TIMEOUTS = {
   hello: 5e3,
   ping: 3e3,
   listWindows: 1e4,
+  appIcon: 5e3,
   observe: 15e3,
   screenshot: 1e4,
   activateWindow: 5e3,
@@ -678,6 +679,577 @@ var CuaHelperClient = class {
   }
 };
 
+// local-plugins/computer-use/src/app-identity.ts
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { win32 } from "node:path";
+function displayNameFromProcess(processName, executablePath) {
+  const candidate = (processName ?? "").trim() || (executablePath ? win32.basename(executablePath) : "");
+  if (!candidate) return "Unknown application";
+  return candidate.replace(/\.exe$/i, "");
+}
+function canonicalExecutablePath(executablePath) {
+  let resolved = executablePath.trim();
+  try {
+    resolved = realpathSync.native(resolved);
+  } catch {
+  }
+  return win32.normalize(resolved).replace(/[\\/]+$/, "").toLowerCase();
+}
+function executableAppIdentity(executablePath, nameHint) {
+  const canonical = canonicalExecutablePath(executablePath);
+  return {
+    id: createHash("sha256").update(`windows-exe\0${canonical}`).digest("hex"),
+    name: displayNameFromProcess(nameHint, executablePath),
+    executablePath: executablePath.trim()
+  };
+}
+function weakProcessAppIdentity(processName) {
+  const normalized = processName.trim().toLowerCase();
+  return {
+    id: createHash("sha256").update(`windows-process\0${normalized}`).digest("hex"),
+    name: displayNameFromProcess(processName),
+    weak: true
+  };
+}
+function appIdentityFromProcess(source) {
+  const executablePath = typeof source.executablePath === "string" ? source.executablePath.trim() : "";
+  if (executablePath.length > 0) {
+    return executableAppIdentity(executablePath, source.processName);
+  }
+  const processName = typeof source.processName === "string" ? source.processName.trim() : "";
+  if (processName.length > 0) return weakProcessAppIdentity(processName);
+  return null;
+}
+function appIdentityFromPath(executablePath) {
+  return executableAppIdentity(executablePath);
+}
+
+// local-plugins/computer-use/src/app-permissions.ts
+var PERMISSIONS_STORAGE_KEY = "permissions.v1";
+var MAX_AUDIT_ENTRIES = 100;
+var SESSION_RETENTION_MS = 30 * 24 * 60 * 60 * 1e3;
+var MAX_SESSIONS_PER_APP = 200;
+var AUDIT_ACTIONS = /* @__PURE__ */ new Set([
+  "allow-session",
+  "allow-always",
+  "deny",
+  "deny-always",
+  "revoke-always",
+  "clear-denied",
+  "revoke-session"
+]);
+function emptyDoc() {
+  return { version: 1, apps: {}, audit: [] };
+}
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function cloneDoc(doc) {
+  return JSON.parse(JSON.stringify(doc));
+}
+function parseDoc(value) {
+  if (!isRecord(value) || value.version !== 1 || !isRecord(value.apps)) return emptyDoc();
+  const doc = emptyDoc();
+  for (const [id, raw] of Object.entries(value.apps)) {
+    if (!isRecord(raw) || typeof raw.name !== "string" || raw.name.trim() === "") continue;
+    const sessions = {};
+    if (isRecord(raw.sessions)) {
+      for (const [sessionId, entry] of Object.entries(raw.sessions)) {
+        if (!isRecord(entry) || typeof entry.revision !== "number" || !Number.isFinite(entry.revision)) continue;
+        sessions[sessionId] = {
+          revision: Math.max(0, Math.trunc(entry.revision)),
+          decidedAt: typeof entry.decidedAt === "number" && Number.isFinite(entry.decidedAt) ? entry.decidedAt : 0
+        };
+      }
+    }
+    const alwaysDeny = raw.alwaysDeny === true;
+    doc.apps[id] = {
+      id,
+      name: raw.name,
+      ...typeof raw.executablePath === "string" && raw.executablePath.length > 0 ? { executablePath: raw.executablePath } : {},
+      ...raw.weak === true ? { weak: true } : {},
+      revoked: typeof raw.revoked === "number" && Number.isFinite(raw.revoked) ? Math.max(0, Math.trunc(raw.revoked)) : 0,
+      always: raw.always === true && !alwaysDeny,
+      alwaysDeny,
+      sessions
+    };
+  }
+  if (Array.isArray(value.audit)) {
+    for (const raw of value.audit) {
+      if (!isRecord(raw)) continue;
+      if (typeof raw.appId !== "string" || typeof raw.appName !== "string") continue;
+      if (typeof raw.action !== "string" || !AUDIT_ACTIONS.has(raw.action)) continue;
+      doc.audit.push({
+        ts: typeof raw.ts === "number" && Number.isFinite(raw.ts) ? raw.ts : 0,
+        action: raw.action,
+        appId: raw.appId,
+        appName: raw.appName,
+        ...typeof raw.executablePath === "string" && raw.executablePath.length > 0 ? { executablePath: raw.executablePath } : {},
+        ...typeof raw.sessionId === "string" && raw.sessionId.length > 0 ? { sessionId: raw.sessionId } : {}
+      });
+    }
+    if (doc.audit.length > MAX_AUDIT_ENTRIES) {
+      doc.audit.splice(0, doc.audit.length - MAX_AUDIT_ENTRIES);
+    }
+  }
+  return doc;
+}
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function deniedError(name) {
+  return new CuaHelperError(
+    "APP_ACCESS_DENIED",
+    `User denied access to "${name}". Do not use another tool to bypass this decision.`
+  );
+}
+function deniedAlwaysError(name) {
+  return new CuaHelperError(
+    "APP_ACCESS_DENIED",
+    `User denied this and all future access to "${name}". Do not use another tool to bypass this decision.`
+  );
+}
+function revokedError(name) {
+  return new CuaHelperError(
+    "APP_ACCESS_REVOKED",
+    `Access to "${name}" was revoked. Stop using this application; ask the user again if needed.`
+  );
+}
+function createRecord(app) {
+  return {
+    id: app.id,
+    name: app.name,
+    ...app.executablePath ? { executablePath: app.executablePath } : {},
+    ...app.weak ? { weak: true } : {},
+    revoked: 0,
+    always: false,
+    alwaysDeny: false,
+    sessions: {}
+  };
+}
+function refreshRecordDisplay(record, app) {
+  record.name = app.name;
+  if (app.executablePath) record.executablePath = app.executablePath;
+  else delete record.executablePath;
+  if (app.weak) record.weak = true;
+  else delete record.weak;
+}
+function leaseApp(app, record) {
+  return {
+    ...app,
+    name: record.name,
+    ...record.executablePath !== void 0 ? { executablePath: record.executablePath } : {},
+    ...record.weak ? { weak: true } : {}
+  };
+}
+function leaseFrom(record, session, sessionId, app) {
+  return {
+    appId: record.id,
+    appName: record.name,
+    app: leaseApp(app, record),
+    sessionId,
+    revoked: record.revoked,
+    sessionRevision: session.revision
+  };
+}
+function isSessionActive(session, now) {
+  return session !== void 0 && session.decidedAt >= now - SESSION_RETENTION_MS;
+}
+function pruneSessions(record, now) {
+  const cutoff = now - SESSION_RETENTION_MS;
+  let kept = Object.entries(record.sessions).filter(([, session]) => session.decidedAt >= cutoff);
+  if (kept.length > MAX_SESSIONS_PER_APP) {
+    kept = kept.sort((a, b) => a[1].decidedAt - b[1].decidedAt).slice(-MAX_SESSIONS_PER_APP);
+  }
+  record.sessions = Object.fromEntries(kept);
+}
+function pushAudit(doc, entry) {
+  doc.audit.push(entry);
+  if (doc.audit.length > MAX_AUDIT_ENTRIES) {
+    doc.audit.splice(0, doc.audit.length - MAX_AUDIT_ENTRIES);
+  }
+}
+function grantView(record) {
+  return {
+    id: record.id,
+    name: record.name,
+    ...record.executablePath !== void 0 ? { executablePath: record.executablePath } : {}
+  };
+}
+function buildApprovalRequest(app, purpose, remember) {
+  const launch = purpose === "launch";
+  return {
+    title: launch ? {
+      en: `Allow computer use to launch and control "${app.name}"?`,
+      zh: `\u5141\u8BB8\u7535\u8111\u64CD\u4F5C\u542F\u52A8\u5E76\u63A7\u5236\u201C${app.name}\u201D\u5417\uFF1F`
+    } : {
+      en: `Allow computer use to read, capture, and control "${app.name}"?`,
+      zh: `\u5141\u8BB8\u7535\u8111\u64CD\u4F5C\u8BFB\u53D6\u3001\u622A\u53D6\u5E76\u63A7\u5236\u201C${app.name}\u201D\u5417\uFF1F`
+    },
+    detail: {
+      en: "Access covers every window of this application.",
+      zh: "\u672C\u6B21\u6388\u6743\u8986\u76D6\u8BE5\u5E94\u7528\u7684\u6240\u6709\u7A97\u53E3\u3002"
+    },
+    warning: {
+      en: "The assistant can read and capture this app, bring it to the foreground, and move the pointer or type on your behalf.",
+      zh: "\u52A9\u624B\u53EF\u8BFB\u53D6\u5E76\u622A\u53D6\u6B64\u5E94\u7528\uFF0C\u5C06\u5176\u5207\u5230\u524D\u53F0\uFF0C\u5E76\u53EF\u80FD\u79FB\u52A8\u9F20\u6807\u6216\u4EE3\u4F60\u8F93\u5165\u3002"
+    },
+    subject: {
+      name: app.name,
+      ...app.executablePath ? { detail: app.executablePath } : {},
+      ...app.icon ? { icon: app.icon } : {}
+    },
+    remember
+  };
+}
+var AppPermissionService = class {
+  constructor(opts = {}) {
+    this.opts = opts;
+    this.now = opts.now ?? (() => Date.now());
+  }
+  memoryDoc = emptyDoc();
+  storageBroken = false;
+  docEpoch = 0;
+  inFlightWrites = 0;
+  locks = /* @__PURE__ */ new Map();
+  active = /* @__PURE__ */ new Map();
+  issued = /* @__PURE__ */ new Map();
+  revokeListeners = /* @__PURE__ */ new Set();
+  now;
+  /** Observe local revocations (always-deny / session revoke) so callers can
+   *  drop cached target state. Returns a disposer. */
+  onRevoked(listener) {
+    this.revokeListeners.add(listener);
+    return () => {
+      this.revokeListeners.delete(listener);
+    };
+  }
+  /** Return a lease after checking fresh state or obtaining user approval. */
+  async ensureAccess(call, app, purpose) {
+    const key = `${call.sessionId}\0${app.id}`;
+    return this.withLock(key, async () => {
+      const pre = await this.withLock("doc", async () => {
+        const { doc, persistent } = await this.readDoc();
+        const record = doc.apps[app.id];
+        if (record?.alwaysDeny) {
+          this.invalidateApp(app.id, () => deniedAlwaysError(record.name));
+          throw deniedAlwaysError(record.name);
+        }
+        const now = this.now();
+        const existing = record?.sessions[call.sessionId];
+        const active = isSessionActive(existing, now) ? existing : void 0;
+        if (record && active) {
+          return { kind: "lease", lease: this.rememberLease(leaseFrom(record, active, call.sessionId, app)) };
+        }
+        if (record && (this.hasIssued(call.sessionId, app.id) || existing !== void 0)) {
+          this.invalidateApp(app.id, () => revokedError(record.name), { sessionId: call.sessionId });
+        }
+        if (record?.always && persistent) {
+          const updated = cloneDoc(doc);
+          const target = updated.apps[app.id];
+          refreshRecordDisplay(target, app);
+          const revision = (target.sessions[call.sessionId]?.revision ?? 0) + 1;
+          target.sessions[call.sessionId] = { revision, decidedAt: now };
+          pruneSessions(target, now);
+          await this.saveDoc(updated, persistent);
+          return {
+            kind: "lease",
+            lease: this.rememberLease(leaseFrom(target, target.sessions[call.sessionId], call.sessionId, app))
+          };
+        }
+        return { kind: "ask", persistent };
+      });
+      if (pre.kind === "lease") return pre.lease;
+      const remember = pre.persistent && app.weak !== true;
+      if (call.signal.aborted) {
+        throw new CuaHelperError("APP_ACCESS_CANCELLED", "Application approval was cancelled.");
+      }
+      let result;
+      try {
+        result = await call.approve(buildApprovalRequest(app, purpose, remember));
+      } catch (error) {
+        throw new CuaHelperError(
+          "APP_APPROVAL_UNAVAILABLE",
+          `Application approval is unavailable: ${messageOf(error)}`
+        );
+      }
+      if (result.outcome === "unavailable") {
+        throw new CuaHelperError("APP_APPROVAL_UNAVAILABLE", `Application approval is unavailable: ${result.reason}`);
+      }
+      if (result.outcome === "cancelled") {
+        throw new CuaHelperError(
+          "APP_ACCESS_CANCELLED",
+          `Approval for "${app.name}" was cancelled. Do not retry without the user's request.`
+        );
+      }
+      if (result.remember === true && !remember) {
+        throw new CuaHelperError(
+          "APP_ACCESS_CANCELLED",
+          `Approval for "${app.name}" was cancelled. Do not retry without the user's request.`
+        );
+      }
+      return this.withLock("doc", async () => {
+        const fresh = await this.readDoc();
+        const freshRecord = fresh.doc.apps[app.id];
+        if (freshRecord?.alwaysDeny) {
+          this.invalidateApp(app.id, () => deniedAlwaysError(freshRecord.name));
+          throw deniedAlwaysError(freshRecord.name);
+        }
+        const now = this.now();
+        if (result.outcome === "denied") {
+          const scopeAlways2 = result.remember === true && remember && fresh.persistent;
+          const updated2 = cloneDoc(fresh.doc);
+          if (scopeAlways2) {
+            const target2 = updated2.apps[app.id] ?? createRecord(app);
+            refreshRecordDisplay(target2, app);
+            target2.always = false;
+            target2.alwaysDeny = true;
+            target2.sessions = {};
+            target2.revoked += 1;
+            updated2.apps[app.id] = target2;
+            this.audit(updated2, "deny-always", target2, call.sessionId);
+            await this.saveDoc(updated2, fresh.persistent);
+            this.invalidateApp(app.id, () => deniedAlwaysError(app.name));
+            throw deniedAlwaysError(app.name);
+          }
+          this.audit(updated2, "deny", app, call.sessionId);
+          await this.saveDoc(updated2, fresh.persistent);
+          throw deniedError(app.name);
+        }
+        const scopeAlways = result.remember === true && remember && fresh.persistent;
+        const updated = cloneDoc(fresh.doc);
+        const target = updated.apps[app.id] ?? createRecord(app);
+        refreshRecordDisplay(target, app);
+        if (scopeAlways) target.always = true;
+        const revision = (target.sessions[call.sessionId]?.revision ?? 0) + 1;
+        target.sessions[call.sessionId] = { revision, decidedAt: now };
+        pruneSessions(target, now);
+        updated.apps[app.id] = target;
+        this.audit(updated, scopeAlways ? "allow-always" : "allow-session", target, call.sessionId);
+        await this.saveDoc(updated, fresh.persistent);
+        return this.rememberLease(leaseFrom(target, target.sessions[call.sessionId], call.sessionId, app));
+      });
+    });
+  }
+  hasIssued(sessionId, appId) {
+    return this.issued.get(appId)?.has(sessionId) === true;
+  }
+  rememberLease(lease) {
+    let sessions = this.issued.get(lease.appId);
+    if (!sessions) {
+      sessions = /* @__PURE__ */ new Set();
+      this.issued.set(lease.appId, sessions);
+    }
+    sessions.add(lease.sessionId);
+    return lease;
+  }
+  /**
+   * Run one dispatch under a lease: checks fresh state before and after the
+   * helper call, and cancels the call when the lease is revoked meanwhile.
+   */
+  async runLease(lease, signal, dispatch) {
+    const controller = new AbortController();
+    const operation = { appId: lease.appId, sessionId: lease.sessionId, controller };
+    let operations = this.active.get(lease.appId);
+    if (!operations) {
+      operations = /* @__PURE__ */ new Set();
+      this.active.set(lease.appId, operations);
+    }
+    operations.add(operation);
+    const lifetime = AbortSignal.any([signal, controller.signal]);
+    try {
+      await this.assertPermitted(lease);
+      if (controller.signal.aborted) throw abortReason(controller.signal.reason);
+      const result = await dispatch(lifetime);
+      if (controller.signal.aborted) throw abortReason(controller.signal.reason);
+      await this.assertPermitted(lease);
+      return result;
+    } catch (error) {
+      if (controller.signal.aborted) throw abortReason(controller.signal.reason);
+      throw error;
+    } finally {
+      operations.delete(operation);
+      if (operations.size === 0) this.active.delete(lease.appId);
+    }
+  }
+  /** Saved always-allow / always-deny applications and recent decisions. */
+  async state() {
+    return this.withLock("doc", async () => {
+      const { doc, persistent } = await this.readDoc();
+      const allowedApps = [];
+      const blockedApps = [];
+      for (const record of Object.values(doc.apps)) {
+        if (record.alwaysDeny) blockedApps.push(grantView(record));
+        else if (record.always) allowedApps.push(grantView(record));
+      }
+      return { allowedApps, blockedApps, persistent, audit: doc.audit.map((entry) => ({ ...entry })) };
+    });
+  }
+  /** Applications with a live session grant in this session. */
+  async sessionState(sessionId) {
+    return this.withLock("doc", async () => {
+      const { doc } = await this.readDoc();
+      const now = this.now();
+      const apps = [];
+      for (const record of Object.values(doc.apps)) {
+        if (!isSessionActive(record.sessions[sessionId], now)) continue;
+        apps.push({ ...grantView(record), always: record.always, alwaysDeny: record.alwaysDeny });
+      }
+      return apps;
+    });
+  }
+  /** Remove a saved always-allow decision without interrupting active sessions. */
+  async revokeAlways(appId) {
+    return this.withLock("doc", async () => {
+      const { doc, persistent } = await this.readDoc();
+      const record = doc.apps[appId];
+      if (!record?.always) return false;
+      const updated = cloneDoc(doc);
+      const target = updated.apps[appId];
+      target.always = false;
+      this.audit(updated, "revoke-always", target);
+      await this.saveDoc(updated, persistent);
+      return true;
+    });
+  }
+  /** Clear a persistent denial so future requests prompt again (no grant). */
+  async clearDenial(appId) {
+    return this.withLock("doc", async () => {
+      const { doc, persistent } = await this.readDoc();
+      const record = doc.apps[appId];
+      if (!record?.alwaysDeny) return false;
+      const updated = cloneDoc(doc);
+      const target = updated.apps[appId];
+      target.alwaysDeny = false;
+      this.audit(updated, "clear-denied", target);
+      await this.saveDoc(updated, persistent);
+      return true;
+    });
+  }
+  /** Revoke one application's grant for one session and abort its active work. */
+  async revokeSession(sessionId, appId) {
+    return this.withLock("doc", async () => {
+      const { doc, persistent } = await this.readDoc();
+      const record = doc.apps[appId];
+      if (!record?.sessions[sessionId]) return false;
+      const updated = cloneDoc(doc);
+      delete updated.apps[appId].sessions[sessionId];
+      this.audit(updated, "revoke-session", record, sessionId);
+      await this.saveDoc(updated, persistent);
+      this.invalidateApp(appId, () => revokedError(record.name), { sessionId });
+      return true;
+    });
+  }
+  async assertPermitted(lease) {
+    const { doc } = await this.readDoc();
+    const record = doc.apps[lease.appId];
+    const session = record?.sessions[lease.sessionId];
+    const permitted = record !== void 0 && !record.alwaysDeny && record.revoked === lease.revoked && isSessionActive(session, this.now()) && session.revision === lease.sessionRevision;
+    if (!permitted) {
+      if (record?.alwaysDeny) {
+        this.invalidateApp(lease.appId, () => deniedAlwaysError(record.name));
+        throw deniedAlwaysError(record.name);
+      }
+      this.invalidateApp(lease.appId, () => revokedError(lease.appName), { sessionId: lease.sessionId });
+      throw revokedError(lease.appName);
+    }
+  }
+  invalidateApp(appId, reason, opts = {}) {
+    const issued = this.issued.get(appId);
+    if (issued) {
+      if (opts.sessionId !== void 0) issued.delete(opts.sessionId);
+      else this.issued.delete(appId);
+      if (issued.size === 0) this.issued.delete(appId);
+    }
+    const operations = this.active.get(appId);
+    if (operations) {
+      for (const operation of [...operations]) {
+        if (opts.sessionId !== void 0 && operation.sessionId !== opts.sessionId) continue;
+        operation.controller.abort(reason(operation));
+      }
+    }
+    for (const listener of [...this.revokeListeners]) {
+      listener({ appId, ...opts.sessionId !== void 0 ? { sessionId: opts.sessionId } : {} });
+    }
+  }
+  audit(doc, action, app, sessionId) {
+    pushAudit(doc, {
+      ts: this.now(),
+      action,
+      appId: app.id,
+      appName: app.name,
+      ...app.executablePath ? { executablePath: app.executablePath } : {},
+      ...sessionId !== void 0 ? { sessionId } : {}
+    });
+  }
+  async readDoc() {
+    if (this.storageBroken || !this.opts.storage) return { doc: this.memoryDoc, persistent: false };
+    const epoch = this.docEpoch;
+    try {
+      const result = await this.opts.storage.get("global", PERMISSIONS_STORAGE_KEY);
+      if (this.storageBroken || this.inFlightWrites > 0 || this.docEpoch !== epoch) {
+        return { doc: this.memoryDoc, persistent: !this.storageBroken };
+      }
+      this.memoryDoc = "found" in result ? emptyDoc() : parseDoc(result.value);
+      return { doc: this.memoryDoc, persistent: true };
+    } catch (error) {
+      if (this.inFlightWrites === 0) this.degradeStorage();
+      this.opts.log?.warn?.(`computer-use permission store read failed: ${messageOf(error)}`);
+      return { doc: this.memoryDoc, persistent: false };
+    }
+  }
+  async saveDoc(doc, persistent) {
+    this.docEpoch += 1;
+    this.memoryDoc = doc;
+    if (!persistent || !this.opts.storage) return false;
+    this.inFlightWrites += 1;
+    try {
+      const result = await this.opts.storage.set("global", PERMISSIONS_STORAGE_KEY, doc);
+      if (!result.ok) {
+        this.degradeStorage();
+        this.opts.log?.warn?.(`computer-use permission store write failed: ${result.error}`);
+        return false;
+      }
+      return true;
+    } catch (error) {
+      this.degradeStorage();
+      this.opts.log?.warn?.(`computer-use permission store write failed: ${messageOf(error)}`);
+      return false;
+    } finally {
+      this.inFlightWrites -= 1;
+      this.docEpoch += 1;
+    }
+  }
+  degradeStorage() {
+    this.storageBroken = true;
+    for (const record of Object.values(this.memoryDoc.apps)) {
+      record.always = false;
+      record.alwaysDeny = false;
+    }
+  }
+  async withLock(key, fn) {
+    const previous = this.locks.get(key) ?? Promise.resolve();
+    let release;
+    const current = new Promise((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => current);
+    this.locks.set(key, tail);
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.locks.get(key) === tail) this.locks.delete(key);
+    }
+  }
+};
+function abortReason(reason) {
+  if (reason instanceof Error) return reason;
+  return new CuaHelperError("APP_ACCESS_REVOKED", "Application access was revoked.");
+}
+
 // local-plugins/computer-use/src/computer-use-service.ts
 var MAX_SESSIONS = 100;
 var MAX_ACTIVITY = 50;
@@ -685,15 +1257,146 @@ function clampOption(value, min, max, fallback) {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
   return Math.min(max, Math.max(min, Math.trunc(value)));
 }
+function isAccessLost(error) {
+  return error instanceof CuaHelperError && (error.code === "APP_ACCESS_REVOKED" || error.code === "APP_ACCESS_DENIED");
+}
+function isFullyQualifiedWindowsPath(path) {
+  if (path.length >= 3 && /^[A-Za-z]:[\\/]/.test(path)) return true;
+  return path.length >= 2 && (path[0] === "\\" || path[0] === "/") && (path[1] === "\\" || path[1] === "/");
+}
+function requireInteger(value, field) {
+  if (!Number.isInteger(value)) throw new CuaHelperError("INVALID_ARGUMENT", `${field} must be an integer`);
+  if (value < -2147483648 || value > 2147483647) {
+    throw new CuaHelperError("INVALID_ARGUMENT", `${field} is out of range`);
+  }
+  return value;
+}
+var MOUSE_BUTTONS = /* @__PURE__ */ new Set(["left", "right", "middle"]);
+var CHORD_MODIFIERS = /* @__PURE__ */ new Set(["ctrl", "control", "shift", "alt", "win", "windows", "meta"]);
+var CHORD_NAMED_KEYS = /* @__PURE__ */ new Set([
+  "enter",
+  "return",
+  "tab",
+  "escape",
+  "esc",
+  "space",
+  "backspace",
+  "back",
+  "delete",
+  "del",
+  "insert",
+  "ins",
+  "home",
+  "end",
+  "pageup",
+  "prior",
+  "pagedown",
+  "next",
+  "left",
+  "arrowleft",
+  "up",
+  "arrowup",
+  "right",
+  "arrowright",
+  "down",
+  "arrowdown",
+  "capslock",
+  "numlock",
+  "scrolllock",
+  "scroll",
+  "printscreen",
+  "pause",
+  "apps",
+  "menu",
+  "plus",
+  "equal",
+  "comma",
+  "minus",
+  "period",
+  "slash",
+  "backtick",
+  "grave",
+  "bracketleft",
+  "openbracket",
+  "backslash",
+  "bracketright",
+  "closebracket",
+  "quote",
+  "semicolon"
+]);
+function validateMouseButton(button) {
+  if (button !== void 0 && !MOUSE_BUTTONS.has(button)) {
+    throw new CuaHelperError("INVALID_ARGUMENT", "button must be left, right or middle");
+  }
+}
+function validateModifiers(modifiers) {
+  if (!modifiers) return;
+  for (const modifier of modifiers) {
+    if (!CHORD_MODIFIERS.has(modifier)) {
+      throw new CuaHelperError("INVALID_ARGUMENT", `Unknown modifier: ${String(modifier)}`);
+    }
+  }
+}
+function validateKeyChord(chord) {
+  if (typeof chord !== "string" || chord.trim().length === 0) {
+    throw new CuaHelperError("INVALID_ARGUMENT", "chord is required");
+  }
+  const tokens = chord.split("+").map((part) => part.trim().toLowerCase()).filter((token) => token.length > 0);
+  let keyCount = 0;
+  for (const token of tokens) {
+    if (CHORD_MODIFIERS.has(token)) continue;
+    if (keyCount > 0) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "A key chord may contain only one non-modifier key");
+    }
+    if (!isKnownChordKey(token)) {
+      throw new CuaHelperError("UNSUPPORTED", `Unknown key name: ${token}; use typeText for arbitrary text`);
+    }
+    keyCount += 1;
+  }
+  if (keyCount === 0) {
+    throw new CuaHelperError("INVALID_ARGUMENT", "A key chord needs a non-modifier key");
+  }
+}
+function isKnownChordKey(token) {
+  if (CHORD_NAMED_KEYS.has(token)) return true;
+  if (token.length === 1) return true;
+  return /^f([1-9]|1\d|2[0-4])$/.test(token);
+}
 var ComputerUseService = class {
   client;
   problem;
+  exists;
+  isDirectory;
+  permissions;
   sessions = /* @__PURE__ */ new Map();
+  windowApps = /* @__PURE__ */ new Map();
+  iconCache = /* @__PURE__ */ new Map();
+  windowCachePid = null;
   desktopAvailable = null;
   desktopAvailableForPid = null;
   constructor(options) {
     const platform = options.platform ?? process.platform;
     const exists = options.exists ?? existsSync;
+    this.exists = exists;
+    this.isDirectory = options.isDirectory ?? ((path) => {
+      try {
+        return statSync(path).isDirectory();
+      } catch {
+        return false;
+      }
+    });
+    this.permissions = new AppPermissionService({
+      storage: options.storage,
+      now: options.now,
+      log: options.log
+    });
+    this.permissions.onRevoked((event) => {
+      for (const [sessionId, state] of this.sessions) {
+        if (state.app?.id !== event.appId) continue;
+        if (event.sessionId !== void 0 && event.sessionId !== sessionId) continue;
+        this.resetTarget(state);
+      }
+    });
     if (platform !== "win32") {
       this.problem = "Computer Use requires Windows 10 version 2004 or later.";
       this.client = null;
@@ -720,34 +1423,41 @@ var ComputerUseService = class {
   async dispose() {
     const client = this.client;
     this.sessions.clear();
+    this.windowApps.clear();
+    this.iconCache.clear();
     if (client) await client.dispose().catch(() => void 0);
   }
   async listWindows(signal) {
-    return this.requireClient().call("listWindows", {}, { signal, retryOnExit: true });
+    const result = await this.requireClient().call("listWindows", {}, { signal, retryOnExit: true });
+    this.rememberWindows(result.windows);
+    return result;
   }
-  async observe(sessionId, signal, args) {
+  async observe(call, args) {
+    this.requireClient();
+    if (args.maxNodes !== void 0) requireInteger(args.maxNodes, "maxNodes");
+    if (args.maxDepth !== void 0) requireInteger(args.maxDepth, "maxDepth");
+    const state = this.state(call.sessionId);
+    const app = await this.resolveWindowIdentity(args.windowId, call.signal);
+    const lease = await this.authorizeWindowApp(call, args.windowId, app, "operate", state);
     const params = { windowId: args.windowId };
     if (args.maxNodes !== void 0) params.maxNodes = args.maxNodes;
     if (args.maxDepth !== void 0) params.maxDepth = args.maxDepth;
-    const result = await this.requireClient().call("observe", params, {
-      signal,
-      retryOnExit: true
-    });
-    const state = this.state(sessionId);
-    this.applyTarget(state, result.windowId, result.title);
+    const result = await this.dispatchForState(state, lease, call.signal, "observe", params, { retryOnExit: true });
+    this.applyTarget(state, result.windowId, result.title, lease.app);
     state.snapshotId = result.snapshotId;
     return result;
   }
-  async screenshot(sessionId, signal, args) {
-    const state = this.state(sessionId);
+  async screenshot(call, args) {
+    this.requireClient();
+    if (args.maxSide !== void 0) requireInteger(args.maxSide, "maxSide");
+    const state = this.state(call.sessionId);
     const windowId = args.windowId ?? this.requireActiveWindow(state);
+    const app = state.windowId === windowId && state.app ? state.app : await this.resolveWindowIdentity(windowId, call.signal);
+    const lease = await this.authorizeWindowApp(call, windowId, app, "operate", state);
     const params = { windowId, preview: true };
     if (args.maxSide !== void 0) params.maxSide = args.maxSide;
-    const result = await this.requireClient().call("screenshot", params, {
-      signal,
-      retryOnExit: true
-    });
-    if (state.windowId !== result.windowId) this.applyTarget(state, result.windowId, void 0);
+    const result = await this.dispatchForState(state, lease, call.signal, "screenshot", params, { retryOnExit: true });
+    if (state.windowId !== result.windowId) this.applyTarget(state, result.windowId, void 0, lease.app);
     state.captureId = result.captureId;
     state.preview = result.preview ? {
       mimeType: result.preview.mimeType,
@@ -758,39 +1468,73 @@ var ComputerUseService = class {
     } : null;
     return result;
   }
-  async activate(sessionId, signal, windowId) {
-    const state = this.state(sessionId);
+  async activate(call, windowId) {
+    this.requireClient();
+    const state = this.state(call.sessionId);
     const target = windowId ?? this.requireActiveWindow(state);
-    const result = await this.requireClient().call(
+    const app = state.windowId === target && state.app ? state.app : await this.resolveWindowIdentity(target, call.signal);
+    const lease = await this.authorizeWindowApp(call, target, app, "operate", state);
+    const result = await this.dispatchForState(
+      state,
+      lease,
+      call.signal,
       "activateWindow",
-      { windowId: target },
-      { signal }
+      { windowId: target }
     );
-    if (state.windowId !== target) this.applyTarget(state, target, void 0);
+    if (state.windowId !== target) this.applyTarget(state, target, void 0, lease.app);
     return result;
   }
-  async launch(signal, args) {
+  async launch(call, args) {
+    this.requireClient();
+    this.validateLaunchPath(args.path);
+    if (args.args !== void 0) {
+      if (!Array.isArray(args.args) || args.args.some((arg) => typeof arg !== "string")) {
+        throw new CuaHelperError("INVALID_ARGUMENT", "args must be an array of strings");
+      }
+      if (args.args.length > 64) {
+        throw new CuaHelperError("INVALID_ARGUMENT", "too many launch arguments");
+      }
+    }
+    if (args.cwd !== void 0) {
+      if (!isFullyQualifiedWindowsPath(args.cwd)) {
+        throw new CuaHelperError("INVALID_ARGUMENT", "cwd must be a fully qualified path");
+      }
+      if (!this.isDirectory(args.cwd)) {
+        throw new CuaHelperError("INVALID_ARGUMENT", "cwd does not exist");
+      }
+    }
+    const app = appIdentityFromPath(args.path);
+    const lease = await this.authorizeApp(call, app, "launch");
     const params = { path: args.path };
     if (args.args && args.args.length > 0) params.args = args.args;
     if (args.cwd !== void 0) params.cwd = args.cwd;
-    return this.requireClient().call("launchApp", params, { signal });
+    return this.callHelper(lease, call.signal, "launchApp", params);
   }
-  async click(sessionId, signal, args) {
-    const client = this.requireClient();
-    const state = this.state(sessionId);
-    const windowId = this.requireActiveWindow(state);
+  async click(call, args) {
+    this.requireClient();
+    const state = this.state(call.sessionId);
+    const { windowId, app } = this.requireActiveTarget(state);
     const target = this.targetFrom(state, args.elementId, args.x, args.y);
     if (!target) throw new CuaHelperError("INVALID_ARGUMENT", "Provide element_id or x and y for the click point.");
+    validateMouseButton(args.button);
+    validateModifiers(args.modifiers);
+    if (args.count !== void 0) {
+      requireInteger(args.count, "count");
+      if (args.count < 1 || args.count > 3) {
+        throw new CuaHelperError("INVALID_ARGUMENT", "count must be between 1 and 3");
+      }
+    }
     const params = { windowId, target };
     if (args.button !== void 0) params.button = args.button;
     if (args.count !== void 0) params.count = args.count;
     if (args.modifiers && args.modifiers.length > 0) params.modifiers = args.modifiers;
-    return client.call("click", params, { signal });
+    const lease = await this.authorizeActive(call, app, state);
+    return this.dispatchForState(state, lease, call.signal, "click", params);
   }
-  async drag(sessionId, signal, args) {
-    const client = this.requireClient();
-    const state = this.state(sessionId);
-    const windowId = this.requireActiveWindow(state);
+  async drag(call, args) {
+    this.requireClient();
+    const state = this.state(call.sessionId);
+    const { windowId, app } = this.requireActiveTarget(state);
     const from = this.targetFrom(state, args.fromElementId, args.fromX, args.fromY);
     const to = this.targetFrom(state, args.toElementId, args.toX, args.toY);
     if (!from || !to) {
@@ -799,60 +1543,122 @@ var ComputerUseService = class {
         "Provide from_element_id or from_x/from_y, and to_element_id or to_x/to_y."
       );
     }
+    validateMouseButton(args.button);
+    if (args.durationMs !== void 0) requireInteger(args.durationMs, "durationMs");
     const params = { windowId, from, to };
     if (args.button !== void 0) params.button = args.button;
     if (args.durationMs !== void 0) params.durationMs = args.durationMs;
-    return client.call("drag", params, { signal });
+    const lease = await this.authorizeActive(call, app, state);
+    return this.dispatchForState(state, lease, call.signal, "drag", params);
   }
-  async scroll(sessionId, signal, args) {
-    const client = this.requireClient();
-    const state = this.state(sessionId);
-    const windowId = this.requireActiveWindow(state);
+  async scroll(call, args) {
+    this.requireClient();
+    const state = this.state(call.sessionId);
+    const { windowId, app } = this.requireActiveTarget(state);
     const hasAt = args.atElementId !== void 0 || args.atX !== void 0 || args.atY !== void 0;
     let at;
     if (hasAt) {
       at = this.targetFrom(state, args.atElementId, args.atX, args.atY);
       if (!at) throw new CuaHelperError("INVALID_ARGUMENT", "Provide at_element_id or at_x and at_y for the scroll point.");
     }
+    if (args.dx !== void 0) requireInteger(args.dx, "dx");
+    if (args.dy !== void 0) requireInteger(args.dy, "dy");
+    const dx = args.dx ?? 0;
+    const dy = args.dy ?? 0;
+    if (dx < -50 || dx > 50 || dy < -50 || dy > 50) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "dx and dy are limited to 50 notches per call");
+    }
+    if (dx === 0 && dy === 0) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "dx or dy must be non-zero");
+    }
     const params = { windowId };
     if (args.dx !== void 0) params.dx = args.dx;
     if (args.dy !== void 0) params.dy = args.dy;
     if (at) params.at = at;
-    return client.call("scroll", params, { signal });
+    const lease = await this.authorizeActive(call, app, state);
+    return this.dispatchForState(state, lease, call.signal, "scroll", params);
   }
-  async typeText(sessionId, signal, text) {
-    const client = this.requireClient();
-    const state = this.state(sessionId);
-    const windowId = this.requireActiveWindow(state);
-    return client.call("typeText", { windowId, text }, { signal });
+  async typeText(call, text) {
+    this.requireClient();
+    if (typeof text !== "string" || text.length === 0) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "text must not be empty");
+    }
+    if (text.length > 8e3) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "text exceeds 8000 characters; split it into smaller calls");
+    }
+    const state = this.state(call.sessionId);
+    const { windowId, app } = this.requireActiveTarget(state);
+    const lease = await this.authorizeActive(call, app, state);
+    return this.dispatchForState(state, lease, call.signal, "typeText", { windowId, text });
   }
-  async pressKey(sessionId, signal, chord) {
-    const client = this.requireClient();
-    const state = this.state(sessionId);
-    const windowId = this.requireActiveWindow(state);
-    return client.call("pressKey", { windowId, chord }, { signal });
+  async pressKey(call, chord) {
+    this.requireClient();
+    validateKeyChord(chord);
+    const state = this.state(call.sessionId);
+    const { windowId, app } = this.requireActiveTarget(state);
+    const lease = await this.authorizeActive(call, app, state);
+    return this.dispatchForState(state, lease, call.signal, "pressKey", { windowId, chord });
   }
-  async invoke(sessionId, signal, elementId) {
-    const client = this.requireClient();
-    const state = this.state(sessionId);
-    const windowId = this.requireActiveWindow(state);
+  async invoke(call, elementId) {
+    this.requireClient();
+    if (typeof elementId !== "string" || elementId.length === 0) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "elementId is required");
+    }
+    const state = this.state(call.sessionId);
+    const { windowId, app } = this.requireActiveTarget(state);
     const snapshotId = this.requireSnapshot(state);
-    return client.call(
+    const lease = await this.authorizeActive(call, app, state);
+    return this.dispatchForState(
+      state,
+      lease,
+      call.signal,
       "invokeElement",
-      { windowId, snapshotId, elementId },
-      { signal }
+      { windowId, snapshotId, elementId }
     );
   }
-  async setValue(sessionId, signal, elementId, value) {
-    const client = this.requireClient();
-    const state = this.state(sessionId);
-    const windowId = this.requireActiveWindow(state);
+  async setValue(call, elementId, value) {
+    this.requireClient();
+    if (typeof elementId !== "string" || elementId.length === 0) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "elementId is required");
+    }
+    if (typeof value === "string") {
+      if (value.length > 1e4) {
+        throw new CuaHelperError("INVALID_ARGUMENT", "value exceeds 10000 characters");
+      }
+    } else if (typeof value === "number") {
+      if (!Number.isFinite(value)) throw new CuaHelperError("INVALID_ARGUMENT", "value must be a finite number");
+    } else {
+      throw new CuaHelperError("INVALID_ARGUMENT", "value must be a string or number");
+    }
+    const state = this.state(call.sessionId);
+    const { windowId, app } = this.requireActiveTarget(state);
     const snapshotId = this.requireSnapshot(state);
-    return client.call(
+    const lease = await this.authorizeActive(call, app, state);
+    return this.dispatchForState(
+      state,
+      lease,
+      call.signal,
       "setValue",
-      { windowId, snapshotId, elementId, value },
-      { signal }
+      { windowId, snapshotId, elementId, value }
     );
+  }
+  permissionState() {
+    return this.permissions.state();
+  }
+  sessionApps(sessionId) {
+    return this.permissions.sessionState(sessionId);
+  }
+  revokeAlways(appId) {
+    return this.permissions.revokeAlways(appId);
+  }
+  clearDenied(appId) {
+    return this.permissions.clearDenial(appId);
+  }
+  revokeSession(sessionId, appId) {
+    return this.permissions.revokeSession(sessionId, appId);
+  }
+  activeAppName(sessionId) {
+    return this.state(sessionId).app?.name ?? null;
   }
   recordActivity(sessionId, entry) {
     const state = this.state(sessionId);
@@ -878,6 +1684,8 @@ var ComputerUseService = class {
         interactiveDesktop,
         maxImageSide: info.limits.maxImageSide
       } : null,
+      appId: state.app?.id ?? null,
+      appName: state.app?.name ?? null,
       windowId: state.windowId,
       windowTitle: state.windowTitle,
       snapshotId: state.snapshotId,
@@ -893,6 +1701,7 @@ var ComputerUseService = class {
     return this.client;
   }
   state(sessionId) {
+    this.syncWindowCachePid();
     let state = this.sessions.get(sessionId);
     if (!state) {
       if (this.sessions.size >= MAX_SESSIONS) {
@@ -902,6 +1711,7 @@ var ComputerUseService = class {
       state = {
         windowId: null,
         windowTitle: null,
+        app: null,
         snapshotId: null,
         captureId: null,
         preview: null,
@@ -914,15 +1724,124 @@ var ComputerUseService = class {
     this.sessions.set(sessionId, state);
     return state;
   }
-  applyTarget(state, windowId, title) {
+  applyTarget(state, windowId, title, app) {
     if (state.windowId !== windowId) {
       state.windowId = windowId;
       state.windowTitle = title ?? null;
+      state.app = app ?? null;
       state.snapshotId = null;
       state.captureId = null;
       state.preview = null;
-    } else if (title !== void 0) {
-      state.windowTitle = title;
+    } else {
+      if (title !== void 0) state.windowTitle = title;
+      if (app) state.app = app;
+    }
+  }
+  resetTarget(state) {
+    state.windowId = null;
+    state.windowTitle = null;
+    state.app = null;
+    state.snapshotId = null;
+    state.captureId = null;
+    state.preview = null;
+  }
+  rememberWindows(windows) {
+    this.syncWindowCachePid();
+    for (const window of windows) {
+      this.windowApps.set(window.windowId, appIdentityFromProcess(window));
+    }
+  }
+  syncWindowCachePid() {
+    const pid = this.client?.info?.pid ?? null;
+    if (pid !== this.windowCachePid) {
+      this.windowApps.clear();
+      this.windowCachePid = pid;
+      for (const state of this.sessions.values()) this.resetTarget(state);
+    }
+  }
+  async resolveWindowIdentity(windowId, signal) {
+    const identityUnavailable = () => new CuaHelperError("APP_IDENTITY_UNAVAILABLE", "The window has no readable application identity; it cannot be authorized.");
+    this.syncWindowCachePid();
+    const cached = this.windowApps.get(windowId);
+    if (cached === null) throw identityUnavailable();
+    if (cached !== void 0) return cached;
+    await this.listWindows(signal);
+    const refreshed = this.windowApps.get(windowId);
+    if (refreshed === null) throw identityUnavailable();
+    if (refreshed !== void 0) return refreshed;
+    throw new CuaHelperError("WINDOW_NOT_FOUND", "The window is not known to this helper; list windows again.");
+  }
+  async withIcon(app, signal) {
+    if (!app.executablePath || app.icon !== void 0) return app;
+    let icon = this.iconCache.get(app.executablePath);
+    if (icon === void 0) {
+      try {
+        const result = await this.requireClient().call(
+          "appIcon",
+          { path: app.executablePath },
+          { signal }
+        );
+        icon = typeof result.icon === "string" && result.icon.startsWith("data:image/") ? result.icon : null;
+      } catch (error) {
+        if (signal.aborted) throw error;
+        icon = null;
+      }
+      this.iconCache.set(app.executablePath, icon);
+    }
+    return icon ? { ...app, icon } : app;
+  }
+  async authorizeApp(call, app, purpose) {
+    const subject = await this.withIcon(app, call.signal);
+    return this.permissions.ensureAccess(call, subject, purpose);
+  }
+  async authorizeWindowApp(call, windowId, app, purpose, state) {
+    try {
+      return await this.authorizeApp(call, app, purpose);
+    } catch (error) {
+      if (state.windowId === windowId && isAccessLost(error)) this.resetTarget(state);
+      throw error;
+    }
+  }
+  async authorizeActive(call, app, state) {
+    try {
+      return await this.authorizeApp(call, app, "operate");
+    } catch (error) {
+      if (isAccessLost(error)) this.resetTarget(state);
+      throw error;
+    }
+  }
+  callHelper(lease, signal, method, params, options = {}) {
+    const client = this.requireClient();
+    return this.permissions.runLease(
+      lease,
+      signal,
+      (leaseSignal) => client.call(method, params, {
+        signal: leaseSignal,
+        ...options.retryOnExit ? { retryOnExit: true } : {}
+      })
+    );
+  }
+  /** A window operation whose lease lost access resets the cached target so
+   *  stale snapshots/captures cannot be reused after a revocation. */
+  async dispatchForState(state, lease, signal, method, params, options = {}) {
+    try {
+      return await this.callHelper(lease, signal, method, params, options);
+    } catch (error) {
+      if (isAccessLost(error) && state.app?.id === lease.appId) {
+        this.resetTarget(state);
+      }
+      throw error;
+    }
+  }
+  validateLaunchPath(path) {
+    if (typeof path !== "string" || !isFullyQualifiedWindowsPath(path)) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "path must be a fully qualified executable path");
+    }
+    if (!path.toLowerCase().endsWith(".exe")) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "only absolute .exe paths are supported");
+    }
+    if (!this.exists(path)) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "path does not exist");
     }
   }
   requireActiveWindow(state) {
@@ -933,6 +1852,15 @@ var ComputerUseService = class {
       );
     }
     return state.windowId;
+  }
+  requireActiveTarget(state) {
+    if (!state.windowId || !state.app) {
+      throw new CuaHelperError(
+        "NO_ACTIVE_WINDOW",
+        "No active window. Call cua_list_windows, then cua_observe or cua_screenshot on a window first."
+      );
+    }
+    return { windowId: state.windowId, app: state.app };
   }
   requireSnapshot(state) {
     if (!state.snapshotId) {
@@ -990,6 +1918,7 @@ function createComputerUseRpc(service) {
 
 // local-plugins/computer-use/src/tools.ts
 var SUMMARY_MAX = 200;
+var APPROVAL_NOTE = "First use of an application requires the user's approval in a dialog; if a call fails with APP_ACCESS_DENIED, stop and do not bypass the decision.";
 function summarize(value) {
   return value.length > SUMMARY_MAX ? `${value.slice(0, SUMMARY_MAX)}\u2026` : value;
 }
@@ -997,6 +1926,13 @@ function formatError(error) {
   if (error instanceof CuaHelperError) return `${error.code}: ${error.message}`;
   if (error instanceof Error) return error.message || "Unexpected error";
   return String(error);
+}
+function callFor(ctx) {
+  return {
+    sessionId: ctx.sessionId,
+    signal: ctx.signal,
+    approve: (request) => ctx.dialogs.approve(request)
+  };
 }
 function formatWindows(result) {
   if (result.windows.length === 0) {
@@ -1067,31 +2003,31 @@ function buildComputerUseTools(z, defineTool, service) {
   const readOnly = { readOnlyHint: true };
   async function run(ctx, tool, argsSummary, body) {
     const started = Date.now();
-    try {
-      const { result, summary } = await body();
-      if (tool !== "cua_list_windows") service.noteDesktopAvailability(true);
+    const call = callFor(ctx);
+    const appBefore = service.activeAppName(ctx.sessionId);
+    const record = (ok, resultSummary) => {
+      const appName = service.activeAppName(ctx.sessionId) ?? appBefore;
       service.recordActivity(ctx.sessionId, {
         tool,
         argsSummary: summarize(argsSummary),
         durationMs: Date.now() - started,
-        ok: true,
-        resultSummary: summarize(summary),
-        ts: Date.now()
+        ok,
+        resultSummary: summarize(resultSummary),
+        ts: Date.now(),
+        ...appName ? { appName } : {}
       });
+    };
+    try {
+      const { result, summary } = await body(call);
+      if (tool !== "cua_list_windows") service.noteDesktopAvailability(true);
+      record(true, summary);
       return result;
     } catch (error) {
       if (error instanceof CuaHelperError && error.code === "NO_INTERACTIVE_DESKTOP") {
         service.noteDesktopAvailability(false);
       }
       const message = formatError(error);
-      service.recordActivity(ctx.sessionId, {
-        tool,
-        argsSummary: summarize(argsSummary),
-        durationMs: Date.now() - started,
-        ok: false,
-        resultSummary: summarize(message),
-        ts: Date.now()
-      });
+      record(false, message);
       return { isError: true, content: [{ type: "text", text: message }] };
     }
   }
@@ -1101,7 +2037,7 @@ function buildComputerUseTools(z, defineTool, service) {
   return [
     defineTool({
       name: "cua_list_windows",
-      description: "List visible top-level desktop windows with ids, titles, apps, bounds, and focus/elevation flags.",
+      description: "List visible top-level desktop windows with ids, titles, apps, bounds, and focus/elevation flags. Listing is metadata only and does not grant access to operate a window.",
       input: {},
       annotations: readOnly,
       handler: async (_args, ctx) => run(ctx, "cua_list_windows", "list", async () => {
@@ -1111,7 +2047,7 @@ function buildComputerUseTools(z, defineTool, service) {
     }),
     defineTool({
       name: "cua_observe",
-      description: "Read UI Automation elements of a window and make it the active window. Element ids come from the latest observation.",
+      description: `Read UI Automation elements of a window and make it the active window. Element ids come from the latest observation. ${APPROVAL_NOTE}`,
       input: {
         window_id: windowIdParam,
         max_nodes: z.number().describe("Maximum elements to return (1-2000, default 500).").optional(),
@@ -1122,8 +2058,8 @@ function buildComputerUseTools(z, defineTool, service) {
         ctx,
         "cua_observe",
         `window=${args.window_id}${args.max_nodes !== void 0 ? ` max_nodes=${args.max_nodes}` : ""}${args.max_depth !== void 0 ? ` max_depth=${args.max_depth}` : ""}`,
-        async () => {
-          const observed = await service.observe(ctx.sessionId, ctx.signal, {
+        async (call) => {
+          const observed = await service.observe(call, {
             windowId: args.window_id,
             maxNodes: args.max_nodes,
             maxDepth: args.max_depth
@@ -1137,14 +2073,14 @@ function buildComputerUseTools(z, defineTool, service) {
     }),
     defineTool({
       name: "cua_screenshot",
-      description: "Capture the active window (or window_id) as an image and make it the active window. Coordinates for cua_click, cua_drag, and cua_scroll target this screenshot.",
+      description: `Capture the active window (or window_id) as an image and make it the active window. Coordinates for cua_click, cua_drag, and cua_scroll target this screenshot. ${APPROVAL_NOTE}`,
       input: {
         window_id: z.string().describe("Window id from cua_list_windows; defaults to the active window.").optional(),
         max_side: z.number().describe("Longest image side in pixels; clamped to the configured max side.").optional()
       },
       annotations: readOnly,
-      handler: async (args, ctx) => run(ctx, "cua_screenshot", `window=${args.window_id ?? "active"}${args.max_side !== void 0 ? ` max_side=${args.max_side}` : ""}`, async () => {
-        const shot = await service.screenshot(ctx.sessionId, ctx.signal, {
+      handler: async (args, ctx) => run(ctx, "cua_screenshot", `window=${args.window_id ?? "active"}${args.max_side !== void 0 ? ` max_side=${args.max_side}` : ""}`, async (call) => {
+        const shot = await service.screenshot(call, {
           windowId: args.window_id,
           maxSide: args.max_side
         });
@@ -1159,7 +2095,7 @@ function buildComputerUseTools(z, defineTool, service) {
     }),
     defineTool({
       name: "cua_click",
-      description: "Click in the active window with foreground pointer input, which brings the window to front and moves the pointer.",
+      description: `Click in the active window with foreground pointer input, which brings the window to front and moves the pointer. ${APPROVAL_NOTE}`,
       input: {
         element_id: z.string().describe("Element id from the latest cua_observe; mutually exclusive with x/y.").optional(),
         x: z.number().describe("Horizontal point in the latest screenshot pixel coordinates; requires y.").optional(),
@@ -1172,8 +2108,8 @@ function buildComputerUseTools(z, defineTool, service) {
         ctx,
         "cua_click",
         `target=${targetSummary(args.element_id, args.x, args.y)} button=${args.button ?? "left"} count=${args.count ?? 1}${args.modifiers?.length ? ` modifiers=${args.modifiers.join("+")}` : ""}`,
-        async () => {
-          await service.click(ctx.sessionId, ctx.signal, {
+        async (call) => {
+          await service.click(call, {
             elementId: args.element_id,
             x: args.x,
             y: args.y,
@@ -1188,7 +2124,7 @@ function buildComputerUseTools(z, defineTool, service) {
     }),
     defineTool({
       name: "cua_drag",
-      description: "Drag in the active window with foreground pointer input.",
+      description: `Drag in the active window with foreground pointer input. ${APPROVAL_NOTE}`,
       input: {
         from_element_id: z.string().describe("Element id from the latest cua_observe for the drag start.").optional(),
         from_x: z.number().describe("Start x in the latest screenshot pixel coordinates; requires from_y.").optional(),
@@ -1203,8 +2139,8 @@ function buildComputerUseTools(z, defineTool, service) {
         ctx,
         "cua_drag",
         `from=${targetSummary(args.from_element_id, args.from_x, args.from_y)} to=${targetSummary(args.to_element_id, args.to_x, args.to_y)} button=${args.button ?? "left"}`,
-        async () => {
-          await service.drag(ctx.sessionId, ctx.signal, {
+        async (call) => {
+          await service.drag(call, {
             fromElementId: args.from_element_id,
             fromX: args.from_x,
             fromY: args.from_y,
@@ -1230,7 +2166,7 @@ function buildComputerUseTools(z, defineTool, service) {
     }),
     defineTool({
       name: "cua_scroll",
-      description: "Scroll the active window with the mouse wheel at a point, element, or the window center.",
+      description: `Scroll the active window with the mouse wheel at a point, element, or the window center. ${APPROVAL_NOTE}`,
       input: {
         dx: z.number().describe("Horizontal notches (positive scrolls right, -50..50); at least one of dx or dy must be non-zero.").optional(),
         dy: z.number().describe("Vertical notches (positive scrolls down, -50..50); at least one of dx or dy must be non-zero.").optional(),
@@ -1242,8 +2178,8 @@ function buildComputerUseTools(z, defineTool, service) {
         ctx,
         "cua_scroll",
         `dx=${args.dx ?? 0} dy=${args.dy ?? 0}${args.at_element_id || args.at_x !== void 0 || args.at_y !== void 0 ? ` at=${targetSummary(args.at_element_id, args.at_x, args.at_y)}` : ""}`,
-        async () => {
-          const result = await service.scroll(ctx.sessionId, ctx.signal, {
+        async (call) => {
+          const result = await service.scroll(call, {
             dx: args.dx,
             dy: args.dy,
             atElementId: args.at_element_id,
@@ -1261,12 +2197,12 @@ function buildComputerUseTools(z, defineTool, service) {
     }),
     defineTool({
       name: "cua_type",
-      description: "Type Unicode text into the focused control of the active window. Click a field first; input bypasses IME composition.",
+      description: `Type Unicode text into the focused control of the active window. Click a field first; input bypasses IME composition. ${APPROVAL_NOTE}`,
       input: {
         text: z.string().describe("Text to type (1-8000 characters per call).")
       },
-      handler: async (args, ctx) => run(ctx, "cua_type", `text(${args.text.length} chars)`, async () => {
-        const result = await service.typeText(ctx.sessionId, ctx.signal, args.text);
+      handler: async (args, ctx) => run(ctx, "cua_type", `text(${args.text.length} chars)`, async (call) => {
+        const result = await service.typeText(call, args.text);
         return {
           result: { content: [{ type: "text", text: `Typed ${String(result.typed ?? args.text.length)} characters.` }] },
           summary: `${args.text.length} chars`
@@ -1275,21 +2211,21 @@ function buildComputerUseTools(z, defineTool, service) {
     }),
     defineTool({
       name: "cua_key",
-      description: "Press a key or key combination in the active window.",
+      description: `Press a key or key combination in the active window. ${APPROVAL_NOTE}`,
       input: {
         chord: z.string().describe('Chord such as "enter", "ctrl+a", "shift+tab", or "alt+f4".')
       },
-      handler: async (args, ctx) => run(ctx, "cua_key", `chord=${args.chord}`, async () => {
-        await service.pressKey(ctx.sessionId, ctx.signal, args.chord);
+      handler: async (args, ctx) => run(ctx, "cua_key", `chord=${args.chord}`, async (call) => {
+        await service.pressKey(call, args.chord);
         return { result: { content: [{ type: "text", text: `Pressed ${args.chord}.` }] }, summary: `pressed ${args.chord}` };
       })
     }),
     defineTool({
       name: "cua_invoke",
-      description: "Perform an element's default UI Automation action (invoke, toggle, select, or expand) in the active window.",
+      description: `Perform an element's default UI Automation action (invoke, toggle, select, or expand) in the active window. ${APPROVAL_NOTE}`,
       input: { element_id: elementIdParam },
-      handler: async (args, ctx) => run(ctx, "cua_invoke", `element=${args.element_id}`, async () => {
-        const result = await service.invoke(ctx.sessionId, ctx.signal, args.element_id);
+      handler: async (args, ctx) => run(ctx, "cua_invoke", `element=${args.element_id}`, async (call) => {
+        const result = await service.invoke(call, args.element_id);
         const performed = typeof result.performed === "string" ? result.performed : "action";
         return {
           result: { content: [{ type: "text", text: `Performed ${performed} on ${args.element_id}.` }] },
@@ -1299,13 +2235,13 @@ function buildComputerUseTools(z, defineTool, service) {
     }),
     defineTool({
       name: "cua_set_value",
-      description: "Set an element's value through UI Automation in the active window; only writable value controls are supported.",
+      description: `Set an element's value through UI Automation in the active window; only writable value controls are supported. ${APPROVAL_NOTE}`,
       input: {
         element_id: elementIdParam,
         value: z.union([z.string(), z.number()]).describe("Replacement value (string up to 10000 characters, or finite number).")
       },
-      handler: async (args, ctx) => run(ctx, "cua_set_value", `element=${args.element_id}`, async () => {
-        await service.setValue(ctx.sessionId, ctx.signal, args.element_id, args.value);
+      handler: async (args, ctx) => run(ctx, "cua_set_value", `element=${args.element_id}`, async (call) => {
+        await service.setValue(call, args.element_id, args.value);
         return {
           result: { content: [{ type: "text", text: `Set value on ${args.element_id}.` }] },
           summary: "value set"
@@ -1314,12 +2250,12 @@ function buildComputerUseTools(z, defineTool, service) {
     }),
     defineTool({
       name: "cua_activate",
-      description: "Bring a window to the foreground (restoring it if minimized) and make it the active window.",
+      description: `Bring a window to the foreground (restoring it if minimized) and make it the active window. ${APPROVAL_NOTE}`,
       input: {
         window_id: z.string().describe("Window id from cua_list_windows; defaults to the active window.").optional()
       },
-      handler: async (args, ctx) => run(ctx, "cua_activate", `window=${args.window_id ?? "active"}`, async () => {
-        await service.activate(ctx.sessionId, ctx.signal, args.window_id);
+      handler: async (args, ctx) => run(ctx, "cua_activate", `window=${args.window_id ?? "active"}`, async (call) => {
+        await service.activate(call, args.window_id);
         return {
           result: {
             content: [{ type: "text", text: `Activated window ${args.window_id ?? "active"}.` }]
@@ -1330,14 +2266,14 @@ function buildComputerUseTools(z, defineTool, service) {
     }),
     defineTool({
       name: "cua_launch",
-      description: "Launch an executable on the desktop and return its PID; use cua_list_windows to find its window.",
+      description: `Launch an executable on the desktop and return its PID; use cua_list_windows to find its window. ${APPROVAL_NOTE}`,
       input: {
         path: z.string().describe("Fully qualified path to an .exe file."),
         args: z.array(z.string()).describe("Command-line arguments (up to 64).").optional(),
         cwd: z.string().describe("Absolute working directory.").optional()
       },
-      handler: async (args, ctx) => run(ctx, "cua_launch", `path=${args.path}${args.args?.length ? ` args=${args.args.length}` : ""}`, async () => {
-        const result = await service.launch(ctx.signal, {
+      handler: async (args, ctx) => run(ctx, "cua_launch", `path=${args.path}${args.args?.length ? ` args=${args.args.length}` : ""}`, async (call) => {
+        const result = await service.launch(call, {
           path: args.path,
           args: args.args,
           cwd: args.cwd
@@ -1373,6 +2309,7 @@ var service_default = definePlugin({
       exists: existsSync2,
       maxImageSide: clampConfig(config[`${PLUGIN_ID}.maxImageSide`], 64, 8e3, 2e3),
       maxScreenshotBytes: clampConfig(config[`${PLUGIN_ID}.maxScreenshotBytes`], 64 * 1024, 5 * 1024 * 1024, 4718592),
+      storage: ctx.storage,
       log: ctx.log
     });
     ctx.effect(() => () => service.dispose(), "computer-use helper");

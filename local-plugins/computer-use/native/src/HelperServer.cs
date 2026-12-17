@@ -225,6 +225,7 @@ namespace Crw.Cua
             {
                 case "ping": return HandlePing(context);
                 case "listWindows": return WindowService.ListWindows(_windows, context);
+                case "appIcon": return AppIcons.Get(request.Params, context);
                 case "observe": return AccessibilityService.Observe(_windows, _snapshots, _limits, request.Params, context);
                 case "screenshot": return CaptureService.Screenshot(_windows, _captures, _limits, request.Params, context);
                 case "activateWindow": return InputService.ActivateWindow(_windows, request.Params, context);

@@ -3,6 +3,7 @@ import type {
   PluginToolContext,
   PluginToolDefinition,
 } from '@claude-react-web/plugin-api'
+import type { CuaCall } from './app-permissions.js'
 import { CuaHelperError } from './helper-client.js'
 import type {
   ComputerUseService,
@@ -88,6 +89,9 @@ interface LaunchToolArgs {
 
 const SUMMARY_MAX = 200
 
+const APPROVAL_NOTE =
+  'First use of an application requires the user\'s approval in a dialog; if a call fails with APP_ACCESS_DENIED, stop and do not bypass the decision.'
+
 function summarize(value: string): string {
   return value.length > SUMMARY_MAX ? `${value.slice(0, SUMMARY_MAX)}…` : value
 }
@@ -96,6 +100,14 @@ function formatError(error: unknown): string {
   if (error instanceof CuaHelperError) return `${error.code}: ${error.message}`
   if (error instanceof Error) return error.message || 'Unexpected error'
   return String(error)
+}
+
+function callFor(ctx: PluginToolContext): CuaCall {
+  return {
+    sessionId: ctx.sessionId,
+    signal: ctx.signal,
+    approve: (request) => ctx.dialogs.approve(request),
+  }
 }
 
 export function formatWindows(result: WindowsResult): string {
@@ -177,34 +189,34 @@ export function buildComputerUseTools(
     ctx: PluginToolContext,
     tool: string,
     argsSummary: string,
-    body: () => Promise<{ result: CallToolResult; summary: string }>,
+    body: (call: CuaCall) => Promise<{ result: CallToolResult; summary: string }>,
   ): Promise<CallToolResult> {
     const started = Date.now()
-    try {
-      const { result, summary } = await body()
-      if (tool !== 'cua_list_windows') service.noteDesktopAvailability(true)
+    const call = callFor(ctx)
+    const appBefore = service.activeAppName(ctx.sessionId)
+    const record = (ok: boolean, resultSummary: string): void => {
+      const appName = service.activeAppName(ctx.sessionId) ?? appBefore
       service.recordActivity(ctx.sessionId, {
         tool,
         argsSummary: summarize(argsSummary),
         durationMs: Date.now() - started,
-        ok: true,
-        resultSummary: summarize(summary),
+        ok,
+        resultSummary: summarize(resultSummary),
         ts: Date.now(),
+        ...(appName ? { appName } : {}),
       })
+    }
+    try {
+      const { result, summary } = await body(call)
+      if (tool !== 'cua_list_windows') service.noteDesktopAvailability(true)
+      record(true, summary)
       return result
     } catch (error) {
       if (error instanceof CuaHelperError && error.code === 'NO_INTERACTIVE_DESKTOP') {
         service.noteDesktopAvailability(false)
       }
       const message = formatError(error)
-      service.recordActivity(ctx.sessionId, {
-        tool,
-        argsSummary: summarize(argsSummary),
-        durationMs: Date.now() - started,
-        ok: false,
-        resultSummary: summarize(message),
-        ts: Date.now(),
-      })
+      record(false, message)
       return { isError: true, content: [{ type: 'text', text: message }] }
     }
   }
@@ -217,7 +229,7 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_list_windows',
       description:
-        'List visible top-level desktop windows with ids, titles, apps, bounds, and focus/elevation flags.',
+        'List visible top-level desktop windows with ids, titles, apps, bounds, and focus/elevation flags. Listing is metadata only and does not grant access to operate a window.',
       input: {},
       annotations: readOnly,
       handler: async (_args: ListWindowsArgs, ctx) =>
@@ -230,7 +242,7 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_observe',
       description:
-        'Read UI Automation elements of a window and make it the active window. Element ids come from the latest observation.',
+        `Read UI Automation elements of a window and make it the active window. Element ids come from the latest observation. ${APPROVAL_NOTE}`,
       input: {
         window_id: windowIdParam,
         max_nodes: z.number().describe('Maximum elements to return (1-2000, default 500).').optional(),
@@ -242,8 +254,8 @@ export function buildComputerUseTools(
           ctx,
           'cua_observe',
           `window=${args.window_id}${args.max_nodes !== undefined ? ` max_nodes=${args.max_nodes}` : ''}${args.max_depth !== undefined ? ` max_depth=${args.max_depth}` : ''}`,
-          async () => {
-            const observed = await service.observe(ctx.sessionId, ctx.signal, {
+          async (call) => {
+            const observed = await service.observe(call, {
               windowId: args.window_id,
               maxNodes: args.max_nodes,
               maxDepth: args.max_depth,
@@ -259,15 +271,15 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_screenshot',
       description:
-        'Capture the active window (or window_id) as an image and make it the active window. Coordinates for cua_click, cua_drag, and cua_scroll target this screenshot.',
+        `Capture the active window (or window_id) as an image and make it the active window. Coordinates for cua_click, cua_drag, and cua_scroll target this screenshot. ${APPROVAL_NOTE}`,
       input: {
         window_id: z.string().describe('Window id from cua_list_windows; defaults to the active window.').optional(),
         max_side: z.number().describe('Longest image side in pixels; clamped to the configured max side.').optional(),
       },
       annotations: readOnly,
       handler: async (args: ScreenshotToolArgs, ctx) =>
-        run(ctx, 'cua_screenshot', `window=${args.window_id ?? 'active'}${args.max_side !== undefined ? ` max_side=${args.max_side}` : ''}`, async () => {
-          const shot = await service.screenshot(ctx.sessionId, ctx.signal, {
+        run(ctx, 'cua_screenshot', `window=${args.window_id ?? 'active'}${args.max_side !== undefined ? ` max_side=${args.max_side}` : ''}`, async (call) => {
+          const shot = await service.screenshot(call, {
             windowId: args.window_id,
             maxSide: args.max_side,
           })
@@ -284,7 +296,7 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_click',
       description:
-        'Click in the active window with foreground pointer input, which brings the window to front and moves the pointer.',
+        `Click in the active window with foreground pointer input, which brings the window to front and moves the pointer. ${APPROVAL_NOTE}`,
       input: {
         element_id: z.string().describe('Element id from the latest cua_observe; mutually exclusive with x/y.').optional(),
         x: z.number().describe('Horizontal point in the latest screenshot pixel coordinates; requires y.').optional(),
@@ -298,8 +310,8 @@ export function buildComputerUseTools(
           ctx,
           'cua_click',
           `target=${targetSummary(args.element_id, args.x, args.y)} button=${args.button ?? 'left'} count=${args.count ?? 1}${args.modifiers?.length ? ` modifiers=${args.modifiers.join('+')}` : ''}`,
-          async () => {
-            await service.click(ctx.sessionId, ctx.signal, {
+          async (call) => {
+            await service.click(call, {
               elementId: args.element_id,
               x: args.x,
               y: args.y,
@@ -315,7 +327,7 @@ export function buildComputerUseTools(
 
     defineTool({
       name: 'cua_drag',
-      description: 'Drag in the active window with foreground pointer input.',
+      description: `Drag in the active window with foreground pointer input. ${APPROVAL_NOTE}`,
       input: {
         from_element_id: z.string().describe('Element id from the latest cua_observe for the drag start.').optional(),
         from_x: z.number().describe('Start x in the latest screenshot pixel coordinates; requires from_y.').optional(),
@@ -331,8 +343,8 @@ export function buildComputerUseTools(
           ctx,
           'cua_drag',
           `from=${targetSummary(args.from_element_id, args.from_x, args.from_y)} to=${targetSummary(args.to_element_id, args.to_x, args.to_y)} button=${args.button ?? 'left'}`,
-          async () => {
-            await service.drag(ctx.sessionId, ctx.signal, {
+          async (call) => {
+            await service.drag(call, {
               fromElementId: args.from_element_id,
               fromX: args.from_x,
               fromY: args.from_y,
@@ -359,7 +371,7 @@ export function buildComputerUseTools(
 
     defineTool({
       name: 'cua_scroll',
-      description: 'Scroll the active window with the mouse wheel at a point, element, or the window center.',
+      description: `Scroll the active window with the mouse wheel at a point, element, or the window center. ${APPROVAL_NOTE}`,
       input: {
         dx: z.number().describe('Horizontal notches (positive scrolls right, -50..50); at least one of dx or dy must be non-zero.').optional(),
         dy: z.number().describe('Vertical notches (positive scrolls down, -50..50); at least one of dx or dy must be non-zero.').optional(),
@@ -372,8 +384,8 @@ export function buildComputerUseTools(
           ctx,
           'cua_scroll',
           `dx=${args.dx ?? 0} dy=${args.dy ?? 0}${args.at_element_id || args.at_x !== undefined || args.at_y !== undefined ? ` at=${targetSummary(args.at_element_id, args.at_x, args.at_y)}` : ''}`,
-          async () => {
-            const result = await service.scroll(ctx.sessionId, ctx.signal, {
+          async (call) => {
+            const result = await service.scroll(call, {
               dx: args.dx,
               dy: args.dy,
               atElementId: args.at_element_id,
@@ -393,13 +405,13 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_type',
       description:
-        'Type Unicode text into the focused control of the active window. Click a field first; input bypasses IME composition.',
+        `Type Unicode text into the focused control of the active window. Click a field first; input bypasses IME composition. ${APPROVAL_NOTE}`,
       input: {
         text: z.string().describe('Text to type (1-8000 characters per call).'),
       },
       handler: async (args: TypeToolArgs, ctx) =>
-        run(ctx, 'cua_type', `text(${args.text.length} chars)`, async () => {
-          const result = await service.typeText(ctx.sessionId, ctx.signal, args.text)
+        run(ctx, 'cua_type', `text(${args.text.length} chars)`, async (call) => {
+          const result = await service.typeText(call, args.text)
           return {
             result: { content: [{ type: 'text', text: `Typed ${String(result.typed ?? args.text.length)} characters.` }] },
             summary: `${args.text.length} chars`,
@@ -409,13 +421,13 @@ export function buildComputerUseTools(
 
     defineTool({
       name: 'cua_key',
-      description: 'Press a key or key combination in the active window.',
+      description: `Press a key or key combination in the active window. ${APPROVAL_NOTE}`,
       input: {
         chord: z.string().describe('Chord such as "enter", "ctrl+a", "shift+tab", or "alt+f4".'),
       },
       handler: async (args: KeyToolArgs, ctx) =>
-        run(ctx, 'cua_key', `chord=${args.chord}`, async () => {
-          await service.pressKey(ctx.sessionId, ctx.signal, args.chord)
+        run(ctx, 'cua_key', `chord=${args.chord}`, async (call) => {
+          await service.pressKey(call, args.chord)
           return { result: { content: [{ type: 'text', text: `Pressed ${args.chord}.` }] }, summary: `pressed ${args.chord}` }
         }),
     }),
@@ -423,11 +435,11 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_invoke',
       description:
-        "Perform an element's default UI Automation action (invoke, toggle, select, or expand) in the active window.",
+        `Perform an element's default UI Automation action (invoke, toggle, select, or expand) in the active window. ${APPROVAL_NOTE}`,
       input: { element_id: elementIdParam },
       handler: async (args: InvokeToolArgs, ctx) =>
-        run(ctx, 'cua_invoke', `element=${args.element_id}`, async () => {
-          const result = await service.invoke(ctx.sessionId, ctx.signal, args.element_id)
+        run(ctx, 'cua_invoke', `element=${args.element_id}`, async (call) => {
+          const result = await service.invoke(call, args.element_id)
           const performed = typeof result.performed === 'string' ? result.performed : 'action'
           return {
             result: { content: [{ type: 'text', text: `Performed ${performed} on ${args.element_id}.` }] },
@@ -439,14 +451,14 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_set_value',
       description:
-        "Set an element's value through UI Automation in the active window; only writable value controls are supported.",
+        `Set an element's value through UI Automation in the active window; only writable value controls are supported. ${APPROVAL_NOTE}`,
       input: {
         element_id: elementIdParam,
         value: z.union([z.string(), z.number()]).describe('Replacement value (string up to 10000 characters, or finite number).'),
       },
       handler: async (args: SetValueToolArgs, ctx) =>
-        run(ctx, 'cua_set_value', `element=${args.element_id}`, async () => {
-          await service.setValue(ctx.sessionId, ctx.signal, args.element_id, args.value)
+        run(ctx, 'cua_set_value', `element=${args.element_id}`, async (call) => {
+          await service.setValue(call, args.element_id, args.value)
           return {
             result: { content: [{ type: 'text', text: `Set value on ${args.element_id}.` }] },
             summary: 'value set',
@@ -457,13 +469,13 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_activate',
       description:
-        'Bring a window to the foreground (restoring it if minimized) and make it the active window.',
+        `Bring a window to the foreground (restoring it if minimized) and make it the active window. ${APPROVAL_NOTE}`,
       input: {
         window_id: z.string().describe('Window id from cua_list_windows; defaults to the active window.').optional(),
       },
       handler: async (args: ActivateToolArgs, ctx) =>
-        run(ctx, 'cua_activate', `window=${args.window_id ?? 'active'}`, async () => {
-          await service.activate(ctx.sessionId, ctx.signal, args.window_id)
+        run(ctx, 'cua_activate', `window=${args.window_id ?? 'active'}`, async (call) => {
+          await service.activate(call, args.window_id)
           return {
             result: {
               content: [{ type: 'text', text: `Activated window ${args.window_id ?? 'active'}.` }],
@@ -476,15 +488,15 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_launch',
       description:
-        'Launch an executable on the desktop and return its PID; use cua_list_windows to find its window.',
+        `Launch an executable on the desktop and return its PID; use cua_list_windows to find its window. ${APPROVAL_NOTE}`,
       input: {
         path: z.string().describe('Fully qualified path to an .exe file.'),
         args: z.array(z.string()).describe('Command-line arguments (up to 64).').optional(),
         cwd: z.string().describe('Absolute working directory.').optional(),
       },
       handler: async (args: LaunchToolArgs, ctx) =>
-        run(ctx, 'cua_launch', `path=${args.path}${args.args?.length ? ` args=${args.args.length}` : ''}`, async () => {
-          const result = await service.launch(ctx.signal, {
+        run(ctx, 'cua_launch', `path=${args.path}${args.args?.length ? ` args=${args.args.length}` : ''}`, async (call) => {
+          const result = await service.launch(call, {
             path: args.path,
             args: args.args,
             cwd: args.cwd,

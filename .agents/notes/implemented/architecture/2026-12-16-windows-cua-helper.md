@@ -6,19 +6,20 @@ Status: implemented
 
 The Computer Use plugin needs native Windows desktop primitives that the Node host cannot provide: UI Automation snapshots, window capture, foreground input injection, and integrity/foreground/session checks. Running that code inside the host process would put blocking COM/UIA calls and native crashes on the same event loop that serves every session, and would still need a native build step inside the npm package.
 
-The plugin service half therefore needs a separate, replaceable local helper with a narrow contract. The plugin keeps the model-facing tools, per-session state, and future app-authorization policy; the helper only executes deterministic desktop operations.
+The plugin service half therefore needs a separate, replaceable local helper with a narrow contract. The plugin keeps the model-facing tools, per-session state, and application-authorization policy ([computer-use application authorization](../feature/2026-12-17-computer-use-app-authorization.md)); the helper only executes deterministic desktop operations and reports window/process metadata plus an optional icon.
 
 ## Decision
 
 `local-plugins/computer-use/` ships a prebuilt Windows executable `dist/win-x64/CuaHelper.exe` (C# targeting .NET Framework 4.x, Windows 10 build 19041+, x64). It sits under `dist/` because the host artifact store copies only `crw-plugin.json`, `package.json`, `LICENSE*`/`README*`, `dist/**`, and `assets/**`. The service half spawns one helper per plugin activation on the first tool call with `process.execute`; a single helper serves all sessions because desktop input is serial regardless.
 
-The helper exposes framed JSON over stdio: a 4-byte little-endian length prefix followed by UTF-8 JSON, capped at 1 MiB per request and 16 MiB per response. Requests carry `{ id, method, params }`; responses carry `ok` plus `result` or `error { code, message }`; cancellation is a separate `{ kind: "cancel", id }` frame consumed by a reader thread while one MTA worker executes operations serially. The TypeScript client owns a FIFO queue, abort/timeout grace kills, and a read-only retry allowlist (`ping`, `listWindows`, `observe`, `screenshot`); mutating calls are never retried automatically.
+The helper exposes framed JSON over stdio: a 4-byte little-endian length prefix followed by UTF-8 JSON, capped at 1 MiB per request and 16 MiB per response. Requests carry `{ id, method, params }`; responses carry `ok` plus `result` or `error { code, message }`; cancellation is a separate `{ kind: "cancel", id }` frame consumed by a reader thread while one MTA worker executes operations serially. The TypeScript client owns a FIFO queue, abort/timeout grace kills, and a read-only retry allowlist (`ping`, `listWindows`, `appIcon`, `observe`, `screenshot`); mutating calls are never retried automatically.
 
 ### Observation and capture
 
-- `listWindows` enumerates visible, non-cloaked, non-tool top-level windows with opaque `wN` ids bound to HWND, PID, and process creation time, DWM extended-frame bounds, focus/window flags, and process integrity labels.
+- `listWindows` enumerates visible, non-cloaked, non-tool top-level windows with opaque `wN` ids bound to HWND, PID, and process creation time, DWM extended-frame bounds, focus/window flags, and process integrity labels. Process metadata prefers the full executable path; when that is unreadable it falls back to the .NET process name so weak process-only identities can still resolve, and reports no name when both fail.
 - `observe` traverses the UIA control view with a `CacheRequest`, returns a snapshot-scoped element list (control type, name, value, automation id, class name, bounds, enabled/focused/offscreen/password flags, patterns), omits password values, and retains `AutomationElement` references in an LRU snapshot store. Node count, depth, and estimated snapshot bytes are capped against the negotiated response limit; `truncated` is set only when another node would have been visited.
 - `screenshot` uses Windows Graphics Capture (`D3D11CreateDevice` + WinRT interop) at physical DWM bounds. If WGC is unavailable or fails, a foreground window is captured from the screen at DWM bounds; background windows fall back to `PrintWindow(PW_RENDERFULLCONTENT)` with DPI-virtualization normalization. PNG output is downscaled to the configured side/byte budget (then JPEG if needed) and may include a small JPEG preview for the panel. Window bounds and DPI are checked before and after traversal/capture.
+- `appIcon` extracts the associated icon of an executable path as a small PNG data URL (≤64 KiB) for the consent card, returning null when no icon is readable.
 - Element targets are resolved from the retained live element (`BoundingRectangle` and `IsOffscreen`), checked against the target window rectangle, and rejected when stale or offscreen. Point targets belong to a referenced capture's pixel space and are floor-mapped into the captured window.
 
 ### Actions and safety
@@ -29,7 +30,7 @@ Before input, the helper requires an active interactive desktop: the input deskt
 
 ### Plugin surface
 
-The plugin registers twelve `cua_*` tools, a client-safe `rpc` command returning session status, and a `session.side` panel showing helper state, desktop availability, active window/snapshot/capture, the latest JPEG preview, and activity. Screenshots reach the model as standard MCP image blocks; see [plugin tool image results](2026-12-16-plugin-tool-image-results.md). Configuration exposes screenshot side and byte limits. Panel copy lives in the host `pluginPanels` dictionaries.
+The plugin registers twelve `cua_*` tools, a client-safe `rpc` command returning session status, and a `session.side` panel showing helper state, desktop availability, active window/snapshot/capture, the latest JPEG preview, and activity. Screenshots reach the model as standard MCP image blocks; see [plugin tool image results](2026-12-16-plugin-tool-image-results.md). Tool calls are gated by per-application consent in the plugin service half ([application authorization](../feature/2026-12-17-computer-use-app-authorization.md)). Configuration exposes screenshot side and byte limits. Panel copy lives in the host `pluginPanels` dictionaries.
 
 ### Lifecycle and build
 
@@ -42,7 +43,7 @@ The helper exits on stdin EOF, parent-process loss, or `shutdown` after replying
 - **PowerShell or a short-lived script per call.** No compiler needed, but process startup latency and no persistent snapshot/element cache make multi-step desktop work unreliable.
 - **Background `PostMessage` input as the default.** Avoids stealing focus but fails or hangs across common modern UI stacks; foreground `SendInput` is explicit about taking over pointer and keyboard.
 - **Graphics Capture only without fallbacks.** WGC covers occluded Chromium/Electron windows, but remote sessions or unsupported desktops would make capture fail entirely; foreground screen capture and normalized PrintWindow keep best-effort behavior without returning misleading black frames.
-- **Host-side app authorization and PTC.** Not implemented; the helper reports mechanical safety only and the plugin does not pretend to enforce per-app consent.
+- **Host-side app authorization and PTC.** App consent lives in the plugin's service half over the host's generic approval dialog, not in the helper or the host core; the helper stays mechanical and reports identity metadata plus an optional icon. PTC is not implemented.
 
 ## Consequences
 

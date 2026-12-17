@@ -56,6 +56,9 @@ describe.skipIf(!available)('CuaHelper.exe integration', () => {
       expect(Array.isArray(listed.windows)).toBe(true)
       expect(typeof listed.truncated).toBe('boolean')
 
+      const icon = await client.call<{ icon: string | null }>('appIcon', { path: process.execPath })
+      expect(icon.icon === null || icon.icon.startsWith('data:image/png;base64,')).toBe(true)
+
       await expect(client.call('observe', { windowId: 'w999999' })).rejects.toMatchObject({ code: 'WINDOW_NOT_FOUND' })
       await expect(client.call('screenshot', { windowId: 'w999999' })).rejects.toMatchObject({ code: 'WINDOW_NOT_FOUND' })
       await expect(client.call('doesNotExist')).rejects.toMatchObject({ code: 'UNKNOWN_METHOD' })
