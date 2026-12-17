@@ -234,6 +234,11 @@ client dictionaries (`en` / `zh`).
 
 - `plugins/linear`, `plugins/notion`, `plugins/tencent-docs` — minimal MCP connectors using
   `ctx.mcpServers.register`.
+- `plugins/wecom` — CLI connector using `ctx.cliAccounts`, `ctx.upstreamSkills`, a packaged
+  skill contribution source, and a pinned integrity-checked vendor CLI download.
+- `plugins/feishu` — CLI connector using `ctx.cliAccounts`, a packaged skill contribution
+  source, and a pinned `@larksuite/cli` package whose checksum-verified installer fetches the
+  platform binary.
 - Fixture connector tests: `server/mcp/managed-registry.test.ts`,
   `server/connector-accounts/mcp-account.test.ts`, `server/connector-cli/service.test.ts`,
   `server/upstream-skills/service.test.ts`, and

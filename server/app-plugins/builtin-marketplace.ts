@@ -32,6 +32,8 @@ export const BUNDLED_PLUGIN_IDS = new Set([
   'linear.claude-react-web',
   'notion.claude-react-web',
   'tencent-docs.claude-react-web',
+  'wecom.claude-react-web',
+  'feishu.claude-react-web',
 ])
 
 /** Marker file that identifies a directory as an App Plugin marketplace. */

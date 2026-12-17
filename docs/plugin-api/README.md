@@ -57,6 +57,10 @@ boundary. See `docs/superpowers/specs/2026-12-01-plugin-center-design.md`.
 - `plugins/git-tools` — server-only Tool Provider (26 tools, session-bound Git).
 - `plugins/linear`, `plugins/notion`, `plugins/tencent-docs` — connectors using
   `ctx.mcpServers.register` and the host OAuth account flow.
+- `plugins/wecom` — CLI connector using `ctx.cliAccounts`, `ctx.upstreamSkills`, and a
+  skill contribution source.
+- `plugins/feishu` — CLI connector using `ctx.cliAccounts` and a packaged skill contribution
+  source, with a pinned vendor CLI package installer.
 - `plugins/git-panel` — client-only panel, no server half.
 - `examples/hello-plugin` — minimal server-only example used by the scaffold.
 - `@claude-react-web/plugin-client` — client SDK for session-scoped Git HTTP

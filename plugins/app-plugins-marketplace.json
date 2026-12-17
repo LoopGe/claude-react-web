@@ -48,6 +48,18 @@
       "dir": "tencent-docs",
       "description": "Connect Tencent Docs' hosted MCP server through the host OAuth flow.",
       "version": "0.1.0"
+    },
+    {
+      "name": "wecom",
+      "dir": "wecom",
+      "description": "Connect the official WeCom CLI (wecom-cli) with its guides and scan-to-authorize account flow.",
+      "version": "0.1.0"
+    },
+    {
+      "name": "feishu",
+      "dir": "feishu",
+      "description": "Connect the official Lark/Feishu CLI (lark-cli) with app linking and sign-in from the plugin page.",
+      "version": "0.1.0"
     }
   ]
 }

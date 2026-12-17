@@ -1,0 +1,49 @@
+{
+  "$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json",
+  "manifestVersion": 2,
+  "id": "feishu.claude-react-web",
+  "name": { "en": "Feishu", "zh": "飞书" },
+  "description": {
+    "en": "Connect the official Lark/Feishu CLI (lark-cli) and its guides with app linking and sign-in from the plugin page, so the assistant can work with Feishu documents, messages, calendar, meetings, tasks, and more.",
+    "zh": "接入官方飞书 CLI（lark-cli）及其指南，在插件页关联飞书应用并登录账号，在对话中使用飞书文档、消息、日历、会议、任务等功能。"
+  },
+  "version": "0.1.0",
+  "publisher": "claude-react-web",
+  "license": "MIT",
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.5.0", "node": ">=20" },
+  "runtime": { "service": "dist/service.mjs" },
+  "activationEvents": ["onStartup"],
+  "permissions": [
+    {
+      "permission": "process.execute",
+      "params": {
+        "programs": ["lark-cli"],
+        "purpose": "Run the managed Lark/Feishu CLI to link an app, check status, and sign in or out."
+      }
+    },
+    "agent.contributions"
+  ],
+  "contributes": {
+    "connector": {
+      "kind": "cli",
+      "title": { "en": "Feishu", "zh": "飞书" },
+      "description": {
+        "en": "Connect Feishu through the official lark-cli and the plugin page account flow.",
+        "zh": "通过官方 lark-cli 和插件页账号流程连接飞书。"
+      },
+      "icon": "icon.svg"
+    },
+    "contributionSources": [
+      {
+        "id": "skills",
+        "title": { "en": "Feishu guides", "zh": "飞书指南" },
+        "description": {
+          "en": "The packaged feishu entry skill indexing the guides embedded in lark-cli.",
+          "zh": "打包的 feishu 入口技能，索引 lark-cli 内置的指南。"
+        },
+        "kinds": ["skill"],
+        "priority": 1000
+      }
+    ]
+  }
+}

@@ -25,6 +25,8 @@ install), then **Enable** it.
 | `linear` | Connect Linear's hosted MCP server through the host OAuth account flow. |
 | `notion` | Connect Notion's hosted MCP server through the host OAuth account flow. |
 | `tencent-docs` | Connect Tencent Docs' hosted MCP server through the host OAuth account flow. |
+| `wecom` | Connect the official WeCom CLI (wecom-cli) with pinned guides and scan-to-authorize account flow. |
+| `feishu` | Connect the official Lark/Feishu CLI (lark-cli) with app linking and sign-in from the plugin page. |
 
 ## Marketplace format
 
