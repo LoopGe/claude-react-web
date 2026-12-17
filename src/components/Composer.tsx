@@ -1240,8 +1240,8 @@ export const Composer = memo(function Composer({
     const hasBackgroundBlocker = rebuildWaiting.blockers.includes('background-task')
     composerRows.push(
       <div className="transcript-recovery transcript-recovery-waiting" key="rebuild-waiting" role="status">
-        <IconAlertTriangle size={12} aria-hidden />
-        <span>
+        <IconAlertTriangle size={14} aria-hidden className="transcript-recovery-icon" />
+        <span className="transcript-recovery-text">
           {t('composer.rebuild.waitingFor', { blockers: blockerText })}
           {rebuildWaiting.pendingOperationCount > 1
             ? ` ${t('composer.rebuild.pendingOps', {
@@ -1250,20 +1250,20 @@ export const Composer = memo(function Composer({
             : ''}
           .
         </span>
-        <div className="session-ended-actions">
+        <div className="transcript-recovery-actions">
           {hasBackgroundBlocker && onStopBackgroundTasks && (
-            <button type="button" className="chat-panel-resume-btn" onClick={onStopBackgroundTasks}>
+            <button type="button" className="transcript-recovery-quiet-btn" onClick={onStopBackgroundTasks}>
               {t('composer.rebuild.stopTasks')}
             </button>
           )}
-          {onRetryReconcile && (
-            <button type="button" className="chat-panel-resume-btn" onClick={onRetryReconcile}>
-              {t('composer.rebuild.retry')}
+          {onDeferRebuild && (
+            <button type="button" className="transcript-recovery-quiet-btn" onClick={onDeferRebuild}>
+              {t('composer.rebuild.defer')}
             </button>
           )}
-          {onDeferRebuild && (
-            <button type="button" className="chat-panel-resume-btn" onClick={onDeferRebuild}>
-              {t('composer.rebuild.defer')}
+          {onRetryReconcile && (
+            <button type="button" className="btn btn-sm" onClick={onRetryReconcile}>
+              {t('composer.rebuild.retry')}
             </button>
           )}
         </div>
@@ -1276,8 +1276,8 @@ export const Composer = memo(function Composer({
   if (recovery?.kind === 'blocked') {
     composerRows.push(
       <div className="transcript-recovery transcript-recovery-blocked" key="transcript-recovery" role="status">
-        <IconAlertTriangle size={12} aria-hidden />
-        <span>{recovery.message ?? t('composer.rebuild.waitingOlderTab')}</span>
+        <IconAlertTriangle size={14} aria-hidden className="transcript-recovery-icon" />
+        <span className="transcript-recovery-text">{recovery.message ?? t('composer.rebuild.waitingOlderTab')}</span>
       </div>,
     )
   }

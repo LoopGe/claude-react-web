@@ -1001,10 +1001,14 @@ mark.search-hl.search-hl-active {
 }
 
 /* ── Transcript recovery banners in composer (spec §8.1/§10) ───────
-   Rows ABOVE the editor (the editor stays rendered). The passive
-   capability-blocked notice uses the muted base; the actionable
-   rebuild-waiting banner uses the warn tier. Buttons reuse the themed
-   .chat-panel-resume-btn via .session-ended-actions. */
+   Rows ABOVE the editor (the editor stays rendered). The actionable
+   rebuild-waiting banner and the passive capability-blocked notice are
+   compact cards in the composer's chip family (the .queued-msg geometry):
+   icon + text + right-aligned actions. The waiting banner colors only its
+   icon (warn) and pairs the shared .btn.btn-sm Retry with quiet ghost
+   actions; the blocked notice stays muted. glass-v2.css paints the V2
+   glass material for the glass-capable skins — the rules here are the
+   base every skin keeps. */
 .transcript-recovery {
   display: flex;
   align-items: center;
@@ -1020,9 +1024,64 @@ mark.search-hl.search-hl-active {
   margin-top: 0;
   margin-left: auto;
 }
+.transcript-recovery-waiting,
+.transcript-recovery-blocked {
+  gap: var(--space-1-5) var(--space-2);
+  padding: var(--space-1) var(--space-1-5) var(--space-1) var(--space-2-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elev-2);
+  color: var(--fg);
+  line-height: 1.45;
+  animation: chip-enter var(--motion-duration-base) var(--motion-ease-enter) both;
+}
+/* The waiting banner keeps its warn tier on the excluded skins
+   (glass-v2.css gives the glass-capable skins the neutral V2 card). */
 .transcript-recovery-waiting {
   color: var(--warn-text);
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
   background: color-mix(in srgb, var(--warn) 10%, var(--bg-elev));
+}
+/* The blocked notice has no action cluster to reserve right padding for. */
+.transcript-recovery-blocked {
+  padding-right: var(--space-2-5);
+  color: var(--fg-muted);
+}
+.transcript-recovery-icon {
+  flex-shrink: 0;
+}
+.transcript-recovery-waiting .transcript-recovery-icon {
+  color: var(--warn);
+}
+.transcript-recovery-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.transcript-recovery-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-actions);
+  flex-shrink: 0;
+  margin-left: auto;
+}
+/* Quiet ghost actions (Defer / Stop tasks) — the chips' cancel register:
+   transparent at rest, hover plate + ink lift. */
+.transcript-recovery-quiet-btn {
+  padding: var(--space-0-5) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.transcript-recovery-quiet-btn:hover {
+  background: var(--btn-hover-bg);
+  color: var(--fg);
 }
 
 /* ── Global toast host ─────────────────────────────────────────────

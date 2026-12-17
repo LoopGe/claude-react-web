@@ -187,6 +187,8 @@ const ROLE_TABLE: Record<string, { token: string; selectors: string[] }> = {
       '.settings-skill-mode-card',
       '.msg-file-chip',
       '.queued-msg',
+      '.transcript-recovery-waiting',
+      '.transcript-recovery-blocked',
       // The compact Write card re-declares the card md for the role pin;
       // its main row is square-cornered by design — the shell's overflow
       // clip (inherited from the .tool-card family) owns the rounding.

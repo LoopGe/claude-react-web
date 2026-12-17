@@ -39,7 +39,7 @@ The registry is the machine-checked list. A new surface is added there first, th
 
 **Hover:** `palette-item:hover`, `project-picker-row:hover`, `field-picker-row:hover`, `file-picker-item:hover:not(.active)`, `cmd-picker-item:hover:not(.active)`, `git-file-row-line:hover::before`
 
-**Controls (glass plates/chips):** `composer-card`, `prompt-suggestion-chip`, `attachment-chip`, `scheduled-chip`, `queued-msg`, `schedule-preset`, `file-preview-card`, `msg-file-chip`, `usage-action`, `hooks-event-badge`, `settings-skill-source-tabs`, `settings-skill-source-btn`, `git-panel-section-count`, `settings-scope-toggle`, `settings-scope-btn`
+**Controls (glass plates/chips):** `composer-card`, `prompt-suggestion-chip`, `attachment-chip`, `scheduled-chip`, `queued-msg`, `transcript-recovery-waiting`, `transcript-recovery-blocked`, `schedule-preset`, `file-preview-card`, `msg-file-chip`, `usage-action`, `hooks-event-badge`, `settings-skill-source-tabs`, `settings-skill-source-btn`, `git-panel-section-count`, `settings-scope-toggle`, `settings-scope-btn`
 
 **Status strips (glass, in-transcript):** `working-bar`, `pinned-user-message`, `chat-older-float-pill`
 

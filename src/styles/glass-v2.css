@@ -690,11 +690,18 @@
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .attachment-chip,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .scheduled-chip,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .queued-msg,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-preview-card {
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-preview-card,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .transcript-recovery-waiting,
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .transcript-recovery-blocked {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-shadow);
+}
+/* Waiting banner on the glass skins: neutral card, warn icon only (the base
+   warn tier in overlays.css survives only on the excluded skins). */
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .transcript-recovery-waiting {
+  color: var(--fg);
 }
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .scheduled-chip-failed {
   background-color: color-mix(in srgb, var(--danger) 12%, var(--v2-glass-fill));

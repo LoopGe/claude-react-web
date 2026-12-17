@@ -146,6 +146,8 @@ export const CONTROLS = [
   'attachment-chip',
   'scheduled-chip',
   'queued-msg',
+  'transcript-recovery-waiting',
+  'transcript-recovery-blocked',
   'schedule-preset',
   'file-preview-card',
   'msg-file-chip',
