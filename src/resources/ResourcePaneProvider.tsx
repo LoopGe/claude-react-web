@@ -13,10 +13,13 @@ import { createSnapshotDiffProvider } from './providers/snapshot-diff'
 import { createUploadProvider } from './providers/upload'
 import { parseUploadResource } from '../../shared/resource-address'
 import { forgetPdfViewState, uploadViewStateKeyOf } from '../components/file-preview/pdf-view-state'
+import { forgetBrowserTabState } from '../side-panel/browser/state-store'
+import { forgetBrowserTabTitle } from '../side-panel/browser/tab-titles'
 
-/** Kinds whose body reads the client session mirror directly — they have no
- *  provider stream, but must still be accepted by the store's `canOpen` gate. */
-const LOCAL_RESOURCE_KINDS = new Set(['task', 'subagent', 'page', 'plugin', 'turn-diff'])
+/** Kinds with no provider stream — their bodies read the client session mirror
+ *  (`task`, `subagent`, `page`, `plugin`, `turn-diff`) or own purely local
+ *  state (`browser`) — that must still pass the store's `canOpen` gate. */
+const LOCAL_RESOURCE_KINDS = new Set(['task', 'subagent', 'page', 'plugin', 'turn-diff', 'browser'])
 import { hubInvalidations } from './hub-invalidations'
 import { useWsHub } from '../hooks/useWsHub'
 
@@ -50,9 +53,14 @@ export function ResourcePaneProvider({ children, providers, invalidate }: Props)
         canOpen: (kind) => registry.hasProvider(kind) || LOCAL_RESOURCE_KINDS.has(kind),
         // Per-address view state leaves with the tab. An upload tab's PDF viewer
         // keys retention on the upload id (the ref-keyed byte path), so its
-        // address maps back to that key; other kinds have no PDF view state and
-        // the forget is a no-op for them.
+        // address maps back to that key; a browser tab drops its saved
+        // navigation record and live title; other kinds have no view state.
         onTabClosed: (tab) => {
+          if (tab.kind === 'browser') {
+            forgetBrowserTabState(tab.id)
+            forgetBrowserTabTitle(tab.address)
+            return
+          }
           const upload = parseUploadResource(tab.address)
           forgetPdfViewState(upload ? uploadViewStateKeyOf(upload.id) : tab.address)
         },
