@@ -51,7 +51,7 @@ describe('parseBrowserAddress', () => {
     const origin = 'http://localhost:3456'
     expect(parseBrowserAddress('http://localhost:3456/api/x', origin)).toEqual({
       ok: false,
-      reason: 'application-origin',
+      reason: 'applicationOrigin',
     })
     // Same host, different port is a different origin — allowed (dev servers).
     expect(parseBrowserAddress('http://localhost:5173/', origin).ok).toBe(true)

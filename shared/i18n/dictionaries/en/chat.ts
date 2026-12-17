@@ -415,7 +415,7 @@ export const en = {
   'sidePanel.browser.error.invalid': 'That is not a valid address.',
   'sidePanel.browser.error.protocol': 'Only http and https addresses can open here.',
   'sidePanel.browser.error.credentials': 'Addresses with embedded credentials are not allowed.',
-  'sidePanel.browser.error.application-origin':
+  'sidePanel.browser.error.applicationOrigin':
     'The app itself cannot be opened inside the browser tab.',
   'sidePanel.browser.restoreLabel': 'Restore previous page',
   'sidePanel.browser.restoreAction': 'Restore',

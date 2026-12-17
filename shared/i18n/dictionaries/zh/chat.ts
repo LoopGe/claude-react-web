@@ -379,7 +379,7 @@ export const zh = {
   'sidePanel.browser.error.invalid': '地址无效。',
   'sidePanel.browser.error.protocol': '这里只能打开 http 和 https 地址。',
   'sidePanel.browser.error.credentials': '不允许携带内嵌凭据的地址。',
-  'sidePanel.browser.error.application-origin': '不能在浏览器标签页里打开应用自身。',
+  'sidePanel.browser.error.applicationOrigin': '不能在浏览器标签页里打开应用自身。',
   'sidePanel.browser.restoreLabel': '恢复上次页面',
   'sidePanel.browser.restoreAction': '恢复',
   'sidePanel.browser.empty': '在上方输入地址开始浏览。',

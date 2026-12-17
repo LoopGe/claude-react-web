@@ -16,7 +16,7 @@ export type BrowserAddressFailure =
   | 'invalid'
   | 'protocol'
   | 'credentials'
-  | 'application-origin'
+  | 'applicationOrigin'
 
 /** Result of parsing an address-bar value. */
 export type BrowserAddressResult =
@@ -51,7 +51,7 @@ export function parseBrowserAddress(
     // always parseable; an unparseable one is a caller bug and throws.
     if (applicationOrigin !== undefined && applicationOrigin !== 'null') {
       if (url.origin === new URL(applicationOrigin).origin) {
-        return { ok: false, reason: 'application-origin' }
+        return { ok: false, reason: 'applicationOrigin' }
       }
     }
     return {
