@@ -1,0 +1,96 @@
+import { describe, expect, it, vi } from 'vitest'
+import { render, waitFor } from '@testing-library/react'
+import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
+import type { PluginPanelContext } from '../../app-plugins/panel-registry'
+import { pluginPanelRegistry, settingsPagePanelKey } from '../../app-plugins/panel-registry'
+import { LocaleContext } from '../../i18n/useT'
+import { PluginDetail } from './PluginDetail'
+
+vi.mock('../../hooks/useApi', () => ({
+  api: { get: vi.fn(async () => ({})), post: vi.fn(), put: vi.fn() },
+  apiRequest: vi.fn(),
+}))
+
+function makePlugin(overrides: Partial<AppPluginClientInfo> = {}): AppPluginClientInfo {
+  return {
+    id: 'example.plugin',
+    host: 'web',
+    pendingUpdate: false,
+    name: 'Example Plugin',
+    version: '1.0.0',
+    enabled: true,
+    runtimeState: 'inactive',
+    declaredPermissions: [],
+    grantedPermissions: [],
+    permissionRequired: false,
+    compatible: true,
+    sourceMode: 'store',
+    secretsBackend: 'none',
+    contributions: {
+      commands: [],
+      contextMenus: [],
+      actions: [],
+      configuration: { properties: [] },
+      statusIndicators: [],
+      widgets: [],
+      mentionSources: [],
+      panels: [],
+      headerChips: [],
+      transcriptImporters: [],
+      memorySources: [],
+      settingsPages: [
+        {
+          id: 'example.plugin.permissions',
+          title: { en: 'Permissions', zh: '授权管理' },
+          description: { en: 'Manage grants', zh: '管理授权' },
+        },
+      ],
+      contributionSources: [],
+      memoryStores: [],
+      toolServers: [],
+      diagnostics: [],
+    },
+    ...overrides,
+  }
+}
+
+describe('PluginDetail settings pages', () => {
+  it('mounts declared settings pages with panel translation services', async () => {
+    const contexts: PluginPanelContext[] = []
+    const dispose = pluginPanelRegistry.register(
+      'example.plugin',
+      settingsPagePanelKey('example.plugin.permissions'),
+      (container, ctx) => {
+        contexts.push(ctx)
+        container.textContent = ctx.services?.translate?.('cua.title') ?? 'missing translation'
+        return () => {}
+      },
+    )
+    try {
+      const { container } = render(
+        <LocaleContext.Provider value="zh">
+          <PluginDetail
+            plugin={makePlugin()}
+            busy={false}
+            toolServers={{ status: 'ready', servers: [] }}
+            onReloadToolServers={() => {}}
+            onBack={() => {}}
+            onToggleEnabled={() => {}}
+            onRequestRemove={() => {}}
+          />
+        </LocaleContext.Provider>,
+      )
+      await waitFor(() => expect(container.textContent).toContain('电脑操作'))
+      expect(container.textContent).toContain('授权管理')
+      expect(contexts[0]).toMatchObject({
+        pluginId: 'example.plugin',
+        panelId: 'example.plugin.permissions',
+        sessionId: '',
+      })
+      expect(contexts[0]?.services?.translate?.('cua.title')).toBe('电脑操作')
+    } finally {
+      dispose()
+      pluginPanelRegistry.unregisterPlugin('example.plugin')
+    }
+  })
+})

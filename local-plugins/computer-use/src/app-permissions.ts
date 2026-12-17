@@ -17,6 +17,14 @@
 import type { PluginApprovalRequest, PluginApprovalResult } from '@claude-react-web/plugin-api'
 import { CuaHelperError } from './helper-client.js'
 import type { AppIdentity } from './app-identity.js'
+import { messageOf } from './command-utils.js'
+import type {
+  AppGrantView,
+  AuditAction,
+  AuditEntry,
+  PermissionStateView,
+  SessionAppView,
+} from './rpc-types.js'
 
 export const PERMISSIONS_STORAGE_KEY = 'permissions.v1'
 const MAX_AUDIT_ENTRIES = 100
@@ -57,24 +65,6 @@ export interface AppRecord {
   sessions: Record<string, SessionAllow>
 }
 
-export type AuditAction =
-  | 'allow-session'
-  | 'allow-always'
-  | 'deny'
-  | 'deny-always'
-  | 'revoke-always'
-  | 'clear-denied'
-  | 'revoke-session'
-
-export interface AuditEntry {
-  ts: number
-  action: AuditAction
-  appId: string
-  appName: string
-  executablePath?: string
-  sessionId?: string
-}
-
 export interface PermissionDoc {
   version: 1
   apps: Record<string, AppRecord>
@@ -89,24 +79,6 @@ export interface AccessLease {
   sessionId: string
   revoked: number
   sessionRevision: number
-}
-
-export interface AppGrantView {
-  id: string
-  name: string
-  executablePath?: string
-}
-
-export interface PermissionStateView {
-  allowedApps: AppGrantView[]
-  blockedApps: AppGrantView[]
-  persistent: boolean
-  audit: AuditEntry[]
-}
-
-export interface SessionAppView extends AppGrantView {
-  always: boolean
-  alwaysDeny: boolean
 }
 
 export interface RevokeEvent {
@@ -200,10 +172,6 @@ function parseDoc(value: unknown): PermissionDoc {
     }
   }
   return doc
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function deniedError(name: string): CuaHelperError {

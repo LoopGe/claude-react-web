@@ -1,5 +1,6 @@
 import type { PluginCommandHandler, PluginCommandResult } from '@claude-react-web/plugin-api'
 import type { ComputerUseService } from './computer-use-service.js'
+import { paramsOf, requireString, textNotification } from './command-utils.js'
 
 interface RpcContext {
   invocationId: string
@@ -15,12 +16,24 @@ export function createComputerUseRpc(service: ComputerUseService): PluginCommand
       throw new Error('computer-use rpc requires a session context')
     }
     const op = typeof rpc.op === 'string' ? rpc.op : ''
-    if (op !== 'status') throw new Error(`unknown rpc op '${op}'`)
-    return {
-      type: 'notification',
-      invocationId: rpc.invocationId,
-      level: 'info',
-      content: { kind: 'text', text: JSON.stringify(service.status(rpc.sessionId)) },
+    const params = paramsOf(context)
+    let data: unknown
+    switch (op) {
+      case 'status':
+        data = service.status(rpc.sessionId)
+        break
+      case 'sessionApps':
+        data = await service.sessionApps(rpc.sessionId)
+        break
+      case 'revokeSession':
+        data = {
+          ok: true,
+          changed: await service.revokeSession(rpc.sessionId, requireString(params, 'appId')),
+        }
+        break
+      default:
+        throw new Error(`unknown rpc op '${op}'`)
     }
+    return textNotification(rpc.invocationId, data)
   }
 }

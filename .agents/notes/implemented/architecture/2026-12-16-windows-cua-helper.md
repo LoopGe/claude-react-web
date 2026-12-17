@@ -30,7 +30,7 @@ Before input, the helper requires an active interactive desktop: the input deskt
 
 ### Plugin surface
 
-The plugin registers twelve `cua_*` tools, a client-safe `rpc` command returning session status, and a `session.side` panel showing helper state, desktop availability, active window/snapshot/capture, the latest JPEG preview, and activity. Screenshots reach the model as standard MCP image blocks; see [plugin tool image results](2026-12-16-plugin-tool-image-results.md). Tool calls are gated by per-application consent in the plugin service half ([application authorization](../feature/2026-12-17-computer-use-app-authorization.md)). Configuration exposes screenshot side and byte limits. Panel copy lives in the host `pluginPanels` dictionaries.
+The plugin registers twelve `cua_*` tools, a client-safe `rpc` command (`status`, `sessionApps`, `revokeSession`) for the `session.side` panel, global management commands (`permissions`, `revoke-always`, `clear-denied`) for the Plugin Center `permissions` settings page, the panel showing helper state, desktop availability, active window/snapshot/capture, session authorizations, the latest JPEG preview, and activity. Screenshots reach the model as standard MCP image blocks; see [plugin tool image results](2026-12-16-plugin-tool-image-results.md). Tool calls are gated by per-application consent in the plugin service half ([application authorization](../feature/2026-12-17-computer-use-app-authorization.md)). Configuration exposes screenshot side and byte limits. Panel and settings copy lives in the host `pluginPanels` dictionaries.
 
 ### Lifecycle and build
 

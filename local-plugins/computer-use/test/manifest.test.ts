@@ -23,5 +23,17 @@ describe('computer-use manifest', () => {
     expect(result.permissions.map((permission) => permission.permission)).toEqual(
       expect.arrayContaining(['process.execute', 'storage', 'ui.dialogs']),
     )
+    expect(result.contributions?.settingsPages?.map((page) => page.id)).toEqual([
+      'dev.example.computer-use.permissions',
+    ])
+    expect(result.contributions?.commands?.map((command) => command.id)).toEqual(
+      expect.arrayContaining([
+        'dev.example.computer-use.rpc',
+        'dev.example.computer-use.permissions',
+        'dev.example.computer-use.revoke-always',
+        'dev.example.computer-use.clear-denied',
+      ]),
+    )
+    expect(manifest).toMatchObject({ version: '0.3.0' })
   })
 })

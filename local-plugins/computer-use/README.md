@@ -4,16 +4,16 @@ A personal CRW App Plugin (manifest v2) that lets an assistant list Windows desk
 
 ## Layout
 
-- `crw-plugin.json` — manifest: `process.execute`, `storage`, and `ui.dialogs`, one tool server (`example-computer-use`), a `session.side` panel, and screenshot limit settings.
+- `crw-plugin.json` — manifest: `process.execute`, `storage`, and `ui.dialogs`, one tool server (`example-computer-use`), a `session.side` panel, a `permissions` settings page, global management commands, and screenshot limit settings.
 - `dist/win-x64/CuaHelper.exe` — prebuilt helper inside the host-copied `dist/` tree; `node native/build.mjs` rebuilds it from `native/src/`.
 - `src/service.ts` — plugin activation, config clamping, tool/command registration.
 - `src/app-identity.ts` — canonical executable identity, weak process-name fallback.
 - `src/app-permissions.ts` — per-application consent store, approval flow, leases, revocation, audit.
 - `src/computer-use-service.ts` — helper client lifecycle, per-session active window/snapshot/capture/preview, window-to-application mapping, authorization gates, activity log.
 - `src/tools.ts` — model-facing `cua_*` tools and text formatting.
-- `src/rpc.ts` — session RPC `status` for the panel; `src/client.ts` — panel UI.
+- `src/rpc.ts` — client-safe session RPC (`status`, `sessionApps`, `revokeSession`) for the panel; `src/admin.ts` — global `permissions`, `revoke-always`, and `clear-denied` commands for the settings page; `src/client.ts` — panel and settings-page UI.
 - `dist/service.mjs`, `dist/client.mjs` — prebuilt bundles (`node build.mjs`).
-- Tests — `test/helper-client.test.ts`, `app-identity.test.ts`, `app-permissions.test.ts`, `tools.test.ts`, `client.test.ts`, `manifest.test.ts`, `native-helper.test.ts`, opt-in `interactive.test.ts`.
+- Tests — `test/helper-client.test.ts`, `app-identity.test.ts`, `app-permissions.test.ts`, `tools.test.ts`, `admin.test.ts`, `client.test.ts`, `manifest.test.ts`, `native-helper.test.ts`, opt-in `interactive.test.ts`.
 
 ## Model tools
 
@@ -49,7 +49,18 @@ Element ids belong to the latest `cua_observe` of the active window; switching w
 
 ## Panel
 
-The `Computer Use` page in the session side panel polls the session RPC `status` operation every 3 seconds (cached state only; it never starts the helper or captures screenshots). It shows helper availability/version/capture backend, whether the interactive desktop was available at the last check (helper start or the last non-list tool call), the active window/snapshot/capture, the latest small JPEG preview, and the last 30 tool calls from that session.
+The `Computer Use` page in the session side panel polls the session RPC `status` and `sessionApps` operations every 3 seconds (cached state only; it never starts the helper or captures screenshots). It shows helper availability/version/capture backend, whether the interactive desktop was available at the last check (helper start or the last non-list tool call), the active window/snapshot/capture, the applications authorized in this session with persistent/session badges and a Revoke action (`revokeSession` RPC), the latest small JPEG preview, and the last 30 tool calls from that session with their active application name.
+
+## Settings page
+
+Plugin Center → Computer Use → Permissions loads the shared permission state through the plugin's global commands (`permissions`, `revoke-always`, `clear-denied`) and offers:
+
+- Always-allowed applications with a Revoke action (revoking does not interrupt active sessions).
+- Always-denied applications with an Ask again action (clears the persistent denial without granting access).
+- The recent decision audit ring, newest first, with application name, action, path, session id tooltip, and timestamp.
+- A warning banner when storage is unavailable and decisions have degraded to memory-only state.
+
+The host passes the shared `pluginPanels` translation service to settings-page mounts, so this surface follows the app locale.
 
 ## Native helper contract
 
@@ -74,7 +85,7 @@ The opt-in interactive test creates a WinForms fixture window (`test/fixtures/fi
 
 ## Known limits and deliberate gaps
 
-- Grant management is not yet exposed in the panel or plugin settings (no list/revoke UI yet): session and persistent grants live in the plugin's shared storage (`permissions.v1`), session records expire after 30 days, and revocations made on another host are honored at the next operation.
+- Grant management lives in the session panel (per-app session revoke) and the Plugin Center permissions page (persistent grants, ask-again, and the recent-decisions ring). Session and persistent grants live in the plugin's shared storage (`permissions.v1`), session records expire after 30 days, revoking an always grant leaves active sessions alone, and revocations made on another host are honored at the next operation. There is no separate audit export beyond the 100-entry ring.
 - Consent is per application, not per window; identity is path-based, so an application updated to a new path or a copied executable asks again. Launches share the application grant rather than having a separate launch-entry grant.
 - Input already delivered to the desktop cannot be undone; revocation cancels pending helper requests and (for persistent denials / session revocations, including ones observed from the other host) aborts matching in-flight work and clears cached active state. A revocation made on the other host is noticed at the next fresh permission check.
 - There is no PTC/code execution surface, floating preview overlay, or animation support.

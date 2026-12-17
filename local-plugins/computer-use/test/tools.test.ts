@@ -700,6 +700,51 @@ describe('Computer Use tools', () => {
     ).rejects.toThrow(/unknown rpc op/)
   })
 
+  it('lists and revokes session grants through the session RPC', async () => {
+    const helper = new FakeHelper()
+    helper.responses.observe = () => ({
+      snapshotId: 's1',
+      windowId: 'w1',
+      title: 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+    const { service, call } = setup({ helper })
+    await call('cua_observe', { window_id: 'w1' })
+    const rpc = createComputerUseRpc(service)
+    const signal = new AbortController().signal
+    const invoke = (op: string, params?: unknown) => rpc(
+      {
+        invocationId: 'inv',
+        commandId: 'dev.example.computer-use.rpc',
+        invokedAt: 1,
+        source: 'session',
+        sessionId: 'sess-1',
+        session: { provider: 'native', cwd: 'C:\\work' },
+        op,
+        ...(params !== undefined ? { params } : {}),
+      } as never,
+      { signal },
+    )
+    const dataOf = async (op: string, params?: unknown): Promise<unknown> => {
+      const result = await invoke(op, params)
+      if (result.type !== 'notification' || result.content?.kind !== 'text') {
+        throw new Error('expected text notification')
+      }
+      return JSON.parse(result.content.text)
+    }
+
+    const apps = await dataOf('sessionApps') as Array<{ id: string; name: string; always: boolean }>
+    expect(apps).toMatchObject([{ name: 'Editor', always: false }])
+    const appId = apps[0].id
+
+    await expect(dataOf('revokeSession', { appId })).resolves.toEqual({ ok: true, changed: true })
+    await expect(dataOf('sessionApps')).resolves.toEqual([])
+    expect(service.status('sess-1')).toMatchObject({ appId: null, windowId: null, snapshotId: null })
+    await expect(invoke('revokeSession', {})).rejects.toThrow(/appId is required/)
+  })
+
   it('refreshes desktop availability after tool results', async () => {
     const helper = new FakeHelper()
     helper.running = true

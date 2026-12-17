@@ -15,6 +15,7 @@ import type { ToolServersState } from './tool-server-diagnostics'
 import { ToolServersSection } from './ToolServersSection'
 import { usePluginPanelMount, settingsPagePanelKey } from '../../app-plugins/panel-registry'
 import { ConnectorAccountSection } from './ConnectorAccountSection'
+import { usePluginTranslateServices } from '../../app-plugins/usePluginPanelServices'
 
 export function PluginDetail({
   plugin,
@@ -221,6 +222,7 @@ function SettingsPagesSection({ plugin }: { plugin: AppPluginClientInfo }) {
 function SettingsPageMount({ pluginId, pageId }: { pluginId: string; pageId: string }) {
   const mount = usePluginPanelMount(pluginId, settingsPagePanelKey(pageId))
   const ref = useRef<HTMLDivElement>(null)
+  const services = usePluginTranslateServices()
   useEffect(() => {
     const el = ref.current
     if (!el) return
@@ -230,22 +232,36 @@ function SettingsPageMount({ pluginId, pageId }: { pluginId: string; pageId: str
     }
     let cancelled = false
     let cleanup: (() => void) | undefined
-    void Promise.resolve(mount(el, {
-      pluginId,
-      panelId: pageId,
-      sessionId: '',
-      close: () => {},
-    })).then((result) => {
-      const fn = typeof result === 'function' ? result : undefined
-      if (cancelled) fn?.()
-      else cleanup = fn
-    }).catch(() => {})
+    try {
+      const result = mount(el, {
+        pluginId,
+        panelId: pageId,
+        sessionId: '',
+        close: () => {},
+        services,
+      })
+      if (typeof result === 'function') {
+        cleanup = result
+      } else if (result && typeof (result as Promise<unknown>).then === 'function') {
+        void (result as Promise<void | (() => void)>).then(
+          (fn) => {
+            if (cancelled) fn?.()
+            else if (typeof fn === 'function') cleanup = fn
+          },
+          (err) => {
+            console.error(`[plugin:${pluginId}] settings page ${pageId} failed to mount`, err)
+          },
+        )
+      }
+    } catch (err) {
+      console.error(`[plugin:${pluginId}] settings page ${pageId} failed to mount`, err)
+    }
     return () => {
       cancelled = true
       cleanup?.()
       el.replaceChildren()
     }
-  }, [mount, pluginId, pageId])
+  }, [mount, pluginId, pageId, services])
   return <div ref={ref} className="plugin-settings-page-mount" />
 }
 

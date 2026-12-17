@@ -6,7 +6,11 @@ import type {
   PluginPanelMount,
 } from '@claude-react-web/plugin-api'
 import clientModule from '../src/client.js'
-import type { PanelStatus } from '../src/rpc-types.js'
+import type {
+  PanelStatus,
+  PermissionStateView,
+  SessionAppView,
+} from '../src/rpc-types.js'
 
 function baseStatus(overrides: Partial<PanelStatus> = {}): PanelStatus {
   return {
@@ -49,6 +53,25 @@ function baseStatus(overrides: Partial<PanelStatus> = {}): PanelStatus {
   }
 }
 
+function basePermissionState(overrides: Partial<PermissionStateView> = {}): PermissionStateView {
+  return {
+    allowedApps: [],
+    blockedApps: [],
+    persistent: true,
+    audit: [],
+    ...overrides,
+  }
+}
+
+function commandResult(data: unknown, level: 'info' | 'error' = 'info') {
+  return {
+    type: 'notification' as const,
+    invocationId: 'cmd-1',
+    level,
+    content: { kind: 'text' as const, text: JSON.stringify(data) },
+  }
+}
+
 describe('computer-use panel client', () => {
   const cleanups: Array<() => void> = []
 
@@ -60,13 +83,17 @@ describe('computer-use panel client', () => {
   function setup(
     status: PanelStatus | (() => Promise<PanelStatus>),
     translate?: (key: string, params?: Record<string, string | number>) => string,
+    options: {
+      sessionApps?: SessionAppView[] | (() => SessionAppView[])
+      onRpc?: (sessionId: string, op: string, params?: unknown) => unknown
+    } = {},
   ) {
     let mount: PluginPanelMount | undefined
     let registeredPanelId = ''
-    const calls: Array<{ sessionId: string; op: string }> = []
+    const calls: Array<{ sessionId: string; op: string; params?: unknown }> = []
     const host = {
       pluginId: 'dev.example.computer-use',
-      version: '0.1.0',
+      version: '0.3.0',
       signal: new AbortController().signal,
       effect: (execute: () => (() => void) | void) => {
         const cleanup = execute()
@@ -74,16 +101,26 @@ describe('computer-use panel client', () => {
           if (typeof cleanup === 'function') cleanup()
         }
       },
-      sessionRpc: vi.fn(async (sessionId: string, op: string) => {
-        calls.push({ sessionId, op })
+      sessionRpc: vi.fn(async (sessionId: string, op: string, params?: unknown) => {
+        calls.push({ sessionId, op, ...(params !== undefined ? { params } : {}) })
+        const override = options.onRpc?.(sessionId, op, params)
+        if (override !== undefined) return override
+        if (op === 'sessionApps') {
+          return typeof options.sessionApps === 'function'
+            ? options.sessionApps()
+            : options.sessionApps ?? []
+        }
+        if (op === 'revokeSession') return { ok: true, changed: true }
         return typeof status === 'function' ? status() : status
       }),
+      executeCommand: vi.fn(async () => commandResult({})),
       log: () => {},
       registerPanel: (panelId: string, m: PluginPanelMount) => {
         registeredPanelId = panelId
         mount = m
         return () => {}
       },
+      registerSettingsPage: () => () => {},
     } as unknown as PluginClientHostApi
     clientModule.activate(host)
     if (!mount) throw new Error('panel was not registered')
@@ -107,6 +144,60 @@ describe('computer-use panel client', () => {
     return { container, calls, cleanup, registeredPanelId }
   }
 
+  function setupSettings(options: {
+    state: PermissionStateView | (() => PermissionStateView | Promise<PermissionStateView>)
+    translate?: (key: string, params?: Record<string, string | number>) => string
+    onCommand?: (commandId: string, params?: unknown) => unknown
+  }) {
+    let mount: PluginPanelMount | undefined
+    let registeredPageId = ''
+    const calls: Array<{ commandId: string; params?: unknown }> = []
+    const host = {
+      pluginId: 'dev.example.computer-use',
+      version: '0.3.0',
+      signal: new AbortController().signal,
+      effect: (execute: () => (() => void) | void) => execute() ?? (() => {}),
+      sessionRpc: vi.fn(),
+      executeCommand: vi.fn(async (commandId: string, context?: { params?: unknown }) => {
+        calls.push({ commandId, ...(context?.params !== undefined ? { params: context.params } : {}) })
+        const override = options.onCommand?.(commandId, context?.params)
+        if (override !== undefined) return override
+        if (commandId === 'permissions') {
+          const state = typeof options.state === 'function' ? await options.state() : options.state
+          return commandResult(state)
+        }
+        return commandResult({ ok: true, changed: true })
+      }),
+      log: () => {},
+      registerPanel: () => () => {},
+      registerSettingsPage: (pageId: string, m: PluginPanelMount) => {
+        registeredPageId = pageId
+        mount = m
+        return () => {}
+      },
+    } as unknown as PluginClientHostApi
+    clientModule.activate(host)
+    if (!mount) throw new Error('settings page was not registered')
+    const container = document.createElement('div')
+    document.body.append(container)
+    const context: PluginPanelContext = {
+      pluginId: 'dev.example.computer-use',
+      panelId: registeredPageId,
+      sessionId: '',
+      close: vi.fn(),
+      services: options.translate
+        ? {
+            translate: (key: string, params?: Record<string, string | number>) =>
+              options.translate!(key, params),
+          }
+        : {},
+    }
+    const result = mount(container, context)
+    const cleanup = typeof result === 'function' ? result : () => {}
+    cleanups.push(cleanup)
+    return { container, calls, cleanup, registeredPageId }
+  }
+
   it('renders helper state, active target, preview, and activity', async () => {
     const { container, calls, registeredPanelId } = setup(baseStatus())
     expect(registeredPanelId).toBe('computer-use')
@@ -121,6 +212,8 @@ describe('computer-use panel client', () => {
     expect(text).toContain('Active window: "Editor" (w3) · snapshot s1 · capture c2')
     expect(text).toContain('cua_click · 12 ms · ok — clicked')
     expect(text).toContain('cua_type · 5 ms · failed — NO_ACTIVE_WINDOW: none')
+    expect(text).toContain('Authorized apps in this session')
+    expect(text).toContain('No applications are authorized in this session yet.')
 
     const image = container.querySelector<HTMLImageElement>('.cua-preview')
     expect(image?.getAttribute('src')).toBe('data:image/jpeg;base64,YWJj')
@@ -130,6 +223,43 @@ describe('computer-use panel client', () => {
     expect(items[0]?.textContent).toContain('cua_type')
     expect(items[0]?.getAttribute('title')).toBe('text(3 chars)')
     expect(items[0]?.getAttribute('data-ok')).toBe('false')
+  })
+
+  it('lists session grants and revokes one through sessionRpc', async () => {
+    let apps: SessionAppView[] = [
+      {
+        id: 'a1',
+        name: 'Editor',
+        executablePath: 'C:\\Apps\\Editor.exe',
+        always: false,
+        alwaysDeny: false,
+      },
+      { id: 'a2', name: 'Second', always: true, alwaysDeny: false },
+    ]
+    const revoked: unknown[] = []
+    const { container, calls } = setup(baseStatus(), undefined, {
+      sessionApps: () => apps,
+      onRpc: (_sessionId, op, params) => {
+        if (op !== 'revokeSession') return undefined
+        revoked.push(params)
+        apps = apps.filter((app) => app.id !== (params as { appId?: string }).appId)
+        return { ok: true, changed: true }
+      },
+    })
+    await vi.waitFor(() => expect(container.querySelectorAll('.cua-auth-row')).toHaveLength(2))
+    const rows = container.querySelectorAll('.cua-auth-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]?.textContent).toContain('Editor')
+    expect(rows[0]?.textContent).toContain('C:\\Apps\\Editor.exe')
+    expect(rows[0]?.textContent).toContain('Session')
+    expect(rows[1]?.textContent).toContain('Always')
+
+    container.querySelector<HTMLButtonElement>('.cua-auth-row .cua-auth-revoke')?.click()
+    await vi.waitFor(() => expect(container.textContent).toContain('Revoked access to Editor.'))
+    expect(revoked).toEqual([{ appId: 'a1' }])
+    expect(calls.some((call) => call.op === 'revokeSession')).toBe(true)
+    await vi.waitFor(() => expect(container.querySelectorAll('.cua-auth-row')).toHaveLength(1))
+    expect(container.querySelector('.cua-auth-row')?.textContent).toContain('Second')
   })
 
   it('shows unsupported, stopped, locked, and empty states', async () => {
@@ -200,12 +330,13 @@ describe('computer-use panel client', () => {
       },
     )
     await vi.waitFor(() => expect(container.textContent).toContain('电脑操作'))
+    await vi.waitFor(() => expect(container.textContent).toContain('cua_click'))
     expect(container.textContent).toContain('刷新')
     expect(container.textContent).toContain('电脑操作活动')
     expect(container.textContent).toContain('成功')
 
     container.querySelector<HTMLButtonElement>('.cua-refresh')?.click()
-    await vi.waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(2))
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(4))
   })
 
   it('clears polling and removes the panel on unmount', async () => {
@@ -220,5 +351,176 @@ describe('computer-use panel client', () => {
     } finally {
       clear.mockRestore()
     }
+  })
+
+  it('renders the permissions settings page with grants and recent decisions', async () => {
+    const { container, registeredPageId } = setupSettings({
+      state: basePermissionState({
+        allowedApps: [{ id: 'a1', name: 'Editor', executablePath: 'C:\\Apps\\Editor.exe' }],
+        blockedApps: [{ id: 'a2', name: 'Second' }],
+        audit: [
+          { ts: 1000, action: 'allow-session', appId: 'a1', appName: 'Editor', executablePath: 'C:\\Apps\\Editor.exe', sessionId: 's1' },
+          { ts: 2000, action: 'deny-always', appId: 'a2', appName: 'Second' },
+        ],
+      }),
+    })
+    expect(registeredPageId).toBe('permissions')
+    await vi.waitFor(() => expect(container.textContent).toContain('Editor'))
+    const text = container.textContent ?? ''
+    expect(text).toContain('Revoking an always grant does not interrupt sessions')
+    expect(text).toContain('Editor')
+    expect(text).toContain('C:\\Apps\\Editor.exe')
+    expect(text).toContain('Always denied')
+    expect(text).toContain('Ask again')
+    expect(text).toContain('Second')
+    expect(text).toContain('Recent decisions')
+    const auditRows = container.querySelectorAll('.cua-audit-row')
+    expect(auditRows).toHaveLength(2)
+    expect(auditRows[0]?.textContent).toContain('Always denied · Second')
+    expect(auditRows[0]?.getAttribute('title')).toBeNull()
+    expect(auditRows[1]?.textContent).toContain('Allowed for session · Editor')
+    expect(auditRows[1]?.getAttribute('title')).toBe('s1')
+    expect(container.querySelector('.cua-settings-warning')?.hasAttribute('hidden')).toBe(true)
+  })
+
+  it('revokes always-allow and clears a persistent denial from the settings page', async () => {
+    let state = basePermissionState({
+      allowedApps: [{ id: 'a1', name: 'Editor' }],
+      blockedApps: [{ id: 'a2', name: 'Second' }],
+    })
+    const { container, calls } = setupSettings({
+      state: () => state,
+      onCommand: (commandId, params) => {
+        const appId = (params as { appId?: string } | undefined)?.appId
+        if (commandId === 'revoke-always') {
+          state = { ...state, allowedApps: state.allowedApps.filter((app) => app.id !== appId) }
+          return commandResult({ ok: true, changed: true })
+        }
+        if (commandId === 'clear-denied') {
+          state = { ...state, blockedApps: state.blockedApps.filter((app) => app.id !== appId) }
+          return commandResult({ ok: true, changed: true })
+        }
+        return undefined
+      },
+    })
+    await vi.waitFor(() => expect(container.textContent).toContain('Editor'))
+    const sections = container.querySelectorAll('.cua-settings-section')
+    sections[0]?.querySelector<HTMLButtonElement>('button')?.click()
+    await vi.waitFor(() => expect(container.textContent).toContain('Revoked always-allow for Editor.'))
+    expect(calls).toContainEqual({ commandId: 'revoke-always', params: { appId: 'a1' } })
+    await vi.waitFor(() => expect(container.textContent).toContain('No applications are always allowed.'))
+
+    sections[1]?.querySelector<HTMLButtonElement>('button')?.click()
+    await vi.waitFor(() => expect(container.textContent).toContain('Cleared the persistent denial for Second.'))
+    expect(calls).toContainEqual({ commandId: 'clear-denied', params: { appId: 'a2' } })
+    await vi.waitFor(() => expect(container.textContent).toContain('No applications are always denied.'))
+  })
+
+  it('shows the degraded-storage warning and command errors on the settings page', async () => {
+    const { container } = setupSettings({
+      state: basePermissionState({ persistent: false }),
+    })
+    await vi.waitFor(() =>
+      expect(container.querySelector('.cua-settings-warning')?.hasAttribute('hidden')).toBe(false),
+    )
+    expect(container.textContent).toContain('Permission storage is unavailable')
+    expect(container.textContent).toContain('No applications are always allowed.')
+    expect(container.textContent).toContain('No applications are always denied.')
+    expect(container.textContent).toContain('No decisions recorded yet.')
+
+    const failed = setupSettings({
+      state: basePermissionState(),
+      onCommand: (commandId) => {
+        if (commandId === 'permissions') {
+          return commandResult({ error: 'store offline' }, 'error')
+        }
+        return undefined
+      },
+    })
+    await vi.waitFor(() => expect(failed.container.textContent).toContain('Could not load permissions: store offline'))
+    expect(failed.container.querySelector('.cua-status')?.getAttribute('data-kind')).toBe('error')
+  })
+
+  it('keeps settings empty states hidden until the first load resolves', async () => {
+    let resolveLoad!: (state: PermissionStateView) => void
+    const pending = new Promise<PermissionStateView>((resolve) => {
+      resolveLoad = resolve
+    })
+    let first = true
+    const loaded = basePermissionState({ allowedApps: [{ id: 'a1', name: 'Editor' }] })
+    const { container } = setupSettings({
+      state: () => {
+        if (first) {
+          first = false
+          return pending
+        }
+        return loaded
+      },
+    })
+    const empties = () => Array.from(container.querySelectorAll<HTMLElement>('.cua-settings .cua-empty'))
+    expect(empties().every((node) => node.hidden)).toBe(true)
+
+    resolveLoad(loaded)
+    await vi.waitFor(() => expect(container.textContent).toContain('Editor'))
+    expect(empties().map((node) => node.hidden)).toEqual([true, false, false])
+  })
+
+  it('clears a settings load error after a successful retry and keeps it when a post-action refresh fails', async () => {
+    let mode: 'error' | 'ready' = 'error'
+    const { container } = setupSettings({
+      state: basePermissionState({ allowedApps: [{ id: 'a1', name: 'Editor' }] }),
+      onCommand: (commandId) => {
+        if (commandId === 'permissions' && mode === 'error') {
+          return commandResult({ error: 'store offline' }, 'error')
+        }
+        return undefined
+      },
+    })
+    await vi.waitFor(() => expect(container.textContent).toContain('Could not load permissions: store offline'))
+    expect(
+      Array.from(container.querySelectorAll<HTMLElement>('.cua-settings .cua-empty')).every((node) => node.hidden),
+    ).toBe(true)
+    mode = 'ready'
+    container.querySelector<HTMLButtonElement>('.cua-settings .cua-refresh')?.click()
+    await vi.waitFor(() => expect(container.textContent).toContain('Editor'))
+    const status = container.querySelector('.cua-settings .cua-status')
+    expect(status?.textContent).toBe('')
+    expect(status?.hasAttribute('data-kind')).toBe(false)
+
+    let failRefresh = false
+    const action = setupSettings({
+      state: basePermissionState({ allowedApps: [{ id: 'a2', name: 'Second' }] }),
+      onCommand: (commandId) => {
+        if (commandId === 'revoke-always') {
+          failRefresh = true
+          return commandResult({ ok: true, changed: true })
+        }
+        if (commandId === 'permissions' && failRefresh) {
+          return commandResult({ error: 'refresh failed' }, 'error')
+        }
+        return undefined
+      },
+    })
+    await vi.waitFor(() => expect(action.container.textContent).toContain('Second'))
+    action.container.querySelector<HTMLButtonElement>('.cua-settings-section button')?.click()
+    await vi.waitFor(() => expect(action.container.textContent).toContain('Could not load permissions: refresh failed'))
+    expect(action.container.textContent).not.toContain('Revoked always-allow for Second.')
+  })
+
+  it('uses host translation on the settings page', async () => {
+    const translations: Record<string, string> = {
+      'cua.refresh': '刷新',
+      'cua.settings.alwaysAllowed': '始终允许',
+      'cua.settings.alwaysDenied': '始终拒绝',
+      'cua.settings.recent': '最近决定',
+    }
+    const { container } = setupSettings({
+      state: basePermissionState(),
+      translate: (key) => translations[key] ?? key,
+    })
+    await vi.waitFor(() => expect(container.textContent).toContain('始终允许'))
+    expect(container.textContent).toContain('刷新')
+    expect(container.textContent).toContain('始终拒绝')
+    expect(container.textContent).toContain('最近决定')
   })
 })

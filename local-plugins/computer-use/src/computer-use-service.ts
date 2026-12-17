@@ -18,11 +18,14 @@ import {
   type AccessLease,
   type AccessPurpose,
   type CuaCall,
-  type PermissionStateView,
   type PermissionStorage,
-  type SessionAppView,
 } from './app-permissions.js'
-import type { ActivityEntry, PanelStatus } from './rpc-types.js'
+import type {
+  ActivityEntry,
+  PanelStatus,
+  PermissionStateView,
+  SessionAppView,
+} from './rpc-types.js'
 
 export interface Bounds {
   x: number
@@ -575,7 +578,7 @@ export class ComputerUseService {
     return this.permissions.revokeAlways(appId)
   }
 
-  clearDenied(appId: string): Promise<boolean> {
+  clearDenial(appId: string): Promise<boolean> {
     return this.permissions.clearDenial(appId)
   }
 

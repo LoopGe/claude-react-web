@@ -725,6 +725,37 @@ function appIdentityFromPath(executablePath) {
   return executableAppIdentity(executablePath);
 }
 
+// local-plugins/computer-use/src/command-utils.ts
+function paramsOf(context) {
+  const value = context !== null && typeof context === "object" ? context.params : void 0;
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function requireString(params, key) {
+  const value = params[key];
+  if (typeof value !== "string" || value.trim() === "") throw new Error(`${key} is required`);
+  return value.trim();
+}
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function textNotification(invocationId, data, level = "info") {
+  return {
+    type: "notification",
+    invocationId,
+    level,
+    content: { kind: "text", text: JSON.stringify(data) }
+  };
+}
+function jsonCommand(fn) {
+  return async (context) => {
+    try {
+      return textNotification(context.invocationId, await fn(paramsOf(context), context));
+    } catch (error) {
+      return textNotification(context.invocationId, { error: messageOf(error) }, "error");
+    }
+  };
+}
+
 // local-plugins/computer-use/src/app-permissions.ts
 var PERMISSIONS_STORAGE_KEY = "permissions.v1";
 var MAX_AUDIT_ENTRIES = 100;
@@ -794,9 +825,6 @@ function parseDoc(value) {
     }
   }
   return doc;
-}
-function messageOf(error) {
-  return error instanceof Error ? error.message : String(error);
 }
 function deniedError(name) {
   return new CuaHelperError(
@@ -1651,7 +1679,7 @@ var ComputerUseService = class {
   revokeAlways(appId) {
     return this.permissions.revokeAlways(appId);
   }
-  clearDenied(appId) {
+  clearDenial(appId) {
     return this.permissions.clearDenial(appId);
   }
   revokeSession(sessionId, appId) {
@@ -1898,6 +1926,21 @@ var ComputerUseService = class {
   }
 };
 
+// local-plugins/computer-use/src/admin.ts
+function createComputerUseAdminCommands(service) {
+  return {
+    permissions: jsonCommand(async () => service.permissionState()),
+    "revoke-always": jsonCommand(async (params) => ({
+      ok: true,
+      changed: await service.revokeAlways(requireString(params, "appId"))
+    })),
+    "clear-denied": jsonCommand(async (params) => ({
+      ok: true,
+      changed: await service.clearDenial(requireString(params, "appId"))
+    }))
+  };
+}
+
 // local-plugins/computer-use/src/rpc.ts
 function createComputerUseRpc(service) {
   return async (context) => {
@@ -1906,13 +1949,25 @@ function createComputerUseRpc(service) {
       throw new Error("computer-use rpc requires a session context");
     }
     const op = typeof rpc.op === "string" ? rpc.op : "";
-    if (op !== "status") throw new Error(`unknown rpc op '${op}'`);
-    return {
-      type: "notification",
-      invocationId: rpc.invocationId,
-      level: "info",
-      content: { kind: "text", text: JSON.stringify(service.status(rpc.sessionId)) }
-    };
+    const params = paramsOf(context);
+    let data;
+    switch (op) {
+      case "status":
+        data = service.status(rpc.sessionId);
+        break;
+      case "sessionApps":
+        data = await service.sessionApps(rpc.sessionId);
+        break;
+      case "revokeSession":
+        data = {
+          ok: true,
+          changed: await service.revokeSession(rpc.sessionId, requireString(params, "appId"))
+        };
+        break;
+      default:
+        throw new Error(`unknown rpc op '${op}'`);
+    }
+    return textNotification(rpc.invocationId, data);
   };
 }
 
@@ -2314,6 +2369,9 @@ var service_default = definePlugin({
     });
     ctx.effect(() => () => service.dispose(), "computer-use helper");
     ctx.commands.register("rpc", createComputerUseRpc(service));
+    for (const [id, handler] of Object.entries(createComputerUseAdminCommands(service))) {
+      ctx.commands.register(id, handler);
+    }
     const tools = buildComputerUseTools(ctx.tools.z, ctx.tools.defineTool, service);
     ctx.tools.register(TOOL_SERVER_ID, defineToolServer({ tools }));
   },

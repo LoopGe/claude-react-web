@@ -78,15 +78,30 @@ mode, and lives in the plugin's service half.
   for affected sessions; a lease seen invalid at dispatch fails
   `APP_ACCESS_REVOKED` (or `APP_ACCESS_DENIED` after a persistent denial). The
   service exposes `permissionState`, `sessionApps`, `revokeAlways`,
-  `clearDenied`, and `revokeSession` for a later management surface.
+  `clearDenial`, and `revokeSession` to the management surfaces below.
+- **Session panel and RPC**: the `computer-use` side panel lists the session's
+  authorized applications (`sessionApps` RPC) with a persistent/session badge
+  and a per-app revoke action (`revokeSession` RPC); revocation clears the
+  cached active target through the same invalidation path. Panel polling also
+  renders the active window's application name on activity entries.
+- **Settings page and admin commands**: the manifest contributes a
+  `permissions` settings page inside Plugin Center. Global commands
+  `permissions`, `revoke-always`, and `clear-denied` expose
+  `permissionState`, `revokeAlways`, and `clearDenial` to the settings page
+  through `host.executeCommand`; the page lists always-allowed applications
+  (revoke), always-denied applications (ask again), and the recent decision
+  audit newest first, and warns when storage has degraded to memory-only.
+  Plugin Center passes the shared `pluginPanels` translation service into
+  settings-page mounts so plugin-owned settings copy follows the host locale.
 - **Model guidance**: tool descriptions say listing is metadata only, the first
   use of an application asks the user, and `APP_ACCESS_DENIED` means stop and
   do not bypass. Errors use `APP_ACCESS_DENIED`, `APP_ACCESS_REVOKED`,
   `APP_ACCESS_CANCELLED`, `APP_APPROVAL_UNAVAILABLE`, and
   `APP_IDENTITY_UNAVAILABLE`; activity entries carry the active window's
   application name.
-- **Manifest**: `crw-plugin.json` bumps to 0.2.0, requires plugin API 2.5, and
-  declares `storage` and `ui.dialogs` alongside `process.execute`.
+- **Manifest**: `crw-plugin.json` bumps to 0.3.0, requires plugin API 2.5, and
+  declares `storage` and `ui.dialogs` alongside `process.execute`, plus the
+  `permissions` settings page and global management commands.
 - The helper gains the read-only `appIcon` method (32 px associated-icon PNG
   data URL, ≤64 KiB, null on failure); everything else stays mechanical.
 
@@ -128,9 +143,11 @@ costs are path-based identity (application updates and copied executables ask
 again; weak process-only identities cannot be remembered), session decisions
 that expire after 30 days, last-writer behaviour for simultaneous grant edits
 from both hosts on the shared document, and no per-window granularity. Input
-already delivered to the desktop cannot be undone. Grant management UI is not
-part of this milestone; the service exposes the state and revoke operations for
-it.
+already delivered to the desktop cannot be undone. Grant management lives in
+the session panel (session revoke) and the Plugin Center permissions page
+(persistent grants, ask-again, and the 100-entry recent-decisions ring);
+revoking an always grant intentionally leaves already-active sessions alone,
+and there is no separate audit export beyond that ring.
 
 ## Related
 

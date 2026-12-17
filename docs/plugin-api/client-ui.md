@@ -60,7 +60,10 @@ returned to the panel, never rendered by the host.
 
 A `contributes.settingsPages` page mounts through `registerSettingsPage`; the
 host normalises a local page id to `<pluginId>.<local>` before lookup, so a
-bundle may register either form.
+bundle may register either form. Settings pages mount with an empty
+`sessionId`, a no-op `close`, and the host's `translate` / `translatePlural`
+services bound to the shared `pluginPanels` namespace, so settings copy can
+follow the active locale; they have no live session or toast bridge.
 
 ## Session RPC (client-safe data)
 

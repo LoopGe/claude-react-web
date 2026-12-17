@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { definePlugin, defineToolServer } from '@claude-react-web/plugin-api'
 import { ComputerUseService } from './computer-use-service.js'
+import { createComputerUseAdminCommands } from './admin.js'
 import { createComputerUseRpc } from './rpc.js'
 import { buildComputerUseTools } from './tools.js'
 
@@ -30,6 +31,9 @@ export default definePlugin({
     })
     ctx.effect(() => () => service.dispose(), 'computer-use helper')
     ctx.commands.register('rpc', createComputerUseRpc(service))
+    for (const [id, handler] of Object.entries(createComputerUseAdminCommands(service))) {
+      ctx.commands.register(id, handler)
+    }
     const tools = buildComputerUseTools(ctx.tools.z, ctx.tools.defineTool, service)
     ctx.tools.register(TOOL_SERVER_ID, defineToolServer({ tools }))
   },

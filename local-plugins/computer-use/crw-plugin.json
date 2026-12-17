@@ -4,7 +4,7 @@
   "id": "dev.example.computer-use",
   "name": "Computer Use",
   "description": "Observe and operate Windows desktop windows through a native helper with per-application approval.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "personal",
   "license": "MIT",
   "engines": {
@@ -25,6 +25,24 @@
         "title": "Computer Use RPC",
         "showInPalette": false,
         "clientData": true
+      },
+      {
+        "id": "dev.example.computer-use.permissions",
+        "title": { "en": "Computer Use permissions", "zh": "电脑操作授权" },
+        "category": "global",
+        "showInPalette": false
+      },
+      {
+        "id": "dev.example.computer-use.revoke-always",
+        "title": { "en": "Revoke always-allow", "zh": "撤销始终允许" },
+        "category": "global",
+        "showInPalette": false
+      },
+      {
+        "id": "dev.example.computer-use.clear-denied",
+        "title": { "en": "Clear persistent denial", "zh": "清除始终拒绝" },
+        "category": "global",
+        "showInPalette": false
       }
     ],
     "toolServers": [
@@ -50,6 +68,17 @@
         "title": { "en": "Computer Use", "zh": "电脑操作" },
         "panelId": "computer-use",
         "when": "session.active == true"
+      }
+    ],
+    "settingsPages": [
+      {
+        "id": "permissions",
+        "title": { "en": "Permissions", "zh": "授权管理" },
+        "description": {
+          "en": "Manage persistent application grants and review recent decisions.",
+          "zh": "管理持久化的应用授权并查看最近决定。"
+        },
+        "order": 60
       }
     ],
     "configuration": {

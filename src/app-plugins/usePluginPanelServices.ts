@@ -14,13 +14,26 @@ import type { PluginPanelKey } from '../../shared/i18n/dictionaries/en/pluginPan
 import type { WsGitSnapshot } from '../../shared/ws-protocol.js'
 import type { PluginPanelServices } from './panel-registry'
 
+/** Translation-only services shared by panels and settings-page mounts. */
+export function usePluginTranslateServices(): PluginPanelServices {
+  const tPlugins = useT('pluginPanels')
+  return useMemo(
+    () => ({
+      translate: (key: string, params?: Params) => tPlugins(key as PluginPanelKey, params),
+      translatePlural: (base: string, count: number, params?: Params) =>
+        tPlugins.plural(base as Parameters<typeof tPlugins.plural>[0], count, params),
+    }),
+    [tPlugins],
+  )
+}
+
 export function usePluginPanelServices(sessionId: string): PluginPanelServices {
   // optional hub: a panel rendered by a test harness (or any shell without a
   // live connection) still gets toasts; it simply has no push channel and the
   // plugin falls back to its poll loop.
   const hub = useOptionalWsHub()
   const toast = useToast()
-  const tPlugins = useT('pluginPanels')
+  const translateServices = usePluginTranslateServices()
 
   const notify = useCallback(
     (level: 'info' | 'success' | 'error', message: string) => {
@@ -46,18 +59,10 @@ export function usePluginPanelServices(sessionId: string): PluginPanelServices {
     [hub, sessionId],
   )
 
-  const translate = useCallback(
-    (key: string, params?: Params) => tPlugins(key as PluginPanelKey, params),
-    [tPlugins],
-  )
-  const translatePlural = useCallback(
-    (base: string, count: number, params?: Params) =>
-      tPlugins.plural(base as Parameters<typeof tPlugins.plural>[0], count, params),
-    [tPlugins],
-  )
-
   return useMemo(
-    () => (hub ? { notify, watchGitSnapshot, translate, translatePlural } : { notify, translate, translatePlural }),
-    [hub, notify, watchGitSnapshot, translate, translatePlural],
+    () => (hub
+      ? { ...translateServices, notify, watchGitSnapshot }
+      : { ...translateServices, notify }),
+    [hub, translateServices, notify, watchGitSnapshot],
   )
 }

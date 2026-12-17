@@ -42,3 +42,39 @@ export interface PanelStatus {
   preview: PanelPreview | null
   activity: ActivityEntry[]
 }
+
+export type AuditAction =
+  | 'allow-session'
+  | 'allow-always'
+  | 'deny'
+  | 'deny-always'
+  | 'revoke-always'
+  | 'clear-denied'
+  | 'revoke-session'
+
+export interface AuditEntry {
+  ts: number
+  action: AuditAction
+  appId: string
+  appName: string
+  executablePath?: string
+  sessionId?: string
+}
+
+export interface AppGrantView {
+  id: string
+  name: string
+  executablePath?: string
+}
+
+export interface PermissionStateView {
+  allowedApps: AppGrantView[]
+  blockedApps: AppGrantView[]
+  persistent: boolean
+  audit: AuditEntry[]
+}
+
+export interface SessionAppView extends AppGrantView {
+  always: boolean
+  alwaysDeny: boolean
+}
