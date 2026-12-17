@@ -25,7 +25,7 @@ function runCase(trigger: string, opts: { fileLogging?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'crw-fatal-'))
   dirs.push(dir)
   const script = [
-    `import { installFatalReporting, recordShutdown } from ${JSON.stringify(frUrl)}`,
+    `import { installFatalReporting, recordDurable, recordShutdown } from ${JSON.stringify(frUrl)}`,
     ...(opts.fileLogging
       ? [
           `import { enableFileLogging, disableFileLogging } from ${JSON.stringify(logUrl)}`,
@@ -118,5 +118,38 @@ describe('fatal-report', () => {
     const { status, log } = runCase(`process.exit(0)`, { fileLogging: true })
     expect(status).toBe(0)
     expect(log).toContain('process exit code=0')
+  }, 15_000)
+
+  it('uses the installed scope tag and stays single-armed across re-installs', () => {
+    // The desktop host installs early with a scope, then re-points after the
+    // state dir resolves; handlers must not stack (one record per death) and
+    // the scope must survive a later install without one.
+    const { status, log } = runCase(
+      [
+        `installFatalReporting(process.env.CRW_TEST_STATE_DIR, { scope: 'desktop' })`,
+        `installFatalReporting(process.env.CRW_TEST_STATE_DIR)`,
+        `installFatalReporting(process.env.CRW_TEST_STATE_DIR, { scope: 'desktop' })`,
+        `recordDurable('lifecycle: probe')`,
+        `process.exit(0)`,
+      ].join('\n'),
+    )
+    expect(status).toBe(0)
+    expect(log).toContain('[desktop] lifecycle: probe')
+    expect(log).toContain('[desktop] process exit code=0')
+    expect(log).not.toContain('[cli]')
+    expect(log.match(/process exit code=0/g)).toHaveLength(1)
+  }, 15_000)
+
+  it('records a scoped uncaughtException with the scope tag', () => {
+    const { status, stderr, log } = runCase(
+      [
+        `installFatalReporting(process.env.CRW_TEST_STATE_DIR, { scope: 'desktop' })`,
+        `setTimeout(() => { throw new Error('boom-desktop') }, 20)`,
+      ].join('\n'),
+    )
+    expect(status).toBe(1)
+    expect(stderr).toContain('[desktop] uncaughtException:')
+    expect(log).toContain('[desktop] uncaughtException: Error: boom-desktop')
+    expect(log).toContain('[desktop] process exit code=1')
   }, 15_000)
 })

@@ -5,7 +5,7 @@
 // The renderer draws its own drag strip and a ☰ menu, and drives minimize /
 // maximize / close through these channels.
 
-import { app, BrowserWindow, ipcMain, shell, type IpcMainEvent } from 'electron'
+import { BrowserWindow, ipcMain, shell, type IpcMainEvent } from 'electron'
 import {
   DESKTOP_EDIT_ACTION_CHANNEL,
   DESKTOP_GET_MAXIMIZE_CHANNEL,
@@ -122,13 +122,15 @@ function isTitlebarTheme(value: unknown): value is TitlebarThemePayload {
  * Register window-control IPC. Safe to call once after app ready.
  * Also mirrors maximize/unmaximize onto each window's webContents so the
  * renderer can update its ☰ Window menu labels.
+ * @param onQuit called for the renderer's `quit` window action (Windows
+ *   ☰ File → Quit) — the host's app-level quit flow.
  */
-export function wireWindowControls(): void {
+export function wireWindowControls(onQuit: () => void): void {
   ipcMain.on(DESKTOP_WINDOW_ACTION_CHANNEL, (evt, action: DesktopWindowAction) => {
     // Quit is app-level and must work even if the sender's window has already
     // been destroyed; every other action needs a live target window.
     if (action === 'quit') {
-      app.quit()
+      onQuit()
       return
     }
     const win = targetWindow(evt)

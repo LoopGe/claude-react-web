@@ -15,14 +15,16 @@
 // There is NO HTTP server and NO WebSocket: the renderer talks to the host
 // only through the preload bridge.
 
-import { app, BrowserWindow, dialog, ipcMain, MessageChannelMain, powerMonitor, protocol } from 'electron'
+import { app, BrowserWindow, crashReporter, dialog, ipcMain, MessageChannelMain, powerMonitor, protocol } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { extname, join, normalize, resolve as resolvePath, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServerContext, type ServerContext } from '../server/bootstrap.js'
-import { SessionStore } from '../server/persistence.js'
+import { defaultStateDir, SessionStore } from '../server/persistence.js'
+import { installFatalReporting, recordDurable } from '../server/fatal-report.js'
+import { DesktopRunBreadcrumb, pruneCrashDumps } from './crash-forensics.js'
 import { pickLastUsedCwd } from '../server/default-cwd.js'
 import { SessionConnection } from '../server/frame-bridge.js'
 import { PortFrameSink } from './frame-sink-ipc.js'
@@ -41,6 +43,32 @@ import type { CommonKey } from '../shared/i18n/dictionaries/en/common.js'
 import { createLogger } from '../server/log.js'
 
 const log = createLogger('desktop')
+
+// ── Crash forensics ────────────────────────────────────────────────────
+// Armed at module load, before any window exists: crashpad must be started
+// before the first renderer is created, and the durable death/lifecycle
+// reporters must be armed before the single-instance check can exit (the
+// state dir is re-pointed at the boot-resolved root in boot()). See
+// .agents/notes/implemented/architecture/2026-12-17-desktop-crash-forensics.md.
+crashReporter.start({ uploadToServer: false })
+installFatalReporting(defaultStateDir(), { scope: 'desktop' })
+
+/** How the current quit flow was entered; stamped on the durable trail. */
+let quitSource: string | undefined
+/** Run breadcrumb, created in boot() once the state dir is resolved. */
+let breadcrumb: DesktopRunBreadcrumb | null = null
+
+/** Record a durable lifecycle line and mirror the event into the run
+ *  breadcrumb so a death right after shows the last thing that happened. */
+function note(event: string, message: string = event): void {
+  recordDurable(message)
+  breadcrumb?.event(event)
+}
+
+/** Mark the entry point that asked the app to quit (first writer wins). */
+function markQuitSource(source: string): void {
+  if (quitSource === undefined) quitSource = source
+}
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 /** Built client (vite build → dist/client). Resolved relative to the bundle. */
@@ -234,6 +262,7 @@ async function confirmQuit(server: ServerContext): Promise<boolean> {
 function finishQuit(): void {
   if (quitting || !ctx) return
   quitting = true
+  note('finishQuit', `finishQuit source=${quitSource ?? 'unknown'}`)
   const server = ctx
   ctx = null
   tray?.dispose()
@@ -304,8 +333,14 @@ function buildWindow(): BrowserWindow {
   // their pumps keep running. Only a real quit / OS shutdown lets the close
   // through. On Windows the first hidden close is explained once.
   win.on('close', (event) => {
-    if (quitting || sessionEnding) return
+    if (quitting || sessionEnding) {
+      note('window-close-allowed', `window close allowed (quitting=${quitting}, sessionEnding=${sessionEnding})`)
+      return
+    }
     event.preventDefault()
+    // Hide-only close: breadcrumb only (no durable line — the user closes the
+    // window often and it must not flood the log).
+    breadcrumb?.event('window-hidden')
     const hide = (): void => {
       if (!quitting && !sessionEnding && !win.isDestroyed()) hideMainWindow(win)
     }
@@ -313,11 +348,18 @@ function buildWindow(): BrowserWindow {
     else hide()
   })
   win.on('closed', () => {
+    note('window-closed', `main window closed (quitting=${quitting}, sessionEnding=${sessionEnding})`)
     if (mainWindow === win) mainWindow = null
   })
   if (process.platform === 'win32') {
     // Definitive OS session end (shutdown/restart/log-off): do not intercept.
-    win.on('session-end', () => { sessionEnding = true })
+    win.on('session-end', () => {
+      sessionEnding = true
+      note('session-end', 'window session-end')
+      // Electron does not emit before-quit/will-quit/quit on a Windows
+      // shutdown/log-off; stamp the clean end here instead.
+      breadcrumb?.finish('session-end')
+    })
   } else {
     // A macOS/Linux shutdown can still be cancelled, so the next user
     // activation proves the session continues.
@@ -448,13 +490,39 @@ async function boot(): Promise<void> {  // Pin the process cwd before anything r
   })
   if (migration !== 'none') log.info(`desktop state migration: ${migration} (${stateDir})`)
 
+  // Re-point the durable reporters at the resolved state dir (module load used
+  // defaultStateDir) and start this run's breadcrumb BEFORE the server context
+  // builds, so a boot failure still shows the previous-run verdict + boot line.
+  installFatalReporting(stateDir, { scope: 'desktop' })
+  breadcrumb = new DesktopRunBreadcrumb({
+    stateDir,
+    version: app.getVersion(),
+    electron: process.versions.electron,
+    record: recordDurable,
+  })
+  breadcrumb.begin()
+  const crashDumpsDir = app.getPath('crashDumps')
+  recordDurable(
+    `boot pid=${process.pid} version=${app.getVersion()} electron=${process.versions.electron} `
+      + `stateDir=${stateDir} userData=${app.getPath('userData')} crashDumps=${crashDumpsDir}`,
+  )
+  try {
+    const pruned = pruneCrashDumps(crashDumpsDir)
+    if (pruned > 0) recordDurable(`pruned ${pruned} old crash dump(s)`)
+  } catch (err) {
+    log.warn('crash dump prune failed:', (err as Error).message)
+  }
+
   const cwd = await resolveDefaultCwd(stateDir)
   ctx = await createServerContext({ stateDir, appPlugins: true, cwd, host: 'desktop' })
   log.info(`desktop host ready (state=${stateDir})`)
 
   await registerProtocol()
   wireIpc()
-  wireWindowControls()
+  wireWindowControls(() => {
+    markQuitSource('window-action')
+    app.quit()
+  })
 
   // Created before the window so the very first close can explain itself.
   backgroundNotice = process.platform === 'win32'
@@ -492,7 +560,7 @@ async function boot(): Promise<void> {  // Pin the process cwd before anything r
         tooltip: app.name,
         labels: () => ({ open: shellText('desktop.tray.open'), quit: shellText('menu.item.quit') }),
         open: showPrimaryWindow,
-        quit: () => { app.quit() },
+        quit: () => { markQuitSource('tray'); app.quit() },
       })
     } catch (err) {
       log.warn('desktop tray unavailable:', (err as Error).message)
@@ -513,8 +581,24 @@ async function boot(): Promise<void> {  // Pin the process cwd before anything r
 
   // Windows reports system shutdown through the window's `session-end`
   // event; macOS/Linux use powerMonitor. The quit skips its task prompt.
+  powerMonitor.on('suspend', () => { note('suspend', 'system suspend') })
+  powerMonitor.on('resume', () => { note('resume', 'system resume') })
   if (process.platform !== 'win32') {
-    powerMonitor.on('shutdown', () => { sessionEnding = true })
+    powerMonitor.on('shutdown', () => {
+      sessionEnding = true
+      note('shutdown', 'powerMonitor shutdown')
+    })
+  }
+
+  // electron-updater's BaseUpdater emits `before-quit-for-update` on
+  // Electron's built-in autoUpdater (not on `app`) right before installing an
+  // update on quit; record the event itself. Dynamic import + platform guard:
+  // Electron's built-in autoUpdater does not exist on Linux.
+  if (process.platform !== 'linux') {
+    const { autoUpdater: electronAutoUpdater } = await import('electron')
+    electronAutoUpdater.on('before-quit-for-update', () => {
+      note('before-quit-for-update')
+    })
   }
 
   // Auto-update is fire-and-forget: it no-ops when unpackaged or feedless and
@@ -522,7 +606,7 @@ async function boot(): Promise<void> {  // Pin the process cwd before anything r
   // An update restart already has the user's approval; arm the one-shot quit
   // bypass so it cannot stack a task confirmation.
   const updateSetup = setupAutoUpdate({
-    beforeQuitAndInstall: () => { skipQuitConfirmation = true },
+    beforeQuitAndInstall: () => { skipQuitConfirmation = true; markQuitSource('updater') },
     publish: (next) => {
       updateState = next
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -539,31 +623,43 @@ async function boot(): Promise<void> {  // Pin the process cwd before anything r
   app.on('activate', () => { showPrimaryWindow() })
 }
 
-// Claim the single-instance lock before any profile work. A second launch
-// (Start menu, shortcut, `npm run desktop`) must reveal the hidden primary
-// window instead of starting a second host over the same state dir.
-if (!app.requestSingleInstanceLock()) {
-  app.quit()
-} else {
-  app.on('second-instance', () => { showPrimaryWindow() })
-  app
-    .whenReady()
-    .then(boot)
-    .catch((err) => {
-      log.error('desktop boot failed:', err)
-      // A crash is not a user quit; never stack a task confirmation on it.
-      skipQuitConfirmation = true
-      app.quit()
-    })
-}
+// Every renderer (main window, update dialog, …) gets the same crash and hang
+// trail — app-level so a later window creator cannot forget it.
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('render-process-gone', (_e, details) => {
+    note(
+      `render-process-gone:${details.reason}`,
+      `render-process-gone reason=${details.reason} exitCode=${details.exitCode}`,
+    )
+  })
+  contents.on('unresponsive', () => { note('unresponsive', 'webContents unresponsive') })
+  contents.on('responsive', () => { note('responsive', 'webContents responsive') })
+})
+
+app.on('child-process-gone', (_event, details) => {
+  if (details.reason === 'clean-exit') return
+  const system = details.systemErrorCode === undefined ? '' : ` systemErrorCode=${details.systemErrorCode}`
+  note(
+    `child-process-gone:${details.type}:${details.reason}`,
+    `child-process-gone type=${details.type} name=${details.name ?? ''} service=${details.serviceName ?? ''} `
+      + `reason=${details.reason} exitCode=${details.exitCode}${system}`,
+  )
+})
 
 app.on('window-all-closed', () => {
   // Ordinary closes are intercepted as hide; reaching here means the window
   // was actually destroyed (quit in progress or an unexpected teardown).
+  markQuitSource('window-all-closed')
+  note('window-all-closed', 'window-all-closed → app.quit()')
   app.quit()
 })
 
 app.on('before-quit', (event) => {
+  note(
+    'before-quit',
+    `before-quit source=${quitSource ?? 'unknown'} quitting=${quitting} sessionEnding=${sessionEnding} `
+      + `skip=${skipQuitConfirmation} hasCtx=${ctx !== null}`,
+  )
   if (!ctx) {
     // finishQuit() clears the context first but the server may still be
     // flushing; block any quit request until shutdown resolves.
@@ -582,11 +678,56 @@ app.on('before-quit', (event) => {
   if (quitDecision) return
   const server = ctx
   quitDecision = confirmQuit(server)
-    .catch((err) => {
-      // An unavailable dialog must not trap the user in the app.
-      log.warn('quit confirmation failed:', (err as Error).message)
-      return true
+    .then(
+      (ok) => {
+        note('quit-confirmation', `quit-confirmation: ${ok ? 'allowed' : 'denied'}`)
+        return ok
+      },
+      (err: unknown) => {
+        // An unavailable dialog must not trap the user in the app.
+        log.warn('quit confirmation failed:', (err as Error).message)
+        note('quit-confirmation', `quit-confirmation: failed (${(err as Error).message})`)
+        return true
+      },
+    )
+    .then((ok) => {
+      if (ok) finishQuit()
+      // A cancelled quit ends the attempt; the next quit entry must stamp
+      // its own source instead of inheriting the cancelled one.
+      else quitSource = undefined
     })
-    .then((ok) => { if (ok) finishQuit() })
     .finally(() => { quitDecision = null })
 })
+
+app.on('will-quit', () => {
+  note('will-quit')
+})
+
+app.on('quit', (_event, exitCode) => {
+  recordDurable(`quit exitCode=${exitCode} source=${quitSource ?? 'unknown'}`)
+  breadcrumb?.finish(quitSource ?? 'app-quit')
+})
+
+// Claim the single-instance lock before any profile work. A second launch
+// (Start menu, shortcut, `npm run desktop`) must reveal the hidden primary
+// window instead of starting a second host over the same state dir.
+if (!app.requestSingleInstanceLock()) {
+  markQuitSource('single-instance')
+  note('single-instance', 'single-instance lock busy — quit')
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    note('second-instance', 'second-instance → showPrimaryWindow()')
+    showPrimaryWindow()
+  })
+  app
+    .whenReady()
+    .then(boot)
+    .catch((err) => {
+      log.error('desktop boot failed:', err)
+      note('boot-failed', `boot failed: ${(err as Error)?.stack ?? String(err)}`)
+      // A crash is not a user quit; never stack a task confirmation on it.
+      skipQuitConfirmation = true
+      app.quit()
+    })
+}

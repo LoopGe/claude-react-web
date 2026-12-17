@@ -27,7 +27,10 @@
 //   NO record                   → external kill / hard native abort (no handlers run)
 //
 // cli.ts installs this once at server boot, before loadConfig so even a
-// config-load crash is recorded.
+// config-load crash is recorded. The Electron desktop host installs the same
+// reporters with `scope: 'desktop'` at main-module load (and re-points after
+// state-dir resolution) and uses `recordDurable` for its lifecycle trail; see
+// .agents/notes/implemented/architecture/2026-12-17-desktop-crash-forensics.md.
 
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { join as joinPath } from 'node:path'
@@ -37,24 +40,42 @@ import { formatArg, formatFileLine, pruneOldLogs, serverLogFileName, todayKey } 
  *  the terminal, which is all that exists that early). */
 let deathDir: string | null = null
 
-/** Append one `[ts] [cli] msg` line (log.ts's file shape) synchronously.
+/** Tag written in front of every durable record's message. `cli` keeps the
+ *  original terminal-scoped tag; the desktop host installs with `desktop` so
+ *  its lifecycle records are greppable next to the logger's `[desktop]` lines. */
+let recordScope = 'cli'
+
+/** Handlers are process-global: a second install only re-points the directory
+ *  and scope (the desktop re-points after state-dir migration resolves the
+ *  real root), never stacks a duplicate set of listeners. */
+let armed = false
+
+/** Append one `[ts] [<scope>] msg` line (log.ts's file shape) synchronously.
  *  Creates the logs dir on demand — a default install's first death may be
  *  the first thing ever written under stateDir/logs. A failing append reports
  *  to the terminal (the one channel that always works) and never throws over
  *  the death it is reporting. */
 function appendRecord(msg: string): void {
   if (!deathDir) return
+  const tag = `[${recordScope}]`
   try {
     const dir = joinPath(deathDir, 'logs')
     mkdirSync(dir, { recursive: true })
-    appendFileSync(joinPath(dir, serverLogFileName(todayKey())), formatFileLine('[cli]', msg))
+    appendFileSync(joinPath(dir, serverLogFileName(todayKey())), formatFileLine(tag, msg))
     // Death records share the logger's retention-managed directory even when
     // opt-in file logging is off (openStream never runs to prune) — honor the
     // same cap here so a crash-looping default install cannot accumulate files.
     pruneOldLogs(dir)
   } catch (err) {
-    console.error('[cli] could not write death record:', err)
+    console.error(`${tag} could not write death record:`, err)
   }
+}
+
+/** Append a durable line synchronously under the installed scope. For
+ *  lifecycle records (boot, quit decisions, child-process exits) that must
+ *  survive an abrupt exit and must not be filtered by `logLevel`. */
+export function recordDurable(msg: string): void {
+  appendRecord(msg)
 }
 
 /** Print a fatal condition to the terminal AND record it durably. Bare
@@ -62,7 +83,7 @@ function appendRecord(msg: string): void {
  *  (see CLAUDE.md Logging): the process is dying, and the report must not ride
  *  the logger's filtered async path. */
 export function reportFatal(kind: string, err: unknown): void {
-  console.error(`[cli] ${kind}:`, err)
+  console.error(`[${recordScope}] ${kind}:`, err)
   // formatArg handles Error→stack, string→verbatim, object→JSON; the outer
   // guard keeps a pathological reason (e.g. a circular null-prototype object)
   // from throwing inside the death handler itself.
@@ -82,9 +103,16 @@ export function recordShutdown(signal: string): void {
   appendRecord(`received ${signal}, shutting down`)
 }
 
-/** Arm the process-wide death reporters against `stateDir`. Call once. */
-export function installFatalReporting(stateDir: string): void {
+/** Arm the process-wide death reporters against `stateDir`. Idempotent: a
+ *  later call only re-points the directory/scope (handlers stay installed
+ *  once), so hosts that resolve their real state dir after an early safety
+ *  install can call it again without stacking listeners. A call without
+ *  `options.scope` keeps the installed scope (initially `cli`). */
+export function installFatalReporting(stateDir: string, options: { scope?: string } = {}): void {
   deathDir = stateDir
+  if (options.scope !== undefined) recordScope = options.scope
+  if (armed) return
+  armed = true
   process.on('uncaughtException', (err) => {
     reportFatal('uncaughtException', err)
     process.exit(1)
