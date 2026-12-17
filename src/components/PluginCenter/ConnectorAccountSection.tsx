@@ -51,6 +51,9 @@ export function ConnectorAccountSection({ plugin }: { plugin: AppPluginClientInf
   const running = account.operation?.status === 'running'
   const failed = account.operation?.status === 'failed' ? account.operation : undefined
   const showActivation = plugin.enabled && account.phase === 'disconnected' && account.activation !== undefined
+  const activationTitle = localized(account.activationCopy?.title) ?? t('connectorAccount.activation.title', { name: pluginName })
+  const activationBody = localized(account.activationCopy?.body) ?? t('connectorAccount.activation.body', { name: pluginName })
+  const activationConnect = localized(account.activationCopy?.connect) ?? t('connectorAccount.action.connect')
 
   const onButton = (button: ConnectorAccountButton) => {
     const action = button.action
@@ -64,12 +67,15 @@ export function ConnectorAccountSection({ plugin }: { plugin: AppPluginClientInf
     }
     const copy = connectorConfirmCopy(action, pluginName, t)
     const pluginConfirm = localized(button.confirm)
-    if (pluginConfirm || connectorNeedsConfirm(action)) {
+    const needsConfirm = connectorNeedsConfirm(action)
+    if (pluginConfirm || needsConfirm) {
       setPendingConfirm({
-        title: pluginConfirm ?? copy?.title ?? t('connectorAccount.confirm.signOutTitle', { name: pluginName }),
-        message: pluginConfirm ? (copy?.message ?? pluginConfirm) : (copy?.message ?? ''),
+        title: needsConfirm
+          ? (copy?.title ?? t('connectorAccount.confirm.signOutTitle', { name: pluginName }))
+          : t('connectorAccount.confirm.actionTitle', { name: pluginName }),
+        message: pluginConfirm ?? copy?.message ?? '',
         label: localized(button.label) ?? connectorButtonLabel(account, action, t),
-        destructive: connectorNeedsConfirm(action),
+        destructive: needsConfirm,
         operation: action.operation,
       })
       return
@@ -88,8 +94,8 @@ export function ConnectorAccountSection({ plugin }: { plugin: AppPluginClientInf
           {showActivation && account.activation && (
             <div className="connector-activation" role="status">
               <div className="connector-activation-copy">
-                <strong>{t('connectorAccount.activation.title', { name: pluginName })}</strong>
-                <span>{t('connectorAccount.activation.body', { name: pluginName })}</span>
+                <strong>{activationTitle}</strong>
+                <span>{activationBody}</span>
               </div>
               <button
                 type="button"
@@ -97,7 +103,7 @@ export function ConnectorAccountSection({ plugin }: { plugin: AppPluginClientInf
                 disabled={busy}
                 onClick={() => void runStart(account.key, account.activation!.operation)}
               >
-                {t('connectorAccount.action.connect')}
+                {activationConnect}
               </button>
             </div>
           )}

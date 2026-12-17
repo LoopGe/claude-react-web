@@ -43,6 +43,11 @@ const COPY = {
     "The Feishu account is shared with the Feishu CLI in this computer's terminal.",
     '飞书账号与这台电脑终端里的飞书 CLI 共用。',
   ),
+  activation: {
+    title: text('Connect your Feishu account', '连接飞书账号'),
+    body: text('The Feishu plugin is on. Connect your Feishu account to use it in conversations.', '飞书插件已开启。连接你的飞书账号后，就可以在对话中使用它。'),
+    connect: text('Connect Feishu', '连接飞书'),
+  },
 }
 
 const T = {

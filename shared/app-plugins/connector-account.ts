@@ -6,7 +6,11 @@
 // supplies the shared wording).
 
 import type { LocalizedText } from './localized-text.js'
-import type { ConnectorAccountButton, ConnectorAccountPhase } from './connector.js'
+import type {
+  ConnectorAccountActivationCopy,
+  ConnectorAccountButton,
+  ConnectorAccountPhase,
+} from './connector.js'
 
 export interface ConnectorAccountFailure {
   /** Plugin-supplied failure copy; omitted = client shared failure phrase. */
@@ -42,6 +46,8 @@ export interface ConnectorAccountClientEntry {
   buttons: ConnectorAccountButton[]
   /** Operation the activation banner's connect button starts. */
   activation?: { operation: string }
+  /** Plugin wording for the activation banner; absent fields use the shared dictionary. */
+  activationCopy?: ConnectorAccountActivationCopy
   /** Latest operation (running, or the most recent finished one). */
   operation?: ConnectorAccountOperationView
   updatedAt: number

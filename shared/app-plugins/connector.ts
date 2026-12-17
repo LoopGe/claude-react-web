@@ -106,6 +106,14 @@ export interface ConnectorAccountDisplay {
   activation?: { operation: string }
 }
 
+/** Plugin-provided wording for the activation banner. Omitted fields fall
+ *  back to the shared client dictionary. */
+export interface ConnectorAccountActivationCopy {
+  title?: LocalizedText
+  body?: LocalizedText
+  connect?: LocalizedText
+}
+
 /** Service-naming copy for an account section. Shared lifecycle words live in
  *  the client dictionary; these keys only appear where the plugin's own words
  *  are needed. */
@@ -115,7 +123,8 @@ export interface ConnectorAccountCopy {
   connect?: LocalizedText
   connected?: LocalizedText
   disconnected?: LocalizedText
-  [key: string]: LocalizedText | undefined
+  activation?: ConnectorAccountActivationCopy
+  [key: string]: LocalizedText | ConnectorAccountActivationCopy | undefined
 }
 
 // ── CLI accounts ──────────────────────────────────────────────────────

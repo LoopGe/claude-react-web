@@ -131,4 +131,17 @@ describe('ConnectorPane', () => {
       {},
     )
   })
+
+  it('shows the installed connector icon from its plugin assets route', () => {
+    const base = connectorPlugin()
+    const withIcon = connectorPlugin({
+      contributions: {
+        ...base.contributions,
+        connector: { kind: 'mcp', title: { en: 'Linear' }, icon: 'icon.svg' },
+      },
+    })
+    renderPane({ plugins: [withIcon] })
+    const img = document.querySelector<HTMLImageElement>('img.app-plugins-card-icon-img')
+    expect(img?.getAttribute('src')).toBe('/api/app-plugins/com.acme.linear/assets/icon.svg')
+  })
 })

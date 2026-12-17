@@ -60,6 +60,18 @@
       "dir": "feishu",
       "description": "Connect the official Lark/Feishu CLI (lark-cli) with app linking and sign-in from the plugin page.",
       "version": "0.1.0"
+    },
+    {
+      "name": "dingtalk",
+      "dir": "dingtalk",
+      "description": "Connect the official DingTalk CLI (dws) with its guides and sign-in from the plugin page.",
+      "version": "0.1.0"
+    },
+    {
+      "name": "tencent-meeting",
+      "dir": "tencent-meeting",
+      "description": "Connect the official Tencent Meeting CLI (tmeet) with its pinned guide and sign-in from the plugin page.",
+      "version": "0.1.0"
     }
   ]
 }

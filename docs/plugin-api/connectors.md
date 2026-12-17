@@ -208,8 +208,11 @@ The host renders the connector's account from the shared `ConnectorAccountView` 
 - A `ConnectorAccountSection` at the top of the plugin detail page (status, detail, buttons,
   confirm dialog, failed operation copy + diagnostics).
 - An activation banner when an enabled connector is disconnected and the view supplies
-  `activation`.
-- The **Connectors** tab (installed connector plugins + uninstalled marketplace connectors).
+  `activation`. `copy.activation` can override the banner title, body and connect label.
+- A confirmation dialog when a button supplies `confirm` (shown as the dialog body) or starts
+  `sign-out` (which always asks first).
+- The **Connectors** tab (installed connector plugins + uninstalled marketplace connectors);
+  installed rows show `contributes.connector.icon` from the plugin asset route when present.
 - Browser-local success/failure toasts for an operation started in this browser; the
   authorization page opens once per operation, after the host validates it and the client
   re-checks HTTPS or loopback HTTP without credentials.
@@ -239,6 +242,10 @@ client dictionaries (`en` / `zh`).
 - `plugins/feishu` — CLI connector using `ctx.cliAccounts`, a packaged skill contribution
   source, and a pinned `@larksuite/cli` package whose checksum-verified installer fetches the
   platform binary.
+- `plugins/dingtalk` — CLI connector with a pinned `dws` release + guide archive download,
+  in-process ZIP/tar.gz extraction, and sign-in/sign-out operations.
+- `plugins/tencent-meeting` — CLI connector using `ctx.cliAccounts`, `ctx.upstreamSkills`, and
+  a pinned `@tencentcloud/tmeet` package.
 - Fixture connector tests: `server/mcp/managed-registry.test.ts`,
   `server/connector-accounts/mcp-account.test.ts`, `server/connector-cli/service.test.ts`,
   `server/upstream-skills/service.test.ts`, and

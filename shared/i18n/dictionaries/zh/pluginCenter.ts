@@ -23,6 +23,7 @@ export const zh = {
   'connectorAccount.activation.title': '连接 {name}',
   'connectorAccount.activation.body': '{name} 已启用，但尚未连接账号。',
   'connectorAccount.confirm.signOutTitle': '退出 {name} 登录？',
+  'connectorAccount.confirm.actionTitle': '确认对 {name} 执行此操作？',
   'connectorAccount.confirm.signOutBody': '将从此电脑移除已保存的授权，你可以随时重新连接。',
   'connectorAccount.operationFailed': '操作未能完成，请重试。',
   'connectorAccount.operationDone': '完成',

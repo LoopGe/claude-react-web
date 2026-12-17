@@ -61,6 +61,10 @@ boundary. See `docs/superpowers/specs/2026-12-01-plugin-center-design.md`.
   skill contribution source.
 - `plugins/feishu` — CLI connector using `ctx.cliAccounts` and a packaged skill contribution
   source, with a pinned vendor CLI package installer.
+- `plugins/dingtalk` — CLI connector with pinned release/guide archives and in-process archive
+  extraction.
+- `plugins/tencent-meeting` — CLI connector using `ctx.cliAccounts` and `ctx.upstreamSkills`,
+  with a pinned `@tencentcloud/tmeet` package.
 - `plugins/git-panel` — client-only panel, no server half.
 - `examples/hello-plugin` — minimal server-only example used by the scaffold.
 - `@claude-react-web/plugin-client` — client SDK for session-scoped Git HTTP

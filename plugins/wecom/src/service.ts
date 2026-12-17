@@ -42,6 +42,11 @@ const COPY = {
     "The authorization is shared with wecom-cli in this computer's terminal. Turning the plugin off does not revoke it.",
     '授权与这台电脑终端里的 wecom-cli 共用；关闭插件不会解除授权。',
   ),
+  activation: {
+    title: text('Connect WeCom', '连接企业微信'),
+    body: text('The WeCom plugin is on. Scan a QR code to authorize it, then use it in conversations.', '企业微信插件已开启。扫码授权后，就可以在对话中使用它。'),
+    connect: text('Connect WeCom', '连接企业微信'),
+  },
 }
 
 const STATE_TEXT = {

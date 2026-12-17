@@ -20,6 +20,21 @@ interface CatalogEntry {
   plugin: AppPluginMarketplacePlugin
 }
 
+function ConnectorIcon({ plugin }: { plugin: AppPluginClientInfo }) {
+  const [failed, setFailed] = useState(false)
+  const icon = plugin.contributions.connector?.icon
+  if (!icon || failed) return <IconGlobe size={20} />
+  const path = icon.split('/').map(encodeURIComponent).join('/')
+  return (
+    <img
+      className="app-plugins-card-icon-img"
+      src={`/api/app-plugins/${encodeURIComponent(plugin.id)}/assets/${path}`}
+      alt=""
+      onError={() => setFailed(true)}
+    />
+  )
+}
+
 export function ConnectorPane({
   plugins,
   busyId,
@@ -126,7 +141,7 @@ export function ConnectorPane({
               return (
                 <li key={plugin.id} className="app-plugins-row" data-plugin-id={plugin.id}>
                   <div className="app-plugins-card">
-                    <span className="app-plugins-card-icon" aria-hidden="true"><IconGlobe size={20} /></span>
+                    <span className="app-plugins-card-icon" aria-hidden="true"><ConnectorIcon plugin={plugin} /></span>
                     <div className="app-plugins-card-main">
                       <div className="app-plugins-row-head">
                         <button

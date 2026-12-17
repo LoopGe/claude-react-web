@@ -119,12 +119,16 @@ with login state so it does not churn the KV-cache prefix.
 ### First-party surface
 
 `plugins/linear`, `plugins/notion` and `plugins/tencent-docs` are bundled MCP connectors.
-`plugins/wecom` and `plugins/feishu` are bundled CLI connectors: WeCom pins the `@wecom/cli`
-platform package, installs upstream guides through `ctx.upstreamSkills`, and maps
-`wecom-cli auth show/init` to scan authorization; Feishu pins `@larksuite/cli`, runs its
-checksum-verified binary installer, maps `lark-cli config/auth` to app linking and sign-in, and
-contributes the packaged entry skill whose guides live inside the CLI. All are listed in
-`BUNDLED_PLUGIN_IDS`; the catalog reads `contributes.connector` for uninstalled entries.
+`plugins/wecom`, `plugins/feishu`, `plugins/dingtalk` and `plugins/tencent-meeting` are bundled
+CLI connectors: WeCom pins the `@wecom/cli` platform package and installs upstream guides
+through `ctx.upstreamSkills`; Feishu pins `@larksuite/cli` and runs its checksum-verified binary
+installer; DingTalk pins the `dws` release archive and guide archive with exact size/SHA-256
+checks and a ZIP/tar.gz extractor; Tencent Meeting pins `@tencentcloud/tmeet` and the upstream
+`tmeet-skill` guide. Each maps its vendor auth commands to the host account operations and
+contributes its packaged entry skill over embedded or downloaded guides. All are listed in
+`BUNDLED_PLUGIN_IDS`; the catalog reads `contributes.connector` for uninstalled entries. The
+Plugin Center renders plugin-provided activation copy, uses installed connector icons from the
+plugin asset route, and shows plugin confirm messages in the confirmation dialog body.
 `CONFIG.md` documents `connectorCliTimeoutMs`, `connectorUpstreamSkillUrls` and
 `connectorUpstreamSkillTimeoutMs`; the authoring contract is `docs/plugin-api/connectors.md`.
 
@@ -165,15 +169,18 @@ tools of connected servers; large servers keep their prompt cost.
 - Session MCP contribution changes and cross-host grant adoption are polled (250 ms batch /
   2 s settings sync), so the other host and live sessions react within those windows rather than
   instantly.
-- The CLI route ships with two bundled connectors. `plugins/wecom` downloads a pinned,
+- The CLI route ships with four bundled connectors. `plugins/wecom` downloads a pinned,
   integrity-checked `@wecom/cli` platform package into the shared plugin data dir, installs
   the pinned upstream guide set through `ctx.upstreamSkills`, refreshes the skill contribution,
   and maps `wecom-cli auth show/init` to the host account operations. `plugins/feishu` downloads
   the pinned, integrity-checked `@larksuite/cli` package, runs its checksum-verified binary
   installer, contributes the packaged skill that indexes lark-cli's embedded guides, and maps
-  `lark-cli config/auth` to app linking, sign-in, verification and sign-out. Additional vendor
-  CLI connectors (DingTalk, Tencent Meeting) remain follow-ups using the same pattern; each
-  vendor's binary release and skill commit must be pinned and audited in its plugin.
+  `lark-cli config/auth` to app linking, sign-in, verification and sign-out. `plugins/dingtalk`
+  downloads the pinned `dws` release archive and `dws-skills.zip` with exact size and SHA-256
+  checks, extracts ZIP/tar.gz archives in-process, maps `dws auth` to sign-in/out, and lists
+  its packaged entry skill over the extracted guides. `plugins/tencent-meeting` downloads the
+  pinned `@tencentcloud/tmeet` package and the upstream `tmeet-skill` guide, then maps `tmeet
+  auth` status/login/logout to account operations.
 - The bundled CLI connector pins a vendor npm package and checks its SHA-512 integrity; a
   download failure leaves the account `unavailable` with a retry action, and the CLI itself
   still holds the login state shared with the user's terminal.

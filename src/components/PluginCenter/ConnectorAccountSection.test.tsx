@@ -163,4 +163,34 @@ describe('ConnectorAccountSection', () => {
     expect(screen.getByText('Troubleshooting')).toBeTruthy()
     expect(screen.getByText(/lark-cli auth login/)).toBeTruthy()
   })
+
+  it('uses plugin activation copy and shows plugin confirm messages as the dialog body', () => {
+    const account = makeAccount({
+      phase: 'disconnected',
+      activation: { operation: 'connect' },
+      activationCopy: {
+        title: { en: 'Connect Linear account' },
+        body: { en: 'Use your Linear workspace in conversations.' },
+        connect: { en: 'Connect Linear' },
+      },
+      buttons: [{
+        id: 'rebind',
+        action: { kind: 'start', operation: 'rebind' },
+        label: { en: 'Change workspace' },
+        confirm: { en: 'This replaces the current workspace.' },
+      }],
+    })
+    const api = renderSection(makePlugin(), account)
+    expect(screen.getByText('Connect Linear account')).toBeTruthy()
+    expect(screen.getByText('Use your Linear workspace in conversations.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Connect Linear' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change workspace' }))
+    const dialog = screen.getByRole('dialog', { name: 'Confirm Linear action?' })
+    expect(dialog.textContent).toContain('This replaces the current workspace.')
+    expect(api.startOperation).not.toHaveBeenCalled()
+    const confirm = Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent === 'Change workspace')
+    fireEvent.click(confirm!)
+    expect(api.startOperation).toHaveBeenCalledWith('mcp:linear', 'rebind')
+  })
 })

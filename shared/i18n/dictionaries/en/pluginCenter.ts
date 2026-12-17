@@ -24,6 +24,7 @@ export const en = {
   'connectorAccount.activation.title': 'Connect {name}',
   'connectorAccount.activation.body': '{name} is enabled but not connected yet.',
   'connectorAccount.confirm.signOutTitle': 'Sign out of {name}?',
+  'connectorAccount.confirm.actionTitle': 'Confirm {name} action?',
   'connectorAccount.confirm.signOutBody':
     'The stored authorization is removed from this computer. You can reconnect at any time.',
   'connectorAccount.operationFailed': 'Could not complete the operation. Please try again.',

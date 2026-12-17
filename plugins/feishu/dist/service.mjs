@@ -264,7 +264,12 @@ var COPY = {
   hint: text(
     "The Feishu account is shared with the Feishu CLI in this computer's terminal.",
     "\u98DE\u4E66\u8D26\u53F7\u4E0E\u8FD9\u53F0\u7535\u8111\u7EC8\u7AEF\u91CC\u7684\u98DE\u4E66 CLI \u5171\u7528\u3002"
-  )
+  ),
+  activation: {
+    title: text("Connect your Feishu account", "\u8FDE\u63A5\u98DE\u4E66\u8D26\u53F7"),
+    body: text("The Feishu plugin is on. Connect your Feishu account to use it in conversations.", "\u98DE\u4E66\u63D2\u4EF6\u5DF2\u5F00\u542F\u3002\u8FDE\u63A5\u4F60\u7684\u98DE\u4E66\u8D26\u53F7\u540E\uFF0C\u5C31\u53EF\u4EE5\u5728\u5BF9\u8BDD\u4E2D\u4F7F\u7528\u5B83\u3002"),
+    connect: text("Connect Feishu", "\u8FDE\u63A5\u98DE\u4E66")
+  }
 };
 var T = {
   checking: text("Checking connection", "\u6B63\u5728\u68C0\u67E5\u8FDE\u63A5"),

@@ -521,6 +521,12 @@ export interface PluginConnectorAccountDisplay {
   activation?: { operation: string }
 }
 
+export interface PluginConnectorActivationCopy {
+  title?: PluginLocalizedText
+  body?: PluginLocalizedText
+  connect?: PluginLocalizedText
+}
+
 /** Service-naming copy for an account section (shared lifecycle words come
  *  from the client dictionary). */
 export interface PluginConnectorAccountCopy {
@@ -529,7 +535,8 @@ export interface PluginConnectorAccountCopy {
   connect?: PluginLocalizedText
   connected?: PluginLocalizedText
   disconnected?: PluginLocalizedText
-  [key: string]: PluginLocalizedText | undefined
+  activation?: PluginConnectorActivationCopy
+  [key: string]: PluginLocalizedText | PluginConnectorActivationCopy | undefined
 }
 
 export interface PluginCliCommandResult {

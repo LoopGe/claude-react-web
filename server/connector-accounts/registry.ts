@@ -383,6 +383,7 @@ export class ConnectorAccountRegistry implements ConnectorAccountBroadcaster {
       pluginId: entry.source.pluginId,
       ...(copy?.title !== undefined ? { title: copy.title } : {}),
       ...(copy?.hint !== undefined ? { hint: copy.hint } : {}),
+      ...(copy?.activation !== undefined ? { activationCopy: copy.activation } : {}),
       phase: display.phase,
       ...(display.detail !== undefined ? { detail: display.detail } : {}),
       ...(display.reason !== undefined ? { reason: display.reason } : {}),

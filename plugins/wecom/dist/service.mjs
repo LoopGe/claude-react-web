@@ -256,7 +256,12 @@ var COPY = {
   hint: text(
     "The authorization is shared with wecom-cli in this computer's terminal. Turning the plugin off does not revoke it.",
     "\u6388\u6743\u4E0E\u8FD9\u53F0\u7535\u8111\u7EC8\u7AEF\u91CC\u7684 wecom-cli \u5171\u7528\uFF1B\u5173\u95ED\u63D2\u4EF6\u4E0D\u4F1A\u89E3\u9664\u6388\u6743\u3002"
-  )
+  ),
+  activation: {
+    title: text("Connect WeCom", "\u8FDE\u63A5\u4F01\u4E1A\u5FAE\u4FE1"),
+    body: text("The WeCom plugin is on. Scan a QR code to authorize it, then use it in conversations.", "\u4F01\u4E1A\u5FAE\u4FE1\u63D2\u4EF6\u5DF2\u5F00\u542F\u3002\u626B\u7801\u6388\u6743\u540E\uFF0C\u5C31\u53EF\u4EE5\u5728\u5BF9\u8BDD\u4E2D\u4F7F\u7528\u5B83\u3002"),
+    connect: text("Connect WeCom", "\u8FDE\u63A5\u4F01\u4E1A\u5FAE\u4FE1")
+  }
 };
 var STATE_TEXT = {
   checking: text("Checking authorization", "\u6B63\u5728\u68C0\u67E5\u6388\u6743"),
