@@ -1152,6 +1152,14 @@ body.resizing-col .side-panel {
   background: var(--bg);
 }
 
+/* The webview guest mounts imperatively into this host (React renders only
+   the slot; Electron's tag is created once per lease). */
+.browser-webview-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
 .browser-empty {
   flex: 1 1 auto;
   display: flex;

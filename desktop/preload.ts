@@ -14,6 +14,9 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import type { WsClientFrame } from '../shared/ws-protocol.js'
 import {
+  DESKTOP_BROWSER_ACQUIRE_CHANNEL,
+  DESKTOP_BROWSER_OPEN_REQUESTED_CHANNEL,
+  DESKTOP_BROWSER_RELEASE_CHANNEL,
   DESKTOP_MAXIMIZE_CHANNEL,
   DESKTOP_MENU_CHANNEL,
   DESKTOP_EDIT_ACTION_CHANNEL,
@@ -26,6 +29,9 @@ import {
   DESKTOP_UPDATE_STATE_CHANNEL,
   DESKTOP_VIEW_ACTION_CHANNEL,
   DESKTOP_WINDOW_ACTION_CHANNEL,
+  type DesktopBrowserBridgeSurface,
+  type DesktopBrowserLeaseId,
+  type DesktopBrowserReservation,
   type DesktopEditAction,
   type DesktopMenuCommand,
   type DesktopPlatform,
@@ -74,10 +80,37 @@ interface DesktopBridge {
   /** The update button was clicked: available → download, ready → reopen
    *  the install confirmation. */
   updateAction(): void
+  /** Side-panel browser guests: lease-scoped operations, no Electron objects. */
+  browser: DesktopBrowserBridgeSurface
 }
 
 /** One live connection at a time (the hub opens exactly one). */
 let activePort: MessagePort | null = null
+
+/** Browser open-requested pushes, demultiplexed by lease (one IPC
+ *  subscription per window, listeners come and go with their guests). */
+const browserOpenListeners = new Map<DesktopBrowserLeaseId, Set<(url: string) => void>>()
+ipcRenderer.on(DESKTOP_BROWSER_OPEN_REQUESTED_CHANNEL, (_event, request: unknown) => {
+  if (
+    typeof request !== 'object' ||
+    request === null ||
+    !('lease' in request) ||
+    !('url' in request) ||
+    typeof request.lease !== 'string' ||
+    typeof request.url !== 'string'
+  ) {
+    return
+  }
+  const callbacks = browserOpenListeners.get(request.lease)
+  if (callbacks === undefined) return
+  for (const callback of [...callbacks]) {
+    try {
+      callback(request.url)
+    } catch (error) {
+      console.error('Desktop browser link handler failed', error)
+    }
+  }
+})
 
 const bridge: DesktopBridge = {
   platform: process.platform as DesktopPlatform,
@@ -134,6 +167,29 @@ const bridge: DesktopBridge = {
 
   updateAction() {
     ipcRenderer.send(DESKTOP_UPDATE_ACTION_CHANNEL)
+  },
+
+  browser: {
+    acquire(workspace: string) {
+      return ipcRenderer.invoke(DESKTOP_BROWSER_ACQUIRE_CHANNEL, workspace) as Promise<DesktopBrowserReservation>
+    },
+    release(lease: DesktopBrowserLeaseId) {
+      return ipcRenderer.invoke(DESKTOP_BROWSER_RELEASE_CHANNEL, lease) as Promise<void>
+    },
+    onOpenRequested(lease: DesktopBrowserLeaseId, listener: (url: string) => void) {
+      let callbacks = browserOpenListeners.get(lease)
+      if (callbacks === undefined) {
+        callbacks = new Set()
+        browserOpenListeners.set(lease, callbacks)
+      }
+      callbacks.add(listener)
+      return () => {
+        callbacks.delete(listener)
+        if (callbacks.size === 0 && browserOpenListeners.get(lease) === callbacks) {
+          browserOpenListeners.delete(lease)
+        }
+      }
+    },
   },
 
   connect(handlers: FrameHandlers) {

@@ -83,3 +83,47 @@ export const DESKTOP_UPDATE_GET_STATE_CHANNEL = 'crw:update-state-get'
 /** Renderer → main: the update button was clicked (available → download,
  *  ready → reopen the install dialog). */
 export const DESKTOP_UPDATE_ACTION_CHANNEL = 'crw:update-action'
+
+// ── Side-panel browser guests (desktop webview carrier) ──────────────
+//
+// The main process owns webview guest isolation: the renderer acquires a
+// lease (an opaque, single-use reservation bound to one storage partition),
+// creates the `<webview>` tag with the lease as its about:blank bootstrap
+// fragment, and main validates the pairing on attach. No Electron object or
+// arbitrary IPC crosses the bridge — only these three operations.
+
+/** Main-issued identity of one webview guest reservation. */
+export type DesktopBrowserLeaseId = string
+
+/** One approved guest reservation: the lease plus its storage partition. */
+export interface DesktopBrowserReservation {
+  lease: DesktopBrowserLeaseId
+  /** Electron session partition; shared per workspace, process-lifetime only
+   *  (no `persist:` prefix — cookies die with the app). */
+  partition: string
+}
+
+/** main → renderer (push): a guest asked to open a window (window.open /
+ *  target=_blank). The renderer opens a new browser tab instead; native
+ *  popup windows are always denied. */
+export interface DesktopBrowserOpenRequest {
+  lease: DesktopBrowserLeaseId
+  url: string
+}
+
+/** Renderer → main (invoke): reserve one guest for a workspace storage key
+ *  (`cwd:<path>` / `session:<id>`) → DesktopBrowserReservation. */
+export const DESKTOP_BROWSER_ACQUIRE_CHANNEL = 'crw:browser-acquire'
+/** Renderer → main (invoke): destroy the guest and free the lease. */
+export const DESKTOP_BROWSER_RELEASE_CHANNEL = 'crw:browser-release'
+/** main → renderer (push): DesktopBrowserOpenRequest for one lease. */
+export const DESKTOP_BROWSER_OPEN_REQUESTED_CHANNEL = 'crw:browser-open-requested'
+
+/** The preload's lease-scoped browser operations, as seen by the renderer.
+ *  Structural and Electron-free; this is the whole renderer-facing surface. */
+export interface DesktopBrowserBridgeSurface {
+  acquire(workspace: string): Promise<DesktopBrowserReservation>
+  release(lease: DesktopBrowserLeaseId): Promise<void>
+  /** Approved popup URLs from one guest. Returns an unsubscribe fn. */
+  onOpenRequested(lease: DesktopBrowserLeaseId, listener: (url: string) => void): () => void
+}

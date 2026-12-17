@@ -577,15 +577,22 @@ function SidePanelTabs({
             make the feature useless. */}
         {tabs
           .filter((tab) => tab.kind === 'browser')
-          .map((tab) => (
-            <div
-              key={tab.id}
-              className="side-browser-slot"
-              hidden={tab.id !== active.id || !shown}
-            >
-              <BrowserBody tab={tab} />
-            </div>
-          ))}
+          .map((tab) => {
+            const params = store.getNavigation(tab.id)?.params
+            return (
+              <div
+                key={tab.id}
+                className="side-browser-slot"
+                hidden={tab.id !== active.id || !shown}
+              >
+                <BrowserBody
+                  tab={tab}
+                  session={session}
+                  initialUrl={typeof params?.url === 'string' ? params.url : undefined}
+                />
+              </div>
+            )
+          })}
         {!shown || activeSlot !== null ? null : page === 'overview' ? (
           <OverviewPage session={session} />
         ) : page === 'files' ? (

@@ -1,13 +1,16 @@
-// BrowserBody: toolbar routing, the revision load machine's UI, and the
+// IframeBrowserBody: toolbar routing, the revision load machine's UI, and the
 // sandbox toggle. Rendered directly with a tab record — no pane store needed;
 // persistence lands in the (happy-dom) localStorage.
 import { describe, it, expect, beforeEach } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { BrowserBody } from './BrowserBody'
+import { IframeBrowserBody } from './IframeBrowserBody'
+import { ResourcePaneProvider } from '../../resources/ResourcePaneProvider'
 import { browserResource } from '../../../shared/resource-address'
 import { BROWSER_TABS_STORAGE_KEY } from './state-store'
 import { useBrowserTabTitles } from './tab-titles'
 import type { ResourceTab } from '../../resources/tab-store'
+import type { SessionInfo } from '../../types'
 
 function makeTab(uid: string): ResourceTab {
   return { id: `rt-${uid}`, kind: 'browser', address: browserResource('s1', uid) }
@@ -27,9 +30,9 @@ beforeEach(() => {
   window.localStorage.clear()
 })
 
-describe('BrowserBody', () => {
+describe('IframeBrowserBody', () => {
   it('starts empty and navigates to a submitted address in a sandboxed iframe', () => {
-    const { container } = render(<BrowserBody tab={makeTab('a')} />)
+    const { container } = render(<IframeBrowserBody tab={makeTab('a')} />)
     expect(screen.getByText('Enter an address above to start browsing.')).toBeTruthy()
     expect(frame(container)).toBeNull()
     submitAddress('example.com')
@@ -50,7 +53,7 @@ describe('BrowserBody', () => {
     }
     render(
       <>
-        <BrowserBody tab={tab} />
+        <IframeBrowserBody tab={tab} />
         <TitleProbe />
       </>,
     )
@@ -65,7 +68,7 @@ describe('BrowserBody', () => {
   })
 
   it('rejects an invalid address with the matching refusal copy', () => {
-    const { container } = render(<BrowserBody tab={makeTab('c')} />)
+    const { container } = render(<IframeBrowserBody tab={makeTab('c')} />)
     submitAddress('file:///etc/passwd')
     expect(screen.getByRole('alert').textContent).toContain('Only http and https addresses')
     expect(frame(container)).toBeNull()
@@ -74,7 +77,7 @@ describe('BrowserBody', () => {
   })
 
   it('marks a second load of one revision as unknown and disables history moves', () => {
-    const { container } = render(<BrowserBody tab={makeTab('d')} />)
+    const { container } = render(<IframeBrowserBody tab={makeTab('d')} />)
     submitAddress('https://example.com/')
     submitAddress('https://example.com/next')
     const iframe = frame(container)!
@@ -99,7 +102,7 @@ describe('BrowserBody', () => {
   })
 
   it('goes back and forward through the application-known history', () => {
-    const { container } = render(<BrowserBody tab={makeTab('e')} />)
+    const { container } = render(<IframeBrowserBody tab={makeTab('e')} />)
     submitAddress('https://example.com/1')
     submitAddress('https://example.com/2')
     expect(
@@ -115,7 +118,7 @@ describe('BrowserBody', () => {
   })
 
   it('shows a transient load-failure notice until the next controlled load', () => {
-    const { container } = render(<BrowserBody tab={makeTab('f')} />)
+    const { container } = render(<IframeBrowserBody tab={makeTab('f')} />)
     submitAddress('https://example.com/')
     fireEvent.error(frame(container)!)
     expect(screen.getByText(/could not be loaded/)).toBeTruthy()
@@ -124,7 +127,7 @@ describe('BrowserBody', () => {
   })
 
   it('sandbox toggle warns, remounts the frame, and reloads the page', () => {
-    const { container } = render(<BrowserBody tab={makeTab('g')} />)
+    const { container } = render(<IframeBrowserBody tab={makeTab('g')} />)
     submitAddress('https://example.com/')
     const before = frame(container)!
     fireEvent.click(screen.getByRole('button', { name: 'Disable sandbox' }))
@@ -140,7 +143,7 @@ describe('BrowserBody', () => {
   })
 
   it('re-submitting the current address reloads instead of stacking an entry', () => {
-    const { container } = render(<BrowserBody tab={makeTab('h')} />)
+    const { container } = render(<IframeBrowserBody tab={makeTab('h')} />)
     submitAddress('https://example.com/')
     const before = frame(container)!
     submitAddress('https://example.com/')
@@ -166,7 +169,7 @@ describe('BrowserBody', () => {
         },
       }),
     )
-    const { container } = render(<BrowserBody tab={makeTab('i')} />)
+    const { container } = render(<IframeBrowserBody tab={makeTab('i')} />)
     expect(frame(container)).toBeNull()
     expect(screen.getByText('Restore previous page')).toBeTruthy()
     act(() => {
@@ -177,5 +180,44 @@ describe('BrowserBody', () => {
     expect(
       (screen.getByRole('button', { name: 'Back' }) as HTMLButtonElement).disabled,
     ).toBe(true)
+  })
+})
+
+describe('BrowserBody carrier chooser', () => {
+  const session = { id: 's1', title: 'Alpha', cwd: '/repo' } as SessionInfo
+
+  function renderChooser() {
+    return render(
+      <ResourcePaneProvider>
+        <BrowserBody tab={makeTab('choose')} session={session} />
+      </ResourcePaneProvider>,
+    )
+  }
+
+  it('uses the sandboxed iframe on the web host', () => {
+    renderChooser()
+    // The iframe carrier exposes the sandbox control.
+    expect(screen.getByRole('button', { name: 'Disable sandbox' })).toBeTruthy()
+  })
+
+  it('uses the webview carrier on the desktop host (no sandbox control)', () => {
+    ;(window as { __CRW_DESKTOP__?: unknown }).__CRW_DESKTOP__ = {
+      platform: 'win32',
+      browser: {
+        acquire: async () => ({ lease: 'l1', partition: 'p1' }),
+        release: async () => {},
+        onOpenRequested: () => () => {},
+      },
+    }
+    try {
+      renderChooser()
+      expect(screen.queryByRole('button', { name: 'Disable sandbox' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Enable sandbox' })).toBeNull()
+      // Same chrome otherwise: address bar and empty hint are shared.
+      expect(screen.getByRole('textbox', { name: 'Address' })).toBeTruthy()
+      expect(screen.getByText('Enter an address above to start browsing.')).toBeTruthy()
+    } finally {
+      delete (window as { __CRW_DESKTOP__?: unknown }).__CRW_DESKTOP__
+    }
   })
 })

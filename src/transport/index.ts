@@ -9,6 +9,7 @@ import { createWebTransport } from './web'
 import { createDesktopTransport, type DesktopRealtimeBridge } from './desktop'
 import type { Transport } from './types'
 import type {
+  DesktopBrowserBridgeSurface,
   DesktopEditAction,
   DesktopMenuCommand,
   DesktopPlatform,
@@ -59,6 +60,8 @@ export interface DesktopBridge extends DesktopRealtimeBridge {
   updateState?(): Promise<DesktopUpdateState>
   onUpdateState?(handler: (state: DesktopUpdateState) => void): () => void
   updateAction?(): void
+  /** Side-panel browser guests: lease-scoped webview operations. */
+  browser?: DesktopBrowserBridgeSurface
 }
 
 declare global {
