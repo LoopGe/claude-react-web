@@ -53,7 +53,7 @@ function makePlugin(overrides: Partial<AppPluginClientInfo> = {}): AppPluginClie
 
 function renderPlugin(overrides: Partial<AppPluginClientInfo> = {}) {
   mockRegistry.plugins = [makePlugin(overrides)]
-  return render(<PluginCenterPage open onClose={() => {}} />)
+  return render(<PluginCenterPage />)
 }
 
 describe('PluginCenterPage status projection', () => {
@@ -192,7 +192,7 @@ describe('PluginCenterPage status projection', () => {
       makePlugin({ id: 'app.bundled', name: 'Bundled One', bundled: true }),
       makePlugin({ id: 'user.third', name: 'Third Party' }),
     ]
-    render(<PluginCenterPage open onClose={() => {}} />)
+    render(<PluginCenterPage />)
     expect(screen.queryByText('Bundled', { selector: 'h4' })).toBeNull()
     expect(screen.getByText('Installed', { selector: 'h4' })).toBeTruthy()
     expect(document.querySelectorAll('.app-plugins-installed-list .app-plugins-row')).toHaveLength(2)
@@ -215,7 +215,7 @@ describe('PluginCenterPage status projection', () => {
 
   it('confirms removal and passes the delete-data choice', async () => {
     mockRegistry.plugins = [makePlugin({ id: 'user.third', name: 'Third Party' })]
-    render(<PluginCenterPage open onClose={() => {}} />)
+    render(<PluginCenterPage />)
 
     const row = screen.getByText('Third Party').closest('li') as HTMLLIElement
     fireEvent.click(within(row).getByRole('button', { name: /More actions for Third Party/ }))

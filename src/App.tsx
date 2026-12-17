@@ -499,8 +499,14 @@ export function App() {
     setGlobalSettingsTabRequest({ tab: 'agents', nonce: Date.now() })
     setGlobalSettingsOpen(true)
   }, [])
-  const [pluginCenterOpen, setPluginCenterOpen] = useState(false)
-  const openPluginCenter = useCallback(() => setPluginCenterOpen(true), [])
+  // Main-column page (DSH-style global panel): 'plugins' replaces the chat
+  // workspace in <main>; selecting or creating a session returns to it.
+  // Deliberately not persisted (no URL/localStorage): refresh lands on chat.
+  const [activePage, setActivePage] = useState<'plugins' | null>(null)
+  const openPluginCenter = useCallback(() => {
+    setDrawerOpen(false)
+    setActivePage('plugins')
+  }, [])
   const [uploadsDialogOpen, setUploadsDialogOpen] = useState(false)
   // Operational errors and one-shot notifications go through the global
   // toast hub (mounted in main.tsx). Connection state (Reconnecting /
@@ -563,7 +569,6 @@ export function App() {
   // so the global modal's presence is gated off here.
   const resumeDialogPresence = useExitPresence(resumeDialogOpen && resumeTargetPanelId === null)
   const globalSettingsPresence = useExitPresence(globalSettingsOpen)
-  const pluginCenterPresence = useExitPresence(pluginCenterOpen)
   const uploadsDialogPresence = useExitPresence(uploadsDialogOpen)
   const snippetsManagerPresence = useExitPresence(showSnippetsManager)
   const helpPresence = useExitPresence(helpOpen)
@@ -969,6 +974,7 @@ export function App() {
   /** Opens the new-session dialog pre-targeted at a group — the group
    *  context menu's create row and an empty group opened from any surface. */
   const openNewSessionInGroup = useCallback((groupId: string) => {
+    setActivePage(null)
     setNewSessionInitialGroupId(groupId)
     setNewSessionDialogOpen(true)
   }, [])
@@ -1464,6 +1470,7 @@ export function App() {
         return next
       })
       setFocusedId(id)
+      setActivePage(null)
       setLastSeenTurn((prev) => ({ ...prev, [id]: lastTurnAt ?? Date.now() }))
     },
     [setLastSeenTurn],
@@ -1520,6 +1527,7 @@ export function App() {
         return next
       })
       setFocusedId(id)
+      setActivePage(null)
       if (!sameSet) setOpenIds(target.openIds)
     },
     [setLastSeenTurn],
@@ -1629,6 +1637,7 @@ export function App() {
         // the openIds render-phase sync.
         setPanelCache((prev) => evictFromCache(prev, [oldId]))
         setFocusedId((prev) => (prev === oldId ? newId : prev))
+        setActivePage(null)
         // Atomic X→Y: drop X and put Y in its slot in ONE update. If X is
         // already gone (session-removed teardown beat the POST response),
         // fall back to the group id recorded when X was evicted so Y still
@@ -2110,6 +2119,7 @@ export function App() {
           // new session when that view has not changed.
           setFocusedId(res.session.id)
           setOpenIds([res.session.id])
+          setActivePage(null)
           return finish(true)
         }
         if (viewOrigin.activeGroupId) {
@@ -2119,6 +2129,7 @@ export function App() {
         }
         setFocusedId(res.session.id)
         setOpenIds([res.session.id])
+        setActivePage(null)
         return finish(true)
       } catch (e) {
         toast.error(tRuntime('app.createSessionFailed', { message: (e as Error).message }))
@@ -2504,6 +2515,7 @@ export function App() {
       const valid = [shown]
       setOpenIds(valid)
       setFocusedId(valid[0])
+      setActivePage(null)
       setLastSeenTurn((prev) => {
         const next = { ...prev }
         const now = Date.now()
@@ -2676,6 +2688,7 @@ export function App() {
         // column) and persists the stale id in the URL hash via writeHash.
         return
       }
+      setActivePage(null)
 
       const sessionGroup = groups.find((g) => g.sessionIds.includes(id))
 
@@ -2787,6 +2800,7 @@ export function App() {
     if (!target) return
     if (target === shown) {
       setFocusedId(target)
+      setActivePage(null)
       setPanelFocusSignals((s) => [s[0] + 1, s[1], s[2]] as [number, number, number])
       return
     }
@@ -2842,6 +2856,7 @@ export function App() {
   const focusPanel = useCallback(
     (id: string) => {
       setFocusedId(id)
+      setActivePage(null)
       const s = sessionsRef.current.find((x) => x.id === id)
       setLastSeenTurn((prev) => bumpLastSeen(prev, id, s?.lastTurnAt))
     },
@@ -3180,7 +3195,9 @@ export function App() {
     || resumeDialogOpen
     || helpOpen
     || globalSettingsOpen
-    || pluginCenterOpen
+    // The Plugins page replaces the chat workspace (the terminal lives inside
+    // the hidden chat), so the same suppression applies while it is shown.
+    || activePage === 'plugins'
     || uploadsDialogOpen
     || structuredOpen
     || showSnippetsManager
@@ -4138,6 +4155,7 @@ export function App() {
         setGroups((prev) => groupsAfterSlotTakeover({ groups: prev, id, targetId }))
       }
       setFocusedId(id)
+      setActivePage(null)
       setLastSeenTurn((prev) => ({ ...prev, [id]: lastTurnAt ?? Date.now() }))
     },
     [setLastSeenTurn, setGroups],
@@ -5451,6 +5469,7 @@ export function App() {
           onSelect={handleSelectFromSidebar}
           onCreate={handleCreate}
           onOpenPluginCenter={openPluginCenter}
+          pluginCenterActive={activePage === 'plugins'}
           onNewDefaultSession={handleCreateDefaultSession}
           firstPartyTools={globalPrefs.firstPartyTools}
           onDelete={handleDelete}
@@ -5520,7 +5539,7 @@ export function App() {
             a SR user meets inside <main> is a per-panel header or the
             empty-state <h2> — there's no "you are in the chat area" h1.
             The aria-label on <main> names the region; this names the page. */}
-        <h1 className="sr-only">{tNav('shell.chatHeading')}</h1>
+        {activePage === null && <h1 className="sr-only">{tNav('shell.chatHeading')}</h1>}
         {/* Connection status (Reconnecting / Reconnected) is a toast on the
             global hub — see ReconnectToasts / useReconnectToasts. Mounted as
             a null-rendering bridge so toast-list churn doesn't re-render App. */}
@@ -5528,8 +5547,10 @@ export function App() {
 
         {/* Workspace row: the shown session's chat, then (wide viewports)
             the activity rail + side panel. The header above spans all of
-            them — the session tabs select what both columns show. */}
-        <div className="main-workspace">
+            them — the session tabs select what both columns show. Stays
+            mounted (hidden) while the Plugins page is active so the
+            keep-alive ChatPanels keep their scroll, drafts and WS state. */}
+        <div className="main-workspace" hidden={activePage === 'plugins'}>
         <MainGridDropZone
           bodyRef={bodyRef}
           className="main-body"
@@ -5704,6 +5725,20 @@ export function App() {
           />
         )}
         </div>
+        {activePage === 'plugins' && (
+          <Suspense fallback={null}>
+            <PluginCenterPage
+              // Surface failures — a silent void would leave globalPrefs (read by
+              // the new-session dialog) stale after a tool-server default change
+              // (same policy as handleGlobalSettingsSaved / onProfilesChanged).
+              onConfigChanged={() => {
+                refreshConfigResponse().catch((err) => {
+                  console.error('Post-tool-server-default /config refresh failed:', err)
+                })
+              }}
+            />
+          </Suspense>
+        )}
       </main>
       </div>
 
@@ -5740,6 +5775,7 @@ export function App() {
               closeResume()
               if (openIds.includes(id)) {
                 setFocusedId(id)
+                setActivePage(null)
                 return
               }
               const known = sessions.find((s) => s.id === id)
@@ -5806,23 +5842,6 @@ export function App() {
             versionsError={updateInfo.versionsError}
             onFetchVersions={updateInfo.fetchVersions}
             onOpenCurrentReleaseNotes={openCurrentReleaseNotes}
-          />
-        </Suspense>
-      )}
-
-      {pluginCenterPresence.shouldRender && (
-        <Suspense fallback={null}>
-          <PluginCenterPage
-            open={pluginCenterOpen}
-            onClose={() => setPluginCenterOpen(false)}
-            // Surface failures — a silent void would leave globalPrefs (read by
-            // the new-session dialog) stale after a tool-server default change
-            // (same policy as handleGlobalSettingsSaved / onProfilesChanged).
-            onConfigChanged={() => {
-              refreshConfigResponse().catch((err) => {
-                console.error('Post-tool-server-default /config refresh failed:', err)
-              })
-            }}
           />
         </Suspense>
       )}

@@ -32,8 +32,8 @@ export function toolServerFqn(server: ToolServerDiagnostic, toolName: string): s
   return `mcp__${server.id}__${toolName}`
 }
 
-/** Loads the registry once per open, then on demand after mutations. */
-export function useToolServerDiagnostics(active: boolean) {
+/** Loads the registry on mount, then on demand after mutations. */
+export function useToolServerDiagnostics() {
   const [state, setState] = useState<ToolServersState>({ status: 'loading' })
   const requestSeq = useRef(0)
 
@@ -56,14 +56,13 @@ export function useToolServerDiagnostics(active: boolean) {
   }, [])
 
   useEffect(() => {
-    if (!active) return
     // Defer past the effect body: loading is a render-visible transition, and
-    // calling it synchronously here would cascade an extra render on open.
+    // calling it synchronously here would cascade an extra render on mount.
     const timer = setTimeout(() => {
       void reload()
     }, 0)
     return () => clearTimeout(timer)
-  }, [active, reload])
+  }, [reload])
 
   return { state, reload }
 }

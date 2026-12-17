@@ -2288,6 +2288,7 @@ body.resizing-col .app-body {
   body.has-bg .brand,
   body.has-bg .main-header,
   body.has-bg .chat-panel,
+  body.has-bg .plugin-center-page,
   body.has-bg [data-portaled] {
     --bg: color-mix(in srgb, var(--bg-solid) var(--effective-app-surface-alpha), transparent);
     --bg-elev: color-mix(in srgb, var(--bg-elev-solid) var(--effective-app-surface-alpha), transparent);
@@ -2320,7 +2321,8 @@ body.resizing-col .app-body {
     backdrop-filter: blur(var(--effective-app-chrome-blur));
     -webkit-backdrop-filter: blur(var(--effective-app-chrome-blur));
   }
-  body.has-bg .chat-panel {
+  body.has-bg .chat-panel,
+  body.has-bg .plugin-center-page {
     background-color: color-mix(in srgb, var(--bg-solid) var(--effective-app-chrome-alpha), transparent);
     backdrop-filter: blur(var(--effective-app-chrome-blur));
     -webkit-backdrop-filter: blur(var(--effective-app-chrome-blur));

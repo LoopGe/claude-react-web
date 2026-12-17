@@ -6,13 +6,8 @@ const mockRegistry = vi.hoisted(() => ({
   plugins: [] as AppPluginClientInfo[],
   refresh: vi.fn(),
 }))
-const heightMock = vi.hoisted(() => ({ captureHeight: vi.fn() }))
-
 vi.mock('../../app-plugins/usePluginRegistry', () => ({
   usePluginRegistry: () => mockRegistry,
-}))
-vi.mock('../../hooks/useAutoHeightTransition', () => ({
-  useAutoHeightTransition: () => heightMock,
 }))
 vi.mock('../../hooks/useApi', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
@@ -71,7 +66,7 @@ describe('PluginCenterPage', () => {
   })
 
   it('opens on Installed and switches to Discover', () => {
-    render(<PluginCenterPage open onClose={() => {}} />)
+    render(<PluginCenterPage />)
 
     expect(screen.getByRole('heading', { name: 'Plugins' })).toBeTruthy()
     expect(screen.getByRole('tab', { name: 'Installed' }).getAttribute('aria-selected')).toBe('true')
@@ -83,7 +78,7 @@ describe('PluginCenterPage', () => {
   })
 
   it('moves between tabs with arrow keys and focuses the new tab', () => {
-    render(<PluginCenterPage open onClose={() => {}} />)
+    render(<PluginCenterPage />)
 
     const installed = screen.getByRole('tab', { name: 'Installed' })
     const discover = screen.getByRole('tab', { name: 'Discover' })
@@ -93,28 +88,6 @@ describe('PluginCenterPage', () => {
     expect(discover.getAttribute('tabindex')).toBe('0')
     expect(installed.getAttribute('tabindex')).toBe('-1')
     expect(document.activeElement).toBe(discover)
-  })
-
-  it('captures the body height before tab and list/detail swaps', () => {
-    mockRegistry.plugins = [makePlugin()]
-    render(<PluginCenterPage open onClose={() => {}} />)
-
-    fireEvent.click(screen.getByRole('tab', { name: 'Discover' }))
-    expect(heightMock.captureHeight).toHaveBeenCalledTimes(1)
-
-    fireEvent.click(screen.getByRole('tab', { name: 'Installed' }))
-    expect(heightMock.captureHeight).toHaveBeenCalledTimes(2)
-
-    // Re-clicking the active tab with the list already showing must not pin a
-    // height that has no following layout change to release it.
-    fireEvent.click(screen.getByRole('tab', { name: 'Installed' }))
-    expect(heightMock.captureHeight).toHaveBeenCalledTimes(2)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
-    expect(heightMock.captureHeight).toHaveBeenCalledTimes(3)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Plugins' }))
-    expect(heightMock.captureHeight).toHaveBeenCalledTimes(4)
   })
 
   it('closes Add plugin after install, returns to Installed and highlights the new card', async () => {
@@ -143,7 +116,7 @@ describe('PluginCenterPage', () => {
     mockRegistry.refresh.mockImplementation(async () => {
       mockRegistry.plugins = [makePlugin({ id: 'new.plugin', name: 'New Plugin' })]
     })
-    render(<PluginCenterPage open onClose={() => {}} />)
+    render(<PluginCenterPage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Add plugin' }))
     fireEvent.change(screen.getByLabelText('Plugin source path'), { target: { value: 'D:\\plugins\\new' } })
@@ -160,7 +133,7 @@ describe('PluginCenterPage', () => {
 
   it('opens a plugin detail and returns to the list', () => {
     mockRegistry.plugins = [makePlugin()]
-    render(<PluginCenterPage open onClose={() => {}} />)
+    render(<PluginCenterPage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
     expect(screen.getByRole('heading', { name: 'Example Plugin' })).toBeTruthy()
@@ -177,7 +150,7 @@ describe('PluginCenterPage', () => {
 
   it('opens a plugin from the row action menu', () => {
     mockRegistry.plugins = [makePlugin()]
-    render(<PluginCenterPage open onClose={() => {}} />)
+    render(<PluginCenterPage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'More actions for Example Plugin' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }))
@@ -186,7 +159,7 @@ describe('PluginCenterPage', () => {
 
   it('restores the list scroll position after returning from detail', async () => {
     mockRegistry.plugins = [makePlugin()]
-    render(<PluginCenterPage open onClose={() => {}} />)
+    render(<PluginCenterPage />)
 
     const body = document.querySelector('.global-settings-body') as HTMLDivElement
     body.scrollTop = 420
@@ -209,7 +182,7 @@ describe('PluginCenterPage', () => {
         },
       }),
     ]
-    render(<PluginCenterPage open onClose={() => {}} />)
+    render(<PluginCenterPage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
     await screen.findByText('Settings', { selector: 'h4' })
@@ -229,7 +202,7 @@ describe('PluginCenterPage', () => {
         declaredPermissions: [{ permission: 'sessions.read', params: {} }],
       }),
     ]
-    render(<PluginCenterPage open onClose={() => {}} />)
+    render(<PluginCenterPage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'sessions.read' }))
@@ -244,7 +217,7 @@ describe('PluginCenterPage', () => {
 
   it('removes a plugin from its detail page and returns to the list', async () => {
     mockRegistry.plugins = [makePlugin()]
-    render(<PluginCenterPage open onClose={() => {}} />)
+    render(<PluginCenterPage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
     fireEvent.click(screen.getByRole('button', { name: 'Remove Example Plugin' }))
@@ -300,7 +273,7 @@ describe('PluginCenterPage', () => {
       if (url === '/config') return { models: [] }
       return {}
     })
-    render(<PluginCenterPage open onClose={() => {}} />)
+    render(<PluginCenterPage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
     await screen.findByText('mcp__acme-tools__lookup')
@@ -315,7 +288,7 @@ describe('PluginCenterPage', () => {
   it('reloads tool servers after a plugin is enabled or disabled', async () => {
     mockRegistry.plugins = [makePlugin()]
     ;(api.post as ReturnType<typeof vi.fn>).mockResolvedValue(undefined)
-    render(<PluginCenterPage open onClose={() => {}} />)
+    render(<PluginCenterPage />)
 
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/tool-servers'))
     fireEvent.click(screen.getByRole('switch', { name: 'Disable Example Plugin' }))
@@ -348,7 +321,7 @@ describe('PluginCenterPage', () => {
       return {}
     })
     ;(api.put as ReturnType<typeof vi.fn>).mockResolvedValue({})
-    render(<PluginCenterPage open onClose={() => {}} />)
+    render(<PluginCenterPage />)
     fireEvent.click(screen.getByRole('tab', { name: 'Tool servers' }))
 
     const sw = await screen.findByRole('switch', { name: 'Enable Skills tools by default' })
@@ -392,7 +365,7 @@ describe('PluginCenterPage', () => {
     })
     ;(api.put as ReturnType<typeof vi.fn>).mockResolvedValue({})
     const onConfigChanged = vi.fn()
-    render(<PluginCenterPage open onClose={() => {}} onConfigChanged={onConfigChanged} />)
+    render(<PluginCenterPage onConfigChanged={onConfigChanged} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Example Plugin' }))
     const sw = await screen.findByRole('switch', { name: 'Enable Acme tools by default' })
@@ -406,15 +379,8 @@ describe('PluginCenterPage', () => {
     await waitFor(() => expect(onConfigChanged).toHaveBeenCalled())
   })
 
-  it('closes from the header button', () => {
-    const onClose = vi.fn()
-    render(<PluginCenterPage open onClose={onClose} />)
-    fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0])
-    expect(onClose).toHaveBeenCalled()
-  })
-
   it('opens the inspect-first Add plugin dialog', () => {
-    render(<PluginCenterPage open onClose={() => {}} />)
+    render(<PluginCenterPage />)
     fireEvent.click(screen.getByRole('button', { name: 'Add plugin' }))
     expect(screen.getByRole('heading', { name: 'Add plugin' })).toBeTruthy()
     expect(screen.getByLabelText('Plugin source path')).toBeTruthy()

@@ -1,22 +1,20 @@
 // Plugin Center — the single entry for app plugins.
 //
-// Full-page surface: Installed (one plugin grid and per-plugin detail),
-// Discover (marketplace catalog) and Tool servers. Mutations stay here so the
-// list and detail share one busy/error/uninstall flow; each detail section
-// saves itself, with no page-level save footer.
+// Main-column page (selected from the sidebar, like DSH's Plugins panel):
+// Installed (one plugin grid and per-plugin detail), Discover (marketplace
+// catalog) and Tool servers. Mutations stay here so the list and detail share
+// one busy/error/uninstall flow; each detail section saves itself, with no
+// page-level save footer. Dialog flows (install, remove) remain overlays.
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Overlay } from '../Overlay'
-import { IconPlus, IconRefresh, IconX } from '../icons/ToolIcons'
+import { IconPlus, IconRefresh } from '../icons/ToolIcons'
 import { AppPluginMarketplaceSection } from '../AppPluginMarketplaceSection'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { useLocalizedText } from '../../i18n/localizedText'
 import { useT } from '../../i18n/useT'
 import { usePluginRegistry } from '../../app-plugins/usePluginRegistry'
 import { api, apiRequest } from '../../hooks/useApi'
-import { useAutoHeightTransition } from '../../hooks/useAutoHeightTransition'
 import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
 import { useSlidingLens } from '../../hooks/useSlidingLens'
-import { measureCappedContentHeight } from '../../utils/capped-height-measure'
 import { useMergedRef } from '../../utils/mergedRef'
 import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 import { PluginCenterInstalledPane } from './PluginCenterInstalledPane'
@@ -37,10 +35,7 @@ const PANE_LABEL: Record<
   toolServers: 'page.toolServers',
 }
 
-export function PluginCenterPage({ open, onClose, initialPane = 'installed', onConfigChanged }: {
-  open: boolean
-  onClose: () => void
-  initialPane?: Pane
+export function PluginCenterPage({ onConfigChanged }: {
   /** Called after a global-default write so host-level caches (App's
    *  `globalPrefs`, read by the new-session dialog) refetch `/config`. */
   onConfigChanged?: () => void
@@ -48,8 +43,8 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
   const t = useT('pluginCenter')
   const { plugins, refresh } = usePluginRegistry()
   const text = useLocalizedText()
-  const { state: toolServers, reload: reloadToolServers } = useToolServerDiagnostics(open)
-  const [pane, setPane] = useState<Pane>(initialPane)
+  const { state: toolServers, reload: reloadToolServers } = useToolServerDiagnostics()
+  const [pane, setPane] = useState<Pane>('installed')
   const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -63,10 +58,10 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
   // a write must never be based on a map we failed to read).
   const [toolDefaults, setToolDefaults] = useState<Record<string, { enabled: boolean }> | null>(null)
   const [busyServerId, setBusyServerId] = useState<string | null>(null)
+  const pageRef = useRef<HTMLElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const setBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
   const bodyRefMerged = useMergedRef(bodyRef, setBodyOs)
-  const bodyContentRef = useRef<HTMLDivElement>(null)
   const listScrollTop = useRef(0)
   const restoreListScroll = useRef(false)
   const tabRefs = useRef<Record<Pane, HTMLButtonElement | null>>({
@@ -82,18 +77,11 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
     4,
   )
 
-  const heightAnimationKey = `${pane}|${selectedPluginId ?? ''}|${plugins.length}|${error ? 'error' : ''}`
-  const measureBodyHeight = useCallback(() => {
-    const body = bodyRef.current
-    const content = bodyContentRef.current
-    const page = body?.closest('.plugin-center-page') as HTMLElement | null
-    if (!body || !content || !page) return null
-    return measureCappedContentHeight(body, content, page)
+  const contentAnimationKey = `${pane}|${selectedPluginId ?? ''}|${plugins.length}|${error ? 'error' : ''}`
+
+  useEffect(() => {
+    pageRef.current?.focus({ preventScroll: true })
   }, [])
-  const { captureHeight } = useAutoHeightTransition(bodyRef, heightAnimationKey, {
-    measureTargetHeight: measureBodyHeight,
-    observe: bodyContentRef,
-  })
 
   // The plugin can disappear from the WS snapshot while its detail is open
   // (uninstalled elsewhere / refresh). `selectedPlugin` then resolves to null
@@ -121,7 +109,6 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
 // and leaves the map null: the switches stay hidden rather than letting a
 // write start from an empty map (which would wipe other servers' defaults).
   useEffect(() => {
-    if (!open) return
     let alive = true
     api.get<{ firstPartyTools?: Record<string, { enabled: boolean }> }>('/config')
       .then((cfg) => {
@@ -131,7 +118,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
         if (alive) setError(e instanceof Error ? e.message : String(e))
       })
     return () => { alive = false }
-  }, [open])
+  }, [])
 
   const toggleToolDefault = useCallback(async (serverId: string, enabled: boolean) => {
     // Single-flight: a second write before the first response would build its
@@ -162,7 +149,6 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
       setHighlightId(null)
       return
     }
-    captureHeight()
     setPane(next)
     setSelectedPluginId(null)
     setError(null)
@@ -189,7 +175,6 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
   }
 
   const openPlugin = (id: string) => {
-    captureHeight()
     listScrollTop.current = bodyRef.current?.scrollTop ?? 0
     setSelectedPluginId(id)
     setHighlightId(null)
@@ -197,7 +182,6 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
   }
 
   const backToList = () => {
-    captureHeight()
     restoreListScroll.current = true
     setSelectedPluginId(null)
   }
@@ -253,7 +237,6 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
         body: JSON.stringify({ confirm: true, deleteData }),
       })
       if (selectedPluginId === plugin.id) {
-        captureHeight()
         restoreListScroll.current = true
         setSelectedPluginId(null)
       }
@@ -267,17 +250,15 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
   }
 
   return (
-    <Overlay
-      variant="globalSettings"
-      cardClassName="plugin-center-page"
-      ariaLabel={t('page.aria')}
-      open={open}
-      onClose={onClose}
-      inertOnExit
+    <section
+      ref={pageRef}
+      className="plugin-center-page"
+      aria-label={t('page.aria')}
+      tabIndex={-1}
     >
-      <div className="modal-header plugin-center-header">
+      <div className="plugin-center-header">
         <div className="plugin-center-heading">
-          <h3>{t('page.title')}</h3>
+          <h1>{t('page.title')}</h1>
           <p>{t('page.desc')}</p>
           {plugins[0] && (
             <p className="plugin-center-host">
@@ -302,13 +283,6 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
             aria-expanded={addOpen}
           >
             <IconPlus size={14} /> {t('page.add')}
-          </button>
-          <button
-            className="btn plugin-center-close"
-            onClick={() => { setAddOpen(false); onClose() }}
-            aria-label={t('page.closeAria')}
-          >
-            <IconX size={14} />
           </button>
         </div>
       </div>
@@ -340,13 +314,12 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
 
       <div className="global-settings-body" ref={bodyRefMerged}>
         <div
-          ref={bodyContentRef}
           className="global-settings-body-content"
           id="plugin-center-panel"
           role="tabpanel"
           aria-labelledby={`plugin-center-tab-${pane}`}
           tabIndex={-1}
-          data-animate={heightAnimationKey}
+          data-animate={contentAnimationKey}
         >
           {error && <div className="modal-error">{error}</div>}
 
@@ -419,6 +392,6 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
         onClose={() => setAddOpen(false)}
         onInstalled={installCompleted}
       />
-    </Overlay>
+    </section>
   )
 }

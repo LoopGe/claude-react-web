@@ -35,8 +35,14 @@
     background var(--motion-duration-fast) var(--motion-ease-standard),
     transform var(--motion-duration-instant) var(--motion-ease-standard);
 }
-.sidebar-action-btn:hover:not(:disabled) { background: var(--btn-hover-bg); }
+.sidebar-action-btn:hover:not(:disabled):not(.active) { background: var(--btn-hover-bg); }
 .sidebar-action-btn:active:not(:disabled) { transform: scale(var(--motion-scale-press)); }
+/* Selected row (Plugins page active). The V2 skins paint the accented
+   selection recipe in glass-v2.css; this base rule is the neutral plate for
+   the excluded skins (hc / soft-hc / brutalist), matching their own language. */
+.sidebar-action-btn.active {
+  background: var(--bg-elev-2);
+}
 .sidebar-action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .sidebar-action-btn > svg { flex: none; }
 /* The "New session" button doubles as a drop target for folders dragged

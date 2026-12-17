@@ -35,7 +35,7 @@ The registry is the machine-checked list. A new surface is added there first, th
 
 **Text entries (well):** `input.input`, `textarea.textarea`, `select`, `git-commit-textarea`, `git-new-branch-input`, `tools-tab input`, `tools-tab textarea`, `question-other-input`, `elicit-input`, `perm-feedback-input`, `side-chat-drawer-input`, `schedule-custom input`, `palette-search-field`, `model-picker-search`, `field-picker-search`, `project-picker-search`, `search-panel-input-row`, `side-files-search`, `git-panel-filter-bar`, `appearance-bg-url`, `settings-skill-picker-search`
 
-**Selected:** `palette-item.selected`, `model-picker-item.selected`, `subagent-swarm-row.selected`, `cmd-picker-item.active`, `file-picker-item.active`, `question-option.selected`, `question-inline-option.selected`, `profile-create-option.selected`, `appearance-skin-card.active`, `git-file-row.selected`, `appearance-mode-btn.active`
+**Selected:** `palette-item.selected`, `model-picker-item.selected`, `subagent-swarm-row.selected`, `cmd-picker-item.active`, `file-picker-item.active`, `question-option.selected`, `question-inline-option.selected`, `profile-create-option.selected`, `appearance-skin-card.active`, `git-file-row.selected`, `appearance-mode-btn.active`, `sidebar-action-btn.active`
 
 **Hover:** `palette-item:hover`, `project-picker-row:hover`, `field-picker-row:hover`, `file-picker-item:hover:not(.active)`, `cmd-picker-item:hover:not(.active)`, `git-file-row-line:hover::before`
 

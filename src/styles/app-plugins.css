@@ -8,20 +8,29 @@
    (PluginCenterInstalledPane), so only the install rows / plugin cards /
    detail sections keep rules here. */
 
-/* Plugin Center is the app's plugin page, not a settings-sized dialog: a
-   960px surface with the same chrome/animation as the global modal.
-   Height stays content-sized so pane/detail swaps can animate; max-height
-   caps it and the body scrolls inside. */
+/* Plugin Center is the main-column page (DSH-style Plugins panel), not a
+   modal: it fills the area below the app header, with a fixed page header
+   and an internally scrolling body. */
 .plugin-center-page {
-  width: min(960px, 94vw);
-  max-height: 88vh;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  overflow: hidden;
 }
+.plugin-center-page:focus:not(:focus-visible) { outline: none; }
 .plugin-center-header {
+  display: flex;
+  justify-content: space-between;
   align-items: flex-start;
   gap: var(--space-4);
+  padding: var(--space-4) var(--space-4) var(--space-3);
 }
-.plugin-center-heading h3 {
+.plugin-center-heading h1 {
   margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-semibold);
 }
 .plugin-center-heading p {
   margin: var(--space-1) 0 0;
@@ -40,8 +49,6 @@
   flex-shrink: 0;
   gap: var(--space-2);
 }
-/* Header actions share one box: the icon-only close must be the same height as
-   Refresh / Add plugin even though it has no text line to size against. */
 .plugin-center-header-actions .btn {
   display: inline-flex;
   align-items: center;
@@ -50,9 +57,8 @@
   padding-top: 0;
   padding-bottom: 0;
 }
-.plugin-center-close {
-  width: 34px;
-  padding-inline: 0;
+.plugin-center-tabs {
+  padding-inline: var(--space-4);
 }
 @media (max-width: 720px) {
   .plugin-center-header {

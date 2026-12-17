@@ -12,7 +12,6 @@ export const zh = {
   'page.refresh': '刷新',
   'page.addAria': '添加插件',
   'page.add': '添加插件',
-  'page.closeAria': '关闭',
   'page.sectionsAria': '插件分区',
   'page.removeTitle': '移除插件？',
   'page.removeMessage': '将被卸载并停用。除非勾选下方复选框，否则会保留插件数据。',

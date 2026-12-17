@@ -126,6 +126,7 @@ export const SELECTED_SURFACES = [
   'appearance-skin-card.active',
   'git-file-row.selected',
   'appearance-mode-btn.active',
+  'sidebar-action-btn.active',
 ] as const
 
 /** Hover: the neutral control plate; the accent stays reserved for selection. */

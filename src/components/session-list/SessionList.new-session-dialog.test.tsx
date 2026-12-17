@@ -51,7 +51,7 @@ const groups = [
   { id: 'b', name: 'Beta', sessionIds: [] },
 ]
 
-function listElement(open: boolean, initialGroupId?: string, onOpenPluginCenter?: () => void) {
+function listElement(open: boolean, initialGroupId?: string, onOpenPluginCenter?: () => void, pluginCenterActive?: boolean) {
   return (
     <ToastProvider>
       <SessionList
@@ -73,6 +73,7 @@ function listElement(open: boolean, initialGroupId?: string, onOpenPluginCenter?
         onSelect={() => {}}
         onCreate={() => {}}
         onOpenPluginCenter={onOpenPluginCenter}
+        pluginCenterActive={pluginCenterActive}
         onDelete={() => {}}
         onSleep={() => {}}
         onActivateGroup={() => {}}
@@ -104,8 +105,17 @@ describe('SessionList new-session dialog per-open remount', () => {
       newButton.compareDocumentPosition(pluginButton) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
 
+    expect(pluginButton.getAttribute('aria-current')).toBeNull()
     fireEvent.click(pluginButton)
     expect(onOpenPluginCenter).toHaveBeenCalledTimes(1)
+  })
+
+  it('marks the Plugin Center entry as the current page while it is active', () => {
+    render(listElement(false, undefined, () => {}, true))
+
+    const pluginButton = screen.getByRole('button', { name: 'Plugins' })
+    expect(pluginButton.getAttribute('aria-current')).toBe('page')
+    expect(pluginButton.className).toContain('active')
   })
 
   it('re-seeds the group pre-target on a rapid reopen inside the exit-presence window', async () => {

@@ -13,7 +13,6 @@ export const en = {
   'page.refresh': 'Refresh',
   'page.addAria': 'Add plugin',
   'page.add': 'Add plugin',
-  'page.closeAria': 'Close',
   'page.sectionsAria': 'Plugin sections',
   'page.removeTitle': 'Remove plugin?',
   'page.removeMessage':

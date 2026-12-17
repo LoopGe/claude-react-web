@@ -9,6 +9,12 @@
   min-width: 0;
   display: flex;
 }
+/* Hidden (not unmounted) while the Plugins page occupies <main>: keeps the
+   keep-alive ChatPanels mounted without leaving the row in layout. The
+   author `display: flex` above would otherwise beat the UA `[hidden]` rule. */
+.main-workspace[hidden] {
+  display: none;
+}
 
 .main-workspace > .main-body {
   flex: 1 1 auto;

@@ -105,6 +105,8 @@ interface Props {
   /** Opens the global Plugin Center. Rendered as a sidebar action directly
    *  below the New button. Omitted in embedders that do not host it. */
   onOpenPluginCenter?: () => void
+  /** Whether the Plugin Center main page is the active main-column page. */
+  pluginCenterActive?: boolean
   /** Immediately create from server defaults, without opening the dialog. */
   onNewDefaultSession?: () => void
   /** Global first-party tool defaults (server config map) — forwarded to
@@ -226,6 +228,7 @@ export const SessionList = memo(function SessionList({
   onSelect,
   onCreate,
   onOpenPluginCenter,
+  pluginCenterActive,
   onNewDefaultSession,
   firstPartyTools,
   onDelete,
@@ -626,7 +629,8 @@ export const SessionList = memo(function SessionList({
           <HoverHint label={t('plugins.hint')} side="bottom" align="start">
             <button
               type="button"
-              className="sidebar-action-btn"
+              className={`sidebar-action-btn${pluginCenterActive ? ' active' : ''}`}
+              aria-current={pluginCenterActive ? 'page' : undefined}
               onClick={onOpenPluginCenter}
             >
               <IconLayers size={16} />
