@@ -15,6 +15,7 @@ import type {
   PluginActionContribution,
   PluginCommandContribution,
   PluginConfigurationProperty,
+  PluginConnectorContribution,
   PluginContextMenuContribution,
   PluginContributions,
   PluginHeaderChipContribution,
@@ -277,6 +278,39 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
     }
   }
 
+  // connectors: static connector metadata must be well formed, need a service
+  // half, and declare the permission for its integration route (managed MCP
+  // for 'mcp', host-managed CLI execution for 'cli').
+  const declaredConnector = (contributes as PluginContributions | undefined)?.connector
+  if (declaredConnector !== undefined) {
+    const conn = declaredConnector as Partial<PluginConnectorContribution>
+    if (!conn || typeof conn !== 'object' || Array.isArray(conn)) {
+      errors.push('contributes.connector must be an object')
+    } else {
+      if (conn.kind !== 'mcp' && conn.kind !== 'cli') {
+        errors.push("contributes.connector.kind must be 'mcp' or 'cli'")
+      } else {
+        const requiredPerm = conn.kind === 'mcp' ? 'mcp.register' : 'process.execute'
+        if (!permissions.some((grant) => grant.permission === requiredPerm)) {
+          errors.push(`contributes.connector (${conn.kind}) requires permission '${requiredPerm}'`)
+        }
+      }
+      if (typeof service !== 'string') errors.push('contributes.connector requires runtime.service')
+      if (conn.title !== undefined && !isLocalizedText(conn.title)) {
+        errors.push('contributes.connector.title must be a string or language map')
+      }
+      if (conn.description !== undefined && !isLocalizedText(conn.description)) {
+        errors.push('contributes.connector.description must be a string or language map')
+      }
+      if (conn.icon !== undefined) {
+        const iconErr = typeof conn.icon !== 'string'
+          ? 'icon must be a string'
+          : validateRelativePath(conn.icon, { isWindows: isWin })
+        if (iconErr) errors.push(`contributes.connector.icon: ${iconErr}`)
+      }
+    }
+  }
+
   // manifest size budget (defensive — installer also checks the file).
   const serialized = utf8ByteLength(JSON.stringify(raw))
   if (serialized > LIMITS.manifestBytes) {
@@ -330,6 +364,7 @@ function packageContributions(c: ContributionResolution): ResolvedPluginContribu
     settingsPages: c.settingsPages,
     toolServers: c.toolServers,
     contributionSources: c.contributionSources,
+    ...(c.connector !== undefined ? { connector: c.connector } : {}),
     diagnostics: c.diagnostics,
   }
 }
@@ -352,6 +387,7 @@ interface ContributionResolution {
   settingsPages: PluginSettingsPageContribution[]
   toolServers: PluginToolServerContribution[]
   contributionSources: PluginContributionSourceContribution[]
+  connector?: PluginConnectorContribution
   diagnostics: string[]
 }
 
@@ -376,6 +412,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
   const settingsPages: PluginSettingsPageContribution[] = []
   const toolServers: PluginToolServerContribution[] = []
   const contributionSources: PluginContributionSourceContribution[] = []
+  let connector: PluginConnectorContribution | undefined
   const panelLocalIds = new Set<string>()
 
   const seenIds = new Set<string>()
@@ -749,6 +786,32 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     })
   }
 
+  const rawConnector = c.connector as Partial<PluginConnectorContribution> | undefined
+  if (rawConnector !== undefined) {
+    if (!rawConnector || typeof rawConnector !== 'object' || Array.isArray(rawConnector)) {
+      diagnostics.push('connector must be an object')
+    } else if (rawConnector.kind !== 'mcp' && rawConnector.kind !== 'cli') {
+      diagnostics.push(`connector kind must be 'mcp' or 'cli' (got ${JSON.stringify(rawConnector.kind)})`)
+    } else if (
+      rawConnector.icon !== undefined &&
+      (typeof rawConnector.icon !== 'string' || validateRelativePath(rawConnector.icon, { isWindows: isWin }) !== null)
+    ) {
+      diagnostics.push('connector icon must be a valid relative path')
+    } else if (
+      (rawConnector.title !== undefined && !checkLabel(rawConnector.title, 'connector title must be a string or language map')) ||
+      (rawConnector.description !== undefined && !checkLabel(rawConnector.description, 'connector description must be a string or language map'))
+    ) {
+      // checkLabel already recorded the diagnostic.
+    } else {
+      connector = {
+        kind: rawConnector.kind,
+        ...(rawConnector.title !== undefined ? { title: rawConnector.title } : {}),
+        ...(rawConnector.description !== undefined ? { description: rawConnector.description } : {}),
+        ...(rawConnector.icon !== undefined ? { icon: rawConnector.icon } : {}),
+      }
+    }
+  }
+
   return {
     commands,
     contextMenus,
@@ -765,6 +828,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     settingsPages,
     toolServers,
     contributionSources,
+    ...(connector !== undefined ? { connector } : {}),
     diagnostics,
   }
 }

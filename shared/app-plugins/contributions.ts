@@ -277,6 +277,21 @@ export interface PluginContributionSourceContribution {
   priority?: number
 }
 
+/** Marks an App Plugin as a connector: a plugin that connects the host to one
+ *  third-party service through a host-managed MCP server (OAuth) or a vendor
+ *  CLI. Static metadata only — the account and its operations are registered
+ *  at activation through `ctx.mcpServers` / `ctx.cliAccounts`, and the Plugin
+ *  Center catalogs and renders this plugin from this declaration. */
+export interface PluginConnectorContribution {
+  kind: 'mcp' | 'cli'
+  /** Optional display overrides; default to the manifest name/description. */
+  title?: LocalizedText
+  description?: LocalizedText
+  /** Optional relative asset path under the plugin dir (same serving rules as
+   *  status indicator assets). */
+  icon?: string
+}
+
 // ── Aggregate ────────────────────────────────────────────────────────
 
 export interface PluginContributions {
@@ -298,6 +313,7 @@ export interface PluginContributions {
   settingsPages?: PluginSettingsPageContribution[]
   toolServers?: PluginToolServerContribution[]
   contributionSources?: PluginContributionSourceContribution[]
+  connector?: PluginConnectorContribution
 }
 
 /** A plugin's contributions after manifest validation, with `when` clauses
@@ -320,6 +336,8 @@ export interface ResolvedPluginContributions {
   settingsPages: PluginSettingsPageContribution[]
   toolServers: PluginToolServerContribution[]
   contributionSources: PluginContributionSourceContribution[]
+  /** Present only when the manifest declares `contributes.connector`. */
+  connector?: PluginConnectorContribution
   /** Contribution-level diagnostics (unknown location, duplicate id, etc.)
    *  that did not block registration. Surfaced in the management UI. */
   diagnostics: string[]

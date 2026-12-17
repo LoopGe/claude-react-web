@@ -170,6 +170,15 @@ interface ConfigFile {
    *  (whitespace collapsed, long descriptions truncated with `...`). Integer
    *  >= 3; invalid values warn and keep the default 500. */
   skillCatalogDescriptionMaxLength?: number
+  /** Timeout (ms) for non-interactive vendor CLI commands run by CLI
+   *  connector accounts. Positive safe integer; default 30 000. */
+  connectorCliTimeoutMs?: number
+  /** HTTPS archive prefixes tried in order when downloading pinned upstream
+   *  skill sets. Default: ["https://codeload.github.com"]. */
+  connectorUpstreamSkillUrls?: string[]
+  /** Per-prefix timeout (ms) for a complete upstream skill archive download.
+   *  Positive safe integer; default 120 000. */
+  connectorUpstreamSkillTimeoutMs?: number
   /** Model for the auto-mode permission classifier. EMPTY = use the
    *  session's own model (the classifier fails closed to the human prompt
    *  when neither is set). Empty is the default — see DEFAULTS. */
@@ -335,6 +344,14 @@ export interface ServerConfig {
   /** Catalog description length cap — see
    *  ConfigFile.skillCatalogDescriptionMaxLength. Default: 500. */
   readonly skillCatalogDescriptionMaxLength: number
+  /** Non-interactive vendor CLI timeout — see ConfigFile.connectorCliTimeoutMs. */
+  readonly connectorCliTimeoutMs: number
+  /** Pinned upstream skill download prefixes — see
+   *  ConfigFile.connectorUpstreamSkillUrls. */
+  readonly connectorUpstreamSkillUrls: readonly string[]
+  /** Per-prefix upstream skill download timeout — see
+   *  ConfigFile.connectorUpstreamSkillTimeoutMs. */
+  readonly connectorUpstreamSkillTimeoutMs: number
   /** Model used by the auto-mode security classifier. EMPTY (the default)
    *  means "use the session's own model"; pin a fast, cheap model here when
    *  the session model is a large/slow one, since the classifier must answer
@@ -443,6 +460,9 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   skillLoadMode: 'default',
   enabledSkills: Object.freeze([]),
   skillCatalogDescriptionMaxLength: DEFAULT_SKILL_CATALOG_DESCRIPTION_MAX_LENGTH,
+  connectorCliTimeoutMs: 30_000,
+  connectorUpstreamSkillUrls: Object.freeze(['https://codeload.github.com']),
+  connectorUpstreamSkillTimeoutMs: 120_000,
   autoClassifierModel: '',
   smallFastModel: '',
   claudeHooksPath: '',
@@ -873,6 +893,54 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
         `ignoring invalid skillCatalogDescriptionMaxLength ${JSON.stringify(value)};`
         + ` expected an integer >= ${MIN_SKILL_CATALOG_DESCRIPTION_MAX_LENGTH}`,
       )
+    }
+  }
+
+  if (file_.connectorCliTimeoutMs !== undefined) {
+    const value = file_.connectorCliTimeoutMs
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= 2_147_483_647) {
+      ;(merged as { connectorCliTimeoutMs: number }).connectorCliTimeoutMs = value
+      log.info(`connectorCliTimeoutMs: ${value}`)
+    } else {
+      log.warn(`ignoring invalid connectorCliTimeoutMs ${JSON.stringify(value)}; expected an integer in 1..2147483647`)
+    }
+  }
+
+  if (file_.connectorUpstreamSkillUrls !== undefined) {
+    const raw = file_.connectorUpstreamSkillUrls
+    const urls: string[] = []
+    let invalid = !Array.isArray(raw)
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        if (typeof item !== 'string' || !item.trim()) { invalid = true; continue }
+        try {
+          const url = new URL(item.trim())
+          if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+            invalid = true
+            continue
+          }
+          urls.push(url.toString().replace(/\/+$/, ''))
+        } catch {
+          invalid = true
+        }
+      }
+      if (urls.length === 0) invalid = true
+    }
+    if (!invalid) {
+      ;(merged as { connectorUpstreamSkillUrls: readonly string[] }).connectorUpstreamSkillUrls = Object.freeze([...new Set(urls)])
+      log.info(`connectorUpstreamSkillUrls: ${urls.join(', ')}`)
+    } else {
+      log.warn('ignoring invalid connectorUpstreamSkillUrls; expected a non-empty array of plain HTTPS URL prefixes')
+    }
+  }
+
+  if (file_.connectorUpstreamSkillTimeoutMs !== undefined) {
+    const value = file_.connectorUpstreamSkillTimeoutMs
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= 2_147_483_647) {
+      ;(merged as { connectorUpstreamSkillTimeoutMs: number }).connectorUpstreamSkillTimeoutMs = value
+      log.info(`connectorUpstreamSkillTimeoutMs: ${value}`)
+    } else {
+      log.warn(`ignoring invalid connectorUpstreamSkillTimeoutMs ${JSON.stringify(value)}; expected an integer in 1..2147483647`)
     }
   }
 

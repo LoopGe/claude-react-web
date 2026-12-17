@@ -701,6 +701,7 @@ export interface WsHookRunEvent<HookEvent> {
 import type { AppPluginClientInfo } from './app-plugins/runtime-state.js'
 import type { ResolvedPluginContributions } from './app-plugins/contributions.js'
 import type { StatGridPayload } from './app-plugins/widget.js'
+import type { ConnectorAccountClientEntry } from './app-plugins/connector-account.js'
 import type { ElicitationRequestUi, ElicitationDecision } from './elicitation.js'
 import type { UserDialogRequestUi, UserDialogDecision } from './user-dialog.js'
 
@@ -813,6 +814,20 @@ export interface WsAppPluginEvent {
   pluginId: string
   widgetId: string
   payload: StatGridPayload
+}
+
+/** Initial connector-account list snapshot: emitted on WS connect and after
+ *  an account removal (clients replace their whole map). */
+export interface WsConnectorAccountsSnapshot {
+  kind: 'connector-accounts-snapshot'
+  accounts: ConnectorAccountClientEntry[]
+}
+
+/** One connector account changed (state, buttons, operation progress/result).
+ *  Clients upsert the entry by key. */
+export interface WsConnectorAccountChanged {
+  kind: 'connector-account-changed'
+  account: ConnectorAccountClientEntry
 }
 
 /** Dev-only `appdebug` client-debug request: the host process asks the
@@ -941,6 +956,8 @@ export type WsServerFrame<Session, Msg, Perm, Decision, Recap, Command = never, 
   | WsAppPluginStateChanged
   | WsAppPluginContributionsChanged
   | WsAppPluginEvent
+  | WsConnectorAccountsSnapshot
+  | WsConnectorAccountChanged
   | WsSubagentTranscript
   | WsTaskOutput
   | WsTerminalSnapshot

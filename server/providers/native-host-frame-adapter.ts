@@ -477,7 +477,8 @@ export function projectNativeEventToSdkLine(event: NativeSessionEvent, sessionId
       // the render face (the same null projection operational context events
       // use).
       if (event.data.source.kind === 'agent-instructions'
-        || event.data.source.kind === 'skill-catalog') return null
+        || event.data.source.kind === 'skill-catalog'
+        || event.data.source.kind === 'connector-context') return null
       return projectNeutralEventToLegacy(event, sessionId) as unknown as RawLine
     case 'assistant/message':
     case 'tool/result':

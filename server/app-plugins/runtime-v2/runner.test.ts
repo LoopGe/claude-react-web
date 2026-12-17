@@ -45,6 +45,9 @@ function baseCtx(
       refresh: () => {},
     },
     widgets: { update: deny },
+    mcpServers: { register: deny },
+    cliAccounts: { register: deny },
+    upstreamSkills: { register: deny },
     tools: {
       z: zod as unknown as typeof import('zod'),
       defineTool: (def) => def,

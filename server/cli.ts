@@ -294,7 +294,7 @@ async function runServer(args: CliArgs): Promise<void> {
     ctx.appPluginEnabled ? appPluginManager : undefined,
     subagentTranscriptHub,
     // Same bind buildApp got, so the WS upgrade enforces the same Host/Origin policy.
-    { bind: { host: args.host, port: args.port }, trustDevOrigins: ctx.trustDevOrigins, settingsChangeHub: ctx.settingsChangeHub },
+    { bind: { host: args.host, port: args.port }, trustDevOrigins: ctx.trustDevOrigins, settingsChangeHub: ctx.settingsChangeHub, connectorAccounts: ctx.connectorAccounts },
   )
 
   // Diagnostic: sample event-loop delay so a synchronous stall (which makes

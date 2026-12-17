@@ -30,6 +30,24 @@
       "dir": "claude-plugins",
       "description": "Claude compatibility: git-repo plugin marketplaces, importing existing Claude CLI sessions as native sessions, and reading Claude CLI memory files (CLAUDE.md chain and the read-only project auto-memory store).",
       "version": "1.1.0"
+    },
+    {
+      "name": "linear",
+      "dir": "linear",
+      "description": "Connect Linear's hosted MCP server through the host OAuth flow.",
+      "version": "0.1.0"
+    },
+    {
+      "name": "notion",
+      "dir": "notion",
+      "description": "Connect Notion's hosted MCP server through the host OAuth flow.",
+      "version": "0.1.0"
+    },
+    {
+      "name": "tencent-docs",
+      "dir": "tencent-docs",
+      "description": "Connect Tencent Docs' hosted MCP server through the host OAuth flow.",
+      "version": "0.1.0"
     }
   ]
 }

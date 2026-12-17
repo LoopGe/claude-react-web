@@ -48,6 +48,7 @@ import { TaskOutputStore } from './task-output-store.js'
 import { SnapshotStore } from './snapshot/snapshot-store.js'
 import { SnapshotService, type RewindPreview } from './snapshot/snapshot-service.js'
 import { McpConfigStore } from './mcp-config.js'
+import type { ManagedMcpRegistry } from './mcp/managed-registry.js'
 import { agentUnusableReason } from './agent-definition-store.js'
 import type { AgentStoreReadSurface } from '../shared/agent-definitions.js'
 import { RecapManager } from './recap.js'
@@ -1116,6 +1117,7 @@ export class SessionManager {
    *  producer or another tab; a viewer that detects a seq gap resyncs. */
   private terminalSubscribers = new Map<string, Set<Pushable<TerminalChannelFrame>>>()
   private mcpStore?: McpConfigStore
+  private managedMcpRegistry?: ManagedMcpRegistry
   /** Session-contribution sources: read for opaque selection tokens and
    *  fanned out to live sessions when a plugin registers/disposes a source. */
   private readonly contributionRegistry: ContributionRegistry
@@ -1322,12 +1324,14 @@ export class SessionManager {
       maxUntrackedBytes: defaultConfig.fileSnapshotsMaxUntrackedBytes,
     })
     this.mcpStore = opts.mcpConfigStore ?? new McpConfigStore()
+    this.managedMcpRegistry = opts.managedMcpRegistry
     this.contributionRegistry = opts.contributionRegistry ?? new ContributionRegistry()
     this.agentStore = opts.agentStore
     this.providers = opts.providers ?? createDefaultProviders({
       contributionRegistry: this.contributionRegistry,
       agentStore: this.agentStore,
       mcpStore: this.mcpStore,
+      managedMcpRegistry: this.managedMcpRegistry,
       stateDir: this.store.getDir(),
       uploadStore: this.uploadStore,
       taskOutputStore: this.taskOutputStore,
@@ -7865,6 +7869,20 @@ export class SessionManager {
 
   async reconnectMcpServer(id: string, serverName: string): Promise<void> {
     return this.mcp.reconnectMcpServer(id, serverName)
+  }
+
+  /** Best-effort reconnect of one managed connector MCP server on every live
+   *  session (after an authorization or retry flips it to connected). Sessions
+   *  that do not mount it simply fail the reconnect and are skipped. */
+  async reconnectManagedMcpServer(serverName: string): Promise<void> {
+    for (const s of [...this.sessions.values()]) {
+      if (!s.running || !s.handle) continue
+      try {
+        await this.mcp.reconnectMcpServer(s.id, serverName)
+      } catch (err) {
+        log.debug(`[session ${s.id}] managed MCP reconnect skipped for ${serverName}: ${(err as Error).message}`)
+      }
+    }
   }
 
   async toggleMcpServer(id: string, serverName: string, enabled: boolean): Promise<void> {

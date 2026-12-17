@@ -86,9 +86,13 @@ describe('PluginCenterPage', () => {
     render(<PluginCenterPage open onClose={() => {}} />)
 
     const installed = screen.getByRole('tab', { name: 'Installed' })
+    const connectors = screen.getByRole('tab', { name: 'Connectors' })
     const discover = screen.getByRole('tab', { name: 'Discover' })
     fireEvent.keyDown(installed, { key: 'ArrowRight' })
+    expect(connectors.getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(connectors)
 
+    fireEvent.keyDown(connectors, { key: 'ArrowRight' })
     expect(discover.getAttribute('aria-selected')).toBe('true')
     expect(discover.getAttribute('tabindex')).toBe('0')
     expect(installed.getAttribute('tabindex')).toBe('-1')

@@ -22,6 +22,9 @@ install), then **Enable** it.
 | Name | Description |
 |---|---|
 | `translator` | Select text in a message → right-click → Translate. Uses the host's LLM to translate into a configurable target language and shows the result in a popover. Caches translations. |
+| `linear` | Connect Linear's hosted MCP server through the host OAuth account flow. |
+| `notion` | Connect Notion's hosted MCP server through the host OAuth account flow. |
+| `tencent-docs` | Connect Tencent Docs' hosted MCP server through the host OAuth account flow. |
 
 ## Marketplace format
 

@@ -184,6 +184,9 @@ export interface LoopDeps {
    *  in-memory for nested runs. The loop appends returned messages verbatim
    *  after workspace instructions. */
   drainSkillCatalogContext?: () => Promise<RequestMessage[]>
+  /** Connector runtime context (managed MCP guidance + CLI paths), drained
+   *  after the skill catalog: durable/pre-persisted on the main thread. */
+  drainConnectorContext?: () => Promise<RequestMessage[]>
   /** Called at the top of every round (after the context drains, before the
    *  request is built), except the immediate retry of a recovered overflow
    *  round (the recovery compaction just ran; re-running pressure there would
@@ -413,6 +416,12 @@ export async function runTurn(
     if (deps.drainSkillCatalogContext) {
       const skillCatalogMessages = await deps.drainSkillCatalogContext()
       for (const message of skillCatalogMessages) appendHistory(message)
+    }
+    // Connector runtime context (managed MCP guidance + CLI absolute paths):
+    // durable sourced user message, emitted only when its snapshot changes.
+    if (deps.drainConnectorContext) {
+      const connectorMessages = await deps.drainConnectorContext()
+      for (const message of connectorMessages) appendHistory(message)
     }
     // Host round hook (in-turn pressure compaction): runs after the drains so
     // the host measures the context this request is about to send. When it

@@ -103,6 +103,10 @@ export interface ContributionSource {
    *  forwards a per-session selection (see SourceQuery.selection). Sources
    *  without a token are always on once registered. */
   selectionKey?: string
+  /** Host-internal source (e.g. `core:connectors`): participates in
+   *  composition but is omitted from the user-facing contribution-source
+   *  catalog and session pickers. */
+  hidden?: boolean
   list(query: SourceQuery): Promise<SourcePayload>
   /** Optional catalog metadata. No session context: the source already knows
    *  its own identity; a source that needs a session can return null. */

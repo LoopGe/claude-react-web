@@ -373,7 +373,11 @@ export class NativeSkillCatalog {
   }
 
   private canonicalBodyOf(entry: CatalogEntry, args = ''): string {
-    return renderNativeSkillBody({ directory: dirname(entry.record.path), document: entry.document, args })
+    return renderNativeSkillBody({
+      directory: entry.record.baseDir ?? dirname(entry.record.path),
+      document: entry.document,
+      args,
+    })
   }
 
   private stateOf(entry: CatalogEntry, policy: readonly string[] | 'all' | undefined): NativeSkillState {

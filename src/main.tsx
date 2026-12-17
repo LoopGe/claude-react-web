@@ -8,6 +8,7 @@ import { ToastProvider } from './components/ToastProvider'
 import { WsHubProvider } from './hooks/useWsHub'
 import { ResourcePaneHost } from './resources/ResourcePaneProvider'
 import { PluginRegistryProvider } from './app-plugins/PluginRegistryProvider'
+import { ConnectorAccountsProvider } from './app-plugins/connector-accounts'
 import { PluginCommandResultHost } from './app-plugins/PluginCommandResultHost'
 import { installGlobalErrorCapture, rootCallbacks } from './error-capture'
 import { RootErrorBoundary } from './error-capture-boundary'
@@ -97,7 +98,9 @@ ReactDOM.createRoot(document.getElementById('root')!, rootCallbacks).render(
                     it — including lazily mounted panels — inherits the
                     locale without threading a prop through App. */}
                 <LocaleProvider>
-                  <App />
+                  <ConnectorAccountsProvider>
+                    <App />
+                  </ConnectorAccountsProvider>
                 </LocaleProvider>
               </ResourcePaneHost>
               {/* Global renderer for plugin Popover/Dialog command results. */}

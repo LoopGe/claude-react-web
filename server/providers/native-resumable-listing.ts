@@ -134,7 +134,7 @@ function eligiblePrompt(event: Extract<NativeSessionEvent, { type: 'user/message
   const data = event.data
   if (data.isCompactSummary === true) return undefined
   // Instruction-context / skill-catalog messages are model-visible, not human prompts.
-  if (data.source.kind === 'agent-instructions' || data.source.kind === 'skill-catalog') return undefined
+  if (data.source.kind === 'agent-instructions' || data.source.kind === 'skill-catalog' || data.source.kind === 'connector-context') return undefined
   const content = data.content
   if (isInterruptPlaceholder(content)) return undefined
   const texts: string[] = []

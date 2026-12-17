@@ -130,6 +130,7 @@ export class ContributionRegistry {
       : this.activeEntries(sessionId)
     const out: ContributionSourceDescriptor[] = []
     for (const { source } of entries) {
+      if (source.hidden) continue
       let described: SourceDescriptor | null = null
       if (source.describe) {
         try {

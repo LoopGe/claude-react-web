@@ -23,16 +23,18 @@ import { PluginCenterInstalledPane } from './PluginCenterInstalledPane'
 import { PluginDetail } from './PluginDetail'
 import { PluginInstallDialog } from './PluginInstallDialog'
 import { ToolServersPane } from './ToolServersPane'
+import { ConnectorPane } from './ConnectorPane'
 import { useToolServerDiagnostics } from './tool-server-diagnostics'
 
-type Pane = 'installed' | 'discover' | 'toolServers'
+type Pane = 'installed' | 'connectors' | 'discover' | 'toolServers'
 
-const PANE_ORDER: Pane[] = ['installed', 'discover', 'toolServers']
+const PANE_ORDER: Pane[] = ['installed', 'connectors', 'discover', 'toolServers']
 const PANE_LABEL: Record<
   Pane,
-  'page.installed' | 'page.discover' | 'page.toolServers'
+  'page.installed' | 'page.connectors' | 'page.discover' | 'page.toolServers'
 > = {
   installed: 'page.installed',
+  connectors: 'page.connectors',
   discover: 'page.discover',
   toolServers: 'page.toolServers',
 }
@@ -71,6 +73,7 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
   const restoreListScroll = useRef(false)
   const tabRefs = useRef<Record<Pane, HTMLButtonElement | null>>({
     installed: null,
+    connectors: null,
     discover: null,
     toolServers: null,
   })
@@ -376,7 +379,19 @@ export function PluginCenterPage({ open, onClose, initialPane = 'installed', onC
                     onRequestRemove={setPendingRemove}
                   />
                 )
-              : pane === 'discover'
+              : pane === 'connectors'
+                ? (
+                    <ConnectorPane
+                      plugins={plugins}
+                      busyId={busyId}
+                      onOpen={(id) => {
+                        setPane('installed')
+                        openPlugin(id)
+                      }}
+                      onToggleEnabled={(plugin, enabled) => void setEnabled(plugin, enabled)}
+                    />
+                  )
+                : pane === 'discover'
                 ? <AppPluginMarketplaceSection />
                 : (
                     <ToolServersPane

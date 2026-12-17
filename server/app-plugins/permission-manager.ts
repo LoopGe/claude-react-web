@@ -19,6 +19,12 @@ export interface PermissionCallParams {
   host?: string
   /** For git.write / git.sync: the operation being attempted. */
   operation?: GitOperationId
+  /** For mcp.register: the managed MCP server name being registered. */
+  server?: string
+  /** For process.execute: the vendor CLI program being run. */
+  program?: string
+  /** For skills.upstream: the `owner/repo` repository being pinned. */
+  repository?: string
 }
 
 export class PermissionChecker {
@@ -45,7 +51,8 @@ export class PermissionChecker {
    *  call this at the top of each method. */
   assert(permission: AppPluginPermission, params?: PermissionCallParams, detail?: string): void {
     if (this.permits(permission, params)) return
-    log.info(`[${this.pluginId}] denied ${permission}${params?.host ? ` host=${params.host}` : ''}${params?.operation ? ` op=${params.operation}` : ''}${detail ? ` (${detail})` : ''}`)
+    const scope = params?.host ?? params?.server ?? params?.program ?? params?.repository
+    log.info(`[${this.pluginId}] denied ${permission}${scope ? ` scope=${scope}` : ''}${params?.operation ? ` op=${params.operation}` : ''}${detail ? ` (${detail})` : ''}`)
     const err = new PermissionDeniedError(permission, params?.operation ? `${params.operation}${detail ? ` — ${detail}` : ''}` : detail)
     throw err
   }

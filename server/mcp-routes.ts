@@ -499,7 +499,7 @@ export function buildMcpConfigRouter(store: McpConfigStore): Hono {
   return app
 }
 
-function renderOAuthResultPage(ok: boolean, message: string): string {
+export function renderOAuthResultPage(ok: boolean, message: string): string {
   const safeMessage = escapeHtml(message)
   return `<!doctype html>
 <html>

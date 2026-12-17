@@ -1176,6 +1176,7 @@ export function eventRequiresV3(event: NativeSessionEvent): boolean {
     case 'user/message':
       return event.data.source.kind === 'agent-instructions'
         || event.data.source.kind === 'skill-catalog'
+        || event.data.source.kind === 'connector-context'
     case 'assistant/message': return event.data.stream.length > 0 || event.data.interrupted === true
     case 'tool/result': return event.data.error !== undefined || event.data.meta !== undefined
     case 'session/end-seed': return event.data.inherited === true

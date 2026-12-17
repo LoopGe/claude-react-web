@@ -49,6 +49,8 @@ export type AppPluginPermission =
   | 'ui.clipboard'
   | 'ui.openExternal'
   | 'process.execute'
+  | 'mcp.register'
+  | 'skills.upstream'
 
 export const ALL_PERMISSIONS: readonly AppPluginPermission[] = [
   'storage',
@@ -76,13 +78,15 @@ export const ALL_PERMISSIONS: readonly AppPluginPermission[] = [
   'ui.clipboard',
   'ui.openExternal',
   'process.execute',
+  'mcp.register',
+  'skills.upstream',
 ]
 
 const PERMISSION_SET = new Set<string>(ALL_PERMISSIONS)
 
-/** Per-permission parameters that broaden what the capability grants. Only
- *  `network.fetch` carries parameters in v1 (the declared host allowlist +
- *  purpose). A broader allowlist on update is a permission escalation. */
+/** Per-permission parameters that broaden what the capability grants: the
+ *  declared host/operation/server/program/repository allowlist plus purpose.
+ *  A broader allowlist on update is a permission escalation. */
 export interface PermissionParams {
   /** For `network.fetch`: the declared hosts the plugin may call. Each is a
    *  bare host (`api.example.com`) — scheme and port are enforced by the
@@ -93,6 +97,15 @@ export interface PermissionParams {
    *  Omitted = every operation under that permission (a broad grant shown as
    *  such in consent UI). */
   operations?: GitOperationId[]
+  /** For `mcp.register`: the managed MCP server names the plugin may register.
+   *  Omitted = any name the registry accepts (a broad grant). */
+  servers?: string[]
+  /** For `process.execute`: the vendor CLI program names the plugin may run
+   *  through the host-managed runner. Omitted = any program (a broad grant). */
+  programs?: string[]
+  /** For `skills.upstream`: the `owner/repo` upstream skill repositories the
+   *  plugin may pin. Omitted = any repository (a broad grant). */
+  repositories?: string[]
   /** Free-text purpose, shown in the consent UI. Not enforced. */
   purpose?: string
 }
@@ -148,6 +161,21 @@ function normaliseParams(perm: AppPluginPermission, params: PermissionParams): P
     const sorted = Array.from(new Set(operations)).sort() as GitOperationId[]
     return { operations: sorted, purpose: params.purpose?.trim() || undefined }
   }
+  if (perm === 'mcp.register' || perm === 'process.execute' || perm === 'skills.upstream') {
+    const key = perm === 'mcp.register' ? 'servers' : perm === 'process.execute' ? 'programs' : 'repositories'
+    const raw = params[key]
+    const purpose = params.purpose?.trim() || undefined
+    if (raw === undefined) {
+      // Omitted = broad grant (same fail-closed rule as git operations for an
+      // explicitly declared but empty / fully-invalid list).
+      return purpose ? { purpose } : {}
+    }
+    const list = (Array.isArray(raw) ? raw : [])
+      .map((value) => (typeof value === 'string' ? value.trim() : ''))
+      .filter((value) => value.length > 0 && isValidAllowlistValue(key, value))
+    const sorted = Array.from(new Set(list)).sort()
+    return { [key]: sorted, ...(purpose ? { purpose } : {}) }
+  }
   if (perm !== 'network.fetch') return {}
   const hosts = (params.hosts ?? [])
     .map((h) => h.trim().toLowerCase())
@@ -155,6 +183,12 @@ function normaliseParams(perm: AppPluginPermission, params: PermissionParams): P
     .filter((h) => isValidHost(h))
   const sorted = Array.from(new Set(hosts)).sort()
   return sorted.length > 0 ? { hosts: sorted, purpose: params.purpose?.trim() || undefined } : {}
+}
+
+function isValidAllowlistValue(key: 'servers' | 'programs' | 'repositories', value: string): boolean {
+  if (key === 'servers') return /^[a-z][a-z0-9-]{0,31}$/.test(value)
+  if (key === 'programs') return !/[\s/\\]/.test(value)
+  return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value)
 }
 
 /** A declared network host: lowercase, optional leading `*.`, otherwise a
@@ -184,8 +218,11 @@ function permissionKey(perm: AppPluginPermission, params: PermissionParams): str
   if (perm === 'git.write' || perm === 'git.sync') {
     return `${perm}|${(params.operations ?? []).join(',')}`
   }
-  if (perm !== 'network.fetch') return perm
-  return `${perm}|${(params.hosts ?? []).join(',')}`
+  if (perm === 'network.fetch') return `${perm}|${(params.hosts ?? []).join(',')}`
+  if (perm === 'mcp.register') return `${perm}|${(params.servers ?? []).join(',')}`
+  if (perm === 'process.execute') return `${perm}|${(params.programs ?? []).join(',')}`
+  if (perm === 'skills.upstream') return `${perm}|${(params.repositories ?? []).join(',')}`
+  return perm
 }
 
 // ── Permission diff (update-time escalation gate) ────────────────────
@@ -230,6 +267,15 @@ export function diffPermissions(
       // grant stays broad; a list that grew (or became broad) is an escalation.
       if (!gOps) continue
       if (!dOps || dOps.some((op) => !gOps.includes(op))) broadened.push(d)
+    } else if (perm === 'mcp.register' || perm === 'process.execute' || perm === 'skills.upstream') {
+      const between = (g: NormalisedPermission, d: NormalisedPermission): boolean => {
+        const key = perm === 'mcp.register' ? 'servers' : perm === 'process.execute' ? 'programs' : 'repositories'
+        const gList = g.params[key]
+        if (!gList) return false // a previously broad grant stays broad
+        const dList = d.params[key]
+        return !dList || dList.some((value) => !gList.includes(value))
+      }
+      if (between(g, d)) broadened.push(d)
     }
   }
   for (const [perm, g] of gMap) {
@@ -242,11 +288,20 @@ export function diffPermissions(
  *  call's target host must be covered by the granted host allowlist
  *  (exact or `*.suffix`). For git.write / git.sync, the call's operation must
  *  be in the granted operations list; an omitted list means every operation
- *  under that permission. Other permissions are a simple set membership. */
+ *  under that permission. The connector permissions (mcp.register /
+ *  process.execute / skills.upstream) follow the same allowlist rule for
+ *  server name / program / repository. Other permissions are a simple set
+ *  membership. */
 export function hasPermission(
   granted: NormalisedPermission[],
   need: AppPluginPermission,
-  callParams?: { host?: string; operation?: GitOperationId },
+  callParams?: {
+    host?: string
+    operation?: GitOperationId
+    server?: string
+    program?: string
+    repository?: string
+  },
 ): boolean {
   const g = granted.find((p) => p.permission === need)
   if (!g) return false
@@ -254,6 +309,17 @@ export function hasPermission(
     const ops = g.params.operations
     if (!ops) return true
     return callParams?.operation !== undefined && ops.includes(callParams.operation)
+  }
+  if (need === 'mcp.register' || need === 'process.execute' || need === 'skills.upstream') {
+    const key = need === 'mcp.register' ? 'servers' : need === 'process.execute' ? 'programs' : 'repositories'
+    const list = g.params[key]
+    if (!list) return true
+    const value = need === 'mcp.register'
+      ? callParams?.server
+      : need === 'process.execute'
+        ? callParams?.program
+        : callParams?.repository
+    return value !== undefined && list.includes(value)
   }
   if (need !== 'network.fetch') return true
   const host = callParams?.host?.toLowerCase()

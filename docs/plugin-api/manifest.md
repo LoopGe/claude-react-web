@@ -27,7 +27,7 @@ the manifest for editor completion; the host never fetches it.
 | `id` | yes | Lowercase reverse-DNS, immutable after install, max 128 chars. |
 | `name` / `version` | yes | Version must be SemVer (`1.0.0`, pre-release suffixes allowed). |
 | `engines.claudeReactWeb` | yes | SemVer range checked against the host package version. |
-| `engines.pluginApi` | yes | SemVer range **enforced** against the host's `@claude-react-web/plugin-api` version. Current contract: `^2.4.0` (2.4 added image content blocks in tool results; 2.3 added client-safe `sessionRpc` + the `clientData` command flag; a 2.4 host still accepts `^2.0.0` / `^2.1.0` / `^2.2.0` / `^2.3.0`). |
+| `engines.pluginApi` | yes | SemVer range **enforced** against the host's `@claude-react-web/plugin-api` version. Current contract: `^2.5.0` (2.5 added connectors: `contributes.connector` + `ctx.mcpServers` / `ctx.cliAccounts` / `ctx.upstreamSkills`; 2.4 added image content blocks in tool results; 2.3 added client-safe `sessionRpc` + the `clientData` command flag; a 2.5 host still accepts `^2.0.0` / `^2.1.0` / `^2.2.0` / `^2.3.0` / `^2.4.0`). |
 | `engines.node` | yes | SemVer range checked against the running Node major. |
 | `runtime.service` | one of service/client | Pre-built ESM `.mjs`, relative to the plugin root. Runs in-process. |
 | `runtime.client` | one of service/client | Pre-built ESM `.mjs`, default-exports `activate(hostApi)`. |
@@ -69,6 +69,11 @@ match, so the manifest is reported as `incompatible`.
 | `memoryStores` | `{ id, title, description? }` | Read-only memory store root merged into the auto-memory audit (`ctx.memoryStores.register`) |
 | `transcriptImporters` | `{ id, title, format, roots }` | Resume-source provider |
 | `contributionSources` | `{ id, title, kinds, priority? }` | Session-contribution family registered through `ctx.contributions` (needs `agent.contributions` + `runtime.service`) |
+| `connector` | `{ kind: 'mcp' \| 'cli', title?, description?, icon? }` | Static connector metadata for the Plugin Center catalog (since 2.5); requires `runtime.service` and the matching permission (`mcp.register` for `mcp`, `process.execute` for `cli`). A plugin declares at most one connector |
+
+A connector plugin registers its integration at activation through
+`ctx.mcpServers`, `ctx.cliAccounts`, or `ctx.upstreamSkills`; see
+[connectors.md](connectors.md) for the full contract, permissions, and host UI.
 
 `panels`, `headerChips`, `transcriptImporters`, `settingsPages`, and
 `contributionSources` are **v2-only**. A v2 manifest without a
@@ -111,6 +116,11 @@ command-result contract.
 - `git.write` / `git.sync` take `operations`. Omitted = the whole tier;
   an explicit empty array = **no operations**.
 - `git.sync` is separate from `git.write`: pull/push need their own grant.
+- `mcp.register` takes `servers` (managed MCP server names), `process.execute`
+  takes `programs` (vendor CLI program names), and `skills.upstream` takes
+  `repositories` (`owner/repo`). For all three, omitted = a broad grant;
+  an explicit empty or fully-invalid list is **fail-closed**, and a narrowed
+  list that later grows (or becomes broad) requires re-consent.
 - Unknown permission names are dropped with a warning; they never silently
   enable a capability.
 

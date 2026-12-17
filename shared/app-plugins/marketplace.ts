@@ -6,6 +6,8 @@
 // manifests are the catalog). This is the App Plugin analogue of the Claude
 // Plugin Marketplace — deliberately separate (own store/parser/routes/UI).
 
+import type { LocalizedText } from './localized-text.js'
+
 /** One plugin entry discovered in a marketplace clone. `dir` is relative to
  *  the clone root (validated for containment — no `..` / absolute). The
  *  name/description/version are hints from the catalog; the source of truth
@@ -20,6 +22,15 @@ export interface AppPluginMarketplacePlugin {
   dir: string
   description?: string
   version?: string
+  /** Static connector metadata read from the plugin's manifest
+   *  (`contributes.connector`), so the Connectors pane can list uninstalled
+   *  connectors with their icon/title. Only set when the plugin declares one. */
+  connector?: {
+    kind: 'mcp' | 'cli'
+    title?: LocalizedText
+    description?: LocalizedText
+    icon?: string
+  }
   /** True when a plugin with this catalog name is already installed from
    *  this marketplace. Omitted on the persisted manifest; set only by the
    *  plugins route's annotation. */

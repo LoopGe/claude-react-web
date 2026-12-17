@@ -302,7 +302,7 @@ export function coerceStoredMcpServer(raw: unknown, fallbackName?: string): Stor
   if (isStringRecord(r.env)) server.env = r.env as Record<string, string>
   if (typeof r.url === 'string') server.url = r.url
   if (isStringRecord(r.headers)) server.headers = r.headers as Record<string, string>
-  if (isOAuthState(r.oauth)) server.oauth = r.oauth as StoredMcpOAuthState
+  if (isMcpOAuthState(r.oauth)) server.oauth = r.oauth
   if (typeof r.alwaysLoad === 'boolean') server.alwaysLoad = r.alwaysLoad
   if (typeof r.enabled === 'boolean') server.enabled = r.enabled
   return server
@@ -427,6 +427,8 @@ export interface TestConnectionResult {
 
 export interface TestConnectionOptions {
   includeTools?: boolean
+  /** Static OAuth client options supplied by a connector registration. */
+  oauthOptions?: McpOAuthProviderOptions
 }
 
 export interface McpConnectionTool {
@@ -454,7 +456,13 @@ export async function testMcpConnection(
   let transport: Transport | null = null
   try {
     const authProvider = server.type !== 'stdio' && server.oauth?.tokens
-      ? new StoredMcpOAuthProvider(server, server.oauth.redirectUrl ?? 'http://127.0.0.1/')
+      ? new StoredMcpOAuthProvider(
+          server,
+          server.oauth.redirectUrl ?? 'http://127.0.0.1/',
+          undefined,
+          undefined,
+          options.oauthOptions,
+        )
       : undefined
     transport = createMcpTransport(server, { authProvider })
     await withTimeout(client.connect(transport), MCP_CONNECT_TIMEOUT_MS)
@@ -497,14 +505,24 @@ export async function testMcpConnection(
 
 /** Start a remote MCP OAuth authorization flow. The returned URL should be
  * opened by the browser; the OAuth provider state is persisted on `server`. */
-export async function startMcpOAuth(server: StoredMcpServer, redirectUrl: string): Promise<StartMcpOAuthResult> {
+export async function startMcpOAuth(
+  server: StoredMcpServer,
+  redirectUrl: string,
+  oauthOptions?: McpOAuthProviderOptions,
+): Promise<StartMcpOAuthResult> {
   if (server.type === 'stdio') throw new Error('OAuth auth is only available for remote MCP servers')
   let authorizationUrl = ''
   const oauth = { ...(server.oauth ?? {}), redirectUrl, state: randomUUID() }
   delete oauth.tokens
   delete oauth.codeVerifier
   server.oauth = oauth
-  const provider = new StoredMcpOAuthProvider(server, redirectUrl, (url) => { authorizationUrl = url.toString() })
+  const provider = new StoredMcpOAuthProvider(
+    server,
+    redirectUrl,
+    (url) => { authorizationUrl = url.toString() },
+    undefined,
+    oauthOptions,
+  )
   const transport = createMcpTransport(server, { authProvider: provider })
   const client = new Client({ name: 'claude-react-web-auth', version: '1.0.0' }, { capabilities: {} })
   try {
@@ -519,9 +537,14 @@ export async function startMcpOAuth(server: StoredMcpServer, redirectUrl: string
 }
 
 /** Complete a remote MCP OAuth flow and store the resulting tokens. */
-export async function finishMcpOAuth(server: StoredMcpServer, code: string, redirectUrl: string): Promise<void> {
+export async function finishMcpOAuth(
+  server: StoredMcpServer,
+  code: string,
+  redirectUrl: string,
+  oauthOptions?: McpOAuthProviderOptions,
+): Promise<void> {
   if (server.type === 'stdio') throw new Error('OAuth auth is only available for remote MCP servers')
-  const provider = new StoredMcpOAuthProvider(server, redirectUrl)
+  const provider = new StoredMcpOAuthProvider(server, redirectUrl, undefined, undefined, oauthOptions)
   const transport = createMcpTransport(server, { authProvider: provider })
   try {
     if ('finishAuth' in transport && typeof transport.finishAuth === 'function') {
@@ -541,13 +564,23 @@ export function clearMcpOAuth(server: StoredMcpServer): void {
   if (server.oauth) delete server.oauth
 }
 
-export async function refreshMcpOAuth(server: StoredMcpServer): Promise<boolean> {
+export async function refreshMcpOAuth(
+  server: StoredMcpServer,
+  oauthOptions?: McpOAuthProviderOptions,
+): Promise<boolean> {
   if (server.type === 'stdio' || !server.url) return false
   const refreshToken = server.oauth?.tokens?.refresh_token
   const clientInformation = server.oauth?.clientInformation
+    ?? (oauthOptions?.clientId ? { client_id: oauthOptions.clientId } : undefined)
   if (!refreshToken || !clientInformation) return false
 
-  const provider = new StoredMcpOAuthProvider(server, server.oauth?.redirectUrl ?? 'http://127.0.0.1/')
+  const provider = new StoredMcpOAuthProvider(
+    server,
+    server.oauth?.redirectUrl ?? 'http://127.0.0.1/',
+    undefined,
+    undefined,
+    oauthOptions,
+  )
   try {
     const cachedState = provider.discoveryState()
     const serverInfo = cachedState?.authorizationServerUrl
@@ -690,12 +723,27 @@ function transportHeaders(
 /** Build the OAuth client provider for a stored server. Returns undefined when
  *  the server has no OAuth state. `onTokensSaved` fires after tokens land in
  *  the stored state, so callers can persist the updated server. */
+/** Static OAuth client settings supplied by a connector registration. */
+export interface McpOAuthProviderOptions {
+  /** Pre-registered OAuth client id; skips dynamic client registration. */
+  clientId?: string
+  /** Requested scopes (space-joined) used when the server advertises none. */
+  scopes?: readonly string[]
+}
+
 export function createMcpOAuthProvider(
   server: StoredMcpServer,
   onTokensSaved?: () => void,
+  oauthOptions?: McpOAuthProviderOptions,
 ): OAuthClientProvider | undefined {
   if (!server.oauth) return undefined
-  return new StoredMcpOAuthProvider(server, server.oauth.redirectUrl ?? 'http://127.0.0.1/', undefined, onTokensSaved)
+  return new StoredMcpOAuthProvider(
+    server,
+    server.oauth.redirectUrl ?? 'http://127.0.0.1/',
+    undefined,
+    onTokensSaved,
+    oauthOptions,
+  )
 }
 
 class StoredMcpOAuthProvider implements OAuthClientProvider {
@@ -704,6 +752,7 @@ class StoredMcpOAuthProvider implements OAuthClientProvider {
     private readonly callbackUrl: string,
     private readonly onRedirect?: (url: URL) => void,
     private readonly onTokensSaved?: () => void,
+    private readonly oauthOptions?: McpOAuthProviderOptions,
   ) {}
 
   get redirectUrl(): string {
@@ -711,17 +760,22 @@ class StoredMcpOAuthProvider implements OAuthClientProvider {
   }
 
   get clientMetadata(): OAuthClientMetadata {
+    const scope = this.oauthOptions?.scopes?.map((item) => item.trim()).filter(Boolean).join(' ')
     return {
       redirect_uris: [this.callbackUrl],
       token_endpoint_auth_method: 'none',
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
       client_name: 'claude-react-web',
+      ...(scope ? { scope } : {}),
     }
   }
 
   clientInformation(): OAuthClientInformationMixed | undefined {
-    return this.server.oauth?.clientInformation
+    const stored = this.server.oauth?.clientInformation
+    if (stored) return stored
+    const clientId = this.oauthOptions?.clientId?.trim()
+    return clientId ? { client_id: clientId } : undefined
   }
 
   saveClientInformation(clientInformation: OAuthClientInformationMixed): void {
@@ -833,7 +887,7 @@ function isStringRecord(v: unknown): boolean {
   return Object.values(v).every((val) => typeof val === 'string')
 }
 
-function isOAuthState(v: unknown): boolean {
+export function isMcpOAuthState(v: unknown): v is StoredMcpOAuthState {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false
   const state = v as Record<string, unknown>
   return (

@@ -23,6 +23,7 @@ import { WsFrameSink } from './ws-sink.js'
 import type { SessionBroadcaster } from './session-types.js'
 import type { SettingsChangeHub } from './settings-change-hub.js'
 import type { AppPluginBroadcaster } from './app-plugins/event-bus.js'
+import type { ConnectorAccountBroadcaster } from './connector-accounts/registry.js'
 import type { SubagentTranscriptHub } from './subagent-transcript-hub.js'
 import { createLogger } from './log.js'
 import { metrics } from './metrics.js'
@@ -63,7 +64,12 @@ export function attachWebSocket(
   sm: SessionBroadcaster,
   appPlugins?: AppPluginBroadcaster,
   subagentTranscripts?: SubagentTranscriptHub,
-  opts?: { bind?: BindAddress; trustDevOrigins?: boolean; settingsChangeHub?: SettingsChangeHub },
+  opts?: {
+    bind?: BindAddress
+    trustDevOrigins?: boolean
+    settingsChangeHub?: SettingsChangeHub
+    connectorAccounts?: ConnectorAccountBroadcaster
+  },
 ): () => Promise<void> {
   // Same Host/Origin policy as the HTTP middleware (server/request-guard.ts).
   // Only with a real bind, mirroring buildApp.
@@ -142,7 +148,13 @@ export function attachWebSocket(
     // separate counter to drift.
     metrics.gauge('ws_connections', sockets.size)
 
-    const conn = new SessionConnection({ sm, appPlugins, subagentTranscripts, settingsChangeHub: opts?.settingsChangeHub }, new WsFrameSink(ws))
+    const conn = new SessionConnection({
+      sm,
+      appPlugins,
+      subagentTranscripts,
+      settingsChangeHub: opts?.settingsChangeHub,
+      connectorAccounts: opts?.connectorAccounts,
+    }, new WsFrameSink(ws))
 
     ws.on('pong', () => { ws.isAlive = true })
 

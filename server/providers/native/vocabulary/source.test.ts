@@ -5,6 +5,7 @@ import {
   CONTEXT_SUMMARY_MAX_CHARS,
   type AgentInstructionsMessageSource,
   type AssistantProviderMetadata,
+  type ConnectorContextSource,
   type ContextForm,
   type ContextFormed,
   type ContextSnapshotSection,
@@ -34,6 +35,7 @@ function sourceDetail(source: MessageSource): string {
     case 'system-prompt': return 'system-prompt'
     case 'agent-instructions': return `instructions:${source.changes.length}`
     case 'skill-catalog': return `skill-catalog:${source.entries.length}`
+    case 'connector-context': return `connector-context:${source.sections.length}`
   }
 }
 
@@ -52,7 +54,7 @@ function contextFormedDetail(formed: ContextFormed): string {
 }
 
 describe('MessageSource', () => {
-  it('discriminates the six core kinds by kind', () => {
+  it('discriminates the seven core kinds by kind', () => {
     const sources: MessageSource[] = [
       { kind: 'user' },
       { kind: 'model', provider: 'anthropic', model: 'claude-test' },
@@ -60,9 +62,10 @@ describe('MessageSource', () => {
       { kind: 'system-prompt' },
       { kind: 'agent-instructions', form: 'instructions', changes: [] },
       { kind: 'skill-catalog', form: 'catalog', entries: [{ name: 'demo', description: 'Demo' }] },
+      { kind: 'connector-context', form: 'snapshot', sections: [{ name: 'mcp:demo', text: 'guidance' }] },
     ]
     expect(sources.map(sourceDetail)).toEqual([
-      'user', 'anthropic/claude-test', 'toolu_01', 'system-prompt', 'instructions:0', 'skill-catalog:1',
+      'user', 'anthropic/claude-test', 'toolu_01', 'system-prompt', 'instructions:0', 'skill-catalog:1', 'connector-context:1',
     ])
   })
 
@@ -73,12 +76,14 @@ describe('MessageSource', () => {
     expectTypeOf<MessageSourceMap['system-prompt']>().toEqualTypeOf<SystemPromptMessageSource>()
     expectTypeOf<MessageSourceMap['agent-instructions']>().toEqualTypeOf<AgentInstructionsMessageSource>()
     expectTypeOf<MessageSourceMap['skill-catalog']>().toEqualTypeOf<SkillCatalogSource>()
+    expectTypeOf<MessageSourceMap['connector-context']>().toEqualTypeOf<ConnectorContextSource>()
     expectTypeOf<{ kind: 'user' }>().toMatchTypeOf<MessageSource>()
     expectTypeOf<ModelMessageSource>().toMatchTypeOf<MessageSource>()
     expectTypeOf<ToolMessageSource>().toMatchTypeOf<MessageSource>()
     expectTypeOf<SystemPromptMessageSource>().toMatchTypeOf<MessageSource>()
     expectTypeOf<AgentInstructionsMessageSource>().toMatchTypeOf<MessageSource>()
     expectTypeOf<SkillCatalogSource>().toMatchTypeOf<MessageSource>()
+    expectTypeOf<ConnectorContextSource>().toMatchTypeOf<MessageSource>()
   })
 
   it('ModelMessageSource extends AssistantProviderMetadata with kind: model', () => {
