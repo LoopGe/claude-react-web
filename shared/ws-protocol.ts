@@ -13,6 +13,7 @@
 import type { GitStatusResponse, GitBranch, GitStashEntry } from './git-types.js'
 import type { TerminalSnapshot, TerminalState } from './terminal.js'
 import type { TaskOutputDelta, TaskOutputStreamUnavailableReason } from './task-output.js'
+import type { TeamSnapshot } from './team.js'
 import type { WsTurnChanges } from './turn-changes.js'
 import type { SettingsStoreKind } from './settings-sync.js'
 import type { SessionStats } from './session-stats.js'
@@ -157,6 +158,22 @@ export interface WsTerminalClose {
   sessionId: string
 }
 
+/** Subscribe this connection to a team's snapshot stream (task board +
+ *  message log; members are joined from the session list). `rootId` may be
+ *  the lead's session id or any member's id. The server seeds one
+ *  `team-snapshot` frame and pushes a fresh complete snapshot on every
+ *  mutation. Independent of a per-session message subscribe. */
+export interface WsTeamSubscribe {
+  kind: 'team-subscribe'
+  rootId: string
+}
+
+/** Stop streaming that team's snapshot channel. Safe when not subscribed. */
+export interface WsTeamUnsubscribe {
+  kind: 'team-unsubscribe'
+  rootId: string
+}
+
 export type WsClientFrame =
   | WsHello
   | WsSubscribe
@@ -166,6 +183,8 @@ export type WsClientFrame =
   | WsSubagentTranscriptUnsubscribe
   | WsTaskOutputSubscribe
   | WsTaskOutputUnsubscribe
+  | WsTeamSubscribe
+  | WsTeamUnsubscribe
   | WsTerminalSubscribe
   | WsTerminalUnsubscribe
   | WsTerminalCreate
@@ -548,6 +567,15 @@ export interface WsTasklistSnapshot {
   tasks: import('./task-list.js').TasklistSnapshotTask[]
 }
 
+/** Complete Agent Team snapshot for one root (task board + bounded message
+ *  log + enabled flag; `failure` when the on-disk store is corrupt). The
+ *  payload IS the state — idempotent and droppable; `rev` is monotonic per
+ *  team. Seed frame + every mutation push ride the same shape. Members are
+ *  joined from the global session list via `SessionInfo.team`. */
+export interface WsTeamSnapshot extends TeamSnapshot {
+  kind: 'team-snapshot'
+}
+
 /** Signal frame: "the SDK just read this user message off the input
  *  queue". Fires the moment a queued turn is actually consumed (begins
  *  processing), as opposed to when it was accepted over HTTP. The client
@@ -924,6 +952,7 @@ export type WsServerFrame<Session, Msg, Perm, Decision, Recap, Command = never, 
   | WsTasksSnapshotChunk
   | WsGitSnapshot
   | WsTasklistSnapshot
+  | WsTeamSnapshot
   | WsMessageConsumed
   | WsTurnChanges
   | WsMessagesWithdrawn

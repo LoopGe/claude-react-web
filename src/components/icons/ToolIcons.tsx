@@ -118,6 +118,7 @@ import {
   Trash2,
   TriangleAlert,
   User,
+  Users,
   VenetianMask,
   Volume2,
   VolumeX,
@@ -211,6 +212,7 @@ export const IconLayers = L(Layers)
 export const IconPencil = L(Pencil)
 export const IconSquarePen = L(SquarePen)
 export const IconBot = L(Bot)
+export const IconUsers = L(Users)
 export const IconClipboard = L(Clipboard)
 export const IconWorkflow = L(Workflow)
 export const IconWrapText = L(WrapText)

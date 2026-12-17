@@ -47,6 +47,8 @@ import type {
   WsTaskOutputSubscribe,
   WsTaskOutputUnsubscribe,
   WsTasklistSnapshot,
+  WsTeamSubscribe,
+  WsTeamUnsubscribe,
   WsTerminalSubscribe,
   WsTerminalUnsubscribe,
   WsTerminalCreate,
@@ -260,6 +262,15 @@ export class SessionConnection {
    *  of the message channel and of the subagent channel: the Tasks panel opens
    *  the stream for one run only. */
   private readonly taskOutputSubs = new Map<string, { unsubscribe: () => void }>()
+  /** Live team-snapshot subscriptions keyed by team rootId. Independent of
+   *  the per-session message channel: the Team panel subscribes without
+   *  attaching the lead's transcript. */
+  private readonly teamSubs = new Map<string, { unsubscribe: () => void }>()
+  private readonly teamStarting = new Set<string>()
+  private readonly teamCancelled = new Set<string>()
+  /** A subscribe that raced a cancelled in-flight open: reopen once the first
+   *  open settles instead of dropping the channel permanently. */
+  private readonly teamResubscribe = new Set<string>()
   /** Live terminal-channel subscriptions keyed by sessionId. Independent of
    *  the message channel (`subs`): the terminal overlay attaches without a
    *  transcript subscribe, and the manager serves dormant sessions without
@@ -578,6 +589,35 @@ export class SessionConnection {
         }
         return
       }
+      case 'team-subscribe': {
+        const f = frame as WsTeamSubscribe
+        if (typeof f.rootId !== 'string' || !f.rootId) {
+          this.sink.send({ kind: 'error', message: 'team-subscribe: rootId required' })
+          return
+        }
+        if (this.teamSubs.has(f.rootId)) return
+        if (this.teamStarting.has(f.rootId)) {
+          // A subscribe racing a cancelled in-flight open (unsubscribe+resubscribe
+          // before the manager resolves) must reopen once that open settles.
+          if (this.teamCancelled.has(f.rootId)) this.teamResubscribe.add(f.rootId)
+          return
+        }
+        this.teamResubscribe.delete(f.rootId)
+        this.openTeamChannel(f.rootId)
+        return
+      }
+      case 'team-unsubscribe': {
+        const f = frame as WsTeamUnsubscribe
+        if (typeof f.rootId !== 'string' || !f.rootId) return
+        this.teamResubscribe.delete(f.rootId)
+        if (this.teamStarting.has(f.rootId)) this.teamCancelled.add(f.rootId)
+        const sub = this.teamSubs.get(f.rootId)
+        if (sub) {
+          this.teamSubs.delete(f.rootId)
+          sub.unsubscribe()
+        }
+        return
+      }
       case 'terminal-subscribe': {
         const f = frame as WsTerminalSubscribe
         if (typeof f.sessionId !== 'string' || !f.sessionId) {
@@ -729,6 +769,40 @@ export class SessionConnection {
     }
   }
 
+  /** Open one team snapshot channel: await the manager subscription, seed
+   *  the snapshot, then forward complete snapshots until unsubscribed/closed.
+   *  A subscribe queued behind a cancelled open is replayed in finally. */
+  private openTeamChannel(rootId: string): void {
+    this.teamStarting.add(rootId)
+    this.teamCancelled.delete(rootId)
+    void (async () => {
+      let sub: { iterable: AsyncIterable<unknown>; unsubscribe: () => void } | null = null
+      try {
+        const opened = await this.sm.subscribeTeam(rootId)
+        sub = opened
+        if (this.closed || this.teamCancelled.has(rootId)) {
+          sub.unsubscribe()
+          return
+        }
+        this.teamSubs.set(rootId, sub)
+        this.sink.send({ kind: 'team-snapshot', ...opened.snapshot })
+        for await (const snapshot of opened.iterable) {
+          if (this.closed) return
+          this.sink.send({ kind: 'team-snapshot', ...snapshot })
+        }
+      } catch (err) {
+        if (!this.closed && !this.teamCancelled.has(rootId)) {
+          this.sink.send({ kind: 'error', message: `team subscribe: ${(err as Error).message}` })
+        }
+      } finally {
+        this.teamStarting.delete(rootId)
+        this.teamCancelled.delete(rootId)
+        if (sub && this.teamSubs.get(rootId) === sub) this.teamSubs.delete(rootId)
+        if (!this.closed && this.teamResubscribe.delete(rootId)) this.openTeamChannel(rootId)
+      }
+    })()
+  }
+
   /** Tear the connection down: stop the sink, unsubscribe every session,
    *  detach the global + app-plugin listeners. Idempotent. */
   close(): void {
@@ -742,6 +816,10 @@ export class SessionConnection {
     this.subagentSubs.clear()
     for (const sub of this.taskOutputSubs.values()) sub.unsubscribe()
     this.taskOutputSubs.clear()
+    for (const sub of this.teamSubs.values()) sub.unsubscribe()
+    this.teamSubs.clear()
+    this.teamResubscribe.clear()
+    for (const rootId of this.teamStarting) this.teamCancelled.add(rootId)
     for (const sub of this.terminalSubs.values()) sub.unsubscribe()
     this.terminalSubs.clear()
     this.globalCleanup?.()

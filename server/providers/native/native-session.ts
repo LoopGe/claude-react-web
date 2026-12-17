@@ -102,6 +102,8 @@ import {
   type NativeMcpElicitationResult,
 } from './mcp/elicitation.js'
 import type { ToolDef } from './tools/types.js'
+import { createTeamTools, renderTeamPolicy } from './tools/team.js'
+import type { TeamToolPort } from '../team-port.js'
 import { createAgentTool, type AgentToolDeps } from './subagent.js'
 import { EXPLORE_AGENT_DESCRIPTION, EXPLORE_AGENT_NAME } from './explore.js'
 import { NativeTaskManager, taskNotificationXml, type TaskNotificationFacts } from './task-manager.js'
@@ -636,6 +638,9 @@ export interface NativeSessionOptions {
    *  `undefined` = enabled; the provider normalizes the create-body value to
    *  an explicit boolean (`?? true`). */
   promptSuggestions?: boolean
+  /** Host-neutral Agent Team port. Absent in unit sessions / non-team hosts:
+   *  no team_* tools and no Team policy are ever mounted. */
+  teamPort?: TeamToolPort
   system: string
   /** The prompt a nested (Agent/Task) run gets: the parent system WITHOUT the
    *  shared delegation section, since nested tools exclude both names and a
@@ -776,6 +781,11 @@ export class NativeSession implements NativeSessionCore {
   /** Watches a command's stdout / a WebSocket's frames as a background monitor
    *  task; event batches join the same idle-injection queue as completions. */
   private readonly monitorTool: ToolDef
+  /** Agent Team control tools for THIS session (may be empty). Mounted on the
+   *  main thread only while the live Team mode is enabled; never in nested
+   *  Agent/Task runs. */
+  private readonly teamPort?: TeamToolPort
+  private readonly teamTools: ToolDef[]
   private readonly listMcpResourcesTool: ToolDef<ListMcpResourcesInput>
   private readonly readMcpResourceTool: ToolDef<ReadMcpResourceInput>
   private readonly refreshMcpToolsTool: ToolDef<RefreshMcpToolsInput>
@@ -1088,6 +1098,8 @@ export class NativeSession implements NativeSessionCore {
     this.userMcpServers = { ...opts.mcpServers }
     this.tools = [...opts.tools]
     this.nestedTools = [...opts.tools]
+    this.teamPort = opts.teamPort
+    this.teamTools = opts.teamPort ? createTeamTools(opts.teamPort, opts.id) : []
     this.baseSystem = opts.system
     this.baseModel = opts.model ?? DEFAULT_MODEL
     this.basePermissionMode = opts.permissionMode
@@ -3157,18 +3169,44 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     // Nested profiles start from the COMPLETE discovery snapshot, but session-
     // base restrictions remain hard boundaries for every child. The MAIN
     // persona is deliberately absent from this filter.
+    // Team tools are intentionally NOT part of fullTools: nested Agent/Task
+    // runs and dream runs must never see them.
     this.nestedTools = filterToolsForProfile(fullTools, {
       tools: baseToolProfile?.tools,
       disallowedTools: baseToolProfile?.disallowedTools,
     }, this.mcpToolServers)
+    // Team tools mount on the MAIN thread only while the live Team mode is
+    // enabled; team_spawn is lead-only. Read live on every rebuild so a Team
+    // mode toggle lands on the next turn without a respawn.
+    const teamCtx = this.teamContext()
+    const teamTools = teamCtx?.enabled
+      ? this.teamTools.filter((tool) => teamCtx.role === 'lead' || tool.name !== 'team_spawn')
+      : []
     // The main turn keeps its existing field-wise base/persona merge. Each
     // field wins independently; a persona [] is an explicit empty allowlist.
-    this.tools = filterToolsForProfile(fullTools, {
+    const filtered = filterToolsForProfile(fullTools, {
       tools: profile?.tools ?? baseToolProfile?.tools,
       disallowedTools: profile?.disallowedTools ?? baseToolProfile?.disallowedTools,
       mcpServers: profile?.mcpServers,
     }, this.mcpToolServers)
+    // Team control tools mount independently of persona/tool-profile allowlists:
+    // Team mode is the single switch for that surface, and the Team policy is
+    // rendered from the same live context (policy and tool set never diverge).
+    this.tools = [...filtered, ...teamTools]
     return this.tools
+  }
+
+  private teamContext() {
+    return this.teamPort?.context(this.opts.id) ?? null
+  }
+
+  /** Per-turn Team policy for the MAIN thread only (nested runs use
+   *  subagentSystem, which never carries it). Empty while Team mode is off or
+   *  the session is not part of a team. */
+  private teamPolicySection(): string {
+    const ctx = this.teamContext()
+    if (!ctx || !ctx.enabled) return ''
+    return renderTeamPolicy(ctx)
   }
 
   private async pumpLoop(): Promise<void> {
@@ -3679,6 +3717,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
               turnProfile?.instruction
                 ? `${this.baseSystem}\n\n${turnProfile.instruction}`
                 : this.baseSystem,
+              this.teamPolicySection(),
               this.autoMemorySection(),
               this.environmentSection(),
               this.sandboxSection(),

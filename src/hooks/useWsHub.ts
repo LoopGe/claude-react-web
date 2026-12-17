@@ -87,6 +87,10 @@ interface WsHubApi {
    *  resent on every (re)open; the first holder sends one frame and the
    *  server answers with a `reset` snapshot. */
   subscribeTaskOutput: (sessionId: string, taskId: string) => () => void
+  /** Hold one team's snapshot channel (`team-subscribe` / `team-snapshot`).
+   *  Ref-counted per rootId and resent on every (re)open; the server seeds the
+   *  current complete snapshot and pushes a fresh one on every mutation. */
+  subscribeTeam: (rootId: string) => () => void
   /** Send one client frame on the current connection. Silent no-op while
    *  the socket isn't open (same contract as the internal subscribe sends;
    *  held channels are re-subscribed on reopen). For consumer hooks that
@@ -161,6 +165,8 @@ export function WsHubProvider({ children, url }: ProviderProps) {
   /** Ref-counted task-output channels, key = `${sessionId}::${taskId}`.
    *  Same snapshot-seed-is-the-ack semantics as the terminal channel. */
   const taskOutputChannelsRef = useRef(new Map<string, number>())
+  /** Ref-counted team snapshot channels, key = team rootId. */
+  const teamChannelsRef = useRef(new Map<string, number>())
   const connRef = useRef<TransportConnection | null>(null)
   /** Monotonic id for the current connection: a later connect() bumps it, so
    *  a stale connection's late open/close events are ignored (the equivalent
@@ -279,6 +285,9 @@ export function WsHubProvider({ children, url }: ProviderProps) {
         for (const key of taskOutputChannelsRef.current.keys()) {
           const sep = key.indexOf('::')
           sendOn(conn, { kind: 'task-output-subscribe', sessionId: key.slice(0, sep), taskId: key.slice(sep + 2) })
+        }
+        for (const rootId of teamChannelsRef.current.keys()) {
+          sendOn(conn, { kind: 'team-subscribe', rootId })
         }
         // App-level heartbeat — some reverse proxies close idle WS
         // after 30-60s. A 25s app-level ping is safely below that, and
@@ -587,6 +596,28 @@ export function WsHubProvider({ children, url }: ProviderProps) {
     [safeSend],
   )
 
+  const subscribeTeam = useCallback(
+    (rootId: string) => {
+      const prev = teamChannelsRef.current.get(rootId) ?? 0
+      teamChannelsRef.current.set(rootId, prev + 1)
+      if (prev === 0) safeSend({ kind: 'team-subscribe', rootId })
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        const count = teamChannelsRef.current.get(rootId)
+        if (count === undefined) return
+        if (count > 1) {
+          teamChannelsRef.current.set(rootId, count - 1)
+          return
+        }
+        teamChannelsRef.current.delete(rootId)
+        safeSend({ kind: 'team-unsubscribe', rootId })
+      }
+    },
+    [safeSend],
+  )
+
   // Memoize so the controls part (addListener/subscribe) has stable
   // identity across re-renders. Status is deliberately excluded — it
   // lives in its own WsStatusContext so status flips (connecting →
@@ -594,8 +625,8 @@ export function WsHubProvider({ children, url }: ProviderProps) {
   // This prevents effect teardown/rebuild in consumers like
   // useSessionSynchronizer that have `[hub]` in their dependency arrays.
   const api = useMemo<WsHubApi>(
-    () => ({ addListener, addSessionListener, subscribe, subscribeSubagentTranscript, subscribeTerminal, subscribeTaskOutput, send: safeSend }),
-    [addListener, addSessionListener, subscribe, subscribeSubagentTranscript, subscribeTerminal, subscribeTaskOutput, safeSend],
+    () => ({ addListener, addSessionListener, subscribe, subscribeSubagentTranscript, subscribeTerminal, subscribeTaskOutput, subscribeTeam, send: safeSend }),
+    [addListener, addSessionListener, subscribe, subscribeSubagentTranscript, subscribeTerminal, subscribeTaskOutput, subscribeTeam, safeSend],
   )
   return createElement(
     WsHubContext.Provider,

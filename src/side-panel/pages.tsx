@@ -14,6 +14,7 @@ import {
   IconSearch,
   IconSettings,
   IconTerminal,
+  IconUsers,
 } from '../components/icons/ToolIcons'
 
 export const PAGE_LABELS: Record<SidePanelPage, ChatKey> = {
@@ -22,6 +23,7 @@ export const PAGE_LABELS: Record<SidePanelPage, ChatKey> = {
   files: 'sidePanel.page.files',
   'side-chat': 'sidePanel.page.sideChat',
   tasks: 'sidePanel.page.tasks',
+  team: 'sidePanel.page.team',
   search: 'sidePanel.page.search',
   settings: 'sidePanel.page.settings',
   terminal: 'sidePanel.page.terminal',
@@ -39,6 +41,8 @@ export function pageIcon(page: SidePanelPage, size = 14): ReactNode {
       return <IconMessageCircle size={size} />
     case 'tasks':
       return <IconListTodo size={size} />
+    case 'team':
+      return <IconUsers size={size} />
     case 'search':
       return <IconSearch size={size} />
     case 'settings':
@@ -57,7 +61,7 @@ export const FIXED_PAGES: ReadonlySet<SidePanelPage> = new Set<SidePanelPage>(['
 
 /** The `+` menu's page groups, in order (separators between groups). */
 export const ADD_MENU_GROUPS: ReadonlyArray<readonly SidePanelPage[]> = [
-  ['overview', 'git', 'files', 'tasks'],
+  ['overview', 'git', 'files', 'tasks', 'team'],
   ['search', 'side-chat', 'terminal'],
   ['settings'],
 ]

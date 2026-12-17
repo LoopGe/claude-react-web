@@ -22,6 +22,7 @@ import { IconChevronDown, IconDownload, IconPin, IconPinOff, IconPlus, IconRotat
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { OverviewPage } from './OverviewPage'
 import { FilesPage } from './FilesPage'
+import { TeamPage } from './TeamPage'
 import { isChatOwnedPage, pluginSlotKey, registerPageSlot, setShownDockPage, type DockSlotKey } from './page-slots'
 import { pluginPageIcon, useSidePluginPages, type SidePluginPage } from './plugin-pages'
 import { useLocalizedText } from '../i18n/localizedText'
@@ -72,6 +73,11 @@ export interface SidePanelProps {
   onResizeStart: (e: React.MouseEvent, drawnWidth: number) => void
   onResizeKeyDown: (e: React.KeyboardEvent, drawnWidth: number) => void
   onResizeReset: () => void
+  /** All sessions (including sidebar-hidden team members) for the Team page
+   *  member roster. Absent in embedders/tests → the current session only. */
+  sessions?: SessionInfo[]
+  /** Open another session (Team page member rows + "Back to lead"). */
+  onSelectSession?: (id: string) => void
 }
 
 export function SidePanel(props: SidePanelProps) {
@@ -157,6 +163,8 @@ export function SidePanel(props: SidePanelProps) {
               closed={state.closed}
               shown={presence.shouldRender}
               pluginPages={pluginPages}
+              sessions={props.sessions}
+              onSelectSession={props.onSelectSession}
             />
           </div>
         </aside>
@@ -209,6 +217,8 @@ function SidePanelTabs({
   closed,
   shown,
   pluginPages,
+  sessions,
+  onSelectSession,
 }: {
   session: SessionInfo
   transcriptDetail?: TranscriptDetailMode
@@ -219,6 +229,8 @@ function SidePanelTabs({
   shown: boolean
   /** Enabled plugins' `session.side` panels (the `+` menu's plugin group). */
   pluginPages: SidePluginPage[]
+  sessions?: SessionInfo[]
+  onSelectSession?: (id: string) => void
 }) {
   const t = useT('chat')
   const text = useLocalizedText()
@@ -529,6 +541,13 @@ function SidePanelTabs({
           <OverviewPage session={session} />
         ) : page === 'files' ? (
           <FilesPage session={session} />
+        ) : page === 'team' ? (
+          <TeamPage
+            key={session.id}
+            session={session}
+            sessions={sessions ?? [session]}
+            onSelectSession={onSelectSession}
+          />
         ) : (
           // Keyed per tab so a tab switch remounts the wrapper and replays
           // the enter fade (the body inside is per-kind anyway).

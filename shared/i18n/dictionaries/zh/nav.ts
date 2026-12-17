@@ -170,6 +170,7 @@ export const zh = {
   'newSession.creating': '创建中…',
   'strip.activate': '打开 {name} · {count} {sessions}',
   'sessionCard.pinnedAria': '已置顶',
+  'sessionCard.teamLeadAria': '团队 lead',
   'sessionCard.pendingAria.one': '{count} 个请求等待你的响应',
   'sessionCard.pendingAria.other': '{count} 个请求等待你的响应',
   'deletePermanent.label': '永久删除',

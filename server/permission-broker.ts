@@ -212,6 +212,11 @@ const SAFE_AUTO_TOOLS: ReadonlySet<string> = new Set([
   SUBMIT_PLAN_TOOL_NAME,
   // Inter-agent messaging
   'SendMessage', 'TeamCreate', 'TeamDelete',
+  // Agent Team session-local control tools (native): they only coordinate
+  // team stores and sessions — no filesystem or network access. Safe in auto
+  // mode, like the Task* family; they never open a permission dialog.
+  'team_spawn', 'team_list_agents', 'team_send_message',
+  'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
   // User interaction (intercepted above but guard just in case)
   'AskUserQuestion',
   // Non-destructive (WebSearch intentionally excluded — network op per SDK)

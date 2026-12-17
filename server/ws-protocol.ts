@@ -26,6 +26,8 @@ export type {
   WsSubagentTranscriptUnsubscribe,
   WsTaskOutputSubscribe,
   WsTaskOutputUnsubscribe,
+  WsTeamSubscribe,
+  WsTeamUnsubscribe,
   WsTerminalSubscribe,
   WsTerminalUnsubscribe,
   WsTerminalCreate,
@@ -50,7 +52,7 @@ export type WsPermissionResolved = shared.WsPermissionResolved<PermissionDecisio
 export type WsSessionRecapUpdate = shared.WsSessionRecapUpdate<SessionRecap>
 export type WsHookRunEvent = shared.WsHookRunEvent<HookRuntimeEvent>
 export type { WsSubscribeResult, WsSubscribeResultReason } from '../shared/ws-protocol.js'
-export type { WsContextUsage, WsSessionStats, WsPromptSuggestion, WsGitSnapshot, WsTasklistSnapshot, WsMessageConsumed, WsTurnChanges, WsMessagesWithdrawn, WsAttached, WsTranscriptRebased, WsRebuildWaiting, RebuildBlocker, WsMessagesEvicted, WsMessageSteered, WsMessageQueued, WsSessionCleared, WsCommandsChanged, WsPong, WsError, WsAppPluginsSnapshot, WsAppPluginStateChanged, WsAppPluginContributionsChanged, WsAppPluginEvent, WsSubagentTranscript, WsClientDebugRequest, WsUpdateInfo } from '../shared/ws-protocol.js'
+export type { WsContextUsage, WsSessionStats, WsPromptSuggestion, WsGitSnapshot, WsTasklistSnapshot, WsTeamSnapshot, WsMessageConsumed, WsTurnChanges, WsMessagesWithdrawn, WsAttached, WsTranscriptRebased, WsRebuildWaiting, RebuildBlocker, WsMessagesEvicted, WsMessageSteered, WsMessageQueued, WsSessionCleared, WsCommandsChanged, WsPong, WsError, WsAppPluginsSnapshot, WsAppPluginStateChanged, WsAppPluginContributionsChanged, WsAppPluginEvent, WsSubagentTranscript, WsClientDebugRequest, WsUpdateInfo } from '../shared/ws-protocol.js'
 export type { WsTerminalSnapshot, WsTerminalOutput, WsTerminalState, WsTerminalError, WsTaskOutput } from '../shared/ws-protocol.js'
 
 export type WsServerFrame = shared.WsServerFrame<

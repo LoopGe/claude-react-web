@@ -67,6 +67,16 @@ describe('session-sort', () => {
     expect(mergeSidebarOrder(list, ['c', 'gone']).map((s) => s.id)).toEqual(['c', 'a', 'b'])
   })
 
+  it('mergeSidebarOrder hides team members but keeps the lead', () => {
+    const lead = session('lead', { team: { rootId: 'lead', name: 'lead', role: 'lead', enabled: true } })
+    const member = session('worker', {
+      team: { rootId: 'lead', name: 'worker', parentId: 'lead', role: 'member', enabled: true },
+    })
+    const plain = session('plain')
+    expect(mergeSidebarOrder([lead, member, plain], ['worker', 'plain', 'lead']).map((s) => s.id))
+      .toEqual(['plain', 'lead'])
+  })
+
   it('is stable inside each band', () => {
     const list = [
       session('d1', { phase: 'dormant' }),

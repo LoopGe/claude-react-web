@@ -1,0 +1,364 @@
+// Agent Team tools + dynamic Team policy (neutral core side).
+//
+// The seven team_* tools are session-local control tools: they never touch
+// files or the network and delegate every action through the host's
+// TeamToolPort. NativeSession mounts them on the MAIN thread only while the
+// live Team mode is enabled (team_spawn for the lead only) and strips them
+// from nested Agent/Task runs. The matching policy is rendered per turn so a
+// Team mode toggle lands on the next turn without a respawn.
+
+import {
+  TEAM_LEAD_NAME,
+  TEAM_TASK_STATUSES,
+  TEAM_TASK_UPDATE_ACTIONS,
+  type TeamErrorCode,
+  type TeamMemberSpawnInput,
+  type TeamTaskCreateInput,
+  type TeamTaskStatus,
+  type TeamTaskUpdateAction,
+  type TeamTaskUpdateInput,
+} from '../../../../shared/team.js'
+import { TeamToolError, type TeamToolContext, type TeamToolPort } from '../../team-port.js'
+import { ToolInputError, type ToolDef, type ToolOutcome } from './types.js'
+
+export const TEAM_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'team_spawn',
+  'team_list_agents',
+  'team_send_message',
+  'team_task_create',
+  'team_task_list',
+  'team_task_get',
+  'team_task_update',
+])
+
+export const TEAM_SPAWN_GUIDANCE = 'Spawn a named standalone teammate session that works asynchronously and can be messaged later.'
+export const TEAM_LIST_AGENTS_GUIDANCE = 'List the team lead and teammates with their roles, session ids and live status.'
+export const TEAM_SEND_MESSAGE_GUIDANCE = 'Send a team message to the lead or a teammate; a busy target queues it unless steer is requested.'
+export const TEAM_TASK_CREATE_GUIDANCE = 'Create a shared team task with an owner, dependencies and advisory write scopes.'
+export const TEAM_TASK_LIST_GUIDANCE = 'List active shared team tasks, optionally filtered by status or owner.'
+export const TEAM_TASK_GET_GUIDANCE = 'Read one shared team task by id.'
+export const TEAM_TASK_UPDATE_GUIDANCE = 'Update a shared team task (claim, release, edit, set dependencies, complete, cancel, reopen, reassign, delete).'
+
+function asString(value: unknown, field: string): string {
+  if (typeof value !== 'string') throw new ToolInputError(`${field} must be a string`)
+  return value
+}
+
+function asOptionalString(value: unknown, field: string): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') throw new ToolInputError(`${field} must be a string`)
+  return value
+}
+
+function asStringArray(value: unknown, field: string): string[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+    throw new ToolInputError(`${field} must be an array of strings`)
+  }
+  return value as string[]
+}
+
+function teamErrorOutcome(code: TeamErrorCode, message: string): ToolOutcome {
+  return { text: JSON.stringify({ error: { code, message } }), isError: true }
+}
+
+async function invoke(fn: () => Promise<unknown>): Promise<ToolOutcome> {
+  try {
+    const value = await fn()
+    return { text: JSON.stringify(value) }
+  } catch (err) {
+    if (err instanceof TeamToolError) return teamErrorOutcome(err.code, err.message)
+    throw err
+  }
+}
+
+const TEAM_PROMPT_ORDER = 190
+
+export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[] {
+  const teamSpawn: ToolDef<Record<string, unknown>> = {
+    name: 'team_spawn',
+    description:
+      'Spawn a durable teammate as an independent session with its own transcript and context. The teammate shares this working directory, inherits this session\'s model and permission mode, runs asynchronously, and can be messaged later with team_send_message. Only the lead can spawn teammates. Use Agent/Task instead for a one-shot nested subtask whose only output is a final report.',
+    guidance: TEAM_SPAWN_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    schema: {
+      type: 'object',
+      properties: {
+        name: {
+          type: 'string',
+          description: 'Unique teammate name: lowercase letters, digits and hyphens, starting with a letter, max 32 chars; cannot be "lead".',
+        },
+        prompt: {
+          type: 'string',
+          description: 'Optional initial task delivered to the new teammate as its first user message.',
+        },
+      },
+      required: ['name'],
+      additionalProperties: false,
+    },
+    async run(input) {
+      const name = asString(input.name, 'name')
+      const prompt = asOptionalString(input.prompt, 'prompt')
+      const request: TeamMemberSpawnInput = { name, ...(prompt !== undefined ? { prompt } : {}) }
+      return invoke(async () => {
+        const spawned = await port.spawnMember(sessionId, request)
+        return { sessionId: spawned.sessionId, name: spawned.name }
+      })
+    },
+  }
+
+  const teamListAgents: ToolDef<Record<string, unknown>> = {
+    name: 'team_list_agents',
+    description:
+      'List the team lead and every teammate with their session id, role and current status (idle, working, dormant or terminated, plus pending permission count). Use it to see who is available or still working.',
+    guidance: TEAM_LIST_AGENTS_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    readOnlyHint: true,
+    schema: { type: 'object', properties: {}, additionalProperties: false },
+    async run() {
+      return invoke(async () => {
+        const agents = await port.listAgents(sessionId)
+        return { agents }
+      })
+    },
+  }
+
+  const teamSendMessage: ToolDef<Record<string, unknown>> = {
+    name: 'team_send_message',
+    description:
+      'Send a team message to "lead" or to a teammate name. The target receives it as a user message with a sender prefix: an idle target starts a new turn, a busy target queues it unless steer is true (which attempts to inject it into the in-progress turn). A non-slept dormant target may be resumed; asleep or terminated targets are unavailable.',
+    guidance: TEAM_SEND_MESSAGE_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    schema: {
+      type: 'object',
+      properties: {
+        to: { type: 'string', description: 'Target name: "lead" or a teammate name in this team.' },
+        text: { type: 'string', description: 'Message text to deliver.' },
+        steer: { type: 'boolean', description: 'Attempt mid-turn injection instead of queueing while the target is working.' },
+      },
+      required: ['to', 'text'],
+      additionalProperties: false,
+    },
+    async run(input) {
+      const to = asString(input.to, 'to')
+      const text = asString(input.text, 'text')
+      if (input.steer !== undefined && typeof input.steer !== 'boolean') {
+        throw new ToolInputError('steer must be a boolean')
+      }
+      const steer = input.steer === true
+      return invoke(async () => {
+        const message = await port.sendMessage(sessionId, { to, text, ...(steer ? { steer: true } : {}) })
+        return { message }
+      })
+    },
+  }
+
+  const teamTaskCreate: ToolDef<Record<string, unknown>> = {
+    name: 'team_task_create',
+    description:
+      'Create a task on the shared team task board. The task gets a task-N id, starts pending, and carries an owner, dependencies (blockedBy), advisory writeScopes and a CAS revision. Creating or updating tasks never wakes a teammate; send a message if someone must act.',
+    guidance: TEAM_TASK_CREATE_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    schema: {
+      type: 'object',
+      properties: {
+        subject: { type: 'string', description: 'Short imperative task title (max 200 chars).' },
+        description: { type: 'string', description: 'Detailed task instructions (max 16384 chars).' },
+        owner: { type: 'string', description: 'Optional owner name: "lead" or a teammate name.' },
+        blockedBy: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Task ids that must be completed before this task can be claimed or completed.',
+        },
+        writeScopes: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Advisory file or glob hints; these are coordination hints, not locks.',
+        },
+      },
+      required: ['subject'],
+      additionalProperties: false,
+    },
+    async run(input) {
+      const subject = asString(input.subject, 'subject')
+      const description = asOptionalString(input.description, 'description')
+      const owner = asOptionalString(input.owner, 'owner')
+      const blockedBy = asStringArray(input.blockedBy, 'blockedBy')
+      const writeScopes = asStringArray(input.writeScopes, 'writeScopes')
+      const request: TeamTaskCreateInput = {
+        subject,
+        ...(description !== undefined ? { description } : {}),
+        ...(owner !== undefined ? { owner } : {}),
+        ...(blockedBy !== undefined ? { blockedBy } : {}),
+        ...(writeScopes !== undefined ? { writeScopes } : {}),
+      }
+      return invoke(async () => {
+        const task = await port.createTask(sessionId, request)
+        return { task }
+      })
+    },
+  }
+
+  const teamTaskList: ToolDef<Record<string, unknown>> = {
+    name: 'team_task_list',
+    description:
+      'List active tasks on the shared team task board, optionally filtered by status or owner. Deleted tasks are omitted.',
+    guidance: TEAM_TASK_LIST_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    readOnlyHint: true,
+    schema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: [...TEAM_TASK_STATUSES], description: 'Only tasks in this status.' },
+        owner: { type: 'string', description: 'Only tasks owned by this name.' },
+      },
+      additionalProperties: false,
+    },
+    async run(input) {
+      const status = asOptionalString(input.status, 'status') as TeamTaskStatus | undefined
+      const owner = asOptionalString(input.owner, 'owner')
+      if (status !== undefined && !(TEAM_TASK_STATUSES as readonly string[]).includes(status)) {
+        throw new ToolInputError(`status must be one of ${TEAM_TASK_STATUSES.join(', ')}`)
+      }
+      const filter = {
+        ...(status !== undefined ? { status } : {}),
+        ...(owner !== undefined ? { owner } : {}),
+      }
+      return invoke(async () => {
+        const tasks = await port.listTasks(sessionId, Object.keys(filter).length > 0 ? filter : undefined)
+        return { tasks }
+      })
+    },
+  }
+
+  const teamTaskGet: ToolDef<Record<string, unknown>> = {
+    name: 'team_task_get',
+    description: 'Read one task from the shared team task board by id (for example "task-3").',
+    guidance: TEAM_TASK_GET_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    readOnlyHint: true,
+    schema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: 'Task id, e.g. "task-1".' },
+      },
+      required: ['taskId'],
+      additionalProperties: false,
+    },
+    async run(input) {
+      const taskId = asString(input.taskId, 'taskId')
+      return invoke(async () => {
+        const task = await port.getTask(sessionId, taskId)
+        return { task }
+      })
+    },
+  }
+
+  const teamTaskUpdate: ToolDef<Record<string, unknown>> = {
+    name: 'team_task_update',
+    description:
+      'Update a task on the shared team task board. Actions: claim (take ownership, status -> in_progress; refused while dependencies are incomplete), release (clear owner, status -> pending), edit (subject/description/writeScopes; owner or lead), set_dependencies (replace blockedBy; acyclic; owner or lead), complete (blocked until dependencies complete; owner or lead), cancel (status -> cancelled; owner or lead), reopen (completed/cancelled -> pending; owner or lead), reassign (set owner, or owner:null to clear; lead only), delete (tombstone; refused while other tasks depend on it; owner or lead). Pass expectedRevision to enable compare-and-set; a stale revision returns TEAM_TASK_STALE_REVISION.',
+    guidance: TEAM_TASK_UPDATE_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    schema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: 'Task id, e.g. "task-1".' },
+        action: { type: 'string', enum: [...TEAM_TASK_UPDATE_ACTIONS], description: 'Mutation to apply.' },
+        expectedRevision: {
+          type: 'number',
+          description: 'CAS guard: fail with TEAM_TASK_STALE_REVISION unless the task is still at this revision.',
+        },
+        subject: { type: 'string', description: 'edit: new subject.' },
+        description: { type: 'string', description: 'edit: new description.' },
+        writeScopes: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'edit: replacement advisory write scopes.',
+        },
+        blockedBy: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'set_dependencies: replacement dependency task ids.',
+        },
+        owner: {
+          anyOf: [{ type: 'string' }, { type: 'null' }],
+          description: 'reassign: new owner name, or null to clear.',
+        },
+      },
+      required: ['taskId', 'action'],
+      additionalProperties: false,
+    },
+    async run(input) {
+      const taskId = asString(input.taskId, 'taskId')
+      const action = asString(input.action, 'action') as TeamTaskUpdateAction
+      if (!(TEAM_TASK_UPDATE_ACTIONS as readonly string[]).includes(action)) {
+        throw new ToolInputError(`action must be one of ${TEAM_TASK_UPDATE_ACTIONS.join(', ')}`)
+      }
+      if (input.expectedRevision !== undefined && typeof input.expectedRevision !== 'number') {
+        throw new ToolInputError('expectedRevision must be a number')
+      }
+      const subject = asOptionalString(input.subject, 'subject')
+      const description = asOptionalString(input.description, 'description')
+      const writeScopes = asStringArray(input.writeScopes, 'writeScopes')
+      const blockedBy = asStringArray(input.blockedBy, 'blockedBy')
+      let owner: string | null | undefined
+      if (input.owner === null) owner = null
+      else if (input.owner !== undefined) owner = asString(input.owner, 'owner')
+      const request: TeamTaskUpdateInput = {
+        taskId,
+        action,
+        ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {}),
+        ...(subject !== undefined ? { subject } : {}),
+        ...(description !== undefined ? { description } : {}),
+        ...(writeScopes !== undefined ? { writeScopes } : {}),
+        ...(blockedBy !== undefined ? { blockedBy } : {}),
+        ...(owner !== undefined ? { owner } : {}),
+      }
+      return invoke(async () => {
+        const task = await port.updateTask(sessionId, request)
+        return { task }
+      })
+    },
+  }
+
+  return [
+    teamSpawn,
+    teamListAgents,
+    teamSendMessage,
+    teamTaskCreate,
+    teamTaskList,
+    teamTaskGet,
+    teamTaskUpdate,
+  ]
+}
+
+/** Role-aware Team policy rendered into the MAIN turn's system prompt while
+ *  Team mode is enabled. Nested Agent/Task runs never receive it. */
+export function renderTeamPolicy(ctx: TeamToolContext): string {
+  const identity = ctx.role === 'lead'
+    ? `You are the team lead ("${TEAM_LEAD_NAME}") for this Agent Team.`
+    : `You are teammate "${ctx.name}" on the Agent Team led by "${TEAM_LEAD_NAME}".`
+  const roleRules = ctx.role === 'lead'
+    ? [
+        '- You alone can call `team_spawn` to create teammates. Each teammate is a durable independent session with its own transcript, context and history — it is not a one-shot nested subagent.',
+        '- Spawn a teammate when work can proceed independently or should continue across later messages. Use `Agent`/`Task` for a one-shot nested subtask that only returns a final report.',
+        '- Give every spawned teammate a complete, self-contained initial task; teammates cannot see your conversation. Follow up with `team_send_message`.',
+      ]
+    : [
+        `- You were spawned by the lead as a durable teammate session named "${ctx.name}". You cannot spawn more teammates; report blockers or ask for a split via \`team_send_message\` to "lead".`,
+        '- Work on tasks from the shared team task board: claim a task before editing, keep its status current, and complete it when done.',
+      ]
+  return [
+    '# Agent Team',
+    identity,
+    '',
+    'Team members share the same working directory and filesystem. There are no file locks: `writeScopes` are advisory coordination hints, not enforcement. Coordinate through the shared task board and explicit messages.',
+    '',
+    ...roleRules,
+    '- Shared task board: use `team_task_create`, `team_task_list`, `team_task_get`, and `team_task_update`. Claim before working; respect `blockedBy` dependencies; pass `expectedRevision` on updates to avoid overwriting concurrent changes; only the lead can reassign owners; tasks marked `deleted` are tombstones.',
+    '- `team_list_agents` shows each teammate\'s live status (idle, working, dormant, terminated, pending permissions). `team_send_message` delivers a user message to "lead" or a teammate: busy targets queue it unless `steer` is requested, idle targets start a turn, and the lead receives a completion notice when a teammate\'s turn settles — do not poll.',
+    '- Task changes do not wake anyone; send an explicit `team_send_message` when a teammate needs to act.',
+    '- Nested `Agent`/`Task` runs have no Team tools and no Team policy. Do not try to delegate `team_*` operations to a nested subagent.',
+  ].join('\n')
+}

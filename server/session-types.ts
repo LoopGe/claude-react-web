@@ -26,6 +26,7 @@ import type { UserDialogDecision, UserDialogRequestUi } from '../shared/user-dia
 import type { FirstPartyToolStatus } from '../shared/first-party.js'
 import type { TaskOutputDelta, TaskOutputStreamUnavailableReason } from '../shared/task-output.js'
 import type { SessionStats } from '../shared/session-stats.js'
+import type { TeamSnapshot } from '../shared/team.js'
 import type { PermissionApproval } from '../shared/permission-request.js'
 import type { PluginApprovalResult } from '../shared/app-plugins/plugin-approval.js'
 
@@ -858,6 +859,13 @@ export interface Session {
   /** True when the user pinned this session to the top of its sidebar
    *  section. Persisted via SessionMeta and mirrored into SessionInfo. */
   pinned?: boolean
+  /** Agent Team binding (mirrors SessionMeta): lead root has `teamRootId ===
+   *  id` + `teamName: 'lead'` + `teamMode`; a teammate has `teamRootId` =
+   *  lead id, a unique `teamName`, and `teamParentId` = lead id. */
+  teamRootId?: string
+  teamName?: string
+  teamParentId?: string
+  teamMode?: boolean
   /** In-memory mirror of the promptUuids sidecar (server/prompt-uuid-store.ts):
    *  the server-minted uuid + content hash of each top-level prompt ever sent,
    *  newest-capped to historyCap. Loaded from the sidecar on resume, empty on a
@@ -1215,6 +1223,14 @@ export interface SessionBroadcaster {
    *  throw 404. Synchronous by design: the frame bridge subscribes inside the
    *  WS frame's own turn. */
   subscribeTaskOutput(sessionId: string, taskId: string): TaskOutputStreamResult
+  /** Team snapshot channel (`team-subscribe` / `team-snapshot`). `rootId`
+   *  resolves to the team root (a member id is accepted and normalized by
+   *  the manager). */
+  subscribeTeam(rootId: string): Promise<{
+    iterable: AsyncIterable<TeamSnapshot>
+    snapshot: TeamSnapshot
+    unsubscribe: () => void
+  }>
 }
 
 // Re-export HttpError from its canonical location so existing importers

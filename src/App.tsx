@@ -3592,6 +3592,9 @@ export function App() {
    *  order reorder handlers edit — band sorting is display-only, so dormant
    *  items keep their underlying slots. */
   const sidebarBaseOrder = useMemo(
+    // mergeSidebarOrder hides side chats AND team members (they live under
+    // their lead in the Team page); `sessions` itself keeps members so the
+    // Team page can join their live status and open them on demand.
     () => mergeSidebarOrder(sessions, sidebarOrder),
     [sessions, sidebarOrder],
   )
@@ -5722,6 +5725,8 @@ export function App() {
             onResizeStart={sidePanel.startResize}
             onResizeKeyDown={sidePanel.onResizeKeyDown}
             onResizeReset={sidePanel.resetWidth}
+            sessions={sessions}
+            onSelectSession={handleSelectFromSidebar}
           />
         )}
         </div>

@@ -1525,6 +1525,25 @@ export function buildSessionRouter(
     return c.json(await sm.tasklistSnapshot(c.req.param('id')))
   })
 
+  // Agent Team snapshot (task board + bounded message log + enabled flag).
+  // Any team member id resolves to its lead; a plain session answers an
+  // empty disabled snapshot so the Team page can offer the toggle.
+  app.get('/sessions/:id/team', async (c) => {
+    return c.json(await sm.getTeamSnapshot(c.req.param('id')))
+  })
+
+  // Enable/disable Team mode on a lead or ordinary session. Disabling keeps
+  // members/tasks/messages; it only flips the switch.
+  app.post('/sessions/:id/team-mode', async (c) => {
+    const id = c.req.param('id')
+    const body = await safeJson<{ enabled?: unknown }>(c.req)
+    if (typeof body.enabled !== 'boolean') {
+      return c.json({ error: 'enabled must be a boolean' }, 400)
+    }
+    const session = await sm.setTeamMode(id, body.enabled)
+    return c.json({ session, team: await sm.getTeamSnapshot(id) })
+  })
+
   // Structured diff from a snapshot anchor to the current capture.
   // Query param `from` (required) is the user-message id the anchor was
   // recorded for. Returns the same diff shape as dryRun's `diffs` field.

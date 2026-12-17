@@ -18,6 +18,7 @@ import { HoverPopover } from '../HoverPopover'
 import { SessionHoverContent } from './SessionHoverContent'
 import { PermissionModeIcon, permissionModeLabel } from '../permission-mode-display'
 import { PinnedGlyph } from '../PinnedGlyph'
+import { IconUsers } from '../icons/ToolIcons'
 
 export interface SessionCardProps {
   session: SessionInfo
@@ -210,6 +211,16 @@ export const SessionCard = memo(function SessionCard({
             >
               {s.title ?? <span className="session-item-id">{s.id.slice(0, 8)}</span>}
             </span>
+            {s.team?.role === 'lead' && (
+              <span
+                className="session-item-team-badge"
+                role="img"
+                aria-label={t('sessionCard.teamLeadAria')}
+                title={t('sessionCard.teamLeadAria')}
+              >
+                <IconUsers size={12} />
+              </span>
+            )}
             {s.pinned && <PinnedGlyph className="session-item-pin" />}
           </strong>
           {dot !== null && (

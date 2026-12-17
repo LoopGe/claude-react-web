@@ -180,6 +180,7 @@ export const en = {
   // ── Sidebar / session-card extras ──
   'strip.activate': 'Open {name} · {count} {sessions}',
   'sessionCard.pinnedAria': 'Pinned',
+  'sessionCard.teamLeadAria': 'Team lead',
   'sessionCard.pendingAria.one': '{count} request awaiting your response',
   'sessionCard.pendingAria.other': '{count} requests awaiting your response',
   'deletePermanent.label': 'Delete permanently',

@@ -23,6 +23,7 @@ import { normalizeAdditionalDirectories } from './additional-directories.js'
 import { validateSessionHooksConfig, type SessionHooksConfig } from '../shared/hooks.js'
 import { coerceThinkingSetting, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
 import { migrateLegacyGitToolsKey } from '../shared/first-party.js'
+import { isValidTeamMemberName, TEAM_LEAD_NAME } from '../shared/team.js'
 import type { TranscriptDetailMode } from '../shared/transcript-detail.js'
 import { isTranscriptDetailMode } from '../shared/transcript-detail.js'
 
@@ -171,6 +172,15 @@ export interface SessionMeta {
   /** True when the user pinned this session to the top of its sidebar
    *  section. Persisted so the pin survives resume / server restart. */
   pinned?: boolean
+  /** Agent Team binding. The lead session has `teamRootId === id`,
+   *  `teamName === 'lead'` and `teamMode` as the Team mode switch; a teammate
+   *  has `teamRootId` pointing at the lead, a unique `teamName`, and
+   *  `teamParentId === teamRootId` (v1 depth 1). Persisted so membership and
+   *  mode survive resume/restart. */
+  teamRootId?: string
+  teamName?: string
+  teamParentId?: string
+  teamMode?: boolean
 }
 
 const FILE_NAME = 'sessions.json'
@@ -368,6 +378,34 @@ function coerceMeta(raw: unknown): SessionMeta | null {
     })(),
     slept: typeof r.slept === 'boolean' ? r.slept : undefined,
     pinned: typeof r.pinned === 'boolean' ? r.pinned : undefined,
+    ...coerceTeamBinding(id, r),
+  }
+}
+
+/** Normalize the persisted Agent Team binding. An inconsistent member record
+ *  (missing/invalid name) drops the whole binding rather than resurrecting a
+ *  half-member; a root is always named `lead`. */
+function coerceTeamBinding(
+  id: string,
+  r: Record<string, unknown>,
+): Pick<SessionMeta, 'teamRootId' | 'teamName' | 'teamParentId' | 'teamMode'> {
+  const rootRaw = typeof r.teamRootId === 'string' && r.teamRootId ? r.teamRootId : undefined
+  if (!rootRaw) return { teamRootId: undefined, teamName: undefined, teamParentId: undefined, teamMode: undefined }
+  if (rootRaw === id) {
+    return {
+      teamRootId: id,
+      teamName: TEAM_LEAD_NAME,
+      teamParentId: undefined,
+      teamMode: r.teamMode === true,
+    }
+  }
+  const name = typeof r.teamName === 'string' && isValidTeamMemberName(r.teamName) ? r.teamName : undefined
+  if (!name) return { teamRootId: undefined, teamName: undefined, teamParentId: undefined, teamMode: undefined }
+  return {
+    teamRootId: rootRaw,
+    teamName: name,
+    teamParentId: typeof r.teamParentId === 'string' && r.teamParentId ? r.teamParentId : rootRaw,
+    teamMode: undefined,
   }
 }
 

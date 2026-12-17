@@ -14,6 +14,7 @@ import type { SupplementOutcome } from './steering-format.js'
 import type { NativeFileAttachment } from './attachment-types.js'
 import type { ImageAttachmentRef } from '../../shared/image-attachment.js'
 import type { HookEvent, HookDecision } from '../../shared/hooks.js'
+import type { TeamToolPort } from './team-port.js'
 
 export interface ProviderAttachmentOccurrence {
   messageUuid: string
@@ -168,6 +169,10 @@ export interface CreateSessionOptions {
    *  session-manager so the provider can use profile-scoped credentials
    *  and model lists without re-resolving. */
   profile?: ProviderProfile
+  /** Agent Team host port (native only): the neutral boundary behind the
+   *  team_* tools and the dynamic Team policy. Providers without Team tools
+   *  ignore it. */
+  teamPort?: TeamToolPort
 }
 
 /** Receipt of a successful interrupt, for providers that can report which

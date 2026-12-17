@@ -10,6 +10,7 @@
 import type { SessionSkillOverride } from './skills.js'
 import type { TranscriptDetailMode } from './transcript-detail.js'
 import type { SandboxStatus } from './sandbox.js'
+import type { SessionTeamInfo } from './team.js'
 import { GIT_TOOLS_SERVER_NAME, migrateLegacyGitToolsKey } from './first-party.js'
 
 /** Coarse-grained session lifecycle. The server is the single source of
@@ -397,6 +398,11 @@ export interface SessionInfoBase<PM = string> {
    *  ephemeral fork of the parent session. The value is the parent's
    *  session ID. Undefined for normal sessions. */
   parentId?: string
+  /** Agent Team binding: the lead session carries `role: 'lead'` with its own
+   *  id as `rootId`; a teammate is a separate session with its own id and
+   *  `role: 'member'` pointing at the lead. `enabled` mirrors the lead's Team
+   *  mode. Undefined for ordinary sessions. */
+  team?: SessionTeamInfo
   /** Names of MCP servers the session was spawned with. Derived from
    *  the resolved mcpServers config passed to the SDK at create / resume
    *  / fork time. Used by the client as a reliable baseline for the

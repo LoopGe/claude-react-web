@@ -1254,6 +1254,15 @@
   margin-left: var(--space-1);
   color: var(--accent-text);
 }
+/* Team lead marker: a quiet people glyph after the label (members are hidden
+   from the sidebar and live in the Team page). */
+.session-item-team-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: var(--space-1);
+  color: var(--fg-muted);
+}
 /* Rename commit: the new title wipes in from the left. SessionCard latches
    `.session-item-title-reveal` only when the title prop changes after mount,
    then clears it on animationend, so the mask never sits on resting text.

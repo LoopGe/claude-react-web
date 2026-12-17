@@ -536,6 +536,25 @@ describe('PermissionBroker', () => {
       expect(mockClassify).not.toHaveBeenCalled()
     })
 
+    it('auto auto-allows team_* control tools without consulting the classifier', async () => {
+      // Agent Team tools only coordinate the host-side team store/sessions;
+      // like Task* they are safe in auto mode and never open a dialog.
+      const { classifyToolAction } = await import('./auto-classifier.js')
+      const mockClassify = vi.mocked(classifyToolAction)
+      mockClassify.mockClear()
+      const session = makeFakeSession({ permissionMode: 'auto' })
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      for (const toolName of [
+        'team_spawn', 'team_list_agents', 'team_send_message',
+        'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
+      ]) {
+        const result = await canUseTool(toolName, {}, ctx())
+        expect(result).toMatchObject({ behavior: 'allow' })
+      }
+      expect(session.pending.size).toBe(0)
+      expect(mockClassify).not.toHaveBeenCalled()
+    })
+
     it('auto auto-allows the LS tool without consulting the classifier', async () => {
       const { classifyToolAction } = await import('./auto-classifier.js')
       const mockClassify = vi.mocked(classifyToolAction)

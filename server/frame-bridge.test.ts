@@ -29,6 +29,7 @@ import type {
 import type { WsClientDebugRequest, WsClientFrame, WsMessageConsumed, WsMessageSteered, WsMessagesEvicted, WsMessagesWithdrawn, WsServerFrame, WsTurnChanges } from './ws-protocol.js'
 import { metrics } from './metrics.js'
 import type { TaskRecordUi } from '../shared/tasks.js'
+import type { TeamSnapshot } from '../shared/team.js'
 import { projectTasksSnapshot, TASK_SNAPSHOT_MAX_CHARS } from '../shared/tasks.js'
 
 const tick = () => new Promise<void>((r) => setImmediate(r))
@@ -375,6 +376,13 @@ class FakeBroadcaster implements SessionBroadcaster {
    *  "no live run record" by default. Its wiring is covered by the channel
    *  tests that opt in with a pushable. */
   subscribeTaskOutput() { return { kind: 'unavailable' as const, reason: 'task-not-live' as const } }
+  subscribeTeam(rootId: string) {
+    return Promise.resolve({
+      iterable: chan<TeamSnapshot>().iterable,
+      snapshot: { rootId, rev: 0, enabled: false, tasks: [], messages: [] },
+      unsubscribe: () => {},
+    })
+  }
   terminalCreate(): never { throw new Error('terminal ops not wired in FakeBroadcaster') }
   terminalInput(): never { throw new Error('terminal ops not wired in FakeBroadcaster') }
   terminalResize(): never { throw new Error('terminal ops not wired in FakeBroadcaster') }

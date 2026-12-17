@@ -32,15 +32,22 @@ export function sortSessionsForSidebar<T extends Pick<SessionInfo, 'pinned' | 'p
     .map(({ item }) => item)
 }
 
+/** Team members are full sessions, but the sidebar lists one row per team
+ *  (the lead). They stay in the global sessions list for the Team page roster
+ *  and can be opened from there. */
+export function isTeamMemberSession(s: { team?: SessionInfo['team'] }): boolean {
+  return s.team?.role === 'member'
+}
+
 /** Raw sidebar order before band sorting: sidebarOrder wins for ids it
- *  contains, remaining visible (non-side-chat) sessions append in server
- *  order. Reorder handlers splice THIS order so dormant/pinned items keep
- *  their underlying slots when they wake or unpin. */
-export function mergeSidebarOrder<T extends Pick<SessionInfo, 'id' | 'parentId'>>(
+ *  contains, remaining visible (non-side-chat, non-team-member) sessions
+ *  append in server order. Reorder handlers splice THIS order so
+ *  dormant/pinned items keep their underlying slots when they wake or unpin. */
+export function mergeSidebarOrder<T extends Pick<SessionInfo, 'id' | 'parentId' | 'team'>>(
   sessions: readonly T[],
   sidebarOrder: readonly string[],
 ): T[] {
-  const visible = sessions.filter((s) => !s.parentId)
+  const visible = sessions.filter((s) => !s.parentId && !isTeamMemberSession(s))
   const byId = new Map(visible.map((s) => [s.id, s]))
   const ordered: T[] = []
   const seen = new Set<string>()

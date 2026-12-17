@@ -20,36 +20,7 @@ import { lastResultUuid, runningItems, sessionStats, workingTreeSections, change
 import { AnimatedCollapse } from '../components/AnimatedCollapse'
 import { IconCheck, IconCircleDot, IconCircle } from '../components/icons/ToolIcons'
 import type { Todo } from '../components/TodoChecklist'
-
-function Card({
-  title,
-  aside,
-  count,
-  children,
-}: {
-  title: string
-  aside?: string
-  /** Render the aside as the same count chip the docked TaskList header uses. */
-  count?: boolean
-  children: React.ReactNode
-}) {
-  return (
-    <section className="side-card">
-      <header className="side-card-head">
-        <h3>{title}</h3>
-        {aside &&
-          (count ? (
-            // Keyed by value: a changed count remounts the chip and replays
-            // its tick, the same "live number" feedback as the composer badge.
-            <span key={aside} className="side-card-count">{aside}</span>
-          ) : (
-            <span className="side-card-aside">{aside}</span>
-          ))}
-      </header>
-      <div className="side-card-body">{children}</div>
-    </section>
-  )
-}
+import { SideCard } from './SideCard'
 
 function Stat({ label, value, title }: { label: string; value: string; title?: string }) {
   return (
@@ -72,7 +43,7 @@ function SessionCard({ session }: { session: SessionInfo }) {
   const stats = sessionStats(session)
   const ago = (ms: number) => formatRelativeFromMsLocalized(ms, locale)
   return (
-    <Card title={t('sidePanel.session')} aside={ago(stats.lastActiveAt)}>
+    <SideCard title={t('sidePanel.session')} aside={ago(stats.lastActiveAt)}>
       <dl className="side-stats">
         {stats.turns != null && <Stat label={t('sidePanel.turns')} value={String(stats.turns)} />}
         <Stat label={t('sidePanel.messages')} value={String(stats.messages)} />
@@ -91,7 +62,7 @@ function SessionCard({ session }: { session: SessionInfo }) {
         )}
         <Stat label={t('sidePanel.started')} value={ago(stats.startedAt)} />
       </dl>
-    </Card>
+    </SideCard>
   )
 }
 
@@ -103,7 +74,7 @@ function EnvironmentCard({ session, git }: { session: SessionInfo; git: UseGitSt
     ? (status.branch ?? (status.detached ? t('sidePanel.detachedHead') : '—'))
     : null
   return (
-    <Card title={t('sidePanel.environment')} aside={branch ?? undefined}>
+    <SideCard title={t('sidePanel.environment')} aside={branch ?? undefined}>
       <dl className="side-kv">
         <dt>{t('sidePanel.directory')}</dt>
         <dd title={session.cwd}>{session.cwd || '—'}</dd>
@@ -133,7 +104,7 @@ function EnvironmentCard({ session, git }: { session: SessionInfo; git: UseGitSt
           </>
         )}
       </dl>
-    </Card>
+    </SideCard>
   )
 }
 
@@ -183,7 +154,7 @@ function WorkingTreeCard({ session, git }: { session: SessionInfo; git: UseGitSt
     }))
   }
   return (
-    <Card title={t('sidePanel.workingTree')} aside={String(total)} count>
+    <SideCard title={t('sidePanel.workingTree')} aside={String(total)} count>
       {sections.map((section) => (
         <div key={section.kind} className="side-group">
           <div className="side-group-label">{labels[section.kind]}</div>
@@ -218,7 +189,7 @@ function WorkingTreeCard({ session, git }: { session: SessionInfo; git: UseGitSt
           {t('sidePanel.viewAllInGit', { count: total })}
         </button>
       )}
-    </Card>
+    </SideCard>
   )
 }
 
@@ -243,7 +214,7 @@ function ContextCard({ sessionId }: { sessionId: string }) {
         ? t('sidePanel.off')
         : t('sidePanel.autoCompactAt', { tokens: formatTokens(threshold) })
   return (
-    <Card title={t('sidePanel.context')} aside={`${Math.round(pct)}% · ${aside}`}>
+    <SideCard title={t('sidePanel.context')} aside={`${Math.round(pct)}% · ${aside}`}>
       <div
         className="side-meter"
         role="meter"
@@ -278,7 +249,7 @@ function ContextCard({ sessionId }: { sessionId: string }) {
           )}
         </dl>
       )}
-    </Card>
+    </SideCard>
   )
 }
 
@@ -291,7 +262,7 @@ function TodoCard({ session }: { session: SessionInfo }) {
   if (!extracted || extracted.todos.length === 0) return null
   const done = extracted.todos.filter((todo) => todo.status === 'completed').length
   return (
-    <Card
+    <SideCard
       title={extracted.source === 'todowrite' ? t('sidePanel.todoList') : t('sidePanel.taskList')}
       aside={`${done}/${extracted.todos.length}`}
       count
@@ -308,7 +279,7 @@ function TodoCard({ session }: { session: SessionInfo }) {
           </li>
         ))}
       </ul>
-    </Card>
+    </SideCard>
   )
 }
 
@@ -345,7 +316,7 @@ function RunningCard({ sessionId }: { sessionId: string }) {
     )
   }
   return (
-    <Card title={t('sidePanel.running')} aside={String(items.length)} count>
+    <SideCard title={t('sidePanel.running')} aside={String(items.length)} count>
       <ul className="side-list">
         {items.map((item) => (
           <li key={item.key}>
@@ -356,7 +327,7 @@ function RunningCard({ sessionId }: { sessionId: string }) {
           </li>
         ))}
       </ul>
-    </Card>
+    </SideCard>
   )
 }
 
@@ -408,7 +379,7 @@ function LastTurnCard({ session }: { session: SessionInfo }) {
   )
 
   return (
-    <Card title={t('sidePanel.lastTurn')} aside={`+${summary.added} −${summary.deleted}`}>
+    <SideCard title={t('sidePanel.lastTurn')} aside={`+${summary.added} −${summary.deleted}`}>
       {foldable ? (
         /* One logical list across the fold boundary: the two <ul>s are
            presentation-only partitions, so AT still hears a single list. */
@@ -452,7 +423,7 @@ function LastTurnCard({ session }: { session: SessionInfo }) {
             : t('sidePanel.showAllChanges', { count: summary.files.length })}
         </button>
       )}
-    </Card>
+    </SideCard>
   )
 }
 
