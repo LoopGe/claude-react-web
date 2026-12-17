@@ -8,6 +8,7 @@ lives in `shared/app-plugins/`, `server/app-plugins/runtime-v2/`, and
 | Document | Covers |
 | --- | --- |
 | [manifest.md](manifest.md) | `crw-plugin.json`, ids, engines, permissions, contribution points |
+| [connectors.md](connectors.md) | connector plugins: `contributes.connector`, `ctx.mcpServers`, `ctx.cliAccounts`, `ctx.upstreamSkills`, host account UI/transport |
 | [effects.md](effects.md) | `ctx.effect` / `host.effect`: resource lifetime, teardown order, `signal`, migration |
 | [tool-provider.md](tool-provider.md) | `contributes.toolServers` + `ctx.tools.register`, lease semantics, diagnostics |
 | [client-ui.md](client-ui.md) | `runtime.client`, `activate(hostApi)`, panels/header chips, host services, React shared scope |
@@ -54,6 +55,16 @@ boundary. See `docs/superpowers/specs/2026-12-01-plugin-center-design.md`.
 ## Reference implementations
 
 - `plugins/git-tools` — server-only Tool Provider (26 tools, session-bound Git).
+- `plugins/linear`, `plugins/notion`, `plugins/tencent-docs` — connectors using
+  `ctx.mcpServers.register` and the host OAuth account flow.
+- `plugins/wecom` — CLI connector using `ctx.cliAccounts`, `ctx.upstreamSkills`, and a
+  skill contribution source.
+- `plugins/feishu` — CLI connector using `ctx.cliAccounts` and a packaged skill contribution
+  source, with a pinned vendor CLI package installer.
+- `plugins/dingtalk` — CLI connector with pinned release/guide archives and in-process archive
+  extraction.
+- `plugins/tencent-meeting` — CLI connector using `ctx.cliAccounts` and `ctx.upstreamSkills`,
+  with a pinned `@tencentcloud/tmeet` package.
 - `plugins/git-panel` — client-only panel, no server half.
 - `examples/hello-plugin` — minimal server-only example used by the scaffold.
 - `@claude-react-web/plugin-client` — client SDK for session-scoped Git HTTP

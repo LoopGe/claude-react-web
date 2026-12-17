@@ -28,6 +28,80 @@ const base: PluginManifest = {
 
 const opts = { hostVersion: '2.6.0', hostNodeMajor: 20 }
 
+describe('validateManifest — connector declaration', () => {
+  const withConnector = (
+    connector: Record<string, unknown>,
+    overrides: Partial<PluginManifest> = {},
+  ): PluginManifest => ({
+    ...base,
+    permissions: ['mcp.register', 'process.execute', 'skills.upstream'],
+    contributes: { ...base.contributes, connector: connector as never },
+    ...overrides,
+  })
+
+  it('accepts a well-formed mcp connector and keeps it in resolved contributions', () => {
+    const r = validateManifest(withConnector({
+      kind: 'mcp',
+      title: { en: 'Linear', zh: 'Linear' },
+      description: 'Connect Linear.',
+      icon: 'assets/icon.svg',
+    }), opts)
+    expect(r.errors).toEqual([])
+    expect(r.ok).toBe(true)
+    expect(r.contributions?.connector).toEqual({
+      kind: 'mcp',
+      title: { en: 'Linear', zh: 'Linear' },
+      description: 'Connect Linear.',
+      icon: 'assets/icon.svg',
+    })
+  })
+
+  it('accepts a cli connector with process.execute', () => {
+    const r = validateManifest(withConnector({ kind: 'cli' }), opts)
+    expect(r.errors).toEqual([])
+    expect(r.contributions?.connector).toEqual({ kind: 'cli' })
+  })
+
+  it('accepts a scoped mcp.register allowlist (the server scope is checked at registration)', () => {
+    const r = validateManifest(withConnector(
+      { kind: 'mcp' },
+      { permissions: [{ permission: 'mcp.register', params: { servers: ['linear'] } }] },
+    ), opts)
+    expect(r.errors).toEqual([])
+    expect(r.ok).toBe(true)
+  })
+
+  it('requires a service half and the permission for its route', () => {
+    const mcpNoPerm = validateManifest(
+      withConnector({ kind: 'mcp' }, { permissions: ['storage'] }),
+      opts,
+    )
+    expect(mcpNoPerm.ok).toBe(false)
+    expect(mcpNoPerm.errors.join(' ')).toContain("permission 'mcp.register'")
+    const cliNoPerm = validateManifest(
+      withConnector({ kind: 'cli' }, { permissions: ['mcp.register'] }),
+      opts,
+    )
+    expect(cliNoPerm.ok).toBe(false)
+    expect(cliNoPerm.errors.join(' ')).toContain("permission 'process.execute'")
+    const clientOnly = validateManifest(
+      withConnector({ kind: 'mcp' }, { runtime: { client: 'dist/client.mjs' } }),
+      opts,
+    )
+    expect(clientOnly.ok).toBe(false)
+    expect(clientOnly.errors.join(' ')).toContain('requires runtime.service')
+  })
+
+  it('rejects a bad kind, an escaping icon, and non-localized labels', () => {
+    expect(validateManifest(withConnector({ kind: 'other' }), opts).errors.join(' '))
+      .toContain("must be 'mcp' or 'cli'")
+    expect(validateManifest(withConnector({ kind: 'mcp', icon: '../escape.svg' }), opts).errors.join(' '))
+      .toContain('contributes.connector.icon')
+    expect(validateManifest(withConnector({ kind: 'mcp', title: 42 }), opts).errors.join(' '))
+      .toContain('contributes.connector.title')
+  })
+})
+
 describe('validateManifest — happy path', () => {
   it('accepts a well-formed manifest', () => {
     const r = validateManifest(base, opts)

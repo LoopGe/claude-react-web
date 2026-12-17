@@ -1,0 +1,49 @@
+{
+  "$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json",
+  "manifestVersion": 2,
+  "id": "dingtalk.claude-react-web",
+  "name": { "en": "DingTalk", "zh": "钉钉" },
+  "description": {
+    "en": "Connect the official DingTalk CLI (dws) and its guides with sign-in from the plugin page, so the assistant can work with calendar, to-dos, docs, AI tables, group chats, contacts, and more.",
+    "zh": "接入官方钉钉 CLI（dws）及其技能指南，在插件页登录后在对话中使用日程、待办、文档、AI 表格、群聊、通讯录等功能。"
+  },
+  "version": "0.1.0",
+  "publisher": "claude-react-web",
+  "license": "MIT",
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.5.0", "node": ">=20" },
+  "runtime": { "service": "dist/service.mjs" },
+  "activationEvents": ["onStartup"],
+  "permissions": [
+    {
+      "permission": "process.execute",
+      "params": {
+        "programs": ["dws"],
+        "purpose": "Run the managed DingTalk CLI to check status and sign in or out."
+      }
+    },
+    "agent.contributions"
+  ],
+  "contributes": {
+    "connector": {
+      "kind": "cli",
+      "title": { "en": "DingTalk", "zh": "钉钉" },
+      "description": {
+        "en": "Connect DingTalk through the official dws CLI and the plugin page account flow.",
+        "zh": "通过官方 dws CLI 和插件页账号流程连接钉钉。"
+      },
+      "icon": "icon.svg"
+    },
+    "contributionSources": [
+      {
+        "id": "skills",
+        "title": { "en": "DingTalk guides", "zh": "钉钉指南" },
+        "description": {
+          "en": "The packaged dingtalk entry skill plus the guides downloaded from the pinned dws release.",
+          "zh": "打包的 dingtalk 入口技能，以及从固定 dws 版本下载的指南。"
+        },
+        "kinds": ["skill"],
+        "priority": 1000
+      }
+    ]
+  }
+}

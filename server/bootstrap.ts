@@ -9,11 +9,18 @@
 import type { Hono } from 'hono'
 import pkg from '../package.json' with { type: 'json' }
 import { buildApp } from './app.js'
-import { loadConfig, getConfigPath } from './config.js'
+import { loadConfig, getConfigPath, config as serverConfig } from './config.js'
 import { createLogger } from './log.js'
 import { SessionStore } from './persistence.js'
 import { coerceHostCwd, setServerDefaultCwd } from './default-cwd.js'
 import { McpConfigStore } from './mcp-config.js'
+import { ManagedMcpStore } from './mcp/managed-store.js'
+import { ManagedMcpRegistry } from './mcp/managed-registry.js'
+import { ConnectorAccountRegistry } from './connector-accounts/registry.js'
+import {
+  MANAGED_MCP_CONTRIBUTION_SOURCE_ID,
+  createManagedMcpContributionSource,
+} from './mcp/managed-contribution.js'
 import { PresetStore } from './preset-store.js'
 import { createPresetResolver } from './preset-resolver.js'
 import { SessionManager } from './session-manager.js'
@@ -111,9 +118,12 @@ export interface ServerContext {
    *  Pass `appPluginManager` to hosts only when app plugins are enabled. */
   appPluginManager: AppPluginManager
   appPluginEnabled: boolean
+  managedMcpRegistry: ManagedMcpRegistry
+  connectorAccounts: ConnectorAccountRegistry
   stores: {
     session: SessionStore
     mcp: McpConfigStore
+    managedMcp: ManagedMcpStore
     snippet: SnippetStore
     uiState: UiStateStore
     agentDefinition: PresetStore
@@ -148,6 +158,11 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   const mcpStore = new McpConfigStore({ stateDir })
   const mcpServers = await mcpStore.load()
   if (mcpServers.length) log.info(`loaded ${mcpServers.length} MCP server(s) from ${stateDir}`)
+  const managedMcpStore = new ManagedMcpStore({ stateDir })
+  const managedMcpRecords = await managedMcpStore.load()
+  if (managedMcpRecords.length) log.info(`loaded ${managedMcpRecords.length} managed MCP credential record(s) from ${stateDir}`)
+  const managedMcpRegistry = new ManagedMcpRegistry({ store: managedMcpStore, userStore: mcpStore })
+  const connectorAccounts = new ConnectorAccountRegistry()
 
   const snippetStore = new SnippetStore({ stateDir })
   const snippets = await snippetStore.load()
@@ -177,16 +192,21 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     .catch(() => undefined)
 
   const sessionContributions = new ContributionRegistry()
+  const disposeManagedMcpSource = sessionContributions.register(createManagedMcpContributionSource(managedMcpRegistry))
   // Catalog ports are closures: the registries fill in after this point and
   // the resolver only reads them when a preset is previewed.
   const presetResolver = createPresetResolver(agentDefinitionStore, {
     toolServerNames: () => toolServerRegistry.list().map((server) => server.serverId),
-    mcpServerNames: () => mcpStore.list().map((server) => server.name),
+    mcpServerNames: () => [
+      ...mcpStore.list().map((server) => server.name),
+      ...managedMcpRegistry.list().map((entry) => entry.server),
+    ],
   })
   const sessionManager = new SessionManager({
     store,
     providers: opts.providers,
     mcpConfigStore: mcpStore,
+    managedMcpRegistry,
     contributionRegistry: sessionContributions,
     agentStore: agentDefinitionStore,
     autoResume: true,
@@ -194,6 +214,12 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   })
   const offContributionFanout = sessionContributions.onChange((ids) =>
     sessionManager.onContributionSourcesChanged(ids))
+  const offManagedMcpFanout = managedMcpRegistry.subscribe((change) => {
+    sessionContributions.notify([MANAGED_MCP_CONTRIBUTION_SOURCE_ID])
+    if (change.status === 'connected' && (change.reason === 'authorized' || change.reason === 'status')) {
+      void sessionManager.reconnectManagedMcpServer(change.server).catch(() => undefined)
+    }
+  })
 
   // Both hosts share the session index. Adopt the other host's created /
   // updated / removed sessions periodically and broadcast them to connected
@@ -221,6 +247,8 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
         if (hasStoreChanges(adopted) || hasStoreChanges(diff)) settingsChangeHub.publish(kind)
       }
       await syncSharedStore(mcpStore, 'mcp')
+      await syncSharedStore(managedMcpStore, 'connectors')
+      managedMcpRegistry.syncFromStore()
       await syncSharedStore(snippetStore, 'snippets')
       await agentDefinitionStore.syncFromDisk()
       const presetCatalog = presetCatalogSignature(agentDefinitionStore)
@@ -301,6 +329,11 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     disabled: !appPluginsEnabled,
     marketplaceStore: appPluginMarketplaceStore,
     sessionContributions,
+    managedMcpRegistry,
+    connectorAccounts,
+    cliCommandTimeoutMs: serverConfig.connectorCliTimeoutMs,
+    upstreamSkillUrls: serverConfig.connectorUpstreamSkillUrls,
+    upstreamSkillTimeoutMs: serverConfig.connectorUpstreamSkillTimeoutMs,
   })
   await appPluginManager.initialize()
   syncAppPlugins = () => appPluginManager.syncDesired()
@@ -338,6 +371,8 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     sessionManager,
     sessionStore: store,
     mcpConfigStore: mcpStore,
+    managedMcpRegistry,
+    connectorAccounts,
     snippetStore,
     uploadStore,
     uiStateStore,
@@ -358,6 +393,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   const stores = {
     session: store,
     mcp: mcpStore,
+    managedMcp: managedMcpStore,
     snippet: snippetStore,
     uiState: uiStateStore,
     agentDefinition: agentDefinitionStore,
@@ -372,12 +408,15 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     clearInterval(appPluginGcTimer)
     clearInterval(appPluginHeartbeatTimer)
     offContributionFanout()
+    offManagedMcpFanout()
+    disposeManagedMcpSource()
     try {
       // allSettled, not all: one failing store must not mask the others or
       // strand sibling flushes as unhandled rejections during teardown.
       const results = await Promise.allSettled([
         store.flush(),
         mcpStore.flush(),
+        managedMcpStore.flush(),
         snippetStore.flush(),
         uiStateStore.flush(),
         agentDefinitionStore.flush(),
@@ -396,6 +435,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     } catch (err) {
       log.error('app plugins shutdown error:', err)
     }
+    connectorAccounts.dispose()
     await sessionManager.shutdown()
   }
 
@@ -406,6 +446,8 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     app,
     appPluginManager,
     appPluginEnabled: appPluginsEnabled,
+    managedMcpRegistry,
+    connectorAccounts,
     stores,
     trustDevOrigins,
     shutdown,

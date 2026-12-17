@@ -272,6 +272,33 @@ export function createTestPluginContext(options: {
       refresh: () => {},
     },
     widgets: { update: () => {} },
+    mcpServers: {
+      register: () => ({
+        serverName: '',
+        snapshot: () => ({ status: 'disabled' as const }),
+        observe: () => () => {},
+        check: async () => {},
+        retry: async () => {},
+        dispose: () => {},
+      }),
+    },
+    cliAccounts: {
+      register: () => ({
+        snapshot: () => undefined,
+        publish: () => {},
+        refresh: async () => {},
+        dispose: () => {},
+      }),
+    } as unknown as PluginCtx['cliAccounts'],
+    upstreamSkills: {
+      register: () => ({
+        directory: undefined,
+        installed: () => false,
+        install: async () => {},
+        entrySkill: () => null,
+        dispose: () => {},
+      }),
+    },
     registeredToolServers,
     registeredContributionSources,
     dispose: () => scope.dispose(),

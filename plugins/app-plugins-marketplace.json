@@ -30,6 +30,48 @@
       "dir": "claude-plugins",
       "description": "Claude compatibility: git-repo plugin marketplaces, importing existing Claude CLI sessions as native sessions, and reading Claude CLI memory files (CLAUDE.md chain and the read-only project auto-memory store).",
       "version": "1.1.0"
+    },
+    {
+      "name": "linear",
+      "dir": "linear",
+      "description": "Connect Linear's hosted MCP server through the host OAuth flow.",
+      "version": "0.1.0"
+    },
+    {
+      "name": "notion",
+      "dir": "notion",
+      "description": "Connect Notion's hosted MCP server through the host OAuth flow.",
+      "version": "0.1.0"
+    },
+    {
+      "name": "tencent-docs",
+      "dir": "tencent-docs",
+      "description": "Connect Tencent Docs' hosted MCP server through the host OAuth flow.",
+      "version": "0.1.0"
+    },
+    {
+      "name": "wecom",
+      "dir": "wecom",
+      "description": "Connect the official WeCom CLI (wecom-cli) with its guides and scan-to-authorize account flow.",
+      "version": "0.1.0"
+    },
+    {
+      "name": "feishu",
+      "dir": "feishu",
+      "description": "Connect the official Lark/Feishu CLI (lark-cli) with app linking and sign-in from the plugin page.",
+      "version": "0.1.0"
+    },
+    {
+      "name": "dingtalk",
+      "dir": "dingtalk",
+      "description": "Connect the official DingTalk CLI (dws) with its guides and sign-in from the plugin page.",
+      "version": "0.1.0"
+    },
+    {
+      "name": "tencent-meeting",
+      "dir": "tencent-meeting",
+      "description": "Connect the official Tencent Meeting CLI (tmeet) with its pinned guide and sign-in from the plugin page.",
+      "version": "0.1.0"
     }
   ]
 }

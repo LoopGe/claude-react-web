@@ -50,9 +50,35 @@ describe('createDefaultProviders native authFor wiring', () => {
   })
 
   it('leaves authFor undefined when no MCP store is configured', () => {
-    const provider = nativeProvider({})
+    const provider = nativeProvider({ managedMcpRegistry: undefined })
 
     expect(provider.authFor).toBeUndefined()
+  })
+
+  it('falls back to the managed connector registry when the user store has no server', () => {
+    const managedProvider = { saveTokens: vi.fn() }
+    const managed = {
+      authFor: vi.fn((name: string) => (name === 'linear' ? managedProvider : undefined)),
+    }
+    const provider = nativeProvider({ managedMcpRegistry: managed as never })
+
+    expect(provider.authFor).toBeTypeOf('function')
+    expect(provider.authFor?.('linear')).toBe(managedProvider)
+    expect(provider.authFor?.('missing')).toBeUndefined()
+    expect(managed.authFor).toHaveBeenCalledWith('linear')
+  })
+
+  it('prefers the user store over the managed registry for the same name', () => {
+    const store = {
+      get: vi.fn((name: string) => (name === 'linear'
+        ? { name: 'linear', type: 'http', url: 'https://user.example/mcp', oauth: {} }
+        : undefined)),
+    } as unknown as McpConfigStore
+    const managed = { authFor: vi.fn(() => ({ managed: true })) }
+    const provider = nativeProvider({ mcpStore: store, managedMcpRegistry: managed as never })
+
+    expect(provider.authFor?.('linear')).toBeDefined()
+    expect(managed.authFor).not.toHaveBeenCalled()
   })
 })
 

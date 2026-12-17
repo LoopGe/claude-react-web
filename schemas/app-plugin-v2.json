@@ -88,7 +88,9 @@
         "ui.dialogs",
         "ui.clipboard",
         "ui.openExternal",
-        "process.execute"
+        "process.execute",
+        "mcp.register",
+        "skills.upstream"
       ]
     },
     "permissionSpec": {
@@ -114,6 +116,21 @@
                   "items": { "type": "string" },
                   "description": "git.write / git.sync only: exact operation ids. Omitted = the whole tier."
                 },
+                "servers": {
+                  "type": "array",
+                  "items": { "type": "string" },
+                  "description": "mcp.register only: managed MCP server names the plugin may register. Omitted = any accepted name."
+                },
+                "programs": {
+                  "type": "array",
+                  "items": { "type": "string" },
+                  "description": "process.execute only: vendor CLI program names the plugin may run. Omitted = any program."
+                },
+                "repositories": {
+                  "type": "array",
+                  "items": { "type": "string" },
+                  "description": "skills.upstream only: owner/repo upstream skill repositories. Omitted = any repository."
+                },
                 "purpose": { "type": "string" }
               }
             }
@@ -138,7 +155,19 @@
         "configuration": { "type": "object", "required": ["properties"] },
         "statusIndicators": { "type": "array", "items": { "type": "object" } },
         "mentionSources": { "type": "array", "items": { "type": "object" } },
-        "transcriptImporters": { "type": "array", "items": { "type": "object" } }
+        "transcriptImporters": { "type": "array", "items": { "type": "object" } },
+        "connector": { "$ref": "#/$defs/connector" }
+      }
+    },
+    "connector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["mcp", "cli"] },
+        "title": { "oneOf": [{ "type": "string" }, { "type": "object", "additionalProperties": { "type": "string" } }] },
+        "description": { "oneOf": [{ "type": "string" }, { "type": "object", "additionalProperties": { "type": "string" } }] },
+        "icon": { "type": "string", "description": "Optional relative asset path under the plugin dir." }
       }
     },
     "idLocal": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$", "maxLength": 80 },

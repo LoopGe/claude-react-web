@@ -596,6 +596,57 @@ Must be an integer `>= 3`; invalid values log a warning and keep the default. Re
 
 ---
 
+### `connectorCliTimeoutMs`
+
+|         |          |
+| ------- | -------- |
+| Type    | `number` |
+| Default | `30000`  |
+
+Timeout for non-interactive vendor CLI commands run by CLI connector accounts (checks, status probes, scripted operations). Interactive sign-in operations use the fixed 10-minute user-wait deadline instead. Must be an integer in `1..2147483647`; invalid values log a warning and keep the default. Read at host boot.
+
+```json
+{
+  "connectorCliTimeoutMs": 30000
+}
+```
+
+---
+
+### `connectorUpstreamSkillUrls`
+
+|         |              |
+| ------- | ------------ |
+| Type    | `string[]`   |
+| Default | `["https://codeload.github.com"]` |
+
+HTTPS archive prefixes tried in order when downloading a connector's pinned upstream skill set (`<prefix>/<owner>/<repo>/tar.gz/<commit>`). Each entry must be a plain HTTPS URL without credentials, query or fragment; an invalid or empty list logs a warning and keeps the default. Read at host boot.
+
+```json
+{
+  "connectorUpstreamSkillUrls": ["https://codeload.github.com"]
+}
+```
+
+---
+
+### `connectorUpstreamSkillTimeoutMs`
+
+|         |           |
+| ------- | --------- |
+| Type    | `number`  |
+| Default | `120000`  |
+
+Time limit (ms) for one prefix to deliver a complete upstream skill archive before the next prefix is tried. Must be an integer in `1..2147483647`; invalid values log a warning and keep the default. Read at host boot.
+
+```json
+{
+  "connectorUpstreamSkillTimeoutMs": 120000
+}
+```
+
+---
+
 ### `maxGroupPanels`
 
 |         |          |

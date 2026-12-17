@@ -1,0 +1,36 @@
+{
+  "$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json",
+  "manifestVersion": 2,
+  "id": "tencent-docs.claude-react-web",
+  "name": { "en": "Tencent Docs", "zh": "腾讯文档" },
+  "description": {
+    "en": "Connect Tencent Docs' hosted MCP server through the host OAuth flow so the assistant can work with the documents you authorize.",
+    "zh": "通过宿主 OAuth 流程连接腾讯文档托管的 MCP 服务器，让助手处理你授权的文档。"
+  },
+  "version": "0.1.0",
+  "publisher": "claude-react-web",
+  "license": "MIT",
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.5.0", "node": ">=20" },
+  "runtime": { "service": "dist/service.mjs" },
+  "activationEvents": ["onStartup"],
+  "permissions": [
+    {
+      "permission": "mcp.register",
+      "params": {
+        "servers": ["tencent-docs"],
+        "purpose": "Register Tencent Docs' hosted MCP server for the host OAuth account flow."
+      }
+    }
+  ],
+  "contributes": {
+    "connector": {
+      "kind": "mcp",
+      "title": { "en": "Tencent Docs", "zh": "腾讯文档" },
+      "description": {
+        "en": "Connect the Tencent Docs you authorize to your conversations.",
+        "zh": "在对话中连接你授权的腾讯文档。"
+      },
+      "icon": "icon.svg"
+    }
+  }
+}

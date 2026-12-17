@@ -17,6 +17,7 @@ import { AttachmentObjectStore } from '../attachment-object-store.js'
 import { resolveAuthorizedAttachment } from '../attachment-access.js'
 import { listSkills } from '../skills.js'
 import { sessionContributionRegistry, ContributionRegistry } from '../session-contributions/registry.js'
+import { connectorContextRegistry } from '../connector-context/registry.js'
 import { normalize, paginateRenderable } from '../history-reader.js'
 import { normalizeSubagentLine } from '../subagent-transcripts.js'
 import { projectNativeEventToSdkLine } from './native-host-frame-adapter.js'
@@ -218,6 +219,7 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
       listSkills: (cwd, contributed = []) => listSkills(cwd, contributed),
     },
     contribution: makeContributionPort(contributionRegistry),
+    runtimeContext: { list: async () => connectorContextRegistry.list() },
     settingsHooks: { load: loadSettingsFileHooks },
     transcript: {
       normalize: (line, sessionId, trim) => normalize(line, sessionId, trim),

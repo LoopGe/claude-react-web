@@ -371,6 +371,10 @@ export interface SkillRecord {
   source?: SkillSourceInfo
   /** Owning plugin's manifest name (catalog-name fallback) — present only for scope 'plugin'. */
   plugin?: string
+  /** Base directory announced to the model instead of `dirname(path)` (used
+   *  by contributed skills whose entry SKILL.md lives in the plugin package
+   *  while its referenced files live in a downloaded cache directory). */
+  baseDir?: string
 }
 
 export interface SkillsListResponse {

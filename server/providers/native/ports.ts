@@ -187,6 +187,17 @@ export interface NativeSkillPort {
  *  deduped and conflict-checked by the host's contribution composition.
  *  `listSelectionTokens` returns the opaque tokens a session may pin its own
  *  subset with (empty when the host has no keyed sources). */
+/** Host-provided connector runtime context (managed MCP guidance + CLI paths).
+ *  Read at each round-top drain and reconciled into a durable sourced user
+ *  message, so prompt-cache prefixes stay untouched. */
+export interface NativeRuntimeContextEntry {
+  id: string
+  text: string
+}
+export interface NativeRuntimeContextPort {
+  list(): Promise<readonly NativeRuntimeContextEntry[]>
+}
+
 export interface NativeContributionPort {
   list(query: SourceQuery): Promise<SessionContributionSnapshot>
   listSelectionTokens(): Promise<readonly string[]>
@@ -431,6 +442,8 @@ export interface NativeHostPorts {
   /** Absent when the host has no contribution sources (handle-only unit
    *  sessions): the session then runs on its own skills/commands only. */
   contribution?: NativeContributionPort
+  /** Absent = no connector runtime context (unit fixtures). */
+  runtimeContext?: NativeRuntimeContextPort
   transcript: NativeTranscriptPort
   memory: NativeMemoryPort
   autoMemory: NativeAutoMemoryPort

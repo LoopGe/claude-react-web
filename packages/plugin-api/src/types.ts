@@ -33,18 +33,30 @@ export type AppPluginPermission =
   | 'ui.clipboard'
   | 'ui.openExternal'
   | 'process.execute'
+  | 'mcp.register'
+  | 'skills.upstream'
 
 export interface PermissionParams {
   /** network.fetch: bare hosts or leading `*.` wildcards. */
   hosts?: string[]
   /** git.write / git.sync: exact operations; omitted means the whole tier. */
   operations?: string[]
+  /** mcp.register: managed MCP server names; omitted means any accepted name. */
+  servers?: string[]
+  /** process.execute: vendor CLI program names; omitted means any program. */
+  programs?: string[]
+  /** skills.upstream: `owner/repo` upstream skill repositories; omitted means any. */
+  repositories?: string[]
   purpose?: string
 }
 
 export type PermissionSpec =
   | AppPluginPermission
   | { permission: AppPluginPermission; params?: PermissionParams }
+
+/** A user-visible string that may be localized: a plain string or a map keyed
+ *  by language tag (`{ en: 'Connect', zh: '连接' }`). */
+export type PluginLocalizedText = string | { [locale: string]: string | undefined }
 
 export type PluginHostIconId = string
 /** `chat.overlay` (default) or, since 2.2.0, `session.side`: a page of the
@@ -158,6 +170,17 @@ export interface PluginWidgetContribution {
   order?: number
 }
 
+/** Static connector declaration (`contributes.connector`, since 2.5.0): marks
+ *  the plugin as a connector in the Plugin Center catalog. The account itself
+ *  is registered at activation through `ctx.mcpServers` / `ctx.cliAccounts`. */
+export interface PluginConnectorContribution {
+  kind: 'mcp' | 'cli'
+  title?: PluginLocalizedText
+  description?: PluginLocalizedText
+  /** Relative asset path under the plugin dir. */
+  icon?: string
+}
+
 export interface PluginContributions {
   commands?: PluginCommandContribution[]
   contextMenus?: PluginContextMenuContribution[]
@@ -169,6 +192,7 @@ export interface PluginContributions {
   memoryStores?: PluginMemoryStoreContribution[]
   contributionSources?: PluginContributionSourceContribution[]
   widgets?: PluginWidgetContribution[]
+  connector?: PluginConnectorContribution
   configuration?: { properties: Array<Record<string, unknown>> }
   [key: string]: unknown
 }
@@ -307,10 +331,6 @@ export interface PluginGitApi {
   readonly sessionId: string
   [operation: string]: unknown
 }
-
-/** User-visible text resolved by the client for its active language. Same
- *  shape as the manifest's localized fields: plain string or locale map. */
-export type PluginLocalizedText = string | { [localeTag: string]: string | undefined }
 
 /** Generic approval dialog request (plugin API 2.5, `ui.dialogs` permission).
  *  The host renders localized standard actions (allow for this session /
@@ -471,6 +491,186 @@ export interface PluginContributionSource {
   describe?(): PluginContributionDescriptor | null | Promise<PluginContributionDescriptor | null>
 }
 
+// ── Connector services (since 2.5.0) ──────────────────────────────────
+
+export interface PluginManagedMcpTransport {
+  type: 'http' | 'sse'
+  url: string
+}
+
+export interface PluginManagedMcpOAuth {
+  /** Stable credential key; defaults to `mcp-client/<server>`. */
+  credentialKey?: string
+  scopes?: string[]
+  clientId?: string
+}
+
+export interface PluginManagedMcpServerEntry {
+  server: string
+  transport: PluginManagedMcpTransport
+  oauth?: PluginManagedMcpOAuth
+  /** Static request headers (never long-lived tokens — those go through OAuth). */
+  headers?: Record<string, string>
+  title?: PluginLocalizedText
+}
+
+export type PluginManagedMcpServerStatus = 'pending' | 'connected' | 'needs-auth' | 'failed' | 'disabled'
+
+export interface PluginManagedMcpServerHandle {
+  readonly serverName: string
+  snapshot(): { status: PluginManagedMcpServerStatus; error?: string }
+  observe(listener: () => void): () => void
+  check(): Promise<void>
+  retry(): Promise<void>
+  dispose(): void
+}
+
+export type PluginConnectorAccountPhase =
+  | 'checking'
+  | 'connecting'
+  | 'connected'
+  | 'disconnected'
+  | 'unavailable'
+
+export type PluginConnectorButtonAction =
+  | { kind: 'start'; operation: string }
+  | { kind: 'cancel' }
+  | { kind: 'open-auth' }
+
+export interface PluginConnectorAccountButton {
+  id: string
+  action: PluginConnectorButtonAction
+  /** Overrides the shared default label for the action/phase. */
+  label?: PluginLocalizedText
+  /** Ask for confirmation with this message before starting. */
+  confirm?: PluginLocalizedText
+  disabled?: boolean
+}
+
+export interface PluginConnectorAccountDisplay {
+  phase: PluginConnectorAccountPhase
+  detail?: PluginLocalizedText
+  /** Phase refinement for shared client copy (e.g. 'expired' | 'failed'). */
+  reason?: string
+  buttons: PluginConnectorAccountButton[]
+  /** Operation the activation banner's connect button starts. */
+  activation?: { operation: string }
+}
+
+export interface PluginConnectorActivationCopy {
+  title?: PluginLocalizedText
+  body?: PluginLocalizedText
+  connect?: PluginLocalizedText
+}
+
+/** Service-naming copy for an account section (shared lifecycle words come
+ *  from the client dictionary). */
+export interface PluginConnectorAccountCopy {
+  title: PluginLocalizedText
+  hint?: PluginLocalizedText
+  connect?: PluginLocalizedText
+  connected?: PluginLocalizedText
+  disconnected?: PluginLocalizedText
+  activation?: PluginConnectorActivationCopy
+  [key: string]: PluginLocalizedText | PluginConnectorActivationCopy | undefined
+}
+
+export interface PluginCliCommandResult {
+  exitCode: number | null
+  stdout: string
+  stderr: string
+}
+
+export interface PluginCliRunOptions {
+  awaitsUser?: boolean
+  /** Lines from stdout/stderr as they arrive (LF, CRLF and lone CR end a line). */
+  onLine?: (line: string) => void
+}
+
+export interface PluginCliAccountControl<Account> {
+  run(command: string, args?: readonly string[], options?: PluginCliRunOptions): Promise<PluginCliCommandResult>
+  stage(phase: string): void
+  offer(url: string): boolean
+  publish(account: Account): void
+}
+
+export interface PluginCliPrepareStep<Account> {
+  phase: string
+  unprepared: Account
+  ready(): boolean | Promise<boolean>
+  run(signal: AbortSignal): Promise<void>
+}
+
+export interface PluginCliAccountRegistration<Account = unknown, OpKind extends string = string> {
+  name: string
+  cli: {
+    product: string
+    program: string
+    /** Absolute executable path; may resolve lazily once `prepare` is ready. */
+    executable: string | (() => string)
+    /** Skill scripts call `program` by name (adds the PATH hint line). */
+    scripts?: boolean
+  }
+  prepare?: PluginCliPrepareStep<Account>
+  account: Account
+  check: OpKind
+  cancellable: readonly OpKind[]
+  /** Lowercase ASCII / punycode hosts allowed for authorization URLs. */
+  authorizationHosts: readonly string[]
+  perform(kind: OpKind, control: PluginCliAccountControl<Account>, signal: AbortSignal): Promise<void>
+  operations(): readonly OpKind[]
+  copy: PluginConnectorAccountCopy
+  present(account: Account): PluginConnectorAccountDisplay
+}
+
+export interface PluginCliAccountHandle<Account = unknown> {
+  snapshot(): Account
+  publish(account: Account): void
+  refresh(): Promise<void>
+  dispose(): void
+}
+
+export interface PluginUpstreamSkillSet {
+  repository: string
+  commit: string
+  directory: string
+  exclude?: string[]
+  license: string
+  bytes: number
+  sha256: string
+}
+
+export interface PluginUpstreamSkillRegistration {
+  name: string
+  entry: string
+  set: PluginUpstreamSkillSet
+  skillsDir?: string
+}
+
+/** Entry-skill record shape returned by `entrySkill()` (host-model subset). */
+export interface PluginContributionSkillRecord {
+  scope: 'plugin'
+  name: string
+  description: string
+  path: string
+  relativePath: string
+  readOnly: true
+  valid: boolean
+  errors: string[]
+  content?: string
+  baseDir?: string
+  updatedAt?: number
+  size?: number
+}
+
+export interface PluginUpstreamSkillHandle {
+  readonly directory: string | undefined
+  installed(): boolean
+  install(signal?: AbortSignal): Promise<void>
+  entrySkill(): PluginContributionSkillRecord | null
+  dispose(): void
+}
+
 export interface PluginCtx extends PluginEffectHost {
   readonly pluginId: string
   readonly dataDir: string
@@ -573,6 +773,20 @@ export interface PluginCtx extends PluginEffectHost {
     refresh(): void
   }
   widgets: { update(widgetId: string, payload: unknown): void }
+  /** Register a host-managed global MCP server (needs `mcp.register`). */
+  mcpServers: {
+    register(entry: PluginManagedMcpServerEntry): PluginManagedMcpServerHandle
+  }
+  /** Register a vendor CLI and its account (needs `process.execute`). */
+  cliAccounts: {
+    register<Account, OpKind extends string>(
+      entry: PluginCliAccountRegistration<Account, OpKind>,
+    ): PluginCliAccountHandle<Account>
+  }
+  /** Register an entry skill + pinned upstream files (needs `skills.upstream`). */
+  upstreamSkills: {
+    register(entry: PluginUpstreamSkillRegistration): PluginUpstreamSkillHandle
+  }
 }
 
 export interface PluginServiceModule {

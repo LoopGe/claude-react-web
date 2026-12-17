@@ -731,3 +731,75 @@
   padding-left: var(--space-5);
   font-size: var(--fs-base);
 }
+
+/* Connector account surface (Plugin Detail) + activation banner. */
+.connector-account-section .settings-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.connector-activation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+.connector-activation-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.connector-activation-copy span {
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+}
+.connector-account-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.connector-account-detail {
+  min-width: 0;
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.connector-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.connector-account-failure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  color: var(--danger);
+  font-size: var(--fs-sm);
+}
+.connector-account-diagnostics {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--fg-muted);
+}
+.connector-account-diagnostics-label {
+  font-weight: var(--fw-medium);
+}
+.connector-account-diagnostics pre {
+  margin: 0;
+  font-family: var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.app-plugins-card-icon-img {
+  display: block;
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}

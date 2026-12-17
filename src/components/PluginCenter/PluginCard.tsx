@@ -10,6 +10,8 @@ import { useLocalizedText } from '../../i18n/localizedText'
 import { useT } from '../../i18n/useT'
 import { RowMenu } from '../RowMenu'
 import { sourceLabel } from './plugin-labels'
+import { useConnectorAccounts } from '../../app-plugins/connector-accounts'
+import { connectorPhaseLabel, connectorPhaseTone } from './connector-account-shared'
 
 export function PluginCard({
   plugin,
@@ -31,9 +33,13 @@ export function PluginCard({
   const text = useLocalizedText()
   const tStatus = useT('status')
   const t = useT('pluginCenter')
+  const { getByPlugin } = useConnectorAccounts()
   const name = text(plugin.name) ?? plugin.id
   const bundled = plugin.bundled === true
   const status = getAppPluginRowStatus(plugin, tStatus)
+  const connectorAccount = getByPlugin(plugin.id)
+  const showConnectorBadge =
+    plugin.enabled && plugin.contributions.connector !== undefined && connectorAccount !== undefined
   const toggleLabel = plugin.enabled
     ? t('card.disable', { name })
     : t('card.enable', { name })
@@ -53,6 +59,13 @@ export function PluginCard({
     >
       <span className="app-plugins-name">{name}</span>
       {applying && <StatusBadge tone="warn">{t('card.applying')}</StatusBadge>}
+      {showConnectorBadge && connectorAccount && (
+        <span role="status" aria-live="polite" aria-label={t('connectorAccount.badgeAria', { name })}>
+          <StatusBadge tone={connectorPhaseTone(connectorAccount.phase)}>
+            {connectorPhaseLabel(connectorAccount.phase, t)}
+          </StatusBadge>
+        </span>
+      )}
       <span role="status" aria-live="polite">
         <StatusBadge tone={status.runtime.tone}>{status.runtime.label}</StatusBadge>
       </span>

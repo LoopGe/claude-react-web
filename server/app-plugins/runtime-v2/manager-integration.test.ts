@@ -8,6 +8,10 @@ import { toolServerRegistry } from '../../tool-servers/registry.js'
 import { memorySourceRegistry } from '../../memory-sources/registry.js'
 import type { SessionManager } from '../../session-manager.js'
 import type { PluginCtx } from './types.js'
+import { ManagedMcpStore } from '../../mcp/managed-store.js'
+import { ManagedMcpRegistry } from '../../mcp/managed-registry.js'
+import { connectorContextRegistry } from '../../connector-context/registry.js'
+import type { ManagedMcpServerHandle } from '../../../shared/app-plugins/connector.js'
 
 const smStub = {} as unknown as SessionManager
 
@@ -280,5 +284,76 @@ describe('AppPluginManager — runtime v2 routing', () => {
       expect.stringContaining(`memory source '${lateMemoryId}'`),
     )
     warn.mockRestore()
+  })
+})
+
+describe('AppPluginManager — connector mcpServers', () => {
+  let dir: string
+  let manager: AppPluginManager
+  let registry: ManagedMcpRegistry
+
+  beforeEach(async () => {
+    connectorContextRegistry.clear()
+    dir = mkdtempSync(join(tmpdir(), 'apm-mcp-'))
+    const mcpStore = new ManagedMcpStore({ stateDir: dir })
+    await mcpStore.load()
+    registry = new ManagedMcpRegistry({ store: mcpStore })
+    manager = new AppPluginManager({
+      store: new AppPluginStore({ stateDir: dir }),
+      stateDir: dir,
+      hostVersion: '0.8.0',
+      hostNodeMajor: 22,
+      sm: {} as SessionManager,
+      managedMcpRegistry: registry,
+    })
+  })
+
+  afterEach(async () => {
+    await manager.shutdown().catch(() => {})
+    delete (globalThis as { __mcpConnectorHandle?: ManagedMcpServerHandle }).__mcpConnectorHandle
+    connectorContextRegistry.clear()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  })
+
+  it('registers a managed MCP server from a connector plugin and releases it on disable', async () => {
+    const id = 'com.example.mcpconnector'
+    const pluginDir = buildV2PluginDir(
+      dir,
+      id,
+      `export default {
+        activate(ctx) {
+          globalThis.__mcpConnectorHandle = ctx.mcpServers.register({
+            server: 'acme-linear',
+            transport: { type: 'http', url: 'https://mcp.acme.example/mcp' },
+            oauth: {},
+          })
+          ctx.commands.register('run', (c) => ({ type: 'none', invocationId: c.invocationId }))
+        },
+      }`,
+      [],
+      { connector: { kind: 'mcp', title: 'Acme Linear' } },
+      ['mcp.register'],
+    )
+    await manager.install({ type: 'local', path: pluginDir })
+    await manager.enable(id)
+    await manager.executeCommand({
+      pluginId: id,
+      commandId: 'run',
+      context: { invocationId: 'x', commandId: 'run', invokedAt: 1, source: 'global' },
+    })
+
+    const handle = (globalThis as { __mcpConnectorHandle?: ManagedMcpServerHandle }).__mcpConnectorHandle
+    expect(handle?.serverName).toBe('acme-linear')
+    expect(registry.get('acme-linear')).toBe(true)
+    expect(registry.list()).toEqual([{ server: 'acme-linear', ownerPluginId: id, status: 'needs-auth' }])
+    expect(connectorContextRegistry.list()).toEqual([
+      expect.objectContaining({ id: 'mcp:acme-linear' }),
+    ])
+    expect(connectorContextRegistry.list()[0].text).toContain('mcp__acme-linear__*')
+    expect(connectorContextRegistry.list()[0].text).toContain('Acme Linear')
+
+    await manager.disable(id)
+    expect(registry.get('acme-linear')).toBe(false)
+    expect(connectorContextRegistry.list()).toEqual([])
   })
 })

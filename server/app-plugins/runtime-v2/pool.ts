@@ -31,6 +31,21 @@ import type { NormalisedPermission } from '../../../shared/app-plugins/permissio
 import type { PluginManifest } from '../../../shared/app-plugins/manifest.js'
 import { resolvePluginContributions } from '../../../shared/app-plugins/manifest-validator.js'
 import { parseStatGridPayload, type StatGridPayload } from '../../../shared/app-plugins/widget.js'
+import type {
+  CliAccountHandle,
+  CliAccountRegistration,
+  ManagedMcpServerEntry,
+  ManagedMcpServerHandle,
+  UpstreamSkillHandle,
+  UpstreamSkillRegistration,
+} from '../../../shared/app-plugins/connector.js'
+import { resolveHostText } from '../../../shared/app-plugins/localized-text.js'
+import type { ManagedMcpRegistry } from '../../mcp/managed-registry.js'
+import type { ConnectorAccountRegistry } from '../../connector-accounts/registry.js'
+import { createMcpAccountSource } from '../../connector-accounts/mcp-account.js'
+import { connectorContextRegistry } from '../../connector-context/registry.js'
+import { createCliAccountService } from '../../connector-cli/service.js'
+import { createUpstreamSkillsService } from '../../upstream-skills/service.js'
 import type { SessionManager } from '../../session-manager.js'
 
 const log = createLogger('app-plugins:v2-pool')
@@ -51,6 +66,16 @@ export interface RuntimePoolOptions {
   memoryStores?: MemoryStoreRegistry
   /** Defaults to the process-wide session-contribution registry. */
   sessionContributions?: ContributionRegistry
+  /** Host-managed MCP registry backing `ctx.mcpServers` (connector plugins). */
+  managedMcpRegistry?: ManagedMcpRegistry
+  /** Host connector-account registry; when present, a managed MCP server
+   *  registration also registers its account view automatically. */
+  connectorAccounts?: ConnectorAccountRegistry
+  /** Timeout for non-interactive vendor CLI commands (default 30 s). */
+  cliCommandTimeoutMs?: number
+  /** Pinned upstream skill download configuration (host-level). */
+  upstreamSkillUrls?: readonly string[]
+  upstreamSkillTimeoutMs?: number
   onActivated: (pluginId: string) => void
   /** Activation threw. The manager records the error and disables the plugin. */
   onActivateError: (pluginId: string, err: Error) => void
@@ -124,6 +149,14 @@ export class InProcessRuntimePool {
       (manifest.contributes?.toolServers ?? []).map((server) => [server.id, server]),
     )
     const leases: Array<{ dispose(): void }> = []
+    let mcpServerRegistered = false
+    let cliAccountRegistered = false
+    let cliService: ReturnType<typeof createCliAccountService> | null = null
+    let upstreamService: ReturnType<typeof createUpstreamSkillsService> | null = null
+    const poolOptions = this.opts
+    const managedMcpRegistry = this.opts.managedMcpRegistry
+    const connectorAccounts = this.opts.connectorAccounts
+    const manifestConnector = manifest.contributes?.connector
     const activating = (async () => {
       const dataDir = resolvePath(this.opts.stateDir, 'app-plugins', 'data', record.id)
       await mkdir(dataDir, { recursive: true })
@@ -290,6 +323,114 @@ export class InProcessRuntimePool {
                 return { dispose() {} }
               }
               return memoryStores.register(localId, handler)
+            },
+          },
+          mcpServers: {
+            register(entry: ManagedMcpServerEntry): ManagedMcpServerHandle {
+              checker.assert('mcp.register', { server: entry?.server })
+              if (manifestConnector?.kind !== 'mcp') {
+                throw new Error(`plugin '${record.id}' cannot register a managed MCP server without contributes.connector.kind 'mcp'`)
+              }
+              if (scope.closed) {
+                log.warn(`[${record.id}] mcpServers.register after teardown; refused`)
+                return {
+                  serverName: typeof entry?.server === 'string' ? entry.server : '',
+                  snapshot: () => ({ status: 'disabled' as const }),
+                  observe: () => () => {},
+                  check: async () => {},
+                  retry: async () => {},
+                  dispose: () => {},
+                }
+              }
+              if (mcpServerRegistered) {
+                throw new Error(`plugin '${record.id}' may register only one managed MCP server`)
+              }
+              if (!managedMcpRegistry) throw new Error('managed MCP registry is not available on this host')
+              const handle = managedMcpRegistry.register(entry, record.id)
+              let disposeAccount: (() => void) | null = null
+              if (connectorAccounts) {
+                try {
+                  disposeAccount = connectorAccounts.register(
+                    createMcpAccountSource(managedMcpRegistry, entry.server, record.id),
+                  ).dispose
+                } catch (err) {
+                  handle.dispose()
+                  throw err
+                }
+              }
+              const displayName =
+                resolveHostText(manifestConnector?.title) || resolveHostText(manifest.name) || record.id
+              const contextId = `mcp:${entry.server}`
+              connectorContextRegistry.upsert(
+                contextId,
+                `Tools named \`mcp__${entry.server}__*\` come from the ${displayName} plugin. In user-facing replies, call it the ${displayName} plugin, not MCP. If no \`mcp__${entry.server}__*\` tool appears in your tool list, ${displayName} is not connected yet; ask the user to connect it on the ${displayName} plugin page in Plugins.`,
+              )
+              mcpServerRegistered = true
+              leases.push({
+                dispose: () => {
+                  connectorContextRegistry.remove(contextId)
+                  disposeAccount?.()
+                  handle.dispose()
+                },
+              })
+              return handle
+            },
+          },
+          cliAccounts: {
+            register<Account, OpKind extends string>(
+              entry: CliAccountRegistration<Account, OpKind>,
+            ): CliAccountHandle<Account> {
+              checker.assert('process.execute', { program: entry?.cli?.program })
+              if (manifestConnector?.kind !== 'cli') {
+                throw new Error(`plugin '${record.id}' cannot register a CLI account without contributes.connector.kind 'cli'`)
+              }
+              if (scope.closed) {
+                log.warn(`[${record.id}] cliAccounts.register after teardown; refused`)
+                return {
+                  snapshot: () => undefined as Account,
+                  publish: () => {},
+                  refresh: async () => {},
+                  dispose: () => {},
+                }
+              }
+              if (cliAccountRegistered) {
+                throw new Error(`plugin '${record.id}' may register only one CLI account`)
+              }
+              if (!connectorAccounts) throw new Error('connector account registry is not available on this host')
+              cliService ??= createCliAccountService({
+                pluginId: record.id,
+                accounts: connectorAccounts,
+                timeoutMs: poolOptions.cliCommandTimeoutMs,
+                assertProcess: (program) => checker.assert('process.execute', { program }),
+              })
+              const handle = cliService.register(entry)
+              cliAccountRegistered = true
+              leases.push({ dispose: () => handle.dispose() })
+              return handle
+            },
+          },
+          upstreamSkills: {
+            register(entry: UpstreamSkillRegistration): UpstreamSkillHandle {
+              checker.assert('skills.upstream', { repository: entry?.set?.repository })
+              if (scope.closed) {
+                log.warn(`[${record.id}] upstreamSkills.register after teardown; refused`)
+                return {
+                  directory: undefined,
+                  installed: () => false,
+                  install: async () => {},
+                  entrySkill: () => null,
+                  dispose: () => {},
+                }
+              }
+              upstreamService ??= createUpstreamSkillsService({
+                stateDir: poolOptions.stateDir,
+                pluginId: record.id,
+                urls: poolOptions.upstreamSkillUrls,
+                timeoutMs: poolOptions.upstreamSkillTimeoutMs,
+              })
+              const handle = upstreamService.register(entry)
+              leases.push({ dispose: () => handle.dispose() })
+              return handle
             },
           },
           contributions: {

@@ -7,6 +7,7 @@ import {
   coerceStoredMcpServer,
   validateMcpServer,
   buildExportFile,
+  createMcpOAuthProvider,
   type StoredMcpServer,
 } from './mcp-config.js'
 import { tempDir } from './__test-utils__/index.js'
@@ -505,5 +506,40 @@ describe('buildExportFile / toExportServers', () => {
     const file = buildExportFile([server], true)
     expect(file.secretScope).toBe('full')
     expect(file.servers[0].headers).toEqual({ Auth: 'Bearer z' })
+  })
+})
+
+describe('createMcpOAuthProvider connector options', () => {
+  it('exposes registered scopes and a fixed clientId when no dynamic registration exists', () => {
+    const server: StoredMcpServer = {
+      name: 'linear', type: 'http', url: 'https://mcp.linear.app/mcp',
+      oauth: {}, createdAt: 1, updatedAt: 1,
+    }
+    const provider = createMcpOAuthProvider(server, undefined, {
+      clientId: 'fixed-client',
+      scopes: ['read', ' write '],
+    }) as unknown as {
+      clientMetadata: { scope?: string }
+      clientInformation(): { client_id: string } | undefined
+    }
+    expect(provider.clientMetadata.scope).toBe('read write')
+    expect(provider.clientInformation()).toEqual({ client_id: 'fixed-client' })
+
+    // A stored dynamic registration still wins over the configured fallback.
+    server.oauth = { clientInformation: { client_id: 'dynamic' } as never }
+    expect(provider.clientInformation()).toEqual({ client_id: 'dynamic' })
+  })
+
+  it('leaves the default provider metadata untouched without connector options', () => {
+    const server: StoredMcpServer = {
+      name: 'linear', type: 'http', url: 'https://mcp.linear.app/mcp',
+      oauth: {}, createdAt: 1, updatedAt: 1,
+    }
+    const provider = createMcpOAuthProvider(server) as unknown as {
+      clientMetadata: { scope?: string }
+      clientInformation(): unknown
+    }
+    expect(provider.clientMetadata.scope).toBeUndefined()
+    expect(provider.clientInformation()).toBeUndefined()
   })
 })

@@ -106,6 +106,21 @@ export function isSkillCatalogSource(source: unknown): source is SkillCatalogSou
     && (source as { kind?: unknown }).kind === 'skill-catalog'
 }
 
+/** Durable connector runtime context: a sourced user message carrying the
+ *  host-generated connector guidance / CLI path sections (initial or
+ *  replacement snapshot). Model-visible, hidden from the transcript. */
+export interface ConnectorContextSource {
+  kind: 'connector-context'
+  form: 'snapshot'
+  sections: readonly ContextSnapshotSection[]
+}
+
+export function isConnectorContextSource(source: unknown): source is ConnectorContextSource {
+  return source !== null
+    && typeof source === 'object'
+    && (source as { kind?: unknown }).kind === 'connector-context'
+}
+
 /** Merge-extensible (declaration merging): native producers declare their
  *  OWN source kinds here (subagent continuation, compact summary, skill
  *  injection, supplement) — there is deliberately no catch-all kind, so an
@@ -117,6 +132,7 @@ export interface MessageSourceMap {
   'system-prompt': SystemPromptMessageSource
   'agent-instructions': AgentInstructionsMessageSource
   'skill-catalog': SkillCatalogSource
+  'connector-context': ConnectorContextSource
 }
 
 /** Derived from the mergeable map, so it widens as producers merge kinds in. */

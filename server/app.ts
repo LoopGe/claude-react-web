@@ -32,6 +32,10 @@ import { config as serverConfig, effectiveDefaultProvider, MAX_PASTED_IMAGE_BYTE
 import { createLogger } from './log.js'
 import type { SessionStore } from './persistence.js'
 import type { McpConfigStore } from './mcp-config.js'
+import type { ManagedMcpRegistry } from './mcp/managed-registry.js'
+import type { ConnectorAccountRegistry } from './connector-accounts/registry.js'
+import { buildConnectorOAuthRouter } from './connector-oauth-routes.js'
+import { buildConnectorAccountRouter } from './connector-accounts/routes.js'
 import type { SnippetStore } from './snippet-store.js'
 import type { UploadStore } from './upload-store.js'
 import type { UiStateStore } from './ui-state-store.js'
@@ -61,6 +65,11 @@ export interface AppOptions {
   /** Global MCP server config store. Mounted as /api/mcp-config and
    *  passed to SessionManager for merging into new sessions. */
   mcpConfigStore?: McpConfigStore
+  /** Plugin-managed connector MCP servers. Mounted as /api/connectors (OAuth
+   *  callback). */
+  managedMcpRegistry?: ManagedMcpRegistry
+  /** Connector account registry. Mounted as /api/connector-accounts. */
+  connectorAccounts?: ConnectorAccountRegistry
   /** Composer snippet store. Mounted as /api/snippets. Persists the
    *  user's reusable text macros to disk (previously localStorage-only). */
   snippetStore?: SnippetStore
@@ -343,6 +352,12 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
   }
   if (opts.mcpConfigStore) {
     app.route('/api/mcp-config', buildMcpConfigRouter(opts.mcpConfigStore))
+  }
+  if (opts.managedMcpRegistry) {
+    app.route('/api/connectors', buildConnectorOAuthRouter(opts.managedMcpRegistry, opts.connectorAccounts))
+  }
+  if (opts.connectorAccounts) {
+    app.route('/api/connector-accounts', buildConnectorAccountRouter(opts.connectorAccounts))
   }
   if (opts.snippetStore) {
     app.route('/api/snippets', buildSnippetRouter(opts.snippetStore))

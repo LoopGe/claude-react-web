@@ -8,6 +8,7 @@ import type { ProviderProfile } from './config.js'
 import type { MemoryRoots } from './memory-permission.js'
 import type { SessionStore } from './persistence.js'
 import type { McpConfigStore } from './mcp-config.js'
+import type { ManagedMcpRegistry } from './mcp/managed-registry.js'
 import type { ContributionRegistry } from './session-contributions/registry.js'
 import type { AgentStoreReadSurface } from '../shared/agent-definitions.js'
 import type { PluginLoadError, SessionInfoBase, SessionMemorySettings, ThinkingSetting, WorktreeInfo } from '../shared/session-info.js'
@@ -973,6 +974,9 @@ export interface SessionManagerOptions {
   /** When set, global MCP server configs are available for merging
    *  into new sessions. See server/mcp-config.ts. */
   mcpConfigStore?: McpConfigStore
+  /** Plugin-managed connector MCP servers: consulted by the native provider's
+   *  OAuth resolver after the user store. Hosts/tests may omit it. */
+  managedMcpRegistry?: ManagedMcpRegistry
   /** Session-contribution registry the manager fans live sessions out to and
    *  reads selection tokens from. Defaults to a private empty registry in
    *  tests; production passes the process-wide instance. */

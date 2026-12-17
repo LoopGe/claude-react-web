@@ -14,6 +14,7 @@ import { useT } from '../../i18n/useT'
 import type { ToolServersState } from './tool-server-diagnostics'
 import { ToolServersSection } from './ToolServersSection'
 import { usePluginPanelMount, settingsPagePanelKey } from '../../app-plugins/panel-registry'
+import { ConnectorAccountSection } from './ConnectorAccountSection'
 
 export function PluginDetail({
   plugin,
@@ -111,6 +112,7 @@ export function PluginDetail({
       )}
 
       <div className="settings-stack">
+        <ConnectorAccountSection plugin={plugin} />
         <ComponentsSection plugin={plugin} />
         <SettingsPagesSection plugin={plugin} />
         <ToolServersSection

@@ -22,6 +22,13 @@ install), then **Enable** it.
 | Name | Description |
 |---|---|
 | `translator` | Select text in a message → right-click → Translate. Uses the host's LLM to translate into a configurable target language and shows the result in a popover. Caches translations. |
+| `linear` | Connect Linear's hosted MCP server through the host OAuth account flow. |
+| `notion` | Connect Notion's hosted MCP server through the host OAuth account flow. |
+| `tencent-docs` | Connect Tencent Docs' hosted MCP server through the host OAuth account flow. |
+| `wecom` | Connect the official WeCom CLI (wecom-cli) with pinned guides and scan-to-authorize account flow. |
+| `feishu` | Connect the official Lark/Feishu CLI (lark-cli) with app linking and sign-in from the plugin page. |
+| `dingtalk` | Connect the official DingTalk CLI (dws) with pinned guides and sign-in from the plugin page. |
+| `tencent-meeting` | Connect the official Tencent Meeting CLI (tmeet) with its pinned guide and sign-in from the plugin page. |
 
 ## Marketplace format
 

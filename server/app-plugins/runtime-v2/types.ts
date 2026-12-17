@@ -24,6 +24,14 @@ import type { PluginTranscriptImporterHandler } from '../../../shared/transcript
 import type { PluginMemorySourceHandler } from '../../../shared/memory-sources.js'
 import type { PluginContributionSource } from '../../../shared/session-contributions/types.js'
 import type { PluginDialogsService } from '../../../shared/app-plugins/plugin-approval.js'
+import type {
+  CliAccountHandle,
+  CliAccountRegistration,
+  ManagedMcpServerEntry,
+  ManagedMcpServerHandle,
+  UpstreamSkillHandle,
+  UpstreamSkillRegistration,
+} from '../../../shared/app-plugins/connector.js'
 import type { z } from 'zod'
 import type {
   PluginToolDefinition,
@@ -161,6 +169,22 @@ export interface PluginCtx extends PluginEffectHost {
    *  validated on a JSON-RPC wire. Invalid id / payload / over-budget is
    *  dropped with a warn (v1 dropped silently; a poller must not crash). */
   widgets: { update(widgetId: string, payload: StatGridPayload): void }
+  /** Register a host-managed global MCP server (needs `mcp.register`). The
+   *  returned handle and its account are released automatically when the
+   *  plugin deactivates. */
+  mcpServers: {
+    register(entry: ManagedMcpServerEntry): ManagedMcpServerHandle
+  }
+  /** Register a vendor CLI and its account (needs `process.execute`). */
+  cliAccounts: {
+    register<Account, OpKind extends string>(
+      entry: CliAccountRegistration<Account, OpKind>,
+    ): CliAccountHandle<Account>
+  }
+  /** Register entry skill + pinned upstream files (needs `skills.upstream`). */
+  upstreamSkills: {
+    register(entry: UpstreamSkillRegistration): UpstreamSkillHandle
+  }
 }
 
 /** A command handler runs inside the host process. `api.signal` aborts when

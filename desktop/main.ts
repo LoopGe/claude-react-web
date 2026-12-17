@@ -388,7 +388,7 @@ function wireIpc(): void {
       }
     })
     const conn = new SessionConnection(
-      { sm: ctx.sessionManager, appPlugins: ctx.appPluginEnabled ? ctx.appPluginManager : undefined, settingsChangeHub: ctx.settingsChangeHub },
+      { sm: ctx.sessionManager, appPlugins: ctx.appPluginEnabled ? ctx.appPluginManager : undefined, settingsChangeHub: ctx.settingsChangeHub, connectorAccounts: ctx.connectorAccounts },
       sink,
     )
     // Ownership: the renderer's webContents id, so a disconnect only tears

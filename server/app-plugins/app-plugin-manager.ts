@@ -45,6 +45,8 @@ import type { MentionsCandidatesParams, MentionsResolveParams } from '../../shar
 import type { PluginMentionSourceContribution } from '../../shared/app-plugins/mention-sources.js'
 import type { PluginMentionHost } from '../plugin-mentions.js'
 import type { SessionManager } from '../session-manager.js'
+import type { ManagedMcpRegistry } from '../mcp/managed-registry.js'
+import type { ConnectorAccountRegistry } from '../connector-accounts/registry.js'
 
 const log = createLogger('app-plugins')
 
@@ -91,6 +93,15 @@ export interface AppPluginManagerOptions {
   /** Process-wide session-contribution registry the service halves register
    *  into. Defaults to the process-wide instance when omitted. */
   sessionContributions?: SessionContributionRegistry
+  /** Host-managed MCP registry backing `ctx.mcpServers` for connector plugins. */
+  managedMcpRegistry?: ManagedMcpRegistry
+  /** Host connector-account registry fed by connector plugins' registrations. */
+  connectorAccounts?: ConnectorAccountRegistry
+  /** Non-interactive vendor CLI command timeout (default 30 s). */
+  cliCommandTimeoutMs?: number
+  /** Pinned upstream skill download configuration. */
+  upstreamSkillUrls?: readonly string[]
+  upstreamSkillTimeoutMs?: number
   /** How long a plugin operation waits for another process's package lock. */
   operationLockWaitMs?: number
 }
@@ -176,6 +187,11 @@ export class AppPluginManager implements AppPluginBroadcaster {
       host: this.store.host,
       sm: opts.sm,
       sessionContributions: opts.sessionContributions,
+      managedMcpRegistry: opts.managedMcpRegistry,
+      connectorAccounts: opts.connectorAccounts,
+      cliCommandTimeoutMs: opts.cliCommandTimeoutMs,
+      upstreamSkillUrls: opts.upstreamSkillUrls,
+      upstreamSkillTimeoutMs: opts.upstreamSkillTimeoutMs,
       onActivated: (pluginId) => {
         this.markActive(pluginId)
         const refresh = (this.sm as { refreshToolServers?: (reason: string) => Promise<void> }).refreshToolServers

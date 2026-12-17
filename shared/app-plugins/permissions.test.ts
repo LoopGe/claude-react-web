@@ -152,3 +152,53 @@ describe('hasPermission', () => {
     expect(hostMatches('notexample.com', '*.example.com')).toBe(false)
   })
 })
+
+describe('connector permission allowlists', () => {
+  const connector = (
+    permission: 'mcp.register' | 'process.execute' | 'skills.upstream',
+    params?: Record<string, unknown>,
+  ) => normalisePermissions([
+    p({ permission, params: params as never }),
+  ]).permissions
+
+  it('accepts the new permissions and normalises their allowlists', () => {
+    expect(normalisePermissions(['mcp.register', 'skills.upstream']).unknown).toEqual([])
+    expect(connector('mcp.register', { servers: ['linear', ' linear ', 'acme-notion'] })[0].params.servers)
+      .toEqual(['acme-notion', 'linear'])
+    expect(connector('process.execute', { programs: ['lark-cli', 'lark-cli', ''] })[0].params.programs)
+      .toEqual(['lark-cli'])
+    expect(connector('skills.upstream', { repositories: ['WecomTeam/wecom-cli'] })[0].params.repositories)
+      .toEqual(['WecomTeam/wecom-cli'])
+  })
+
+  it('omitted list is a broad grant; explicitly empty/invalid list fails closed', () => {
+    const broad = connector('mcp.register')
+    expect(broad[0].params.servers).toBeUndefined()
+    expect(hasPermission(broad, 'mcp.register', { server: 'anything' })).toBe(true)
+    const empty = connector('mcp.register', { servers: ['NOT A SERVER'] })
+    expect(empty[0].params.servers).toEqual([])
+    expect(hasPermission(empty, 'mcp.register', { server: 'linear' })).toBe(false)
+  })
+
+  it('checks the named server / program / repository', () => {
+    const granted = normalisePermissions([
+      p({ permission: 'mcp.register', params: { servers: ['linear'] } }),
+      p({ permission: 'process.execute', params: { programs: ['lark-cli'] } }),
+      p({ permission: 'skills.upstream', params: { repositories: ['WecomTeam/wecom-cli'] } }),
+    ]).permissions
+    expect(hasPermission(granted, 'mcp.register', { server: 'linear' })).toBe(true)
+    expect(hasPermission(granted, 'mcp.register', { server: 'notion' })).toBe(false)
+    expect(hasPermission(granted, 'process.execute', { program: 'lark-cli' })).toBe(true)
+    expect(hasPermission(granted, 'process.execute', { program: 'other-cli' })).toBe(false)
+    expect(hasPermission(granted, 'skills.upstream', { repository: 'WecomTeam/wecom-cli' })).toBe(true)
+    expect(hasPermission(granted, 'skills.upstream', { repository: 'other/repo' })).toBe(false)
+  })
+
+  it('expanding the allowlist is an escalation; narrowing is not', () => {
+    const narrow = connector('mcp.register', { servers: ['linear'] })
+    const broad = connector('mcp.register', { servers: ['linear', 'notion'] })
+    expect(diffPermissions(narrow, broad).isEscalation).toBe(true)
+    expect(diffPermissions(broad, narrow).isEscalation).toBe(false)
+    expect(diffPermissions(narrow, connector('mcp.register')).isEscalation).toBe(true)
+  })
+})

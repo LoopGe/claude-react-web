@@ -29,6 +29,13 @@ export const BUNDLED_PLUGIN_IDS = new Set([
   'quota-monitor.claude-react-web',
   'git-tools.claude-react-web',
   'claude-plugins.claude-react-web',
+  'linear.claude-react-web',
+  'notion.claude-react-web',
+  'tencent-docs.claude-react-web',
+  'wecom.claude-react-web',
+  'feishu.claude-react-web',
+  'dingtalk.claude-react-web',
+  'tencent-meeting.claude-react-web',
 ])
 
 /** Marker file that identifies a directory as an App Plugin marketplace. */

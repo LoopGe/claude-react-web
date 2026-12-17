@@ -69,7 +69,8 @@ import type { SessionContributionSnapshot } from '../../../shared/session-contri
 import { joinPromptParts, renderAutoMemorySection, renderEnvironment } from './prompt/overlay.js'
 import { NativeInstructionController } from './instructions.js'
 import { reconcileSkillCatalog } from './skill-catalog.js'
-import { isAgentInstructionsSource, isSkillCatalogSource } from './vocabulary/source.js'
+import { reconcileConnectorContext } from './connector-context.js'
+import { isAgentInstructionsSource, isConnectorContextSource, isSkillCatalogSource } from './vocabulary/source.js'
 import { readNativeEnvironment, type NativeEnvironmentFacts } from './prompt/environment.js'
 import { EFFORT_LEVELS, type EffortLevel } from './anthropic-stream.js'
 import { wireProtocolFor } from './wire/protocols.js'
@@ -3775,6 +3776,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
               drainInjection: () => this.injectTaskNotifications(),
               drainInstructionContext: () => this.injectInstructionContext(),
               drainSkillCatalogContext: () => this.injectSkillCatalogContext(skillView),
+              drainConnectorContext: () => this.injectConnectorContext(),
               onToolTouch: (path) => this.instructions.noteTouched(path),
               onInitialMessagesOwned: () => { initialMessagesOwned = true },
               onHistoryMutation: () => { this.historyRevision++ },
@@ -5689,6 +5691,36 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     if (message === null) return []
     const source = message.source
     if (!isSkillCatalogSource(source)) return []
+    await this.log.appendDurable({
+      type: 'user/message',
+      time: Date.now(),
+      parentToolUseId: null,
+      data: {
+        role: 'user',
+        id: message.id,
+        content: message.content,
+        source,
+      },
+    })
+    return [message]
+  }
+
+  /** Persist one connector runtime-context message and hand it to the loop's
+   *  round-top drain (durable first, hidden from the transcript). */
+  private async injectConnectorContext(): Promise<RequestMessage[]> {
+    const port = this.opts.ports.runtimeContext
+    if (!port) return []
+    let entries
+    try {
+      entries = await port.list()
+    } catch (err) {
+      log.warn(`[${this.opts.id}] connector runtime context read failed: ${(err as Error).message}`)
+      return []
+    }
+    const message = reconcileConnectorContext(entries, this.history)
+    if (message === null) return []
+    const source = message.source
+    if (!isConnectorContextSource(source)) return []
     await this.log.appendDurable({
       type: 'user/message',
       time: Date.now(),

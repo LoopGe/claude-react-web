@@ -7,6 +7,7 @@
 export type SettingsStoreKind =
   | 'config'
   | 'mcp'
+  | 'connectors'
   | 'snippets'
   | 'agents'
   | 'uploads'

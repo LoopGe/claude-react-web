@@ -14,6 +14,7 @@ import { join, resolve as resolvePath } from 'node:path'
 import { createLogger } from '../log.js'
 import { validateRelativePath } from '../../shared/app-plugins/path-security.js'
 import { MANIFEST_FILE } from '../../shared/app-plugins/manifest.js'
+import { isLocalizedText } from '../../shared/app-plugins/localized-text.js'
 import type {
   AppPluginMarketplaceManifest,
   AppPluginMarketplacePlugin,
@@ -63,13 +64,42 @@ export async function parseAppPluginMarketplace(repoRoot: string, subdir?: strin
 
   // De-duplicate by name (keep first); drop entries with duplicate dirs.
   const seen = new Set<string>()
-  const plugins = entries.filter((e) => {
+  const unique = entries.filter((e) => {
     if (seen.has(e.name)) return false
     seen.add(e.name)
     return true
   })
+  const plugins = await Promise.all(unique.map((entry) => enrichConnectorMeta(root, entry)))
 
   return { name, plugins }
+}
+
+/** Read `contributes.connector` from the plugin's manifest for the catalog
+ *  (so uninstalled connectors render in the Connectors pane). Best-effort: a
+ *  missing or unreadable manifest leaves the entry unchanged. */
+async function enrichConnectorMeta(
+  root: string,
+  plugin: AppPluginMarketplacePlugin,
+): Promise<AppPluginMarketplacePlugin> {
+  try {
+    const raw = await fs.readFile(join(root, plugin.dir, MANIFEST_FILE), 'utf8')
+    const manifest = JSON.parse(raw) as { contributes?: { connector?: unknown } }
+    const c = manifest?.contributes?.connector
+    if (!c || typeof c !== 'object' || Array.isArray(c)) return plugin
+    const conn = c as Record<string, unknown>
+    if (conn.kind !== 'mcp' && conn.kind !== 'cli') return plugin
+    return {
+      ...plugin,
+      connector: {
+        kind: conn.kind,
+        ...(isLocalizedText(conn.title) ? { title: conn.title } : {}),
+        ...(isLocalizedText(conn.description) ? { description: conn.description } : {}),
+        ...(typeof conn.icon === 'string' && conn.icon ? { icon: conn.icon } : {}),
+      },
+    }
+  } catch {
+    return plugin
+  }
 }
 
 /** Coerce a raw `appPlugins` array into validated plugin entries. Entries

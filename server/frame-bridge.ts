@@ -24,6 +24,7 @@ import type { SessionBroadcaster } from './session-types.js'
 import type { SessionStats } from '../shared/session-stats.js'
 import { taskSnapshotRevision } from './session-broadcaster.js'
 import type { AppPluginBroadcaster } from './app-plugins/event-bus.js'
+import type { ConnectorAccountBroadcaster } from './connector-accounts/registry.js'
 import type { SubagentTranscriptSource } from './subagent-transcript-source.js'
 import type { SettingsChangeHub } from './settings-change-hub.js'
 import { createLogger } from './log.js'
@@ -87,6 +88,8 @@ export interface FrameSink {
 export interface FrameBridgeDeps {
   sm: SessionBroadcaster
   appPlugins?: AppPluginBroadcaster
+  /** Connector account state snapshot + change feed (WS channel). */
+  connectorAccounts?: ConnectorAccountBroadcaster
   /** Optional provider-neutral subagent transcript source. When absent, a
    *  `subagent-transcript-subscribe` frame is answered with an `error`. */
   subagentTranscripts?: SubagentTranscriptSource
@@ -252,6 +255,7 @@ export class SessionConnection {
   private taskResultUpgradeWarned = new Set<string>()
   private readonly sm: SessionBroadcaster
   private readonly appPlugins?: AppPluginBroadcaster
+  private readonly connectorAccounts?: ConnectorAccountBroadcaster
   private readonly subagentTranscripts?: SubagentTranscriptSource
   private readonly settingsChangeHub?: SettingsChangeHub
 
@@ -290,6 +294,7 @@ export class SessionConnection {
 
   private globalCleanup: (() => void) | null = null
   private appPluginCleanup: (() => void) | null = null
+  private connectorAccountCleanup: (() => void) | null = null
   private clientDebugCleanup: (() => void) | null = null
   private updateInfoCleanup: (() => void) | null = null
   private settingsCleanup: (() => void) | null = null
@@ -298,6 +303,7 @@ export class SessionConnection {
   constructor(deps: FrameBridgeDeps, sink: FrameSink) {
     this.sm = deps.sm
     this.appPlugins = deps.appPlugins
+    this.connectorAccounts = deps.connectorAccounts
     this.subagentTranscripts = deps.subagentTranscripts
     this.settingsChangeHub = deps.settingsChangeHub
     this.sink = sink
@@ -309,9 +315,33 @@ export class SessionConnection {
   start(): void {
     this.startGlobal()
     this.startAppPlugins()
+    this.startConnectorAccounts()
     this.startClientDebug()
     this.startUpdateInfo()
     this.startSettingsChanges()
+  }
+
+  /** --- connector-account channel (snapshot + per-account changes) --- */
+  private startConnectorAccounts(): void {
+    if (!this.connectorAccounts) return
+    const sub = this.connectorAccounts.subscribeConnectorAccounts()
+    this.connectorAccountCleanup = () => sub.unsubscribe()
+    void (async () => {
+      try {
+        for await (const ev of sub.iterable) {
+          if (this.closed) return
+          if (ev.kind === 'snapshot') {
+            this.sink.send({ kind: 'connector-accounts-snapshot', accounts: ev.accounts })
+          } else {
+            this.sink.send({ kind: 'connector-account-changed', account: ev.account })
+          }
+        }
+      } catch (err) {
+        if (!this.closed) {
+          this.sink.send({ kind: 'error', message: `connector-accounts channel: ${(err as Error).message}` })
+        }
+      }
+    })()
   }
 
   /** Forward another host's durable settings-store changes to this client so
@@ -826,6 +856,8 @@ export class SessionConnection {
     this.globalCleanup = null
     this.appPluginCleanup?.()
     this.appPluginCleanup = null
+    this.connectorAccountCleanup?.()
+    this.connectorAccountCleanup = null
     this.clientDebugCleanup?.()
     this.clientDebugCleanup = null
     this.updateInfoCleanup?.()

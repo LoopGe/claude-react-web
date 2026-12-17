@@ -1,0 +1,56 @@
+{
+  "$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json",
+  "manifestVersion": 2,
+  "id": "tencent-meeting.claude-react-web",
+  "name": { "en": "Tencent Meeting", "zh": "腾讯会议" },
+  "description": {
+    "en": "Connect the official Tencent Meeting CLI (tmeet) with its pinned guide and account flow so the assistant can work with meetings, recordings, minutes, and reports.",
+    "zh": "接入官方腾讯会议 CLI（tmeet）及其固定版本指南，在对话中使用会议、录制、纪要与会议报告等功能。"
+  },
+  "version": "0.1.0",
+  "publisher": "claude-react-web",
+  "license": "MIT",
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.5.0", "node": ">=20" },
+  "runtime": { "service": "dist/service.mjs" },
+  "activationEvents": ["onStartup"],
+  "permissions": [
+    {
+      "permission": "process.execute",
+      "params": {
+        "programs": ["tmeet"],
+        "purpose": "Run the managed Tencent Meeting CLI to check status and sign in or out."
+      }
+    },
+    {
+      "permission": "skills.upstream",
+      "params": {
+        "repositories": ["TencentCloud/tencentmeeting-cli"],
+        "purpose": "Download the pinned tmeet guide indexed by the packaged tencent-meeting skill."
+      }
+    },
+    "agent.contributions"
+  ],
+  "contributes": {
+    "connector": {
+      "kind": "cli",
+      "title": { "en": "Tencent Meeting", "zh": "腾讯会议" },
+      "description": {
+        "en": "Connect Tencent Meeting through the official tmeet CLI and the plugin page account flow.",
+        "zh": "通过官方 tmeet CLI 和插件页账号流程连接腾讯会议。"
+      },
+      "icon": "icon.svg"
+    },
+    "contributionSources": [
+      {
+        "id": "skills",
+        "title": { "en": "Tencent Meeting guides", "zh": "腾讯会议指南" },
+        "description": {
+          "en": "The packaged tencent-meeting entry skill plus the pinned upstream tmeet guide.",
+          "zh": "打包的 tencent-meeting 入口技能，以及固定版本的上游 tmeet 指南。"
+        },
+        "kinds": ["skill"],
+        "priority": 1000
+      }
+    ]
+  }
+}
