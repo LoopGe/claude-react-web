@@ -172,6 +172,16 @@ describe.skipIf(!enabled)('interactive fixture window', () => {
         client.call<ObserveResult>('observe', { windowId, maxNodes: 200 }, { retryOnExit: true })
       const labelText = (result: ObserveResult, text: string) =>
         result.elements.some((element) => element.role === 'Text' && element.name === text)
+      const nameValue = (result: ObserveResult) =>
+        result.elements.find((element) => element.role === 'Edit' && !element.password)?.value
+      const observeUntil = async (predicate: (result: ObserveResult) => boolean): Promise<ObserveResult> => {
+        let last = await observe()
+        for (let attempt = 0; attempt < 30 && !predicate(last); attempt++) {
+          await sleep(100)
+          last = await observe()
+        }
+        return last
+      }
 
       const initial = await observe()
       const initialButton = initial.elements.find(
@@ -185,7 +195,7 @@ describe.skipIf(!enabled)('interactive fixture window', () => {
           target: { snapshotId: initial.snapshotId, elementId: initialButton?.elementId },
         }),
       ).resolves.toMatchObject({ clicked: true })
-      let current = await observe()
+      let current = await observeUntil((result) => labelText(result, 'clicks: 1'))
       expect(labelText(current, 'clicks: 1')).toBe(true)
 
       const invokeButton = current.elements.find(
@@ -198,7 +208,7 @@ describe.skipIf(!enabled)('interactive fixture window', () => {
           elementId: invokeButton?.elementId,
         }),
       ).resolves.toMatchObject({ performed: 'Invoke' })
-      current = await observe()
+      current = await observeUntil((result) => labelText(result, 'clicks: 2'))
       expect(labelText(current, 'clicks: 2')).toBe(true)
 
       const editElement = current.elements.find((element) => element.role === 'Edit')
@@ -210,8 +220,8 @@ describe.skipIf(!enabled)('interactive fixture window', () => {
           value: 'updated',
         }),
       ).resolves.toMatchObject({ valueSet: true })
-      current = await observe()
-      expect(current.elements.find((element) => element.role === 'Edit')?.value).toBe('updated')
+      current = await observeUntil((result) => nameValue(result) === 'updated')
+      expect(nameValue(current)).toBe('updated')
 
       const checkbox = current.elements.find((element) => element.role === 'CheckBox')
       await expect(
@@ -221,10 +231,14 @@ describe.skipIf(!enabled)('interactive fixture window', () => {
           elementId: checkbox?.elementId,
         }),
       ).resolves.toMatchObject({ performed: 'Toggle' })
-      current = await observe()
+      current = await observeUntil(
+        (result) => result.elements.find((element) => element.role === 'CheckBox')?.value === 'On',
+      )
       expect(current.elements.find((element) => element.role === 'CheckBox')?.value).toBe('On')
 
       const shot = await client.call<ScreenshotResult>('screenshot', { windowId })
+      // A WinForms Button ignores a second mouse press within the double-click interval.
+      await sleep(600)
       const buttonAfterToggle = current.elements.find(
         (element) => element.role === 'Button' && element.name === 'Click Me',
       )
@@ -240,10 +254,11 @@ describe.skipIf(!enabled)('interactive fixture window', () => {
           },
         }),
       ).resolves.toMatchObject({ clicked: true })
-      current = await observe()
+      current = await observeUntil((result) => labelText(result, 'clicks: 3'))
       expect(labelText(current, 'clicks: 3')).toBe(true)
 
       const scaledShot = await client.call<ScreenshotResult>('screenshot', { windowId, maxSide: 160 })
+      await sleep(600)
       expect(scaledShot.scale).toBeLessThan(1)
       const scaledButton = current.elements.find(
         (element) => element.role === 'Button' && element.name === 'Click Me',
@@ -259,24 +274,27 @@ describe.skipIf(!enabled)('interactive fixture window', () => {
           },
         }),
       ).resolves.toMatchObject({ clicked: true })
-      current = await observe()
+      current = await observeUntil((result) => labelText(result, 'clicks: 4'))
       expect(labelText(current, 'clicks: 4')).toBe(true)
 
-      const editForTyping = current.elements.find((element) => element.role === 'Edit')
+      const editForTyping = current.elements.find((element) => element.role === 'Edit' && !element.password)
       await expect(
         client.call('click', {
           windowId,
           target: { snapshotId: current.snapshotId, elementId: editForTyping?.elementId },
         }),
       ).resolves.toMatchObject({ clicked: true })
-      await expect(client.call('pressKey', { windowId, chord: 'ctrl+a' })).resolves.toMatchObject({
-        pressed: 'ctrl+a',
+      await expect(client.call('pressKey', { windowId, chord: 'end' })).resolves.toMatchObject({
+        pressed: 'end',
+      })
+      await expect(client.call('pressKey', { windowId, chord: 'shift+home' })).resolves.toMatchObject({
+        pressed: 'shift+home',
       })
       await expect(client.call('typeText', { windowId, text: 'typed 你好' })).resolves.toMatchObject({
         typed: 8,
       })
-      current = await observe()
-      expect(current.elements.find((element) => element.role === 'Edit')?.value).toBe('typed 你好')
+      current = await observeUntil((result) => nameValue(result) === 'typed 你好')
+      expect(nameValue(current)).toBe('typed 你好')
 
       await expect(client.call('activateWindow', { windowId })).resolves.toMatchObject({ activated: true })
       await expect(

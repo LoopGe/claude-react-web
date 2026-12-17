@@ -402,22 +402,41 @@ namespace Crw.Cua
             EnsureForeground(window, context);
             RequireStillForeground(window);
 
-            var inputs = new List<NativeMethods.INPUT>();
-            foreach (ushort modifier in chord.ModifierVks) inputs.Add(KeyEvent(modifier, false, false));
-            inputs.Add(KeyEvent(chord.KeyVk, chord.KeyExtended, false));
-            inputs.Add(KeyEvent(chord.KeyVk, chord.KeyExtended, true));
-            for (int i = chord.ModifierVks.Count - 1; i >= 0; i--)
-                inputs.Add(KeyEvent(chord.ModifierVks[i], false, true));
+            // Send modifiers, key down and key up in separate batches with short gaps:
+            // a single SendInput array lets the system release modifiers before the
+            // foreground app processes the key-down message and reads GetKeyState.
+            var pressedModifiers = new List<ushort>();
+            bool keyDown = false;
             try
             {
-                Send(inputs.ToArray());
+                foreach (ushort modifier in chord.ModifierVks)
+                {
+                    context.Check();
+                    RequireStillForeground(window);
+                    Send(new NativeMethods.INPUT[] { KeyEvent(modifier, false, false) });
+                    pressedModifiers.Add(modifier);
+                    Thread.Sleep(12);
+                }
+                if (pressedModifiers.Count > 0) Thread.Sleep(12);
+                RequireStillForeground(window);
+                Send(new NativeMethods.INPUT[] { KeyEvent(chord.KeyVk, chord.KeyExtended, false) });
+                keyDown = true;
+                Thread.Sleep(20);
+                Send(new NativeMethods.INPUT[] { KeyEvent(chord.KeyVk, chord.KeyExtended, true) });
+                keyDown = false;
+                if (pressedModifiers.Count > 0) Thread.Sleep(12);
+                for (int i = pressedModifiers.Count - 1; i >= 0; i--)
+                {
+                    Send(new NativeMethods.INPUT[] { KeyEvent(pressedModifiers[i], false, true) });
+                    pressedModifiers.RemoveAt(i);
+                    if (i > 0) Thread.Sleep(12);
+                }
             }
-            catch
+            finally
             {
-                TrySend(KeyEvent(chord.KeyVk, chord.KeyExtended, true));
-                for (int i = chord.ModifierVks.Count - 1; i >= 0; i--)
-                    TrySend(KeyEvent(chord.ModifierVks[i], false, true));
-                throw;
+                if (keyDown) TrySend(KeyEvent(chord.KeyVk, chord.KeyExtended, true));
+                for (int i = pressedModifiers.Count - 1; i >= 0; i--)
+                    TrySend(KeyEvent(pressedModifiers[i], false, true));
             }
             return Json.Map("pressed", chordText);
         }
