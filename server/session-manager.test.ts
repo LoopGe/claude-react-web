@@ -3407,7 +3407,10 @@ describe('SessionManager', () => {
 
       await sm.send(info.id, 'down-switch')
 
-      expect(live.handle.getContextUsage).toHaveBeenCalledTimes(1)
+      // The first call is the pre-dispatch pressure check (it must run before
+      // the compact); the manager also fires a post-compact refresh probe.
+      expect(vi.mocked(live.handle.getContextUsage).mock.invocationCallOrder[0])
+        .toBeLessThan(vi.mocked(live.handle.compactInPlace).mock.invocationCallOrder[0])
       expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
       expect(enqueue).toHaveBeenCalledTimes(1)
       expect(vi.mocked(live.handle.compactInPlace).mock.invocationCallOrder[0])
@@ -3542,7 +3545,10 @@ describe('SessionManager', () => {
 
       expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
       expect(summarizeForCompact).toHaveBeenCalledTimes(1)
-      expect(live.handle.getContextUsage).toHaveBeenCalledTimes(1)
+      // Two calls: the post-compact refresh probe fired inside the compact and
+      // the send's own pre-dispatch check after joining. The pre-release
+      // assertion above pins that the send did not probe while joining.
+      expect(live.handle.getContextUsage).toHaveBeenCalledTimes(2)
       expect(enqueue).toHaveBeenCalledTimes(1)
       expect(vi.mocked(live.handle.compactInPlace).mock.invocationCallOrder[0])
         .toBeLessThan(enqueue.mock.invocationCallOrder[0])
@@ -3582,7 +3588,9 @@ describe('SessionManager', () => {
       })
       await pendingSend
 
-      expect(live.handle.getContextUsage).toHaveBeenCalledTimes(2)
+      // Three calls: the send's first check, the post-compact refresh probe,
+      // and the post-restart refetch after the join saw a new operation.
+      expect(live.handle.getContextUsage).toHaveBeenCalledTimes(3)
       expect(summarizeForCompact).toHaveBeenCalledTimes(1)
       expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
       expect(enqueue).toHaveBeenCalledTimes(1)
@@ -4030,6 +4038,70 @@ describe('SessionManager', () => {
       // ring slice (which holds the seed turn).
       expect(vi.mocked(summarizeForCompact).mock.calls[0][0]).toBe(authoritative)
       expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+    })
+
+    it('re-probes context usage after compact so the bar refreshes and mid-turn assistant frames resume', async () => {
+      const { info, live } = await seededSession()
+      // Pre-compact stale high (what the ContextBar showed before compaction).
+      live.lastContextUsage = {
+        totalTokens: 930_000,
+        maxTokens: 1_000_000,
+        rawMaxTokens: 1_000_000,
+        percentage: 93,
+        model: 'test-model',
+        autoCompactThreshold: 800_000,
+        outputTokens: 244,
+        cacheReadTokens: 929_536,
+      }
+      // A synthetic priced total ABOVE the 800k threshold: only the measured
+      // lens (measuredTotalTokens=0) can keep the gate from re-triggering.
+      live.handle.getContextUsage = vi.fn(async () => ({
+        totalTokens: 900_000,
+        measuredTotalTokens: 0,
+        maxTokens: 1_000_000,
+        model: 'test-model',
+        autoCompactThreshold: 800_000,
+      }))
+
+      await callAutoCompact(live, overThreshold)
+
+      await vi.waitFor(() => expect(live.lastContextUsage?.totalTokens).toBe(900_000))
+      expect(live.handle.getContextUsage).toHaveBeenCalledWith({ detail: 'summary' })
+      const refreshed = live.lastContextUsage!
+      expect(refreshed).toMatchObject({
+        totalTokens: 900_000,
+        measuredTotalTokens: 0,
+        maxTokens: 1_000_000,
+        model: 'test-model',
+        source: 'probe',
+      })
+
+      // The priced total exceeds the threshold; measuredTotalTokens=0 keeps it
+      // from re-triggering a compact on the post-turn trigger's exact shape.
+      await callAutoCompact(live)
+      expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+
+      // The restored window/model carry lets the pump's mid-turn assistant
+      // derivation refresh the bar again instead of holding the old 93%.
+      mockHandles.at(-1)!.emit({
+        type: 'assistant',
+        session_id: info.id,
+        uuid: 'post-compact-a1',
+        parent_tool_use_id: null,
+        message: {
+          role: 'assistant',
+          model: 'test-model',
+          content: [{ type: 'text', text: 'hi' }],
+          usage: { input_tokens: 100, cache_read_input_tokens: 5_000, output_tokens: 20 },
+        },
+      })
+      await vi.waitFor(() => expect(live.lastContextUsage?.totalTokens).toBe(5_100))
+      expect(live.lastContextUsage).toMatchObject({
+        totalTokens: 5_100,
+        maxTokens: 1_000_000,
+        model: 'test-model',
+        source: 'assistant',
+      })
     })
 
     it('native compact summary excludes subagent internals, keeps results', async () => {

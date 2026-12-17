@@ -6206,8 +6206,9 @@ export class SessionManager {
    *  presentation; only the model's context floors at the marker. No reset
    *  journal, no generation bump, no sidecar deletion, no `session-cleared`.
    *  The cached context usage IS cleared so a turn that settles without a
-   *  fresh usage payload cannot re-trigger on the stale pre-compact high (no
-   *  zero usage is broadcast — the ContextBar holds its last displayed value).
+   *  fresh usage payload cannot re-trigger on the stale pre-compact high; the
+   *  compact tail immediately fires a reconcile probe whose priced answer
+   *  refreshes the ContextBar and restores the cached window/model.
    *  Crash safety rides the append-only log: the reader synthesizes the marker
    *  from the provider's `session/compact` event if the manager frames never
    *  landed. Legacy compact-reset journals are still recovered at startup
@@ -6394,10 +6395,18 @@ export class SessionManager {
     // its durable marker; the ring, seq space and app sidecars keep the
     // pre-compact conversation, and the boundary + summary append normally.
     // Clearing the cached usage prevents a turn that settles without a fresh
-    // usage payload from re-triggering on the stale pre-compact high; no zero
-    // usage is broadcast, so the ContextBar holds its last displayed value.
+    // usage payload from re-triggering on the stale pre-compact high.
     s.lastContextUsage = undefined
     this.pushCompactFrames(s, summary, uuid, timestamp, preTokens, summaryUuid, trigger)
+    // The cleared snapshot also carried the window/model the pump's mid-turn
+    // assistant derivation needs (liteContextUsageFromAssistant returns null
+    // without cached.maxTokens), so leaving it empty froze the ContextBar on
+    // the pre-compact high until a later result/probe. Reconcile right away:
+    // the provider answers with its post-compact priced total and native
+    // marks measuredTotalTokens=0, so the measured-lens auto-compact gate
+    // cannot re-trigger on that priced total; the bar refreshes and the
+    // cached window returns for mid-turn assistant-frame updates.
+    this.reconcileContextUsage(s)
     log.info(
       `[session ${s.id}] ${trigger === 'manual' ? 'manual compact' : 'auto-compact'}: appended compact marker, history retained ` +
       `(pre_tokens=${preTokens}${threshold !== undefined ? `, threshold=${threshold}` : ''})`,
@@ -8032,7 +8041,10 @@ export class SessionManager {
    *  context snapshot with the CLI's OWN accounting, fired by the pump after
    *  every non-empty result whose derivation failed (see
    *  PumpDeps.reconcileContextUsage) — primarily the aggregate-reporting
-   *  wire, where this probe is the bar's only source.
+   *  wire, where this probe is the bar's only source. The manager also fires
+   *  it right after an in-place compact (runInPlaceCompact) to refresh the
+   *  post-compact snapshot and restore the cached window/model the pump's
+   *  mid-turn assistant derivation needs.
    *
    *  Why: on aggregate-reporting backends (SDK 0.3.278 + e.g. mify proxies)
    *  a result's top-level `usage` is the turn's BILLING SUM across all API

@@ -63,12 +63,14 @@ change — the settlement and footer machinery needed none.
   control turn does not clear the recorded `manualCompactRequest`, so a Stop
   landing after `requestCompact` still compacts at settle; and the one-shot
   request is consumed before the idle guard, so a skip silently drops it.
-- **Pre-existing context-usage nuance:** native compaction is deferred to the
+- **Context-usage nuance:** native compaction is deferred to the
   post-settle `setImmediate`, so the empty-result reconcile probe reads
   PRE-compact usage (the CLI compacts before emitting its result). The
-  ContextBar correction after a native compact still waits for the next turn;
-  a post-`compactInPlace` probe is a separate enhancement. The research note's
-  "post-compact reconcile bonus" holds for the CLI ordering, not native's.
+  post-compact refresh is handled separately: `runInPlaceCompact` fires a
+  reconcile probe right after the compact lands
+  ([post-compact context usage refresh](2026-12-17-post-compact-context-usage-refresh.md)).
+  The research note's "post-compact reconcile bonus" holds for the CLI
+  ordering, not native's.
 
 ## Testing
 
