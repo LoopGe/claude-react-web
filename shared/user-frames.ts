@@ -6,6 +6,8 @@
 // the predicates only read `type`, `parent_tool_use_id`, `message.content`,
 // and (for the disk-only sidechain marker on UserFrameShape)
 // `isSidechain`.
+
+import type { TeamMessageOrigin } from './team'
 //
 // These two MUST be one implementation, not parallel mirrors: they are the
 // classification behind the queued-input count and the delivery badges, and
@@ -484,6 +486,18 @@ export function userMessageOriginKind(msg: UserFrameClassifierShape): string | u
   const origin = (msg as { origin?: { kind?: unknown } }).origin
   if (origin && typeof origin === 'object' && typeof origin.kind === 'string') return origin.kind
   return undefined
+}
+
+/** Narrow a user frame's `origin` to an Agent Team source (team message or
+ *  team notice). Returns null for every other frame/origin shape. */
+export function teamMessageOrigin(msg: UserFrameClassifierShape): TeamMessageOrigin | null {
+  if (msg.type !== 'user') return null
+  const origin = (msg as { origin?: { kind?: unknown; from?: unknown } }).origin
+  if (!origin || typeof origin !== 'object') return null
+  if ((origin.kind === 'team-message' || origin.kind === 'team-notice') && typeof origin.from === 'string') {
+    return { kind: origin.kind, from: origin.from }
+  }
+  return null
 }
 
 /** True ONLY for a genuine human-typed user message — never for the

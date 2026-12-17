@@ -121,6 +121,23 @@ export function isConnectorContextSource(source: unknown): source is ConnectorCo
     && (source as { kind?: unknown }).kind === 'connector-context'
 }
 
+/** A team message delivered as a user turn by the host (Agent Team). The
+ *  sender name travels in `from`; the model-facing text keeps its sender
+ *  prefix, so this source is purely transcript provenance. */
+export interface TeamMessageSource {
+  kind: 'team-message'
+  from: string
+}
+
+/** A team notice (turn completion / approval wait notice) delivered as a user
+ *  turn by the host. */
+export interface TeamNoticeSource {
+  kind: 'team-notice'
+  from: string
+}
+
+
+
 /** Merge-extensible (declaration merging): native producers declare their
  *  OWN source kinds here (subagent continuation, compact summary, skill
  *  injection, supplement) — there is deliberately no catch-all kind, so an
@@ -133,6 +150,8 @@ export interface MessageSourceMap {
   'agent-instructions': AgentInstructionsMessageSource
   'skill-catalog': SkillCatalogSource
   'connector-context': ConnectorContextSource
+  'team-message': TeamMessageSource
+  'team-notice': TeamNoticeSource
 }
 
 /** Derived from the mergeable map, so it widens as producers merge kinds in. */

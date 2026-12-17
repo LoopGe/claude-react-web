@@ -14,6 +14,7 @@ import { runKeyed } from './keyed-queue.js'
 import { TeamStore, TeamStoreCorruptError, type TeamRecord } from './team-store.js'
 import type { SessionPhase } from '../shared/session-info.js'
 import {
+  formatTeamApprovalNoticeText,
   formatTeamMessageText,
   formatTeamNoticeText,
   isValidTeamMemberName,
@@ -32,6 +33,7 @@ import {
   type TeamMemberSpawnInput,
   type TeamMessage,
   type TeamMessageKind,
+  type TeamMessageOrigin,
   type TeamRole,
   type TeamSnapshot,
   type TeamTask,
@@ -75,6 +77,8 @@ export interface TeamDeliveryRequest {
   sessionId: string
   text: string
   steer?: boolean
+  /** Transcript provenance for the delivered user turn. */
+  origin: TeamMessageOrigin
 }
 
 export interface TeamDeliveryResult {
@@ -509,6 +513,7 @@ export class TeamService {
       delivery = await this.host.deliverMessage({
         sessionId: input.targetId,
         text: input.text,
+        origin: { kind: input.kind === 'notice' ? 'team-notice' : 'team-message', from: input.from },
         ...(input.steer === true ? { steer: true } : {}),
       })
     } catch (err) {
@@ -561,27 +566,53 @@ export class TeamService {
     return result.record
   }
 
+  /** Resolve the lead notice target for a member session: the member must belong
+   *  to an enabled team whose root is live and not terminated. */
+  private memberNoticeTarget(sessionId: string): { rootId: string; name: string } | null {
+    const state = this.host.sessionState(sessionId)
+    if (!state || !state.teamRootId || state.teamRootId === state.id) return null
+    const rootId = state.teamRootId
+    if (!this.host.isTeamEnabled(rootId)) return null
+    const root = this.host.sessionState(rootId)
+    if (!root || root.terminated) return null
+    const name = state.teamName ?? ''
+    if (!name) return null
+    return { rootId, name }
+  }
+
   /** Called by the host when a member's turn settles. Injects a completion
    *  notice into the lead when Team mode is still enabled. Failures are
    *  recorded in the team message log; the host logs thrown store errors. */
   async onTurnSettled(sessionId: string): Promise<void> {
     const state = this.host.sessionState(sessionId)
-    if (!state || !state.teamRootId || state.teamRootId === state.id) return
-    const rootId = state.teamRootId
-    if (!this.host.isTeamEnabled(rootId)) return
-    if (state.phase !== 'idle') return
-    const root = this.host.sessionState(rootId)
-    if (!root || root.terminated) return
-    const name = state.teamName ?? ''
-    if (!name) return
-    const text = formatTeamNoticeText(name, state.lastTurnSummary)
-    await this.deliverAndRecord(rootId, {
-      targetId: rootId,
+    if (!state || state.phase !== 'idle') return
+    const target = this.memberNoticeTarget(sessionId)
+    if (!target) return
+    const text = formatTeamNoticeText(target.name, state.lastTurnSummary)
+    await this.deliverAndRecord(target.rootId, {
+      targetId: target.rootId,
       targetName: TEAM_LEAD_NAME,
       text,
       messageText: text,
       kind: 'notice',
-      from: name,
+      from: target.name,
+    })
+  }
+
+  /** Called by the host when a member's first pending approval of a wait burst
+   *  appears. Records/delivers one notice to the lead; the lead model cannot
+   *  approve requests (the user answers them on the Team page). */
+  async onMemberWaitingApproval(sessionId: string, requestLabel: string): Promise<void> {
+    const target = this.memberNoticeTarget(sessionId)
+    if (!target) return
+    const text = formatTeamApprovalNoticeText(target.name, requestLabel)
+    await this.deliverAndRecord(target.rootId, {
+      targetId: target.rootId,
+      targetName: TEAM_LEAD_NAME,
+      text,
+      messageText: text,
+      kind: 'notice',
+      from: target.name,
     })
   }
 

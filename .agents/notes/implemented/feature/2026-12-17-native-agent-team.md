@@ -35,6 +35,7 @@ Team 由一个 Lead session 和若干独立 teammate session 组成。Lead 是�
 - **动作与授权**：`claim`（无人或本人或 lead；置 `in_progress`，被未完成依赖阻塞时 `TEAM_TASK_BLOCKED`）、`release`（owner/lead → `pending` 清 owner；completed/cancelled 拒绝）、`edit`（owner/lead；无人任务仅 lead 可编辑）、`set_dependencies`（owner/lead；依赖必须存在、不能自依赖、DFS 检测环 → `TEAM_TASK_DEPENDENCY_CYCLE`）、`complete`（owner/lead；每次 complete 都检查依赖，依赖已取消或被重新打开时拒绝 `TEAM_TASK_BLOCKED`）、`cancel`（owner/lead；completed 需先 reopen）、`reopen`（owner/lead；仅 completed/cancelled）、`reassign`（仅 lead，owner 字符串或 `null` 清空）、`delete`（owner/lead；有未删除任务依赖它时 `TEAM_TASK_HAS_DEPENDENTS`；置 `deletedAt` tombstone）。`createTask` 指定 `owner` 时，只有 lead 可以指派给其他成员；普通队员只能指定自己或不指定（避免绕过 lead-only reassign）。所有更新可在输入带 `expectedRevision`，不匹配返回 `TEAM_TASK_STALE_REVISION`；每次成功 mutation 递增 task.revision 并推完整快照。任务变更不投递消息、不自动唤醒任何成员。
 - **消息与通知**：`sendMessage` 将 `to` 解析为 `lead` 或同 Team 成员，投递 `Team message from <from>:\n<text>`；目标忙默认排队，`steer: true` 在忙时经现有 `steerQueuedMessage` 尝试注入（失败保留队列位置）；非 slept 的 dormant 目标先 `resume`；slept / terminated / 投递失败记录 `delivered: false` + `error` 并抛 `TEAM_TARGET_UNAVAILABLE`。消息记录 `seq` 单调、种类 `message | notice`、`from`/`to`、`delivered`、`error`，上限 500。
 - **完成通知**：SessionManager 的 `PumpDeps.onTurnSettling` 在真实 turn 结算（`settlesTurn`）后 `setImmediate` 调 `TeamService.onTurnSettled(sessionId)`。仅当调用者是 member、处于 idle（仍有排队 turn 时跳过并在下一次结算再报）、Team mode 开启、root 未 terminated 时，向 lead 投递 `Team notice: teammate "<name>" finished a turn.\n<lastTurnSummary 截断>`；root 忙则排队，空闲则开启下一 turn。
+- **审批汇总**：member 的 pending 请求（permission / question / plan-review / plugin approval）仍走各自 session 的 permission broker；`SessionManager.notifyGlobalPermissionRequest` 在 member 属于 Team、Team mode 开启、root 未 terminated 且 `s.pending.size === 1`（一轮等待的首个请求）时调用 `TeamService.onMemberWaitingApproval(memberId, label)`，向 lead 记录并投递 `Team notice: teammate "<name>" is waiting for the user to approve: <label>...`（`team-notice` 来源）；同一轮等待的并发请求不重复通知，失败只记日志、不阻塞成员。Team 页的 `TeamApprovalsCard` 汇总成员请求：对 `pendingPermissionCount > 0` 的成员拉取现有 `GET /sessions/:memberId/permissions`，并监听 `global-permission-request`、`session-update`、`session-removed` 实时对账；`permission` 类型内联 Allow / Deny（复用现有 `POST /sessions/:memberId/permissions/:pid/decide`），`question` / `plan-review`（含 plugin approval）显示摘要与 Open member 到成员会话作答。lead 模型只收到 notice，不能审批；policy 明确说明审批由用户在 Team 页处理。
 - **订阅**：`TeamService.subscribe(rootId)` 用 `createAsyncSubscription` 维护 per-root 订阅集合与初始快照；每次任务/消息 mutation、模式切换和成员删除释放任务后 `broadcastSnapshot(rootId)` 推完整快照；`removeTeam` 结束订阅并删除文件。
 
 ### Native Team 工具、policy 与嵌套剥离
@@ -48,14 +49,15 @@ Team 由一个 Lead session 和若干独立 teammate session 组成。Lead 是�
 
 - **WS**：新增 inbound `team-subscribe` / `team-unsubscribe`（`rootId`），outbound `team-snapshot`（`kind + TeamSnapshot`）。frame bridge 独立维护 per-connection `teamSubs`（不依赖 session message 订阅），seed 一份快照后转发后续完整快照，重复订阅去重，取消/关闭连接时释放；`team` 帧加入 `shared/ws-protocol.ts` 的通用 union 并在 server/client 绑定导出。
 - **REST**：`GET /sessions/:id/team` 返回 `TeamSnapshot`（member id 解析到 lead；普通 session 返回空 disabled 快照）；`POST /sessions/:id/team-mode` 返回 `{ session, team }`。
+- **REST 写入口**：`POST /sessions/:id/team/tasks`、`PATCH /sessions/:id/team/tasks/:taskId`、`POST /sessions/:id/team/messages`（`:id` 可为 lead 或 member，解析到 root 并以 lead 身份调用 TeamService；畸形 body 400；成功返回 `{ task|message, team }` 最新快照；TeamError 顶层 `code` 由客户端 `toApiError` 解析，UI 按错误码本地化提示，stale revision 触发快照刷新）。
 - **Client hub**：`useWsHub` 新增 ref-counted `subscribeTeam(rootId)`，重连时自动重发持有的 team 订阅，最后持有者释放时发 `team-unsubscribe`。
-- **Team 页**：新增侧边面板页 `team`（`+` 菜单 `overview/git/files/tasks/team/...`），渲染 Team mode 卡片（开关 + 存储错误/操作错误）、Members 卡片（lead + member，状态复用 `statusLabel`，pending permission 数量徽标；点击成员通过 `onSelectSession` 打开其独立 session）、Tasks 卡片（subject/id/status/owner/依赖数）和 Messages 卡片（最近 50 条、kind/from→to/投递失败提示）。查看 member 的 Team 页时显示 `Back to lead` 入口并隐藏开关；Team 页以 `session.id` 为 key 在切换 session 时重挂载，并用 WS 快照（按 `rev` 防回退）+ REST 初始快照。
+- **Team 页**：新增侧边面板页 `team`（`+` 菜单 `overview/git/files/tasks/team/...`），渲染 Team mode 卡片（开关 + 存储错误/操作错误）、`TeamApprovalsCard`（成员审批汇总）、Members 卡片（lead + member，状态复用 `statusLabel`，pending permission 数量徽标；点击成员通过 `onSelectSession` 打开其独立 session）、Tasks 卡片（subject/id/status/owner/依赖数；`enabled && !failure` 时提供新建任务表单、任务行内联编辑 subject/description/writeScopes/owner/blockedBy 及 claim/release/complete/cancel/reopen/delete（两次点击确认删除），全部带 `expectedRevision`）和 Messages 卡片（最近 50 条、kind/from→to/投递失败提示；`enabled && !failure` 时提供目标下拉 + 文本发送，不暴露 steer）。查看 member 的 Team 页时显示 `Back to lead` 入口并隐藏开关；Team 页以 `session.id` 为 key 在切换 session 时重挂载，并用 WS 快照（按 `rev` 防回退）+ REST 初始快照。
 - **侧栏**：`mergeSidebarOrder` 与 Side Chat 一样过滤 `team.role === 'member'`，侧栏与 header nav strip 每个 Team 只显示 lead 一行；`SessionCard` 在 lead 标题行显示 people 图标徽标（`sessionCard.teamLeadAria`）。成员仍在全局 `sessions` 中，Team 页可 join 状态并通过 `handleSelectFromSidebar` 打开。
-- **文案与样式**：新增文案全部落在 `shared/i18n/dictionaries/{en,zh}/chat.ts` 与 `nav.ts`；Team 页复用既有 `.side-page` / `.side-card` / `.side-list-row` / `.btn` 表面类，仅加布局与小徽标样式，不新增设计语言注册表面。
+- **文案与样式**：新增文案全部落在 `shared/i18n/dictionaries/{en,zh}/chat.ts`、`transcript.ts` 与 `nav.ts`；Team 页复用既有 `.side-page` / `.side-card` / `.side-list-row` / `.btn` 表面类，仅加布局与小徽标样式，不新增设计语言注册表面。
 
 ### 消息来源的当前边界
 
-Team 消息与通知目前通过普通 `sm.send` 投递带发送者前缀的用户消息（会入 transcript、走目标 session 的权限/压缩/排队逻辑），尚未引入独立的 neutral `team-message` / `team-notice` 消息来源类型。UI 侧仅 Team 页 Messages 卡片区分 `message` / `notice`；transcript 中仍表现为普通用户气泡文本。
+Team 消息与通知通过普通 `sm.send` 投递（走目标 session 的权限/压缩/排队逻辑），模型可见文本保留 `Team message from <from>:` / `Team notice: ...` 前缀；同时携带 neutral 来源元数据：`SessionManager.send` 的可选 `origin` → `AgentUserMessage.origin` → native `projectSdkInputToNative` 映射为 `MessageSourceMap` 的 `team-message` / `team-notice` source（含 `from`），以 v3-only source 持久化在 `user/message` 上（`eventRequiresV3`）。回放与磁盘历史把 source 投影/透传为用户帧 `origin`（`projectNeutralEventToLegacy`、`history-reader.normalize`；`SDKMessageOrigin` 扩展两类）。客户端把非 human `origin` 判为非人类消息：`MessageView` 渲染带发送者标签的 Team 来源卡片（展示时剥离重复前缀），`deriveDeliveryStatus`/queued 计数排除这类消息，rewind 入口也要求 human。旧日志没有 source 时仍按普通用户消息渲染。
 
 ## Alternatives considered
 
@@ -74,31 +76,31 @@ Team 消息与通知目前通过普通 `sm.send` 投递带发送者前缀的用�
   - 删除 root 会级联删除所有成员，且先删成员再删 root，部分失败时可能留下已删除成员与存活 root（fail-visible，不静默吞错）；
   - `/clear` 在 v1 禁止 Team 会话，因为 `/clear` 会分配新 session id，无法原地迁移成员绑定；
   - writeScopes 仅 advisory，v1 不做 worktree 隔离、文件锁、远程成员；成员共享 root cwd；
-  - 审批不在 lead：member 用自身 permission broker，Team 页显示 pending 数量供打开处理，审批路由到 lead 属后续增强；
+  - 成员仍用自身 permission broker；Team 页汇总成员 pending 请求，`permission` 请求可直接允许/拒绝，`question`/`plan-review` 打开成员会话作答；lead 模型只收到等待审批的 notice、不能审批；
   - 成员被侧栏隐藏后不在 nav strip 中，只能从 Team 页打开/返回；
   - 每个 teammate 是完整 provider session，最多 8 个（`TEAM_MAX_MEMBERS`）；任务 256、消息 500；
   - 完成 notice 与成员主动 `team_send_message` 可能重复通知 lead，v1 接受；
   - TeamStore 每 root 串行队列是进程内串行（未做跨进程文件锁）；共享 state root 的 web/desktop 双 host 同时编辑同一 Team 文件仍可能后写覆盖（与定期 JSON 文件风险同类），损坏会 fail-visible；
-  - Team 消息仍以带前缀的普通 user message 投递，transcript 尚未按来源类型区分；Team 页目前只读展示任务/消息，任务变更仍由模型工具完成；
+  - Team 消息仍以带前缀的普通 user message 投递（模型文本保留前缀，来源元数据只用于 transcript 区分）；Team 页支持用户以 lead 身份创建/编辑任务（带 CAS）和发送消息，与模型工具共用同一 TeamService 规则；
   - 开启 Team mode 需要 `TeamStore.ensure` 落盘成功，磁盘失败时 API 返回错误且不改变 session 绑定。
 
 ## Testing
 
 - `server/team-store.test.ts`：ensure/read 副本隔离、12 并发 mutation 串行、mutator 抛错不落盘、损坏文件 fail-visible 且不覆盖、schema/rootId 校验、delete、非法路径。
-- `server/team-service.test.ts`（28）：快照/订阅/退订、损坏 store 无副作用（拒绝发送/创建且不覆盖文件）、Team mode 关闭、spawn 校验/上限/失败回滚、listAgents、任务板建改查/CAS/owner-lead 授权/创建 owner 限制/依赖阻塞与环（含已完成任务在依赖重开后被阻塞）/tombstone/依赖删除保护/256 上限/list filter、消息投递与失败记录/500 上限、完成通知与跳过条件、成员删除释放任务、removeTeam。
-- `server/session-manager-team.test.ts`（13）：Team mode 开关与持久化重载、损坏 TeamStore 时禁止开启但仍可关闭且不覆盖损坏文件、普通 session no-op 与 member/Side Chat 拒绝、独立队友创建与初始任务投递、member enabled 投影、消息与完成通知、`/clear` 拒绝、fork 清空绑定、unload/resume 保留绑定、删除 member 释放任务、删除 root 级联并清理 TeamStore、REST/HTTP 错误映射。
+- `server/team-service.test.ts`（30）：快照/订阅/退订、损坏 store 无副作用（拒绝发送/创建且不覆盖文件）、Team mode 关闭、spawn 校验/上限/失败回滚、listAgents、任务板建改查/CAS/owner-lead 授权/创建 owner 限制/依赖阻塞与环（含已完成任务在依赖重开后被阻塞）/tombstone/依赖删除保护/256 上限/list filter、消息投递与失败记录/500 上限、完成通知与跳过条件、等待审批通知与跳过条件、成员删除释放任务、removeTeam。
+- `server/session-manager-team.test.ts`（15）：Team mode 开关与持久化重载、损坏 TeamStore 时禁止开启但仍可关闭且不覆盖损坏文件、普通 session no-op 与 member/Side Chat 拒绝、独立队友创建与初始任务投递、member enabled 投影、消息与完成通知、成员等待审批通知一次/并发第二个不重复、`/clear` 拒绝、fork 清空绑定、unload/resume 保留绑定、删除 member 释放任务、删除 root 级联并清理 TeamStore、Task/Message 写路由（member id 解析到 root、CAS stale、非法 body、disabled 409）、REST/HTTP 错误映射。
 - `server/frame-bridge.team.test.ts`：`team-subscribe` seed/update/去重/取消/关闭清理，缺 rootId 与 unavailable 错误。
 - `server/providers/native/tools/team.test.ts`：7 个工具 schema/参数转发/compact JSON/只读工具 `readOnlyHint`、`TeamToolError` 错误映射、输入校验、lead/member policy 文案不变量。
 - `server/providers/native/e2e-team.test.ts`（3）：SessionManager + NativeProvider 脚本流下 Team mode 开启后工具/policy 出现、`team_task_create` 真实落库并在下一轮模型请求可见、关闭后下一轮消失；member 只有非 spawn 工具与成员 policy；`nestedTools` 和 `subagentSystem` 无 Team 痕迹；session 工具白名单只含 Read 时 Team 工具仍挂载。
-- `src/side-panel/TeamPage.test.tsx`（7）：REST 初始种子与 toggle POST、成员 roster/状态/审批徽标与点击打开、member 视图返回 lead + WS 快照更新/投递失败、存储损坏时禁止开启但允许关闭、toggle 失败提示、较新 WS 快照不被慢 REST 种子覆盖且 failure 快照优先。
+- `src/side-panel/TeamPage.test.tsx`（13）：REST 初始种子与 toggle POST、成员 roster/状态/审批徽标与点击打开、member 视图返回 lead + WS 快照更新/投递失败、存储损坏时禁止开启但允许关闭、toggle 失败提示、较新 WS 快照不被慢 REST 种子覆盖且 failure 快照优先；新建任务、编辑并 complete（带 `expectedRevision`）、二次确认删除、发送消息、stale 错误提示 + 刷新、Team mode 关闭/存储损坏时保持只读。
+- `src/transport/web.test.ts`：`toApiError` 解析 TeamError 顶层 `code`。
+- `src/side-panel/TeamApprovalsCard.test.tsx`（5）：按 pending 计数拉取成员 pending、permission 内联 Allow/Deny、`global-permission-request` 实时 upsert 与 question 打开成员、pending 归零清理、失败提示与重新对账、加载失败时的错误提示。
+- `server/providers/native/session-log/format.test.ts` / `native-host-frame-adapter.test.ts` / `history-reader.test.ts` / `shared/user-frames.test.ts` / `src/session-store/normalize.test.ts` / `src/components/message-list/MessageView.team.test.tsx`：Team source 的 v3 持久化/legacy origin 投影、磁盘 normalize 透传、host origin 回读为 neutral source、非 human 判定与 queued 计数排除、Team 消息/通知卡片渲染。
 - `src/utils/session-sort.test.ts`：`mergeSidebarOrder` 隐藏 team member、保留 lead。
 - 既有 `SidePanel.test.tsx` 更新 `+` 菜单页面顺序；i18n 字典 parity + `verify:i18n-copy` + `verify:agent-notes` 通过；设计语言/radius/size 门禁除并行 WIP 的 `inline-style-literals`（`NewSessionDialog.tsx:924`）外通过。
 
 ## Deferred
 
-- neutral `team-message` / `team-notice` user-message 来源类型与 transcript 渲染区分；
-- 把 member 审批请求路由/汇总到 lead；
-- Team 页内的任务编辑/消息发送交互（当前只读观测，模型工具是写路径）；
 - worktree 隔离、writeScopes 强制执行、远程队友；
 - TeamStore 跨进程锁与双 host 同 Team 写入合并。
 

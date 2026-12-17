@@ -10,12 +10,30 @@ import {
   parseMonitorEventBatch,
   parseTaskNotificationInjection,
   parseUnroutableCompletion,
+  teamMessageOrigin,
 } from './user-frames'
 
 const msg = (text: string) =>
   ({ type: 'user', message: { content: [{ type: 'text', text }] } }) as Parameters<
     typeof parseTaskNotificationInjection
   >[0]
+
+describe('teamMessageOrigin', () => {
+  it('narrows team-message/team-notice origins and rejects everything else', () => {
+    expect(teamMessageOrigin({ type: 'user', origin: { kind: 'team-message', from: 'worker' } } as never))
+      .toEqual({ kind: 'team-message', from: 'worker' })
+    expect(teamMessageOrigin({ type: 'user', origin: { kind: 'team-notice', from: 'worker' } } as never))
+      .toEqual({ kind: 'team-notice', from: 'worker' })
+    expect(teamMessageOrigin({ type: 'user', origin: { kind: 'peer', from: 'worker' } } as never)).toBeNull()
+    expect(teamMessageOrigin({ type: 'user' } as never)).toBeNull()
+    expect(teamMessageOrigin({ type: 'assistant' } as never)).toBeNull()
+  })
+
+  it('treats team-origin user frames as non-human', () => {
+    expect(isHumanUserMessage({ type: 'user', origin: { kind: 'team-message', from: 'worker' } } as never)).toBe(false)
+    expect(isHumanUserMessage({ type: 'user', origin: { kind: 'team-notice', from: 'worker' } } as never)).toBe(false)
+  })
+})
 
 describe('parseTaskNotificationInjection', () => {
   it('parses the full XML shape', () => {

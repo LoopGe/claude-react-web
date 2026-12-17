@@ -1,6 +1,7 @@
 import type { QuestionSpec } from './question-spec.js'
 import type { SandboxEscalationRequest } from './sandbox-escalation.js'
 import type { PluginApprovalRequest } from './app-plugins/plugin-approval.js'
+import type { LocalizedText } from './app-plugins/localized-text.js'
 
 /** Normalized approval metadata carried by a plugin-originated question
  *  pending. The host renders this instead of the `questions` form. */
@@ -80,3 +81,25 @@ export type PermissionRequestBase<S> =
       toolUseID: string
       createdAt: number
     }
+
+/** Human-facing short label for a pending approval / question / plan review.
+ *  Shared by the server's lead notice and the client's approvals card so the
+ *  two never drift; `localizeText` resolves plugin-localized approval titles. */
+export function permissionRequestLabel<S>(
+  request: PermissionRequestBase<S>,
+  localizeText: (value: LocalizedText | undefined) => string | undefined,
+): string {
+  switch (request.kind) {
+    case 'permission':
+      return request.title ?? request.displayName ?? request.toolName
+    case 'question': {
+      const approvalTitle = localizeText(request.approval?.title)
+      if (approvalTitle !== undefined && approvalTitle.trim() !== '') return approvalTitle
+      return request.questions[0]?.header ?? request.questions[0]?.question ?? request.toolName
+    }
+    case 'plan-review': {
+      const first = request.plan.split('\n').find((line) => line.trim() !== '')
+      return first?.replace(/^#+\s*/, '').trim() || request.toolName
+    }
+  }
+}

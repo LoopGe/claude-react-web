@@ -54,6 +54,21 @@ describe('createWebTransport: request', () => {
       hint: 'Run the start command.',
     })
   })
+
+  it('carries a top-level code alongside a string error (TeamError)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 409,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: () => Promise.resolve({ error: 'team mode is not enabled', code: 'TEAM_DISABLED' }),
+      text: () => Promise.resolve(''),
+    }))
+    await expect(transport.request('/x')).rejects.toMatchObject({
+      message: 'team mode is not enabled',
+      status: 409,
+      code: 'TEAM_DISABLED',
+    })
+  })
 })
 
 describe('createWebTransport: connect', () => {

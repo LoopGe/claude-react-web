@@ -231,6 +231,8 @@ export const zh = {
   'msg.ariaSystemError': '系统错误',
   'msg.subagent': '子代理',
   'msg.toolResult': '工具结果',
+  'msg.teamMessageFrom': '来自 {from} 的团队消息',
+  'msg.teamNoticeFrom': '来自 {from} 的团队通知',
   'msg.showMore': '显示更多',
   'msg.showLess': '收起',
   'msg.informationalAria': '提示信息（{level}）',

@@ -206,6 +206,8 @@ function deriveDeliveryStatus(msg: SdkMessage): 'queued' | 'consumed' | 'injecti
   if (msg.parent_tool_use_id != null) return undefined
   if (userMessageHasToolResult(msg)) return undefined
   if (isTaskNotificationUserMessage(msg)) return undefined
+  const originKind = userMessageOriginKind(msg)
+  if (originKind !== undefined && originKind !== 'human') return undefined
   // Steered branch (spec §10): once requeued the message is an ordinary
   // queued prompt again — fall through to the queued/consumed derivation so
   // its chip follows the normal flow.

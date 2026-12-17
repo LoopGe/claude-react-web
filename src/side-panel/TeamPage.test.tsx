@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => {
   const api = {
     get: vi.fn(),
     post: vi.fn(),
+    patch: vi.fn(),
   }
   return { hub, api }
 })
@@ -51,6 +52,7 @@ beforeEach(() => {
   mocks.hub.subscribeTeam.mockClear()
   mocks.api.get.mockReset()
   mocks.api.post.mockReset()
+  mocks.api.patch.mockReset()
 })
 
 describe('TeamPage', () => {
@@ -251,5 +253,171 @@ describe('TeamPage', () => {
       })
     })
     expect(await screen.findByText('Team store error: team store has an invalid schema')).toBeTruthy()
+  })
+
+  it('creates a task from the Team page as the lead', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1 }
+    const createdTask = {
+      id: 'task-1', subject: 'Audit parser', description: '', status: 'pending' as const, owner: 'lead',
+      createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+    }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.post.mockResolvedValue({ task: createdTask, team: { ...initial, rev: 2, tasks: [createdTask] } })
+    render(<TeamPage session={lead} sessions={[lead]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'New task' }))
+    fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'Audit parser' } })
+    fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'lead' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create task' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/tasks',
+      expect.objectContaining({ subject: 'Audit parser', owner: 'lead' }),
+    ))
+    expect(await screen.findByText('Audit parser')).toBeTruthy()
+  })
+
+  it('edits a task and completes it with CAS revisions', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const task = {
+      id: 'task-1', subject: 'Old', description: '', status: 'pending' as const, createdBy: 'lead',
+      blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+    }
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1, tasks: [task] }
+    mocks.api.get.mockResolvedValue(initial)
+    render(<TeamPage session={lead} sessions={[lead]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'New' } })
+    mocks.api.patch.mockResolvedValueOnce({
+      task: { ...task, subject: 'New', revision: 2 },
+      team: { ...initial, rev: 2, tasks: [{ ...task, subject: 'New', revision: 2 }] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/tasks/task-1',
+      expect.objectContaining({ action: 'edit', subject: 'New', description: '', writeScopes: [], expectedRevision: 1 }),
+    ))
+    expect(await screen.findByText('New')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    mocks.api.patch.mockResolvedValueOnce({
+      task: { ...task, subject: 'New', status: 'completed', revision: 3 },
+      team: { ...initial, rev: 3, tasks: [{ ...task, subject: 'New', status: 'completed', revision: 3 }] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Complete' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenLastCalledWith(
+      '/sessions/lead-1/team/tasks/task-1',
+      { action: 'complete', expectedRevision: 2 },
+    ))
+    expect(await screen.findByText('task-1 · completed')).toBeTruthy()
+  })
+
+  it('requires a second click before deleting a task', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const task = {
+      id: 'task-1', subject: 'Doomed', description: '', status: 'pending' as const, createdBy: 'lead',
+      blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+    }
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1, tasks: [task] }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.patch.mockResolvedValue({
+      task: { ...task, deletedAt: 2 },
+      team: { ...initial, rev: 2, tasks: [] },
+    })
+    render(<TeamPage session={lead} sessions={[lead]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(mocks.api.patch).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/tasks/task-1',
+      { action: 'delete', expectedRevision: 1 },
+    ))
+  })
+
+  it('sends a message to a chosen target from the Team page', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1 }
+    const msg = {
+      seq: 1, kind: 'message' as const, from: 'lead', to: 'worker', text: 'Please start', createdAt: 1, delivered: true,
+    }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.post.mockResolvedValue({ message: msg, team: { ...initial, rev: 2, messages: [msg] } })
+    render(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.change(await screen.findByLabelText('Send to'), { target: { value: 'worker' } })
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Please start' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/messages',
+      { to: 'worker', text: 'Please start' },
+    ))
+    expect(await screen.findByText('Please start')).toBeTruthy()
+  })
+
+  it('shows a localized stale-revision error and refreshes the snapshot', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const task = {
+      id: 'task-1', subject: 'Race', description: '', status: 'pending' as const, createdBy: 'lead',
+      blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+    }
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1, tasks: [task] }
+    mocks.api.get.mockResolvedValue(initial)
+    render(<TeamPage session={lead} sessions={[lead]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    mocks.api.patch.mockRejectedValueOnce(Object.assign(new Error('stale'), { code: 'TEAM_TASK_STALE_REVISION', status: 409 }))
+    fireEvent.click(screen.getByRole('button', { name: 'Complete' }))
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      'This task changed elsewhere. Your change was not applied; the board was refreshed.',
+    )
+    expect(mocks.api.get.mock.calls.length).toBeGreaterThan(1)
+  })
+
+  it('keeps Team page writes read-only when Team mode is off or the store is corrupt', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: false },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: false })
+    const { unmount } = render(<TeamPage session={lead} sessions={[lead]} />)
+    expect(await screen.findByRole('button', { name: 'Enable Team mode' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'New task' })).toBeNull()
+    expect(screen.queryByLabelText('Message')).toBeNull()
+    unmount()
+
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, failure: 'team store has an invalid schema' })
+    render(<TeamPage session={lead} sessions={[lead]} />)
+    expect(await screen.findByText('Team store error: team store has an invalid schema')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'New task' })).toBeNull()
   })
 })

@@ -625,6 +625,29 @@ describe('session log format v3 (neutral)', () => {
     expect(eventRequiresV3(plainUser)).toBe(false)
   })
 
+  it('projects Agent Team user sources to legacy origin and requires v3', () => {
+    const teamMessage: NativeSessionEvent = {
+      type: 'user/message', seq: 1, time: 0, parentToolUseId: null,
+      data: {
+        role: 'user', id: 'u-team' as never,
+        content: [{ type: 'text', text: 'Team message from worker:\nhi' }],
+        source: { kind: 'team-message', from: 'worker' },
+      },
+    }
+    expect(eventRequiresV3(teamMessage)).toBe(true)
+    expect(projectNeutralEventToLegacy(teamMessage, 's1')).toMatchObject({
+      type: 'user', uuid: 'u-team', origin: { kind: 'team-message', from: 'worker' },
+    })
+    const notice = {
+      ...teamMessage,
+      data: { ...teamMessage.data, source: { kind: 'team-notice', from: 'worker' } },
+    } as NativeSessionEvent
+    expect(eventRequiresV3(notice)).toBe(true)
+    expect(projectNeutralEventToLegacy(notice, 's1')).toMatchObject({
+      type: 'user', origin: { kind: 'team-notice', from: 'worker' },
+    })
+  })
+
   it('projects a neutral assistant event to the legacy assistant shape', () => {
     const legacy = projectNeutralEventToLegacy(neutralEvents[1], 's1')
     expect(legacy).toMatchObject({

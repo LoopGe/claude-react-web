@@ -359,6 +359,7 @@ export function renderTeamPolicy(ctx: TeamToolContext): string {
     '- Shared task board: use `team_task_create`, `team_task_list`, `team_task_get`, and `team_task_update`. Claim before working; respect `blockedBy` dependencies; pass `expectedRevision` on updates to avoid overwriting concurrent changes; only the lead can reassign owners; tasks marked `deleted` are tombstones.',
     '- `team_list_agents` shows each teammate\'s live status (idle, working, dormant, terminated, pending permissions). `team_send_message` delivers a user message to "lead" or a teammate: busy targets queue it unless `steer` is requested, idle targets start a turn, and the lead receives a completion notice when a teammate\'s turn settles — do not poll.',
     '- Task changes do not wake anyone; send an explicit `team_send_message` when a teammate needs to act.',
+    '- Approvals: a teammate\'s tool-permission, question and plan-review requests are answered by the user from the Team page. You cannot approve or deny them. When a teammate starts waiting for approval, the lead receives a Team notice — do not poll, approve, or retry on its behalf.',
     '- Nested `Agent`/`Task` runs have no Team tools and no Team policy. Do not try to delegate `team_*` operations to a nested subagent.',
   ].join('\n')
 }

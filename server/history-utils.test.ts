@@ -113,6 +113,13 @@ describe('countQueuedUserTurns', () => {
     expect(countQueuedUserTurns([taskNotifUser(100)])).toBe(0)
   })
 
+  it('does NOT count Agent Team message/notice frames as queued human input', () => {
+    expect(countQueuedUserTurns([
+      { ...topUser(100), origin: { kind: 'team-message', from: 'worker' } } as unknown as SDKMessage,
+      { ...topUser(100), origin: { kind: 'team-notice', from: 'worker' } } as unknown as SDKMessage,
+    ])).toBe(0)
+  })
+
   it('does NOT count an acknowledged compact summary as queued input', () => {
     expect(countQueuedUserTurns([{ ...topUser(100), isCompactSummary: true } as unknown as SDKMessage])).toBe(0)
   })

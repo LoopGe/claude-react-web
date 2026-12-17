@@ -163,6 +163,7 @@ export type TeamErrorCode =
   | 'TEAM_TASK_INVALID'
   | 'TEAM_TASK_LIMIT'
   | 'TEAM_MESSAGE_EMPTY'
+  | 'TEAM_MESSAGE_INVALID'
   | 'TEAM_MESSAGE_TOO_LONG'
   | 'TEAM_STORE_CORRUPT'
 
@@ -179,4 +180,35 @@ export function formatTeamNoticeText(memberName: string, summary?: string): stri
     ? `${trimmed.slice(0, TEAM_NOTICE_SUMMARY_MAX - 3).trimEnd()}...`
     : trimmed
   return `Team notice: teammate "${memberName}" finished a turn.\n${clipped}`
+}
+
+/** Model-facing notice injected into the lead when a teammate begins waiting
+ *  for a human approval (tool permission / question / plan review / plugin
+ *  approval). The lead cannot approve — only the user answers on the Team page. */
+export function formatTeamApprovalNoticeText(memberName: string, requestLabel: string): string {
+  const raw = requestLabel.trim() || 'a pending request'
+  const label = raw.length > 120 ? `${raw.slice(0, 117)}...` : raw
+  return `Team notice: teammate "${memberName}" is waiting for the user to approve: ${label}. The teammate stays blocked until the user responds from the Team page; you cannot approve it.`
+}
+
+/** Machine-readable origin of a team-delivered user turn, carried on the
+ *  transcript frame (`origin`) and persisted as the native user/message
+ *  source. The model-facing text keeps its sender prefix; this is provenance. */
+export interface TeamMessageOrigin {
+  kind: 'team-message' | 'team-notice'
+  from: string
+}
+
+/** Split the model-facing `Team message from <from>:` prefix off for display.
+ *  Returns the original text with an empty prefix when it does not match. */
+export function splitTeamMessagePrefix(from: string, text: string): { prefix: string; body: string } {
+  const prefix = `Team message from ${from}:\n`
+  return text.startsWith(prefix) ? { prefix, body: text.slice(prefix.length) } : { prefix: '', body: text }
+}
+
+/** Split the leading `Team notice: ` label off for display (the transcript
+ *  card header already names the notice). */
+export function splitTeamNoticePrefix(text: string): { prefix: string; body: string } {
+  const prefix = 'Team notice: '
+  return text.startsWith(prefix) ? { prefix, body: text.slice(prefix.length) } : { prefix: '', body: text }
 }

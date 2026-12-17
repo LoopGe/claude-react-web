@@ -39,8 +39,61 @@ import { createOutgoingMentions } from '../outgoing-message.js'
 import { fetchMentionCandidates, type PluginMentionHost } from '../plugin-mentions.js'
 import type { PresetResolver } from '../preset-resolver.js'
 import type { PresetStore } from '../preset-store.js'
+import {
+  TEAM_TASK_UPDATE_ACTIONS,
+  type TeamTaskCreateInput,
+  type TeamTaskUpdateAction,
+  type TeamTaskUpdateInput,
+} from '../../shared/team.js'
 
 const log = createLogger('http')
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string')
+}
+
+function parseTeamTaskCreateBody(body: Record<string, unknown>): TeamTaskCreateInput | string {
+  if (typeof body.subject !== 'string') return 'subject must be a string'
+  if (body.description !== undefined && typeof body.description !== 'string') return 'description must be a string'
+  if (body.owner !== undefined && typeof body.owner !== 'string') return 'owner must be a string'
+  if (body.blockedBy !== undefined && !isStringArray(body.blockedBy)) return 'blockedBy must be an array of strings'
+  if (body.writeScopes !== undefined && !isStringArray(body.writeScopes)) return 'writeScopes must be an array of strings'
+  return {
+    subject: body.subject,
+    ...(body.description !== undefined ? { description: body.description as string } : {}),
+    ...(body.owner !== undefined ? { owner: body.owner as string } : {}),
+    ...(body.blockedBy !== undefined ? { blockedBy: body.blockedBy as string[] } : {}),
+    ...(body.writeScopes !== undefined ? { writeScopes: body.writeScopes as string[] } : {}),
+  }
+}
+
+function parseTeamTaskUpdateBody(taskId: string, body: Record<string, unknown>): TeamTaskUpdateInput | string {
+  if (typeof body.action !== 'string') return 'action must be a string'
+  if (!(TEAM_TASK_UPDATE_ACTIONS as readonly string[]).includes(body.action)) {
+    return `action must be one of ${TEAM_TASK_UPDATE_ACTIONS.join(', ')}`
+  }
+  if (body.expectedRevision !== undefined
+    && (typeof body.expectedRevision !== 'number' || !Number.isFinite(body.expectedRevision))) {
+    return 'expectedRevision must be a number'
+  }
+  if (body.subject !== undefined && typeof body.subject !== 'string') return 'subject must be a string'
+  if (body.description !== undefined && typeof body.description !== 'string') return 'description must be a string'
+  if (body.writeScopes !== undefined && !isStringArray(body.writeScopes)) return 'writeScopes must be an array of strings'
+  if (body.blockedBy !== undefined && !isStringArray(body.blockedBy)) return 'blockedBy must be an array of strings'
+  if (body.owner !== undefined && body.owner !== null && typeof body.owner !== 'string') {
+    return 'owner must be a string or null'
+  }
+  return {
+    taskId,
+    action: body.action as TeamTaskUpdateAction,
+    ...(body.expectedRevision !== undefined ? { expectedRevision: body.expectedRevision as number } : {}),
+    ...(body.subject !== undefined ? { subject: body.subject as string } : {}),
+    ...(body.description !== undefined ? { description: body.description as string } : {}),
+    ...(body.writeScopes !== undefined ? { writeScopes: body.writeScopes as string[] } : {}),
+    ...(body.blockedBy !== undefined ? { blockedBy: body.blockedBy as string[] } : {}),
+    ...(body.owner !== undefined ? { owner: body.owner as string | null } : {}),
+  }
+}
 
 /** Create-body shape with the two app-level preset fields. `Options` must stay
  *  untouched (vendored SDK shapes); `preset`/`presetRevision` are stripped from
@@ -1542,6 +1595,41 @@ export function buildSessionRouter(
     }
     const session = await sm.setTeamMode(id, body.enabled)
     return c.json({ session, team: await sm.getTeamSnapshot(id) })
+  })
+
+  // Agent Team user writes. The user acts as the team lead, so `:id` may be
+  // the lead or any member (resolved to the root). TeamService owns limits,
+  // CAS revisions, dependencies and ownership rules; malformed bodies are 400.
+  app.post('/sessions/:id/team/tasks', async (c) => {
+    const id = c.req.param('id')
+    const body = await safeJson<Record<string, unknown>>(c.req)
+    const input = parseTeamTaskCreateBody(body)
+    if (typeof input === 'string') return c.json({ error: input, code: 'TEAM_TASK_INVALID' }, 400)
+    const task = await sm.createTeamTaskAsUser(id, input)
+    return c.json({ task, team: await sm.getTeamSnapshot(id) })
+  })
+
+  app.patch('/sessions/:id/team/tasks/:taskId', async (c) => {
+    const id = c.req.param('id')
+    const taskId = c.req.param('taskId')
+    const body = await safeJson<Record<string, unknown>>(c.req)
+    const input = parseTeamTaskUpdateBody(taskId, body)
+    if (typeof input === 'string') return c.json({ error: input, code: 'TEAM_TASK_INVALID' }, 400)
+    const task = await sm.updateTeamTaskAsUser(id, input)
+    return c.json({ task, team: await sm.getTeamSnapshot(id) })
+  })
+
+  app.post('/sessions/:id/team/messages', async (c) => {
+    const id = c.req.param('id')
+    const body = await safeJson<Record<string, unknown>>(c.req)
+    if (typeof body.to !== 'string' || body.to.trim() === '') {
+      return c.json({ error: 'to must be a non-empty string', code: 'TEAM_MESSAGE_INVALID' }, 400)
+    }
+    if (typeof body.text !== 'string') {
+      return c.json({ error: 'text must be a string', code: 'TEAM_MESSAGE_INVALID' }, 400)
+    }
+    const message = await sm.sendTeamMessageAsUser(id, { to: body.to, text: body.text })
+    return c.json({ message, team: await sm.getTeamSnapshot(id) })
   })
 
   // Structured diff from a snapshot anchor to the current capture.

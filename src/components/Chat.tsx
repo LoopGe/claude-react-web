@@ -1426,7 +1426,7 @@ export const Chat = memo(function Chat({
   const isRewindableUserMessage = useCallback((uuid: string | undefined) => {
     if (!uuid) return false
     const item = items.find((i) => i.id === uuid)
-    return !!item && item.msg.type === 'user' && item.msg.parent_tool_use_id == null
+    return !!item && item.msg.type === 'user' && item.msg.parent_tool_use_id == null && isHumanUserMessage(item.msg)
   }, [items])
 
   /** True when `uuid` is a rewindable user message AND the snapshot

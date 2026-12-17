@@ -161,6 +161,8 @@ describe('renderTeamPolicy', () => {
       expect(text).toContain('team_send_message')
       expect(text).toContain('team_task_update')
       expect(text).toContain('expectedRevision')
+      expect(text).toContain('answered by the user')
+      expect(text).toContain('cannot approve')
     }
   })
 })

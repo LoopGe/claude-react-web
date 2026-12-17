@@ -546,6 +546,19 @@ describe('ordered reconcile history snapshot (spec §4/§5.3/§7.1)', () => {
     expect(out.error).toBe('boom')
   })
 
+  it('normalize carries a complete Agent Team origin and drops malformed ones', () => {
+    const line = {
+      type: 'user', uuid: 'u-team', parent_tool_use_id: null,
+      message: { role: 'user', content: 'Team message from worker:\nhi' },
+      origin: { kind: 'team-message', from: 'worker' },
+    }
+    expect(normalize(line as never, SID, false)).toMatchObject({
+      type: 'user', uuid: 'u-team', origin: { kind: 'team-message', from: 'worker' },
+    })
+    const bad = { ...line, origin: { kind: 'team-message' } }
+    expect((normalize(bad as never, SID, false) as { origin?: unknown }).origin).toBeUndefined()
+  })
+
   it('normalize carries result-frame top-level outcome fields and usage', () => {
     const out = normalize({
       type: 'result', subtype: 'error_during_execution', uuid: 'r1', session_id: SID,

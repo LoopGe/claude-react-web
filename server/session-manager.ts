@@ -128,6 +128,8 @@ import { ContributionRegistry } from './session-contributions/registry.js'
 import type { ClientDebugAnswer, ClientDebugOp } from '../shared/client-debug.js'
 import type { WsClientDebugRequest } from '../shared/ws-protocol.js'
 import { HttpError, controlHttpError, type ControlWrapOpts } from './errors.js'
+import { resolveHostText } from '../shared/app-plugins/localized-text.js'
+import { permissionRequestLabel } from '../shared/permission-request.js'
 import { filterClientEnv } from './session-env.js'
 import { resolveModelCapabilities, sameCapabilities } from '../shared/model-capability.js'
 import { profileProtocol, type ProviderProfile } from '../shared/profile.js'
@@ -168,6 +170,7 @@ import {
   type TeamAgent,
   type TeamMemberSpawnInput,
   type TeamMessage,
+  type TeamMessageOrigin,
   type TeamSnapshot,
   type TeamTask,
   type TeamTaskCreateInput,
@@ -4087,7 +4090,7 @@ export class SessionManager {
    *  it rides the message as a host annotation, so the provider that consumes
    *  this exact prompt injects the bodies instead of spending `Skill` tool
    *  rounds. */
-  async send(id: string, text: string, clientOperationId?: string, skillMentions?: SkillMentionBatch): Promise<SentUserMessage> {
+  async send(id: string, text: string, clientOperationId?: string, skillMentions?: SkillMentionBatch, origin?: TeamMessageOrigin): Promise<SentUserMessage> {
     const s = this.requireSendable(id)
     this.assertTranscriptMutable(id)
     this.assertRebuildAdmission(id)
@@ -4116,6 +4119,7 @@ export class SessionManager {
           uuid: randomUUID(),
           session_id: s.id,
           ...(skillMentions === undefined || skillMentions.names.length === 0 ? {} : { skillMentions }),
+          ...(origin !== undefined ? { origin } : {}),
         }
         log.debug(
           `[session ${id}] send PRE-PUSH — ${text.length} chars, uuid=${userMsg.uuid}, ` +
@@ -9045,6 +9049,14 @@ export class SessionManager {
    *  sessions. Shared by tool permissions, questions, and plugin approvals. */
   private notifyGlobalPermissionRequest(s: Session, snapshot: PermissionRequestSnapshot): void {
     this.broadcastGlobal({ kind: 'permission_request', sessionId: s.id, request: snapshot })
+    // A teammate's first pending request of a wait burst notifies the lead once
+    // (pending is already populated when this fires; later concurrent requests
+    // see size > 1 and stay quiet). The user answers on the Team page — the
+    // lead model only receives a notice.
+    if (s.teamRootId && s.teamRootId !== s.id && s.pending.size === 1) {
+      void this.teamService.onMemberWaitingApproval(s.id, permissionRequestLabel(snapshot, resolveHostText))
+        .catch((err) => log.warn(`[session ${s.id}] team approval notice failed:`, err))
+    }
   }
 
   /** Pending count changed (enqueue / timeout / abort). Rebroadcast the
@@ -9350,7 +9362,7 @@ export class SessionManager {
     if (!live || live.terminated) return { ok: false, error: 'target session is unavailable' }
     const busyBefore = this.phaseOf(live) === 'working'
     try {
-      const sent = await this.send(id, input.text)
+      const sent = await this.send(id, input.text, undefined, undefined, input.origin)
       if (input.steer === true && busyBefore && sent.uuid) {
         try {
           await this.steerQueuedMessage(id, sent.uuid)
@@ -9470,6 +9482,25 @@ export class SessionManager {
 
   async teamUpdateTask(callerId: string, input: TeamTaskUpdateInput): Promise<TeamTask> {
     return this.teamService.updateTask(callerId, input)
+  }
+
+  /** REST user-write helpers: the user acts as the team lead, so the session
+   *  id resolves to its team root (member → lead; plain → itself) and the
+   *  write goes through TeamService under the lead's authority. */
+  private teamRootOfSession(id: string): string {
+    return this.get(id).team?.rootId ?? id
+  }
+
+  async createTeamTaskAsUser(id: string, input: TeamTaskCreateInput): Promise<TeamTask> {
+    return this.teamService.createTask(this.teamRootOfSession(id), input)
+  }
+
+  async updateTeamTaskAsUser(id: string, input: TeamTaskUpdateInput): Promise<TeamTask> {
+    return this.teamService.updateTask(this.teamRootOfSession(id), input)
+  }
+
+  async sendTeamMessageAsUser(id: string, input: { to: string; text: string }): Promise<TeamMessage> {
+    return this.teamService.sendMessage(this.teamRootOfSession(id), input)
   }
 
   subscribeMessageStatus(id: string): {

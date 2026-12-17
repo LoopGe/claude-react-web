@@ -70,6 +70,7 @@ import type { FileAttachmentRef } from '../../shared/attachments.js'
 import type { HookRunStatus } from '../../shared/hooks.js'
 import { isImageRefBlock, type ImageAttachmentRef, type LegacyImageBlock } from '../../shared/image-attachment.js'
 import { freezeMessage, type RequestMessage, type ToolResultMessage, type UserMessage } from './native/vocabulary/message.js'
+import type { MessageSource } from './native/vocabulary/source.js'
 import { brandString } from './native/vocabulary/brand.js'
 import { parseToolInput, type ContentBlock, type TokenUsage } from './native/vocabulary/types.js'
 import type { NativeLiveFrame } from './native/vocabulary/stream.js'
@@ -250,9 +251,13 @@ function projectUserInjection(message: UserMessage, env: NativeFrameEnvelope): A
     }
     return { type: 'text', text: block.text }
   })
+  const origin = message.source.kind === 'team-message' || message.source.kind === 'team-notice'
+    ? { kind: message.source.kind, from: message.source.from }
+    : undefined
   return {
     ...frameEnvelope(env, 'user'),
     message: { role: 'user', content },
+    ...(origin !== undefined ? { origin } : {}),
   } as unknown as AgentMessage
 }
 
@@ -703,11 +708,15 @@ export function projectSdkInputToNative(message: AgentUserMessage): RequestMessa
   const blocks: ContentBlock[] = typeof content === 'string'
     ? [{ type: 'text', text: content }]
     : content.map(neutralInputBlock)
+  const hostOrigin = (message as { origin?: { kind?: unknown; from?: unknown } }).origin
+  const source: MessageSource = hostOrigin && (hostOrigin.kind === 'team-message' || hostOrigin.kind === 'team-notice') && typeof hostOrigin.from === 'string'
+    ? { kind: hostOrigin.kind, from: hostOrigin.from }
+    : { kind: 'user' }
   return freezeMessage({
     role: 'user',
     id: brandString<'MessageId'>(hostUuid),
     content: blocks,
-    source: { kind: 'user' },
+    source,
   })
 }
 

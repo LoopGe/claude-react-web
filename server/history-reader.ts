@@ -487,6 +487,15 @@ function pickTopLevel(o: RawLine, fields: string[]): Record<string, unknown> {
   return out
 }
 
+/** Carry the Agent Team provenance object through disk normalization. Other
+ *  origin shapes are dropped as before; only a complete team origin survives. */
+function pickTeamOrigin(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const r = raw as Record<string, unknown>
+  if ((r.kind !== 'team-message' && r.kind !== 'team-notice') || typeof r.from !== 'string') return undefined
+  return { kind: r.kind, from: r.from }
+}
+
 /** Pick the numeric usage buckets off a `result` frame's `usage` object.
  *  Returns undefined when nothing recognizable is present. */
 function pickResultUsage(usage: unknown): Record<string, number> | undefined {
@@ -610,6 +619,7 @@ export function normalize(o: RawLine, sessionId: string, trim: boolean): unknown
   const ts = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) : NaN
   const hasTs = Number.isFinite(ts)
   const resultUsage = o.type === 'result' ? pickResultUsage(o.usage) : undefined
+  const teamOrigin = o.type === 'user' ? pickTeamOrigin((o as Record<string, unknown>).origin) : undefined
   const out = {
     type: o.type,
     ...(typeof o.subtype === 'string' ? { subtype: o.subtype } : {}),
@@ -619,6 +629,7 @@ export function normalize(o: RawLine, sessionId: string, trim: boolean): unknown
     // (handle text + adjacent base64 → ref block); other frames pass through.
     message: o.type === 'user' ? recoverUserMessageImages(o.message) : o.message,
     ...(o.isCompactSummary === true ? { isCompactSummary: true } : {}),
+    ...(teamOrigin !== undefined ? { origin: teamOrigin } : {}),
     parent_tool_use_id: parent,
     // Explicit provenance for the client replay reducer. A resumed session's
     // history ring can contain a disk-restored prefix followed by live messages;

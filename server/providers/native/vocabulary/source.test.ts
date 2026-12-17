@@ -24,9 +24,9 @@ import {
 // the production MessageSource that exhaustive consumers switch over.
 
 /** Exhaustive switch over MessageSource with NO default: compiles only when
- *  the union is exactly the six core kinds and each case narrows to its own
- *  shape. A merged producer kind leaking into this production program would
- *  leave the endpoint reachable (TS2366) — a permanent leak detector. */
+ *  every kind in the map is handled and each case narrows to its own shape.
+ *  A merged producer kind leaking into this production program would leave
+ *  the endpoint reachable (TS2366) — a permanent leak detector. */
 function sourceDetail(source: MessageSource): string {
   switch (source.kind) {
     case 'user': return 'user'
@@ -36,6 +36,8 @@ function sourceDetail(source: MessageSource): string {
     case 'agent-instructions': return `instructions:${source.changes.length}`
     case 'skill-catalog': return `skill-catalog:${source.entries.length}`
     case 'connector-context': return `connector-context:${source.sections.length}`
+    case 'team-message': return `team-message:${source.from}`
+    case 'team-notice': return `team-notice:${source.from}`
   }
 }
 
@@ -54,7 +56,7 @@ function contextFormedDetail(formed: ContextFormed): string {
 }
 
 describe('MessageSource', () => {
-  it('discriminates the seven core kinds by kind', () => {
+  it('discriminates every source kind by kind', () => {
     const sources: MessageSource[] = [
       { kind: 'user' },
       { kind: 'model', provider: 'anthropic', model: 'claude-test' },
@@ -63,9 +65,12 @@ describe('MessageSource', () => {
       { kind: 'agent-instructions', form: 'instructions', changes: [] },
       { kind: 'skill-catalog', form: 'catalog', entries: [{ name: 'demo', description: 'Demo' }] },
       { kind: 'connector-context', form: 'snapshot', sections: [{ name: 'mcp:demo', text: 'guidance' }] },
+      { kind: 'team-message', from: 'worker' },
+      { kind: 'team-notice', from: 'worker' },
     ]
     expect(sources.map(sourceDetail)).toEqual([
       'user', 'anthropic/claude-test', 'toolu_01', 'system-prompt', 'instructions:0', 'skill-catalog:1', 'connector-context:1',
+      'team-message:worker', 'team-notice:worker',
     ])
   })
 
@@ -77,6 +82,10 @@ describe('MessageSource', () => {
     expectTypeOf<MessageSourceMap['agent-instructions']>().toEqualTypeOf<AgentInstructionsMessageSource>()
     expectTypeOf<MessageSourceMap['skill-catalog']>().toEqualTypeOf<SkillCatalogSource>()
     expectTypeOf<MessageSourceMap['connector-context']>().toEqualTypeOf<ConnectorContextSource>()
+    expectTypeOf<MessageSourceMap['team-message']>().toEqualTypeOf<{ kind: 'team-message'; from: string }>()
+    expectTypeOf<MessageSourceMap['team-notice']>().toEqualTypeOf<{ kind: 'team-notice'; from: string }>()
+    expectTypeOf<{ kind: 'team-message'; from: string }>().toMatchTypeOf<MessageSource>()
+    expectTypeOf<{ kind: 'team-notice'; from: string }>().toMatchTypeOf<MessageSource>()
     expectTypeOf<{ kind: 'user' }>().toMatchTypeOf<MessageSource>()
     expectTypeOf<ModelMessageSource>().toMatchTypeOf<MessageSource>()
     expectTypeOf<ToolMessageSource>().toMatchTypeOf<MessageSource>()

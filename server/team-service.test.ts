@@ -17,6 +17,7 @@ import {
   TEAM_MAX_MEMBERS,
   TEAM_MAX_MESSAGES,
   TEAM_MAX_TASKS,
+  formatTeamApprovalNoticeText,
   formatTeamMessageText,
   formatTeamNoticeText,
   type TeamErrorCode,
@@ -204,7 +205,7 @@ describe('TeamService', () => {
       expect(res.name).toBe('worker3')
       expect(host.created).toEqual([{ rootId: ROOT, name: 'worker3', sessionId: res.sessionId }])
       expect(host.deliveries).toEqual([
-        { sessionId: res.sessionId, text: formatTeamMessageText('lead', 'Do the thing') },
+        { sessionId: res.sessionId, text: formatTeamMessageText('lead', 'Do the thing'), origin: { kind: 'team-message', from: 'lead' } },
       ])
       const snapshot = await service.snapshotForSession(LEAD)
       expect(snapshot.messages[0]).toMatchObject({
@@ -419,14 +420,14 @@ describe('TeamService', () => {
     it('delivers a prefixed message and records it in the team log', async () => {
       const msg = await service.sendMessage(WORKER, { to: 'lead', text: 'status update' })
       expect(host.deliveries).toEqual([
-        { sessionId: LEAD, text: formatTeamMessageText('worker', 'status update') },
+        { sessionId: LEAD, text: formatTeamMessageText('worker', 'status update'), origin: { kind: 'team-message', from: 'worker' } },
       ])
       expect(msg).toMatchObject({
         kind: 'message', from: 'worker', to: 'lead', text: 'status update', delivered: true,
       })
       const second = await service.sendMessage(LEAD, { to: 'worker', text: 'go', steer: true })
       expect(host.deliveries[1]).toEqual({
-        sessionId: WORKER, text: formatTeamMessageText('lead', 'go'), steer: true,
+        sessionId: WORKER, text: formatTeamMessageText('lead', 'go'), steer: true, origin: { kind: 'team-message', from: 'lead' },
       })
       expect(second.to).toBe('worker')
     })
@@ -469,11 +470,33 @@ describe('TeamService', () => {
       expect(host.deliveries).toEqual([{
         sessionId: LEAD,
         text: formatTeamNoticeText('worker', 'Finished the audit'),
+        origin: { kind: 'team-notice', from: 'worker' },
       }])
       const snapshot = await service.snapshotForSession(LEAD)
       expect(snapshot.messages.at(-1)).toMatchObject({
         kind: 'notice', from: 'worker', to: 'lead', delivered: true,
       })
+    })
+
+    it('notifies the lead when a member is waiting for approval', async () => {
+      await service.onMemberWaitingApproval(WORKER, 'Install helper')
+      expect(host.deliveries).toEqual([{
+        sessionId: LEAD,
+        text: formatTeamApprovalNoticeText('worker', 'Install helper'),
+        origin: { kind: 'team-notice', from: 'worker' },
+      }])
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.messages.at(-1)).toMatchObject({
+        kind: 'notice', from: 'worker', to: 'lead', delivered: true,
+      })
+    })
+
+    it('skips approval notices for leads and disabled teams', async () => {
+      await service.onMemberWaitingApproval(LEAD, 'x')
+      expect(host.deliveries).toHaveLength(0)
+      host.sessions.get(LEAD)!.teamMode = false
+      await service.onMemberWaitingApproval(WORKER, 'x')
+      expect(host.deliveries).toHaveLength(0)
     })
 
     it('skips notices for leads, working members, disabled teams and terminated roots', async () => {

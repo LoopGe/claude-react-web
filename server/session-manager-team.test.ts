@@ -191,6 +191,9 @@ describe('SessionManager Agent Team lifecycle', () => {
     // Initial task is delivered to the member as a prefixed user message and
     // recorded in the team log.
     expect(historyText(sm, sessionId)).toContain('Team message from lead:\\nAudit the repo')
+    expect((sm.getHistory(sessionId) ?? []).find(
+      (m) => (m as { origin?: { kind?: string } }).origin?.kind === 'team-message',
+    )).toMatchObject({ origin: { kind: 'team-message', from: 'lead' } })
     const snapshot = await sm.getTeamSnapshot(lead.id)
     expect(snapshot.messages.at(-1)).toMatchObject({
       kind: 'message', from: 'lead', to: 'worker', text: 'Audit the repo', delivered: true,
@@ -223,6 +226,9 @@ describe('SessionManager Agent Team lifecycle', () => {
 
     await sm.teamSendMessage(memberId, { to: 'lead', text: 'progress report' })
     expect(historyText(sm, lead.id)).toContain('Team message from worker:\\nprogress report')
+    expect((sm.getHistory(lead.id) ?? []).find(
+      (m) => (m as { origin?: { kind?: string } }).origin?.kind === 'team-message',
+    )).toMatchObject({ origin: { kind: 'team-message', from: 'worker' } })
 
     // Settle the member's turn with a successful, non-empty result.
     mockHandles[1].emit({
@@ -242,6 +248,29 @@ describe('SessionManager Agent Team lifecycle', () => {
       usage: { input_tokens: 1, iterations: [] }, modelUsage: {},
     })
     expect(await waitFor(() => historyText(sm, lead.id).includes('Team notice: teammate \\"worker\\" finished a turn.'))).toBe(true)
+    expect((sm.getHistory(lead.id) ?? []).find(
+      (m) => (m as { origin?: { kind?: string } }).origin?.kind === 'team-notice',
+    )).toMatchObject({ origin: { kind: 'team-notice', from: 'worker' } })
+  })
+
+  it('notifies the lead once when a teammate waits for approval and stays quiet for a second request', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+
+    const first = sm.requestPluginApproval(memberId, { title: 'Install helper' }, { pluginId: 'test-plugin' })
+    const second = sm.requestPluginApproval(memberId, { title: 'Install second' }, { pluginId: 'test-plugin' })
+    expect(await waitFor(() => historyText(sm, lead.id).includes(
+      'Team notice: teammate \\"worker\\" is waiting for the user to approve: Install helper.',
+    ))).toBe(true)
+    const noticeText = (sm.getHistory(lead.id) ?? []).find(
+      (m) => (m as { origin?: { kind?: string } }).origin?.kind === 'team-notice',
+    ) as { origin?: unknown } | undefined
+    expect(noticeText?.origin).toEqual({ kind: 'team-notice', from: 'worker' })
+    const snapshot = await sm.getTeamSnapshot(lead.id)
+    expect(snapshot.messages.filter((m) => m.kind === 'notice')).toHaveLength(1)
+    void first.catch(() => {})
+    void second.catch(() => {})
   })
 
   it('forbids /clear on team sessions', async () => {
@@ -346,6 +375,90 @@ describe('SessionManager Agent Team lifecycle', () => {
 
     const after = await app.request(`/sessions/${lead.id}/team`)
     expect(await after.json()).toMatchObject({ rootId: lead.id, enabled: true })
+  })
+
+  it('exposes Team task and message write routes acting as the lead', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+
+    const created = await app.request(`/sessions/${lead.id}/team/tasks`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        subject: 'Audit parser', description: 'Read the parser', owner: 'worker', writeScopes: ['src/a.ts'],
+      }),
+    })
+    expect(created.status).toBe(200)
+    const createdBody = await created.json() as {
+      task: { id: string; owner?: string; createdBy: string; writeScopes: string[] }
+      team: { rootId: string; tasks: unknown[] }
+    }
+    expect(createdBody.task).toMatchObject({
+      id: 'task-1', owner: 'worker', createdBy: 'lead', writeScopes: ['src/a.ts'],
+    })
+    expect(createdBody.team.rootId).toBe(lead.id)
+    expect(createdBody.team.tasks).toHaveLength(1)
+
+    const completed = await app.request(`/sessions/${memberId}/team/tasks/task-1`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'complete', expectedRevision: 1 }),
+    })
+    expect(completed.status).toBe(200)
+    expect((await completed.json() as { task: { status: string; revision: number } }).task).toMatchObject({
+      status: 'completed', revision: 2,
+    })
+
+    const stale = await app.request(`/sessions/${lead.id}/team/tasks/task-1`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'reopen', expectedRevision: 1 }),
+    })
+    expect(stale.status).toBe(409)
+    expect(await stale.json()).toMatchObject({ code: 'TEAM_TASK_STALE_REVISION' })
+
+    const reopened = await app.request(`/sessions/${lead.id}/team/tasks/task-1`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'reopen', expectedRevision: 2 }),
+    })
+    expect(reopened.status).toBe(200)
+    expect((await reopened.json() as { task: { status: string } }).task.status).toBe('pending')
+
+    const sent = await app.request(`/sessions/${lead.id}/team/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ to: 'worker', text: 'Please start' }),
+    })
+    expect(sent.status).toBe(200)
+    const sentBody = await sent.json() as {
+      message: { from: string; to: string; text: string }
+      team: { messages: unknown[] }
+    }
+    expect(sentBody.message).toMatchObject({ from: 'lead', to: 'worker', text: 'Please start' })
+    expect(sentBody.team.messages.some((m) => (m as { kind: string }).kind === 'message')).toBe(true)
+
+    const badCreate = await app.request(`/sessions/${lead.id}/team/tasks`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ subject: 42 }),
+    })
+    expect(badCreate.status).toBe(400)
+    const badUpdate = await app.request(`/sessions/${lead.id}/team/tasks/task-1`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'bogus' }),
+    })
+    expect(badUpdate.status).toBe(400)
+    const badMessage = await app.request(`/sessions/${lead.id}/team/messages`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to: 'worker' }),
+    })
+    expect(badMessage.status).toBe(400)
+
+    const plain = await sm.create({ cwd: dir, model: 'test-model' })
+    const disabled = await app.request(`/sessions/${plain.id}/team/tasks`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ subject: 'x' }),
+    })
+    expect(disabled.status).toBe(409)
+    expect(await disabled.json()).toMatchObject({ code: 'TEAM_DISABLED' })
   })
 
   it('maps TeamError codes to HTTP statuses through the router', async () => {

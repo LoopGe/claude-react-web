@@ -2591,6 +2591,12 @@ export type SDKMessageOrigin = {
     runId?: string;
 
 } | {
+    kind: 'team-message';
+    from: string;
+} | {
+    kind: 'team-notice';
+    from: string;
+} | {
     kind: 'coordinator';
 } | {
     kind: 'unclassified';

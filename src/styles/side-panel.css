@@ -651,19 +651,126 @@ body.resizing-col .side-panel {
 }
 
 .team-task-row,
-.team-message-row {
+.team-message-row,
+.team-approval-row {
   cursor: default;
 }
 
 .team-task-row:hover,
-.team-message-row:hover {
+.team-message-row:hover,
+.team-approval-row:hover {
   background: transparent;
+}
+
+.team-approval-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+}
+
+.team-approval-main {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  font-size: var(--fs-sm);
+}
+
+.team-approval-member {
+  flex: none;
+  font-weight: var(--fw-semibold);
+}
+
+.team-approval-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-approval-kind {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+
+.team-approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1-5);
 }
 
 .team-message-row {
   flex-direction: column;
   align-items: stretch;
   gap: var(--space-0-5);
+}
+
+.team-task-item {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+}
+
+.team-task-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.team-task-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.team-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin-top: var(--space-1-5);
+}
+
+.team-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+
+.team-form-row,
+.team-form-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+.team-form-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.team-dep-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+
+.team-dep-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--fs-sm);
+  color: var(--fg);
+}
+
+.team-message-form {
+  margin-top: var(--space-2);
 }
 
 .team-message-meta {

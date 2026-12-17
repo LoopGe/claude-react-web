@@ -44,8 +44,10 @@ export function toApiError(res: Response, body: unknown): ApiError {
       .join('; ')
     : ''
 
-  // The server returns errors in one of three shapes:
+  // The server returns errors in one of these shapes:
   //   { error: "string" }                          -> plain message
+  //   { error: "string", code }                    -> plain message + top-level
+  //                                                   typed code (TeamError)
   //   { error: { code, message, hint? } }          -> typed (PluginCommandError;
   //                                                   control errors add hint)
   //   { errors: [{ path, message }, ...] }         -> validation list (above)
@@ -62,6 +64,10 @@ export function toApiError(res: Response, body: unknown): ApiError {
       if (typeof obj.code === 'string') code = obj.code
       if (typeof obj.hint === 'string') hint = obj.hint
     }
+  }
+  if (code === undefined && body && typeof body === 'object' && 'code' in body) {
+    const topLevel = (body as { code?: unknown }).code
+    if (typeof topLevel === 'string') code = topLevel
   }
   if (!message && validationErrors) message = validationErrors
   if (!message) message = `HTTP ${res.status}`

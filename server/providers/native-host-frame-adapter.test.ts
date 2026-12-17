@@ -630,6 +630,28 @@ describe('projectNativeEventToSdkLine — history read seam (T13)', () => {
     })
   })
 
+  it('projects Agent Team source to origin and reads host origin back into source', () => {
+    const event: NativeSessionEvent = {
+      type: 'user/message', seq: 5, time: TIME, parentToolUseId: null,
+      data: {
+        role: 'user', id: brandString<'MessageId'>('u-team'),
+        content: [{ type: 'text', text: 'Team message from worker:\nhi' }],
+        source: { kind: 'team-message', from: 'worker' },
+      },
+    }
+    expect(projectNativeEventToSdkLine(event, SESSION)).toMatchObject({
+      type: 'user', uuid: 'u-team', origin: { kind: 'team-message', from: 'worker' },
+    })
+    const hostMsg = {
+      type: 'user', parent_tool_use_id: null, uuid: 'u-team', session_id: SESSION,
+      message: { role: 'user', content: 'Team message from worker:\nhi' },
+      origin: { kind: 'team-message', from: 'worker' },
+    } as unknown as AgentUserMessage
+    expect(projectSdkInputToNative(hostMsg)).toMatchObject({
+      role: 'user', id: 'u-team', source: { kind: 'team-message', from: 'worker' },
+    })
+  })
+
   it('carries isCompactSummary and the sidechain parent verbatim', () => {
     const event: NativeSessionEvent = {
       type: 'user/message', seq: 0, time: TIME, parentToolUseId: PARENT,

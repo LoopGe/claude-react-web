@@ -232,6 +232,8 @@ export const en = {
   'msg.ariaSystemError': "system error",
   'msg.subagent': "subagent",
   'msg.toolResult': "tool result",
+  'msg.teamMessageFrom': "Team message from {from}",
+  'msg.teamNoticeFrom': "Team notice from {from}",
   'msg.showMore': "Show more",
   'msg.showLess': "Show less",
   'msg.informationalAria': "informational ({level})",

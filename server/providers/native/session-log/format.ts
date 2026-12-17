@@ -86,6 +86,8 @@ export interface NativeUserEvent {
   timestamp: string
   message: { role: 'user'; content: unknown[] }
   isCompactSummary?: true
+  /** Agent Team provenance projected from the neutral v3 source. */
+  origin?: { kind: 'team-message' | 'team-notice'; from: string }
 }
 
 export interface NativeAssistantEvent {
@@ -1181,12 +1183,14 @@ export function parseEventLineV3(
 export function eventRequiresV3(event: NativeSessionEvent): boolean {
   if (event.ignorable === true) return true
   switch (event.type) {
-    // An instruction-context or skill-catalog user message carries a v3-only
-    // typed source; a v1/v2 write-compat projection would drop it.
+    // An instruction-context, skill-catalog or Agent Team user message carries
+    // a v3-only typed source; a v1/v2 write-compat projection would drop it.
     case 'user/message':
       return event.data.source.kind === 'agent-instructions'
         || event.data.source.kind === 'skill-catalog'
         || event.data.source.kind === 'connector-context'
+        || event.data.source.kind === 'team-message'
+        || event.data.source.kind === 'team-notice'
     case 'assistant/message': return event.data.stream.length > 0 || event.data.interrupted === true
     case 'tool/result': return event.data.error !== undefined || event.data.meta !== undefined
     case 'session/end-seed': return event.data.inherited === true
@@ -1273,13 +1277,18 @@ export function projectNeutralEventToLegacy(event: NativeSessionEvent, sessionId
   const timestamp = new Date(event.time).toISOString()
   const parent = event.parentToolUseId ?? null
   switch (event.type) {
-    case 'user/message':
+    case 'user/message': {
+      const source = event.data.source
       return {
         seq, type: 'user', uuid: event.data.id, session_id: sessionId,
         parent_tool_use_id: parent, timestamp,
         message: { role: 'user', content: event.data.content.map(neutralInputBlockToSdk) },
+        ...(source.kind === 'team-message' || source.kind === 'team-notice'
+          ? { origin: { kind: source.kind, from: source.from } }
+          : {}),
         ...(event.data.isCompactSummary === true ? { isCompactSummary: true as const } : {}),
       }
+    }
     case 'assistant/message': {
       const message = event.data.message
       // A migrated old log carries its ORIGINAL SDK message.id in meta — it is

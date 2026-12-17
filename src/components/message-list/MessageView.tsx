@@ -16,7 +16,8 @@ import { formatApiErrorForDisplay } from '../../utils/format-error'
 import { toolResultTextRuns } from '../../../shared/tool-result-text.js'
 import { countMatches, extractPlainText, extractMessagePlainText, extractToolUseDiffText } from '../../search'
 import { getBlocks, isHumanUserMessage, userMessageOriginKind } from '../../session-store/normalize'
-import { parseMonitorEventBatch } from '../../../shared/user-frames.js'
+import { parseMonitorEventBatch, teamMessageOrigin } from '../../../shared/user-frames.js'
+import { splitTeamMessagePrefix, splitTeamNoticePrefix } from '../../../shared/team.js'
 import { BlockView, ToolResultBlock } from './blocks'
 import { ToolCard, ToolTile } from '../ToolCard'
 import { IconMessageCircle } from '../icons/ToolIcons'
@@ -522,6 +523,33 @@ export const MessageView = memo(function MessageView({
     // fields (0.3.x), isHumanUserMessage falls back to true and this branch
     // is skipped — preserving the existing "you" rendering for real input.
     if (!isHumanUserMessage(msg)) {
+      const teamOrigin = teamMessageOrigin(msg)
+      if (teamOrigin) {
+        const raw = userContent ?? ''
+        const split = teamOrigin.kind === 'team-message'
+          ? splitTeamMessagePrefix(teamOrigin.from, raw)
+          : splitTeamNoticePrefix(raw)
+        const active = activeMatchInItem != null && split.prefix
+          ? Math.max(0, activeMatchInItem - (userQuery ? countMatches(extractPlainText(split.prefix), userQuery) : 0))
+          : activeMatchInItem
+        const label = teamOrigin.kind === 'team-message'
+          ? t('msg.teamMessageFrom', { from: teamOrigin.from })
+          : t('msg.teamNoticeFrom', { from: teamOrigin.from })
+        return (
+          <ToolCard
+            icon={<ToolTile tone="neutral"><IconMessageCircle /></ToolTile>}
+            title={label}
+            hideStatus
+            className="tool-card-synthetic"
+          >
+            {split.body && (
+              <div className="synthetic-message-body">
+                <Markdown text={split.body} searchQuery={searchQuery} activeMatchIdx={active} />
+              </div>
+            )}
+          </ToolCard>
+        )
+      }
       // A monitor event batch gets its own compact card (title + verbatim
       // event lines) instead of the raw-XML neutral fallback below.
       const monitorBatch = parseMonitorEventBatch(msg)

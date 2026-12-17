@@ -1,5 +1,5 @@
 import type { SDKMessage } from '../shared/sdk-shapes/index.js'
-import { isTaskNotificationUserMessage, userMessageHasToolResult } from '../shared/user-frames.js'
+import { isTaskNotificationUserMessage, userMessageHasToolResult, userMessageOriginKind } from '../shared/user-frames.js'
 import { BROADCAST_SYSTEM_SUBTYPES } from '../shared/transcript-format.js'
 
 /**
@@ -169,6 +169,8 @@ export function countQueuedUserTurns(history: readonly SDKMessage[]): number {
     if (getParentToolUseId(m) != null) continue
     if (userMessageHasToolResult(m)) continue
     if (isTaskNotificationUserMessage(m)) continue
+    const originKind = userMessageOriginKind(m as never)
+    if (originKind !== undefined && originKind !== 'human') continue
     if (typeof (m as { consumedAt?: number }).consumedAt === 'number') continue
     if (typeof (m as { receivedAt?: number }).receivedAt === 'number') n++
   }

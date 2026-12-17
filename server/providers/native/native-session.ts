@@ -70,7 +70,7 @@ import { joinPromptParts, renderAutoMemorySection, renderEnvironment } from './p
 import { NativeInstructionController } from './instructions.js'
 import { reconcileSkillCatalog } from './skill-catalog.js'
 import { reconcileConnectorContext } from './connector-context.js'
-import { isAgentInstructionsSource, isConnectorContextSource, isSkillCatalogSource } from './vocabulary/source.js'
+import { isAgentInstructionsSource, isConnectorContextSource, isSkillCatalogSource, type MessageSource } from './vocabulary/source.js'
 import { readNativeEnvironment, type NativeEnvironmentFacts } from './prompt/environment.js'
 import { EFFORT_LEVELS, type EffortLevel } from './anthropic-stream.js'
 import { wireProtocolFor } from './wire/protocols.js'
@@ -3593,7 +3593,8 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
             // The persisted content is already neutral (adapter-projected input,
             // PDF model forms assigned); wrap it as an identified user message for
             // the turn loop — no SDK→neutral bridge (T13).
-            const turnUserMessage = createUserMessage({ content: persisted.content as ContentBlock[], source: { kind: 'user' } })
+            const promptSource: MessageSource = (effectiveMessage as { source?: MessageSource }).source ?? { kind: 'user' }
+            const turnUserMessage = createUserMessage({ content: persisted.content as ContentBlock[], source: promptSource })
             initialMessages = [turnUserMessage]
             if (compactControl) controlPromptMessage = turnUserMessage
             this.log.append({
@@ -3604,7 +3605,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
                 role: 'user',
                 id: brandString<'MessageId'>(next.id!),
                 content: persisted.content as ContentBlock[],
-                source: { kind: 'user' },
+                source: promptSource,
                 // A local control action is excluded from model-history replay
                 // (the render face still shows the turn).
                 ...(compactControl ? { isLocalCommand: true as const } : {}),
