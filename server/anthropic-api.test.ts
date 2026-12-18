@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { __setConfigForTest, config } from './config.js'
-import { callAnthropicMessages } from './anthropic-api.js'
+import { callAnthropicMessages, callAnthropicMessagesDetailed } from './anthropic-api.js'
 import { MAX_API_RETRIES } from './retry.js'
 
 // GLM / reasoning-style gateways (e.g. Volcengine Ark) return a `thinking`
@@ -59,6 +59,52 @@ describe('callAnthropicMessages', () => {
       ),
     )
     await expect(call()).resolves.toBe('Hello!')
+  })
+
+  it('surfaces the JSON stop reason to callers that need it', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({
+          content: [{ type: 'text', text: 'partial' }],
+          stop_reason: 'max_tokens',
+        }),
+      ),
+    )
+    const result = await callAnthropicMessagesDetailed({
+      model: 'test-model',
+      system: 'sys',
+      userContent: 'hi',
+      maxTokens: 100,
+      temperature: 0,
+      caller: 'compact-summary',
+    })
+    expect(result).toEqual({ text: 'partial', stopReason: 'max_tokens' })
+  })
+
+  it('passes an empty truncated answer to the detailed caller, not the text wrapper', async () => {
+    // Thinking consumed the whole budget: there is no text, but the stop
+    // reason is the fact a load-bearing caller needs to retry.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({
+          content: [{ type: 'thinking', thinking: 'all budget spent' }],
+          stop_reason: 'max_tokens',
+        }),
+      ),
+    )
+    const result = await callAnthropicMessagesDetailed({
+      model: 'test-model',
+      system: 'sys',
+      userContent: 'hi',
+      maxTokens: 100,
+      temperature: 0,
+      caller: 'compact-summary',
+    })
+    expect(result).toEqual({ text: '', stopReason: 'max_tokens' })
+    // The text-only wrapper keeps its historical empty-response failure.
+    await expect(call()).rejects.toThrow(/Empty response/)
   })
 
   it('returns only the FIRST text block (caller post-processing contract)', async () => {
@@ -144,6 +190,55 @@ describe('callAnthropicMessages', () => {
     const request = JSON.parse(fetchMock.mock.calls[0][1]?.body as string)
     expect(request.stream).toBe(true)
     expect(request.model).toBe('effective-model')
+  })
+
+  it('surfaces the streaming message_delta stop reason', async () => {
+    const encoder = new TextEncoder()
+    const events = [
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":7}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ]
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const event of events) controller.enqueue(encoder.encode(event))
+        controller.close()
+      },
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, body }) as unknown as Response))
+    const result = await callAnthropicMessagesDetailed({
+      model: 'effective-model',
+      system: 'sys',
+      userContent: [{ type: 'text', text: 'compact' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } }],
+      maxTokens: 100,
+      temperature: 0,
+      caller: 'compact-summary',
+    })
+    expect(result).toEqual({ text: 'partial', stopReason: 'max_tokens' })
+  })
+
+  it('passes an empty truncated stream to the detailed caller', async () => {
+    const encoder = new TextEncoder()
+    const events = [
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":100}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ]
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const event of events) controller.enqueue(encoder.encode(event))
+        controller.close()
+      },
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, body }) as unknown as Response))
+    const result = await callAnthropicMessagesDetailed({
+      model: 'effective-model',
+      system: 'sys',
+      userContent: [{ type: 'text', text: 'compact' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } }],
+      maxTokens: 100,
+      temperature: 0,
+      caller: 'compact-summary',
+    })
+    expect(result).toEqual({ text: '', stopReason: 'max_tokens' })
   })
 
   it('reports the JSON response usage to the auxiliary sink', async () => {
@@ -506,6 +601,38 @@ describe('callAnthropicMessages with an openai-chat target', () => {
       messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'hi' }],
     })
     expect(onUsage).toHaveBeenCalledWith({ inputTokens: 60, outputTokens: 7, cacheReadInputTokens: 40 }, 'gpt-4o')
+  })
+
+  it('surfaces the OpenAI finish reason to callers that need it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
+      choices: [{ message: { content: 'partial' }, finish_reason: 'length' }],
+    })))
+    const result = await callAnthropicMessagesDetailed({
+      model: 'gpt-4o',
+      system: 'sys',
+      userContent: 'hi',
+      maxTokens: 100,
+      temperature: 0,
+      caller: 'compact-summary',
+      target: { model: 'gpt-4o', baseUrl: 'https://api.openai.com/v1', authToken: 'sk-x', protocol: 'openai-chat' },
+    })
+    expect(result).toEqual({ text: 'partial', stopReason: 'length' })
+  })
+
+  it('passes an empty truncated OpenAI answer to the detailed caller', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
+      choices: [{ message: { content: '' }, finish_reason: 'length' }],
+    })))
+    const result = await callAnthropicMessagesDetailed({
+      model: 'gpt-4o',
+      system: 'sys',
+      userContent: 'hi',
+      maxTokens: 100,
+      temperature: 0,
+      caller: 'compact-summary',
+      target: { model: 'gpt-4o', baseUrl: 'https://api.openai.com/v1', authToken: 'sk-x', protocol: 'openai-chat' },
+    })
+    expect(result).toEqual({ text: '', stopReason: 'length' })
   })
 
   it('projects base64 image blocks to image_url data URLs', async () => {

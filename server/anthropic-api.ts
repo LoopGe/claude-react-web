@@ -139,8 +139,25 @@ interface RetryDirective {
  *  retry directive the shared policy needs. Expected transient failures are
  *  values, not exceptions, so the retry loop never re-parses messages. */
 type AttemptResult =
-  | { ok: true; text: string }
+  | ({ ok: true } & AuxCallResult)
   | { ok: false; error: Error; retryDirective?: RetryDirective }
+
+/** One auxiliary call's answer: the text plus the provider's stop/finish
+ *  reason. Callers whose output is load-bearing (the compact summary, which
+ *  becomes the model's whole post-compaction context) must treat a truncated
+ *  stop reason as a failure instead of accepting a partial answer. An empty
+ *  `text` with a truncated `stopReason` is a real outcome (thinking consumed
+ *  the whole budget) and must reach the caller so it can retry. */
+export interface AuxCallResult {
+  text: string
+  stopReason?: string
+}
+
+/** Both wire vocabularies for "the answer stopped because it hit the output
+ *  cap": Anthropic's `max_tokens` and OpenAI chat's `length`. */
+export function isTruncatedStopReason(reason: string | undefined): boolean {
+  return reason === 'max_tokens' || reason === 'length'
+}
 
 /** Fetch deadline: a caller-owned signal replaces the 30s default for
  *  one-shot calls; a retrying call additionally keeps the 30s per-attempt cap
@@ -189,6 +206,29 @@ function responseFailure(
 function emptyResponse(model: string, baseUrl: string, attemptStart: number, message: string): AttemptResult {
   log.error(`empty response elapsed=${Date.now() - attemptStart}ms model=${model} baseUrl=${baseUrl}`)
   return { ok: false, error: new Error(message) }
+}
+
+/** Turn one attempt's extracted text + stop reason into its outcome. An
+ *  empty answer stopped by the output cap is returned to the caller (empty
+ *  text + the truncation reason) instead of failing here: a load-bearing
+ *  caller can retry with a larger budget, while the text-only wrapper still
+ *  turns it into the ordinary empty-response error for everyone else. */
+function finishAttempt(
+  text: string | undefined,
+  stopReason: string | undefined,
+  label: 'Anthropic' | 'OpenAI',
+  opts: CallOptions,
+  baseUrl: string,
+  attemptStart: number,
+): AttemptResult {
+  if (!text) {
+    if (isTruncatedStopReason(stopReason)) {
+      log.warn(`empty response truncated at ${stopReason} elapsed=${Date.now() - attemptStart}ms model=${opts.model} baseUrl=${baseUrl}`)
+      return { ok: true, text: '', stopReason }
+    }
+    return emptyResponse(opts.model, baseUrl, attemptStart, `Empty response from ${label} API`)
+  }
+  return { ok: true, text, stopReason }
 }
 
 /** A failure while consuming a 2xx body (JSON parse, SSE read, transient
@@ -255,18 +295,19 @@ class AnthropicSseText {
   private buffer = ''
   private readonly textByIndex = new Map<number, string>()
   private usage: ApiUsage = {}
+  private stopReason: string | undefined
 
   feed(chunk: string): void {
     this.buffer += chunk
     this.drain(false)
   }
 
-  finish(): string {
+  finish(): AuxCallResult {
     this.drain(true)
     for (const text of this.textByIndex.values()) {
-      if (text) return text
+      if (text) return { text, stopReason: this.stopReason }
     }
-    throw new Error('Empty response from Anthropic API')
+    return { text: '', stopReason: this.stopReason }
   }
 
   usageReading(): UsageAuxReading | null {
@@ -296,7 +337,7 @@ class AnthropicSseText {
     const parsed = JSON.parse(data) as {
       type?: string
       index?: number
-      delta?: { type?: string; text?: string }
+      delta?: { type?: string; text?: string; stop_reason?: string }
       content_block?: { type?: string; text?: string }
       message?: { usage?: unknown }
       usage?: unknown
@@ -313,6 +354,9 @@ class AnthropicSseText {
       this.usage = mergeApiUsage(this.usage, parsed.message?.usage)
     }
     if (parsed.type === 'message_delta') {
+      if (typeof parsed.delta?.stop_reason === 'string' && parsed.delta.stop_reason) {
+        this.stopReason = parsed.delta.stop_reason
+      }
       this.usage = mergeApiUsage(this.usage, parsed.usage)
     }
     if (parsed.type === 'content_block_start' && parsed.content_block?.type === 'text'
@@ -334,7 +378,7 @@ async function readStreamingText(
   res: Response,
   idle: StreamIdleDeadline,
   onUsage?: (usage: UsageAuxReading) => void,
-): Promise<string> {
+): Promise<AuxCallResult> {
   if (!res.body) throw new Error('Empty streaming response from Anthropic API')
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
@@ -391,7 +435,7 @@ function toOpenAIContent(content: unknown, caller: string): string | Array<Recor
 }
 
 interface OpenAIChatBody {
-  choices?: Array<{ message?: { content?: unknown } }>
+  choices?: Array<{ message?: { content?: unknown }; finish_reason?: string }>
   usage?: Record<string, unknown>
 }
 
@@ -454,7 +498,8 @@ async function callOpenAIChatAttempt(
     ...(cached !== undefined ? { cache_read_input_tokens: cached } : {}),
   })
   if (reading) opts.onUsage?.(reading, opts.model)
-  const rawContent = body.choices?.[0]?.message?.content
+  const choice = body.choices?.[0]
+  const rawContent = choice?.message?.content
   const text = typeof rawContent === 'string'
     ? rawContent
     : Array.isArray(rawContent)
@@ -464,10 +509,8 @@ async function callOpenAIChatAttempt(
           : ''))
         .join('')
       : undefined
-  if (!text) {
-    return emptyResponse(opts.model, baseUrl, attemptStart, 'Empty response from OpenAI API')
-  }
-  return { ok: true, text }
+  const finishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason : undefined
+  return finishAttempt(text, finishReason, 'OpenAI', opts, baseUrl, attemptStart)
 }
 
 /** POST /v1/messages. Returns the first non-empty text block, skipping
@@ -516,25 +559,27 @@ async function callAnthropicAttempt(
       return responseFailure('Anthropic API', res, body, opts.model, baseUrl, attemptStart)
     }
     let text: string | undefined
+    let stopReason: string | undefined
     try {
       if (idle) {
-        text = await readStreamingText(res, idle, (usage) => opts.onUsage?.(usage, opts.model))
+        const streamed = await readStreamingText(res, idle, (usage) => opts.onUsage?.(usage, opts.model))
+        text = streamed.text
+        stopReason = streamed.stopReason
       } else {
         const body = (await res.json()) as {
           content?: Array<{ type?: string; text?: string }>
           usage?: unknown
+          stop_reason?: string
         }
         const reading = auxReadingOf(mergeApiUsage({}, body.usage))
         if (reading) opts.onUsage?.(reading, opts.model)
         text = firstTextBlock(body.content)
+        stopReason = typeof body.stop_reason === 'string' ? body.stop_reason : undefined
       }
     } catch (err) {
       return bodyFailure(asError(err), opts.signal)
     }
-    if (!text) {
-      return emptyResponse(opts.model, baseUrl, attemptStart, 'Empty response from Anthropic API')
-    }
-    return { ok: true, text }
+    return finishAttempt(text, stopReason, 'Anthropic', opts, baseUrl, attemptStart)
   } finally {
     idle?.close()
   }
@@ -542,11 +587,11 @@ async function callAnthropicAttempt(
 
 /** POST /v1/messages (or Chat Completions for an openai-chat target). Returns
  *  the first non-empty text block, skipping reasoning blocks on
- *  Anthropic-compatible gateways. With `retry: true`, transient failures run
- *  through the shared policy (`server/retry.ts`) — the same attempt cap,
- *  wall-clock budget, backoff and `retry-after` handling as the streaming wire
- *  adapters. */
-export async function callAnthropicMessages(opts: CallOptions): Promise<string> {
+ *  Anthropic-compatible gateways, plus the provider's stop/finish reason.
+ *  With `retry: true`, transient failures run through the shared policy
+ *  (`server/retry.ts`) — the same attempt cap, wall-clock budget, backoff and
+ *  `retry-after` handling as the streaming wire adapters. */
+export async function callAnthropicMessagesDetailed(opts: CallOptions): Promise<AuxCallResult> {
   if (!opts.model) throw new Error(`no model resolved for the ${opts.caller ?? 'unknown'} call`)
   const baseUrl = opts.target?.baseUrl ?? serverConfig.baseUrl
   let token: string
@@ -578,10 +623,20 @@ export async function callAnthropicMessages(opts: CallOptions): Promise<string> 
       metrics.observe('anthropic_api_ms', Date.now() - attemptStart, { caller: opts.caller ?? 'unknown' })
     }
     if (result.ok) {
-      log.info(`success protocol=${protocol} model=${opts.model} baseUrl=${baseUrl} elapsed=${Date.now() - start}ms textLen=${result.text.length}`)
-      return result.text
+      log.info(`success protocol=${protocol} model=${opts.model} baseUrl=${baseUrl} elapsed=${Date.now() - start}ms textLen=${result.text.length} stopReason=${result.stopReason ?? 'unknown'}`)
+      return { text: result.text, stopReason: result.stopReason }
     }
     if (policy === null || result.retryDirective === undefined || !policy.shouldRetry()) throw result.error
     await policy.retry(result.retryDirective.reason, result.retryDirective.delayMs)
   }
+}
+
+/** Text-only view of `callAnthropicMessagesDetailed` for callers that do not
+ *  need the stop reason (recap, titles, commit messages, the neutral aux port).
+ *  Preserves the historical empty-response failure: only the detailed view
+ *  sees an empty truncated answer. */
+export async function callAnthropicMessages(opts: CallOptions): Promise<string> {
+  const result = await callAnthropicMessagesDetailed(opts)
+  if (result.text === '') throw new Error('Empty response from the auxiliary API')
+  return result.text
 }

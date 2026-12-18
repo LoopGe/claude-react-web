@@ -12,8 +12,20 @@
 
 import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 import type { UsageAuxReading } from '../shared/usage.js'
-import { callAnthropicMessages, type AuxLlmTarget } from './anthropic-api.js'
+import { callAnthropicMessagesDetailed, isTruncatedStopReason, type AuxLlmTarget } from './anthropic-api.js'
+import { createLogger } from './log.js'
 import { extractHistory, buildTranscript } from './recap.js'
+
+const log = createLogger('compact-summary')
+
+/** Compact-summary output budget. 2048 was sized for a recap, but a hand-off
+ *  summary is dense CJK prose and the reasoning models on these gateways
+ *  spend part of the same budget on a thinking block before any text. A
+ *  truncated summary becomes the model's whole post-compaction context, so
+ *  the cap must leave room for the summary itself; truncation is still
+ *  detected below and retried once with a doubled budget before failing open. */
+const COMPACT_SUMMARY_MAX_TOKENS = 8192
+const COMPACT_SUMMARY_RETRY_MAX_TOKENS = 16_384
 
 const COMPACT_SYSTEM_PROMPT = `You are compressing a Claude Code conversation so it can continue in a fresh session. Write a compact hand-off summary the user (or a fresh model) can continue from directly. Preserve:
 1. The high-level task and goal.
@@ -92,22 +104,31 @@ export async function summarizeForCompact(
     ? `${COMPACT_SYSTEM_PROMPT}\n\nAdditional compression instructions:\n${hookInstructions}`
     : COMPACT_SYSTEM_PROMPT
 
-  const text = await callAnthropicMessages({
+  const request = {
     model,
     target,
     system,
     userContent: attachments.length > 0
       ? [{ type: 'text', text: transcript }, ...attachments]
       : transcript,
-    // 2048: reasoning-model thinking headroom — see recap.ts. Thinking
-    // consumes max_tokens before the summary text on GLM / DeepSeek
-    // gateways; 1000 was sized for the summary alone.
-    maxTokens: 2048,
     temperature: 0,
     caller: 'compact-summary',
     signal: options?.signal,
     onUsage: options?.onUsage,
-  })
+  }
+  let result = await callAnthropicMessagesDetailed({ ...request, maxTokens: COMPACT_SUMMARY_MAX_TOKENS })
+  if (isTruncatedStopReason(result.stopReason)) {
+    // The summary replaces the model's entire history: a partial one is worse
+    // than no compaction because it silently drops the tail the continuation
+    // needs. Retry once with a doubled budget, then fail open so the caller
+    // keeps the original history.
+    log.warn(`compact summary truncated at ${result.stopReason}; retrying with ${COMPACT_SUMMARY_RETRY_MAX_TOKENS} max tokens`)
+    result = await callAnthropicMessagesDetailed({ ...request, maxTokens: COMPACT_SUMMARY_RETRY_MAX_TOKENS })
+    if (isTruncatedStopReason(result.stopReason)) {
+      throw new Error(`compact summary still truncated at ${result.stopReason}; preserving the original history`)
+    }
+  }
+  const text = result.text
   // Compact summaries are plain prose; collapse the same whitespace-trim
   // recap uses (no code fences / JSX fragments to strip here).
   const summary = text.replace(/\s{2,}/g, ' ').trim()

@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 import { mergeCompactInstructions, summarizeForCompact } from './compact-summary.js'
-import { callAnthropicMessages } from './anthropic-api.js'
+import { callAnthropicMessagesDetailed } from './anthropic-api.js'
 import { __setConfigForTest, config } from './config.js'
 
-vi.mock('./anthropic-api.js', () => ({
+vi.mock('./anthropic-api.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./anthropic-api.js')>()),
   callAnthropicMessages: vi.fn(),
+  callAnthropicMessagesDetailed: vi.fn(),
 }))
 
 function userMsg(text: string): SDKMessage {
@@ -28,7 +30,7 @@ function assistantMsg(text: string): SDKMessage {
 }
 
 describe('summarizeForCompact', () => {
-  const mockCall = vi.mocked(callAnthropicMessages)
+  const mockCall = vi.mocked(callAnthropicMessagesDetailed)
   let origConfig: typeof config
   // The session's aux target: endpoint + credential + resolved model, all
   // resolved by SessionManager.auxTargetFor (its own tests cover the
@@ -42,7 +44,7 @@ describe('summarizeForCompact', () => {
   beforeEach(() => {
     origConfig = { ...config }
     mockCall.mockReset()
-    mockCall.mockResolvedValue('  The user is building a settings panel.  ')
+    mockCall.mockResolvedValue({ text: '  The user is building a settings panel.  ', stopReason: 'end_turn' })
   })
 
   afterEach(() => {
@@ -58,7 +60,7 @@ describe('summarizeForCompact', () => {
     expect(mockCall).toHaveBeenCalledTimes(1)
     const opts = mockCall.mock.calls[0][0]
     expect(opts.model).toBe(TARGET.model)
-    expect(opts.maxTokens).toBe(2048)
+    expect(opts.maxTokens).toBe(8192)
     expect(opts.temperature).toBe(0)
     // The transcript must carry the actual conversation (not a generic recap).
     expect(opts.userContent).toContain('dark mode toggle')
@@ -131,7 +133,7 @@ describe('summarizeForCompact', () => {
   })
 
   it('collapses whitespace runs in the returned summary', async () => {
-    mockCall.mockResolvedValueOnce('line one\n\n\n   line two    end')
+    mockCall.mockResolvedValueOnce({ text: 'line one\n\n\n   line two    end', stopReason: 'end_turn' })
     const summary = await summarizeForCompact([userMsg('hi'), assistantMsg('hello')], TARGET)
     expect(summary).toBe('line one line two end')
   })
@@ -162,11 +164,53 @@ describe('summarizeForCompact', () => {
   })
 
   it('rejects a blank summary whenever attachment input was present', async () => {
-    mockCall.mockResolvedValueOnce('  \n\t ')
+    mockCall.mockResolvedValueOnce({ text: '  \n\t ', stopReason: 'end_turn' })
     await expect(summarizeForCompact([], TARGET, {
       attachmentContent: [{ type: 'text', text: 'Upload id: notes' }],
       effectiveModel: 'effective-session-model',
     })).rejects.toThrow(/empty/i)
+  })
+
+  it('retries a truncated summary once with a doubled budget', async () => {
+    mockCall
+      .mockResolvedValueOnce({ text: 'partial summary', stopReason: 'max_tokens' })
+      .mockResolvedValueOnce({ text: 'complete summary', stopReason: 'end_turn' })
+    const summary = await summarizeForCompact([userMsg('hi'), assistantMsg('hello')], TARGET)
+    expect(summary).toBe('complete summary')
+    expect(mockCall).toHaveBeenCalledTimes(2)
+    expect(mockCall.mock.calls[0][0].maxTokens).toBe(8192)
+    expect(mockCall.mock.calls[1][0].maxTokens).toBe(16_384)
+  })
+
+  it('retries an empty answer stopped by the cap', async () => {
+    // Thinking consumed the whole budget: no text, but the truncation fact
+    // still drives the retry instead of failing before it.
+    mockCall
+      .mockResolvedValueOnce({ text: '', stopReason: 'max_tokens' })
+      .mockResolvedValueOnce({ text: 'complete summary', stopReason: 'end_turn' })
+    const summary = await summarizeForCompact([userMsg('hi'), assistantMsg('hello')], TARGET)
+    expect(summary).toBe('complete summary')
+    expect(mockCall).toHaveBeenCalledTimes(2)
+    expect(mockCall.mock.calls[0][0].maxTokens).toBe(8192)
+    expect(mockCall.mock.calls[1][0].maxTokens).toBe(16_384)
+  })
+
+  it('treats the OpenAI length stop as truncation too', async () => {
+    mockCall
+      .mockResolvedValueOnce({ text: 'partial summary', stopReason: 'length' })
+      .mockResolvedValueOnce({ text: 'complete summary', stopReason: 'stop' })
+    const summary = await summarizeForCompact([userMsg('hi'), assistantMsg('hello')], TARGET)
+    expect(summary).toBe('complete summary')
+    expect(mockCall).toHaveBeenCalledTimes(2)
+  })
+
+  it('throws instead of returning a summary still truncated after the retry', async () => {
+    mockCall
+      .mockResolvedValueOnce({ text: 'partial summary', stopReason: 'max_tokens' })
+      .mockResolvedValueOnce({ text: 'still partial', stopReason: 'max_tokens' })
+    await expect(summarizeForCompact([userMsg('hi'), assistantMsg('hello')], TARGET))
+      .rejects.toThrow(/truncated/i)
+    expect(mockCall).toHaveBeenCalledTimes(2)
   })
 })
 

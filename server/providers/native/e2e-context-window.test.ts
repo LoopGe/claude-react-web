@@ -62,7 +62,9 @@ afterEach(async () => {
   for (const dir of dirs) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   dirs.length = 0
   order.length = 0
-  vi.mocked(summarizeForCompact).mockClear()
+  // Reset (not just clear) so a per-test one-shot override cannot leak into
+  // the next test; the factory's default implementation is restored.
+  vi.mocked(summarizeForCompact).mockReset()
 })
 
 describe('native model-window compaction', () => {
@@ -238,6 +240,93 @@ describe('native model-window compaction', () => {
         expect(events.some((event) =>
           event.type === 'session/compact' && event.text === 'MOCK SUMMARY')).toBe(true)
       }, { timeout: 5000 })
+    } finally {
+      sub.unsubscribe()
+    }
+  }, 20000)
+
+  it('fails open when the summarizer rejects, preserving the original history', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'sm-native-midturn-fail-'))
+    dirs.push(dir)
+    await writeFile(join(dir, 'note.txt'), 'hello')
+    const store = new SessionStore({ stateDir: dir })
+    await store.load()
+    const provider = new NativeProvider({
+      stateDir: dir,
+      modelContext: new NativeModelContextResolver({
+        discovery: { retrieve: async () => ({ contextWindow: 1_000_000 }) },
+      }),
+      ports: makeNativePorts({ stateDir: dir }),
+    })
+    const requests: Array<{ messages: unknown[] }> = []
+    let streamCount = 0
+    provider._testStream = async function* (req: { messages: unknown[] }) {
+      streamCount++
+      const current = streamCount
+      order.push(`stream:${current}`)
+      requests.push({ messages: structuredClone(req.messages) })
+      if (current === 1) {
+        const events: CanonicalEvent[] = [
+          { kind: 'message_start', usage: { input_tokens: 90_000, output_tokens: 1 } },
+          { kind: 'block_start', index: 0, block: { type: 'tool_use', id: 'tu-read', name: 'Read' } },
+          { kind: 'block_delta', index: 0, delta: { type: 'tool_input', json: JSON.stringify({ file_path: join(dir, 'note.txt') }) } },
+          { kind: 'block_end', index: 0 },
+          { kind: 'message_end', stopReason: 'tool_use', usage: { output_tokens: 5 } },
+        ]
+        for (const event of events) yield event
+        return
+      }
+      for (const event of textTurn('mid-turn done', 10)) yield event
+    }
+    const registry = new ProviderRegistry()
+    registry.register(provider)
+    const sm = new SessionManager({ store, providers: registry })
+    managers.push(sm)
+    const info = await sm.create({
+      cwd: dir,
+      model: 'test-model',
+      provider: 'native',
+      title: 'mid-turn-fail',
+      permissionMode: 'bypassPermissions',
+      settings: { autoCompactWindow: 150_000 },
+    } as unknown as Parameters<typeof sm.create>[0])
+    const sub = sm.subscribe(info.id)
+    const frames: Frame[] = []
+    void (async () => {
+      for await (const frame of sub.iterable) frames.push(frame as Frame)
+    })()
+    try {
+      const live = (sm as unknown as {
+        sessions: Map<string, {
+          history: Frame[]
+          handle: { compactInPlace: (summary: string, opts: { uuid: string; timestamp: string }) => Promise<void> }
+        }>
+      }).sessions.get(info.id)!
+      const compactInPlace = live.handle.compactInPlace.bind(live.handle)
+      live.handle.compactInPlace = vi.fn(async (summary, opts) => {
+        order.push('compact')
+        await compactInPlace(summary, opts)
+      })
+      // The summarizer refuses to hand back a truncated summary: the compact
+      // must fail open and leave the model history untouched.
+      vi.mocked(summarizeForCompact).mockRejectedValueOnce(
+        new Error('compact summary still truncated at max_tokens; preserving the original history'),
+      )
+      await sm.send(info.id, 'first prompt')
+      await vi.waitFor(() => {
+        expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1)
+      }, { timeout: 10000 })
+      expect(order).toEqual(['stream:1', 'stream:2'])
+      expect(summarizeForCompact).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(requests[1].messages)).toContain('first prompt')
+      expect(JSON.stringify(requests[1].messages)).not.toContain('MOCK SUMMARY')
+      expect(frames.some((frame) =>
+        frame.type === 'system' && frame.subtype === 'compact_boundary')).toBe(false)
+      const events = legacyEventsOf(loadNativeSessionLogSync(dir, info.id))
+      expect(events.some((event) => event.type === 'session/compact')).toBe(false)
+      const result = frames.find((frame) => frame.type === 'result')
+      expect(result?.result).toBe('mid-turn done')
+      expect(result?.is_error).not.toBe(true)
     } finally {
       sub.unsubscribe()
     }

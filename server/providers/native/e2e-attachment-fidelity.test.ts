@@ -8,7 +8,7 @@ import { Hono } from 'hono'
 import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { callAnthropicMessages } from '../../anthropic-api.js'
+import { callAnthropicMessagesDetailed } from '../../anthropic-api.js'
 import { __setConfigForTest, config } from '../../config.js'
 import { createErrorHandler } from '../../errors.js'
 import { SessionStore } from '../../persistence.js'
@@ -39,8 +39,10 @@ function legacyEventsOf(snapshot: { header: { id: string }; events: NativeLogEve
     : snapshot.events
 }
 
-vi.mock('../../anthropic-api.js', () => ({
+vi.mock('../../anthropic-api.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../anthropic-api.js')>()),
   callAnthropicMessages: vi.fn(),
+  callAnthropicMessagesDetailed: vi.fn(),
 }))
 
 type Frame = Record<string, any>
@@ -93,8 +95,8 @@ beforeEach(async () => {
     nativePdfDocuments: true,
     nativeAutoCompact: true,
   })
-  vi.mocked(callAnthropicMessages).mockReset()
-  vi.mocked(callAnthropicMessages).mockResolvedValue('COMPACT SUMMARY')
+  vi.mocked(callAnthropicMessagesDetailed).mockReset()
+  vi.mocked(callAnthropicMessagesDetailed).mockResolvedValue({ text: 'COMPACT SUMMARY' })
 })
 
 afterEach(async () => {
@@ -522,9 +524,9 @@ describe('native attachment fidelity end to end', () => {
     await waitForDiskMarker(resumed, fork.id, 'FORK DONE')
 
     let manualInput: unknown
-    vi.mocked(callAnthropicMessages).mockImplementationOnce(async (options) => {
+    vi.mocked(callAnthropicMessagesDetailed).mockImplementationOnce(async (options) => {
       manualInput = structuredClone(options.userContent)
-      return 'MANUAL ATTACHMENT SUMMARY'
+      return { text: 'MANUAL ATTACHMENT SUMMARY' }
     })
     const manual = await resumed.sm.compact(id)
     expect(manual.id).not.toBe(id)
@@ -550,9 +552,9 @@ describe('native attachment fidelity end to end', () => {
     // The scripted usage-100000 trigger turn crosses the inherited pin's
     // threshold (14464); the usage-10 read turns before and after stay below.
     let autoInput: unknown
-    vi.mocked(callAnthropicMessages).mockImplementationOnce(async (options) => {
+    vi.mocked(callAnthropicMessagesDetailed).mockImplementationOnce(async (options) => {
       autoInput = structuredClone(options.userContent)
-      return 'AUTO ATTACHMENT SUMMARY'
+      return { text: 'AUTO ATTACHMENT SUMMARY' }
     })
     resumed.scripts.push(highUsageTurn('AUTO TRIGGER DONE', 100_000))
     await sendAndWait(resumed, fork.id, forkSeen.frames, 'trigger auto compact')
@@ -776,7 +778,7 @@ describe('native attachment fidelity end to end', () => {
     await waitForDiskMarker(fx, id, 'BEFORE FAILED COMPACT')
     const historyBefore = structuredClone(fx.sm.getHistory(id))
 
-    vi.mocked(callAnthropicMessages).mockResolvedValueOnce('   ')
+    vi.mocked(callAnthropicMessagesDetailed).mockResolvedValueOnce({ text: '   ' })
     await expect(fx.sm.compact(id)).rejects.toThrow(/empty/i)
     expect(fx.sm.get(id)).toBeDefined()
     expect(fx.sm.getHistory(id)).toEqual(historyBefore)
@@ -793,7 +795,7 @@ describe('native attachment fidelity end to end', () => {
       vi.spyOn(durable, 'seedCompactSummary').mockRejectedValueOnce(new Error('seed flush failed'))
       return handle
     })
-    vi.mocked(callAnthropicMessages).mockResolvedValueOnce('SEED THAT MUST NOT PUBLISH')
+    vi.mocked(callAnthropicMessagesDetailed).mockResolvedValueOnce({ text: 'SEED THAT MUST NOT PUBLISH' })
     await expect(fx.sm.compact(id)).rejects.toThrow('seed flush failed')
     expect(ghostId).toBeDefined()
     expect(fx.sm.list().map((session) => session.id)).toEqual([id])
