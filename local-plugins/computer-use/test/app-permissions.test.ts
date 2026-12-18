@@ -10,6 +10,7 @@ import {
   type RevokeEvent,
 } from '../src/app-permissions.js'
 import { CuaHelperError } from '../src/helper-client.js'
+import { appIdentityFromProcess, aumidAppIdentity, executableAppIdentity } from '../src/app-identity.js'
 
 const APP = { id: 'a'.repeat(64), name: 'Editor', executablePath: 'C:\\Apps\\Editor.exe' }
 
@@ -657,5 +658,220 @@ describe('AppPermissionService', () => {
     expect(first.appId).toBe(APP.id)
     expect(second.appId).toBe(APP.id)
     expect(approve).toHaveBeenCalledTimes(1)
+  })
+
+  it('serializes concurrent path and AUMID aliases of the same component into one prompt', async () => {
+    const storage = memoryStorage()
+    const pathApp = executableAppIdentity('C:\\Apps\\Editor.exe', 'Editor.exe')
+    const aumidApp = aumidAppIdentity('Contoso.Editor_abc!App', {
+      nameHint: 'Editor.exe',
+      executablePath: 'C:\\Apps\\Editor.exe',
+    })
+    await storage.set('global', PERMISSIONS_STORAGE_KEY, {
+      version: 1,
+      apps: {
+        [pathApp.id]: {
+          id: pathApp.id,
+          name: 'Editor',
+          executablePath: 'C:\\Apps\\Editor.exe',
+          revoked: 0,
+          always: false,
+          alwaysDeny: false,
+          sessions: {},
+        },
+      },
+      audit: [],
+    })
+    const service = new AppPermissionService({ storage, now: () => 1000 })
+    let resolveGate!: (value: PluginApprovalResult) => void
+    const gate = new Promise<PluginApprovalResult>((resolve) => {
+      resolveGate = resolve
+    })
+    const approve = vi.fn(() => gate)
+
+    const firstPromise = service.ensureAccess(callFor('s1', approve), pathApp, 'operate')
+    const secondPromise = service.ensureAccess(callFor('s1', approve), aumidApp, 'operate')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(approve).toHaveBeenCalledTimes(1)
+
+    resolveGate({ outcome: 'approved', remember: false })
+    const [first, second] = await Promise.all([firstPromise, secondPromise])
+    expect(first.appId).toBe(pathApp.id)
+    expect(second.appId).toBe(pathApp.id)
+    expect(approve).toHaveBeenCalledTimes(1)
+  })
+
+  it('reuses an existing path grant for an AUMID observation and merges attributes', async () => {
+    const storage = memoryStorage()
+    const service = new AppPermissionService({ storage })
+    const pathApp = executableAppIdentity('C:\\Apps\\Editor.exe', 'Editor.exe')
+    const aumidApp = aumidAppIdentity('Contoso.Editor_abc!App', {
+      nameHint: 'Editor.exe',
+      executablePath: 'C:\\Apps\\Editor.exe',
+    })
+    const approve = vi.fn(async (_request: PluginApprovalRequest): Promise<PluginApprovalResult> => ({
+      outcome: 'approved',
+      remember: false,
+    }))
+    const first = await service.ensureAccess(callFor('s1', approve), pathApp, 'operate')
+    expect(approve).toHaveBeenCalledTimes(1)
+    const second = await service.ensureAccess(callFor('s1', approve), aumidApp, 'operate')
+    expect(approve).toHaveBeenCalledTimes(1)
+    expect(first.appId).toBe(pathApp.id)
+    expect(second.appId).toBe(pathApp.id)
+    expect(second.app.id).toBe(pathApp.id)
+    expect(storage.doc()!.apps[pathApp.id].attributes).toMatchObject({
+      'windows.executablePath': ['c:\\apps\\editor.exe'],
+      'windows.aumid': ['contoso.editor_abc!app'],
+    })
+    expect(await service.sessionState('s1')).toMatchObject([{ id: pathApp.id, name: 'Editor' }])
+  })
+
+  it('does not let packaged apps sharing a frame host inherit consent', async () => {
+    const storage = memoryStorage()
+    const service = new AppPermissionService({ storage })
+    const path = 'C:\\Windows\\System32\\ApplicationFrameHost.exe'
+    const calc = appIdentityFromProcess({
+      processName: 'ApplicationFrameHost.exe',
+      executablePath: path,
+      aumid: 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App',
+    })!
+    const notepad = appIdentityFromProcess({
+      processName: 'ApplicationFrameHost.exe',
+      executablePath: path,
+      aumid: 'Microsoft.WindowsNotepad_8wekyb3d8bbwe!App',
+    })!
+    await service.ensureAccess(
+      callFor('s1', () => ({ outcome: 'approved', remember: true })),
+      calc,
+      'operate',
+    )
+    const approveSecond = vi.fn(async (): Promise<PluginApprovalResult> => ({
+      outcome: 'approved',
+      remember: false,
+    }))
+    const lease = await service.ensureAccess(callFor('s2', approveSecond), notepad, 'operate')
+    expect(approveSecond).toHaveBeenCalledTimes(1)
+    expect(lease.appId).toBe(notepad.id)
+    expect(lease.appId).not.toBe(calc.id)
+    expect(Object.keys(storage.doc()!.apps)).toEqual(expect.arrayContaining([calc.id, notepad.id]))
+  })
+
+  it('denies a whole identity component and clears its allows on always-deny', async () => {
+    const storage = memoryStorage()
+    const service = new AppPermissionService({ storage })
+    const pathApp = executableAppIdentity('C:\\Apps\\Editor.exe', 'Editor.exe')
+    const aumidApp = aumidAppIdentity('Contoso.Editor_abc!App', {
+      nameHint: 'Editor.exe',
+      executablePath: 'C:\\Apps\\Editor.exe',
+    })
+    await service.ensureAccess(
+      callFor('s1', () => ({ outcome: 'approved', remember: false })),
+      pathApp,
+      'operate',
+    )
+    await expect(
+      service.ensureAccess(
+        callFor('s2', () => ({ outcome: 'denied', remember: true })),
+        aumidApp,
+        'operate',
+      ),
+    ).rejects.toMatchObject({ code: 'APP_ACCESS_DENIED' })
+    const record = storage.doc()!.apps[pathApp.id]
+    expect(record).toMatchObject({ always: false, alwaysDeny: true, sessions: {} })
+
+    const approve = vi.fn(async (): Promise<PluginApprovalResult> => ({
+      outcome: 'approved',
+      remember: false,
+    }))
+    await expect(service.ensureAccess(callFor('s3', approve), pathApp, 'operate'))
+      .rejects.toMatchObject({ code: 'APP_ACCESS_DENIED' })
+    await expect(service.ensureAccess(callFor('s3', approve), aumidApp, 'operate'))
+      .rejects.toMatchObject({ code: 'APP_ACCESS_DENIED' })
+    expect(approve).not.toHaveBeenCalled()
+    expect((await service.state()).blockedApps).toHaveLength(1)
+
+    expect(await service.clearDenial(pathApp.id)).toBe(true)
+    await service.ensureAccess(callFor('s4', approve), pathApp, 'operate')
+    expect(approve).toHaveBeenCalledTimes(1)
+  })
+
+  it('serializes concurrent path and AUMID aliases before any record exists', async () => {
+    const storage = memoryStorage()
+    const pathApp = executableAppIdentity('C:\\Apps\\Editor.exe', 'Editor.exe')
+    const aumidApp = aumidAppIdentity('Contoso.Editor_abc!App', {
+      nameHint: 'Editor.exe',
+      executablePath: 'C:\\Apps\\Editor.exe',
+    })
+    const service = new AppPermissionService({ storage, now: () => 1000 })
+    let resolveGate!: (value: PluginApprovalResult) => void
+    const gate = new Promise<PluginApprovalResult>((resolve) => {
+      resolveGate = resolve
+    })
+    const approve = vi.fn(() => gate)
+
+    const firstPromise = service.ensureAccess(callFor('s1', approve), pathApp, 'operate')
+    const secondPromise = service.ensureAccess(callFor('s1', approve), aumidApp, 'operate')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(approve).toHaveBeenCalledTimes(1)
+
+    resolveGate({ outcome: 'approved', remember: false })
+    const [first, second] = await Promise.all([firstPromise, secondPromise])
+    expect(first.appId).toBe(pathApp.id)
+    expect(second.appId).toBe(pathApp.id)
+    expect(approve).toHaveBeenCalledTimes(1)
+    expect(storage.doc()!.apps[pathApp.id].attributes).toMatchObject({
+      'windows.executablePath': ['c:\\apps\\editor.exe'],
+      'windows.aumid': ['contoso.editor_abc!app'],
+    })
+  })
+
+  it('collapses component records in state views and keeps legacy v1 records working', async () => {
+    const storage = memoryStorage()
+    const otherId = 'b'.repeat(64)
+    await storage.set('global', PERMISSIONS_STORAGE_KEY, {
+      version: 1,
+      apps: {
+        [APP.id]: {
+          id: APP.id,
+          name: 'Editor',
+          executablePath: 'C:\\Apps\\Editor.exe',
+          revoked: 0,
+          always: true,
+          alwaysDeny: false,
+          sessions: { s1: { revision: 1, decidedAt: 1000 } },
+        },
+        [otherId]: {
+          id: otherId,
+          name: 'Editor packaged',
+          executablePath: 'C:\\Apps\\Editor.exe',
+          attributes: {
+            'windows.aumid': ['Contoso.Editor_abc!App'],
+            'windows.executablePath': ['c:\\apps\\editor.exe'],
+          },
+          revoked: 0,
+          always: true,
+          alwaysDeny: false,
+          sessions: { s1: { revision: 1, decidedAt: 1000 } },
+        },
+      },
+      audit: [],
+    })
+    const service = new AppPermissionService({ storage, now: () => 1000 })
+    expect((await service.state()).allowedApps).toHaveLength(1)
+    expect(await service.sessionState('s1')).toHaveLength(1)
+    expect(await service.revokeAlways(APP.id)).toBe(true)
+    expect(storage.doc()!.apps[APP.id].always).toBe(false)
+    expect(storage.doc()!.apps[otherId].always).toBe(false)
+    expect((await service.state()).allowedApps).toEqual([])
+
+    const pathApp = executableAppIdentity('C:\\Apps\\Editor.exe', 'Editor.exe')
+    const approve = vi.fn(async (): Promise<PluginApprovalResult> => ({
+      outcome: 'approved',
+      remember: false,
+    }))
+    const lease = await service.ensureAccess(callFor('s1', approve), pathApp, 'operate')
+    expect(approve).not.toHaveBeenCalled()
+    expect(lease.appId).toBe(APP.id)
   })
 })

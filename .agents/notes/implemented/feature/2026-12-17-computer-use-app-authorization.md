@@ -20,14 +20,23 @@ this decision builds application consent on that primitive.
 Consent is per application identity, independent of the session tool-permission
 mode, and lives in the plugin's service half.
 
-- **Identity** (`src/app-identity.ts`): `sha256("windows-exe\0" + canonicalPath)`
-  where `canonicalPath` is `realpath` (best effort) + `win32.normalize` +
-  lowercase, with display name from the helper's `processName` minus `.exe`.
-  Windows and `cua_launch` paths use the same canonicalization, so launching and
-  operating the same executable share one identity. A process without a
-  readable executable path degrades to `sha256("windows-process\0" + processName)`
-  marked weak and never offers persistent choices; a window with neither
-  executable path nor process name fails `APP_IDENTITY_UNAVAILABLE`.
+- **Identity** (`src/app-identity.ts`): a packaged/UWP window with an AUMID
+  hashes `windows-aumid\0<lowercased AUMID>`; otherwise the canonical
+  executable path (`realpath` best effort + `win32.normalize` + lowercase)
+  hashes as before, so existing path grants stay valid. Identities carry
+  permission-matching attributes (`windows.aumid`, `windows.executablePath`,
+  plus informational `windows.packageFamily`); the real ApplicationFrameHost
+  executable path is not used as a matching attribute for AUMID identities,
+  and a frame-host window without an AUMID fails identity resolution rather
+  than falling back to the shared host path or process name, so distinct
+  packaged apps sharing the frame host cannot inherit consent. A process
+  without a readable AUMID or executable path degrades to
+  `sha256("windows-process\0" + processName)` marked weak and never offers
+  persistent choices; a window with neither metadata nor process name fails
+  `APP_IDENTITY_UNAVAILABLE`. `listWindows` also reports `ownerWindowId` for
+  visible owned windows/dialogs; an owned window whose own metadata cannot
+  identify it (missing or weak process-name-only) inherits its owner's
+  identity (depth-capped, cycle-safe).
 - **Window mapping** (`src/computer-use-service.ts`): `listWindows` metadata
   feeds a window-id→identity cache scoped to the helper process; a pid change
   clears that cache and every session's cached window/snapshot/capture target,
@@ -47,6 +56,11 @@ mode, and lives in the plugin's service half.
   answers, and "always" tokens when `remember` was not offered all resolve as
   cancelled and never grant. Sessions are keyed by the session id in the tool
   context, so subagents acting in the same session share its decision.
+  Records are grouped into connected identity components by shared AUMID or
+  canonical path attribute (not package family); writes land on the canonical
+  record for the component, allow/deny conflicts resolve deny-first, revokes
+  fan out across the component, and state views collapse components so legacy
+  path grants and packaged identities appear once.
 - **Approval card**: the service calls `ctx.dialogs.approve` (tool context)
   with localized (`en`/`zh`) title/detail/warning text, a subject carrying the
   application name, executable path, and optional PNG icon fetched through the
@@ -58,7 +72,7 @@ mode, and lives in the plugin's service half.
   Launch approvals use launch wording and share the same application grant
   instead of a separate launch-entry grant.
 - **Store** (`permissions.v1` in the plugin's shared `global` storage): records
-  `{ id, name, executablePath?, weak?, revoked, always, alwaysDeny, sessions }`
+  `{ id, name, executablePath?, weak?, attributes?, revoked, always, alwaysDeny, sessions }`
   plus a 100-entry audit ring; session entries older than 30 days or beyond
   200 per application are pruned. Every check reads fresh state, so a
   revocation written by the other host is seen at the next check. Storage read
@@ -99,7 +113,7 @@ mode, and lives in the plugin's service half.
   `APP_ACCESS_CANCELLED`, `APP_APPROVAL_UNAVAILABLE`, and
   `APP_IDENTITY_UNAVAILABLE`; activity entries carry the active window's
   application name.
-- **Manifest**: `crw-plugin.json` bumps to 0.3.0, requires plugin API 2.5, and
+- **Manifest**: `crw-plugin.json` bumps to 0.4.0, requires plugin API 2.5, and
   declares `storage` and `ui.dialogs` alongside `process.execute`, plus the
   `permissions` settings page and global management commands.
 - The helper gains the read-only `appIcon` method (32 px associated-icon PNG
@@ -122,12 +136,14 @@ pending-question channel instead.
 noisy and would still leak sibling windows; per-application consent covers the
 application the user actually has in mind, and windows are just its surfaces.
 
-**AUMID / attribute-based identity grouping.** Matching versions and copies of
-an application by AUMID attributes (as DSH does) handles updates that move the
-executable path, but needs extra native metadata and a connected-component
-matcher. v1 uses canonical path identity; the store schema can add attributes
-later without changing decisions. The trade-off is that an updated or copied
-executable is a new application and asks again.
+**AUMID-only identity.** Packaged/UWP AUMIDs are stable across executable
+path changes, but many classic Win32 apps have none and existing path grants
+must remain valid. The implementation prefers the AUMID when present, keeps
+canonical executable-path attributes for connected-component matching (and
+reuses an existing path grant), and excludes the ApplicationFrameHost path
+from bridging so distinct packaged apps sharing the host cannot inherit each
+other's consent. Package-family metadata is stored but not used as a matching
+edge.
 
 **Host-owned consent store.** Keeping decisions in the host core would couple
 the host to computer-use identities and icons. The plugin owns its policy in
@@ -139,8 +155,9 @@ enforces the manifest grants (`storage`, `ui.dialogs`).
 The model can no longer observe, capture, act on, or launch an application
 until the user approves that application for the session (or persistently), and
 persistent denials and session revocations stop in-flight helper work. The
-costs are path-based identity (application updates and copied executables ask
-again; weak process-only identities cannot be remembered), session decisions
+costs are path/AUMID-based identity (an application whose AUMID or executable
+path changes, or a copied executable, can ask again; package family alone does
+not bridge; weak process-only identities cannot be remembered), session decisions
 that expire after 30 days, last-writer behaviour for simultaneous grant edits
 from both hosts on the shared document, and no per-window granularity. Input
 already delivered to the desktop cannot be undone. Grant management lives in

@@ -124,6 +124,7 @@ export function formatWindows(result: WindowsResult): string {
     if (window.bounds) {
       parts.push(`at ${window.bounds.x},${window.bounds.y} ${window.bounds.width}x${window.bounds.height}`)
     }
+    if (window.ownerWindowId) parts.push(`owner=${window.ownerWindowId}`)
     if (window.foreground) parts.push('foreground')
     if (window.minimized) parts.push('minimized')
     if (window.maximized) parts.push('maximized')
@@ -229,7 +230,7 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_list_windows',
       description:
-        'List visible top-level desktop windows with ids, titles, apps, bounds, and focus/elevation flags. Listing is metadata only and does not grant access to operate a window.',
+        'List visible top-level desktop windows with ids, titles, apps, owner window ids, bounds, and focus/elevation flags. Windows owned by another window show owner=<id>; operate an owned dialog as its own window (when the dialog\'s own metadata cannot identify an application, it shares the owning application\'s consent). Listing is metadata only and does not grant access to operate a window.',
       input: {},
       annotations: readOnly,
       handler: async (_args: ListWindowsArgs, ctx) =>

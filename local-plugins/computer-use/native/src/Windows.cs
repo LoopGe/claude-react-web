@@ -120,6 +120,24 @@ namespace Crw.Cua
         private const int MaxListedWindows = 300;
         private const int MaxTitleChars = 512;
 
+        private sealed class ListedWindow
+        {
+            public IntPtr Hwnd;
+            public long Id;
+            public string Title;
+            public string ClassName;
+            public uint Pid;
+            public ProcessInfo Process;
+            public NativeMethods.RECT Bounds;
+            public bool Minimized;
+            public bool Maximized;
+            public bool Foreground;
+            public IntPtr OwnerHwnd;
+            public IntPtr RootOwnerHwnd;
+            public string Aumid;
+            public string PackageFamilyName;
+        }
+
         public static Dictionary<string, object> ListWindows(WindowRegistry registry, RequestContext context)
         {
             var handles = new List<IntPtr>();
@@ -134,7 +152,7 @@ namespace Crw.Cua
             registry.PruneDead();
 
             IntPtr foreground = NativeMethods.GetForegroundWindow();
-            var windows = new List<object>();
+            var listed = new List<ListedWindow>();
             bool truncated = false;
             foreach (var hwnd in handles)
             {
@@ -155,25 +173,80 @@ namespace Crw.Cua
                 int width = rect.Right - rect.Left;
                 int height = rect.Bottom - rect.Top;
                 if (width <= 0 || height <= 0) continue;
-                if (windows.Count >= MaxListedWindows) { truncated = true; break; }
+                if (listed.Count >= MaxListedWindows) { truncated = true; break; }
                 ProcessInfo process = ProcessQuery.Query(pid);
                 long id = registry.Intern(hwnd, pid, process.StartTicks, className);
+                string aumid = AppMetadata.ReadWindowAumid(hwnd);
+                if (string.IsNullOrEmpty(aumid)) aumid = process.Aumid;
+                string packageFamily = process.PackageFamilyName;
+                if (!string.IsNullOrEmpty(aumid))
+                {
+                    int separator = aumid.IndexOf('!');
+                    if (separator > 0) packageFamily = aumid.Substring(0, separator);
+                }
+                listed.Add(new ListedWindow
+                {
+                    Hwnd = hwnd,
+                    Id = id,
+                    Title = title,
+                    ClassName = className,
+                    Pid = pid,
+                    Process = process,
+                    Bounds = rect,
+                    Minimized = NativeMethods.IsIconic(hwnd),
+                    Maximized = NativeMethods.IsZoomed(hwnd),
+                    Foreground = IsForegroundWindow(hwnd, foreground),
+                    OwnerHwnd = NativeMethods.GetWindow(hwnd, NativeMethods.GW_OWNER),
+                    RootOwnerHwnd = NativeMethods.GetWindow(hwnd, NativeMethods.GA_ROOTOWNER),
+                    Aumid = string.IsNullOrWhiteSpace(aumid) ? null : aumid.Trim(),
+                    PackageFamilyName = string.IsNullOrWhiteSpace(packageFamily) ? null : packageFamily.Trim()
+                });
+            }
+
+            var idsByHwnd = new Dictionary<IntPtr, long>();
+            foreach (var window in listed)
+            {
+                if (!idsByHwnd.ContainsKey(window.Hwnd)) idsByHwnd[window.Hwnd] = window.Id;
+            }
+
+            var windows = new List<object>();
+            foreach (var window in listed)
+            {
+                string ownerId = ResolveOwnerId(window, idsByHwnd);
+                NativeMethods.RECT rect = window.Bounds;
+                int width = rect.Right - rect.Left;
+                int height = rect.Bottom - rect.Top;
                 windows.Add(Json.Map(
-                    "windowId", WindowIds.Format(id),
-                    "title", title,
-                    "className", className,
-                    "pid", (long)pid,
-                    "processName", process.ProcessName,
-                    "executablePath", process.ExecutablePath,
+                    "windowId", WindowIds.Format(window.Id),
+                    "title", window.Title,
+                    "className", window.ClassName,
+                    "pid", (long)window.Pid,
+                    "processName", window.Process.ProcessName,
+                    "executablePath", window.Process.ExecutablePath,
+                    "aumid", window.Aumid,
+                    "packageFamilyName", window.PackageFamilyName,
+                    "ownerWindowId", ownerId,
                     "bounds", Json.Map("x", rect.Left, "y", rect.Top, "width", width, "height", height),
-                    "minimized", NativeMethods.IsIconic(hwnd),
-                    "maximized", NativeMethods.IsZoomed(hwnd),
-                    "foreground", IsForegroundWindow(hwnd, foreground),
-                    "elevated", process.Elevated.HasValue ? (object)process.Elevated.Value : null,
-                    "integrity", Integrity.Label(process.IntegrityRid)
+                    "minimized", window.Minimized,
+                    "maximized", window.Maximized,
+                    "foreground", window.Foreground,
+                    "elevated", window.Process.Elevated.HasValue ? (object)window.Process.Elevated.Value : null,
+                    "integrity", Integrity.Label(window.Process.IntegrityRid)
                 ));
             }
             return Json.Map("windows", windows, "truncated", truncated);
+        }
+
+        private static string ResolveOwnerId(ListedWindow window, Dictionary<IntPtr, long> idsByHwnd)
+        {
+            long ownerId;
+            if (window.OwnerHwnd != IntPtr.Zero && window.OwnerHwnd != window.Hwnd &&
+                idsByHwnd.TryGetValue(window.OwnerHwnd, out ownerId) && ownerId != window.Id)
+                return WindowIds.Format(ownerId);
+            if (window.RootOwnerHwnd != IntPtr.Zero && window.RootOwnerHwnd != window.Hwnd &&
+                idsByHwnd.TryGetValue(window.RootOwnerHwnd, out ownerId) && ownerId != window.Id)
+                return WindowIds.Format(ownerId);
+            return null;
         }
 
         public static NativeMethods.RECT Bounds(IntPtr hwnd)

@@ -43,18 +43,33 @@ describe.skipIf(!available)('CuaHelper.exe integration', () => {
       expect(info.osBuild).toBeGreaterThanOrEqual(19041)
       expect(info.capabilities.uia).toBe(true)
       expect(['wgc', 'printWindow']).toContain(info.capabilities.capture)
+      expect(info.capabilities.windowMetadata).toBe(true)
 
       const pong = await client.call<{ pong: boolean; pid: number }>('ping')
       expect(pong.pong).toBe(true)
       expect(pong.pid).toBe(info.pid)
 
-      const listed = await client.call<{ windows: Array<{ windowId: string }>; truncated: boolean }>(
+      const listed = await client.call<{
+        windows: Array<{
+          windowId: string
+          aumid?: string | null
+          packageFamilyName?: string | null
+          ownerWindowId?: string | null
+        }>
+        truncated: boolean
+      }>(
         'listWindows',
         {},
         { retryOnExit: true },
       )
       expect(Array.isArray(listed.windows)).toBe(true)
       expect(typeof listed.truncated).toBe('boolean')
+      for (const window of listed.windows) {
+        expect(window).toHaveProperty('aumid')
+        expect(window).toHaveProperty('packageFamilyName')
+        expect(window).toHaveProperty('ownerWindowId')
+        if (window.aumid) expect(window.packageFamilyName === null || typeof window.packageFamilyName === 'string').toBe(true)
+      }
 
       const icon = await client.call<{ icon: string | null }>('appIcon', { path: process.execPath })
       expect(icon.icon === null || icon.icon.startsWith('data:image/png;base64,')).toBe(true)

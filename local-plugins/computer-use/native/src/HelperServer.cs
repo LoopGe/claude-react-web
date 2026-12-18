@@ -53,7 +53,8 @@ namespace Crw.Cua
                 "interactiveDesktop", DesktopSession.IsInteractive(),
                 "uia", true,
                 "capture", CaptureService.PrimaryBackendName(),
-                "input", "sendInput");
+                "input", "sendInput",
+                "windowMetadata", true);
         }
 
         public int Run()

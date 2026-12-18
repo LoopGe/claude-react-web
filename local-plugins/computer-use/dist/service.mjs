@@ -451,7 +451,8 @@ var CuaHelperClient = class {
         interactiveDesktop: requireBooleanField(capabilities, "interactiveDesktop", "capabilities.interactiveDesktop"),
         uia: requireBooleanField(capabilities, "uia", "capabilities.uia"),
         capture: requireStringField(capabilities, "capture", "capabilities.capture"),
-        input: requireStringField(capabilities, "input", "capabilities.input")
+        input: requireStringField(capabilities, "input", "capabilities.input"),
+        ...typeof capabilities.windowMetadata === "boolean" ? { windowMetadata: capabilities.windowMetadata } : {}
       },
       limits: {
         maxRequestBytes: requirePositiveNumberField(limits, "maxRequestBytes", "limits.maxRequestBytes"),
@@ -683,8 +684,11 @@ var CuaHelperClient = class {
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { win32 } from "node:path";
+var ATTR_AUMID = "windows.aumid";
+var ATTR_PACKAGE_FAMILY = "windows.packageFamily";
+var ATTR_EXECUTABLE_PATH = "windows.executablePath";
 function displayNameFromProcess(processName, executablePath) {
-  const candidate = (processName ?? "").trim() || (executablePath ? win32.basename(executablePath) : "");
+  const candidate = (processName ?? "").trim() || (executablePath ? win32.basename(executablePath.trim()) : "");
   if (!candidate) return "Unknown application";
   return candidate.replace(/\.exe$/i, "");
 }
@@ -696,12 +700,128 @@ function canonicalExecutablePath(executablePath) {
   }
   return win32.normalize(resolved).replace(/[\\/]+$/, "").toLowerCase();
 }
-function executableAppIdentity(executablePath, nameHint) {
+function normalizeAumid(value) {
+  if (typeof value !== "string") return "";
+  return value.trim().toLowerCase();
+}
+function normalizePackageFamily(value) {
+  if (typeof value !== "string") return "";
+  return value.trim().toLowerCase();
+}
+function addAttribute(target, key, value) {
+  if (value.length === 0) return;
+  const values = target[key] ?? [];
+  if (!values.includes(value)) values.push(value);
+  target[key] = values;
+}
+function attributesFor(canonicalPath, aumid, packageFamily) {
+  const attributes = {};
+  if (aumid.length > 0) addAttribute(attributes, ATTR_AUMID, aumid);
+  if (packageFamily.length > 0) addAttribute(attributes, ATTR_PACKAGE_FAMILY, packageFamily);
+  if (canonicalPath) addAttribute(attributes, ATTR_EXECUTABLE_PATH, canonicalPath);
+  return Object.keys(attributes).length > 0 ? attributes : void 0;
+}
+function normalizeAttributes(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return void 0;
+  const attributes = {};
+  for (const [rawKey, rawValues] of Object.entries(input)) {
+    if (typeof rawKey !== "string" || rawKey.trim() === "" || !Array.isArray(rawValues)) continue;
+    for (const rawValue of rawValues) {
+      if (typeof rawValue !== "string") continue;
+      if (rawKey === ATTR_AUMID) addAttribute(attributes, rawKey, normalizeAumid(rawValue));
+      else if (rawKey === ATTR_PACKAGE_FAMILY) addAttribute(attributes, rawKey, normalizePackageFamily(rawValue));
+      else if (rawKey === ATTR_EXECUTABLE_PATH) {
+        const trimmed = rawValue.trim();
+        if (trimmed !== "") addAttribute(attributes, rawKey, canonicalExecutablePath(trimmed));
+      } else {
+        addAttribute(attributes, rawKey, rawValue.trim());
+      }
+    }
+  }
+  return Object.keys(attributes).length > 0 ? attributes : void 0;
+}
+function mergeAttributes(current, incoming) {
+  const merged = {};
+  for (const source of [current, incoming]) {
+    if (!source) continue;
+    for (const [key, values] of Object.entries(source)) {
+      for (const value of values) addAttribute(merged, key, value);
+    }
+  }
+  return Object.keys(merged).length > 0 ? merged : void 0;
+}
+var MATCHING_ATTRIBUTE_KEYS = /* @__PURE__ */ new Set([ATTR_AUMID, ATTR_EXECUTABLE_PATH]);
+function sharesMatchingAttributes(a, b) {
+  if (!a || !b) return false;
+  for (const [key, values] of Object.entries(a)) {
+    if (!MATCHING_ATTRIBUTE_KEYS.has(key)) continue;
+    const other = b[key];
+    if (other && values.some((value) => other.includes(value))) return true;
+  }
+  return false;
+}
+function attributesOf(source) {
+  const normalized = normalizeAttributes(source.attributes);
+  if (normalized && Object.keys(normalized).length > 0) return normalized;
+  const path = typeof source.executablePath === "string" ? source.executablePath.trim() : "";
+  if (path === "") return void 0;
+  const attributes = {};
+  addAttribute(attributes, ATTR_EXECUTABLE_PATH, canonicalExecutablePath(path));
+  return attributes;
+}
+function matchingAttributeTokens(attributes) {
+  if (!attributes) return [];
+  const tokens = [];
+  for (const [key, values] of Object.entries(attributes)) {
+    if (!MATCHING_ATTRIBUTE_KEYS.has(key)) continue;
+    for (const value of values) tokens.push(`${key}\0${value}`);
+  }
+  return tokens;
+}
+function isFrameHostExecutable(executablePath) {
+  const path = (executablePath ?? "").trim();
+  return path !== "" && win32.basename(path).toLowerCase() === "applicationframehost.exe";
+}
+function displayNameForAumid(aumid, processName, executablePath) {
+  const process2 = (processName ?? "").trim();
+  if (process2 !== "" && process2.toLowerCase() !== "applicationframehost.exe") {
+    return displayNameFromProcess(process2, executablePath);
+  }
+  const pathBase = executablePath ? win32.basename(executablePath) : "";
+  if (process2 === "" && pathBase !== "" && pathBase.toLowerCase() !== "applicationframehost.exe") {
+    return displayNameFromProcess(void 0, executablePath);
+  }
+  const packagePart = aumid.split("!")[0] ?? "";
+  const packageId = packagePart.split("_")[0] ?? "";
+  if (packageId.length > 0) return packageId;
+  return displayNameFromProcess(processName, executablePath);
+}
+function executableAppIdentity(executablePath, nameHint, packageFamilyName) {
   const canonical = canonicalExecutablePath(executablePath);
   return {
     id: createHash("sha256").update(`windows-exe\0${canonical}`).digest("hex"),
     name: displayNameFromProcess(nameHint, executablePath),
-    executablePath: executablePath.trim()
+    executablePath: executablePath.trim(),
+    attributes: attributesFor(canonical, "", normalizePackageFamily(packageFamilyName))
+  };
+}
+function aumidAppIdentity(aumid, options = {}) {
+  const rawAumid = typeof aumid === "string" ? aumid.trim() : "";
+  const normalizedAumid = normalizeAumid(aumid);
+  if (normalizedAumid.length === 0) throw new Error("AUMID is required");
+  const executablePath = (options.executablePath ?? "").trim();
+  const isFrameHost = (options.nameHint ?? "").trim().toLowerCase() === "applicationframehost.exe" || isFrameHostExecutable(executablePath);
+  const canonical = executablePath.length > 0 && !isFrameHost ? canonicalExecutablePath(executablePath) : null;
+  let packageFamily = normalizePackageFamily(options.packageFamilyName);
+  if (packageFamily === "") {
+    const separator = normalizedAumid.indexOf("!");
+    if (separator > 0) packageFamily = normalizePackageFamily(normalizedAumid.slice(0, separator));
+  }
+  return {
+    id: createHash("sha256").update(`windows-aumid\0${normalizedAumid}`).digest("hex"),
+    name: displayNameForAumid(rawAumid, options.nameHint, executablePath),
+    ...executablePath.length > 0 ? { executablePath } : {},
+    attributes: attributesFor(canonical, normalizedAumid, packageFamily)
   };
 }
 function weakProcessAppIdentity(processName) {
@@ -713,11 +833,22 @@ function weakProcessAppIdentity(processName) {
   };
 }
 function appIdentityFromProcess(source) {
+  const aumid = normalizeAumid(source.aumid);
   const executablePath = typeof source.executablePath === "string" ? source.executablePath.trim() : "";
-  if (executablePath.length > 0) {
-    return executableAppIdentity(executablePath, source.processName);
-  }
   const processName = typeof source.processName === "string" ? source.processName.trim() : "";
+  if (aumid.length > 0) {
+    return aumidAppIdentity(typeof source.aumid === "string" ? source.aumid : aumid, {
+      nameHint: source.processName,
+      ...executablePath.length > 0 ? { executablePath } : {},
+      ...source.packageFamilyName ? { packageFamilyName: source.packageFamilyName } : {}
+    });
+  }
+  if (isFrameHostExecutable(executablePath) || processName.toLowerCase() === "applicationframehost.exe") {
+    return null;
+  }
+  if (executablePath.length > 0) {
+    return executableAppIdentity(executablePath, source.processName, source.packageFamilyName);
+  }
   if (processName.length > 0) return weakProcessAppIdentity(processName);
   return null;
 }
@@ -795,11 +926,13 @@ function parseDoc(value) {
       }
     }
     const alwaysDeny = raw.alwaysDeny === true;
+    const attributes = normalizeAttributes(raw.attributes);
     doc.apps[id] = {
       id,
       name: raw.name,
       ...typeof raw.executablePath === "string" && raw.executablePath.length > 0 ? { executablePath: raw.executablePath } : {},
       ...raw.weak === true ? { weak: true } : {},
+      ...attributes ? { attributes } : {},
       revoked: typeof raw.revoked === "number" && Number.isFinite(raw.revoked) ? Math.max(0, Math.trunc(raw.revoked)) : 0,
       always: raw.always === true && !alwaysDeny,
       alwaysDeny,
@@ -844,12 +977,58 @@ function revokedError(name) {
     `Access to "${name}" was revoked. Stop using this application; ask the user again if needed.`
   );
 }
+function matchingRecords(records, source) {
+  const matched = /* @__PURE__ */ new Set();
+  const attributeSets = [attributesOf(source)];
+  for (const record of records) {
+    if (record.id !== source.id) continue;
+    matched.add(record);
+    attributeSets.push(attributesOf(record));
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const record of records) {
+      if (matched.has(record)) continue;
+      const attrs = attributesOf(record);
+      if (!attributeSets.some((existing) => sharesMatchingAttributes(existing, attrs))) continue;
+      matched.add(record);
+      attributeSets.push(attrs);
+      changed = true;
+    }
+  }
+  return records.filter((record) => matched.has(record));
+}
+function componentForDocument(doc, source) {
+  return matchingRecords(Object.values(doc.apps), source);
+}
+function componentById(doc, appId) {
+  const seed = doc.apps[appId];
+  if (!seed) return [];
+  return matchingRecords(Object.values(doc.apps), seed);
+}
+function pickCanonical(component, app, sessionId, now) {
+  return component.find((record) => isSessionActive(record.sessions[sessionId], now)) ?? component.find((record) => record.id === app.id) ?? component.find((record) => record.always) ?? component[0];
+}
+function ensureCanonicalRecord(doc, app, sessionId, now) {
+  const component = componentForDocument(doc, app);
+  const existing = pickCanonical(component, app, sessionId, now);
+  if (existing) {
+    refreshRecordDisplay(existing, app);
+    return existing;
+  }
+  const created = createRecord(app);
+  doc.apps[created.id] = created;
+  return created;
+}
 function createRecord(app) {
+  const attributes = normalizeAttributes(app.attributes);
   return {
     id: app.id,
     name: app.name,
     ...app.executablePath ? { executablePath: app.executablePath } : {},
     ...app.weak ? { weak: true } : {},
+    ...attributes ? { attributes } : {},
     revoked: 0,
     always: false,
     alwaysDeny: false,
@@ -862,14 +1041,40 @@ function refreshRecordDisplay(record, app) {
   else delete record.executablePath;
   if (app.weak) record.weak = true;
   else delete record.weak;
+  const merged = mergeAttributes(record.attributes, attributesOf(app));
+  if (merged) record.attributes = merged;
+  else delete record.attributes;
+}
+function attributesNeedRefresh(record, app) {
+  const before = attributesOf(record);
+  const after = mergeAttributes(record.attributes, attributesOf(app));
+  const left = before ?? {};
+  const right = after ?? {};
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return true;
+  for (const key of leftKeys) {
+    const a = left[key];
+    const b = right[key];
+    if (!a || !b || a.length !== b.length) return true;
+    if (a.some((value) => !b.includes(value))) return true;
+  }
+  return false;
 }
 function leaseApp(app, record) {
-  return {
+  const result = {
     ...app,
-    name: record.name,
-    ...record.executablePath !== void 0 ? { executablePath: record.executablePath } : {},
-    ...record.weak ? { weak: true } : {}
+    id: record.id,
+    name: record.name
   };
+  if (record.executablePath !== void 0) result.executablePath = record.executablePath;
+  else delete result.executablePath;
+  if (record.weak) result.weak = true;
+  else delete result.weak;
+  const attributes = mergeAttributes(record.attributes, app.attributes);
+  if (attributes) result.attributes = attributes;
+  else delete result.attributes;
+  return result;
 }
 function leaseFrom(record, session, sessionId, app) {
   return {
@@ -955,35 +1160,56 @@ var AppPermissionService = class {
   }
   /** Return a lease after checking fresh state or obtaining user approval. */
   async ensureAccess(call, app, purpose) {
-    const key = `${call.sessionId}\0${app.id}`;
-    return this.withLock(key, async () => {
+    const lockKeys = await this.withLock("doc", async () => {
+      const { doc } = await this.readDoc();
+      return this.sessionLockKeys(call.sessionId, app, componentForDocument(doc, app));
+    });
+    return this.withLocks(lockKeys, async () => {
       const pre = await this.withLock("doc", async () => {
         const { doc, persistent } = await this.readDoc();
-        const record = doc.apps[app.id];
-        if (record?.alwaysDeny) {
-          this.invalidateApp(app.id, () => deniedAlwaysError(record.name));
-          throw deniedAlwaysError(record.name);
+        const component = componentForDocument(doc, app);
+        const deniedRecord = component.find((record) => record.alwaysDeny);
+        if (deniedRecord) {
+          this.invalidateComponent(component, app.id, () => deniedAlwaysError(deniedRecord.name));
+          throw deniedAlwaysError(deniedRecord.name);
         }
         const now = this.now();
-        const existing = record?.sessions[call.sessionId];
+        const target = pickCanonical(component, app, call.sessionId, now);
+        const existing = target?.sessions[call.sessionId];
         const active = isSessionActive(existing, now) ? existing : void 0;
-        if (record && active) {
-          return { kind: "lease", lease: this.rememberLease(leaseFrom(record, active, call.sessionId, app)) };
+        if (target && active) {
+          if (attributesNeedRefresh(target, app)) {
+            const updated = cloneDoc(doc);
+            const canonical = updated.apps[target.id];
+            refreshRecordDisplay(canonical, app);
+            await this.saveDoc(updated, persistent);
+            return {
+              kind: "lease",
+              lease: this.rememberLease(leaseFrom(canonical, canonical.sessions[call.sessionId], call.sessionId, app))
+            };
+          }
+          return { kind: "lease", lease: this.rememberLease(leaseFrom(target, active, call.sessionId, app)) };
         }
-        if (record && (this.hasIssued(call.sessionId, app.id) || existing !== void 0)) {
-          this.invalidateApp(app.id, () => revokedError(record.name), { sessionId: call.sessionId });
+        if (target) {
+          const previouslyIssued = this.hasIssued(call.sessionId, target.id) || component.some((record) => this.hasIssued(call.sessionId, record.id)) || this.hasIssued(call.sessionId, app.id);
+          if (previouslyIssued || existing !== void 0) {
+            this.invalidateComponent(component, app.id, () => revokedError(target.name), {
+              sessionId: call.sessionId
+            });
+          }
         }
-        if (record?.always && persistent) {
+        const effectiveAlways = component.some((record) => record.always);
+        if ((effectiveAlways || target?.always) && persistent) {
           const updated = cloneDoc(doc);
-          const target = updated.apps[app.id];
-          refreshRecordDisplay(target, app);
-          const revision = (target.sessions[call.sessionId]?.revision ?? 0) + 1;
-          target.sessions[call.sessionId] = { revision, decidedAt: now };
-          pruneSessions(target, now);
+          const canonical = ensureCanonicalRecord(updated, app, call.sessionId, now);
+          canonical.always = true;
+          const revision = (canonical.sessions[call.sessionId]?.revision ?? 0) + 1;
+          canonical.sessions[call.sessionId] = { revision, decidedAt: now };
+          pruneSessions(canonical, now);
           await this.saveDoc(updated, persistent);
           return {
             kind: "lease",
-            lease: this.rememberLease(leaseFrom(target, target.sessions[call.sessionId], call.sessionId, app))
+            lease: this.rememberLease(leaseFrom(canonical, canonical.sessions[call.sessionId], call.sessionId, app))
           };
         }
         return { kind: "ask", persistent };
@@ -1019,27 +1245,32 @@ var AppPermissionService = class {
       }
       return this.withLock("doc", async () => {
         const fresh = await this.readDoc();
-        const freshRecord = fresh.doc.apps[app.id];
-        if (freshRecord?.alwaysDeny) {
-          this.invalidateApp(app.id, () => deniedAlwaysError(freshRecord.name));
-          throw deniedAlwaysError(freshRecord.name);
+        const freshComponent = componentForDocument(fresh.doc, app);
+        const freshDeny = freshComponent.find((record) => record.alwaysDeny);
+        if (freshDeny) {
+          this.invalidateComponent(freshComponent, app.id, () => deniedAlwaysError(freshDeny.name));
+          throw deniedAlwaysError(freshDeny.name);
         }
         const now = this.now();
         if (result.outcome === "denied") {
           const scopeAlways2 = result.remember === true && remember && fresh.persistent;
           const updated2 = cloneDoc(fresh.doc);
           if (scopeAlways2) {
-            const target2 = updated2.apps[app.id] ?? createRecord(app);
-            refreshRecordDisplay(target2, app);
+            const target2 = ensureCanonicalRecord(updated2, app, call.sessionId, now);
+            for (const record of freshComponent) {
+              const existing = updated2.apps[record.id];
+              if (!existing) continue;
+              existing.always = false;
+              existing.sessions = {};
+            }
             target2.always = false;
             target2.alwaysDeny = true;
             target2.sessions = {};
             target2.revoked += 1;
-            updated2.apps[app.id] = target2;
             this.audit(updated2, "deny-always", target2, call.sessionId);
             await this.saveDoc(updated2, fresh.persistent);
-            this.invalidateApp(app.id, () => deniedAlwaysError(app.name));
-            throw deniedAlwaysError(app.name);
+            this.invalidateComponent(freshComponent, app.id, () => deniedAlwaysError(target2.name));
+            throw deniedAlwaysError(target2.name);
           }
           this.audit(updated2, "deny", app, call.sessionId);
           await this.saveDoc(updated2, fresh.persistent);
@@ -1047,18 +1278,39 @@ var AppPermissionService = class {
         }
         const scopeAlways = result.remember === true && remember && fresh.persistent;
         const updated = cloneDoc(fresh.doc);
-        const target = updated.apps[app.id] ?? createRecord(app);
-        refreshRecordDisplay(target, app);
+        const target = ensureCanonicalRecord(updated, app, call.sessionId, now);
         if (scopeAlways) target.always = true;
         const revision = (target.sessions[call.sessionId]?.revision ?? 0) + 1;
         target.sessions[call.sessionId] = { revision, decidedAt: now };
         pruneSessions(target, now);
-        updated.apps[app.id] = target;
         this.audit(updated, scopeAlways ? "allow-always" : "allow-session", target, call.sessionId);
         await this.saveDoc(updated, fresh.persistent);
         return this.rememberLease(leaseFrom(target, target.sessions[call.sessionId], call.sessionId, app));
       });
     });
+  }
+  /** Session locks shared by every identity alias of the same application:
+   *  the stored component's ids plus each consent-matching attribute value,
+   *  so concurrent requests serialize into one prompt even before a record
+   *  exists. Any attribute overlap means a shared lock, and sorted acquisition
+   *  keeps multi-key locking deadlock-free. */
+  sessionLockKeys(sessionId, app, component) {
+    const tokens = new Set(matchingAttributeTokens(attributesOf(app)));
+    for (const record of component) {
+      for (const token of matchingAttributeTokens(attributesOf(record))) tokens.add(token);
+    }
+    const keys = [...tokens].map((token) => `session:${sessionId}\0attr:${token}`);
+    if (component.length > 0) {
+      const ids = component.map((record) => record.id).sort().join(",");
+      keys.push(`session:${sessionId}\0component:${ids}`);
+    }
+    if (keys.length === 0) keys.push(`session:${sessionId}\0app:${app.id}`);
+    return keys;
+  }
+  invalidateComponent(component, appIdFallback, reason, opts = {}) {
+    const ids = new Set(component.map((record) => record.id));
+    ids.add(appIdFallback);
+    for (const id of ids) this.invalidateApp(id, reason, opts);
   }
   hasIssued(sessionId, appId) {
     return this.issued.get(appId)?.has(sessionId) === true;
@@ -1107,9 +1359,16 @@ var AppPermissionService = class {
       const { doc, persistent } = await this.readDoc();
       const allowedApps = [];
       const blockedApps = [];
-      for (const record of Object.values(doc.apps)) {
-        if (record.alwaysDeny) blockedApps.push(grantView(record));
-        else if (record.always) allowedApps.push(grantView(record));
+      const records = Object.values(doc.apps);
+      const visited = /* @__PURE__ */ new Set();
+      for (const record of records) {
+        if (visited.has(record.id)) continue;
+        const component = matchingRecords(records, record);
+        for (const member of component) visited.add(member.id);
+        const denied = component.find((member) => member.alwaysDeny);
+        const always = component.find((member) => member.always);
+        if (denied) blockedApps.push(grantView(denied));
+        else if (always) allowedApps.push(grantView(always));
       }
       return { allowedApps, blockedApps, persistent, audit: doc.audit.map((entry) => ({ ...entry })) };
     });
@@ -1120,9 +1379,20 @@ var AppPermissionService = class {
       const { doc } = await this.readDoc();
       const now = this.now();
       const apps = [];
-      for (const record of Object.values(doc.apps)) {
-        if (!isSessionActive(record.sessions[sessionId], now)) continue;
-        apps.push({ ...grantView(record), always: record.always, alwaysDeny: record.alwaysDeny });
+      const records = Object.values(doc.apps);
+      const visited = /* @__PURE__ */ new Set();
+      for (const record of records) {
+        if (visited.has(record.id)) continue;
+        const component = matchingRecords(records, record);
+        for (const member of component) visited.add(member.id);
+        if (component.some((member) => member.alwaysDeny)) continue;
+        const active = component.find((member) => isSessionActive(member.sessions[sessionId], now));
+        if (!active) continue;
+        apps.push({
+          ...grantView(active),
+          always: component.some((member) => member.always),
+          alwaysDeny: false
+        });
       }
       return apps;
     });
@@ -1131,12 +1401,15 @@ var AppPermissionService = class {
   async revokeAlways(appId) {
     return this.withLock("doc", async () => {
       const { doc, persistent } = await this.readDoc();
-      const record = doc.apps[appId];
-      if (!record?.always) return false;
+      const component = componentById(doc, appId);
+      const representative = component.find((record) => record.always);
+      if (!representative) return false;
       const updated = cloneDoc(doc);
-      const target = updated.apps[appId];
-      target.always = false;
-      this.audit(updated, "revoke-always", target);
+      for (const record of component) {
+        const target = updated.apps[record.id];
+        if (target) target.always = false;
+      }
+      this.audit(updated, "revoke-always", representative);
       await this.saveDoc(updated, persistent);
       return true;
     });
@@ -1145,12 +1418,15 @@ var AppPermissionService = class {
   async clearDenial(appId) {
     return this.withLock("doc", async () => {
       const { doc, persistent } = await this.readDoc();
-      const record = doc.apps[appId];
-      if (!record?.alwaysDeny) return false;
+      const component = componentById(doc, appId);
+      const representative = component.find((record) => record.alwaysDeny);
+      if (!representative) return false;
       const updated = cloneDoc(doc);
-      const target = updated.apps[appId];
-      target.alwaysDeny = false;
-      this.audit(updated, "clear-denied", target);
+      for (const record of component) {
+        const target = updated.apps[record.id];
+        if (target) target.alwaysDeny = false;
+      }
+      this.audit(updated, "clear-denied", representative);
       await this.saveDoc(updated, persistent);
       return true;
     });
@@ -1159,27 +1435,39 @@ var AppPermissionService = class {
   async revokeSession(sessionId, appId) {
     return this.withLock("doc", async () => {
       const { doc, persistent } = await this.readDoc();
-      const record = doc.apps[appId];
-      if (!record?.sessions[sessionId]) return false;
+      const component = componentById(doc, appId);
+      const representative = component.find((record) => record.sessions[sessionId]);
+      if (!representative) return false;
       const updated = cloneDoc(doc);
-      delete updated.apps[appId].sessions[sessionId];
-      this.audit(updated, "revoke-session", record, sessionId);
+      for (const record of component) {
+        const target = updated.apps[record.id];
+        if (target) delete target.sessions[sessionId];
+      }
+      this.audit(updated, "revoke-session", representative, sessionId);
       await this.saveDoc(updated, persistent);
-      this.invalidateApp(appId, () => revokedError(record.name), { sessionId });
+      this.invalidateComponent(component, appId, () => revokedError(representative.name), { sessionId });
       return true;
     });
   }
   async assertPermitted(lease) {
     const { doc } = await this.readDoc();
     const record = doc.apps[lease.appId];
-    const session = record?.sessions[lease.sessionId];
-    const permitted = record !== void 0 && !record.alwaysDeny && record.revoked === lease.revoked && isSessionActive(session, this.now()) && session.revision === lease.sessionRevision;
-    if (!permitted) {
-      if (record?.alwaysDeny) {
-        this.invalidateApp(lease.appId, () => deniedAlwaysError(record.name));
-        throw deniedAlwaysError(record.name);
-      }
+    if (!record) {
       this.invalidateApp(lease.appId, () => revokedError(lease.appName), { sessionId: lease.sessionId });
+      throw revokedError(lease.appName);
+    }
+    const component = componentById(doc, lease.appId);
+    const denied = component.find((member) => member.alwaysDeny);
+    if (denied) {
+      this.invalidateComponent(component, lease.appId, () => deniedAlwaysError(denied.name));
+      throw deniedAlwaysError(denied.name);
+    }
+    const session = record.sessions[lease.sessionId];
+    const permitted = !record.alwaysDeny && record.revoked === lease.revoked && isSessionActive(session, this.now()) && session.revision === lease.sessionRevision;
+    if (!permitted) {
+      this.invalidateComponent(component, lease.appId, () => revokedError(lease.appName), {
+        sessionId: lease.sessionId
+      });
       throw revokedError(lease.appName);
     }
   }
@@ -1255,6 +1543,15 @@ var AppPermissionService = class {
       record.always = false;
       record.alwaysDeny = false;
     }
+  }
+  async withLocks(keys, fn) {
+    const ordered = [...new Set(keys)].sort();
+    const acquire = (index) => {
+      const key = ordered[index];
+      if (key === void 0) return fn();
+      return this.withLock(key, () => acquire(index + 1));
+    };
+    return acquire(0);
   }
   async withLock(key, fn) {
     const previous = this.locks.get(key) ?? Promise.resolve();
@@ -1775,8 +2072,31 @@ var ComputerUseService = class {
   }
   rememberWindows(windows) {
     this.syncWindowCachePid();
+    const direct = /* @__PURE__ */ new Map();
+    const byId = /* @__PURE__ */ new Map();
     for (const window of windows) {
-      this.windowApps.set(window.windowId, appIdentityFromProcess(window));
+      byId.set(window.windowId, window);
+      direct.set(window.windowId, appIdentityFromProcess(window));
+    }
+    const resolved = /* @__PURE__ */ new Map();
+    const MAX_OWNER_DEPTH = 8;
+    const resolve = (windowId, seen, depth) => {
+      if (resolved.has(windowId)) return resolved.get(windowId) ?? null;
+      if (seen.has(windowId) || depth > MAX_OWNER_DEPTH) return null;
+      seen.add(windowId);
+      let identity = direct.get(windowId) ?? null;
+      if (!identity || identity.weak) {
+        const ownerId = byId.get(windowId)?.ownerWindowId;
+        if (typeof ownerId === "string" && ownerId.length > 0) {
+          const ownerIdentity = resolve(ownerId, seen, depth + 1);
+          if (ownerIdentity) identity = ownerIdentity;
+        }
+      }
+      resolved.set(windowId, identity);
+      return identity;
+    };
+    for (const window of windows) {
+      this.windowApps.set(window.windowId, resolve(window.windowId, /* @__PURE__ */ new Set(), 0));
     }
   }
   syncWindowCachePid() {
@@ -2003,6 +2323,7 @@ function formatWindows(result) {
     if (window.bounds) {
       parts.push(`at ${window.bounds.x},${window.bounds.y} ${window.bounds.width}x${window.bounds.height}`);
     }
+    if (window.ownerWindowId) parts.push(`owner=${window.ownerWindowId}`);
     if (window.foreground) parts.push("foreground");
     if (window.minimized) parts.push("minimized");
     if (window.maximized) parts.push("maximized");
@@ -2092,7 +2413,7 @@ function buildComputerUseTools(z, defineTool, service) {
   return [
     defineTool({
       name: "cua_list_windows",
-      description: "List visible top-level desktop windows with ids, titles, apps, bounds, and focus/elevation flags. Listing is metadata only and does not grant access to operate a window.",
+      description: "List visible top-level desktop windows with ids, titles, apps, owner window ids, bounds, and focus/elevation flags. Windows owned by another window show owner=<id>; operate an owned dialog as its own window (when the dialog's own metadata cannot identify an application, it shares the owning application's consent). Listing is metadata only and does not grant access to operate a window.",
       input: {},
       annotations: readOnly,
       handler: async (_args, ctx) => run(ctx, "cua_list_windows", "list", async () => {

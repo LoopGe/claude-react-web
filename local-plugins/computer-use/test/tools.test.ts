@@ -745,6 +745,141 @@ describe('Computer Use tools', () => {
     await expect(invoke('revokeSession', {})).rejects.toThrow(/appId is required/)
   })
 
+  it('separates packaged apps sharing a frame host and formats owner window ids', async () => {
+    const approve = vi.fn(async (_request: PluginApprovalRequest): Promise<PluginApprovalResult> => ({
+      outcome: 'approved',
+      remember: false,
+    }))
+    const helper = new FakeHelper()
+    const { call, service } = setup({ helper, approve })
+    const frameHost = 'C:\\Windows\\System32\\ApplicationFrameHost.exe'
+    helper.responses.listWindows = () => ({
+      windows: [
+        {
+          windowId: 'w1',
+          title: 'Calculator',
+          processName: 'ApplicationFrameHost.exe',
+          executablePath: frameHost,
+          aumid: 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App',
+          pid: 42,
+        },
+        {
+          windowId: 'w2',
+          title: 'Notepad',
+          processName: 'ApplicationFrameHost.exe',
+          executablePath: frameHost,
+          aumid: 'Microsoft.WindowsNotepad_8wekyb3d8bbwe!App',
+          pid: 43,
+        },
+        {
+          windowId: 'w3',
+          title: 'Dialog',
+          processName: 'Editor.exe',
+          executablePath: 'C:\\Apps\\Editor.exe',
+          ownerWindowId: 'w2',
+          pid: 44,
+        },
+      ],
+    })
+    helper.responses.observe = (params) => ({
+      snapshotId: 's1',
+      windowId: params.windowId,
+      title: 'Window',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+
+    const listed = await call('cua_list_windows', {})
+    expect(textOf(listed)).toContain('owner=w2')
+
+    await call('cua_observe', { window_id: 'w1' })
+    await call('cua_observe', { window_id: 'w2' })
+    expect(approve).toHaveBeenCalledTimes(2)
+    expect(approve.mock.calls[0][0].title).toMatchObject({
+      en: 'Allow computer use to read, capture, and control "Microsoft.WindowsCalculator"?',
+    })
+    expect(approve.mock.calls[1][0].title).toMatchObject({
+      en: 'Allow computer use to read, capture, and control "Microsoft.WindowsNotepad"?',
+    })
+    expect(await service.sessionApps('sess-1')).toHaveLength(2)
+  })
+
+  it('inherits the owner identity for unidentified owned dialogs and refuses unidentified frame-host windows', async () => {
+    const approve = vi.fn(async (_request: PluginApprovalRequest): Promise<PluginApprovalResult> => ({
+      outcome: 'approved',
+      remember: false,
+    }))
+    const helper = new FakeHelper()
+    const { call, service } = setup({ helper, approve })
+    const frameHost = 'C:\\Windows\\System32\\ApplicationFrameHost.exe'
+    helper.responses.listWindows = () => ({
+      windows: [
+        {
+          windowId: 'w1',
+          title: 'Calculator',
+          processName: 'ApplicationFrameHost.exe',
+          executablePath: frameHost,
+          aumid: 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App',
+          pid: 42,
+        },
+        {
+          windowId: 'w2',
+          title: 'Calculator dialog',
+          processName: 'ApplicationFrameHost.exe',
+          executablePath: frameHost,
+          ownerWindowId: 'w1',
+          pid: 43,
+        },
+        {
+          windowId: 'w3',
+          title: 'Mystery frame',
+          processName: 'ApplicationFrameHost.exe',
+          executablePath: frameHost,
+          pid: 44,
+        },
+        {
+          windowId: 'w4',
+          title: 'Cycle A',
+          processName: 'ApplicationFrameHost.exe',
+          executablePath: frameHost,
+          ownerWindowId: 'w5',
+          pid: 45,
+        },
+        {
+          windowId: 'w5',
+          title: 'Cycle B',
+          processName: 'ApplicationFrameHost.exe',
+          executablePath: frameHost,
+          ownerWindowId: 'w4',
+          pid: 46,
+        },
+      ],
+    })
+    helper.responses.observe = (params) => ({
+      snapshotId: 's1',
+      windowId: params.windowId,
+      title: 'Window',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+
+    await call('cua_observe', { window_id: 'w1' })
+    const appId = service.status('sess-1').appId
+    await call('cua_observe', { window_id: 'w2' })
+    expect(approve).toHaveBeenCalledTimes(1)
+    expect(service.status('sess-1').appId).toBe(appId)
+
+    const mystery = await call('cua_observe', { window_id: 'w3' })
+    expect(mystery.isError).toBe(true)
+    expect(textOf(mystery)).toContain('APP_IDENTITY_UNAVAILABLE')
+    const cycle = await call('cua_observe', { window_id: 'w4' })
+    expect(cycle.isError).toBe(true)
+    expect(textOf(cycle)).toContain('APP_IDENTITY_UNAVAILABLE')
+    expect(approve).toHaveBeenCalledTimes(1)
+  })
+
   it('refreshes desktop availability after tool results', async () => {
     const helper = new FakeHelper()
     helper.running = true

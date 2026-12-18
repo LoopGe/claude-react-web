@@ -41,6 +41,9 @@ export interface RawWindow {
   pid?: number
   processName?: string | null
   executablePath?: string | null
+  aumid?: string | null
+  packageFamilyName?: string | null
+  ownerWindowId?: string | null
   bounds?: Bounds
   minimized?: boolean
   maximized?: boolean
@@ -695,8 +698,34 @@ export class ComputerUseService {
 
   private rememberWindows(windows: RawWindow[]): void {
     this.syncWindowCachePid()
+    const direct = new Map<string, AppIdentity | null>()
+    const byId = new Map<string, RawWindow>()
     for (const window of windows) {
-      this.windowApps.set(window.windowId, appIdentityFromProcess(window))
+      byId.set(window.windowId, window)
+      direct.set(window.windowId, appIdentityFromProcess(window))
+    }
+    const resolved = new Map<string, AppIdentity | null>()
+    const MAX_OWNER_DEPTH = 8
+    const resolve = (windowId: string, seen: Set<string>, depth: number): AppIdentity | null => {
+      if (resolved.has(windowId)) return resolved.get(windowId) ?? null
+      if (seen.has(windowId) || depth > MAX_OWNER_DEPTH) return null
+      seen.add(windowId)
+      let identity = direct.get(windowId) ?? null
+      if (!identity || identity.weak) {
+        // Owned dialogs/popups share the owning application's consent when
+        // their own metadata cannot identify an application (missing, or a
+        // weak process-name-only fallback such as a frame host without an AUMID).
+        const ownerId = byId.get(windowId)?.ownerWindowId
+        if (typeof ownerId === 'string' && ownerId.length > 0) {
+          const ownerIdentity = resolve(ownerId, seen, depth + 1)
+          if (ownerIdentity) identity = ownerIdentity
+        }
+      }
+      resolved.set(windowId, identity)
+      return identity
+    }
+    for (const window of windows) {
+      this.windowApps.set(window.windowId, resolve(window.windowId, new Set(), 0))
     }
   }
 

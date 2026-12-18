@@ -34,6 +34,6 @@ describe('computer-use manifest', () => {
         'dev.example.computer-use.clear-denied',
       ]),
     )
-    expect(manifest).toMatchObject({ version: '0.3.0' })
+    expect(manifest).toMatchObject({ version: '0.4.0' })
   })
 })

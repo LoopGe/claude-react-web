@@ -194,6 +194,8 @@ namespace Crw.Cua
         public uint Pid;
         public string ProcessName;
         public string ExecutablePath;
+        public string Aumid;
+        public string PackageFamilyName;
         public long? StartTicks;
         public int? IntegrityRid;
 
@@ -229,6 +231,7 @@ namespace Crw.Cua
                     try { info.ProcessName = Path.GetFileName(info.ExecutablePath); }
                     catch (ArgumentException) { }
                 }
+                AppMetadata.PopulateProcessIdentity(handle, info);
                 long creation, exit, kernel, user;
                 if (NativeMethods.GetProcessTimes(handle, out creation, out exit, out kernel, out user))
                     info.StartTicks = creation;

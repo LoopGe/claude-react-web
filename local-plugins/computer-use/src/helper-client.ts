@@ -49,6 +49,7 @@ export interface CuaHelperCapabilities {
   uia: boolean
   capture: string
   input: string
+  windowMetadata?: boolean
 }
 
 export interface CuaHelperLimits {
@@ -511,6 +512,9 @@ export class CuaHelperClient {
         uia: requireBooleanField(capabilities, 'uia', 'capabilities.uia'),
         capture: requireStringField(capabilities, 'capture', 'capabilities.capture'),
         input: requireStringField(capabilities, 'input', 'capabilities.input'),
+        ...(typeof capabilities.windowMetadata === 'boolean'
+          ? { windowMetadata: capabilities.windowMetadata }
+          : {}),
       },
       limits: {
         maxRequestBytes: requirePositiveNumberField(limits, 'maxRequestBytes', 'limits.maxRequestBytes'),

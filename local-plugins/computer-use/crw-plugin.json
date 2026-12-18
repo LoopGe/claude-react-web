@@ -3,8 +3,8 @@
   "manifestVersion": 2,
   "id": "dev.example.computer-use",
   "name": "Computer Use",
-  "description": "Observe and operate Windows desktop windows through a native helper with per-application approval.",
-  "version": "0.3.0",
+  "description": "Observe and operate Windows desktop windows through a native helper with per-application approval and packaged-app identity matching.",
+  "version": "0.4.0",
   "publisher": "personal",
   "license": "MIT",
   "engines": {

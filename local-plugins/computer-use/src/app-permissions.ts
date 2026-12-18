@@ -16,7 +16,15 @@
 
 import type { PluginApprovalRequest, PluginApprovalResult } from '@claude-react-web/plugin-api'
 import { CuaHelperError } from './helper-client.js'
-import type { AppIdentity } from './app-identity.js'
+import {
+  attributesOf,
+  matchingAttributeTokens,
+  mergeAttributes,
+  normalizeAttributes,
+  sharesMatchingAttributes,
+  type AppAttributes,
+  type AppIdentity,
+} from './app-identity.js'
 import { messageOf } from './command-utils.js'
 import type {
   AppGrantView,
@@ -59,6 +67,7 @@ export interface AppRecord {
   name: string
   executablePath?: string
   weak?: boolean
+  attributes?: AppAttributes
   revoked: number
   always: boolean
   alwaysDeny: boolean
@@ -136,6 +145,7 @@ function parseDoc(value: unknown): PermissionDoc {
       }
     }
     const alwaysDeny = raw.alwaysDeny === true
+    const attributes = normalizeAttributes(raw.attributes)
     doc.apps[id] = {
       id,
       name: raw.name,
@@ -143,6 +153,7 @@ function parseDoc(value: unknown): PermissionDoc {
         ? { executablePath: raw.executablePath }
         : {}),
       ...(raw.weak === true ? { weak: true } : {}),
+      ...(attributes ? { attributes } : {}),
       revoked: typeof raw.revoked === 'number' && Number.isFinite(raw.revoked)
         ? Math.max(0, Math.trunc(raw.revoked))
         : 0,
@@ -195,12 +206,80 @@ function revokedError(name: string): CuaHelperError {
   )
 }
 
+/** All stored records connected to `source` by shared matching attributes (or id). */
+function matchingRecords(
+  records: AppRecord[],
+  source: { id: string; executablePath?: string; attributes?: AppAttributes },
+): AppRecord[] {
+  const matched = new Set<AppRecord>()
+  const attributeSets: Array<AppAttributes | undefined> = [attributesOf(source)]
+  for (const record of records) {
+    if (record.id !== source.id) continue
+    matched.add(record)
+    attributeSets.push(attributesOf(record))
+  }
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const record of records) {
+      if (matched.has(record)) continue
+      const attrs = attributesOf(record)
+      if (!attributeSets.some((existing) => sharesMatchingAttributes(existing, attrs))) continue
+      matched.add(record)
+      attributeSets.push(attrs)
+      changed = true
+    }
+  }
+  return records.filter((record) => matched.has(record))
+}
+
+function componentForDocument(doc: PermissionDoc, source: { id: string; executablePath?: string; attributes?: AppAttributes }): AppRecord[] {
+  return matchingRecords(Object.values(doc.apps), source)
+}
+
+function componentById(doc: PermissionDoc, appId: string): AppRecord[] {
+  const seed = doc.apps[appId]
+  if (!seed) return []
+  return matchingRecords(Object.values(doc.apps), seed)
+}
+
+function pickCanonical(
+  component: AppRecord[],
+  app: AppIdentity,
+  sessionId: string,
+  now: number,
+): AppRecord | undefined {
+  return component.find((record) => isSessionActive(record.sessions[sessionId], now))
+    ?? component.find((record) => record.id === app.id)
+    ?? component.find((record) => record.always)
+    ?? component[0]
+}
+
+function ensureCanonicalRecord(
+  doc: PermissionDoc,
+  app: AppIdentity,
+  sessionId: string,
+  now: number,
+): AppRecord {
+  const component = componentForDocument(doc, app)
+  const existing = pickCanonical(component, app, sessionId, now)
+  if (existing) {
+    refreshRecordDisplay(existing, app)
+    return existing
+  }
+  const created = createRecord(app)
+  doc.apps[created.id] = created
+  return created
+}
+
 function createRecord(app: AppIdentity): AppRecord {
+  const attributes = normalizeAttributes(app.attributes)
   return {
     id: app.id,
     name: app.name,
     ...(app.executablePath ? { executablePath: app.executablePath } : {}),
     ...(app.weak ? { weak: true } : {}),
+    ...(attributes ? { attributes } : {}),
     revoked: 0,
     always: false,
     alwaysDeny: false,
@@ -214,15 +293,42 @@ function refreshRecordDisplay(record: AppRecord, app: AppIdentity): void {
   else delete record.executablePath
   if (app.weak) record.weak = true
   else delete record.weak
+  const merged = mergeAttributes(record.attributes, attributesOf(app))
+  if (merged) record.attributes = merged
+  else delete record.attributes
+}
+
+function attributesNeedRefresh(record: AppRecord, app: AppIdentity): boolean {
+  const before = attributesOf(record)
+  const after = mergeAttributes(record.attributes, attributesOf(app))
+  const left = before ?? {}
+  const right = after ?? {}
+  const leftKeys = Object.keys(left)
+  const rightKeys = Object.keys(right)
+  if (leftKeys.length !== rightKeys.length) return true
+  for (const key of leftKeys) {
+    const a = left[key]
+    const b = right[key]
+    if (!a || !b || a.length !== b.length) return true
+    if (a.some((value) => !b.includes(value))) return true
+  }
+  return false
 }
 
 function leaseApp(app: AppIdentity, record: AppRecord): AppIdentity {
-  return {
+  const result: AppIdentity = {
     ...app,
+    id: record.id,
     name: record.name,
-    ...(record.executablePath !== undefined ? { executablePath: record.executablePath } : {}),
-    ...(record.weak ? { weak: true } : {}),
   }
+  if (record.executablePath !== undefined) result.executablePath = record.executablePath
+  else delete result.executablePath
+  if (record.weak) result.weak = true
+  else delete result.weak
+  const attributes = mergeAttributes(record.attributes, app.attributes)
+  if (attributes) result.attributes = attributes
+  else delete result.attributes
+  return result
 }
 
 function leaseFrom(record: AppRecord, session: SessionAllow, sessionId: string, app: AppIdentity): AccessLease {
@@ -323,38 +429,61 @@ export class AppPermissionService {
 
   /** Return a lease after checking fresh state or obtaining user approval. */
   async ensureAccess(call: CuaCall, app: AppIdentity, purpose: AccessPurpose): Promise<AccessLease> {
-    const key = `${call.sessionId}\u0000${app.id}`
-    return this.withLock(key, async () => {
+    const lockKeys = await this.withLock('doc', async () => {
+      const { doc } = await this.readDoc()
+      return this.sessionLockKeys(call.sessionId, app, componentForDocument(doc, app))
+    })
+    return this.withLocks(lockKeys, async () => {
       const pre = await this.withLock('doc', async () => {
         const { doc, persistent } = await this.readDoc()
-        const record = doc.apps[app.id]
-        if (record?.alwaysDeny) {
-          this.invalidateApp(app.id, () => deniedAlwaysError(record.name))
-          throw deniedAlwaysError(record.name)
+        const component = componentForDocument(doc, app)
+        const deniedRecord = component.find((record) => record.alwaysDeny)
+        if (deniedRecord) {
+          this.invalidateComponent(component, app.id, () => deniedAlwaysError(deniedRecord.name))
+          throw deniedAlwaysError(deniedRecord.name)
         }
         const now = this.now()
-        const existing = record?.sessions[call.sessionId]
+        const target = pickCanonical(component, app, call.sessionId, now)
+        const existing = target?.sessions[call.sessionId]
         const active = isSessionActive(existing, now) ? existing : undefined
-        if (record && active) {
-          return { kind: 'lease' as const, lease: this.rememberLease(leaseFrom(record, active, call.sessionId, app)) }
+        if (target && active) {
+          if (attributesNeedRefresh(target, app)) {
+            const updated = cloneDoc(doc)
+            const canonical = updated.apps[target.id]
+            refreshRecordDisplay(canonical, app)
+            await this.saveDoc(updated, persistent)
+            return {
+              kind: 'lease' as const,
+              lease: this.rememberLease(leaseFrom(canonical, canonical.sessions[call.sessionId], call.sessionId, app)),
+            }
+          }
+          return { kind: 'lease' as const, lease: this.rememberLease(leaseFrom(target, active, call.sessionId, app)) }
         }
-        if (record && (this.hasIssued(call.sessionId, app.id) || existing !== undefined)) {
-          // A missing or expired session entry for an application this session
-          // previously held means the grant vanished (possibly on the other
-          // host); clear cached target state and abort stale work before asking.
-          this.invalidateApp(app.id, () => revokedError(record.name), { sessionId: call.sessionId })
+        if (target) {
+          const previouslyIssued = this.hasIssued(call.sessionId, target.id)
+            || component.some((record) => this.hasIssued(call.sessionId, record.id))
+            || this.hasIssued(call.sessionId, app.id)
+          if (previouslyIssued || existing !== undefined) {
+            // A missing or expired session entry for an application this session
+            // previously held means the grant vanished (possibly on the other
+            // host); clear cached target state and abort stale work before asking.
+            this.invalidateComponent(component, app.id, () => revokedError(target.name), {
+              sessionId: call.sessionId,
+            })
+          }
         }
-        if (record?.always && persistent) {
+        const effectiveAlways = component.some((record) => record.always)
+        if ((effectiveAlways || target?.always) && persistent) {
           const updated = cloneDoc(doc)
-          const target = updated.apps[app.id]
-          refreshRecordDisplay(target, app)
-          const revision = (target.sessions[call.sessionId]?.revision ?? 0) + 1
-          target.sessions[call.sessionId] = { revision, decidedAt: now }
-          pruneSessions(target, now)
+          const canonical = ensureCanonicalRecord(updated, app, call.sessionId, now)
+          canonical.always = true
+          const revision = (canonical.sessions[call.sessionId]?.revision ?? 0) + 1
+          canonical.sessions[call.sessionId] = { revision, decidedAt: now }
+          pruneSessions(canonical, now)
           await this.saveDoc(updated, persistent)
           return {
             kind: 'lease' as const,
-            lease: this.rememberLease(leaseFrom(target, target.sessions[call.sessionId], call.sessionId, app)),
+            lease: this.rememberLease(leaseFrom(canonical, canonical.sessions[call.sessionId], call.sessionId, app)),
           }
         }
         return { kind: 'ask' as const, persistent }
@@ -392,10 +521,11 @@ export class AppPermissionService {
 
       return this.withLock('doc', async () => {
         const fresh = await this.readDoc()
-        const freshRecord = fresh.doc.apps[app.id]
-        if (freshRecord?.alwaysDeny) {
-          this.invalidateApp(app.id, () => deniedAlwaysError(freshRecord.name))
-          throw deniedAlwaysError(freshRecord.name)
+        const freshComponent = componentForDocument(fresh.doc, app)
+        const freshDeny = freshComponent.find((record) => record.alwaysDeny)
+        if (freshDeny) {
+          this.invalidateComponent(freshComponent, app.id, () => deniedAlwaysError(freshDeny.name))
+          throw deniedAlwaysError(freshDeny.name)
         }
         const now = this.now()
 
@@ -403,17 +533,21 @@ export class AppPermissionService {
           const scopeAlways = result.remember === true && remember && fresh.persistent
           const updated = cloneDoc(fresh.doc)
           if (scopeAlways) {
-            const target = updated.apps[app.id] ?? createRecord(app)
-            refreshRecordDisplay(target, app)
+            const target = ensureCanonicalRecord(updated, app, call.sessionId, now)
+            for (const record of freshComponent) {
+              const existing = updated.apps[record.id]
+              if (!existing) continue
+              existing.always = false
+              existing.sessions = {}
+            }
             target.always = false
             target.alwaysDeny = true
             target.sessions = {}
             target.revoked += 1
-            updated.apps[app.id] = target
             this.audit(updated, 'deny-always', target, call.sessionId)
             await this.saveDoc(updated, fresh.persistent)
-            this.invalidateApp(app.id, () => deniedAlwaysError(app.name))
-            throw deniedAlwaysError(app.name)
+            this.invalidateComponent(freshComponent, app.id, () => deniedAlwaysError(target.name))
+            throw deniedAlwaysError(target.name)
           }
           this.audit(updated, 'deny', app, call.sessionId)
           await this.saveDoc(updated, fresh.persistent)
@@ -422,18 +556,46 @@ export class AppPermissionService {
 
         const scopeAlways = result.remember === true && remember && fresh.persistent
         const updated = cloneDoc(fresh.doc)
-        const target = updated.apps[app.id] ?? createRecord(app)
-        refreshRecordDisplay(target, app)
+        const target = ensureCanonicalRecord(updated, app, call.sessionId, now)
         if (scopeAlways) target.always = true
         const revision = (target.sessions[call.sessionId]?.revision ?? 0) + 1
         target.sessions[call.sessionId] = { revision, decidedAt: now }
         pruneSessions(target, now)
-        updated.apps[app.id] = target
         this.audit(updated, scopeAlways ? 'allow-always' : 'allow-session', target, call.sessionId)
         await this.saveDoc(updated, fresh.persistent)
         return this.rememberLease(leaseFrom(target, target.sessions[call.sessionId], call.sessionId, app))
       })
     })
+  }
+
+  /** Session locks shared by every identity alias of the same application:
+   *  the stored component's ids plus each consent-matching attribute value,
+   *  so concurrent requests serialize into one prompt even before a record
+   *  exists. Any attribute overlap means a shared lock, and sorted acquisition
+   *  keeps multi-key locking deadlock-free. */
+  private sessionLockKeys(sessionId: string, app: AppIdentity, component: AppRecord[]): string[] {
+    const tokens = new Set(matchingAttributeTokens(attributesOf(app)))
+    for (const record of component) {
+      for (const token of matchingAttributeTokens(attributesOf(record))) tokens.add(token)
+    }
+    const keys = [...tokens].map((token) => `session:${sessionId}\u0000attr:${token}`)
+    if (component.length > 0) {
+      const ids = component.map((record) => record.id).sort().join(',')
+      keys.push(`session:${sessionId}\u0000component:${ids}`)
+    }
+    if (keys.length === 0) keys.push(`session:${sessionId}\u0000app:${app.id}`)
+    return keys
+  }
+
+  private invalidateComponent(
+    component: AppRecord[],
+    appIdFallback: string,
+    reason: (operation: ActiveOperation) => Error,
+    opts: { sessionId?: string } = {},
+  ): void {
+    const ids = new Set(component.map((record) => record.id))
+    ids.add(appIdFallback)
+    for (const id of ids) this.invalidateApp(id, reason, opts)
   }
 
   private hasIssued(sessionId: string, appId: string): boolean {
@@ -490,9 +652,16 @@ export class AppPermissionService {
       const { doc, persistent } = await this.readDoc()
       const allowedApps: AppGrantView[] = []
       const blockedApps: AppGrantView[] = []
-      for (const record of Object.values(doc.apps)) {
-        if (record.alwaysDeny) blockedApps.push(grantView(record))
-        else if (record.always) allowedApps.push(grantView(record))
+      const records = Object.values(doc.apps)
+      const visited = new Set<string>()
+      for (const record of records) {
+        if (visited.has(record.id)) continue
+        const component = matchingRecords(records, record)
+        for (const member of component) visited.add(member.id)
+        const denied = component.find((member) => member.alwaysDeny)
+        const always = component.find((member) => member.always)
+        if (denied) blockedApps.push(grantView(denied))
+        else if (always) allowedApps.push(grantView(always))
       }
       return { allowedApps, blockedApps, persistent, audit: doc.audit.map((entry) => ({ ...entry })) }
     })
@@ -504,9 +673,20 @@ export class AppPermissionService {
       const { doc } = await this.readDoc()
       const now = this.now()
       const apps: SessionAppView[] = []
-      for (const record of Object.values(doc.apps)) {
-        if (!isSessionActive(record.sessions[sessionId], now)) continue
-        apps.push({ ...grantView(record), always: record.always, alwaysDeny: record.alwaysDeny })
+      const records = Object.values(doc.apps)
+      const visited = new Set<string>()
+      for (const record of records) {
+        if (visited.has(record.id)) continue
+        const component = matchingRecords(records, record)
+        for (const member of component) visited.add(member.id)
+        if (component.some((member) => member.alwaysDeny)) continue
+        const active = component.find((member) => isSessionActive(member.sessions[sessionId], now))
+        if (!active) continue
+        apps.push({
+          ...grantView(active),
+          always: component.some((member) => member.always),
+          alwaysDeny: false,
+        })
       }
       return apps
     })
@@ -516,12 +696,15 @@ export class AppPermissionService {
   async revokeAlways(appId: string): Promise<boolean> {
     return this.withLock('doc', async () => {
       const { doc, persistent } = await this.readDoc()
-      const record = doc.apps[appId]
-      if (!record?.always) return false
+      const component = componentById(doc, appId)
+      const representative = component.find((record) => record.always)
+      if (!representative) return false
       const updated = cloneDoc(doc)
-      const target = updated.apps[appId]
-      target.always = false
-      this.audit(updated, 'revoke-always', target)
+      for (const record of component) {
+        const target = updated.apps[record.id]
+        if (target) target.always = false
+      }
+      this.audit(updated, 'revoke-always', representative)
       await this.saveDoc(updated, persistent)
       return true
     })
@@ -531,12 +714,15 @@ export class AppPermissionService {
   async clearDenial(appId: string): Promise<boolean> {
     return this.withLock('doc', async () => {
       const { doc, persistent } = await this.readDoc()
-      const record = doc.apps[appId]
-      if (!record?.alwaysDeny) return false
+      const component = componentById(doc, appId)
+      const representative = component.find((record) => record.alwaysDeny)
+      if (!representative) return false
       const updated = cloneDoc(doc)
-      const target = updated.apps[appId]
-      target.alwaysDeny = false
-      this.audit(updated, 'clear-denied', target)
+      for (const record of component) {
+        const target = updated.apps[record.id]
+        if (target) target.alwaysDeny = false
+      }
+      this.audit(updated, 'clear-denied', representative)
       await this.saveDoc(updated, persistent)
       return true
     })
@@ -546,13 +732,17 @@ export class AppPermissionService {
   async revokeSession(sessionId: string, appId: string): Promise<boolean> {
     return this.withLock('doc', async () => {
       const { doc, persistent } = await this.readDoc()
-      const record = doc.apps[appId]
-      if (!record?.sessions[sessionId]) return false
+      const component = componentById(doc, appId)
+      const representative = component.find((record) => record.sessions[sessionId])
+      if (!representative) return false
       const updated = cloneDoc(doc)
-      delete updated.apps[appId].sessions[sessionId]
-      this.audit(updated, 'revoke-session', record, sessionId)
+      for (const record of component) {
+        const target = updated.apps[record.id]
+        if (target) delete target.sessions[sessionId]
+      }
+      this.audit(updated, 'revoke-session', representative, sessionId)
       await this.saveDoc(updated, persistent)
-      this.invalidateApp(appId, () => revokedError(record.name), { sessionId })
+      this.invalidateComponent(component, appId, () => revokedError(representative.name), { sessionId })
       return true
     })
   }
@@ -560,18 +750,25 @@ export class AppPermissionService {
   private async assertPermitted(lease: AccessLease): Promise<void> {
     const { doc } = await this.readDoc()
     const record = doc.apps[lease.appId]
-    const session = record?.sessions[lease.sessionId]
-    const permitted = record !== undefined
-      && !record.alwaysDeny
+    if (!record) {
+      this.invalidateApp(lease.appId, () => revokedError(lease.appName), { sessionId: lease.sessionId })
+      throw revokedError(lease.appName)
+    }
+    const component = componentById(doc, lease.appId)
+    const denied = component.find((member) => member.alwaysDeny)
+    if (denied) {
+      this.invalidateComponent(component, lease.appId, () => deniedAlwaysError(denied.name))
+      throw deniedAlwaysError(denied.name)
+    }
+    const session = record.sessions[lease.sessionId]
+    const permitted = !record.alwaysDeny
       && record.revoked === lease.revoked
       && isSessionActive(session, this.now())
       && session.revision === lease.sessionRevision
     if (!permitted) {
-      if (record?.alwaysDeny) {
-        this.invalidateApp(lease.appId, () => deniedAlwaysError(record.name))
-        throw deniedAlwaysError(record.name)
-      }
-      this.invalidateApp(lease.appId, () => revokedError(lease.appName), { sessionId: lease.sessionId })
+      this.invalidateComponent(component, lease.appId, () => revokedError(lease.appName), {
+        sessionId: lease.sessionId,
+      })
       throw revokedError(lease.appName)
     }
   }
@@ -664,6 +861,16 @@ export class AppPermissionService {
       record.always = false
       record.alwaysDeny = false
     }
+  }
+
+  private async withLocks<T>(keys: string[], fn: () => Promise<T>): Promise<T> {
+    const ordered = [...new Set(keys)].sort()
+    const acquire = (index: number): Promise<T> => {
+      const key = ordered[index]
+      if (key === undefined) return fn()
+      return this.withLock(key, () => acquire(index + 1))
+    }
+    return acquire(0)
   }
 
   private async withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
