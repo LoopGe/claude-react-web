@@ -67,6 +67,7 @@ started, a late call never creates a registration:
 | `ctx.effect` / `host.effect` | Callback is not executed; one warning; the returned disposer is a no-op. |
 | `ctx.tools.register` | Refused with a warning; returns an inert lease (`active: false`, no-op `dispose()`); the tool server is not registered. |
 | `ctx.commands.register` / `ctx.mentions.register` | Ignored with a warning; the handler is not registered. |
+| `ctx.session.subscribe` | Refused with a warning; returns `{ ok: false, error: 'plugin is not active' }`; no subscriber is attached. |
 | `ctx.transcripts.register` / `ctx.memory.register` | Ignored with a warning; returns a no-op disposer; nothing is registered. |
 | `ctx.contributions.register` | Refused with a warning; returns a no-op disposer; the source is not registered. |
 | `ctx.widgets.update` | Ignored with a warning; no widget event is emitted. |

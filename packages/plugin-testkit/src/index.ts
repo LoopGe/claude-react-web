@@ -232,6 +232,7 @@ export function createTestPluginContext(options: {
       list: async () => [],
       contextUsage: async () => null,
       compact: async () => ({ ok: true as const, sessionId: 'test-session' }),
+      subscribe: () => ({ ok: true as const, unsubscribe: () => {} }),
     },
     workspace: { read: async () => '', write: async () => undefined },
     git: {

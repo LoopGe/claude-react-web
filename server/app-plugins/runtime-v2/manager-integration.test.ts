@@ -285,6 +285,73 @@ describe('AppPluginManager — runtime v2 routing', () => {
     )
     warn.mockRestore()
   })
+
+  it('subscribes to a live session through ctx.session and releases it on disable', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const id = 'com.example.v2sessionsub'
+    const unsubscribe = vi.fn()
+    const handlers: Array<(frame: unknown) => void> = []
+    const onEnds: Array<() => void> = []
+    const subscribePluginFrames = vi.fn(
+      (sessionId: string, onFrame: (frame: unknown) => void, onEnd?: () => void) => {
+        expect(sessionId).toBe('s1')
+        handlers.push(onFrame)
+        if (onEnd) onEnds.push(onEnd)
+        return { unsubscribe }
+      },
+    )
+    ;(smStub as unknown as { subscribePluginFrames: unknown }).subscribePluginFrames = subscribePluginFrames
+    ;(globalThis as { __sessionEvents?: unknown[] }).__sessionEvents = []
+    const dir = buildV2PluginDir(
+      stateDir,
+      id,
+      `export default {
+        activate(ctx) {
+          globalThis.__lateCtx = ctx
+          ctx.session.subscribe('s1', (ev) => { globalThis.__sessionEvents.push(ev) })
+          ctx.commands.register('run', (c) => ({ type: 'none', invocationId: c.invocationId }))
+        },
+      }`,
+      [],
+      {},
+      ['sessions.read'],
+    )
+    await manager.install({ type: 'local', path: dir })
+    await manager.enable(id)
+    await manager.executeCommand({
+      pluginId: id,
+      commandId: 'run',
+      context: { invocationId: 'x', commandId: 'run', invokedAt: 1, source: 'global' },
+    })
+    expect(subscribePluginFrames).toHaveBeenCalledTimes(1)
+
+    handlers[0]({ type: 'assistant', uuid: 'a1' })
+    expect((globalThis as { __sessionEvents?: unknown[] }).__sessionEvents).toEqual([
+      { kind: 'message', sessionId: 's1', message: { type: 'assistant', uuid: 'a1' } },
+    ])
+    onEnds[0]() // session teardown ends the subscriber
+    expect((globalThis as { __sessionEvents?: unknown[] }).__sessionEvents).toEqual([
+      { kind: 'message', sessionId: 's1', message: { type: 'assistant', uuid: 'a1' } },
+      { kind: 'session-ended', sessionId: 's1' },
+    ])
+
+    await manager.disable(id)
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+
+    // Late subscribe on the captured ctx is refused before reaching the manager.
+    const ctx = (globalThis as { __lateCtx?: PluginCtx }).__lateCtx!
+    expect(ctx.session.subscribe('s1', () => {})).toEqual({ ok: false, error: 'plugin is not active' })
+    expect(subscribePluginFrames).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('[app-plugins:v2-pool]'),
+      expect.stringContaining("session.subscribe('s1')"),
+    )
+
+    delete (smStub as unknown as { subscribePluginFrames?: unknown }).subscribePluginFrames
+    delete (globalThis as { __lateCtx?: PluginCtx }).__lateCtx
+    delete (globalThis as { __sessionEvents?: unknown[] }).__sessionEvents
+    warn.mockRestore()
+  })
 })
 
 describe('AppPluginManager — connector mcpServers', () => {

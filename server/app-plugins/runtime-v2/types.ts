@@ -64,6 +64,49 @@ export interface PluginNetworkRequest {
   timeoutMs?: number
 }
 
+/** One live SDK-shaped session frame delivered by `ctx.session.subscribe`.
+ *  `type` names the frame (`assistant` / `user` / `result` / `system` /
+ *  `stream_event`, …); other fields are the host wire shape and should be read
+ *  structurally. */
+export interface PluginSessionMessage {
+  type: string
+  subtype?: string
+  uuid?: string
+  session_id?: string
+  [key: string]: unknown
+}
+
+/** Outbound frame pushed host → plugin by `ctx.session.subscribe`. `message`
+ *  is already filtered through the pump's `shouldBroadcastMessage` path, the
+ *  same frame browser subscribers see. `transcript-rebased` is the
+ *  ordered-rebuild reset envelope: discard buffered turn state before the next
+ *  generation's frames. `session-ended` reports that session teardown ended
+ *  the subscription (not an explicit `unsubscribe()`): drop the handle and
+ *  re-subscribe if the session becomes live again. */
+export type PluginSessionEvent =
+  | { kind: 'message'; sessionId: string; message: PluginSessionMessage }
+  | {
+      kind: 'transcript-rebased'
+      sessionId: string
+      reason: 'ordered-rebuild'
+      generation: number
+      headSeq: number
+      lastFullResetGeneration?: number
+      rebaseEpoch?: number
+      clearEpoch?: number
+    }
+  | { kind: 'session-ended'; sessionId: string }
+
+/** Result of `ctx.session.subscribe`. `{ ok: false }` means the session is
+ *  unknown or not live (dormant); the plugin may retry later. An empty
+ *  sessionId or non-function handler throws, and permission denial throws,
+ *  like every other `ctx.session` method. The subscription is released
+ *  automatically when the plugin deactivates; `unsubscribe()` ends it earlier
+ *  (idempotent). */
+export type PluginSessionSubscribeResult =
+  | { ok: true; unsubscribe(): void }
+  | { ok: false; error: string }
+
 export interface PluginSessionService {
   read(sessionId: string): Promise<{ provider: string; cwd: string; model?: string } | null>
   send(sessionId: string, text: string): Promise<void>
@@ -71,6 +114,12 @@ export interface PluginSessionService {
   list(): Promise<unknown[]>
   contextUsage(sessionId: string): Promise<unknown>
   compact(sessionId: string): Promise<{ ok: true; sessionId: string }>
+  /** Subscribe to a live session's outbound event stream (needs
+   *  `sessions.read`). */
+  subscribe(
+    sessionId: string,
+    onEvent: (event: PluginSessionEvent) => void,
+  ): PluginSessionSubscribeResult
 }
 
 export interface PluginCtx extends PluginEffectHost {

@@ -30,6 +30,7 @@ import type {
   PluginApprovalResult,
 } from '../../../shared/app-plugins/plugin-approval.js'
 import type { PluginCtx } from './types.js'
+import { PluginSessionSubscriptions } from './session-subscriptions.js'
 
 /** Tool-call options the host adds to the public approval API: the awaiting
  *  tool call id lands in the pending snapshot for tracing. */
@@ -65,6 +66,7 @@ export interface HostServiceBundle {
     }
   }
   checker: PermissionChecker
+  sessionSubscriptions: PluginSessionSubscriptions
 }
 
 export function createHostServices(input: HostServiceInput): HostServiceBundle {
@@ -101,6 +103,9 @@ export function createHostServices(input: HostServiceInput): HostServiceBundle {
     if (input.onLog) input.onLog(line)
     else pluginLog[level](message)
   }
+  const sessionSubscriptions = new PluginSessionSubscriptions(input.sm, (message) => {
+    emitLog('warn', message)
+  })
 
   const services: HostServiceBundle['services'] = {
     pluginId: input.pluginId,
@@ -190,6 +195,10 @@ export function createHostServices(input: HostServiceInput): HostServiceBundle {
         const fresh = await input.sm.compact(sessionId)
         return { ok: true as const, sessionId: fresh.id }
       },
+      subscribe: (sessionId, onEvent) => {
+        checker.assert('sessions.read')
+        return sessionSubscriptions.subscribe(sessionId, onEvent)
+      },
     },
     workspace: {
       read: async (sessionId, path) => workspace.read(cwdOf(sessionId), path),
@@ -205,5 +214,5 @@ export function createHostServices(input: HostServiceInput): HostServiceBundle {
     },
   }
 
-  return { services, checker }
+  return { services, checker, sessionSubscriptions }
 }

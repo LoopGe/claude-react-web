@@ -10084,6 +10084,48 @@ export class SessionManager {
     }
   }
 
+  /**
+   * Attach a plugin outbound subscriber to a live session's fan-out (the
+   * `pluginSubscribers` map — separate from browser `subscribers`). `onFrame`
+   * receives the same `shouldBroadcastMessage`-filtered SDK frames browser
+   * subscribers see, plus the ordered-rebase reset envelope. Returns null when
+   * the session is not live (unknown or dormant). The release is idempotent;
+   * session teardown (`endAllSubscribers`) ends this subscriber and calls
+   * `onEnd` (not an explicit `unsubscribe()`), so the plugin can drop its
+   * handle and re-subscribe when the session is live again.
+   */
+  subscribePluginFrames(
+    id: string,
+    onFrame: (frame: SessionLiveFrame) => void,
+    onEnd?: () => void,
+  ): { unsubscribe(): void } | null {
+    const s = this.sessions.get(id)
+    if (!s) return null
+    const subId = randomUUID()
+    const sub: Subscriber = {
+      id: subId,
+      closed: false,
+      push: (frame) => {
+        if (sub.closed) return
+        onFrame(frame)
+      },
+      end: () => {
+        if (sub.closed) return
+        sub.closed = true
+        s.pluginSubscribers.delete(subId)
+        onEnd?.()
+      },
+    }
+    s.pluginSubscribers.set(subId, sub)
+    return {
+      unsubscribe: () => {
+        if (sub.closed) return
+        sub.closed = true
+        s.pluginSubscribers.delete(subId)
+      },
+    }
+  }
+
   /** Attach a callback to the existing per-session live fan-out for a
    *  provider-owned subagent transcript source. Dormant sessions deliberately
    *  return null: their source serves a disk reset and must not resume them.

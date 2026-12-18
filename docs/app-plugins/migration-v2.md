@@ -47,7 +47,7 @@ export default {
 | `app.ai.request` | `ctx.ai.request` |
 | `app.network.fetch` | `ctx.network.fetch` |
 | `app.event` (widgets) | `ctx.widgets.update(widgetId, payload)` |
-| `app.sessions.subscribe` | removed — no v1 session RPC surface |
+| `app.sessions.subscribe` (v1 session RPC) | removed with the RPC surface; v2 plugins subscribe in-process via `ctx.session.subscribe(sessionId, onEvent)` (plugin API 2.6, `sessions.read`) |
 | command dispatch | `ctx.commands.register('run', handler)` |
 | mention source | `ctx.mentions.register('issues', { candidates, resolve })` |
 

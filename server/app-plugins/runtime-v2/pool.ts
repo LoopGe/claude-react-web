@@ -161,7 +161,7 @@ export class InProcessRuntimePool {
       const dataDir = resolvePath(this.opts.stateDir, 'app-plugins', 'data', record.id)
       await mkdir(dataDir, { recursive: true })
       const servicePath = resolvePath(record.source.path, service)
-      const { services, checker } = createHostServices({
+      const { services, checker, sessionSubscriptions } = createHostServices({
         pluginId: record.id,
         dataDir,
         stateDir: this.opts.stateDir,
@@ -279,6 +279,22 @@ export class InProcessRuntimePool {
           effect: (execute, label) => scope.effect(execute, label),
           signal: scope.signal,
           commands: { register },
+          session: {
+            ...services.session,
+            subscribe(sessionId, onEvent) {
+              if (scope.closed) {
+                log.warn(`[${record.id}] session.subscribe('${sessionId}') after teardown; refused`)
+                return { ok: false as const, error: 'plugin is not active' }
+              }
+              const res = services.session.subscribe(sessionId, onEvent)
+              if (!res.ok) return res
+              // Tie the subscription to the activation lifetime: teardown
+              // releases it in LIFO order (before the host-contributions sweep),
+              // and the plugin's own unsubscribe handle reverts it early.
+              const revert = scope.effect(() => () => res.unsubscribe(), `session-subscribe:${sessionId}`)
+              return { ok: true as const, unsubscribe: () => { revert() } }
+            },
+          },
           widgets: {
             update(widgetId, payload) {
               if (scope.closed) {
@@ -481,6 +497,7 @@ export class InProcessRuntimePool {
         }),
         disposeTools: () => {
           for (const lease of leases.splice(0)) lease.dispose()
+          sessionSubscriptions.dispose()
           transcripts.dispose()
           memory.dispose()
           memoryStores.dispose()

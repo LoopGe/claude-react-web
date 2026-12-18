@@ -1755,6 +1755,46 @@ describe('SessionManager', () => {
     sub.unsubscribe()
   })
 
+  it('subscribePluginFrames() fans out to a plugin subscriber and releases it', async () => {
+    const info = await sm.create({})
+    expect(sm.subscribePluginFrames('missing-session', () => {})).toBeNull()
+
+    const frames: Array<{ type?: string }> = []
+    const ended = vi.fn()
+    const sub = sm.subscribePluginFrames(
+      info.id,
+      (frame) => frames.push(frame as { type?: string }),
+      ended,
+    )
+    expect(sub).not.toBeNull()
+    mockHandles[0].emit({ type: 'assistant', message: { content: 'hello' } })
+    await tick()
+    expect(frames).toEqual([expect.objectContaining({ type: 'assistant' })])
+
+    sub!.unsubscribe()
+    sub!.unsubscribe()
+    expect(ended).not.toHaveBeenCalled() // explicit release is not teardown
+    mockHandles[0].emit({ type: 'assistant', message: { content: 'after' } })
+    await tick()
+    expect(frames).toHaveLength(1)
+
+    // A subscriber attached to a live session is ended by session teardown
+    // (endAllSubscribers): onEnd runs once, the map clears, and a dormant
+    // session id returns null.
+    const session = (sm as unknown as {
+      sessions: Map<string, { pluginSubscribers: Map<string, unknown> }>
+    }).sessions.get(info.id)!
+    const late: unknown[] = []
+    const lateEnded = vi.fn()
+    sm.subscribePluginFrames(info.id, (frame) => late.push(frame), lateEnded)
+    expect(session.pluginSubscribers.size).toBe(1)
+    await sm.unload(info.id)
+    expect(session.pluginSubscribers.size).toBe(0)
+    expect(lateEnded).toHaveBeenCalledTimes(1)
+    expect(late).toHaveLength(0)
+    expect(sm.subscribePluginFrames(info.id, () => {})).toBeNull()
+  })
+
   describe('two-ring history split (main vs subagent)', () => {
     const sessionOf = (manager: SessionManager, id: string) => {
       const internals = manager as unknown as {

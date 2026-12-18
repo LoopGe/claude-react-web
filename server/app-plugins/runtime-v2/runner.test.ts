@@ -28,7 +28,7 @@ function baseCtx(
     storage: { get: deny, set: deny, delete: deny },
     secrets: { get: deny, set: deny },
     config: { get: async () => ({}) },
-    session: { read: deny, send: deny, interrupt: deny, list: deny, contextUsage: deny, compact: deny },
+    session: { read: deny, send: deny, interrupt: deny, list: deny, contextUsage: deny, compact: deny, subscribe: deny },
     workspace: { read: deny, write: deny },
     git: { forSession: deny },
     network: { fetch: deny },

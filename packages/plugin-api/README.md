@@ -71,7 +71,7 @@ a plugin fails closed even while a live session still holds the old server.
 | --- | --- |
 | `ctx.tools` | `z`, `defineTool`, `register(serverId, provider)` |
 | `ctx.git` | `forSession(sessionId)` → full `SessionGitApi`; no cwd handling |
-| `ctx.session` | `read`, `send`, `interrupt`, `list`, `contextUsage`, `compact` |
+| `ctx.session` | `read`, `send`, `interrupt`, `list`, `contextUsage`, `compact`, `subscribe(sessionId, onEvent)` (live outbound event stream; needs `sessions.read`) |
 | `ctx.workspace` | `read(sessionId, path)`, `write(sessionId, path, content)` |
 | `ctx.storage` / `ctx.secrets` / `ctx.config` / `ctx.ai` / `ctx.network` | Permission-gated host services |
 | `ctx.commands` / `ctx.mentions` / `ctx.transcripts` / `ctx.memory` / `ctx.widgets` | Registration for manifest-declared contribution points |
