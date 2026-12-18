@@ -1,0 +1,107 @@
+{
+  "$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json",
+  "manifestVersion": 2,
+  "id": "memory.claude-react-web",
+  "name": { "en": "Memory", "zh": "记忆" },
+  "description": {
+    "en": "Learned project memory: a writable memory store with an index, turn-start recall, background consolidation (dream), per-session controls, and a session side-panel audit list.",
+    "zh": "学习型项目记忆：可写的记忆存储与索引、轮次开始时的回忆、后台整合（dream）、会话级设置，以及会话侧栏中的审计列表。"
+  },
+  "version": "1.0.0",
+  "publisher": "claude-react-web",
+  "license": "MIT",
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.8.0", "node": ">=20" },
+  "runtime": { "service": "dist/service.mjs", "client": "dist/client.mjs" },
+  "activationEvents": ["onStartup"],
+  "permissions": ["memory.provider"],
+  "contributes": {
+    "memoryProvider": {
+      "id": "auto-memory",
+      "title": { "en": "Auto-memory", "zh": "自动记忆" },
+      "description": { "en": "Learned-memory store, recall and consolidation", "zh": "学习型记忆的存储、回忆与整合" },
+      "priority": 100
+    },
+    "sessionSettings": [
+      {
+        "id": "memory",
+        "title": { "en": "Memory", "zh": "记忆" },
+        "description": {
+          "en": "Per-session auto-memory directory and background consolidation.",
+          "zh": "本会话的自动记忆目录与后台整合设置。"
+        },
+        "properties": [
+          {
+            "key": "autoMemoryEnabled",
+            "type": "boolean",
+            "title": { "en": "Auto-memory", "zh": "自动记忆" },
+            "description": {
+              "en": "Lets the assistant read from and write to this project's auto-memory directory; recalled memories appear in the transcript.",
+              "zh": "允许助手读写本项目的自动记忆目录；被回忆起来的记忆会出现在转录中。"
+            },
+            "default": true
+          },
+          {
+            "key": "autoMemoryDirectory",
+            "type": "string",
+            "title": { "en": "Memory directory", "zh": "记忆目录" },
+            "description": {
+              "en": "Overrides the default memory directory (supports ~/). Cleared to restore the default.",
+              "zh": "覆盖默认的记忆目录（支持 ~/）。清空可恢复默认。"
+            },
+            "placeholder": { "en": "<state dir>/native-memory/<project>/", "zh": "<状态目录>/native-memory/<项目>/" }
+          },
+          {
+            "key": "autoDreamEnabled",
+            "type": "boolean",
+            "title": { "en": "Background memory consolidation", "zh": "后台记忆整合" },
+            "description": {
+              "en": "Auto-dream: consolidates accumulated memories in the background so recall stays relevant.",
+              "zh": "Auto-dream：在后台整合累积的记忆，让回忆保持相关。"
+            },
+            "default": true
+          }
+        ]
+      }
+    ],
+    "configuration": {
+      "properties": [
+        {
+          "key": "memory.claude-react-web.dreamAfterMs",
+          "type": "number",
+          "title": { "en": "Dream interval (ms)", "zh": "整合间隔（毫秒）" },
+          "description": {
+            "en": "Minimum time since a project's last consolidation before another dream may run. Default 24 hours.",
+            "zh": "距该项目上次整合的最短时间，之后才可能再次后台整合。默认 24 小时。"
+          },
+          "default": 86400000
+        },
+        {
+          "key": "memory.claude-react-web.dreamSessionCount",
+          "type": "number",
+          "title": { "en": "Dream session threshold", "zh": "整合会话阈值" },
+          "description": {
+            "en": "Minimum number of other same-project sessions touched since the last consolidation before a dream may run.",
+            "zh": "自上次整合以来，同项目其他会话被触及的最少数量，达到后才可能后台整合。"
+          },
+          "default": 5
+        }
+      ]
+    },
+    "panels": [
+      {
+        "id": "memory",
+        "title": { "en": "Memory", "zh": "记忆" },
+        "location": "session.side",
+        "order": 20
+      }
+    ],
+    "commands": [
+      {
+        "id": "memory.claude-react-web.rpc",
+        "title": { "en": "Memory RPC", "zh": "记忆 RPC" },
+        "showInPalette": false,
+        "clientData": true
+      }
+    ]
+  }
+}
