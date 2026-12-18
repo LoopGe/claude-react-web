@@ -30,11 +30,12 @@ import { SessionConnection } from '../server/frame-bridge.js'
 import { PortFrameSink } from './frame-sink-ipc.js'
 import { installAppMenu, nativeMenuLocale } from './menu.js'
 import { attachMaximizeMirror, wireWindowControls } from './window-controls.js'
-import { DESKTOP_MENU_LOCALE_CHANNEL, DESKTOP_UPDATE_ACTION_CHANNEL, DESKTOP_UPDATE_GET_STATE_CHANNEL, DESKTOP_UPDATE_STATE_CHANNEL, TITLEBAR_HEIGHT_PX, type DesktopUpdateState } from '../shared/desktop-bridge.js'
+import { DESKTOP_BROWSER_ACQUIRE_CHANNEL, DESKTOP_BROWSER_RELEASE_CHANNEL, DESKTOP_MENU_LOCALE_CHANNEL, DESKTOP_UPDATE_ACTION_CHANNEL, DESKTOP_UPDATE_GET_STATE_CHANNEL, DESKTOP_UPDATE_STATE_CHANNEL, TITLEBAR_HEIGHT_PX, type DesktopUpdateState } from '../shared/desktop-bridge.js'
 import { setupAutoUpdate, type DesktopUpdateController } from './updater.js'
 import { prepareDesktopStateDir } from './state.js'
 import { DesktopTray } from './tray.js'
 import { DesktopBackgroundNotice } from './background-notice.js'
+import { DesktopBrowserGuests } from './browser-guests.js'
 import { shouldConfirmQuit, type DesktopQuitInspection } from './quit-confirmation.js'
 import type { WsClientFrame } from '../shared/ws-protocol.js'
 import { DICTIONARIES } from '../shared/i18n/dictionaries/index.js'
@@ -89,6 +90,8 @@ let menuLocale = nativeMenuLocale()
 /** The app's only window. Held at module scope so tray/second-instance
  *  activation can reveal it without relying on a boot-scope closure. */
 let mainWindow: BrowserWindow | null = null
+/** Side-panel browser webview guests; leases die with their owner window. */
+const browserGuests = new DesktopBrowserGuests()
 /** Windows tray; present for the whole run once created. */
 let tray: DesktopTray | null = null
 /** First-close explanation (Windows only). */
@@ -325,10 +328,14 @@ function buildWindow(): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      // The side-panel browser embeds approved guests; every guest preference
+      // is re-stamped by DesktopBrowserGuests on will-attach-webview.
+      webviewTag: true,
     },
   })
   mainWindow = win
   attachMaximizeMirror(win)
+  browserGuests.bind(win)
   // Closing hides: the renderer, the in-process server context, sessions and
   // their pumps keep running. Only a real quit / OS shutdown lets the close
   // through. On Windows the first hidden close is explained once.
@@ -410,6 +417,14 @@ function wireIpc(): void {
   // --- Auto-update: state seed + the update button's click ----------------
   ipcMain.handle(DESKTOP_UPDATE_GET_STATE_CHANNEL, () => updateState)
   ipcMain.on(DESKTOP_UPDATE_ACTION_CHANNEL, () => { updateController?.action() })
+
+  // --- Side-panel browser: guest leases (owner = the calling renderer) ----
+  ipcMain.handle(DESKTOP_BROWSER_ACQUIRE_CHANNEL, (evt, workspace: unknown) =>
+    browserGuests.acquire(evt.sender, workspace),
+  )
+  ipcMain.handle(DESKTOP_BROWSER_RELEASE_CHANNEL, (evt, lease: unknown) =>
+    browserGuests.release(evt.sender, lease),
+  )
 
   ipcMain.on('crw:disconnect', (evt) => {
     // Close only the connections owned by the renderer that asked.

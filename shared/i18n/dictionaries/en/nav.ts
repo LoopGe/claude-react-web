@@ -339,6 +339,7 @@ export const en = {
   'shortcut.toggleSidebar': 'Toggle sidebar',
   'shortcut.toggleSidePanel': 'Toggle side panel',
   'shortcut.reopenClosedTab': 'Reopen closed side-panel tab',
+  'shortcut.newBrowserTab': 'New browser tab',
   'shortcut.inputHistory': 'Browse input history',
   'shortcut.keyboardShortcuts': 'Keyboard shortcuts',
   'shortcut.cyclePermission': 'Cycle permission mode',

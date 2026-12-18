@@ -323,6 +323,7 @@ export const zh = {
   'shortcut.toggleSidebar': '切换侧栏',
   'shortcut.toggleSidePanel': '显示/隐藏侧边栏',
   'shortcut.reopenClosedTab': '重新打开关掉的侧栏 Tab',
+  'shortcut.newBrowserTab': '新建浏览器标签页',
   'shortcut.inputHistory': '浏览输入历史',
   'shortcut.keyboardShortcuts': '键盘快捷键',
   'shortcut.cyclePermission': '切换权限模式',

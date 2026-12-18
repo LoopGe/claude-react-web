@@ -4,10 +4,12 @@
 
 import { describe, it, expect } from 'vitest'
 import {
+  browserResource,
   buildResourceAddress,
   diffResource,
   fileResource,
   pageResource,
+  parseBrowserResource,
   parseDiffResource,
   parseFileResource,
   parsePageResource,
@@ -328,5 +330,27 @@ describe('plugin side-panel page addresses', () => {
     expect(parsePluginPageResource(pageResource('overview'))).toBeNull()
     expect(parsePluginPageResource('crw-resource://plugin/only-one')).toBeNull()
     expect(parsePluginPageResource('crw-resource://plugin/a/b/c')).toBeNull()
+  })
+})
+
+describe('browser tab addresses', () => {
+  it('round-trips session and uid', () => {
+    const address = browserResource('s-1', 'u-9')
+    expect(address).toBe('crw-resource://browser/s-1/u-9')
+    expect(parseBrowserResource(address)).toEqual({ sessionId: 's-1', uid: 'u-9' })
+  })
+
+  it('rejects other protocols and wrong segment counts', () => {
+    expect(parseBrowserResource(pageResource('overview'))).toBeNull()
+    expect(parseBrowserResource('crw-resource://browser/only-session')).toBeNull()
+    expect(parseBrowserResource('crw-resource://browser/a/b/c')).toBeNull()
+  })
+
+  it('keeps tab identity independent of the visited URL (uid, not content)', () => {
+    // Two tabs of one session differ only by uid; neither address carries a URL.
+    const a = browserResource('s-1', 'u-1')
+    const b = browserResource('s-1', 'u-2')
+    expect(a).not.toBe(b)
+    expect(a).not.toContain('http')
   })
 })

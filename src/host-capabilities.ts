@@ -10,16 +10,25 @@
 // One place decides, so feature checks are not scattered `if (isElectron)`
 // branches. Desktop-ness is detected by the preload-injected bridge.
 
-import type { DesktopPlatform } from '../shared/desktop-bridge'
+import type { DesktopBrowserBridgeSurface, DesktopPlatform } from '../shared/desktop-bridge'
 
 /** The bridge the desktop preload exposes. Presence == running in Electron. */
-function desktopBridge(): { platform?: DesktopPlatform } | undefined {
+function desktopBridge():
+  | { platform?: DesktopPlatform; browser?: DesktopBrowserBridgeSurface }
+  | undefined {
   return typeof window !== 'undefined' ? window.__CRW_DESKTOP__ : undefined
 }
 
 /** True when the client is running inside the Electron desktop host. */
 export function isDesktopHost(): boolean {
   return desktopBridge() != null
+}
+
+/** The desktop browser bridge surface, or undefined on the web host (or an
+ *  older preload without it). Presence selects the webview carrier for
+ *  browser tabs — the one place this is decided. */
+export function desktopBrowserSurface(): DesktopBrowserBridgeSurface | undefined {
+  return desktopBridge()?.browser
 }
 
 export interface HostCapabilities {

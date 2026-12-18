@@ -338,6 +338,22 @@ export function parsePageResource(address: string): SidePanelPage | null {
   return (SIDE_PANEL_PAGES as readonly string[]).includes(page) ? (page as SidePanelPage) : null
 }
 
+/** A browser tab in the side panel. The address carries the owning session and
+ *  a random tab uid; the visited URL is tab STATE, never identity — navigating
+ *  inside the tab must not change which tab it is, and several tabs can
+ *  coexist side by side. */
+export function browserResource(sessionId: string, uid: string): string {
+  return buildResourceAddress('browser', [sessionId, uid])
+}
+
+export function parseBrowserResource(address: string): { sessionId: string; uid: string } | null {
+  const parsed = parseResourceAddress(address)
+  if (!parsed || parsed.protocol !== 'browser' || parsed.segments.length !== 2) return null
+  const [sessionId, uid] = parsed.segments
+  if (!sessionId || !uid) return null
+  return { sessionId, uid }
+}
+
 /** A plugin's `session.side` panel as a side-panel page:
  *  `crw-resource://plugin/<pluginId>/<panelId>` (the panel id is the
  *  plugin-local one from the manifest). One tab per panel per session. */

@@ -93,6 +93,7 @@ import { useAppOverlays, type PanelOverlayKind } from './app/useAppOverlays'
 import { useAppShowToBottom } from './app/useAppShowToBottom'
 import { scrollNavShortcuts } from './app/scroll-nav-shortcuts'
 import { terminalToggleShortcut } from './app/terminal-shortcut'
+import { newBrowserTabShortcut } from './app/browser-shortcut'
 import type { ScrollNavigator } from './components/MessageList'
 import { useExitPresence } from './hooks/useExitPresence'
 import { AnimatePresence } from 'motion/react'
@@ -103,6 +104,9 @@ import { notifySettingsChanged, subscribeSettingsChanged } from './utils/setting
 import { groupActivationTarget, rememberActiveSession } from './utils/group-active'
 import { SidePanel } from './side-panel/SidePanel'
 import { REOPEN_TAB_COMBO } from './side-panel/pages'
+import { newBrowserTabAddress } from './side-panel/browser/browser-tab'
+import { forwardGuestShortcuts } from './app/guest-shortcut-forwarding'
+import { desktopBrowserSurface } from './host-capabilities'
 import { SidePanelDockContext, SidePanelToggleContext, type SidePanelToggleValue } from './side-panel/dock-context'
 import { useSidePanelLayout } from './side-panel/useSidePanelLayout'
 import { pageResource, parsePageResource, type SidePanelPage } from '../shared/resource-address'
@@ -1065,6 +1069,12 @@ export function App() {
   // Resource-pane state at App level (provider lives in main.tsx, above App),
   // so a deleted session's persisted tab layout can be purged here.
   const resourcePaneStore = useResourcePaneStore()
+  // Desktop browser guests swallow key events while focused; main forwards
+  // the app's intercepted combos and this replays them into the dispatcher.
+  useEffect(
+    () => forwardGuestShortcuts(desktopBrowserSurface()?.onShortcut, hostCaps.desktopPlatform === 'darwin'),
+    [hostCaps.desktopPlatform],
+  )
   // Docked, the terminal is the side panel's Terminal PAGE of the shown
   // session: "open" means that page is the active tab and the panel shows.
   // Narrow viewports keep the per-panel overlay union.
@@ -3291,6 +3301,14 @@ export function App() {
           handler: () => reopenClosedTabRef.current(),
           description: tNav('shortcut.reopenClosedTab'),
         },
+        newBrowserTabShortcut({
+          focusedId,
+          description: tNav('shortcut.newBrowserTab'),
+          // open() raises the reveal request, so the dock expands itself.
+          onOpen: (sessionId) => {
+            resourcePaneStore.open(sessionId, newBrowserTabAddress(sessionId))
+          },
+        }),
         {
           combo: 'alt+w',
           handler: () => {
@@ -3582,7 +3600,7 @@ export function App() {
       // [handleCloseSettings, handleCloseWorktree]), so the omission only
       // affects eslint's static analysis, not runtime behaviour.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      [groups.length, handleActivateGroup, closeSession, toggleShortcutHelp, handleCloseSettings, handleCloseWorktree, toggleSidebarCollapsed, focusedId, focusedTaskControlSupported, scrollNavRegistry, sideChat, focusedTerminalSupported, effectiveTerminalOpenFor, terminalModalOpen, handleOpenTerminal, closeTerminal, notifyTerminalUnsupported, tNav],
+      [groups.length, handleActivateGroup, closeSession, toggleShortcutHelp, handleCloseSettings, handleCloseWorktree, toggleSidebarCollapsed, focusedId, focusedTaskControlSupported, scrollNavRegistry, sideChat, focusedTerminalSupported, effectiveTerminalOpenFor, terminalModalOpen, handleOpenTerminal, closeTerminal, notifyTerminalUnsupported, resourcePaneStore, tNav],
     )
   useKeyboardShortcuts(shortcuts)
 

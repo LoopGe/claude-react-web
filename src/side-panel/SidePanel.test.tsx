@@ -6,7 +6,11 @@ import { useContext, useEffect } from 'react'
 import { SidePanel } from './SidePanel'
 import { ResourcePaneProvider } from '../resources/ResourcePaneProvider'
 import { ResourcePaneContext } from '../resources/context'
-import { fileResource, uploadResource } from '../../shared/resource-address'
+import { RESOURCE_PANE_KEY_PREFIX } from '../resources/tab-store'
+import { browserResource, fileResource, uploadResource } from '../../shared/resource-address'
+import { browserAddressCheckpoint } from './browser/navigation'
+import { BROWSER_TABS_STORAGE_KEY, loadBrowserTabState, saveBrowserTabState } from './browser/state-store'
+import { forgetBrowserTabTitle, setBrowserTabTitle } from './browser/tab-titles'
 import type { SessionInfo } from '../types'
 
 vi.mock('../hooks/useGitStatus', () => ({
@@ -201,7 +205,7 @@ describe('SidePanel', () => {
     expect(container.querySelector('.side-rail')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'New tab' }))
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Overview', 'Git', 'Files', 'Tasks', 'Team', 'Search', 'Side chat', 'Terminal', 'Settings',
+      'Overview', 'Git', 'Files', 'Tasks', 'Team', 'Search', 'Side chat', 'Terminal', 'Browser', 'Settings',
     ])
   })
 
@@ -325,3 +329,102 @@ function addPage(name: string) {
   fireEvent.click(screen.getByRole('button', { name: 'New tab' }))
   fireEvent.click(screen.getByRole('menuitem', { name }))
 }
+
+describe('SidePanel browser tabs', () => {
+  it('opens a browser tab from the + menu as a keep-mounted slot', () => {
+    const { container } = renderPanel(true)
+    addPage('Browser')
+    // The chip carries the fallback name until a page title is observed.
+    const tab = screen.getByRole('tab', { name: 'Browser' })
+    expect(tab.getAttribute('aria-selected')).toBe('true')
+    const slot = container.querySelector<HTMLElement>('.side-browser-slot')!
+    expect(slot.hidden).toBe(false)
+    expect(screen.getByText('Enter an address above to start browsing.')).toBeTruthy()
+    // Switching away hides but keeps the slot (and the page inside) alive.
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }))
+    expect(container.querySelector('.side-browser-slot')).toBe(slot)
+    expect(slot.hidden).toBe(true)
+  })
+
+  it('opens another browser tab on every activation (fresh uid each time)', () => {
+    renderPanel(true)
+    addPage('Browser')
+    addPage('Browser')
+    expect(screen.getAllByRole('tab', { name: 'Browser' })).toHaveLength(2)
+  })
+
+  it('closing the tab removes the slot and forgets its saved record', () => {
+    const { container } = renderPanel(true)
+    let tabId = ''
+    act(() => {
+      const result = grabbed.open?.('s1', browserResource('s1', 'u-close')) as { tabId: string }
+      tabId = result.tabId
+    })
+    act(() => {
+      saveBrowserTabState(tabId, browserAddressCheckpoint(
+        { kind: 'https', url: 'https://example.com/', title: 'example.com' }, 1))
+    })
+    expect(loadBrowserTabState(tabId)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Close Browser' }))
+    expect(container.querySelector('.side-browser-slot')).toBeNull()
+    expect(loadBrowserTabState(tabId)).toBeUndefined()
+  })
+
+  it('shows the observed page title on the chip', () => {
+    renderPanel(true)
+    act(() => {
+      grabbed.open?.('s1', browserResource('s1', 'u-title'))
+    })
+    act(() => {
+      setBrowserTabTitle(browserResource('s1', 'u-title'), 'Example Domain')
+    })
+    expect(screen.getByRole('tab', { name: 'Example Domain' })).toBeTruthy()
+    act(() => {
+      forgetBrowserTabTitle(browserResource('s1', 'u-title'))
+    })
+  })
+
+  it('restores a saved record after a restart without auto-loading', () => {
+    window.localStorage.clear()
+    // Simulated restart: the pane layout and the browser record are already
+    // in storage before the provider hydrates (renderPanel would clear them).
+    window.localStorage.setItem(
+      `${RESOURCE_PANE_KEY_PREFIX}s1`,
+      JSON.stringify({
+        tabs: [{ id: 'rt-restart', kind: 'browser', address: browserResource('s1', 'u-r') }],
+        activeTabId: 'rt-restart',
+        closed: [],
+      }),
+    )
+    window.localStorage.setItem(
+      BROWSER_TABS_STORAGE_KEY,
+      JSON.stringify({
+        'rt-restart': browserAddressCheckpoint(
+          { kind: 'https', url: 'https://example.com/', title: 'example.com' }, 1),
+      }),
+    )
+    const { container } = render(
+      <ResourcePaneProvider>
+        <SidePanel
+          session={session}
+          open
+          onOpenChange={vi.fn()}
+          width={400}
+          resizing={false}
+          onResizeStart={() => {}}
+          onResizeKeyDown={() => {}}
+          onResizeReset={() => {}}
+        />
+      </ResourcePaneProvider>,
+    )
+    // A saved address never auto-loads: the card offers it instead. The
+    // record's hostname also names the tab chip, so match the card's node.
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(screen.getByText('Restore previous page')).toBeTruthy()
+    expect(container.querySelector('.browser-restore-title')?.textContent).toBe('example.com')
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    const frame = container.querySelector<HTMLIFrameElement>('iframe[data-browser-frame="iframe"]')!
+    expect(frame.src).toBe('https://example.com/')
+    expect(frame.getAttribute('sandbox')).toContain('allow-scripts')
+  })
+})
