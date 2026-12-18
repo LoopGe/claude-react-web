@@ -9,6 +9,7 @@ import { WsHubProvider } from './hooks/useWsHub'
 import { ResourcePaneHost } from './resources/ResourcePaneProvider'
 import { PluginRegistryProvider } from './app-plugins/PluginRegistryProvider'
 import { ConnectorAccountsProvider } from './app-plugins/connector-accounts'
+import { SessionBadgesProvider } from './app-plugins/session-badges'
 import { PluginCommandResultHost } from './app-plugins/PluginCommandResultHost'
 import { installGlobalErrorCapture, rootCallbacks } from './error-capture'
 import { RootErrorBoundary } from './error-capture-boundary'
@@ -99,7 +100,9 @@ ReactDOM.createRoot(document.getElementById('root')!, rootCallbacks).render(
                     locale without threading a prop through App. */}
                 <LocaleProvider>
                   <ConnectorAccountsProvider>
-                    <App />
+                    <SessionBadgesProvider>
+                      <App />
+                    </SessionBadgesProvider>
                   </ConnectorAccountsProvider>
                 </LocaleProvider>
               </ResourcePaneHost>

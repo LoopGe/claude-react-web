@@ -1263,6 +1263,32 @@
   margin-left: var(--space-1);
   color: var(--fg-muted);
 }
+/* Plugin-contributed session badge (e.g. Feishu binding): same quiet glyph
+   cluster as the pin / team markers. The icon is the plugin's own asset;
+   a small dot is the fallback when no icon is declared or it fails to load. */
+.session-item-plugin-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--size-14px);
+  height: var(--size-14px);
+  margin-left: var(--space-1);
+}
+.session-item-plugin-badge-icon {
+  display: block;
+  width: var(--size-12px);
+  height: var(--size-12px);
+  object-fit: contain;
+  border-radius: var(--radius-xs);
+}
+.session-item-plugin-badge-dot {
+  display: block;
+  width: var(--size-8px);
+  height: var(--size-8px);
+  border-radius: var(--radius-circle);
+  background: var(--fg-muted);
+}
 
 /* Team lead status line: compact chips under the title row (running/dormant
    members, pending approvals, unread team messages). Only rendered when the

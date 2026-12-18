@@ -12,6 +12,7 @@ import type { AppPluginClientInfo } from '../../shared/app-plugins/runtime-state
 import type { ResolvedPluginContributions } from '../../shared/app-plugins/contributions.js'
 import type { StatGridPayload } from '../../shared/app-plugins/widget.js'
 import type { WsWidgetPayload } from '../../shared/ws-protocol.js'
+import type { SessionBadgeBroadcaster } from './session-badges.js'
 
 export type AppPluginEvent =
   | { kind: 'snapshot'; plugins: AppPluginClientInfo[]; widgetPayloads: WsWidgetPayload[] }
@@ -28,6 +29,9 @@ export interface AppPluginBroadcaster {
     snapshot: AppPluginClientInfo[]
     unsubscribe: () => void
   }
+  /** Session-badge state channel. Optional on event-bus-only doubles; the
+   *  manager implements it. */
+  subscribeSessionBadges?: SessionBadgeBroadcaster['subscribeSessionBadges']
 }
 
 export class AppPluginEventBus implements AppPluginBroadcaster {

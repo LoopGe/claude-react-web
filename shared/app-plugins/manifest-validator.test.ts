@@ -621,3 +621,58 @@ describe('validateManifest — contribution sources', () => {
     expect(r.errors.join()).toContain('requires manifestVersion 2')
   })
 })
+
+describe('validateManifest — session badges', () => {
+  const withBadges = (sessionBadges: unknown[]): PluginManifest => ({
+    ...base,
+    contributes: { ...base.contributes, sessionBadges: sessionBadges as never },
+  })
+
+  it('accepts valid badges, qualifying the id and preserving title/icon/order', () => {
+    const r = validateManifest(withBadges([
+      { id: 'feishu', title: { en: 'Bound to Feishu', zh: '已绑定飞书' }, icon: 'icon.svg', order: 10 },
+    ]), opts)
+    expect(r.errors).toEqual([])
+    expect(r.ok).toBe(true)
+    expect(r.contributions?.sessionBadges).toEqual([
+      {
+        id: 'com.example.plugin.feishu',
+        title: { en: 'Bound to Feishu', zh: '已绑定飞书' },
+        icon: 'icon.svg',
+        order: 10,
+      },
+    ])
+  })
+
+  it('is server-only and does not require a client bundle', () => {
+    const r = validateManifest(
+      { ...withBadges([{ id: 'feishu', title: 'Feishu' }]), runtime: { service: 'dist/service.mjs' } },
+      opts,
+    )
+    expect(r.ok).toBe(true)
+    expect(r.errors).toEqual([])
+  })
+
+  it('drops invalid entries with diagnostics', () => {
+    const r = validateManifest(withBadges([
+      { id: 'Bad Id', title: 'x' },
+      { id: 'valid', title: 'Valid' },
+      { id: 'notitle' },
+      { id: 'badicon', title: 'x', icon: '../escape.svg' },
+      { id: 'badorder', title: 'x', order: 'high' },
+      { id: 'dup', title: 'one' },
+      { id: 'dup', title: 'two' },
+    ]), opts)
+    expect(r.ok).toBe(true)
+    expect(r.contributions?.sessionBadges).toEqual([
+      { id: 'com.example.plugin.valid', title: 'Valid' },
+      { id: 'com.example.plugin.dup', title: 'one' },
+    ])
+    const warnings = r.warnings.join('\n')
+    expect(warnings).toMatch(/sessionBadge id must be a lowercase slug/)
+    expect(warnings).toMatch(/sessionBadge 'notitle' title is required/)
+    expect(warnings).toMatch(/sessionBadge 'badicon' icon:/)
+    expect(warnings).toMatch(/sessionBadge 'badorder' order must be a finite number/)
+    expect(warnings).toMatch(/sessionBadge id 'dup' is duplicated/)
+  })
+})

@@ -199,6 +199,20 @@ export interface PluginHeaderChipContribution {
   order?: number
 }
 
+/** A small glyph shown on sidebar session rows while the plugin marks that
+ *  session (runtime state via `ctx.sessionBadges.set/clear`). */
+export interface PluginSessionBadgeContribution {
+  /** Local id, e.g. `feishu` → qualified as `<pluginId>.<id>`. */
+  id: string
+  /** Accessible label + hover tooltip (localized). */
+  title: LocalizedText
+  /** Optional relative asset path under the plugin dir, served by the plugin
+   *  asset route (`/api/app-plugins/:id/assets/*`); omitted → dot fallback. */
+  icon?: string
+  /** Sort order among badges on one session row (lower first; default 1000). */
+  order?: number
+}
+
 /** A resumable-source provider: the plugin lists external sessions and the
  *  core converts + validates + writes (the plugin never writes session logs). */
 export interface PluginTranscriptImporterContribution {
@@ -307,6 +321,7 @@ export interface PluginContributions {
   mentionSources?: PluginMentionSourceContribution[]
   panels?: PluginPanelContribution[]
   headerChips?: PluginHeaderChipContribution[]
+  sessionBadges?: PluginSessionBadgeContribution[]
   transcriptImporters?: PluginTranscriptImporterContribution[]
   memorySources?: PluginMemorySourceContribution[]
   memoryStores?: PluginMemoryStoreContribution[]
@@ -330,6 +345,7 @@ export interface ResolvedPluginContributions {
   /** v2 points, ids qualified to `<pluginId>.<local>`. */
   panels: PluginPanelContribution[]
   headerChips: PluginHeaderChipContribution[]
+  sessionBadges: PluginSessionBadgeContribution[]
   transcriptImporters: PluginTranscriptImporterContribution[]
   memorySources: PluginMemorySourceContribution[]
   memoryStores: PluginMemoryStoreContribution[]

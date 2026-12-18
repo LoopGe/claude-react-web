@@ -352,6 +352,86 @@ describe('AppPluginManager — runtime v2 routing', () => {
     delete (globalThis as { __sessionEvents?: unknown[] }).__sessionEvents
     warn.mockRestore()
   })
+
+  it('pushes declared session badges, dedupes, clears on disable and refuses late calls', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const id = 'com.example.v2badges'
+    const dir = buildV2PluginDir(
+      stateDir,
+      id,
+      `export default {
+        activate(ctx) {
+          globalThis.__lateCtx = ctx
+          ctx.sessionBadges.set('feishu', 's1')
+          ctx.sessionBadges.set('${id}.feishu', 's1')
+          ctx.commands.register('run', (c) => ({ type: 'none', invocationId: c.invocationId }))
+        },
+      }`,
+      [],
+      { sessionBadges: [{ id: 'feishu', title: { en: 'Feishu', zh: '飞书' }, icon: 'icon.svg', order: 10 }] },
+      [],
+    )
+    const sub = manager.subscribeSessionBadges()
+    const iter = sub.iterable[Symbol.asyncIterator]()
+    expect((await iter.next()).value).toEqual({ kind: 'snapshot', badges: [] })
+
+    await manager.install({ type: 'local', path: dir })
+    await manager.enable(id)
+    await manager.executeCommand({
+      pluginId: id,
+      commandId: 'run',
+      context: { invocationId: 'x', commandId: 'run', invokedAt: 1, source: 'global' },
+    })
+
+    expect((await iter.next()).value).toEqual({
+      kind: 'changed',
+      badge: { pluginId: id, badgeId: `${id}.feishu`, sessionId: 's1' },
+      present: true,
+    })
+
+    await manager.disable(id)
+    expect((await iter.next()).value).toEqual({
+      kind: 'changed',
+      badge: { pluginId: id, badgeId: `${id}.feishu`, sessionId: 's1' },
+      present: false,
+    })
+
+    const ctx = (globalThis as { __lateCtx?: PluginCtx }).__lateCtx!
+    ctx.sessionBadges.set('feishu', 's1')
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('[app-plugins:v2-pool]'),
+      expect.stringContaining('sessionBadges.set after teardown'),
+    )
+
+    delete (globalThis as { __lateCtx?: PluginCtx }).__lateCtx
+    warn.mockRestore()
+  })
+
+  it('rejects an undeclared session badge from the plugin', async () => {
+    const id = 'com.example.v2badgeundeclared'
+    const dir = buildV2PluginDir(
+      stateDir,
+      id,
+      `export default {
+        activate(ctx) {
+          ctx.sessionBadges.set('rogue', 's1')
+          ctx.commands.register('run', (c) => ({ type: 'none', invocationId: c.invocationId }))
+        },
+      }`,
+    )
+    await manager.install({ type: 'local', path: dir })
+    await manager.enable(id)
+    await expect(
+      manager.executeCommand({
+        pluginId: id,
+        commandId: 'run',
+        context: { invocationId: 'x', commandId: 'run', invokedAt: 1, source: 'global' },
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      message: expect.stringContaining('undeclared session badge'),
+    })
+  })
 })
 
 describe('AppPluginManager — connector mcpServers', () => {

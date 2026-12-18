@@ -20,6 +20,7 @@ import type {
   PluginContributions,
   PluginHeaderChipContribution,
   PluginMentionSourceContribution,
+  PluginSessionBadgeContribution,
   PluginPanelContribution,
   PluginSettingsPageContribution,
   PluginStatusIndicatorContribution,
@@ -85,9 +86,9 @@ const ACTION_LOCATIONS = new Set(['chat.header', 'chat.composer', 'sidebar.foote
 const WIDGET_LOCATIONS = new Set(['global.bottomLeft'])
 const WIDGET_KINDS = new Set(['stat-grid'])
 const PANEL_LOCATIONS = new Set(['chat.overlay', 'session.side'])
-const V2_CONTRIBUTION_KEYS = ['panels', 'headerChips', 'transcriptImporters', 'memorySources', 'memoryStores', 'settingsPages', 'contributionSources'] as const
+const V2_CONTRIBUTION_KEYS = ['panels', 'headerChips', 'sessionBadges', 'transcriptImporters', 'memorySources', 'memoryStores', 'settingsPages', 'contributionSources'] as const
 /** V2 points that run server-side only; they do not need a client module. */
-const SERVER_ONLY_V2_CONTRIBUTION_KEYS = new Set<string>(['transcriptImporters', 'memorySources', 'memoryStores', 'contributionSources'])
+const SERVER_ONLY_V2_CONTRIBUTION_KEYS = new Set<string>(['sessionBadges', 'transcriptImporters', 'memorySources', 'memoryStores', 'contributionSources'])
 const TRANSCRIPT_ROOT_SET = new Set<string>(TRANSCRIPT_ROOT_IDS)
 
 /** Validate a parsed manifest object. Never throws — bad shapes produce
@@ -358,6 +359,7 @@ function packageContributions(c: ContributionResolution): ResolvedPluginContribu
     mentionSources: c.mentionSources,
     panels: c.panels,
     headerChips: c.headerChips,
+    sessionBadges: c.sessionBadges,
     transcriptImporters: c.transcriptImporters,
     memorySources: c.memorySources,
     memoryStores: c.memoryStores,
@@ -381,6 +383,7 @@ interface ContributionResolution {
   mentionSources: PluginMentionSourceContribution[]
   panels: PluginPanelContribution[]
   headerChips: PluginHeaderChipContribution[]
+  sessionBadges: PluginSessionBadgeContribution[]
   transcriptImporters: PluginTranscriptImporterContribution[]
   memorySources: PluginMemorySourceContribution[]
   memoryStores: PluginMemoryStoreContribution[]
@@ -406,6 +409,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
   const mentionSources: PluginMentionSourceContribution[] = []
   const panels: PluginPanelContribution[] = []
   const headerChips: PluginHeaderChipContribution[] = []
+  const sessionBadges: PluginSessionBadgeContribution[] = []
   const transcriptImporters: PluginTranscriptImporterContribution[] = []
   const memorySources: PluginMemorySourceContribution[] = []
   const memoryStores: PluginMemoryStoreContribution[] = []
@@ -637,6 +641,39 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     headerChips.push({ ...chip, id: qualify(chip.id) })
   }
 
+  const seenBadgeIds = new Set<string>()
+  for (const badge of c.sessionBadges ?? []) {
+    if (!isLocalContributionId(badge.id)) {
+      diagnostics.push(`sessionBadge id must be a lowercase slug (got ${JSON.stringify(badge.id)})`)
+      continue
+    }
+    if (seenBadgeIds.has(badge.id)) {
+      diagnostics.push(`sessionBadge id '${badge.id}' is duplicated`)
+      continue
+    }
+    if (!checkLabel(badge.title, `sessionBadge '${badge.id}' title is required`)) continue
+    if (badge.icon !== undefined) {
+      const iconErr = typeof badge.icon === 'string'
+        ? validateRelativePath(badge.icon, { isWindows: isWin })
+        : 'icon must be a string'
+      if (iconErr) {
+        diagnostics.push(`sessionBadge '${badge.id}' icon: ${iconErr}`)
+        continue
+      }
+    }
+    if (badge.order !== undefined && (typeof badge.order !== 'number' || !Number.isFinite(badge.order))) {
+      diagnostics.push(`sessionBadge '${badge.id}' order must be a finite number`)
+      continue
+    }
+    seenBadgeIds.add(badge.id)
+    sessionBadges.push({
+      id: qualify(badge.id),
+      title: badge.title,
+      ...(badge.icon !== undefined ? { icon: badge.icon } : {}),
+      ...(badge.order !== undefined ? { order: badge.order } : {}),
+    })
+  }
+
   for (const imp of c.transcriptImporters ?? []) {
     if (!isLocalContributionId(imp.id)) {
       diagnostics.push(`transcriptImporter id must be a lowercase slug (got ${JSON.stringify(imp.id)})`)
@@ -822,6 +859,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     mentionSources,
     panels,
     headerChips,
+    sessionBadges,
     transcriptImporters,
     memorySources,
     memoryStores,

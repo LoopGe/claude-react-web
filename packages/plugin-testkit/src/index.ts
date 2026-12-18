@@ -273,6 +273,7 @@ export function createTestPluginContext(options: {
       refresh: () => {},
     },
     widgets: { update: () => {} },
+    sessionBadges: { set: () => {}, clear: () => {} },
     mcpServers: {
       register: () => ({
         serverName: '',

@@ -47,6 +47,7 @@ import { connectorContextRegistry } from '../../connector-context/registry.js'
 import { createCliAccountService } from '../../connector-cli/service.js'
 import { createUpstreamSkillsService } from '../../upstream-skills/service.js'
 import type { SessionManager } from '../../session-manager.js'
+import { SessionBadgeRegistry } from '../session-badges.js'
 
 const log = createLogger('app-plugins:v2-pool')
 
@@ -71,6 +72,8 @@ export interface RuntimePoolOptions {
   /** Host connector-account registry; when present, a managed MCP server
    *  registration also registers its account view automatically. */
   connectorAccounts?: ConnectorAccountRegistry
+  /** Host session-badge state registry (`ctx.sessionBadges`). */
+  sessionBadges: SessionBadgeRegistry
   /** Timeout for non-interactive vendor CLI commands (default 30 s). */
   cliCommandTimeoutMs?: number
   /** Pinned upstream skill download configuration (host-level). */
@@ -130,8 +133,11 @@ interface PoolEntry {
 
 export class InProcessRuntimePool {
   private readonly pool = new Map<string, PoolEntry>()
+  private readonly badgeRegistry: SessionBadgeRegistry
 
-  constructor(private readonly opts: RuntimePoolOptions) {}
+  constructor(private readonly opts: RuntimePoolOptions) {
+    this.badgeRegistry = opts.sessionBadges
+  }
 
   async ensureActive(record: AppPluginRecord): Promise<InProcessPluginRuntime> {
     const existing = this.pool.get(record.id)
@@ -171,6 +177,23 @@ export class InProcessRuntimePool {
         configurationProps: manifest.contributes?.configuration?.properties,
         onLog: this.opts.onLog ? (line) => this.opts.onLog?.(record.id, line) : undefined,
       })
+      const declaredBadges = (manifest.contributes?.sessionBadges ?? []).length > 0
+        ? resolvePluginContributions(record.id, manifest.contributes ?? {}, process.platform === 'win32').sessionBadges
+        : []
+      const declaredBadgeIds = new Set(declaredBadges.map((badge) => badge.id))
+      const qualifyBadgeId = (raw: unknown): string => {
+        if (typeof raw !== 'string' || raw.length === 0) throw new Error('badgeId is required')
+        // A qualified id is accepted first; otherwise treat the input as the
+        // local id even when it starts with `${pluginId}.` (local ids may
+        // contain dots).
+        if (declaredBadgeIds.has(raw)) return raw
+        const qualified = `${record.id}.${raw}`
+        if (declaredBadgeIds.has(qualified)) return qualified
+        throw new Error(
+          `plugin '${record.id}' cannot use undeclared session badge '${raw}'; declare it in manifest.contributes.sessionBadges`,
+        )
+      }
+      const badgeRegistry = this.badgeRegistry
       const declaredContributionSources = (manifest.contributes?.contributionSources ?? []).length > 0
         ? resolvePluginContributions(record.id, manifest.contributes ?? {}, process.platform === 'win32').contributionSources
         : []
@@ -302,6 +325,30 @@ export class InProcessRuntimePool {
                 return
               }
               widgets.update(widgetId, payload)
+            },
+          },
+          sessionBadges: {
+            set(badgeId: string, sessionId: string) {
+              if (scope.closed) {
+                log.warn(`[${record.id}] sessionBadges.set after teardown; ignored`)
+                return
+              }
+              const id = qualifyBadgeId(badgeId)
+              if (typeof sessionId !== 'string' || sessionId.length === 0) {
+                throw new Error('sessionId is required')
+              }
+              badgeRegistry.set(record.id, id, sessionId)
+            },
+            clear(badgeId: string, sessionId?: string) {
+              if (scope.closed) {
+                log.warn(`[${record.id}] sessionBadges.clear after teardown; ignored`)
+                return
+              }
+              const id = qualifyBadgeId(badgeId)
+              if (sessionId !== undefined && (typeof sessionId !== 'string' || sessionId.length === 0)) {
+                throw new Error('sessionId is required')
+              }
+              badgeRegistry.clear(record.id, id, sessionId)
             },
           },
           tools: {
@@ -497,6 +544,7 @@ export class InProcessRuntimePool {
         }),
         disposeTools: () => {
           for (const lease of leases.splice(0)) lease.dispose()
+          badgeRegistry.clearPlugin(record.id)
           sessionSubscriptions.dispose()
           transcripts.dispose()
           memory.dispose()

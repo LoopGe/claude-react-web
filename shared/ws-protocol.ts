@@ -730,6 +730,7 @@ import type { AppPluginClientInfo } from './app-plugins/runtime-state.js'
 import type { ResolvedPluginContributions } from './app-plugins/contributions.js'
 import type { StatGridPayload } from './app-plugins/widget.js'
 import type { ConnectorAccountClientEntry } from './app-plugins/connector-account.js'
+import type { SessionBadgeRef } from './app-plugins/session-badges.js'
 import type { ElicitationRequestUi, ElicitationDecision } from './elicitation.js'
 import type { UserDialogRequestUi, UserDialogDecision } from './user-dialog.js'
 
@@ -856,6 +857,21 @@ export interface WsConnectorAccountsSnapshot {
 export interface WsConnectorAccountChanged {
   kind: 'connector-account-changed'
   account: ConnectorAccountClientEntry
+}
+
+/** Initial session-badge snapshot: emitted on WS connect so a fresh tab
+ *  hydrates without a REST round-trip. Clients replace their whole badge map.
+ *  Badge metadata (title/icon/order) resolves from the plugin's contributions. */
+export interface WsSessionBadgesSnapshot {
+  kind: 'session-badges-snapshot'
+  badges: SessionBadgeRef[]
+}
+
+/** One (plugin, badge, session) membership change. */
+export interface WsSessionBadgeChanged {
+  kind: 'session-badge-changed'
+  badge: SessionBadgeRef
+  present: boolean
 }
 
 /** Dev-only `appdebug` client-debug request: the host process asks the
@@ -987,6 +1003,8 @@ export type WsServerFrame<Session, Msg, Perm, Decision, Recap, Command = never, 
   | WsAppPluginEvent
   | WsConnectorAccountsSnapshot
   | WsConnectorAccountChanged
+  | WsSessionBadgesSnapshot
+  | WsSessionBadgeChanged
   | WsSubagentTranscript
   | WsTaskOutput
   | WsTerminalSnapshot

@@ -28,6 +28,8 @@ import type {
 } from './session-types.js'
 import type { WsClientDebugRequest, WsClientFrame, WsMessageConsumed, WsMessageSteered, WsMessagesEvicted, WsMessagesWithdrawn, WsServerFrame, WsTurnChanges } from './ws-protocol.js'
 import { metrics } from './metrics.js'
+import type { AppPluginBroadcaster } from './app-plugins/event-bus.js'
+import { SessionBadgeRegistry } from './app-plugins/session-badges.js'
 import type { TaskRecordUi } from '../shared/tasks.js'
 import type { TeamSnapshot } from '../shared/team.js'
 import { projectTasksSnapshot, TASK_SNAPSHOT_MAX_CHARS } from '../shared/tasks.js'
@@ -1755,5 +1757,47 @@ describe('update-info always-on channel', () => {
       info: expect.objectContaining({ packageName: 'claude-react-web', source: 'npm' }),
     })
     conn.close()
+  })
+})
+
+
+describe('SessionConnection — session badge channel', () => {
+  it('forwards snapshot + changes and unsubscribes on close', async () => {
+    const sm = new FakeBroadcaster()
+    const sink = new FakeSink()
+    const registry = new SessionBadgeRegistry()
+    registry.set('com.acme.feishu', 'com.acme.feishu.feishu', 's1')
+    const appPlugins: AppPluginBroadcaster = {
+      subscribeAppPlugins: () => ({
+        iterable: (async function* () {})(),
+        snapshot: [],
+        unsubscribe: () => {},
+      }),
+      subscribeSessionBadges: () => registry.subscribeSessionBadges(),
+    }
+    const conn = new SessionConnection({ sm, appPlugins }, sink)
+    conn.start()
+    await tick()
+    expect(sink.kinds('session-badges-snapshot')).toEqual([
+      {
+        kind: 'session-badges-snapshot',
+        badges: [{ pluginId: 'com.acme.feishu', badgeId: 'com.acme.feishu.feishu', sessionId: 's1' }],
+      },
+    ])
+
+    registry.set('com.acme.feishu', 'com.acme.feishu.feishu', 's2')
+    await tick()
+    expect(sink.kinds('session-badge-changed')).toEqual([
+      {
+        kind: 'session-badge-changed',
+        badge: { pluginId: 'com.acme.feishu', badgeId: 'com.acme.feishu.feishu', sessionId: 's2' },
+        present: true,
+      },
+    ])
+
+    conn.close()
+    registry.set('com.acme.feishu', 'com.acme.feishu.feishu', 's3')
+    await tick()
+    expect(sink.kinds('session-badge-changed')).toHaveLength(1)
   })
 })

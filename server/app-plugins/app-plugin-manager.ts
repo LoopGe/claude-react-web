@@ -47,6 +47,7 @@ import type { PluginMentionHost } from '../plugin-mentions.js'
 import type { SessionManager } from '../session-manager.js'
 import type { ManagedMcpRegistry } from '../mcp/managed-registry.js'
 import type { ConnectorAccountRegistry } from '../connector-accounts/registry.js'
+import { SessionBadgeRegistry } from './session-badges.js'
 
 const log = createLogger('app-plugins')
 
@@ -159,6 +160,8 @@ export class AppPluginManager implements AppPluginBroadcaster {
   private readonly pluginStore: PluginStore
   private readonly contributions = new ContributionRegistry()
   private readonly bus = new AppPluginEventBus()
+  /** Session badge runtime state pushed by plugin service halves. */
+  private readonly sessionBadges = new SessionBadgeRegistry()
   /** The only runtime left after v1 retirement: in-process service modules
    *  (manifest v2 with `runtime.service`). Client-only v2 manifests have no
    *  server runtime. */
@@ -189,6 +192,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
       sessionContributions: opts.sessionContributions,
       managedMcpRegistry: opts.managedMcpRegistry,
       connectorAccounts: opts.connectorAccounts,
+      sessionBadges: this.sessionBadges,
       cliCommandTimeoutMs: opts.cliCommandTimeoutMs,
       upstreamSkillUrls: opts.upstreamSkillUrls,
       upstreamSkillTimeoutMs: opts.upstreamSkillTimeoutMs,
@@ -1400,12 +1404,17 @@ export class AppPluginManager implements AppPluginBroadcaster {
       log.warn(`shutdown flush failed: ${(err as Error).message}`)
     }
     this.bus.closeAll()
+    this.sessionBadges.dispose()
   }
 
   // ── Broadcaster (consumed by ws.ts) ────────────────────────────────
 
   subscribeAppPlugins() {
     return this.bus.subscribeAppPlugins()
+  }
+
+  subscribeSessionBadges() {
+    return this.sessionBadges.subscribeSessionBadges()
   }
 
   // ── Internals ──────────────────────────────────────────────────────
@@ -1635,6 +1644,7 @@ function emptyContributions(): ResolvedPluginContributions {
     mentionSources: [],
     panels: [],
     headerChips: [],
+    sessionBadges: [],
     transcriptImporters: [],
     memorySources: [],
     memoryStores: [],

@@ -212,6 +212,15 @@ export interface PluginCtx extends PluginEffectHost {
     getEnabledTokens(): string[]
     refresh(): void
   }
+  /** Mark/unmark sidebar session badges declared in the manifest
+   *  (`contributes.sessionBadges`). Presence-only ephemeral UI state. */
+  sessionBadges: {
+    /** Idempotently mark `sessionId` with the declared badge (local or
+     *  qualified id). Throws for an undeclared badge or empty sessionId. */
+    set(badgeId: string, sessionId: string): void
+    /** Clear one session, or every session when `sessionId` is omitted. */
+    clear(badgeId: string, sessionId?: string): void
+  }
   /** Push a `stat-grid` payload for a widget this manifest declares
    *  (`contributes.widgets[]`). This replaces v1's `app.event` notification:
    *  same payload shape, but scoped + rate-limited by the host instead of

@@ -87,6 +87,7 @@ export const zh = {
   'detail.kind.action': '操作：',
   'detail.kind.panel': '面板：',
   'detail.kind.headerChip': '标题栏芯片：',
+  'detail.kind.sessionBadge': '会话徽标：',
   'detail.kind.statusIndicator': '状态指示器：',
   'detail.kind.widget': '组件：',
   'detail.kind.settingsPage': '设置页：',

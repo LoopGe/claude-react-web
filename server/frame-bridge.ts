@@ -294,6 +294,7 @@ export class SessionConnection {
 
   private globalCleanup: (() => void) | null = null
   private appPluginCleanup: (() => void) | null = null
+  private sessionBadgeCleanup: (() => void) | null = null
   private connectorAccountCleanup: (() => void) | null = null
   private clientDebugCleanup: (() => void) | null = null
   private updateInfoCleanup: (() => void) | null = null
@@ -316,6 +317,7 @@ export class SessionConnection {
     this.startGlobal()
     this.startAppPlugins()
     this.startConnectorAccounts()
+    this.startSessionBadges()
     this.startClientDebug()
     this.startUpdateInfo()
     this.startSettingsChanges()
@@ -339,6 +341,29 @@ export class SessionConnection {
       } catch (err) {
         if (!this.closed) {
           this.sink.send({ kind: 'error', message: `connector-accounts channel: ${(err as Error).message}` })
+        }
+      }
+    })()
+  }
+
+  /** --- session-badge channel (snapshot + per-badge membership changes) --- */
+  private startSessionBadges(): void {
+    if (!this.appPlugins?.subscribeSessionBadges) return
+    const sub = this.appPlugins.subscribeSessionBadges()
+    this.sessionBadgeCleanup = () => sub.unsubscribe()
+    void (async () => {
+      try {
+        for await (const ev of sub.iterable) {
+          if (this.closed) return
+          if (ev.kind === 'snapshot') {
+            this.sink.send({ kind: 'session-badges-snapshot', badges: ev.badges })
+          } else {
+            this.sink.send({ kind: 'session-badge-changed', badge: ev.badge, present: ev.present })
+          }
+        }
+      } catch (err) {
+        if (!this.closed) {
+          this.sink.send({ kind: 'error', message: `session-badges channel: ${(err as Error).message}` })
         }
       }
     })()
@@ -856,6 +881,8 @@ export class SessionConnection {
     this.globalCleanup = null
     this.appPluginCleanup?.()
     this.appPluginCleanup = null
+    this.sessionBadgeCleanup?.()
+    this.sessionBadgeCleanup = null
     this.connectorAccountCleanup?.()
     this.connectorAccountCleanup = null
     this.clientDebugCleanup?.()

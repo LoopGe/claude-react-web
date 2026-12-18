@@ -27,7 +27,7 @@ the manifest for editor completion; the host never fetches it.
 | `id` | yes | Lowercase reverse-DNS, immutable after install, max 128 chars. |
 | `name` / `version` | yes | Version must be SemVer (`1.0.0`, pre-release suffixes allowed). |
 | `engines.claudeReactWeb` | yes | SemVer range checked against the host package version. |
-| `engines.pluginApi` | yes | SemVer range **enforced** against the host's `@claude-react-web/plugin-api` version. Current contract: `^2.6.0` (2.6 added outbound session subscription via `ctx.session.subscribe` under `sessions.read`; 2.5 added connectors: `contributes.connector` + `ctx.mcpServers` / `ctx.cliAccounts` / `ctx.upstreamSkills`, and plugin approval dialogs via `ui.dialogs`; 2.4 added image content blocks in tool results; 2.3 added client-safe `sessionRpc` + the `clientData` command flag; a 2.6 host still accepts `^2.0.0` / `^2.1.0` / `^2.2.0` / `^2.3.0` / `^2.4.0` / `^2.5.0`). |
+| `engines.pluginApi` | yes | SemVer range **enforced** against the host's `@claude-react-web/plugin-api` version. Current contract: `^2.7.0` (2.7 added `contributes.sessionBadges` + `ctx.sessionBadges.set/clear` for sidebar session-row badges; 2.6 added outbound session subscription via `ctx.session.subscribe` under `sessions.read`; 2.5 added connectors: `contributes.connector` + `ctx.mcpServers` / `ctx.cliAccounts` / `ctx.upstreamSkills`, and plugin approval dialogs via `ui.dialogs`; 2.4 added image content blocks in tool results; 2.3 added client-safe `sessionRpc` + the `clientData` command flag; a 2.7 host still accepts `^2.0.0` / `^2.1.0` / `^2.2.0` / `^2.3.0` / `^2.4.0` / `^2.5.0` / `^2.6.0`). |
 | `engines.node` | yes | SemVer range checked against the running Node major. |
 | `runtime.service` | one of service/client | Pre-built ESM `.mjs`, relative to the plugin root. Runs in-process. |
 | `runtime.client` | one of service/client | Pre-built ESM `.mjs`, default-exports `activate(hostApi)`. |
@@ -59,6 +59,7 @@ match, so the manifest is reported as `incompatible`.
 | `actions` | `{ id, location, commandId, title }` | `chat.header`, `chat.composer`, `sidebar.footer` |
 | `panels` | `{ id, title, location? }` | Session panel (v2 client runtime): `chat.overlay` (default) or `session.side` (a side-panel page on wide viewports, overlay fallback when narrow; since 2.2) |
 | `headerChips` | `{ id, title, panelId }` | Always-visible chip that opens a panel |
+| `sessionBadges` | `{ id, title, icon?, order? }` | Sidebar session-row glyphs marked at runtime via `ctx.sessionBadges.set/clear` (server-only; since 2.7) |
 | `toolServers` | `{ id, title, defaultEnabled, requiresCwd }` | In-process MCP Tool Provider |
 | `settingsPages` | `{ id, title, description? }` | Per-plugin page inside Plugin Center |
 | `widgets` | `{ id, location, kind }` | `global.bottomLeft` / `stat-grid` |

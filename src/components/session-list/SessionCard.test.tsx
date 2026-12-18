@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, act, fireEvent } from '@testing-library/react'
 import { SessionCard, type SessionCardProps } from './SessionCard'
 import type { SessionInfo } from '../../types'
+import { SessionBadgesContext } from '../../app-plugins/session-badges'
+import { PluginRegistryContext } from '../../app-plugins/plugin-registry-context'
+import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 
 function makeSession(overrides: Partial<SessionInfo> = {}): SessionInfo {
   return {
@@ -469,5 +472,63 @@ describe('SessionCard pending badge', () => {
   it('renders no badge without pending responses', () => {
     const { container } = render(<SessionCard {...baseProps} isOpen />)
     expect(container.querySelector('.session-item-perm-badge')).toBeNull()
+  })
+})
+
+
+describe('SessionCard plugin badges', () => {
+  const plugin = {
+    id: 'feishu.bridge',
+    enabled: true,
+    compatible: true,
+    contributions: {
+      sessionBadges: [
+        { id: 'feishu.bridge.feishu', title: 'Bound to Feishu', icon: 'icon.svg', order: 10 },
+      ],
+    },
+  } as unknown as AppPluginClientInfo
+  const badgeIds = ['feishu.bridge.feishu', 'ghost.badge']
+  const noIds: string[] = []
+  const store = {
+    subscribe: () => () => {},
+    getIds: (sessionId: string) => (sessionId === 'abc12345-xxxx' ? badgeIds : noIds),
+  }
+
+  it('renders declared plugin badges with aria/title between the title and the pin', () => {
+    const { container } = render(
+      <PluginRegistryContext.Provider value={{ plugins: [plugin], refresh: async () => {}, get: () => plugin }}>
+        <SessionBadgesContext.Provider value={store}>
+          <SessionCard {...baseProps} session={makeSession({ pinned: true })} />
+        </SessionBadgesContext.Provider>
+      </PluginRegistryContext.Provider>,
+    )
+    const badges = container.querySelectorAll('.session-item-plugin-badge')
+    expect(badges).toHaveLength(1)
+    expect(badges[0].getAttribute('aria-label')).toBe('Bound to Feishu')
+    expect(badges[0].getAttribute('title')).toBe('Bound to Feishu')
+    expect(badges[0].querySelector('img.session-item-plugin-badge-icon')?.getAttribute('src'))
+      .toBe('/api/app-plugins/feishu.bridge/assets/icon.svg')
+    const children = Array.from(container.querySelector('strong.session-item-title')?.children ?? [])
+    const badgeIdx = children.findIndex((c) => c.classList.contains('session-item-plugin-badge'))
+    const pinIdx = children.findIndex((c) => c.classList.contains('session-item-pin'))
+    expect(badgeIdx).toBeGreaterThanOrEqual(0)
+    expect(pinIdx).toBeGreaterThan(badgeIdx)
+  })
+
+  it('falls back to a dot when the badge has no icon', () => {
+    const dotPlugin = {
+      ...plugin,
+      contributions: { sessionBadges: [{ id: 'feishu.bridge.feishu', title: 'Bound to Feishu' }] },
+    } as unknown as AppPluginClientInfo
+    const { container } = render(
+      <PluginRegistryContext.Provider value={{ plugins: [dotPlugin], refresh: async () => {}, get: () => dotPlugin }}>
+        <SessionBadgesContext.Provider value={store}>
+          <SessionCard {...baseProps} />
+        </SessionBadgesContext.Provider>
+      </PluginRegistryContext.Provider>,
+    )
+    const badge = container.querySelector('.session-item-plugin-badge')
+    expect(badge?.querySelector('img')).toBeNull()
+    expect(badge?.querySelector('.session-item-plugin-badge-dot')).not.toBeNull()
   })
 })

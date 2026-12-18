@@ -34,6 +34,7 @@ function connectorPlugin(overrides: Partial<AppPluginClientInfo> = {}): AppPlugi
       mentionSources: [],
       panels: [],
       headerChips: [],
+      sessionBadges: [],
       transcriptImporters: [],
       memorySources: [],
       memoryStores: [],

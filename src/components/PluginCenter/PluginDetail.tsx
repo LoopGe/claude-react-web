@@ -165,7 +165,8 @@ function ComponentsSection({ plugin }: { plugin: AppPluginClientInfo }) {
   const text = useLocalizedText()
   const c = plugin.contributions
   const empty = c.commands.length === 0 && c.contextMenus.length === 0 && c.actions.length === 0
-    && c.panels.length === 0 && c.headerChips.length === 0 && c.statusIndicators.length === 0
+    && c.panels.length === 0 && c.headerChips.length === 0 && c.sessionBadges.length === 0
+    && c.statusIndicators.length === 0
     && c.widgets.length === 0 && c.settingsPages.length === 0
   return (
     <Section
@@ -181,6 +182,7 @@ function ComponentsSection({ plugin }: { plugin: AppPluginClientInfo }) {
           {c.actions.map((a) => <li key={a.id}>{t('detail.kind.action')} <code>{a.id}</code> @ {a.location}</li>)}
           {c.panels.map((p) => <li key={p.id}>{t('detail.kind.panel')} <code>{p.id}</code> — {text(p.title)}</li>)}
           {c.headerChips.map((h) => <li key={h.id}>{t('detail.kind.headerChip')} <code>{h.id}</code> — {text(h.title)}</li>)}
+          {c.sessionBadges.map((b) => <li key={b.id}>{t('detail.kind.sessionBadge')} <code>{b.id}</code> — {text(b.title)}</li>)}
           {c.statusIndicators.map((s) => <li key={s.id}>{t('detail.kind.statusIndicator')} <code>{s.id}</code> — {s.asset}</li>)}
           {c.widgets.map((w) => <li key={w.id}>{t('detail.kind.widget')} <code>{w.id}</code> @ {w.location}</li>)}
           {c.settingsPages.map((s) => <li key={s.id}>{t('detail.kind.settingsPage')} <code>{s.id}</code> — {text(s.title)}</li>)}

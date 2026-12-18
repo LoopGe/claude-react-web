@@ -147,6 +147,7 @@
         "actions": { "type": "array", "items": { "$ref": "#/$defs/action" } },
         "panels": { "type": "array", "items": { "$ref": "#/$defs/panel" } },
         "headerChips": { "type": "array", "items": { "$ref": "#/$defs/headerChip" } },
+        "sessionBadges": { "type": "array", "items": { "$ref": "#/$defs/sessionBadge" } },
         "toolServers": { "type": "array", "items": { "$ref": "#/$defs/toolServer" } },
         "settingsPages": { "type": "array", "items": { "$ref": "#/$defs/settingsPage" } },
         "memoryStores": { "type": "array", "items": { "$ref": "#/$defs/memoryStore" } },
@@ -246,6 +247,17 @@
         "panelId": { "$ref": "#/$defs/idLocal", "description": "Local id of a panel declared by THIS plugin." },
         "icon": { "type": "string" },
         "when": { "type": "string" },
+        "order": { "type": "number" }
+      }
+    },
+    "sessionBadge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title"],
+      "properties": {
+        "id": { "$ref": "#/$defs/idLocal" },
+        "title": { "oneOf": [{ "type": "string" }, { "type": "object", "additionalProperties": { "type": "string" } }] },
+        "icon": { "type": "string" },
         "order": { "type": "number" }
       }
     },

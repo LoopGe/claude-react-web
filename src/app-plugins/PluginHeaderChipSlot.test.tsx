@@ -18,6 +18,7 @@ function withChip(panelId = 'git'): ResolvedPluginContributions {
     widgets: [],
     panels: [],
     headerChips: [{ id: 'demo.git', title: 'Git', panelId }],
+    sessionBadges: [],
     transcriptImporters: [],
     memorySources: [],
     settingsPages: [],

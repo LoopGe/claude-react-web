@@ -9,6 +9,7 @@ lives in `shared/app-plugins/`, `server/app-plugins/runtime-v2/`, and
 | --- | --- |
 | [manifest.md](manifest.md) | `crw-plugin.json`, ids, engines, permissions, contribution points |
 | [sessions.md](sessions.md) | `ctx.session`: send/interrupt/read/compact and outbound event subscription (`ctx.session.subscribe`) |
+| [session-badges.md](session-badges.md) | `contributes.sessionBadges` + `ctx.sessionBadges`: plugin glyphs on sidebar session rows |
 | [connectors.md](connectors.md) | connector plugins: `contributes.connector`, `ctx.mcpServers`, `ctx.cliAccounts`, `ctx.upstreamSkills`, host account UI/transport |
 | [effects.md](effects.md) | `ctx.effect` / `host.effect`: resource lifetime, teardown order, `signal`, migration |
 | [tool-provider.md](tool-provider.md) | `contributes.toolServers` + `ctx.tools.register`, lease semantics, diagnostics |
@@ -31,7 +32,7 @@ Rules that are enforced, not advisory:
 - `runtime.service` / `runtime.client` must be **pre-built `.mjs`** and
   relative. The host never runs `npm install` or a build script for a plugin.
 - `engines.pluginApi` is required in v2 and enforced; the current contract is
-  `^2.6.0`.
+  `^2.7.0`.
 - Long-lived resources — timers, observers, subscriptions, listeners — belong
   to the activation lifetime: register them through `ctx.effect` /
   `host.effect`, or bind listeners to `ctx.signal` / `host.signal`. A bare

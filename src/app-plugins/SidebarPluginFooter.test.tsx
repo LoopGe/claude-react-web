@@ -29,6 +29,7 @@ const contribution: ResolvedPluginContributions = {
   mentionSources: [],
   panels: [],
   headerChips: [],
+  sessionBadges: [],
   transcriptImporters: [],
   memorySources: [],
   settingsPages: [],

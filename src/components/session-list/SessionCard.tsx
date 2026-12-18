@@ -20,6 +20,31 @@ import { PermissionModeIcon, permissionModeLabel } from '../permission-mode-disp
 import { PinnedGlyph } from '../PinnedGlyph'
 import { IconUsers } from '../icons/ToolIcons'
 import { leadTeamRootId, useTeamAttention } from '../../team/team-attention'
+import { useSessionBadges, type SessionBadgeView } from '../../app-plugins/session-badges'
+
+function PluginSessionBadge({ badge }: { badge: SessionBadgeView }) {
+  const [failed, setFailed] = useState(false)
+  const icon = badge.icon
+  return (
+    <span
+      className="session-item-plugin-badge"
+      role="img"
+      aria-label={badge.title}
+      title={badge.title}
+    >
+      {icon && !failed ? (
+        <img
+          className="session-item-plugin-badge-icon"
+          src={`/api/app-plugins/${encodeURIComponent(badge.pluginId)}/assets/${icon.split('/').map(encodeURIComponent).join('/')}`}
+          alt=""
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <span className="session-item-plugin-badge-dot" aria-hidden="true" />
+      )}
+    </span>
+  )
+}
 
 export interface SessionCardProps {
   session: SessionInfo
@@ -123,6 +148,7 @@ export const SessionCard = memo(function SessionCard({
     : statusText
   const dotAria = hasUnread ? `${tStatus('session.unread')}, ${dotTitle}` : dotTitle
   const permissionMode = s.permissionMode ?? 'default'
+  const pluginBadges = useSessionBadges(s.id)
 
   // Team lead rows carry a compact status line below the title row when there
   // is team attention to show (running / dormant members, pending approvals,
@@ -256,6 +282,9 @@ export const SessionCard = memo(function SessionCard({
                 <IconUsers size={12} />
               </span>
             )}
+            {pluginBadges.map((badge) => (
+              <PluginSessionBadge key={badge.badgeId} badge={badge} />
+            ))}
             {s.pinned && <PinnedGlyph className="session-item-pin" />}
           </strong>
           {dot !== null && (

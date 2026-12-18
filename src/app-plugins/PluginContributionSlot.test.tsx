@@ -31,6 +31,7 @@ function contributions(actionLocation: 'chat.header' | 'chat.composer' | 'sideba
     mentionSources: [],
     panels: [],
     headerChips: [],
+    sessionBadges: [],
     transcriptImporters: [],
     memorySources: [],
     settingsPages: [],

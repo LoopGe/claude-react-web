@@ -90,6 +90,7 @@ export const en = {
   'detail.kind.action': 'action:',
   'detail.kind.panel': 'panel:',
   'detail.kind.headerChip': 'header chip:',
+  'detail.kind.sessionBadge': 'session badge:',
   'detail.kind.statusIndicator': 'status indicator:',
   'detail.kind.widget': 'widget:',
   'detail.kind.settingsPage': 'settings page:',

@@ -278,6 +278,7 @@ describe('SidePanel plugin pages', () => {
   const contributions = {
     commands: [], contextMenus: [], actions: [], statusIndicators: [], widgets: [], mentionSources: [],
     headerChips: [], transcriptImporters: [], memorySources: [], settingsPages: [],
+    sessionBadges: [],
     panels: [
       { id: 'acme.notes.notes', title: { en: 'Notes', zh: '笔记' }, location: 'session.side' },
       { id: 'acme.notes.popup', title: 'Popup', location: 'chat.overlay' },

@@ -52,11 +52,12 @@ export interface HostServiceInput {
 }
 
 export interface HostServiceBundle {
-  /** Services minus `commands` / `widgets` / `tools` / `transcripts` /
-   *  `mentions` / `memory` / `contributions` (the pool supplies those per
-   *  activation; they need the plugin's declared contributions) and
-   *  `effect` / `signal` (bound to the activation's EffectScope). */
-  services: Omit<PluginCtx, 'commands' | 'widgets' | 'tools' | 'transcripts' | 'memory' | 'memoryStores' | 'mentions' | 'contributions' | 'mcpServers' | 'cliAccounts' | 'upstreamSkills' | 'effect' | 'signal' | 'dialogs'> & {
+  /** Services minus `commands` / `widgets` / `sessionBadges` / `tools` /
+   *  `transcripts` / `mentions` / `memory` / `contributions` (the pool
+   *  supplies those per activation; they need the plugin's declared
+   *  contributions) and `effect` / `signal` (bound to the activation's
+   *  EffectScope). */
+  services: Omit<PluginCtx, 'commands' | 'widgets' | 'sessionBadges' | 'tools' | 'transcripts' | 'memory' | 'memoryStores' | 'mentions' | 'contributions' | 'mcpServers' | 'cliAccounts' | 'upstreamSkills' | 'effect' | 'signal' | 'dialogs'> & {
     dialogs: {
       approve(
         sessionId: string,

@@ -4,7 +4,7 @@
 // host paths. Keep these shapes in sync with `shared/app-plugins/*` and
 // `server/app-plugins/runtime-v2/types.ts`.
 
-export const PLUGIN_API_VERSION = '2.6.0'
+export const PLUGIN_API_VERSION = '2.7.0'
 export const MANIFEST_VERSION = 2
 export const MANIFEST_FILE = 'crw-plugin.json'
 
@@ -181,12 +181,26 @@ export interface PluginConnectorContribution {
   icon?: string
 }
 
+/** A small glyph shown on sidebar session rows while the plugin marks that
+ *  session at runtime (`ctx.sessionBadges.set/clear`, since 2.7.0). */
+export interface PluginSessionBadgeContribution {
+  /** Local id, e.g. `feishu` → qualified as `<pluginId>.<id>`. */
+  id: string
+  /** Accessible label + hover tooltip (localized). */
+  title: PluginLocalizedText
+  /** Optional relative asset path under the plugin dir; omitted → dot fallback. */
+  icon?: string
+  /** Sort order among badges on one session row (lower first; default 1000). */
+  order?: number
+}
+
 export interface PluginContributions {
   commands?: PluginCommandContribution[]
   contextMenus?: PluginContextMenuContribution[]
   actions?: PluginActionContribution[]
   panels?: PluginPanelContribution[]
   headerChips?: PluginHeaderChipContribution[]
+  sessionBadges?: PluginSessionBadgeContribution[]
   toolServers?: PluginToolServerContribution[]
   settingsPages?: PluginSettingsPageContribution[]
   memoryStores?: PluginMemoryStoreContribution[]
@@ -822,6 +836,15 @@ export interface PluginCtx extends PluginEffectHost {
     refresh(): void
   }
   widgets: { update(widgetId: string, payload: unknown): void }
+  /** Mark/unmark sidebar session badges declared in `contributes.sessionBadges`
+   *  (presence-only ephemeral UI state; cleared when the plugin deactivates). */
+  sessionBadges: {
+    /** Mark `sessionId` with the declared badge (local or qualified id).
+     *  Throws for an undeclared badge or an empty sessionId. */
+    set(badgeId: string, sessionId: string): void
+    /** Clear one session, or every session when `sessionId` is omitted. */
+    clear(badgeId: string, sessionId?: string): void
+  }
   /** Register a host-managed global MCP server (needs `mcp.register`). */
   mcpServers: {
     register(entry: PluginManagedMcpServerEntry): PluginManagedMcpServerHandle
