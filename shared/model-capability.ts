@@ -6,47 +6,75 @@
 //   1. profile override — `ProviderProfile.modelCapabilities[<exact id>]`
 //   2. shipped catalog  — the routes this app was tested against (exact ids,
 //                         see SHIPPED_MODEL_CAPABILITIES below)
-//   3. route default    — no thinking, no effort levels, no fast mode
+//   3. route default    — no thinking, no reasoning levels, no fast mode
 //
 // Each field resolves independently, so a declaration may override one fact
 // (`{ thinking: true }`) and inherit the rest from the shipped catalog entry —
-// the DSH "absent = inherit catalog" rule. A declared `false` / `[]` is an
-// explicit opt-out, not a missing value.
+// the DSH "absent = inherit catalog" rule. A declared `false` is an explicit
+// opt-out, not a missing value.
 //
-// Why declarations instead of the old keyword table: on gateway/proxy
-// deployments a configured id carries a provider prefix (`ppio/pa/...`) and
-// says nothing about the model's real capabilities, so substring matching
-// classified every non-Claude route as non-thinking. A route that DOES reason
-// was unreachable: the UI chip was hidden AND the request-side gate stripped
-// the field (see `anthropic-stream.ts`). The shipped catalog keeps the routes
-// this app ships defaults for working without requiring any config; everything
-// else is one declaration away.
+// Reasoning levels follow the DSH shape: level ids are opaque strings owned by
+// the model route, each mapped to the API value it sends (`reasoningEfforts`),
+// plus an optional `defaultEffort`. A legacy `effort: string[]` declaration is
+// still read and normalized to an identity map. The canonical low/medium/high/
+// xhigh/max ids survive only as catalog defaults and migration seeds.
 
-import type { EffortLevel } from './sdk-shapes/index.js'
+/** Opaque reasoning-effort id. Stored/sent only as declared by the model. */
+export type ReasoningEffortId = string
 
-export type { EffortLevel }
+/** Backwards-compatible name for the same opaque id. */
+export type EffortLevel = ReasoningEffortId
+
+/** The API value a level sends. `null` / empty string means "do not send an
+ *  effort field at all" (an off/omit level). */
+export type ReasoningWireValue = string | null
+
+/** Client-safe display metadata for one selectable reasoning level. */
+export interface EffortOption {
+  readonly id: ReasoningEffortId
+  readonly name: string
+}
+
+/** One selectable reasoning level plus the wire value it sends. */
+export interface ReasoningEffortOption extends EffortOption {
+  readonly wire: ReasoningWireValue
+}
+
+/** Resolved reasoning metadata for one exact model route. */
+export interface ModelReasoning {
+  /** Ordered least → greatest, in declaration order. */
+  readonly efforts: readonly ReasoningEffortOption[]
+  readonly defaultEffort?: ReasoningEffortId
+}
 
 /** What a route declares about itself. Omitted fields inherit the next tier. */
 export interface ModelCapabilityDeclaration {
   /** Extended thinking: `true` = the route accepts a thinking config,
-   *  `false` = explicitly non-thinking (the request gate must omit the field).
-   *  Always-on-thinking routes still accept `{type:'disabled'}` on forks —
-   *  that distinction is a wire-compat fact this phase does not model. */
+   *  `false` = explicitly non-thinking (the request gate must omit the field). */
   thinking?: boolean
-  /** Reasoning-effort levels the route offers (`output_config.effort`). A level
-   *  outside this list is omitted at build time, never sent as a 400. */
-  effort?: readonly EffortLevel[]
+  /**
+   * Selectable reasoning levels in DSH shape: key = offered level id, value =
+   * API/wire spelling sent for it (e.g. `{ max: 'ultra' }`). `null` (or empty
+   * string) means "send no effort field" for that level. `false` declares a
+   * route with no reasoning levels; absent inherits the shipped catalog.
+   */
+  reasoningEfforts?: false | Readonly<Record<ReasoningEffortId, ReasoningWireValue>>
+  /** Default level when a session names none; must be offered by the resolved levels. */
+  defaultEffort?: ReasoningEffortId
   /** Fast mode (`speed:'fast'` + the beta header). Anthropic-specific. */
   fastMode?: boolean
+  /** Legacy effort subset; read and normalized into `reasoningEfforts`. */
+  effort?: readonly ReasoningEffortId[]
 }
 
 /** The resolved, always-complete capability set for one route. */
 export interface ModelCapabilities {
   thinking: boolean
-  /** Readonly by contract: consumers that mirror it into a mutable session
-   *  field copy it (`[...caps.effort]`) so no caller can mutate a shared
-   *  default array. */
-  effort: readonly EffortLevel[]
+  /** Resolved reasoning metadata (offered levels, wire values, default). */
+  reasoning: ModelReasoning
+  /** @deprecated Derived level ids for callers that have not moved to
+   *  `reasoning` yet; removed once every caller reads the metadata object. */
+  effort: readonly ReasoningEffortId[]
   fastMode: boolean
   /** Which tier answered: a profile declaration, the shipped catalog, or the
    *  route default. Diagnostic only — callers must never branch on it. */
@@ -54,63 +82,100 @@ export interface ModelCapabilities {
 }
 
 /** The answer for a route nobody declared anything about: fail-soft. Thinking
- *  is OFF because an undeclared route on a gateway is far more likely to
- *  reject the field than to ignore it (a 400 kills the turn, a hidden chip is
- *  a one-line config fix), and effort/fast mode are Anthropic wire features. */
+ *  is OFF because an undeclared route on a gateway is far more likely to reject
+ *  the field than ignore it (a 400 kills the turn, a hidden chip is a one-line
+ *  config fix). */
+const EMPTY_REASONING: ModelReasoning = Object.freeze({
+  efforts: Object.freeze([]) as readonly ReasoningEffortOption[],
+})
+
 export const DEFAULT_MODEL_CAPABILITIES: Readonly<ModelCapabilities> = Object.freeze({
   thinking: false,
+  reasoning: EMPTY_REASONING,
   // Frozen, not a bare literal: Object.freeze is SHALLOW, and the resolver
   // returns this very object for every undeclared route — a mutable-cast push
   // would otherwise poison every later default resolution.
-  effort: Object.freeze([]) as readonly EffortLevel[],
+  effort: Object.freeze([]) as readonly ReasoningEffortId[],
   fastMode: false,
   source: 'default',
 })
 
-/** The API's full effort ladder, as a runtime membership list (config
- *  validation and the live-control path both refuse an invalid level loudly
- *  instead of silently omitting it). */
-export const EFFORT_LEVEL_VALUES: readonly EffortLevel[] = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max'])
+/** The canonical ladder, kept for catalog defaults and legacy migration. It is
+ *  NOT a validation whitelist: model declarations may use any valid id. */
+export const CANONICAL_EFFORT_IDS: readonly ReasoningEffortId[] = Object.freeze([
+  'low', 'medium', 'high', 'xhigh', 'max',
+])
 
-const OPUS_LEVELS: readonly EffortLevel[] = EFFORT_LEVEL_VALUES
-const SONNET_LEVELS: readonly EffortLevel[] = Object.freeze(['low', 'medium', 'high', 'max'])
-const NO_LEVELS: readonly EffortLevel[] = Object.freeze([])
+/** @deprecated historical name for {@link CANONICAL_EFFORT_IDS}. */
+export const EFFORT_LEVEL_VALUES: readonly ReasoningEffortId[] = CANONICAL_EFFORT_IDS
+
+const CANONICAL_EFFORT_NAMES: Readonly<Record<string, string>> = Object.freeze({
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'XHigh',
+  max: 'Max',
+})
+
+/** Valid level ids are non-empty, bounded and safe as object keys / CSS data
+ *  attributes. Opaque otherwise: `off`, `minimal`, `turbo` are all valid. */
+const EFFORT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/
+
+export function isValidEffortId(value: unknown): value is ReasoningEffortId {
+  return typeof value === 'string' && EFFORT_ID_PATTERN.test(value)
+}
+
+/** Display label derived from a level id: canonical ids keep their established
+ *  capitalization; custom ids capitalize the first letter. */
+export function reasoningEffortName(id: ReasoningEffortId): string {
+  return CANONICAL_EFFORT_NAMES[id] ?? (id.length > 0 ? id[0]!.toUpperCase() + id.slice(1) : id)
+}
+
+/** @deprecated historical name for {@link reasoningEffortName}. */
+export function effortLevelName(id: ReasoningEffortId): string {
+  return reasoningEffortName(id)
+}
+
+function identityWireMap(
+  ids: readonly ReasoningEffortId[],
+): Readonly<Record<ReasoningEffortId, ReasoningWireValue>> {
+  const map: Record<ReasoningEffortId, ReasoningWireValue> = {}
+  for (const id of ids) map[id] = id
+  return Object.freeze(map)
+}
 
 function entry(decl: ModelCapabilityDeclaration): ModelCapabilityDeclaration {
   return Object.freeze(decl)
 }
 
-/** The Claude routes this app ships and documents, declared by EXACT id — the
- *  replacement for the removed `opus`/`sonnet` substring table. Entries are
- *  copied from the vendor's per-model effort/thinking/fast-mode documentation;
- *  a gateway-prefixed id (`ppio/pa/...`) is a DIFFERENT route and has to be
- *  declared in the profile, because only the operator knows what that endpoint
- *  actually serves. Keep this list in step with `DEFAULTS.modelList`
- *  (config.test pins it). */
+const OPUS_EFFORTS = identityWireMap(CANONICAL_EFFORT_IDS)
+const SONNET_EFFORTS = identityWireMap(['low', 'medium', 'high', 'max'])
+
+/** The Claude routes this app ships and documents, declared by EXACT id. */
 export const SHIPPED_MODEL_CAPABILITIES: Readonly<Record<string, ModelCapabilityDeclaration>> = Object.freeze({
   // Opus 4.8 / Opus 5 — the only fast-mode-eligible families.
-  'claude-opus-4-8': entry({ thinking: true, effort: OPUS_LEVELS, fastMode: true }),
-  'claude-opus-5': entry({ thinking: true, effort: OPUS_LEVELS, fastMode: true }),
-  'claude-opus-5-5': entry({ thinking: true, effort: OPUS_LEVELS, fastMode: true }),
-  'anthropic/claude-opus-5': entry({ thinking: true, effort: OPUS_LEVELS, fastMode: true }),
-  'anthropic/claude-opus-4-8': entry({ thinking: true, effort: OPUS_LEVELS, fastMode: true }),
+  'claude-opus-4-8': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high', fastMode: true }),
+  'claude-opus-5': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high', fastMode: true }),
+  'claude-opus-5-5': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high', fastMode: true }),
+  'anthropic/claude-opus-5': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high', fastMode: true }),
+  'anthropic/claude-opus-4-8': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high', fastMode: true }),
   // Other Opus ids: thinking + effort, no fast mode.
-  'claude-opus-4-20250514': entry({ thinking: true, effort: OPUS_LEVELS }),
-  'claude-opus-4-1': entry({ thinking: true, effort: OPUS_LEVELS }),
-  'claude-opus-4-5': entry({ thinking: true, effort: OPUS_LEVELS }),
-  'claude-opus-4-6': entry({ thinking: true, effort: OPUS_LEVELS }),
-  'claude-opus-4-7': entry({ thinking: true, effort: OPUS_LEVELS }),
+  'claude-opus-4-20250514': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high' }),
+  'claude-opus-4-1': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high' }),
+  'claude-opus-4-5': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high' }),
+  'claude-opus-4-6': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high' }),
+  'claude-opus-4-7': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high' }),
   // Sonnet family: thinking + 4 effort levels (no xhigh).
-  'anthropic/claude-sonnet-4-20250514': entry({ thinking: true, effort: SONNET_LEVELS }),
-  'claude-sonnet-4-20250514': entry({ thinking: true, effort: SONNET_LEVELS }),
-  'claude-sonnet-4-5': entry({ thinking: true, effort: SONNET_LEVELS }),
-  'claude-sonnet-4-6': entry({ thinking: true, effort: SONNET_LEVELS }),
-  'claude-sonnet-5': entry({ thinking: true, effort: SONNET_LEVELS }),
+  'anthropic/claude-sonnet-4-20250514': entry({ thinking: true, reasoningEfforts: SONNET_EFFORTS, defaultEffort: 'high' }),
+  'claude-sonnet-4-20250514': entry({ thinking: true, reasoningEfforts: SONNET_EFFORTS, defaultEffort: 'high' }),
+  'claude-sonnet-4-5': entry({ thinking: true, reasoningEfforts: SONNET_EFFORTS, defaultEffort: 'high' }),
+  'claude-sonnet-4-6': entry({ thinking: true, reasoningEfforts: SONNET_EFFORTS, defaultEffort: 'high' }),
+  'claude-sonnet-5': entry({ thinking: true, reasoningEfforts: SONNET_EFFORTS, defaultEffort: 'high' }),
   // Haiku: the ids this app lists are the non-thinking variants.
-  'claude-haiku-3-5-20241022': entry({ thinking: false, effort: NO_LEVELS }),
-  'claude-haiku-3-5': entry({ thinking: false, effort: NO_LEVELS }),
-  'claude-haiku-4-5': entry({ thinking: false, effort: NO_LEVELS }),
-  'claude-haiku-4-7': entry({ thinking: false, effort: NO_LEVELS }),
+  'claude-haiku-3-5-20241022': entry({ thinking: false, reasoningEfforts: false }),
+  'claude-haiku-3-5': entry({ thinking: false, reasoningEfforts: false }),
+  'claude-haiku-4-5': entry({ thinking: false, reasoningEfforts: false }),
+  'claude-haiku-4-7': entry({ thinking: false, reasoningEfforts: false }),
 })
 
 /** Do two resolved sets describe the same route behaviour?
@@ -121,16 +186,22 @@ export const SHIPPED_MODEL_CAPABILITIES: Readonly<Record<string, ModelCapability
  *  declaration" after an edit that changed nothing on the wire. */
 export function sameCapabilities(a: ModelCapabilities, b: ModelCapabilities): boolean {
   if (a.thinking !== b.thinking || a.fastMode !== b.fastMode) return false
-  if (a.effort.length !== b.effort.length) return false
-  return a.effort.every((level, i) => level === b.effort[i])
+  if (a.reasoning.defaultEffort !== b.reasoning.defaultEffort) return false
+  const ae = a.reasoning.efforts
+  const be = b.reasoning.efforts
+  if (ae.length !== be.length) return false
+  for (let i = 0; i < ae.length; i += 1) {
+    const left = ae[i]!
+    const right = be[i]!
+    if (left.id !== right.id || left.name !== right.name || left.wire !== right.wire) return false
+  }
+  return true
 }
 
-/** A field a declaration can break. Absent on a whole-entry issue. */
-export type CapabilityField = 'thinking' | 'effort' | 'fastMode'
+/** A field a declaration can break. */
+export type CapabilityField = 'thinking' | 'fastMode' | 'effort' | 'reasoningEfforts' | 'defaultEffort'
 
-/** Why a declaration is unusable. One vocabulary for every door: the load
- *  path logs these, the write path answers 400 with them, and the editor marks
- *  fields with them — so a rule can only disagree with itself in one place. */
+/** Why a declaration is unusable. One vocabulary for every door. */
 export type CapabilityIssueReason =
   | 'empty-model-id'
   | 'not-an-object'
@@ -139,6 +210,13 @@ export type CapabilityIssueReason =
   | 'fastMode-not-boolean'
   | 'effort-not-array'
   | 'invalid-effort'
+  | 'effort-conflict'
+  | 'reasoning-efforts-not-object'
+  | 'reasoning-efforts-empty'
+  | 'invalid-reasoning-level'
+  | 'invalid-reasoning-wire'
+  | 'default-effort-invalid'
+  | 'default-effort-not-offered'
 
 /** One refused declaration, addressable down to its field. */
 export interface CapabilityIssue {
@@ -150,27 +228,167 @@ export interface CapabilityIssue {
   detail?: string
 }
 
-/** Everything a hand-written or typed declaration can get wrong, per entry.
- *
- *  Pure and total: callers choose the policy (the load path drops with a
- *  warning, the write path refuses with these issues, the editor draws them on
- *  the control the user touched). Returns at most one issue per entry — the
- *  first field in reading order — because a save is refused anyway and a run of
- *  red lines per row is noise.
- *
- *  Client-side reuse is the point: the rules are structural, so the settings
- *  card can predict a refusal without a round trip, and a mark it draws from
- *  the draft disappears as soon as the draft is corrected.
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function normalizeWire(value: unknown): ReasoningWireValue | undefined {
+  if (value === null || value === '') return null
+  if (typeof value !== 'string' || value.trim().length === 0) return undefined
+  return value
+}
+
+/** One normalized level entry (id + wire) from a declaration. */
+type EffortEntry = readonly [id: ReasoningEffortId, wire: ReasoningWireValue]
+
+type LevelSource =
+  | { kind: 'explicit-none' }
+  | { kind: 'levels'; entries: readonly EffortEntry[] }
+
+/** Normalize one declaration's effort fields (legacy array or DSH dict).
+ *  Invalid entries are skipped here; `declarationIssues` is the gate that
+ *  refuses malformed declarations at write doors. */
+function levelSourceOf(declaration: ModelCapabilityDeclaration | undefined): LevelSource | undefined {
+  if (declaration === undefined) return undefined
+  if (declaration.reasoningEfforts !== undefined) {
+    if (declaration.reasoningEfforts === false) return { kind: 'explicit-none' }
+    if (!isPlainObject(declaration.reasoningEfforts)) return undefined
+    const entries: EffortEntry[] = []
+    for (const [id, rawWire] of Object.entries(declaration.reasoningEfforts)) {
+      if (!isValidEffortId(id)) continue
+      const wire = normalizeWire(rawWire)
+      if (wire === undefined) continue
+      entries.push([id, wire] as const)
+    }
+    return { kind: 'levels', entries }
+  }
+  if (declaration.effort !== undefined) {
+    if (!Array.isArray(declaration.effort)) return undefined
+    const seen = new Set<ReasoningEffortId>()
+    const entries: EffortEntry[] = []
+    for (const id of declaration.effort) {
+      if (!isValidEffortId(id) || seen.has(id)) continue
+      seen.add(id)
+      entries.push([id, id] as const)
+    }
+    return { kind: 'levels', entries }
+  }
+  return undefined
+}
+
+function levelsOf(source: LevelSource | undefined): readonly EffortEntry[] {
+  return source?.kind === 'levels' ? source.entries : []
+}
+
+/** The effective level source for a resolved route: declared, else catalog. */
+function chosenLevelSource(
+  declared: ModelCapabilityDeclaration | undefined,
+  known: ModelCapabilityDeclaration | undefined,
+): LevelSource | undefined {
+  return levelSourceOf(declared) ?? levelSourceOf(known)
+}
+
+function buildReasoning(
+  entries: readonly (readonly [ReasoningEffortId, ReasoningWireValue])[],
+  defaultEffort: ReasoningEffortId | undefined,
+): ModelReasoning {
+  const efforts = entries.map(([id, wire]) => Object.freeze({
+    id,
+    name: reasoningEffortName(id),
+    wire,
+  }))
+  return Object.freeze({
+    efforts: Object.freeze(efforts),
+    ...(defaultEffort === undefined ? {} : { defaultEffort }),
+  })
+}
+
+/** The only shape a capability source needs: a profile carrying declarations. */
+export interface ModelCapabilitySource {
+  modelCapabilities?: Readonly<Record<string, ModelCapabilityDeclaration>>
+}
+
+/**
+ * Resolve one route's capabilities: override → catalog → route default, per
+ * field. Never throws; a missing model is the default.
  */
-export function declarationIssues(model: string, declaration: unknown): CapabilityIssue[] {
+export function resolveModelCapabilities(
+  source: ModelCapabilitySource | undefined,
+  model: string | undefined,
+  catalog: Readonly<Record<string, ModelCapabilityDeclaration>> = SHIPPED_MODEL_CAPABILITIES,
+): ModelCapabilities {
+  const declared = model ? source?.modelCapabilities?.[model] : undefined
+  const known = model ? catalog[model] : undefined
+  if (!declared && !known) return DEFAULT_MODEL_CAPABILITIES
+
+  const entries = levelsOf(chosenLevelSource(declared, known))
+
+  const declaredDefault = declared?.defaultEffort
+  const knownDefault = known?.defaultEffort
+  const offered = new Set(entries.map(([id]) => id))
+  const defaultEffort = declaredDefault !== undefined && offered.has(declaredDefault)
+    ? declaredDefault
+    : knownDefault !== undefined && offered.has(knownDefault)
+      ? knownDefault
+      : undefined
+
+  const reasoning = buildReasoning(entries, defaultEffort)
+  return {
+    thinking: declared?.thinking ?? known?.thinking ?? false,
+    reasoning,
+    // Transitional derived view for callers that still read `effort`.
+    effort: Object.freeze(reasoning.efforts.map(effort => effort.id)),
+    fastMode: declared?.fastMode ?? known?.fastMode ?? false,
+    source: declared ? 'declared' : 'catalog',
+  }
+}
+
+/**
+ * Resolve the wire spelling for a requested level. A supported request wins;
+ * an absent or no-longer-offered request falls back to the model default (or
+ * sends nothing when no default exists) — never to another offered level.
+ * A level whose wire is `null` deliberately sends no effort field.
+ */
+export function resolveEffortWire(
+  reasoning: ModelReasoning,
+  requested: ReasoningEffortId | undefined,
+): string | undefined {
+  const wireOf = (id: ReasoningEffortId | undefined): string | undefined => {
+    if (id === undefined) return undefined
+    const option = reasoning.efforts.find(effort => effort.id === id)
+    if (option === undefined || option.wire === null || option.wire === '') return undefined
+    return option.wire
+  }
+  if (requested !== undefined) {
+    const exact = reasoning.efforts.find(effort => effort.id === requested)
+    if (exact !== undefined) return wireOf(exact.id)
+  }
+  return wireOf(reasoning.defaultEffort)
+}
+
+/** Effective offered level ids a declaration would resolve to (declared or catalog). */
+function effectiveLevelIds(
+  model: string,
+  fields: Record<string, unknown>,
+  catalog: Readonly<Record<string, ModelCapabilityDeclaration>>,
+): ReadonlySet<ReasoningEffortId> {
+  const declared = fields as ModelCapabilityDeclaration
+  return new Set(levelsOf(chosenLevelSource(declared, catalog[model])).map(([id]) => id))
+}
+
+/** Everything a hand-written or typed declaration can get wrong, per entry. */
+export function declarationIssues(
+  model: string,
+  declaration: unknown,
+  catalog: Readonly<Record<string, ModelCapabilityDeclaration>> = SHIPPED_MODEL_CAPABILITIES,
+): CapabilityIssue[] {
   if (!model) return [{ model, reason: 'empty-model-id' }]
-  if (typeof declaration !== 'object' || declaration === null || Array.isArray(declaration)) {
+  if (!isPlainObject(declaration)) {
     return [{ model, reason: 'not-an-object' }]
   }
   const fields = declaration as Record<string, unknown>
-  const unknownKeys = Object.keys(fields).filter(
-    (k) => k !== 'thinking' && k !== 'effort' && k !== 'fastMode',
-  )
+  const allowed = new Set(['thinking', 'fastMode', 'effort', 'reasoningEfforts', 'defaultEffort'])
+  const unknownKeys = Object.keys(fields).filter((k) => !allowed.has(k))
   if (unknownKeys.length > 0) {
     return [{ model, reason: 'unknown-field', detail: unknownKeys.join(', ') }]
   }
@@ -180,49 +398,45 @@ export function declarationIssues(model: string, declaration: unknown): Capabili
   if (fields.fastMode !== undefined && typeof fields.fastMode !== 'boolean') {
     return [{ model, field: 'fastMode', reason: 'fastMode-not-boolean' }]
   }
+  if (fields.effort !== undefined && fields.reasoningEfforts !== undefined) {
+    return [{ model, field: 'reasoningEfforts', reason: 'effort-conflict' }]
+  }
   if (fields.effort !== undefined) {
     if (!Array.isArray(fields.effort)) {
       return [{ model, field: 'effort', reason: 'effort-not-array' }]
     }
     for (const level of fields.effort) {
-      if (typeof level !== 'string' || !(EFFORT_LEVEL_VALUES as readonly string[]).includes(level)) {
+      if (!isValidEffortId(level)) {
         return [{ model, field: 'effort', reason: 'invalid-effort', detail: String(level) }]
       }
     }
   }
-  return []
-}
-
-/** The only shape a capability source needs: a profile carrying declarations.
- *  Structural (not the `ProviderProfile` type) so this module stays free of a
- *  profile ↔ capability type cycle. */
-export interface ModelCapabilitySource {
-  modelCapabilities?: Readonly<Record<string, ModelCapabilityDeclaration>>
-}
-
-function copyLevels(levels: readonly EffortLevel[] | undefined): readonly EffortLevel[] {
-  return levels ? [...levels] : []
-}
-
-/** Resolve one route's capabilities: override → catalog → route default, with
- *  the tiers merged PER FIELD (a declaration that only sets `thinking` keeps
- *  the catalog's effort ladder). Never throws; a missing model is the default.
- */
-export function resolveModelCapabilities(
-  source: ModelCapabilitySource | undefined,
-  model: string | undefined,
-  catalog: Readonly<Record<string, ModelCapabilityDeclaration>> = SHIPPED_MODEL_CAPABILITIES,
-): ModelCapabilities {
-  const declared = model ? source?.modelCapabilities?.[model] : undefined
-  const known = model ? catalog[model] : undefined
-  // The frozen constant IS the default answer — one definition, so a change to
-  // it cannot leave this branch behind. Its effort array is frozen and empty;
-  // consumers that mirror it into a mutable field copy it (see ModelCapabilities).
-  if (!declared && !known) return DEFAULT_MODEL_CAPABILITIES
-  return {
-    thinking: declared?.thinking ?? known?.thinking ?? false,
-    effort: copyLevels(declared?.effort ?? known?.effort),
-    fastMode: declared?.fastMode ?? known?.fastMode ?? false,
-    source: declared ? 'declared' : 'catalog',
+  if (fields.reasoningEfforts !== undefined && fields.reasoningEfforts !== false) {
+    const value = fields.reasoningEfforts
+    if (!isPlainObject(value)) {
+      return [{ model, field: 'reasoningEfforts', reason: 'reasoning-efforts-not-object' }]
+    }
+    const entries = Object.entries(value)
+    if (entries.length === 0) {
+      return [{ model, field: 'reasoningEfforts', reason: 'reasoning-efforts-empty' }]
+    }
+    for (const [level, wire] of entries) {
+      if (!isValidEffortId(level)) {
+        return [{ model, field: 'reasoningEfforts', reason: 'invalid-reasoning-level', detail: level }]
+      }
+      if (wire !== null && wire !== '' && (typeof wire !== 'string' || wire.trim().length === 0)) {
+        return [{ model, field: 'reasoningEfforts', reason: 'invalid-reasoning-wire', detail: level }]
+      }
+    }
   }
+  if (fields.defaultEffort !== undefined) {
+    if (!isValidEffortId(fields.defaultEffort)) {
+      return [{ model, field: 'defaultEffort', reason: 'default-effort-invalid', detail: String(fields.defaultEffort) }]
+    }
+    const offered = effectiveLevelIds(model, fields, catalog)
+    if (!offered.has(fields.defaultEffort)) {
+      return [{ model, field: 'defaultEffort', reason: 'default-effort-not-offered', detail: fields.defaultEffort }]
+    }
+  }
+  return []
 }
