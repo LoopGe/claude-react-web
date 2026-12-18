@@ -126,7 +126,8 @@ describe('TeamPage', () => {
 
     expect(await screen.findByRole('button', { name: 'Open worker' })).toBeTruthy()
     const workerRow = screen.getByRole('button', { name: 'Open worker' })
-    expect(workerRow.textContent).toContain('member · Working on a turn')
+    expect(workerRow.textContent).toContain('Working on a turn')
+    expect(workerRow.querySelector('.session-status-dot')?.className).toContain('status-working')
     expect(workerRow.textContent).toContain('branch crw/abc12345')
     expect(workerRow.querySelector('.session-item-perm-badge')?.textContent).toBe('2')
     expect(workerRow.querySelector('.session-item-perm-badge')?.getAttribute('aria-label')).toBe('2 approvals pending')
@@ -310,7 +311,8 @@ describe('TeamPage', () => {
     mocks.api.get.mockResolvedValue(initial)
     renderPage(<TeamPage session={lead} sessions={[lead]} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for task-1' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }))
     fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'New' } })
     mocks.api.patch.mockResolvedValueOnce({
       task: { ...task, subject: 'New', revision: 2 },
@@ -354,7 +356,8 @@ describe('TeamPage', () => {
     })
     renderPage(<TeamPage session={lead} sessions={[lead]} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for task-1' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     expect(mocks.api.patch).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }))
@@ -428,6 +431,8 @@ describe('TeamPage', () => {
     })
     renderPage(<TeamPage session={lead} sessions={[lead]} />)
 
+    expect(screen.queryByRole('checkbox', { name: 'Enforce writeScopes for teammates' })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: 'Team settings' }))
     const checkbox = await screen.findByRole('checkbox', { name: 'Enforce writeScopes for teammates' })
     expect((checkbox as HTMLInputElement).checked).toBe(false)
     fireEvent.click(checkbox)
@@ -438,6 +443,7 @@ describe('TeamPage', () => {
     await waitFor(() => expect(
       (screen.getByRole('checkbox', { name: 'Enforce writeScopes for teammates' }) as HTMLInputElement).checked,
     ).toBe(true))
+    expect(screen.getByText('writeScopes enforced')).toBeTruthy()
   })
 
   it('keeps Team page writes read-only when Team mode is off or the store is corrupt', async () => {
@@ -483,7 +489,12 @@ describe('TeamPage', () => {
     expect((claim as HTMLButtonElement).disabled).toBe(true)
     expect(claim.getAttribute('title')).toBe('Blocked by incomplete dependencies: task-1')
     expect(screen.getByRole('button', { name: 'Complete' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Release' })).toBeTruthy()
+    // Release lives in the task's ⋯ menu now (primary action stays visible).
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for task-1' }))
+    expect(await screen.findByRole('menuitem', { name: 'Release' })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: 'Edit' })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: 'Cancel task' })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeTruthy()
   })
 
   it('filters tasks by status and owner and collapses completed/cancelled tasks', async () => {
@@ -644,7 +655,8 @@ describe('TeamPage', () => {
     })
     renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for task-1' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }))
     fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'worker' } })
     expect(screen.getByRole('checkbox', { name: /Notify worker after saving/ })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -809,6 +821,94 @@ describe('TeamPage', () => {
     } finally {
       focusSpy.mockRestore()
     }
+  })
+
+  it('deletes a task through the ⋯ menu with an inline confirmation', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const task = {
+      id: 'task-1', subject: 'Doomed', description: '', status: 'in_progress' as const, createdBy: 'lead',
+      blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+    }
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1, tasks: [task] }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.patch.mockResolvedValue({
+      task: { ...task, deletedAt: 2 },
+      team: { ...initial, rev: 2, tasks: [] },
+    })
+    renderPage(<TeamPage session={lead} sessions={[lead]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for task-1' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    expect(mocks.api.patch).not.toHaveBeenCalled()
+    expect(await screen.findByText('Delete task-1? This cannot be undone.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByText('Delete task-1? This cannot be undone.')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for task-1' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm delete' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/tasks/task-1',
+      { action: 'delete', expectedRevision: 1 },
+    ))
+  })
+
+  it('filters messages, folds long bodies and notices, and renders inline code', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const at = new Date(2026, 0, 1, 9, 5).getTime()
+    const messages = [
+      { seq: 1, kind: 'message' as const, from: 'worker', to: 'lead', text: 'Ready with `kernel/src` detail', createdAt: at, delivered: true },
+      { seq: 2, kind: 'notice' as const, from: 'worker', to: 'lead', text: `Team notice: ${'n'.repeat(180)}`, createdAt: at, delivered: true },
+      { seq: 3, kind: 'message' as const, from: 'lead', to: 'worker', text: `Findings:\n${['one', 'two', 'three', 'four'].join('\n')}`, createdAt: at, delivered: true },
+    ]
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 2, messages } satisfies TeamSnapshot)
+    const { container } = renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    const code = await screen.findByText('kernel/src')
+    expect(code.tagName).toBe('CODE')
+    expect(screen.getAllByText('09:05')).toHaveLength(3)
+    // Lead-addressed messages (seq1, seq2) have no read watermark here.
+    expect(container.querySelectorAll('.team-message-row.unread')).toHaveLength(2)
+    expect(container.querySelectorAll('.team-message-unread-dot')).toHaveLength(2)
+
+    const rowCount = () => container.querySelectorAll('.team-message-row').length
+    const bodyEls = () => [...container.querySelectorAll('.team-message-text')]
+    expect(rowCount()).toBe(3)
+    // Rendered newest-first: multi-line message (seq3), notice (seq2), short message (seq1).
+    expect(bodyEls()[0].classList.contains('is-clamped')).toBe(true)
+    expect(bodyEls()[1].classList.contains('notice')).toBe(true)
+    expect(bodyEls()[1].classList.contains('is-clamped')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Show' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Show all' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show' }))
+    expect(bodyEls()[1].classList.contains('is-clamped')).toBe(false)
+    expect(screen.getByRole('button', { name: 'Show less' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+    expect(bodyEls()[0].classList.contains('is-clamped')).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Notices' }))
+    expect(rowCount()).toBe(1)
+    expect(container.querySelector('.team-message-kind')?.textContent).toBe('notice')
+    fireEvent.click(screen.getByRole('button', { name: 'Messages' }))
+    expect(rowCount()).toBe(2)
+    // No attention provider in this render: watermark is 0, so both
+    // lead-addressed messages (seq1, seq2) count as unread.
+    fireEvent.click(screen.getByRole('button', { name: 'Unread' }))
+    expect(rowCount()).toBe(2)
   })
 
 })

@@ -33,6 +33,8 @@ export interface TeamAttentionSummary {
   /** Names of live (running, non-terminated) teammates, sorted. */
   liveMembers: string[]
   memberCount: number
+  /** Browser-local read watermark (highest read message seq for this root). */
+  lastReadSeq: number
 }
 
 const FROZEN_EMPTY_LIVE: string[] = Object.freeze([]) as unknown as string[]
@@ -43,6 +45,7 @@ export const EMPTY_TEAM_ATTENTION: TeamAttentionSummary = Object.freeze({
   total: 0,
   liveMembers: FROZEN_EMPTY_LIVE,
   memberCount: 0,
+  lastReadSeq: 0,
 })
 
 /** Keep the newer complete team snapshot. A failure snapshot has no stored rev
@@ -126,7 +129,8 @@ function sameSummary(a: TeamAttentionSummary, b: TeamAttentionSummary): boolean 
     a.total === b.total &&
     a.memberCount === b.memberCount &&
     a.liveMembers.length === b.liveMembers.length &&
-    a.liveMembers.every((name, index) => name === b.liveMembers[index])
+    a.liveMembers.every((name, index) => name === b.liveMembers[index]) &&
+    a.lastReadSeq === b.lastReadSeq
   )
 }
 
@@ -171,6 +175,7 @@ class TeamAttentionStore {
       total: unread + pendingApprovals,
       liveMembers,
       memberCount: members.length,
+      lastReadSeq: readSeq,
     }
   }
 

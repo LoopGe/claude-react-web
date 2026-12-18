@@ -584,6 +584,15 @@ body.resizing-col .side-panel {
   margin-bottom: var(--space-1-5);
 }
 
+/* Count chip / aside plus an optional trailing header control. */
+.side-card-head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  margin-left: auto;
+}
+
 .side-card-head h3 {
   margin: 0;
   font-size: var(--fs-xs);
@@ -625,11 +634,62 @@ body.resizing-col .side-panel {
 }
 
 /* ── Team page ─────────────────────────────────────────────────── */
-.team-mode-row {
+.team-mode-bar {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
+}
+
+.team-mode-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-circle);
+  background: var(--fg-muted);
+}
+
+.team-mode-dot.on {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent);
+}
+
+.team-mode-title {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+
+.team-mode-state {
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.team-mode-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-2xs);
+  color: var(--fg-muted);
+}
+
+.team-mode-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+}
+
+.team-mode-settings {
   margin-top: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev);
 }
 
 .team-check-row {
@@ -652,35 +712,69 @@ body.resizing-col .side-panel {
   color: var(--danger-text);
 }
 
-.team-member-row .side-list-num,
-.team-task-row .side-list-num {
+.team-member-row .side-list-num {
   max-width: 55%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.team-member-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* The shared `.session-status-dot` palette has no green "live" class — a
+   running idle teammate/task is the healthy state, so use --ok. */
+.team-member-status .session-status-dot.status-live,
+.team-task-status.status-live {
+  background: var(--ok);
+}
+
 .team-member-branch {
   margin-left: var(--space-1);
   color: var(--fg-muted);
   font-family: var(--mono);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
   white-space: nowrap;
 }
 
-.team-task-row,
-.team-message-row,
-.team-approval-row {
+.side-list-row.team-task-row,
+.side-list-row.team-message-row,
+.side-list-row.team-approval-row {
   cursor: default;
 }
 
 .team-task-row:hover,
 .team-message-row:hover,
 .team-approval-row:hover {
-  background: transparent;
+  background: var(--bg-elev-2);
 }
 
-.team-approval-row {
+.team-message-row.unread {
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+  box-shadow: inset 2px 0 0 0 var(--accent);
+}
+
+.team-message-row.unread:hover {
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg));
+}
+
+.team-message-unread-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-circle);
+  background: var(--accent);
+}
+
+/* These rows stack their own main/meta/actions vertically, so they must keep
+   `align-items: stretch`. The shared `.side-list-row` rule later in this sheet
+   sets `align-items: center`; equal specificity would let it win and shrink
+   the column children to max-content, centring them and overflowing the card
+   on both sides when a long subject + meta exceed the row width. */
+.side-list-row.team-approval-row {
   flex-direction: column;
   align-items: stretch;
   gap: var(--space-1);
@@ -720,29 +814,78 @@ body.resizing-col .side-panel {
   gap: var(--space-1-5);
 }
 
-.team-message-row {
+.side-list-row.team-message-row {
   flex-direction: column;
   align-items: stretch;
   gap: var(--space-0-5);
 }
 
-.team-task-item {
+.side-list-row.team-task-item {
   flex-direction: column;
   align-items: stretch;
   gap: var(--space-1);
 }
 
-.team-task-main {
+.team-task-top {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  align-items: flex-start;
+  gap: var(--space-1-5);
+  width: 100%;
   min-width: 0;
 }
 
-.team-task-actions {
+.team-task-status {
+  margin-top: var(--space-1);
+}
+
+.team-task-text {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
-  justify-content: flex-end;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+
+.team-task-title {
+  font-size: var(--fs-base);
+  line-height: 1.45;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.team-task-item.done .team-task-title {
+  color: var(--fg-muted);
+}
+
+.team-task-meta {
+  min-width: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.team-task-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.team-task-remove-confirm {
+  margin: var(--space-1) 0 var(--space-1-5);
+  padding: var(--space-1-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+}
+
+.team-task-remove-confirm .team-form-actions {
+  margin-top: var(--space-1-5);
 }
 
 .team-form {
@@ -773,6 +916,21 @@ body.resizing-col .side-panel {
   min-width: 0;
 }
 
+/* The global `.select` rule carries `width: 100%`; the message composer's
+   target picker must stay a compact inline control beside the input. */
+.team-message-form .select {
+  flex: none;
+  width: auto;
+  max-width: 112px;
+  min-width: 0;
+}
+
+.team-message-input {
+  resize: none;
+  line-height: 1.45;
+  max-height: 120px;
+}
+
 .team-dep-list {
   display: flex;
   flex-direction: column;
@@ -781,10 +939,16 @@ body.resizing-col .side-panel {
 
 .team-dep-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-1);
+  min-width: 0;
   font-size: var(--fs-sm);
   color: var(--fg);
+}
+
+.team-dep-item > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .team-message-form {
@@ -794,16 +958,84 @@ body.resizing-col .side-panel {
 .team-message-meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
+  min-width: 0;
   font-size: var(--fs-xs);
   color: var(--fg-muted);
 }
 
+.team-message-peers {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-message-kind {
+  flex: none;
+  white-space: nowrap;
+}
+
+.team-message-kind.notice {
+  color: var(--warn-text);
+}
+
+.team-message-time {
+  flex: none;
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
 .team-message-text {
+  min-width: 0;
   font-size: var(--fs-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.team-message-text.notice {
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+
+.team-message-text.is-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  -webkit-line-clamp: 4;
+}
+
+.team-message-text.notice.is-clamped {
+  -webkit-line-clamp: 1;
+}
+
+.team-message-code {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  background: var(--bg-elev-2);
+  border-radius: var(--radius-xs);
+  padding: 0 var(--space-0-5);
+}
+
+.team-message-expand {
+  align-self: flex-start;
+  margin-top: var(--space-0-5);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.team-message-expand:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
 .team-message-error {
@@ -815,7 +1047,7 @@ body.resizing-col .side-panel {
   min-width: 0;
 }
 
-.team-member-row {
+.side-list-row.team-member-row {
   padding: 0;
   gap: var(--space-1);
 }
@@ -842,10 +1074,12 @@ body.resizing-col .side-panel {
   color: var(--fg-muted);
 }
 
-.team-member-menu-btn {
+.team-icon-btn {
   flex: none;
   width: 24px;
   height: 24px;
+  display: grid;
+  place-items: center;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -855,13 +1089,13 @@ body.resizing-col .side-panel {
   cursor: pointer;
 }
 
-.team-member-menu-btn:hover {
+.team-icon-btn:hover:not(:disabled) {
   background: var(--bg-elev-2);
   color: var(--fg);
 }
 
-.team-member-menu-btn:disabled {
-  opacity: 0.5;
+.team-icon-btn:disabled {
+  opacity: var(--v2-disabled-opacity, 0.5);
   cursor: default;
 }
 
@@ -892,7 +1126,7 @@ body.resizing-col .side-panel {
   margin-top: var(--space-1);
 }
 
-.team-task-filters {
+.team-filter-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -971,10 +1205,20 @@ body.resizing-col .side-panel {
   transform: rotate(90deg);
 }
 
-.team-messages-actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: var(--space-1);
+.team-text-btn {
+  padding: 1px var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.team-text-btn:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
 .team-attention-badge {

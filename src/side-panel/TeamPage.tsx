@@ -7,7 +7,7 @@
 // per mutation) with a REST seed on mount. Members are NOT part of the
 // snapshot: they are derived from SessionInfo.team on the sessions prop.
 
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import type { SessionInfo } from '../types'
 import {
   TEAM_LEAD_NAME,
@@ -23,7 +23,7 @@ import { useWsHub } from '../hooks/useWsHub'
 import { api } from '../hooks/useApi'
 import { useT, type TFunction } from '../i18n/useT'
 import { useToast } from '../hooks/useToast'
-import { statusLabel } from '../utils/session-status'
+import { statusClass, statusLabel } from '../utils/session-status'
 import { SideCard } from './SideCard'
 import { TeamApprovalsCard } from './TeamApprovalsCard'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
@@ -64,6 +64,105 @@ function TeamMessageKindLabel(t: TFunction<'chat'>, kind: TeamSnapshot['messages
     case 'notice':
       return t('team.messageKind.notice')
   }
+}
+
+type MessageFilter = 'all' | TeamMessage['kind'] | 'unread'
+
+/** Task status → the shared `.session-status-dot` modifier: pending is the
+ *  hollow dormant ring, in_progress the accent working dot, completed the ok
+ *  live dot, cancelled the muted ended dot. */
+function teamTaskDotModifier(status: TeamTaskStatus): string {
+  switch (status) {
+    case 'pending':
+      return 'dormant'
+    case 'in_progress':
+      return 'working'
+    case 'completed':
+      return 'live'
+    case 'cancelled':
+      return 'ended'
+  }
+}
+
+/** Session status class → dot modifier; terminated renders as `ended`. */
+function teamMemberDotModifier(s: SessionInfo): string {
+  const cls = statusClass(s)
+  return cls === 'terminated' ? 'ended' : cls
+}
+
+function formatTeamMessageTime(createdAt: number): string {
+  const date = new Date(createdAt)
+  const hours = String(date.getHours()).padStart(2, '0')
+  const minutes = String(date.getMinutes()).padStart(2, '0')
+  return `${hours}:${minutes}`
+}
+
+/** Render `inline code` spans (backticks) as <code>; everything else stays
+ *  plain text. Zero-dependency and injection-free (React escapes text). */
+function renderInlineCode(text: string): ReactNode[] {
+  return text.split(/(`[^`\n]+`)/g).map((part, index) => {
+    if (part.length >= 2 && part.startsWith('`') && part.endsWith('`')) {
+      return <code key={index} className="team-message-code">{part.slice(1, -1)}</code>
+    }
+    return part
+  })
+}
+
+/** Message body with the demo'd fold behavior: notices clamp to one line and
+ *  ordinary messages to four lines; the toggle appears when the clamped body
+ *  actually overflows (measured after layout, re-checked on resize) or when
+ *  the text has more than four explicit lines. Notices always offer the
+ *  toggle so a one-line preview is never a dead end. Expand state lives in
+ *  TeamPage (local component state, not persisted). */
+function TeamMessageBody({
+  text,
+  notice,
+  expanded,
+  expandLabel,
+  collapseLabel,
+  onToggle,
+}: {
+  text: string
+  notice: boolean
+  expanded: boolean
+  expandLabel: string
+  collapseLabel: string
+  onToggle: () => void
+}) {
+  const ref = useRef<HTMLDivElement | null>(null)
+  const [overflowing, setOverflowing] = useState(false)
+  const multiline = text.split('\n').length > 4
+  const canToggle = notice || overflowing || multiline
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || expanded) return
+    const measure = () => setOverflowing(el.scrollHeight > el.clientHeight + 1)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [expanded, text])
+  return (
+    <>
+      <div
+        ref={ref}
+        className={`team-message-text${notice ? ' notice' : ''}${expanded ? '' : ' is-clamped'}`}
+      >
+        {renderInlineCode(text)}
+      </div>
+      {canToggle && (
+        <button
+          type="button"
+          className="team-message-expand"
+          aria-expanded={expanded}
+          onClick={onToggle}
+        >
+          {expanded ? collapseLabel : expandLabel}
+        </button>
+      )}
+    </>
+  )
 }
 
 function parseScopes(raw: string): string[] {
@@ -243,6 +342,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   const [error, setError] = useState<string | null>(null)
   const [toggling, setToggling] = useState(false)
   const [settingsBusy, setSettingsBusy] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [taskError, setTaskError] = useState<string | null>(null)
   const [taskBusy, setTaskBusy] = useState<string | null>(null)
   const [newTaskOpen, setNewTaskOpen] = useState(false)
@@ -254,9 +354,12 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   const [editOwner, setEditOwner] = useState('')
   const [editNotify, setEditNotify] = useState(true)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
+  const [taskMenu, setTaskMenu] = useState<{ taskId: string; x: number; y: number } | null>(null)
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('all')
   const [ownerFilter, setOwnerFilter] = useState('all')
   const [showDone, setShowDone] = useState(false)
+  const [messageFilter, setMessageFilter] = useState<MessageFilter>('all')
+  const [expandedMessages, setExpandedMessages] = useState<Record<number, boolean>>({})
   const [messageError, setMessageError] = useState<string | null>(null)
   const [messageBusy, setMessageBusy] = useState(false)
   const [messageTarget, setMessageTarget] = useState('')
@@ -269,6 +372,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   const [renameDraft, setRenameDraft] = useState('')
   const [renameError, setRenameError] = useState<string | null>(null)
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const taskMenuTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     let active = true
@@ -278,12 +382,22 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       if (frame.kind !== 'team-snapshot' || frame.rootId !== rootId) return
       const { kind: _kind, ...snap } = frame
       setSnapshot((prev) => preferTeamSnapshot(prev, snap))
+      // A snapshot can flip the board read-only (Team mode off / corrupt
+      // store) while a task menu or inline delete confirm is open — drop both.
+      if (!snap.enabled || snap.failure) {
+        setTaskMenu(null)
+        setDeleteConfirmId(null)
+      }
     })
     const release = hub.subscribeTeam(rootId)
     void api.get<TeamSnapshot>(`/sessions/${encodeURIComponent(session.id)}/team`)
       .then((snap) => {
         if (!active) return
         setSnapshot((prev) => preferTeamSnapshot(prev, snap))
+        if (!snap.enabled || snap.failure) {
+          setTaskMenu(null)
+          setDeleteConfirmId(null)
+        }
       })
       .catch((err: unknown) => {
         if (active) setError(err instanceof Error ? err.message : String(err))
@@ -318,6 +432,10 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
         { enabled: !snapshot.enabled },
       )
       setSnapshot((prev) => preferTeamSnapshot(prev, res.team))
+      if (!res.team.enabled) {
+        setTaskMenu(null)
+        setDeleteConfirmId(null)
+      }
     } catch (err) {
       setError(t('team.toggleFailed', { error: err instanceof Error ? err.message : String(err) }))
     } finally {
@@ -352,7 +470,6 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   const lead = sessions.find((s) => s.id === rootId) ?? (session.id === rootId ? session : undefined)
   const roster = lead ? [lead, ...members] : members
   const messages = snapshot?.messages ?? []
-  const shownMessages = messages.slice(-MESSAGES_SHOWN).reverse()
   const canWrite = Boolean(snapshot?.enabled && !snapshot.failure)
   const taskList = snapshot?.tasks ?? []
   const ownerNames = useMemo(
@@ -371,6 +488,27 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     ? t('team.taskWriteScopesEnforced')
     : t('team.taskWriteScopes')
   const attention = useTeamAttention(rootId)
+
+  // Unread = messages addressed to the lead newer than the browser-local read
+  // watermark (same rule the attention store's unread counter uses).
+  const isUnreadMessage = (message: TeamMessage): boolean =>
+    message.to === TEAM_LEAD_NAME && message.seq > attention.lastReadSeq
+  const messageFilterDefs: Array<{ value: MessageFilter; label: string }> = [
+    { value: 'all', label: t('team.filterAllMessages') },
+    { value: 'message', label: t('team.filterMessages') },
+    { value: 'notice', label: t('team.filterNotices') },
+    { value: 'unread', label: t('team.filterUnread') },
+  ]
+  const matchesMessageFilter = (message: TeamMessage): boolean => {
+    if (messageFilter === 'message' || messageFilter === 'notice') return message.kind === messageFilter
+    if (messageFilter === 'unread') return isUnreadMessage(message)
+    return true
+  }
+  // Filter first, then take the newest MESSAGES_SHOWN — an older unread
+  // message must still show up under the Unread filter.
+  const filteredMessages = messages.filter(matchesMessageFilter)
+  const visibleMessages = filteredMessages.slice(-MESSAGES_SHOWN).reverse()
+  const taskMenuTask = taskMenu ? taskList.find((task) => task.id === taskMenu.taskId) ?? null : null
 
   const memberByName = (name: string): SessionInfo | undefined =>
     members.find((member) => teamMemberDisplayName(member) === name)
@@ -585,16 +723,61 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     }
   }
 
-  const handleDeleteTask = (task: TeamTask) => {
-    if (deleteConfirmId !== task.id) {
-      setDeleteConfirmId(task.id)
-      return
-    }
+  const confirmDeleteTask = (task: TeamTask) => {
     setDeleteConfirmId(null)
     void updateTask(task, { action: 'delete' }).then((updated) => {
       if (!updated) return
       closeTaskEditor()
     })
+  }
+
+  /** Edit-panel delete stays two-step on the same button; the row's ⋯ menu
+   *  delete arms the inline confirmation box under the task row instead. */
+  const handleDeleteTask = (task: TeamTask) => {
+    if (deleteConfirmId !== task.id) {
+      setDeleteConfirmId(task.id)
+      return
+    }
+    confirmDeleteTask(task)
+  }
+
+  const openTaskMenu = (event: ReactMouseEvent<HTMLButtonElement>, task: TeamTask) => {
+    if (taskMenu?.taskId === task.id) {
+      setTaskMenu(null)
+      return
+    }
+    const rect = event.currentTarget.getBoundingClientRect()
+    taskMenuTriggerRef.current = event.currentTarget
+    setMemberMenu(null)
+    setDeleteConfirmId(null)
+    setTaskMenu({ taskId: task.id, x: rect.right, y: rect.bottom + 4 })
+  }
+
+  const buildTaskMenuItems = (task: TeamTask): ContextMenuItem[] => {
+    const items: ContextMenuItem[] = []
+    if (task.status === 'in_progress') {
+      items.push({
+        label: t('team.taskRelease'),
+        onClick: () => { void runTaskAction(task, { action: 'release' }) },
+      })
+    }
+    items.push({
+      label: t('team.taskEdit'),
+      onClick: () => startTaskEdit(task),
+    })
+    if (task.status === 'pending' || task.status === 'in_progress') {
+      items.push({
+        label: t('team.taskCancelAction'),
+        onClick: () => { void runTaskAction(task, { action: 'cancel' }) },
+      })
+    }
+    items.push({ label: '' })
+    items.push({
+      label: t('team.taskDelete'),
+      danger: true,
+      onClick: () => setDeleteConfirmId(task.id),
+    })
+    return items
   }
 
   const sendMessage = async () => {
@@ -708,6 +891,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     }
     const rect = event.currentTarget.getBoundingClientRect()
     menuTriggerRef.current = event.currentTarget
+    setTaskMenu(null)
     setRemoveConfirmId(null)
     setRenamingId(null)
     setRenameError(null)
@@ -833,68 +1017,91 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     const editUnavailable = editOwner !== '' && editOwner !== TEAM_LEAD_NAME
       ? notifyUnavailableReason(editOwner)
       : null
+    const done = task.status === 'completed' || task.status === 'cancelled'
     return (
-      <li key={task.id} className="side-list-row team-task-row team-task-item">
-        <div
-          className="team-task-main"
-          title={task.description ? `${task.subject}\n${task.description}` : task.subject}
-        >
-          <span className="side-list-text">{task.subject}</span>
-          <span className="side-list-num">{taskMetaText(task)}</span>
-        </div>
-        {canWrite && !editing && (
-          <div className="team-task-actions">
-            {task.status === 'pending' && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={taskBusy !== null || blockers.length > 0}
-                title={blockers.length > 0 ? t('team.taskBlockedTitle', { ids: blockers.join(', ') }) : undefined}
-                onClick={() => void runTaskAction(task, { action: 'claim' })}
-              >
-                {t('team.taskClaim')}
-              </button>
-            )}
-            {task.status === 'in_progress' && (
-              <>
+      <li key={task.id} className={`side-list-row team-task-row team-task-item${done ? ' done' : ''}`}>
+        <div className="team-task-top">
+          <span
+            className={`session-status-dot team-task-status status-${teamTaskDotModifier(task.status)}`}
+            aria-hidden="true"
+          />
+          <div className="team-task-text">
+            <span
+              className="team-task-title"
+              title={task.description ? `${task.subject}\n${task.description}` : task.subject}
+            >
+              {task.subject}
+            </span>
+            <span className="team-task-meta">{taskMetaText(task)}</span>
+          </div>
+          {canWrite && !editing && (
+            <div className="team-task-actions">
+              {task.status === 'pending' && (
                 <button
                   type="button"
                   className="btn btn-sm"
+                  disabled={taskBusy !== null || blockers.length > 0}
+                  title={blockers.length > 0 ? t('team.taskBlockedTitle', { ids: blockers.join(', ') }) : undefined}
+                  onClick={() => void runTaskAction(task, { action: 'claim' })}
+                >
+                  {t('team.taskClaim')}
+                </button>
+              )}
+              {task.status === 'in_progress' && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
                   disabled={taskBusy !== null}
                   onClick={() => void runTaskAction(task, { action: 'complete' })}
                 >
                   {t('team.taskComplete')}
                 </button>
+              )}
+              {done && (
                 <button
                   type="button"
                   className="btn btn-sm"
                   disabled={taskBusy !== null}
-                  onClick={() => void runTaskAction(task, { action: 'release' })}
+                  onClick={() => void runTaskAction(task, { action: 'reopen' })}
                 >
-                  {t('team.taskRelease')}
+                  {t('team.taskReopen')}
                 </button>
-              </>
-            )}
-            {(task.status === 'completed' || task.status === 'cancelled') && (
+              )}
+              <button
+                type="button"
+                className="team-icon-btn"
+                aria-label={t('team.taskActions', { id: task.id })}
+                title={t('team.taskActions', { id: task.id })}
+                aria-haspopup="menu"
+                aria-expanded={taskMenu?.taskId === task.id}
+                disabled={taskBusy !== null}
+                onClick={(e) => openTaskMenu(e, task)}
+              >
+                ⋯
+              </button>
+            </div>
+          )}
+        </div>
+        {canWrite && !editing && deleteConfirmId === task.id && (
+          <div className="team-task-remove-confirm">
+            <p className="side-card-empty">{t('team.taskDeletePrompt', { id: task.id })}</p>
+            <div className="team-form-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={taskBusy !== null}
+                onClick={() => confirmDeleteTask(task)}
+              >
+                {t('team.taskDeleteConfirm')}
+              </button>
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={taskBusy !== null}
-                onClick={() => void runTaskAction(task, { action: 'reopen' })}
+                onClick={() => setDeleteConfirmId(null)}
               >
-                {t('team.taskReopen')}
+                {t('team.cancel')}
               </button>
-            )}
-            <button
-              type="button"
-              className="btn btn-sm team-task-edit"
-              aria-label={t('team.taskEdit')}
-              title={t('team.taskEdit')}
-              disabled={taskBusy !== null}
-              onClick={() => startTaskEdit(task)}
-            >
-              {t('team.taskEdit')}
-            </button>
+            </div>
           </div>
         )}
         {canWrite && editing && editDraft && (
@@ -1050,10 +1257,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
         </div>
       )}
 
-      <SideCard
-        title={t('team.modeLabel')}
-        aside={snapshot ? (snapshot.enabled ? t('team.modeOn') : t('team.modeOff')) : undefined}
-      >
+      <section className="side-card team-mode-card">
         {error && <p className="side-card-empty team-error" role="alert">{error}</p>}
         {snapshot?.failure && (
           <p className="side-card-empty team-error" role="alert">
@@ -1064,38 +1268,63 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
           <p className="side-card-empty">{t('team.loading')}</p>
         ) : (
           <>
-            <p className="side-card-empty">{t('team.intro')}</p>
-            {!isMember && (
-              <div className="team-mode-row">
-                {/* A corrupt store blocks enabling (ensure would fail) but still
-                    allows disabling so the user is not trapped in Team mode. */}
-                <button
-                  type="button"
-                  className={`btn btn-sm${snapshot.enabled ? '' : ' btn-primary'}`}
-                  disabled={toggling || (Boolean(snapshot.failure) && !snapshot.enabled)}
-                  onClick={() => void toggleTeamMode()}
-                >
-                  {snapshot.enabled ? t('team.disableMode') : t('team.enableMode')}
-                </button>
+            <div className="team-mode-bar">
+              <span className={`team-mode-dot${snapshot.enabled ? ' on' : ''}`} aria-hidden="true" />
+              <span className="team-mode-title">{t('team.modeLabel')}</span>
+              <span className="team-mode-state">
+                {snapshot.enabled ? t('team.modeOn') : t('team.modeOff')}
+              </span>
+              {!isMember && snapshot.enabled && snapshot.writeScopesMode === 'enforced' && (
+                <span className="team-mode-note">{t('team.writeScopesBadge')}</span>
+              )}
+              {!isMember && (
+                <span className="team-mode-actions">
+                  <button
+                    type="button"
+                    className="team-icon-btn"
+                    aria-label={t('team.settings')}
+                    aria-expanded={settingsOpen}
+                    title={t('team.settings')}
+                    onClick={() => setSettingsOpen((open) => !open)}
+                  >
+                    ⚙
+                  </button>
+                  {/* A corrupt store blocks enabling (ensure would fail) but still
+                      allows disabling so the user is not trapped in Team mode. */}
+                  <button
+                    type="button"
+                    className={`btn btn-sm${snapshot.enabled ? '' : ' btn-primary'}`}
+                    disabled={toggling || (Boolean(snapshot.failure) && !snapshot.enabled)}
+                    onClick={() => void toggleTeamMode()}
+                  >
+                    {snapshot.enabled ? t('team.disableMode') : t('team.enableMode')}
+                  </button>
+                </span>
+              )}
+            </div>
+            {!isMember && settingsOpen && (
+              <div className="team-mode-settings">
+                {snapshot.enabled ? (
+                  <>
+                    <label className="team-check-row">
+                      <input
+                        type="checkbox"
+                        checked={snapshot.writeScopesMode === 'enforced'}
+                        disabled={settingsBusy || Boolean(snapshot.failure)}
+                        onChange={(e) => void setWriteScopesMode(e.target.checked ? 'enforced' : 'advisory')}
+                      />
+                      <span>{t('team.writeScopesEnforced')}</span>
+                    </label>
+                    <p className="side-card-empty">{t('team.writeScopesEnforcedHint')}</p>
+                  </>
+                ) : (
+                  <p className="side-card-empty">{t('team.intro')}</p>
+                )}
               </div>
-            )}
-            {!isMember && snapshot.enabled && (
-              <>
-                <label className="team-check-row">
-                  <input
-                    type="checkbox"
-                    checked={snapshot.writeScopesMode === 'enforced'}
-                    disabled={settingsBusy || Boolean(snapshot.failure)}
-                    onChange={(e) => void setWriteScopesMode(e.target.checked ? 'enforced' : 'advisory')}
-                  />
-                  <span>{t('team.writeScopesEnforced')}</span>
-                </label>
-                <p className="side-card-empty">{t('team.writeScopesEnforcedHint')}</p>
-              </>
             )}
           </>
         )}
-      </SideCard>
+      </section>
 
       <TeamApprovalsCard rootId={rootId} sessions={sessions} onSelectSession={onSelectSession} />
 
@@ -1124,6 +1353,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                         onChange={(e) => setRenameDraft(e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
+                            if (e.nativeEvent.isComposing) return
                             e.preventDefault()
                             void commitRename(s)
                           } else if (e.key === 'Escape') {
@@ -1184,17 +1414,22 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                           </span>
                         )}
                       </span>
-                      <span className="side-list-num">
-                        {s.team?.role === 'lead' ? t('team.roleLead') : t('team.roleMember')} · {status}
+                      <span className="side-list-num team-member-status">
+                        <span
+                          className={`session-status-dot status-${teamMemberDotModifier(s)}`}
+                          aria-hidden="true"
+                        />
+                        {status}
                       </span>
                     </button>
                     {isMemberRow && (
                       <button
                         type="button"
-                        className="team-member-menu-btn"
+                        className="team-icon-btn"
                         aria-label={t('team.memberActions', { name })}
                         title={t('team.memberActions', { name })}
                         aria-haspopup="menu"
+                        aria-expanded={memberMenu?.sessionId === s.id}
                         disabled={busy}
                         onClick={(e) => openMemberMenu(e, s)}
                       >
@@ -1233,94 +1468,94 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
         )}
       </SideCard>
 
-      <SideCard title={t('team.tasks')} aside={snapshot ? String(taskList.length) : undefined} count>
+      <SideCard
+        title={t('team.tasks')}
+        aside={snapshot ? String(taskList.length) : undefined}
+        count
+        action={canWrite ? (
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-expanded={newTaskOpen}
+            onClick={() => { setNewTaskOpen((open) => !open); setTaskError(null) }}
+          >
+            {t('team.newTask')}
+          </button>
+        ) : undefined}
+      >
         {taskError && <p className="side-card-empty team-error" role="alert">{taskError}</p>}
         {snapshot && !canWrite && <p className="side-card-empty">{t('team.readonlyNotice')}</p>}
-        {canWrite && (
+        {canWrite && newTaskOpen && (
           <div className="team-form team-task-create">
-            {!newTaskOpen ? (
-              <div className="team-form-actions">
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => { setNewTaskOpen(true); setTaskError(null) }}
-                >
-                  {t('team.newTask')}
-                </button>
-              </div>
-            ) : (
-              <>
-                <TaskDraftFields
-                  t={t}
-                  draft={newTask}
-                  disabled={taskBusy !== null}
-                  onChange={setNewTask}
-                  depCandidates={taskList}
-                  writeScopesLabel={writeScopesLabel}
-                  ownerField={(
-                    <>
-                      <label className="team-field">
-                        <span>{t('team.taskOwner')}</span>
-                        <select
-                          className="select"
-                          value={newTaskOwner}
-                          disabled={taskBusy !== null}
-                          onChange={(e) => setNewTaskOwner(e.target.value)}
-                        >
-                          <option value="">{t('team.taskUnassigned')}</option>
-                          {ownerNames.map((name) => <option key={name} value={name}>{name}</option>)}
-                        </select>
+            <TaskDraftFields
+              t={t}
+              draft={newTask}
+              disabled={taskBusy !== null}
+              onChange={setNewTask}
+              depCandidates={taskList}
+              writeScopesLabel={writeScopesLabel}
+              ownerField={(
+                <>
+                  <label className="team-field">
+                    <span>{t('team.taskOwner')}</span>
+                    <select
+                      className="select"
+                      value={newTaskOwner}
+                      disabled={taskBusy !== null}
+                      onChange={(e) => setNewTaskOwner(e.target.value)}
+                    >
+                      <option value="">{t('team.taskUnassigned')}</option>
+                      {ownerNames.map((name) => <option key={name} value={name}>{name}</option>)}
+                    </select>
+                  </label>
+                  {newTaskOwner !== '' && newTaskOwner !== TEAM_LEAD_NAME && (
+                    newTaskUnavailable !== null ? (
+                      <label className="team-check-row">
+                        <input type="checkbox" disabled />
+                        <span>{unavailableText(newTaskOwner, newTaskUnavailable)}</span>
                       </label>
-                      {newTaskOwner !== '' && newTaskOwner !== TEAM_LEAD_NAME && (
-                        newTaskUnavailable !== null ? (
-                          <label className="team-check-row">
-                            <input type="checkbox" disabled />
-                            <span>{unavailableText(newTaskOwner, newTaskUnavailable)}</span>
-                          </label>
-                        ) : (
-                          <label className="team-check-row">
-                            <input
-                              type="checkbox"
-                              checked={newTaskNotify}
-                              disabled={taskBusy !== null}
-                              onChange={(e) => setNewTaskNotify(e.target.checked)}
-                            />
-                            <span>{t('team.notifyOwner', { owner: newTaskOwner })}</span>
-                          </label>
-                        )
-                      )}
-                    </>
+                    ) : (
+                      <label className="team-check-row">
+                        <input
+                          type="checkbox"
+                          checked={newTaskNotify}
+                          disabled={taskBusy !== null}
+                          onChange={(e) => setNewTaskNotify(e.target.checked)}
+                        />
+                        <span>{t('team.notifyOwner', { owner: newTaskOwner })}</span>
+                      </label>
+                    )
                   )}
-                />
-                <div className="team-form-actions">
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    disabled={taskBusy !== null || newTask.subject.trim() === ''}
-                    onClick={() => void createTask()}
-                  >
-                    {newTaskNotifyActive ? t('team.createAndNotify') : t('team.createTask')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={taskBusy !== null}
-                    onClick={() => {
-                      setNewTaskOpen(false)
-                      setNewTask(EMPTY_TASK_DRAFT())
-                      setNewTaskOwner('')
-                      setNewTaskNotify(true)
-                    }}
-                  >
-                    {t('team.cancel')}
-                  </button>
-                </div>
-              </>
-            )}
+                </>
+              )}
+            />
+            <div className="team-form-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={taskBusy !== null || newTask.subject.trim() === ''}
+                onClick={() => void createTask()}
+              >
+                {newTaskNotifyActive ? t('team.createAndNotify') : t('team.createTask')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={taskBusy !== null}
+                onClick={() => {
+                  setNewTaskOpen(false)
+                  setNewTask(EMPTY_TASK_DRAFT())
+                  setNewTaskOwner('')
+                  setNewTaskNotify(true)
+                }}
+              >
+                {t('team.cancel')}
+              </button>
+            </div>
           </div>
         )}
         {snapshot && taskList.length > 0 && (
-          <div className="team-task-filters">
+          <div className="team-filter-row">
             {statusFilterDefs.map((filterDef) => (
               <button
                 key={filterDef.value}
@@ -1348,43 +1583,84 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
         {renderTaskBoard()}
       </SideCard>
 
-      <SideCard title={t('team.messages')} aside={snapshot ? String(messages.length) : undefined} count>
+      <SideCard
+        title={t('team.messages')}
+        aside={snapshot ? String(messages.length) : undefined}
+        count
+        action={attention.unread > 0 ? (
+          <button type="button" className="team-text-btn" onClick={markAllRead}>
+            {t('team.markAllRead')}
+          </button>
+        ) : undefined}
+      >
         {messageError && <p className="side-card-empty team-error" role="alert">{messageError}</p>}
         {snapshot && !canWrite && <p className="side-card-empty">{t('team.readonlyNotice')}</p>}
-        {attention.unread > 0 && (
-          <div className="team-messages-actions">
-            <button type="button" className="btn btn-sm" onClick={markAllRead}>
-              {t('team.markAllRead')}
-            </button>
-          </div>
-        )}
-        {shownMessages.length === 0 ? (
+        {messages.length === 0 ? (
           <p className="side-card-empty">{t('team.noMessages')}</p>
         ) : (
           <>
-            {messages.length > shownMessages.length && (
+            {filteredMessages.length > visibleMessages.length && (
               <p className="side-card-empty">
-                {t('team.messagesTruncated', { shown: shownMessages.length, total: messages.length })}
+                {t('team.messagesTruncated', { shown: visibleMessages.length, total: filteredMessages.length })}
               </p>
             )}
-            <ul className="side-list">
-              {shownMessages.map((message) => (
-                <li key={message.seq} className="side-list-row team-message-row">
-                  <div className="team-message-meta">
-                    <span>{t('team.messageFromTo', { from: message.from, to: message.to })}</span>
-                    <span>{TeamMessageKindLabel(t, message.kind)}</span>
-                  </div>
-                  <div className="team-message-text">{message.text}</div>
-                  {message.delivered === false && (
-                    <div className="team-message-error">
-                      {message.error
-                        ? t('team.deliveryFailed', { error: message.error })
-                        : t('team.deliveryFailedUnknown')}
-                    </div>
-                  )}
-                </li>
+            <div className="team-filter-row">
+              {messageFilterDefs.map((def) => (
+                <button
+                  key={def.value}
+                  type="button"
+                  className={`team-filter-chip${messageFilter === def.value ? ' on' : ''}`}
+                  aria-pressed={messageFilter === def.value}
+                  onClick={() => setMessageFilter(def.value)}
+                >
+                  <span>{def.label}</span>
+                </button>
               ))}
-            </ul>
+            </div>
+            {visibleMessages.length === 0 ? (
+              <p className="side-card-empty">{t('team.noMatchingMessages')}</p>
+            ) : (
+              <ul className="side-list">
+                {visibleMessages.map((message) => {
+                  const unread = isUnreadMessage(message)
+                  const isNotice = message.kind === 'notice'
+                  const expanded = Boolean(expandedMessages[message.seq])
+                  return (
+                    <li
+                      key={message.seq}
+                      className={`side-list-row team-message-row${unread ? ' unread' : ''}`}
+                    >
+                      <div className="team-message-meta">
+                        {unread && <span className="team-message-unread-dot" aria-hidden="true" />}
+                        {unread && <span className="sr-only">{t('team.messageUnread')}</span>}
+                        <span className="team-message-peers">
+                          {t('team.messageFromTo', { from: message.from, to: message.to })}
+                        </span>
+                        <span className={`team-message-kind${isNotice ? ' notice' : ''}`}>
+                          {TeamMessageKindLabel(t, message.kind)}
+                        </span>
+                        <span className="team-message-time">{formatTeamMessageTime(message.createdAt)}</span>
+                      </div>
+                      <TeamMessageBody
+                        text={message.text}
+                        notice={isNotice}
+                        expanded={expanded}
+                        expandLabel={isNotice ? t('team.messageShowMore') : t('team.messageShowAll')}
+                        collapseLabel={t('team.messageCollapse')}
+                        onToggle={() => setExpandedMessages((prev) => ({ ...prev, [message.seq]: !prev[message.seq] }))}
+                      />
+                      {message.delivered === false && (
+                        <div className="team-message-error">
+                          {message.error
+                            ? t('team.deliveryFailed', { error: message.error })
+                            : t('team.deliveryFailedUnknown')}
+                        </div>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
           </>
         )}
         {canWrite && messageTargets.length > 0 && (
@@ -1398,13 +1674,14 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
               >
                 {messageTargets.map((name) => <option key={name} value={name}>{name}</option>)}
               </select>
-              <input
-                className="input"
+              <textarea
+                className="input team-message-input"
                 aria-label={t('team.messageInput')}
+                rows={1}
                 value={messageText}
                 onChange={(e) => setMessageText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault()
                     void sendMessage()
                   }
@@ -1434,6 +1711,22 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
             setMemberMenu(null)
           }}
           triggerRef={menuTriggerRef}
+          autoFocus
+          nonPrimary="close"
+        />
+      )}
+
+      {canWrite && taskMenu && taskMenuTask && (
+        <ContextMenu
+          x={taskMenu.x}
+          y={taskMenu.y}
+          placement="below"
+          align="end"
+          items={buildTaskMenuItems(taskMenuTask)}
+          onClose={() => {
+            setTaskMenu(null)
+          }}
+          triggerRef={taskMenuTriggerRef}
           autoFocus
           nonPrimary="close"
         />
