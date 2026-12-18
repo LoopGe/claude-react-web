@@ -28,6 +28,7 @@ class FakeTeamHost implements TeamHost {
   readonly deliveries: TeamDeliveryRequest[] = []
   readonly created: Array<{ rootId: string; name: string; isolation?: string; sessionId: string }> = []
   readonly deleted: string[] = []
+  readonly renamed: Array<{ sessionId: string; name: string }> = []
   nextId = 1
   deliveryResult: TeamDeliveryResult = { ok: true }
 
@@ -70,6 +71,12 @@ class FakeTeamHost implements TeamHost {
   async deleteMember(sessionId: string): Promise<void> {
     this.deleted.push(sessionId)
     this.sessions.delete(sessionId)
+  }
+
+  async renameMember(input: { sessionId: string; name: string }): Promise<void> {
+    this.renamed.push({ ...input })
+    const state = this.sessions.get(input.sessionId)
+    if (state) this.sessions.set(input.sessionId, { ...state, teamName: input.name })
   }
 
   async deliverMessage(input: TeamDeliveryRequest): Promise<TeamDeliveryResult> {
@@ -729,6 +736,40 @@ describe('TeamService', () => {
       await fs.writeFile(join(dir, 'teams', `${ROOT}.json`), 'not-json', 'utf8')
       const corrupt = new TeamService({ store: new TeamStore({ stateDir: dir }), host })
       expect(await corrupt.checkWriteScope(WORKER, join(dir, 'a.txt'))).toBeNull()
+    })
+  })
+
+  describe('renameMember', () => {
+    it('rewrites task owners and asks the host to rename the binding', async () => {
+      const open = await service.createTask(LEAD, { subject: 'open', owner: 'worker' })
+      const done = await service.createTask(LEAD, { subject: 'done', owner: 'worker' })
+      await service.updateTask(LEAD, { taskId: done.id, action: 'complete' })
+      const other = await service.createTask(LEAD, { subject: 'other', owner: 'worker2' })
+
+      const res = await service.renameMember(LEAD, WORKER, 'renamed')
+      expect(res).toEqual({ sessionId: WORKER, name: 'renamed' })
+      expect(host.renamed).toEqual([{ sessionId: WORKER, name: 'renamed' }])
+      expect(host.sessions.get(WORKER)?.teamName).toBe('renamed')
+      const tasks = await service.listTasks(LEAD)
+      expect(tasks.find((t) => t.id === open.id)?.owner).toBe('renamed')
+      expect(tasks.find((t) => t.id === done.id)?.owner).toBe('renamed')
+      expect(tasks.find((t) => t.id === other.id)?.owner).toBe('worker2')
+      expect(tasks.find((t) => t.id === open.id)?.revision).toBe(open.revision + 1)
+    })
+
+    it('validates name, uniqueness, membership, lead-only and team mode', async () => {
+      await expectCode(service.renameMember(LEAD, WORKER, 'Bad Name'), 'TEAM_NAME_INVALID', 400)
+      await expectCode(service.renameMember(LEAD, WORKER, 'lead'), 'TEAM_NAME_INVALID', 400)
+      await expectCode(service.renameMember(LEAD, WORKER, 'worker2'), 'TEAM_NAME_TAKEN', 409)
+      await expectCode(service.renameMember(LEAD, 'missing', 'x'), 'TEAM_MEMBER_NOT_FOUND', 404)
+      host.addSession({ id: 'stranger', teamRootId: 'other-root', teamName: 'stranger', running: true, terminated: false, phase: 'idle' })
+      await expectCode(service.renameMember(LEAD, 'stranger', 'x'), 'TEAM_MEMBER_NOT_FOUND', 404)
+      await expectCode(service.renameMember(LEAD, LEAD, 'x'), 'TEAM_MEMBER_NOT_FOUND', 404)
+      await expectCode(service.renameMember(WORKER, WORKER2, 'x'), 'TEAM_LEAD_REQUIRED', 403)
+      await service.renameMember(LEAD, WORKER, 'worker')
+      expect(host.renamed).toEqual([])
+      host.sessions.get(LEAD)!.teamMode = false
+      await expectCode(service.renameMember(LEAD, WORKER, 'renamed'), 'TEAM_DISABLED')
     })
   })
 

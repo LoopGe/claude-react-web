@@ -1,5 +1,5 @@
-// Agent Team side-panel page: Team mode switch, member roster (joined from
-// the global session list), shared task board (with user writes acting as the
+// Agent Team side-panel page: Team mode switch, member roster (joined from the
+// global session list), shared task board (with user writes acting as the
 // lead), and team message log with a composer.
 //
 // The snapshot comes from the host-level TeamStore over the `team-subscribe`
@@ -7,10 +7,11 @@
 // per mutation) with a REST seed on mount. Members are NOT part of the
 // snapshot: they are derived from SessionInfo.team on the sessions prop.
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import type { SessionInfo } from '../types'
 import {
   TEAM_LEAD_NAME,
+  isValidTeamMemberName,
   type TeamMessage,
   type TeamSnapshot,
   type TeamTask,
@@ -21,9 +22,18 @@ import {
 import { useWsHub } from '../hooks/useWsHub'
 import { api } from '../hooks/useApi'
 import { useT, type TFunction } from '../i18n/useT'
+import { useToast } from '../hooks/useToast'
 import { statusLabel } from '../utils/session-status'
 import { SideCard } from './SideCard'
 import { TeamApprovalsCard } from './TeamApprovalsCard'
+import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
+import {
+  preferTeamSnapshot,
+  teamMemberDisplayName,
+  teamMessageMaxSeq,
+  useOptionalTeamAttentionStore,
+  useTeamAttention,
+} from '../team/team-attention'
 
 const MESSAGES_SHOWN = 50
 
@@ -45,19 +55,6 @@ function taskStatusLabel(t: TFunction<'chat'>, status: TeamTaskStatus): string {
     case 'cancelled':
       return t('team.taskStatus.cancelled')
   }
-}
-
-/** Keep the newer complete snapshot. A failure snapshot has no stored rev
- *  (0 on a corrupt file), so failure/repair transitions always win over the
- *  numeric guard; otherwise a regressing snapshot is dropped. An empty rev-0
- *  snapshot is a cleared/absent store (e.g. the root was deleted by another
- *  host, or the team was recreated with a fresh rev counter) — accept it as
- *  the new baseline so later snapshots start cleanly. */
-function preferSnapshot(prev: TeamSnapshot | null, next: TeamSnapshot): TeamSnapshot {
-  if (!prev) return next
-  if (Boolean(next.failure) !== Boolean(prev.failure)) return next
-  if (!next.failure && next.rev === 0 && next.tasks.length === 0 && next.messages.length === 0) return next
-  return prev.rev > next.rev ? prev : next
 }
 
 function TeamMessageKindLabel(t: TFunction<'chat'>, kind: TeamSnapshot['messages'][number]['kind']): string {
@@ -87,6 +84,16 @@ function toggleDep(list: readonly string[], id: string): string[] {
   return list.includes(id) ? list.filter((item) => item !== id) : [...list, id]
 }
 
+/** Incomplete dependencies of a task (missing / deleted / not completed). */
+function openBlockers(task: TeamTask, tasks: readonly TeamTask[]): string[] {
+  if (task.blockedBy.length === 0) return []
+  const byId = new Map(tasks.map((candidate) => [candidate.id, candidate] as const))
+  return task.blockedBy.filter((depId) => {
+    const dep = byId.get(depId)
+    return !dep || dep.deletedAt !== undefined || dep.status !== 'completed'
+  })
+}
+
 function writeErrorMessage(t: TFunction<'chat'>, err: unknown): string {
   const code = (err as { code?: string }).code
   const detail = err instanceof Error ? err.message : String(err)
@@ -111,6 +118,10 @@ function writeErrorMessage(t: TFunction<'chat'>, err: unknown): string {
       return t('team.error.taskUnauthorized')
     case 'TEAM_MEMBER_NOT_FOUND':
       return t('team.error.memberNotFound')
+    case 'TEAM_NAME_INVALID':
+      return t('team.error.nameInvalid')
+    case 'TEAM_NAME_TAKEN':
+      return t('team.error.nameTaken')
     case 'TEAM_MESSAGE_EMPTY':
       return t('team.error.messageEmpty')
     case 'TEAM_MESSAGE_INVALID':
@@ -145,20 +156,26 @@ interface TaskDraft {
 
 const EMPTY_TASK_DRAFT = (): TaskDraft => ({ subject: '', description: '', blockedBy: [], writeScopes: '' })
 
-/** Shared create/edit task fields (subject, description, owner slot, write
- *  scopes, dependency checkboxes). */
+type TaskFilter = 'all' | TeamTaskStatus
+
+/** Shared create/edit task fields (subject, description, owner slot,
+ *  write scopes, dependency checkboxes). */
 function TaskDraftFields({
   t,
   draft,
+  disabled,
   onChange,
   depCandidates,
   ownerField,
+  writeScopesLabel,
 }: {
   t: TFunction<'chat'>
   draft: TaskDraft
+  disabled: boolean
   onChange: (update: (prev: TaskDraft) => TaskDraft) => void
   depCandidates: TeamTask[]
   ownerField: ReactNode
+  writeScopesLabel: string
 }) {
   return (
     <>
@@ -167,6 +184,7 @@ function TaskDraftFields({
         <input
           className="input"
           value={draft.subject}
+          disabled={disabled}
           onChange={(e) => onChange((prev) => ({ ...prev, subject: e.target.value }))}
         />
       </label>
@@ -176,16 +194,18 @@ function TaskDraftFields({
           className="textarea"
           rows={2}
           value={draft.description}
+          disabled={disabled}
           onChange={(e) => onChange((prev) => ({ ...prev, description: e.target.value }))}
         />
       </label>
       {ownerField}
       <label className="team-field">
-        <span>{t('team.taskWriteScopes')}</span>
+        <span>{writeScopesLabel}</span>
         <textarea
           className="textarea"
           rows={2}
           value={draft.writeScopes}
+          disabled={disabled}
           onChange={(e) => onChange((prev) => ({ ...prev, writeScopes: e.target.value }))}
         />
       </label>
@@ -198,6 +218,7 @@ function TaskDraftFields({
                 <input
                   type="checkbox"
                   checked={draft.blockedBy.includes(other.id)}
+                  disabled={disabled}
                   onChange={() => onChange((prev) => ({ ...prev, blockedBy: toggleDep(prev.blockedBy, other.id) }))}
                 />
                 <span>{other.id} · {other.subject}</span>
@@ -213,7 +234,9 @@ function TaskDraftFields({
 export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) {
   const t = useT('chat')
   const tStatus = useT('status')
+  const toast = useToast()
   const hub = useWsHub()
+  const attentionStore = useOptionalTeamAttentionStore()
   const rootId = session.team?.rootId ?? session.id
   const isMember = session.team?.role === 'member'
   const [snapshot, setSnapshot] = useState<TeamSnapshot | null>(null)
@@ -225,13 +248,27 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   const [newTaskOpen, setNewTaskOpen] = useState(false)
   const [newTask, setNewTask] = useState<TaskDraft>(EMPTY_TASK_DRAFT)
   const [newTaskOwner, setNewTaskOwner] = useState('')
+  const [newTaskNotify, setNewTaskNotify] = useState(true)
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null)
   const [editDraft, setEditDraft] = useState<TaskDraft | null>(null)
+  const [editOwner, setEditOwner] = useState('')
+  const [editNotify, setEditNotify] = useState(true)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
+  const [taskFilter, setTaskFilter] = useState<TaskFilter>('all')
+  const [ownerFilter, setOwnerFilter] = useState('all')
+  const [showDone, setShowDone] = useState(false)
   const [messageError, setMessageError] = useState<string | null>(null)
   const [messageBusy, setMessageBusy] = useState(false)
-  const [messageTarget, setMessageTarget] = useState(TEAM_LEAD_NAME)
+  const [messageTarget, setMessageTarget] = useState('')
   const [messageText, setMessageText] = useState('')
+  const [memberMenu, setMemberMenu] = useState<{ sessionId: string; x: number; y: number } | null>(null)
+  const [removeConfirmId, setRemoveConfirmId] = useState<string | null>(null)
+  const [memberBusyId, setMemberBusyId] = useState<string | null>(null)
+  const [memberError, setMemberError] = useState<string | null>(null)
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  const [renameError, setRenameError] = useState<string | null>(null)
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     let active = true
@@ -240,13 +277,13 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       if (!active) return
       if (frame.kind !== 'team-snapshot' || frame.rootId !== rootId) return
       const { kind: _kind, ...snap } = frame
-      setSnapshot((prev) => preferSnapshot(prev, snap))
+      setSnapshot((prev) => preferTeamSnapshot(prev, snap))
     })
     const release = hub.subscribeTeam(rootId)
     void api.get<TeamSnapshot>(`/sessions/${encodeURIComponent(session.id)}/team`)
       .then((snap) => {
         if (!active) return
-        setSnapshot((prev) => preferSnapshot(prev, snap))
+        setSnapshot((prev) => preferTeamSnapshot(prev, snap))
       })
       .catch((err: unknown) => {
         if (active) setError(err instanceof Error ? err.message : String(err))
@@ -259,6 +296,18 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     }
   }, [hub, rootId, session.id])
 
+  const maxSeq = teamMessageMaxSeq(snapshot)
+  useEffect(() => {
+    if (!attentionStore) return
+    const mark = () => {
+      if (document.hasFocus()) attentionStore.markRead(rootId, maxSeq)
+    }
+    mark()
+    if (typeof window === 'undefined') return
+    window.addEventListener('focus', mark)
+    return () => window.removeEventListener('focus', mark)
+  }, [attentionStore, rootId, maxSeq])
+
   const toggleTeamMode = async () => {
     if (!snapshot || toggling) return
     setToggling(true)
@@ -268,7 +317,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
         `/sessions/${encodeURIComponent(session.id)}/team-mode`,
         { enabled: !snapshot.enabled },
       )
-      setSnapshot((prev) => preferSnapshot(prev, res.team))
+      setSnapshot((prev) => preferTeamSnapshot(prev, res.team))
     } catch (err) {
       setError(t('team.toggleFailed', { error: err instanceof Error ? err.message : String(err) }))
     } finally {
@@ -285,7 +334,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
         `/sessions/${encodeURIComponent(session.id)}/team/settings`,
         { writeScopesMode: mode },
       )
-      setSnapshot((prev) => preferSnapshot(prev, res.team))
+      setSnapshot((prev) => preferTeamSnapshot(prev, res.team))
     } catch (err) {
       setError(writeErrorMessage(t, err))
     } finally {
@@ -306,22 +355,80 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   const shownMessages = messages.slice(-MESSAGES_SHOWN).reverse()
   const canWrite = Boolean(snapshot?.enabled && !snapshot.failure)
   const taskList = snapshot?.tasks ?? []
-  const ownerNames = [
-    TEAM_LEAD_NAME,
-    ...members.map((member) => member.team?.name).filter((name): name is string => Boolean(name)),
-  ]
+  const ownerNames = useMemo(
+    () => [
+      TEAM_LEAD_NAME,
+      ...members.map((member) => member.team?.name).filter((name): name is string => Boolean(name)),
+    ],
+    [members],
+  )
+  const messageTargets = useMemo(
+    () => members.map((member) => member.team?.name).filter((name): name is string => Boolean(name)),
+    [members],
+  )
+  const effectiveMessageTarget = messageTargets.includes(messageTarget) ? messageTarget : (messageTargets[0] ?? '')
+  const writeScopesLabel = snapshot?.writeScopesMode === 'enforced'
+    ? t('team.taskWriteScopesEnforced')
+    : t('team.taskWriteScopes')
+  const attention = useTeamAttention(rootId)
+
+  const memberByName = (name: string): SessionInfo | undefined =>
+    members.find((member) => teamMemberDisplayName(member) === name)
+
+  const notifyUnavailableReason = (ownerName: string): 'sleeping' | 'terminated' | null => {
+    if (!ownerName || ownerName === TEAM_LEAD_NAME) return null
+    const target = memberByName(ownerName)
+    if (!target) return null
+    if (target.terminated) return 'terminated'
+    if (target.slept === true) return 'sleeping'
+    return null
+  }
+
+  const notifyActive = (ownerName: string, notifyChecked: boolean): boolean => {
+    if (!notifyChecked || !ownerName || ownerName === TEAM_LEAD_NAME) return false
+    // Fail open when the member session is not in the current list: let the
+    // message POST report TEAM_MEMBER_NOT_FOUND instead of silently skipping.
+    return notifyUnavailableReason(ownerName) === null
+  }
+
+  const unavailableText = (ownerName: string, reason: 'sleeping' | 'terminated'): string =>
+    reason === 'terminated'
+      ? t('team.notifyUnavailableTerminated', { name: ownerName })
+      : t('team.notifyUnavailableSleeping', { name: ownerName })
 
   const mergeTeam = (team: TeamSnapshot) => {
-    setSnapshot((prev) => preferSnapshot(prev, team))
+    setSnapshot((prev) => preferTeamSnapshot(prev, team))
   }
 
   const refreshSnapshot = async (): Promise<string | null> => {
     try {
       const snap = await api.get<TeamSnapshot>(`/sessions/${encodeURIComponent(session.id)}/team`)
-      setSnapshot((prev) => preferSnapshot(prev, snap))
+      setSnapshot((prev) => preferTeamSnapshot(prev, snap))
       return null
     } catch (err) {
       return t('team.error.refreshFailed', { error: err instanceof Error ? err.message : String(err) })
+    }
+  }
+
+  /** Best-effort assignment notice. Returns null on success/skip, or the
+   *  localized error string when the message POST failed (task stays saved;
+   *  the failed message record is surfaced by a snapshot refresh). */
+  const sendAssignmentNotice = async (task: TeamTask, ownerName: string): Promise<string | null> => {
+    if (!notifyActive(ownerName, true)) return null
+    try {
+      const res = await api.post<{ message: TeamMessage; team: TeamSnapshot }>(
+        `/sessions/${encodeURIComponent(session.id)}/team/messages`,
+        {
+          to: ownerName,
+          text: t('team.taskAssignMessage', { subject: task.subject, id: task.id }),
+        },
+      )
+      mergeTeam(res.team)
+      return null
+    } catch (err) {
+      const message = writeErrorMessage(t, err)
+      void refreshSnapshot()
+      return message
     }
   }
 
@@ -346,9 +453,20 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
         body,
       )
       mergeTeam(res.team)
+      const owner = newTaskOwner
+      const shouldNotify = notifyActive(owner, newTaskNotify)
       setNewTask(EMPTY_TASK_DRAFT())
       setNewTaskOwner('')
+      setNewTaskNotify(true)
       setNewTaskOpen(false)
+      setTaskFilter('all')
+      setOwnerFilter('all')
+      if (shouldNotify) {
+        const noticeError = await sendAssignmentNotice(res.task, owner)
+        if (noticeError !== null) {
+          setTaskError(t('team.notifyFailed', { id: res.task.id, name: owner, error: noticeError }))
+        }
+      }
     } catch (err) {
       setTaskError(writeErrorMessage(t, err))
     } finally {
@@ -382,14 +500,17 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     }
   }
 
-  const toggleTaskEditor = (task: TeamTask) => {
+  const closeTaskEditor = () => {
+    setEditingTaskId(null)
+    setEditDraft(null)
+    setDeleteConfirmId(null)
+    setEditOwner('')
+    setEditNotify(true)
+  }
+
+  const startTaskEdit = (task: TeamTask) => {
     setTaskError(null)
     setDeleteConfirmId(null)
-    if (editingTaskId === task.id) {
-      setEditingTaskId(null)
-      setEditDraft(null)
-      return
-    }
     setEditingTaskId(task.id)
     setEditDraft({
       subject: task.subject,
@@ -397,6 +518,8 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       blockedBy: [...task.blockedBy],
       writeScopes: task.writeScopes.join('\n'),
     })
+    setEditOwner(task.owner ?? '')
+    setEditNotify(true)
   }
 
   const saveTaskEdit = async (task: TeamTask) => {
@@ -408,9 +531,9 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       || editDraft.description !== task.description
       || !sameScopes(scopes, task.writeScopes)
     const depsChanged = !sameDepSet(editDraft.blockedBy, task.blockedBy)
-    if (!detailsChanged && !depsChanged) {
-      setEditingTaskId(null)
-      setEditDraft(null)
+    const ownerChanged = editOwner !== (task.owner ?? '')
+    if (!detailsChanged && !depsChanged && !ownerChanged) {
+      closeTaskEditor()
       return
     }
     let current = task
@@ -430,10 +553,25 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
         blockedBy: editDraft.blockedBy,
       })
       if (!updated) return
+      current = updated
     }
-    setEditingTaskId(null)
-    setEditDraft(null)
-    setDeleteConfirmId(null)
+    let notifiedOwner: string | null = null
+    if (ownerChanged) {
+      const updated = await updateTask(current, {
+        action: 'reassign',
+        owner: editOwner === '' ? null : editOwner,
+      })
+      if (!updated) return
+      current = updated
+      if (editNotify && notifyActive(editOwner, true)) notifiedOwner = editOwner
+    }
+    closeTaskEditor()
+    if (notifiedOwner !== null) {
+      const noticeError = await sendAssignmentNotice(current, notifiedOwner)
+      if (noticeError !== null) {
+        setTaskError(t('team.notifyFailedEdit', { id: current.id, name: notifiedOwner, error: noticeError }))
+      }
+    }
   }
 
   const runTaskAction = async (
@@ -441,7 +579,10 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     patch: Omit<TeamTaskUpdateInput, 'taskId' | 'expectedRevision'>,
   ) => {
     setDeleteConfirmId(null)
-    await updateTask(task, patch)
+    const updated = await updateTask(task, patch)
+    if (updated && (patch.action === 'cancel' || patch.action === 'delete') && editingTaskId === task.id) {
+      closeTaskEditor()
+    }
   }
 
   const handleDeleteTask = (task: TeamTask) => {
@@ -452,25 +593,21 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     setDeleteConfirmId(null)
     void updateTask(task, { action: 'delete' }).then((updated) => {
       if (!updated) return
-      setEditingTaskId(null)
-      setEditDraft(null)
+      closeTaskEditor()
     })
-  }
-
-  const reassignTask = (task: TeamTask, owner: string) => {
-    void updateTask(task, { action: 'reassign', owner: owner === '' ? null : owner })
   }
 
   const sendMessage = async () => {
     if (!snapshot || messageBusy) return
     const text = messageText.trim()
-    if (!text) return
+    const to = effectiveMessageTarget
+    if (!text || !to) return
     setMessageBusy(true)
     setMessageError(null)
     try {
       const res = await api.post<{ message: TeamMessage; team: TeamSnapshot }>(
         `/sessions/${encodeURIComponent(session.id)}/team/messages`,
-        { to: messageTarget, text },
+        { to, text },
       )
       mergeTeam(res.team)
       setMessageText('')
@@ -479,6 +616,425 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     } finally {
       setMessageBusy(false)
     }
+  }
+
+  /* ── member controls ─────────────────────────────────────────────── */
+
+  const runMemberAction = async (member: SessionInfo, action: 'interrupt' | 'sleep' | 'resume') => {
+    if (memberBusyId !== null) return
+    setMemberBusyId(member.id)
+    setMemberError(null)
+    try {
+      const url = `/sessions/${encodeURIComponent(member.id)}/${action}`
+      if (action === 'resume') await api.post(url, {})
+      else await api.post(url)
+    } catch (err) {
+      const message = writeErrorMessage(t, err)
+      setMemberError(message)
+      toast.error(message)
+    } finally {
+      setMemberBusyId(null)
+    }
+  }
+
+  const removeMember = async (member: SessionInfo) => {
+    if (memberBusyId !== null) return
+    setMemberBusyId(member.id)
+    setMemberError(null)
+    try {
+      await api.delete(`/sessions/${encodeURIComponent(member.id)}`)
+    } catch (err) {
+      const message = writeErrorMessage(t, err)
+      setMemberError(message)
+      toast.error(message)
+    } finally {
+      setMemberBusyId(null)
+    }
+  }
+
+  const startRename = (member: SessionInfo) => {
+    setRenamingId(member.id)
+    setRenameDraft(member.team?.name ?? member.title ?? '')
+    setRenameError(null)
+    setMemberError(null)
+  }
+
+  const commitRename = async (member: SessionInfo) => {
+    if (memberBusyId !== null) return
+    const next = renameDraft.trim()
+    const current = member.team?.name ?? ''
+    if (!isValidTeamMemberName(next)) {
+      const message = t('team.error.nameInvalid')
+      setRenameError(message)
+      toast.error(message)
+      return
+    }
+    if (members.some((other) => other.id !== member.id && other.team?.name === next)) {
+      const message = t('team.error.nameTaken')
+      setRenameError(message)
+      toast.error(message)
+      return
+    }
+    if (next === current) {
+      setRenamingId(null)
+      setRenameError(null)
+      return
+    }
+    setMemberBusyId(member.id)
+    setRenameError(null)
+    setMemberError(null)
+    try {
+      const res = await api.patch<{ session: SessionInfo; team: TeamSnapshot }>(
+        `/sessions/${encodeURIComponent(session.id)}/team/members/${encodeURIComponent(member.id)}`,
+        { name: next },
+      )
+      mergeTeam(res.team)
+      setRenamingId(null)
+      setRenameDraft('')
+    } catch (err) {
+      const message = writeErrorMessage(t, err)
+      setRenameError(message)
+      toast.error(message)
+    } finally {
+      setMemberBusyId(null)
+    }
+  }
+
+  const openMemberMenu = (event: ReactMouseEvent<HTMLButtonElement>, member: SessionInfo) => {
+    if (memberMenu?.sessionId === member.id) {
+      setMemberMenu(null)
+      setRemoveConfirmId(null)
+      return
+    }
+    const rect = event.currentTarget.getBoundingClientRect()
+    menuTriggerRef.current = event.currentTarget
+    setRemoveConfirmId(null)
+    setRenamingId(null)
+    setRenameError(null)
+    setMemberMenu({ sessionId: member.id, x: rect.right, y: rect.bottom + 4 })
+  }
+
+  const memberMenuSession = memberMenu ? sessions.find((s) => s.id === memberMenu.sessionId) ?? null : null
+
+  const buildMemberMenuItems = (member: SessionInfo): ContextMenuItem[] => {
+    const items: ContextMenuItem[] = []
+    const close = () => {
+      setMemberMenu(null)
+      setRemoveConfirmId(null)
+    }
+    if (member.running && member.working) {
+      items.push({
+        label: t('team.memberStop'),
+        onClick: () => { close(); void runMemberAction(member, 'interrupt') },
+      })
+      items.push({
+        label: t('team.memberSleep'),
+        description: t('team.memberSleepNeedsIdle'),
+        disabled: true,
+      })
+    } else if (member.running && !member.working) {
+      items.push({
+        label: t('team.memberSleep'),
+        onClick: () => { close(); void runMemberAction(member, 'sleep') },
+      })
+    }
+    if (!member.running && !member.terminated) {
+      items.push({
+        label: t('team.memberWake'),
+        description: t('team.memberWakeDesc'),
+        onClick: () => { close(); void runMemberAction(member, 'resume') },
+      })
+    }
+    items.push({
+      label: t('team.memberRename'),
+      disabled: !canWrite,
+      onClick: canWrite ? () => { close(); startRename(member) } : undefined,
+    })
+    items.push({ label: '' })
+    items.push({
+      label: t('team.memberRemove'),
+      danger: true,
+      onClick: () => setRemoveConfirmId(member.id),
+    })
+    return items
+  }
+
+  /* ── task board derived views ────────────────────────────────────── */
+
+  const matchesOwner = (task: TeamTask): boolean => {
+    if (ownerFilter === 'all') return true
+    if (ownerFilter === 'none') return !task.owner
+    return task.owner === ownerFilter
+  }
+  const ownerPool = taskList.filter(matchesOwner)
+  const counts: Record<TaskFilter, number> = {
+    all: ownerPool.length,
+    pending: ownerPool.filter((task) => task.status === 'pending').length,
+    in_progress: ownerPool.filter((task) => task.status === 'in_progress').length,
+    completed: ownerPool.filter((task) => task.status === 'completed').length,
+    cancelled: ownerPool.filter((task) => task.status === 'cancelled').length,
+  }
+  const statusFilterDefs: Array<{ value: TaskFilter; label: string; count: number }> = [
+    { value: 'all', label: t('team.filterAll'), count: counts.all },
+    { value: 'pending', label: t('team.taskStatus.pending'), count: counts.pending },
+    { value: 'in_progress', label: t('team.taskStatus.inProgress'), count: counts.in_progress },
+    { value: 'completed', label: t('team.taskStatus.completed'), count: counts.completed },
+    ...(counts.cancelled > 0
+      ? [{ value: 'cancelled' as const, label: t('team.taskStatus.cancelled'), count: counts.cancelled }]
+      : []),
+  ]
+  const activeFilter: TaskFilter = taskFilter === 'cancelled' && counts.cancelled === 0 ? 'all' : taskFilter
+
+  const activeVisible = taskList.filter(
+    (task) => (task.status === 'pending' || task.status === 'in_progress') && matchesOwner(task),
+  )
+  const doneVisible = taskList.filter(
+    (task) => (task.status === 'completed' || task.status === 'cancelled') && matchesOwner(task),
+  )
+  const statusVisible = activeFilter === 'all'
+    ? []
+    : taskList.filter((task) => task.status === activeFilter && matchesOwner(task))
+  const completedDoneCount = doneVisible.filter((task) => task.status === 'completed').length
+  const cancelledDoneCount = doneVisible.length - completedDoneCount
+
+  const clearFilters = () => {
+    setTaskFilter('all')
+    setOwnerFilter('all')
+  }
+
+  const markAllRead = () => {
+    attentionStore?.markRead(rootId, maxSeq)
+  }
+
+  // Derived values for the create form's notify row.
+  const newTaskUnavailable = newTaskOwner !== '' && newTaskOwner !== TEAM_LEAD_NAME
+    ? notifyUnavailableReason(newTaskOwner)
+    : null
+  const newTaskNotifyActive = notifyActive(newTaskOwner, newTaskNotify)
+
+  const taskMetaText = (task: TeamTask): string => {
+    const parts = [task.id, taskStatusLabel(t, task.status)]
+    if (task.owner) parts.push(t('team.ownerLabel', { owner: task.owner }))
+    if (task.blockedBy.length > 0) {
+      parts.push(t.plural('team.blockedBy', task.blockedBy.length, { count: task.blockedBy.length }))
+    }
+    if (task.writeScopes.length > 0) {
+      parts.push(t.plural('team.taskScopeCount', task.writeScopes.length, { count: task.writeScopes.length }))
+    }
+    return parts.join(' · ')
+  }
+
+  const renderTaskRow = (task: TeamTask) => {
+    const editing = editingTaskId === task.id
+    const busy = taskBusy === task.id
+    const depCandidates = taskList.filter((other) => other.id !== task.id)
+    const blockers = openBlockers(task, taskList)
+    const editOwnerChanged = editOwner !== (task.owner ?? '')
+    const editUnavailable = editOwner !== '' && editOwner !== TEAM_LEAD_NAME
+      ? notifyUnavailableReason(editOwner)
+      : null
+    return (
+      <li key={task.id} className="side-list-row team-task-row team-task-item">
+        <div
+          className="team-task-main"
+          title={task.description ? `${task.subject}\n${task.description}` : task.subject}
+        >
+          <span className="side-list-text">{task.subject}</span>
+          <span className="side-list-num">{taskMetaText(task)}</span>
+        </div>
+        {canWrite && !editing && (
+          <div className="team-task-actions">
+            {task.status === 'pending' && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={taskBusy !== null || blockers.length > 0}
+                title={blockers.length > 0 ? t('team.taskBlockedTitle', { ids: blockers.join(', ') }) : undefined}
+                onClick={() => void runTaskAction(task, { action: 'claim' })}
+              >
+                {t('team.taskClaim')}
+              </button>
+            )}
+            {task.status === 'in_progress' && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={taskBusy !== null}
+                  onClick={() => void runTaskAction(task, { action: 'complete' })}
+                >
+                  {t('team.taskComplete')}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={taskBusy !== null}
+                  onClick={() => void runTaskAction(task, { action: 'release' })}
+                >
+                  {t('team.taskRelease')}
+                </button>
+              </>
+            )}
+            {(task.status === 'completed' || task.status === 'cancelled') && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={taskBusy !== null}
+                onClick={() => void runTaskAction(task, { action: 'reopen' })}
+              >
+                {t('team.taskReopen')}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm team-task-edit"
+              aria-label={t('team.taskEdit')}
+              title={t('team.taskEdit')}
+              disabled={taskBusy !== null}
+              onClick={() => startTaskEdit(task)}
+            >
+              {t('team.taskEdit')}
+            </button>
+          </div>
+        )}
+        {canWrite && editing && editDraft && (
+          <div className="team-form">
+            <TaskDraftFields
+              t={t}
+              draft={editDraft}
+              disabled={busy}
+              onChange={(update) => setEditDraft((prev) => (prev ? update(prev) : prev))}
+              depCandidates={depCandidates}
+              writeScopesLabel={writeScopesLabel}
+              ownerField={(
+                <>
+                  <label className="team-field">
+                    <span>{t('team.taskOwner')}</span>
+                    <select
+                      className="select"
+                      value={editOwner}
+                      disabled={busy}
+                      onChange={(e) => setEditOwner(e.target.value)}
+                    >
+                      <option value="">{t('team.taskUnassigned')}</option>
+                      {ownerNames.map((name) => <option key={name} value={name}>{name}</option>)}
+                    </select>
+                  </label>
+                  {editOwnerChanged && editOwner !== '' && editOwner !== TEAM_LEAD_NAME && (
+                    editUnavailable !== null ? (
+                      <label className="team-check-row">
+                        <input type="checkbox" disabled />
+                        <span>{unavailableText(editOwner, editUnavailable)}</span>
+                      </label>
+                    ) : (
+                      <label className="team-check-row">
+                        <input
+                          type="checkbox"
+                          checked={editNotify}
+                          disabled={busy}
+                          onChange={(e) => setEditNotify(e.target.checked)}
+                        />
+                        <span>{t('team.notifyOwnerEdit', { owner: editOwner })}</span>
+                      </label>
+                    )
+                  )}
+                </>
+              )}
+            />
+            <div className="team-form-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={busy || editDraft.subject.trim() === ''}
+                onClick={() => void saveTaskEdit(task)}
+              >
+                {t('team.save')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={busy}
+                onClick={closeTaskEditor}
+              >
+                {t('team.cancel')}
+              </button>
+              {(task.status === 'pending' || task.status === 'in_progress') && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={busy}
+                  onClick={() => void runTaskAction(task, { action: 'cancel' })}
+                >
+                  {t('team.taskCancelAction')}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={busy}
+                onClick={() => handleDeleteTask(task)}
+              >
+                {deleteConfirmId === task.id ? t('team.taskDeleteConfirm') : t('team.taskDelete')}
+              </button>
+            </div>
+          </div>
+        )}
+      </li>
+    )
+  }
+
+  const renderTaskBoard = () => {
+    if (!snapshot || taskList.length === 0) {
+      return <p className="side-card-empty">{t('team.noTasks')}</p>
+    }
+    if (activeFilter === 'all') {
+      const hasDone = doneVisible.length > 0
+      if (activeVisible.length === 0 && !hasDone) {
+        if (ownerFilter === 'all') return <p className="side-card-empty">{t('team.noTasks')}</p>
+        return (
+          <p className="side-card-empty">
+            {t('team.noMatchingTasks')}{' '}
+            <button type="button" className="btn btn-sm" onClick={clearFilters}>{t('team.clearFilters')}</button>
+          </p>
+        )
+      }
+      const doneLabel = cancelledDoneCount > 0
+        ? `${t('team.doneGroup', { completed: completedDoneCount })} · ${t('team.cancelledGroup', { cancelled: cancelledDoneCount })}`
+        : t('team.doneGroup', { completed: completedDoneCount })
+      return (
+        <>
+          {activeVisible.length > 0 && (
+            <ul className="side-list">{activeVisible.map(renderTaskRow)}</ul>
+          )}
+          {hasDone && (
+            <>
+              <button
+                type="button"
+                className="team-done-toggle"
+                aria-expanded={showDone}
+                title={t('team.toggleDone')}
+                onClick={() => setShowDone((value) => !value)}
+              >
+                <span className={`team-done-chev${showDone ? ' open' : ''}`} aria-hidden>▸</span>
+                <span>{doneLabel}</span>
+              </button>
+              {showDone && (
+                <ul className="side-list">{doneVisible.map(renderTaskRow)}</ul>
+              )}
+            </>
+          )}
+        </>
+      )
+    }
+    if (statusVisible.length === 0) {
+      return (
+        <p className="side-card-empty">
+          {t('team.noMatchingTasks')}{' '}
+          <button type="button" className="btn btn-sm" onClick={clearFilters}>{t('team.clearFilters')}</button>
+        </p>
+      )
+    }
+    return <ul className="side-list">{statusVisible.map(renderTaskRow)}</ul>
   }
 
   return (
@@ -544,48 +1100,132 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       <TeamApprovalsCard rootId={rootId} sessions={sessions} onSelectSession={onSelectSession} />
 
       <SideCard title={t('team.members')} aside={String(roster.length)} count>
+        {memberError && <p className="side-card-empty team-error" role="alert">{memberError}</p>}
         {roster.length === 0 ? (
           <p className="side-card-empty">{t('team.noMembers')}</p>
         ) : (
           <ul className="side-list">
             {roster.map((s) => {
-              const name = s.team?.name ?? s.title ?? s.id.slice(0, 8)
+              const name = teamMemberDisplayName(s)
               const pending = s.pendingPermissionCount ?? 0
               const status = statusLabel(s, tStatus)
               const branch = s.worktree?.branch ?? s.activeWorktree?.branch
-              return (
-                <li key={s.id}>
-                  <button
-                    type="button"
-                    className="side-list-row team-member-row"
-                    disabled={!onSelectSession}
-                    aria-label={t('team.openMember', { name })}
-                    title={`${name} · ${status}`}
-                    onClick={() => onSelectSession?.(s.id)}
-                  >
-                    {pending > 0 && (
-                      <span
-                        className="session-item-perm-badge"
-                        aria-label={t.plural('team.pendingPermissions', pending, { count: pending })}
+              const isMemberRow = s.team?.role === 'member'
+              const busy = memberBusyId === s.id
+              if (renamingId === s.id) {
+                return (
+                  <li key={s.id} className="team-member-item">
+                    <div className="team-member-rename">
+                      <input
+                        className="input"
+                        aria-label={t('team.memberRenameLabel')}
+                        value={renameDraft}
+                        disabled={busy}
+                        onChange={(e) => setRenameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            void commitRename(s)
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault()
+                            setRenamingId(null)
+                            setRenameError(null)
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        disabled={busy}
+                        onClick={() => void commitRename(s)}
                       >
-                        {pending > 9 ? '9+' : pending}
-                      </span>
-                    )}
-                    <span className="side-list-text">
-                      {name}
-                      {branch && (
+                        {t('team.save')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={busy}
+                        onClick={() => { setRenamingId(null); setRenameError(null) }}
+                      >
+                        {t('team.cancel')}
+                      </button>
+                    </div>
+                    {renameError && <p className="side-card-empty team-error team-member-error" role="alert">{renameError}</p>}
+                  </li>
+                )
+              }
+              return (
+                <li key={s.id} className="team-member-item">
+                  <div className="side-list-row team-member-row">
+                    <button
+                      type="button"
+                      className="team-member-open"
+                      disabled={!onSelectSession}
+                      aria-label={t('team.openMember', { name })}
+                      title={`${name} · ${status}`}
+                      onClick={() => onSelectSession?.(s.id)}
+                    >
+                      {pending > 0 && (
                         <span
-                          className="team-member-branch"
-                          title={s.worktree?.path ?? s.activeWorktree?.path}
+                          className="session-item-perm-badge"
+                          aria-label={t.plural('team.pendingPermissions', pending, { count: pending })}
                         >
-                          {t('team.memberBranch', { branch })}
+                          {pending > 9 ? '9+' : pending}
                         </span>
                       )}
-                    </span>
-                    <span className="side-list-num">
-                      {s.team?.role === 'lead' ? t('team.roleLead') : t('team.roleMember')} · {status}
-                    </span>
-                  </button>
+                      <span className="side-list-text">
+                        {name}
+                        {branch && (
+                          <span
+                            className="team-member-branch"
+                            title={s.worktree?.path ?? s.activeWorktree?.path}
+                          >
+                            {t('team.memberBranch', { branch })}
+                          </span>
+                        )}
+                      </span>
+                      <span className="side-list-num">
+                        {s.team?.role === 'lead' ? t('team.roleLead') : t('team.roleMember')} · {status}
+                      </span>
+                    </button>
+                    {isMemberRow && (
+                      <button
+                        type="button"
+                        className="team-member-menu-btn"
+                        aria-label={t('team.memberActions', { name })}
+                        title={t('team.memberActions', { name })}
+                        aria-haspopup="menu"
+                        disabled={busy}
+                        onClick={(e) => openMemberMenu(e, s)}
+                      >
+                        ⋯
+                      </button>
+                    )}
+                  </div>
+                  {removeConfirmId === s.id && (
+                    <div className="team-member-remove-confirm">
+                      <p className="side-card-empty">{t('team.memberRemoveConfirm', { name })}</p>
+                      <p className="side-card-empty">{t('team.memberRemoveHint')}</p>
+                      <div className="team-form-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={busy}
+                          onClick={() => { setRemoveConfirmId(null); void removeMember(s) }}
+                        >
+                          {t('team.memberRemoveConfirmAction')}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={busy}
+                          onClick={() => setRemoveConfirmId(null)}
+                        >
+                          {t('team.cancel')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </li>
               )
             })}
@@ -593,8 +1233,9 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
         )}
       </SideCard>
 
-      <SideCard title={t('team.tasks')} aside={snapshot ? String(snapshot.tasks.length) : undefined} count>
+      <SideCard title={t('team.tasks')} aside={snapshot ? String(taskList.length) : undefined} count>
         {taskError && <p className="side-card-empty team-error" role="alert">{taskError}</p>}
+        {snapshot && !canWrite && <p className="side-card-empty">{t('team.readonlyNotice')}</p>}
         {canWrite && (
           <div className="team-form team-task-create">
             {!newTaskOpen ? (
@@ -612,20 +1253,43 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                 <TaskDraftFields
                   t={t}
                   draft={newTask}
+                  disabled={taskBusy !== null}
                   onChange={setNewTask}
                   depCandidates={taskList}
+                  writeScopesLabel={writeScopesLabel}
                   ownerField={(
-                    <label className="team-field">
-                      <span>{t('team.taskOwner')}</span>
-                      <select
-                        className="select"
-                        value={newTaskOwner}
-                        onChange={(e) => setNewTaskOwner(e.target.value)}
-                      >
-                        <option value="">{t('team.taskUnassigned')}</option>
-                        {ownerNames.map((name) => <option key={name} value={name}>{name}</option>)}
-                      </select>
-                    </label>
+                    <>
+                      <label className="team-field">
+                        <span>{t('team.taskOwner')}</span>
+                        <select
+                          className="select"
+                          value={newTaskOwner}
+                          disabled={taskBusy !== null}
+                          onChange={(e) => setNewTaskOwner(e.target.value)}
+                        >
+                          <option value="">{t('team.taskUnassigned')}</option>
+                          {ownerNames.map((name) => <option key={name} value={name}>{name}</option>)}
+                        </select>
+                      </label>
+                      {newTaskOwner !== '' && newTaskOwner !== TEAM_LEAD_NAME && (
+                        newTaskUnavailable !== null ? (
+                          <label className="team-check-row">
+                            <input type="checkbox" disabled />
+                            <span>{unavailableText(newTaskOwner, newTaskUnavailable)}</span>
+                          </label>
+                        ) : (
+                          <label className="team-check-row">
+                            <input
+                              type="checkbox"
+                              checked={newTaskNotify}
+                              disabled={taskBusy !== null}
+                              onChange={(e) => setNewTaskNotify(e.target.checked)}
+                            />
+                            <span>{t('team.notifyOwner', { owner: newTaskOwner })}</span>
+                          </label>
+                        )
+                      )}
+                    </>
                   )}
                 />
                 <div className="team-form-actions">
@@ -635,7 +1299,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                     disabled={taskBusy !== null || newTask.subject.trim() === ''}
                     onClick={() => void createTask()}
                   >
-                    {t('team.createTask')}
+                    {newTaskNotifyActive ? t('team.createAndNotify') : t('team.createTask')}
                   </button>
                   <button
                     type="button"
@@ -645,6 +1309,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                       setNewTaskOpen(false)
                       setNewTask(EMPTY_TASK_DRAFT())
                       setNewTaskOwner('')
+                      setNewTaskNotify(true)
                     }}
                   >
                     {t('team.cancel')}
@@ -654,142 +1319,45 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
             )}
           </div>
         )}
-        {!snapshot || snapshot.tasks.length === 0 ? (
-          <p className="side-card-empty">{t('team.noTasks')}</p>
-        ) : (
-          <ul className="side-list">
-            {snapshot.tasks.map((task) => {
-              const editing = editingTaskId === task.id
-              const depCandidates = snapshot.tasks.filter((other) => other.id !== task.id)
-              const busy = taskBusy === task.id
-              return (
-                <li key={task.id} className="side-list-row team-task-row team-task-item">
-                  <div
-                    className="team-task-main"
-                    title={task.description ? `${task.subject}\n${task.description}` : task.subject}
-                  >
-                    <span className="side-list-text">{task.subject}</span>
-                    <span className="side-list-num">
-                      {task.id} · {taskStatusLabel(t, task.status)}
-                      {task.owner ? ` · ${t('team.ownerLabel', { owner: task.owner })}` : ''}
-                      {task.blockedBy.length > 0
-                        ? ` · ${t.plural('team.blockedBy', task.blockedBy.length, { count: task.blockedBy.length })}`
-                        : ''}
-                    </span>
-                  </div>
-                  {canWrite && (
-                    <div className="team-task-actions">
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={busy}
-                        onClick={() => toggleTaskEditor(task)}
-                      >
-                        {editing ? t('team.cancel') : t('team.taskEdit')}
-                      </button>
-                    </div>
-                  )}
-                  {canWrite && editing && editDraft && (
-                    <div className="team-form">
-                      <TaskDraftFields
-                        t={t}
-                        draft={editDraft}
-                        onChange={(update) => setEditDraft((prev) => (prev ? update(prev) : prev))}
-                        depCandidates={depCandidates}
-                        ownerField={(
-                          <label className="team-field">
-                            <span>{t('team.taskOwner')}</span>
-                            <select
-                              className="select"
-                              value={task.owner ?? ''}
-                              disabled={busy}
-                              onChange={(e) => reassignTask(task, e.target.value)}
-                            >
-                              <option value="">{t('team.taskUnassigned')}</option>
-                              {ownerNames.map((name) => <option key={name} value={name}>{name}</option>)}
-                            </select>
-                          </label>
-                        )}
-                      />
-                      <div className="team-form-actions">
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-primary"
-                          disabled={busy || editDraft.subject.trim() === ''}
-                          onClick={() => void saveTaskEdit(task)}
-                        >
-                          {t('team.save')}
-                        </button>
-                        {task.status === 'pending' && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={busy}
-                            onClick={() => void runTaskAction(task, { action: 'claim' })}
-                          >
-                            {t('team.taskClaim')}
-                          </button>
-                        )}
-                        {task.status === 'in_progress' && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={busy}
-                            onClick={() => void runTaskAction(task, { action: 'release' })}
-                          >
-                            {t('team.taskRelease')}
-                          </button>
-                        )}
-                        {(task.status === 'pending' || task.status === 'in_progress') && (
-                          <>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              disabled={busy}
-                              onClick={() => void runTaskAction(task, { action: 'complete' })}
-                            >
-                              {t('team.taskComplete')}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              disabled={busy}
-                              onClick={() => void runTaskAction(task, { action: 'cancel' })}
-                            >
-                              {t('team.taskCancelAction')}
-                            </button>
-                          </>
-                        )}
-                        {(task.status === 'completed' || task.status === 'cancelled') && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={busy}
-                            onClick={() => void runTaskAction(task, { action: 'reopen' })}
-                          >
-                            {t('team.taskReopen')}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={busy}
-                          onClick={() => handleDeleteTask(task)}
-                        >
-                          {deleteConfirmId === task.id ? t('team.taskDeleteConfirm') : t('team.taskDelete')}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
+        {snapshot && taskList.length > 0 && (
+          <div className="team-task-filters">
+            {statusFilterDefs.map((filterDef) => (
+              <button
+                key={filterDef.value}
+                type="button"
+                className={`team-filter-chip${activeFilter === filterDef.value ? ' on' : ''}`}
+                aria-pressed={activeFilter === filterDef.value}
+                onClick={() => setTaskFilter(filterDef.value)}
+              >
+                <span>{filterDef.label}</span>
+                <span className="team-filter-count">{filterDef.count}</span>
+              </button>
+            ))}
+            <select
+              className="select team-owner-filter"
+              aria-label={t('team.filterOwner')}
+              value={ownerFilter}
+              onChange={(e) => setOwnerFilter(e.target.value)}
+            >
+              <option value="all">{t('team.filterAllOwners')}</option>
+              <option value="none">{t('team.taskUnassigned')}</option>
+              {ownerNames.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </div>
         )}
+        {renderTaskBoard()}
       </SideCard>
 
       <SideCard title={t('team.messages')} aside={snapshot ? String(messages.length) : undefined} count>
         {messageError && <p className="side-card-empty team-error" role="alert">{messageError}</p>}
+        {snapshot && !canWrite && <p className="side-card-empty">{t('team.readonlyNotice')}</p>}
+        {attention.unread > 0 && (
+          <div className="team-messages-actions">
+            <button type="button" className="btn btn-sm" onClick={markAllRead}>
+              {t('team.markAllRead')}
+            </button>
+          </div>
+        )}
         {shownMessages.length === 0 ? (
           <p className="side-card-empty">{t('team.noMessages')}</p>
         ) : (
@@ -819,16 +1387,16 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
             </ul>
           </>
         )}
-        {canWrite && (
+        {canWrite && messageTargets.length > 0 && (
           <div className="team-form team-message-form">
             <div className="team-form-row">
               <select
                 className="select"
                 aria-label={t('team.messageTarget')}
-                value={messageTarget}
+                value={effectiveMessageTarget}
                 onChange={(e) => setMessageTarget(e.target.value)}
               >
-                {ownerNames.map((name) => <option key={name} value={name}>{name}</option>)}
+                {messageTargets.map((name) => <option key={name} value={name}>{name}</option>)}
               </select>
               <input
                 className="input"
@@ -854,6 +1422,22 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
           </div>
         )}
       </SideCard>
+
+      {memberMenu && memberMenuSession && (
+        <ContextMenu
+          x={memberMenu.x}
+          y={memberMenu.y}
+          placement="below"
+          align="end"
+          items={buildMemberMenuItems(memberMenuSession)}
+          onClose={() => {
+            setMemberMenu(null)
+          }}
+          triggerRef={menuTriggerRef}
+          autoFocus
+          nonPrimary="close"
+        />
+      )}
     </div>
   )
 }

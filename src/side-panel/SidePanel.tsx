@@ -34,6 +34,7 @@ import type { LocalizedText } from '../../shared/app-plugins/localized-text'
 import { useExitPresence } from '../hooks/useExitPresence'
 import { ADD_MENU_GROUPS, FIXED_PAGES, PAGE_LABELS, REOPEN_TAB_COMBO, pageIcon } from './pages'
 import { RunningBadge } from './RunningBadge'
+import { TeamAttentionBadge } from './TeamAttentionBadge'
 import { useRunningCount } from './useRunningCount'
 import { formatCombo } from '../utils/format-combo'
 
@@ -494,6 +495,9 @@ function SidePanelTabs({
                 {glyph}
                 {!pinned && <span className="side-tab-text">{label}</span>}
                 {tabPage === 'tasks' && <RunningBadge sessionId={session.id} className="side-tab-badge" />}
+                {tabPage === 'team' && (
+                  <TeamAttentionBadge rootId={session.team?.rootId ?? session.id} className="side-tab-badge" />
+                )}
               </button>
               {!pinned && (
                 <button

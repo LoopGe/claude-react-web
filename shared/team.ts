@@ -272,6 +272,13 @@ export type TeamErrorCode =
   | 'TEAM_ISOLATION_FAILED'
   | 'TEAM_SETTINGS_INVALID'
 
+/** Model-facing text used when assigning a task to a teammate (the native
+ *  team tools). The Team page composes an equivalent localized message from
+ *  the same task id/subject fields. */
+export function formatTaskAssignmentText(task: Pick<TeamTask, 'id' | 'subject'>): string {
+  return `Task "${task.subject}" (${task.id}) has been assigned to you. Claim it and start working.`
+}
+
 /** Model-visible sender prefixes. Kept here so TeamService (record/delivery)
  *  and the native Team tool/policy layer render identical text. */
 export function formatTeamMessageText(from: string, text: string): string {

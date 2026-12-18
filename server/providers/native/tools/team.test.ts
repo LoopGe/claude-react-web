@@ -115,6 +115,71 @@ describe('createTeamTools', () => {
     expect(JSON.parse(updated.text).task).toMatchObject({ id: 'task-1', revision: 2 })
   })
 
+  it('team_task_create notifies a teammate owner by default and skips on notify:false or lead', async () => {
+    const port = fakePort({
+      createTask: vi.fn(async (_sessionId, input) => task({
+        id: 'task-3', subject: 'Ship it', owner: typeof input.owner === 'string' && input.owner !== '' ? input.owner : undefined,
+      })),
+    })
+    const out = await toolOf(port, 'team_task_create').run({ subject: 'Ship it', owner: 'worker' }, CTX)
+    expect(port.sendMessage).toHaveBeenCalledTimes(1)
+    expect(port.sendMessage).toHaveBeenCalledWith('lead-1', {
+      to: 'worker',
+      text: 'Task "Ship it" (task-3) has been assigned to you. Claim it and start working.',
+    })
+    expect(out.isError).toBeUndefined()
+    expect(JSON.parse(out.text)).toMatchObject({ task: { id: 'task-3' }, message: { from: 'lead', to: 'worker' } })
+
+    vi.mocked(port.sendMessage).mockClear()
+    await toolOf(port, 'team_task_create').run({ subject: 'Quiet', owner: 'worker', notify: false }, CTX)
+    expect(port.sendMessage).not.toHaveBeenCalled()
+    await toolOf(port, 'team_task_create').run({ subject: 'Self', owner: 'lead' }, CTX)
+    expect(port.sendMessage).not.toHaveBeenCalled()
+    await toolOf(port, 'team_task_create').run({ subject: 'Unowned' }, CTX)
+    expect(port.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('team_task_create keeps the created task when the assignment notice fails to deliver', async () => {
+    const port = fakePort({
+      createTask: vi.fn(async () => task({ id: 'task-4', subject: 'Audit', owner: 'worker' })),
+      sendMessage: vi.fn(async () => {
+        throw new TeamToolError('TEAM_TARGET_UNAVAILABLE', 'teammate "worker" is unavailable: asleep')
+      }),
+    })
+    const out = await toolOf(port, 'team_task_create').run({ subject: 'Audit', owner: 'worker' }, CTX)
+    expect(out.isError).toBeUndefined()
+    expect(JSON.parse(out.text)).toEqual({
+      task: expect.objectContaining({ id: 'task-4', owner: 'worker' }),
+      notificationError: { code: 'TEAM_TARGET_UNAVAILABLE', message: 'teammate "worker" is unavailable: asleep' },
+    })
+  })
+
+  it('team_task_update notifies only on reassign to a teammate', async () => {
+    const port = fakePort({
+      updateTask: vi.fn(async (_sessionId, input) => task({
+        id: 'task-1', subject: 'Audit', owner: input.owner ?? undefined, revision: 2,
+      })),
+    })
+    const out = await toolOf(port, 'team_task_update').run({
+      taskId: 'task-1', action: 'reassign', owner: 'worker',
+    }, CTX)
+    expect(port.sendMessage).toHaveBeenCalledWith('lead-1', {
+      to: 'worker',
+      text: 'Task "Audit" (task-1) has been assigned to you. Claim it and start working.',
+    })
+    expect(JSON.parse(out.text)).toMatchObject({ task: { id: 'task-1' }, message: { to: 'worker' } })
+
+    vi.mocked(port.sendMessage).mockClear()
+    await toolOf(port, 'team_task_update').run({
+      taskId: 'task-1', action: 'reassign', owner: 'worker', notify: false,
+    }, CTX)
+    expect(port.sendMessage).not.toHaveBeenCalled()
+    await toolOf(port, 'team_task_update').run({ taskId: 'task-1', action: 'reassign', owner: null }, CTX)
+    expect(port.sendMessage).not.toHaveBeenCalled()
+    await toolOf(port, 'team_task_update').run({ taskId: 'task-1', action: 'complete', notify: true }, CTX)
+    expect(port.sendMessage).not.toHaveBeenCalled()
+  })
+
   it('maps TeamToolError to compact JSON with a stable code and isError', async () => {
     const port = fakePort({
       updateTask: vi.fn(async () => {
@@ -136,6 +201,10 @@ describe('createTeamTools', () => {
     await expect(toolOf(port, 'team_task_update').run({ taskId: 'task-1', action: 'explode' }, CTX))
       .rejects.toBeInstanceOf(ToolInputError)
     await expect(toolOf(port, 'team_task_create').run({ subject: 'x', blockedBy: 'task-1' }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(toolOf(port, 'team_task_create').run({ subject: 'x', notify: 'yes' }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(toolOf(port, 'team_task_update').run({ taskId: 'task-1', action: 'reassign', notify: 1 }, CTX))
       .rejects.toBeInstanceOf(ToolInputError)
   })
 })
@@ -167,7 +236,9 @@ describe('renderTeamPolicy', () => {
     for (const ctx of [lead, member]) {
       const text = renderTeamPolicy(ctx)
       expect(text).toContain('advisory coordination hints')
-      expect(text).toContain('Task changes do not wake anyone')
+      expect(text).toContain('Assigning a task to a teammate')
+      expect(text).toContain('notify:false')
+      expect(text).toContain('Other task changes (edits, status, dependencies) do not wake anyone')
       expect(text).toContain('Nested `Agent`/`Task` runs have no Team tools')
       expect(text).toContain('team_send_message')
       expect(text).toContain('team_task_update')

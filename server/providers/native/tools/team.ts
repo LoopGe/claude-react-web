@@ -8,11 +8,14 @@
 // Team mode toggle lands on the next turn without a respawn.
 
 import {
+  formatTaskAssignmentText,
   TEAM_LEAD_NAME,
   TEAM_TASK_STATUSES,
   TEAM_TASK_UPDATE_ACTIONS,
   type TeamErrorCode,
   type TeamMemberSpawnInput,
+  type TeamMessage,
+  type TeamTask,
   type TeamTaskCreateInput,
   type TeamTaskStatus,
   type TeamTaskUpdateAction,
@@ -34,10 +37,10 @@ export const TEAM_TOOL_NAMES: ReadonlySet<string> = new Set([
 export const TEAM_SPAWN_GUIDANCE = 'Spawn a named standalone teammate session that works asynchronously and can be messaged later.'
 export const TEAM_LIST_AGENTS_GUIDANCE = 'List the team lead and teammates with their roles, session ids and live status.'
 export const TEAM_SEND_MESSAGE_GUIDANCE = 'Send a team message to the lead or a teammate; a busy target queues it unless steer is requested.'
-export const TEAM_TASK_CREATE_GUIDANCE = 'Create a shared team task with an owner, dependencies and write scopes.'
+export const TEAM_TASK_CREATE_GUIDANCE = 'Create a shared team task with an owner, dependencies and write scopes. Assigning a teammate notifies and wakes them by default (pass notify:false to skip).'
 export const TEAM_TASK_LIST_GUIDANCE = 'List active shared team tasks, optionally filtered by status or owner.'
 export const TEAM_TASK_GET_GUIDANCE = 'Read one shared team task by id.'
-export const TEAM_TASK_UPDATE_GUIDANCE = 'Update a shared team task (claim, release, edit, set dependencies, complete, cancel, reopen, reassign, delete).'
+export const TEAM_TASK_UPDATE_GUIDANCE = 'Update a shared team task (claim, release, edit, set dependencies, complete, cancel, reopen, reassign, delete). Reassigning to a teammate notifies and wakes them by default (pass notify:false to skip).'
 
 function asString(value: unknown, field: string): string {
   if (typeof value !== 'string') throw new ToolInputError(`${field} must be a string`)
@@ -47,6 +50,12 @@ function asString(value: unknown, field: string): string {
 function asOptionalString(value: unknown, field: string): string | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'string') throw new ToolInputError(`${field} must be a string`)
+  return value
+}
+
+function asOptionalBoolean(value: unknown, field: string): boolean | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'boolean') throw new ToolInputError(`${field} must be a boolean`)
   return value
 }
 
@@ -60,6 +69,23 @@ function asStringArray(value: unknown, field: string): string[] | undefined {
 
 function teamErrorOutcome(code: TeamErrorCode, message: string): ToolOutcome {
   return { text: JSON.stringify({ error: { code, message } }), isError: true }
+}
+
+async function notifyAssignee(
+  sessionId: string,
+  port: TeamToolPort,
+  task: TeamTask,
+  owner: string,
+): Promise<{ task: TeamTask; message?: TeamMessage; notificationError?: { code: TeamErrorCode; message: string } }> {
+  try {
+    const message = await port.sendMessage(sessionId, { to: owner, text: formatTaskAssignmentText(task) })
+    return { task, message }
+  } catch (err) {
+    if (err instanceof TeamToolError) {
+      return { task, notificationError: { code: err.code, message: err.message } }
+    }
+    throw err
+  }
 }
 
 async function invoke(fn: () => Promise<unknown>): Promise<ToolOutcome> {
@@ -169,7 +195,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
   const teamTaskCreate: ToolDef<Record<string, unknown>> = {
     name: 'team_task_create',
     description:
-      'Create a task on the shared team task board. The task gets a task-N id, starts pending, and carries an owner, dependencies (blockedBy), writeScopes and a CAS revision. Creating or updating tasks never wakes a teammate; send a message if someone must act.',
+      'Create a task on the shared team task board. The task gets a task-N id, starts pending, and carries an owner, dependencies (blockedBy), writeScopes and a CAS revision. When owner is a teammate, a team message is sent to them by default so they wake and act (pass notify:false to skip); other task changes do not wake anyone.',
     guidance: TEAM_TASK_CREATE_GUIDANCE,
     promptOrder: TEAM_PROMPT_ORDER,
     schema: {
@@ -178,6 +204,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
         subject: { type: 'string', description: 'Short imperative task title (max 200 chars).' },
         description: { type: 'string', description: 'Detailed task instructions (max 16384 chars).' },
         owner: { type: 'string', description: 'Optional owner name: "lead" or a teammate name.' },
+        notify: { type: 'boolean', description: 'When owner is a teammate: send them a team message that wakes them (default true). Ignored without a teammate owner.' },
         blockedBy: {
           type: 'array',
           items: { type: 'string' },
@@ -196,6 +223,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
       const subject = asString(input.subject, 'subject')
       const description = asOptionalString(input.description, 'description')
       const owner = asOptionalString(input.owner, 'owner')
+      const notify = asOptionalBoolean(input.notify, 'notify')
       const blockedBy = asStringArray(input.blockedBy, 'blockedBy')
       const writeScopes = asStringArray(input.writeScopes, 'writeScopes')
       const request: TeamTaskCreateInput = {
@@ -207,7 +235,8 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
       }
       return invoke(async () => {
         const task = await port.createTask(sessionId, request)
-        return { task }
+        if (notify === false || task.owner === undefined || task.owner === TEAM_LEAD_NAME) return { task }
+        return notifyAssignee(sessionId, port, task, task.owner)
       })
     },
   }
@@ -270,7 +299,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
   const teamTaskUpdate: ToolDef<Record<string, unknown>> = {
     name: 'team_task_update',
     description:
-      'Update a task on the shared team task board. Actions: claim (take ownership, status -> in_progress; refused while dependencies are incomplete), release (clear owner, status -> pending), edit (subject/description/writeScopes; owner or lead), set_dependencies (replace blockedBy; acyclic; owner or lead), complete (blocked until dependencies complete; owner or lead), cancel (status -> cancelled; owner or lead), reopen (completed/cancelled -> pending; owner or lead), reassign (set owner, or owner:null to clear; lead only), delete (tombstone; refused while other tasks depend on it; owner or lead). Pass expectedRevision to enable compare-and-set; a stale revision returns TEAM_TASK_STALE_REVISION.',
+      'Update a task on the shared team task board. Actions: claim (take ownership, status -> in_progress; refused while dependencies are incomplete), release (clear owner, status -> pending), edit (subject/description/writeScopes; owner or lead), set_dependencies (replace blockedBy; acyclic; owner or lead), complete (blocked until dependencies complete; owner or lead), cancel (status -> cancelled; owner or lead), reopen (completed/cancelled -> pending; owner or lead), reassign (set owner, or owner:null to clear; lead only; assigning a teammate sends them a team message and wakes them by default unless notify:false), delete (tombstone; refused while other tasks depend on it; owner or lead). Pass expectedRevision to enable compare-and-set; a stale revision returns TEAM_TASK_STALE_REVISION.',
     guidance: TEAM_TASK_UPDATE_GUIDANCE,
     promptOrder: TEAM_PROMPT_ORDER,
     schema: {
@@ -298,6 +327,10 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
           anyOf: [{ type: 'string' }, { type: 'null' }],
           description: 'reassign: new owner name, or null to clear.',
         },
+        notify: {
+          type: 'boolean',
+          description: 'reassign only: when the new owner is a teammate, send them a team message that wakes them (default true).',
+        },
       },
       required: ['taskId', 'action'],
       additionalProperties: false,
@@ -318,6 +351,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
       let owner: string | null | undefined
       if (input.owner === null) owner = null
       else if (input.owner !== undefined) owner = asString(input.owner, 'owner')
+      const notify = asOptionalBoolean(input.notify, 'notify')
       const request: TeamTaskUpdateInput = {
         taskId,
         action,
@@ -330,7 +364,8 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
       }
       return invoke(async () => {
         const task = await port.updateTask(sessionId, request)
-        return { task }
+        if (action !== 'reassign' || notify === false || task.owner === undefined || task.owner === TEAM_LEAD_NAME) return { task }
+        return notifyAssignee(sessionId, port, task, task.owner)
       })
     },
   }
@@ -396,7 +431,7 @@ export function renderTeamPolicy(ctx: TeamToolContext): string {
     ...roleRules,
     '- Shared task board: use `team_task_create`, `team_task_list`, `team_task_get`, and `team_task_update`. Claim before working; respect `blockedBy` dependencies; pass `expectedRevision` on updates to avoid overwriting concurrent changes; only the lead can reassign owners; tasks marked `deleted` are tombstones. `writeScopes` are relative glob patterns (`*` one segment, `**` any segments, `?` one character); invalid/absolute/`..` patterns are rejected.',
     `- \`team_list_agents\` shows each teammate's live status (idle, working, dormant, terminated, pending permissions) and any worktree branch. \`team_send_message\` delivers a user message to "lead" or a teammate: busy targets queue it unless \`steer\` is requested, idle targets start a turn, and the lead receives a completion notice when a teammate's turn settles — do not poll.`,
-    '- Task changes do not wake anyone; send an explicit `team_send_message` when a teammate needs to act.',
+    '- Assigning a task to a teammate (`team_task_create` with a teammate owner, or `team_task_update` action `reassign`) sends them a team message and wakes them by default; pass `notify:false` to skip that. Other task changes (edits, status, dependencies) do not wake anyone — send an explicit `team_send_message` when a teammate needs to act.',
     '- Approvals: a teammate\'s tool-permission, question and plan-review requests are answered by the user from the Team page. You cannot approve or deny them. When a teammate starts waiting for approval, the lead receives a Team notice — do not poll, approve, or retry on its behalf.',
     '- Nested `Agent`/`Task` runs have no Team tools and no Team policy. Do not try to delegate `team_*` operations to a nested subagent.',
   ].join('\n')

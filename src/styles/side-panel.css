@@ -811,6 +811,176 @@ body.resizing-col .side-panel {
   color: var(--danger-text);
 }
 
+.team-member-item {
+  min-width: 0;
+}
+
+.team-member-row {
+  padding: 0;
+  gap: var(--space-1);
+}
+
+.team-member-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-1) var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--fs-base);
+  text-align: left;
+  cursor: pointer;
+}
+
+.team-member-open:disabled {
+  cursor: default;
+  color: var(--fg-muted);
+}
+
+.team-member-menu-btn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.team-member-menu-btn:hover {
+  background: var(--bg-elev-2);
+  color: var(--fg);
+}
+
+.team-member-menu-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.team-member-rename {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.team-member-rename .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.team-member-error {
+  margin-top: var(--space-1);
+}
+
+.team-member-remove-confirm {
+  margin: var(--space-1) var(--space-1) var(--space-1-5);
+  padding: var(--space-1-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+}
+
+.team-member-remove-confirm .side-card-empty + .side-card-empty {
+  margin-top: var(--space-1);
+}
+
+.team-task-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-1-5) 0;
+}
+
+.team-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 1px var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.team-filter-chip:hover {
+  color: var(--fg);
+}
+
+.team-filter-chip.on {
+  color: var(--fg);
+  font-weight: var(--fw-semibold);
+}
+
+.team-filter-count {
+  font-size: var(--fs-2xs);
+  color: var(--fg-muted);
+  font-weight: var(--fw-regular);
+}
+
+.team-filter-chip.on .team-filter-count {
+  color: inherit;
+}
+
+.team-owner-filter {
+  margin-left: auto;
+  max-width: 118px;
+  font-size: var(--fs-xs);
+}
+
+.team-done-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-1-5);
+  padding: var(--space-1) var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.team-done-toggle:hover {
+  background: var(--bg-elev-2);
+  color: var(--fg);
+}
+
+.team-done-chev {
+  display: inline-block;
+  font-size: var(--fs-2xs);
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.team-done-chev.open {
+  transform: rotate(90deg);
+}
+
+.team-messages-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--space-1);
+}
+
+.team-attention-badge {
+  font-variant-numeric: tabular-nums;
+}
+
 /* Session card: a compact two-column stat grid. Labels stay quiet; values
    use the app's mono/tabular treatment so numbers line up between cells. */
 .side-stats {

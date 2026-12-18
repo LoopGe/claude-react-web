@@ -15,6 +15,10 @@ export const PANEL_MIN_RATIO_KEY = 'claude-react-web:panel-min-ratio'
  *  Persisted so a reload doesn't mark every previously-answered session
  *  as unread. Pruned when sessions disappear from the server. */
 export const LAST_SEEN_TURN_KEY = 'claude-react-web:last-seen-turn'
+/** Per-team last-read message seq watermarks, used for the team attention
+ *  badge + unread chips. Browser-local like LAST_SEEN_TURN_KEY; keyed by the
+ *  lead session id. Pruned when a team root disappears. */
+export const TEAM_LAST_READ_SEQ_KEY = 'claude-react-web:team-last-read-seq'
 
 /** sessionStorage key prefix for per-session composer drafts, keyed by
  *  session id (`DRAFT_KEY_PREFIX + sessionId`). Shared by the composer

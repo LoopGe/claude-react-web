@@ -486,6 +486,53 @@ describe('SessionManager Agent Team lifecycle', () => {
     expect(await disabled.json()).toMatchObject({ code: 'TEAM_DISABLED' })
   })
 
+  it('renames a teammate through the team member route and migrates task owners', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    await sm.teamCreateTask(lead.id, { subject: 'owned', owner: 'worker' })
+
+    const res = await app.request(`/sessions/${lead.id}/team/members/${memberId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'renamed' }),
+    })
+    expect(res.status).toBe(200)
+    const body = await res.json() as {
+      session: { id: string; title?: string; team?: { role: string; name: string } }
+      team: { tasks: Array<{ owner?: string }> }
+    }
+    expect(body.session.team).toMatchObject({ role: 'member', name: 'renamed' })
+    expect(body.session.title).toBe('renamed')
+    expect(body.team.tasks[0]?.owner).toBe('renamed')
+    expect(sm.get(memberId).team?.name).toBe('renamed')
+    expect(store.get(memberId)?.teamName).toBe('renamed')
+
+    // `:id` may be any team member; it resolves to the lead root.
+    const again = await app.request(`/sessions/${memberId}/team/members/${memberId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'renamed-2' }),
+    })
+    expect(again.status).toBe(200)
+    expect(sm.get(memberId).team?.name).toBe('renamed-2')
+
+    const bad = await app.request(`/sessions/${lead.id}/team/members/${memberId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: '' }),
+    })
+    expect(bad.status).toBe(400)
+    const invalid = await app.request(`/sessions/${lead.id}/team/members/${memberId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Bad Name' }),
+    })
+    expect(invalid.status).toBe(400)
+    expect(await invalid.json()).toMatchObject({ code: 'TEAM_NAME_INVALID' })
+  })
+
   it('maps TeamError codes to HTTP statuses through the router', async () => {
     const app = routerApp(sm)
     const lead = await sm.create({ cwd: dir, model: 'test-model' })

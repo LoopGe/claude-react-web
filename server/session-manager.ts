@@ -1345,6 +1345,7 @@ export class SessionManager {
         isTeamEnabled: (rootId) => this.teamModeEnabled(rootId),
         createMember: ({ rootId, name, isolation }) => this.spawnTeamMemberSession(rootId, name, isolation),
         deleteMember: (sessionId) => this.delete(sessionId),
+        renameMember: ({ sessionId, name }) => this.renameTeamMemberSession(sessionId, name),
         deliverMessage: (input) => this.deliverTeamMessage(input),
       },
     })
@@ -9323,6 +9324,32 @@ export class SessionManager {
     return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name))
   }
 
+  /** Apply a teammate rename to the session binding/metadata (persisted and
+   *  broadcast). The session title follows the new name while it was empty or
+   *  still the old teammate name. */
+  private async renameTeamMemberSession(sessionId: string, name: string): Promise<void> {
+    return this.opLock.run(sessionId, () => {
+      const live = this.sessions.get(sessionId)
+      if (live) {
+        const oldName = live.teamName
+        live.teamName = name
+        if (!live.title || live.title === oldName) live.title = name
+        this.persist(live)
+        return
+      }
+      if (!this.store) throw new HttpError(404, `session ${sessionId} not found`)
+      const meta = this.store.get(sessionId)
+      if (!meta) throw new HttpError(404, `session ${sessionId} not found`)
+      const oldName = meta.teamName
+      const nextMeta = this.store.patch(sessionId, {
+        teamName: name,
+        ...(meta.title === undefined || meta.title === '' || meta.title === oldName ? { title: name } : {}),
+      })
+      if (!nextMeta) throw new HttpError(404, `session ${sessionId} not found`)
+      this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(nextMeta) })
+    })
+  }
+
   private async spawnTeamMemberSession(
     rootId: string,
     name: string,
@@ -9620,6 +9647,14 @@ export class SessionManager {
    *  writeScopes mode. Returns the fresh snapshot. */
   async setTeamWriteScopesModeAsUser(id: string, mode: unknown): Promise<TeamSnapshot> {
     return this.teamService.setWriteScopesMode(this.teamRootOfSession(id), mode)
+  }
+
+  /** Rename a teammate as the user (acting as the team lead). `:id` resolves
+   *  to the team root; returns the renamed member session + fresh snapshot. */
+  async renameTeamMemberAsUser(id: string, memberId: string, name: string): Promise<{ session: SessionInfo; team: TeamSnapshot }> {
+    const rootId = this.teamRootOfSession(id)
+    const renamed = await this.teamService.renameMember(rootId, memberId, name)
+    return { session: this.get(renamed.sessionId), team: await this.getTeamSnapshot(rootId) }
   }
 
   subscribeMessageStatus(id: string): {

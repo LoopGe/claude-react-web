@@ -33,6 +33,7 @@ import {
   useOsPrefersReducedMotion,
 } from './utils/reduced-motion'
 import { DndContext, pointerWithin, rectIntersection, useDroppable, type Collision, type CollisionDetection, type DragEndEvent, type DragMoveEvent, type DragOverEvent, type DragStartEvent, type UniqueIdentifier } from '@dnd-kit/core'
+import { TeamAttentionProvider } from './team/team-attention'
 import { useAppDndSensors } from './dnd/sensors'
 import type { ActiveDragInfo, DragPayload, PanelGhostSnapshot } from './dnd/payload'
 import { collisionDataOf, collisionPayloadOf, dndData, dndExtraOf, dndPayloadOf } from './dnd/payload'
@@ -5235,6 +5236,7 @@ export function App() {
 
   return (
     <ErrorBoundary>
+    <TeamAttentionProvider sessions={sessions} hydrated={sessionsLoaded}>
     <ImageViewerProvider>
     <DndContext
       sensors={dndSensors}
@@ -5972,6 +5974,7 @@ export function App() {
     </ActiveDragContext.Provider>
     </DndContext>
     </ImageViewerProvider>
+    </TeamAttentionProvider>
     </ErrorBoundary>
   )
 }

@@ -19,6 +19,7 @@ import { SessionHoverContent } from './SessionHoverContent'
 import { PermissionModeIcon, permissionModeLabel } from '../permission-mode-display'
 import { PinnedGlyph } from '../PinnedGlyph'
 import { IconUsers } from '../icons/ToolIcons'
+import { leadTeamRootId, useTeamAttention } from '../../team/team-attention'
 
 export interface SessionCardProps {
   session: SessionInfo
@@ -74,6 +75,7 @@ export const SessionCard = memo(function SessionCard({
 }: SessionCardProps) {
   const tStatus = useT('status')
   const t = useT('nav')
+  const tChat = useT('chat')
   const renameInputRef = useRef<HTMLInputElement>(null)
   const rowRef = useRef<HTMLDivElement>(null)
 
@@ -121,6 +123,39 @@ export const SessionCard = memo(function SessionCard({
     : statusText
   const dotAria = hasUnread ? `${tStatus('session.unread')}, ${dotTitle}` : dotTitle
   const permissionMode = s.permissionMode ?? 'default'
+
+  // Team lead rows carry a compact status line below the title row when there
+  // is team attention to show (running / dormant members, pending approvals,
+  // unread team messages). Ordinary rows and zero-attention leads keep the
+  // single-line layout.
+  const teamRootId = leadTeamRootId(s)
+  const teamAttention = useTeamAttention(teamRootId)
+  const teamChips: Array<{ key: string; className: string; label: string }> = []
+  if (teamRootId) {
+    if (teamAttention.liveMembers.length > 0) {
+      teamChips.push({
+        key: 'live',
+        className: 'session-team-chip team-chip-live',
+        label: teamAttention.liveMembers.length === 1
+          ? tChat('team.attention.memberRunning', { name: teamAttention.liveMembers[0] })
+          : tChat('team.attention.membersRunning', { count: teamAttention.liveMembers.length }),
+      })
+    }
+    if (teamAttention.pendingApprovals > 0) {
+      teamChips.push({
+        key: 'approvals',
+        className: 'session-team-chip team-chip-approvals',
+        label: tChat.plural('team.attention.approvals', teamAttention.pendingApprovals, { count: teamAttention.pendingApprovals }),
+      })
+    }
+    if (teamAttention.unread > 0) {
+      teamChips.push({
+        key: 'unread',
+        className: 'session-team-chip team-chip-unread',
+        label: tChat.plural('team.attention.unread', teamAttention.unread, { count: teamAttention.unread }),
+      })
+    }
+  }
 
   return (
     <>
@@ -230,6 +265,13 @@ export const SessionCard = memo(function SessionCard({
               aria-label={dotAria}
             />
           )}
+        </div>
+      )}
+      {!isRenaming && teamChips.length > 0 && (
+        <div className="session-item-team-status">
+          {teamChips.map((chip) => (
+            <span key={chip.key} className={chip.className}>{chip.label}</span>
+          ))}
         </div>
       )}
       </div>

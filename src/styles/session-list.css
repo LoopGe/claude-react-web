@@ -1263,6 +1263,47 @@
   margin-left: var(--space-1);
   color: var(--fg-muted);
 }
+
+/* Team lead status line: compact chips under the title row (running/dormant
+   members, pending approvals, unread team messages). Only rendered when the
+   team has attention to show; ordinary rows keep the single-line layout. */
+.session-item-team-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.session-team-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-1-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elev-2);
+  color: var(--fg-muted);
+  font-size: var(--fs-2xs);
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.team-chip-live {
+  color: var(--ok-text);
+  border-color: color-mix(in srgb, var(--ok) 35%, var(--border));
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+}
+
+.team-chip-approvals {
+  color: var(--warn-text);
+  border-color: color-mix(in srgb, var(--warn) 35%, var(--border));
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+
+.team-chip-unread {
+  color: var(--accent-text);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
 /* Rename commit: the new title wipes in from the left. SessionCard latches
    `.session-item-title-reveal` only when the title prop changes after mount,
    then clears it on animationend, so the mask never sits on resting text.

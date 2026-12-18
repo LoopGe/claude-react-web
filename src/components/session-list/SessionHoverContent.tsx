@@ -10,6 +10,7 @@ import { useT } from '../../i18n/useT'
 import { sessionHoverModel } from '../../utils/session-status'
 import { HoverValue } from '../HoverPopover'
 import { permissionModeLabel } from '../permission-mode-display'
+import { leadTeamRootId, useTeamAttention } from '../../team/team-attention'
 import type { SessionInfo } from '../../types'
 
 export function SessionHoverContent({
@@ -21,8 +22,12 @@ export function SessionHoverContent({
   statusText?: string
 }) {
   const tStatus = useT('status')
+  const tChat = useT('chat')
   const model = sessionHoverModel(session, tStatus, statusText)
   const pending = session.pendingPermissionCount ?? 0
+  const teamRootId = leadTeamRootId(session)
+  const teamAttention = useTeamAttention(teamRootId)
+  const showTeamLine = teamRootId !== null && teamAttention.memberCount > 0
   return (
     <div className="hover-pop-stack">
       <div className="hover-pop-status">{model.status}</div>
@@ -49,6 +54,16 @@ export function SessionHoverContent({
         <div>
           <HoverValue>{pending}</HoverValue>{' '}
           {tStatus.plural('session.hover.pendingRequestsSuffix', pending, { count: pending })}
+        </div>
+      )}
+      {showTeamLine && (
+        <div className="hover-pop-team">
+          {tChat('team.attention.hover', {
+            members: teamAttention.memberCount,
+            running: teamAttention.liveMembers.length,
+            approvals: teamAttention.pendingApprovals,
+            unread: teamAttention.unread,
+          })}
         </div>
       )}
     </div>

@@ -1635,6 +1635,19 @@ export function buildSessionRouter(
     return c.json({ task, team: await sm.getTeamSnapshot(id) })
   })
 
+  // Rename a teammate as the lead. `:id` may be the lead or any member
+  // (resolved to the root); the member id names the teammate to rename.
+  app.patch('/sessions/:id/team/members/:memberId', async (c) => {
+    const id = c.req.param('id')
+    const memberId = c.req.param('memberId')
+    const body = await safeJson<{ name?: unknown }>(c.req)
+    if (typeof body.name !== 'string' || body.name.trim() === '') {
+      return c.json({ error: 'name must be a non-empty string', code: 'TEAM_NAME_INVALID' }, 400)
+    }
+    const res = await sm.renameTeamMemberAsUser(id, memberId, body.name)
+    return c.json(res)
+  })
+
   app.post('/sessions/:id/team/messages', async (c) => {
     const id = c.req.param('id')
     const body = await safeJson<Record<string, unknown>>(c.req)

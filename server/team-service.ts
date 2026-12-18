@@ -113,6 +113,10 @@ export interface TeamHost {
   isTeamEnabled(rootId: string): boolean
   createMember(input: { rootId: string; name: string; isolation?: TeamIsolationMode }): Promise<{ sessionId: string }>
   deleteMember(sessionId: string): Promise<void>
+  /** Persist a teammate rename on the host session (teamName binding and the
+   *  session title while it still equals the old name), broadcasting the
+   *  session update. */
+  renameMember(input: { sessionId: string; name: string }): Promise<void>
   deliverMessage(input: TeamDeliveryRequest): Promise<TeamDeliveryResult>
 }
 
@@ -703,6 +707,72 @@ export class TeamService {
   }
 
   // ── messages / notices ───────────────────────────────────────────
+
+  /** Lead-only: rename a teammate. Validates the slug and uniqueness, rewrites
+   *  every non-deleted task owner old→new (so authorization and owner filters
+   *  stay consistent), asks the host to update the session binding/metadata,
+   *  and broadcasts a fresh snapshot when task owners changed. Historical
+   *  messages keep their original sender/target strings. */
+  async renameMember(callerId: string, memberId: string, rawName: string): Promise<{ sessionId: string; name: string }> {
+    const actor = this.requireEnabledActor(callerId)
+    this.requireLead(actor)
+    const name = rawName.trim()
+    if (!isValidTeamMemberName(name)) {
+      throw new TeamError(
+        'TEAM_NAME_INVALID',
+        'teammate name must match ^[a-z][a-z0-9-]{0,31}$ and cannot be "lead"',
+        400,
+      )
+    }
+    const id = memberId.trim()
+    const member = id ? this.host.sessionState(id) : undefined
+    if (!member || member.id === actor.rootId || member.teamRootId !== actor.rootId || !member.teamName) {
+      throw new TeamError('TEAM_MEMBER_NOT_FOUND', `teammate ${id || '(empty)'} not found in this team`, 404)
+    }
+    const oldName = member.teamName
+    if (oldName === name) return { sessionId: id, name }
+    await this.runExclusive(actor.rootId, async () => {
+      if (!this.host.isTeamEnabled(actor.rootId)) {
+        throw new TeamError('TEAM_DISABLED', 'team mode is not enabled', 409)
+      }
+      // Re-check the binding inside the exclusive section so a concurrent
+      // delete/rename cannot leave task owners pointing at a name nobody has.
+      const current = this.host.sessionState(id)
+      if (!current || current.id === actor.rootId || current.teamRootId !== actor.rootId || current.teamName !== oldName) {
+        throw new TeamError('TEAM_MEMBER_NOT_FOUND', `teammate ${id} not found in this team`, 404)
+      }
+      const members = this.host.listMembers(actor.rootId)
+      if (members.some((m) => m.id !== id && m.name === name)) {
+        throw new TeamError('TEAM_NAME_TAKEN', `teammate "${name}" already exists`, 409)
+      }
+      // Fail on a corrupt/busy store before touching the host session; the
+      // host rename is compensated if the owner rewrite still fails.
+      await this.readRecord(actor.rootId)
+      await this.host.renameMember({ sessionId: id, name })
+      let ownersChanged = false
+      try {
+        await this.mutateRecord(actor.rootId, (draft) => {
+          const now = Date.now()
+          for (const task of draft.tasks) {
+            if (task.deletedAt !== undefined || task.owner !== oldName) continue
+            task.owner = name
+            task.revision += 1
+            task.updatedAt = now
+            ownersChanged = true
+          }
+        })
+      } catch (err) {
+        try {
+          await this.host.renameMember({ sessionId: id, name: oldName })
+        } catch (rollbackErr) {
+          log.warn(`[team ${actor.rootId}] rollback of teammate rename "${name}" -> "${oldName}" failed: ${errorMessage(rollbackErr)}`)
+        }
+        throw err
+      }
+      if (ownersChanged) await this.broadcastSnapshot(actor.rootId)
+    })
+    return { sessionId: id, name }
+  }
 
   private async appendStoredMessage(rootId: string, input: StoredMessageInput): Promise<TeamMessage> {
     const record = await this.mutateRecord(rootId, (draft) => {

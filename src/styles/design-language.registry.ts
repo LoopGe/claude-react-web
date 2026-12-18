@@ -128,6 +128,7 @@ export const SELECTED_SURFACES = [
   'git-file-row.selected',
   'appearance-mode-btn.active',
   'sidebar-action-btn.active',
+  'team-filter-chip.on',
 ] as const
 
 /** Hover: the neutral control plate; the accent stays reserved for selection. */

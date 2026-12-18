@@ -1140,6 +1140,7 @@
   background: var(--v2-selected-fill);
   box-shadow: var(--v2-selected-ring);
 }
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .team-filter-chip.on,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-file-row.selected .git-file-row-line::before,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-option.selected,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-inline-option.selected,
