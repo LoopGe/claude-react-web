@@ -36,6 +36,7 @@ export const BUNDLED_PLUGIN_IDS = new Set([
   'feishu.claude-react-web',
   'dingtalk.claude-react-web',
   'tencent-meeting.claude-react-web',
+  'computer-use.claude-react-web',
 ])
 
 /** Marker file that identifies a directory as an App Plugin marketplace. */

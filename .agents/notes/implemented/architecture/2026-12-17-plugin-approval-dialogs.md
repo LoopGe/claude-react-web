@@ -69,7 +69,7 @@ adding a new pending kind or route:
   `string`.
 
 The first consumer is the Windows computer-use plugin's per-app consent flow
-(`local-plugins/computer-use`), which wraps this generic primitive.
+(`plugins/computer-use`), which wraps this generic primitive.
 
 ## Alternatives considered
 

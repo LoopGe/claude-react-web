@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Personal App Plugin: Windows computer use through a native helper.",
+  "description": "Bundled App Plugin: Windows computer use through a native helper.",
   "scripts": {
     "build": "node build.mjs",
     "build:native": "node native/build.mjs",

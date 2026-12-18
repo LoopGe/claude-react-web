@@ -1,9 +1,9 @@
-// local-plugins/computer-use/src/command-utils.ts
+// plugins/computer-use/src/command-utils.ts
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-// local-plugins/computer-use/src/client.ts
+// plugins/computer-use/src/client.ts
 var STYLE = `
 .cua-root { display:flex; flex-direction:column; gap:10px; height:100%; padding:10px; color:var(--fg); font-size:var(--fs-sm); overflow:auto; }
 .cua-header { display:flex; align-items:center; justify-content:space-between; gap:8px; }

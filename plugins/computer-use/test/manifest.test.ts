@@ -24,14 +24,14 @@ describe('computer-use manifest', () => {
       expect.arrayContaining(['process.execute', 'storage', 'ui.dialogs']),
     )
     expect(result.contributions?.settingsPages?.map((page) => page.id)).toEqual([
-      'dev.example.computer-use.permissions',
+      'computer-use.claude-react-web.permissions',
     ])
     expect(result.contributions?.commands?.map((command) => command.id)).toEqual(
       expect.arrayContaining([
-        'dev.example.computer-use.rpc',
-        'dev.example.computer-use.permissions',
-        'dev.example.computer-use.revoke-always',
-        'dev.example.computer-use.clear-denied',
+        'computer-use.claude-react-web.rpc',
+        'computer-use.claude-react-web.permissions',
+        'computer-use.claude-react-web.revoke-always',
+        'computer-use.claude-react-web.clear-denied',
       ]),
     )
     expect(manifest).toMatchObject({ version: '0.4.0' })

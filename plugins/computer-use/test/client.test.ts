@@ -92,7 +92,7 @@ describe('computer-use panel client', () => {
     let registeredPanelId = ''
     const calls: Array<{ sessionId: string; op: string; params?: unknown }> = []
     const host = {
-      pluginId: 'dev.example.computer-use',
+      pluginId: 'computer-use.claude-react-web',
       version: '0.3.0',
       signal: new AbortController().signal,
       effect: (execute: () => (() => void) | void) => {
@@ -127,7 +127,7 @@ describe('computer-use panel client', () => {
     const container = document.createElement('div')
     document.body.append(container)
     const context: PluginPanelContext = {
-      pluginId: 'dev.example.computer-use',
+      pluginId: 'computer-use.claude-react-web',
       panelId: 'computer-use',
       sessionId: 'sess-1',
       cwd: 'C:\\work',
@@ -153,7 +153,7 @@ describe('computer-use panel client', () => {
     let registeredPageId = ''
     const calls: Array<{ commandId: string; params?: unknown }> = []
     const host = {
-      pluginId: 'dev.example.computer-use',
+      pluginId: 'computer-use.claude-react-web',
       version: '0.3.0',
       signal: new AbortController().signal,
       effect: (execute: () => (() => void) | void) => execute() ?? (() => {}),
@@ -181,7 +181,7 @@ describe('computer-use panel client', () => {
     const container = document.createElement('div')
     document.body.append(container)
     const context: PluginPanelContext = {
-      pluginId: 'dev.example.computer-use',
+      pluginId: 'computer-use.claude-react-web',
       panelId: registeredPageId,
       sessionId: '',
       close: vi.fn(),

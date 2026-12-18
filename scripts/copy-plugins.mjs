@@ -12,7 +12,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const pluginsRoot = join(root, 'plugins')
 
 /** Copy the marketplace to `dest` (repo-root relative), dropping build-time
- *  noise. Test files are excluded, and node_modules / .vite / src/ are dropped
+ *  noise. Test files are excluded, and node_modules / .vite / src/ / test/ /
+ *  native/ are dropped
  *  — the plugins run from their pre-built dist/ + crw-plugin.json only. A
  *  plugin-local package.json is build-tooling metadata, not runtime, so it is
  *  excluded too (a plugins/ root package.json, if one ever appears, is kept).
@@ -28,7 +29,7 @@ export function copyPluginsMarketplace(dest) {
       if (/\.test\.(ts|js|tsx|jsx)$/.test(src)) return false
       const parts = relative(pluginsRoot, src).split(sep).filter(Boolean)
       if (parts.length >= 2 && parts[parts.length - 1] === 'package.json') return false
-      return !parts.some((part) => part === 'node_modules' || part === '.vite' || part === 'src')
+      return !parts.some((part) => part === 'node_modules' || part === '.vite' || part === 'src' || part === 'test' || part === 'native')
     },
   })
 }

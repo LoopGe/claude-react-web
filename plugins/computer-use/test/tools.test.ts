@@ -657,7 +657,7 @@ describe('Computer Use tools', () => {
     const result = await rpc(
       {
         invocationId: 'inv-1',
-        commandId: 'dev.example.computer-use.rpc',
+        commandId: 'computer-use.claude-react-web.rpc',
         invokedAt: 1,
         source: 'session',
         sessionId: 'sess-1',
@@ -688,7 +688,7 @@ describe('Computer Use tools', () => {
       rpc(
         {
           invocationId: 'inv-3',
-          commandId: 'dev.example.computer-use.rpc',
+          commandId: 'computer-use.claude-react-web.rpc',
           invokedAt: 1,
           source: 'session',
           sessionId: 'sess-1',
@@ -717,7 +717,7 @@ describe('Computer Use tools', () => {
     const invoke = (op: string, params?: unknown) => rpc(
       {
         invocationId: 'inv',
-        commandId: 'dev.example.computer-use.rpc',
+        commandId: 'computer-use.claude-react-web.rpc',
         invokedAt: 1,
         source: 'session',
         sessionId: 'sess-1',

@@ -1,4 +1,4 @@
-// local-plugins/computer-use/src/service.ts
+// plugins/computer-use/src/service.ts
 import { existsSync as existsSync2 } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -21,10 +21,10 @@ function defineToolServer(provider) {
   return provider;
 }
 
-// local-plugins/computer-use/src/computer-use-service.ts
+// plugins/computer-use/src/computer-use-service.ts
 import { existsSync, statSync } from "node:fs";
 
-// local-plugins/computer-use/src/helper-client.ts
+// plugins/computer-use/src/helper-client.ts
 import { spawn } from "node:child_process";
 var PROTOCOL_VERSION = 1;
 var FRAME_HEADER_BYTES = 4;
@@ -680,7 +680,7 @@ var CuaHelperClient = class {
   }
 };
 
-// local-plugins/computer-use/src/app-identity.ts
+// plugins/computer-use/src/app-identity.ts
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { win32 } from "node:path";
@@ -856,7 +856,7 @@ function appIdentityFromPath(executablePath) {
   return executableAppIdentity(executablePath);
 }
 
-// local-plugins/computer-use/src/command-utils.ts
+// plugins/computer-use/src/command-utils.ts
 function paramsOf(context) {
   const value = context !== null && typeof context === "object" ? context.params : void 0;
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -887,7 +887,7 @@ function jsonCommand(fn) {
   };
 }
 
-// local-plugins/computer-use/src/app-permissions.ts
+// plugins/computer-use/src/app-permissions.ts
 var PERMISSIONS_STORAGE_KEY = "permissions.v1";
 var MAX_AUDIT_ENTRIES = 100;
 var SESSION_RETENTION_MS = 30 * 24 * 60 * 60 * 1e3;
@@ -1575,7 +1575,7 @@ function abortReason(reason) {
   return new CuaHelperError("APP_ACCESS_REVOKED", "Application access was revoked.");
 }
 
-// local-plugins/computer-use/src/computer-use-service.ts
+// plugins/computer-use/src/computer-use-service.ts
 var MAX_SESSIONS = 100;
 var MAX_ACTIVITY = 50;
 function clampOption(value, min, max, fallback) {
@@ -2246,7 +2246,7 @@ var ComputerUseService = class {
   }
 };
 
-// local-plugins/computer-use/src/admin.ts
+// plugins/computer-use/src/admin.ts
 function createComputerUseAdminCommands(service) {
   return {
     permissions: jsonCommand(async () => service.permissionState()),
@@ -2261,7 +2261,7 @@ function createComputerUseAdminCommands(service) {
   };
 }
 
-// local-plugins/computer-use/src/rpc.ts
+// plugins/computer-use/src/rpc.ts
 function createComputerUseRpc(service) {
   return async (context) => {
     const rpc = context;
@@ -2291,7 +2291,7 @@ function createComputerUseRpc(service) {
   };
 }
 
-// local-plugins/computer-use/src/tools.ts
+// plugins/computer-use/src/tools.ts
 var SUMMARY_MAX = 200;
 var APPROVAL_NOTE = "First use of an application requires the user's approval in a dialog; if a call fails with APP_ACCESS_DENIED, stop and do not bypass the decision.";
 function summarize(value) {
@@ -2667,9 +2667,9 @@ function buildComputerUseTools(z, defineTool, service) {
   ];
 }
 
-// local-plugins/computer-use/src/service.ts
-var PLUGIN_ID = "dev.example.computer-use";
-var TOOL_SERVER_ID = "example-computer-use";
+// plugins/computer-use/src/service.ts
+var PLUGIN_ID = "computer-use.claude-react-web";
+var TOOL_SERVER_ID = "computer-use";
 function helperExecutablePath() {
   return fileURLToPath(new URL("../dist/win-x64/CuaHelper.exe", import.meta.url));
 }

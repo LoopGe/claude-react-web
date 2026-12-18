@@ -6,8 +6,8 @@ import { createComputerUseAdminCommands } from './admin.js'
 import { createComputerUseRpc } from './rpc.js'
 import { buildComputerUseTools } from './tools.js'
 
-export const PLUGIN_ID = 'dev.example.computer-use'
-export const TOOL_SERVER_ID = 'example-computer-use'
+export const PLUGIN_ID = 'computer-use.claude-react-web'
+export const TOOL_SERVER_ID = 'computer-use'
 
 export function helperExecutablePath(): string {
   return fileURLToPath(new URL('../dist/win-x64/CuaHelper.exe', import.meta.url))

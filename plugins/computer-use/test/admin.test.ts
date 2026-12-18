@@ -6,7 +6,7 @@ import type { ComputerUseService } from '../src/computer-use-service.js'
 function context(command: string, params?: unknown): PluginCommandContext {
   return {
     invocationId: 'inv-1',
-    commandId: `dev.example.computer-use.${command}`,
+    commandId: `computer-use.claude-react-web.${command}`,
     invokedAt: 1,
     source: 'global',
     ...(params !== undefined ? { params } : {}),

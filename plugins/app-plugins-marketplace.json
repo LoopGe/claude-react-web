@@ -72,6 +72,12 @@
       "dir": "tencent-meeting",
       "description": "Connect the official Tencent Meeting CLI (tmeet) with its pinned guide and sign-in from the plugin page.",
       "version": "0.1.0"
+    },
+    {
+      "name": "computer-use",
+      "dir": "computer-use",
+      "description": "Observe and operate Windows desktop windows through a native helper with per-application approval and packaged-app identity matching.",
+      "version": "0.4.0"
     }
   ]
 }

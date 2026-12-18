@@ -1,11 +1,14 @@
 {
   "$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json",
   "manifestVersion": 2,
-  "id": "dev.example.computer-use",
-  "name": "Computer Use",
-  "description": "Observe and operate Windows desktop windows through a native helper with per-application approval and packaged-app identity matching.",
+  "id": "computer-use.claude-react-web",
+  "name": { "en": "Computer Use", "zh": "电脑操作" },
+  "description": {
+    "en": "Observe and operate Windows desktop windows through a native helper with per-application approval and packaged-app identity matching.",
+    "zh": "通过原生助手观察并操作 Windows 桌面窗口，按应用授权并支持打包应用身份匹配。"
+  },
   "version": "0.4.0",
-  "publisher": "personal",
+  "publisher": "claude-react-web",
   "license": "MIT",
   "engines": {
     "claudeReactWeb": "^0.8.0",
@@ -21,25 +24,25 @@
   "contributes": {
     "commands": [
       {
-        "id": "dev.example.computer-use.rpc",
+        "id": "computer-use.claude-react-web.rpc",
         "title": "Computer Use RPC",
         "showInPalette": false,
         "clientData": true
       },
       {
-        "id": "dev.example.computer-use.permissions",
+        "id": "computer-use.claude-react-web.permissions",
         "title": { "en": "Computer Use permissions", "zh": "电脑操作授权" },
         "category": "global",
         "showInPalette": false
       },
       {
-        "id": "dev.example.computer-use.revoke-always",
+        "id": "computer-use.claude-react-web.revoke-always",
         "title": { "en": "Revoke always-allow", "zh": "撤销始终允许" },
         "category": "global",
         "showInPalette": false
       },
       {
-        "id": "dev.example.computer-use.clear-denied",
+        "id": "computer-use.claude-react-web.clear-denied",
         "title": { "en": "Clear persistent denial", "zh": "清除始终拒绝" },
         "category": "global",
         "showInPalette": false
@@ -47,7 +50,7 @@
     ],
     "toolServers": [
       {
-        "id": "example-computer-use",
+        "id": "computer-use",
         "title": "Computer Use",
         "description": "Windows desktop observation and input tools.",
         "defaultEnabled": true,
@@ -84,7 +87,7 @@
     "configuration": {
       "properties": [
         {
-          "key": "dev.example.computer-use.maxImageSide",
+          "key": "computer-use.claude-react-web.maxImageSide",
           "type": "number",
           "title": { "en": "Screenshot max side (px)", "zh": "截图最大边长（像素）" },
           "description": {
@@ -94,7 +97,7 @@
           "default": 2000
         },
         {
-          "key": "dev.example.computer-use.maxScreenshotBytes",
+          "key": "computer-use.claude-react-web.maxScreenshotBytes",
           "type": "number",
           "title": { "en": "Screenshot byte budget", "zh": "截图字节预算" },
           "description": {

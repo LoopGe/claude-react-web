@@ -1,10 +1,10 @@
 # Computer Use (Windows)
 
-A personal CRW App Plugin (manifest v2) that lets an assistant list Windows desktop windows, read UI Automation elements, capture window screenshots, and send foreground pointer/keyboard input. It requires Windows 10 version 2004 (build 19041) or later on x64 and an unlocked interactive desktop. The helper targets .NET Framework 4.8, which ships with Windows, so users install no runtime.
+A bundled CRW App Plugin (manifest v2) that lets an assistant list Windows desktop windows, read UI Automation elements, capture window screenshots, and send foreground pointer/keyboard input. It requires Windows 10 version 2004 (build 19041) or later on x64 and an unlocked interactive desktop. The helper targets .NET Framework 4.8, which ships with Windows, so users install no runtime.
 
 ## Layout
 
-- `crw-plugin.json` — manifest: `process.execute`, `storage`, and `ui.dialogs`, one tool server (`example-computer-use`), a `session.side` panel, a `permissions` settings page, global management commands, and screenshot limit settings.
+- `crw-plugin.json` — manifest: `process.execute`, `storage`, and `ui.dialogs`, one tool server (`computer-use`), a `session.side` panel, a `permissions` settings page, global management commands, and screenshot limit settings.
 - `dist/win-x64/CuaHelper.exe` — prebuilt helper inside the host-copied `dist/` tree; `node native/build.mjs` rebuilds it from `native/src/`.
 - `src/service.ts` — plugin activation, config clamping, tool/command registration.
 - `src/app-identity.ts` — AUMID/executable-path identity with matching attributes, weak process-name fallback.
@@ -44,8 +44,8 @@ Element ids belong to the latest `cua_observe` of the active window; switching w
 
 ## Configuration
 
-- `dev.example.computer-use.maxImageSide` — longest screenshot side in pixels, default 2000, clamped to 64–8000.
-- `dev.example.computer-use.maxScreenshotBytes` — decoded screenshot byte budget, default 4718592, clamped to 65536–5242880.
+- `computer-use.claude-react-web.maxImageSide` — longest screenshot side in pixels, default 2000, clamped to 64–8000.
+- `computer-use.claude-react-web.maxScreenshotBytes` — decoded screenshot byte budget, default 4718592, clamped to 65536–5242880.
 
 ## Panel
 
@@ -73,10 +73,10 @@ Error codes surfaced by the helper and tools include `INVALID_ARGUMENT`, `UNSUPP
 ## Build and test
 
 ```powershell
-node local-plugins/computer-use/native/build.mjs   # Roslyn csc.exe + Windows SDK Windows.winmd
-node local-plugins/computer-use/build.mjs          # dist/service.mjs, dist/client.mjs
-npx vitest run local-plugins/computer-use          # headless tests
-$env:CUA_INTERACTIVE_TESTS = "1"; npx vitest run local-plugins/computer-use/test/interactive.test.ts
+node plugins/computer-use/native/build.mjs   # Roslyn csc.exe + Windows SDK Windows.winmd
+node plugins/computer-use/build.mjs          # dist/service.mjs, dist/client.mjs
+npx vitest run plugins/computer-use          # headless tests
+$env:CUA_INTERACTIVE_TESTS = "1"; npx vitest run plugins/computer-use/test/interactive.test.ts
 ```
 
 The native build needs a Roslyn `csc.exe` from Visual Studio Build Tools (or `CUA_CSC`) and `Windows.winmd` under `Windows Kits/10/UnionMetadata`. It compiles against .NET Framework assemblies already on Windows and produces the single committed executable. `--self-test`, `--version`, and `--probe` run diagnostics without launching the worker loop.
