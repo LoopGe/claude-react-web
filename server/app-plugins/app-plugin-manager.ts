@@ -39,8 +39,12 @@ import { canTransition, EPHEMERAL_RUNTIME_STATES, type AppPluginClientInfo, type
 import type { DesiredPlugin, DesiredSource } from '../../shared/app-plugins/desired.js'
 import { isPathInside } from '../../shared/app-plugins/path-security.js'
 import type { PluginManifest } from '../../shared/app-plugins/manifest.js'
-import type { ResolvedPluginContributions } from '../../shared/app-plugins/contributions.js'
-import type { PluginCommandContext } from '../../shared/app-plugins/command-context.js'
+import type { ResolvedPluginContributions, PluginSessionSettingsContribution } from '../../shared/app-plugins/contributions.js'
+import type { PluginCommandContext, SessionCommandContext } from '../../shared/app-plugins/command-context.js'
+import {
+  effectivePluginSessionSettings,
+  type PluginSessionSettingValue,
+} from '../../shared/app-plugins/session-settings.js'
 import type { PluginCommandResult, PluginCommandErrorCode } from '../../shared/app-plugins/command-result.js'
 import type { MentionsCandidatesParams, MentionsResolveParams } from '../../shared/app-plugins/rpc-protocol.js'
 import type { PluginMentionSourceContribution } from '../../shared/app-plugins/mention-sources.js'
@@ -812,6 +816,26 @@ export class AppPluginManager implements AppPluginBroadcaster {
     return this.store.get(id)
   }
 
+  /** Manifest-declared session-settings sections for one enabled plugin, or
+   *  null when the plugin is unknown/disabled or declares none. Used by
+   *  SessionManager to validate plugin-settings writes. */
+  getSessionSettingsContributions(pluginId: string): readonly PluginSessionSettingsContribution[] | null {
+    const record = this.getRecord(pluginId)
+    if (!record || !record.enabled) return null
+    const sections = this.resolveContributions(record)?.sessionSettings ?? []
+    return sections.length > 0 ? sections : null
+  }
+
+  /** Effective per-session settings for one plugin (schema defaults overlaid
+   *  with the session's validated explicit overrides). Attached to
+   *  SessionCommandContext so a plugin's session RPC sees its own settings. */
+  getEffectiveSessionSettings(sessionId: string, pluginId: string): Record<string, PluginSessionSettingValue> {
+    const sections = this.getSessionSettingsContributions(pluginId)
+    if (!sections) return {}
+    const explicit = this.sm.getPluginSettings(sessionId)?.[pluginId]
+    return effectivePluginSessionSettings(sections, explicit)
+  }
+
   /** Coarse session metadata for the client-safe session RPC bridge. Returns
    *  null for an unknown session or one without a cwd — both are unroutable
    *  (the plugin's trace/service state is keyed by a real workspace). */
@@ -1171,6 +1195,12 @@ export class AppPluginManager implements AppPluginBroadcaster {
     // collide across tabs and orphan an in-flight command's controller.
     const invocationId = randomUUID()
     const context = { ...req.context, invocationId } as PluginCommandContext
+    if (context.source === 'session') {
+      ;(context as SessionCommandContext).sessionSettings = this.getEffectiveSessionSettings(
+        context.sessionId,
+        req.pluginId,
+      )
+    }
     const sessionId = 'sessionId' in context ? (context as { sessionId?: string }).sessionId : undefined
 
     const controller = new AbortController()

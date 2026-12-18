@@ -295,6 +295,9 @@ export interface SessionCommandContext extends BaseCommandContext {
   source: 'session'
   sessionId: string
   session: { provider: string; cwd: string; model?: string }
+  /** Host-filled effective `contributes.sessionSettings` values for the
+   *  invoking plugin (schema defaults + the session's explicit overrides). */
+  sessionSettings?: Record<string, boolean | string>
 }
 export interface MessageCommandContext extends BaseCommandContext {
   source: 'message'

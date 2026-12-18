@@ -56,6 +56,7 @@ import { Switch } from './Switch'
 import { SettingsRow } from './SettingsRow'
 import { SkillPreviewModal } from './settings/SkillPreviewModal'
 import { MemoryStoreList } from './settings/MemoryStoreList'
+import { PluginSessionSettingsSections } from './settings/PluginSessionSettings'
 import { useSkillPreview } from '../hooks/useSkillPreview'
 import { useSkillList } from '../hooks/useSkillList'
 import ToolsTab from './tools/ToolsTab'
@@ -1281,6 +1282,12 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
           locked={memoryLocked}
         />
       </section>
+
+      <PluginSessionSettingsSections
+        session={session}
+        onSessionUpdate={onSessionUpdate}
+        disabled={busy}
+      />
 
       </div>
       )}

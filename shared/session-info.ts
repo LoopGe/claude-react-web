@@ -12,6 +12,7 @@ import type { TranscriptDetailMode } from './transcript-detail.js'
 import type { SandboxStatus } from './sandbox.js'
 import type { SessionTeamInfo } from './team.js'
 import type { EffortOption, ReasoningEffortId } from './model-capability.js'
+import type { PluginSessionSettingsMap } from './app-plugins/session-settings.js'
 import { GIT_TOOLS_SERVER_NAME, migrateLegacyGitToolsKey } from './first-party.js'
 
 /** Coarse-grained session lifecycle. The server is the single source of
@@ -241,6 +242,10 @@ export interface SessionInfoBase<PM = string> {
   fastMode?: boolean
   /** Per-session auto-memory settings; see SessionMemorySettings. */
   memory?: SessionMemorySettings
+  /** Explicit per-session plugin settings (`contributes.sessionSettings`),
+   *  keyed by plugin id then property key. Unset keys fall back to the schema
+   *  default. */
+  pluginSettings?: PluginSessionSettingsMap
 
   /** SDK-reported runtime fast-mode state. 'cooldown' means fast mode is
    *  rate-limited and temporarily inactive. Not persisted (the SDK

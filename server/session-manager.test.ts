@@ -7946,6 +7946,78 @@ describe('SessionManager', () => {
     expect(store.get(info.id)?.memory).toEqual({ autoMemoryEnabled: true, autoDreamEnabled: false })
   })
 
+  describe('plugin session settings', () => {
+    const sections = [{
+      id: 'test.plugin.memory',
+      title: 'Memory',
+      properties: [
+        { key: 'autoMemoryEnabled', type: 'boolean' as const, title: 'Auto-memory', default: true },
+        { key: 'autoMemoryDirectory', type: 'string' as const, title: 'Directory' },
+        { key: 'mode', type: 'enum' as const, title: 'Mode', enum: ['select', 'off'], default: 'select' },
+      ],
+    }]
+
+    beforeEach(() => {
+      sm.setPluginSessionSettingsLookup((pluginId) => pluginId === 'test.plugin' ? sections : null)
+    })
+
+    it('rejects an unknown plugin, unknown key, type mismatch and invalid enum', async () => {
+      const info = await sm.create({})
+      await expect(sm.setPluginSessionSettings(info.id, 'nope.plugin', {}))
+        .rejects.toThrow(/declares no session settings/)
+      await expect(sm.setPluginSessionSettings(info.id, 'test.plugin', { bogus: true }))
+        .rejects.toThrow(/unknown session setting/)
+      await expect(sm.setPluginSessionSettings(info.id, 'test.plugin', { autoMemoryEnabled: 'yes' }))
+        .rejects.toThrow(/must be a boolean/)
+      await expect(sm.setPluginSessionSettings(info.id, 'test.plugin', { mode: 'nope' }))
+        .rejects.toThrow(/must be one of/)
+      expect(sm.get(info.id).pluginSettings).toBeUndefined()
+    })
+
+    it('applies, persists, exposes and clears explicit values', async () => {
+      const info = await sm.create({})
+      expect(info.pluginSettings).toBeUndefined()
+      const updated = await sm.setPluginSessionSettings(info.id, 'test.plugin', {
+        autoMemoryEnabled: false,
+        autoMemoryDirectory: '~/mem',
+      })
+      expect(updated.pluginSettings).toEqual({
+        'test.plugin': { autoMemoryEnabled: false, autoMemoryDirectory: '~/mem' },
+      })
+      await store.flush()
+      expect(store.get(info.id)?.pluginSettings).toEqual({
+        'test.plugin': { autoMemoryEnabled: false, autoMemoryDirectory: '~/mem' },
+      })
+      const cleared = await sm.setPluginSessionSettings(info.id, 'test.plugin', {
+        autoMemoryEnabled: null,
+        autoMemoryDirectory: null,
+      })
+      expect(cleared.pluginSettings).toBeUndefined()
+      await store.flush()
+      expect(store.get(info.id)?.pluginSettings).toBeUndefined()
+    })
+
+    it('clear carries plugin settings onto the fresh session', async () => {
+      const source = await sm.create({})
+      await sm.setPluginSessionSettings(source.id, 'test.plugin', { autoMemoryEnabled: false })
+      await sm.send(source.id, 'hi')
+      mockHandles[0].emit({ type: 'result' })
+      await tick()
+      const cleared = await sm.clear(source.id)
+      expect(cleared.pluginSettings).toEqual({ 'test.plugin': { autoMemoryEnabled: false } })
+    })
+
+    it('fork carries plugin settings onto the new session', async () => {
+      const source = await sm.create({})
+      await sm.setPluginSessionSettings(source.id, 'test.plugin', { mode: 'off' })
+      await sm.send(source.id, 'hi')
+      mockHandles[0].emit({ type: 'result' })
+      await tick()
+      const forked = await sm.fork(source.id)
+      expect(forked.pluginSettings).toEqual({ 'test.plugin': { mode: 'off' } })
+    })
+  })
+
   it('create({ memory }) seeds the session intent and re-applies it at spawn', async () => {
     // `memory` is an app-level create-body field (not an SDK Options key), so
     // cast through unknown the same way the route does.

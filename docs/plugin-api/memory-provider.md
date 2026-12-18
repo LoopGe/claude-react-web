@@ -47,9 +47,7 @@ subagent runner — and calls the registered provider for a live native session.
   lower wins).
 - `sessionSettings` declares per-session settings sections (localized
   `title` / `description` / `placeholder`, typed `default`, `enum` values).
-  The host session-settings store and Settings UI for these declarations are
-  wired in a subsequent step; property keys are plugin-local and unique within
-  their section.
+  Property keys are plugin-local and unique within their section.
 - `configuration` properties keep the existing plugin-configuration shape
   (qualified keys); `ctx.config.get()` returns them.
 
@@ -123,8 +121,9 @@ interface PluginMemoryProviderHandler {
 ```
 
 - `resolve` returns `{ ownDir, readRoots? }`, or `null` when the session has
-  memory disabled. It is also the settings validation point: throwing rejects
-  a session-settings write before it persists. The host combines `ownDir` and
+  memory disabled. Once the host memory-loop adapter is wired it is also the
+  settings validation point: throwing rejects a session-settings write before
+  it persists. The host combines `ownDir` and
   `externalStores` (from `memoryStores` plugins) into `roots`, rejects an
   `ownDir` inside an external store, and grants the permission broker only the
   roots returned here: writes inside `ownDir`, reads inside `ownDir`, the
@@ -145,11 +144,21 @@ interface PluginMemoryProviderHandler {
 - Any failure, timeout or revoked permission degrades to "no section / no
   recall / no consolidation" and never fails the user turn.
 
-## Session settings (host wiring lands in a subsequent step)
+## Session settings
 
-- A plugin's `sessionSettings` sections are resolved from the manifest now;
-  the Session Settings (General) renderer, per-session storage
-  (`pluginSettings[pluginId]`, with `null` clearing back to the schema
-  `default`), the settings-change route calling `resolve` before persisting,
-  and `SessionCommandContext.sessionSettings` are added with the host
-  session-settings step.
+- A plugin's `sessionSettings` sections render in Session Settings (General)
+  from the plugin's resolved contributions (enabled + compatible plugins only);
+  properties render as boolean switches, text inputs, or enum selects with
+  localized title/description/placeholder and a reset-to-default link.
+- Explicit values persist on the session record (`pluginSettings[pluginId]`,
+  only boolean/string values, keyed by plugin id); `null` clears a value back
+  to the schema `default`. Explicit settings are validated against the
+  declared schema (unknown keys, type mismatches, invalid enum values, control
+  characters and over-long strings are rejected) and survive resume, fork and
+  clear.
+- `POST /api/sessions/:id/plugin-settings/:pluginId` applies a partial patch
+  for a live session and returns `{ session }`; the plugin must be enabled and
+  declare `sessionSettings` (otherwise 404), and an invalid patch is a 400.
+- `SessionCommandContext.sessionSettings` carries the invoking plugin's
+  effective values (schema defaults + validated explicit overrides) for
+  session-scoped commands, such as an audit RPC.

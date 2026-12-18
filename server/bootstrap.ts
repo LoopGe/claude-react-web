@@ -354,6 +354,9 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   // so a rebuild never fires over an in-flight session-scoped plugin command.
   // Wired even when plugins are disabled — the registry is then empty (no blocker).
   sessionManager.setPluginInvocationProbe((id) => appPluginManager.hasInFlightInvocation(id))
+  sessionManager.setPluginSessionSettingsLookup((pluginId) =>
+    appPluginManager.getSessionSettingsContributions(pluginId),
+  )
 
   // The single default workspace for this process, resolved once. Every
   // surface that advertises or applies a default — GET /api/config,

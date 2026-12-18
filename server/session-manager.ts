@@ -34,6 +34,7 @@ import { SessionStore } from './persistence.js'
 import {
   checkpointSessionMeta,
   coerceMemory,
+  coercePluginSettings,
   patchSessionMeta,
   sessionMetaForSpawn,
   sessionMetaFromOptions,
@@ -42,6 +43,12 @@ import {
   type SessionMetaPatch,
 } from './session-meta.js'
 import { isTransientTerminatedReason, projectSessionInfo, teamInfoOf, type SessionInfoProjectionContext, type SessionLiveOverlay } from './session-info-projection.js'
+import {
+  applyPluginSessionSettingsPatch,
+  validatePluginSessionSettingsPatch,
+  type PluginSessionSettingsMap,
+} from '../shared/app-plugins/session-settings.js'
+import type { PluginSessionSettingsContribution } from '../shared/app-plugins/contributions.js'
 import type { StoreIndexSync } from './json-file-store.js'
 import { PromptUuidStore, rewriteSeedPromptUuids, type PromptUuidEntry } from './prompt-uuid-store.js'
 import { ClientOperationStore } from './client-operation-store.js'
@@ -628,6 +635,10 @@ type MemorySettingsPartial = {
 
 export class SessionManager {
   private sessions = new Map<string, Session>()
+  /** Host-supplied lookup of manifest-declared session settings (`contributes.sessionSettings`). */
+  private pluginSessionSettingsLookup:
+    | ((pluginId: string) => readonly PluginSessionSettingsContribution[] | null | undefined)
+    | null = null
   /** Active deletes and process-wait failures. Completed ordinary and
    *  permanent deletes stay tombstoned so late async work cannot resurrect them. */
   private deletedSessionIds = new Set<string>()
@@ -2529,7 +2540,7 @@ export class SessionManager {
       preset: meta.preset,
       presetRevision: meta.presetRevision,
       cliDebug: meta.cliDebug,
-    }) as Options & { provider?: string; enabledPlugins?: string[]; memory?: unknown; cliDebug?: boolean }
+    }) as Options & { provider?: string; enabledPlugins?: string[]; memory?: unknown; pluginSettings?: unknown; cliDebug?: boolean }
     forkOpts.resume = id
     forkOpts.forkSession = true
     // Carry the start-as agent forward only while its def still exists and
@@ -2546,6 +2557,7 @@ export class SessionManager {
     // — snapshotMeta captures it from here). meta already prefers the live
     // session over the persisted store entry.
     forkOpts.memory = coerceMemory(meta.memory)
+    forkOpts.pluginSettings = meta.pluginSettings
     // Re-apply the source session's OWN MCP selection (same as resume).
     await this.applySessionMcpServers(forkOpts, meta.mcpServerNames, id)
     // Inherit the parent's session-level skill override when the source is
@@ -3099,6 +3111,7 @@ export class SessionManager {
       forkBoundaryUuid?: string
       enabledPlugins?: string[]
       memory?: unknown
+      pluginSettings?: unknown
     } = {
       provider: sourceProvider,
       resume: parentId,
@@ -3120,6 +3133,7 @@ export class SessionManager {
         : undefined,
       // New id (same as fork): carry the auto-memory intent via opts.
       memory: meta.memory,
+      pluginSettings: meta.pluginSettings,
       parentId,
       forkBoundaryUuid,
       // Inject side-chat instructions via the system prompt so the model
@@ -4114,6 +4128,7 @@ export class SessionManager {
         mcpServerNames: s.meta.mcpServerNames,
         parentId: s.meta.parentId,
         memory: s.meta.memory,
+        pluginSettings: s.meta.pluginSettings,
         // Carry X's session-level skill override onto Y so a pinned restrictive
         // policy survives /clear. fork() forwards this via its 5th spawn() arg;
         // clear() must do the same or Y silently falls back to the global
@@ -4195,7 +4210,7 @@ export class SessionManager {
         // delete-confirm dirty check, worktree cleanup) while running in the
         // inherited worktree dir.
         worktree: settings.worktree,
-      }) as Options & { provider?: string; enabledPlugins?: string[]; memory?: unknown; parentId?: string }
+      }) as Options & { provider?: string; enabledPlugins?: string[]; memory?: unknown; pluginSettings?: unknown; parentId?: string }
       // Carry the base spawn-time skill policy separately from skillOverride.
       // preserveBaseSkillPolicy below makes even an explicit undefined base win
       // over the spawn projection; the RAM override is re-applied afterward.
@@ -4203,6 +4218,7 @@ export class SessionManager {
       // Carry the auto-memory intent onto the fresh session (new id —
       // snapshotMeta captures it from here, same as fork).
       freshOpts.memory = settings.memory
+      freshOpts.pluginSettings = settings.pluginSettings
       // Carry the persona, through the same drop-guard resume/fork use: a
       // definition deleted or disabled meanwhile must not be resurrected.
       freshOpts.agent = this.effectiveStartAsAgent({ agent: settings.agent }, 'clear', id)
@@ -5177,6 +5193,44 @@ export class SessionManager {
     const flags = this.memoryFlagsOf(partial)
     if (Object.keys(flags).length === 0) return this.info(this.requireLive(id))
     return this.applyFlagSettingAndPersist(id, flags, 'memory settings', (s) => this.mirrorMemorySettings(s, partial))
+  }
+
+  /** Host wiring: the manifest-declared session-settings schema lookup by
+   *  plugin id (supplied by AppPluginManager in bootstrap). */
+  setPluginSessionSettingsLookup(
+    lookup: (pluginId: string) => readonly PluginSessionSettingsContribution[] | null | undefined,
+  ): void {
+    this.pluginSessionSettingsLookup = lookup
+  }
+
+  /** Raw explicit per-session plugin settings for live or dormant sessions. */
+  getPluginSettings(id: string): PluginSessionSettingsMap | undefined {
+    const live = this.sessions.get(id)
+    if (live) return live.meta.pluginSettings
+    return this.store?.get(id)?.pluginSettings
+  }
+
+  /** Apply a partial patch to one plugin's per-session settings. Only the keys
+   *  present in the patch are touched; `null` clears a key back to the schema
+   *  default. Validated against the plugin's declared `sessionSettings`
+   *  sections. */
+  async setPluginSessionSettings(id: string, pluginId: string, patch: unknown): Promise<SessionInfo> {
+    const sections = this.pluginSessionSettingsLookup?.(pluginId)
+    if (!sections || sections.length === 0) {
+      throw new HttpError(404, `plugin '${pluginId}' declares no session settings`)
+    }
+    const validated = validatePluginSessionSettingsPatch(sections, patch)
+    if (!validated.ok) throw new HttpError(400, validated.error)
+    return this.opLock.run(id, async () => {
+      const s = this.requireLive(id)
+      const current = s.meta.pluginSettings
+      const nextInner = applyPluginSessionSettingsPatch(current?.[pluginId], validated.patch)
+      const nextMap: PluginSessionSettingsMap = { ...(current ?? {}) }
+      if (nextInner) nextMap[pluginId] = nextInner
+      else delete nextMap[pluginId]
+      const nextSettings = Object.keys(nextMap).length > 0 ? nextMap : undefined
+      return this.updateMeta(s, { pluginSettings: nextSettings })
+    })
   }
 
   /** Read-only memory audit for the session Settings panel: the MEMORY.md
@@ -6899,6 +6953,7 @@ export class SessionManager {
       provider?: string
       enabledPlugins?: string[]
       memory?: unknown
+      pluginSettings?: unknown
       cliDebug?: boolean
       preset?: string
       presetRevision?: string
@@ -6915,6 +6970,7 @@ export class SessionManager {
     opts.agent = resolvedConfig.agent
     opts.profileId = root.profileId
     opts.memory = coerceMemory(root.memory)
+    opts.pluginSettings = coercePluginSettings(root.pluginSettings)
     opts.teamRootId = rootId
     opts.teamName = name
     opts.teamParentId = rootId

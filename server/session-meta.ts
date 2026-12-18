@@ -13,6 +13,11 @@ import type { SdkAgentPermissionMode } from '../shared/permission-modes.js'
 import { normalizeAdditionalDirectories } from './additional-directories.js'
 import { validateSessionHooksConfig, type SessionHooksConfig } from '../shared/hooks.js'
 import { coerceThinkingSetting, type ActiveWorktreeInfo, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
+import {
+  SESSION_SETTING_STRING_MAX,
+  hasControlChars,
+  type PluginSessionSettingsMap,
+} from '../shared/app-plugins/session-settings.js'
 import { migrateLegacyGitToolsKey } from '../shared/first-party.js'
 import { isValidTeamMemberName, TEAM_LEAD_NAME } from '../shared/team.js'
 import type { TranscriptDetailMode } from '../shared/transcript-detail.js'
@@ -57,6 +62,9 @@ export interface SessionMeta {
    *  Re-applied to the SDK via applyFlagSettings on every re-spawn. The
    *  whole object is undefined when no memory key has been pinned. */
   memory?: SessionMemorySettings
+  /** Explicit per-session plugin settings (`contributes.sessionSettings`),
+   *  keyed by plugin id then property key. */
+  pluginSettings?: PluginSessionSettingsMap
   /** User intent: reasoning effort level (an opaque model-declared id).
    *  Re-applied to the SDK on re-spawn (resume / restart / fork). */
   effortLevel?: ReasoningEffortId
@@ -194,6 +202,7 @@ export const SESSION_META_KEYS = [
   'betas',
   'fastMode',
   'memory',
+  'pluginSettings',
   'effortLevel',
   'thinking',
   'taskBudget',
@@ -300,6 +309,7 @@ export function parseSessionMeta(raw: unknown): SessionMeta | null {
     ),
     fastMode: typeof r.fastMode === 'boolean' ? r.fastMode : undefined,
     memory: coerceMemory(r.memory),
+    pluginSettings: coercePluginSettings(r.pluginSettings),
     effortLevel: isValidEffortId(r.effortLevel) ? r.effortLevel : undefined,
     thinking: coerceThinkingSetting(r.thinking),
     taskBudget: coerceTaskBudget(r.taskBudget),
@@ -396,6 +406,32 @@ export function coerceMemory(raw: unknown): SessionMemorySettings | undefined {
   return Object.keys(out).length > 0 ? out : undefined
 }
 
+/** Narrow untrusted JSON into explicit per-session plugin settings. Only
+ *  boolean/string values survive; empty inner/outer maps collapse to
+ *  undefined so a wholesale upsert cannot resurrect cleared values. Exported
+ *  for session-manager's snapshotMeta. */
+export function coercePluginSettings(raw: unknown): PluginSessionSettingsMap | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const out: PluginSessionSettingsMap = {}
+  for (const [pluginId, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!pluginId || !value || typeof value !== 'object' || Array.isArray(value)) continue
+    const inner: Record<string, boolean | string> = {}
+    for (const [key, setting] of Object.entries(value as Record<string, unknown>)) {
+      if (!key) continue
+      if (typeof setting === 'boolean') inner[key] = setting
+      else if (
+        typeof setting === 'string' &&
+        setting.length <= SESSION_SETTING_STRING_MAX &&
+        !hasControlChars(setting)
+      ) {
+        inner[key] = setting
+      }
+    }
+    if (Object.keys(inner).length > 0) out[pluginId] = inner
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 /** Narrow untrusted JSON into a WorktreeInfo. Absent/malformed → undefined.
  *  `path` (the recorded worktree dir, added after the field shipped) is
  *  preserved when it's a non-empty string and dropped otherwise — a legacy
@@ -454,6 +490,7 @@ export type SessionMetaSnapshot = Pick<
   | 'betas'
   | 'additionalDirectories'
   | 'memory'
+  | 'pluginSettings'
   | 'effortLevel'
   | 'thinking'
   | 'taskBudget'
@@ -549,6 +586,7 @@ export function sessionMetaForSpawn(input: SessionSpawnMetaInput): SessionMetaLi
     betas: snapshot.betas,
     fastMode: existingMeta?.fastMode,
     memory: existingMeta?.memory ?? snapshot.memory,
+    pluginSettings: existingMeta?.pluginSettings ?? snapshot.pluginSettings,
     effortLevel: snapshot.effortLevel,
     thinking: snapshot.thinking,
     taskBudget: snapshot.taskBudget,
@@ -620,6 +658,7 @@ export function sessionMetaFromOptions(opts: Options, provider: string): Session
     // session's initial memory intent; coerced through the same gate as
     // persisted metadata.
     memory: coerceMemory((opts as { memory?: unknown }).memory),
+    pluginSettings: coercePluginSettings((opts as { pluginSettings?: unknown }).pluginSettings),
     // Effort passed at create time (Options.effort) becomes the session's
     // initial effortLevel so a create-time choice persists like the others.
     effortLevel: opts.effort,

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { SessionStore, type SessionMeta } from './persistence.js'
+import { SessionStore, coercePluginSettings, type SessionMeta } from './persistence.js'
 import { tempDir } from './__test-utils__/index.js'
 
 function makeMeta(id: string, overrides: Partial<SessionMeta> = {}): SessionMeta {
@@ -735,5 +735,23 @@ describe('SessionStore', () => {
     const loaded = await store.load()
     expect(loaded[0].activeWorktree).toEqual({ name: 'n', path: '/p', branch: 'b' })
     expect(Object.keys(loaded[0].activeWorktree!)).toEqual(['name', 'path', 'branch'])
+  })
+
+  it('coerces pluginSettings: keeps boolean/string values, drops invalid entries and empty maps', async () => {
+    expect(coercePluginSettings(null)).toBeUndefined()
+    expect(coercePluginSettings({ 'a.plugin': { ok: true, dir: '~/m', bad: 3, ctrl: 'a\nb' } })).toEqual({
+      'a.plugin': { ok: true, dir: '~/m' },
+    })
+    expect(coercePluginSettings({ 'a.plugin': {}, '': { ok: true }, 'b.plugin': 'nope' })).toBeUndefined()
+
+    writeFileSync(
+      join(dir, 'sessions.json'),
+      JSON.stringify([
+        { id: 'a', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false, pluginSettings: { 'a.plugin': { ok: true } } },
+      ]),
+    )
+    const store = new SessionStore({ stateDir: dir })
+    const loaded = await store.load()
+    expect(loaded[0].pluginSettings).toEqual({ 'a.plugin': { ok: true } })
   })
 })

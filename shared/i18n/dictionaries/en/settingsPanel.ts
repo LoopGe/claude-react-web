@@ -67,6 +67,14 @@ export const en = {
   'panel.memory.dreamHint':
     'Auto-dream: consolidates accumulated memories in the background so recall stays relevant.',
 
+  // ── General tab: plugin-declared session settings ──
+  'panel.pluginSettings.descResume': 'Resume the session to change these settings.',
+  'panel.pluginSettings.resetDefault': 'Reset (use default)',
+  'panel.pluginSettings.notSet': 'Not set (using default).',
+  'panel.pluginSettings.isEnabled': 'Enabled.',
+  'panel.pluginSettings.isDisabled': 'Disabled.',
+  'panel.pluginSettings.enumPlaceholder': 'Select…',
+
   // ── Appearance tab ──
   'panel.display.title': 'Display',
   'panel.display.desc': 'Per-session overrides of the global defaults. Reset restores inheritance.',

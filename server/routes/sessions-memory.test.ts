@@ -9,6 +9,7 @@ function makeApp() {
     create: vi.fn(() => ({ id: 's1' })),
     mergeMcpServersAsync: vi.fn(async () => undefined),
     setMemorySettings: vi.fn(async () => ({ id: 's1', memory: { autoMemoryEnabled: true } })),
+    setPluginSessionSettings: vi.fn(async () => ({ id: 's1', pluginSettings: { 'a.plugin': { enabled: false } } })),
     getMemoryStore: vi.fn(async (): Promise<MemoryStoreResponse> => ({
       available: true,
       ownDir: '/state/native-memory/proj',
@@ -136,6 +137,16 @@ describe('POST /sessions/:id/memory', () => {
     const res = await post(app, '/sessions/s1/memory', { autoDreamEnabled: true, fastMode: true })
     expect(res.status).toBe(200)
     expect(sm.setMemorySettings).toHaveBeenCalledWith('s1', { autoDreamEnabled: true })
+  })
+})
+
+describe('POST /sessions/:id/plugin-settings/:pluginId', () => {
+  it('forwards the patch to sm.setPluginSessionSettings and wraps the session', async () => {
+    const { app, sm } = makeApp()
+    const res = await post(app, '/sessions/s1/plugin-settings/a.plugin', { enabled: false })
+    expect(res.status).toBe(200)
+    expect(sm.setPluginSessionSettings).toHaveBeenCalledWith('s1', 'a.plugin', { enabled: false })
+    expect(await res.json()).toEqual({ session: { id: 's1', pluginSettings: { 'a.plugin': { enabled: false } } } })
   })
 })
 

@@ -55,6 +55,14 @@ export const zh = {
   'panel.memory.dreamTitle': '后台记忆整合',
   'panel.memory.dreamHint': 'Auto-dream：在后台整合累积的记忆，让回忆保持相关。',
 
+  // ── General tab: plugin-declared session settings ──
+  'panel.pluginSettings.descResume': '恢复会话后才能更改这些设置。',
+  'panel.pluginSettings.resetDefault': '重置（使用默认）',
+  'panel.pluginSettings.notSet': '未设置（使用默认）。',
+  'panel.pluginSettings.isEnabled': '已启用。',
+  'panel.pluginSettings.isDisabled': '已关闭。',
+  'panel.pluginSettings.enumPlaceholder': '请选择…',
+
   'panel.display.title': '显示',
   'panel.display.desc': '对全局默认值的按会话覆盖。重置即恢复继承。',
   'panel.display.transcriptDetail': '转录详情',

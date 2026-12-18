@@ -1498,6 +1498,16 @@ export function buildSessionRouter(
     return c.json({ part })
   })
 
+  // Generic per-session plugin settings (`contributes.sessionSettings`). Body
+  // is a partial patch `{ key: value | null }`; `null` clears a key back to the
+  // schema default. Validated against the plugin's declared schema and (when
+  // wired) the active memory provider's resolve before persisting.
+  app.post('/sessions/:id/plugin-settings/:pluginId', async (c) => {
+    const body = await safeJson<Record<string, unknown>>(c.req)
+    const info = await sm.setPluginSessionSettings(c.req.param('id'), c.req.param('pluginId'), body)
+    return c.json({ session: info })
+  })
+
   // Set per-session auto-memory options (enable / directory / auto-dream).
   // Body keys are optional; a `null` value clears a key back to its
   // project/SDK default (forwards as null to applyFlagSettings). Persisted

@@ -174,6 +174,99 @@ describe('AppPluginManager — static state machine (B1)', () => {
       .toContain("shadowed by 'com.example.winner.auto-memory'")
   })
 
+  it('resolves effective session settings from the manifest schema and session overrides', async () => {
+    const smWithSettings = {
+      get: () => ({ id: 's1', provider: 'native', cwd: '/work' }),
+      getPluginSettings: (id: string) => id === 's1' ? { 'com.example.mem': { autoMemoryEnabled: false } } : undefined,
+    } as unknown as SessionManager
+    const settingsManager = new AppPluginManager({
+      store,
+      stateDir,
+      hostVersion: '0.6.0',
+      hostNodeMajor: 20,
+      sm: smWithSettings,
+    })
+    const dir = buildPluginDir(stateDir, 'com.example.mem', {
+      contributes: {
+        sessionSettings: [{
+          id: 'memory',
+          title: 'Memory',
+          properties: [
+            { key: 'autoMemoryEnabled', type: 'boolean', title: 'Auto-memory', default: true },
+            { key: 'mode', type: 'enum', title: 'Mode', enum: ['a', 'b'], default: 'a' },
+          ],
+        }],
+      },
+    })
+    await settingsManager.install({ type: 'local', path: dir })
+    await settingsManager.enable('com.example.mem')
+
+    expect(settingsManager.getSessionSettingsContributions('com.example.mem')?.map((s) => s.id))
+      .toEqual(['com.example.mem.memory'])
+    expect(settingsManager.getSessionSettingsContributions('unknown.plugin')).toBeNull()
+    expect(settingsManager.getEffectiveSessionSettings('s1', 'com.example.mem')).toEqual({
+      autoMemoryEnabled: false,
+      mode: 'a',
+    })
+    expect(settingsManager.getEffectiveSessionSettings('s1', 'unknown.plugin')).toEqual({})
+  })
+
+  it('attaches effective session settings to the SessionCommandContext of a session command', async () => {
+    const smWithSettings = {
+      get: () => ({ id: 's1', provider: 'native', cwd: '/work' }),
+      getPluginSettings: () => ({ 'com.example.ctx': { autoMemoryEnabled: false } }),
+      subscribeSessionCleared: () => null,
+      schedulePendingRebuilds: () => {},
+    } as unknown as SessionManager
+    const ctxManager = new AppPluginManager({
+      store,
+      stateDir,
+      hostVersion: '0.6.0',
+      hostNodeMajor: 20,
+      sm: smWithSettings,
+    })
+    const dir = buildPluginDir(stateDir, 'com.example.ctx', {
+      contributes: {
+        commands: [{ id: 'com.example.ctx.echo', title: 'Echo' }],
+        sessionSettings: [{
+          id: 'memory',
+          title: 'Memory',
+          properties: [
+            { key: 'autoMemoryEnabled', type: 'boolean', title: 'Auto-memory', default: true },
+          ],
+        }],
+      },
+    })
+    writeFileSync(
+      join(dir, 'dist', 'service.mjs'),
+      `export function activate(ctx) {
+  ctx.commands.register('echo', async (context) => ({
+    type: 'notification',
+    invocationId: context.invocationId,
+    level: 'info',
+    content: { kind: 'text', text: JSON.stringify(context.sessionSettings ?? null) },
+  }))
+}
+`,
+    )
+    await ctxManager.install({ type: 'local', path: dir })
+    await ctxManager.enable('com.example.ctx')
+
+    const result = await ctxManager.executeCommand({
+      pluginId: 'com.example.ctx',
+      commandId: 'com.example.ctx.echo',
+      context: {
+        invocationId: 'ignored',
+        commandId: 'com.example.ctx.echo',
+        invokedAt: 1,
+        source: 'session',
+        sessionId: 's1',
+        session: { provider: 'native', cwd: '/work' },
+      },
+    })
+    expect(JSON.stringify(result)).toContain('{\\"autoMemoryEnabled\\":false}')
+  })
+
   it('install with an invalid manifest is rejected', async () => {
     const dir = buildPluginDir(stateDir, 'com.example.bad', { id: 'Not Reverse DNS' })
     await expect(manager.install({ type: 'local', path: dir })).rejects.toThrow(/manifest invalid/)
