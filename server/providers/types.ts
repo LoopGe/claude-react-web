@@ -32,6 +32,37 @@ export interface ProviderCompactSeed {
 
 export type { SupplementOutcome } from './steering-format.js'
 
+/** Per-session memory loop seam: the host adapter drives the active memory
+ *  provider; the native core only wires the loop at the turn start/end points. */
+export interface ProviderMemoryLoopPort {
+  ready(): Promise<void>
+  roots(): { ownDir: string; external: MemoryExternalStore[] } | null
+  section(signal: AbortSignal): Promise<string | null>
+  recall(input: {
+    queryText: string
+    readPaths: readonly string[]
+    signal: AbortSignal
+  }): Promise<{ text: string; entries: Array<{ path: string }> } | null>
+  turnSettled(): Promise<void> | void
+}
+
+export interface ProviderBackgroundAgentRequest {
+  prompt: string
+  systemSection?: string
+  tools: readonly string[]
+  extraRoots?: { read?: readonly string[]; write?: readonly string[] }
+  model?: 'session' | 'aux'
+  label: string
+  subagentType?: string
+  silentCompletion?: boolean
+  usageCaller?: 'dream' | 'pluginAi'
+}
+
+export interface ProviderBackgroundAgentHandle {
+  runId: string
+  settled: Promise<{ isError: boolean; text: string }>
+}
+
 export interface CreateSessionOptions {
   id: string
   provider?: string
@@ -58,6 +89,9 @@ export interface CreateSessionOptions {
   /** Per-session auto-memory intent (SDK Settings keys applied post-spawn
    *  via applyFlagSettings — the SDK has no spawn-time Options.memory). */
   memory?: SessionMemorySettings
+  /** Plugin-backed memory loop (per-session host adapter). Absent = the
+   *  legacy native memory path (unit fixtures / no active provider). */
+  memoryLoop?: ProviderMemoryLoopPort
 
   /** Effective per-session CLI debug intent (session override ?? global
    *  default). The provider reads this at spawn to decide whether to pass
@@ -393,6 +427,8 @@ export interface ProviderSessionHandle {
    *  a non-`.md` suffix is a 400, and a realpath outside the root is also
    *  refused before any bytes are returned. `bytes` is the real file size. */
   readMemoryFileAudit?(source: 'own' | string, filename: string): Promise<{ content: string; truncated: boolean; bytes: number } | null>
+  /** Launch a plugin-initiated background nested agent in this session. */
+  launchBackgroundAgent?(req: ProviderBackgroundAgentRequest): Promise<ProviderBackgroundAgentHandle>
   /** Durable raw-user → skill-instruction pairs for compaction-only history
    *  projection. The manager anchors each canonical body to the original user
    *  UUID without exposing the instruction in UI history or search. */

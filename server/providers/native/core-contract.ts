@@ -15,6 +15,7 @@
 // stay on the wrapper, never here.
 
 import type { RequestMessage } from './vocabulary/message.js'
+import type { NativeBackgroundAgentHandle, NativeBackgroundAgentRequest } from './ports.js'
 import type { NativeCoreFrame } from './vocabulary/live-frame.js'
 import type { NativeFileAttachment } from '../../../shared/attachment-types.js'
 import type { ImageAttachmentRef } from '../../../shared/image-attachment.js'
@@ -224,6 +225,8 @@ export interface NativeSessionCore {
   /** Read-only audit snapshot of the auto-memory store (session Settings →
    *  Memory). Null before the roots seed settles; never creates or writes. */
   getMemoryStore?(): Promise<MemoryStoreSnapshot | null>
+  /** Launch a plugin-initiated background nested agent in this session. */
+  launchBackgroundAgent?(req: NativeBackgroundAgentRequest): Promise<NativeBackgroundAgentHandle>
   /** Bounded read of ONE topic file by bare filename. Null = absent file /
    *  unknown store; a malformed name is a 400, a realpath escape is refused
    *  by the port's guard. */

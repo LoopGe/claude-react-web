@@ -423,6 +423,40 @@ export interface NativeSandboxPort {
   release(sessionId: string): Promise<void>
 }
 
+/** Plugin-backed memory loop seam (per-session, host adapter). The native core
+ *  owns only the wiring points; all memory policy lives behind this port. */
+export interface NativeMemoryLoopPort {
+  /** Resolve the host's initial memory-provider roots (settled before the first turn). */
+  ready(): Promise<void>
+  /** Live validated roots for main-turn tool containment (null when disabled). */
+  roots(): { ownDir: string; external: MemoryExternalStore[] } | null
+  section(signal: AbortSignal): Promise<string | null>
+  recall(input: {
+    queryText: string
+    readPaths: readonly string[]
+    signal: AbortSignal
+  }): Promise<{ text: string; entries: Array<{ path: string }> } | null>
+  turnSettled(): Promise<void> | void
+}
+
+/** Request for a plugin-initiated background nested agent run. */
+export interface NativeBackgroundAgentRequest {
+  prompt: string
+  systemSection?: string
+  tools: readonly string[]
+  extraRoots?: { read?: readonly string[]; write?: readonly string[] }
+  model?: 'session' | 'aux'
+  label: string
+  subagentType?: string
+  silentCompletion?: boolean
+  usageCaller?: 'dream' | 'pluginAi'
+}
+
+export interface NativeBackgroundAgentHandle {
+  runId: string
+  settled: Promise<{ isError: boolean; text: string }>
+}
+
 export interface NativeHostPorts {
   config: NativeConfigPort
   /** Absent = no process sandbox (unit fixtures): tools spawn raw. A host

@@ -493,6 +493,7 @@ export class NativeProvider implements AgentProvider {
         // The host's session pump acks every terminal result; the core holds
         // an injection-only turn until queued user prompts are materialized.
         hostSettlesTurn: opts.hostSettlesTurn,
+        memoryLoop: opts.memoryLoop,
         // The user-scope command root resolves host-side here (the CLI config
         // dir, via the Claude compat seam); the neutral core receives it as a
         // plain path and never derives host config itself.

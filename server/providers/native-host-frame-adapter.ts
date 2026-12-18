@@ -1099,6 +1099,9 @@ export function wrapNativeCore(
   if (core.getContextUsagePart) handle.getContextUsagePart = (ref) => core.getContextUsagePart!(ref)
   if (core.autoMemoryRoots !== undefined) handle.getAutoMemoryRoots = () => core.autoMemoryRoots ?? null
   if (core.getMemoryStore) handle.getMemoryStore = () => core.getMemoryStore!()
+  if (core.launchBackgroundAgent) {
+    handle.launchBackgroundAgent = (req) => core.launchBackgroundAgent!(req)
+  }
   if (core.readMemoryFileAudit) {
     handle.readMemoryFileAudit = (source, filename) => core.readMemoryFileAudit!(source, filename)
   }

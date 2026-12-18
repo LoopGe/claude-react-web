@@ -75,7 +75,14 @@ import { finishReasonOf, isRetainedThinkingBlock, parseToolInput, type ContentBl
 import type { AssistantStreamRecord, NativeSessionEvent, SessionEvent } from './vocabulary/session-event.js'
 import type { OperationalFrame, NativeCoreFrame, AssistantFrame } from './vocabulary/live-frame.js'
 import type { RawStreamEvent } from './vocabulary/stream.js'
-import type { MemoryCandidate, NativeHostPorts } from './ports.js'
+import type {
+  MemoryCandidate,
+  NativeBackgroundAgentHandle,
+  NativeBackgroundAgentRequest,
+  NativeHostPorts,
+  NativeMemoryLoopPort,
+} from './ports.js'
+import { launchBackgroundAgentRun } from './background-agent.js'
 import type { SessionContributionSnapshot } from '../../../shared/session-contributions/types.js'
 import { joinPromptParts, renderAutoMemorySection, renderEnvironment } from './prompt/overlay.js'
 import {
@@ -690,6 +697,9 @@ export interface NativeSessionOptions {
    *  The directory override is validated through the auto-memory port's
    *  realpath resolve at the spawn seed (awaited before the first turn). */
   memory?: SessionMemorySettings
+  /** Plugin-backed memory loop seam (per-session host adapter). When present
+   *  the legacy in-core auto-memory path is bypassed. */
+  memoryLoop?: NativeMemoryLoopPort
   /** The resolved provider profile, threaded from the manager. `supportedModels`
    *  prefers its model list; absent = the ConfigPort's active profile / model list. */
   profile?: ProviderProfile
@@ -1095,6 +1105,10 @@ export class NativeSession implements NativeSessionCore {
    *  disabled, which skips the await entirely (no memory path runs then). A
    *  resolved promise on every later turn — no per-turn cost. */
   private memorySettingsSeed: Promise<void>
+  /** Last rendered plugin memory-loop prompt section (for context pricing).
+   *  Kept separate from the legacy snapshot so the async loop section can be
+   *  priced without a fresh read. */
+  private loopMemorySection = ''
   /** Live flag-source hooks config. Seeded from opts.hooks at spawn;
    *  applyFlagSettings({hooks}) REPLACES it (never merges). The flag HookSource
    *  reads this field on every collection, so a replacement takes effect on
@@ -1246,7 +1260,7 @@ export class NativeSession implements NativeSessionCore {
     // roots. The no-op catch only marks the promise handled for the case where
     // no turn ever runs (destroy before first send) — the stored promise still
     // rejects for the turn's await.
-    this.memorySettingsSeed = this.seedAutoMemoryRoots()
+    this.memorySettingsSeed = opts.memoryLoop ? this.seedMemoryLoop() : this.seedAutoMemoryRoots()
     void this.memorySettingsSeed.catch(() => {})
     this.pdfBudgets = opts.pdfBudgets ?? new PdfBudgetLedger()
     this.preparedPdfs = opts.preparedPdfs ?? new PreparedPdfStore(this.pdfBudgets)
@@ -1623,6 +1637,18 @@ export class NativeSession implements NativeSessionCore {
         })
       }
       throw err
+    }
+  }
+
+  /** Wait for the host memory-loop adapter's initial provider resolve. Fail-soft
+   *  (the adapter resolves roots or null; a throw here degrades to no memory). */
+  private async seedMemoryLoop(): Promise<void> {
+    const loop = this.opts.memoryLoop
+    if (!loop) return
+    try {
+      await loop.ready()
+    } catch (err) {
+      log.warn(`[${this.opts.id}] memory loop seed failed:`, err)
     }
   }
 
@@ -2140,7 +2166,29 @@ export class NativeSession implements NativeSessionCore {
    *  `ownDir` is the writable store the prompt section names and recall scans;
    *  `external` the plugin-provided read-only stores present on disk. */
   get autoMemoryRoots(): { ownDir: string; external: MemoryExternalStore[] } | null {
-    return this.resolvedMemoryRoots
+    return this.memoryLoopRoots()
+  }
+
+  /** Live roots from the active memory source (plugin loop or legacy port),
+   *  fail-soft: a throwing adapter degrades to no roots instead of failing a
+   *  turn, tool dispatch or broker check. */
+  private memoryLoopRoots(): { ownDir: string; external: MemoryExternalStore[] } | null {
+    const loop = this.opts.memoryLoop
+    if (!loop) return this.resolvedMemoryRoots
+    try {
+      return loop.roots()
+    } catch (err) {
+      log.warn(`[${this.opts.id}] memory loop roots unavailable: ${err instanceof Error ? err.message : String(err)}`)
+      return null
+    }
+  }
+
+  /** Signal for one memory-loop callback: the turn/session abort plus the
+   *  legacy recall deadline, so a hung provider can never stall a turn. */
+  private memoryLoopSignal(signal?: AbortSignal): AbortSignal {
+    const signals: AbortSignal[] = [this.sessionAbort.signal, AbortSignal.timeout(RECALL_DEADLINE_MS)]
+    if (signal) signals.push(signal)
+    return AbortSignal.any(signals)
   }
 
   /** Tool-layer containment roots beyond cwd for MAIN-thread tools: the user's
@@ -2150,7 +2198,7 @@ export class NativeSession implements NativeSessionCore {
    *  change stays aligned with the broker's live exemption roots. Undefined
    *  when neither source exists: the closed, cwd-only sandbox. */
   private mainExtraRoots(): { write: readonly string[]; read: readonly string[] } | undefined {
-    const memory = this.resolvedMemoryRoots
+    const memory = this.memoryLoopRoots()
     const extra = this.additionalDirectories
     if (!memory && extra.length === 0) return undefined
     return {
@@ -2215,8 +2263,27 @@ export class NativeSession implements NativeSessionCore {
    *  session-level snapshot has not settled. Reads the snapshot — never a fresh
    *  index read (spec §6: content changes surface on the next turn). */
   private autoMemorySection(): string {
+    if (this.opts.memoryLoop) return this.loopMemorySection
     if (this.memorySettings.autoMemoryEnabled === false) return ''
     return this.autoMemorySnapshot ? renderAutoMemorySection(this.autoMemorySnapshot) : ''
+  }
+
+  /** The plugin-backed `# Memory` section for a main turn. Null/failure degrades
+   *  to no section; the signal carries the deadline and session/turn aborts. */
+  private async memoryTurnSection(signal: AbortSignal): Promise<string> {
+    const loop = this.opts.memoryLoop
+    if (!loop) return this.autoMemorySection()
+    if (!this.memoryLoopRoots()) {
+      this.loopMemorySection = ''
+      return ''
+    }
+    try {
+      this.loopMemorySection = (await loop.section(this.memoryLoopSignal(signal))) ?? ''
+    } catch (err) {
+      this.loopMemorySection = ''
+      log.warn(`[${this.opts.id}] memory section skipped: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    return this.loopMemorySection
   }
 
   /** Read-only audit snapshot of the store (session Settings → Memory list).
@@ -2562,7 +2629,9 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
    *  disabled, mirrored here. */
   private async hostReadAuthority(): Promise<{ cwd: string; extraRoots: readonly string[] | undefined }> {
     if (this.worktreeReady) await this.worktreeReady
-    if (this.memorySettings.autoMemoryEnabled !== false) await this.memorySettingsSeed.catch(() => {})
+    if (this.opts.memoryLoop || this.memorySettings.autoMemoryEnabled !== false) {
+      await this.memorySettingsSeed.catch(() => {})
+    }
     return { cwd: this.workingCwd, extraRoots: this.mainExtraRoots()?.read }
   }
 
@@ -3506,7 +3575,9 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
         // section, recall, dream) is gated off when autoMemoryEnabled === false,
         // so a bad override must not keep failing turns after the user turned
         // the feature off.
-        if (this.memorySettings.autoMemoryEnabled !== false) await this.memorySettingsSeed
+        if (this.opts.memoryLoop || this.memorySettings.autoMemoryEnabled !== false) {
+          await this.memorySettingsSeed
+        }
         let turnSkillView: NativeSkillInvocationView | undefined
         // The focus instructions ride alongside the outer-scoped compactControl
         // flag: the control turn delivers them to requestCompact.
@@ -3826,7 +3897,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
           // Runs AFTER steering opens (so the memory supplement is admitted)
           // and BEFORE runTurn (so the round-start drain injects it ahead of
           // the first model round). Fail-soft — never blocks the turn.
-          if (!compactControl) await this.runMemoryRecall(promptTextOf(effectiveMessage.content))
+          if (!compactControl) await this.runMemoryRecall(promptTextOf(effectiveMessage.content), turnAbort.signal)
         }
         if (compactControl) {
           // Control turn: no model round for the literal text. Request the
@@ -3893,7 +3964,8 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
           // prepare refreshes the instruction chain so edits land on the next
           // turn and populates the repository fact for `# Environment`.
           await this.instructions.prepare(this.history)
-          const turnSystem = this.turnSystemParts(turnProfile).text
+          const memorySection = await this.memoryTurnSection(turnAbort.signal)
+          const turnSystem = this.turnSystemParts(turnProfile, memorySection).text
           // TeammateIdle identity: ONLY an enabled teammate's main turn carries
           // it. Leads, non-team sessions, a disabled team and nested Agent/Task
           // runners (which build their own LoopDeps) never dispatch TeammateIdle.
@@ -4720,7 +4792,32 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
    *  user-visible card, uuid shared with the supplement). The surfaced-path/byte
    *  state advances only after a successful enqueue, so a skipped or unadmitted
    *  turn leaves the budget untouched. */
-  private async runMemoryRecall(queryText: string): Promise<void> {
+  private async runMemoryRecall(queryText: string, signal?: AbortSignal): Promise<void> {
+    const loop = this.opts.memoryLoop
+    if (loop) {
+      if (!this.memoryLoopRoots()) return
+      try {
+        const result = await loop.recall({
+          queryText,
+          readPaths: [...this.opts.readState.readPaths()],
+          signal: this.memoryLoopSignal(signal),
+        })
+        if (!result || !result.text) return
+        const uuid = this.ctx.uuid()
+        if (!this.enqueueSupplement({ uuid, text: result.text, kind: 'memory' })) return
+        this.output.push({
+          type: 'memory/recall',
+          sessionId: this.opts.id,
+          uuid,
+          parentToolUseId: null,
+          mode: 'select',
+          memories: result.entries.map((entry) => ({ path: entry.path, scope: 'personal' as const })),
+        })
+      } catch (err) {
+        log.warn(`[${this.opts.id}] memory recall skipped: ${err instanceof Error ? err.message : String(err)}`)
+      }
+      return
+    }
     if (this.memorySettings.autoMemoryEnabled === false) return
     const roots = this.resolvedMemoryRoots
     if (!roots) return
@@ -4807,6 +4904,53 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     }
   }
 
+  /** Launch a plugin-initiated background nested agent in this session. The
+   *  generic runner behind the memory provider's `launchSubagent` (dream
+   *  consolidation). Model `'aux'` selects the profile recap model (fallback to
+   *  the session model), matching the old dream run; the host validates tools
+   *  and roots before calling. */
+  async launchBackgroundAgent(req: NativeBackgroundAgentRequest): Promise<NativeBackgroundAgentHandle> {
+    const model = req.model === 'aux' ? (this.profile.recapModel || this.model) : this.model
+    const system = joinPromptParts(
+      this.opts.subagentSystem ?? this.baseSystem,
+      req.systemSection ?? '',
+      this.environmentSection(),
+    )
+    const handle = await launchBackgroundAgentRun({
+      cwd: this.opts.cwd,
+      frameCtx: this.ctx,
+      tasks: this.tasks,
+      tools: () => this.nestedTools,
+      permissionMode: () => this.permissionMode,
+      effortLevel: () => this.effortLevel,
+      streamFor: (streamReq, streamOpts) => this.streamFor(streamReq, { ...streamOpts, suppressRetryFrames: true }),
+      requestPermission: this.requestPermission,
+      emit: (frame, parentToolUseId) => {
+        this.persistFrame(frame, parentToolUseId)
+        this.emitFrame(frame, parentToolUseId)
+      },
+      persistToolResult: (result, parentToolUseId) => this.persistToolResult(result, parentToolUseId),
+      attachmentProjection: this.attachmentProjection,
+      appendDescriptor: async (descriptor) => {
+        const appended = await this.log.appendDurable(descriptor)
+        return { ...descriptor, seq: appended.seq } as SessionEvent<'subagent/descriptor'>
+      },
+    }, {
+      prompt: req.prompt,
+      system,
+      tools: req.tools,
+      extraRoots: req.extraRoots,
+      model,
+      label: req.label,
+      subagentType: req.subagentType,
+      silentCompletion: req.silentCompletion ?? true,
+      signal: this.sessionAbort.signal,
+      recordUsage: (usedModel, usage, calls) =>
+        this.recordAuxUsage(req.usageCaller === 'pluginAi' ? 'pluginAi' : 'dream', usage, usedModel, calls),
+    })
+    return { runId: handle.runId, settled: handle.settled }
+  }
+
   /** Turn-end dream trigger (spec §8). Fire-and-forget after turn settlement:
    *  gate on the auto-memory master switch and the dream switch (both default
    *  ON, the `=== false` convention), then delegate the per-cwd lease lifecycle
@@ -4816,6 +4960,16 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
    *  periodic, so it does not gate on the last turn's success. The trigger owns
    *  its failure contract (log + release), so this never errors the user turn. */
   private async maybeDream(_turnResult: TurnResult | null): Promise<void> {
+    const loop = this.opts.memoryLoop
+    if (loop) {
+      if (!this.memoryLoopRoots()) return
+      try {
+        await loop.turnSettled()
+      } catch (err) {
+        log.warn(`[${this.opts.id}] memory turn-end skipped: ${err instanceof Error ? err.message : String(err)}`)
+      }
+      return
+    }
     if (this.memorySettings.autoMemoryEnabled === false) return
     if (this.memorySettings.autoDreamEnabled === false) return
     const roots = this.resolvedMemoryRoots
@@ -4997,8 +5151,9 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     this.envFacts = null
     this.instructions.invalidate()
     this.skills.setCwd(cwd)
-    void this.seedAutoMemoryRoots()
-      .catch((err) => log.warn(`[${this.opts.id}] auto-memory re-seed failed:`, err))
+    const reseed = this.opts.memoryLoop ? this.seedMemoryLoop() : this.seedAutoMemoryRoots()
+    if (this.opts.memoryLoop) this.memorySettingsSeed = reseed
+    void reseed.catch((err) => log.warn(`[${this.opts.id}] auto-memory re-seed failed:`, err))
     // A failed re-discovery must not fail the switch: the cwd is already
     // re-pointed and the host persists it; the per-turn skill await surfaces
     // the failure loudly, and the previous catalog snapshot stands.
@@ -5066,14 +5221,19 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
    *  labelled parts that produced it. The request builder, fixed-section
    *  pricing and the context-usage breakdown all read this one projection so
    *  what is sent, what is charged and what is displayed cannot drift. */
-  private turnSystemParts(profile: NativeAgentProfile | null = this.currentProfile): {
+  private turnSystemParts(
+    profile: NativeAgentProfile | null = this.currentProfile,
+    /** Per-turn memory section already awaited by the caller (the plugin
+     *  memory loop's `section` is async); omitted = the settled snapshot. */
+    memoryOverride?: string,
+  ): {
     text: string
     parts: ContextFixedPart[]
   } {
     const persona = profile?.instruction ?? ''
     const baseText = persona ? `${this.baseSystem}\n\n${persona}` : this.baseSystem
     const teamPolicy = this.teamPolicySection()
-    const autoMemory = this.autoMemorySection()
+    const autoMemory = memoryOverride ?? this.autoMemorySection()
     const environment = this.environmentSection()
     const sandbox = this.sandboxSection()
     const mcpInstructions = this.mcpInstructionsSection()
@@ -6605,7 +6765,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     // keeps a rejected call from leaving a created directory behind; placing it
     // before the mutations below keeps the stored roots the ones just validated.
     let nextMemoryRoots: { ownDir: string; external: MemoryExternalStore[] } | undefined
-    if (memoryDirectory !== undefined) {
+    if (memoryDirectory !== undefined && !this.opts.memoryLoop) {
       nextMemoryRoots = await this.opts.ports.autoMemory.resolve(this.opts.cwd, memoryDirectory ?? undefined)
     }
 
@@ -6636,8 +6796,10 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     if (memoryDirectory !== undefined) {
       if (memoryDirectory === null) delete this.memorySettings.autoMemoryDirectory
       else this.memorySettings.autoMemoryDirectory = memoryDirectory
-      this.resolvedMemoryRoots = nextMemoryRoots!
-      this.memorySettingsSeed = Promise.resolve()
+      if (!this.opts.memoryLoop) {
+        this.resolvedMemoryRoots = nextMemoryRoots!
+        this.memorySettingsSeed = Promise.resolve()
+      }
     }
     // Settings invalidation reloads the session-level index snapshot (spec §6):
     // ANY memory-settings change re-reads MEMORY.md so the next turn renders
@@ -6649,7 +6811,10 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     // settles, which loads the snapshot itself). readIndex never throws (port
     // contract); the reference guard discards a load a later settings change
     // superseded mid-read (the seed's supersede model).
-    if (memoryEnabled !== undefined || dreamEnabled !== undefined || memoryDirectory !== undefined) {
+    if (
+      !this.opts.memoryLoop &&
+      (memoryEnabled !== undefined || dreamEnabled !== undefined || memoryDirectory !== undefined)
+    ) {
       const roots = this.resolvedMemoryRoots
       if (roots) {
         const index = await this.opts.ports.autoMemory.readIndex(roots.ownDir)
