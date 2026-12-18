@@ -13,6 +13,7 @@ import {
   type NativeSessionKernelAcquireResult,
 } from './lease.js'
 import { nativeSessionLockPath } from './paths.js'
+import { isFileLeaseHeld } from '../../../file-lease.js'
 
 const LIVE_OTHER_PID = 424242
 
@@ -226,5 +227,21 @@ describe('native session write lease', () => {
   it('reports the backend it will use', () => {
     __setNativeSessionLeaseTestHooks({ forcePidfile: true })
     expect(nativeSessionLockBackend()).toBe('pidfile')
+  })
+
+  it('probes lease ownership read-only without creating or reaping gates', async () => {
+    const stateDir = await fresh()
+    const path = gatePath(stateDir)
+    expect(isFileLeaseHeld(path)).toBe(false)
+    const lease = acquireNativeSessionWriteLease(stateDir, 's1')
+    expect(isFileLeaseHeld(path)).toBe(true)
+    lease.release()
+    expect(isFileLeaseHeld(path)).toBe(false)
+
+    // A gate owned by another host name classifies as held.
+    plantGate(stateDir, { hostname: `${hostname()}-other` })
+    expect(isFileLeaseHeld(path)).toBe(true)
+    rmSync(path)
+    expect(isFileLeaseHeld(path)).toBe(false)
   })
 })

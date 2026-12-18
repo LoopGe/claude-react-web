@@ -598,6 +598,12 @@ export interface AgentProvider {
     readTranscript(ref: ProviderSessionRef, agentId: string): Promise<unknown[]>
   }
   hasTranscript?(meta: SessionMeta): Promise<boolean>
+  /** Read-only cross-host ownership probe: true when another live host or
+   *  process currently holds this session's writer lease. Hosts sharing a
+   *  state dir refuse operations (team delivery, auto-resume) that would
+   *  steal or duplicate a session owned elsewhere. Omit when the provider has
+   *  no cross-process session ownership gate. */
+  isSessionHeldElsewhere?(id: string): boolean
   /** Delete this provider's on-disk transcript for `id`. Returns whether a
    *  transcript was removed. Providers that manage their own storage
    *  implement this so SessionManager can stay provider-agnostic; when

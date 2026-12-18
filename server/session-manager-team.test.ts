@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
@@ -53,11 +54,34 @@ function historyText(sm: SessionManager, id: string): string {
   return (sm.getHistory(id) ?? []).map((m) => JSON.stringify(m)).join('\n')
 }
 
+const GIT_ENV = {
+  ...process.env,
+  GIT_CONFIG_COUNT: '4',
+  GIT_CONFIG_KEY_0: 'user.email', GIT_CONFIG_VALUE_0: 'test@example.com',
+  GIT_CONFIG_KEY_1: 'user.name', GIT_CONFIG_VALUE_1: 'Tester',
+  GIT_CONFIG_KEY_2: 'commit.gpgsign', GIT_CONFIG_VALUE_2: 'false',
+  GIT_CONFIG_KEY_3: 'core.autocrlf', GIT_CONFIG_VALUE_3: 'false',
+}
+
+function git(cwd: string, args: string[]): string {
+  return execFileSync('git', args, { cwd, env: GIT_ENV, encoding: 'utf8' }).trim()
+}
+
+function seedGitRepo(repo: string): string {
+  mkdirSync(repo, { recursive: true })
+  git(repo, ['init', '--quiet'])
+  writeFileSync(join(repo, 'a.txt'), 'seed\n')
+  git(repo, ['add', '-A'])
+  git(repo, ['commit', '--quiet', '-m', 'seed'])
+  return git(repo, ['rev-parse', 'HEAD'])
+}
+
 describe('SessionManager Agent Team lifecycle', () => {
   let dir: string
   let store: SessionStore
   let sm: SessionManager
   let registry: ProviderRegistry
+  let provider: FakeTestProvider
 
   beforeEach(async () => {
     mockHandles.length = 0
@@ -69,7 +93,8 @@ describe('SessionManager Agent Team lifecycle', () => {
     const mcpStore = new McpConfigStore({ stateDir: dir })
     await mcpStore.load()
     registry = new ProviderRegistry()
-    registry.register(new FakeTestProvider())
+    provider = new FakeTestProvider()
+    registry.register(provider)
     sm = new SessionManager({ store, providers: registry, defaultProvider: 'test', mcpConfigStore: mcpStore })
   })
 
@@ -82,7 +107,7 @@ describe('SessionManager Agent Team lifecycle', () => {
     const lead = await sm.create({ cwd: dir, model: 'test-model' })
     expect(lead.team).toBeUndefined()
     expect(await sm.getTeamSnapshot(lead.id)).toEqual({
-      rootId: lead.id, rev: 0, enabled: false, tasks: [], messages: [],
+      rootId: lead.id, rev: 0, enabled: false, writeScopesMode: 'advisory', tasks: [], messages: [],
     })
 
     const enabled = await sm.setTeamMode(lead.id, true)
@@ -473,4 +498,127 @@ describe('SessionManager Agent Team lifecycle', () => {
     expect(res.status).toBe(400)
     expect(await res.json()).toMatchObject({ code: 'TEAM_ROOT_REQUIRED' })
   })
+
+  it('stops the team snapshot poller and ends subscriptions on shutdown', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const sub = await sm.subscribeTeam(lead.id)
+    const service = (sm as unknown as { teamService: { pollTimer: unknown } }).teamService
+    expect(service.pollTimer).not.toBeNull()
+    await sm.shutdown()
+    expect(service.pollTimer).toBeNull()
+    const reader = sub.iterable[Symbol.asyncIterator]()
+    await expect(reader.next()).resolves.toMatchObject({ done: true })
+  })
+
+  it('exposes the team writeScopes mode setting through REST', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const res = await app.request(`/sessions/${lead.id}/team/settings`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ writeScopesMode: 'enforced' }),
+    })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({
+      team: { rootId: lead.id, rev: 2, enabled: true, writeScopesMode: 'enforced' },
+    })
+    const bad = await app.request(`/sessions/${lead.id}/team/settings`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ writeScopesMode: 'sometimes' }),
+    })
+    expect(bad.status).toBe(400)
+    expect(await bad.json()).toMatchObject({ code: 'TEAM_SETTINGS_INVALID' })
+  })
+
+  it('refuses delivery to a dormant team target held by another host', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    await sm.unload(sessionId)
+    provider.heldElsewhere.add(sessionId)
+    await expect(sm.sendTeamMessageAsUser(lead.id, { to: 'worker', text: 'hello' }))
+      .rejects.toMatchObject({ code: 'TEAM_TARGET_UNAVAILABLE' })
+    const snap = await sm.getTeamSnapshot(lead.id)
+    expect(snap.messages.at(-1)).toMatchObject({ from: 'lead', to: 'worker', delivered: false })
+    expect(snap.messages.at(-1)?.error).toContain('another host instance')
+    // The held session was never resumed locally.
+    const live = (sm as unknown as { sessions: Map<string, unknown> }).sessions
+    expect(live.has(sessionId)).toBe(false)
+    // Approval operations also refuse explicitly instead of a misleading 404.
+    expect(() => sm.listPending(sessionId)).toThrow(/another host instance/)
+    await expect(sm.decide(sessionId, 'p1', { behavior: 'allow' })).rejects.toMatchObject({
+      status: 409,
+      body: { error: { code: 'session/hosted-elsewhere' } },
+    })
+  })
+
+  it('provisions a worktree-isolated teammate from the lead workspace HEAD', async () => {
+    const repo = join(dir, 'repo')
+    const mainHead = seedGitRepo(repo)
+    const lead = await sm.create({ cwd: repo, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'dev', isolation: 'worktree' })
+    const meta = store.get(sessionId)!
+    expect(meta.teamName).toBe('dev')
+    expect(meta.cwd).not.toBe(repo)
+    expect(meta.worktree?.branch).toMatch(/^crw\//)
+    expect(meta.worktree?.baseSha).toBe(mainHead)
+    expect(meta.worktree?.path).toBe(meta.cwd)
+    expect(existsSync(meta.cwd!)).toBe(true)
+    expect(git(meta.cwd!, ['rev-parse', 'HEAD'])).toBe(mainHead)
+    expect(readFileSync(join(meta.cwd!, 'a.txt'), 'utf8')).toContain('seed')
+
+    // listAgents exposes the member's branch/worktree for the Team page + model.
+    const agents = await sm.teamListAgents(lead.id)
+    expect(agents.find((a) => a.name === 'dev')).toMatchObject({
+      branch: meta.worktree!.branch,
+      worktree: meta.worktree!.path,
+    })
+  }, 20_000)
+
+  it('cuts a worktree teammate from the lead current worktree HEAD (not a stale main HEAD)', async () => {
+    const repo = join(dir, 'repo')
+    const mainHead = seedGitRepo(repo)
+    const lead = await sm.create({ cwd: repo, model: 'test-model', isolateWorktree: true } as never)
+    const leadWt = store.get(lead.id)!.worktree!
+    expect(leadWt.path).toBeTruthy()
+    // Advance the lead's own worktree branch past main.
+    writeFileSync(join(leadWt.path!, 'lead.txt'), 'lead work\n')
+    git(leadWt.path!, ['add', '-A'])
+    git(leadWt.path!, ['commit', '--quiet', '-m', 'lead advance'])
+    const leadHead = git(leadWt.path!, ['rev-parse', 'HEAD'])
+    expect(leadHead).not.toBe(mainHead)
+
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'dev', isolation: 'worktree' })
+    const meta = store.get(sessionId)!
+    expect(meta.worktree?.baseSha).toBe(leadHead)
+    expect(git(meta.cwd!, ['rev-parse', 'HEAD'])).toBe(leadHead)
+    expect(readFileSync(join(meta.cwd!, 'lead.txt'), 'utf8')).toContain('lead work')
+    // Main repo stayed where it was.
+    expect(git(repo, ['rev-parse', 'HEAD'])).toBe(mainHead)
+  }, 20_000)
+
+  it('cleans up the provisioned worktree when spawn fails (branch kept)', async () => {
+    const repo = join(dir, 'repo')
+    seedGitRepo(repo)
+    const lead = await sm.create({ cwd: repo, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const spy = vi.spyOn(sm as unknown as { spawn: (...args: unknown[]) => unknown }, 'spawn')
+      .mockImplementationOnce(() => { throw new Error('spawn boom') })
+    try {
+      await expect(sm.spawnTeamMember(lead.id, { name: 'dev', isolation: 'worktree' }))
+        .rejects.toThrow('spawn boom')
+    } finally {
+      spy.mockRestore()
+    }
+    const worktreesDir = join(dir, 'worktrees')
+    expect(existsSync(worktreesDir) ? readdirSync(worktreesDir) : []).toEqual([])
+    expect(git(repo, ['worktree', 'list', '--porcelain'])).not.toContain('worktrees')
+    // Branch follows the existing keep-branch rule.
+    expect(git(repo, ['branch', '--list', 'crw/*'])).toContain('crw/')
+  }, 20_000)
 })

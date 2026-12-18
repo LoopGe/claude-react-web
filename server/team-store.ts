@@ -7,19 +7,29 @@
 // lead session id, with per-team serialized mutations and durable atomic
 // writes. A corrupt file fails visible: reads surface `failure` through the
 // snapshot and mutations refuse rather than overwriting the evidence.
+//
+// Both hosts (web and desktop) can share a state dir, so every write path
+// (ensure / mutate / delete) takes a cross-process `<file>.lock` lease and
+// re-reads the file from disk INSIDE the lock before changing it. Only reads
+// may take the cheap mtime+size revision fast path; a miss acquires the lock
+// and reloads. Writes must never trust the cache or the revision: a same-size
+// write landing in the same mtime tick would otherwise be overwritten.
 
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DEFAULT_DIR_NAME, writeAtomicDurable } from './json-file-store.js'
+import { jsonFileRevision, withJsonFileLock } from './json-file-lock.js'
 import { runKeyed } from './keyed-queue.js'
 import { isSafeSessionId } from '../shared/transcript-format.js'
 import {
   isTeamTaskStatus,
+  isTeamWriteScopesMode,
   TEAM_MAX_MESSAGES,
   type TeamMessage,
   type TeamMessageKind,
   type TeamTask,
+  type TeamWriteScopesMode,
 } from '../shared/team.js'
 
 const SCHEMA = 1
@@ -28,6 +38,16 @@ export class TeamStoreCorruptError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'TeamStoreCorruptError'
+  }
+}
+
+/** Cross-process lock contention on a team file. TeamService maps this to
+ *  TEAM_STORE_BUSY (409); it is a retryable coordination failure, distinct
+ *  from a corrupt file. */
+export class TeamStoreLockedError extends Error {
+  constructor(message = 'team store is locked by another process') {
+    super(message)
+    this.name = 'TeamStoreLockedError'
   }
 }
 
@@ -40,12 +60,24 @@ export interface TeamRecord {
   rev: number
   nextTaskNumber: number
   nextMessageSeq: number
+  /** Optional for backward compatibility with schema-1 files written before
+   *  enforcement existed: absent means `advisory`. Kept in schema 1 so older
+   *  files load without migration; mixing old hosts that ignore this field with
+   *  new hosts is unsupported (documented in the Agent Note). */
+  writeScopesMode?: TeamWriteScopesMode
   tasks: TeamTask[]
   messages: TeamMessage[]
 }
 
 export interface TeamStoreOptions {
   stateDir?: string
+  /** Cross-process lock wait budget. Defaults to 5s; tests can shorten it. */
+  lockWaitMs?: number
+}
+
+interface CacheEntry {
+  record: TeamRecord
+  revision: string
 }
 
 function freshRecord(rootId: string, now = Date.now()): TeamRecord {
@@ -137,6 +169,7 @@ function coerceRecord(raw: unknown, rootId: string): TeamRecord | null {
   if (!isNonNegInt(r.rev)) return null
   if (!isNonNegInt(r.nextTaskNumber) || r.nextTaskNumber < 1) return null
   if (!isNonNegInt(r.nextMessageSeq) || r.nextMessageSeq < 1) return null
+  if (r.writeScopesMode !== undefined && !isTeamWriteScopesMode(r.writeScopesMode)) return null
   if (!Array.isArray(r.tasks) || !Array.isArray(r.messages)) return null
   const tasks: TeamTask[] = []
   for (const item of r.tasks) {
@@ -158,6 +191,7 @@ function coerceRecord(raw: unknown, rootId: string): TeamRecord | null {
     rev: r.rev,
     nextTaskNumber: r.nextTaskNumber,
     nextMessageSeq: r.nextMessageSeq,
+    ...(r.writeScopesMode !== undefined ? { writeScopesMode: r.writeScopesMode as TeamWriteScopesMode } : {}),
     tasks,
     messages: messages.slice(-TEAM_MAX_MESSAGES),
   }
@@ -165,12 +199,14 @@ function coerceRecord(raw: unknown, rootId: string): TeamRecord | null {
 
 export class TeamStore {
   private readonly dir: string
-  private readonly cache = new Map<string, TeamRecord>()
+  private readonly lockWaitMs: number | undefined
+  private readonly cache = new Map<string, CacheEntry>()
   private readonly queues = new Map<string, Promise<unknown>>()
 
   constructor(opts: TeamStoreOptions = {}) {
     const stateDir = resolve(opts.stateDir ?? join(homedir(), DEFAULT_DIR_NAME))
     this.dir = join(stateDir, 'teams')
+    this.lockWaitMs = opts.lockWaitMs
   }
 
   private fileOf(rootId: string): string {
@@ -178,15 +214,34 @@ export class TeamStore {
     return join(this.dir, `${rootId}.json`)
   }
 
-  /** Serialize every operation for one team root. */
+  /** Serialize every operation for one team root in this instance: the
+   *  per-store queue orders cache/fast-path operations, while withLock's
+   *  per-lock queue orders lock sections across instances and processes. */
   private enqueue<T>(rootId: string, fn: () => Promise<T>): Promise<T> {
     return runKeyed(this.queues, rootId, fn)
   }
 
-  private async loadLocked(rootId: string): Promise<TeamRecord | null> {
-    const cached = this.cache.get(rootId)
-    if (cached) return cached
-    const file = this.fileOf(rootId)
+  /** Cross-process critical section for one team file. `operation` must only
+   *  use the *FromDisk / persist helpers — never call another TeamStore method
+   *  (the local lock queue is not re-entrant). */
+  private withLock<T>(file: string, operation: () => Promise<T>): Promise<T> {
+    return withJsonFileLock(file, operation, {
+      waitMs: this.lockWaitMs,
+      onLocked: (detail) => new TeamStoreLockedError(`team store is locked by another process (${detail})`),
+    })
+  }
+
+  private async revisionOf(file: string): Promise<string | undefined> {
+    try {
+      return await jsonFileRevision(file)
+    } catch (err) {
+      throw new TeamStoreCorruptError(`cannot read team store: ${(err as Error).message}`)
+    }
+  }
+
+  /** Always read the file from disk. Caller holds the team lock (and the
+   *  in-process queue). Does not touch the cache. */
+  private async readRecordFromDisk(rootId: string, file: string): Promise<TeamRecord | null> {
     let raw: string
     try {
       raw = await fs.readFile(file, 'utf8')
@@ -203,53 +258,99 @@ export class TeamStore {
     }
     const record = coerceRecord(parsed, rootId)
     if (!record) throw new TeamStoreCorruptError('team store has an invalid schema')
-    this.cache.set(rootId, record)
     return record
   }
 
-  private async persistLocked(rootId: string, record: TeamRecord): Promise<void> {
-    const file = this.fileOf(rootId)
-    await writeAtomicDurable(this.dir, file, record)
-    this.cache.set(rootId, record)
+  private async cacheFromDiskLocked(rootId: string, file: string, record: TeamRecord): Promise<void> {
+    const revision = await this.revisionOf(file)
+    if (revision === undefined) {
+      this.cache.delete(rootId)
+      return
+    }
+    this.cache.set(rootId, { record, revision })
   }
 
-  /** Read the current team record, or null when the file does not exist.
-   *  Throws TeamStoreCorruptError on unreadable/malformed files. The returned
-   *  record is a defensive copy. */
-  read(rootId: string): Promise<TeamRecord | null> {
-    return this.enqueue(rootId, async () => {
-      const record = await this.loadLocked(rootId)
-      return record ? structuredClone(record) : null
+  private async persistLocked(rootId: string, file: string, record: TeamRecord): Promise<void> {
+    await writeAtomicDurable(this.dir, file, record)
+    await this.cacheFromDiskLocked(rootId, file, record)
+  }
+
+  private dropCacheOnCorrupt<T>(rootId: string, fn: () => Promise<T>): Promise<T> {
+    return fn().catch((err) => {
+      if (err instanceof TeamStoreCorruptError) this.cache.delete(rootId)
+      throw err
     })
   }
 
-  /** Ensure a team record exists on disk (creating an empty one if needed). */
+  /** Read the current team record, or null when the file does not exist.
+   *  Throws TeamStoreCorruptError on unreadable/malformed files. Uses a cheap
+   *  file-revision fast path against the cache; on a miss it reloads from
+   *  disk inside the cross-process lock. The returned record is a defensive
+   *  copy. */
+  read(rootId: string): Promise<TeamRecord | null> {
+    return this.enqueue(rootId, () => {
+      const file = this.fileOf(rootId)
+      return this.dropCacheOnCorrupt(rootId, async () => {
+        const revision = await this.revisionOf(file)
+        if (revision === undefined) {
+          this.cache.delete(rootId)
+          return null
+        }
+        const cached = this.cache.get(rootId)
+        if (cached && cached.revision === revision) return structuredClone(cached.record)
+        return this.withLock(file, async () => {
+          const record = await this.readRecordFromDisk(rootId, file)
+          if (!record) {
+            this.cache.delete(rootId)
+            return null
+          }
+          await this.cacheFromDiskLocked(rootId, file, record)
+          // The file may have vanished between read and stat; treat it as gone.
+          return this.cache.has(rootId) ? structuredClone(record) : null
+        })
+      })
+    })
+  }
+
+  /** Ensure a team record exists on disk (creating an empty one if needed).
+   *  Always re-reads from disk inside the lock so a concurrent host's file is
+   *  never replaced with an empty record. */
   ensure(rootId: string): Promise<TeamRecord> {
-    return this.enqueue(rootId, async () => {
-      const existing = await this.loadLocked(rootId)
-      if (existing) return structuredClone(existing)
-      const created = freshRecord(rootId)
-      await this.persistLocked(rootId, created)
-      return structuredClone(created)
+    return this.enqueue(rootId, () => {
+      const file = this.fileOf(rootId)
+      return this.dropCacheOnCorrupt(rootId, async () => this.withLock(file, async () => {
+        const existing = await this.readRecordFromDisk(rootId, file)
+        if (existing) {
+          await this.cacheFromDiskLocked(rootId, file, existing)
+          return structuredClone(existing)
+        }
+        const created = freshRecord(rootId)
+        await this.persistLocked(rootId, file, created)
+        return structuredClone(created)
+      }))
     })
   }
 
   /** Serialized read-modify-write. The mutator receives a mutable draft and
-   *  runs synchronously; the store bumps `rev`/`updatedAt`, persists the
-   *  draft atomically, and only then updates the in-memory cache. A write
-   *  failure leaves the previous cached state intact. */
+   *  runs synchronously; the store always re-reads the on-disk record inside
+   *  the cross-process lock, bumps `rev`/`updatedAt`, persists the draft
+   *  atomically, and only then updates the in-memory cache. A write failure
+   *  leaves the previous cached state intact. */
   mutate<T>(
     rootId: string,
     mutator: (draft: TeamRecord) => T,
   ): Promise<{ result: T; record: TeamRecord }> {
-    return this.enqueue(rootId, async () => {
-      const current = (await this.loadLocked(rootId)) ?? freshRecord(rootId)
-      const draft = structuredClone(current)
-      const result = mutator(draft)
-      draft.rev = current.rev + 1
-      draft.updatedAt = Date.now()
-      await this.persistLocked(rootId, draft)
-      return { result, record: structuredClone(draft) }
+    return this.enqueue(rootId, () => {
+      const file = this.fileOf(rootId)
+      return this.dropCacheOnCorrupt(rootId, async () => this.withLock(file, async () => {
+        const current = (await this.readRecordFromDisk(rootId, file)) ?? freshRecord(rootId)
+        const draft = structuredClone(current)
+        const result = mutator(draft)
+        draft.rev = current.rev + 1
+        draft.updatedAt = Date.now()
+        await this.persistLocked(rootId, file, draft)
+        return { result, record: structuredClone(draft) }
+      }))
     })
   }
 
@@ -257,8 +358,37 @@ export class TeamStore {
   delete(rootId: string): Promise<void> {
     return this.enqueue(rootId, async () => {
       const file = this.fileOf(rootId)
-      this.cache.delete(rootId)
-      await fs.rm(file, { force: true })
+      await this.withLock(file, async () => {
+        await fs.rm(file, { force: true })
+        // Clear the cache only after the delete succeeds so a failed delete
+        // leaves the previous cached state intact.
+        this.cache.delete(rootId)
+      })
     })
+  }
+
+  /** Cross-host poller probe. Compares the on-disk revision with the cached
+   *  one; when they differ (or the file disappeared while cached) it drops the
+   *  stale cache entry so the caller's next `read`/snapshot reloads from disk.
+   *  `changed` is false when both sides agree — or when a missing file was
+   *  never cached — so repeated ticks do no work. */
+  refreshIfStale(rootId: string): Promise<{ changed: boolean; exists: boolean }> {
+    return this.enqueue(rootId, () => this.dropCacheOnCorrupt(rootId, async () => {
+      const file = this.fileOf(rootId)
+      const revision = await this.revisionOf(file)
+      const cached = this.cache.get(rootId)
+      if (revision === undefined) {
+        if (cached) {
+          this.cache.delete(rootId)
+          return { changed: true, exists: false }
+        }
+        return { changed: false, exists: false }
+      }
+      if (cached && cached.revision === revision) return { changed: false, exists: true }
+      // Invalidate BEFORE the caller builds its snapshot: buildSnapshot's
+      // read then goes through the lock and cannot reuse the stale cache.
+      this.cache.delete(rootId)
+      return { changed: true, exists: true }
+    }))
   }
 }

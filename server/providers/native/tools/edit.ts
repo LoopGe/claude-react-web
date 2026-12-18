@@ -124,6 +124,7 @@ export function createEditTool(state: NativeReadState): ToolDef<{
           ctx.extraRoots?.write,
           { allowOutsideRoots: ctx.sandboxEscalation !== undefined },
         )
+        await ctx.assertWriteAllowed?.(target.realPath)
         const { value: verifiedIdentity, observation } = await withNativeFile(
           target,
           ctx.signal,

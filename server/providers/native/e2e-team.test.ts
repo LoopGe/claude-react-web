@@ -5,6 +5,7 @@
 // Agent/Task runs never receive Team tools or policy.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -189,5 +190,65 @@ describe('native Agent Team e2e', () => {
     expect(names).toContain('Read')
     expect(names).not.toContain('Bash')
     expect(names).toEqual(expect.arrayContaining(TEAM_TOOL_NAMES))
+  })
+
+  it('enforces writeScopes for a teammate and inherits the guard inside nested Agent runs', async () => {
+    const fx = await makeFixture()
+    const lead = await fx.sm.create({
+      cwd: fx.dir,
+      model: 'test-model',
+      provider: 'native',
+      permissionMode: 'bypassPermissions',
+      promptSuggestions: false,
+    } as Parameters<SessionManager['create']>[0])
+    await fx.sm.setTeamMode(lead.id, true)
+    const { sessionId: workerId } = await fx.sm.spawnTeamMember(lead.id, { name: 'worker' })
+    await fx.sm.createTeamTaskAsUser(lead.id, {
+      subject: 'scoped work', owner: 'worker', writeScopes: ['allowed/**'],
+    })
+    await fx.sm.setTeamWriteScopesModeAsUser(lead.id, 'enforced')
+
+    const allowedFile = join(fx.dir, 'allowed', 'ok.txt')
+    const blockedFile = join(fx.dir, 'blocked', 'no.txt')
+    let mainStep = 0
+    let nestedStep = 0
+    fx.setStream((req) => {
+      const names = toolNames(req)
+      const isNested = !names.includes('Agent')
+      if (isNested) {
+        if (nestedStep++ === 0) {
+          return toolUseTurn('nested-write', 'Write', { file_path: blockedFile, content: 'nope' })
+        }
+        return textTurn('nested finished')
+      }
+      if (mainStep === 0) {
+        mainStep += 1
+        return toolUseTurn('claim-task', 'team_task_update', { taskId: 'task-1', action: 'claim' })
+      }
+      if (mainStep === 1) {
+        mainStep += 1
+        return toolUseTurn('spawn-agent', 'Agent', {
+          description: 'nested write attempt',
+          prompt: 'try to write the blocked file',
+        })
+      }
+      if (mainStep === 2) {
+        mainStep += 1
+        return toolUseTurn('write-allowed', 'Write', { file_path: allowedFile, content: 'ok' })
+      }
+      mainStep += 1
+      return textTurn('worker done')
+    })
+
+    await fx.sm.send(workerId, 'start scoped work')
+    await vi.waitFor(() => expect(fx.sm.get(workerId).phase).toBe('idle'), { timeout: 10_000 })
+
+    const workerReq = fx.requests.find((r) => r.system.includes('You are teammate "worker"'))!
+    expect(workerReq.system).toContain('`writeScopes` enforcement is ON')
+    const nestedReqs = fx.requests.filter((r) => !toolNames(r).includes('Agent'))
+    expect(nestedReqs.some((r) => JSON.stringify(r.messages).includes('Write blocked by team writeScopes enforcement'))).toBe(true)
+    expect(existsSync(blockedFile)).toBe(false)
+    expect(existsSync(allowedFile)).toBe(true)
+    expect(readFileSync(allowedFile, 'utf8')).toBe('ok')
   })
 })

@@ -632,6 +632,15 @@ body.resizing-col .side-panel {
   margin-top: var(--space-2);
 }
 
+.team-check-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-top: var(--space-2);
+  font-size: var(--fs-sm);
+  color: var(--fg);
+}
+
 .team-page-back {
   display: flex;
   align-items: center;
@@ -648,6 +657,14 @@ body.resizing-col .side-panel {
   max-width: 55%;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-member-branch {
+  margin-left: var(--space-1);
+  color: var(--fg-muted);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 

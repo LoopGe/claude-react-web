@@ -48,7 +48,8 @@ import { neutralEventsOf } from './session-log/neutral-read.js'
 import { repairInterruptedTurn } from './session-log/replay.js'
 import { applyInterruptedTurnRepair } from './session-log/repair-apply.js'
 import { NativeSessionStorageError } from './session-log/errors.js'
-import { resolveNativeStateDir } from './session-log/paths.js'
+import { resolveNativeStateDir, nativeSessionLockPath } from './session-log/paths.js'
+import { isFileLeaseHeld } from '../../file-lease.js'
 import { readNativeHistoryEntries, readNativeHistoryPage, readNativeHistorySnapshot } from './session-log/reader.js'
 import { readNativeSubagentTranscript } from './subagent-transcripts.js'
 import { bashTool } from './tools/bash.js'
@@ -614,6 +615,16 @@ export class NativeProvider implements AgentProvider {
       known: false,
       running: false,
       terminated: false,
+    }
+  }
+
+  /** Read-only cross-host ownership probe: is this session's native writer
+   *  lease held (a live handle in some host process)? Never acquires a lease. */
+  isSessionHeldElsewhere(id: string): boolean {
+    try {
+      return isFileLeaseHeld(nativeSessionLockPath(this.stateDir, id))
+    } catch {
+      return false
     }
   }
 

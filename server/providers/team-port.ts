@@ -13,6 +13,7 @@ import type {
   TeamTaskCreateInput,
   TeamTaskStatus,
   TeamTaskUpdateInput,
+  TeamWriteScopesMode,
 } from '../../shared/team.js'
 
 export interface TeamToolContext {
@@ -24,6 +25,12 @@ export interface TeamToolContext {
   /** Live Team mode flag (root's `teamMode`, mirrored for members). Tools and
    *  policy mount only while this is true. */
   enabled: boolean
+  /** Present when this session works in a git worktree (isolated spawn or an
+   *  entered active worktree); branch is null for a detached active worktree. */
+  worktree?: { branch: string | null; path: string }
+  /** Team-level writeScopes policy (advisory default; enforced checks
+   *  teammate Write/Edit/NotebookEdit targets). */
+  writeScopesMode: TeamWriteScopesMode
 }
 
 /** Stable model-visible error carried across the port. */
@@ -54,4 +61,8 @@ export interface TeamToolPort {
   ): Promise<TeamTask[]>
   getTask(sessionId: string, taskId: string): Promise<TeamTask>
   updateTask(sessionId: string, input: TeamTaskUpdateInput): Promise<TeamTask>
+  /** Team write-scope guard for a resolved final target path (after the tool's
+   *  own path fence). Returns null when allowed, or a model-visible denial
+   *  message when enforced writeScopes deny the write. */
+  checkWriteScope(sessionId: string, targetPath: string): Promise<string | null>
 }

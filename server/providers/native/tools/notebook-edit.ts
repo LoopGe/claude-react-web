@@ -137,6 +137,7 @@ export const notebookEditTool: ToolDef<NotebookEditInput> = {
       ctx.extraRoots?.write,
       { allowOutsideRoots: ctx.sandboxEscalation !== undefined },
     )
+    await ctx.assertWriteAllowed?.(abs)
     const mode = input.edit_mode ?? 'replace'
     if (!EDIT_MODES.includes(mode)) {
       throw new ToolInputError(`edit_mode must be one of ${EDIT_MODES.join(', ')}`)

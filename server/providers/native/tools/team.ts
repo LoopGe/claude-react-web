@@ -34,7 +34,7 @@ export const TEAM_TOOL_NAMES: ReadonlySet<string> = new Set([
 export const TEAM_SPAWN_GUIDANCE = 'Spawn a named standalone teammate session that works asynchronously and can be messaged later.'
 export const TEAM_LIST_AGENTS_GUIDANCE = 'List the team lead and teammates with their roles, session ids and live status.'
 export const TEAM_SEND_MESSAGE_GUIDANCE = 'Send a team message to the lead or a teammate; a busy target queues it unless steer is requested.'
-export const TEAM_TASK_CREATE_GUIDANCE = 'Create a shared team task with an owner, dependencies and advisory write scopes.'
+export const TEAM_TASK_CREATE_GUIDANCE = 'Create a shared team task with an owner, dependencies and write scopes.'
 export const TEAM_TASK_LIST_GUIDANCE = 'List active shared team tasks, optionally filtered by status or owner.'
 export const TEAM_TASK_GET_GUIDANCE = 'Read one shared team task by id.'
 export const TEAM_TASK_UPDATE_GUIDANCE = 'Update a shared team task (claim, release, edit, set dependencies, complete, cancel, reopen, reassign, delete).'
@@ -78,7 +78,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
   const teamSpawn: ToolDef<Record<string, unknown>> = {
     name: 'team_spawn',
     description:
-      'Spawn a durable teammate as an independent session with its own transcript and context. The teammate shares this working directory, inherits this session\'s model and permission mode, runs asynchronously, and can be messaged later with team_send_message. Only the lead can spawn teammates. Use Agent/Task instead for a one-shot nested subtask whose only output is a final report.',
+      'Spawn a durable teammate as an independent session with its own transcript and context. By default the teammate shares this working directory; pass isolation "worktree" to give it its own git worktree and branch cut from your current workspace HEAD. The teammate inherits this session\'s model and permission mode, runs asynchronously, and can be messaged later with team_send_message. Only the lead can spawn teammates. Use Agent/Task instead for a one-shot nested subtask whose only output is a final report.',
     guidance: TEAM_SPAWN_GUIDANCE,
     promptOrder: TEAM_PROMPT_ORDER,
     schema: {
@@ -92,6 +92,11 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
           type: 'string',
           description: 'Optional initial task delivered to the new teammate as its first user message.',
         },
+        isolation: {
+          type: 'string',
+          enum: ['shared', 'worktree'],
+          description: 'Workspace isolation: "shared" (default) works in this session\'s directory; "worktree" gets its own git worktree and branch cut from the lead\'s current workspace HEAD.',
+        },
       },
       required: ['name'],
       additionalProperties: false,
@@ -99,7 +104,15 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
     async run(input) {
       const name = asString(input.name, 'name')
       const prompt = asOptionalString(input.prompt, 'prompt')
-      const request: TeamMemberSpawnInput = { name, ...(prompt !== undefined ? { prompt } : {}) }
+      const isolation = asOptionalString(input.isolation, 'isolation')
+      if (isolation !== undefined && isolation !== 'shared' && isolation !== 'worktree') {
+        throw new ToolInputError('isolation must be "shared" or "worktree"')
+      }
+      const request: TeamMemberSpawnInput = {
+        name,
+        ...(prompt !== undefined ? { prompt } : {}),
+        ...(isolation !== undefined ? { isolation } : {}),
+      }
       return invoke(async () => {
         const spawned = await port.spawnMember(sessionId, request)
         return { sessionId: spawned.sessionId, name: spawned.name }
@@ -110,7 +123,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
   const teamListAgents: ToolDef<Record<string, unknown>> = {
     name: 'team_list_agents',
     description:
-      'List the team lead and every teammate with their session id, role and current status (idle, working, dormant or terminated, plus pending permission count). Use it to see who is available or still working.',
+      'List the team lead and every teammate with their session id, role and current status (idle, working, dormant or terminated, plus pending permission count and any worktree branch). Use it to see who is available or still working.',
     guidance: TEAM_LIST_AGENTS_GUIDANCE,
     promptOrder: TEAM_PROMPT_ORDER,
     readOnlyHint: true,
@@ -156,7 +169,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
   const teamTaskCreate: ToolDef<Record<string, unknown>> = {
     name: 'team_task_create',
     description:
-      'Create a task on the shared team task board. The task gets a task-N id, starts pending, and carries an owner, dependencies (blockedBy), advisory writeScopes and a CAS revision. Creating or updating tasks never wakes a teammate; send a message if someone must act.',
+      'Create a task on the shared team task board. The task gets a task-N id, starts pending, and carries an owner, dependencies (blockedBy), writeScopes and a CAS revision. Creating or updating tasks never wakes a teammate; send a message if someone must act.',
     guidance: TEAM_TASK_CREATE_GUIDANCE,
     promptOrder: TEAM_PROMPT_ORDER,
     schema: {
@@ -173,7 +186,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
         writeScopes: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Advisory file or glob hints; these are coordination hints, not locks.',
+          description: 'Relative file/glob hints for this task\'s writes. Advisory by default; enforced against teammate Write/Edit/NotebookEdit when the team enables writeScopes enforcement. Never a file lock.',
         },
       },
       required: ['subject'],
@@ -274,7 +287,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
         writeScopes: {
           type: 'array',
           items: { type: 'string' },
-          description: 'edit: replacement advisory write scopes.',
+          description: 'edit: replacement write scopes (relative glob patterns).',
         },
         blockedBy: {
           type: 'array',
@@ -339,6 +352,31 @@ export function renderTeamPolicy(ctx: TeamToolContext): string {
   const identity = ctx.role === 'lead'
     ? `You are the team lead ("${TEAM_LEAD_NAME}") for this Agent Team.`
     : `You are teammate "${ctx.name}" on the Agent Team led by "${TEAM_LEAD_NAME}".`
+  const worktree = ctx.worktree
+  const ownWorktree = worktree
+    ? `Your session works in its own git worktree at "${worktree.path}"${worktree.branch ? ` on branch "${worktree.branch}"` : ' (detached HEAD)'}.`
+    : ''
+  const enforced = ctx.writeScopesMode === 'enforced'
+  const scopeRule = enforced
+    ? ctx.role === 'lead'
+      ? '`writeScopes` enforcement is ON for teammates: their Write/Edit/NotebookEdit calls are checked against the `in_progress` tasks they own (non-empty `writeScopes` globs resolved relative to the teammate\'s base working directory). You (the lead) are not restricted, and Bash, PowerShell, MCP and other tools are NOT constrained. There are no file locks.'
+      : '`writeScopes` enforcement is ON: your Write/Edit/NotebookEdit calls are checked against the `in_progress` tasks you own — claim a task with non-empty `writeScopes` before editing. Globs resolve relative to your base working directory (`*` one path segment, `**` any segments, `?` one character; Windows matching is case-insensitive). Your in-progress tasks without non-empty `writeScopes` authorize nothing. Bash, PowerShell, MCP and other tools are NOT constrained, and there are no file locks.'
+    : 'There are no file locks: `writeScopes` are advisory coordination hints, not enforcement.'
+  const workspaceParts = ctx.role === 'lead'
+    ? [
+        worktree ? ownWorktree : '',
+        'Teammates spawned with `isolation: "shared"` (the default) work in the same directory and filesystem as you; `isolation: "worktree"` gives a teammate its own git worktree and branch cut from your current workspace HEAD.',
+        scopeRule,
+        'Coordinate through the shared task board and explicit messages.',
+      ]
+    : [
+        worktree
+          ? `${ownWorktree} Other teammates may work in separate worktrees or share the lead's directory.`
+          : 'You share the lead\'s working directory and filesystem with other shared members (some teammates may work in their own git worktrees).',
+        scopeRule,
+        'Coordinate through the shared task board and explicit messages.',
+      ]
+  const workspaceLine = workspaceParts.filter((line) => line !== '').join(' ')
   const roleRules = ctx.role === 'lead'
     ? [
         '- You alone can call `team_spawn` to create teammates. Each teammate is a durable independent session with its own transcript, context and history — it is not a one-shot nested subagent.',
@@ -353,11 +391,11 @@ export function renderTeamPolicy(ctx: TeamToolContext): string {
     '# Agent Team',
     identity,
     '',
-    'Team members share the same working directory and filesystem. There are no file locks: `writeScopes` are advisory coordination hints, not enforcement. Coordinate through the shared task board and explicit messages.',
+    workspaceLine,
     '',
     ...roleRules,
-    '- Shared task board: use `team_task_create`, `team_task_list`, `team_task_get`, and `team_task_update`. Claim before working; respect `blockedBy` dependencies; pass `expectedRevision` on updates to avoid overwriting concurrent changes; only the lead can reassign owners; tasks marked `deleted` are tombstones.',
-    '- `team_list_agents` shows each teammate\'s live status (idle, working, dormant, terminated, pending permissions). `team_send_message` delivers a user message to "lead" or a teammate: busy targets queue it unless `steer` is requested, idle targets start a turn, and the lead receives a completion notice when a teammate\'s turn settles — do not poll.',
+    '- Shared task board: use `team_task_create`, `team_task_list`, `team_task_get`, and `team_task_update`. Claim before working; respect `blockedBy` dependencies; pass `expectedRevision` on updates to avoid overwriting concurrent changes; only the lead can reassign owners; tasks marked `deleted` are tombstones. `writeScopes` are relative glob patterns (`*` one segment, `**` any segments, `?` one character); invalid/absolute/`..` patterns are rejected.',
+    `- \`team_list_agents\` shows each teammate's live status (idle, working, dormant, terminated, pending permissions) and any worktree branch. \`team_send_message\` delivers a user message to "lead" or a teammate: busy targets queue it unless \`steer\` is requested, idle targets start a turn, and the lead receives a completion notice when a teammate's turn settles — do not poll.`,
     '- Task changes do not wake anyone; send an explicit `team_send_message` when a teammate needs to act.',
     '- Approvals: a teammate\'s tool-permission, question and plan-review requests are answered by the user from the Team page. You cannot approve or deny them. When a teammate starts waiting for approval, the lead receives a Team notice — do not poll, approve, or retry on its behalf.',
     '- Nested `Agent`/`Task` runs have no Team tools and no Team policy. Do not try to delegate `team_*` operations to a nested subagent.',

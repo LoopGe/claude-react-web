@@ -102,9 +102,9 @@ import {
   type NativeMcpElicitationRequest,
   type NativeMcpElicitationResult,
 } from './mcp/elicitation.js'
-import type { ToolDef } from './tools/types.js'
+import { ToolInputError, type ToolDef } from './tools/types.js'
 import { createTeamTools, renderTeamPolicy } from './tools/team.js'
-import type { TeamToolPort } from '../team-port.js'
+import { TeamToolError, type TeamToolPort } from '../team-port.js'
 import { createAgentTool, type AgentToolDeps } from './subagent.js'
 import { EXPLORE_AGENT_DESCRIPTION, EXPLORE_AGENT_NAME } from './explore.js'
 import { NativeTaskManager, taskNotificationXml, type TaskNotificationFacts } from './task-manager.js'
@@ -1378,6 +1378,7 @@ export class NativeSession implements NativeSessionCore {
         // operate in the same workspace) but never the auto-memory roots.
         extraRoots: () => this.nestedExtraRoots(),
         sandbox: ({ cwd, extraRoots }) => this.sandboxExecutionFor(cwd, extraRoots),
+        assertWriteAllowed: this.teamWriteGuard,
         model: () => this.model,
         // Same source the model picker reports, so an explicit override the UI
         // could not offer is rejected before it reaches the gateway.
@@ -3237,6 +3238,27 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     return this.teamPort?.context(this.opts.id) ?? null
   }
 
+  /** Team write-scope guard for Write/Edit/NotebookEdit (called with the
+   *  final resolved target path). Active only for an enabled Team session;
+   *  the host's TeamService decides whether the caller is an enforced member
+   *  and which in-progress tasks authorize the path. Nested Agent/Task runs
+   *  share this same session id and guard. */
+  private readonly teamWriteGuard = (targetPath: string): Promise<void> =>
+    this.assertTeamWriteAllowed(targetPath)
+
+  private async assertTeamWriteAllowed(targetPath: string): Promise<void> {
+    const ctx = this.teamContext()
+    if (!ctx?.enabled || !this.teamPort) return
+    let denial: string | null
+    try {
+      denial = await this.teamPort.checkWriteScope(this.opts.id, targetPath)
+    } catch (err) {
+      if (err instanceof TeamToolError) throw new ToolInputError(err.message)
+      throw err
+    }
+    if (denial) throw new ToolInputError(denial)
+  }
+
   /** Per-turn Team policy for the MAIN thread only (nested runs use
    *  subagentSystem, which never carries it). Empty while Team mode is off or
    *  the session is not part of a team. */
@@ -3790,6 +3812,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
               // readable, and every additional directory is both.
               extraRoots: () => this.mainExtraRoots(),
               sandbox: ({ cwd, extraRoots }) => this.sandboxExecutionFor(cwd, extraRoots),
+              assertWriteAllowed: this.teamWriteGuard,
               requestPermission: (toolName, input, toolUseId, signal, evidence) =>
                 this.requestPermission(toolName, input, toolUseId, signal, turnMode.mode, evidence),
               dispatchHook: async (event, input, hookCtx) => {

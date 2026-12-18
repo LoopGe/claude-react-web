@@ -68,7 +68,7 @@ import type { WsMessageConsumed, WsMessageSteered, WsMessageQueued, WsMessagesWi
 import type { TurnChangesPayload, TurnDiffOptions, TurnDiffPayload, WsTurnChanges } from '../shared/turn-changes.js'
 import { toolTargetPaths } from './snapshot/tool-targets.js'
 import { isInsideWorkTree, tryCaptureGitHead, tryCaptureRepoRoot } from './git.js'
-import { ensureWorktreeForResume, provisionWorktree, removeWorktreeForSession, sweepOrphanWorktrees, worktreePathOf } from './session-worktree.js'
+import { ensureWorktreeForResume, provisionWorktree, removeWorktreeForSession, resolveWorktreeBase, sweepOrphanWorktrees, worktreePathOf } from './session-worktree.js'
 import { cancelGitBroadcast } from './git-broadcast.js'
 import { metrics } from './metrics.js'
 import { ringImagePayload } from './ring-metrics.js'
@@ -171,6 +171,7 @@ import {
   type TeamMemberSpawnInput,
   type TeamMessage,
   type TeamMessageOrigin,
+  type TeamIsolationMode,
   type TeamSnapshot,
   type TeamTask,
   type TeamTaskCreateInput,
@@ -1342,7 +1343,7 @@ export class SessionManager {
         sessionState: (id) => this.teamSessionState(id),
         listMembers: (rootId) => this.listTeamMembers(rootId),
         isTeamEnabled: (rootId) => this.teamModeEnabled(rootId),
-        createMember: ({ rootId, name }) => this.spawnTeamMemberSession(rootId, name),
+        createMember: ({ rootId, name, isolation }) => this.spawnTeamMemberSession(rootId, name, isolation),
         deleteMember: (sessionId) => this.delete(sessionId),
         deliverMessage: (input) => this.deliverTeamMessage(input),
       },
@@ -1361,6 +1362,8 @@ export class SessionManager {
       listTasks: (sessionId, filter) => teamToolCall(() => this.teamService.listTasks(sessionId, filter)),
       getTask: (sessionId, taskId) => teamToolCall(() => this.teamService.getTask(sessionId, taskId)),
       updateTask: (sessionId, input) => teamToolCall(() => this.teamService.updateTask(sessionId, input)),
+      checkWriteScope: (sessionId, targetPath) =>
+        teamToolCall(() => this.teamService.checkWriteScope(sessionId, targetPath)),
     }
     this.promptUuidStore = new PromptUuidStore(this.store.getDir(), this.historyCap)
     this.clientOperationStore = new ClientOperationStore(this.store.getDir())
@@ -2065,6 +2068,9 @@ export class SessionManager {
       meta = await this.adoptDiskSession(id)
     }
     if (!meta) throw new HttpError(404, `session ${id} not found`)
+    // Refresh the synchronous writeScopes-mode cache before this team session's
+    // first turn so policy/tool rendering is accurate without a Team page open.
+    if (meta.teamRootId) await this.teamService.primeTeam(meta.teamRootId)
     // Terminal gate FIRST: a hard-ended session is 410 regardless of the
     // workspace. Checking cwd before this sent users to "restore the
     // directory, then resume" for sessions that could never resume anyway.
@@ -8949,9 +8955,28 @@ export class SessionManager {
     return reader.readTranscript(ref, agentId)
   }
 
+  /** Approval/question operations need the live broker on THIS host. A session
+   *  held by another host gets an explicit ownership refusal instead of a
+   *  misleading 404 (cross-host forwarding is deferred). */
+  private requireLiveApprovalSession(id: string): Session {
+    const live = this.sessions.get(id)
+    if (live) return live
+    if (this.sessionHeldElsewhere(id)) {
+      const message = `session ${id} is live in another host instance (web or desktop); approvals are handled on the host that owns it`
+      throw new HttpError(409, message, {
+        error: {
+          code: 'session/hosted-elsewhere',
+          message,
+          hint: 'Open the Team page in the Claude React Web instance that owns this session.',
+        },
+      })
+    }
+    throw new HttpError(404, `session ${id} not found`)
+  }
+
   /** List pending tool-permission requests for a session. */
   listPending(id: string): PermissionRequestSnapshot[] {
-    return this.permBroker.listPending(this.require(id))
+    return this.permBroker.listPending(this.requireLiveApprovalSession(id))
   }
 
   /**
@@ -8972,7 +8997,7 @@ export class SessionManager {
       | { behavior: 'allow'; persistForSession?: boolean }
       | { behavior: 'deny'; message?: string; interrupt?: boolean },
   ): Promise<void> {
-    const s = this.require(sid)
+    const s = this.requireLiveApprovalSession(sid)
     this.permBroker.decide(s, pid, decision)
     s.lastActivityAt = Date.now()
     this.persist(s)
@@ -8986,7 +9011,7 @@ export class SessionManager {
     pid: string,
     decision: { action: 'approve' | 'revise' | 'dismiss'; feedback?: string },
   ): Promise<void> {
-    const s = this.require(sid)
+    const s = this.requireLiveApprovalSession(sid)
     this.permBroker.resolvePlanReview(s, pid, decision)
     s.lastActivityAt = Date.now()
     this.persist(s)
@@ -9004,7 +9029,7 @@ export class SessionManager {
    * (multi-select), or null (skipped).
    */
   answerQuestion(sid: string, pid: string, answers: QuestionAnswer[]): void {
-    const s = this.require(sid)
+    const s = this.requireLiveApprovalSession(sid)
     this.permBroker.answerQuestion(s, pid, answers)
     s.lastActivityAt = Date.now()
     this.persist(s)
@@ -9012,7 +9037,7 @@ export class SessionManager {
 
   /** Resolve a pending AskUserQuestion with free-form clarification. */
   clarifyQuestion(sid: string, pid: string, feedback: string): void {
-    const s = this.require(sid)
+    const s = this.requireLiveApprovalSession(sid)
     this.permBroker.clarifyQuestion(s, pid, feedback)
     s.lastActivityAt = Date.now()
     this.persist(s)
@@ -9215,12 +9240,20 @@ export class SessionManager {
       name: team.name,
       role: team.role,
       enabled: team.enabled,
+      writeScopesMode: this.teamService.writeScopesModeOf(team.rootId),
+      ...(state?.worktreePath
+        ? { worktree: { branch: state.worktreeBranch ?? null, path: state.worktreePath } }
+        : {}),
     }
   }
 
   private teamSessionState(id: string): TeamHostSessionState | undefined {
     const live = this.sessions.get(id)
     if (live) {
+      const wt = live.worktree
+      const active = live.activeWorktree
+      const worktreeBranch = wt?.branch ?? active?.branch ?? undefined
+      const worktreePath = wt ? (wt.path ?? live.cwd) : active?.path
       return {
         id,
         teamRootId: live.teamRootId,
@@ -9233,10 +9266,17 @@ export class SessionManager {
         phase: this.phaseOf(live),
         pendingPermissionCount: live.pending.size,
         lastTurnSummary: live.lastTurnSummary,
+        ...(live.cwd !== undefined ? { baseCwd: live.cwd } : {}),
+        ...(worktreeBranch !== undefined ? { worktreeBranch } : {}),
+        ...(worktreePath !== undefined ? { worktreePath } : {}),
       }
     }
     const meta = this.store?.get(id)
     if (!meta) return undefined
+    const wt = meta.worktree
+    const active = meta.activeWorktree
+    const worktreeBranch = wt?.branch ?? active?.branch ?? undefined
+    const worktreePath = wt ? (wt.path ?? meta.cwd) : active?.path
     return {
       id,
       teamRootId: meta.teamRootId,
@@ -9248,6 +9288,21 @@ export class SessionManager {
       terminated: meta.terminated,
       phase: meta.terminated ? 'terminated' : 'dormant',
       pendingPermissionCount: 0,
+      hostedElsewhere: this.sessionHeldElsewhere(id, meta.provider),
+      ...(meta.cwd !== undefined ? { baseCwd: meta.cwd } : {}),
+      ...(worktreeBranch !== undefined ? { worktreeBranch } : {}),
+      ...(worktreePath !== undefined ? { worktreePath } : {}),
+    }
+  }
+
+  /** Read-only cross-host ownership probe via the provider's session writer
+   *  lease. */
+  private sessionHeldElsewhere(id: string, providerName?: string): boolean {
+    const name = providerName ?? this.sessions.get(id)?.provider ?? this.store?.get(id)?.provider ?? this.defaultProvider
+    try {
+      return this.providers.get(name).isSessionHeldElsewhere?.(id) === true
+    } catch {
+      return false
     }
   }
 
@@ -9268,7 +9323,11 @@ export class SessionManager {
     return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name))
   }
 
-  private async spawnTeamMemberSession(rootId: string, name: string): Promise<{ sessionId: string }> {
+  private async spawnTeamMemberSession(
+    rootId: string,
+    name: string,
+    isolation: TeamIsolationMode = 'shared',
+  ): Promise<{ sessionId: string }> {
     const liveRoot = this.sessions.get(rootId)
     const root = liveRoot ?? this.store?.get(rootId)
     if (!root) throw new TeamError('TEAM_SESSION_NOT_FOUND', `session ${rootId} not found`, 404)
@@ -9304,6 +9363,7 @@ export class SessionManager {
       teamName?: string
       teamParentId?: string
       teamMode?: boolean
+      worktree?: WorktreeInfo
     }
     opts.agent = this.effectiveStartAsAgent(root, 'team spawn', rootId)
     opts.profileId = root.profileId
@@ -9313,6 +9373,41 @@ export class SessionManager {
     opts.teamParentId = rootId
     delete opts.teamMode
     await this.applySessionMcpServers(opts, root.mcpServerNames, rootId)
+
+    const id = randomUUID()
+    let provisioned: WorktreeInfo | undefined
+    if (isolation === 'worktree') {
+      if (!this.store) {
+        throw new TeamError('TEAM_ISOLATION_FAILED', 'worktree isolation requires a state dir', 400)
+      }
+      // Cut the member's worktree from the lead's CURRENT workspace HEAD
+      // (including an entered/scoped worktree), never a possibly-stale main
+      // repo HEAD.
+      const baseCwd = liveRoot?.activeWorktree?.path ?? root.activeWorktree?.path ?? root.cwd
+      if (!baseCwd) {
+        throw new TeamError('TEAM_ISOLATION_FAILED', 'worktree isolation requires a session working directory', 400)
+      }
+      try {
+        const base = await resolveWorktreeBase(baseCwd)
+        const prov = await provisionWorktree(this.store.getDir(), id, base.mainRepoPath, {
+          baseCwd,
+          baseSha: base.baseSha,
+        })
+        provisioned = {
+          mainRepoPath: base.mainRepoPath,
+          branch: prov.branch,
+          baseSha: prov.baseSha,
+          path: prov.worktreePath,
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        const status = err instanceof HttpError ? err.status : 400
+        throw new TeamError('TEAM_ISOLATION_FAILED', message, status)
+      }
+      opts.cwd = provisioned.path
+      opts.worktree = provisioned
+    }
+
     const prefs = {
       showPinnedUserMessage: root.showPinnedUserMessage,
       autoRecap: root.autoRecap,
@@ -9320,19 +9415,31 @@ export class SessionManager {
       appToolsGit: root.appToolsGit,
       firstPartyTools: root.firstPartyTools,
     }
-    const info = this.spawn(
-      randomUUID(),
-      opts,
-      undefined,
-      undefined,
-      liveRoot?.skillOverride,
-      prefs,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      liveRoot?.toolProfile,
-    )
+    let info: SessionInfo
+    try {
+      info = this.spawn(
+        id,
+        opts,
+        undefined,
+        undefined,
+        liveRoot?.skillOverride,
+        prefs,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        liveRoot?.toolProfile,
+      )
+    } catch (err) {
+      // The worktree was provisioned BEFORE spawn and has no session meta yet,
+      // so the normal delete-session cleanup cannot reach it. Explicitly
+      // remove the directory/registration (the branch follows the existing
+      // keep-branch rule) and rethrow the spawn failure.
+      if (provisioned && this.store) {
+        await removeWorktreeForSession(this.store.getDir(), id, provisioned, log, provisioned.path)
+      }
+      throw err
+    }
     const sourceFastMode = liveRoot?.fastMode ?? root.fastMode
     if (sourceFastMode) {
       try {
@@ -9352,6 +9459,12 @@ export class SessionManager {
     let live = this.sessions.get(id)
     if (!live) {
       if (state.slept) return { ok: false, error: 'target session is asleep' }
+      if (state.hostedElsewhere) {
+        return {
+          ok: false,
+          error: `session ${id} is live in another host instance (web or desktop); cross-host team delivery is not supported`,
+        }
+      }
       try {
         await this.resume(id)
       } catch (err) {
@@ -9501,6 +9614,12 @@ export class SessionManager {
 
   async sendTeamMessageAsUser(id: string, input: { to: string; text: string }): Promise<TeamMessage> {
     return this.teamService.sendMessage(this.teamRootOfSession(id), input)
+  }
+
+  /** Team settings user write (acts as the team lead): advisory/enforced
+   *  writeScopes mode. Returns the fresh snapshot. */
+  async setTeamWriteScopesModeAsUser(id: string, mode: unknown): Promise<TeamSnapshot> {
+    return this.teamService.setWriteScopesMode(this.teamRootOfSession(id), mode)
   }
 
   subscribeMessageStatus(id: string): {
@@ -12846,6 +12965,9 @@ export class SessionManager {
 
   async shutdown(): Promise<void> {
     this.healthMonitor.stop()
+    // Stop the cross-host Team snapshot poller and end team subscriptions so
+    // no interval survives the host and no subscriber iterator hangs.
+    this.teamService.dispose()
     // Reject every parked client-debug tool call and clear its timer — an
     // armed request timer would otherwise keep the event loop alive up to
     // its full timeout after SIGINT (see ClientDebugBroker.disposeAll).

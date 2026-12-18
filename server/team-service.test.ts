@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { rmRf } from './__test-utils__/index.js'
@@ -26,7 +26,7 @@ import {
 class FakeTeamHost implements TeamHost {
   readonly sessions = new Map<string, TeamHostSessionState>()
   readonly deliveries: TeamDeliveryRequest[] = []
-  readonly created: Array<{ rootId: string; name: string; sessionId: string }> = []
+  readonly created: Array<{ rootId: string; name: string; isolation?: string; sessionId: string }> = []
   readonly deleted: string[] = []
   nextId = 1
   deliveryResult: TeamDeliveryResult = { ok: true }
@@ -52,7 +52,7 @@ class FakeTeamHost implements TeamHost {
     return this.sessions.get(rootId)?.teamMode === true
   }
 
-  async createMember(input: { rootId: string; name: string }): Promise<{ sessionId: string }> {
+  async createMember(input: { rootId: string; name: string; isolation?: 'shared' | 'worktree' }): Promise<{ sessionId: string }> {
     const sessionId = `member-${this.nextId++}`
     this.created.push({ ...input, sessionId })
     this.sessions.set(sessionId, {
@@ -131,6 +131,7 @@ describe('TeamService', () => {
   })
 
   afterEach(() => {
+    service.dispose()
     rmRf(dir)
   })
 
@@ -138,7 +139,9 @@ describe('TeamService', () => {
     it('returns an empty disabled snapshot for a plain session', async () => {
       host.addSession({ id: 'plain', running: true, terminated: false, phase: 'idle' })
       const snapshot = await service.snapshotForSession('plain')
-      expect(snapshot).toEqual({ rootId: 'plain', rev: 0, enabled: false, tasks: [], messages: [] })
+      expect(snapshot).toEqual({
+        rootId: 'plain', rev: 0, enabled: false, writeScopesMode: 'advisory', tasks: [], messages: [],
+      })
     })
 
     it('resolves a member id to its lead root', async () => {
@@ -184,6 +187,67 @@ describe('TeamService', () => {
     })
   })
 
+  describe('cross-host snapshot polling', () => {
+    it('broadcasts a remote write after invalidating the cached snapshot', async () => {
+      const other = new TeamService({ store: new TeamStore({ stateDir: dir }), host })
+      const sub = await service.subscribe(ROOT)
+      const reader = sub.iterable[Symbol.asyncIterator]()
+      await other.createTask(LEAD, { subject: 'remote task' })
+      await service.pollOnce()
+      const frame = await reader.next()
+      expect(frame.done).toBe(false)
+      expect(frame.value.tasks.map((t: { subject: string }) => t.subject)).toEqual(['remote task'])
+      expect(frame.value.rev).toBe(1)
+      expect((await service.snapshotForSession(LEAD)).tasks).toHaveLength(1)
+      sub.unsubscribe()
+      other.dispose()
+    })
+
+    it('broadcasts an empty snapshot when another host deletes the team file', async () => {
+      const other = new TeamService({ store: new TeamStore({ stateDir: dir }), host })
+      const sub = await service.subscribe(ROOT)
+      await service.createTask(LEAD, { subject: 'x' })
+      const reader = sub.iterable[Symbol.asyncIterator]()
+      await reader.next() // consume the local mutation broadcast
+      await other.removeTeam(ROOT)
+      await service.pollOnce()
+      const frame = await reader.next()
+      expect(frame.value).toMatchObject({ rootId: ROOT, rev: 0, enabled: false, writeScopesMode: 'advisory', tasks: [], messages: [] })
+      // A missing file is only reported once.
+      const probe = vi.spyOn(store, 'refreshIfStale')
+      await service.pollOnce()
+      expect(probe).toHaveBeenCalledTimes(1)
+      sub.unsubscribe()
+      other.dispose()
+    })
+
+    it('polls only roots with active subscriptions and stops on unsubscribe/dispose', async () => {
+      const spy = vi.spyOn(store, 'refreshIfStale')
+      await service.pollOnce()
+      expect(spy).not.toHaveBeenCalled()
+
+      const sub = await service.subscribe(ROOT)
+      spy.mockClear()
+      await service.pollOnce()
+      expect(spy).toHaveBeenCalledTimes(1)
+      expect(spy).toHaveBeenCalledWith(ROOT)
+      expect((service as unknown as { pollTimer: unknown }).pollTimer).not.toBeNull()
+
+      sub.unsubscribe()
+      expect((service as unknown as { pollTimer: unknown }).pollTimer).toBeNull()
+
+      const sub2 = await service.subscribe(ROOT)
+      expect((service as unknown as { pollTimer: unknown }).pollTimer).not.toBeNull()
+      service.dispose()
+      expect((service as unknown as { pollTimer: unknown }).pollTimer).toBeNull()
+      const reader = sub2.iterable[Symbol.asyncIterator]()
+      await expect(reader.next()).resolves.toMatchObject({ done: true })
+      spy.mockClear()
+      await service.pollOnce()
+      expect(spy).not.toHaveBeenCalled()
+    })
+  })
+
   describe('team mode', () => {
     it('refuses actor operations while Team mode is disabled', async () => {
       host.sessions.get(LEAD)!.teamMode = false
@@ -203,7 +267,7 @@ describe('TeamService', () => {
     it('creates an independent teammate and delivers the initial task with a sender prefix', async () => {
       const res = await service.spawnMember(LEAD, { name: 'worker3', prompt: 'Do the thing' })
       expect(res.name).toBe('worker3')
-      expect(host.created).toEqual([{ rootId: ROOT, name: 'worker3', sessionId: res.sessionId }])
+      expect(host.created).toEqual([{ rootId: ROOT, name: 'worker3', isolation: 'shared', sessionId: res.sessionId }])
       expect(host.deliveries).toEqual([
         { sessionId: res.sessionId, text: formatTeamMessageText('lead', 'Do the thing'), origin: { kind: 'team-message', from: 'lead' } },
       ])
@@ -217,6 +281,23 @@ describe('TeamService', () => {
       const res = await service.spawnMember(LEAD, { name: 'idle-one' })
       expect(host.deliveries).toHaveLength(0)
       expect(host.sessions.get(res.sessionId)?.phase).toBe('idle')
+    })
+
+    it('validates isolation and forwards worktree isolation to the host', async () => {
+      await expectCode(service.spawnMember(LEAD, { name: 'wt', isolation: 'remote' as never }), 'TEAM_ISOLATION_INVALID', 400)
+      const res = await service.spawnMember(LEAD, { name: 'wt', isolation: 'worktree' })
+      expect(host.created.at(-1)).toMatchObject({ rootId: ROOT, name: 'wt', isolation: 'worktree', sessionId: res.sessionId })
+    })
+
+    it('reports each session worktree branch/path from listAgents', async () => {
+      host.sessions.get(WORKER)!.worktreeBranch = 'crw/abcdef12'
+      host.sessions.get(WORKER)!.worktreePath = '/tmp/worktrees/worker'
+      const agents = await service.listAgents(LEAD)
+      expect(agents.find((a) => a.name === 'worker')).toMatchObject({
+        branch: 'crw/abcdef12',
+        worktree: '/tmp/worktrees/worker',
+      })
+      expect(agents.find((a) => a.name === 'lead')?.branch).toBeUndefined()
     })
 
     it('validates actor, name, duplicates and member cap', async () => {
@@ -447,6 +528,31 @@ describe('TeamService', () => {
       })
     })
 
+    it('refuses lead→member delivery when the member is live on another host', async () => {
+      host.sessions.get(WORKER)!.hostedElsewhere = true
+      await expectCode(service.sendMessage(LEAD, { to: 'worker', text: 'hello' }), 'TEAM_TARGET_UNAVAILABLE', 409)
+      expect(host.deliveries).toHaveLength(0)
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.messages.at(-1)).toMatchObject({
+        kind: 'message', from: 'lead', to: 'worker', delivered: false,
+      })
+      expect(snapshot.messages.at(-1)!.error).toContain('another host instance')
+    })
+
+    it('records member→lead notice failures when the lead is live on another host', async () => {
+      host.sessions.get(LEAD)!.hostedElsewhere = true
+      await service.onTurnSettled(WORKER)
+      await service.onMemberWaitingApproval(WORKER, 'Bash')
+      expect(host.deliveries).toHaveLength(0)
+      const snapshot = await service.snapshotForSession(LEAD)
+      const notices = snapshot.messages.filter((m) => m.kind === 'notice')
+      expect(notices).toHaveLength(2)
+      for (const notice of notices) {
+        expect(notice).toMatchObject({ from: 'worker', to: 'lead', delivered: false })
+        expect(notice.error).toContain('another host instance')
+      }
+    })
+
     it('keeps the message log bounded to TEAM_MAX_MESSAGES', async () => {
       await store.mutate(ROOT, (draft) => {
         for (let i = 0; i < TEAM_MAX_MESSAGES; i++) {
@@ -543,5 +649,97 @@ describe('TeamService', () => {
       expect((await reader.next()).done).toBe(true)
       expect(await store.read(ROOT)).toBeNull()
     })
+  })
+
+  describe('writeScopes settings and enforcement', () => {
+    it('lets the lead switch writeScopesMode and exposes it in snapshots', async () => {
+      expect((await service.snapshotForSession(LEAD)).writeScopesMode).toBe('advisory')
+      const snap = await service.setWriteScopesMode(LEAD, 'enforced')
+      expect(snap).toMatchObject({ rootId: ROOT, rev: 1, writeScopesMode: 'enforced' })
+      expect(service.writeScopesModeOf(ROOT)).toBe('enforced')
+      expect((await store.read(ROOT))?.writeScopesMode).toBe('enforced')
+      await expectCode(service.setWriteScopesMode(WORKER, 'advisory'), 'TEAM_LEAD_REQUIRED', 403)
+      await expectCode(service.setWriteScopesMode(LEAD, 'bogus'), 'TEAM_SETTINGS_INVALID', 400)
+      host.sessions.get(LEAD)!.teamMode = false
+      await expectCode(service.setWriteScopesMode(LEAD, 'advisory'), 'TEAM_DISABLED', 409)
+    })
+
+    it('normalizes and validates writeScopes on create and edit', async () => {
+      const task = await service.createTask(LEAD, {
+        subject: 'a',
+        writeScopes: [' ./src\\**/ ', 'docs/*.md', 'docs/*.md'],
+      })
+      expect(task.writeScopes).toEqual(['src/**', 'docs/*.md'])
+      await expectCode(service.createTask(LEAD, { subject: 'b', writeScopes: ['../escape'] }), 'TEAM_TASK_INVALID', 400)
+      await expectCode(service.createTask(LEAD, { subject: 'b', writeScopes: ['/abs'] }), 'TEAM_TASK_INVALID', 400)
+      await expectCode(
+        service.updateTask(LEAD, { taskId: task.id, action: 'edit', writeScopes: ['src/../x'] }),
+        'TEAM_TASK_INVALID',
+        400,
+      )
+    })
+
+    it('enforces writeScopes for members only in enforced mode', async () => {
+      const rawWork = join(dir, 'work')
+      await fs.mkdir(rawWork, { recursive: true })
+      const work = await fs.realpath(rawWork)
+      host.sessions.get(WORKER)!.baseCwd = work
+      const target = join(work, 'src', 'a.ts')
+      // Advisory (default) allows anything even with no task.
+      expect(await service.checkWriteScope(WORKER, target)).toBeNull()
+      await service.setWriteScopesMode(LEAD, 'enforced')
+      expect(await service.checkWriteScope(WORKER, target)).toContain('claim an in_progress team task')
+      expect(await service.checkWriteScope(LEAD, target)).toBeNull()
+
+      const task = await service.createTask(LEAD, { subject: 'impl', owner: 'worker', writeScopes: ['src/**'] })
+      expect(await service.checkWriteScope(WORKER, target)).toContain('claim an in_progress team task')
+      await service.updateTask(WORKER, { taskId: task.id, action: 'claim' })
+      expect(await service.checkWriteScope(WORKER, target)).toBeNull()
+      expect(await service.checkWriteScope(WORKER, join(work, 'src/nested/b.ts'))).toBeNull()
+      expect(await service.checkWriteScope(WORKER, join(work, 'docs/readme.md'))).toContain('not covered')
+
+      // Outside the member's base root is denied even with a catch-all scope.
+      await service.updateTask(LEAD, { taskId: task.id, action: 'edit', writeScopes: ['**'] })
+      expect(await service.checkWriteScope(WORKER, join(work, '..', 'outside.txt'))).toContain('outside teammate')
+
+      await service.updateTask(LEAD, { taskId: task.id, action: 'edit', writeScopes: ['src/**'] })
+      await service.updateTask(WORKER, { taskId: task.id, action: 'complete' })
+      expect(await service.checkWriteScope(WORKER, target)).toContain('claim an in_progress team task')
+    })
+
+    it('empty writeScopes authorize nothing and Windows matching folds case', async () => {
+      const rawWork = join(dir, 'work2')
+      await fs.mkdir(rawWork, { recursive: true })
+      const work = await fs.realpath(rawWork)
+      host.sessions.get(WORKER)!.baseCwd = work
+      await service.setWriteScopesMode(LEAD, 'enforced')
+      const empty = await service.createTask(LEAD, { subject: 'empty', owner: 'worker' })
+      await service.updateTask(WORKER, { taskId: empty.id, action: 'claim' })
+      expect(await service.checkWriteScope(WORKER, join(work, 'a.txt'))).toContain('claim an in_progress team task')
+
+      const scoped = await service.createTask(LEAD, { subject: 'upper', owner: 'worker', writeScopes: ['SRC/**'] })
+      await service.updateTask(WORKER, { taskId: scoped.id, action: 'claim' })
+      const target = join(work, 'src', 'A.ts')
+      if (process.platform === 'win32') expect(await service.checkWriteScope(WORKER, target)).toBeNull()
+      else expect(await service.checkWriteScope(WORKER, target)).toContain('not covered')
+    })
+
+    it('fails open when the team store is corrupt during a write check', async () => {
+      host.sessions.get(WORKER)!.baseCwd = dir
+      await fs.writeFile(join(dir, 'teams', `${ROOT}.json`), 'not-json', 'utf8')
+      const corrupt = new TeamService({ store: new TeamStore({ stateDir: dir }), host })
+      expect(await corrupt.checkWriteScope(WORKER, join(dir, 'a.txt'))).toBeNull()
+    })
+  })
+
+  it('maps cross-process lock contention to TEAM_STORE_BUSY (409)', async () => {
+    await fs.writeFile(join(dir, 'teams', `${ROOT}.json.lock`), JSON.stringify({
+      v: 1, pid: process.pid, hostname: 'other-host', token: 't', mechanism: 'pidfile', createdAt: Date.now(),
+    }), 'utf8')
+    const lockedService = new TeamService({
+      store: new TeamStore({ stateDir: dir, lockWaitMs: 40 }),
+      host,
+    })
+    await expectCode(lockedService.createTask(LEAD, { subject: 'x' }), 'TEAM_STORE_BUSY', 409)
   })
 })

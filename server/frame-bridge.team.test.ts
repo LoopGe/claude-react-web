@@ -28,7 +28,7 @@ async function waitFor(pred: () => boolean, timeoutMs = 500): Promise<void> {
 }
 
 function initial(rootId: string): TeamSnapshot {
-  return { rootId, rev: 0, enabled: false, tasks: [], messages: [] }
+  return { rootId, rev: 0, enabled: false, writeScopesMode: 'advisory', tasks: [], messages: [] }
 }
 
 describe('frame bridge team channel', () => {
@@ -54,7 +54,7 @@ describe('frame bridge team channel', () => {
     expect(subscribeTeam).toHaveBeenCalledTimes(1)
 
     const updated: TeamSnapshot = {
-      rootId: 'root-1', rev: 1, enabled: true,
+      rootId: 'root-1', rev: 1, enabled: true, writeScopesMode: 'enforced',
       tasks: [{
         id: 'task-1', subject: 'live', description: '', status: 'pending', createdBy: 'lead',
         blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,

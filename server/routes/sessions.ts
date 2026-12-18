@@ -41,6 +41,7 @@ import type { PresetResolver } from '../preset-resolver.js'
 import type { PresetStore } from '../preset-store.js'
 import {
   TEAM_TASK_UPDATE_ACTIONS,
+  isTeamWriteScopesMode,
   type TeamTaskCreateInput,
   type TeamTaskUpdateAction,
   type TeamTaskUpdateInput,
@@ -1595,6 +1596,21 @@ export function buildSessionRouter(
     }
     const session = await sm.setTeamMode(id, body.enabled)
     return c.json({ session, team: await sm.getTeamSnapshot(id) })
+  })
+
+  // Team settings: switch writeScopes between advisory hints and enforced
+  // Write/Edit/NotebookEdit checks for teammates.
+  app.patch('/sessions/:id/team/settings', async (c) => {
+    const id = c.req.param('id')
+    const body = await safeJson<{ writeScopesMode?: unknown }>(c.req)
+    if (!isTeamWriteScopesMode(body.writeScopesMode)) {
+      return c.json(
+        { error: 'writeScopesMode must be "advisory" or "enforced"', code: 'TEAM_SETTINGS_INVALID' },
+        400,
+      )
+    }
+    const team = await sm.setTeamWriteScopesModeAsUser(id, body.writeScopesMode)
+    return c.json({ team })
   })
 
   // Agent Team user writes. The user acts as the team lead, so `:id` may be

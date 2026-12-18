@@ -7,17 +7,24 @@
 // narrow TeamHost port, so the service can be unit-tested with a fake host
 // and SessionManager stays provider-agnostic.
 
+import { promises as fs } from 'node:fs'
+import { isAbsolute, relative, resolve } from 'node:path'
 import { createAsyncSubscription, type AsyncSubscription } from './async-subscription.js'
 import { HttpError } from './errors.js'
 import { createLogger } from './log.js'
 import { runKeyed } from './keyed-queue.js'
-import { TeamStore, TeamStoreCorruptError, type TeamRecord } from './team-store.js'
+import { TeamStore, TeamStoreCorruptError, TeamStoreLockedError, type TeamRecord } from './team-store.js'
 import type { SessionPhase } from '../shared/session-info.js'
 import {
   formatTeamApprovalNoticeText,
   formatTeamMessageText,
   formatTeamNoticeText,
+  isTeamIsolationMode,
+  isTeamWriteScopesMode,
+  normalizeTeamWriteScopesMode,
   isValidTeamMemberName,
+  normalizeTeamWriteScopePattern,
+  teamWriteScopeMatches,
   TEAM_LEAD_NAME,
   TEAM_MAX_MEMBERS,
   TEAM_MAX_MESSAGES,
@@ -30,6 +37,7 @@ import {
   TEAM_TASK_WRITE_SCOPE_MAX_LEN,
   type TeamAgent,
   type TeamErrorCode,
+  type TeamIsolationMode,
   type TeamMemberSpawnInput,
   type TeamMessage,
   type TeamMessageKind,
@@ -40,6 +48,7 @@ import {
   type TeamTaskCreateInput,
   type TeamTaskStatus,
   type TeamTaskUpdateInput,
+  type TeamWriteScopesMode,
 } from '../shared/team.js'
 
 const log = createLogger('team')
@@ -65,6 +74,16 @@ export interface TeamHostSessionState {
   phase: SessionPhase
   pendingPermissionCount?: number
   lastTurnSummary?: string
+  /** True when another host/process currently holds this session's live
+   *  provider handle (the session is not live locally and cannot be resumed
+   *  here without stealing it). Cross-host team delivery refuses explicitly. */
+  hostedElsewhere?: boolean
+  /** Session launch cwd (the worktree root for an isolated session). Write
+   *  scopes resolve relative to this base, never the live cwd. */
+  baseCwd?: string
+  /** Present when the session was created in its own git worktree. */
+  worktreeBranch?: string
+  worktreePath?: string
 }
 
 export interface TeamMemberBinding {
@@ -92,7 +111,7 @@ export interface TeamHost {
   sessionState(id: string): TeamHostSessionState | undefined
   listMembers(rootId: string): TeamMemberBinding[]
   isTeamEnabled(rootId: string): boolean
-  createMember(input: { rootId: string; name: string }): Promise<{ sessionId: string }>
+  createMember(input: { rootId: string; name: string; isolation?: TeamIsolationMode }): Promise<{ sessionId: string }>
   deleteMember(sessionId: string): Promise<void>
   deliverMessage(input: TeamDeliveryRequest): Promise<TeamDeliveryResult>
 }
@@ -110,7 +129,12 @@ type StoredMessageInput = Omit<TeamMessage, 'seq'>
 export interface TeamServiceOptions {
   store: TeamStore
   host: TeamHost
+  /** Cross-host snapshot poll interval in milliseconds (default 2s). Only
+   *  roots with an active `team-subscribe` are polled. */
+  pollMs?: number
 }
+
+const DEFAULT_POLL_MS = 2_000
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -151,12 +175,20 @@ function dependenciesCauseCycle(tasks: readonly TeamTask[], taskId: string, bloc
 export class TeamService {
   private readonly store: TeamStore
   private readonly host: TeamHost
+  private readonly pollMs: number
   private readonly subs = new Map<string, Set<AsyncSubscription<TeamSnapshot>>>()
   private readonly memberOps = new Map<string, Promise<unknown>>()
+  /** Last observed writeScopesMode per root, so the synchronous tool/policy
+   *  context can render an accurate mode without blocking on disk. Refreshed
+   *  by every store read/mutation and `primeTeam`. */
+  private readonly writeScopesModes = new Map<string, TeamWriteScopesMode>()
+  private pollTimer: ReturnType<typeof setInterval> | null = null
+  private pollRunning = false
 
   constructor(opts: TeamServiceOptions) {
     this.store = opts.store
     this.host = opts.host
+    this.pollMs = opts.pollMs ?? DEFAULT_POLL_MS
   }
 
   // ── store helpers / error mapping ────────────────────────────────
@@ -166,12 +198,39 @@ export class TeamService {
     if (err instanceof TeamStoreCorruptError) {
       return new TeamError('TEAM_STORE_CORRUPT', err.message, 409)
     }
+    if (err instanceof TeamStoreLockedError) {
+      return new TeamError('TEAM_STORE_BUSY', err.message, 409)
+    }
     return err instanceof Error ? err : new Error(String(err))
+  }
+
+  private noteMode(rootId: string, record: TeamRecord | null): void {
+    this.writeScopesModes.set(rootId, normalizeTeamWriteScopesMode(record?.writeScopesMode))
+  }
+
+  /** Cached team writeScopes mode for synchronous tool/policy rendering.
+   *  Defaults to advisory before the store has been read. */
+  writeScopesModeOf(rootId: string): TeamWriteScopesMode {
+    return normalizeTeamWriteScopesMode(this.writeScopesModes.get(rootId))
+  }
+
+  /** Load the persisted writeScopes mode into the synchronous cache. Called
+   *  when a team session resumes so the first turn's policy is accurate even
+   *  if the Team page was never opened on this host. Best-effort: a corrupt or
+   *  busy store keeps the advisory default and logs. */
+  async primeTeam(rootId: string): Promise<void> {
+    try {
+      this.noteMode(rootId, await this.store.read(rootId))
+    } catch (err) {
+      log.warn(`[team ${rootId}] priming team mode failed: ${errorMessage(err)}`)
+    }
   }
 
   private async readRecord(rootId: string): Promise<TeamRecord | null> {
     try {
-      return await this.store.read(rootId)
+      const record = await this.store.read(rootId)
+      this.noteMode(rootId, record)
+      return record
     } catch (err) {
       throw this.mapStoreError(err)
     }
@@ -179,7 +238,8 @@ export class TeamService {
 
   private async mutateRecord<T>(rootId: string, mutator: (draft: TeamRecord) => T): Promise<T> {
     try {
-      const { result } = await this.store.mutate(rootId, mutator)
+      const { result, record } = await this.store.mutate(rootId, mutator)
+      this.noteMode(rootId, record)
       return result
     } catch (err) {
       throw this.mapStoreError(err)
@@ -200,6 +260,7 @@ export class TeamService {
       rootId,
       rev: 0,
       enabled,
+      writeScopesMode: 'advisory',
       tasks: [],
       messages: [],
       ...(failure !== undefined ? { failure } : {}),
@@ -210,11 +271,13 @@ export class TeamService {
     const enabled = this.host.isTeamEnabled(rootId)
     try {
       const record = await this.store.read(rootId)
+      this.noteMode(rootId, record)
       if (!record) return this.emptySnapshot(rootId, enabled)
       return {
         rootId,
         rev: record.rev,
         enabled,
+        writeScopesMode: normalizeTeamWriteScopesMode(record.writeScopesMode),
         tasks: record.tasks.filter((t) => t.deletedAt === undefined),
         messages: record.messages,
       }
@@ -250,7 +313,87 @@ export class TeamService {
       }
       sub.push(snapshot)
     }
-    if (subs.size === 0) this.subs.delete(rootId)
+    if (subs.size === 0) {
+      this.subs.delete(rootId)
+      this.stopPollerIfIdle()
+    }
+  }
+
+  /** Start the cross-host poller once there is at least one subscription. */
+  private ensurePoller(): void {
+    if (this.pollTimer || this.subs.size === 0) return
+    this.pollTimer = setInterval(() => {
+      void this.pollOnce().catch((err) => {
+        log.warn(`[team] cross-host snapshot poll failed: ${errorMessage(err)}`)
+      })
+    }, this.pollMs)
+    this.pollTimer.unref?.()
+  }
+
+  private stopPollerIfIdle(): void {
+    if (this.pollTimer && this.subs.size === 0) {
+      clearInterval(this.pollTimer)
+      this.pollTimer = null
+    }
+  }
+
+  /** Poll the subscribed roots once: when another host changed or deleted the
+   *  on-disk team file, invalidate the store cache and push a fresh complete
+   *  snapshot. Local mutations already update the cache revision, so their
+   *  broadcasts are not duplicated here. Public for tests and host shutdown
+   *  seams. */
+  async pollOnce(): Promise<void> {
+    if (this.pollRunning) return
+    this.pollRunning = true
+    try {
+      for (const rootId of [...this.subs.keys()]) {
+        if (!this.subs.has(rootId)) continue
+        let probe: { changed: boolean; exists: boolean }
+        try {
+          probe = await this.store.refreshIfStale(rootId)
+        } catch {
+          // A stat/read probe failure still deserves a visible snapshot: let
+          // buildSnapshot surface the failure/corrupt state below.
+          probe = { changed: true, exists: true }
+        }
+        if (!probe.changed) continue
+        if (!this.subs.has(rootId)) continue
+        if (!probe.exists) {
+          // The team file was deleted by another host (root deletion).
+          // Broadcast an empty snapshot and reset the cached mode to advisory;
+          // a later recreated file re-seeds both.
+          this.noteMode(rootId, null)
+          this.pushSnapshot(rootId, this.emptySnapshot(rootId, false))
+          continue
+        }
+        // refreshIfStale already dropped the stale cache entry; buildSnapshot
+        // now reloads from disk under the lock.
+        const snapshot = await this.buildSnapshot(rootId)
+        this.pushSnapshot(rootId, snapshot)
+      }
+    } finally {
+      this.pollRunning = false
+    }
+  }
+
+  /** Stop the cross-host poller and end every live subscription. Called from
+   *  SessionManager.shutdown(); subscriptions end so their async iterators
+   *  resolve instead of hanging during teardown. */
+  dispose(): void {
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer)
+      this.pollTimer = null
+    }
+    for (const subs of this.subs.values()) {
+      for (const sub of subs) sub.end()
+    }
+    this.subs.clear()
+  }
+
+  private dropSub(rootId: string, set: Set<AsyncSubscription<TeamSnapshot>>, sub: AsyncSubscription<TeamSnapshot>): void {
+    set.delete(sub)
+    if (set.size === 0 && this.subs.get(rootId) === set) this.subs.delete(rootId)
+    this.stopPollerIfIdle()
   }
 
   /** Subscribe a WS connection to one team's snapshot stream. The returned
@@ -268,18 +411,17 @@ export class TeamService {
     }
     const set = subs
     const sub: AsyncSubscription<TeamSnapshot> = createAsyncSubscription<TeamSnapshot>(() => {
-      set.delete(sub)
-      if (set.size === 0 && this.subs.get(rootId) === set) this.subs.delete(rootId)
+      this.dropSub(rootId, set, sub)
     })
     set.add(sub)
     const snapshot = await this.buildSnapshot(rootId)
+    if (set.size > 0) this.ensurePoller()
     return {
       iterable: sub.iterable,
       snapshot,
       unsubscribe: () => {
         sub.end()
-        set.delete(sub)
-        if (set.size === 0 && this.subs.get(rootId) === set) this.subs.delete(rootId)
+        this.dropSub(rootId, set, sub)
       },
     }
   }
@@ -287,7 +429,8 @@ export class TeamService {
   /** Ensure the team file exists (called when Team mode is enabled). */
   async ensureTeam(rootId: string): Promise<void> {
     try {
-      await this.store.ensure(rootId)
+      const record = await this.store.ensure(rootId)
+      this.noteMode(rootId, record)
     } catch (err) {
       throw this.mapStoreError(err)
     }
@@ -297,7 +440,8 @@ export class TeamService {
    *  `rev` stays monotonic across mode toggles as well as stored mutations. */
   async touchTeam(rootId: string): Promise<void> {
     try {
-      await this.store.mutate(rootId, () => {})
+      const { record } = await this.store.mutate(rootId, () => {})
+      this.noteMode(rootId, record)
     } catch (err) {
       throw this.mapStoreError(err)
     }
@@ -311,7 +455,90 @@ export class TeamService {
       this.subs.delete(rootId)
       for (const sub of subs) sub.end()
     }
-    await this.store.delete(rootId)
+    this.stopPollerIfIdle()
+    this.writeScopesModes.delete(rootId)
+    try {
+      await this.store.delete(rootId)
+    } catch (err) {
+      throw this.mapStoreError(err)
+    }
+  }
+
+  /** User/lead-only team settings write: switch writeScopes between advisory
+   *  coordination hints and enforced Write/Edit/NotebookEdit checks. Bumps
+   *  the store revision and broadcasts the new snapshot. */
+  async setWriteScopesMode(callerId: string, mode: unknown): Promise<TeamSnapshot> {
+    const actor = this.requireEnabledActor(callerId)
+    this.requireLead(actor)
+    if (!isTeamWriteScopesMode(mode)) {
+      throw new TeamError('TEAM_SETTINGS_INVALID', 'writeScopesMode must be "advisory" or "enforced"', 400)
+    }
+    await this.mutateRecord(actor.rootId, (draft) => {
+      draft.writeScopesMode = mode
+    })
+    return this.broadcastSnapshot(actor.rootId)
+  }
+
+  // ── writeScopes enforcement (4B) ─────────────────────────────────
+
+  /** Guard called by native Write/Edit/NotebookEdit AFTER the tool resolved
+   *  and validated its final target path. Returns null when allowed, or a
+   *  model-visible denial message. Only teammate sessions in an enabled team
+   *  with `writeScopesMode: 'enforced'` are checked; the lead is unrestricted
+   *  and Bash/PowerShell/MCP/other tools never reach this guard. Scopes
+   *  resolve relative to the member's base cwd (worktree root when isolated),
+   *  never the live cwd after EnterWorktree. Store failures fail open (advisory
+   *  behavior) and log: this is a collaboration guardrail, not a security
+   *  boundary. */
+  async checkWriteScope(callerId: string, targetPath: string): Promise<string | null> {
+    let actor: TeamActor
+    try {
+      actor = this.resolveActor(callerId)
+    } catch (err) {
+      if (err instanceof TeamError) return null
+      throw err
+    }
+    if (!actor.enabled || actor.role !== 'member') return null
+    let record: TeamRecord | null
+    try {
+      record = await this.store.read(actor.rootId)
+      this.noteMode(actor.rootId, record)
+    } catch (err) {
+      log.warn(`[team ${actor.rootId}] writeScopes check skipped (store error): ${errorMessage(err)}`)
+      return null
+    }
+    if (!record || normalizeTeamWriteScopesMode(record.writeScopesMode) !== 'enforced') return null
+    const state = this.host.sessionState(callerId)
+    const baseCwd = state?.baseCwd
+    if (!baseCwd) {
+      return `Write blocked by team writeScopes enforcement: teammate "${actor.name}" has no base working directory.`
+    }
+    const stripNamespace = (value: string): string =>
+      process.platform === 'win32' && value.startsWith('\\\\?\\') ? value.slice(4) : value
+    const baseRoot = stripNamespace(await fs.realpath(baseCwd))
+    const caseInsensitive = process.platform === 'win32'
+    const target = stripNamespace(resolve(targetPath))
+    const relRaw = relative(caseInsensitive ? baseRoot.toLowerCase() : baseRoot, caseInsensitive ? target.toLowerCase() : target)
+      .replace(/\\/g, '/')
+    if (relRaw === '' || relRaw === '..' || relRaw.startsWith('../') || isAbsolute(relRaw)) {
+      return `Write blocked by team writeScopes enforcement: the target is outside teammate "${actor.name}"'s base directory.`
+    }
+    const rel = caseInsensitive ? relRaw.toLowerCase() : relRaw
+    const active = record.tasks.filter(
+      (task) => task.deletedAt === undefined && task.status === 'in_progress' && task.owner === actor.name,
+    )
+    const scoped = active.filter((task) => task.writeScopes.length > 0)
+    if (scoped.length === 0) {
+      return `Write blocked by team writeScopes enforcement: claim an in_progress team task with non-empty writeScopes covering "${relRaw}" before writing files.`
+    }
+    for (const task of scoped) {
+      for (const scope of task.writeScopes) {
+        if (teamWriteScopeMatches(scope, rel, { caseInsensitive })) return null
+      }
+    }
+    const allowed = [...new Set(scoped.flatMap((task) => task.writeScopes))]
+    const prefix = allowed.slice(0, 12).join(', ') + (allowed.length > 12 ? ', …' : '')
+    return `Write blocked by team writeScopes enforcement: "${relRaw}" is not covered by any in_progress task you own (allowed scopes: ${prefix}).`
   }
 
   // ── actors / membership ──────────────────────────────────────────
@@ -387,6 +614,8 @@ export class TeamService {
         live: root.running,
         ...(root.pendingPermissionCount !== undefined ? { pendingPermissionCount: root.pendingPermissionCount } : {}),
         ...(root.lastTurnSummary !== undefined ? { lastTurnSummary: root.lastTurnSummary } : {}),
+        ...(root.worktreeBranch ? { branch: root.worktreeBranch } : {}),
+        ...(root.worktreePath ? { worktree: root.worktreePath } : {}),
       })
     }
     const members = [...this.host.listMembers(actor.rootId)].sort((a, b) => a.name.localeCompare(b.name))
@@ -401,6 +630,8 @@ export class TeamService {
         live: state.running,
         ...(state.pendingPermissionCount !== undefined ? { pendingPermissionCount: state.pendingPermissionCount } : {}),
         ...(state.lastTurnSummary !== undefined ? { lastTurnSummary: state.lastTurnSummary } : {}),
+        ...(state.worktreeBranch ? { branch: state.worktreeBranch } : {}),
+        ...(state.worktreePath ? { worktree: state.worktreePath } : {}),
       })
     }
     return out
@@ -424,6 +655,10 @@ export class TeamService {
     if (rawPrompt.length > TEAM_MESSAGE_TEXT_MAX) {
       throw new TeamError('TEAM_MESSAGE_TOO_LONG', `initial task exceeds ${TEAM_MESSAGE_TEXT_MAX} characters`, 400)
     }
+    const isolation: TeamIsolationMode = input.isolation ?? 'shared'
+    if (!isTeamIsolationMode(isolation)) {
+      throw new TeamError('TEAM_ISOLATION_INVALID', 'isolation must be "shared" or "worktree"', 400)
+    }
     return this.runExclusive(actor.rootId, async () => {
       if (!this.host.isTeamEnabled(actor.rootId)) {
         throw new TeamError('TEAM_DISABLED', 'team mode is not enabled', 409)
@@ -437,7 +672,7 @@ export class TeamService {
       if (members.some((m) => m.name === name)) {
         throw new TeamError('TEAM_NAME_TAKEN', `teammate "${name}" already exists`, 409)
       }
-      const { sessionId } = await this.host.createMember({ rootId: actor.rootId, name })
+      const { sessionId } = await this.host.createMember({ rootId: actor.rootId, name, isolation })
       if (!rawPrompt) return { sessionId, name }
       try {
         const delivery = await this.deliverAndRecord(actor.rootId, {
@@ -508,16 +743,28 @@ export class TeamService {
     // Refuse before any side effect when the store is unreadable/corrupt: a
     // message must not be injected into a session and then fail to be logged.
     await this.readRecord(rootId)
+    // Cross-host ownership guardrail (both directions: lead→member and
+    // member→lead notices). A target whose live handle belongs to another
+    // host must not be resumed here; record the explicit failure instead.
+    // Real cross-host forwarding is deferred to the RPC channel.
+    const targetState = this.host.sessionState(input.targetId)
     let delivery: TeamDeliveryResult
-    try {
-      delivery = await this.host.deliverMessage({
-        sessionId: input.targetId,
-        text: input.text,
-        origin: { kind: input.kind === 'notice' ? 'team-notice' : 'team-message', from: input.from },
-        ...(input.steer === true ? { steer: true } : {}),
-      })
-    } catch (err) {
-      delivery = { ok: false, error: errorMessage(err) }
+    if (targetState?.hostedElsewhere) {
+      delivery = {
+        ok: false,
+        error: `target session for "${input.targetName}" is live in another host instance (web or desktop); cross-host team delivery is not supported`,
+      }
+    } else {
+      try {
+        delivery = await this.host.deliverMessage({
+          sessionId: input.targetId,
+          text: input.text,
+          origin: { kind: input.kind === 'notice' ? 'team-notice' : 'team-message', from: input.from },
+          ...(input.steer === true ? { steer: true } : {}),
+        })
+      } catch (err) {
+        delivery = { ok: false, error: errorMessage(err) }
+      }
     }
     const record = await this.appendStoredMessage(rootId, {
       kind: input.kind,
@@ -624,6 +871,7 @@ export class TeamService {
     let record: TeamRecord | null
     try {
       record = await this.store.read(rootId)
+      this.noteMode(rootId, record)
     } catch (err) {
       if (err instanceof TeamStoreCorruptError) {
         log.warn(`[team ${rootId}] member-removal task release skipped (${err.message})`)
@@ -680,11 +928,16 @@ export class TeamService {
     const out: string[] = []
     const seen = new Set<string>()
     for (const item of raw as string[]) {
-      const scope = item.trim()
-      if (!scope) continue
-      if (scope.length > TEAM_TASK_WRITE_SCOPE_MAX_LEN) {
+      const rawScope = item.trim()
+      if (!rawScope) continue
+      if (rawScope.length > TEAM_TASK_WRITE_SCOPE_MAX_LEN) {
         throw new TeamError('TEAM_TASK_INVALID', `writeScope exceeds ${TEAM_TASK_WRITE_SCOPE_MAX_LEN} characters`, 400)
       }
+      const normalized = normalizeTeamWriteScopePattern(rawScope)
+      if (!normalized.ok) {
+        throw new TeamError('TEAM_TASK_INVALID', `invalid writeScope "${rawScope}": ${normalized.error}`, 400)
+      }
+      const scope = normalized.scope
       if (seen.has(scope)) continue
       seen.add(scope)
       out.push(scope)

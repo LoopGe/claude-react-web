@@ -78,6 +78,31 @@ export function branchFor(sessionId: string): string {
 
 export interface ProvisionedWorktree { worktreePath: string; branch: string; baseSha: string }
 
+export interface WorktreeBase {
+  /** The user's main repo checkout (the linked worktree's common repo). */
+  mainRepoPath: string
+  /** HEAD commit of the base workspace the new branch starts from. */
+  baseSha: string
+}
+
+/** Resolve the base for a new linked worktree from an arbitrary workspace
+ *  checkout: the main repo is derived from the checkout's git common dir, and
+ *  the base commit is THAT checkout's HEAD (so a lead already working on its
+ *  own branch/worktree cuts teammates from its current HEAD, not a stale main
+ *  repo HEAD). Throws HttpError(400) for non-repo / unborn HEAD. */
+export async function resolveWorktreeBase(baseCwd: string): Promise<WorktreeBase> {
+  const baseSha = await tryCaptureGitHead(baseCwd)
+  if (!baseSha) {
+    throw new HttpError(400, `worktree isolation needs a git repo with at least one commit: ${baseCwd}`)
+  }
+  const commonDir = await getGitCommonDir(baseCwd)
+  const mainRepoPath = dirname(commonDir)
+  if (!existsSync(mainRepoPath)) {
+    throw new HttpError(400, `cannot resolve main repository for worktree isolation: ${baseCwd}`)
+  }
+  return { mainRepoPath, baseSha }
+}
+
 /** Branch-name collision backstop (spec: 时间戳后缀重试). The 8-hex id
  *  prefix can collide across sessions, and deleted sessions KEEP their
  *  branches — so a live collision is possible, not theoretical. */
@@ -87,14 +112,18 @@ async function branchForUnique(mainRepoCwd: string, sessionId: string): Promise<
   return `${base}-${Date.now()}`
 }
 
-/** Create a per-session linked worktree off `mainRepoCwd`'s HEAD.
- *  Throws HttpError(400) for non-repo / unborn HEAD / git failure. */
+/** Create a per-session linked worktree off `mainRepoCwd`'s HEAD (or the
+ *  supplied base workspace HEAD). Throws HttpError(400) for non-repo / unborn
+ *  HEAD / git failure. */
 export async function provisionWorktree(
-  stateDir: string, sessionId: string, mainRepoCwd: string,
+  stateDir: string,
+  sessionId: string,
+  mainRepoCwd: string,
+  options?: { baseCwd?: string; baseSha?: string },
 ): Promise<ProvisionedWorktree> {
-  const baseSha = await tryCaptureGitHead(mainRepoCwd)
+  const baseSha = options?.baseSha ?? await tryCaptureGitHead(options?.baseCwd ?? mainRepoCwd)
   if (!baseSha) {
-    throw new HttpError(400, `worktree isolation needs a git repo with at least one commit: ${mainRepoCwd}`)
+    throw new HttpError(400, `worktree isolation needs a git repo with at least one commit: ${options?.baseCwd ?? mainRepoCwd}`)
   }
   const worktreePath = worktreePathFor(stateDir, sessionId)
   const branch = await branchForUnique(mainRepoCwd, sessionId)

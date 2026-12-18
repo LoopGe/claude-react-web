@@ -49,10 +49,14 @@ function taskStatusLabel(t: TFunction<'chat'>, status: TeamTaskStatus): string {
 
 /** Keep the newer complete snapshot. A failure snapshot has no stored rev
  *  (0 on a corrupt file), so failure/repair transitions always win over the
- *  numeric guard; otherwise a regressing snapshot is dropped. */
+ *  numeric guard; otherwise a regressing snapshot is dropped. An empty rev-0
+ *  snapshot is a cleared/absent store (e.g. the root was deleted by another
+ *  host, or the team was recreated with a fresh rev counter) — accept it as
+ *  the new baseline so later snapshots start cleanly. */
 function preferSnapshot(prev: TeamSnapshot | null, next: TeamSnapshot): TeamSnapshot {
   if (!prev) return next
   if (Boolean(next.failure) !== Boolean(prev.failure)) return next
+  if (!next.failure && next.rev === 0 && next.tasks.length === 0 && next.messages.length === 0) return next
   return prev.rev > next.rev ? prev : next
 }
 
@@ -119,6 +123,14 @@ function writeErrorMessage(t: TFunction<'chat'>, err: unknown): string {
       return t('team.error.disabled')
     case 'TEAM_STORE_CORRUPT':
       return t('team.error.storeCorrupt')
+    case 'TEAM_STORE_BUSY':
+      return t('team.error.storeBusy')
+    case 'TEAM_ISOLATION_INVALID':
+      return t('team.error.isolationInvalid')
+    case 'TEAM_ISOLATION_FAILED':
+      return t('team.error.isolationFailed', { error: detail })
+    case 'TEAM_SETTINGS_INVALID':
+      return t('team.error.settingsInvalid')
     default:
       return t('team.error.generic', { error: detail })
   }
@@ -207,6 +219,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   const [snapshot, setSnapshot] = useState<TeamSnapshot | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [toggling, setToggling] = useState(false)
+  const [settingsBusy, setSettingsBusy] = useState(false)
   const [taskError, setTaskError] = useState<string | null>(null)
   const [taskBusy, setTaskBusy] = useState<string | null>(null)
   const [newTaskOpen, setNewTaskOpen] = useState(false)
@@ -260,6 +273,23 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       setError(t('team.toggleFailed', { error: err instanceof Error ? err.message : String(err) }))
     } finally {
       setToggling(false)
+    }
+  }
+
+  const setWriteScopesMode = async (mode: TeamSnapshot['writeScopesMode']) => {
+    if (!snapshot || settingsBusy) return
+    setSettingsBusy(true)
+    setError(null)
+    try {
+      const res = await api.patch<{ team: TeamSnapshot }>(
+        `/sessions/${encodeURIComponent(session.id)}/team/settings`,
+        { writeScopesMode: mode },
+      )
+      setSnapshot((prev) => preferSnapshot(prev, res.team))
+    } catch (err) {
+      setError(writeErrorMessage(t, err))
+    } finally {
+      setSettingsBusy(false)
     }
   }
 
@@ -493,6 +523,20 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                 </button>
               </div>
             )}
+            {!isMember && snapshot.enabled && (
+              <>
+                <label className="team-check-row">
+                  <input
+                    type="checkbox"
+                    checked={snapshot.writeScopesMode === 'enforced'}
+                    disabled={settingsBusy || Boolean(snapshot.failure)}
+                    onChange={(e) => void setWriteScopesMode(e.target.checked ? 'enforced' : 'advisory')}
+                  />
+                  <span>{t('team.writeScopesEnforced')}</span>
+                </label>
+                <p className="side-card-empty">{t('team.writeScopesEnforcedHint')}</p>
+              </>
+            )}
           </>
         )}
       </SideCard>
@@ -508,6 +552,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
               const name = s.team?.name ?? s.title ?? s.id.slice(0, 8)
               const pending = s.pendingPermissionCount ?? 0
               const status = statusLabel(s, tStatus)
+              const branch = s.worktree?.branch ?? s.activeWorktree?.branch
               return (
                 <li key={s.id}>
                   <button
@@ -526,7 +571,17 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                         {pending > 9 ? '9+' : pending}
                       </span>
                     )}
-                    <span className="side-list-text">{name}</span>
+                    <span className="side-list-text">
+                      {name}
+                      {branch && (
+                        <span
+                          className="team-member-branch"
+                          title={s.worktree?.path ?? s.activeWorktree?.path}
+                        >
+                          {t('team.memberBranch', { branch })}
+                        </span>
+                      )}
+                    </span>
                     <span className="side-list-num">
                       {s.team?.role === 'lead' ? t('team.roleLead') : t('team.roleMember')} · {status}
                     </span>

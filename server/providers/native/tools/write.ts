@@ -26,6 +26,7 @@ export const writeTool: ToolDef<{ file_path: string; content: string }> = {
       ctx.extraRoots?.write,
       { allowOutsideRoots: ctx.sandboxEscalation !== undefined },
     )
+    await ctx.assertWriteAllowed?.(abs)
     await mkdir(dirname(abs), { recursive: true })
     await writeFile(abs, input.content, 'utf-8')
     return { text: `wrote ${input.file_path} (${Buffer.byteLength(input.content, 'utf-8')} bytes)` }

@@ -118,6 +118,10 @@ export interface LoopDeps {
    *  runners that own their own ToolContext. Returns undefined when there is
    *  no root beyond cwd (the closed sandbox). */
   extraRoots?: () => { write: readonly string[]; read: readonly string[] } | undefined
+  /** Team write-scope guard passed into every tool ToolContext (main and
+   *  nested runs alike). Called by Write/Edit/NotebookEdit after resolving
+   *  the final target path. Absent outside Team mode. */
+  assertWriteAllowed?: (targetPath: string) => Promise<void>
   /** Per-call process-sandbox execution. The runner hands the SAME live cwd
    *  and roots the ToolContext receives, so a nested run gets its narrower
    *  roots. Absent = no sandbox (off / bypassPermissions). */
@@ -758,6 +762,7 @@ export async function runTurn(
             // backgroundable, so `runForeground` has already registered the
             // record by the time the first byte arrives.
             onOutput: (channel, chunk) => deps.tasks.pushOutput(call.id, channel, chunk),
+            ...(deps.assertWriteAllowed ? { assertWriteAllowed: deps.assertWriteAllowed } : {}),
           })
         }
         const backgroundable = tool.backgroundable

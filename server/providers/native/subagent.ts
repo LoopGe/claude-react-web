@@ -41,6 +41,9 @@ export interface AgentToolDeps {
    *  additional working directories). The auto-memory store is deliberately
    *  absent — memory upkeep is a main-thread concern. */
   extraRoots?: () => { write: readonly string[]; read: readonly string[] } | undefined
+  /** Team write-scope guard inherited by nested Agent/Task runs so a member
+   *  cannot bypass enforced writeScopes through a nested run. */
+  assertWriteAllowed?: (targetPath: string) => Promise<void>
   /** Live process-sandbox factory. The nested runner hands it its OWN narrower
    *  roots, so a subagent can never widen the parent's policy. Absent = no
    *  sandbox (off / bypassPermissions). */
@@ -378,6 +381,7 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
         // tool call from the main thread is allowed.
         extraRoots: deps.extraRoots,
         sandbox: deps.sandbox,
+        ...(deps.assertWriteAllowed ? { assertWriteAllowed: deps.assertWriteAllowed } : {}),
         requestPermission: async (toolName, toolInput, toolUseId, signal, evidence) => {
           // Terminal guard: once a value is captured the run is complete, so
           // every further nested tool call is denied without consulting the

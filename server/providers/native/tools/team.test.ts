@@ -32,6 +32,7 @@ function fakePort(overrides: Partial<TeamToolPort> = {}) {
     listTasks: vi.fn(async () => [task()]),
     getTask: vi.fn(async () => task()),
     updateTask: vi.fn(async () => task({ status: 'completed', revision: 2 })),
+    checkWriteScope: vi.fn(async () => null),
     ...overrides,
   }
   return port
@@ -71,6 +72,14 @@ describe('createTeamTools', () => {
     expect(port.spawnMember).toHaveBeenCalledWith('lead-1', { name: 'worker', prompt: 'audit' })
     expect(out.isError).toBeUndefined()
     expect(JSON.parse(out.text)).toEqual({ sessionId: 'member-1', name: 'worker' })
+  })
+
+  it('team_spawn forwards isolation and rejects invalid values', async () => {
+    const port = fakePort()
+    await toolOf(port, 'team_spawn').run({ name: 'worker', isolation: 'worktree' }, CTX)
+    expect(port.spawnMember).toHaveBeenCalledWith('lead-1', { name: 'worker', isolation: 'worktree' })
+    await expect(toolOf(port, 'team_spawn').run({ name: 'worker', isolation: 'remote' }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
   })
 
   it('team_list_agents and team_send_message call the port', async () => {
@@ -134,9 +143,11 @@ describe('createTeamTools', () => {
 describe('renderTeamPolicy', () => {
   const lead: TeamToolContext = {
     rootId: 'lead-1', selfId: 'lead-1', name: 'lead', role: 'lead', enabled: true,
+    writeScopesMode: 'advisory',
   }
   const member: TeamToolContext = {
     rootId: 'lead-1', selfId: 'member-1', name: 'worker', role: 'member', enabled: true,
+    writeScopesMode: 'advisory',
   }
 
   it('differentiates lead and member responsibilities', () => {
@@ -164,5 +175,33 @@ describe('renderTeamPolicy', () => {
       expect(text).toContain('answered by the user')
       expect(text).toContain('cannot approve')
     }
+  })
+
+  it('describes enforced writeScopes for both roles, including the tool boundary', () => {
+    const leadText = renderTeamPolicy({ ...lead, writeScopesMode: 'enforced' })
+    expect(leadText).toContain('enforcement is ON for teammates')
+    expect(leadText).toContain('Write/Edit/NotebookEdit')
+    expect(leadText).toContain('You (the lead) are not restricted')
+    expect(leadText).toContain('Bash, PowerShell, MCP and other tools are NOT constrained')
+    expect(leadText).not.toContain('advisory coordination hints')
+
+    const memberText = renderTeamPolicy({ ...member, writeScopesMode: 'enforced' })
+    expect(memberText).toContain('your Write/Edit/NotebookEdit calls are checked')
+    expect(memberText).toContain('without non-empty `writeScopes` authorize nothing')
+    expect(memberText).toContain('Bash, PowerShell, MCP and other tools are NOT constrained')
+    expect(memberText).not.toContain('advisory coordination hints')
+  })
+
+  it('describes worktree isolation instead of claiming members always share a directory', () => {
+    const sharedMemberText = renderTeamPolicy(member)
+    expect(sharedMemberText).toContain("You share the lead's working directory")
+    const worktree = { branch: 'crw/abcdef12', path: '/state/worktrees/member-1' }
+    const isolatedText = renderTeamPolicy({ ...member, worktree })
+    expect(isolatedText).toContain('own git worktree at "/state/worktrees/member-1" on branch "crw/abcdef12"')
+    expect(isolatedText).not.toContain('Team members share the same working directory')
+
+    const leadText = renderTeamPolicy({ ...lead, worktree })
+    expect(leadText).toContain('own git worktree at "/state/worktrees/member-1"')
+    expect(leadText).toContain('isolation: "worktree"')
   })
 })

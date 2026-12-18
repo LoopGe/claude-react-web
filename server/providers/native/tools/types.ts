@@ -46,6 +46,11 @@ export interface ToolContext {
    *  file tools widen their path fence for this call only. Absent for every
    *  unapproved call; tools never read escalation fields from their input. */
   sandboxEscalation?: SandboxEscalationGrant
+  /** Team write-scope guard (Write/Edit/NotebookEdit only). MUST be called
+   *  with the FINAL canonical target path after the tool resolves and fences
+   *  it — it deliberately still runs when sandboxEscalation skipped root
+   *  containment. Members' nested Agent/Task runs inherit the same guard. */
+  assertWriteAllowed?: (targetPath: string) => Promise<void>
 }
 
 /** A neutral file occurrence in a tool result: a vocabulary FileBlock whose

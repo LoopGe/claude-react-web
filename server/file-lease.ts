@@ -653,6 +653,43 @@ export function acquireFileWriteLease(
   return acquireLeaseAt(canonicalPath(lockPath), onHeld, false)
 }
 
+function canonicalProbePath(requested: string): string {
+  const directory = dirname(requested)
+  let canonicalDir: string
+  try {
+    canonicalDir = realpathSync.native(directory)
+  } catch {
+    canonicalDir = resolve(directory)
+  }
+  return join(canonicalDir, basename(requested))
+}
+
+/** Read-only probe: is a lease currently held for this lock path (by this
+ *  process OR another live process/host)? Never acquires or reaps a gate and
+ *  never creates directories. Used by cross-host ownership guardrails before
+ *  attempting to resume/deliver to a session. Errors classify as not held. */
+export function isFileLeaseHeld(lockPath: string): boolean {
+  let canonical: string
+  try {
+    canonical = canonicalProbePath(lockPath)
+  } catch {
+    return false
+  }
+  if (entries.has(leaseKey(canonical))) return true
+  let read: GateRead
+  try {
+    read = readGate(canonical)
+  } catch {
+    return false
+  }
+  if (read.kind === 'missing') return false
+  try {
+    return classifyGate(read, canonical, currentTime()) === 'held'
+  } catch {
+    return true
+  }
+}
+
 export function fileLockBackend(): FileLockBackend {
   if (testHooks?.forcePidfile) return 'pidfile'
   const binding = kernelBindingOf()

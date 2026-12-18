@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { rmRf } from './__test-utils__/index.js'
-import { TeamStore, TeamStoreCorruptError } from './team-store.js'
+import { TeamStore, TeamStoreCorruptError, TeamStoreLockedError } from './team-store.js'
 
 function tmpDir(): string {
   return join(process.env.TEMP ?? process.env.TMP ?? '/tmp', `crw-team-store-${Date.now()}-${Math.random().toString(36).slice(2)}`)
@@ -129,5 +129,77 @@ describe('TeamStore', () => {
 
   it('returns null for a missing team', async () => {
     expect(await store.read('missing-root')).toBeNull()
+  })
+
+  it('re-reads under the lock so a stale cache in another instance never overwrites newer writes', async () => {
+    const rootId = 'root-two-hosts'
+    const other = new TeamStore({ stateDir: dir })
+    await store.ensure(rootId)
+    await store.mutate(rootId, (draft) => { draft.nextTaskNumber = 2 })
+    // `other` caches rev 1; `store` then advances the file to rev 2.
+    expect((await other.read(rootId))!.rev).toBe(1)
+    await store.mutate(rootId, (draft) => { draft.nextTaskNumber = 5 })
+    // A stale-cache write must merge onto the on-disk rev 2, not clobber it.
+    await other.mutate(rootId, (draft) => { draft.nextMessageSeq = 4 })
+    const record = await store.read(rootId)
+    expect(record!.rev).toBe(3)
+    expect(record!.nextTaskNumber).toBe(5)
+    expect(record!.nextMessageSeq).toBe(4)
+
+    // ensure on the second instance must return the existing record untouched.
+    const ensured = await other.ensure(rootId)
+    expect(ensured.rev).toBe(3)
+    expect(ensured.tasks).toEqual(record!.tasks)
+  })
+
+  it('does not trust the mtime+size cache on writes (same-size change)', async () => {
+    const rootId = 'root-same-size'
+    await store.ensure(rootId)
+    const file = join(dir, 'teams', `${rootId}.json`)
+    const info = await fs.stat(file)
+    const raw = await fs.readFile(file, 'utf8')
+    const changed = raw.replace('"nextTaskNumber": 1', '"nextTaskNumber": 7')
+    expect(changed).not.toBe(raw)
+    expect(Buffer.byteLength(changed)).toBe(Buffer.byteLength(raw))
+    await store.read(rootId) // cache the pre-change copy
+    await fs.writeFile(file, changed, 'utf8')
+    await fs.utimes(file, info.atime, info.mtime)
+    await store.mutate(rootId, (draft) => { draft.nextMessageSeq = 2 })
+    const record = await store.read(rootId)
+    expect(record!.nextTaskNumber).toBe(7)
+    expect(record!.nextMessageSeq).toBe(2)
+  })
+
+  it('invalidates the cache when refreshIfStale observes a foreign write or deletion', async () => {
+    const rootId = 'root-poll'
+    await store.ensure(rootId)
+    await store.read(rootId)
+    expect(await store.refreshIfStale(rootId)).toEqual({ changed: false, exists: true })
+
+    const other = new TeamStore({ stateDir: dir })
+    await other.mutate(rootId, (draft) => { draft.nextTaskNumber = 3 })
+    expect(await store.refreshIfStale(rootId)).toEqual({ changed: true, exists: true })
+    expect((await store.read(rootId))!.nextTaskNumber).toBe(3)
+    expect(await store.refreshIfStale(rootId)).toEqual({ changed: false, exists: true })
+
+    await other.delete(rootId)
+    expect(await store.refreshIfStale(rootId)).toEqual({ changed: true, exists: false })
+    expect(await store.refreshIfStale(rootId)).toEqual({ changed: false, exists: false })
+    expect(await store.read(rootId)).toBeNull()
+  })
+
+  it('throws TeamStoreLockedError when another process holds the team file lock', async () => {
+    const rootId = 'root-locked'
+    const teamsDir = join(dir, 'teams')
+    await fs.mkdir(teamsDir, { recursive: true })
+    // A valid gate owned by a different hostname classifies as held.
+    await fs.writeFile(join(teamsDir, `${rootId}.json.lock`), JSON.stringify({
+      v: 1, pid: process.pid, hostname: 'other-host', token: 't', mechanism: 'pidfile', createdAt: Date.now(),
+    }), 'utf8')
+    const locked = new TeamStore({ stateDir: dir, lockWaitMs: 40 })
+    await expect(locked.mutate(rootId, (draft) => { draft.nextTaskNumber = 2 }))
+      .rejects.toBeInstanceOf(TeamStoreLockedError)
+    await expect(locked.ensure(rootId)).rejects.toBeInstanceOf(TeamStoreLockedError)
+    await expect(locked.delete(rootId)).rejects.toBeInstanceOf(TeamStoreLockedError)
   })
 })

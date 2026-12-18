@@ -44,7 +44,7 @@ function session(overrides: Partial<SessionInfo> & { id: string }): SessionInfo 
   } as SessionInfo
 }
 
-const EMPTY: TeamSnapshot = { rootId: 'lead-1', rev: 0, enabled: false, tasks: [], messages: [] }
+const EMPTY: TeamSnapshot = { rootId: 'lead-1', rev: 0, enabled: false, writeScopesMode: 'advisory', tasks: [], messages: [] }
 
 beforeEach(() => {
   mocks.hub.listeners.clear()
@@ -69,6 +69,7 @@ describe('TeamPage', () => {
         rootId: 'lead-1',
         rev: 1,
         enabled: true,
+        writeScopesMode: 'advisory',
         tasks: [{
           id: 'task-1', subject: 'Audit parser', description: '', status: 'in_progress',
           owner: 'worker', createdBy: 'lead', blockedBy: [], writeScopes: [],
@@ -106,6 +107,7 @@ describe('TeamPage', () => {
       title: 'worker',
       working: true,
       pendingPermissionCount: 2,
+      worktree: { mainRepoPath: '/repo', branch: 'crw/abc12345', baseSha: 'deadbeef', path: '/wt/worker' },
       team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
     })
     mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 3 })
@@ -115,6 +117,7 @@ describe('TeamPage', () => {
     expect(await screen.findByRole('button', { name: 'Open worker' })).toBeTruthy()
     const workerRow = screen.getByRole('button', { name: 'Open worker' })
     expect(workerRow.textContent).toContain('member · Working on a turn')
+    expect(workerRow.textContent).toContain('branch crw/abc12345')
     expect(workerRow.querySelector('.session-item-perm-badge')?.textContent).toBe('2')
     expect(workerRow.querySelector('.session-item-perm-badge')?.getAttribute('aria-label')).toBe('2 approvals pending')
     fireEvent.click(workerRow)
@@ -222,6 +225,7 @@ describe('TeamPage', () => {
         rootId: 'lead-1',
         rev: 5,
         enabled: true,
+        writeScopesMode: 'advisory',
         tasks: [{
           id: 'task-5', subject: 'Live task', description: '', status: 'pending', createdBy: 'lead',
           blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
@@ -236,6 +240,7 @@ describe('TeamPage', () => {
         rootId: 'lead-1',
         rev: 2,
         enabled: true,
+        writeScopesMode: 'advisory',
         tasks: [{
           id: 'task-2', subject: 'Stale task', description: '', status: 'pending', createdBy: 'lead',
           blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
@@ -248,7 +253,7 @@ describe('TeamPage', () => {
 
     act(() => {
       mocks.hub.emit({
-        kind: 'team-snapshot', rootId: 'lead-1', rev: 0, enabled: true, tasks: [], messages: [],
+        kind: 'team-snapshot', rootId: 'lead-1', rev: 0, enabled: true, writeScopesMode: 'advisory', tasks: [], messages: [],
         failure: 'team store has an invalid schema',
       })
     })
@@ -400,6 +405,30 @@ describe('TeamPage', () => {
       'This task changed elsewhere. Your change was not applied; the board was refreshed.',
     )
     expect(mocks.api.get.mock.calls.length).toBeGreaterThan(1)
+  })
+
+  it('toggles writeScopes enforcement through the team settings route', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 2 })
+    mocks.api.patch.mockResolvedValue({
+      team: { ...EMPTY, enabled: true, rev: 3, writeScopesMode: 'enforced' },
+    })
+    render(<TeamPage session={lead} sessions={[lead]} />)
+
+    const checkbox = await screen.findByRole('checkbox', { name: 'Enforce writeScopes for teammates' })
+    expect((checkbox as HTMLInputElement).checked).toBe(false)
+    fireEvent.click(checkbox)
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/settings',
+      { writeScopesMode: 'enforced' },
+    ))
+    await waitFor(() => expect(
+      (screen.getByRole('checkbox', { name: 'Enforce writeScopes for teammates' }) as HTMLInputElement).checked,
+    ).toBe(true))
   })
 
   it('keeps Team page writes read-only when Team mode is off or the store is corrupt', async () => {

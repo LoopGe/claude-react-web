@@ -313,7 +313,13 @@ export class FakeTestProvider implements AgentProvider {
     listSubagents: (ref: ProviderSessionRef): Promise<string[]> => fakeSdkMocks.listSubagents(ref.id, { dir: ref.cwd }),
     readTranscript: (ref: ProviderSessionRef, agentId: string): Promise<unknown[]> => readSubagentTranscript(ref.id, agentId),
   }
+  /** Test hook: session ids reported as held by another host process. */
+  readonly heldElsewhere = new Set<string>()
   constructor(_opts: FakeTestProviderOptions = {}) {}
+
+  isSessionHeldElsewhere(id: string): boolean {
+    return this.heldElsewhere.has(id)
+  }
 
   createSession(opts: CreateSessionOptions): ProviderSessionHandle {
     // Record the spawn options the manager passed (passthrough) plus the
