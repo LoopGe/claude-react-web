@@ -59,18 +59,6 @@ export interface SessionRecap {
   generatedAt?: number
 }
 
-/** Per-session auto-memory intent (SDK Settings.autoMemoryEnabled /
- *  autoMemoryDirectory / autoDreamEnabled). Applied via
- *  Query.applyFlagSettings and re-applied on every re-spawn. A key that
- *  is undefined means "not set" (inherit the project/SDK default); the
- *  whole object is undefined when no memory setting has been pinned.
- *  Persisted via SessionMeta so it survives resume / fork / clear. */
-export interface SessionMemorySettings {
-  autoMemoryEnabled?: boolean
-  autoMemoryDirectory?: string
-  autoDreamEnabled?: boolean
-}
-
 /** Runtime display mode for extended thinking (SDK ThinkingConfig.display /
  *  setMaxThinkingTokens `thinkingDisplay`). `undefined` = default: omit the
  *  field so the SDK/model default applies.
@@ -240,8 +228,6 @@ export interface SessionInfoBase<PM = string> {
   /** User intent: whether fast mode is requested for this session.
    *  Persisted; survives resume/restart. */
   fastMode?: boolean
-  /** Per-session auto-memory settings; see SessionMemorySettings. */
-  memory?: SessionMemorySettings
   /** Explicit per-session plugin settings (`contributes.sessionSettings`),
    *  keyed by plugin id then property key. Unset keys fall back to the schema
    *  default. */
@@ -311,8 +297,8 @@ export interface SessionInfoBase<PM = string> {
    *  registry on every projection. */
   taskOutputStreamSupported?: boolean
   /** Locked-feature capability booleans, each mirroring its
-   *  ProviderCapabilities flag for this session's provider (plugins, hooks,
-   *  auto-memory). Three-state like taskControlSupported:
+   *  ProviderCapabilities flag for this session's provider (plugins, hooks).
+   *  Three-state like taskControlSupported:
    *  undefined on legacy frames retains the full surface (gate with
    *  `!== false`); explicit false means the provider lacks the feature and the
    *  surface shows-but-disables with a locked-feature note. Not persisted —
@@ -320,7 +306,6 @@ export interface SessionInfoBase<PM = string> {
    *  projection. */
   pluginsSupported?: boolean
   hooksSupported?: boolean
-  memorySupported?: boolean
   /** Whether this session's provider supports selective plugin-SKILL
    *  discovery from enabledPlugins (the create-dialog plugin picker).
    *  Distinct from pluginsSupported (plugins as agent extensions, locked on

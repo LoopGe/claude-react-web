@@ -26,10 +26,10 @@ import type {
   SourceQuery,
 } from '../../../shared/session-contributions/types.js'
 import type { HistoryPage, RawLine } from '../../../shared/transcript-format.js'
-import type { MemoryExternalStore, MemoryStoreSnapshot } from '../../../shared/memory-store.js'
 import type { UsageAuxCaller, UsageAuxReading } from '../../../shared/usage.js'
 import type { NativeSessionEvent } from './vocabulary/session-event.js'
 import type { TokenUsage } from './vocabulary/types.js'
+import type { MemoryExternalStore } from '../../../shared/memory-store.js'
 
 /** Getter-backed LIVE view of the host config plus resolved-profile methods.
  *  Getters read the CURRENT config binding, so runtime reload and call-time
@@ -55,12 +55,6 @@ export interface NativeConfigPort {
   /** Fallback context window for routes with no override and no successful
    *  discovery — see ConfigFile.nativeDefaultContextWindow. */
   readonly nativeDefaultContextWindow: number
-  /** Minimum ms since a cwd's last dream consolidation before another may
-   *  fire — see ConfigFile.nativeDreamAfterMs. */
-  readonly nativeDreamAfterMs: number
-  /** Minimum same-cwd native sessions touched since the last dream — see
-   *  ConfigFile.nativeDreamSessionCount. */
-  readonly nativeDreamSessionCount: number
   /** Resolved workspace-instruction chain configuration — see
    *  ConfigFile.workspaceInstructions. Live getter: a config reloaded mid-
    *  session lands on the next reconcile and triggers a replacement baseline. */
@@ -317,67 +311,6 @@ export interface NativeInstructionReadResult {
   unavailableSources?: readonly string[]
 }
 
-/** One enumerable memory topic file. `dir` is the scanned root as given,
- *  `filename` the root-relative path with POSIX separators, `path` the
- *  absolute fs path. `description` / `memoryType` come from the file's YAML
- *  frontmatter (`description`, `metadata.type`); absent or unrecognized
- *  values are null — the read side tolerates format drift, never guesses. */
-export interface MemoryCandidate {
-  dir: string
-  filename: string
-  path: string
-  /** File size in bytes (audit display; the recall path ignores it). */
-  bytes: number
-  mtimeMs: number
-  description: string | null
-  memoryType: 'user' | 'feedback' | 'project' | 'reference' | null
-  /** Bounded body excerpt (≤1024 chars, frontmatter stripped) sliced from the
-   *  head read the scan already performs — the lexical recall prefilter's body
-   *  signal. Recall itself never injects this; it reads the file. */
-  excerpt: string
-}
-
-/** Host-side auto-memory store access: directory resolution, candidate
- *  enumeration and bounded reads. All fs stays host-side; the core receives
- *  paths and text only. Writes are NOT port operations — the model writes
- *  memory files through the ordinary Write/Edit tools, scoped to the
- *  resolved own root.
- *
- *  Two roots per cwd: the CRW-managed own root (writable) and the claude
- *  CLI's compat root (read-only). `resolve` reports the compat root only
- *  when it exists; an override whose realpath lands inside the claude config
- *  dir is rejected (the host impl throws HttpError 400, which propagates
- *  through applyFlagSettings to the route's onError — the core never imports
- *  HttpError itself).
- *
- *  The dream methods are the consolidation lease surface: `readDreamState`
- *  is the per-cwdKey last-consolidation map, `claimDream` a per-cwdKey
- *  single-flight lease (false when already claimed), `releaseDream` persists
- *  the completion timestamp and frees the lease. */
-export interface NativeAutoMemoryPort {
-  resolve(cwd: string, override?: string): Promise<{ ownDir: string; external: MemoryExternalStore[] }>
-  listCandidates(dirs: readonly string[]): Promise<MemoryCandidate[]>
-  readIndex(dir: string): Promise<string | null>
-  /** Bounded read for model injection (default 4 KiB / 200 lines) and for the
-   *  read-only audit (caller passes its own byte cap and, for the audit, an
-   *  unbounded line cap so 64 KiB is the only bound). `bytes` is the file's
-   *  REAL size, so a truncated audit read can still report "N B (first
-   *  64 KiB shown)". Rejects when the file's realpath escapes its directory
-   *  root (symlink/junction aliases) or the file is absent. */
-  readMemoryFile(
-    path: string,
-    limit?: number,
-    maxLines?: number,
-  ): Promise<{ content: string; truncated: boolean; bytes: number }>
-  /** Read-only audit snapshot: MEMORY.md stats for the writable own root plus
-   *  one entry per topic file under both roots. Never creates, never writes. */
-  readStore(roots: { ownDir: string; external: MemoryExternalStore[] }): Promise<MemoryStoreSnapshot>
-  listSessionsTouchedSince(cwd: string, sinceMs: number): Promise<Array<{ id: string; logPath: string }>>
-  readDreamState(): Promise<Record<string, { lastDreamAt: number }>>
-  claimDream(cwdKey: string): Promise<boolean>
-  releaseDream(cwdKey: string, lastDreamAt: number): Promise<void>
-}
-
 /** The grouped domain ports injected as one unit through NativeProvider opts
  *  and threaded into NativeSessionOptions. */
 /** Git worktree lifecycle for the EnterWorktree / ExitWorktree tools. The
@@ -480,7 +413,6 @@ export interface NativeHostPorts {
   runtimeContext?: NativeRuntimeContextPort
   transcript: NativeTranscriptPort
   memory: NativeMemoryPort
-  autoMemory: NativeAutoMemoryPort
   /** Absent on a host without git access (or a handle-only unit session):
    *  EnterWorktree / ExitWorktree are then not registered at all, exactly as
    *  the media tools stay absent without their ports. */

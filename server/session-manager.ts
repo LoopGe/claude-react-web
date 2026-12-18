@@ -20,7 +20,6 @@ import { normalizeAdditionalDirectories } from './additional-directories.js'
 import { isEmptyResultFrame } from '../shared/results.js'
 import type { TranscriptDetailMode } from '../shared/transcript-detail.js'
 import { sanitizeGeneratedTitle } from '../shared/auto-title.js'
-import type { MemoryFileResponse, MemoryStoreResponse } from '../shared/memory-store.js'
 import { isImageRefBlock, type ImageAttachmentRef, type ImageRefBlock } from '../shared/image-attachment.js'
 import { resolveAttachmentContent, resolveImageBlocks } from './attachment-resolver.js'
 import type { AgentUserMessage, AnyAgentUserMessage, ProviderContentBlock, ProviderInputContentBlock, SkillMentionBatch } from './agent-message.js'
@@ -33,7 +32,6 @@ import { isAbsolute, join, resolve, sep } from 'node:path'
 import { SessionStore } from './persistence.js'
 import {
   checkpointSessionMeta,
-  coerceMemory,
   coercePluginSettings,
   patchSessionMeta,
   sessionMetaForSpawn,
@@ -45,6 +43,7 @@ import {
 import { isTransientTerminatedReason, projectSessionInfo, teamInfoOf, type SessionInfoProjectionContext, type SessionLiveOverlay } from './session-info-projection.js'
 import {
   applyPluginSessionSettingsPatch,
+  effectivePluginSessionSettings,
   validatePluginSessionSettingsPatch,
   type PluginSessionSettingsMap,
 } from '../shared/app-plugins/session-settings.js'
@@ -144,7 +143,7 @@ import {
 } from '../shared/model-capability.js'
 import { profileProtocol, type ProviderProfile } from '../shared/profile.js'
 import type { ModelInfo } from '../shared/model-info.js'
-import { sameActiveWorktreeInfo, type ActiveWorktreeInfo, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
+import { sameActiveWorktreeInfo, type ActiveWorktreeInfo, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
 import { isTerminalTaskStatus, pageTaskResult, taskResultVersionForRecord, type TaskRecordUi, type TaskResultPage, type TaskResultUnavailable } from '../shared/tasks.js'
 import { sessionInterruptsQuit } from './session-quit.js'
 import { type RewindFilesResult } from '../shared/rewind.js'
@@ -240,7 +239,9 @@ import { jsonlPageCache } from './jsonl-cache.js'
 import { readTurnAnchorsFromDisk } from './history-reader.js'
 import { createDefaultProviders } from './providers/default-providers.js'
 import type { AgentProvider, CreateSessionOptions, ProviderCapabilities, ProviderCompactSeed, ProviderSessionHandle } from './providers/types.js'
-import { resolveMemoryRoots } from './providers/native-host-auto-memory.js'
+import { MemoryLoopHost, type SessionMemoryLoop } from './memory-providers/host-memory-loop.js'
+import { memoryProviderRegistry } from './memory-providers/registry.js'
+import { memoryStoreRegistry } from './memory-stores/registry.js'
 import { TranscriptImporterRegistry } from './transcript-importers/registry.js'
 import { publishTranscriptLog } from './transcript-importers/publish.js'
 import { claudeConfigDir } from './claude-config-dir.js'
@@ -624,14 +625,6 @@ type ForkOpts = {
   forkFromLastSafe?: boolean
 }
 
-/** The memory-key partial the dedicated /memory route accepts
- *  (setMemorySettings). A null value clears the key back to its project/SDK
- *  default. */
-type MemorySettingsPartial = {
-  autoMemoryEnabled?: boolean | null
-  autoMemoryDirectory?: string | null
-  autoDreamEnabled?: boolean | null
-}
 
 export class SessionManager {
   private sessions = new Map<string, Session>()
@@ -639,6 +632,12 @@ export class SessionManager {
   private pluginSessionSettingsLookup:
     | ((pluginId: string) => readonly PluginSessionSettingsContribution[] | null | undefined)
     | null = null
+  /** Host-supplied plugin configuration reader (for memory-provider turnEnd). */
+  private pluginConfigLookup: ((pluginId: string) => Promise<Record<string, unknown>>) | null = null
+  /** Host memory-loop adapter instance (built in the constructor). */
+  private readonly memoryLoopHost: MemoryLoopHost
+  /** Per-spawn memory loop (host-held state + live roots). */
+  private readonly memoryLoops = new WeakMap<Session, SessionMemoryLoop>()
   /** Active deletes and process-wait failures. Completed ordinary and
    *  permanent deletes stay tombstoned so late async work cannot resurrect them. */
   private deletedSessionIds = new Set<string>()
@@ -879,6 +878,21 @@ export class SessionManager {
     this.store = opts.store ?? new SessionStore()
     this.uploadStore = opts.uploadStore ?? new UploadStore({ stateDir: this.store.getDir() })
     this.teamStore = new TeamStore({ stateDir: this.store.getDir() })
+    this.memoryLoopHost = new MemoryLoopHost({
+      registry: opts.memoryProviders ?? memoryProviderRegistry,
+      stores: opts.memoryStores ?? memoryStoreRegistry,
+      stateDir: this.store.getDir(),
+      effectiveSettings: (sessionId, pluginId) => this.getEffectivePluginSessionSettings(sessionId, pluginId),
+      pluginConfig: async (pluginId) => (this.pluginConfigLookup ? this.pluginConfigLookup(pluginId) : {}),
+      auxTargetFor: (sessionId) => this.auxTargetFor(sessionId, 'recap'),
+      recordAuxUsage: (sessionId, usage, model) => this.usageCompaction.recordAuxUsage(sessionId, 'memoryRecall', usage, model),
+      launchAgent: (sessionId, req) => {
+        const live = this.sessions.get(sessionId)
+        const handle = live?.services.handle
+        if (!handle?.launchBackgroundAgent) throw new Error('session cannot launch background agents')
+        return handle.launchBackgroundAgent(req)
+      },
+    })
     this.teamService = new TeamService({
       store: this.teamStore,
       host: {
@@ -2540,7 +2554,7 @@ export class SessionManager {
       preset: meta.preset,
       presetRevision: meta.presetRevision,
       cliDebug: meta.cliDebug,
-    }) as Options & { provider?: string; enabledPlugins?: string[]; memory?: unknown; pluginSettings?: unknown; cliDebug?: boolean }
+    }) as Options & { provider?: string; enabledPlugins?: string[]; pluginSettings?: unknown; cliDebug?: boolean }
     forkOpts.resume = id
     forkOpts.forkSession = true
     // Carry the start-as agent forward only while its def still exists and
@@ -2553,10 +2567,8 @@ export class SessionManager {
     // transcript is cut separately below — the provider seed alone leaves the
     // manager's pre-seed showing the source's full conversation.
     forkOpts.resumeSessionAt = resumeSessionAt
-    // Carry the auto-memory intent onto the new id (fork has no existingMeta
-    // — snapshotMeta captures it from here). meta already prefers the live
-    // session over the persisted store entry.
-    forkOpts.memory = coerceMemory(meta.memory)
+    // Carry per-session plugin settings onto the new id (fork has no
+    // existingMeta — snapshotMeta captures it from here).
     forkOpts.pluginSettings = meta.pluginSettings
     // Re-apply the source session's OWN MCP selection (same as resume).
     await this.applySessionMcpServers(forkOpts, meta.mcpServerNames, id)
@@ -3110,7 +3122,6 @@ export class SessionManager {
       parentId?: string
       forkBoundaryUuid?: string
       enabledPlugins?: string[]
-      memory?: unknown
       pluginSettings?: unknown
     } = {
       provider: sourceProvider,
@@ -3131,8 +3142,7 @@ export class SessionManager {
             ...(meta.autoCompactWindow !== undefined ? { autoCompactWindow: meta.autoCompactWindow } : {}),
           } as Settings)
         : undefined,
-      // New id (same as fork): carry the auto-memory intent via opts.
-      memory: meta.memory,
+      // New id (same as fork): carry per-session plugin settings via opts.
       pluginSettings: meta.pluginSettings,
       parentId,
       forkBoundaryUuid,
@@ -3419,10 +3429,20 @@ export class SessionManager {
       services: createPendingSessionServices(),
     }
 
-    // Resolve the native auto-memory containment roots before the broker
-    // closure is built (native only; claude leaves them undefined). Covers
-    // every spawn path through this funnel — create / resume / fork / clear.
-    this.refreshMemoryRoots(session)
+    // Per-spawn memory loop: host-held state + live provider roots. The loop
+    // resolves the active provider at spawn (fail-soft) and backs both the
+    // native core's memory seam and the broker's live root view.
+    const memoryLoop = this.memoryLoopHost.createSessionLoop({
+      sessionId: id,
+      cwd: () => this.sessions.get(id)?.meta.cwd ?? session.meta.cwd ?? fullOpts.cwd ?? '',
+      settingsFor: (pluginId) => {
+        const sections = this.pluginSessionSettingsLookup?.(pluginId)
+        if (!sections || sections.length === 0) return {}
+        return effectivePluginSessionSettings(sections, session.meta.pluginSettings?.[pluginId])
+      },
+    })
+    this.memoryLoops.set(session, memoryLoop)
+    session.memoryAccess = () => memoryLoop.accessRoots()
 
     wireSpawnSessionInteractions(session, fullOpts, {
       permBroker: this.permBroker,
@@ -3465,11 +3485,6 @@ export class SessionManager {
     // for our own subset resolution. The SDK only needs Options.plugins
     // (resolved paths, set by applyStandardQueryOpts via the provider).
     delete (sdkOptions as { enabledPlugins?: unknown }).enabledPlugins
-    // Strip the app-level memory intent (same reason as enabledPlugins):
-    // the SDK has no `Options.memory` — it's re-applied post-spawn via
-    // applyFlagSettings by the provider. Leaving it in would hand the CLI
-    // arg builder an unknown key.
-    delete (sdkOptions as { memory?: unknown }).memory
     // Strip cliDebug: not an SDK Option (applied post-spawn via the provider's
     // own resolution). baseSpawnOptions' return rides into sdkOptions through
     // providerExtras — leaving it in would hand the CLI arg builder an unknown key.
@@ -3521,7 +3536,7 @@ export class SessionManager {
       thinking: session.meta.thinking,
       taskBudget: session.meta.taskBudget,
       fastMode: session.meta.fastMode,
-      memory: session.meta.memory,
+      memoryLoop: memoryLoop.port,
       cliDebug: this.resolveCliDebug(session),
       env: customEnv,
       mcpServers: fullOpts.mcpServers as Record<string, unknown> | undefined,
@@ -4127,7 +4142,6 @@ export class SessionManager {
         // resume / fork; applySessionMcpServers consumes this).
         mcpServerNames: s.meta.mcpServerNames,
         parentId: s.meta.parentId,
-        memory: s.meta.memory,
         pluginSettings: s.meta.pluginSettings,
         // Carry X's session-level skill override onto Y so a pinned restrictive
         // policy survives /clear. fork() forwards this via its 5th spawn() arg;
@@ -4210,14 +4224,13 @@ export class SessionManager {
         // delete-confirm dirty check, worktree cleanup) while running in the
         // inherited worktree dir.
         worktree: settings.worktree,
-      }) as Options & { provider?: string; enabledPlugins?: string[]; memory?: unknown; pluginSettings?: unknown; parentId?: string }
+      }) as Options & { provider?: string; enabledPlugins?: string[]; pluginSettings?: unknown; parentId?: string }
       // Carry the base spawn-time skill policy separately from skillOverride.
       // preserveBaseSkillPolicy below makes even an explicit undefined base win
       // over the spawn projection; the RAM override is re-applied afterward.
       if (resetBase) freshOpts.skills = settings.skills
-      // Carry the auto-memory intent onto the fresh session (new id —
+      // Carry per-session plugin settings onto the fresh session (new id —
       // snapshotMeta captures it from here, same as fork).
-      freshOpts.memory = settings.memory
       freshOpts.pluginSettings = settings.pluginSettings
       // Carry the persona, through the same drop-guard resume/fork use: a
       // definition deleted or disabled meanwhile must not be resurrected.
@@ -4444,7 +4457,7 @@ export class SessionManager {
    *     The ContextBar still reports the actual per-turn model.
    *
    *  No capability gate: `applyFlagSettings` on the handle is the only
-   *  prerequisite (same as setMemorySettings). Deliberately NOT
+   *  prerequisite. Deliberately NOT
    *  gated on `supportsAgents`, whose meaning is "can enumerate agents", not
    *  "can switch the main-thread one". */
   async setAgent(id: string, name: string | null): Promise<SessionInfo> {
@@ -5130,7 +5143,7 @@ export class SessionManager {
   /** Shared implementation for the "forward a flag to the SDK via
    *  applyFlagSettings, then record the intent locally" pattern shared by
    *  ~10 session setters (setFastMode, setEffortLevel,
-   *  setMemorySettings, togglePlugin, applyHooks).
+   *  togglePlugin, applyHooks).
    *  Each setter differs only in: which flags to send, the action label
    *  (for capability gating + error messages), an optional capability, and
    *  the meta patch (or meta-mutating callback) recorded once the SDK call
@@ -5181,26 +5194,30 @@ export class SessionManager {
     )
   }
 
-  /** Set per-session auto-memory settings (enable / directory / auto-dream).
-   *  Forwards the intent to the SDK via applyFlagSettings — a `null` value
-   *  clears the key back to its project/SDK default — and records it locally
-   *  so it survives resume/restart (re-applied on respawn). Only the keys
-   *  present in `partial` are touched; when the last key is cleared the
-   *  whole `memory` object becomes undefined ("never pinned"). The SDK
-   *  silently ignores autoMemoryDirectory when projectSettings pins it —
-   *  no error surfaces here. */
-  async setMemorySettings(id: string, partial: MemorySettingsPartial): Promise<SessionInfo> {
-    const flags = this.memoryFlagsOf(partial)
-    if (Object.keys(flags).length === 0) return this.info(this.requireLive(id))
-    return this.applyFlagSettingAndPersist(id, flags, 'memory settings', (s) => this.mirrorMemorySettings(s, partial))
-  }
-
   /** Host wiring: the manifest-declared session-settings schema lookup by
    *  plugin id (supplied by AppPluginManager in bootstrap). */
   setPluginSessionSettingsLookup(
     lookup: (pluginId: string) => readonly PluginSessionSettingsContribution[] | null | undefined,
   ): void {
     this.pluginSessionSettingsLookup = lookup
+  }
+
+  /** Host wiring: plugin configuration reader for the memory-provider turn-end
+   *  input (`contributes.configuration` effective values). Supplied by
+   *  AppPluginManager in bootstrap. */
+  setMemoryProviderConfigLookup(
+    lookup: (pluginId: string) => Promise<Record<string, unknown>>,
+  ): void {
+    this.pluginConfigLookup = lookup
+  }
+
+  /** Effective per-session settings for one plugin (schema defaults overlaid
+   *  with the session's explicit values). Host memory-loop adapter input. */
+  getEffectivePluginSessionSettings(id: string, pluginId: string): Record<string, unknown> {
+    const sections = this.pluginSessionSettingsLookup?.(pluginId)
+    if (!sections || sections.length === 0) return {}
+    const explicit = this.getPluginSettings(id)?.[pluginId]
+    return effectivePluginSessionSettings(sections, explicit)
   }
 
   /** Raw explicit per-session plugin settings for live or dormant sessions. */
@@ -5225,106 +5242,25 @@ export class SessionManager {
       const s = this.requireLive(id)
       const current = s.meta.pluginSettings
       const nextInner = applyPluginSessionSettingsPatch(current?.[pluginId], validated.patch)
+      // Memory-provider settings are validated by the active provider's
+      // resolve() BEFORE they persist; a throwing resolve is a 400 and leaves
+      // the session record untouched. On success the loop caches the freshly
+      // resolved roots (broker + tool containment update immediately).
+      const loop = this.memoryLoops.get(s)
+      if (loop && this.memoryLoopHost.activePluginId() === pluginId) {
+        const candidate = effectivePluginSessionSettings(sections, nextInner)
+        try {
+          await loop.validateSettings(candidate)
+        } catch (err) {
+          throw new HttpError(400, `invalid memory settings: ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
       const nextMap: PluginSessionSettingsMap = { ...(current ?? {}) }
       if (nextInner) nextMap[pluginId] = nextInner
       else delete nextMap[pluginId]
       const nextSettings = Object.keys(nextMap).length > 0 ? nextMap : undefined
       return this.updateMeta(s, { pluginSettings: nextSettings })
     })
-  }
-
-  /** Read-only memory audit for the session Settings panel: the MEMORY.md
-   *  stats plus one entry per topic file under the writable own root and the
-   *  plugin-provided read-only store. Unknown ids 404 through `require`; a
-   *  dormant session (no live handle) or a provider without a host-managed
-   *  store answers `available:false` — this NEVER creates or writes a store. */
-  async getMemoryStore(id: string): Promise<MemoryStoreResponse> {
-    const s = this.require(id)
-    const handle = s.services.handle as ProviderSessionHandle | undefined
-    if (!handle) return { available: false, reason: 'dormant' }
-    if (!handle.getMemoryStore) return { available: false, reason: 'unsupported' }
-    const store = await handle.getMemoryStore()
-    // Roots never settled (a rejected seed) — the live session has no store to
-    // describe yet; the panel shows the resume/unsupported hint, not a list.
-    if (!store) return { available: false, reason: 'dormant' }
-    return { available: true, ...store }
-  }
-
-  /** Read-only ONE-file audit read. Null = absent file or no audit surface. */
-  async readMemoryFile(id: string, source: 'own' | string, name: string): Promise<MemoryFileResponse | null> {
-    const s = this.require(id)
-    const handle = s.services.handle as ProviderSessionHandle | undefined
-    const file = await handle?.readMemoryFileAudit?.(source, name)
-    if (!file) return null
-    return { source, name, ...file }
-  }
-
-  /** Normalise the memory keys for the flag layer: only present keys ride,
-   *  null clears, and the directory is trimmed / whitespace-only normalised
-   *  to null (a literal " " dir would otherwise reach the SDK while the UI
-   *  shows "not set"). */
-  private memoryFlagsOf(partial: MemorySettingsPartial): Record<string, boolean | string | null> {
-    const flags: Record<string, boolean | string | null> = {}
-    if ('autoMemoryEnabled' in partial) flags.autoMemoryEnabled = partial.autoMemoryEnabled ?? null
-    if ('autoDreamEnabled' in partial) flags.autoDreamEnabled = partial.autoDreamEnabled ?? null
-    if ('autoMemoryDirectory' in partial) {
-      flags.autoMemoryDirectory = (partial.autoMemoryDirectory ?? '').trim() || null
-    }
-    return flags
-  }
-
-  /** Mirror a memory partial onto the session record and re-resolve the
-   *  broker's containment roots so the exemption tracks the new ownDir
-   *  (native only; a claude session keeps memoryRoots undefined). Shared by
-   *  both settings doors so the live core, the persisted meta and the broker
-   *  roots never diverge. */
-  private mirrorMemorySettings(s: Session, partial: MemorySettingsPartial): void {
-    const next: SessionMemorySettings = { ...(s.meta.memory ?? {}) }
-    for (const [key, value] of Object.entries(partial)) {
-      const k = key as keyof SessionMemorySettings
-      if (value == null || (k === 'autoMemoryDirectory' && !String(value).trim())) delete next[k]
-      else if (k === 'autoMemoryDirectory') next[k] = String(value).trim()
-      else next[k] = value as boolean
-    }
-    this.patchMeta(s, { memory: Object.keys(next).length > 0 ? next : undefined })
-    this.refreshMemoryRoots(s)
-  }
-
-  /** Resolve the host auto-memory containment roots for the permission broker
-   *  (`Session.memoryRoots`). Capability-gated on `hostAutoMemoryStore` (native):
-   *  a provider that manages its own memory in the CLI config dir (claude) keeps
-   *  this undefined, so the broker's root-scoped exemption is inert for it.
-   *  Runtime-derived (never persisted) — called at spawn and whenever the memory
-   *  directory setting changes.
-   *
-   *  These are the LEXICAL roots: they carry the session-log read root and mark
-   *  the session native for the broker. The broker's write/read exemption does
-   *  NOT trust the lexical own/claude here — it additionally requires the core's
-   *  realpath-validated resolve to have settled (`handle.getAutoMemoryRoots`) and
-   *  exempts against THOSE roots, so a symlinked override the core's write-
-   *  isolation guard rejected never grants a silent allowance (see the broker).
-   *
-   *  Fail-closed: a cwd-less session, a provider without the capability, or an
-   *  override that fails lexical validation (inside an external store, raw
-   *  `..` segments) leaves the roots undefined → no exemption, every memory tool
-   *  call prompts. The override is independently rejected by the native port's
-   *  realpath resolve at settings time; this guard keeps a bad create-body /
-   *  persisted intent from crashing the spawn or granting access. */
-  private refreshMemoryRoots(s: Session): void {
-    if (!s.meta.cwd || !this.store) {
-      s.runtime.capabilities.memoryRoots = undefined
-      return
-    }
-    try {
-      if (!this.providers.get(s.meta.provider).capabilities.hostAutoMemoryStore) {
-        s.runtime.capabilities.memoryRoots = undefined
-        return
-      }
-      s.runtime.capabilities.memoryRoots = resolveMemoryRoots(s.meta.cwd, this.store.getDir(), s.meta.memory?.autoMemoryDirectory)
-    } catch (err) {
-      s.runtime.capabilities.memoryRoots = undefined
-      log.warn(`[session ${s.meta.id}] auto-memory roots unavailable: ${err instanceof Error ? err.message : String(err)}`)
-    }
   }
 
   /** Set per-session UI prefs (pinned-header + auto-recap overrides). Unlike
@@ -6952,7 +6888,6 @@ export class SessionManager {
     }) as Options & {
       provider?: string
       enabledPlugins?: string[]
-      memory?: unknown
       pluginSettings?: unknown
       cliDebug?: boolean
       preset?: string
@@ -6969,7 +6904,6 @@ export class SessionManager {
     }
     opts.agent = resolvedConfig.agent
     opts.profileId = root.profileId
-    opts.memory = coerceMemory(root.memory)
     opts.pluginSettings = coercePluginSettings(root.pluginSettings)
     opts.teamRootId = rootId
     opts.teamName = name
@@ -9564,7 +9498,7 @@ export class SessionManager {
    *    attachGlobalMcpServer, detachGlobalMcpServer, setSkillOverride
    *    applyFlagSettingAndPersist — the sole persist path of setAgent,
    *                        applyHooks, setFastMode,
-   *                        setMemorySettings, setEffortLevel,
+   *                        setEffortLevel,
    *                        togglePlugin; locked there.
    *
    *  NOT LOCKED:
@@ -9876,9 +9810,9 @@ export class SessionManager {
   /** Base Options fields shared by every "spawn a Query carrying forward
    *  this session's settings" builder: doResume, respawnFresh, fork, clear.
    *  Each call site still explicitly sets its own purpose-specific extras on
-   *  top of this (agent, `resume`/`forkSession`/`resumeSessionAt`, `memory`/
-   *  the Side Chat systemPrompt) — which of those apply genuinely
-   *  differs per path (e.g. only fork/clear carry `memory`), so
+   *  top of this (agent, `resume`/`forkSession`/`resumeSessionAt`, the Side
+   *  Chat systemPrompt) — which of those apply genuinely
+   *  differs per path (e.g. only fork/clear carry `pluginSettings`), so
    *  folding them in here would hide at each call site which fields it
    *  actually carries forward. `agent` is deliberately NOT folded in either:
    *  all four builders carry it, but each must run it through
@@ -10072,7 +10006,7 @@ export class SessionManager {
         thinking: session.meta.thinking,
         taskBudget: session.meta.taskBudget,
         fastMode: session.meta.fastMode,
-        memory: session.meta.memory,
+        memoryLoop: this.memoryLoops.get(session)?.port,
         cliDebug: this.resolveCliDebug(session),
         enabledPlugins: session.meta.enabledPlugins,
         includeHookEvents: true,

@@ -21,16 +21,14 @@ import { createLogger } from './log.js'
 
 const log = createLogger('memory-permission')
 
-/** The session's resolved auto-memory roots (`Session.memoryRoots`, produced
- *  by `resolveMemoryRoots`). `own` is the CRW-managed writable store;
- *  `external` are plugin-provided read-only stores (may be empty).
- *  `sessionLogs` is the native session-log tree — the dream consolidation's
- *  read-only source material; it is a READ root only and never grants a write
- *  exemption. */
+/** The session's live memory-provider roots (computed by the host memory-loop
+ *  adapter from the active provider's resolve + external stores + readRoots).
+ *  `own` is the provider's writable store; `read` lists every read-exempt root
+ *  (ownDir, plugin-provided read-only stores, provider readRoots such as the
+ *  native session-log tree). Writes are exempt ONLY inside `own`. */
 export interface MemoryRoots {
   own: string
-  external: string[]
-  sessionLogs?: string | null
+  read: string[]
 }
 
 /** Read tools whose target rides a path input field. Read uses `file_path`;
@@ -44,8 +42,7 @@ const READ_TOOL_PATH_FIELD: Record<string, string> = {
 }
 
 /** Containment on resolved paths. win32 paths are case-insensitive, so the
- *  comparison lowercases there (the native-host-auto-memory / file-read
- *  precedent) — a differently-cased alias must not slip through. */
+ *  comparison lowercases there (the file-read precedent) — a differently-cased alias must not slip through. */
 function isAtOrBelow(dir: string, base: string): boolean {
   const d = process.platform === 'win32' ? dir.toLowerCase() : dir
   const b = process.platform === 'win32' ? base.toLowerCase() : base
@@ -60,7 +57,7 @@ function isAbsent(err: unknown): boolean {
 }
 
 /** realpath of the nearest existing ancestor, with the not-yet-existing tail
- *  re-appended lexically (the native-host-auto-memory `realpathNearestExisting`
+ *  re-appended lexically (the memory-permission `realpathNearestExisting`
  *  precedent). A NEW memory file under an existing root resolves through the
  *  root's real path, so the write exemption covers first-time saves; a
  *  symlinked ancestor still resolves through the link, so an escape is caught
@@ -174,7 +171,7 @@ export async function isMemoryRootRead(
   if (!raw) return false
   const target = targetPath(raw, cwd)
   if (!target) return false
-  for (const root of [roots.own, ...roots.external, roots.sessionLogs]) {
+  for (const root of [roots.own, ...roots.read]) {
     if (!root) continue
     try {
       const realRoot = await realpath(root)

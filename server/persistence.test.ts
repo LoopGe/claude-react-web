@@ -464,7 +464,7 @@ describe('SessionStore', () => {
     expect(loaded[0].repoRoot).toBeUndefined()
   })
 
-  it('round-trips a valid memory object', async () => {
+  it('migrates a legacy memory object into pluginSettings on load', async () => {
     writeFileSync(
       join(dir, 'sessions.json'),
       JSON.stringify([
@@ -476,11 +476,13 @@ describe('SessionStore', () => {
     )
     const store = new SessionStore({ stateDir: dir })
     const loaded = await store.load()
-    // Directory is trimmed; booleans pass through.
-    expect(loaded[0].memory).toEqual({ autoMemoryEnabled: true, autoMemoryDirectory: '~/mem', autoDreamEnabled: false })
+    expect((loaded[0] as unknown as { memory?: unknown }).memory).toBeUndefined()
+    expect(loaded[0].pluginSettings).toEqual({
+      'memory.claude-react-web': { autoMemoryEnabled: true, autoMemoryDirectory: '~/mem', autoDreamEnabled: false },
+    })
   })
 
-  it('drops invalid memory keys and empty directories during coerce', async () => {
+  it('drops invalid legacy memory keys and empty directories during migration', async () => {
     writeFileSync(
       join(dir, 'sessions.json'),
       JSON.stringify([
@@ -492,10 +494,30 @@ describe('SessionStore', () => {
     )
     const store = new SessionStore({ stateDir: dir })
     const loaded = await store.load()
-    expect(loaded[0].memory).toEqual({ autoDreamEnabled: true })
+    expect(loaded[0].pluginSettings).toEqual({
+      'memory.claude-react-web': { autoDreamEnabled: true },
+    })
   })
 
-  it('coerces an all-invalid / empty memory object to undefined', async () => {
+  it('keeps explicit pluginSettings values over migrated legacy memory keys', async () => {
+    writeFileSync(
+      join(dir, 'sessions.json'),
+      JSON.stringify([
+        {
+          id: 'a', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false,
+          memory: { autoMemoryEnabled: true, autoDreamEnabled: false },
+          pluginSettings: { 'memory.claude-react-web': { autoMemoryEnabled: false } },
+        },
+      ]),
+    )
+    const store = new SessionStore({ stateDir: dir })
+    const loaded = await store.load()
+    expect(loaded[0].pluginSettings).toEqual({
+      'memory.claude-react-web': { autoMemoryEnabled: false, autoDreamEnabled: false },
+    })
+  })
+
+  it('coerces an all-invalid / empty legacy memory object to no pluginSettings entry', async () => {
     writeFileSync(
       join(dir, 'sessions.json'),
       JSON.stringify([
@@ -506,9 +528,9 @@ describe('SessionStore', () => {
     )
     const store = new SessionStore({ stateDir: dir })
     const loaded = await store.load()
-    expect(loaded[0].memory).toBeUndefined()
-    expect(loaded[1].memory).toBeUndefined()
-    expect(loaded[2].memory).toBeUndefined()
+    expect(loaded[0].pluginSettings).toBeUndefined()
+    expect(loaded[1].pluginSettings).toBeUndefined()
+    expect(loaded[2].pluginSettings).toBeUndefined()
   })
 
   // ── thinking (ThinkingSetting) persistence ──────────────────────

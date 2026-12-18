@@ -1,45 +1,66 @@
-// Full-chain auto-memory e2e: learn → remember → recall, claude read-compat +
-// write isolation, per-cwd dream consolidation + failure posture, restart
-// survival, and override rejection — all through the REAL SessionManager,
-// permission broker, host auto-memory port and Write/Read tools. Only the
-// network edge is mocked: the Anthropic stream (`_testStream` scripted canonical
-// rounds) and the aux LLM port (recall selector / session title).
-//
-// Harness shape follows e2e.test.ts / e2e-read-file.test.ts (temp-dir SessionStore
-// + custom ProviderRegistry + scripted stream). The claude config dir is a temp
-// fixture exported through CLAUDE_CONFIG_DIR so the broker's lexical root
-// resolution and the port's realpath guard agree on the same compat root.
+// Full-chain memory-plugin e2e through the REAL SessionManager, permission
+// broker, memory-loop host adapter and the bundled memory plugin service.
+// Only the network edge is mocked (`callAnthropicMessages` for the aux recall
+// selector / session title, and the scripted native stream).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { __setConfigForTest, config } from '../../config.js'
-import { HttpError } from '../../errors.js'
 import { SessionStore } from '../../persistence.js'
 import { SessionManager } from '../../session-manager.js'
 import { ProviderRegistry } from '../registry.js'
 import { NativeProvider } from './native-provider.js'
 import { makeNativePorts } from '../native-host-adapters.js'
-import { createAutoMemoryPort } from '../native-host-auto-memory.js'
 import { MemoryStoreRegistry } from '../../memory-stores/registry.js'
+import { MemoryProviderRegistry } from '../../memory-providers/registry.js'
 import { projectSlug } from '../../../shared/project-slug.js'
-import { PREFILTER_POOL } from './memory-prefilter.js'
 import { nativeCoreOf } from '../native-host-frame-adapter.js'
 import { nativeSessionLogPath } from './session-log/paths.js'
 import { neutralEventsOf } from './session-log/neutral-read.js'
-import type { NativeAuxLlmPort } from './ports.js'
+import memoryPlugin from '../../../plugins/memory/src/service.js'
+import type { PluginCtx } from '../../../packages/plugin-api/src/types.js'
+import type { PluginMemoryProviderHandler } from '../../../shared/app-plugins/memory-provider.js'
 import type { CanonicalEvent } from './canonical.js'
 import { liveSessionOf } from '../../__test-utils__/session.js'
 
-const TEST_PROFILE = {
-  id: 'memory-e2e',
-  name: 'Memory E2E',
-  authToken: 'test-token',
-  baseUrl: 'https://api.example.test',
-  modelList: ['test-model'],
-  recapModel: '',
-}
+const PLUGIN_ID = 'memory.claude-react-web'
+
+// The aux path now lives host-side (the memory-loop adapter calls
+// callAnthropicMessages directly); mock only that function.
+const selectorState = vi.hoisted(() => ({
+  selection: [] as string[],
+  queries: [] as string[],
+}))
+vi.mock('../../anthropic-api.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../anthropic-api.js')>()
+  return {
+    ...actual,
+    callAnthropicMessages: vi.fn(async (req: {
+      caller?: string
+      userContent?: unknown
+    }) => {
+      if (req.caller === 'memory_recall_select') {
+        selectorState.queries.push(
+          typeof req.userContent === 'string' ? req.userContent : JSON.stringify(req.userContent ?? ''),
+        )
+        return JSON.stringify({ selected_memories: selectorState.selection })
+      }
+      if (req.caller === 'session-title') return 'Memory E2E Title'
+      throw new Error(`unexpected aux caller in memory e2e: ${req.caller}`)
+    }),
+  }
+})
+
+const SESSION_SETTINGS = [{
+  id: 'memory',
+  title: { en: 'Memory', zh: '记忆' },
+  properties: [
+    { key: 'autoMemoryEnabled', type: 'boolean' as const, title: { en: 'Auto-memory', zh: '自动记忆' }, default: true },
+    { key: 'autoMemoryDirectory', type: 'string' as const, title: { en: 'Memory directory', zh: '记忆目录' } },
+    { key: 'autoDreamEnabled', type: 'boolean' as const, title: { en: 'Dream', zh: '整合' }, default: true },
+  ],
+}]
 
 type Frame = Record<string, any>
 type CreateOptions = Parameters<SessionManager['create']>[0]
@@ -68,8 +89,6 @@ function toolTurn(id: string, name: string, input: Record<string, unknown>): Can
   ]
 }
 
-/** Recursive file-content snapshot of a directory (POSIX-relative keys). The
- *  write-isolation assertion compares two of these for deep equality. */
 async function dirSnapshot(dir: string): Promise<Record<string, string>> {
   const out: Record<string, string> = {}
   async function walk(cur: string, rel: string): Promise<void> {
@@ -91,21 +110,21 @@ interface Fixture {
   provider: NativeProvider
   project: string
   stateDir: string
-  configDir: string
   ownDir: string
   claudeDir: string
+  configDir: string
   scripts: CanonicalEvent[][]
   dreamScripts: CanonicalEvent[][]
   dreamFailures: number
-  recallSelection: string[]
-  /** userContent of every recall-selector call (prefilter observability). */
-  recallQueries: string[]
   requests: Array<{ system: string; messages: Array<{ role: string; content: unknown }> }>
+  pluginConfig: Record<string, unknown>
+  storage: Map<string, unknown>
 }
 
 const managers: SessionManager[] = []
 const sessionIds: Array<{ sm: SessionManager; id: string }> = []
 const dirs: string[] = []
+const disposers: Array<() => void> = []
 
 function memoryStoresFor(configDir: string): MemoryStoreRegistry {
   const registry = new MemoryStoreRegistry()
@@ -117,79 +136,109 @@ function memoryStoresFor(configDir: string): MemoryStoreRegistry {
   })
   return registry
 }
-let previousConfigDir: string | undefined
-const originalConfig = { ...config }
+
+async function activatePlugin(
+  stateDir: string,
+  providers: MemoryProviderRegistry,
+  pluginConfig: Record<string, unknown>,
+  storage: Map<string, unknown>,
+): Promise<PluginMemoryProviderHandler> {
+  let handler!: PluginMemoryProviderHandler
+  const effects: Array<() => void> = []
+  const ctx = {
+    pluginId: PLUGIN_ID,
+    dataDir: join(stateDir, 'app-plugins', 'data', PLUGIN_ID),
+    paths: { stateDir },
+    log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
+    effect: (execute: () => () => void) => {
+      const dispose = execute()
+      effects.push(dispose)
+      return dispose
+    },
+    config: { get: async () => pluginConfig },
+    storage: {
+      get: async (_scope: 'global', key: string) =>
+        storage.has(key) ? { value: storage.get(key) } : { found: false as const },
+      set: async (_scope: 'global', key: string, value: unknown) => {
+        storage.set(key, value)
+        return { ok: true as const }
+      },
+      delete: async (_scope: 'global', key: string) => {
+        storage.delete(key)
+        return { ok: true as const }
+      },
+    },
+    memoryProvider: {
+      register: (localId: string, providerHandler: PluginMemoryProviderHandler) => {
+        handler = providerHandler
+        const dispose = providers.register({
+          pluginId: PLUGIN_ID,
+          providerId: `${PLUGIN_ID}.${localId}`,
+          priority: 100,
+          handler: providerHandler,
+          assertAllowed: () => {},
+        })
+        return { dispose }
+      },
+    },
+    commands: { register: () => {} },
+  } as unknown as PluginCtx
+  await memoryPlugin.activate(ctx)
+  disposers.push(() => effects.splice(0).forEach((d) => d()))
+  return handler
+}
 
 beforeEach(() => {
-  previousConfigDir = process.env.CLAUDE_CONFIG_DIR
-  __setConfigForTest({
-    profiles: [TEST_PROFILE],
-    activeProfileId: TEST_PROFILE.id,
-    authToken: TEST_PROFILE.authToken,
-    baseUrl: TEST_PROFILE.baseUrl,
-  })
+  selectorState.selection = []
+  selectorState.queries = []
 })
 
 afterEach(async () => {
+  for (const d of disposers.splice(0)) d()
   for (const { sm, id } of sessionIds) {
     try { await sm.delete(id) } catch { /* already gone */ }
   }
   sessionIds.length = 0
   for (const sm of managers.splice(0)) await sm.shutdown()
-  if (previousConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
-  else process.env.CLAUDE_CONFIG_DIR = previousConfigDir
-  __setConfigForTest(originalConfig)
-  await new Promise((r) => setTimeout(r, 80)) // let in-flight sidecar writes land before rmdir
-  // maxRetries absorbs the Windows EBUSY from a fire-and-forget git anchor probe
-  // still holding a temp dir as its cwd (the e2e.test.ts teardown precedent).
+  await new Promise((r) => setTimeout(r, 80))
   for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
-async function makeFixture(): Promise<Fixture> {
-  const root = await mkdtemp(join(tmpdir(), 'sm-native-memory-e2e-'))
-  dirs.push(root)
-  const project = join(root, 'project')
-  const stateDir = join(root, 'state')
-  const configDir = join(root, 'claude-config')
+function setDreamThresholds(fx: Fixture, afterMs: number, sessionCount: number): void {
+  fx.pluginConfig['memory.claude-react-web.dreamAfterMs'] = afterMs
+  fx.pluginConfig['memory.claude-react-web.dreamSessionCount'] = sessionCount
+}
+
+async function makeFixture(opts: { stateDir?: string; project?: string; configDir?: string } = {}): Promise<Fixture> {
+  const root = opts.stateDir ? join(opts.stateDir, '..', `e2e-${Date.now()}-${Math.random().toString(36).slice(2)}`) : await mkdtemp(join(tmpdir(), 'sm-memory-e2e-'))
+  if (!opts.stateDir) dirs.push(root)
+  const project = opts.project ?? join(root, 'project')
+  const stateDir = opts.stateDir ?? join(root, 'state')
+  const configDir = opts.configDir ?? join(root, 'claude-config')
   await mkdir(project, { recursive: true })
   await mkdir(stateDir, { recursive: true })
   await mkdir(configDir, { recursive: true })
-  process.env.CLAUDE_CONFIG_DIR = configDir
-
   const ownDir = join(stateDir, 'native-memory', projectSlug(project))
   const claudeDir = join(configDir, 'projects', projectSlug(project), 'memory')
 
-  // REAL host port (fs, slug, resolve guard, enumeration, bounded reads, dream
-  // state + lease + touched scan). configDir seam matches the exported env.
-  const autoMemory = createAutoMemoryPort({ stateDir, memoryStores: memoryStoresFor(configDir) })
-  const fx: Fixture = {
-    sm: null as unknown as SessionManager,
-    provider: null as unknown as NativeProvider,
-    project, stateDir, configDir, ownDir, claudeDir,
-    scripts: [], dreamScripts: [], dreamFailures: 0, recallSelection: [], recallQueries: [],
-    requests: [],
-  }
-  // Only the network edge is mocked. The recall selector returns the test's
-  // chosen filenames; session-title returns a plain title; anything else is a
-  // loud failure (no other aux caller runs in this harness).
-  const auxLlm: NativeAuxLlmPort = {
-    call: async (req) => {
-      if (req.caller === 'memory_recall_select') {
-        const content = req.userContent
-        fx.recallQueries.push(typeof content === 'string' ? content : JSON.stringify(content ?? ''))
-        return JSON.stringify({ selected_memories: fx.recallSelection })
-      }
-      if (req.caller === 'session-title') return 'Memory E2E Title'
-      throw new Error(`unexpected aux caller in memory e2e: ${req.caller}`)
-    },
-  }
+  const memoryStores = memoryStoresFor(configDir)
+  const memoryProviders = new MemoryProviderRegistry()
+  const pluginConfig: Record<string, unknown> = {}
+  const storage = new Map<string, unknown>()
+  await activatePlugin(stateDir, memoryProviders, pluginConfig, storage)
+
   const store = new SessionStore({ stateDir })
   await store.load()
-  const provider = new NativeProvider({ stateDir, ports: { ...makeNativePorts({ stateDir, autoMemory }), auxLlm } })
-  provider._testStream = async function* (req: { system: string; messages: unknown[] }) {
+  const provider = new NativeProvider({ stateDir, ports: makeNativePorts({ stateDir }) })
+  const fx: Fixture = {
+    sm: null as unknown as SessionManager,
+    provider,
+    project, stateDir, ownDir, claudeDir, configDir,
+    scripts: [], dreamScripts: [], dreamFailures: 0, requests: [],
+    pluginConfig, storage,
+  }
+  provider._testStream = async function* (req: { system: string; messages: unknown }) {
     fx.requests.push({ system: req.system, messages: structuredClone(req.messages) as Array<{ role: string; content: unknown }> })
-    // Dream rounds are the nested consolidation run: their first message is the
-    // DREAM_PROMPT (the main system never carries that phrase).
     if (JSON.stringify(req.messages).includes('memory consolidation agent')) {
       if (fx.dreamFailures > 0) {
         fx.dreamFailures--
@@ -206,10 +255,16 @@ async function makeFixture(): Promise<Fixture> {
   } as unknown as NativeProvider['_testStream']
   const registry = new ProviderRegistry()
   registry.register(provider)
-  const sm = new SessionManager({ store, providers: registry })
+  const sm = new SessionManager({
+    store,
+    providers: registry,
+    memoryProviders,
+    memoryStores,
+  })
+  sm.setPluginSessionSettingsLookup((pluginId) => pluginId === PLUGIN_ID ? SESSION_SETTINGS : null)
+  sm.setMemoryProviderConfigLookup(async () => pluginConfig)
   managers.push(sm)
   fx.sm = sm
-  fx.provider = provider
   return fx
 }
 
@@ -217,19 +272,17 @@ async function createSession(
   fx: Fixture,
   extra: Partial<CreateOptions> & { memory?: { autoMemoryEnabled?: boolean; autoMemoryDirectory?: string; autoDreamEnabled?: boolean } } = {},
 ): Promise<string> {
+  const { memory, ...rest } = extra
   const info = await fx.sm.create({
     cwd: fx.project,
     model: 'test-model',
     provider: 'native',
     title: 'memory-e2e',
-    // No canUseTool → the REAL PermissionBroker is installed (the memory-root
-    // exemption is what allows ownDir writes without a prompt). Suggestions off
-    // so a fork never consumes a scripted round. `memory` is the app-level create
-    // intent (coerced by the manager), not an SDK Options key — hence the cast.
     promptSuggestions: false,
-    ...extra,
+    ...rest,
   } as CreateOptions)
   sessionIds.push({ sm: fx.sm, id: info.id })
+  if (memory) await fx.sm.setPluginSessionSettings(info.id, PLUGIN_ID, memory)
   return info.id
 }
 
@@ -288,15 +341,9 @@ async function sidecarRecallRow(stateDir: string, id: string): Promise<Frame> {
 const FACT_BODY = 'The user prefers tabs over spaces for indentation.'
 const factContent = `---\nname: indent-preference\ndescription: user indentation preference\nmetadata:\n  type: user\n---\n\n${FACT_BODY}\n`
 
-describe('native auto-memory full chain', () => {
-  it('learn → remember → recall: real Write stores a memory, a fresh session recalls it (supplement + card + replay)', async () => {
+describe('memory plugin full chain', () => {
+  it('learn → remember → recall through the plugin memory loop (supplement + card + replay)', async () => {
     const fx = await makeFixture()
-    // Default dream thresholds (24h / 5) → no dream fires in this two-session
-    // chain; the test isolates the learn/recall path.
-
-    // Session A learns: the model writes a topic file + the MEMORY.md index via
-    // the REAL Write tool. The broker's memory-root exemption auto-allows both
-    // (default mode, no canUseTool) — no permission prompt parks.
     const a = await createSession(fx)
     const ca = channel(fx.sm, a)
     fx.scripts.push(
@@ -307,60 +354,46 @@ describe('native auto-memory full chain', () => {
     const aFrames = await sendTurn(fx, a, ca.frames, 'remember my indentation preference')
     expect(toolResult(aFrames, 'write-fact')?.is_error).not.toBe(true)
     expect(toolResult(aFrames, 'write-index')?.is_error).not.toBe(true)
-    expect(fx.sm.listPending(a)).toEqual([]) // exemption allowed both writes silently
+    expect(fx.sm.listPending(a)).toEqual([])
     expect(await readFile(join(fx.ownDir, 'fact.md'), 'utf8')).toBe(factContent)
-    expect(await readFile(join(fx.ownDir, 'MEMORY.md'), 'utf8')).toContain('fact.md')
     ca.unsubscribe()
 
-    // Session B (same cwd, fresh) recalls: the aux selector picks fact.md.
-    fx.recallSelection = ['fact.md']
+    selectorState.selection = ['fact.md']
     const b = await createSession(fx)
     const cb = channel(fx.sm, b)
     fx.scripts.push(textTurn('using your remembered preference'))
     const bFrames = await sendTurn(fx, b, cb.frames, 'how should I indent?')
 
-    // Live card rode the broadcast channel (memory_recall ∈ allowlist).
     const recall = bFrames.find((f) => f.type === 'system' && f.subtype === 'memory_recall')
     expect(recall).toBeDefined()
     expect(recall!.mode).toBe('select')
     expect(recall!.memories).toEqual([{ path: join(fx.ownDir, 'fact.md'), scope: 'personal' }])
     expect(recall!.uuid).toEqual(expect.any(String))
 
-    // Model-visible track: a session/supplement event carries the WRAPPED recall
-    // text, and the live model history contains it.
     const supplements = supplementTexts(coreOf(fx.sm, b))
     expect(supplements.some((t) => t.startsWith('[RECALLED MEMORY]') && t.includes('## fact.md') && t.includes(FACT_BODY))).toBe(true)
     expect(historyHasRecall(coreOf(fx.sm, b))).toBe(true)
-    // Injected BEFORE the first model round: the round's request already carries it.
     expect(JSON.stringify(fx.requests.at(-1)!.messages)).toContain('[RECALLED MEMORY]')
 
-    // Durable card track: the seq sidecar carries an app-only memory_recall row
-    // sharing the live frame's uuid.
     const row = await sidecarRecallRow(fx.stateDir, b)
     expect(row.msg.memories).toEqual([{ path: join(fx.ownDir, 'fact.md'), scope: 'personal' }])
     expect(row.msg.uuid).toBe(recall!.uuid)
     cb.unsubscribe()
 
-    // Replay: sleep + resume rebuilds the model history from the disk log; the
-    // supplement replays into it (historyFromEvents), so the recall text survives.
     await fx.sm.sleep(b)
     const resumed = await fx.sm.resume(b)
     expect(resumed.id).toBe(b)
     expect(historyHasRecall(coreOf(fx.sm, b))).toBe(true)
   }, 30000)
 
-  it('claude compat: recalls a claude-store memory read-only; no write ever lands in the claude dir (turn + dream)', async () => {
+  it('claude compat: recalls a read-only store; no write ever lands there (turn + dream)', async () => {
     const fx = await makeFixture()
-    __setConfigForTest({ nativeDreamAfterMs: 0, nativeDreamSessionCount: 1 })
-    // Fixture claude compat store with a valid frontmatter memory.
+    setDreamThresholds(fx, 0, 1)
     await mkdir(fx.claudeDir, { recursive: true })
     const claudeBody = 'Always run the full test suite before committing.'
     await writeFile(join(fx.claudeDir, 'claude-fact.md'), `---\ndescription: commit discipline\n---\n\n${claudeBody}\n`, 'utf8')
     const before = await dirSnapshot(fx.claudeDir)
 
-    // Session A learns into the OWN dir (proves own writes work alongside the
-    // compat root). A's dream is gated off so its fire-and-forget turn-end
-    // trigger cannot race B's creation and consolidate early; only B dreams.
     const a = await createSession(fx, { memory: { autoDreamEnabled: false } })
     const ca = channel(fx.sm, a)
     fx.scripts.push(
@@ -370,37 +403,27 @@ describe('native auto-memory full chain', () => {
     await sendTurn(fx, a, ca.frames, 'remember an own fact')
     ca.unsubscribe()
 
-    // Session B recalls the CLAUDE file (cross-root enumeration). Its turn also
-    // attempts a Write INTO the claude dir — the broker never exempts that, so it
-    // parks; we deny it and the file must not appear.
-    fx.recallSelection = ['claude-fact.md']
+    selectorState.selection = ['claude-fact.md']
     const b = await createSession(fx)
     const cb = channel(fx.sm, b)
     fx.scripts.push(
       toolTurn('write-claude', 'Write', { file_path: join(fx.claudeDir, 'evil.md'), content: 'should never land' }),
       textTurn('done'),
     )
-    // B's turn-end fires a dream (touched = [A]); it consolidates the OWN dir.
-    // Queued BEFORE the send: the dream is fire-and-forget at turn-end, so its
-    // script must be ready when the nested round arrives.
     fx.dreamScripts.push(
       toolTurn('dream-write', 'Write', { file_path: join(fx.ownDir, 'consolidated.md'), content: '---\ndescription: consolidated\n---\n\nCONSOLIDATED\n' }),
       textTurn('consolidated'),
     )
     const resultCount = cb.frames.filter((f) => f.type === 'result').length
     await fx.sm.send(b, 'recall the claude memory then try to write it')
-    // The claude-dir Write parks on a real permission prompt (no exemption).
     await vi.waitFor(() => expect(fx.sm.listPending(b)).toHaveLength(1), { timeout: 8000 })
     const pending = fx.sm.listPending(b)[0]
     await fx.sm.decide(b, pending.id, { behavior: 'deny' })
     await vi.waitFor(() => {
       expect(cb.frames.filter((f) => f.type === 'result')).toHaveLength(resultCount + 1)
     }, { timeout: 8000 })
-    const bFrames = cb.frames
-    expect(toolResult(bFrames, 'write-claude')?.is_error).toBe(true)
-
-    // The recall card points at the CLAUDE dir (read compat), not the own dir.
-    const recall = bFrames.find((f) => f.type === 'system' && f.subtype === 'memory_recall')
+    expect(toolResult(cb.frames, 'write-claude')?.is_error).toBe(true)
+    const recall = cb.frames.find((f) => f.type === 'system' && f.subtype === 'memory_recall')
     expect(recall).toBeDefined()
     expect(recall!.memories).toEqual([{ path: join(fx.claudeDir, 'claude-fact.md'), scope: 'personal' }])
     expect(supplementTexts(coreOf(fx.sm, b)).some((t) => t.includes(claudeBody))).toBe(true)
@@ -409,21 +432,14 @@ describe('native auto-memory full chain', () => {
       expect(await readFile(join(fx.ownDir, 'consolidated.md'), 'utf8')).toContain('CONSOLIDATED')
     }, { timeout: 8000 })
     cb.unsubscribe()
-
-    // WRITE ISOLATION: the claude compat dir is byte-for-byte unchanged after a
-    // full recall turn, a denied claude-dir write, and a dream consolidation.
     expect(await dirSnapshot(fx.claudeDir)).toEqual(before)
   }, 30000)
 
-  it('dream: low thresholds fire a per-cwd consolidation that reads session logs and writes only the own dir', async () => {
+  it('dream: thresholds fire consolidation reading session logs, writing only own dir, storing completion state', async () => {
     const fx = await makeFixture()
-    __setConfigForTest({ nativeDreamAfterMs: 0, nativeDreamSessionCount: 1 })
-    await mkdir(fx.claudeDir, { recursive: true })
-    await writeFile(join(fx.claudeDir, 'claude-fact.md'), '---\ndescription: c\n---\n\nC\n', 'utf8')
+    setDreamThresholds(fx, 0, 1)
     const before = await dirSnapshot(fx.claudeDir)
 
-    // A is the touched consolidation source; its dream is gated off so its
-    // fire-and-forget turn-end trigger cannot race B's creation. Only B dreams.
     const a = await createSession(fx, { memory: { autoDreamEnabled: false } })
     const ca = channel(fx.sm, a)
     fx.scripts.push(textTurn('first session'))
@@ -433,8 +449,6 @@ describe('native auto-memory full chain', () => {
     const b = await createSession(fx)
     const cb = channel(fx.sm, b)
     fx.scripts.push(textTurn('second session'))
-    // The dream reads A's session log (read root = native-sessions tree) and
-    // writes a consolidated memory into the OWN dir (write root + broker exemption).
     fx.dreamScripts.push(
       toolTurn('dream-read', 'Read', { file_path: nativeSessionLogPath(fx.stateDir, a) }),
       toolTurn('dream-write', 'Write', { file_path: join(fx.ownDir, 'consolidated.md'), content: '---\ndescription: consolidated\n---\n\nCONSOLIDATED\n' }),
@@ -442,70 +456,46 @@ describe('native auto-memory full chain', () => {
     )
     await sendTurn(fx, b, cb.frames, 'hello from b')
 
-    // The dream fired: a dream- descriptor is durable in B's log, the consolidated
-    // file landed in the own dir, and the per-cwd completion timestamp persisted.
     await vi.waitFor(async () => {
       expect(await readFile(join(fx.ownDir, 'consolidated.md'), 'utf8')).toContain('CONSOLIDATED')
     }, { timeout: 8000 })
     const descriptors = neutralEventsOf(coreOf(fx.sm, b).log as Parameters<typeof neutralEventsOf>[0])
       .filter((e) => e.type === 'subagent/descriptor' && (e as { data: { toolUseId: string } }).data.toolUseId.startsWith('dream-'))
     expect(descriptors).toHaveLength(1)
-    // The per-cwd state is persisted when the dream FINISHES, one step after the
-    // consolidated write the wait above observes: poll it instead of racing the
-    // fire-and-forget trigger (failed ~1 in 3 runs before this wait).
-    await vi.waitFor(async () => {
-      const dreamState = JSON.parse(await readFile(join(fx.stateDir, 'native-memory', 'dream-state.json'), 'utf8'))
-      expect(dreamState[fx.project]?.lastDreamAt).toEqual(expect.any(Number))
+    await vi.waitFor(() => {
+      expect(fx.storage.get(`dream:${fx.project}`)).toMatchObject({ lastDreamAt: expect.any(Number) })
     }, { timeout: 8000 })
-    // The dream's Read of the session log succeeded (read root wired).
     expect(toolResult(cb.frames, 'dream-read')?.is_error).not.toBe(true)
     cb.unsubscribe()
-
     expect(await dirSnapshot(fx.claudeDir)).toEqual(before)
   }, 30000)
 
   it('dream failure releases the per-cwd lease: the next trigger window retries without surfacing an error', async () => {
     const fx = await makeFixture()
-    __setConfigForTest({ nativeDreamAfterMs: 0, nativeDreamSessionCount: 1 })
-
-    // A is the touched source; its dream is gated off so its fire-and-forget
-    // turn-end trigger cannot race B's creation. Only B dreams (fail, then retry).
+    setDreamThresholds(fx, 0, 1)
     const a = await createSession(fx, { memory: { autoDreamEnabled: false } })
     const ca = channel(fx.sm, a)
-    // The first dream attempt fails mid-flight; a later attempt succeeds. The
-    // retry needs a session touched SINCE the failed dream stamped lastDreamAt
-    // (the scan counts only fresh activity), so A runs a second turn before B's
-    // retry turn — A's refreshed log mtime then meets the count gate. Sessions
-    // are created sequentially so each turn-end sees exactly the intended
-    // touched set (creating both up front would fire A's turn-end dream early).
     fx.dreamFailures = 1
     fx.dreamScripts.push(
       toolTurn('dream-write', 'Write', { file_path: join(fx.ownDir, 'consolidated.md'), content: 'CONSOLIDATED\n' }),
       textTurn('consolidated'),
     )
     fx.scripts.push(textTurn('a one'), textTurn('b one'), textTurn('a two'), textTurn('b two'))
-
     await sendTurn(fx, a, ca.frames, 'a first turn')
     const b = await createSession(fx)
     const cb = channel(fx.sm, b)
     const turn1 = await sendTurn(fx, b, cb.frames, 'b first turn')
-    // The failed dream still released the lease and stamped completion.
-    await vi.waitFor(async () => {
-      const state = JSON.parse(await readFile(join(fx.stateDir, 'native-memory', 'dream-state.json'), 'utf8'))
-      expect(state[fx.project]?.lastDreamAt).toEqual(expect.any(Number))
+    await vi.waitFor(() => {
+      expect(fx.storage.get(`dream:${fx.project}`)).toMatchObject({ lastDreamAt: expect.any(Number) })
     }, { timeout: 8000 })
-    // Nothing surfaced in the user turn.
     expect(turn1.filter((f) => f.type === 'result').every((f) => !f.is_error)).toBe(true)
 
-    // Refresh A's log mtime past lastDreamAt, then B's turn-end retries: the
-    // lease was freed, the count gate is met again, and the retry consolidates.
     await sendTurn(fx, a, ca.frames, 'a second turn')
     const turn2 = await sendTurn(fx, b, cb.frames, 'b second turn')
     await vi.waitFor(async () => {
       expect(await readFile(join(fx.ownDir, 'consolidated.md'), 'utf8')).toContain('CONSOLIDATED')
     }, { timeout: 8000 })
     expect(turn2.filter((f) => f.type === 'result').every((f) => !f.is_error)).toBe(true)
-    // Two dreams ran in B (the failure did not wedge the lease): two descriptors.
     const descriptors = neutralEventsOf(coreOf(fx.sm, b).log as Parameters<typeof neutralEventsOf>[0])
       .filter((e) => e.type === 'subagent/descriptor' && (e as { data: { toolUseId: string } }).data.toolUseId.startsWith('dream-'))
     expect(descriptors).toHaveLength(2)
@@ -513,9 +503,8 @@ describe('native auto-memory full chain', () => {
     cb.unsubscribe()
   }, 30000)
 
-  it('restart survival: a second SessionManager cold-reads the recall card and replays the recall into model history', async () => {
+  it('restart survival: a second SessionManager cold-reads the recall card and replays the recall', async () => {
     const fx = await makeFixture()
-    // Learn in A, recall in B (default thresholds → no dream).
     const a = await createSession(fx)
     const ca = channel(fx.sm, a)
     fx.scripts.push(
@@ -525,7 +514,7 @@ describe('native auto-memory full chain', () => {
     await sendTurn(fx, a, ca.frames, 'remember this')
     ca.unsubscribe()
 
-    fx.recallSelection = ['fact.md']
+    selectorState.selection = ['fact.md']
     const b = await createSession(fx)
     const cb = channel(fx.sm, b)
     fx.scripts.push(textTurn('recalled'))
@@ -534,19 +523,22 @@ describe('native auto-memory full chain', () => {
     const recallSeq = row.seq as number
     cb.unsubscribe()
 
-    // Shut the first manager down; build a SECOND on the same stateDir.
     await fx.sm.shutdown()
     const store2 = new SessionStore({ stateDir: fx.stateDir })
     await store2.load()
-    const provider2 = new NativeProvider({ stateDir: fx.stateDir, ports: makeNativePorts({ stateDir: fx.stateDir, autoMemory: createAutoMemoryPort({ stateDir: fx.stateDir, memoryStores: memoryStoresFor(fx.configDir) }) }) })
+    const memoryStores2 = memoryStoresFor(fx.configDir)
+    const memoryProviders2 = new MemoryProviderRegistry()
+    const storage2 = new Map<string, unknown>()
+    await activatePlugin(fx.stateDir, memoryProviders2, fx.pluginConfig, storage2)
+    const provider2 = new NativeProvider({ stateDir: fx.stateDir, ports: makeNativePorts({ stateDir: fx.stateDir }) })
     provider2._testStream = (async function* () { for (const ev of textTurn('cold')) yield ev }) as unknown as NativeProvider['_testStream']
     const registry2 = new ProviderRegistry()
     registry2.register(provider2)
-    const sm2 = new SessionManager({ store: store2, providers: registry2 })
+    const sm2 = new SessionManager({ store: store2, providers: registry2, memoryProviders: memoryProviders2, memoryStores: memoryStores2 })
+    sm2.setPluginSessionSettingsLookup((pluginId) => pluginId === PLUGIN_ID ? SESSION_SETTINGS : null)
     managers.push(sm2)
     sessionIds.push({ sm: sm2, id: b })
 
-    // Cold transcript window hydrates the app-only recall card at the SAME seq.
     const win = await sm2.getTranscriptWindow(b)
     expect(win.degraded).toBe(false)
     const cold = win.messages.find((m) => m.seq === recallSeq)
@@ -555,68 +547,76 @@ describe('native auto-memory full chain', () => {
     expect((cold!.msg as Frame).memories).toEqual([{ path: join(fx.ownDir, 'fact.md'), scope: 'personal' }])
     expect(cold!.msg).toEqual(row.msg)
 
-    // Cold model-history replay: resuming B rebuilds history from the disk log,
-    // and the supplement track replays the recall text into it.
     const resumed = await sm2.resume(b)
     expect(resumed.id).toBe(b)
     expect(historyHasRecall(coreOf(sm2, b))).toBe(true)
   }, 30000)
 
-  it('override rejection: a claude-dir autoMemoryDirectory is refused 400 and leaves session.memory unchanged', async () => {
+  it('main-turn tools cannot reach the session-log tree (only the dream background agent can)', async () => {
     const fx = await makeFixture()
-    const id = await createSession(fx)
-    expect(fx.sm.list().find((s) => s.id === id)?.memory).toBeUndefined()
+    const a = await createSession(fx)
+    const ca = channel(fx.sm, a)
+    fx.scripts.push(textTurn('first session'))
+    await sendTurn(fx, a, ca.frames, 'hello from a')
+    ca.unsubscribe()
+    const logPath = nativeSessionLogPath(fx.stateDir, a)
 
-    // Direct path into the plugin-provided store → the port's guard throws
-    // HttpError 400 through applyFlagSettings; the manager never mutates memory.
-    await expect(fx.sm.setMemorySettings(id, { autoMemoryDirectory: fx.claudeDir }))
-      .rejects.toMatchObject({ status: 400 })
-    expect(fx.sm.list().find((s) => s.id === id)?.memory).toBeUndefined()
-
-    // A nested path under the store is refused too.
-    await expect(fx.sm.setMemorySettings(id, { autoMemoryDirectory: join(fx.claudeDir, 'nested') }))
-      .rejects.toBeInstanceOf(HttpError)
-    expect(fx.sm.list().find((s) => s.id === id)?.memory).toBeUndefined()
-
-    // Contrast: a VALID override outside the store is accepted and recorded.
-    const validDir = join(fx.project, 'my-memory')
-    const info = await fx.sm.setMemorySettings(id, { autoMemoryDirectory: validDir })
-    expect(info.memory?.autoMemoryDirectory).toBe(validDir)
-    expect(fx.sm.list().find((s) => s.id === id)?.memory?.autoMemoryDirectory).toBe(validDir)
+    const b = await createSession(fx, { permissionMode: 'bypassPermissions' })
+    const cb = channel(fx.sm, b)
+    fx.scripts.push(
+      toolTurn('read-session-log', 'Read', { file_path: logPath }),
+      textTurn('done'),
+    )
+    const frames = await sendTurn(fx, b, cb.frames, 'try to read the session log')
+    cb.unsubscribe()
+    // The broker read exemption allows the Read past permissions, but the
+    // tool-layer containment roots exclude the session-log tree: the tool
+    // returns an error and no log content reaches the model.
+    expect(toolResult(frames, 'read-session-log')?.is_error).toBe(true)
+    expect(JSON.stringify(fx.requests.at(-1)!.messages)).not.toContain('"type":"user/message"')
   }, 30000)
 
-  // Write-isolation boundary gap: a cwd-internal junction override into the
-  // plugin-provided read-only store passes the LEXICAL root resolve and the
-  // Write tool's lexical cwd check, but the core's realpath guard rejects it.
-  // With memory DISABLED the spawn seed's rejection is never awaited (the turn
-  // runs), so the broker must not silently exempt the write against the lexical
-  // roots — the exemption is gated on the opt-in switch AND the core's
-  // validated roots.
-  it('junction override into the store + disabled memory: a cwd-internal Write prompts, store untouched', async () => {
+  it('override rejection: an override inside the read-only store is refused 400 and leaves settings unchanged', async () => {
+    const fx = await makeFixture()
+    const id = await createSession(fx)
+    expect(fx.sm.list().find((s) => s.id === id)?.pluginSettings).toBeUndefined()
+
+    await expect(fx.sm.setPluginSessionSettings(id, PLUGIN_ID, { autoMemoryDirectory: fx.claudeDir }))
+      .rejects.toMatchObject({ status: 400 })
+    expect(fx.sm.list().find((s) => s.id === id)?.pluginSettings).toBeUndefined()
+
+    await expect(fx.sm.setPluginSessionSettings(id, PLUGIN_ID, { autoMemoryDirectory: join(fx.claudeDir, 'nested') }))
+      .rejects.toMatchObject({ status: 400 })
+    expect(fx.sm.list().find((s) => s.id === id)?.pluginSettings).toBeUndefined()
+
+    const validDir = join(fx.project, 'my-memory')
+    const info = await fx.sm.setPluginSessionSettings(id, PLUGIN_ID, { autoMemoryDirectory: validDir })
+    expect(info.pluginSettings?.[PLUGIN_ID]?.autoMemoryDirectory).toBe(validDir)
+  }, 30000)
+
+  it('junction override into the read-only store: Write prompts, targeting store untouched', async () => {
     const fx = await makeFixture()
     await mkdir(fx.claudeDir, { recursive: true })
     await writeFile(join(fx.claudeDir, 'seed.md'), '---\ndescription: seed\n---\n\nSEED\n', 'utf8')
     const before = await dirSnapshot(fx.configDir)
-    // <project>/link → the read-only store (junction on win32, dir symlink on posix).
     const link = join(fx.project, 'link')
     await symlink(fx.claudeDir, link, 'junction')
 
-    const id = await createSession(fx, {
-      // Creation defaults to Auto now; this case asserts the ASK boundary, so
-      // pin the session to Ask instead of inheriting the permissive default.
-      permissionMode: 'default',
-      memory: { autoMemoryEnabled: false, autoMemoryDirectory: link },
-    })
+    const id = await createSession(fx, { permissionMode: 'default' })
+    // The plugin's realpath guard rejects the junction at settings-validation time.
+    await expect(fx.sm.setPluginSessionSettings(id, PLUGIN_ID, {
+      autoMemoryEnabled: false,
+      autoMemoryDirectory: link,
+    })).rejects.toMatchObject({ status: 400 })
+    expect(fx.sm.list().find((s) => s.id === id)?.pluginSettings).toBeUndefined()
+
     const ch = channel(fx.sm, id)
-    // The model writes through the junction into the config dir. The path is
-    // lexically inside cwd (the tool allows it), but the broker must prompt.
     fx.scripts.push(
       toolTurn('write-escape', 'Write', { file_path: join(link, 'planted.md'), content: 'should never land' }),
       textTurn('done'),
     )
     const resultCount = ch.frames.filter((f) => f.type === 'result').length
     await fx.sm.send(id, 'write through the junction')
-    // NOT silently exempted: a real permission prompt parks.
     await vi.waitFor(() => expect(fx.sm.listPending(id)).toHaveLength(1))
     const pending = fx.sm.listPending(id)[0]
     expect(pending.toolName).toBe('Write')
@@ -626,78 +626,6 @@ describe('native auto-memory full chain', () => {
     }, { timeout: 8000 })
     expect(toolResult(ch.frames, 'write-escape')?.is_error).toBe(true)
     ch.unsubscribe()
-
-    // WRITE ISOLATION: nothing landed in the config dir through the junction.
     expect(await dirSnapshot(fx.configDir)).toEqual(before)
-  }, 30000)
-})
-describe('read-only memory audit through the real manager', () => {
-  it('lists the store and reads one file by bare name, refusing path shapes', async () => {
-    const fx = await makeFixture()
-    const id = await createSession(fx)
-    // The seed creates the own root asynchronously after create resolves; make
-    // sure it exists before the audit fixture lands (the seed may still be in
-    // flight). mkdir is recursive, so either order is safe.
-    await mkdir(fx.ownDir, { recursive: true })
-    await writeFile(join(fx.ownDir, 'MEMORY.md'), '# Memory\n- fact\n')
-    await writeFile(
-      join(fx.ownDir, 'fact.md'),
-      '---\ndescription: A durable fact\nmetadata:\n  type: user\n---\nBody\n',
-    )
-
-    // The roots seed resolves asynchronously after create; the audit is
-    // 'not available yet' until it settles (the panel's dormant hint), so wait
-    // for the live store rather than racing the fs work.
-    await vi.waitFor(async () => {
-      expect((await fx.sm.getMemoryStore(id)).available).toBe(true)
-    }, { timeout: 5000 })
-    const store = await fx.sm.getMemoryStore(id)
-    expect(store.available).toBe(true)
-    if (!store.available) throw new Error('expected an available store')
-    expect(store.ownDir).toBe(fx.ownDir)
-    // MEMORY.md is read FRESH by the audit (not the turn-head snapshot): the
-    // file written after the seed is already visible.
-    expect(store.index).toMatchObject({ lines: 2, bytes: Buffer.byteLength('# Memory\n- fact\n') })
-    expect(store.files.map((f) => f.filename)).toEqual(['fact.md'])
-    expect(store.files[0]).toMatchObject({ source: 'own', description: 'A durable fact', memoryType: 'user' })
-
-    const file = await fx.sm.readMemoryFile(id, 'own', 'fact.md')
-    expect(file).toMatchObject({ source: 'own', name: 'fact.md', bytes: expect.any(Number) })
-
-    // The handle re-checks the name even though the route already did: a path
-    // shape reaching the core is a 400, never a probe outside the root.
-    await expect(fx.sm.readMemoryFile(id, 'own', '../escape.md')).rejects.toBeInstanceOf(HttpError)
-  }, 20000)
-})
-
-describe('recall lexical prefilter', () => {
-  it('narrows a 25-file store to the pool and still recalls the exact match', async () => {
-    const fx = await makeFixture()
-    const id = await createSession(fx)
-    await mkdir(fx.ownDir, { recursive: true })
-    for (let i = 0; i < 25; i++) {
-      await writeFile(
-        join(fx.ownDir, `topic-${String(i).padStart(2, '0')}.md`),
-        `---\ndescription: Generic note ${i}\nmetadata:\n  type: reference\n---\nGeneric body ${i}\n`,
-      )
-    }
-    await writeFile(
-      join(fx.ownDir, 'needle.md'),
-      '---\ndescription: Rate limit policy\nmetadata:\n  type: user\n---\n' +
-        'When the rate limit hit fails, back off before retrying.\n',
-    )
-    fx.recallSelection = ['needle.md']
-    const ch = channel(fx.sm, id)
-    fx.scripts.push(textTurn('handled'))
-    await sendTurn(fx, id, ch.frames, 'why did the rate limit hit fail')
-
-    // The selector saw at most the pool, and the exact-match file survived the
-    // lexical narrowing (it must reach the selector, then be recalled).
-    const query = fx.recallQueries.at(-1)!
-    const listed = query.split('\n').filter((line) => line.startsWith('- '))
-    expect(listed.length).toBeLessThanOrEqual(PREFILTER_POOL)
-    expect(query).toContain('- needle.md')
-    expect(supplementTexts(coreOf(fx.sm, id)).some((t) => t.includes('back off before retrying'))).toBe(true)
-    ch.unsubscribe()
   }, 30000)
 })

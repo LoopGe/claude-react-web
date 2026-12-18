@@ -13,7 +13,6 @@ import { measureSettingsPanelBodyHeight } from '../utils/settings-panel-measure'
 import { useToast, apiErrorToastOpts } from '../hooks/useToast'
 import { parseTaskBudgetInput } from '../../shared/session-info'
 import { useSessionUsage } from '../hooks/useSessionUsage'
-import { useSyncedCommitDraft } from '../hooks/useSyncedCommitDraft'
 import { useModelOptions } from '../hooks/useModelOptions'
 import type { AgentInfo, McpServerConfigMeta, McpServerStatus, PermissionMode, Plugin, SessionInfo, SessionSkillOverride, SkillFrontmatter, SlashCommand } from '../types'
 import {
@@ -51,11 +50,10 @@ import { SettingsTabNav } from './SettingsTabNav'
 import type { SettingsNavGroup } from './SettingsTabNav'
 import { useT } from '../i18n/useT'
 import type { TFunction } from '../i18n/useT'
-import { BUILTIN_PLUGIN_NAME, CAN_USE_TOOL_CALLBACK, MEMORY_DIR_PLACEHOLDER, TILDE_HOME_DIR } from './settings/settings-copy'
+import { BUILTIN_PLUGIN_NAME, CAN_USE_TOOL_CALLBACK } from './settings/settings-copy'
 import { Switch } from './Switch'
 import { SettingsRow } from './SettingsRow'
 import { SkillPreviewModal } from './settings/SkillPreviewModal'
-import { MemoryStoreList } from './settings/MemoryStoreList'
 import { PluginSessionSettingsSections } from './settings/PluginSessionSettings'
 import { useSkillPreview } from '../hooks/useSkillPreview'
 import { useSkillList } from '../hooks/useSkillList'
@@ -579,50 +577,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
     await runAndRefresh(() =>
       api.post<{ session: SessionInfo }>(`/sessions/${session.id}/task-budget`, { taskBudget: parsed }),
     )
-  }
-
-  // ── Auto-memory (enable / directory / auto-dream) ──────────────────
-  // Persisted per-session intent: forwarded to the SDK via
-  // applyFlagSettings and re-applied on every re-spawn, so these survive
-  // resume / fork / clear.
-  // Dormant sessions have no live Query (setMemorySettings 404s), so the
-  // controls are disabled until resumed. A provider without the memory
-  // pipeline (memorySupported === false) locks them permanently — the
-  // section stays visible with a LockedFeatureNotice.
-  const memoryLocked = session.memorySupported === false
-  const memoryDisabled = busy || session.terminated || !session.running || memoryLocked
-  // Bumped after every successful memory write so the read-only file list
-  // below re-reads the store (a model-written file needs a manual refresh —
-  // the panel cannot know about writes that never crossed this route).
-  const [memoryRefreshToken, setMemoryRefreshToken] = useState(0)
-
-  // Both memory switches default ON on the server (`=== false` is the only
-  // off state), so an unset session renders as checked.
-  const changeMemory = (
-    partial: { autoMemoryEnabled?: boolean | null; autoMemoryDirectory?: string | null; autoDreamEnabled?: boolean | null },
-  ) =>
-    runAndRefresh(async () => {
-      const res = await api.post<{ session: SessionInfo }>(`/sessions/${session.id}/memory`, partial)
-      setMemoryRefreshToken((n) => n + 1)
-      return res
-    })
-
-  // Editable memory directory — seeded from the server value and synced while
-  // unfocused by the shared draft hook. Clearing commits null (the default).
-  const memoryDirSource = session.memory?.autoMemoryDirectory ?? ''
-  const memoryDir = useSyncedCommitDraft({ source: memoryDirSource, onCommit: commitMemoryDir })
-
-  async function commitMemoryDir(draft: string): Promise<void> {
-    const dir = draft.trim()
-    if (dir === memoryDirSource) {
-      memoryDir.reset()
-      return
-    }
-    await runAndRefresh(async () => {
-      const res = await api.post<{ session: SessionInfo }>(`/sessions/${session.id}/memory`, { autoMemoryDirectory: dir || null })
-      setMemoryRefreshToken((n) => n + 1)
-      return res
-    })
   }
 
   const refreshMcp = async (timeoutMs?: number): Promise<McpServerStatus[] | undefined> => {
@@ -1182,105 +1136,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
             }}
           />
         </SettingsRow>
-      </section>
-
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <h4>{t('panel.memory.title')}</h4>
-          <span className="settings-group-desc">
-            {/* A locked provider never unlocks on resume — the notice below
-                carries the explanation instead of the resume hint. */}
-            {!memoryLocked && !session.running && !session.terminated
-              ? t('panel.memory.descResume')
-              : t('panel.memory.desc')}
-          </span>
-        </div>
-        {memoryLocked && <LockedFeatureNotice />}
-        <SettingsRow
-          title={t('panel.memory.autoTitle')}
-          hint={<>{t('panel.memory.autoHint')}{' '}
-            {session.memory?.autoMemoryEnabled === undefined
-              ? t('panel.memory.notSetDefault')
-              : session.memory.autoMemoryEnabled
-                ? t('panel.memory.isEnabled')
-                : t('panel.memory.isDisabled')}
-            {session.memory?.autoMemoryEnabled !== undefined && (
-              <button
-                type="button"
-                className="settings-reset-link"
-                disabled={memoryDisabled}
-                onClick={() => void changeMemory({ autoMemoryEnabled: null })}
-              >
-                {t('panel.memory.resetDefault')}
-              </button>
-            )}</>}
-        >
-          <Switch
-            label={t('panel.memory.autoTitle')}
-            checked={session.memory?.autoMemoryEnabled !== false}
-            disabled={memoryDisabled}
-            onChange={(next) => void changeMemory({ autoMemoryEnabled: next })}
-          />
-        </SettingsRow>
-
-        <SettingsRow
-          stack
-          title={<label htmlFor={panelUid + '-memory-dir'}>{t('panel.memory.dirTitle')}</label>}
-          hint={<>{t('panel.memory.dirHintPrefix')} <code>{TILDE_HOME_DIR}</code>{t('panel.memory.dirHintSuffix')}
-            {session.memory?.autoMemoryDirectory !== undefined && (
-              <button
-                type="button"
-                className="settings-reset-link"
-                disabled={memoryDisabled}
-                onClick={() => void changeMemory({ autoMemoryDirectory: null })}
-              >
-                {t('panel.memory.resetDefault')}
-              </button>
-            )}</>}
-        >
-          <input
-            id={panelUid + '-memory-dir'}
-            type="text"
-            className="input"
-            placeholder={MEMORY_DIR_PLACEHOLDER}
-            disabled={memoryDisabled}
-            {...memoryDir.inputProps}
-          />
-        </SettingsRow>
-
-        <SettingsRow
-          title={t('panel.memory.dreamTitle')}
-          hint={<>{t('panel.memory.dreamHint')}{' '}
-            {session.memory?.autoDreamEnabled === undefined
-              ? t('panel.memory.notSetDefault')
-              : session.memory.autoDreamEnabled
-                ? t('panel.memory.isEnabled')
-                : t('panel.memory.isDisabled')}
-            {session.memory?.autoDreamEnabled !== undefined && (
-              <button
-                type="button"
-                className="settings-reset-link"
-                disabled={memoryDisabled}
-                onClick={() => void changeMemory({ autoDreamEnabled: null })}
-              >
-                {t('panel.memory.resetDefault')}
-              </button>
-            )}</>}
-        >
-          <Switch
-            label={t('panel.memory.dreamTitle')}
-            checked={session.memory?.autoDreamEnabled !== false}
-            disabled={memoryDisabled}
-            onChange={(next) => void changeMemory({ autoDreamEnabled: next })}
-          />
-        </SettingsRow>
-
-        <MemoryStoreList
-          sessionId={session.id}
-          enabled={session.memory?.autoMemoryEnabled}
-          refreshToken={memoryRefreshToken}
-          locked={memoryLocked}
-        />
       </section>
 
       <PluginSessionSettingsSections

@@ -966,7 +966,7 @@ describe('SettingsPanel plugins tab — per-session enabled state', () => {
 describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () => {
   // The projected native frame: plugins supported (the T6 capability flip) and
   // hooks supported (the engine runs the session-scoped config plus plugin
-  // sources); memory explicit false. The gate convention is
+  // sources). The gate convention is
   // `!== false`, so a legacy frame (booleans undefined) stays claude-compatible
   // — pinned in its own tests below.
   const nativeSession = {
@@ -976,7 +976,6 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     terminated: false,
     pluginsSupported: true,
     hooksSupported: true,
-    memorySupported: false,
   } as unknown as SessionInfo
   const claudeSession = {
     id: 's1',
@@ -985,19 +984,11 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     terminated: false,
     pluginsSupported: true,
     hooksSupported: true,
-    memorySupported: true,
   } as unknown as SessionInfo
 
   const leaves = (container: HTMLElement) =>
     [...container.querySelectorAll<HTMLButtonElement>('.settings-tab-leaves button')].map((b) => b.textContent)
   const notice = (container: HTMLElement) => container.querySelector('.locked-feature-notice')
-  const switchEl = (container: HTMLElement, label: string) =>
-    container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
-  /** The `.settings-group` box whose head title matches exactly. */
-  const findGroup = (container: HTMLElement, title: string) =>
-    [...container.querySelectorAll('.settings-group')].find(
-      (g) => g.querySelector('.settings-group-head h4')?.textContent === title,
-    )
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -1101,75 +1092,6 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     const { container } = renderPanel({ session: mkSession(), tab: 'hooks' })
     await waitFor(() => expect(container.textContent).toContain('Configured Hooks'))
     expect(notice(container)).toBeNull()
-  })
-
-  // ── Memory section (General tab) ──
-
-  it('native memory controls are disabled with the notice', async () => {
-    const { container } = renderPanel({ session: nativeSession, tab: 'general' })
-    await waitFor(() => expect(container.textContent).toContain('Live controls'))
-    const memoryGroup = findGroup(container, 'Memory')!
-    expect(memoryGroup, 'Memory group stays visible').toBeDefined()
-    expect(memoryGroup.querySelector('.locked-feature-notice')?.textContent).toContain('not supported by the native provider')
-    expect(switchEl(container, 'Auto-memory')!.disabled).toBe(true)
-    expect(switchEl(container, 'Background memory consolidation')!.disabled).toBe(true)
-    const dirInput = container.querySelector<HTMLInputElement>('input[id$="-memory-dir"]')!
-    expect(dirInput.disabled).toBe(true)
-  })
-
-  it('claude memory controls are enabled, no notice', async () => {
-    const { container } = renderPanel({ session: claudeSession, tab: 'general' })
-    await waitFor(() => expect(container.textContent).toContain('Live controls'))
-    expect(switchEl(container, 'Auto-memory')!.disabled).toBe(false)
-    expect(switchEl(container, 'Background memory consolidation')!.disabled).toBe(false)
-    expect(container.querySelector<HTMLInputElement>('input[id$="-memory-dir"]')!.disabled).toBe(false)
-    expect(notice(container)).toBeNull()
-  })
-
-  it('legacy frame (booleans undefined): memory controls stay enabled', async () => {
-    const { container } = renderPanel({ session: mkSession(), tab: 'general' })
-    await waitFor(() => expect(container.textContent).toContain('Live controls'))
-    expect(switchEl(container, 'Auto-memory')!.disabled).toBe(false)
-    expect(notice(container)).toBeNull()
-  })
-
-  it('unset memory switches render the effective default (on) and toggle off in one click', async () => {
-    const { container } = renderPanel({ session: claudeSession, tab: 'general' })
-    await waitFor(() => expect(container.textContent).toContain('Live controls'))
-    const auto = switchEl(container, 'Auto-memory')!
-    const dream = switchEl(container, 'Background memory consolidation')!
-    expect(auto.getAttribute('aria-checked')).toBe('true')
-    expect(dream.getAttribute('aria-checked')).toBe('true')
-    expect(container.textContent).toContain('Not set (enabled by default).')
-    fireEvent.click(auto)
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/sessions/s1/memory', { autoMemoryEnabled: false }))
-    // The write disables both controls while in flight; wait for it to clear.
-    await waitFor(() => expect(dream.disabled).toBe(false))
-    fireEvent.click(dream)
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/sessions/s1/memory', { autoDreamEnabled: false }))
-  })
-
-  it('explicitly disabled memory switches render off', async () => {
-    const session = {
-      ...claudeSession,
-      memory: { autoMemoryEnabled: false, autoDreamEnabled: false },
-    } as SessionInfo
-    const { container } = renderPanel({ session, tab: 'general' })
-    await waitFor(() => expect(container.textContent).toContain('Live controls'))
-    expect(switchEl(container, 'Auto-memory')!.getAttribute('aria-checked')).toBe('false')
-    expect(switchEl(container, 'Background memory consolidation')!.getAttribute('aria-checked')).toBe('false')
-  })
-
-  // ── Each surface gates on its OWN boolean, not a shared provider check ──
-
-  it('a single false boolean locks only its own surface', async () => {
-    const session = { ...claudeSession, memorySupported: false } as SessionInfo
-    const { container } = renderPanel({ session, tab: 'general' })
-    await waitFor(() => expect(container.textContent).toContain('Live controls'))
-    expect(switchEl(container, 'Auto-memory')!.disabled).toBe(true)
-    expect(findGroup(container, 'Memory')!.querySelector('.locked-feature-notice')).not.toBeNull()
   })
 
   // ── Usage tab is native-only: no account / plan surfaces ──

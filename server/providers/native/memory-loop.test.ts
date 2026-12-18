@@ -4,12 +4,12 @@
 // degrades fail-soft, and exposes the generic background-agent launcher.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NativeProvider } from './native-provider.js'
 import { makeNativePorts } from '../native-host-adapters.js'
-import type { NativeAutoMemoryPort, NativeMemoryLoopPort } from './ports.js'
+import type { NativeMemoryLoopPort } from './ports.js'
 import type { CanonicalEvent } from './canonical.js'
 
 function textTurn(text: string): CanonicalEvent[] {
@@ -65,36 +65,13 @@ afterEach(async () => {
   }
 })
 
-function forbiddenLegacyPort(legacyCalls: string[]): NativeAutoMemoryPort {
-  const deny = (name: string) => async () => {
-    legacyCalls.push(name)
-    throw new Error(`legacy auto-memory port ${name} must not be called`)
-  }
-  return {
-    resolve: deny('resolve') as never,
-    listCandidates: deny('listCandidates') as never,
-    readIndex: deny('readIndex') as never,
-    readMemoryFile: deny('readMemoryFile') as never,
-    readStore: deny('readStore') as never,
-    listSessionsTouchedSince: deny('listSessionsTouchedSince') as never,
-    readDreamState: deny('readDreamState') as never,
-    claimDream: deny('claimDream') as never,
-    releaseDream: deny('releaseDream') as never,
-  }
-}
-
 async function makeFixture(loopUntil: (ownDir: string) => Partial<NativeMemoryLoopPort>) {
   const stateDir = await mkdtemp(join(tmpdir(), 'native-memory-loop-'))
   tempDirs.push(stateDir)
   const cwd = await mkdtemp(join(tmpdir(), 'native-memory-loop-cwd-'))
   tempDirs.push(cwd)
   const ownDir = join(stateDir, 'native-memory', 'project')
-  const legacyCalls: string[] = []
-  const legacyAutoMemory = forbiddenLegacyPort(legacyCalls)
-  const provider = new NativeProvider({
-    stateDir,
-    ports: makeNativePorts({ stateDir, autoMemory: legacyAutoMemory }),
-  })
+  const provider = new NativeProvider({ stateDir, ports: makeNativePorts({ stateDir }) })
   const requests: Array<{ system: string; messages: unknown[] }> = []
   const scripts: CanonicalEvent[][] = []
   ;(provider as unknown as { _testStream: unknown })._testStream = async function* (req: {
@@ -125,7 +102,7 @@ async function makeFixture(loopUntil: (ownDir: string) => Partial<NativeMemoryLo
     ...loopUntil(ownDir),
   }
 
-  return { provider, loop, calls, legacyCalls, requests, scripts, ownDir, cwd }
+  return { provider, loop, calls, requests, scripts, ownDir, cwd }
 }
 
 async function collect(session: { messages: AsyncIterable<unknown> }): Promise<Frame[]> {
@@ -157,7 +134,6 @@ describe('native memory loop seam', () => {
     try {
       await sendTurn(session, frames, 'what did we learn?')
 
-      expect(fx.legacyCalls).toEqual([])
       expect(fx.loop.ready).toHaveBeenCalledTimes(1)
       expect(fx.loop.recall).toHaveBeenCalledTimes(1)
       const recallInput = vi.mocked(fx.loop.recall).mock.calls[0][0]
@@ -178,8 +154,6 @@ describe('native memory loop seam', () => {
       expect(card).toBeDefined()
       expect(card!.mode).toBe('select')
       expect(card!.memories).toEqual([{ path: join(fx.ownDir, 'fact.md'), scope: 'personal' }])
-      // The core exposes the live loop roots for host containment.
-      expect(session.getAutoMemoryRoots?.()).toEqual({ ownDir: fx.ownDir, external: [] })
       // Ordering: ready settles before recall/section; turn-end runs last.
       expect(fx.calls[0]).toBe('ready')
       expect(fx.calls.indexOf('recall:what did we learn?')).toBeGreaterThan(0)
@@ -201,10 +175,8 @@ describe('native memory loop seam', () => {
       expect(fx.loop.recall).not.toHaveBeenCalled()
       expect(fx.loop.section).not.toHaveBeenCalled()
       expect(fx.loop.turnSettled).not.toHaveBeenCalled()
-      expect(fx.legacyCalls).toEqual([])
       expect(fx.requests[0].system).not.toContain('PLUGIN SECTION')
       expect(frames.find((f) => f.type === 'system' && f.subtype === 'memory_recall')).toBeUndefined()
-      expect(session.getAutoMemoryRoots?.()).toBeNull()
     } finally {
       await session.destroy()
     }
@@ -253,7 +225,21 @@ describe('native memory loop seam', () => {
       expect(fx.loop.recall).not.toHaveBeenCalled()
       expect(fx.loop.section).not.toHaveBeenCalled()
       expect(fx.loop.turnSettled).not.toHaveBeenCalled()
-      expect(session.getAutoMemoryRoots?.()).toBeNull()
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('exposes the loop roots to host readFile containment (own dir readable)', async () => {
+    const fx = await makeFixture(() => ({}))
+    await mkdir(fx.ownDir, { recursive: true })
+    await writeFile(join(fx.ownDir, 'note.md'), 'MEMORY-BODY', 'utf8')
+    const session = fx.provider.createSession({ id: 'ml-read', cwd: fx.cwd, permissionMode: 'bypassPermissions', memoryLoop: fx.loop })
+    try {
+      await expect(session.readFile?.(join(fx.ownDir, 'note.md'))).resolves.toMatchObject({
+        available: true,
+        contents: 'MEMORY-BODY',
+      })
     } finally {
       await session.destroy()
     }

@@ -42,7 +42,6 @@ const HOST_SERVICE_MODULES = [
   'server/agent-definition-store',
   'server/providers/native-host-memory',
   'server/memory-sources/registry',
-  'server/providers/native-host-auto-memory',
 ]
 
 /** The port contract plus the neutral shared modules it leans on. These must

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { NativeProvider } from './native-provider.js'
 import { makeNativePorts } from '../native-host-adapters.js'
 import { nativeCoreOf } from '../native-host-frame-adapter.js'
@@ -10,7 +10,6 @@ import type { AgentDefinitionStore, StoredAgentDefinition } from '../../agent-de
 import type { FileReadResult } from '../../../shared/read-file.js'
 import type { CanonicalEvent } from './canonical.js'
 import type { Frame } from '../native-frames.js'
-import type { NativeReadState } from './read-state.js'
 import * as fileRead from './file-read.js'
 
 vi.mock('./file-read.js', async (importOriginal) => {
@@ -194,44 +193,6 @@ describe('NativeSession host readFile', () => {
 
     await expect(hostRead(session, join(extra, 'extra.txt'))).resolves.toMatchObject({ available: true, contents: 'extra-body' })
     await expect(hostRead(session, join(outside, 'secret.txt'))).resolves.toEqual({ available: false })
-  })
-
-  it('reads the auto-memory root once the spawn seed settles and after a live override', async () => {
-    // A stateDir DISTINCT from cwd: the default ownDir (<stateDir>/native-memory/<slug>)
-    // must land outside the cwd root, so the read genuinely exercises the extra roots.
-    const stateDir = await tempDir('native-host-read-state-')
-    const { dir, session } = await setup({ permissionMode: 'bypassPermissions' }, {}, stateDir)
-    const core = nativeCoreOf(session)!
-    await vi.waitFor(() => expect(core.autoMemoryRoots?.ownDir).toBeTruthy())
-    const ownDir = core.autoMemoryRoots!.ownDir
-    expect(relative(await realpath(dir), ownDir).startsWith('..')).toBe(true)
-    await mkdir(ownDir, { recursive: true })
-    await writeFile(join(ownDir, 'note.md'), 'memory-body', 'utf8')
-    await expect(hostRead(session, join(ownDir, 'note.md'))).resolves.toMatchObject({ available: true, contents: 'memory-body' })
-
-    const override = await tempDir('native-host-read-mem-')
-    const memPath = join(override, 'other.md')
-    await writeFile(memPath, 'override-body', 'utf8')
-    await session.applyFlagSettings?.({ autoMemoryDirectory: override })
-    await expect(hostRead(session, memPath)).resolves.toMatchObject({ available: true, contents: 'override-body' })
-
-    // The manager's post-read seed handshake promotes the preview's pending host
-    // observation into Edit evidence for the extra-root file, same as a cwd file.
-    const readState = (nativeCoreOf(session) as unknown as { opts: { readState: NativeReadState } }).opts.readState
-    await session.seedReadState!(memPath, Math.floor((await stat(memPath)).mtimeMs))
-    await expect(readState.assertEditable(dir, memPath, [override])).resolves.toMatchObject({ realPath: await realpath(memPath) })
-  })
-
-  it('keeps cwd previews working when the memory seed rejected', async () => {
-    // An override inside the claude config dir is refused by the port, so the
-    // spawn seed rejects. The host read degrades to cwd-only roots instead of
-    // failing every preview — the turn path owns the loud memory failure.
-    const bad = join(process.env.CLAUDE_CONFIG_DIR!, 'projects', 'slug', 'memory')
-    const { session } = await setup({
-      permissionMode: 'bypassPermissions',
-      memory: { autoMemoryDirectory: bad },
-    })
-    await expect(hostRead(session)).resolves.toMatchObject({ available: true, contents: 'body' })
   })
 
   it('uses persona tools over base tools for effective Read visibility', async () => {

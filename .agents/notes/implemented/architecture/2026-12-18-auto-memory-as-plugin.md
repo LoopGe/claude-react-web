@@ -1,18 +1,18 @@
 # Agent Note: Auto-memory as a bundled App Plugin
 
-Status: proposed
+Status: implemented
 
 ## Problem
 
-The native auto-memory loop — store/index, the turn-start `# Memory` prompt section, per-turn recall with the auxiliary selector, dream consolidation, per-session settings, the audit list and the permission-broker root exemption — lives in the native provider and host core. It was written before the App Plugin contribution surface existed, and it is the last large feature that is not a plugin. Only the instruction chain (`CLAUDE.md` via `memorySources`) and the read-only Claude auto-memory store (`memoryStores`) were extracted; see [claude memory plugin](../../implemented/architecture/2026-12-07-claude-memory-plugin.md) and [consolidate Claude compatibility plugins](../../implemented/architecture/2026-12-16-consolidate-claude-compat-plugins.md).
+The native auto-memory loop — store/index, the turn-start `# Memory` prompt section, per-turn recall with the auxiliary selector, dream consolidation, per-session settings, the audit list and the permission-broker root exemption — lived in the native provider and host core. It was written before the App Plugin contribution surface existed, and it is the last large feature that is not a plugin. Only the instruction chain (`CLAUDE.md` via `memorySources`) and the read-only Claude auto-memory store (`memoryStores`) were extracted; see [claude memory plugin](../architecture/2026-12-07-claude-memory-plugin.md) and [consolidate Claude compatibility plugins](../architecture/2026-12-16-consolidate-claude-compat-plugins.md).
 
-As a result the memory policy (layout, prompts, thresholds, recall selection, consolidation) cannot be replaced or disabled from Plugin Center, and native core/host keep memory-specific modules (`native/memory.ts`, `native/memory-prefilter.ts`, `native/dream.ts`, `native-host-auto-memory.ts`, the `# Memory` overlay renderer, `NativeAutoMemoryPort`, session `memory` settings and routes, SettingsPanel Memory section). The instruction reader (`AGENTS.md`) is a neutral core convention and stays in core — it is not Claude compatibility and must not move into `claude-plugins`; see [native memory loading and behavior](../../implemented/feature/2026-11-27-native-memory-and-behavior.md).
+As a result the memory policy (layout, prompts, thresholds, recall selection, consolidation) could not be replaced or disabled from Plugin Center, and native core/host kept memory-specific modules (`native/memory.ts`, `native/memory-prefilter.ts`, `native/dream.ts`, `native-host-auto-memory.ts`, the `# Memory` overlay renderer, `NativeAutoMemoryPort`, session `memory` settings and routes, SettingsPanel Memory section). The instruction reader (`AGENTS.md`) is a neutral core convention and stays in core — it is not Claude compatibility and must not move into `claude-plugins`; see [native memory loading and behavior](../feature/2026-11-27-native-memory-and-behavior.md).
 
-## Proposal
+## Decision
 
-Move the whole auto-memory loop into one bundled, default-installed, neutral App Plugin `plugins/memory/` (`memory.claude-react-web`), default-on like `claude-plugins`, with the mode decision recorded below: the audit store list lives on the plugin's own `session.side` page, and providers follow a single-active-provider model with priority selection and shadowed diagnostics. Core keeps only generic host contribution points and mechanisms (supplement persistence/injection, the `memory/recall` card frame, task manager, permission broker containment, session settings storage/UI, plugin lifecycle).
+The whole auto-memory loop now lives in one bundled, default-installed, neutral App Plugin `plugins/memory/` (`memory.claude-react-web`), default-on like `claude-plugins`, with the mode decision recorded below: the audit store list lives on the plugin's own `session.side` page, and providers follow a single-active-provider model with priority selection and shadowed diagnostics. Core keeps only generic host contribution points and mechanisms (supplement persistence/injection, the `memory/recall` card frame, task manager, permission broker containment, session settings storage/UI, plugin lifecycle).
 
-This supersedes [native auto-memory](../../implemented/feature/2026-11-27-native-auto-memory.md) once shipped. The `AGENTS.md` instruction reader and the `memorySources` pipeline are untouched.
+This supersedes [native auto-memory](../feature/2026-11-27-native-auto-memory.md). The `AGENTS.md` instruction reader and the `memorySources` pipeline are untouched.
 
 ### Plugin shape
 
@@ -76,7 +76,7 @@ This supersedes [native auto-memory](../../implemented/feature/2026-11-27-native
 
 **Keep old `/sessions/:id/memory` routes and core memory modules as fallback.** Rejected per the repository's no-shim rule; migration is data-level only, and the core implementation is deleted once the plugin takes over.
 
-## Acceptance criteria
+## Verification
 
 - With the bundled `memory` plugin enabled, native sessions have parity: `# Memory` prompt section, turn-start recall (`session/supplement` + `memory/recall` card + read-state/budget exclusion), per-cwd dream consolidation (thresholds, lease, failure release/retry, session-log read, write confined to own dir), audit list with own + `memoryStores` read-only entries, and per-session enabled/directory/dream settings — all driven by the plugin.
 - Core grep: no memory store/recall/dream/prompt-section policy modules remain in `server/providers/native/` or `server/providers/native-host-*`; only the neutral loop port and generic mechanisms.
@@ -87,7 +87,7 @@ This supersedes [native auto-memory](../../implemented/feature/2026-11-27-native
 - Plugin Center lists the default-installed `memory` plugin with its configuration form and `session.side` audit page; the `system/memory_recall` card and UsagePanel's `memoryRecall` / `dream` buckets keep working.
 - Tests: ported plugin unit tests, host contract tests (priority/shadow, permission revoke, timeouts, roots validation), session-settings storage/UI/migration tests, default-install tests, adapted e2e memory loop test, i18n copy gate, typecheck and lint.
 
-## Risks
+## Consequences
 
 - Memory sits on the hot path (every main turn's prompt and recall). A plugin timeout/error must stay fail-soft; the host time boxes and swallowing contract are the guard.
 - The cutover touches session lifecycle seams (spawn seed, turn start/end, compact, fork/clear) that were written around the in-core memory state; the `state` object lifetime and tool/broker root refresh must match the old seed/refresh semantics or prompt caching/containment regress.
@@ -98,7 +98,7 @@ This supersedes [native auto-memory](../../implemented/feature/2026-11-27-native
 
 ## Related
 
-- [Native auto-memory](../../implemented/feature/2026-11-27-native-auto-memory.md) — the subsystem this proposal moves into a plugin.
-- [Native memory loading and behavior](../../implemented/feature/2026-11-27-native-memory-and-behavior.md) — instruction memory (`AGENTS.md`) that stays in core.
-- [Claude memory plugin](../../implemented/architecture/2026-12-07-claude-memory-plugin.md) and [consolidate Claude compatibility plugins](../../implemented/architecture/2026-12-16-consolidate-claude-compat-plugins.md) — the `memorySources`/`memoryStores` precedents and the plugin's read-only Claude store.
+- [Native auto-memory](../feature/2026-11-27-native-auto-memory.md) — the subsystem this decision moves into a plugin.
+- [Native memory loading and behavior](../feature/2026-11-27-native-memory-and-behavior.md) — instruction memory (`AGENTS.md`) that stays in core.
+- [Claude memory plugin](../architecture/2026-12-07-claude-memory-plugin.md) and [consolidate Claude compatibility plugins](../architecture/2026-12-16-consolidate-claude-compat-plugins.md) — the `memorySources`/`memoryStores` precedents and the plugin's read-only Claude store.
 - [App plugins](../../../docs/plugins.md) — current contribution surface and desired/runtime model.

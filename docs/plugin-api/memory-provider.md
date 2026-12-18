@@ -121,7 +121,7 @@ interface PluginMemoryProviderHandler {
 ```
 
 - `resolve` returns `{ ownDir, readRoots? }`, or `null` when the session has
-  memory disabled. Once the host memory-loop adapter is wired it is also the
+  memory disabled. It is also the
   settings validation point: throwing rejects a session-settings write before
   it persists. The host combines `ownDir` and
   `externalStores` (from `memoryStores` plugins) into `roots`, rejects an

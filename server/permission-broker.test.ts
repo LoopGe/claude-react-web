@@ -1695,12 +1695,14 @@ describe('memory-root exemption', () => {
     return { base, own, claude, outside }
   }
 
-  function nativeSession(roots: { own: string; external: string[] }, mode: string, cwd: string, memory?: Session['meta']['memory']): Session {
-    const session = makeFakeSession({ provider: 'native', permissionMode: mode as Session['meta']['permissionMode'], cwd, memory, capabilities: { memoryRoots: roots } })
-    // The exemption requires the core's realpath-validated roots to have settled
-    // (handle.getAutoMemoryRoots). The fake handle reports the same roots the
-    // lexical fixture uses — a real native session's seed validates these.
-    session.services.handle.getAutoMemoryRoots = () => ({ ownDir: roots.own, external: roots.external.map((dir) => ({ id: 'test.claude', title: 'Test', dir })) })
+  function nativeSession(roots: { own: string; external: string[] }, mode: string, cwd: string, enabled = true): Session {
+    const session = makeFakeSession({ provider: 'native', permissionMode: mode as Session['meta']['permissionMode'], cwd })
+    // The broker reads the host memory-loop adapter's live root view
+    // (`Session.memoryAccess`): write own, read own +
+    // external (+ provider read roots). null = disabled / no active provider.
+    session.memoryAccess = () => enabled
+      ? { own: roots.own, read: [roots.own, ...roots.external] }
+      : null
     return session
   }
 
@@ -1814,7 +1816,7 @@ describe('memory-root exemption', () => {
     expect(broker.pendingOf(session).size).toBe(0)
   })
 
-  it('no memoryRoots (claude session): out-of-cwd Write behavior is unchanged (prompts)', async () => {
+  it('no memoryAccess (provider disabled): out-of-cwd Write behavior is unchanged (prompts)', async () => {
     const { own, outside } = await memoryLayout()
     const session = makeFakeSession({ provider: 'test', permissionMode: 'default', cwd: outside })
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
@@ -1872,7 +1874,7 @@ describe('memory-root exemption', () => {
   // missing → the normal permission chain runs (no silent allowance).
   it('disabled auto-memory: Write inside ownDir prompts (no exemption)', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, external: [claude] }, 'default', outside, { autoMemoryEnabled: false })
+    const session = nativeSession({ own, external: [claude] }, 'default', outside, false)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(own, 'existing.md'), content: 'x' }, ctx('tu-disabled'))
     await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
@@ -1880,21 +1882,32 @@ describe('memory-root exemption', () => {
 
   it('disabled auto-memory: Read inside ownDir is still allowed by the read-only fast path', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, external: [claude] }, 'default', outside, { autoMemoryEnabled: false })
+    const session = nativeSession({ own, external: [claude] }, 'default', outside, false)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const result = await canUseTool('Read', { file_path: join(own, 'existing.md') }, ctx('tu-disabled-read'))
     expect(result).toMatchObject({ behavior: 'allow' })
     expect(broker.pendingOf(session).size).toBe(0)
   })
 
-  it('core roots not settled (getAutoMemoryRoots null): Write inside ownDir prompts', async () => {
+  it('no live memory roots (provider disabled / revoked): Write inside ownDir prompts', async () => {
     const { own, claude, outside } = await memoryLayout()
-    const session = nativeSession({ own, external: [claude] }, 'default', outside)
-    // A rejected override never settles the seed — the broker must not exempt
-    // against the lexical roots the core refused.
-    session.services.handle.getAutoMemoryRoots = () => null
+    const session = nativeSession({ own, external: [claude] }, 'default', outside, false)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(own, 'existing.md'), content: 'x' }, ctx('tu-unsettled'))
+    await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
+  })
+
+  it('provider readRoots (e.g. session logs): Read exempt, Write still prompts', async () => {
+    const { base, own, outside } = await memoryLayout()
+    const logs = join(base, 'native-sessions', 's1')
+    await mkdir(logs, { recursive: true })
+    await writeFile(join(logs, 'session.v1.jsonl'), '{}\n')
+    const session = makeFakeSession({ provider: 'native', permissionMode: 'default', cwd: outside })
+    session.memoryAccess = () => ({ own, read: [own, logs] })
+    const canUseTool = broker.buildCanUseTool(session, vi.fn())
+    const read = await canUseTool('Read', { file_path: join(logs, 'session.v1.jsonl') }, ctx('tu-log-read'))
+    expect(read).toMatchObject({ behavior: 'allow' })
+    canUseTool('Write', { file_path: join(logs, 'session.v1.jsonl'), content: 'x' }, ctx('tu-log-write'))
     await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
   })
 

@@ -174,6 +174,44 @@ describe('AppPluginManager — static state machine (B1)', () => {
       .toContain("shadowed by 'com.example.winner.auto-memory'")
   })
 
+  it('hides sessionSettings of a shadowed memory-provider plugin', async () => {
+    const registry = new MemoryProviderRegistry()
+    const handler = { resolve: async () => null, section: async () => null, recall: async () => null, turnEnd: () => {} }
+    registry.register({
+      pluginId: 'com.example.winner',
+      providerId: 'com.example.winner.auto-memory',
+      priority: 100,
+      handler,
+      assertAllowed: () => {},
+    })
+    const shadowedManager = new AppPluginManager({
+      store,
+      stateDir,
+      hostVersion: '0.6.0',
+      hostNodeMajor: 20,
+      sm: smStub,
+      memoryProviders: registry,
+    })
+    const dir = buildPluginDir(stateDir, 'com.example.memp', {
+      engines: { claudeReactWeb: '^0.6.0', pluginApi: '^2.6.0', node: '>=20' },
+      permissions: ['memory.provider'],
+      contributes: {
+        memoryProvider: { id: 'auto-memory', title: 'Auto-memory' },
+        sessionSettings: [{
+          id: 'memory',
+          title: 'Memory',
+          properties: [{ key: 'autoMemoryEnabled', type: 'boolean', title: 'Auto-memory', default: true }],
+        }],
+      },
+    })
+    await shadowedManager.install({ type: 'local', path: dir })
+    await shadowedManager.enable('com.example.memp')
+    const info = shadowedManager.get('com.example.memp')!
+    expect(info.contributions.memoryProvider?.id).toBe('com.example.memp.auto-memory')
+    expect(info.contributions.sessionSettings).toEqual([])
+    expect(shadowedManager.getSessionSettingsContributions('com.example.memp')).toBeNull()
+  })
+
   it('resolves effective session settings from the manifest schema and session overrides', async () => {
     const smWithSettings = {
       get: () => ({ id: 's1', provider: 'native', cwd: '/work' }),

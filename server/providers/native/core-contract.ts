@@ -26,7 +26,6 @@ import type { HookEvent } from '../../../shared/hooks.js'
 import type { HookDecision } from './hooks/types.js'
 import type { HookDispatchContext } from './hooks/engine.js'
 import type { TaskOutputDelta as NativeTaskOutputDelta } from '../../../shared/task-output.js'
-import type { MemoryExternalStore, MemoryStoreSnapshot } from '../../../shared/memory-store.js'
 
 /** The durable raw-user persistence outcome the core reports per prompt.
  *  `appended` converts an attachment deletion lease to a log reference;
@@ -216,21 +215,8 @@ export interface NativeSessionCore {
    *  for the CURRENT model — the adapter reads this in the delivery path and
    *  must never await resolution there. */
   getContextUsageFactsSync?(): { totalTokens: number; maxTokens: number; model: string } | null
-  /** The realpath-validated auto-memory roots — null until the spawn/settings
-   *  seed settles (a rejected override never settles). The host adapter exposes
-   *  this so the permission broker's memory exemption engages only against roots
-   *  the write-isolation guard actually validated, never a lexical alias the
-   *  core refused (a cwd-internal junction into an external store included). */
-  readonly autoMemoryRoots?: { ownDir: string; external: MemoryExternalStore[] } | null
-  /** Read-only audit snapshot of the auto-memory store (session Settings →
-   *  Memory). Null before the roots seed settles; never creates or writes. */
-  getMemoryStore?(): Promise<MemoryStoreSnapshot | null>
   /** Launch a plugin-initiated background nested agent in this session. */
   launchBackgroundAgent?(req: NativeBackgroundAgentRequest): Promise<NativeBackgroundAgentHandle>
-  /** Bounded read of ONE topic file by bare filename. Null = absent file /
-   *  unknown store; a malformed name is a 400, a realpath escape is refused
-   *  by the port's guard. */
-  readMemoryFileAudit?(source: 'own' | string, filename: string): Promise<{ content: string; truncated: boolean; bytes: number } | null>
   getEffectiveSettings?(): NativeEffectiveSettings
   /** Effective sandbox status for SessionInfo; undefined = off / bypass. */
   getSandboxStatus?(): SandboxStatus | undefined

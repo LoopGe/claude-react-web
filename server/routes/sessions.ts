@@ -200,7 +200,7 @@ const CREATE_BODY_FIELDS = new Set([
   'betas', 'additionalDirectories', 'effort', 'effortLevel', 'thinking',
   'fallbackModel', 'maxTurns', 'maxBudgetUsd', 'taskBudget',
   'tools', 'allowedTools', 'disallowedTools', 'toolAliases', 'toolConfig',
-  'includePartialMessages', 'includeHookEvents', 'settings', 'memory',
+  'includePartialMessages', 'includeHookEvents', 'settings',
   'cliDebug', 'firstPartyTools',
   'showPinnedUserMessage', 'autoRecap', 'transcriptDetail', 'pinned',
   'mcpServers', 'enabledMcpServers', 'enabledPlugins',
@@ -335,30 +335,6 @@ function narrowCreateBody(body: Record<string, unknown>): { ok: true; value: Rec
   // documented variants; anything else is a 400 instead of reaching the CLI.
   if (rest.thinking !== undefined && rest.thinking !== null && coerceThinkingSetting(rest.thinking) === undefined) {
     return { ok: false, error: "thinking must be {type:'adaptive'} | {type:'disabled'} | {type:'enabled', budgetTokens?: number}" }
-  }
-  // App-level `memory` field (auto-memory intent — NOT an SDK Options key;
-  // snapshotMeta captures it onto the session and the provider re-applies it
-  // via applyFlagSettings). Strict validation: this is our own surface, so
-  // unknown keys are rejected rather than ignored.
-  if (rest.memory !== undefined && rest.memory !== null) {
-    const m = rest.memory as Record<string, unknown>
-    if (typeof m !== 'object' || Array.isArray(m)) {
-      return { ok: false, error: 'memory must be { autoMemoryEnabled?: boolean, autoMemoryDirectory?: string, autoDreamEnabled?: boolean }' }
-    }
-    const known = new Set(['autoMemoryEnabled', 'autoMemoryDirectory', 'autoDreamEnabled'])
-    for (const key of Object.keys(m)) {
-      if (!known.has(key)) {
-        return { ok: false, error: `memory.${key} is not a recognized memory setting` }
-      }
-    }
-    for (const key of ['autoMemoryEnabled', 'autoDreamEnabled']) {
-      if (m[key] !== undefined && typeof m[key] !== 'boolean') {
-        return { ok: false, error: `memory.${key} must be a boolean` }
-      }
-    }
-    if (m.autoMemoryDirectory !== undefined && (typeof m.autoMemoryDirectory !== 'string' || !m.autoMemoryDirectory.trim())) {
-      return { ok: false, error: 'memory.autoMemoryDirectory must be a non-empty string' }
-    }
   }
   // App-level `firstPartyTools` map (per-first-party-server enable/disable
   // chosen at create time — NOT an SDK Options key; snapshotMeta ignores it
@@ -1507,78 +1483,6 @@ export function buildSessionRouter(
     const info = await sm.setPluginSessionSettings(c.req.param('id'), c.req.param('pluginId'), body)
     return c.json({ session: info })
   })
-
-  // Set per-session auto-memory options (enable / directory / auto-dream).
-  // Body keys are optional; a `null` value clears a key back to its
-  // project/SDK default (forwards as null to applyFlagSettings). Persisted
-  // on the session so it survives resume / fork / clear / restart. No
-  // filesystem validation of autoMemoryDirectory: `~/`-prefixed paths can't
-  // be probed meaningfully from the server, the dir is created on demand,
-  // and the SDK silently ignores it when projectSettings pins one.
-  app.post('/sessions/:id/memory', async (c) => {
-    const body = await safeJson<{
-      autoMemoryEnabled?: boolean | null
-      autoMemoryDirectory?: string | null
-      autoDreamEnabled?: boolean | null
-    }>(c.req)
-    const partial: Parameters<SessionManager['setMemorySettings']>[1] = {}
-    for (const key of ['autoMemoryEnabled', 'autoDreamEnabled'] as const) {
-      if (body && Object.prototype.hasOwnProperty.call(body, key)) {
-        const v = body[key]
-        if (v !== null && typeof v !== 'boolean') {
-          return c.json({ error: `${key} must be a boolean or null` }, 400)
-        }
-        partial[key] = v
-      }
-    }
-    if (body && Object.prototype.hasOwnProperty.call(body, 'autoMemoryDirectory')) {
-      const v = body.autoMemoryDirectory
-      if (v !== null && typeof v !== 'string') {
-        return c.json({ error: 'autoMemoryDirectory must be a string or null' }, 400)
-      }
-      if (typeof v === 'string' && /[\0\n\r]/.test(v)) {
-        return c.json({ error: 'autoMemoryDirectory contains invalid characters' }, 400)
-      }
-      partial.autoMemoryDirectory = v
-    }
-    const info = await sm.setMemorySettings(c.req.param('id'), partial)
-    return c.json({ session: info })
-  })
-
-  // Read-only memory audit (session Settings → Memory list). GETs never mirror
-  // settings or mutate state: the store is described as it is on disk.
-  app.get('/sessions/:id/memory', async (c) => {
-    const store = await sm.getMemoryStore(c.req.param('id'))
-    return c.json(store)
-  })
-
-  // One topic file by BARE filename. The route validates the name before it
-  // reaches the handle (the same grammar the core re-checks), so a separator,
-  // absolute path or non-.md suffix is a 400 and an absent file a 404.
-  app.get('/sessions/:id/memory/file', async (c) => {
-    const source = c.req.query('source')
-    const rawName = c.req.query('name')
-    if (typeof source !== 'string' || source.trim() === '' || source.length > 200) {
-      return c.json({ error: 'source is required' }, 400)
-    }
-    if (!rawName) return c.json({ error: 'name is required' }, 400)
-    // Decode ONCE before validating: `%2F` must not slip an encoded separator
-    // past the filename grammar and reach the store. A malformed escape is a
-    // 400 like any other bad name.
-    let name: string
-    try {
-      name = decodeURIComponent(rawName)
-    } catch {
-      return c.json({ error: 'name is not valid percent-encoding' }, 400)
-    }
-    if (!/^[^/\\\0]+\.md$/.test(name)) {
-      return c.json({ error: 'name must be a single .md filename' }, 400)
-    }
-    const file = await sm.readMemoryFile(c.req.param('id'), source, name)
-    if (!file) return c.json({ error: 'memory file not found' }, 404)
-    return c.json(file)
-  })
-
 
   // Session usage — main-conversation per-model totals + auxiliary aggregate
   // (live-session control read).

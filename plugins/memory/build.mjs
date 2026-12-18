@@ -14,6 +14,13 @@ await Promise.all([
     outfile: 'dist/service.mjs',
     platform: 'node',
     target: 'node20',
+    // The bundled `yaml` CJS dependency issues `require('process')` through
+    // esbuild's dynamic-require shim; ESM has no `require`, so provide one via
+    // createRequire at the top of the bundle.
+    banner: {
+      js: `import { createRequire as __cr } from 'node:module';
+const require = __cr(import.meta.url);`,
+    },
   }),
   build({
     ...common,

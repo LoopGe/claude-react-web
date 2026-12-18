@@ -96,12 +96,10 @@ const FAKE_CAPS: ProviderCapabilities = {
   // 'fake' provider is not 'native': claude-equivalent values preserve the
   // pre-capability behavior (every native special-case was false for it).
   supportsHooks: true,
-  supportsMemory: true,
   tasksSurviveRestart: true,
   interleavedSubagentHistory: false,
   hostDrivenAutoCompact: false,
   persistentAttachmentRefs: false,
-  hostAutoMemoryStore: false,
 }
 
 class FakeProvider implements AgentProvider {

@@ -22,6 +22,8 @@ auto-dream consolidation all ship, not phased.
 
 ## Decision
 
+Superseded by [auto-memory as a bundled App Plugin](../architecture/2026-12-18-auto-memory-as-plugin.md): the loop now lives in the bundled `memory` App Plugin; the native core keeps only the neutral `NativeMemoryLoopPort` seam and generic supplement/recall-frame/background-agent mechanisms.
+
 A new host port (`NativeAutoMemoryPort`, `server/providers/native-host-auto-memory.ts`)
 owns all filesystem concerns — directory resolution, the CLI-exact cwd slug,
 candidate enumeration with format-drift tolerance, bounded reads, the dream

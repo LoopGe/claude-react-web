@@ -10,6 +10,7 @@ import type { SessionManager } from '../session-manager.js'
 import { TranscriptImporterRegistry } from '../transcript-importers/registry.js'
 import { memorySourceRegistry } from '../memory-sources/registry.js'
 import { memoryStoreRegistry } from '../memory-stores/registry.js'
+import { memoryProviderRegistry } from '../memory-providers/registry.js'
 import { toolServerRegistry } from '../tool-servers/registry.js'
 import { projectSlug } from '../../shared/project-slug.js'
 
@@ -114,7 +115,16 @@ describe('default bundled plugin install', () => {
       expect(hasMarketplaceTools()).toBe(true)
     })
     const marker = JSON.parse(await readFile(join(stateDir, 'app-plugins', 'default-installed.json'), 'utf8')) as { ids: string[] }
-    expect(marker.ids).toEqual([PLUGIN_ID])
+    expect(marker.ids).toEqual([PLUGIN_ID, 'memory.claude-react-web'])
+  })
+
+  it('installs the bundled memory plugin enabled and registers its provider', async () => {
+    const m = await manager()
+    await vi.waitFor(() => {
+      expect(m.get('memory.claude-react-web')?.enabled).toBe(true)
+      expect(memoryProviderRegistry.active()?.pluginId).toBe('memory.claude-react-web')
+    })
+    expect(memoryProviderRegistry.diagnosticsForPlugin('memory.claude-react-web')).toEqual([])
   })
 
   it('imports a real Claude transcript through the combined plugin', async () => {

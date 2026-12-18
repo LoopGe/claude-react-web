@@ -62,6 +62,7 @@ const log = createLogger('app-plugins')
  *  later release still gets its first pass on an existing install. */
 const DEFAULT_INSTALLED_BUNDLED = [
   { id: 'claude-plugins.claude-react-web', pluginName: 'claude-plugins' },
+  { id: 'memory.claude-react-web', pluginName: 'memory' },
 ] as const
 const DEFAULTS_MARKER = 'default-installed.json'
 /** A marker written before the marker tracked ids covered exactly these. */
@@ -822,8 +823,26 @@ export class AppPluginManager implements AppPluginBroadcaster {
   getSessionSettingsContributions(pluginId: string): readonly PluginSessionSettingsContribution[] | null {
     const record = this.getRecord(pluginId)
     if (!record || !record.enabled) return null
+    if (this.memoryProviderSettingsSuppressed(record)) return null
     const sections = this.resolveContributions(record)?.sessionSettings ?? []
     return sections.length > 0 ? sections : null
+  }
+
+  /** A plugin that contributes a memory provider owns session settings only
+   *  while its provider is the single active (permission-allowed) one. A
+   *  shadowed, revoked or not-yet-active provider's settings are hidden from
+   *  Session Settings (editing them would have no effect). */
+  private memoryProviderSettingsSuppressed(record: AppPluginRecord): boolean {
+    const manifest = record.manifest as PluginManifest | undefined
+    if (manifest?.contributes?.memoryProvider === undefined) return false
+    const active = this.memoryProviders.active()
+    if (!active || active.pluginId !== record.id) return true
+    try {
+      active.assertAllowed()
+    } catch {
+      return true
+    }
+    return false
   }
 
   /** Effective per-session settings for one plugin (schema defaults overlaid
@@ -1594,7 +1613,10 @@ export class AppPluginManager implements AppPluginBroadcaster {
     // holds ENABLED plugins, but the client info must show contributions for
     // disabled/incompatible plugins too (so the UI can preview what enabling
     // would add).
-    const resolved = this.resolveContributions(record) ?? emptyContributions()
+    const resolvedRaw = this.resolveContributions(record) ?? emptyContributions()
+    const resolved = this.memoryProviderSettingsSuppressed(record)
+      ? { ...resolvedRaw, sessionSettings: [] }
+      : resolvedRaw
     // Add the host-side runtime diagnostics collected by the transcript
     // importer registry and the memory-provider registry (shadowed providers).
     // Static manifest diagnostics are already attached by

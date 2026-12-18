@@ -113,12 +113,10 @@ const CAPS: ProviderCapabilities = {
   // 'test' provider is not 'native': preserve the pre-capability behavior
   // (every native special-case was false for it) — claude-equivalent values.
   supportsHooks: true,
-  supportsMemory: true,
   tasksSurviveRestart: true,
   interleavedSubagentHistory: false,
   hostDrivenAutoCompact: false,
   persistentAttachmentRefs: false,
-  hostAutoMemoryStore: false,
 }
 
 class TestHandle implements ProviderSessionHandle {

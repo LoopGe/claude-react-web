@@ -9,7 +9,7 @@ import type { Options, SDKMessage } from '../shared/sdk-shapes/index.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync, chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import * as nodeFs from 'node:fs/promises'
-import { dirname, join, resolve, sep } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
 import { liveSessionOf, liveSessionsOf, liveSessionMaybeOf, transcriptOf, turnOf, usageCompactionOf } from './__test-utils__/session.js'
@@ -232,7 +232,6 @@ import type { Session } from './session-types.js'
 import { FakeTestHandle as ClaudeSessionHandle } from './__test-utils__/fake-test-provider.js'
 import { SessionStore } from './persistence.js'
 import { ContributionRegistry } from './session-contributions/registry.js'
-import { resolveMemoryRoots } from './providers/native-host-auto-memory.js'
 import { AgentDefinitionStore } from './agent-definition-store.js'
 import { __setConfigForTest, config as defaultConfig } from './config.js'
 import { McpConfigStore } from './mcp-config.js'
@@ -551,12 +550,10 @@ describe('SessionManager', () => {
       supportsTaskOutputStream: false,
       supportsSteering: false,
       supportsHooks: false,
-      supportsMemory: false,
       tasksSurviveRestart: false,
       interleavedSubagentHistory: false,
       hostDrivenAutoCompact: false,
       persistentAttachmentRefs: false,
-      hostAutoMemoryStore: false,
     }
 
     function structuredProvider(name: string) {
@@ -899,8 +896,6 @@ describe('SessionManager', () => {
     const native = await sm.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })
     expect(claude.pluginsSupported).toBe(true)
     expect(native.pluginsSupported).toBe(true)
-    expect(claude.memorySupported).toBe(true)
-    expect(native.memorySupported).toBe(true)
     // Hooks is NOT locked on native: its engine runs the session-scoped config.
     expect(native.hooksSupported).toBe(true)
     expect(claude.hooksSupported).toBe(true)
@@ -912,8 +907,6 @@ describe('SessionManager', () => {
     const dormantClaude = sm.list().find((session) => session.id === claude.id)
     expect(dormantNative?.pluginsSupported).toBe(true)
     expect(dormantClaude?.pluginsSupported).toBe(true)
-    expect(dormantNative?.memorySupported).toBe(true)
-    expect(dormantClaude?.memorySupported).toBe(true)
     expect(dormantNative?.hooksSupported).toBe(true)
     expect(dormantClaude?.hooksSupported).toBe(true)
   })
@@ -7886,66 +7879,6 @@ describe('SessionManager', () => {
     expect(sm.get(info.id).title).toBe('My session')
   })
 
-  it('setMemorySettings() forwards only present keys and records them on the session', async () => {
-    const info = await sm.create({})
-    expect(info.memory).toBeUndefined()
-    const updated = await sm.setMemorySettings(info.id, { autoMemoryEnabled: true, autoMemoryDirectory: '~/mem' })
-    expect(mockHandles[0].applyFlagSettings).toHaveBeenCalledWith({
-      autoMemoryEnabled: true,
-      autoMemoryDirectory: '~/mem',
-    })
-    expect(updated.memory).toEqual({ autoMemoryEnabled: true, autoMemoryDirectory: '~/mem' })
-    expect(sm.get(info.id).memory).toEqual({ autoMemoryEnabled: true, autoMemoryDirectory: '~/mem' })
-  })
-
-  it('setMemorySettings() treats an empty partial as a no-op', async () => {
-    const info = await sm.create({})
-    // Create itself fires one applyFlagSettings({ autoCompactEnabled: true })
-    // (ab10bb15: auto-compact is always on) — assert the no-op as "no call
-    // carrying a MEMORY key landed after the capture", not as zero calls:
-    // the spawn stamp is unrelated and must not mask a memory regression.
-    const callsBefore = mockHandles[0].applyFlagSettings.mock.calls.length
-    const updated = await sm.setMemorySettings(info.id, {})
-    const memoryCalls = mockHandles[0].applyFlagSettings.mock.calls
-      .slice(callsBefore)
-      .filter(([flags]) => {
-        const f = flags as Record<string, unknown>
-        return 'autoMemoryEnabled' in f || 'autoMemoryDirectory' in f || 'autoDreamEnabled' in f
-      })
-    expect(memoryCalls).toEqual([])
-    expect(updated.memory).toBeUndefined()
-  })
-
-  it('setMemorySettings() null clears a key; clearing the last key drops the object', async () => {
-    const info = await sm.create({})
-    await sm.setMemorySettings(info.id, { autoMemoryEnabled: true })
-    await sm.setMemorySettings(info.id, { autoMemoryEnabled: null })
-    // null forwards to the SDK so the flag tier clears too.
-    expect(mockHandles[0].applyFlagSettings).toHaveBeenLastCalledWith({ autoMemoryEnabled: null })
-    expect(sm.get(info.id).memory).toBeUndefined()
-  })
-
-  it('setMemorySettings() forwards a trimmed directory and null-normalises whitespace-only', async () => {
-    const info = await sm.create({})
-    await sm.setMemorySettings(info.id, { autoMemoryDirectory: '  ~/mem  ' })
-    // The SDK must see the trimmed value — matching what gets recorded.
-    expect(mockHandles[0].applyFlagSettings).toHaveBeenLastCalledWith({ autoMemoryDirectory: '~/mem' })
-    expect(sm.get(info.id).memory).toEqual({ autoMemoryDirectory: '~/mem' })
-
-    // A whitespace-only directory forwards as null (clear), not a literal " "
-    // dir — the SDK's view and the persisted record must agree.
-    await sm.setMemorySettings(info.id, { autoMemoryDirectory: '   ' })
-    expect(mockHandles[0].applyFlagSettings).toHaveBeenLastCalledWith({ autoMemoryDirectory: null })
-    expect(sm.get(info.id).memory).toBeUndefined()
-  })
-
-  it('setMemorySettings() persists the intent so it survives resume', async () => {
-    const info = await sm.create({})
-    await sm.setMemorySettings(info.id, { autoMemoryEnabled: true, autoDreamEnabled: false })
-    await store.flush()
-    expect(store.get(info.id)?.memory).toEqual({ autoMemoryEnabled: true, autoDreamEnabled: false })
-  })
-
   describe('plugin session settings', () => {
     const sections = [{
       id: 'test.plugin.memory',
@@ -8016,77 +7949,6 @@ describe('SessionManager', () => {
       const forked = await sm.fork(source.id)
       expect(forked.pluginSettings).toEqual({ 'test.plugin': { mode: 'off' } })
     })
-  })
-
-  it('create({ memory }) seeds the session intent and re-applies it at spawn', async () => {
-    // `memory` is an app-level create-body field (not an SDK Options key), so
-    // cast through unknown the same way the route does.
-    const info = await sm.create({ memory: { autoMemoryEnabled: true } } as unknown as Parameters<typeof sm.create>[0])
-    expect(info.memory).toEqual({ autoMemoryEnabled: true })
-    // The provider re-applies the intent post-spawn (spawn-time values are
-    // never null — nulls only arrive via the live route).
-    expect(mockHandles[0].applyFlagSettings).toHaveBeenCalledWith({ autoMemoryEnabled: true })
-    // And the app-level field must NOT leak into the SDK Options.
-    expect(mockHandles[0].options.memory).toBeUndefined()
-  })
-
-  it('fork() carries the auto-memory intent onto the new session', async () => {
-    const source = await sm.create({})
-    await sm.setMemorySettings(source.id, { autoMemoryEnabled: true, autoMemoryDirectory: '~/mem' })
-    await sm.send(source.id, 'hi')
-    mockHandles[0].emit({ type: 'result' })
-    await tick()
-    const forked = await sm.fork(source.id)
-    expect(forked.memory).toEqual({ autoMemoryEnabled: true, autoMemoryDirectory: '~/mem' })
-    expect(mockHandles[1].applyFlagSettings).toHaveBeenCalledWith({
-      autoMemoryEnabled: true,
-      autoMemoryDirectory: '~/mem',
-    })
-  })
-
-  describe('native auto-memory roots wiring (Session.memoryRoots)', () => {
-    // memoryRoots is internal broker state on the live Session, not a wire
-    // field — read the live session map, not the SessionInfo projection.
-    function liveRoots(id: string): Session['runtime']['capabilities']['memoryRoots'] {
-      return liveSessionMaybeOf(sm, id)?.runtime.capabilities.memoryRoots
-    }
-
-    it('native spawn resolves the default roots; claude leaves them undefined', async () => {
-      const native = await sm.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })
-      const claude = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-      expect(liveRoots(native.id)).toEqual(resolveMemoryRoots(TEST_CWD, store.getDir()))
-      expect(liveRoots(claude.id)).toBeUndefined()
-    })
-
-    it('native spawn honors a create-body autoMemoryDirectory override', async () => {
-      const override = join(dir, 'custom-mem')
-      const native = await sm.create({
-        provider: 'native', cwd: TEST_CWD, model: 'test-model',
-        memory: { autoMemoryDirectory: override },
-      } as unknown as Parameters<typeof sm.create>[0])
-      expect(liveRoots(native.id)?.own).toBe(override)
-    })
-
-    it('native spawn fails closed on an invalid override (no exemption roots)', async () => {
-      // A `..` override is rejected by resolveMemoryRoots, so the spawn must
-      // not crash and must leave memoryRoots undefined (every memory tool call
-      // then prompts).
-      // A raw `..` segment (not path.join, which normalizes it away) is the
-      // lexical shape resolveMemoryRoots refuses.
-      const badOverride = `${store.getDir()}${sep}a${sep}..${sep}b`
-      const native = await sm.create({
-        provider: 'native', cwd: TEST_CWD, model: 'test-model',
-        memory: { autoMemoryDirectory: badOverride },
-      } as unknown as Parameters<typeof sm.create>[0])
-      expect(liveRoots(native.id)).toBeUndefined()
-    })
-
-    it('claude setMemorySettings leaves memoryRoots undefined (no behavior change)', async () => {
-      const info = await sm.create({})
-      await sm.setMemorySettings(info.id, { autoMemoryEnabled: true, autoMemoryDirectory: '~/mem' })
-      expect(liveRoots(info.id)).toBeUndefined()
-    })
-
   })
 
   it('applyHooks() forwards, records, and persists structured hooks', async () => {

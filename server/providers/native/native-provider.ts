@@ -235,12 +235,10 @@ export class NativeProvider implements AgentProvider {
     // the rejected note) — and the events without a native trigger are called
     // out in the Hooks panel instead of locking the surface.
     supportsHooks: true,
-    supportsMemory: true,
     tasksSurviveRestart: false,
     interleavedSubagentHistory: true,
     hostDrivenAutoCompact: true,
     persistentAttachmentRefs: true,
-    hostAutoMemoryStore: true,
   }
 
   readonly subagentTranscripts = {
@@ -475,7 +473,6 @@ export class NativeProvider implements AgentProvider {
         thinking: opts.thinking,
         effortLevel: opts.effortLevel,
         fastMode: opts.fastMode,
-        memory: opts.memory,
         profile,
         modelContext: this.modelContext,
         autoCompactWindow,

@@ -4,22 +4,6 @@
 // `common` instead of being copied into both.
 
 export const en = {
-  'memory.fileAria': 'Memory file: {name}',
-  'memory.own': 'This app',
-  'memory.truncated':
-    'Preview truncated at 64 KB ({total} total) — open the file directly to read the rest.',
-  'memory.empty': '(empty file)',
-  'memory.loading': 'Loading memory files…',
-  'memory.noLiveSession': 'No live session — resume this session to inspect its memory store.',
-  'memory.noStore': 'This provider has no app-managed memory store.',
-  'memory.filesTitle': 'Files in this memory store',
-  'memory.offNote': 'Memory is off — existing files are still listed.',
-  'memory.indexTruncated': 'truncated',
-  'memory.noIndex': 'No {name} index yet.',
-  'memory.noTopics': 'No topic files yet.',
-  // Suffix only: the count is rendered on its own so 中文 keeps 3 行 的语序.
-  'memory.linesSuffix.one': 'line',
-  'memory.linesSuffix.other': 'lines',
 
   // ── Drawer shell ──
   'panel.title': 'Session settings',
@@ -47,25 +31,6 @@ export const en = {
     'API-side budget the model paces itself against. Applies on the next spawn (auto-recovery resume / fork / clear) — the running session is not affected.',
   'panel.live.nonePlaceholder': '(none)',
 
-  // ── General tab: memory ──
-  'panel.memory.title': 'Memory',
-  'panel.memory.descResume': 'Resume the session to change memory settings.',
-  'panel.memory.desc': 'Auto-memory directory and background consolidation for this session.',
-  'panel.memory.autoTitle': 'Auto-memory',
-  'panel.memory.autoHint':
-    "Lets the assistant read from and write to this project's auto-memory directory; recalled memories appear in the transcript.",
-  'panel.memory.notSetDefault': 'Not set (enabled by default).',
-  'panel.memory.isEnabled': 'Enabled.',
-  'panel.memory.isDisabled': 'Disabled.',
-  'panel.memory.resetDefault': 'Reset (use default)',
-  'panel.memory.dirTitle': 'Memory directory',
-  'panel.memory.dirHintPrefix': 'Overrides the default memory directory (supports',
-  'panel.memory.dirHintSuffix':
-    '). Ignored when pinned in project settings. Clearing the field restores the default.',
-  'panel.memory.dirPlaceholder': '<projects dir>/<this project>/memory/ (default)',
-  'panel.memory.dreamTitle': 'Background memory consolidation',
-  'panel.memory.dreamHint':
-    'Auto-dream: consolidates accumulated memories in the background so recall stays relevant.',
 
   // ── General tab: plugin-declared session settings ──
   'panel.pluginSettings.descResume': 'Resume the session to change these settings.',

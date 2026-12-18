@@ -61,7 +61,6 @@ export const SESSION_INFO_SOURCE: Record<keyof SessionInfo, SessionInfoSource> =
   permissionMode: 'base',
   title: 'base',
   fastMode: 'base',
-  memory: 'base',
   pluginSettings: 'base',
   effortLevel: 'base',
   thinking: 'base',
@@ -70,7 +69,6 @@ export const SESSION_INFO_SOURCE: Record<keyof SessionInfo, SessionInfoSource> =
   taskOutputStreamSupported: 'base',
   pluginsSupported: 'base',
   hooksSupported: 'base',
-  memorySupported: 'base',
   pluginSkillsSupported: 'base',
   terminalSupported: 'base',
   terminalRunning: 'base',
@@ -206,7 +204,6 @@ function baseSessionInfo(
     permissionMode: meta.permissionMode,
     title: meta.title,
     fastMode: meta.fastMode,
-    memory: meta.memory,
     pluginSettings: meta.pluginSettings,
     effortLevel: meta.effortLevel,
     thinking: meta.thinking,
@@ -217,7 +214,6 @@ function baseSessionInfo(
     // reads to show-but-disable surfaces the provider cannot honor.
     pluginsSupported: caps.supportsPlugins,
     hooksSupported: caps.supportsHooks,
-    memorySupported: caps.supportsMemory,
     // Plugin-skill discovery is distinct from plugin agent extensions
     // (pluginsSupported): native consumes enabledPlugins to narrow its
     // plugin-skill catalog.
