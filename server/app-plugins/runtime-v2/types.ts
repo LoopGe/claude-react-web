@@ -22,6 +22,7 @@ import type { StatGridPayload } from '../../../shared/app-plugins/widget.js'
 import type { SessionGitApi, GitCallOptions } from '../../../shared/git-api.js'
 import type { PluginTranscriptImporterHandler } from '../../../shared/transcript-importers.js'
 import type { PluginMemorySourceHandler } from '../../../shared/memory-sources.js'
+import type { PluginMemoryProviderHandler } from '../../../shared/app-plugins/memory-provider.js'
 import type { PluginContributionSource } from '../../../shared/session-contributions/types.js'
 import type { PluginDialogsService } from '../../../shared/app-plugins/plugin-approval.js'
 import type {
@@ -199,6 +200,13 @@ export interface PluginCtx extends PluginEffectHost {
    *  the plugin deactivates. */
   memoryStores: {
     register(localId: string, handler: { resolve(cwd: string): string | null }): { dispose(): void }
+  }
+  /** Register the memory provider declared in `contributes.memoryProvider`
+   *  (needs `memory.provider`). At most one provider per plugin; the host
+   *  activates ONE registered provider by priority and calls its callbacks for
+   *  live sessions. The lease is released on deactivate. */
+  memoryProvider: {
+    register(localId: string, handler: PluginMemoryProviderHandler): { dispose(): void }
   }
   /** Register session-contribution sources declared in
    *  `contributes.contributionSources` (needs `agent.contributions`). Source

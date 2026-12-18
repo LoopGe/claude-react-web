@@ -39,6 +39,7 @@ function connectorPlugin(overrides: Partial<AppPluginClientInfo> = {}): AppPlugi
       transcriptImporters: [],
       memorySources: [],
       memoryStores: [],
+      sessionSettings: [],
       settingsPages: [],
       toolServers: [],
       contributionSources: [],

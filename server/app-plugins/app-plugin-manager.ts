@@ -33,6 +33,7 @@ import { pluginDirInClone } from './marketplace-parser.js'
 import { InProcessRuntimePool } from './runtime-v2/pool.js'
 import { PluginRuntimeError } from './runtime-v2/types.js'
 import { ConfigurationStore } from './configuration-store.js'
+import { memoryProviderRegistry, type MemoryProviderRegistry } from '../memory-providers/registry.js'
 import { diffPermissions, normalisePermissions, type NormalisedPermission, type PermissionSpec } from '../../shared/app-plugins/permissions.js'
 import { canTransition, EPHEMERAL_RUNTIME_STATES, type AppPluginClientInfo, type AppPluginRecord, type PluginRuntimeState, type PluginSourceMode, type PluginSourceBase } from '../../shared/app-plugins/runtime-state.js'
 import type { DesiredPlugin, DesiredSource } from '../../shared/app-plugins/desired.js'
@@ -98,6 +99,9 @@ export interface AppPluginManagerOptions {
   managedMcpRegistry?: ManagedMcpRegistry
   /** Host connector-account registry fed by connector plugins' registrations. */
   connectorAccounts?: ConnectorAccountRegistry
+  /** Memory-provider registry backing `ctx.memoryProvider` and the shadowed
+   *  diagnostics. Defaults to the process-wide instance when omitted. */
+  memoryProviders?: MemoryProviderRegistry
   /** Non-interactive vendor CLI command timeout (default 30 s). */
   cliCommandTimeoutMs?: number
   /** Pinned upstream skill download configuration. */
@@ -156,6 +160,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
   private readonly operationLockWaitMs: number
   readonly disabled: boolean
   private readonly sm: SessionManager
+  private readonly memoryProviders: MemoryProviderRegistry
   private readonly marketplaceStore?: AppPluginMarketplaceStore
   private readonly pluginStore: PluginStore
   private readonly contributions = new ContributionRegistry()
@@ -183,6 +188,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     this.disabled = !!opts.disabled
     this.operationLockWaitMs = opts.operationLockWaitMs ?? 30_000
     this.sm = opts.sm
+    this.memoryProviders = opts.memoryProviders ?? memoryProviderRegistry
     this.marketplaceStore = opts.marketplaceStore
     this.pluginStore = new PluginStore(this.stateDir)
     this.pmV2 = new InProcessRuntimePool({
@@ -190,6 +196,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
       host: this.store.host,
       sm: opts.sm,
       sessionContributions: opts.sessionContributions,
+      memoryProviders: this.memoryProviders,
       managedMcpRegistry: opts.managedMcpRegistry,
       connectorAccounts: opts.connectorAccounts,
       sessionBadges: this.sessionBadges,
@@ -1559,10 +1566,14 @@ export class AppPluginManager implements AppPluginBroadcaster {
     // would add).
     const resolved = this.resolveContributions(record) ?? emptyContributions()
     // Add the host-side runtime diagnostics collected by the transcript
-    // importer registry. Static manifest diagnostics are already attached by
-    // resolvePluginContributions; this is the "root unavailable / scan failed"
-    // half shown on the same plugin card.
-    const runtimeDiagnostics = this.transcriptDiagnostics(record.id)
+    // importer registry and the memory-provider registry (shadowed providers).
+    // Static manifest diagnostics are already attached by
+    // resolvePluginContributions; this is the runtime half shown on the same
+    // plugin card.
+    const runtimeDiagnostics = [
+      ...this.transcriptDiagnostics(record.id),
+      ...this.memoryProviders.diagnosticsForPlugin(record.id),
+    ]
     const contributions = runtimeDiagnostics.length > 0
       ? { ...resolved, diagnostics: [...resolved.diagnostics, ...runtimeDiagnostics] }
       : resolved
@@ -1649,6 +1660,7 @@ function emptyContributions(): ResolvedPluginContributions {
     transcriptImporters: [],
     memorySources: [],
     memoryStores: [],
+    sessionSettings: [],
     settingsPages: [],
     toolServers: [],
     contributionSources: [],

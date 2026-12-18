@@ -38,6 +38,7 @@ function baseCtx(
     transcripts: { register: deny },
     memory: { register: deny },
     memoryStores: { register: deny },
+    memoryProvider: { register: deny },
     contributions: {
       register: deny,
       getSessionSelection: () => undefined,

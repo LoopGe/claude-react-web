@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { AppPluginStore } from './app-plugin-store.js'
 import { AppPluginManager } from './app-plugin-manager.js'
+import { MemoryProviderRegistry } from '../memory-providers/registry.js'
 import type { AppPluginRecord } from '../../shared/app-plugins/runtime-state.js'
 import type { SessionManager } from '../session-manager.js'
 
@@ -139,6 +140,38 @@ describe('AppPluginManager — static state machine (B1)', () => {
 
     expect(diagManager.get('com.example.diag')!.contributions.diagnostics)
       .toContain("root 'claude.projects' is unavailable")
+  })
+
+  it('appends memory-provider shadow diagnostics to the plugin card', async () => {
+    const registry = new MemoryProviderRegistry()
+    const handler = { resolve: async () => null, section: async () => null, recall: async () => null, turnEnd: () => {} }
+    registry.register({
+      pluginId: 'com.example.winner',
+      providerId: 'com.example.winner.auto-memory',
+      priority: 100,
+      handler,
+      assertAllowed: () => {},
+    })
+    registry.register({
+      pluginId: 'com.example.shadowed',
+      providerId: 'com.example.shadowed.auto-memory',
+      priority: 1000,
+      handler,
+      assertAllowed: () => {},
+    })
+    const shadowManager = new AppPluginManager({
+      store,
+      stateDir,
+      hostVersion: '0.6.0',
+      hostNodeMajor: 20,
+      sm: smStub,
+      memoryProviders: registry,
+    })
+    const dir = buildPluginDir(stateDir, 'com.example.shadowed')
+    await shadowManager.install({ type: 'local', path: dir })
+
+    expect(shadowManager.get('com.example.shadowed')!.contributions.diagnostics.join())
+      .toContain("shadowed by 'com.example.winner.auto-memory'")
   })
 
   it('install with an invalid manifest is rejected', async () => {

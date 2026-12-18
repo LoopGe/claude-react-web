@@ -37,6 +37,7 @@ function contributions(actionLocation: 'chat.header' | 'chat.composer' | 'sideba
     settingsPages: [],
     contributionSources: [],
     memoryStores: [],
+    sessionSettings: [],
     toolServers: [],
     diagnostics: [],
   }
