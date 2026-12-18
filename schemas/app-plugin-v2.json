@@ -78,6 +78,7 @@
         "sessions.transcript.read",
         "sessions.transcript.import",
         "memory.files.read",
+        "memory.provider",
         "agent.contributions",
         "messages.selectedText",
         "git.read",
@@ -236,7 +237,7 @@
       "required": ["id", "title"],
       "properties": {
         "id": { "$ref": "#/$defs/idLocal" },
-        "title": { "type": "string" },
+        "title": { "$ref": "#/$defs/localizedText" },
         "icon": { "type": "string" },
         "location": { "enum": ["chat.overlay", "session.side"] },
         "when": { "type": "string" },

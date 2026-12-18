@@ -243,8 +243,9 @@ export interface PluginMemorySourceContribution {
 }
 
 /** A plugin-provided READ-ONLY memory store root. The plugin resolves the
- *  directory for a session cwd; the host owns the audit/read surface and never
- *  grants a write exemption inside it. */
+ *  directory for a session cwd; the memory provider's audit surface lists it
+ *  (or the host's fallback audit) and the host never grants a write exemption
+ *  inside it. */
 export interface PluginMemoryStoreContribution {
   /** Local id, e.g. `claude` → registered as `<pluginId>.claude`. */
   id: string

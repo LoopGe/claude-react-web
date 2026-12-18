@@ -8066,12 +8066,9 @@ var handler = {
       override,
       externalStores.map((store) => store.dir)
     );
-    if (!memorySettingEnabled(input.settings)) {
-      rootsCache.delete(input.sessionId);
-      return null;
-    }
     const readRoots = input.sessionLogsDir ? [input.sessionLogsDir] : [];
     cacheRoots(input.sessionId, { ownDir, externalStores, readRoots });
+    if (!memorySettingEnabled(input.settings)) return null;
     return { ownDir, readRoots };
   },
   async section(input) {

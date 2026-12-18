@@ -2,8 +2,7 @@
 // (native/ports.ts). This module lives OUTSIDE native/ on purpose: it is the
 // only place that wraps the host service modules (config, anthropic-api,
 // mcp-config, attachment stores, skills, history-reader, subagent-transcripts,
-// the CLAUDE.md memory reader, the auto-memory store) into the neutral port
-// interfaces.
+// the CLAUDE.md memory reader) into the neutral port interfaces.
 // default-providers.ts constructs the ports and injects them via
 // NativeProvider opts; tests use makeNativePorts().
 

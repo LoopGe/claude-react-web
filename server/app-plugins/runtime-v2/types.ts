@@ -196,8 +196,8 @@ export interface PluginCtx extends PluginEffectHost {
   }
   /** Register a read-only memory store declared in `contributes.memoryStores`
    *  (needs `memory.files.read`). `resolve(cwd)` returns an absolute directory
-   *  or null; the host owns the audit/read surface. The lease is released when
-   *  the plugin deactivates. */
+   *  or null; the host passes it to the active memory provider and keeps only
+   *  a read-only exemption. The lease is released when the plugin deactivates. */
   memoryStores: {
     register(localId: string, handler: { resolve(cwd: string): string | null }): { dispose(): void }
   }

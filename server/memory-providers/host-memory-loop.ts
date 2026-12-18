@@ -8,7 +8,7 @@
 // launch + root validation, and the live root view the permission broker
 // exempts. The provider plugin owns all memory policy and storage.
 
-import { lstat, realpath } from 'node:fs/promises'
+import { lstat, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { callAnthropicMessages, type AuxLlmTarget } from '../anthropic-api.js'
 import { createLogger } from '../log.js'
@@ -220,7 +220,7 @@ export class MemoryLoopHost {
     ): Promise<PluginMemoryProviderRootsView | null> => {
       const cwdNow = cwd()
       if (!cwdNow) return null
-      const externalStores = deps.stores.resolve(cwdNow) as MemoryExternalStore[]
+      const registeredStores = deps.stores.resolve(cwdNow) as MemoryExternalStore[]
       const sessionLogsDir = nativeSessionsDir(deps.stateDir)
       const handler: PluginMemoryProviderHandler = entry.handler
       const raw = await runWithDeadline(undefined, MEMORY_RESOLVE_TIMEOUT_MS, () =>
@@ -228,7 +228,7 @@ export class MemoryLoopHost {
           sessionId,
           cwd: cwdNow,
           settings,
-          externalStores,
+          externalStores: registeredStores,
           sessionLogsDir,
         }),
       )
@@ -239,9 +239,19 @@ export class MemoryLoopHost {
         throw new Error('memory provider resolve() must return an absolute ownDir')
       }
       const ownDir = resolve(ownDirRaw)
-      for (const store of externalStores) {
+      for (const store of registeredStores) {
         if (await pathContainedIn(ownDir, store.dir)) {
           throw new Error('memory provider ownDir must not be inside a read-only memory store')
+        }
+      }
+      // Only existing directories surface as external read-only stores (the
+      // pre-plugin host port stat-filtered them the same way).
+      const externalStores: MemoryExternalStore[] = []
+      for (const store of registeredStores) {
+        try {
+          if ((await stat(store.dir)).isDirectory()) externalStores.push(store)
+        } catch (err) {
+          if (!isAbsent(err)) throw err
         }
       }
       const readRootsRaw = (raw as { readRoots?: unknown }).readRoots
