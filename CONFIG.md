@@ -68,7 +68,7 @@ Web import treats this mapping as route configuration. A source mapping replaces
 
 |         |                                                    |
 | ------- | -------------------------------------------------- |
-| Type    | `Record<string, {thinking?, effort?, fastMode?}>`   |
+| Type    | `Record<string, {thinking?, reasoningEfforts?, defaultEffort?, fastMode?}>` |
 | Default | unset (shipped catalog, then the fail-soft default) |
 
 Optional per-route capability declarations on each entry of `profiles[]`. Keys must exactly match the full model id sent by that profile — a gateway prefix makes it a **different route** (`ppio/pa/claude-opus-4-8` is not `claude-opus-4-8`), because only the operator knows what that endpoint actually serves. Declarations never leak into another profile.
@@ -81,7 +81,11 @@ Optional per-route capability declarations on each entry of `profiles[]`. Keys m
     "baseUrl": "https://gateway.example",
     "modelList": ["tongyi/qwen4-max"],
     "modelCapabilities": {
-      "tongyi/qwen4-max": { "thinking": true, "effort": ["low", "medium", "high"] }
+      "tongyi/qwen4-max": {
+        "thinking": true,
+        "reasoningEfforts": { "off": null, "low": "low", "high": "high", "max": "ultra" },
+        "defaultEffort": "high"
+      }
     }
   }]
 }
@@ -91,11 +95,11 @@ Resolution for one route is, in order:
 
 1. the profile declaration above (field by field — a declaration that only sets `thinking` inherits the rest from step 2);
 2. the shipped catalog (`shared/model-capability.ts`): a static, exact-id table of the Claude routes this app ships and documents, so the default `modelList` keeps its thinking/effort/fast-mode chips without any config;
-3. the route default: `thinking: false`, `effort: []`, `fastMode: false`.
+3. the route default: `thinking: false`, no reasoning levels, `fastMode: false`.
 
 The fail-soft default is deliberate: an undeclared route on a gateway is far more likely to reject an unexpected `thinking` field (400, which kills the turn) than to ignore it, while a hidden chip is a one-line config fix. Declaring `"thinking": true` is what makes a non-Claude reasoning route reachable.
 
-Fields: `thinking` (boolean — `true` accepts a thinking config, `false` is an explicit opt-out), `effort` (subset of `low | medium | high | xhigh | max`; a pinned level outside the list is omitted at request-build time rather than sent as a 400), `fastMode` (boolean; Anthropic-specific). An empty `{}` is a valid "supports nothing" declaration.
+Fields: `thinking` (boolean — `true` accepts a thinking config, `false` is an explicit opt-out), `reasoningEfforts` (DSH shape: `false` declares no reasoning levels, or an object whose keys are opaque level ids (`off`, `minimal`, `low`, `high`, `max`, `turbo`, …) in display order, and whose values are the API value sent for that level — Anthropic `output_config.effort`, OpenAI-compatible `reasoning_effort`. A `null` or blank value means "send no effort field" for that level (e.g. `off: null` or `off: "none"` depending on the endpoint). Omitted inherits the shipped catalog), `defaultEffort` (one of the offered level ids; materialized when a session has not picked one), `fastMode` (boolean; Anthropic-specific). An empty `{}` is a valid "supports nothing" declaration. The legacy `effort: ["low", ...]` array is still accepted and normalized to an identity `reasoningEfforts` map in array order (`[]` → `false`) on load and save; it is never written back.
 
 Coercion is load-time and never blocks startup: a malformed entry (non-object, unknown field such as a misspelled `thinkingg`, wrong type, invalid effort level) is dropped with a warning and the rest of the mapping survives — the same discipline as `modelContextWindows`. Extra model ids that are not in `modelList` are legal (declare before you add).
 
@@ -107,7 +111,7 @@ Settings → Providers edits this map through the profile routes, so the file co
 
 - **Read.** `GET /profiles` projects `modelCapabilities` on each profile (a copy, not the live object). The key is absent when nothing is declared — the wire never synthesizes `{}`. The editor derives per-field display values from it at render time (`declared` / `catalog` / `default`), so an inherited field shows what it inherits (`Inherit (on)`), not a blank.
 - **Write is whole-map.** `PUT /profiles/:id` replaces the entire mapping; there is no per-key patch. `"modelCapabilities": null` deletes it ("Restore defaults"). Fields the user leaves on `Inherit` are omitted from the payload, and deleting a model from `modelList` deletes its declaration with it (renaming migrates it, and a collision keeps the new id with a notice).
-- **Semantic errors are refused, not dropped.** A payload that fails validation returns `400 {error, issues: [{model, field?, reason, detail?}]}` with `reason` one of `not-an-object`, `empty-model-id`, `unknown-field`, `thinking-not-boolean`, `fastMode-not-boolean`, `effort-not-array`, `invalid-effort`. Nothing is written: the profile write throws before the atomic write, so a refused save leaves the file byte-identical. (Load-time coercion stays warn-and-drop — a hand-edited file must still boot.) The rules live once, in `shared/model-capability.ts` (`declarationIssues`), so the editor can mark the offending field from its draft without waiting for the round trip; the `PUT` refusal is still what decides whether anything was stored, and the mark disappears as soon as the offending control is corrected.
+- **Semantic errors are refused, not dropped.** A payload that fails validation returns `400 {error, issues: [{model, field?, reason, detail?}]}` with `reason` one of `not-an-object`, `empty-model-id`, `unknown-field`, `thinking-not-boolean`, `fastMode-not-boolean`, `effort-not-array`, `invalid-effort`, `effort-conflict`, `reasoning-efforts-not-object`, `reasoning-efforts-empty`, `invalid-reasoning-level`, `invalid-reasoning-wire`, `default-effort-invalid`, `default-effort-not-offered`. Nothing is written: the profile write throws before the atomic write, so a refused save leaves the file byte-identical. (Load-time coercion stays warn-and-drop — a hand-edited file must still boot.) The rules live once, in `shared/model-capability.ts` (`declarationIssues`), so the editor can mark the offending field from its draft without waiting for the round trip; the `PUT` refusal is still what decides whether anything was stored, and the mark disappears as soon as the offending control is corrected.
 - **Success receipt separates "saved" from "in effect".** `PUT` answers `{ok, profile?, apply: {changed, pending}}`. `changed` is true when either the stored declaration map or the context-window map actually differs; `pending` lists the sessions that would still resolve the *old* model settings — capabilities are compared per session between `resolveModelCapabilities(spawnProfile, model)` and the new profile on the same model, and a context-window override is compared for the route the session actually sends. A session that never uses the edited route is not "behind", a declaration that repeats the catalog's own values is not a change, and an absent-vs-absent window is not one either. Managing to save is not the same as having applied: a session takes capability and context-window snapshots at spawn and keeps them, because its chips, its wire request and its context bar must agree. `POST /profiles/:id/restart-sessions` with `{sessionIds}` answers `{ok, restarted, busy, skipped, pending}`: a session mid-turn goes to `busy` (the restart returns without respawning it, so it is not counted as applied), an unknown or unloaded id goes to `skipped`, and `pending` is recomputed afterwards — a busy session is still in it, so the same action can be retried after the turn instead of quietly claiming success.
 - **Template copies are filtered.** Creating a profile from another profile or from the stock template copies declarations and context-window overrides only for models that survived into the new `modelList`; an entry for a route the new profile does not serve is not carried over.
 - **Orphans survive.** Keys outside `modelList` are legal and preserved across load and save ("declare before you add"). The editor lists them separately with *Add to model list* / *Remove*, keeps the block visible even when the profile serves no models, and prints a refusal reason under the row (an orphan has no editor controls to mark).

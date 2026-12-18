@@ -21,14 +21,23 @@ import { useT, type TFunction } from '../i18n/useT'
 import { IconPencil } from './icons/ToolIcons'
 import { CLEAN, capApplyLine, capApplyPending, type CapApplyState } from './model-capabilities-apply'
 import {
-  EFFORT_LEVEL_VALUES,
+  CANONICAL_EFFORT_IDS,
+  declarationIssues,
+  isValidEffortId,
+  normalizeModelCapabilityDeclaration,
+  normalizeReasoningWireValue,
+  reasoningEffortName,
   resolveModelCapabilities,
+  sameCapabilities,
   type CapabilityIssue,
-  type EffortLevel,
   type ModelCapabilityDeclaration,
+  type ModelReasoning,
+  type ReasoningEffortId,
+  type ReasoningEffortOption,
+  type ReasoningWireValue,
 } from '../../shared/model-capability'
 
-type Field = 'thinking' | 'effort' | 'fastMode'
+type Field = 'thinking' | 'reasoningEfforts' | 'defaultEffort' | 'fastMode'
 type ResolvedCapabilities = ReturnType<typeof resolveModelCapabilities>
 
 /** What one exact model id resolves to, where that answer came from, and the
@@ -49,44 +58,68 @@ function capabilityView(
   const caps = resolveModelCapabilities({ modelCapabilities: declarations }, model)
   const inherit = resolveModelCapabilities(undefined, model)
   const declaration = declarations[model]
-  const redundant = !!declaration && inherit.source === 'catalog' &&
-    (declaration.thinking === undefined || declaration.thinking === inherit.thinking) &&
-    (declaration.fastMode === undefined || declaration.fastMode === inherit.fastMode) &&
-    (declaration.effort === undefined ||
-      JSON.stringify(declaration.effort) === JSON.stringify(inherit.effort))
+  const redundant = !!declaration && inherit.source === 'catalog' && sameCapabilities(caps, inherit)
   return { caps, inherit, declaration, redundant }
 }
 
 /** Copy-on-write patch of one declaration field. An `undefined` value removes
  *  the field, and a declaration with no fields left removes the model key —
  *  that is exactly how the wire expresses "inherit everything". */
-function patchDeclaration(
+function writeDeclaration(
   declarations: Readonly<Record<string, ModelCapabilityDeclaration>>,
   model: string,
-  field: Field,
-  value: boolean | readonly EffortLevel[] | undefined,
+  current: ModelCapabilityDeclaration | undefined,
 ): Record<string, ModelCapabilityDeclaration> {
-  const current: { thinking?: boolean; effort?: readonly EffortLevel[]; fastMode?: boolean } = {
-    ...(declarations[model] ?? {}),
-  }
-  if (value === undefined) delete current[field]
-  else if (field === 'effort') current.effort = value as readonly EffortLevel[]
-  else current[field] = value as boolean
   const next = { ...declarations }
-  if (Object.keys(current).length === 0) delete next[model]
+  if (!current || Object.keys(current).length === 0) delete next[model]
   else next[model] = current
   return next
 }
 
-/** Keep the level chips in the API's ladder order regardless of click order. */
-function toggleLevel(selected: readonly EffortLevel[], level: EffortLevel): readonly EffortLevel[] {
-  if (selected.includes(level)) return selected.filter((l) => l !== level)
-  return EFFORT_LEVEL_VALUES.filter((l) => l === level || selected.includes(l))
+function patchDeclaration(
+  declarations: Readonly<Record<string, ModelCapabilityDeclaration>>,
+  model: string,
+  field: 'thinking' | 'fastMode',
+  value: boolean | undefined,
+): Record<string, ModelCapabilityDeclaration> {
+  const next: ModelCapabilityDeclaration = { ...(declarations[model] ?? {}) }
+  if (value === undefined) delete next[field]
+  else next[field] = value
+  return writeDeclaration(declarations, model, next)
 }
 
-function levelsLabel(effort: readonly EffortLevel[], t: TFunction<'settings'>): string {
-  if (effort.length === 0) return t('profiles.caps.levelsNone')
-  return t.plural('profiles.caps.levels', effort.length)
+/** Declared level entries in declaration order (blank wire = send no effort
+ *  field). Reads the canonical declaration so legacy arrays and blank wires
+ *  have exactly one meaning here and on the server. */
+function declaredEntries(declaration: ModelCapabilityDeclaration | undefined): Array<[ReasoningEffortId, string]> {
+  const normalized = normalizeModelCapabilityDeclaration(declaration)
+  const declared = normalized.reasoningEfforts
+  if (declared === false || declared === undefined) return []
+  return Object.entries(declared).map(([level, wire]) => [level, wire === null ? '' : wire])
+}
+
+function entriesToMap(
+  entries: readonly (readonly [ReasoningEffortId, string])[],
+): Readonly<Record<ReasoningEffortId, ReasoningWireValue>> {
+  const map: Record<ReasoningEffortId, ReasoningWireValue> = {}
+  for (const [level, wire] of entries) map[level] = normalizeReasoningWireValue(wire) ?? null
+  return map
+}
+
+function levelsLabel(
+  efforts: readonly (ReasoningEffortOption | { id: ReasoningEffortId; name?: string })[],
+  t: TFunction<'settings'>,
+): string {
+  if (efforts.length === 0) return t('profiles.caps.levelsNone')
+  return efforts.map((e) => e.name ?? reasoningEffortName(e.id)).join(' / ')
+}
+
+/** Row/preview summary: offered display names plus the default when one is
+ *  resolved, so a default override is visible without opening the editor. */
+function reasoningSummary(reasoning: ModelReasoning, t: TFunction<'settings'>): string {
+  const levels = levelsLabel(reasoning.efforts, t)
+  if (reasoning.defaultEffort === undefined) return levels
+  return `${levels} · ${t('profiles.caps.defaultSummary', { level: reasoningEffortName(reasoning.defaultEffort) })}`
 }
 
 function issueText(issue: CapabilityIssue, t: TFunction<'settings'>): string {
@@ -105,6 +138,20 @@ function issueText(issue: CapabilityIssue, t: TFunction<'settings'>): string {
       return t('profiles.caps.issue.effortNotArray')
     case 'invalid-effort':
       return t('profiles.caps.issue.invalidEffort', { level: issue.detail ?? '' })
+    case 'effort-conflict':
+      return t('profiles.caps.issue.effortConflict')
+    case 'reasoning-efforts-not-object':
+      return t('profiles.caps.issue.reasoningNotObject')
+    case 'reasoning-efforts-empty':
+      return t('profiles.caps.issue.reasoningEmpty')
+    case 'invalid-reasoning-level':
+      return t('profiles.caps.issue.invalidReasoningLevel', { level: issue.detail ?? '' })
+    case 'invalid-reasoning-wire':
+      return t('profiles.caps.issue.invalidReasoningValue', { level: issue.detail ?? '' })
+    case 'default-effort-invalid':
+      return t('profiles.caps.issue.defaultInvalid')
+    case 'default-effort-not-offered':
+      return t('profiles.caps.issue.defaultNotOffered', { level: issue.detail ?? '' })
     default:
       return issue.reason
   }
@@ -155,7 +202,7 @@ export function ModelCapabilityRowHeader({
         </span>
         <span className="settings-model-cap">
           <span className="settings-model-cap-key">{t('profiles.caps.effort')}</span>
-          <span className="settings-model-cap-value">{levelsLabel(view.caps.effort, t)}</span>
+          <span className="settings-model-cap-value">{reasoningSummary(view.caps.reasoning, t)}</span>
         </span>
         <span className="settings-model-cap">
           <span className="settings-model-cap-key">{t('profiles.caps.fast')}</span>
@@ -234,54 +281,296 @@ function TriState({ label, value, inheritedValue, onChange, disabled, invalid }:
   )
 }
 
-function EffortEditor({ value, inheritedLevels, onChange, disabled, invalid }: {
-  value: readonly EffortLevel[] | undefined
-  inheritedLevels: readonly EffortLevel[]
-  onChange: (next: readonly EffortLevel[] | undefined) => void
+const INITIAL_REASONING_LEVELS: readonly ReasoningEffortId[] = ['low', 'medium', 'high']
+
+/** Free-form level-id input. Types locally and commits on blur/Enter when the
+ *  id is valid and not already used by another row, so crossing an existing id
+ *  while typing never rewrites the declaration or gets trapped. */
+function LevelIdInput({
+  level,
+  index,
+  used,
+  disabled,
+  onCommit,
+}: {
+  level: ReasoningEffortId
+  index: number
+  used: ReadonlySet<ReasoningEffortId>
   disabled: boolean
-  invalid: boolean
+  onCommit: (next: ReasoningEffortId) => void
 }) {
   const t = useT('settings')
-  const selected = value ?? []
+  const [text, setText] = useState(level)
+  const [error, setError] = useState<string | null>(null)
+
+  const validate = (next: string): string | null => {
+    if (!isValidEffortId(next)) return t('profiles.caps.invalidLevelId', { level: next })
+    if (used.has(next)) return t('profiles.caps.duplicateLevel', { level: next })
+    return null
+  }
+
+  const commit = (): void => {
+    if (text === level) {
+      setError(null)
+      return
+    }
+    const invalid = validate(text)
+    if (invalid !== null) {
+      setText(level)
+      setError(null)
+      return
+    }
+    setError(null)
+    onCommit(text)
+  }
+
+  return (
+    <>
+      <input
+        className="input"
+        type="text"
+        aria-label={`${t('profiles.caps.level')} ${index + 1}`}
+        aria-invalid={error !== null}
+        value={text}
+        placeholder={t('profiles.caps.levelPlaceholder')}
+        disabled={disabled}
+        onChange={(event) => {
+          setText(event.target.value)
+          setError(validate(event.target.value))
+        }}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') commit()
+        }}
+      />
+      {error !== null && (
+        <span className="hint settings-cap-field-hint is-invalid" role="alert">{error}</span>
+      )}
+    </>
+  )
+}
+
+function ReasoningLevelsEditor({
+  declaration,
+  inheritedReasoning,
+  onChange,
+  disabled,
+  issues,
+}: {
+  declaration: ModelCapabilityDeclaration | undefined
+  inheritedReasoning: ReturnType<typeof resolveModelCapabilities>['reasoning']
+  onChange: (next: ModelCapabilityDeclaration | undefined) => void
+  disabled: boolean
+  issues: readonly CapabilityIssue[]
+}) {
+  const t = useT('settings')
+  const normalized = normalizeModelCapabilityDeclaration(declaration)
+  const isNone = normalized.reasoningEfforts === false
+  const entries = declaredEntries(normalized)
+  const isCustom = !isNone && normalized.reasoningEfforts !== undefined
+  const state: 'inherit' | 'custom' | 'none' = isNone ? 'none' : isCustom ? 'custom' : 'inherit'
+  const fieldIssue = (field: Field) => issues.some(issue => issue.field === field)
+  const wireIssue = (level: ReasoningEffortId) =>
+    issues.some(issue => issue.reason === 'invalid-reasoning-wire' && issue.detail === level)
+  const invalid = fieldIssue('reasoningEfforts') || fieldIssue('defaultEffort')
+  const defaultEffort = normalized.defaultEffort
+  const used = new Set(entries.map(([level]) => level))
+  const validEntries = entries.filter(([level]) => isValidEffortId(level))
+
+  const copy = (): ModelCapabilityDeclaration => ({ ...normalized })
+  const setState = (nextState: 'inherit' | 'custom' | 'none'): void => {
+    if (nextState === state) return
+    const next = copy()
+    if (nextState === 'inherit') {
+      delete next.reasoningEfforts
+      delete next.defaultEffort
+    } else if (nextState === 'none') {
+      next.reasoningEfforts = false
+      delete next.defaultEffort
+    } else {
+      const seed = inheritedReasoning.efforts.length > 0
+        ? inheritedReasoning.efforts.map(e => [e.id, e.wire ?? ''] as const)
+        : INITIAL_REASONING_LEVELS.map(level => [level, level] as const)
+      next.reasoningEfforts = entriesToMap(seed)
+      if (next.defaultEffort !== undefined && !seed.some(([level]) => level === next.defaultEffort)) {
+        delete next.defaultEffort
+      }
+    }
+    onChange(next)
+  }
+  const applyEntries = (
+    nextEntries: readonly (readonly [ReasoningEffortId, string])[],
+    nextDefault = defaultEffort,
+  ): void => {
+    const next = copy()
+    if (nextEntries.length === 0) {
+      next.reasoningEfforts = false
+      delete next.defaultEffort
+    } else {
+      next.reasoningEfforts = entriesToMap(nextEntries)
+      const offered = new Set(nextEntries.map(([level]) => level).filter(isValidEffortId))
+      if (nextDefault !== undefined && offered.has(nextDefault)) next.defaultEffort = nextDefault
+      else delete next.defaultEffort
+    }
+    onChange(next)
+  }
+  const changeLevel = (index: number, to: ReasoningEffortId): void => {
+    const entry = entries[index]
+    if (!entry) return
+    const [oldLevel, wire] = entry
+    const nextEntries = entries.map((item, i) => (
+      i === index ? [to, wire !== oldLevel ? wire : to] as const : item
+    ))
+    const nextDefault = defaultEffort === oldLevel ? to : defaultEffort
+    applyEntries(nextEntries, isValidEffortId(nextDefault ?? '') ? nextDefault : undefined)
+  }
+  const editWire = (index: number, text: string): void => {
+    const nextEntries = entries.map((item, i) => i === index ? [item[0], text] as const : item)
+    applyEntries(nextEntries)
+  }
+  const removeLevel = (index: number): void => {
+    const removed = entries[index]
+    const nextEntries = entries.filter((_, i) => i !== index)
+    applyEntries(nextEntries, removed && defaultEffort === removed[0] ? undefined : defaultEffort)
+  }
+  const addLevel = (): void => {
+    let level = CANONICAL_EFFORT_IDS.find(candidate => !used.has(candidate))
+    if (level === undefined) {
+      let n = 1
+      while (used.has(`level-${n}`)) n += 1
+      level = `level-${n}`
+    }
+    applyEntries([...entries, [level, level] as const])
+  }
+  const addOff = (): void => {
+    if (used.has('off')) return
+    applyEntries([...entries, ['off', ''] as const])
+  }
+  const setDefault = (value: string): void => {
+    const next = copy()
+    if (value === '') delete next.defaultEffort
+    else next.defaultEffort = value
+    onChange(next)
+  }
+  const defaultOptions = state === 'inherit' ? inheritedReasoning.efforts : validEntries.map(([level]) => ({ id: level }))
+  const defaultSelect = (
+    <select
+      className="input"
+      aria-label={t('profiles.caps.defaultLevel')}
+      value={defaultEffort !== undefined && defaultOptions.some(option => option.id === defaultEffort) ? defaultEffort : ''}
+      disabled={disabled || defaultOptions.length === 0}
+      onChange={(event) => setDefault(event.target.value)}
+    >
+      <option value="">
+        {t('profiles.caps.defaultInherit', {
+          state: inheritedReasoning.defaultEffort === undefined
+            ? t('profiles.caps.defaultNone')
+            : reasoningEffortName(inheritedReasoning.defaultEffort),
+        })}
+      </option>
+      {defaultOptions.map((option) => (
+        <option key={option.id} value={option.id}>{reasoningEffortName(option.id)}</option>
+      ))}
+    </select>
+  )
+
   return (
     <div className={cx('settings-cap-field', invalid && 'is-invalid')}>
       <span className="settings-cap-field-label">{t('profiles.caps.effort')}</span>
       <div className="settings-cap-chips" role="group" aria-label={t('profiles.caps.effortLevels')}>
         <button
           type="button"
-          aria-pressed={value === undefined}
-          className={cx('settings-cap-chip-btn', value === undefined && 'is-active')}
-          onClick={() => onChange(undefined)}
+          aria-pressed={state === 'inherit'}
+          className={cx('settings-cap-chip-btn', state === 'inherit' && 'is-active')}
+          onClick={() => setState('inherit')}
           disabled={disabled}
         >
-          {t('profiles.caps.inherit', { state: levelsLabel(inheritedLevels, t) })}
+          {t('profiles.caps.inherit', { state: levelsLabel(inheritedReasoning.efforts, t) })}
         </button>
         <button
           type="button"
-          aria-pressed={value !== undefined && value.length === 0}
-          className={cx('settings-cap-chip-btn', value !== undefined && value.length === 0 && 'is-active')}
-          onClick={() => onChange([])}
+          aria-pressed={state === 'custom'}
+          className={cx('settings-cap-chip-btn', state === 'custom' && 'is-active')}
+          onClick={() => setState('custom')}
+          disabled={disabled}
+        >
+          {t('profiles.caps.custom')}
+        </button>
+        <button
+          type="button"
+          aria-pressed={state === 'none'}
+          className={cx('settings-cap-chip-btn', state === 'none' && 'is-active')}
+          onClick={() => setState('none')}
           disabled={disabled}
         >
           {t('profiles.caps.none')}
         </button>
-        {EFFORT_LEVEL_VALUES.map((level) => (
-          <button
-            key={level}
-            type="button"
-            aria-pressed={selected.includes(level)}
-            className={cx('settings-cap-chip-btn', selected.includes(level) && 'is-active')}
-            onClick={() => onChange(toggleLevel(selected, level))}
-            disabled={disabled}
-          >
-            {level}
-          </button>
-        ))}
       </div>
-      {value === undefined && (
-        <span className="hint settings-cap-field-hint">
-          {t('profiles.caps.inheritHint', { levels: levelsLabel(inheritedLevels, t) })}
-        </span>
+      {state === 'custom' && (
+        <div className="settings-cap-rows" role="group" aria-label={t('profiles.caps.reasoningRows')}>
+          {entries.map(([level, wire], index) => (
+            <div key={level} className="settings-cap-chips">
+              <LevelIdInput
+                level={level}
+                index={index}
+                used={new Set([...used].filter(id => id !== level))}
+                disabled={disabled}
+                onCommit={(next) => changeLevel(index, next)}
+              />
+              <input
+                className="input"
+                type="text"
+                aria-label={`${reasoningEffortName(level) || t('profiles.caps.level')} ${t('profiles.caps.apiValue')}`}
+                aria-invalid={wireIssue(level)}
+                value={wire}
+                placeholder={t('profiles.caps.apiValuePlaceholder')}
+                disabled={disabled}
+                onChange={(event) => editWire(index, event.target.value)}
+              />
+              <button
+                type="button"
+                className="btn-icon-sm"
+                aria-label={`${t('profiles.caps.removeLevel')} ${reasoningEffortName(level) || index + 1}`}
+                title={t('profiles.caps.removeLevel')}
+                disabled={disabled}
+                onClick={() => removeLevel(index)}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+          <div className="settings-cap-chips">
+            <button
+              type="button"
+              className="btn btn-xs"
+              onClick={addLevel}
+              disabled={disabled}
+            >
+              {t('profiles.caps.addLevel')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-xs"
+              onClick={addOff}
+              disabled={disabled || used.has('off')}
+            >
+              {t('profiles.caps.addOff')}
+            </button>
+          </div>
+          {defaultSelect}
+          <span className="hint settings-cap-field-hint">{t('profiles.caps.reasoningHint')}</span>
+        </div>
+      )}
+      {state === 'inherit' && (
+        <>
+          <span className="hint settings-cap-field-hint">
+            {t('profiles.caps.inheritHint', { levels: levelsLabel(inheritedReasoning.efforts, t) })}
+          </span>
+          {defaultSelect}
+        </>
+      )}
+      {state === 'none' && (
+        <span className="hint settings-cap-field-hint">{t('profiles.caps.noneHint')}</span>
       )}
     </div>
   )
@@ -326,12 +615,12 @@ export function ModelCapabilityEditor({
           disabled={disabled}
           invalid={fieldIssue('thinking')}
         />
-        <EffortEditor
-          value={declaration?.effort}
-          inheritedLevels={inherit.effort}
-          onChange={(v) => onChange(patchDeclaration(declarations, model, 'effort', v))}
+        <ReasoningLevelsEditor
+          declaration={declaration}
+          inheritedReasoning={inherit.reasoning}
+          onChange={(next) => onChange(writeDeclaration(declarations, model, next))}
           disabled={disabled}
-          invalid={fieldIssue('effort')}
+          issues={issues}
         />
         <TriState
           label={t('profiles.caps.fastMode')}
@@ -352,9 +641,9 @@ export function ModelCapabilityEditor({
               state: caps.thinking ? t('profiles.caps.on') : t('profiles.caps.off'),
             })}
           </span>
-          <span className={cx('settings-cap-chip', caps.effort.length === 0 && 'is-off')}>
+          <span className={cx('settings-cap-chip', caps.reasoning.efforts.length === 0 && 'is-off')}>
             {t('profiles.caps.chipEffort', {
-              levels: caps.effort.length > 0 ? levelsLabel(caps.effort, t) : t('profiles.caps.off'),
+              levels: caps.reasoning.efforts.length > 0 ? reasoningSummary(caps.reasoning, t) : t('profiles.caps.off'),
             })}
           </span>
           <span className={cx('settings-cap-chip', !caps.fastMode && 'is-off')}>
@@ -442,15 +731,22 @@ export function ModelCapabilitiesTools({
       setJsonError(t('profiles.caps.json.notObject'))
       return
     }
-    // Shape self-check only. PUT stays the authority: it answers 400 with
-    // per-entry issues instead of silently dropping what it refuses.
+    // Same shared rules as the server; PUT stays the final authority, but the
+    // door refuses a malformed draft here instead of parking an unflagged entry
+    // in the editor where it only surfaces after a failed save.
     const next: Record<string, ModelCapabilityDeclaration> = {}
     for (const [model, value] of Object.entries(parsed as Record<string, unknown>)) {
       if (typeof value !== 'object' || value === null || Array.isArray(value)) {
         setJsonError(t('profiles.caps.json.entryNotObject', { model }))
         return
       }
-      next[model] = value as ModelCapabilityDeclaration
+      const issues = declarationIssues(model, value)
+      if (issues.length > 0) {
+        const text = issueText(issues[0]!, t)
+        setJsonError(model ? `${model}: ${text}` : text)
+        return
+      }
+      next[model] = normalizeModelCapabilityDeclaration(value as Record<string, unknown>)
     }
     onChange(next)
     setJsonOpen(false)

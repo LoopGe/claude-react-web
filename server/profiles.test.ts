@@ -6,7 +6,7 @@ import {
   declarationsForModelList, describeModelCapabilities, findProfile, maskToken,
   modelMaxOutputTokensForModelList, normalizeModelList, profileDefaultModel,
   profileFromLegacyFields, resolveActiveProfile, sameContextWindowMaps,
-  sameModelMaxOutputTokenMaps,
+  sameDeclarationMaps, sameModelMaxOutputTokenMaps,
 } from './profiles.js'
 
 // coerceProfileEntries warns (never throws) on operator-facing config
@@ -276,13 +276,14 @@ describe('describeModelCapabilities', () => {
       'bad-thinking': { thinking: 'yes' },
       'bad-fast': { fastMode: 1 },
       'bad-effort-type': { effort: 'high' },
-      'bad-level': { effort: ['medium', 'turbo'] },
+      'bad-level': { effort: ['medium', 'bad id'] },
       '': { thinking: true },
       'not-object': 'nope',
     })
 
     expect(Object.keys(value ?? {})).toEqual(['ok-model'])
-    expect(value?.['ok-model'].effort).toEqual(['low', 'max'])
+    expect(value?.['ok-model']).toEqual({ thinking: true, reasoningEfforts: { low: 'low', max: 'max' }, fastMode: false })
+    expect(value?.['ok-model'].effort).toBeUndefined()
     expect(Object.isFrozen(value)).toBe(true)
     expect(Object.isFrozen(value?.['ok-model'])).toBe(true)
 
@@ -291,10 +292,40 @@ describe('describeModelCapabilities', () => {
       { model: 'bad-thinking', field: 'thinking', reason: 'thinking-not-boolean' },
       { model: 'bad-fast', field: 'fastMode', reason: 'fastMode-not-boolean' },
       { model: 'bad-effort-type', field: 'effort', reason: 'effort-not-array' },
-      { model: 'bad-level', field: 'effort', reason: 'invalid-effort', detail: 'turbo' },
+      { model: 'bad-level', field: 'effort', reason: 'invalid-effort', detail: 'bad id' },
       { model: '', reason: 'empty-model-id' },
       { model: 'not-object', reason: 'not-an-object' },
     ])
+  })
+
+  it('normalizes legacy effort arrays and keeps opaque reasoningEfforts fields', () => {
+    const legacy = describeModelCapabilities({ m: { effort: ['high', 'low'] } })
+    expect(legacy.issues).toEqual([])
+    expect(legacy.value).toEqual({ m: { reasoningEfforts: { high: 'high', low: 'low' } } })
+    const empty = describeModelCapabilities({ m: { effort: [] } })
+    expect(empty.value).toEqual({ m: { reasoningEfforts: false } })
+    const canonical = describeModelCapabilities({
+      m: { reasoningEfforts: { minimal: 'minimal', max: 'ultra', off: null }, defaultEffort: 'max' },
+    })
+    expect(canonical.issues).toEqual([])
+    expect(canonical.value).toEqual({
+      m: { reasoningEfforts: { minimal: 'minimal', max: 'ultra', off: null }, defaultEffort: 'max' },
+    })
+    expect(Object.isFrozen(canonical.value?.m.reasoningEfforts)).toBe(true)
+    expect(describeModelCapabilities({ m: { reasoningEfforts: { off: '' } } }).value)
+      .toEqual({ m: { reasoningEfforts: { off: null } } })
+    expect(describeModelCapabilities({ m: { reasoningEfforts: {}, defaultEffort: 'low' } }).issues)
+      .toEqual([{ model: 'm', field: 'reasoningEfforts', reason: 'reasoning-efforts-empty' }])
+    expect(describeModelCapabilities({ m: { reasoningEfforts: { low: 'low' }, defaultEffort: 'bad id' } }).issues)
+      .toEqual([{ model: 'm', field: 'defaultEffort', reason: 'default-effort-invalid', detail: 'bad id' }])
+    expect(describeModelCapabilities({ m: { reasoningEfforts: { low: 'low' }, defaultEffort: 'high' } }).issues)
+      .toEqual([{ model: 'm', field: 'defaultEffort', reason: 'default-effort-not-offered', detail: 'high' }])
+    expect(describeModelCapabilities({ m: { work: ['low'], reasoningEfforts: { low: 'low' } } }).issues)
+      .toEqual([{ model: 'm', reason: 'unknown-field', detail: 'work' }])
+    expect(describeModelCapabilities({ m: { effort: ['low'], reasoningEfforts: { low: 'low' } } }).issues)
+      .toEqual([{ model: 'm', field: 'reasoningEfforts', reason: 'effort-conflict' }])
+    expect(describeModelCapabilities({ m: { reasoningEfforts: { low: '   ' } } }).issues)
+      .toEqual([{ model: 'm', field: 'reasoningEfforts', reason: 'invalid-reasoning-wire', detail: 'low' }])
   })
 
   it('reads a non-object as no declarations at all', () => {
@@ -322,16 +353,50 @@ describe('describeModelCapabilities', () => {
   })
 })
 
+describe('sameDeclarationMaps', () => {
+  it('treats legacy arrays and canonical maps as the same declaration', () => {
+    expect(sameDeclarationMaps(
+      { m: { effort: ['high', 'low'] } },
+      { m: { reasoningEfforts: { high: 'high', low: 'low' } } },
+    )).toBe(true)
+  })
+
+  it('detects wire, default, order and arbitrary-id changes', () => {
+    const base = {
+      m: { reasoningEfforts: { minimal: 'minimal', max: 'ultra' }, defaultEffort: 'max' } as const,
+    }
+    expect(sameDeclarationMaps(base, {
+      m: { reasoningEfforts: { minimal: 'minimal', max: 'max' }, defaultEffort: 'max' },
+    })).toBe(false)
+    expect(sameDeclarationMaps(base, {
+      m: { reasoningEfforts: { minimal: 'minimal', max: 'ultra' }, defaultEffort: 'minimal' },
+    })).toBe(false)
+    expect(sameDeclarationMaps(base, {
+      m: { reasoningEfforts: { max: 'ultra', minimal: 'minimal' }, defaultEffort: 'max' },
+    })).toBe(false)
+    expect(sameDeclarationMaps(base, {
+      m: { reasoningEfforts: { off: null } },
+    })).toBe(false)
+  })
+
+  it('treats blank and null wires as the same declaration', () => {
+    expect(sameDeclarationMaps(
+      { m: { reasoningEfforts: { off: '' } } },
+      { m: { reasoningEfforts: { off: null } } },
+    )).toBe(true)
+  })
+})
+
 describe('declarationsForModelList', () => {
   const caps = {
     'm1': { thinking: true },
-    'm2': { effort: ['low'] as const },
+    'm2': { reasoningEfforts: { low: 'low' } as const },
     ghost: { fastMode: true },
   }
 
   it('keeps only the ids the profile serves, in list order', () => {
     expect(declarationsForModelList(caps, ['m2', 'm1'])).toEqual({
-      m2: { effort: ['low'] },
+      m2: { reasoningEfforts: { low: 'low' } },
       m1: { thinking: true },
     })
   })

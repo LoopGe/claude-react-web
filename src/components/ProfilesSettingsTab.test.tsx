@@ -893,23 +893,16 @@ describe('ProfilesSettingsTab', () => {
     const saveAll = () => fireEvent.click(screen.getByRole('button', { name: /^Save( changes)?$/i }))
     const openEditor = (container: HTMLElement, model: string) =>
       fireEvent.click(within(capRow(container, model)).getByRole('button', { name: 'Edit model settings' }))
-    /** The editor opens itself on a refused save; this makes a test independent
-     *  of that animation/timing when it just needs the controls to exist. */
-    const ensureEditorOpen = (container: HTMLElement, model: string) => {
-      const toggle = within(capRow(container, model))
-        .getByRole('button', { name: /^(Edit|Hide) model settings$/ })
-      if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle)
-    }
 
     it('derives each row from the shared resolver and labels its source', () => {
       mockCapable()
       const { container } = render(<ProfilesSettingsTab />)
       const catalogRow = capRow(container, 'claude-opus-4-8')
       expect(within(catalogRow).getByText('catalog')).toBeTruthy()
-      expect(within(catalogRow).getByText('5 levels')).toBeTruthy()
+      expect(within(catalogRow).getByText('Low / Medium / High / XHigh / Max · Default High')).toBeTruthy()
       const declaredRow = capRow(container, 'vendor/unknown')
       expect(within(declaredRow).getByText('declared')).toBeTruthy()
-      expect(within(declaredRow).getByText('2 levels')).toBeTruthy()
+      expect(within(declaredRow).getByText('Low / High')).toBeTruthy()
       // The orphan declaration has no serveable row but must stay visible.
       expect(container.querySelector('[data-capability-orphan="vendor/orphan"]')).toBeTruthy()
     })
@@ -1030,7 +1023,7 @@ describe('ProfilesSettingsTab', () => {
       const wrap = capWrap(container, 'claude-opus-4-8')
       // Thinking is inherited from the catalog (on), effort has 5 levels.
       expect(within(capGroup(container, 'claude-opus-4-8', 'Thinking')).getByRole('radio', { name: 'Inherit (on)' })).toBeTruthy()
-      expect(within(wrap).getByRole('button', { name: 'Inherit (5 levels)' })).toBeTruthy()
+      expect(within(wrap).getByRole('button', { name: 'Inherit (Low / Medium / High / XHigh / Max)' })).toBeTruthy()
     })
 
     it('saves only the fields the user actually declared', async () => {
@@ -1052,35 +1045,17 @@ describe('ProfilesSettingsTab', () => {
       })
     })
 
-    it('marks a refusable draft after a refused save, and clears the mark when corrected', async () => {
-      const update = mockCapable(vi.fn().mockRejectedValue({
-        message: 'modelCapabilities were rejected',
-        body: { issues: [{ model: 'vendor/unknown', field: 'thinking', reason: 'thinking-not-boolean' }] },
-      }))
-      const { container } = render(<ProfilesSettingsTab />)
-      // A wrong TYPE is only reachable through the JSON door — the controls can
-      // only produce valid values. The server refuses; the card predicts the
-      // same refusal from the draft it already holds.
+    it('refuses malformed declarations at the JSON door with the shared rule text', () => {
+      const update = mockCapable()
+      render(<ProfilesSettingsTab />)
       fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
       fireEvent.change(screen.getByLabelText('modelCapabilities JSON'), {
-        target: { value: JSON.stringify({ 'vendor/unknown': { thinking: 'yes' } }) },
+        target: { value: JSON.stringify({ 'claude-opus-4-8': { reasoningEfforts: { low: '   ' } } }) },
       })
       fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
-      saveAll()
-      await vi.waitFor(() => {
-        expect(capRow(container, 'vendor/unknown').classList.contains('is-invalid')).toBe(true)
-      })
-      expect(screen.getByText(/thinking must be true or false/)).toBeTruthy()
-      expect(update).toHaveBeenCalled()
-
-      // The mark is derived from the draft, so fixing the control clears it
-      // without another save — the behaviour DSH's model rows have.
-      ensureEditorOpen(container, 'vendor/unknown')
-      fireEvent.click(within(capGroup(container, 'vendor/unknown', 'Thinking')).getByRole('radio', { name: 'Off' }))
-      await vi.waitFor(() => {
-        expect(capRow(container, 'vendor/unknown').classList.contains('is-invalid')).toBe(false)
-      })
-      expect(screen.queryByText(/thinking must be true or false/)).toBeNull()
+      expect(screen.getByText(/claude-opus-4-8: level low needs a non-empty API value/)).toBeTruthy()
+      expect(screen.getByLabelText('modelCapabilities JSON')).toBeTruthy()
+      expect(update).not.toHaveBeenCalled()
     })
 
     it('keeps the section and its orphan on screen when the model list is empty', () => {
@@ -1095,26 +1070,20 @@ describe('ProfilesSettingsTab', () => {
       expect(screen.getByRole('button', { name: 'Edit JSON' })).toBeTruthy()
     })
 
-    it('marks an orphan declaration and says why, since it has no editor', async () => {
-      const update = mockCapable(vi.fn().mockRejectedValue({
-        message: 'modelCapabilities were rejected',
-        body: { issues: [{ model: 'vendor/orphan', field: 'thinking', reason: 'thinking-not-boolean' }] },
-      }))
+    it('keeps an orphan declaration reachable without a model row', async () => {
+      const update = mockCapable()
       const { container } = render(<ProfilesSettingsTab />)
       fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
       fireEvent.change(screen.getByLabelText('modelCapabilities JSON'), {
-        target: { value: JSON.stringify({ 'vendor/orphan': { thinking: 'yes' } }) },
+        target: { value: JSON.stringify({ 'vendor/orphan': { fastMode: true } }) },
       })
       fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
       saveAll()
       await vi.waitFor(() => {
         expect(update).toHaveBeenCalled()
         const orphan = container.querySelector<HTMLElement>('[data-capability-orphan="vendor/orphan"]')!
-        expect(orphan.classList.contains('is-invalid')).toBe(true)
+        expect(orphan).toBeTruthy()
       })
-      // The reason is printed under the row: the row has no controls to fix.
-      expect(container.querySelector('.settings-cap-orphans .settings-cap-issues')?.textContent)
-        .toMatch(/thinking: thinking must be true or false/)
       expect(within(container.querySelector<HTMLElement>('[data-capability-orphan="vendor/orphan"]')!)
         .getByRole('button', { name: 'Remove' })).toBeTruthy()
     })
@@ -1134,21 +1103,163 @@ describe('ProfilesSettingsTab', () => {
       expect(within(row).getByRole('button', { name: 'Remove' }).hasAttribute('disabled')).toBe(false)
     })
 
-    it('turns the first effort pick into an explicit list instead of ignoring the click', () => {
-      mockCapable()
+    it('edits custom reasoning levels, API values and the default level', async () => {
+      const update = mockCapable()
       const { container } = render(<ProfilesSettingsTab />)
       openEditor(container, 'claude-opus-4-8')
       const wrap = capWrap(container, 'claude-opus-4-8')
-      // Inheriting 5 levels; a level chip is clickable, and the first click
-      // starts the explicit list rather than being disabled behind a hint.
-      const medium = within(wrap).getByRole('button', { name: 'medium' })
-      expect(medium.hasAttribute('disabled')).toBe(false)
-      fireEvent.click(medium)
-      expect(within(capRow(container, 'claude-opus-4-8')).getByText('1 level')).toBeTruthy()
-      expect(within(wrap).queryByRole('button', { name: /Inherit \(5 levels\)/ })?.getAttribute('aria-pressed'))
-        .toBe('false')
-      fireEvent.click(within(wrap).getByRole('button', { name: 'high' }))
-      expect(within(capRow(container, 'claude-opus-4-8')).getByText('2 levels')).toBeTruthy()
+      fireEvent.click(within(wrap).getByRole('button', { name: 'Custom' }))
+      // Inherited five levels seed the explicit rows with identity API values.
+      const maxValue = within(wrap).getByLabelText('Max API value') as HTMLInputElement
+      expect(maxValue.value).toBe('max')
+      fireEvent.change(maxValue, { target: { value: 'ultra' } })
+      const defaultSelect = within(wrap).getByLabelText('Default level') as HTMLSelectElement
+      expect(defaultSelect.value).toBe('')
+      fireEvent.change(defaultSelect, { target: { value: 'max' } })
+      // Delete a level and add it back from the ladder.
+      fireEvent.click(within(wrap).getByRole('button', { name: 'Delete level Medium' }))
+      expect(within(wrap).queryByLabelText('Medium API value')).toBeNull()
+      fireEvent.click(within(wrap).getByRole('button', { name: 'Add level' }))
+      expect(within(wrap).getByLabelText('Medium API value')).toBeTruthy()
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalledWith('a', expect.objectContaining({
+          modelCapabilities: expect.objectContaining({
+            'claude-opus-4-8': expect.objectContaining({
+              reasoningEfforts: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'ultra' },
+              defaultEffort: 'max',
+            }),
+          }),
+        }))
+      })
+    })
+
+    it('accepts opaque level ids, blank API values and blocks duplicate ids', async () => {
+      const update = mockCapable()
+      const { container } = render(<ProfilesSettingsTab />)
+      openEditor(container, 'claude-opus-4-8')
+      const wrap = capWrap(container, 'claude-opus-4-8')
+      fireEvent.click(within(wrap).getByRole('button', { name: 'Custom' }))
+      fireEvent.change(within(wrap).getByLabelText('Level 1'), { target: { value: 'minimal' } })
+      fireEvent.blur(within(wrap).getByLabelText('Level 1'))
+      fireEvent.change(within(wrap).getByLabelText('Minimal API value'), { target: { value: '' } })
+      fireEvent.click(within(wrap).getByRole('button', { name: 'Add Off' }))
+      expect(within(wrap).getByLabelText('Off API value')).toBeTruthy()
+      // A duplicate id is refused in place, before it can overwrite another row.
+      fireEvent.change(within(wrap).getByLabelText('Level 2'), { target: { value: 'minimal' } })
+      expect((within(wrap).getByLabelText('Level 2') as HTMLInputElement).value).toBe('minimal')
+      expect(within(wrap).getByRole('alert').textContent).toContain('already')
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalledWith('a', expect.objectContaining({
+          modelCapabilities: expect.objectContaining({
+            'claude-opus-4-8': expect.objectContaining({
+              reasoningEfforts: {
+                minimal: null,
+                medium: 'medium',
+                high: 'high',
+                xhigh: 'xhigh',
+                max: 'max',
+                off: null,
+              },
+            }),
+          }),
+        }))
+      })
+    })
+
+    it('does not wipe custom edits when the active Custom chip is clicked again', async () => {
+      const update = mockCapable()
+      const { container } = render(<ProfilesSettingsTab />)
+      openEditor(container, 'claude-opus-4-8')
+      const wrap = capWrap(container, 'claude-opus-4-8')
+      fireEvent.click(within(wrap).getByRole('button', { name: 'Custom' }))
+      fireEvent.change(within(wrap).getByLabelText('Max API value'), { target: { value: 'ultra' } })
+      fireEvent.click(within(wrap).getByRole('button', { name: 'Custom' }))
+      expect((within(wrap).getByLabelText('Max API value') as HTMLInputElement).value).toBe('ultra')
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalledWith('a', expect.objectContaining({
+          modelCapabilities: expect.objectContaining({
+            'claude-opus-4-8': expect.objectContaining({
+              reasoningEfforts: expect.objectContaining({ max: 'ultra' }),
+            }),
+          }),
+        }))
+      })
+    })
+
+    it('lets Inherit declare a default override without copying the inherited levels', async () => {
+      const update = mockCapable()
+      const { container } = render(<ProfilesSettingsTab />)
+      openEditor(container, 'claude-opus-4-8')
+      const wrap = capWrap(container, 'claude-opus-4-8')
+      fireEvent.change(within(wrap).getByLabelText('Default level'), { target: { value: 'max' } })
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenLastCalledWith('a', expect.objectContaining({
+          modelCapabilities: expect.objectContaining({
+            'claude-opus-4-8': { defaultEffort: 'max' },
+          }),
+        }))
+      })
+    })
+
+    it('clears declared levels and the default when switching to Inherit', async () => {
+      const update = mockCapable()
+      const declared = [{
+        ...capable[0],
+        modelCapabilities: {
+          ...capable[0].modelCapabilities,
+          'claude-opus-4-8': { reasoningEfforts: { low: 'low', high: 'high' }, defaultEffort: 'high' },
+        },
+      }]
+      mockCapable(update, declared)
+      const { container } = render(<ProfilesSettingsTab />)
+      openEditor(container, 'claude-opus-4-8')
+      const wrap = capWrap(container, 'claude-opus-4-8')
+      // The default override is visible in Inherit state, not hidden.
+      expect((within(wrap).getByLabelText('Default level') as HTMLSelectElement).value).toBe('high')
+      fireEvent.click(within(wrap).getByRole('button', { name: 'Inherit (Low / Medium / High / XHigh / Max)' }))
+      saveAll()
+      await vi.waitFor(() => {
+        const payload = update.mock.calls.at(-1)?.[1] as { modelCapabilities: Record<string, unknown> | null }
+        expect(payload.modelCapabilities?.['claude-opus-4-8']).toBeUndefined()
+      })
+    })
+
+    it('canonicalizes a legacy effort array entered through the JSON door', async () => {
+      const update = mockCapable()
+      render(<ProfilesSettingsTab />)
+      fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
+      fireEvent.change(screen.getByLabelText('modelCapabilities JSON'), {
+        target: { value: JSON.stringify({ 'vendor/unknown': { effort: ['low', 'max'] } }) },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalledWith('a', expect.objectContaining({
+          modelCapabilities: {
+            'vendor/unknown': { reasoningEfforts: { low: 'low', max: 'max' } },
+          },
+        }))
+      })
+    })
+
+    it('switching to None declares reasoningEfforts false and drops the default', async () => {
+      const update = mockCapable()
+      const { container } = render(<ProfilesSettingsTab />)
+      openEditor(container, 'claude-opus-4-8')
+      const wrap = capWrap(container, 'claude-opus-4-8')
+      fireEvent.click(within(wrap).getByRole('button', { name: 'None' }))
+      saveAll()
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalledWith('a', expect.objectContaining({
+          modelCapabilities: expect.objectContaining({
+            'claude-opus-4-8': { reasoningEfforts: false },
+          }),
+        }))
+      })
     })
 
     it('says a saved declaration is behind, and offers the restart that is missing', async () => {

@@ -539,7 +539,7 @@ describe('declared model capabilities on the wire', () => {
     const { app, readDisk, cleanup } = await seed([seedProfile()])
     try {
       const declarations = {
-        'vendor/model-a': { thinking: true, effort: ['low', 'max'] },
+        'vendor/model-a': { thinking: true, reasoningEfforts: { low: 'low', max: 'max' } },
         // A declaration for an id outside modelList is kept: the read path
         // never deletes user data, and the card surfaces it as an orphan.
         'vendor/ghost': { fastMode: true },
@@ -801,7 +801,7 @@ describe('declared model capabilities on the wire', () => {
         body: JSON.stringify({
           modelCapabilities: {
             'vendor/model-a': { thinkingg: true },
-            'vendor/model-b': { effort: ['turbo'] },
+            'vendor/model-b': { effort: ['bad id'] },
           },
         }),
       })
@@ -809,7 +809,7 @@ describe('declared model capabilities on the wire', () => {
       const body = (await res.json()) as { error: string; issues: unknown[] }
       expect(body.issues).toEqual([
         { model: 'vendor/model-a', reason: 'unknown-field', detail: 'thinkingg' },
-        { model: 'vendor/model-b', field: 'effort', reason: 'invalid-effort', detail: 'turbo' },
+        { model: 'vendor/model-b', field: 'effort', reason: 'invalid-effort', detail: 'bad id' },
       ])
       // Refusal is atomic: `queueConfigWrite` throws before writeAtomic, so the
       // previous declaration is still the one on disk.

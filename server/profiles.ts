@@ -3,12 +3,12 @@
 // only imports here from config.ts are TYPE-only, erased at runtime).
 
 import type { ProviderProfile } from './config.js'
-import type { EffortLevel } from '../shared/model-capability.js'
 import {
   defaultBaseUrlForProtocol, defaultModelsForProtocol, isProviderProtocol, profileProtocol, type ProviderProtocol,
 } from '../shared/profile.js'
 import {
   declarationIssues,
+  normalizeModelCapabilityDeclaration,
   type CapabilityIssue,
   type ModelCapabilityDeclaration,
 } from '../shared/model-capability.js'
@@ -113,22 +113,24 @@ export function describeModelCapabilities(raw: unknown): ModelCapabilityDescript
       issues.push(...refused)
       continue
     }
-    const fields = declaration as Record<string, unknown>
-    // Duplicate levels collapse: the wire sends one value per level, and a
-    // repeated entry would only make the stored array drift from the union.
-    const effort = Array.isArray(fields.effort)
-      ? Array.from(new Set(fields.effort as string[])) as EffortLevel[]
-      : undefined
-    entries.push([model, Object.freeze({
-      ...(fields.thinking !== undefined ? { thinking: fields.thinking as boolean } : {}),
-      ...(effort !== undefined ? { effort: Object.freeze(effort) } : {}),
-      ...(fields.fastMode !== undefined ? { fastMode: fields.fastMode as boolean } : {}),
-    })])
+    entries.push([model, normalizeModelCapabilityDeclaration(declaration as Record<string, unknown>)])
   }
   return {
     value: entries.length > 0 ? Object.freeze(Object.fromEntries(entries)) : undefined,
     issues,
   }
+}
+
+/** Semantic equality of two canonical declarations, including level order. */
+function sameCanonicalDeclaration(a: ModelCapabilityDeclaration, b: ModelCapabilityDeclaration): boolean {
+  if (a.thinking !== b.thinking || a.fastMode !== b.fastMode || a.defaultEffort !== b.defaultEffort) return false
+  const ra = a.reasoningEfforts
+  const rb = b.reasoningEfforts
+  if (ra === false || rb === false) return ra === rb
+  if (ra === undefined || rb === undefined) return ra === rb
+  const ae = Object.entries(ra)
+  const be = Object.entries(rb)
+  return ae.length === be.length && ae.every(([id, wire], i) => be[i]![0] === id && be[i]![1] === wire)
 }
 
 /** The one sentence an issue becomes, shared by the load warning and any
@@ -152,6 +154,20 @@ export function capabilityIssueMessage(issue: CapabilityIssue): string {
       return `${head}effort must be an array`
     case 'invalid-effort':
       return `${head}invalid effort level ${issue.detail ?? ''}`
+    case 'effort-conflict':
+      return `${head}effort and reasoningEfforts cannot both be declared`
+    case 'reasoning-efforts-not-object':
+      return `${head}reasoningEfforts must be an object or false`
+    case 'reasoning-efforts-empty':
+      return `${head}reasoningEfforts must declare at least one level or be false`
+    case 'invalid-reasoning-level':
+      return `${head}invalid reasoning level id ${issue.detail ?? ''}`
+    case 'invalid-reasoning-wire':
+      return `${head}reasoningEfforts.${issue.detail ?? ''} needs a non-empty API value or blank to send none`
+    case 'default-effort-invalid':
+      return `${head}defaultEffort must be a valid reasoning level id`
+    case 'default-effort-not-offered':
+      return `${head}defaultEffort ${issue.detail ?? ''} is not offered by this model`
   }
 }
 
@@ -251,10 +267,10 @@ export function sameDeclarationMaps(
     const left = a[model]
     const right = b[model]
     if (!right) return false
-    if (left.thinking !== right.thinking || left.fastMode !== right.fastMode) return false
-    const le = left.effort ?? []
-    const re = right.effort ?? []
-    return le.length === re.length && le.every((level, i) => level === re[i])
+    return sameCanonicalDeclaration(
+      normalizeModelCapabilityDeclaration(left as Record<string, unknown>),
+      normalizeModelCapabilityDeclaration(right as Record<string, unknown>),
+    )
   })
 }
 

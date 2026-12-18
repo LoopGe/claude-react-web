@@ -2588,6 +2588,11 @@ button.tool-group-failed-jump:focus-visible {
 .settings-cap-field-hint {
   margin: 0;
 }
+.settings-cap-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
 .settings-cap-seg,
 .settings-cap-chips {
   display: flex;

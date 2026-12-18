@@ -232,10 +232,18 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** Normalize one raw wire value: `null` / blank means "send no effort field";
+ *  surrounding whitespace is trimmed; any other shape is rejected. */
+export function normalizeReasoningWireValue(value: unknown): ReasoningWireValue | undefined {
+  if (value === null) return null
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (trimmed === '') return value === '' ? null : undefined
+  return trimmed
+}
+
 function normalizeWire(value: unknown): ReasoningWireValue | undefined {
-  if (value === null || value === '') return null
-  if (typeof value !== 'string' || value.trim().length === 0) return undefined
-  return value
+  return normalizeReasoningWireValue(value)
 }
 
 /** One normalized level entry (id + wire) from a declaration. */
@@ -245,33 +253,61 @@ type LevelSource =
   | { kind: 'explicit-none' }
   | { kind: 'levels'; entries: readonly EffortEntry[] }
 
+/**
+ * Canonical stored declaration: unknown/malformed shapes are dropped, legacy
+ * `effort` arrays become identity `reasoningEfforts` in array order (`[]` →
+ * `false`), and blank wires become `null`. The one normalizer shared by the
+ * server storage path and the settings editor/JSON door so they cannot drift.
+ */
+export function normalizeModelCapabilityDeclaration(
+  declaration: ModelCapabilityDeclaration | Readonly<Record<string, unknown>> | undefined,
+): ModelCapabilityDeclaration {
+  if (!isPlainObject(declaration)) return Object.freeze({})
+  const fields = declaration as Record<string, unknown>
+  const out: {
+    thinking?: boolean
+    reasoningEfforts?: false | Readonly<Record<ReasoningEffortId, ReasoningWireValue>>
+    defaultEffort?: ReasoningEffortId
+    fastMode?: boolean
+  } = {}
+  if (typeof fields.thinking === 'boolean') out.thinking = fields.thinking
+  if (fields.reasoningEfforts === false) {
+    out.reasoningEfforts = false
+  } else if (isPlainObject(fields.reasoningEfforts)) {
+    const map: Record<ReasoningEffortId, ReasoningWireValue> = {}
+    for (const [id, rawWire] of Object.entries(fields.reasoningEfforts)) {
+      if (!isValidEffortId(id)) continue
+      const wire = normalizeWire(rawWire)
+      if (wire === undefined) continue
+      map[id] = wire
+    }
+    out.reasoningEfforts = Object.freeze(map)
+  } else if (Array.isArray(fields.effort)) {
+    const seen = new Set<ReasoningEffortId>()
+    const map: Record<ReasoningEffortId, ReasoningWireValue> = {}
+    for (const id of fields.effort) {
+      if (!isValidEffortId(id) || seen.has(id)) continue
+      seen.add(id)
+      map[id] = id
+    }
+    out.reasoningEfforts = Object.keys(map).length === 0 ? false : Object.freeze(map)
+  }
+  if (typeof fields.defaultEffort === 'string' && fields.defaultEffort.length > 0) {
+    out.defaultEffort = fields.defaultEffort
+  }
+  if (typeof fields.fastMode === 'boolean') out.fastMode = fields.fastMode
+  return Object.freeze(out)
+}
+
 /** Normalize one declaration's effort fields (legacy array or DSH dict).
  *  Invalid entries are skipped here; `declarationIssues` is the gate that
  *  refuses malformed declarations at write doors. */
 function levelSourceOf(declaration: ModelCapabilityDeclaration | undefined): LevelSource | undefined {
   if (declaration === undefined) return undefined
-  if (declaration.reasoningEfforts !== undefined) {
-    if (declaration.reasoningEfforts === false) return { kind: 'explicit-none' }
-    if (!isPlainObject(declaration.reasoningEfforts)) return undefined
-    const entries: EffortEntry[] = []
-    for (const [id, rawWire] of Object.entries(declaration.reasoningEfforts)) {
-      if (!isValidEffortId(id)) continue
-      const wire = normalizeWire(rawWire)
-      if (wire === undefined) continue
-      entries.push([id, wire] as const)
-    }
-    return { kind: 'levels', entries }
-  }
-  if (declaration.effort !== undefined) {
-    if (!Array.isArray(declaration.effort)) return undefined
-    const seen = new Set<ReasoningEffortId>()
-    const entries: EffortEntry[] = []
-    for (const id of declaration.effort) {
-      if (!isValidEffortId(id) || seen.has(id)) continue
-      seen.add(id)
-      entries.push([id, id] as const)
-    }
-    return { kind: 'levels', entries }
+  const normalized = normalizeModelCapabilityDeclaration(declaration)
+  if (normalized.reasoningEfforts === false) return { kind: 'explicit-none' }
+  if (normalized.reasoningEfforts !== undefined) {
+    return { kind: 'levels', entries: Object.entries(normalized.reasoningEfforts) }
   }
   return undefined
 }

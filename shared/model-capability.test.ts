@@ -5,6 +5,8 @@ import {
   SHIPPED_MODEL_CAPABILITIES,
   declarationIssues,
   isValidEffortId,
+  normalizeModelCapabilityDeclaration,
+  normalizeReasoningWireValue,
   reasoningEffortName,
   resolveEffortWire,
   resolveModelCapabilities,
@@ -221,6 +223,27 @@ describe('resolveEffortWire', () => {
 
   it('does not alias an unsupported request to another offered level', () => {
     expect(resolveEffortWire({ efforts: [{ id: 'max', name: 'Max', wire: 'ultra' }] }, 'low')).toBeUndefined()
+  })
+})
+
+describe('normalizeModelCapabilityDeclaration', () => {
+  it('canonicalizes legacy arrays, opaque ids, blank/trimmed wires and drops unknown fields', () => {
+    expect(normalizeModelCapabilityDeclaration({
+      thinking: true,
+      work: 'ignored',
+      reasoningEfforts: { minimal: ' minimal ', off: '', max: null },
+      defaultEffort: 'minimal',
+    })).toEqual({
+      thinking: true,
+      reasoningEfforts: { minimal: 'minimal', off: null, max: null },
+      defaultEffort: 'minimal',
+    })
+    expect(normalizeModelCapabilityDeclaration({ effort: ['max', 'low', 'max'] })).toEqual({
+      reasoningEfforts: { max: 'max', low: 'low' },
+    })
+    expect(normalizeModelCapabilityDeclaration({ effort: [] })).toEqual({ reasoningEfforts: false })
+    expect(normalizeReasoningWireValue('   ')).toBeUndefined()
+    expect(normalizeReasoningWireValue(' ultra ')).toBe('ultra')
   })
 })
 
