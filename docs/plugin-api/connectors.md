@@ -37,8 +37,8 @@ settingsPage is fine).
   A plugin may declare at most one connector (and therefore at most one account).
 - `title` / `description` are optional `LocalizedText`; omitted values fall back to the
   manifest's `name` / `description`.
-- `icon` is a relative path under the plugin directory (served by the same validated asset
-  route as plugin assets).
+- `icon` is a relative path under the plugin directory (served by the plugin asset route; the
+  catalog serves it through the marketplace asset route before installation).
 - `title` / `description` / `icon` are static metadata: they are readable from the marketplace
   catalog before installation.
 
@@ -212,7 +212,9 @@ The host renders the connector's account from the shared `ConnectorAccountView` 
 - A confirmation dialog when a button supplies `confirm` (shown as the dialog body) or starts
   `sign-out` (which always asks first).
 - The **Connectors** tab (installed connector plugins + uninstalled marketplace connectors);
-  installed rows show `contributes.connector.icon` from the plugin asset route when present.
+  rows show `contributes.connector.icon` when present, served from the plugin asset route for
+  installed plugins and from `/api/app-plugins/marketplaces/:id/plugins/:name/assets/*` for
+  uninstalled catalog entries.
 - Browser-local success/failure toasts for an operation started in this browser; the
   authorization page opens once per operation, after the host validates it and the client
   re-checks HTTPS or loopback HTTP without credentials.

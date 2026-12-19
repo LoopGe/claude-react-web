@@ -35,6 +35,36 @@ describe('parseAppPluginMarketplace', () => {
     expect(res.plugins[0]).toMatchObject({ name: 'translator', dir: 'translator' })
   })
 
+  it('keeps a valid connector icon path and drops an escaping one', async () => {
+    for (const [dir, icon] of [['good', 'assets/icon.svg'], ['bad', '../../escape.svg']] as const) {
+      mkdirSync(join(root, dir), { recursive: true })
+      writeFileSync(join(root, dir, 'crw-plugin.json'), JSON.stringify({
+        manifestVersion: 2, id: `com.example.${dir}`, name: dir, version: '1.0.0',
+        engines: { claudeReactWeb: '^0.8.0', pluginApi: '^2.5.0', node: '>=20' },
+        runtime: { service: 'dist/service.mjs' }, permissions: [],
+        contributes: { connector: { kind: 'mcp', title: { en: dir }, icon } },
+      }))
+    }
+    const res = await parseAppPluginMarketplace(root)
+    const byName = new Map(res.plugins.map((p) => [p.name, p]))
+    expect(byName.get('com.example.good')?.connector?.icon).toBe('assets/icon.svg')
+    expect(byName.get('com.example.bad')?.connector?.icon).toBeUndefined()
+  })
+
+  it('enriches connector metadata when falling back from a malformed catalog', async () => {
+    writeFileSync(join(root, 'app-plugins-marketplace.json'), '{ not json')
+    mkdirSync(join(root, 'good'), { recursive: true })
+    writeFileSync(join(root, 'good', 'crw-plugin.json'), JSON.stringify({
+      manifestVersion: 2, id: 'com.example.good', name: 'good', version: '1.0.0',
+      engines: { claudeReactWeb: '^0.8.0', pluginApi: '^2.5.0', node: '>=20' },
+      runtime: { service: 'dist/service.mjs' }, permissions: [],
+      contributes: { connector: { kind: 'mcp', title: { en: 'Good' }, icon: 'assets/icon.svg' } },
+    }))
+    const res = await parseAppPluginMarketplaceAuto(root)
+    expect(res.manifest.plugins).toHaveLength(1)
+    expect(res.manifest.plugins[0]?.connector?.icon).toBe('assets/icon.svg')
+  })
+
   it('auto-scans top-level subdirs for crw-plugin.json when no manifest', async () => {
     writePlugin(join(root, 'alpha'), 'com.example.alpha')
     writePlugin(join(root, 'beta'), 'com.example.beta')

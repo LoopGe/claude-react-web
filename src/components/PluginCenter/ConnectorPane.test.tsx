@@ -1,5 +1,5 @@
-import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { describe, expect, it, beforeEach, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 import type { ConnectorAccountClientEntry } from '../../../shared/app-plugins/connector-account.js'
 
@@ -90,7 +90,7 @@ describe('ConnectorPane', () => {
       if (url === '/app-plugins/marketplaces/builtin/plugins') {
         return {
           plugins: [
-            { name: 'catalog-notion', dir: 'notion', installed: false, connector: { kind: 'mcp', title: { en: 'Catalog Notion' }, description: 'Notion desc' } },
+            { name: 'catalog-notion', dir: 'notion', installed: false, connector: { kind: 'mcp', title: { en: 'Catalog Notion' }, description: 'Notion desc', icon: 'icon.svg' } },
             { name: 'already', dir: 'already', installed: true, connector: { kind: 'cli', title: 'Already' } },
             { name: 'plain', dir: 'plain', installed: false },
           ],
@@ -100,8 +100,6 @@ describe('ConnectorPane', () => {
     })
     apiMock.post.mockResolvedValue({ ok: true, result: { id: 'com.acme.notion', version: '1.0.0' } })
   })
-
-  afterEach(() => { cleanup() })
 
   it('lists installed connectors with their account badge and uninstalled catalog connectors', async () => {
     const { onOpen } = renderPane()
@@ -144,5 +142,15 @@ describe('ConnectorPane', () => {
     renderPane({ plugins: [withIcon] })
     const img = document.querySelector<HTMLImageElement>('img.app-plugins-card-icon-img')
     expect(img?.getAttribute('src')).toBe('/api/app-plugins/com.acme.linear/assets/icon.svg')
+  })
+
+  it('shows an uninstalled catalog connector icon from its marketplace assets route', async () => {
+    renderPane()
+    await waitFor(() => expect(screen.getByText('Catalog Notion')).toBeTruthy())
+    const row = screen.getByText('Catalog Notion').closest('li')
+    const img = row?.querySelector<HTMLImageElement>('img.app-plugins-card-icon-img')
+    expect(img?.getAttribute('src')).toBe(
+      '/api/app-plugins/marketplaces/builtin/plugins/catalog-notion/assets/icon.svg',
+    )
   })
 })

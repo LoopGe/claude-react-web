@@ -6,10 +6,14 @@
 // helpers (server/git-clone.ts): HTTPS-only URLs, no shell, fixed argv.
 
 import { Hono } from 'hono'
+import { promises as fs } from 'node:fs'
 import { HttpError, createErrorHandler } from '../errors.js'
 import { safeJson, safeJsonOptional } from '../routes/index.js'
 import { gitLsRemoteHead } from '../git-clone.js'
 import { addAppPluginMarketplaceByUrl } from './marketplace-ops.js'
+import { pluginDirInClone } from './marketplace-parser.js'
+import { assetPathFromRequestPath, pluginAssetHeaders, readPluginAsset } from './plugin-assets.js'
+import { isPathInside } from '../../shared/app-plugins/path-security.js'
 import { createLogger } from '../log.js'
 import { LOG_PREVIEW_CAP, ERROR_DETAIL_CAP } from '../constants.js'
 import type { AppPluginMarketplaceStore } from './marketplace-store.js'
@@ -139,6 +143,35 @@ export function buildAppPluginMarketplaceRouter(store: AppPluginMarketplaceStore
       return rec ? { ...p, installed: true, installedVersion: rec.installedVersion } : { ...p, installed: false }
     })
     return c.json({ plugins })
+  })
+
+  // Catalog plugin assets (connector icons before install). Same reading,
+  // extension, MIME, size and symlink-containment rules as the installed
+  // plugin asset route; also verifies the catalog plugin dir is inside the
+  // marketplace clone, since the clone is untrusted content.
+  app.get('/:id/plugins/:pluginName/assets/*', async (c) => {
+    const id = c.req.param('id')
+    const pluginName = c.req.param('pluginName')
+    if (!SAFE_NAME.test(id) || !SAFE_NAME.test(pluginName)) {
+      throw new HttpError(400, 'invalid id or plugin name')
+    }
+    const record = store.get(id)
+    if (!record) throw new HttpError(404, 'marketplace not found')
+    const entry = record.manifest.plugins.find((p) => p.name === pluginName)
+    if (!entry) throw new HttpError(404, `plugin '${pluginName}' not found in marketplace`)
+    const pluginDir = pluginDirInClone(record.cloneDir, entry.dir, record.subdir)
+    const pluginDirReal = await fs.realpath(pluginDir).catch(() => {
+      throw new HttpError(404, 'plugin directory not found')
+    })
+    const cloneReal = await fs.realpath(record.cloneDir).catch(() => {
+      throw new HttpError(404, 'marketplace directory not found')
+    })
+    if (!isPathInside(pluginDirReal, cloneReal, { isWindows: process.platform === 'win32' })) {
+      throw new HttpError(400, `marketplace plugin '${pluginName}' dir escapes the clone`)
+    }
+    const assetPath = assetPathFromRequestPath(c.req.path, pluginName)
+    const { body, mime } = await readPluginAsset(pluginDirReal, assetPath)
+    return c.body(body, 200, pluginAssetHeaders(mime))
   })
 
   app.post('/:id/plugins/:pluginName/install', async (c) => {

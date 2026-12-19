@@ -347,3 +347,91 @@ describe('marketplace GET /:id/plugins — installed annotation', () => {
     expect(body.plugins[0].installedVersion).toBe('1.0.0')
   })
 })
+
+describe('marketplace catalog plugin assets', () => {
+  let stateDir: string
+  let cloneDir: string
+  let manager: AppPluginManager
+  let mpStore: AppPluginMarketplaceStore
+  let app: Hono
+
+  beforeEach(async () => {
+    stateDir = mkdtempSync(join(tmpdir(), 'mp-assets-'))
+    cloneDir = mkdtempSync(join(tmpdir(), 'mp-assets-clone-'))
+    mkdirSync(join(cloneDir, 'notion'), { recursive: true })
+    writeFileSync(join(cloneDir, 'notion', 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>')
+    writeFileSync(join(cloneDir, 'notion', 'notes.txt'), 'not an image')
+    writeFileSync(join(cloneDir, 'APP-SECRET.txt'), 'outside the plugin dir')
+    const store = new AppPluginStore({ stateDir })
+    mpStore = new AppPluginMarketplaceStore({ stateDir })
+    manager = new AppPluginManager({ store, stateDir, hostVersion: '0.6.0', hostNodeMajor: 20, sm: smStub, marketplaceStore: mpStore })
+    const now = Date.now()
+    mpStore.upsert({
+      id: 'test-mp',
+      displayName: 'Test Market',
+      source: { type: 'local', path: cloneDir },
+      cloneDir,
+      addedAt: now,
+      lastRefreshedAt: now,
+      lastSha: '',
+      manifest: { name: 'Test Market', plugins: [{ name: 'notion', dir: 'notion' }] },
+    })
+    await mpStore.flush()
+    app = new Hono()
+    app.route('/api/app-plugins/marketplaces', buildAppPluginMarketplaceRouter(mpStore, manager))
+    app.route('/api/app-plugins', buildAppPluginRouter(manager))
+  })
+
+  afterEach(async () => {
+    await manager.shutdown().catch(() => {})
+    rmSync(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    rmSync(cloneDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  })
+
+  it('serves an uninstalled catalog connector icon with image headers', async () => {
+    const res = await app.request('/api/app-plugins/marketplaces/test-mp/plugins/notion/assets/icon.svg')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('image/svg+xml')
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(res.headers.get('content-security-policy')).toMatch(/default-src 'none'/)
+    expect(await res.text()).toMatch(/<svg/)
+  })
+
+  it('rejects unknown marketplaces and plugins', async () => {
+    expect((await app.request('/api/app-plugins/marketplaces/nope/plugins/notion/assets/icon.svg')).status).toBe(404)
+    expect((await app.request('/api/app-plugins/marketplaces/test-mp/plugins/unknown/assets/icon.svg')).status).toBe(404)
+  })
+
+  it('rejects non-whitelisted extensions and missing assets', async () => {
+    expect((await app.request('/api/app-plugins/marketplaces/test-mp/plugins/notion/assets/notes.txt')).status).toBe(400)
+    expect((await app.request('/api/app-plugins/marketplaces/test-mp/plugins/notion/assets/missing.svg')).status).toBe(404)
+  })
+
+  it('keeps asset paths inside the plugin dir', async () => {
+    const res = await app.request('/api/app-plugins/marketplaces/test-mp/plugins/notion/assets/%2e%2e/APP-SECRET.txt')
+    expect(res.status).toBe(404)
+    const escape = await app.request('/api/app-plugins/marketplaces/test-mp/plugins/notion/assets/..%2F..%2Ficon.svg')
+    expect(escape.status).toBe(400)
+  })
+
+  it('resolves assets inside a marketplace subdir and for a plugin named assets', async () => {
+    mkdirSync(join(cloneDir, 'plugins', 'assets'), { recursive: true })
+    writeFileSync(join(cloneDir, 'plugins', 'assets', 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
+    const now = Date.now()
+    mpStore.upsert({
+      id: 'sub-mp',
+      displayName: 'Sub Market',
+      source: { type: 'local', path: cloneDir },
+      subdir: 'plugins',
+      cloneDir,
+      addedAt: now,
+      lastRefreshedAt: now,
+      lastSha: '',
+      manifest: { name: 'Sub Market', plugins: [{ name: 'assets', dir: 'assets' }] },
+    })
+    await mpStore.flush()
+    const res = await app.request('/api/app-plugins/marketplaces/sub-mp/plugins/assets/assets/icon.svg')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('image/svg+xml')
+  })
+})

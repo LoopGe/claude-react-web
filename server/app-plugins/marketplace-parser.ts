@@ -88,16 +88,25 @@ async function enrichConnectorMeta(
     if (!c || typeof c !== 'object' || Array.isArray(c)) return plugin
     const conn = c as Record<string, unknown>
     if (conn.kind !== 'mcp' && conn.kind !== 'cli') return plugin
+    const icon =
+      typeof conn.icon === 'string' &&
+      validateRelativePath(conn.icon, { isWindows: process.platform === 'win32' }) === null
+        ? conn.icon
+        : undefined
     return {
       ...plugin,
       connector: {
         kind: conn.kind,
         ...(isLocalizedText(conn.title) ? { title: conn.title } : {}),
         ...(isLocalizedText(conn.description) ? { description: conn.description } : {}),
-        ...(typeof conn.icon === 'string' && conn.icon ? { icon: conn.icon } : {}),
+        ...(icon !== undefined ? { icon } : {}),
       },
     }
-  } catch {
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException
+    if (e.code !== 'ENOENT') {
+      log.warn(`catalog connector metadata for '${plugin.name}' unreadable: ${(err as Error).message}`)
+    }
     return plugin
   }
 }
@@ -241,7 +250,10 @@ async function parseContentPreferred(repoRoot: string, subdir?: string): Promise
   }
   if (manifest.plugins.length > 0) return { manifest }
   const scanned = await autoScan(root)
-  if (scanned.length > 0) return { manifest: { name: manifest.name, plugins: scanned } }
+  if (scanned.length > 0) {
+    const plugins = await Promise.all(scanned.map((entry) => enrichConnectorMeta(root, entry)))
+    return { manifest: { name: manifest.name, plugins } }
+  }
   return { manifest, malformed }
 }
 

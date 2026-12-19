@@ -127,8 +127,11 @@ checks and a ZIP/tar.gz extractor; Tencent Meeting pins `@tencentcloud/tmeet` an
 `tmeet-skill` guide. Each maps its vendor auth commands to the host account operations and
 contributes its packaged entry skill over embedded or downloaded guides. All are listed in
 `BUNDLED_PLUGIN_IDS`; the catalog reads `contributes.connector` for uninstalled entries. The
-Plugin Center renders plugin-provided activation copy, uses installed connector icons from the
-plugin asset route, and shows plugin confirm messages in the confirmation dialog body.
+Plugin Center renders plugin-provided activation copy, serves connector icons from the plugin
+asset route (installed) or the marketplace catalog asset route
+(`/api/app-plugins/marketplaces/:id/plugins/:name/assets/*`, uninstalled, same containment and
+MIME rules via `server/app-plugins/plugin-assets.ts`), and shows plugin confirm messages in the
+confirmation dialog body.
 `CONFIG.md` documents `connectorCliTimeoutMs`, `connectorUpstreamSkillUrls` and
 `connectorUpstreamSkillTimeoutMs`; the authoring contract is `docs/plugin-api/connectors.md`.
 

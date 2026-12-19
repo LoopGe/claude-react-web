@@ -7,10 +7,11 @@
 
 import { Hono } from 'hono'
 import { promises as fs } from 'node:fs'
-import { resolve as resolvePath, extname } from 'node:path'
+import { resolve as resolvePath } from 'node:path'
 import { HttpError, createErrorHandler } from '../errors.js'
 import { safeJson, safeJsonOptional } from '../routes/index.js'
 import { validateRelativePath, isPathInside } from '../../shared/app-plugins/path-security.js'
+import { assetPathFromRequestPath, pluginAssetHeaders, readPluginAsset } from './plugin-assets.js'
 import {
   SESSION_RPC_REQUEST_MAX_BYTES,
   SESSION_RPC_RESPONSE_MAX_BYTES,
@@ -22,7 +23,6 @@ import type { AppPluginManager } from './app-plugin-manager.js'
 import type { InstallSource } from './app-plugin-manager.js'
 import type { PermissionSpec } from '../../shared/app-plugins/permissions.js'
 
-const ASSET_MAX_BYTES = 1024 * 1024 // 1 MB
 const CLIENT_BUNDLE_MAX_BYTES = 4 * 1024 * 1024 // 4 MB
 
 /** A session RPC failure carries the shared `{ ok: false, error }` body (the
@@ -34,12 +34,6 @@ function rpcFailure(status: number, code: string, message: string): HttpError {
 /** Runtime states in which a plugin cannot serve a client RPC. `inactive` is
  *  allowed: the command invocation lazily activates the in-process runtime. */
 const UNUSABLE_RPC_STATES = new Set(['disabled', 'quarantined', 'permission-required', 'incompatible', 'corrupted'])
-const ASSET_MIMES: Record<string, string> = {
-  '.gif': 'image/gif',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.webp': 'image/webp',
-}
 
 export function buildAppPluginRouter(manager: AppPluginManager): Hono {
   const app = new Hono()
@@ -278,39 +272,11 @@ export function buildAppPluginRouter(manager: AppPluginManager): Hono {
     const record = manager.getRecord(id)
     if (!record) throw new HttpError(404, 'app plugin record not found')
     const pluginDir = record.source.path
-    // Extract the asset path: c.req.path is the FULL path (e.g.
-    // /api/app-plugins/fixture.nyan/assets/nyan.svg). Find the /assets/
-    // segment and take everything after it. decodeURIComponent handles
-    // URL-encoded characters in the path.
-    const assetsIdx = c.req.path.indexOf('/assets/')
-    if (assetsIdx === -1) throw new HttpError(400, 'asset path is required')
-    const assetPath = decodeURIComponent(c.req.path.slice(assetsIdx + '/assets/'.length))
-    if (!assetPath) throw new HttpError(400, 'asset path is required')
-    const pErr = validateRelativePath(assetPath, { isWindows: process.platform === 'win32' })
-    if (pErr) throw new HttpError(400, `invalid asset path: ${pErr}`)
-    const ext = extname(assetPath).toLowerCase()
-    const mime = ASSET_MIMES[ext]
-    if (!mime) throw new HttpError(400, `unsupported asset type: ${ext || '(none)'}`)
-    const target = resolvePath(pluginDir, assetPath)
-    // realpath both sides + containment check (symlink escape defense).
-    const realTarget = await fs.realpath(target).catch(() => { throw new HttpError(404, 'asset not found') })
-    const realPluginDir = await fs.realpath(pluginDir).catch(() => pluginDir)
-    if (!isPathInside(realTarget, realPluginDir, { isWindows: process.platform === 'win32' })) {
-      throw new HttpError(400, 'asset path escapes the plugin directory')
-    }
-    const stat = await fs.stat(realTarget).catch(() => { throw new HttpError(404, 'asset not found') })
-    if (!stat.isFile()) throw new HttpError(400, 'asset is not a file')
-    if (stat.size > ASSET_MAX_BYTES) throw new HttpError(413, `asset exceeds ${ASSET_MAX_BYTES} bytes`)
-    const body = await fs.readFile(realTarget)
-    // CSP: sandbox prevents script execution if the SVG is navigated to
-    // directly (same-origin). When loaded via <img> the browser already
-    // sandboxes SVG scripts, but direct navigation doesn't.
-    return c.body(body, 200, {
-      'Content-Type': mime,
-      'Cache-Control': 'no-cache',
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
-    })
+    // c.req.path is the FULL path (e.g. /api/app-plugins/fixture.nyan/assets/nyan.svg);
+    // the helper extracts everything after the /assets/ segment.
+    const assetPath = assetPathFromRequestPath(c.req.path, id)
+    const { body, mime } = await readPluginAsset(pluginDir, assetPath)
+    return c.body(body, 200, pluginAssetHeaders(mime))
   })
 
   return app
