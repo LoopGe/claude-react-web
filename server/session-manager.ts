@@ -46,6 +46,7 @@ import {
   type SessionMeta,
   type SessionMetaPatch,
 } from './session-meta.js'
+import { isTransientTerminatedReason, projectSessionInfo, teamInfoOf, type SessionInfoProjectionContext, type SessionLiveOverlay } from './session-info-projection.js'
 import type { StoreIndexSync } from './json-file-store.js'
 import { PromptUuidStore, rewriteSeedPromptUuids, retainPromptUuidEntries, type PromptUuidEntry } from './prompt-uuid-store.js'
 import { ClientOperationStore } from './client-operation-store.js'
@@ -179,7 +180,6 @@ import {
 } from './team-service.js'
 import {
   TEAM_LEAD_NAME,
-  type SessionTeamInfo,
   type TeamAgent,
   type TeamMemberSpawnInput,
   type TeamMessage,
@@ -283,35 +283,6 @@ export {
   type ResumableSession,
 } from './session-types.js'
 export { HttpError } from './errors.js'
-
-/** `terminatedReason` values that reflect a transient process/query failure
- *  rather than a true terminal state. The SDK transcript may still be intact
- *  on disk, so `resume()` defers to the `hasSdkTranscript` probe instead of
- *  hard-410-ing — a turn may have failed even though the conversation data is
- *  perfectly recoverable.
- *
- *  Truly-terminal reasons keep the 410: `deleted` (user intent), and
- *  `transcript_missing` / `crash_recovered_fork` (the data is genuinely gone
- *  or already succeeded-into a fork). An unknown/undefined reason is also
- *  treated as hard-terminal (defensive: don't assume recoverable). */
-const TRANSIENT_TERMINATED_REASONS = new Set([
-  'query_error',
-  'query_ended',
-  'process_killed',
-  'process_exited',
-  'spawn_failed',
-  // Quiesced for a transcript rebuild retry (spec §10): resumable once the
-  // reconcile succeeds — no server restart needed.
-  'transcript_rebuild_required',
-  // GC stuck-escalation force-unload: the subprocess was wedged mid-turn, but
-  // the SDK transcript is intact on disk — a fresh CLI re-spawned from it
-  // clears the wedge, so a manual resume recovers (same posture as a crash).
-  'stuck',
-])
-
-function isTransientTerminatedReason(reason?: string): boolean {
-  return !!reason && TRANSIENT_TERMINATED_REASONS.has(reason)
-}
 
 /** Node's spawn reports ENOENT for a missing `cwd` as well as a missing
  *  executable — the old blanket "install the CLI" message sent users to
@@ -9011,28 +8982,6 @@ export class SessionManager {
 
   // ── Agent Team ────────────────────────────────────────────────────
 
-  private teamInfoOf(x: {
-    id: string
-    teamRootId?: string
-    teamName?: string
-    teamParentId?: string
-    teamMode?: boolean
-  }): SessionTeamInfo | undefined {
-    const rootId = x.teamRootId
-    if (!rootId) return undefined
-    if (rootId === x.id) {
-      return { rootId, name: TEAM_LEAD_NAME, role: 'lead', enabled: x.teamMode === true }
-    }
-    if (!x.teamName) return undefined
-    return {
-      rootId,
-      name: x.teamName,
-      parentId: x.teamParentId ?? rootId,
-      role: 'member',
-      enabled: this.teamModeEnabled(rootId),
-    }
-  }
-
   private teamModeEnabled(rootId: string): boolean {
     const live = this.sessions.get(rootId)
     if (live) return live.meta.teamMode === true
@@ -9041,7 +8990,7 @@ export class SessionManager {
 
   private teamToolContext(sessionId: string): TeamToolContext | null {
     const state = this.teamSessionState(sessionId)
-    const team = state ? this.teamInfoOf(state) : undefined
+    const team = state ? teamInfoOf(state, (rootId) => this.teamModeEnabled(rootId)) : undefined
     if (!team) return null
     return {
       rootId: team.rootId,
@@ -13014,139 +12963,21 @@ export class SessionManager {
     return wrapped as T
   }
 
-  private profileNameFor(profileId: string | undefined): string | undefined {
-    return effectiveProfileFor(profileId).name
-  }
-
-  /** Fields present with IDENTICAL names/types/semantics on both `Session`
-   *  (the live in-memory state) and `SessionMeta` (the persisted-to-disk
-   *  projection) — confirmed by writeStore() copying this same field set
-   *  1:1 from Session to SessionMeta on every persist. `info()` and
-   *  `infoFromMeta()` project the SAME live-vs-persisted Session shape into
-   *  SessionInfo, so this base was previously duplicated verbatim between
-   *  them (including the `canRetryResume`/`profileName` derivations).
-   *  Centralizing it here means the two projections can only differ in the
-   *  fields that are GENUINELY live-only (fastModeState, compacting,
-   *  effortLevels, thinkingSupported, skillOverride, betas,
-   *  dormant sessions have no live handle to report these from)
-   *  or computed differently (running/working/phase/recap/counts). */
-  private projectSharedSessionFields(x: {
-    id: string
-    provider?: string
-    createdAt: number
-    lastActivityAt: number
-    cwd?: string
-    model?: string
-    agent?: string
-    preset?: string
-    presetRevision?: string
-    profileId?: string
-    permissionMode?: SdkAgentPermissionMode
-    title?: string
-    fastMode?: boolean
-    memory?: SessionMemorySettings
-    effortLevel?: EffortLevel
-    thinking?: ThinkingSetting
-    taskBudget?: { total: number }
-    terminated: boolean
-    terminatedReason?: string
-    error?: string
-    lastTurnAt?: number
-    gitStartSha?: string
-    worktree?: WorktreeInfo
-    activeWorktree?: ActiveWorktreeInfo
-    additionalDirectories?: string[]
-    parentId?: string
-    mcpServerNames?: string[]
-    enabledPlugins?: string[]
-    showPinnedUserMessage?: boolean
-    autoRecap?: boolean
-    transcriptDetail?: TranscriptDetailMode
-    appToolsGit?: boolean
-    firstPartyTools?: Record<string, boolean | null>
-    firstPartyRevision?: string
-    slept?: boolean
-    pinned?: boolean
-    teamRootId?: string
-    teamName?: string
-    teamParentId?: string
-    teamMode?: boolean
-  }) {
-    const caps = this.capsOf(x.provider ?? this.defaultProvider)
+  private sessionInfoContext(): SessionInfoProjectionContext {
     return {
-      id: x.id,
-      provider: x.provider,
-      createdAt: x.createdAt,
-      lastActivityAt: x.lastActivityAt,
-      cwd: x.cwd,
-      model: x.model,
-      // Main-thread agent. Projected here (not in info()) so a DORMANT
-      // session reports its persona too — infoFromMeta passes SessionMeta,
-      // which persists it, and the sidebar/panel must not show a resumable
-      // session as agent-less.
-      agent: x.agent,
-      // Preset provenance. Projected for dormant sessions too: the sidebar
-      // label must survive a restart exactly like the persona name.
-      preset: x.preset,
-      presetRevision: x.presetRevision,
-      profileId: x.profileId,
-      profileName: this.profileNameFor(x.profileId),
-      permissionMode: x.permissionMode,
-      title: x.title,
-      fastMode: x.fastMode,
-      memory: x.memory,
-      effortLevel: x.effortLevel,
-      thinking: x.thinking,
-      taskBudget: x.taskBudget,
-      taskControlSupported: caps.supportsTaskControl,
-      taskOutputStreamSupported: caps.supportsTaskOutputStream,
-      // Locked-feature gating projection: capability-derived booleans the UI
-      // reads to show-but-disable surfaces the provider cannot honor.
-      pluginsSupported: caps.supportsPlugins,
-      hooksSupported: caps.supportsHooks,
-      memorySupported: caps.supportsMemory,
-      // Plugin-skill discovery is distinct from plugin agent extensions
-      // (pluginsSupported): native consumes enabledPlugins to narrow its
-      // plugin-skill catalog.
-      pluginSkillsSupported: caps.supportsPluginSkills,
-      // Host property (the cached node-pty probe), not a provider one — the
-      // same value for every session, live or dormant.
+      defaultProvider: this.defaultProvider,
+      capsOf: (provider) => this.capsOf(provider),
       terminalSupported: terminalCapability().supported,
-      // Lifecycle fact for the composer terminal indicator: a live PTY in
-      // this session's slot (manager-owned, so it reads the same for live
-      // and dormant sessions). Broadcast on every terminal transition via
-      // broadcastTerminalLifecycle — never per output chunk.
-      terminalRunning: this.terminals.get(x.id)?.running === true,
-      terminated: x.terminated,
-      terminatedReason: x.terminatedReason,
-      canRetryResume: x.terminated && isTransientTerminatedReason(x.terminatedReason),
-      error: x.error,
-      lastTurnAt: x.lastTurnAt,
-      gitStartSha: x.gitStartSha,
-      worktree: x.worktree,
-      activeWorktree: x.activeWorktree,
-      // Known root for ranged file mentions (alongside cwd). Present on both
-      // Session and SessionMeta, so the dormant projection reports it too.
-      additionalDirectories: x.additionalDirectories,
-      parentId: x.parentId,
-      team: this.teamInfoOf(x),
-      mcpServerNames: x.mcpServerNames,
-      enabledPlugins: x.enabledPlugins,
-      showPinnedUserMessage: x.showPinnedUserMessage,
-      autoRecap: x.autoRecap,
-      transcriptDetail: x.transcriptDetail,
-      appToolsGit: x.appToolsGit,
-      firstPartyTools: x.firstPartyTools,
-      firstPartyRevision: x.firstPartyRevision,
-      slept: x.slept,
-      pinned: x.pinned,
+      terminalRunning: (id) => this.terminals.get(id)?.running === true,
+      teamModeEnabled: (rootId) => this.teamModeEnabled(rootId),
     }
   }
 
-  private info(s: Session): SessionInfo {
+  /** Assemble the live-only SessionInfo fields from the live Session/handle.
+   *  Everything else comes from the shared projectSessionInfo base. */
+  private liveInfoOverlay(s: Session): SessionLiveOverlay {
     const isWorking = s.running && s.pendingTurns > 0
     return {
-      ...this.projectSharedSessionFields({ ...s.meta, firstPartyRevision: s.firstPartyRevision }),
       subscribers: s.channels.subscribers.size,
       messageCount: s.history.length + s.subagentHistory.length,
       betas: s.meta.betas,
@@ -13181,15 +13012,20 @@ export class SessionManager {
       pendingPermissionCount: this.permBroker.pendingCount(s),
       phase: this.phaseOf(s),
       // Runtime-only: the turn-complete toast reads this from the
-      // session-update that flips `working` to false. Deliberately not in
-      // projectSharedSessionFields / infoFromMeta (never persisted). Cleared
-      // when a turn is dispatched or first observed, so a turn ending without
-      // a result cannot re-announce an unrelated reply.
+      // session-update that flips `working` to false. Deliberately live-only
+      // (never persisted). Cleared when a turn is dispatched or first
+      // observed, so a turn ending without a result cannot re-announce an
+      // unrelated reply.
       lastTurnSummary: s.lastTurnSummary,
       recap: s.recap,
       skillOverride: s.skillOverride,
       transcriptDegraded: this.transcriptStores.get(s.meta.id)?.degraded === true,
+      firstPartyRevision: s.firstPartyRevision,
     }
+  }
+
+  private info(s: Session): SessionInfo {
+    return projectSessionInfo(s.meta, this.liveInfoOverlay(s), this.sessionInfoContext())
   }
 
   /** Number of background subagents currently in flight, derived from the
@@ -13307,30 +13143,7 @@ export class SessionManager {
    *  have running=false and no live subscribers; messageCount is the last
    *  known value from before the Query was unloaded. */
   private infoFromMeta(meta: SessionMeta): SessionInfo {
-    return {
-      ...this.projectSharedSessionFields({ ...meta, provider: meta.provider ?? this.defaultProvider }),
-      subscribers: 0,
-      messageCount: meta.messageCount,
-      // Dormant: no live Query, so the SDK isn't reporting a runtime state.
-      // Leave betas/fastModeState/etc undefined — the UI hides
-      // those chips until resume re-populates them from the live Session.
-      running: false,
-      working: false,
-      workingSince: undefined,
-      // A dormant session has no live Query, so no subagent watchers.
-      backgroundSubagentCount: undefined,
-      // A dormant Query holds no canUseTool callbacks; pending is always 0.
-      pendingPermissionCount: 0,
-      // Terminated stays terminated; everything else is dormant. Recap
-      // is in-memory only (per spec — no persistence), so dormant
-      // sessions always come back without one until the user resumes
-      // and the recapManager rebuilds it.
-      phase: meta.terminated ? 'terminated' : 'dormant',
-      recap: undefined,
-      // Overrides are RAM-only (live Session field, never persisted to
-      // SessionMeta) — a dormant projection always shows "inherit".
-      skillOverride: undefined,
-    }
+    return projectSessionInfo(meta, undefined, this.sessionInfoContext())
   }
 
   /** Build (or return cached) PumpDeps shared by pump() and autoResume().
