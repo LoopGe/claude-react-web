@@ -112,14 +112,18 @@ async function waitForResults(frames: Frame[], count: number): Promise<void> {
  *  same escape hatch the sibling e2e tests use. */
 function liveSession(sm: SessionManager, id: string): {
   history: Array<Record<string, unknown>>
-  promptUuids?: Array<{ u: string; v?: string }>
-  steeredInFlight: Map<string, unknown>
+  dispatch: {
+    promptUuids?: Array<{ u: string; v?: string }>
+    steeredInFlight: Map<string, unknown>
+  }
 } {
   return (sm as unknown as {
     sessions: Map<string, {
       history: Array<Record<string, unknown>>
-      promptUuids?: Array<{ u: string; v?: string }>
-      steeredInFlight: Map<string, unknown>
+      dispatch: {
+        promptUuids?: Array<{ u: string; v?: string }>
+        steeredInFlight: Map<string, unknown>
+      }
     }>
   }).sessions.get(id)!
 }
@@ -399,7 +403,7 @@ describe('native steering through SessionManager', () => {
     expect(await sm.steerQueuedMessage(id, steer.uuid!)).toBe(true)
     // Admission is the steering path, not the next-turn queue: the bubble is
     // stamped steeredAt and never enters promptUuids (it starts no turn).
-    expect(liveSession(sm, id).steeredInFlight.has(steer.uuid!)).toBe(true)
+    expect(liveSession(sm, id).dispatch.steeredInFlight.has(steer.uuid!)).toBe(true)
     release()
     await waitForResults(seen.frames, 1)
 
@@ -418,9 +422,9 @@ describe('native steering through SessionManager', () => {
       { steeredAt?: number; injectedAt?: number } | undefined
     expect(entry?.steeredAt).toEqual(expect.any(Number))
     expect(entry?.injectedAt).toEqual(expect.any(Number))
-    expect(liveSession(sm, id).steeredInFlight.has(steer.uuid!)).toBe(false)
+    expect(liveSession(sm, id).dispatch.steeredInFlight.has(steer.uuid!)).toBe(false)
     // A steered turn is never paired as a prompt uuid (it never echoes).
-    expect(liveSession(sm, id).promptUuids?.map((e) => e.u)).not.toContain(steer.uuid)
+    expect(liveSession(sm, id).dispatch.promptUuids?.map((e) => e.u)).not.toContain(steer.uuid)
 
     status.unsubscribe()
     seen.unsubscribe()
@@ -489,7 +493,7 @@ describe('native steering through SessionManager', () => {
     expect(entry?.requeuedAt).toEqual(expect.any(Number))
     // The prompt uuid was recorded BEFORE the enqueue, so the native provider's
     // synchronous consume paired it (v is stamped in the same call).
-    expect(liveSession(sm, id).promptUuids?.find((e) => e.u === steer.uuid)?.v).toBe(steer.uuid)
+    expect(liveSession(sm, id).dispatch.promptUuids?.find((e) => e.u === steer.uuid)?.v).toBe(steer.uuid)
     // Requeued as a NORMAL prompt: the original text, never the wrapped form
     // (the wrapped guidance is only for mid-run injection).
     const serialized = JSON.stringify(requests)

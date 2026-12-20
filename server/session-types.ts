@@ -30,6 +30,7 @@ import type { SessionStats } from '../shared/session-stats.js'
 import type { TeamSnapshot } from '../shared/team.js'
 import type { PermissionApproval } from '../shared/permission-request.js'
 import type { PluginApprovalResult } from '../shared/app-plugins/plugin-approval.js'
+import type { TaskRecordUi } from '../shared/tasks.js'
 
 /** CLI subprocess diagnostics for one session (SDK stderr tail + the
  *  optional per-session CLI debug log file). */
@@ -92,7 +93,7 @@ export interface DebugSessionDetail extends DebugSessionSummary {
   }>
   withdrawnUuids: string[]
   /** Uuids of in-flight steered messages (debug projection of
-   *  Session.steeredInFlight). */
+   *  `Session.dispatch.steeredInFlight`). */
   steeredInFlight: string[]
   /** app-level uuid → SDK on-disk uuid pairs (the rewind-files mapping). */
   promptUuids: Array<{ u: string; v?: string }>
@@ -334,6 +335,146 @@ export interface DispatchLedgerEntry {
   providerPayload?: unknown
 }
 
+/** Every per-session outbound subscriber collection. One object per live
+ *  Session so subscriber wiring and teardown (`endAllSubscribers`) have a
+ *  single owner instead of sixteen flat fields on Session. */
+export interface SessionChannels {
+  subscribers: Map<string, Subscriber>
+  permissionSubscribers: Map<string, PermissionSubscriber>
+  elicitationSubscribers: Map<string, ElicitationSubscriber>
+  dialogSubscribers: Map<string, DialogSubscriber>
+  /** Plugin outbound-event subscribers (App Plugin `sessions.subscribe`).
+   *  Separate from `subscribers` so plugin consumers can't block or be
+   *  evicted by browser-tab logic, and so we can end them at teardown
+   *  without touching the WS live set. */
+  pluginSubscribers: Map<string, Subscriber>
+  /** Per-subscriber pushables for context_usage events — separate from
+   *  message history so reconnects don't replay stale usage snapshots. */
+  contextUsageSubscribers: Set<Pushable<unknown>>
+  /** Per-subscriber pushables for whole-log session statistics (`session-stats`
+   *  frames). Mirrors contextUsageSubscribers. */
+  sessionStatsSubscribers: Set<Pushable<SessionStats>>
+  /** Per-subscriber pushables for prompt_suggestion events — separate from
+   *  message history (suggestions are ephemeral, not conversation content). */
+  promptSuggestionSubscribers: Set<Pushable<unknown>>
+  /** Per-subscriber pushables receiving FULL task-list snapshots (the
+   *  Map's values as an array) on every task-state change. */
+  taskSubscribers: Set<Pushable<TaskRecordUi[]>>
+  /** Per-subscriber pushables for `git-snapshot` frames carrying full
+   *  status + branches + stashes. */
+  gitStatusSubscribers: Set<Pushable<unknown>>
+  /** Per-subscriber pushables for `tasklist-snapshot` frames (full derived
+   *  TaskCreate/TaskUpdate fold). */
+  tasklistSubscribers: Set<Pushable<unknown>>
+  /** Per-subscriber pushables for input-queue message-status signal frames
+   *  (`message-consumed` / `messages-withdrawn` / etc.). */
+  messageStatusSubscribers: Set<Pushable<WsMessageConsumed | WsMessageSteered | WsMessageQueued | WsMessagesWithdrawn | WsMessagesEvicted | WsTurnChanges>>
+  commandSubscribers: Set<Pushable<unknown>>
+  hookRunSubscribers: Set<Pushable<HookRuntimeEvent>>
+  /** Per-subscriber pushables for `session-recap-update` frames. */
+  recapSubscribers: Set<Pushable<unknown>>
+  /** Per-subscriber pushables for `session-cleared` signal frames. */
+  sessionClearedSubscribers: Set<Pushable<unknown>>
+}
+
+/** Build a fresh, empty SessionChannels. Every Session constructor (spawn and
+ *  test fixtures) goes through this so the set of collections cannot drift. */
+export function createSessionChannels(): SessionChannels {
+  return {
+    subscribers: new Map(),
+    permissionSubscribers: new Map(),
+    elicitationSubscribers: new Map(),
+    dialogSubscribers: new Map(),
+    pluginSubscribers: new Map(),
+    contextUsageSubscribers: new Set(),
+    sessionStatsSubscribers: new Set(),
+    promptSuggestionSubscribers: new Set(),
+    taskSubscribers: new Set(),
+    gitStatusSubscribers: new Set(),
+    tasklistSubscribers: new Set(),
+    messageStatusSubscribers: new Set(),
+    commandSubscribers: new Set(),
+    hookRunSubscribers: new Set(),
+    recapSubscribers: new Set(),
+    sessionClearedSubscribers: new Set(),
+  }
+}
+
+/** Live background-task state for one Session. Grouped into one owned object
+ *  (map + revision + hydration) instead of three flat fields, so the pump,
+ *  watcher and broadcaster read/write one collaborating piece. */
+export interface SessionTaskState {
+  /** Live task map. Durable records are hydrated into it on spawn; live
+   *  updates stay here; cleared on /clear. */
+  tasks: Map<string, TaskRecordUi>
+  /** Monotonic revision bumped on every task-state change. */
+  revision?: number
+  /** Set while the sidecar hydration spawned for this session is still
+   *  folding records, so a concurrent result read can wait rather than fall
+   *  back to a stale disk generation. */
+  hydration?: Promise<void>
+}
+
+/** Build fresh, empty SessionTaskState (used by the spawn literal and test
+ *  fixtures so the shape cannot drift). */
+export function createSessionTaskState(): SessionTaskState {
+  return { tasks: new Map(), revision: 0 }
+}
+
+/** Dispatch-side runtime state for one Session. Five collaborating
+ *  collections grouped under one owner instead of five flat fields on
+ *  Session. */
+export interface SessionDispatchState {
+  /** In-memory mirror of the promptUuids sidecar (server/prompt-uuid-store.ts):
+   *  the server-minted uuid + content hash of each top-level prompt ever sent,
+   *  newest-capped to historyCap. Loaded from the sidecar on resume, empty on a
+   *  fresh spawn, appended on send(). Used by resume() to rewrite the disk-seed
+   *  ring's prompt uuids (SDK V → server U) so the client's uuid-anchored
+   *  replay overlap detection works after a server restart. Undefined on
+   *  sessions spawned before this field existed (treated as empty → no bridge,
+   *  signature fallback handles dedup). */
+  promptUuids?: PromptUuidEntry[]
+  /** In-flight steered messages (uuid → ring message object), populated by
+   *  SessionManager.steerQueuedMessage and cleared on injected / requeued /
+   *  withdrawn (spec §6.1). Kept as a Map rather than a ring scan so the
+   *  turn-end fallback can recover the original message even after ring
+   *  eviction (historyCap). */
+  steeredInFlight: Map<string, SDKUserMessage>
+  /** Per-session dispatch ledger (spec §8.1 drain-preserve-replay, Task 5):
+   *  every input the host dispatched (user / supplement / control) keyed by its
+   *  queueEntryId (uuid), carrying the global dispatchOrdinal + public payload
+   *  + resolved provider payload. The rebuild quiesce's drainInputQueue joins
+   *  the live queues (writer queued-not-published, host Pushable, undelivered
+   *  supplements) against this ledger to preserve each entry's ordinal/kind/
+   *  payload for the resume replay. Runtime-only: read at drain (before
+   *  teardown); the durable drained-to-pending rows drive the post-resume
+   *  replay, so a fresh Session starts empty. Optional so minimal test fixtures
+   *  that never dispatch input can omit it; spawn always initializes it and the
+   *  dispatch sites lazily create it (`??=`) for any fixture that does dispatch. */
+  dispatchLedger?: Map<string, DispatchLedgerEntry>
+  /** Snapshot anchor captures deferred because send() fired while the
+   *  session was working (pendingTurns>0, queueDepth>0, etc). Each uuid
+   *  is a user message that needs capture+recordAnchor when the turn
+   *  finishes and the message is consumed. Cleared on consume. */
+  pendingSnapshotAnchors?: string[]
+  /** Server-minted uuids of user turns withdrawn by cancelQueued interrupts
+   *  (most recent last, capped). Replayed to each NEW message-status
+   *  subscriber as a synthetic `messages-withdrawn` frame so a tab that was
+   *  disconnected during the stop still evicts its bubbles: no later frame
+   *  or page ever re-sends the withdrawn messages, so this synthetic frame
+   *  is the only signal a reconnecting tab gets. */
+  withdrawnUuids: string[]
+}
+
+/** Build fresh, empty SessionDispatchState (spawn literal and test fixtures). */
+export function createSessionDispatchState(): SessionDispatchState {
+  return {
+    steeredInFlight: new Map(),
+    dispatchLedger: new Map(),
+    withdrawnUuids: [],
+  }
+}
+
 export interface Session {
   id: string
   provider: string
@@ -479,22 +620,12 @@ export interface Session {
    *  has no live-setter channel. */
   autoCompactWindow?: number
   handle: ProviderSessionHandle
-  subscribers: Map<string, Subscriber>
-  permissionSubscribers: Map<string, PermissionSubscriber>
-  /** Pending tool-use permission requests awaiting a user decision. */
-  pending: Map<string, PendingPermission>
-  elicitationSubscribers: Map<string, ElicitationSubscriber>
-  /** Pending MCP elicitation (auth) requests awaiting a user decision. */
-  elicitationPending: Map<string, PendingElicitation>
-  dialogSubscribers: Map<string, DialogSubscriber>
-  /** Plugin outbound-event subscribers (App Plugin `sessions.subscribe`).
-   *  Separate from `subscribers` so plugin consumers can't block or be
-   *  evicted by browser-tab logic, and so we can end them at teardown
-   *  without touching the WS live set. Each entry is owned by a
-   *  SessionSubscriptionRegistry and pushes already-filtered SDKMessages. */
-  pluginSubscribers: Map<string, Subscriber>
-  /** Pending user dialogs (e.g. refusal fallback) awaiting a user decision. */
-  dialogPending: Map<string, PendingUserDialog>
+  /** Every per-session outbound subscriber collection (messages, permissions,
+   *  elicitations, dialogs, plugins, usage, stats, suggestions, tasks, git,
+   *  tasklist, message-status, commands, hook-runs, recap, cleared). Owned as
+   *  one object so teardown is one call and Session does not carry sixteen
+   *  flat maps/sets. */
+  channels: SessionChannels
   history: SDKMessage[]
   /** Subagent frames only (parent_tool_use_id != null) — a separate FIFO
    *  budget (config subagentHistoryCap) so subagent volume can never evict
@@ -620,14 +751,6 @@ export interface Session {
   /** Compound keys of the plugin subset this session was spawned with.
    *  `undefined` = all enabled; `[]` = none. Persisted via SessionMeta. */
   enabledPlugins?: string[]
-  /** Per-subscriber pushables for context_usage events — separate from
-   *  message history so reconnects don't replay stale usage snapshots.
-   *  Each WS subscriber gets its own pushable to avoid waiter overwrite
-   *  when multiple tabs are connected to the same session. */
-  contextUsageSubscribers: Set<Pushable<unknown>>
-  /** Per-subscriber pushables for whole-log session statistics (`session-stats`
-   *  frames). Mirrors contextUsageSubscribers. */
-  sessionStatsSubscribers: Set<Pushable<SessionStats>>
   /** Last pushed session-statistics snapshot, served to a fresh subscriber so
    *  a reconnect paints immediately instead of waiting for the next settle. */
   lastSessionStats?: SessionStats
@@ -684,10 +807,6 @@ export interface Session {
    *  result latches the wire, so the bar can dip once until that turn's probe
    *  lands; every later turn is stable. */
   aggregateUsageWire?: boolean
-  /** Per-subscriber pushables for prompt_suggestion events — separate from
-   *  message history (suggestions are ephemeral, not conversation content).
-   *  Same shape as contextUsageSubscribers. */
-  promptSuggestionSubscribers: Set<Pushable<unknown>>
   /** Last predicted next-user-prompt from the SDK. Cached so a freshly
    *  subscribed tab gets the current suggestion immediately. Cleared on
    *  /clear. Not persisted. `lastPromptSuggestions` holds the whole batch
@@ -708,63 +827,21 @@ export interface Session {
   bootStartedAt?: number
   initAtMs?: number
   firstTurnAtMs?: number
-  /** Folded background-task state (task_started / task_updated /
-   *  task_progress / task_notification frames), keyed by taskId. The SDK
-   *  exposes no task-list query API, so this map IS the list. Seeded both
-   *  by SDK frames (applyTaskEvent in session-pump) and by the subagent
-   *  watcher (watcher-tracked agents on CLI versions that emit no task_*
-   *  frames would otherwise never appear). Cleared on /clear. Live updates
-   *  stay in this map; TaskResultStore hydrates durable records on spawn and
-   *  serves dormant result pages without resuming the provider. */
-  tasks: Map<string, import('../shared/tasks.js').TaskRecordUi>
-  tasksRevision?: number
-  /** Set while the sidecar hydration spawned for this session is still
-   *  folding records, so a concurrent result read can wait rather than fall
-   *  back to a stale disk generation. */
-  tasksHydration?: Promise<void>
-  /** Per-subscriber pushables receiving FULL task-list snapshots (the
-   *  Map's values as an array) on every task-state change. Same shape as
-   *  contextUsageSubscribers; snapshot semantics make reconnects trivial. */
-  taskSubscribers: Set<Pushable<import('../shared/tasks.js').TaskRecordUi[]>>
-  /** Per-subscriber pushables for `git-snapshot` frames carrying full
-   *  status + branches + stashes. Same shape as contextUsageSubscribers.
-   *  Driven by session-pump on mutating tool_results and by git-write
-   *  routes on user-initiated mutations. */
-  gitStatusSubscribers: Set<Pushable<unknown>>
-  /** Per-subscriber pushables for `tasklist-snapshot` frames (full derived
-   *  TaskCreate/TaskUpdate fold). Mirrors gitStatusSubscribers. */
-  tasklistSubscribers: Set<Pushable<unknown>>
-  /** Per-subscriber pushables for input-queue message-status signal frames.
-   *  Carries either a full `message-consumed` frame each time the SDK reads
-   *  a user turn off the input queue, or a full `messages-withdrawn` frame
-   *  when an interrupt with cancelQueued removed queued turns (see
-   *  SessionManager.interrupt). Mirrors gitStatusSubscribers (signal-shaped,
-   *  small payload). Each WS subscriber gets its own pushable so a slow tab
-   *  can't block another tab's updates. */
-  messageStatusSubscribers: Set<Pushable<WsMessageConsumed | WsMessageSteered | WsMessageQueued | WsMessagesWithdrawn | WsMessagesEvicted | WsTurnChanges>>
-  /** Server-minted uuids of user turns withdrawn by cancelQueued interrupts
-   *  (most recent last, capped). Replayed to each NEW message-status
-   *  subscriber as a synthetic `messages-withdrawn` frame so a tab that was
-   *  disconnected during the stop still evicts its bubbles: no later frame
-   *  or page ever re-sends the withdrawn messages, so this synthetic frame
-   *  is the only signal a reconnecting tab gets. */
-  withdrawnUuids: string[]
-  commandSubscribers: Set<Pushable<unknown>>
+  /** Background-task live state (map + revision + hydration). The map folds
+   *  task_started / task_updated / task_progress / task_notification frames,
+   *  keyed by taskId. The SDK exposes no task-list query API, so this map IS
+   *  the list. Seeded both by SDK frames (applyTaskEvent in session-pump) and
+   *  by the subagent watcher (watcher-tracked agents on CLI versions that emit
+   *  no task_* frames would otherwise never appear). Cleared on /clear. Live
+   *  updates stay in this map; TaskResultStore hydrates durable records on
+   *  spawn and serves dormant result pages without resuming the provider. */
+  taskState: SessionTaskState
+  /** Dispatch-side runtime state (prompt uuids, steered-in-flight, ledger,
+   *  deferred snapshot anchors, withdrawn uuids). */
+  dispatch: SessionDispatchState
   /** Recent hook lifecycle events, kept outside chat history so the UI can
    *  inspect hook activity without rendering it as conversation content. */
   hookRuns: HookRunRecord[]
-  hookRunSubscribers: Set<Pushable<HookRuntimeEvent>>
-  /** Per-subscriber pushables for `session-recap-update` frames.
-   *  Mirrors gitStatusSubscribers; carries the SessionRecap payload
-   *  (or undefined to mean cleared). Driven by RecapManager.invalidate
-   *  / requestGenerate via SessionManager. Each WS subscriber gets its
-   *  own pushable so a slow tab can't block another tab's updates. */
-  recapSubscribers: Set<Pushable<unknown>>
-  /** Per-subscriber pushables for `session-cleared` signal frames.
-   *  Mirrors gitStatusSubscribers (signal-shaped, no payload beyond the
-   *  sessionId). Driven by the pump when a `/clear`-triggered init lands.
-   *  Clients respond by resetting their transcript store + local cache. */
-  sessionClearedSubscribers: Set<Pushable<unknown>>
   /** Stored canUseTool callback for auto-resume. Reused when the Query
    *  exits cleanly and needs to be re-spawned without recreating the
    *  permission handling logic. */
@@ -871,38 +948,6 @@ export interface Session {
   teamName?: string
   teamParentId?: string
   teamMode?: boolean
-  /** In-memory mirror of the promptUuids sidecar (server/prompt-uuid-store.ts):
-   *  the server-minted uuid + content hash of each top-level prompt ever sent,
-   *  newest-capped to historyCap. Loaded from the sidecar on resume, empty on a
-   *  fresh spawn, appended on send(). Used by resume() to rewrite the disk-seed
-   *  ring's prompt uuids (SDK V → server U) so the client's uuid-anchored
-   *  replay overlap detection works after a server restart. Undefined on
-   *  sessions spawned before this field existed (treated as empty → no bridge,
-   *  signature fallback handles dedup). */
-  promptUuids?: PromptUuidEntry[]
-  /** In-flight steered messages (uuid → ring message object), populated by
-   *  SessionManager.steerQueuedMessage and cleared on injected / requeued /
-   *  withdrawn (spec §6.1). Kept as a Map rather than a ring scan so the
-   *  turn-end fallback can recover the original message even after ring
-   *  eviction (historyCap). */
-  steeredInFlight: Map<string, SDKUserMessage>
-  /** Per-session dispatch ledger (spec §8.1 drain-preserve-replay, Task 5):
-   *  every input the host dispatched (user / supplement / control) keyed by its
-   *  queueEntryId (uuid), carrying the global dispatchOrdinal + public payload
-   *  + resolved provider payload. The rebuild quiesce's drainInputQueue joins
-   *  the live queues (writer queued-not-published, host Pushable, undelivered
-   *  supplements) against this ledger to preserve each entry's ordinal/kind/
-   *  payload for the resume replay. Runtime-only: read at drain (before
-   *  teardown); the durable drained-to-pending rows drive the post-resume
-   *  replay, so a fresh Session starts empty. Optional so minimal test fixtures
-   *  that never dispatch input can omit it; spawn always initializes it and the
-   *  dispatch sites lazily create it (`??=`) for any fixture that does dispatch. */
-  dispatchLedger?: Map<string, DispatchLedgerEntry>
-  /** Snapshot anchor captures deferred because send() fired while the
-   *  session was working (pendingTurns>0, queueDepth>0, etc). Each uuid
-   *  is a user message that needs capture+recordAnchor when the turn
-   *  finishes and the message is consumed. Cleared on consume. */
-  pendingSnapshotAnchors?: string[]
   /** The turn currently being recorded for the changed-files card: its
    *  start tree, the promise the first tool waits on, and the before-copies
    *  taken around file-tool calls. Replaced at each turn start and cleared
@@ -937,22 +982,9 @@ function endAndClear<T extends { end(): void }>(
  *  clear the collections so no dangling references prevent GC.
  *  Shared across cleanupPump and unload. */
 export function endAllSubscribers(s: Session): void {
-  endAndClear(s.subscribers)
-  endAndClear(s.permissionSubscribers)
-  endAndClear(s.elicitationSubscribers)
-  endAndClear(s.dialogSubscribers)
-  endAndClear(s.pluginSubscribers)
-  endAndClear(s.contextUsageSubscribers)
-  endAndClear(s.sessionStatsSubscribers)
-  endAndClear(s.promptSuggestionSubscribers)
-  endAndClear(s.taskSubscribers)
-  endAndClear(s.gitStatusSubscribers)
-  endAndClear(s.tasklistSubscribers)
-  endAndClear(s.messageStatusSubscribers)
-  endAndClear(s.commandSubscribers)
-  endAndClear(s.hookRunSubscribers)
-  endAndClear(s.recapSubscribers)
-  endAndClear(s.sessionClearedSubscribers)
+  for (const collection of Object.values(s.channels)) {
+    endAndClear(collection as { values(): Iterable<{ end(): void }>; clear(): void })
+  }
 }
 
 export interface SessionManagerOptions {

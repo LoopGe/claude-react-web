@@ -14,7 +14,7 @@ import {
   type SubagentCompletion,
 } from './subagent-watcher.js'
 import { applyTaskEvent } from './session-pump.js'
-import type { Session } from './session-types.js'
+import { createSessionChannels, type Session } from './session-types.js'
 import type { TaskRecordUi } from '../shared/tasks.js'
 
 describe('subagent-watcher', () => {
@@ -445,9 +445,12 @@ describe('BackgroundWatcherRegistry.settleByAgentId', () => {
       id: 's1',
       cwd: 'D:/nonexistent-cwd',
       history: [] as unknown[],
-      tasks: new Map<string, TaskRecordUi>(),
-      taskSubscribers: new Set([{ push: (t: TaskRecordUi[]) => snapshots.push(t) }]),
-      subscribers: new Map([['sub-1', { push: (m: unknown) => pushed.push(m) }]]),
+      taskState: { tasks: new Map<string, TaskRecordUi>(), revision: 0 },
+      channels: {
+        ...createSessionChannels(),
+        taskSubscribers: new Set([{ push: (t: TaskRecordUi[]) => snapshots.push(t) }]),
+        subscribers: new Map([['sub-1', { push: (m: unknown) => pushed.push(m) }]]),
+      },
     } as unknown as Session
     const registry = new BackgroundWatcherRegistry({
       applyTaskEvent,
@@ -488,7 +491,7 @@ describe('BackgroundWatcherRegistry.settleByAgentId', () => {
       summary: 'the real final answer',
     })
     // Folded into the task map too, so the TasksPanel row settles.
-    expect(session.tasks.get(AGENT)?.status).toBe('completed')
+    expect(session.taskState.tasks.get(AGENT)?.status).toBe('completed')
     // And it rode the history ring, so it survives replay.
     expect((session.history as unknown[]).length).toBe(1)
   })
@@ -553,7 +556,7 @@ describe('BackgroundWatcherRegistry.settleByAgentId', () => {
     expect(registry.count('s1')).toBe(1)
     expect(notification(pushed)).toBeUndefined()
     expect(broadcasts).toHaveLength(broadcastsAtStart)
-    expect(session.tasks.get(AGENT)?.status).toBe('running')
+    expect(session.taskState.tasks.get(AGENT)?.status).toBe('running')
   })
 
   it('settles a previously-paused subagent on its FINAL stop (background_tasks empty)', async () => {
@@ -619,7 +622,7 @@ describe('BackgroundWatcherRegistry.settleByAgentId', () => {
     const after = pushed.length
     registry.cancel('s1', TOOL_USE, session)
     expect(pushed).toHaveLength(after)
-    expect(session.tasks.get(AGENT)?.status).toBe('completed')
+    expect(session.taskState.tasks.get(AGENT)?.status).toBe('completed')
   })
 
   describe('settleUnlisted', () => {
@@ -649,7 +652,7 @@ describe('BackgroundWatcherRegistry.settleByAgentId', () => {
       expect(registry.count('s1')).toBe(1)
       // A sibling task the CLI still lists — proves the list shares our id
       // space, so AGENT's absence is a genuine departure, not a mismatch.
-      session.tasks.set('some-other-task', {
+      session.taskState.tasks.set('some-other-task', {
         taskId: 'some-other-task', description: 'sibling', status: 'running', updatedAt: 1,
       } as never)
 
@@ -902,9 +905,12 @@ describe('BackgroundWatcherRegistry — by-id lookup, settle races, process exit
       id,
       cwd: '/proj',
       history: [] as unknown[],
-      tasks: new Map<string, TaskRecordUi>(),
-      taskSubscribers: new Set<{ push: (t: TaskRecordUi[]) => void }>(),
-      subscribers: new Map([['sub-1', { push: (m: unknown) => pushed.push(m) }]]),
+      taskState: { tasks: new Map<string, TaskRecordUi>(), revision: 0 },
+      channels: {
+        ...createSessionChannels(),
+        taskSubscribers: new Set<{ push: (t: TaskRecordUi[]) => void }>(),
+        subscribers: new Map([['sub-1', { push: (m: unknown) => pushed.push(m) }]]),
+      },
     } as unknown as Session
     return { session, pushed }
   }
@@ -940,7 +946,7 @@ describe('BackgroundWatcherRegistry — by-id lookup, settle races, process exit
 
     expect(notifications(b.pushed)).toHaveLength(1)
     expect(notifications(b.session.history as unknown[])).toHaveLength(1)
-    expect(b.session.tasks.get(AGENT)?.status).toBe('completed')
+    expect(b.session.taskState.tasks.get(AGENT)?.status).toBe('completed')
     expect(notifications(a.pushed)).toHaveLength(0)
     expect(notifications(a.session.history as unknown[])).toHaveLength(0)
     expect(registry.count('s1')).toBe(0)

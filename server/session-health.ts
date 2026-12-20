@@ -28,6 +28,9 @@ export interface HealthMonitorDeps {
   /** Maximum time (ms) a mid-turn session can stay silent before the
    *  monitor auto-interrupts it. 0 = disabled. */
   workingStuckMs: number
+  /** Pending permission/question count for a session, read from the
+   *  PermissionBroker that owns the per-session pending table. */
+  pendingPermissionCount: (session: Session) => number
   /** Escalate: force-unload a session that couldn't be unstuck. */
   unload(id: string, opts: { terminated: boolean; reason: string }): Promise<void>
   /** Fire-and-forget orphan-worktree sweep, invoked once per GC tick.
@@ -94,10 +97,11 @@ export class SessionHealthMonitor {
   private checkStuck(id: string, s: Session, now: number): void {
     if (this.deps.workingStuckMs <= 0) return
     if (!s.running || s.terminated) return
+    const pendingPermissions = this.deps.pendingPermissionCount(s)
     // Only check sessions that are actively working (mid-turn).
     // Idle sessions (pendingTurns=0, no pending permissions) are not stuck —
     // they are waiting for user input and should persist indefinitely.
-    if (s.pendingTurns === 0 && s.pending.size === 0) return
+    if (s.pendingTurns === 0 && pendingPermissions === 0) return
 
     const idleSince = now - s.lastActivityAt
     if (idleSince <= this.deps.workingStuckMs) return
@@ -109,7 +113,7 @@ export class SessionHealthMonitor {
     if (s.history.length + s.subagentHistory.length === 0) {
       log.warn(
         `[session ${id}] init never completed — no messages after ${idleSince}ms ` +
-        `(pendingTurns=${s.pendingTurns}, subscribers=${s.subscribers.size}). Force-unloading.`,
+        `(pendingTurns=${s.pendingTurns}, subscribers=${s.channels.subscribers.size}). Force-unloading.`,
       )
       void this.deps.unload(id, { terminated: true, reason: 'init_stuck' })
       return
@@ -136,8 +140,8 @@ export class SessionHealthMonitor {
     const startedAt = Date.now()
     log.warn(
       `[session ${id}] no SDK message for ${idleSince}ms — auto-interrupting ` +
-      `(pendingTurns=${s.pendingTurns}, pending perms=${s.pending.size}, ` +
-      `subscribers=${s.subscribers.size}, history=${s.history.length + s.subagentHistory.length})`,
+      `(pendingTurns=${s.pendingTurns}, pending perms=${pendingPermissions}, ` +
+      `subscribers=${s.channels.subscribers.size}, history=${s.history.length + s.subagentHistory.length})`,
     )
     s.autoInterruptedAt = now
     if (!s.handle.interrupt) {

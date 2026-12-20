@@ -37,7 +37,7 @@ type StreamHandler = (req: StreamRequest, round: number) => CanonicalEvent[] | P
 
 type LiveSession = {
   handle: ProviderSessionHandle
-  tasks: Map<string, TaskRecordUi>
+  taskState: { tasks: Map<string, TaskRecordUi> }
 }
 
 type Fixture = {
@@ -259,7 +259,7 @@ describe('native background-completion notification injection', () => {
       // The live operational task/notification frame STILL emits (TasksPanel
       // roster); the two host folds agree on ONE record.
       expect(taskNotifications(frames, 'notif-idle')).toHaveLength(1)
-      const tasks = liveSession(fx.sm, id).tasks
+      const tasks = liveSession(fx.sm, id).taskState.tasks
       expect(tasks.size).toBe(1)
       expect(tasks.get('notif-idle')).toMatchObject({ status: 'completed', isBackgrounded: true })
       expect(tasks.get('notif-idle')?.result).toContain(bash.output)

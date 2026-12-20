@@ -32,7 +32,7 @@ toolServerRegistry.register({
   ],
   createContext: () => ({}) as unknown as PluginToolContext,
 })
-import type { Session, PendingPermission } from './session-types.js'
+import { createSessionChannels, createSessionDispatchState, type Session, type PendingPermission } from './session-types.js'
 import { __setConfigForTest } from './config.js'
 
 // The auto-mode classifier is stubbed so a test can assert which model the
@@ -61,7 +61,6 @@ function makeFakeSession(overrides: Partial<Session> = {}): Session {
     createdAt: Date.now(),
     lastActivityAt: Date.now(),
     spawnProfile: { id: 'default', name: 'default', authToken: '', baseUrl: '', modelList: [], recapModel: '' },
-    pluginSubscribers: new Map(),
     handle: {
       provider: 'test',
       messages,
@@ -89,30 +88,12 @@ function makeFakeSession(overrides: Partial<Session> = {}): Session {
       getContextUsage: vi.fn(async () => ({})),
       reloadSkills: vi.fn(async () => ({})),
     },
-    subscribers: new Map(),
-    permissionSubscribers: new Map(),
-    pending: new Map(),
-    elicitationSubscribers: new Map(),
-    elicitationPending: new Map(),
-    dialogSubscribers: new Map(),
-    dialogPending: new Map(),
+    channels: createSessionChannels(),
     history: [],
     subagentHistory: [],
-    contextUsageSubscribers: new Set(),
-    sessionStatsSubscribers: new Set(),
-    promptSuggestionSubscribers: new Set(),
-    tasks: new Map(),
-    taskSubscribers: new Set(),
-    gitStatusSubscribers: new Set(),
-    tasklistSubscribers: new Set(),
-    messageStatusSubscribers: new Set(),
-    withdrawnUuids: [],
-    steeredInFlight: new Map(),
-    commandSubscribers: new Set(),
+    taskState: { tasks: new Map(), revision: 0 },
+    dispatch: createSessionDispatchState(),
     hookRuns: [],
-    hookRunSubscribers: new Set(),
-    recapSubscribers: new Set(),
-    sessionClearedSubscribers: new Set(),
     pumpTask: Promise.resolve(),
     running: true,
     terminated: false,
@@ -228,7 +209,7 @@ describe('PermissionBroker', () => {
       session.permissionMode = 'default'
       const accepted = await canUseTool('Write', input, { ...options, permissionMode: 'acceptEdits' })
       expect(accepted.behavior).toBe('allow')
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('allows sensitive paths and destructive commands in bypassPermissions mode', async () => {
@@ -255,7 +236,7 @@ describe('PermissionBroker', () => {
       expect(editResult.behavior).toBe('allow')
       expect(gitResult.behavior).toBe('allow')
       expect(rmResult.behavior).toBe('allow')
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('auto-allows edit tools targeting paths inside cwd in acceptEdits mode', async () => {
@@ -277,7 +258,7 @@ describe('PermissionBroker', () => {
         toolUseID: 'tu-1',
       })
       // No prompt was raised.
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('still prompts for edit tools targeting paths OUTSIDE cwd in acceptEdits mode', () => {
@@ -289,8 +270,8 @@ describe('PermissionBroker', () => {
         signal: new AbortController().signal,
         title: 'Write file', displayName: 'Write', description: '', suggestions: [],
       })
-      expect(session.pending.size).toBe(1)
-      expect(Array.from(session.pending.values())[0].toolName).toBe('Write')
+      expect(broker.pendingOf(session).size).toBe(1)
+      expect(Array.from(broker.pendingOf(session).values())[0].toolName).toBe('Write')
     })
 
     it('auto-allows edit tools targeting an additional working directory in acceptEdits mode', async () => {
@@ -311,7 +292,7 @@ describe('PermissionBroker', () => {
         suggestions: [],
       })
       expect(result).toEqual({ behavior: 'allow', updatedInput: input, toolUseID: 'tu-1' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('still prompts for paths outside cwd and every additional directory', () => {
@@ -327,7 +308,7 @@ describe('PermissionBroker', () => {
         signal: new AbortController().signal,
         title: 'Write file', displayName: 'Write', description: '', suggestions: [],
       })
-      expect(session.pending.size).toBe(1)
+      expect(broker.pendingOf(session).size).toBe(1)
     })
 
     it('keeps the sensitive-path guard for .git inside an additional directory', () => {
@@ -343,7 +324,7 @@ describe('PermissionBroker', () => {
         signal: new AbortController().signal,
         title: 'Write file', displayName: 'Write', description: '', suggestions: [],
       })
-      expect(session.pending.size).toBe(1)
+      expect(broker.pendingOf(session).size).toBe(1)
     })
 
     it('still prompts for edit tools targeting sensitive paths inside cwd in acceptEdits mode', () => {
@@ -355,8 +336,8 @@ describe('PermissionBroker', () => {
         signal: new AbortController().signal,
         title: 'Write file', displayName: 'Write', description: '', suggestions: [],
       })
-      expect(session.pending.size).toBe(1)
-      expect(Array.from(session.pending.values())[0].toolName).toBe('Write')
+      expect(broker.pendingOf(session).size).toBe(1)
+      expect(Array.from(broker.pendingOf(session).values())[0].toolName).toBe('Write')
     })
 
     it('still prompts for non-edit tools (Bash) in acceptEdits mode', () => {
@@ -371,8 +352,8 @@ describe('PermissionBroker', () => {
         description: '',
         suggestions: [],
       })
-      expect(session.pending.size).toBe(1)
-      expect(Array.from(session.pending.values())[0].toolName).toBe('Bash')
+      expect(broker.pendingOf(session).size).toBe(1)
+      expect(Array.from(broker.pendingOf(session).values())[0].toolName).toBe('Bash')
     })
 
     it('auto-approves whitelisted filesystem Bash commands in acceptEdits mode', async () => {
@@ -392,7 +373,7 @@ describe('PermissionBroker', () => {
         updatedInput: { command: 'mkdir -p src/new' },
         toolUseID: 'tu-1',
       })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('still prompts for dangerous Bash (absolute path / shell features) in acceptEdits mode', () => {
@@ -412,7 +393,7 @@ describe('PermissionBroker', () => {
         signal: new AbortController().signal,
         title: 'Run bash', displayName: 'Bash', description: '', suggestions: [],
       })
-      expect(session.pending.size).toBe(2)
+      expect(broker.pendingOf(session).size).toBe(2)
     })
 
     it('still raises a plan review for SubmitPlan in acceptEdits mode', () => {
@@ -427,8 +408,8 @@ describe('PermissionBroker', () => {
         description: '',
         suggestions: [],
       })
-      expect(session.pending.size).toBe(1)
-      expect(Array.from(session.pending.values())[0].toolName).toBe('SubmitPlan')
+      expect(broker.pendingOf(session).size).toBe(1)
+      expect(Array.from(broker.pendingOf(session).values())[0].toolName).toBe('SubmitPlan')
     })
 
     it('carries the SDK defaultToNo / suppressAlwaysAllowRule hints onto the request snapshot', () => {
@@ -449,7 +430,7 @@ describe('PermissionBroker', () => {
         suppressAlwaysAllowRule: true,
         mcpServer: { name: 'linear', source: 'sdk' },
       })
-      const pending = Array.from(session.pending.values())[0]
+      const pending = Array.from(broker.pendingOf(session).values())[0]
       expect(pending.kind).toBe('permission')
       if (pending.kind !== 'permission') throw new Error('expected a permission request')
       expect(pending.defaultToNo).toBe(true)
@@ -480,7 +461,7 @@ describe('PermissionBroker', () => {
         const result = await canUseTool(name, input, ctx())
         expect(result).toMatchObject({ behavior: 'allow' })
       }
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('auto auto-allows AttachmentRead without consulting the classifier', async () => {
@@ -491,7 +472,7 @@ describe('PermissionBroker', () => {
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       const result = await canUseTool('AttachmentRead', { id: 'upload-1' }, ctx())
       expect(result).toMatchObject({ behavior: 'allow' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
       expect(mockClassify).not.toHaveBeenCalled()
     })
 
@@ -500,7 +481,7 @@ describe('PermissionBroker', () => {
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       const result = await canUseTool('Skill', { skill: 'demo' }, ctx())
       expect(result).toMatchObject({ behavior: 'allow' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('dontAsk auto-allows the LS tool (a directory listing is read-only)', async () => {
@@ -508,7 +489,7 @@ describe('PermissionBroker', () => {
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       const result = await canUseTool('LS', { path: '.' }, ctx())
       expect(result).toMatchObject({ behavior: 'allow' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('dontAsk auto-allows the native StructuredOutput capture tool', async () => {
@@ -519,7 +500,7 @@ describe('PermissionBroker', () => {
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       const result = await canUseTool('StructuredOutput', { result: 'x' }, ctx())
       expect(result).toMatchObject({ behavior: 'allow' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('auto auto-allows the Skill tool without consulting the classifier', async () => {
@@ -532,7 +513,7 @@ describe('PermissionBroker', () => {
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       const result = await canUseTool('Skill', { skill: 'demo' }, ctx())
       expect(result).toMatchObject({ behavior: 'allow' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
       expect(mockClassify).not.toHaveBeenCalled()
     })
 
@@ -551,7 +532,7 @@ describe('PermissionBroker', () => {
         const result = await canUseTool(toolName, {}, ctx())
         expect(result).toMatchObject({ behavior: 'allow' })
       }
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
       expect(mockClassify).not.toHaveBeenCalled()
     })
 
@@ -563,7 +544,7 @@ describe('PermissionBroker', () => {
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       const result = await canUseTool('LS', { path: '.' }, ctx())
       expect(result).toMatchObject({ behavior: 'allow' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
       expect(mockClassify).not.toHaveBeenCalled()
     })
 
@@ -572,7 +553,7 @@ describe('PermissionBroker', () => {
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       const result = await canUseTool('Bash', { command: 'git status' }, ctx())
       expect(result).toMatchObject({ behavior: 'allow' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('dontAsk auto-allows read-only first-party tools (permission seam)', async () => {
@@ -580,7 +561,7 @@ describe('PermissionBroker', () => {
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       const result = await canUseTool('mcp__git-tools__git_status', {}, ctx())
       expect(result).toMatchObject({ behavior: 'allow' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('dontAsk still auto-DENIES first-party write tools (permission seam)', async () => {
@@ -588,7 +569,7 @@ describe('PermissionBroker', () => {
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       const result = await canUseTool('mcp__git-tools__git_commit', { message: 'x' }, ctx())
       expect(result).toMatchObject({ behavior: 'deny', interrupt: false })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('dontAsk auto-DENIES edits without prompting', async () => {
@@ -597,7 +578,7 @@ describe('PermissionBroker', () => {
       const result = await canUseTool('Write', { file_path: 'a', content: 'x' }, ctx())
       expect(result).toMatchObject({ behavior: 'deny', interrupt: false })
       // No prompt was raised — it's an immediate deny, not a pending request.
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('dontAsk auto-DENIES write Bash commands without prompting', async () => {
@@ -605,15 +586,15 @@ describe('PermissionBroker', () => {
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       const result = await canUseTool('Bash', { command: 'rm x' }, ctx())
       expect(result).toMatchObject({ behavior: 'deny', interrupt: false })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('dontAsk still raises a plan review for SubmitPlan (ordering preserved)', () => {
       const session = makeFakeSession({ permissionMode: 'dontAsk' })
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       canUseTool('SubmitPlan', { plan: '# p' }, ctx())
-      expect(session.pending.size).toBe(1)
-      expect(Array.from(session.pending.values())[0].toolName).toBe('SubmitPlan')
+      expect(broker.pendingOf(session).size).toBe(1)
+      expect(Array.from(broker.pendingOf(session).values())[0].toolName).toBe('SubmitPlan')
     })
 
     it('creates a pending permission for tool calls in default mode', () => {
@@ -632,8 +613,8 @@ describe('PermissionBroker', () => {
         suggestions: [],
       })
 
-      expect(session.pending.size).toBe(1)
-      const pending = Array.from(session.pending.values())[0]
+      expect(broker.pendingOf(session).size).toBe(1)
+      const pending = Array.from(broker.pendingOf(session).values())[0]
       expect(pending.kind).toBe('permission')
       expect(pending.toolName).toBe('Bash')
     })
@@ -655,7 +636,7 @@ describe('PermissionBroker', () => {
         const result = await canUseTool(name, input, ctx('tu-default-readonly'))
         expect(result, name).toMatchObject({ behavior: 'allow' })
       }
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('default mode still prompts for writes, commands, network, unknown and MCP tools', () => {
@@ -671,7 +652,7 @@ describe('PermissionBroker', () => {
         const session = makeFakeSession({ permissionMode: 'default' })
         const canUseTool = broker.buildCanUseTool(session, vi.fn())
         void canUseTool(name, input, { ...ctx('tu-default-prompt'), readOnlyHint: true })
-        expect(session.pending.size, name).toBe(1)
+        expect(broker.pendingOf(session).size, name).toBe(1)
       }
     })
 
@@ -679,7 +660,7 @@ describe('PermissionBroker', () => {
       const session = makeFakeSession()
       const received: unknown[] = []
       const subId = 'sub-1'
-      session.permissionSubscribers.set(subId, {
+      session.channels.permissionSubscribers.set(subId, {
         id: subId,
         push: (ev) => received.push(ev),
         end: vi.fn(),
@@ -754,8 +735,8 @@ describe('PermissionBroker', () => {
         suggestions: [],
       })
 
-      expect(session.pending.size).toBe(1)
-      const pending = Array.from(session.pending.values())[0]
+      expect(broker.pendingOf(session).size).toBe(1)
+      const pending = Array.from(broker.pendingOf(session).values())[0]
       expect(pending.kind).toBe('question')
     })
 
@@ -776,13 +757,13 @@ describe('PermissionBroker', () => {
         suggestions: [],
       })
 
-      expect(session.pending.size).toBe(1)
-      const pending = Array.from(session.pending.values())[0]
+      expect(broker.pendingOf(session).size).toBe(1)
+      const pending = Array.from(broker.pendingOf(session).values())[0]
       expect(pending.kind).toBe('question')
 
       vi.advanceTimersByTime(5001)
 
-      expect(session.pending.size).toBe(1)
+      expect(broker.pendingOf(session).size).toBe(1)
       broker.answerQuestion(session, pending.id, ['Red'])
 
       const result = await promise
@@ -791,7 +772,7 @@ describe('PermissionBroker', () => {
         expect(result.message).toContain('Color?')
         expect(result.message).toContain('Red')
       }
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     // The two interceptors sit BEFORE the bypassPermissions auto-allow, so
@@ -820,8 +801,8 @@ describe('PermissionBroker', () => {
             suggestions: [],
           },
         )
-        expect(session.pending.size).toBe(1)
-        const pending = Array.from(session.pending.values())[0]
+        expect(broker.pendingOf(session).size).toBe(1)
+        const pending = Array.from(broker.pendingOf(session).values())[0]
         expect(pending.toolName).toBe(toolName)
         if (toolName === 'AskUserQuestion') expect(pending.kind).toBe('question')
         ac.abort()
@@ -854,7 +835,7 @@ describe('PermissionBroker', () => {
             suggestions: [],
           },
         )
-        expect(session.pending.size, `${toolName} must park a request under bypass`).toBe(1)
+        expect(broker.pendingOf(session).size, `${toolName} must park a request under bypass`).toBe(1)
       }
     })
 
@@ -882,7 +863,7 @@ describe('PermissionBroker', () => {
         { questions: [{ question: 'Color?', options: [{ label: 'Red' }] }] },
         askOptions(new AbortController().signal),
       )
-      const pending = Array.from(session.pending.values())[0]
+      const pending = Array.from(broker.pendingOf(session).values())[0]
       broker.answerQuestion(session, pending.id, ['Red'])
 
       const result = await promise
@@ -898,7 +879,7 @@ describe('PermissionBroker', () => {
         { questions: [{ question: 'Color?', options: [{ label: 'Red' }] }] },
         askOptions(new AbortController().signal),
       )
-      const pending = Array.from(session.pending.values())[0]
+      const pending = Array.from(broker.pendingOf(session).values())[0]
       broker.clarifyQuestion(session, pending.id, 'tell me more')
 
       const result = await promise
@@ -966,7 +947,7 @@ describe('PermissionBroker', () => {
         updatedInput: { command: 'Remove-Item -Force src/tmp' },
         toolUseID: 'tu-1',
       })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('permission request stays pending indefinitely (no auto-deny timeout)', async () => {
@@ -985,19 +966,19 @@ describe('PermissionBroker', () => {
       })
 
       // Pending is created
-      expect(session.pending.size).toBe(1)
+      expect(broker.pendingOf(session).size).toBe(1)
 
       // Advance well past any former default timeout — should still be pending
       vi.advanceTimersByTime(10 * 60 * 1000)
 
-      expect(session.pending.size).toBe(1)
+      expect(broker.pendingOf(session).size).toBe(1)
 
       // Resolve manually via decide
-      const pendingId = Array.from(session.pending.keys())[0]
+      const pendingId = Array.from(broker.pendingOf(session).keys())[0]
       broker.decide(session, pendingId, { behavior: 'allow' })
       const result = await promise
       expect(result.behavior).toBe('allow')
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('resolves with deny on abort', async () => {
@@ -1021,7 +1002,7 @@ describe('PermissionBroker', () => {
       if (result.behavior === 'deny') {
         expect(result.interrupt).toBe(false)
       }
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
   })
 
@@ -1049,15 +1030,15 @@ describe('PermissionBroker', () => {
         behavior: 'deny',
         interrupt: false,
       })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('parks a plan-review (not a permission) for a valid plan', async () => {
       const session = makeFakeSession({ permissionMode: 'bypassPermissions' })
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       void canUseTool('SubmitPlan', { plan: '# Plan\n\n1. Do it' }, ctx())
-      expect(session.pending.size).toBe(1)
-      const pending = Array.from(session.pending.values())[0]
+      expect(broker.pendingOf(session).size).toBe(1)
+      const pending = Array.from(broker.pendingOf(session).values())[0]
       expect(pending.kind).toBe('plan-review')
       expect(pending.toolName).toBe('SubmitPlan')
       expect('suggestions' in pending).toBe(false)
@@ -1067,16 +1048,16 @@ describe('PermissionBroker', () => {
       const session = makeFakeSession({ permissionMode: 'default' })
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       void canUseTool('Edit', { file_path: '/work/app/x.ts' }, ctx())
-      expect(session.pending.size).toBe(1)
-      expect(Array.from(session.pending.values())[0].kind).toBe('permission')
+      expect(broker.pendingOf(session).size).toBe(1)
+      expect(Array.from(broker.pendingOf(session).values())[0].kind).toBe('permission')
     })
 
     it('does not restrict mutating Bash', async () => {
       const session = makeFakeSession({ permissionMode: 'default' })
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       void canUseTool('Bash', { command: 'rm -rf x' }, ctx())
-      expect(session.pending.size).toBe(1)
-      expect(Array.from(session.pending.values())[0].kind).toBe('permission')
+      expect(broker.pendingOf(session).size).toBe(1)
+      expect(Array.from(broker.pendingOf(session).values())[0].kind).toBe('permission')
     })
 
     it('approve resolves allow with the plan echoed back', async () => {
@@ -1086,11 +1067,11 @@ describe('PermissionBroker', () => {
       const promise = canUseTool('SubmitPlan', { plan: '# Plan' }, ctx())
       void promise.then((r) => { result = r })
       await Promise.resolve()
-      const pid = Array.from(session.pending.keys())[0]
+      const pid = Array.from(broker.pendingOf(session).keys())[0]
       broker.resolvePlanReview(session, pid, { action: 'approve' })
       await promise
       expect(result).toMatchObject({ behavior: 'allow', updatedInput: { plan: '# Plan' } })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('revise with empty feedback sends a generic revision message without interrupting', async () => {
@@ -1100,7 +1081,7 @@ describe('PermissionBroker', () => {
       const promise = canUseTool('SubmitPlan', { plan: '# Plan' }, ctx())
       void promise.then((r) => { result = r })
       await Promise.resolve()
-      const pid = Array.from(session.pending.keys())[0]
+      const pid = Array.from(broker.pendingOf(session).keys())[0]
       broker.resolvePlanReview(session, pid, { action: 'revise', feedback: '   ' })
       await promise
       expect(result).toMatchObject({ behavior: 'deny', interrupt: false })
@@ -1116,7 +1097,7 @@ describe('PermissionBroker', () => {
       const promise = canUseTool('SubmitPlan', { plan: '# Plan' }, ctx())
       void promise.then((r) => { result = r })
       await Promise.resolve()
-      const pid = Array.from(session.pending.keys())[0]
+      const pid = Array.from(broker.pendingOf(session).keys())[0]
       broker.resolvePlanReview(session, pid, { action: 'revise', feedback: 'add tests' })
       await promise
       expect((result as { message?: string } | null)?.message).toBe('Plan revision requested: add tests')
@@ -1129,7 +1110,7 @@ describe('PermissionBroker', () => {
       const promise = canUseTool('SubmitPlan', { plan: '# Plan' }, ctx())
       void promise.then((r) => { result = r })
       await Promise.resolve()
-      const pid = Array.from(session.pending.keys())[0]
+      const pid = Array.from(broker.pendingOf(session).keys())[0]
       broker.resolvePlanReview(session, pid, { action: 'dismiss' })
       await promise
       expect(result).toMatchObject({ behavior: 'deny', interrupt: true })
@@ -1139,7 +1120,7 @@ describe('PermissionBroker', () => {
       const session = makeFakeSession()
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       void canUseTool('SubmitPlan', { plan: '# Plan' }, ctx())
-      const pid = Array.from(session.pending.keys())[0]
+      const pid = Array.from(broker.pendingOf(session).keys())[0]
       expect(() => broker.decide(session, pid, { behavior: 'allow' })).toThrow()
     })
   })
@@ -1150,7 +1131,7 @@ describe('PermissionBroker', () => {
     it('resolves a pending permission with allow', () => {
       const session = makeFakeSession()
       const pending = makeToolPermission()
-      session.pending.set(pending.id, pending)
+      broker.pendingOf(session).set(pending.id, pending)
 
       broker.decide(session, pending.id, { behavior: 'allow' })
 
@@ -1158,13 +1139,13 @@ describe('PermissionBroker', () => {
         behavior: 'allow',
         updatedInput: pending.kind === 'permission' ? pending.input : undefined,
       }))
-      expect(session.pending.has(pending.id)).toBe(false)
+      expect(broker.pendingOf(session).has(pending.id)).toBe(false)
     })
 
     it('resolves a pending permission with deny', () => {
       const session = makeFakeSession()
       const pending = makeToolPermission()
-      session.pending.set(pending.id, pending)
+      broker.pendingOf(session).set(pending.id, pending)
 
       broker.decide(session, pending.id, { behavior: 'deny', message: 'nope' })
 
@@ -1173,13 +1154,13 @@ describe('PermissionBroker', () => {
         message: 'nope',
         interrupt: false,
       }))
-      expect(session.pending.has(pending.id)).toBe(false)
+      expect(broker.pendingOf(session).has(pending.id)).toBe(false)
     })
 
     it('resolves a pending permission with deny + interrupt:true when requested', () => {
       const session = makeFakeSession()
       const pending = makeToolPermission()
-      session.pending.set(pending.id, pending)
+      broker.pendingOf(session).set(pending.id, pending)
 
       broker.decide(session, pending.id, { behavior: 'deny', message: 'stop', interrupt: true })
 
@@ -1193,7 +1174,7 @@ describe('PermissionBroker', () => {
     it('defaults interrupt to false when not provided on deny', () => {
       const session = makeFakeSession()
       const pending = makeToolPermission()
-      session.pending.set(pending.id, pending)
+      broker.pendingOf(session).set(pending.id, pending)
 
       broker.decide(session, pending.id, { behavior: 'deny', message: 'nope' })
 
@@ -1208,7 +1189,7 @@ describe('PermissionBroker', () => {
       const pending = makeToolPermission({
         suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'test' }], behavior: 'allow' as const, destination: 'userSettings' as const }],
       })
-      session.pending.set(pending.id, pending)
+      broker.pendingOf(session).set(pending.id, pending)
 
       broker.decide(session, pending.id, { behavior: 'allow', persistForSession: true })
 
@@ -1227,14 +1208,14 @@ describe('PermissionBroker', () => {
     it('throws 400 when deciding on a question', () => {
       const session = makeFakeSession()
       const pending = makeQuestionPermission()
-      session.pending.set(pending.id, pending)
+      broker.pendingOf(session).set(pending.id, pending)
       expect(() => broker.decide(session, pending.id, { behavior: 'allow' })).toThrow('interactive question')
     })
 
     it('resolves pending on decide', () => {
       const session = makeFakeSession()
       const pending = makeToolPermission()
-      session.pending.set(pending.id, pending)
+      broker.pendingOf(session).set(pending.id, pending)
 
       broker.decide(session, pending.id, { behavior: 'allow' })
 
@@ -1263,7 +1244,7 @@ describe('PermissionBroker', () => {
         suggestions: [],
         toolUseID: 'tu-plan',
       })
-      session.pending.set(pending.id, pending)
+      broker.pendingOf(session).set(pending.id, pending)
 
       broker.decide(session, pending.id, { behavior: 'allow' })
 
@@ -1288,7 +1269,7 @@ describe('PermissionBroker', () => {
     it('resolves a question with formatted answers', () => {
       const session = makeFakeSession()
       const pending = makeQuestionPermission()
-      session.pending.set(pending.id, pending)
+      broker.pendingOf(session).set(pending.id, pending)
 
       broker.answerQuestion(session, pending.id, ['Red'])
 
@@ -1309,7 +1290,7 @@ describe('PermissionBroker', () => {
           { question: 'Q2', options: [{ label: 'B' }] },
         ],
       })
-      session.pending.set(pending.id, pending)
+      broker.pendingOf(session).set(pending.id, pending)
 
       broker.answerQuestion(session, pending.id, ['A', null])
 
@@ -1322,7 +1303,7 @@ describe('PermissionBroker', () => {
     it('throws 400 for non-question pending', () => {
       const session = makeFakeSession()
       const pending = makeToolPermission()
-      session.pending.set(pending.id, pending)
+      broker.pendingOf(session).set(pending.id, pending)
       expect(() => broker.answerQuestion(session, pending.id, ['yes'])).toThrow('not an interactive question')
     })
   })
@@ -1331,13 +1312,13 @@ describe('PermissionBroker', () => {
     it('resolves with free-form context and broadcasts a clarified marker', async () => {
       const session = makeFakeSession()
       const pending = makeQuestionPermission()
-      session.pending.set(pending.id, pending)
+      broker.pendingOf(session).set(pending.id, pending)
       const subscription = broker.subscribePermissions(session)
       const nextEvent = subscription.iterable[Symbol.asyncIterator]().next()
 
       broker.clarifyQuestion(session, pending.id, '  Why do you recommend red?  ')
 
-      expect(session.pending.has(pending.id)).toBe(false)
+      expect(broker.pendingOf(session).has(pending.id)).toBe(false)
       expect(pending.resolve).toHaveBeenCalledWith(expect.objectContaining({
         behavior: 'deny',
         interrupt: false,
@@ -1356,15 +1337,15 @@ describe('PermissionBroker', () => {
     it.each(['', '   ', 'x'.repeat(4001)])('rejects invalid feedback', (feedback) => {
       const session = makeFakeSession()
       const pending = makeQuestionPermission()
-      session.pending.set(pending.id, pending)
+      broker.pendingOf(session).set(pending.id, pending)
       expect(() => broker.clarifyQuestion(session, pending.id, feedback)).toThrow()
-      expect(session.pending.has(pending.id)).toBe(true)
+      expect(broker.pendingOf(session).has(pending.id)).toBe(true)
     })
 
     it('rejects non-question pending requests', () => {
       const session = makeFakeSession()
       const pending = makeToolPermission()
-      session.pending.set(pending.id, pending)
+      broker.pendingOf(session).set(pending.id, pending)
       expect(() => broker.clarifyQuestion(session, pending.id, 'explain')).toThrow('not an interactive question')
     })
   })
@@ -1376,20 +1357,20 @@ describe('PermissionBroker', () => {
       const session = makeFakeSession()
       const p1 = makeToolPermission({ id: 'p1' })
       const p2 = makeToolPermission({ id: 'p2' })
-      session.pending.set('p1', p1)
-      session.pending.set('p2', p2)
+      broker.pendingOf(session).set('p1', p1)
+      broker.pendingOf(session).set('p2', p2)
 
       broker.denyAll(session)
 
       expect(p1.resolve).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'deny', message: 'session closed' }))
       expect(p2.resolve).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'deny', message: 'session closed' }))
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('resolves all pending on denyAll', () => {
       const session = makeFakeSession()
       const p = makeToolPermission()
-      session.pending.set('p1', p)
+      broker.pendingOf(session).set('p1', p)
 
       broker.denyAll(session)
       expect(p.resolve).toHaveBeenCalled()
@@ -1403,8 +1384,8 @@ describe('PermissionBroker', () => {
       const session = makeFakeSession()
       const p1 = makeToolPermission({ id: 'p1' })
       const q1 = makeQuestionPermission({ id: 'q1' })
-      session.pending.set('p1', p1)
-      session.pending.set('q1', q1)
+      broker.pendingOf(session).set('p1', p1)
+      broker.pendingOf(session).set('q1', q1)
 
       const list = broker.listPending(session)
       expect(list).toHaveLength(2)
@@ -1419,7 +1400,7 @@ describe('PermissionBroker', () => {
     it('returns a snapshot of pending and an iterable', () => {
       const session = makeFakeSession()
       const p = makeToolPermission({ id: 'p1' })
-      session.pending.set('p1', p)
+      broker.pendingOf(session).set('p1', p)
 
       const { snapshot, iterable, unsubscribe } = broker.subscribePermissions(session)
       expect(snapshot).toHaveLength(1)
@@ -1456,9 +1437,9 @@ describe('PermissionBroker', () => {
     it('removes subscriber on unsubscribe', () => {
       const session = makeFakeSession()
       const { unsubscribe } = broker.subscribePermissions(session)
-      expect(session.permissionSubscribers.size).toBe(1)
+      expect(session.channels.permissionSubscribers.size).toBe(1)
       unsubscribe()
-      expect(session.permissionSubscribers.size).toBe(0)
+      expect(session.channels.permissionSubscribers.size).toBe(0)
     })
   })
 
@@ -1492,7 +1473,7 @@ describe('PermissionBroker', () => {
       const { promise, globalRequests, pendingChanged } = start(session)
       const subscription = broker.subscribePermissions(session)
 
-      expect(session.pending.size).toBe(1)
+      expect(broker.pendingOf(session).size).toBe(1)
       const snapshot = broker.listPending(session)[0]
       expect(snapshot).toEqual({
         kind: 'question',
@@ -1519,12 +1500,12 @@ describe('PermissionBroker', () => {
     ] as const)('maps the %s answer to %j', async (answer, expected) => {
       const session = makeFakeSession()
       const { promise } = start(session)
-      const pending = Array.from(session.pending.values())[0]
+      const pending = Array.from(broker.pendingOf(session).values())[0]
 
       broker.answerQuestion(session, pending.id, [answer])
 
       await expect(promise).resolves.toEqual(expected)
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it.each([
@@ -1537,7 +1518,7 @@ describe('PermissionBroker', () => {
     ] as const)('fails closed as cancelled for %s', async (_label, answers) => {
       const session = makeFakeSession()
       const { promise } = start(session)
-      const pending = Array.from(session.pending.values())[0]
+      const pending = Array.from(broker.pendingOf(session).values())[0]
 
       broker.answerQuestion(session, pending.id, answers as never)
 
@@ -1547,7 +1528,7 @@ describe('PermissionBroker', () => {
     it('rejects always tokens when remember was not offered', async () => {
       const session = makeFakeSession()
       const { promise } = start(session, approval({ remember: false }))
-      const pending = Array.from(session.pending.values())[0]
+      const pending = Array.from(broker.pendingOf(session).values())[0]
 
       broker.answerQuestion(session, pending.id, [APPROVAL_ANSWER.allowAlways])
 
@@ -1564,7 +1545,7 @@ describe('PermissionBroker', () => {
         kind: 'request',
         payload: expect.objectContaining({ origin: 'plugin', approval: approval() }),
       })
-      const pending = Array.from(session.pending.values())[0]
+      const pending = Array.from(broker.pendingOf(session).values())[0]
 
       const resolvedEvent = iterator.next()
       broker.answerQuestion(session, pending.id, [APPROVAL_ANSWER.allowAlways])
@@ -1584,12 +1565,12 @@ describe('PermissionBroker', () => {
       const session = makeFakeSession()
       const ac = new AbortController()
       const { promise } = start(session, approval(), ac.signal)
-      expect(session.pending.size).toBe(1)
+      expect(broker.pendingOf(session).size).toBe(1)
 
       ac.abort()
 
       await expect(promise).resolves.toEqual({ outcome: 'cancelled' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('resolves cancelled without parking when the signal is already aborted', async () => {
@@ -1600,7 +1581,7 @@ describe('PermissionBroker', () => {
       const { promise, globalRequests, pendingChanged } = start(session, approval(), ac.signal)
 
       await expect(promise).resolves.toEqual({ outcome: 'cancelled' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
       expect(globalRequests).toEqual([])
       expect(pendingChanged).not.toHaveBeenCalled()
     })
@@ -1608,12 +1589,12 @@ describe('PermissionBroker', () => {
     it('treats clarification as a cancelled request — free text never grants', async () => {
       const session = makeFakeSession()
       const { promise } = start(session)
-      const pending = Array.from(session.pending.values())[0]
+      const pending = Array.from(broker.pendingOf(session).values())[0]
 
       broker.clarifyQuestion(session, pending.id, 'always allow it')
 
       await expect(promise).resolves.toEqual({ outcome: 'cancelled' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('resolves cancelled on denyAll', async () => {
@@ -1623,13 +1604,13 @@ describe('PermissionBroker', () => {
       broker.denyAll(session)
 
       await expect(promise).resolves.toEqual({ outcome: 'cancelled' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('rejects decide/answerQuestion mismatches for an approval pending', () => {
       const session = makeFakeSession()
       start(session)
-      const pending = Array.from(session.pending.values())[0]
+      const pending = Array.from(broker.pendingOf(session).values())[0]
       expect(() => broker.decide(session, pending.id, { behavior: 'allow' })).toThrow('interactive question')
       expect(() => broker.answerQuestion(session, 'missing', [APPROVAL_ANSWER.deny])).toThrow('not found')
     })
@@ -1754,7 +1735,7 @@ describe('memory-root exemption', () => {
     const input = { file_path: join(own, 'existing.md'), content: 'x' }
     const result = await canUseTool('Write', input, ctx('tu-own'))
     expect(result).toEqual({ behavior: 'allow', updatedInput: input, toolUseID: 'tu-own' })
-    expect(session.pending.size).toBe(0)
+    expect(broker.pendingOf(session).size).toBe(0)
   })
 
   it('default mode: Write to a NEW file inside ownDir is allowed (first-time save)', async () => {
@@ -1763,7 +1744,7 @@ describe('memory-root exemption', () => {
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const result = await canUseTool('Write', { file_path: join(own, 'new.md'), content: 'x' }, ctx('tu-new'))
     expect(result.behavior).toBe('allow')
-    expect(session.pending.size).toBe(0)
+    expect(broker.pendingOf(session).size).toBe(0)
   })
 
   it('default mode: Write inside claudeDir still prompts (write isolation)', async () => {
@@ -1773,8 +1754,8 @@ describe('memory-root exemption', () => {
     canUseTool('Write', { file_path: join(claude, 'existing.md'), content: 'x' }, ctx('tu-claude'))
     // The realpath exemption checks are async, so the pending request lands
     // after they resolve — wait for it rather than reading synchronously.
-    await vi.waitFor(() => expect(session.pending.size).toBe(1))
-    expect(Array.from(session.pending.values())[0].toolName).toBe('Write')
+    await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
+    expect(Array.from(broker.pendingOf(session).values())[0].toolName).toBe('Write')
   })
 
   it('default mode: Write outside cwd and both roots still prompts', async () => {
@@ -1782,7 +1763,7 @@ describe('memory-root exemption', () => {
     const session = nativeSession({ own, external: [claude] }, 'default', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(outside, 'elsewhere.md'), content: 'x' }, ctx('tu-out'))
-    await vi.waitFor(() => expect(session.pending.size).toBe(1))
+    await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
   })
 
   it('default mode: Read inside claudeDir is allowed', async () => {
@@ -1792,7 +1773,7 @@ describe('memory-root exemption', () => {
     const input = { file_path: join(claude, 'existing.md') }
     const result = await canUseTool('Read', input, ctx('tu-read'))
     expect(result).toEqual({ behavior: 'allow', updatedInput: input, toolUseID: 'tu-read' })
-    expect(session.pending.size).toBe(0)
+    expect(broker.pendingOf(session).size).toBe(0)
   })
 
   it('default mode: Read inside ownDir is allowed', async () => {
@@ -1801,7 +1782,7 @@ describe('memory-root exemption', () => {
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const result = await canUseTool('Read', { file_path: join(own, 'existing.md') }, ctx('tu-read-own'))
     expect(result.behavior).toBe('allow')
-    expect(session.pending.size).toBe(0)
+    expect(broker.pendingOf(session).size).toBe(0)
   })
 
   it('default mode: Write inside ownDir is allowed', async () => {
@@ -1810,7 +1791,7 @@ describe('memory-root exemption', () => {
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const result = await canUseTool('Write', { file_path: join(own, 'existing.md'), content: 'x' }, ctx('tu-plan'))
     expect(result.behavior).toBe('allow')
-    expect(session.pending.size).toBe(0)
+    expect(broker.pendingOf(session).size).toBe(0)
   })
 
   it('dontAsk mode: Write inside ownDir is DENIED (restrictive posture unchanged)', async () => {
@@ -1819,7 +1800,7 @@ describe('memory-root exemption', () => {
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const result = await canUseTool('Write', { file_path: join(own, 'existing.md'), content: 'x' }, ctx('tu-dontask'))
     expect(result.behavior).toBe('deny')
-    expect(session.pending.size).toBe(0)
+    expect(broker.pendingOf(session).size).toBe(0)
   })
 
   it('acceptEdits mode: Write inside ownDir is allowed', async () => {
@@ -1828,7 +1809,7 @@ describe('memory-root exemption', () => {
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const result = await canUseTool('Write', { file_path: join(own, 'existing.md'), content: 'x' }, ctx('tu-accept'))
     expect(result.behavior).toBe('allow')
-    expect(session.pending.size).toBe(0)
+    expect(broker.pendingOf(session).size).toBe(0)
   })
 
   it('acceptEdits mode: Write inside claudeDir still prompts (write isolation)', async () => {
@@ -1836,7 +1817,7 @@ describe('memory-root exemption', () => {
     const session = nativeSession({ own, external: [claude] }, 'acceptEdits', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(claude, 'existing.md'), content: 'x' }, ctx('tu-accept-claude'))
-    await vi.waitFor(() => expect(session.pending.size).toBe(1))
+    await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
   })
 
   it('bypassPermissions mode: Write inside ownDir is allowed', async () => {
@@ -1845,7 +1826,7 @@ describe('memory-root exemption', () => {
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const result = await canUseTool('Write', { file_path: join(own, 'existing.md'), content: 'x' }, ctx('tu-bypass'))
     expect(result.behavior).toBe('allow')
-    expect(session.pending.size).toBe(0)
+    expect(broker.pendingOf(session).size).toBe(0)
   })
 
   it('no memoryRoots (claude session): out-of-cwd Write behavior is unchanged (prompts)', async () => {
@@ -1853,7 +1834,7 @@ describe('memory-root exemption', () => {
     const session = makeFakeSession({ provider: 'test', permissionMode: 'default', cwd: outside })
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(own, 'existing.md'), content: 'x' }, ctx('tu-claude-session'))
-    expect(session.pending.size).toBe(1)
+    expect(broker.pendingOf(session).size).toBe(1)
   })
 
   // Decision-integrity pin: a relative file_path must be judged against the
@@ -1873,7 +1854,7 @@ describe('memory-root exemption', () => {
       // own — the old bare-resolve code would exempt it. From the session cwd
       // (proj) it lands in proj/own, outside own, so it must prompt.
       canUseTool('Write', { file_path: 'own/existing.md', content: 'x' }, ctx('tu-rel-escape'))
-      await vi.waitFor(() => expect(session.pending.size).toBe(1))
+      await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
     } finally {
       process.chdir(prevCwd)
     }
@@ -1895,7 +1876,7 @@ describe('memory-root exemption', () => {
       const input = { file_path: rel, content: 'x' }
       const result = await canUseTool('Write', input, ctx('tu-rel-own'))
       expect(result).toEqual({ behavior: 'allow', updatedInput: input, toolUseID: 'tu-rel-own' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     } finally {
       process.chdir(prevCwd)
     }
@@ -1909,7 +1890,7 @@ describe('memory-root exemption', () => {
     const session = nativeSession({ own, external: [claude] }, 'default', outside, { autoMemoryEnabled: false })
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(own, 'existing.md'), content: 'x' }, ctx('tu-disabled'))
-    await vi.waitFor(() => expect(session.pending.size).toBe(1))
+    await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
   })
 
   it('disabled auto-memory: Read inside ownDir is still allowed by the read-only fast path', async () => {
@@ -1918,7 +1899,7 @@ describe('memory-root exemption', () => {
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     const result = await canUseTool('Read', { file_path: join(own, 'existing.md') }, ctx('tu-disabled-read'))
     expect(result).toMatchObject({ behavior: 'allow' })
-    expect(session.pending.size).toBe(0)
+    expect(broker.pendingOf(session).size).toBe(0)
   })
 
   it('core roots not settled (getAutoMemoryRoots null): Write inside ownDir prompts', async () => {
@@ -1929,7 +1910,7 @@ describe('memory-root exemption', () => {
     session.handle.getAutoMemoryRoots = () => null
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(own, 'existing.md'), content: 'x' }, ctx('tu-unsettled'))
-    await vi.waitFor(() => expect(session.pending.size).toBe(1))
+    await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
   })
 
   it('sensitive file under the own root (.git/config) still prompts by default', async () => {
@@ -1937,7 +1918,7 @@ describe('memory-root exemption', () => {
     const session = nativeSession({ own, external: [claude] }, 'default', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(own, '.git', 'config'), content: 'x' }, ctx('tu-sensitive'))
-    await vi.waitFor(() => expect(session.pending.size).toBe(1))
+    await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
   })
 
   it('sensitive basename under the own root (.bashrc) still prompts by default', async () => {
@@ -1945,7 +1926,7 @@ describe('memory-root exemption', () => {
     const session = nativeSession({ own, external: [claude] }, 'default', outside)
     const canUseTool = broker.buildCanUseTool(session, vi.fn())
     canUseTool('Write', { file_path: join(own, '.bashrc'), content: 'x' }, ctx('tu-sensitive-basename'))
-    await vi.waitFor(() => expect(session.pending.size).toBe(1))
+    await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
   })
 })
 
@@ -2011,7 +1992,7 @@ describe('Ask-aware sandbox', () => {
       const input = { command: 'ls', description: 'list files' }
       const result = await canUseTool('Bash', input, ctx('tu-proc-allow', facts()))
       expect(result).toEqual({ behavior: 'allow', updatedInput: input, toolUseID: 'tu-proc-allow' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
 
       // A blank justification alone counts as no escalation request; the
       // control field is stripped before the tool sees the input.
@@ -2022,7 +2003,7 @@ describe('Ask-aware sandbox', () => {
         updatedInput: { command: 'ls' },
         toolUseID: 'tu-proc-blank',
       })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('fails closed with SANDBOX_UNAVAILABLE when the backend is unavailable (no prompt, no escalation)', async () => {
@@ -2037,7 +2018,7 @@ describe('Ask-aware sandbox', () => {
       expect(plain).toMatchObject({ interrupt: false })
       expect((plain as { message?: string }).message).toContain('SANDBOX_UNAVAILABLE')
       expect((plain as { message?: string }).message).toContain('no sandbox backend is available on this host')
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
 
       const escalated = await canUseTool(
         'Bash',
@@ -2046,7 +2027,7 @@ describe('Ask-aware sandbox', () => {
       )
       expect(escalated.behavior).toBe('deny')
       expect((escalated as { message?: string }).message).toContain('SANDBOX_UNAVAILABLE')
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
 
       // Missing reason falls back to the default explanation.
       const defaulted = await canUseTool(
@@ -2070,7 +2051,7 @@ describe('Ask-aware sandbox', () => {
         destination: 'session' as const,
       }]
       const pendingPromise = canUseTool('Bash', input, ctx('tu-proc-esc', facts(), { suggestions }))
-      await vi.waitFor(() => expect(session.pending.size).toBe(1))
+      await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
 
       const snapshot = broker.listPending(session)[0]
       expect(snapshot).toMatchObject({
@@ -2084,7 +2065,7 @@ describe('Ask-aware sandbox', () => {
         suppressAlwaysAllowRule: true,
       })
 
-      const pending = Array.from(session.pending.values())[0]
+      const pending = Array.from(broker.pendingOf(session).values())[0]
       broker.decide(session, pending.id, { behavior: 'allow', persistForSession: true })
       const result = await pendingPromise
       expect(result).toMatchObject({
@@ -2100,8 +2081,8 @@ describe('Ask-aware sandbox', () => {
 
       // A denied escalation resolves as a normal deny.
       const deniedPromise = canUseTool('Bash', input, ctx('tu-proc-esc-deny', facts()))
-      await vi.waitFor(() => expect(session.pending.size).toBe(1))
-      const deniedPending = Array.from(session.pending.values())[0]
+      await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
+      const deniedPending = Array.from(broker.pendingOf(session).values())[0]
       broker.decide(session, deniedPending.id, { behavior: 'deny' })
       const denied = await deniedPromise
       expect(denied).toMatchObject({
@@ -2148,7 +2129,7 @@ describe('Ask-aware sandbox', () => {
         const result = await canUseTool('Bash', input, ctx('tu-invalid', facts()))
         expect(result.behavior, JSON.stringify(input)).toBe('deny')
         expect((result as { message?: string }).message, JSON.stringify(input)).toContain(message)
-        expect(session.pending.size, JSON.stringify(input)).toBe(0)
+        expect(broker.pendingOf(session).size, JSON.stringify(input)).toBe(0)
       }
       // workspace-write is also called out as already in effect.
       const session = makeFakeSession({ permissionMode: 'default', cwd: '/work' })
@@ -2172,7 +2153,7 @@ describe('Ask-aware sandbox', () => {
         // Read is not escalation-capable, so same-named inputs are ordinary
         // input and pass through untouched (no escalation grant either).
         expect((result as { updatedInput?: Record<string, unknown> }).updatedInput).toEqual(input)
-        expect(session.pending.size).toBe(0)
+        expect(broker.pendingOf(session).size).toBe(0)
       }
     })
   })
@@ -2186,7 +2167,7 @@ describe('Ask-aware sandbox', () => {
       const input = { file_path: join(cwd, 'x.txt'), content: 'hi' }
       const result = await canUseTool('Write', input, ctx('tu-fence-in', fenceFacts))
       expect(result).toEqual({ behavior: 'allow', updatedInput: input, toolUseID: 'tu-fence-in' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
 
       const withFields = { ...input, ...escalationInput }
       const strippedResult = await canUseTool('Write', withFields, ctx('tu-fence-in-fields', fenceFacts))
@@ -2195,7 +2176,7 @@ describe('Ask-aware sandbox', () => {
         updatedInput: input,
         toolUseID: 'tu-fence-in-fields',
       })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('still allows in-workspace writes when the process backend is unavailable', async () => {
@@ -2206,7 +2187,7 @@ describe('Ask-aware sandbox', () => {
       const input = { file_path: join(cwd, 'x.txt'), content: 'hi' }
       const result = await canUseTool('Write', input, ctx('tu-fence-unavailable', fenceFacts))
       expect(result).toEqual({ behavior: 'allow', updatedInput: input, toolUseID: 'tu-fence-unavailable' })
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('prompts normally for sensitive paths inside the fence (no escalation pending)', async () => {
@@ -2220,13 +2201,13 @@ describe('Ask-aware sandbox', () => {
         ...escalationInput,
       }
       const pendingPromise = canUseTool('Write', input, ctx('tu-fence-sensitive', fenceFacts))
-      await vi.waitFor(() => expect(session.pending.size).toBe(1))
+      await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
       const snapshot = broker.listPending(session)[0]
       expect(snapshot).toMatchObject({ kind: 'permission', toolName: 'Write' })
       expect(snapshot).not.toHaveProperty('sandboxEscalation')
       expect((snapshot as { suppressAlwaysAllowRule?: boolean }).suppressAlwaysAllowRule).toBeUndefined()
 
-      const pending = Array.from(session.pending.values())[0]
+      const pending = Array.from(broker.pendingOf(session).values())[0]
       broker.decide(session, pending.id, { behavior: 'allow' })
       const result = await pendingPromise
       expect(result).toMatchObject({ behavior: 'allow', toolUseID: 'tu-fence-sensitive' })
@@ -2262,12 +2243,12 @@ describe('Ask-aware sandbox', () => {
         const target = join(cwd, 'notes', 'config')
         const input = { file_path: target, ...extra, ...escalationInput }
         const pendingPromise = canUseTool(toolName, input, ctx(`tu-fence-alias-${toolName}`, fenceFacts))
-        await vi.waitFor(() => expect(session.pending.size, toolName).toBe(1))
+        await vi.waitFor(() => expect(broker.pendingOf(session).size, toolName).toBe(1))
         const snapshot = broker.listPending(session)[0]
         expect(snapshot, toolName).toMatchObject({ kind: 'permission', toolName, input })
         expect(snapshot, toolName).not.toHaveProperty('sandboxEscalation')
 
-        const pending = Array.from(session.pending.values())[0]
+        const pending = Array.from(broker.pendingOf(session).values())[0]
         broker.decide(session, pending.id, { behavior: 'allow' })
         const result = await pendingPromise
         expect(result, toolName).toMatchObject({ behavior: 'allow', toolUseID: `tu-fence-alias-${toolName}` })
@@ -2294,7 +2275,7 @@ describe('Ask-aware sandbox', () => {
         expect(message, toolName).toContain(
           '[sandbox: escalation available — retry this exact operation once with sandbox_permissions: "danger-full-access" + justification; the approval prompt asks the user]',
         )
-        expect(session.pending.size, toolName).toBe(0)
+        expect(broker.pendingOf(session).size, toolName).toBe(0)
       }
     })
 
@@ -2305,7 +2286,7 @@ describe('Ask-aware sandbox', () => {
       const fenceFacts = facts({ boundary: 'write-fence', cwd })
       const input = { file_path: join(outside, 'x.txt'), content: 'x', ...escalationInput }
       const pendingPromise = canUseTool('Write', input, ctx('tu-fence-out-esc', fenceFacts))
-      await vi.waitFor(() => expect(session.pending.size).toBe(1))
+      await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
       expect(broker.listPending(session)[0]).toMatchObject({
         kind: 'permission',
         toolName: 'Write',
@@ -2315,7 +2296,7 @@ describe('Ask-aware sandbox', () => {
         },
         suppressAlwaysAllowRule: true,
       })
-      const pending = Array.from(session.pending.values())[0]
+      const pending = Array.from(broker.pendingOf(session).values())[0]
       broker.decide(session, pending.id, { behavior: 'allow', persistForSession: true })
       const result = await pendingPromise
       expect(result).toMatchObject({
@@ -2339,19 +2320,19 @@ describe('Ask-aware sandbox', () => {
       const denied = await canUseTool('Write', { file_path: target, content: 'x' }, ctx('tu-fence-escape', fenceFacts))
       expect(denied.behavior).toBe('deny')
       expect((denied as { message?: string }).message).toContain('[sandbox: file access denied under workspace-write mode]')
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
 
       const withEscalation = canUseTool(
         'Write',
         { file_path: target, content: 'x', ...escalationInput },
         ctx('tu-fence-escape-esc', fenceFacts),
       )
-      await vi.waitFor(() => expect(session.pending.size).toBe(1))
+      await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
       expect(broker.listPending(session)[0]).toMatchObject({
         sandboxEscalation: { requestedMode: 'danger-full-access' },
         suppressAlwaysAllowRule: true,
       })
-      const pending = Array.from(session.pending.values())[0]
+      const pending = Array.from(broker.pendingOf(session).values())[0]
       broker.decide(session, pending.id, { behavior: 'allow' })
       expect(await withEscalation).toMatchObject({
         behavior: 'allow',
@@ -2388,14 +2369,14 @@ describe('Ask-aware sandbox', () => {
       expect(message).toContain(
         '[sandbox: escalation available — retry this exact operation once with sandbox_permissions: "danger-full-access" + justification; the approval prompt asks the user]',
       )
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
 
       const withEscalation = canUseTool(
         'Write',
         { file_path: target, content: 'x', ...escalationInput },
         ctx('tu-fence-nonsensitive-escape-esc', fenceFacts),
       )
-      await vi.waitFor(() => expect(session.pending.size).toBe(1))
+      await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
       expect(broker.listPending(session)[0]).toMatchObject({
         sandboxEscalation: {
           requestedMode: 'danger-full-access',
@@ -2403,7 +2384,7 @@ describe('Ask-aware sandbox', () => {
         },
         suppressAlwaysAllowRule: true,
       })
-      const pending = Array.from(session.pending.values())[0]
+      const pending = Array.from(broker.pendingOf(session).values())[0]
       broker.decide(session, pending.id, { behavior: 'allow' })
       expect(await withEscalation).toMatchObject({
         behavior: 'allow',
@@ -2422,7 +2403,7 @@ describe('Ask-aware sandbox', () => {
         ctx('tu-fence-missing', fenceFacts),
       )
       expect(missing.behavior).toBe('deny')
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
 
       const nonString = await canUseTool(
         'NotebookEdit',
@@ -2430,11 +2411,11 @@ describe('Ask-aware sandbox', () => {
         ctx('tu-fence-nonstring', fenceFacts),
       )
       expect(nonString.behavior).toBe('deny')
-      expect(session.pending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
 
       // Without escalation fields a malformed target falls through to a normal prompt.
       void canUseTool('Write', { content: 'x' }, ctx('tu-fence-missing-plain', fenceFacts))
-      await vi.waitFor(() => expect(session.pending.size).toBe(1))
+      await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
     })
   })
 
@@ -2451,17 +2432,17 @@ describe('Ask-aware sandbox', () => {
           const session = makeFakeSession({ permissionMode: mode, cwd: '/work' })
           const canUseTool = broker.buildCanUseTool(session, vi.fn())
           const pendingPromise = canUseTool('WebFetch', input, ctx(`tu-none-${mode}`, noneFacts))
-          await vi.waitFor(() => expect(session.pending.size, mode).toBe(1))
+          await vi.waitFor(() => expect(broker.pendingOf(session).size, mode).toBe(1))
           const snapshot = broker.listPending(session)[0]
           expect(snapshot, mode).toMatchObject({ kind: 'permission', toolName: 'WebFetch', input })
-          const pending = Array.from(session.pending.values())[0]
+          const pending = Array.from(broker.pendingOf(session).values())[0]
           broker.decide(session, pending.id, { behavior: 'allow' })
           expect(await pendingPromise, mode).toMatchObject({
             behavior: 'allow',
             updatedInput: input,
             toolUseID: `tu-none-${mode}`,
           })
-          expect(session.pending.size, mode).toBe(0)
+          expect(broker.pendingOf(session).size, mode).toBe(0)
         }
       }
       // auto / bypassPermissions auto-allow without stripping or denying.
@@ -2471,7 +2452,7 @@ describe('Ask-aware sandbox', () => {
         const input = { url: 'https://example.com', ...escalationInput }
         const result = await canUseTool('WebFetch', input, ctx(`tu-none-${mode}`, noneFacts))
         expect(result, mode).toMatchObject({ behavior: 'allow', updatedInput: input })
-        expect(session.pending.size, mode).toBe(0)
+        expect(broker.pendingOf(session).size, mode).toBe(0)
       }
       // dontAsk still denies non-read-only tools (unchanged).
       const dontAsk = makeFakeSession({ permissionMode: 'dontAsk', cwd: '/work' })
@@ -2500,11 +2481,11 @@ describe('Ask-aware sandbox', () => {
         expect((escalated as { message?: string }).message).toBe(
           'sandbox_permissions is only available while the process sandbox mode is workspace-write.',
         )
-        expect(session.pending.size).toBe(0)
+        expect(broker.pendingOf(session).size).toBe(0)
 
         void canUseTool('Bash', { command: 'ls' }, ctx('tu-off-plain', sandboxFacts, extra))
-        await vi.waitFor(() => expect(session.pending.size).toBe(1))
-        const pending = Array.from(session.pending.values())[0]
+        await vi.waitFor(() => expect(broker.pendingOf(session).size).toBe(1))
+        const pending = Array.from(broker.pendingOf(session).values())[0]
         broker.decide(session, pending.id, { behavior: 'deny' })
       }
     })
@@ -2528,7 +2509,7 @@ describe('Ask-aware sandbox', () => {
         expect((denied as { message?: string }).message, mode).toBe(
           'sandbox_permissions is only available in Always ask mode while the workspace sandbox is active. Remove it for this call.',
         )
-        expect(session.pending.size, mode).toBe(0)
+        expect(broker.pendingOf(session).size, mode).toBe(0)
       }
 
       // Old behavior is untouched without escalation fields.
@@ -2544,8 +2525,8 @@ describe('Ask-aware sandbox', () => {
         { file_path: '/work/x.txt', content: 'x' },
         ctx('tu-accept', facts({ cwd: '/work' })),
       )).toMatchObject({ behavior: 'allow' })
-      expect(bypass.pending.size).toBe(0)
-      expect(accept.pending.size).toBe(0)
+      expect(broker.pendingOf(bypass).size).toBe(0)
+      expect(broker.pendingOf(accept).size).toBe(0)
     })
 
     it('strips control fields on early-allow paths (acceptEdits/bypass/dontAsk/auto)', async () => {
@@ -2568,7 +2549,7 @@ describe('Ask-aware sandbox', () => {
         )
         expect(result.behavior, mode).toBe('allow')
         expect((result as { updatedInput?: Record<string, unknown> }).updatedInput, mode).toEqual(baseInput)
-        expect(session.pending.size, mode).toBe(0)
+        expect(broker.pendingOf(session).size, mode).toBe(0)
       }
     })
   })

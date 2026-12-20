@@ -33,6 +33,21 @@ import { createLogger } from './log.js'
 const log = createLogger('elicit-broker')
 
 export class ElicitationBroker {
+  /** Broker-owned pending elicitation table, one per live Session. Weak-keyed
+   *  by the Session object so teardown/GC releases it and two Session objects
+   *  never share pending state. */
+  private readonly pendingBySession = new WeakMap<Session, Map<string, PendingElicitation>>()
+
+  /** Pending elicitations for a session (lazily allocated). */
+  pendingOf(session: Session): Map<string, PendingElicitation> {
+    let pending = this.pendingBySession.get(session)
+    if (!pending) {
+      pending = new Map()
+      this.pendingBySession.set(session, pending)
+    }
+    return pending
+  }
+
   /** Build the onElicitation callback for a session.
    *
    *  `onElicitationRequest` is the global-broadcast hook, mirroring
@@ -42,7 +57,7 @@ export class ElicitationBroker {
    *  only if it wants global notifications later.
    *
    *  `onPendingChanged` fires after every mutation of
-   *  `session.elicitationPending` (enqueue, abort) so the manager can
+   *  `this.pendingOf(session)` (enqueue, abort) so the manager can
    *  rebroadcast a fresh SessionInfo. */
   buildOnElicitation(
     session: Session,
@@ -89,8 +104,8 @@ export class ElicitationBroker {
         `[session ${session.id}] elicitation ${id} server=${request.serverName} mode=${request.mode ?? 'none'}`,
       )
       const abortHandler = () => {
-        if (!session.elicitationPending.has(id)) return
-        session.elicitationPending.delete(id)
+        if (!this.pendingOf(session).has(id)) return
+        this.pendingOf(session).delete(id)
         log.info(`[session ${session.id}] elicitation ${id} aborted (interrupt)`)
         resolve({ action: 'cancel' })
         broadcastRes(session, id, { action: 'cancel' })
@@ -111,7 +126,7 @@ export class ElicitationBroker {
         signal: ctx.signal,
         abortHandler,
       }
-      session.elicitationPending.set(id, pending)
+      this.pendingOf(session).set(id, pending)
       ctx.signal.addEventListener('abort', abortHandler, { once: true })
       broadcastReq(session, pending)
       notifyPendingChanged(session)
@@ -132,19 +147,19 @@ export class ElicitationBroker {
 
   /** List pending elicitation requests (JSON-safe snapshots). */
   listPendingElicitation(session: Session): ElicitationRequestUi[] {
-    return Array.from(session.elicitationPending.values()).map(toElicitationSnapshot)
+    return Array.from(this.pendingOf(session).values()).map(toElicitationSnapshot)
   }
 
   /** Resolve a pending elicitation request with the user's decision.
    *  Content-value validation happens in the route layer; here we trust the
    *  typed decision and hand it to the SDK awaiter. */
   decideElicitation(session: Session, eid: string, decision: ElicitationDecision): void {
-    const p = session.elicitationPending.get(eid)
+    const p = this.pendingOf(session).get(eid)
     if (!p) {
       throw new HttpError(404, `no pending elicitation ${eid}`)
     }
     this.cleanupPending(p)
-    session.elicitationPending.delete(eid)
+    this.pendingOf(session).delete(eid)
     log.info(
       `[session ${session.id}] elicitation ${eid} decided action=${decision.action}` +
       (decision.content ? ` fields=${Object.keys(decision.content).length}` : ''),
@@ -157,7 +172,7 @@ export class ElicitationBroker {
    *  hanging forever. Called wherever PermissionBroker.denyAll runs: unload,
    *  handleProcessExit, and the pump's finally block. */
   cancelAll(session: Session): void {
-    for (const [eid, p] of session.elicitationPending) {
+    for (const [eid, p] of this.pendingOf(session)) {
       this.cleanupPending(p)
       try {
         p.resolve({ action: 'cancel' })
@@ -166,7 +181,7 @@ export class ElicitationBroker {
         log.error(`[session ${session.id}] failed to cancel elicitation ${eid}:`, err)
       }
     }
-    session.elicitationPending.clear()
+    this.pendingOf(session).clear()
   }
 
   // ─── Subscription ─────────────────────────────────────────────────
@@ -180,17 +195,17 @@ export class ElicitationBroker {
   } {
     const subId = randomUUID()
     const sub = createAsyncSubscription<ElicitationEvent>(() => {
-      session.elicitationSubscribers.delete(subId)
+      session.channels.elicitationSubscribers.delete(subId)
     })
     const elicitSub: ElicitationSubscriber = { id: subId, push: sub.push, end: sub.end }
-    session.elicitationSubscribers.set(subId, elicitSub)
+    session.channels.elicitationSubscribers.set(subId, elicitSub)
 
     return {
       iterable: sub.iterable,
-      snapshot: Array.from(session.elicitationPending.values()).map(toElicitationSnapshot),
+      snapshot: Array.from(this.pendingOf(session).values()).map(toElicitationSnapshot),
       unsubscribe: () => {
         sub.end()
-        session.elicitationSubscribers.delete(subId)
+        session.channels.elicitationSubscribers.delete(subId)
       },
     }
   }
@@ -205,7 +220,7 @@ export class ElicitationBroker {
     precomputed?: ElicitationRequestUi,
   ): void {
     const snapshot = precomputed ?? toElicitationSnapshot(p)
-    for (const sub of session.elicitationSubscribers.values()) {
+    for (const sub of session.channels.elicitationSubscribers.values()) {
       sub.push({ kind: 'request', payload: snapshot })
     }
   }
@@ -216,7 +231,7 @@ export class ElicitationBroker {
     eid: string,
     decision: ElicitationDecision,
   ): void {
-    for (const sub of session.elicitationSubscribers.values()) {
+    for (const sub of session.channels.elicitationSubscribers.values()) {
       sub.push({ kind: 'resolved', eid, decision })
     }
   }

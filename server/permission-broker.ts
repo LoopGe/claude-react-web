@@ -264,15 +264,38 @@ export class PermissionBroker {
     this.denialTrackers.delete(sessionId)
   }
 
+  /** Broker-owned pending permission/question table, one per live Session.
+   *  The Session no longer carries `pending`; the broker is the single owner.
+   *  Weak-keyed by the Session object so a teardown (or GC after the manager
+   *  drops it) releases the table, and two Session objects with the same id
+   *  never share pending state. */
+  private readonly pendingBySession = new WeakMap<Session, Map<string, PendingPermission>>()
+
+  /** Pending requests for a session (lazily allocated). */
+  pendingOf(session: Session): Map<string, PendingPermission> {
+    let pending = this.pendingBySession.get(session)
+    if (!pending) {
+      pending = new Map()
+      this.pendingBySession.set(session, pending)
+    }
+    return pending
+  }
+
+  /** Pending request count without allocating a table for sessions that
+   *  never prompted. Accepts undefined for the manager's diagnostics paths. */
+  pendingCount(session: Session | undefined): number {
+    return session ? (this.pendingBySession.get(session)?.size ?? 0) : 0
+  }
+
   // ─── canUseTool construction ──────────────────────────────────────
 
   /** Shared lifecycle for creating a pending permission/question request.
    *  Handles timeout timer, abort handler, wrapped resolve, and broadcast.
    *  Callers only supply the kind-specific PendingPermission fields.
    *
-   *  `notifyPendingChanged` fires after every mutation of `session.pending`
-   *  (enqueue, timeout, abort) so the manager can rebroadcast a fresh
-   *  SessionInfo whose `pendingPermissionCount` reflects the new size.
+   *  `notifyPendingChanged` fires after every mutation of the session's
+   *  broker-owned pending table (enqueue, timeout, abort) so the manager can
+   *  rebroadcast a fresh SessionInfo whose `pendingPermissionCount` reflects the new size.
    *  decide() / answerQuestion() / denyAll() paths are NOT covered here
    *  because the manager already wraps them with persist() / unload-time
    *  broadcasts. */
@@ -294,8 +317,8 @@ export class PermissionBroker {
       const pid = randomUUID()
       if (label) log.info(`[session ${session.id}] ${label} ${pid}`)
       const abortHandler = () => {
-        if (!session.pending.has(pid)) return
-        session.pending.delete(pid)
+        if (!this.pendingOf(session).has(pid)) return
+        this.pendingOf(session).delete(pid)
         log.info(`[session ${session.id}] permission ${pid} aborted (interrupt)`)
         resolve(abortedResult(ctx.toolUseID))
         broadcastRes(session, pid, {
@@ -306,7 +329,7 @@ export class PermissionBroker {
         notifyPendingChanged(session)
       }
       const pending = buildPending(pid, resolve, abortHandler)
-      session.pending.set(pid, pending)
+      this.pendingOf(session).set(pid, pending)
       ctx.signal.addEventListener('abort', abortHandler, { once: true })
       broadcastReq(session, pending)
       notifyPendingChanged(session)
@@ -865,7 +888,7 @@ export class PermissionBroker {
 
   /** List pending tool-permission/question requests. */
   listPending(session: Session): PermissionRequestSnapshot[] {
-    return Array.from(session.pending.values()).map(toSnapshot)
+    return Array.from(this.pendingOf(session).values()).map(toSnapshot)
   }
 
   /**
@@ -886,7 +909,7 @@ export class PermissionBroker {
       | { behavior: 'allow'; persistForSession?: boolean }
       | { behavior: 'deny'; message?: string; interrupt?: boolean },
   ): void {
-    const p = session.pending.get(pid)
+    const p = this.pendingOf(session).get(pid)
     if (!p) throw new HttpError(404, `pending permission ${pid} not found`)
     if (p.kind === 'plan-review') {
       throw new HttpError(400, `pending ${pid} is a plan review, use /plan-reviews instead`)
@@ -899,7 +922,7 @@ export class PermissionBroker {
       )
     }
     this.cleanupPending(p)
-    session.pending.delete(pid)
+    this.pendingOf(session).delete(pid)
 
     if (decision.behavior === 'allow') {
       // The SDK's runtime Zod schema is stricter than the TypeScript type:
@@ -957,14 +980,14 @@ export class PermissionBroker {
     pid: string,
     decision: { action: 'approve' | 'revise' | 'dismiss'; feedback?: string },
   ): void {
-    const p = session.pending.get(pid)
+    const p = this.pendingOf(session).get(pid)
     if (!p) throw new HttpError(404, `pending plan review ${pid} not found`)
     if (p.kind !== 'plan-review') {
       throw new HttpError(400, `pending ${pid} is not a plan review`)
     }
     log.info(`[session ${session.id}] plan review ${pid} -> ${decision.action}`)
     this.cleanupPending(p)
-    session.pending.delete(pid)
+    this.pendingOf(session).delete(pid)
 
     if (decision.action === 'approve') {
       p.resolve({
@@ -1009,13 +1032,13 @@ export class PermissionBroker {
    * (multi-select), or null (skipped).
    */
   answerQuestion(session: Session, pid: string, answers: QuestionAnswer[]): void {
-    const p = session.pending.get(pid)
+    const p = this.pendingOf(session).get(pid)
     if (!p) throw new HttpError(404, `pending ${pid} not found`)
     if (p.kind !== 'question') {
       throw new HttpError(400, `pending ${pid} is not an interactive question`)
     }
     this.cleanupPending(p)
-    session.pending.delete(pid)
+    this.pendingOf(session).delete(pid)
 
     if (isPluginApprovalPending(p)) {
       const outcome = approvalResult(p.approval, answers)
@@ -1046,13 +1069,13 @@ export class PermissionBroker {
     const normalized = feedback.trim()
     if (!normalized) throw new HttpError(400, 'feedback must not be empty')
     if (normalized.length > 4000) throw new HttpError(400, 'feedback is too long')
-    const p = session.pending.get(pid)
+    const p = this.pendingOf(session).get(pid)
     if (!p) throw new HttpError(404, `pending ${pid} not found`)
     if (p.kind !== 'question') {
       throw new HttpError(400, `pending ${pid} is not an interactive question`)
     }
     this.cleanupPending(p)
-    session.pending.delete(pid)
+    this.pendingOf(session).delete(pid)
     if (isPluginApprovalPending(p)) {
       // Free text never grants an approval; treat it as a cancelled request.
       const outcome = { outcome: 'cancelled' as const }
@@ -1080,7 +1103,7 @@ export class PermissionBroker {
    *  stays hanging forever. Called from unload(), handleProcessExit(),
    *  and pumpSession() finally block. */
   denyAll(session: Session): void {
-    for (const [pid, p] of session.pending) {
+    for (const [pid, p] of this.pendingOf(session)) {
       this.cleanupPending(p)
       try {
         if (isPluginApprovalPending(p)) {
@@ -1097,7 +1120,7 @@ export class PermissionBroker {
         log.error(`[session ${session.id}] failed to deny permission ${pid}:`, err)
       }
     }
-    session.pending.clear()
+    this.pendingOf(session).clear()
   }
 
   // ─── Subscription ─────────────────────────────────────────────────
@@ -1110,17 +1133,17 @@ export class PermissionBroker {
   } {
     const subId = randomUUID()
     const sub = createAsyncSubscription<PermissionEvent>(() => {
-      session.permissionSubscribers.delete(subId)
+      session.channels.permissionSubscribers.delete(subId)
     })
     const permSub: PermissionSubscriber = { id: subId, push: sub.push, end: sub.end }
-    session.permissionSubscribers.set(subId, permSub)
+    session.channels.permissionSubscribers.set(subId, permSub)
 
     return {
       iterable: sub.iterable,
-      snapshot: Array.from(session.pending.values()).map(toSnapshot),
+      snapshot: Array.from(this.pendingOf(session).values()).map(toSnapshot),
       unsubscribe: () => {
         sub.end()
-        session.permissionSubscribers.delete(subId)
+        session.channels.permissionSubscribers.delete(subId)
       },
     }
   }
@@ -1131,7 +1154,7 @@ export class PermissionBroker {
    *  Accepts an optional pre-computed snapshot to avoid redundant toSnapshot calls. */
   broadcastPermissionRequest(session: Session, p: PendingPermission, precomputed?: PermissionRequestSnapshot): void {
     const snapshot = precomputed ?? toSnapshot(p)
-    for (const sub of session.permissionSubscribers.values()) {
+    for (const sub of session.channels.permissionSubscribers.values()) {
       sub.push({ kind: 'request', payload: snapshot })
     }
   }
@@ -1142,7 +1165,7 @@ export class PermissionBroker {
     pid: string,
     decision: PermissionDecisionSummary,
   ): void {
-    for (const sub of session.permissionSubscribers.values()) {
+    for (const sub of session.channels.permissionSubscribers.values()) {
       sub.push({ kind: 'resolved', pid, decision })
     }
   }

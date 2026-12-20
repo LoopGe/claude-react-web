@@ -120,7 +120,7 @@ type Frame = Record<string, any>
 interface LiveSession {
   history: Frame[]
   subagentHistory: Frame[]
-  tasks: Map<string, TaskRecordUi>
+  taskState: { tasks: Map<string, TaskRecordUi> }
   handle: {
     history: unknown[]
     backgroundTasks?(toolUseId?: string): Promise<boolean>
@@ -395,7 +395,7 @@ describe('native synchronous Agent detach', () => {
       )?.message.content[0]
       expect(parentToolResult.is_error).toBe(false)
       expect(parentToolResult.content[0].text).toContain('TaskOutput')
-      expect(liveSession(first.sm, info.id).tasks.get(AGENT_ID)).toMatchObject({
+      expect(liveSession(first.sm, info.id).taskState.tasks.get(AGENT_ID)).toMatchObject({
         taskId: AGENT_ID,
         toolUseId: AGENT_ID,
         taskType: 'subagent',
@@ -428,7 +428,7 @@ describe('native synchronous Agent detach', () => {
     expect(notification?.result).toBe('real final report')
     expect(notification?.result).not.toContain('running in the background')
     // The two host folds agree on ONE terminal record holding the real report.
-    expect(liveSession(first.sm, info.id).tasks.get(AGENT_ID)).toMatchObject({
+    expect(liveSession(first.sm, info.id).taskState.tasks.get(AGENT_ID)).toMatchObject({
       status: 'completed',
       result: 'real final report',
     })
@@ -483,10 +483,10 @@ describe('native synchronous Agent detach', () => {
     // parity), so the turn carries exactly one task_notification — the Agent's.
     expect(frames.some((f) => f.subtype === 'task_notification' && f.tool_use_id === 'nested-bash')).toBe(false)
     expect(frames.filter((f) => f.subtype === 'task_notification')).toHaveLength(1)
-    expect(liveSession(first.sm, info.id).tasks.has('nested-bash')).toBe(false)
+    expect(liveSession(first.sm, info.id).taskState.tasks.has('nested-bash')).toBe(false)
     const agentNotification = frames.find((f) => f.subtype === 'task_notification' && f.tool_use_id === AGENT_ID)
     expect(agentNotification?.result).toBe('nested Bash complete')
-    expect(liveSession(first.sm, info.id).tasks.get(AGENT_ID)).toMatchObject({ isBackgrounded: false, status: 'completed' })
+    expect(liveSession(first.sm, info.id).taskState.tasks.get(AGENT_ID)).toMatchObject({ isBackgrounded: false, status: 'completed' })
     const nestedResult = frames.find(
       (f) => f.type === 'user' && f.message?.content?.[0]?.tool_use_id === 'nested-bash',
     )
@@ -679,7 +679,7 @@ describe('native foreground subagent TasksPanel parity', () => {
       // 1. Launch folds a RUNNING foreground record keyed by the Agent tool_use
       //    id — isBackgrounded:false, taskType normalized to the friendly label.
       await vi.waitFor(() => {
-        expect(liveSession(first.sm, info.id).tasks.get(AGENT_ID)).toMatchObject({
+        expect(liveSession(first.sm, info.id).taskState.tasks.get(AGENT_ID)).toMatchObject({
           taskId: AGENT_ID,
           toolUseId: AGENT_ID,
           taskType: 'subagent',
@@ -694,7 +694,7 @@ describe('native foreground subagent TasksPanel parity', () => {
       //    still-running record.
       vi.advanceTimersByTime(PROGRESS_INTERVAL_MS)
       await vi.waitFor(() => {
-        expect(liveSession(first.sm, info.id).tasks.get(AGENT_ID)).toMatchObject({
+        expect(liveSession(first.sm, info.id).taskState.tasks.get(AGENT_ID)).toMatchObject({
           status: 'running',
           isBackgrounded: false,
           lastToolName: 'Read',
@@ -716,8 +716,8 @@ describe('native foreground subagent TasksPanel parity', () => {
     //    still foreground (isBackgrounded:false). The nested Read is not a
     //    backgroundable task, so the Agent record is the ONLY one.
     const live = liveSession(first.sm, info.id)
-    expect(live.tasks.size).toBe(1)
-    expect(live.tasks.get(AGENT_ID)).toMatchObject({
+    expect(live.taskState.tasks.size).toBe(1)
+    expect(live.taskState.tasks.get(AGENT_ID)).toMatchObject({
       taskId: AGENT_ID,
       toolUseId: AGENT_ID,
       taskType: 'subagent',
@@ -777,7 +777,7 @@ describe('native foreground subagent TasksPanel parity', () => {
 
     // A foreground shell resolves its tool loop without announcing a task: no
     // record in the fold, no lifecycle frame on the channel.
-    expect(liveSession(first.sm, info.id).tasks.size).toBe(0)
+    expect(liveSession(first.sm, info.id).taskState.tasks.size).toBe(0)
     expect(frames.some((f) => f.subtype === 'task_started' || f.subtype === 'task_notification')).toBe(false)
     const shellResult = frames.find(
       (f) => f.type === 'user'

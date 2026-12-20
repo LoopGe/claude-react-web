@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { ElicitationBroker } from './elicitation-broker.js'
-import type { Session } from './session-types.js'
+import { createSessionChannels, type Session } from './session-types.js'
 import { HttpError } from './errors.js'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────
@@ -19,7 +19,6 @@ function makeFakeSession(overrides: Partial<Session> = {}): Session {
     provider: 'test',
     createdAt: Date.now(),
     lastActivityAt: Date.now(),
-    pluginSubscribers: new Map(),
     handle: {
       provider: 'test',
       messages,
@@ -34,11 +33,7 @@ function makeFakeSession(overrides: Partial<Session> = {}): Session {
       destroy: vi.fn(),
       reloadSkills: vi.fn(async () => ({})),
     },
-    subscribers: new Map(),
-    permissionSubscribers: new Map(),
-    pending: new Map(),
-    elicitationSubscribers: new Map(),
-    elicitationPending: new Map(),
+    channels: createSessionChannels(),
     history: [],
     subagentHistory: [],
     pumpTask: Promise.resolve(),
@@ -64,7 +59,7 @@ async function parkElicitation(
   )
   // The promise parks synchronously (Promise executor runs immediately), so
   // the pending entry exists by the time this returns.
-  const id = [...session.elicitationPending.keys()][0]!
+  const id = [...broker.pendingOf(session).keys()][0]!
   return { promise: promise as Promise<{ action: string; content?: unknown }>, ac, id }
 }
 
@@ -84,8 +79,8 @@ describe('ElicitationBroker', () => {
         mode: 'url',
         url: 'https://example.com/auth',
       })
-      expect(session.elicitationPending.size).toBe(1)
-      const pending = session.elicitationPending.get(id)!
+      expect(broker.pendingOf(session).size).toBe(1)
+      const pending = broker.pendingOf(session).get(id)!
       expect(pending.serverName).toBe('github')
       expect(pending.mode).toBe('url')
       expect(pending.url).toBe('https://example.com/auth')
@@ -104,7 +99,7 @@ describe('ElicitationBroker', () => {
         { serverName: 's', message: 'm', elicitationId: 'elicit-42' } as Parameters<typeof onElicitation>[0],
         { signal: ac.signal, requestId: 'req-1' },
       )
-      expect(session.elicitationPending.has('elicit-42')).toBe(true)
+      expect(broker.pendingOf(session).has('elicit-42')).toBe(true)
     })
 
     it('resolves via decideElicitation with the user decision', async () => {
@@ -112,7 +107,7 @@ describe('ElicitationBroker', () => {
       const { promise, id } = await parkElicitation(broker, session, { mode: 'form' })
       broker.decideElicitation(session, id, { action: 'accept', content: { token: 'abc' } })
       await expect(promise).resolves.toEqual({ action: 'accept', content: { token: 'abc' } })
-      expect(session.elicitationPending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('throws 404 when deciding an unknown id', () => {
@@ -126,7 +121,7 @@ describe('ElicitationBroker', () => {
       const { promise, ac, id } = await parkElicitation(broker, session)
       ac.abort()
       await expect(promise).resolves.toEqual({ action: 'cancel' })
-      expect(session.elicitationPending.has(id)).toBe(false)
+      expect(broker.pendingOf(session).has(id)).toBe(false)
     })
   })
 
@@ -137,12 +132,12 @@ describe('ElicitationBroker', () => {
         parkElicitation(broker, session),
         parkElicitation(broker, session),
       ])
-      expect(session.elicitationPending.size).toBe(2)
+      expect(broker.pendingOf(session).size).toBe(2)
       broker.cancelAll(session)
       for (const { promise } of parked) {
         await expect(promise).resolves.toEqual({ action: 'cancel' })
       }
-      expect(session.elicitationPending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
   })
 

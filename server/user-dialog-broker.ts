@@ -64,6 +64,21 @@ export class DialogBroker {
     private readonly generationOf?: (sessionId: string) => number | undefined,
   ) {}
 
+  /** Broker-owned pending dialog table, one per live Session. Weak-keyed by
+   *  the Session object so teardown/GC releases it and two Session objects
+   *  never share pending state. */
+  private readonly pendingBySession = new WeakMap<Session, Map<string, PendingUserDialog>>()
+
+  /** Pending dialogs for a session (lazily allocated). */
+  pendingOf(session: Session): Map<string, PendingUserDialog> {
+    let pending = this.pendingBySession.get(session)
+    if (!pending) {
+      pending = new Map()
+      this.pendingBySession.set(session, pending)
+    }
+    return pending
+  }
+
   /** Build the onUserDialog callback for a session.
    *
    *  `onDialogRequest` is the global-broadcast hook, mirroring
@@ -71,7 +86,7 @@ export class DialogBroker {
    *  default is a no-op — SessionManager passes its own only if it wants
    *  global notifications later.
    *
-   *  `onPendingChanged` fires after every mutation of `session.dialogPending`
+   *  `onPendingChanged` fires after every mutation of `this.pendingOf(session)`
    *  (enqueue, abort) so the manager can rebroadcast a fresh SessionInfo. */
   buildOnUserDialog(
     session: Session,
@@ -139,8 +154,8 @@ export class DialogBroker {
         (retractedMessageUuids ? ` retracted=${retractedMessageUuids.length}` : ''),
       )
       const abortHandler = () => {
-        if (!session.dialogPending.has(id)) return
-        session.dialogPending.delete(id)
+        if (!this.pendingOf(session).has(id)) return
+        this.pendingOf(session).delete(id)
         log.info(`[session ${session.id}] user dialog ${id} aborted (interrupt)`)
         resolve({ behavior: 'cancelled' })
         broadcastRes(session, id, { behavior: 'cancelled' }, retractedMessageUuids)
@@ -156,7 +171,7 @@ export class DialogBroker {
         signal: ctx.signal,
         abortHandler,
       }
-      session.dialogPending.set(id, pending)
+      this.pendingOf(session).set(id, pending)
       ctx.signal.addEventListener('abort', abortHandler, { once: true })
       broadcastReq(session, pending)
       notifyPendingChanged(session)
@@ -177,7 +192,7 @@ export class DialogBroker {
 
   /** List pending user dialogs (JSON-safe snapshots). */
   listPendingDialogs(session: Session): UserDialogRequestUi[] {
-    return Array.from(session.dialogPending.values()).map(toDialogSnapshot)
+    return Array.from(this.pendingOf(session).values()).map(toDialogSnapshot)
   }
 
   /** Resolve a pending user dialog with the user's decision. Result-value
@@ -185,12 +200,12 @@ export class DialogBroker {
    *  decision and hand it to the SDK awaiter. The resolved broadcast always
    *  carries the retracted uuid list so every tab evicts the refused leg. */
   decideDialog(session: Session, did: string, decision: UserDialogDecision): void {
-    const p = session.dialogPending.get(did)
+    const p = this.pendingOf(session).get(did)
     if (!p) {
       throw new HttpError(404, `no pending dialog ${did}`)
     }
     this.cleanupPending(p)
-    session.dialogPending.delete(did)
+    this.pendingOf(session).delete(did)
     log.info(
       `[session ${session.id}] user dialog ${did} decided behavior=${decision.behavior}` +
       (decision.behavior === 'completed' ? ` result=${String(decision.result)}` : ''),
@@ -208,7 +223,7 @@ export class DialogBroker {
    *  forever. Called wherever ElicitationBroker.cancelAll runs: unload,
    *  handleProcessExit, and the pump's finally block. */
   cancelAll(session: Session): void {
-    for (const [did, p] of session.dialogPending) {
+    for (const [did, p] of this.pendingOf(session)) {
       this.cleanupPending(p)
       try {
         p.resolve({ behavior: 'cancelled' })
@@ -222,7 +237,7 @@ export class DialogBroker {
         log.error(`[session ${session.id}] failed to cancel dialog ${did}:`, err)
       }
     }
-    session.dialogPending.clear()
+    this.pendingOf(session).clear()
   }
 
   // ─── Subscription ─────────────────────────────────────────────────
@@ -236,17 +251,17 @@ export class DialogBroker {
   } {
     const subId = randomUUID()
     const sub = createAsyncSubscription<DialogEvent>(() => {
-      session.dialogSubscribers.delete(subId)
+      session.channels.dialogSubscribers.delete(subId)
     })
     const dialogSub: DialogSubscriber = { id: subId, push: sub.push, end: sub.end }
-    session.dialogSubscribers.set(subId, dialogSub)
+    session.channels.dialogSubscribers.set(subId, dialogSub)
 
     return {
       iterable: sub.iterable,
-      snapshot: Array.from(session.dialogPending.values()).map(toDialogSnapshot),
+      snapshot: Array.from(this.pendingOf(session).values()).map(toDialogSnapshot),
       unsubscribe: () => {
         sub.end()
-        session.dialogSubscribers.delete(subId)
+        session.channels.dialogSubscribers.delete(subId)
       },
     }
   }
@@ -261,7 +276,7 @@ export class DialogBroker {
     precomputed?: UserDialogRequestUi,
   ): void {
     const snapshot = precomputed ?? toDialogSnapshot(p)
-    for (const sub of session.dialogSubscribers.values()) {
+    for (const sub of session.channels.dialogSubscribers.values()) {
       sub.push({ kind: 'request', payload: snapshot })
     }
   }
@@ -276,7 +291,7 @@ export class DialogBroker {
     retractedMessageUuids?: string[],
   ): void {
     const generation = this.generationOf?.(session.id)
-    for (const sub of session.dialogSubscribers.values()) {
+    for (const sub of session.channels.dialogSubscribers.values()) {
       sub.push({ kind: 'resolved', did, decision, retractedMessageUuids, generation })
     }
     this.onResolved?.(session, did, decision, retractedMessageUuids)

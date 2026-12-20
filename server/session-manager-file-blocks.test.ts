@@ -250,8 +250,10 @@ function liveSession(sm: SessionManager, id: string) {
   return (sm as unknown as {
     sessions: Map<string, {
       history: AnyAgentUserMessage[]
-      promptUuids?: Array<{ u: string; v?: string }>
-      pendingSnapshotAnchors?: string[]
+      dispatch: {
+        promptUuids?: Array<{ u: string; v?: string }>
+        pendingSnapshotAnchors?: string[]
+      }
     }>
   }).sessions.get(id)!
 }
@@ -397,8 +399,8 @@ describe('SessionManager attachment dispatch serialization', () => {
 
       await expect(smSendContent(fx)).rejects.toThrow('admission failed')
       const session = liveSession(fx.sm, fx.sessionId)
-      expect(session.promptUuids?.map((entry) => entry.u)).toEqual([first.uuid])
-      expect(session.pendingSnapshotAnchors ?? []).toHaveLength(0)
+      expect(session.dispatch.promptUuids?.map((entry) => entry.u)).toEqual([first.uuid])
+      expect(session.dispatch.pendingSnapshotAnchors ?? []).toHaveLength(0)
       // The turn-terminal result emitted to reach idle is a legitimate ring
       // entry; the guard is that the FAILED attachment send left no user bubble
       // (its uuid was rolled back), so compare the ring's user prompts only.

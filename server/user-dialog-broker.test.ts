@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { DialogBroker } from './user-dialog-broker.js'
-import type { Session } from './session-types.js'
+import { createSessionChannels, type Session } from './session-types.js'
 import { HttpError } from './errors.js'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────
@@ -19,7 +19,6 @@ function makeFakeSession(overrides: Partial<Session> = {}): Session {
     provider: 'test',
     createdAt: Date.now(),
     lastActivityAt: Date.now(),
-    pluginSubscribers: new Map(),
     handle: {
       provider: 'test',
       messages,
@@ -34,13 +33,7 @@ function makeFakeSession(overrides: Partial<Session> = {}): Session {
       destroy: vi.fn(),
       reloadSkills: vi.fn(async () => ({})),
     },
-    subscribers: new Map(),
-    permissionSubscribers: new Map(),
-    pending: new Map(),
-    elicitationSubscribers: new Map(),
-    elicitationPending: new Map(),
-    dialogSubscribers: new Map(),
-    dialogPending: new Map(),
+    channels: createSessionChannels(),
     history: [],
     subagentHistory: [],
     pumpTask: Promise.resolve(),
@@ -77,7 +70,7 @@ async function parkDialog(
   )
   // The promise parks synchronously (Promise executor runs immediately), so
   // the pending entry exists by the time this returns.
-  const id = [...session.dialogPending.keys()][0]!
+  const id = [...broker.pendingOf(session).keys()][0]!
   return { promise: promise as Promise<{ behavior: string; result?: unknown }>, ac, id }
 }
 
@@ -96,8 +89,8 @@ describe('DialogBroker', () => {
       const { promise, id } = await parkDialog(broker, session, {
         payload: { retractedMessageUuids: ['u1', 'u2'] },
       })
-      expect(session.dialogPending.size).toBe(1)
-      const pending = session.dialogPending.get(id)!
+      expect(broker.pendingOf(session).size).toBe(1)
+      const pending = broker.pendingOf(session).get(id)!
       expect(pending.dialogKind).toBe('refusal_fallback_prompt')
       expect(pending.payload.originalModel).toBe('model-a')
       expect(pending.payload.retractedMessageUuids).toEqual(['u1', 'u2'])
@@ -117,7 +110,7 @@ describe('DialogBroker', () => {
         { signal: ac.signal, requestId: 'req-1' },
       )
       expect(result).toEqual({ behavior: 'cancelled' })
-      expect(session.dialogPending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('resolves via decideDialog with the user decision', async () => {
@@ -125,7 +118,7 @@ describe('DialogBroker', () => {
       const { promise, id } = await parkDialog(broker, session)
       broker.decideDialog(session, id, { behavior: 'completed', result: 'retry_fallback' })
       await expect(promise).resolves.toEqual({ behavior: 'completed', result: 'retry_fallback' })
-      expect(session.dialogPending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
 
     it('throws 404 when deciding an unknown id', () => {
@@ -139,7 +132,7 @@ describe('DialogBroker', () => {
       const { promise, ac, id } = await parkDialog(broker, session)
       ac.abort()
       await expect(promise).resolves.toEqual({ behavior: 'cancelled' })
-      expect(session.dialogPending.has(id)).toBe(false)
+      expect(broker.pendingOf(session).has(id)).toBe(false)
     })
   })
 
@@ -150,12 +143,12 @@ describe('DialogBroker', () => {
         parkDialog(broker, session),
         parkDialog(broker, session),
       ])
-      expect(session.dialogPending.size).toBe(2)
+      expect(broker.pendingOf(session).size).toBe(2)
       broker.cancelAll(session)
       for (const { promise } of parked) {
         await expect(promise).resolves.toEqual({ behavior: 'cancelled' })
       }
-      expect(session.dialogPending.size).toBe(0)
+      expect(broker.pendingOf(session).size).toBe(0)
     })
   })
 

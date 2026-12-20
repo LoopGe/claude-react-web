@@ -63,7 +63,7 @@ import { AnthropicModelDiscovery } from './model-discovery.js'
 import { NativeModelContextResolver, type NativeModelContext, type NativeModelRoute } from './model-context.js'
 import { HttpError } from '../../errors.js'
 import { PermissionBroker, QUESTION_RESULT } from '../../permission-broker.js'
-import type { Session } from '../../session-types.js'
+import { createSessionChannels, type Session } from '../../session-types.js'
 import type { NativeTaskManager } from './task-manager.js'
 import type { ToolDef, ToolOutcome } from './tools/types.js'
 import { UploadStore } from '../../upload-store.js'
@@ -12345,8 +12345,7 @@ describe('native session sandbox seam', () => {
       id,
       cwd,
       permissionMode,
-      pending: new Map(),
-      permissionSubscribers: new Map(),
+      channels: createSessionChannels(),
     } as unknown as Session
   }
 
@@ -12878,7 +12877,7 @@ describe('native session sandbox seam', () => {
     try {
       session.enqueueUserMessage(userMsg('run') as never)
       await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
-      expect(brokerSession.pending.size).toBe(0)
+      expect(broker.pendingOf(brokerSession).size).toBe(0)
       expect(executionCalls).toBe(1)
       expect(confineCalls).toBe(1)
       expect(JSON.stringify(frames)).toContain('confined-through-broker')
@@ -12923,7 +12922,7 @@ describe('native session sandbox seam', () => {
     try {
       session.enqueueUserMessage(userMsg('run') as never)
       await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 10000 })
-      expect(brokerSession.pending.size).toBe(0)
+      expect(broker.pendingOf(brokerSession).size).toBe(0)
       expect(executionCalls).toBe(0)
       expect(JSON.stringify(frames)).toContain('SANDBOX_UNAVAILABLE')
     } finally {
@@ -12981,12 +12980,12 @@ describe('native session sandbox seam', () => {
     void (async () => { for await (const frame of session.messages) frames.push(frame as Frame) })()
     try {
       session.enqueueUserMessage(userMsg('run nested') as never)
-      await vi.waitFor(() => expect(brokerSession.pending.size).toBe(1), { timeout: 15000 })
+      await vi.waitFor(() => expect(broker.pendingOf(brokerSession).size).toBe(1), { timeout: 15000 })
       const snapshot = broker.listPending(brokerSession)[0]
       expect(snapshot).toMatchObject({ kind: 'permission' })
       expect(snapshot).not.toHaveProperty('sandboxEscalation')
       expect(brokerResults).toHaveLength(0)
-      const pending = Array.from(brokerSession.pending.values())[0]
+      const pending = Array.from(broker.pendingOf(brokerSession).values())[0]
       broker.decide(brokerSession, pending.id, { behavior: 'allow' })
 
       await vi.waitFor(() => expect(frames.filter((frame) => frame.type === 'result')).toHaveLength(1), { timeout: 20000 })

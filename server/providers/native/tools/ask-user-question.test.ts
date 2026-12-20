@@ -1,7 +1,7 @@
 // server/providers/native/tools/ask-user-question.test.ts
 import { describe, expect, it } from 'vitest'
 import { PermissionBroker } from '../../../permission-broker.js'
-import type { Session } from '../../../session-types.js'
+import { createSessionChannels, type Session } from '../../../session-types.js'
 import { ASK_USER_QUESTION_GUIDANCE, askUserQuestionTool } from './ask-user-question.js'
 import type { ToolContext } from './types.js'
 
@@ -93,8 +93,7 @@ describe('askUserQuestionTool', () => {
     const session = {
       id: 'native-ask',
       permissionMode: 'default',
-      pending: new Map(),
-      permissionSubscribers: new Map(),
+      channels: createSessionChannels(),
     } as unknown as Session
     const canUseTool = broker.buildCanUseTool(session, () => {})
     const ac = new AbortController()
@@ -122,8 +121,8 @@ describe('askUserQuestionTool', () => {
       suggestions: [],
     })
 
-    expect(session.pending.size).toBe(1)
-    const pending = Array.from(session.pending.values())[0]
+    expect(broker.pendingOf(session).size).toBe(1)
+    const pending = Array.from(broker.pendingOf(session).values())[0]
     expect(pending.kind).toBe('question')
     if (pending.kind === 'question') {
       expect(pending.questions).toEqual([

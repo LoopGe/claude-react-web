@@ -53,11 +53,11 @@ export function taskSnapshotRevision(snapshot: TaskRecordUi[]): number | undefin
 /** Single fan-out boundary for task rosters. Canonical records stay in the
  *  session map; subscribers only ever receive the bounded projection. */
 export function broadcastTasksSnapshot(session: Session): void {
-  if (session.taskSubscribers.size === 0) return
-  const snapshot = projectTasksSnapshot(Array.from(session.tasks.values()))
-  session.tasksRevision = (session.tasksRevision ?? 0) + 1
-  taskSnapshotRevisions.set(snapshot, session.tasksRevision)
-  for (const sub of session.taskSubscribers) {
+  if (session.channels.taskSubscribers.size === 0) return
+  const snapshot = projectTasksSnapshot(Array.from(session.taskState.tasks.values()))
+  session.taskState.revision = (session.taskState.revision ?? 0) + 1
+  taskSnapshotRevisions.set(snapshot, session.taskState.revision)
+  for (const sub of session.channels.taskSubscribers) {
     try { sub.push(snapshot) } catch { /* subscriber dead — skip */ }
   }
 }
@@ -110,7 +110,7 @@ export class SessionEventBroadcaster {
   subscribeContextUsage(id: string): { iterable: AsyncIterable<unknown>; snapshot?: import('./session-pump.js').LiteContextUsage | undefined; unsubscribe: () => void } | null {
     const s = this.sessions.get(id)
     if (!s) return null
-    const sub = this.subscribePushableSet(s, s.contextUsageSubscribers, 'ctx', 50)
+    const sub = this.subscribePushableSet(s, s.channels.contextUsageSubscribers, 'ctx', 50)
     return { iterable: sub.iterable, snapshot: s.lastContextUsage, unsubscribe: sub.unsubscribe }
   }
 
@@ -120,7 +120,7 @@ export class SessionEventBroadcaster {
   subscribeSessionStats(id: string): { iterable: AsyncIterable<SessionStats>; snapshot?: SessionStats | undefined; unsubscribe: () => void } | null {
     const s = this.sessions.get(id)
     if (!s) return null
-    const sub = this.subscribePushableSet(s, s.sessionStatsSubscribers, 'stats', 20)
+    const sub = this.subscribePushableSet(s, s.channels.sessionStatsSubscribers, 'stats', 20)
     return { iterable: sub.iterable, snapshot: s.lastSessionStats, unsubscribe: sub.unsubscribe }
   }
 
@@ -137,7 +137,7 @@ export class SessionEventBroadcaster {
   } | null {
     const s = this.sessions.get(id)
     if (!s) return null
-    const sub = this.subscribePushableSet(s, s.promptSuggestionSubscribers, 'psug', 10)
+    const sub = this.subscribePushableSet(s, s.channels.promptSuggestionSubscribers, 'psug', 10)
     return {
       iterable: sub.iterable,
       snapshot: s.lastPromptSuggestion,
@@ -154,13 +154,13 @@ export class SessionEventBroadcaster {
   subscribeTasks(id: string): { iterable: AsyncIterable<unknown>; snapshot: import('../shared/tasks.js').TaskRecordUi[]; revision: number; currentRevision: () => number; unsubscribe: () => void } | null {
     const s = this.sessions.get(id)
     if (!s) return null
-    const sub = this.subscribePushableSet(s, s.taskSubscribers, 'tasks', 1)
-    const snapshot = projectTasksSnapshot(Array.from(s.tasks.values()))
-    const revision = s.tasksRevision ?? 0
+    const sub = this.subscribePushableSet(s, s.channels.taskSubscribers, 'tasks', 1)
+    const snapshot = projectTasksSnapshot(Array.from(s.taskState.tasks.values()))
+    const revision = s.taskState.revision ?? 0
     taskSnapshotRevisions.set(snapshot, revision)
     return {
       iterable: sub.iterable, snapshot, revision,
-      currentRevision: () => s.tasksRevision ?? 0, unsubscribe: sub.unsubscribe,
+      currentRevision: () => s.taskState.revision ?? 0, unsubscribe: sub.unsubscribe,
     }
   }
 
@@ -176,7 +176,7 @@ export class SessionEventBroadcaster {
     if (!s) return null
     const cached = this.gitSnapshots.get(gitGroupKey(s))
     this.pruneGitSnapshots()
-    return this.subscribePushableSet<WsGitSnapshot>(s, s.gitStatusSubscribers as Set<Pushable<WsGitSnapshot>>, 'git', 5, () =>
+    return this.subscribePushableSet<WsGitSnapshot>(s, s.channels.gitStatusSubscribers as Set<Pushable<WsGitSnapshot>>, 'git', 5, () =>
       cached ? [cached] : [],
     )
   }
@@ -203,13 +203,13 @@ export class SessionEventBroadcaster {
   } | null {
     const s = this.sessions.get(id)
     if (!s) return null
-    return this.subscribePushableSet(s, s.messageStatusSubscribers, 'msgstat', 50, () => {
+    return this.subscribePushableSet(s, s.channels.messageStatusSubscribers, 'msgstat', 50, () => {
       // Queued-not-published prompts first (a reconnecting tab recovers its
       // pending bubbles), then the withdrawal window. Both have no replay
       // mirror — the queued prompt is unpublished, the withdrawn ones are gone.
       const queued = this.queuedFramesOf?.(id) ?? []
-      const withdrawn = s.withdrawnUuids.length > 0
-        ? [{ kind: 'messages-withdrawn' as const, sessionId: id, uuids: [...s.withdrawnUuids], generation: this.transcriptGenerationOf?.(id) ?? 0 }]
+      const withdrawn = s.dispatch.withdrawnUuids.length > 0
+        ? [{ kind: 'messages-withdrawn' as const, sessionId: id, uuids: [...s.dispatch.withdrawnUuids], generation: this.transcriptGenerationOf?.(id) ?? 0 }]
         : []
       return [...queued, ...withdrawn]
     })
@@ -226,7 +226,7 @@ export class SessionEventBroadcaster {
   } | null {
     const s = this.sessions.get(id)
     if (!s) return null
-    const sub = this.subscribePushableSet(s, s.recapSubscribers, 'recap', 20)
+    const sub = this.subscribePushableSet(s, s.channels.recapSubscribers, 'recap', 20)
     return {
       iterable: sub.iterable,
       snapshot: s.recap,
@@ -237,7 +237,7 @@ export class SessionEventBroadcaster {
   subscribeCommandChanges(id: string): { iterable: AsyncIterable<unknown>; unsubscribe: () => void } | null {
     const s = this.sessions.get(id)
     if (!s) return null
-    return this.subscribePushableSet(s, s.commandSubscribers, 'cmds', 20)
+    return this.subscribePushableSet(s, s.channels.commandSubscribers, 'cmds', 20)
   }
 
   subscribeHookRuns(id: string): {
@@ -247,7 +247,7 @@ export class SessionEventBroadcaster {
   } | null {
     const s = this.sessions.get(id)
     if (!s) return null
-    const sub = this.subscribePushableSet<HookRuntimeEvent>(s, s.hookRunSubscribers, 'hooks', 100)
+    const sub = this.subscribePushableSet<HookRuntimeEvent>(s, s.channels.hookRunSubscribers, 'hooks', 100)
     return { iterable: sub.iterable, snapshot: s.hookRuns.slice(), unsubscribe: sub.unsubscribe }
   }
 
@@ -258,16 +258,16 @@ export class SessionEventBroadcaster {
     if (idx >= 0) s.hookRuns[idx] = event.run
     else s.hookRuns.push(event.run)
     while (s.hookRuns.length > 100) s.hookRuns.shift()
-    for (const sub of s.hookRunSubscribers) {
+    for (const sub of s.channels.hookRunSubscribers) {
       try { sub.push(event) } catch { /* subscriber dead - skip */ }
     }
   }
 
   broadcastCommandsChanged(id: string, commands: unknown[]): void {
     const s = this.sessions.get(id)
-    if (!s || s.commandSubscribers.size === 0) return
+    if (!s || s.channels.commandSubscribers.size === 0) return
     const payload = { commands }
-    for (const sub of s.commandSubscribers) {
+    for (const sub of s.channels.commandSubscribers) {
       try { sub.push(payload) } catch { /* subscriber dead - skip */ }
     }
   }
@@ -280,7 +280,7 @@ export class SessionEventBroadcaster {
   subscribeSessionCleared(id: string): { iterable: AsyncIterable<unknown>; unsubscribe: () => void } | null {
     const s = this.sessions.get(id)
     if (!s) return null
-    return this.subscribePushableSet(s, s.sessionClearedSubscribers, 'cleared', 10)
+    return this.subscribePushableSet(s, s.channels.sessionClearedSubscribers, 'cleared', 10)
   }
 
   /** Broadcast a `session-cleared` signal to every subscriber of the given
@@ -297,9 +297,9 @@ export class SessionEventBroadcaster {
     this.tasklistSnapshots.delete(id)
     const s = this.sessions.get(id)
     if (!s) return
-    if (s.sessionClearedSubscribers.size === 0) return
+    if (s.channels.sessionClearedSubscribers.size === 0) return
     const frame = { kind: 'session-cleared' as const, sessionId: id, clearedGeneration }
-    for (const sub of s.sessionClearedSubscribers) {
+    for (const sub of s.channels.sessionClearedSubscribers) {
       try { sub.push(frame) } catch { /* subscriber dead — skip */ }
     }
   }
@@ -408,7 +408,7 @@ export class SessionEventBroadcaster {
     this.pruneGitSnapshots()
     for (const other of this.sessions.values()) {
       if (gitGroupKey(other) !== key) continue
-      for (const sub of other.gitStatusSubscribers) {
+      for (const sub of other.channels.gitStatusSubscribers) {
         try { sub.push(frame) } catch { /* subscriber dead - skip */ }
       }
     }
@@ -463,7 +463,7 @@ export class SessionEventBroadcaster {
     const cached = this.tasklistSnapshots.get(id)
     this.pruneTasklistSnapshots()
     return this.subscribePushableSet<WsTasklistSnapshot>(
-      s, s.tasklistSubscribers as Set<Pushable<WsTasklistSnapshot>>, 'tasklist', 5,
+      s, s.channels.tasklistSubscribers as Set<Pushable<WsTasklistSnapshot>>, 'tasklist', 5,
       () => (cached ? [cached] : []),
     )
   }
@@ -503,7 +503,7 @@ export class SessionEventBroadcaster {
     }
     this.pruneTasklistSnapshots()
     if (!s) return
-    for (const sub of s.tasklistSubscribers) {
+    for (const sub of s.channels.tasklistSubscribers) {
       try { sub.push(frame) } catch { /* subscriber dead — skip */ }
     }
   }

@@ -1278,7 +1278,7 @@ describe('SessionManager', () => {
   // -------------------------------------------------------------------------
   // Background-task control (SDK gap #1): backgroundTasks()/stopTask() are
   // delegated through the provider handle (capability-gated), and the
-  // subagent watcher seeds/folds `session.tasks` so TasksPanel sees
+  // subagent watcher seeds/folds `session.taskState.tasks` so TasksPanel sees
   // watcher-tracked subagents the CLI never emits task_* frames for.
   // -------------------------------------------------------------------------
 
@@ -1634,8 +1634,8 @@ describe('SessionManager', () => {
       await tick()
       await tick()
       const liveTasks = (sm as unknown as {
-        sessions: Map<string, { tasks: Map<string, { status: string }> }>
-      }).sessions.get(info.id)!.tasks
+        sessions: Map<string, { taskState: { tasks: Map<string, { status: string }> } }>
+      }).sessions.get(info.id)!.taskState.tasks
       await waitFor(() => liveTasks.get('agent-seed')?.status === 'completed')
 
       const snapshot = sm.subscribeTasks(info.id)!.snapshot
@@ -1782,14 +1782,14 @@ describe('SessionManager', () => {
     // (endAllSubscribers): onEnd runs once, the map clears, and a dormant
     // session id returns null.
     const session = (sm as unknown as {
-      sessions: Map<string, { pluginSubscribers: Map<string, unknown> }>
+      sessions: Map<string, { channels: { pluginSubscribers: Map<string, unknown> } }>
     }).sessions.get(info.id)!
     const late: unknown[] = []
     const lateEnded = vi.fn()
     sm.subscribePluginFrames(info.id, (frame) => late.push(frame), lateEnded)
-    expect(session.pluginSubscribers.size).toBe(1)
+    expect(session.channels.pluginSubscribers.size).toBe(1)
     await sm.unload(info.id)
-    expect(session.pluginSubscribers.size).toBe(0)
+    expect(session.channels.pluginSubscribers.size).toBe(0)
     expect(lateEnded).toHaveBeenCalledTimes(1)
     expect(late).toHaveLength(0)
     expect(sm.subscribePluginFrames(info.id, () => {})).toBeNull()
@@ -1901,14 +1901,18 @@ describe('SessionManager', () => {
   })
 
   describe('user dialogs (onUserDialog / supportedDialogKinds)', () => {
-    const sessionOf = (manager: SessionManager, id: string) => {
+    const sessionOf = (manager: SessionManager, id: string): Session => {
       const internals = manager as unknown as {
-        sessions: Map<string, { dialogPending: Map<string, unknown> }>
+        sessions: Map<string, Session>
       }
       const s = internals.sessions.get(id)
       if (!s) throw new Error(`session ${id} not live`)
       return s
     }
+    const pendingDialogs = (s: Session) =>
+      (sm as unknown as {
+        dialogBroker: { pendingOf(session: Session): Map<string, unknown> }
+      }).dialogBroker.pendingOf(s)
 
     it('spawns with the atomic onUserDialog + supportedDialogKinds pair', async () => {
       await sm.create({})
@@ -1941,11 +1945,11 @@ describe('SessionManager', () => {
         { signal: new AbortController().signal },
       )
       const s = sessionOf(sm, info.id)
-      expect(s.dialogPending.size).toBe(1)
-      const id = [...s.dialogPending.keys()][0]!
+      expect(pendingDialogs(s).size).toBe(1)
+      const id = [...pendingDialogs(s).keys()][0]!
       sm.decideDialog(info.id, id, { behavior: 'completed', result: 'retry_fallback' })
       await expect(promise).resolves.toEqual({ behavior: 'completed', result: 'retry_fallback' })
-      expect(s.dialogPending.size).toBe(0)
+      expect(pendingDialogs(s).size).toBe(0)
     })
 
     it('auto-cancels unknown dialog kinds without parking', async () => {
@@ -1961,7 +1965,7 @@ describe('SessionManager', () => {
         { signal: new AbortController().signal },
       )
       expect(result).toEqual({ behavior: 'cancelled' })
-      expect(sessionOf(sm, info.id).dialogPending.size).toBe(0)
+      expect(pendingDialogs(sessionOf(sm, info.id)).size).toBe(0)
     })
   })
 
@@ -10522,13 +10526,13 @@ describe('SessionManager', () => {
         message: { role: 'user', content: '<local-command-stdout>Compacted </local-command-stdout>' },
       })
       await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-      const s = (sm as unknown as { sessions: Map<string, { turnActive?: boolean; pendingTurns: number; workingSince?: number; steeredInFlight: Map<string, unknown>; history: Array<{ uuid?: string; consumedAt?: number; isCompactSummary?: boolean }> }> }).sessions.get(info.id)!
+      const s = (sm as unknown as { sessions: Map<string, { turnActive?: boolean; pendingTurns: number; workingSince?: number; dispatch: { steeredInFlight: Map<string, unknown> }; history: Array<{ uuid?: string; consumedAt?: number; isCompactSummary?: boolean }> }> }).sessions.get(info.id)!
       expect(s.turnActive).toBe(false)
       expect(s.pendingTurns).toBe(0)
 
       const sent = await sm.send(info.id, '继续') as { uuid: string }
       // Delivered through the SDK input queue, not the supplement queue.
-      expect(s.steeredInFlight.size).toBe(0)
+      expect(s.dispatch.steeredInFlight.size).toBe(0)
       await waitFor(() => h.consumed.some((m) => (m as { uuid?: string }).uuid === sent.uuid))
       const ringEntry = s.history.find((m) => m.uuid === sent.uuid)
       expect(ringEntry?.consumedAt).toEqual(expect.any(Number))
@@ -11926,7 +11930,7 @@ describe('SessionManager', () => {
     const stubExecutor = () =>
       vi.spyOn(sm, 'quiesceAndRebuild').mockResolvedValue({ generation: 1, headSeq: 0, degraded: false })
     const seedBackgroundSubagent = (s: Session, taskId = 't1') => {
-      s.tasks.set(taskId, {
+      s.taskState.tasks.set(taskId, {
         taskId, description: 'bg', status: 'running', taskType: 'subagent',
         isBackgrounded: true, updatedAt: Date.now(),
       } as TaskRecordUi)
@@ -11956,16 +11960,18 @@ describe('SessionManager', () => {
         const info = await sm.create({ cwd: TEST_CWD })
         const s = live(info.id)
         // backgroundSubagentCount ignores non-subagent records; quiesceEligible must not.
-        s.tasks.set('sh1', { taskId: 'sh1', description: 'bg shell', status: 'running', taskType: 'shell', isBackgrounded: true, updatedAt: Date.now() } as TaskRecordUi)
+        s.taskState.tasks.set('sh1', { taskId: 'sh1', description: 'bg shell', status: 'running', taskType: 'shell', isBackgrounded: true, updatedAt: Date.now() } as TaskRecordUi)
         expect(sm.quiesceEligible(s)).toBe(false)
-        s.tasks.delete('sh1')
-        s.tasks.set('wf1', { taskId: 'wf1', description: 'bg workflow', status: 'running', taskType: 'workflow', isBackgrounded: true, updatedAt: Date.now() } as TaskRecordUi)
+        s.taskState.tasks.delete('sh1')
+        s.taskState.tasks.set('wf1', { taskId: 'wf1', description: 'bg workflow', status: 'running', taskType: 'workflow', isBackgrounded: true, updatedAt: Date.now() } as TaskRecordUi)
         expect(sm.quiesceEligible(s)).toBe(false)
       })
       it('a broker-blocked session (pending permission ONLY) IS eligible — unlike phaseOf', async () => {
         const info = await sm.create({ cwd: TEST_CWD })
         const s = live(info.id)
-        s.pending.set('p1', { resolve: () => {} } as never)
+        ;(sm as unknown as {
+          permBroker: { pendingOf(session: Session): Map<string, unknown> }
+        }).permBroker.pendingOf(s).set('p1', { resolve: () => {} } as never)
         // phaseOf maps broker-blocked to 'working'; quiesceEligible must NOT.
         expect(sm.phaseOf(s)).toBe('working')
         expect(sm.quiesceEligible(s)).toBe(true)
@@ -12125,7 +12131,7 @@ describe('SessionManager', () => {
       const info = await sm.create({ cwd: TEST_CWD })
       const exec = stubExecutor()
       await arm(info.id)
-      live(info.id).tasks.set('sh1', { taskId: 'sh1', description: 'bg shell', status: 'running', taskType: 'shell', isBackgrounded: true, updatedAt: Date.now() } as TaskRecordUi)
+      live(info.id).taskState.tasks.set('sh1', { taskId: 'sh1', description: 'bg shell', status: 'running', taskType: 'shell', isBackgrounded: true, updatedAt: Date.now() } as TaskRecordUi)
       sm.schedulePendingRebuilds(info.id)
       await tick()
       expect(exec).not.toHaveBeenCalled()
@@ -12264,7 +12270,7 @@ describe('SessionManager', () => {
       // + dispatch ledger ordinal). shouldQuery:false so it never starts a turn.
       await (sm as unknown as { seedCompactSummary(id: string, summary: string, handoff: boolean): Promise<void> })
         .seedCompactSummary(info.id, 'handoff summary', false)
-      const seedUuid = [...s.dispatchLedger!.entries()].find(([, e]) => e.kind === 'control')![0]
+      const seedUuid = [...s.dispatch.dispatchLedger!.entries()].find(([, e]) => e.kind === 'control')![0]
       // Dependent user turn mid-turn → queued-not-published (writer queue).
       const queued = (await sm.send(info.id, 'dependent user') as { uuid: string }).uuid
       // Supplement mid-turn → steering (monkeypatch the ClaudeSessionHandle's
@@ -12274,7 +12280,7 @@ describe('SessionManager', () => {
       const supp = (await sm.send(info.id, 'pivot supplement') as { uuid: string }).uuid
       expect(await sm.steerQueuedMessage(info.id, supp)).toBe(true)
       handle.drainSupplements = () => [{ uuid: supp }]
-      expect(s.steeredInFlight.has(supp)).toBe(true)
+      expect(s.dispatch.steeredInFlight.has(supp)).toBe(true)
       // The queued prompt has NO public seq yet (queued-not-published guarantee):
       // seq space is first(0),A1(1),boundary(2),seed(3),supp(4) → headSeq 5.
       expect(await waitFor(() => sm.transcriptHead(info.id)?.headSeq === 5)).toBe(true)
@@ -12617,7 +12623,7 @@ describe('SessionManager', () => {
       // All three homes restored; session still live (quiesce aborted).
       expect(internals().writerFor(info.id).queuedCount).toBe(1)
       expect(s.handle.queueDepth).toBeGreaterThanOrEqual(depthBefore)
-      expect(s.steeredInFlight.has(supp)).toBe(true)
+      expect(s.dispatch.steeredInFlight.has(supp)).toBe(true)
       expect(sm.get(info.id).running).toBe(true)
       void queued
     })
@@ -12674,14 +12680,14 @@ describe('SessionManager', () => {
       const info = await sm.create({ cwd: TEST_CWD })
       const s = live(info.id)
       await sm.send(info.id, 'first') // idle → consumed synchronously → dropped
-      expect(s.dispatchLedger!.size).toBe(0)
+      expect(s.dispatch.dispatchLedger!.size).toBe(0)
       emitAssistant('A1', 'reply')
       const q = (await sm.send(info.id, 'queued') as { uuid: string }).uuid // mid-turn → unconsumed
-      expect(s.dispatchLedger!.size).toBe(1)
-      expect(s.dispatchLedger!.has(q)).toBe(true)
+      expect(s.dispatch.dispatchLedger!.size).toBe(1)
+      expect(s.dispatch.dispatchLedger!.has(q)).toBe(true)
       await sm.interrupt(info.id, { cancelQueued: true }) // withdrawn → dropped
-      expect(s.dispatchLedger!.has(q)).toBe(false)
-      expect(s.dispatchLedger!.size).toBe(0)
+      expect(s.dispatch.dispatchLedger!.has(q)).toBe(false)
+      expect(s.dispatch.dispatchLedger!.size).toBe(0)
     })
 
     it('RF5 (final review #3): a second drain keeps a replayed entry’s ORIGINAL ordinal + PUBLIC payload; a new send sorts AFTER it', async () => {
@@ -12707,14 +12713,14 @@ describe('SessionManager', () => {
       // c1 was consumed by the spawn waiter; u1 sits unconsumed in the host queue.
       const s = live(info.id)
       expect(s.handle.queueDepth).toBeGreaterThan(0)
-      const entry = s.dispatchLedger!.get('u1')
+      const entry = s.dispatch.dispatchLedger!.get('u1')
       expect(entry).toMatchObject({ kind: 'user', dispatchOrdinal: 5 })
       // The attachment file block survives as a file block (public form), not
       // the resolved provider form — a re-materialization renders the chip.
       expect(entry!.payload).toEqual(publicPayload)
       // Counter reseed: a fresh send allocates ABOVE the replayed max (5).
       const fresh = (await sm.send(info.id, 'fresh') as { uuid: string }).uuid
-      const freshEntry = s.dispatchLedger!.get(fresh)
+      const freshEntry = s.dispatch.dispatchLedger!.get(fresh)
       expect(freshEntry!.dispatchOrdinal).toBeGreaterThan(5)
       // SECOND drain while u1 is still unconsumed: the replayed entry keeps its
       // original ordinal and the new send sorts AFTER it (no RF5 inversion).
@@ -12735,9 +12741,9 @@ describe('SessionManager', () => {
       const s = live(info.id)
       // cA consumed by the spawn waiter → its ledger entry dropped on consume;
       // cB still unconsumed in the host queue → re-registered for a second drain.
-      expect(s.dispatchLedger!.has('cA')).toBe(false)
-      expect(s.dispatchLedger!.get('cB')).toMatchObject({ kind: 'control', dispatchOrdinal: 2 })
-      expect(s.dispatchLedger!.get('cB')!.payload).toEqual(controlPayload('cB'))
+      expect(s.dispatch.dispatchLedger!.has('cA')).toBe(false)
+      expect(s.dispatch.dispatchLedger!.get('cB')).toMatchObject({ kind: 'control', dispatchOrdinal: 2 })
+      expect(s.dispatch.dispatchLedger!.get('cB')!.payload).toEqual(controlPayload('cB'))
     })
 
     it('#10 edge: control-only drain replays via sendControlMessage', async () => {
@@ -12844,7 +12850,7 @@ describe('SessionManager', () => {
     const waitingFrames = (frames: Array<{ kind?: string; blockers?: string[]; pendingOperationCount?: number }>) =>
       frames.filter((f) => f.kind === 'rebuild-waiting')
     const seedBackground = (s: Session, taskId = 't1', taskType: 'subagent' | 'shell' = 'subagent') => {
-      s.tasks.set(taskId, { taskId, description: 'bg', status: 'running', taskType, isBackgrounded: true, updatedAt: Date.now() } as TaskRecordUi)
+      s.taskState.tasks.set(taskId, { taskId, description: 'bg', status: 'running', taskType, isBackgrounded: true, updatedAt: Date.now() } as TaskRecordUi)
     }
 
     it('a pending rebuild blocked by a running background task emits rebuild-waiting {blockers:[background-task], pendingOperationCount}', async () => {
@@ -13490,14 +13496,18 @@ describe('SessionManager', () => {
       return frames
     }
 
-    const sessionOf = (id: string) => {
+    const sessionOf = (id: string): Session => {
       const internals = sm as unknown as {
-        sessions: Map<string, { dialogPending: Map<string, unknown> }>
+        sessions: Map<string, Session>
       }
       const s = internals.sessions.get(id)
       if (!s) throw new Error('session not live')
       return s
     }
+    const pendingDialogs = (s: Session) =>
+      (sm as unknown as {
+        dialogBroker: { pendingOf(session: Session): Map<string, unknown> }
+      }).dialogBroker.pendingOf(s)
 
     it('broadcasts messages-evicted (seqs + generation) when the pump sees a refusal retraction', async () => {
       const { info, userUuid } = await seedTurn()
@@ -13538,7 +13548,7 @@ describe('SessionManager', () => {
       )
       const frames = collectMsgStatus(info.id)
       const s = sessionOf(info.id)
-      const did = [...s.dialogPending.keys()][0]!
+      const did = [...pendingDialogs(s).keys()][0]!
       sm.decideDialog(info.id, did, { behavior: 'completed', result: 'retry_fallback' })
       await promise
 
@@ -14022,11 +14032,11 @@ describe('SessionManager', () => {
   describe('TaskResultStore wiring', () => {
     it('pages live terminal results without falling back to stale sidecar records', async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-      const session = (sm as unknown as { sessions: Map<string, { tasks: Map<string, TaskRecordUi> }> }).sessions.get(info.id)!
-      session.tasks.set('t1', {
+      const session = (sm as unknown as { sessions: Map<string, { taskState: { tasks: Map<string, TaskRecordUi> } }> }).sessions.get(info.id)!
+      session.taskState.tasks.set('t1', {
         taskId: 't1', description: 'done', status: 'completed', result: 'ab😀cd', runId: 'run-a', updatedAt: 10,
       })
-      session.tasks.set('running', {
+      session.taskState.tasks.set('running', {
         taskId: 'running', description: 'running', status: 'running', result: 'stale-live', updatedAt: 11,
       })
       const { TaskResultStore } = await import('./task-result-store.js')
@@ -14050,11 +14060,11 @@ describe('SessionManager', () => {
     it('falls back to the sidecar when a session unloads during hydration', async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
       const sessions = (sm as unknown as {
-        sessions: Map<string, { tasks: Map<string, TaskRecordUi>; tasksHydration?: Promise<void> }>
+        sessions: Map<string, { taskState: { tasks: Map<string, TaskRecordUi>; hydration?: Promise<void> } }>
       }).sessions
       const session = sessions.get(info.id)!
       let finishHydration!: () => void
-      session.tasksHydration = new Promise<void>((resolve) => { finishHydration = resolve })
+      session.taskState.hydration = new Promise<void>((resolve) => { finishHydration = resolve })
       const { TaskResultStore } = await import('./task-result-store.js')
       await new TaskResultStore(dir).save(info.id, [{
         taskId: 't1', description: 'done', status: 'completed', result: 'DURABLE', updatedAt: 10,
@@ -14078,7 +14088,7 @@ describe('SessionManager', () => {
       expect(resume).not.toHaveBeenCalled()
     })
 
-    it('hydrates session.tasks from the sidecar across a manager restart', async () => {
+    it('hydrates session.taskState.tasks from the sidecar across a manager restart', async () => {
       // 1. Seed the sidecar under a KNOWN session id. `create()` always mints
       //    a fresh UUID and does NOT accept `resume:` (session-manager.ts
       //    documents: "For resume, use resume() instead"), so we seed the
@@ -14094,11 +14104,11 @@ describe('SessionManager', () => {
       //    then call the private hydrate with the KNOWN id + its live session
       //    object, and assert the record lands.
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-      const s1 = (sm as unknown as { sessions: Map<string, { tasks: Map<string, { result?: string; description?: string }> }> }).sessions.get(info.id)!
+      const s1 = (sm as unknown as { sessions: Map<string, { taskState: { tasks: Map<string, { result?: string; description?: string }> } }> }).sessions.get(info.id)!
       ;(sm as unknown as { sessions: Map<string, unknown> }).sessions.set('sess-known', s1)
       ;(sm as unknown as { hydrateTasks: (id: string, s: unknown) => void }).hydrateTasks('sess-known', s1)
       await vi.waitFor(() => {
-        expect(s1.tasks.get('t1')?.result).toBe('FROM-DISK')
+        expect(s1.taskState.tasks.get('t1')?.result).toBe('FROM-DISK')
         // vi.waitFor's 1s default is tight under parallel-suite load (disk
         // reads + manager restarts can exceed it); budget follows the file's
         // 30s heavy-suite precedent.
@@ -14112,8 +14122,8 @@ describe('SessionManager', () => {
           '<task-notification><task-id>t2</task-id><tool-use-id>tu2</tool-use-id>' +
           '<status>completed</status><result>LIVE-ONE</result></task-notification>' }] },
       } as never)
-      expect(s1.tasks.get('t2')?.result).toBe('LIVE-ONE')
-      expect(s1.tasks.get('t1')?.result).toBe('FROM-DISK')
+      expect(s1.taskState.tasks.get('t2')?.result).toBe('LIVE-ONE')
+      expect(s1.taskState.tasks.get('t1')?.result).toBe('FROM-DISK')
 
       // 4. Review Focus #3 — hydrate must NOT clobber a record that already
       //    exists (a live frame that landed first wins).
@@ -14123,8 +14133,8 @@ describe('SessionManager', () => {
       ])
       ;(sm as unknown as { hydrateTasks: (id: string, s: unknown) => void }).hydrateTasks('sess-known', s1)
       await new Promise((r) => setTimeout(r, 20))
-      expect(s1.tasks.get('t2')?.result).toBe('LIVE-ONE') // unchanged — hydrate only fills holes
-      expect(s1.tasks.get('t2')?.description).not.toBe('STALE')
+      expect(s1.taskState.tasks.get('t2')?.result).toBe('LIVE-ONE') // unchanged — hydrate only fills holes
+      expect(s1.taskState.tasks.get('t2')?.description).not.toBe('STALE')
     })
 
     const respawnWithTasks = async (provider: 'native' | 'test', records: TaskRecordUi[]) => {
@@ -14255,16 +14265,16 @@ describe('SessionManager', () => {
       })
       await tick()
       const parent = (sm as unknown as {
-        sessions: Map<string, { tasks: Map<string, { result?: string }> }>
+        sessions: Map<string, { taskState: { tasks: Map<string, { result?: string }> } }>
       }).sessions.get(source.id)!
-      expect(parent.tasks.get('ft1')?.result).toBe('FROM-PARENT')
+      expect(parent.taskState.tasks.get('ft1')?.result).toBe('FROM-PARENT')
 
       const forked = await sm.fork(source.id)
       const child = (sm as unknown as {
-        sessions: Map<string, { tasks: Map<string, { result?: string }> }>
+        sessions: Map<string, { taskState: { tasks: Map<string, { result?: string }> } }>
       }).sessions.get(forked.id)!
       await vi.waitFor(() => {
-        expect(child.tasks.get('ft1')?.result).toBe('FROM-PARENT')
+        expect(child.taskState.tasks.get('ft1')?.result).toBe('FROM-PARENT')
       }, { timeout: 15_000 })
     })
 
@@ -14278,9 +14288,9 @@ describe('SessionManager', () => {
       // 'running' row) and this fails.
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
       const s1 = (sm as unknown as {
-        sessions: Map<string, { tasks: Map<string, unknown> }>
+        sessions: Map<string, { taskState: { tasks: Map<string, unknown> } }>
       }).sessions.get(info.id)!
-      s1.tasks.set('tc', { taskId: 'tc', toolUseId: 'tuc', description: 'bg', status: 'running', updatedAt: 1 })
+      s1.taskState.tasks.set('tc', { taskId: 'tc', toolUseId: 'tuc', description: 'bg', status: 'running', updatedAt: 1 })
 
       mockHandles.at(-1)!.finish()
       const { TaskResultStore } = await import('./task-result-store.js')
@@ -14319,9 +14329,9 @@ describe('SessionManager', () => {
     it("pages a live run's spool and guards task/run identity", async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
       const live = (sm as unknown as {
-        sessions: Map<string, { tasks: Map<string, TaskRecordUi> }>
+        sessions: Map<string, { taskState: { tasks: Map<string, TaskRecordUi> } }>
       }).sessions.get(info.id)!
-      live.tasks.set('t1', {
+      live.taskState.tasks.set('t1', {
         taskId: 't1', description: 'bg shell', taskType: 'local_bash', status: 'completed',
         isBackgrounded: true, runId: 'run-a', exitCode: 2, updatedAt: 10,
       })
@@ -14364,9 +14374,9 @@ describe('SessionManager', () => {
     it('answers available:false for a run that never spooled', async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
       const live = (sm as unknown as {
-        sessions: Map<string, { tasks: Map<string, TaskRecordUi> }>
+        sessions: Map<string, { taskState: { tasks: Map<string, TaskRecordUi> } }>
       }).sessions.get(info.id)!
-      live.tasks.set('fg', { taskId: 'fg', description: 'foreground', status: 'completed', updatedAt: 1 })
+      live.taskState.tasks.set('fg', { taskId: 'fg', description: 'foreground', status: 'completed', updatedAt: 1 })
       await expect(sm.readTaskOutput(info.id, 'fg')).resolves.toEqual({
         available: false, taskId: 'fg', reason: 'none',
       })
@@ -14393,9 +14403,9 @@ describe('SessionManager', () => {
     it('sweeps a run directory the session no longer knows on first spool touch', async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
       const live = (sm as unknown as {
-        sessions: Map<string, { tasks: Map<string, TaskRecordUi> }>
+        sessions: Map<string, { taskState: { tasks: Map<string, TaskRecordUi> } }>
       }).sessions.get(info.id)!
-      live.tasks.set('t1', { taskId: 't1', description: 'bg', status: 'completed', updatedAt: 1 })
+      live.taskState.tasks.set('t1', { taskId: 't1', description: 'bg', status: 'completed', updatedAt: 1 })
       await seedRun(sm, info.id, 't1', ['kept\n'])
       await seedRun(sm, info.id, 'orphan', ['gone\n'])
 
@@ -14936,9 +14946,9 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     const terminated: Error[] = []
     const cleanup = sm.subscribeLiveSubagentFrames(info.id, () => {}, (error) => terminated.push(error))
     const session = (sm as unknown as {
-      sessions: Map<string, { subscribers: Map<string, { push: (frame: SDKMessage) => void }> }>
+      sessions: Map<string, { channels: { subscribers: Map<string, { push: (frame: SDKMessage) => void }> } }>
     }).sessions.get(info.id)!
-    const subscriber = [...session.subscribers.values()][0]
+    const subscriber = [...session.channels.subscribers.values()][0]
     const frame = {
       type: 'assistant',
       uuid: 'overflow',
@@ -14953,7 +14963,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
 
     await vi.waitFor(() => expect(terminated).toHaveLength(1))
     expect(terminated[0].message).toMatch(/ended unexpectedly/i)
-    expect(session.subscribers.size).toBe(0)
+    expect(session.channels.subscribers.size).toBe(0)
     cleanup!()
     expect(terminated).toHaveLength(1)
   })
@@ -15874,8 +15884,8 @@ describe('setMcpServers (dynamic, on a live session)', () => {
 
     /** Read the in-memory promptUuids sidecar via the manager's internals. */
     const promptUuidsOf = (sid: string): Array<{ u: string; v?: string; c?: number }> => {
-      const smAny = sm as unknown as { sessions: Map<string, { promptUuids?: Array<{ u: string; v?: string; c?: number }> }> }
-      return smAny.sessions.get(sid)!.promptUuids ?? []
+      const smAny = sm as unknown as { sessions: Map<string, { dispatch: { promptUuids?: Array<{ u: string; v?: string; c?: number }> } }> }
+      return smAny.sessions.get(sid)!.dispatch.promptUuids ?? []
     }
 
     it('drops the withdrawn turns from the promptUuids ledger (dead work must not read as queued)', async () => {
@@ -16044,7 +16054,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
       // Settle the seed's in-flight state directly: consumption arming is
       // covered by the onInputConsumed tests; this test owns the heal gate.
       s.turnActive = true
-      const ledger = (sm as unknown as { sessions: Map<string, { promptUuids?: Array<{ u: string; v?: string }> }> }).sessions.get(info.id)!.promptUuids!
+      const ledger = (sm as unknown as { sessions: Map<string, { dispatch: { promptUuids?: Array<{ u: string; v?: string }> } }> }).sessions.get(info.id)!.dispatch.promptUuids!
       ledger[0] = { ...ledger[0]!, v: ledger[0]!.u }
       expect(s.pendingTurns).toBe(1)
 

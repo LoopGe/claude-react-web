@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionHealthMonitor } from './session-health'
-import type { Session } from './session-types.js'
+import { createSessionChannels, type Session } from './session-types.js'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -13,6 +13,7 @@ describe('SessionHealthMonitor', () => {
     const monitor = new SessionHealthMonitor({
       sessions: new Map(),
       workingStuckMs: 0,
+      pendingPermissionCount: () => 0,
       unload: vi.fn(async () => {}),
       onGcTick,
     })
@@ -31,10 +32,10 @@ describe('SessionHealthMonitor', () => {
     vi.useFakeTimers()
     const unload = vi.fn(async () => {})
     const s = { running: true, terminated: false,
-      pendingTurns: 1, pending: new Map(), lastActivityAt: 0,
-      history: [], subagentHistory: [], handle: {}, subscribers: new Map() } as unknown as Session
+      pendingTurns: 1, lastActivityAt: 0,
+      history: [], subagentHistory: [], handle: {}, channels: createSessionChannels() } as unknown as Session
     const monitor = new SessionHealthMonitor({
-      sessions: new Map([['s1', s]]), workingStuckMs: 1000, unload })
+      sessions: new Map([['s1', s]]), workingStuckMs: 1000, pendingPermissionCount: () => 0, unload })
     try {
       vi.advanceTimersByTime(60_000)
       expect(unload).toHaveBeenCalledWith('s1', { terminated: true, reason: 'init_stuck' })

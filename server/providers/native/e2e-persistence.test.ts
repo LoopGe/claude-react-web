@@ -246,15 +246,15 @@ describe('native provider persistence through SessionManager', () => {
 
     const live = (sm as unknown as {
       sessions: Map<string, {
-        promptUuids?: Array<{ u: string; v?: string }>
+        dispatch: { promptUuids?: Array<{ u: string; v?: string }> }
         turnActive?: boolean
       }>
     }).sessions.get(id)!
     // The native provider never emits a top-level user echo, so without
     // pairing-at-consumption every sent prompt would remain unpaired forever
     // and the array would grow without bound.
-    expect(live.promptUuids).toHaveLength(2)
-    expect(live.promptUuids!.every((e) => e.v != null)).toBe(true)
+    expect(live.dispatch.promptUuids).toHaveLength(2)
+    expect(live.dispatch.promptUuids!.every((e) => e.v != null)).toBe(true)
     // The result cleared the turn-active flag (it was set at consumption).
     expect(live.turnActive).toBe(false)
   }, 20000)

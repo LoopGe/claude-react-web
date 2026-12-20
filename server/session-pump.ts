@@ -120,11 +120,11 @@ function applyTaskToolResults(session: Session, msg: SDKMessage): boolean {
     if (!block || typeof block !== 'object') continue
     const b = block as { type?: unknown; tool_use_id?: unknown; content?: unknown }
     if (b.type !== 'tool_result' || typeof b.tool_use_id !== 'string') continue
-    for (const rec of session.tasks.values()) {
+    for (const rec of session.taskState.tasks.values()) {
       if (rec.taskType !== 'shell' || rec.isBackgrounded === true || rec.toolUseId !== b.tool_use_id) continue
       const text = toolResultText(b.content)
       if (!text || backgroundTaskId === rec.taskId || rec.result === text) break
-      session.tasks.set(rec.taskId, { ...rec, result: text, updatedAt: Date.now() })
+      session.taskState.tasks.set(rec.taskId, { ...rec, result: text, updatedAt: Date.now() })
       changed = true
       break
     }
@@ -159,7 +159,7 @@ export function backgroundSubagentLaunches(
   return out
 }
 
-/** System subtypes folded into `session.tasks` by applyTaskEvent. The
+/** System subtypes folded into `session.taskState.tasks` by applyTaskEvent. The
  *  first three are EPHEMERAL task-state events — the pump early-continues
  *  on them (never history ring, never the message channel). The fourth
  *  (`task_notification`) additionally flows through the normal
@@ -205,7 +205,7 @@ function isStaleRun(recordRunId: string | undefined, frameRunId: string | undefi
   return recordRunId !== undefined && frameRunId !== undefined && frameRunId < recordRunId
 }
 
-/** Fold one SDK task_* system frame into `session.tasks` and push a full
+/** Fold one SDK task_* system frame into `session.taskState.tasks` and push a full
  *  snapshot to the session's taskSubscribers. Upsert semantics: a
  *  task_updated / task_progress / task_notification may arrive without a
  *  prior task_started (frame loss / late subscribe / CLI quirks), so a
@@ -248,7 +248,7 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
   const frameTime = typeof raw.receivedAt === 'number' ? raw.receivedAt : undefined
   const runId = str(raw.run_id)
 
-  const existing = session.tasks.get(raw.task_id)
+  const existing = session.taskState.tasks.get(raw.task_id)
   // Stale-run guard (SDK 0.3.295 run_id): a resumed task keeps its task_id
   // and opens a new run, and run ids of one task sort, by plain string
   // comparison, in the order the runs opened. A frame naming a run strictly
@@ -269,7 +269,7 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
     // SDKTaskStartedMessage carries none of those fields, so the fallbacks
     // below keep the prior values; endedAt clears because the task is
     // (re)running.
-    session.tasks.set(raw.task_id, {
+    session.taskState.tasks.set(raw.task_id, {
       ...existing,
       taskId: raw.task_id,
       toolUseId: str(raw.tool_use_id) ?? existing?.toolUseId,
@@ -307,7 +307,7 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
     const rec = existing ?? {
       taskId: raw.task_id, description: '', status: 'running' as const, updatedAt: now,
     }
-    session.tasks.set(raw.task_id, {
+    session.taskState.tasks.set(raw.task_id, {
       ...rec,
       toolUseId: str(raw.tool_use_id) ?? rec.toolUseId,
       description: str(patch.description) ?? str(raw.description) ?? rec.description,
@@ -327,7 +327,7 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
     const rec = existing ?? {
       taskId: raw.task_id, toolUseId: str(raw.tool_use_id), description: '', status: 'running' as const, updatedAt: now,
     }
-    session.tasks.set(raw.task_id, {
+    session.taskState.tasks.set(raw.task_id, {
       ...rec,
       description: str(raw.description) ?? rec.description,
       subagentType: subagentTypeOf(raw.subagent_type) ?? rec.subagentType,
@@ -343,7 +343,7 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
     const status = raw.status === 'completed' || raw.status === 'failed' || raw.status === 'stopped'
       ? raw.status
       : rec.status
-    session.tasks.set(raw.task_id, {
+    session.taskState.tasks.set(raw.task_id, {
       ...rec,
       toolUseId: str(raw.tool_use_id) ?? rec.toolUseId,
       description: str(raw.description) ?? rec.description,
@@ -415,14 +415,14 @@ function normalizeResourceLinks(raw: unknown): TaskResourceLink[] | undefined {
  *  (which can settle several records at once). */
 function pruneTerminalTasks(session: Session): void {
   let terminals = 0
-  for (const rec of session.tasks.values()) {
+  for (const rec of session.taskState.tasks.values()) {
     if (isTerminalTaskStatus(rec.status)) terminals++
   }
   if (terminals <= MAX_TERMINAL_TASKS) return
-  for (const [taskId, rec] of session.tasks) {
+  for (const [taskId, rec] of session.taskState.tasks) {
     if (terminals <= MAX_TERMINAL_TASKS) break
     if (isTerminalTaskStatus(rec.status)) {
-      session.tasks.delete(taskId)
+      session.taskState.tasks.delete(taskId)
       terminals--
     }
   }
@@ -436,7 +436,7 @@ export function pruneAndBroadcastTasks(session: Session): void {
 }
 
 /** Fold a harness `<task-notification>` user-role XML injection into
- *  `session.tasks`. `applyTaskEvent` only handles the system-frame shape,
+ *  `session.taskState.tasks`. `applyTaskEvent` only handles the system-frame shape,
  *  so this fold is the XML injection's only path into the task map.
  *
  *  KEYING (Review Focus #1): `applyTaskEvent` keys the map by `task_id`.
@@ -470,9 +470,9 @@ export function applyTaskNotificationInjection(session: Session, msg: SDKMessage
   if (!inj) {
     const completion = parseUnroutableCompletion(frame)
     if (!completion) return false
-    const existing = session.tasks.get(completion.taskId)
+    const existing = session.taskState.tasks.get(completion.taskId)
     const now = Date.now()
-    session.tasks.set(completion.taskId, existing
+    session.taskState.tasks.set(completion.taskId, existing
       ? {
           ...existing,
           status: completion.status,
@@ -500,11 +500,11 @@ export function applyTaskNotificationInjection(session: Session, msg: SDKMessage
   // task_started under its task_id). Fall back to the injection's own key.
   let key = inj.taskId
   let existing: TaskRecordUi | undefined
-  for (const [k, rec] of session.tasks) {
+  for (const [k, rec] of session.taskState.tasks) {
     if (rec.toolUseId === inj.toolUseId) { key = k; existing = rec; break }
   }
-  if (!existing) existing = session.tasks.get(key)
-  session.tasks.set(key, {
+  if (!existing) existing = session.taskState.tasks.get(key)
+  session.taskState.tasks.set(key, {
     taskId: existing?.taskId ?? inj.taskId,
     toolUseId: inj.toolUseId,
     description: existing?.description ?? inj.summary ?? '',
@@ -535,7 +535,7 @@ export function applyTaskNotificationInjection(session: Session, msg: SDKMessage
   return true
 }
 
-/** Fold a `system/background_tasks_changed` frame into `session.tasks`.
+/** Fold a `system/background_tasks_changed` frame into `session.taskState.tasks`.
  *
  *  The SDK emits this as a REPLACE-semantics snapshot of the LIVE background
  *  task set whenever membership changes (start / completion / kill / a
@@ -558,7 +558,7 @@ export function applyBackgroundTasksChanged(session: Session, msg: SDKMessage): 
   for (const t of raw.tasks as Array<Record<string, unknown>>) {
     const taskId = typeof t.task_id === 'string' && t.task_id !== '' ? t.task_id : ''
     if (!taskId) continue
-    const existing = session.tasks.get(taskId)
+    const existing = session.taskState.tasks.get(taskId)
     // Stale-run guard, same rule as applyTaskEvent: a snapshot entry naming
     // a run strictly before the record's current run describes a superseded
     // run of the same task — forward-only reconciliation must not
@@ -582,9 +582,9 @@ export function applyBackgroundTasksChanged(session: Session, msg: SDKMessage): 
       }
       if (t.ambient === true) next.ambient = true
       next.updatedAt = now
-      session.tasks.set(taskId, next)
+      session.taskState.tasks.set(taskId, next)
     } else {
-      session.tasks.set(taskId, {
+      session.taskState.tasks.set(taskId, {
         taskId,
         description: typeof t.description === 'string' ? t.description : '',
         taskType: typeof t.task_type === 'string' ? normalizeTaskType(t.task_type) : undefined,
@@ -609,7 +609,7 @@ export interface StopHookTaskSummary {
   status?: string
 }
 
-/** Reconcile `session.tasks` against the authoritative in-flight list the CLI
+/** Reconcile `session.taskState.tasks` against the authoritative in-flight list the CLI
  *  hands to the Stop hook (`StopHookInput.background_tasks` — "In-flight
  *  background work (running/pending + backgrounded) registered in this
  *  session. Empty array when nothing is in flight").
@@ -665,7 +665,7 @@ export function reconcileTasksFromStopHook(session: Session, summaries: StopHook
   if (live.size > 0) {
     let anyKnown = false
     for (const id of live) {
-      if (session.tasks.has(id)) { anyKnown = true; break }
+      if (session.taskState.tasks.has(id)) { anyKnown = true; break }
     }
     if (!anyKnown) return false
   }
@@ -673,7 +673,7 @@ export function reconcileTasksFromStopHook(session: Session, summaries: StopHook
   const now = Date.now()
   let changed = false
 
-  for (const [taskId, rec] of session.tasks) {
+  for (const [taskId, rec] of session.taskState.tasks) {
     if (isTerminalTaskStatus(rec.status)) continue
     if (live.has(taskId)) {
       // Listed → still in flight. Adopt the CLI's status when it parses as a
@@ -684,14 +684,14 @@ export function reconcileTasksFromStopHook(session: Session, summaries: StopHook
         !isTerminalTaskStatus(reported) &&
         reported !== rec.status
       ) {
-        session.tasks.set(taskId, { ...rec, status: reported, updatedAt: now })
+        session.taskState.tasks.set(taskId, { ...rec, status: reported, updatedAt: now })
         changed = true
       }
       continue
     }
     if (rec.ambient === true || rec.skipTranscript === true) continue
     if (rec.status === 'paused') continue
-    session.tasks.set(taskId, {
+    session.taskState.tasks.set(taskId, {
       ...rec,
       status: 'stopped',
       endedAt: rec.endedAt ?? now,
@@ -736,10 +736,10 @@ export function reconcileTasksFromStopHook(session: Session, summaries: StopHook
 export function settleTasksOnProcessExit(session: Session, skipTaskIds?: ReadonlySet<string>): boolean {
   const now = Date.now()
   let changed = false
-  for (const [taskId, rec] of session.tasks) {
+  for (const [taskId, rec] of session.taskState.tasks) {
     if (isTerminalTaskStatus(rec.status)) continue
     if (skipTaskIds?.has(taskId)) continue
-    session.tasks.set(taskId, {
+    session.taskState.tasks.set(taskId, {
       ...rec,
       status: 'stopped',
       endedAt: rec.endedAt ?? now,
@@ -879,6 +879,10 @@ export interface PumpDeps {
    *  frames from the replay surface. */
   subagentHistoryCap: number
   persist: (session: Session) => void
+  /** Number of pending permission/question requests parked for a session.
+   *  Owned by PermissionBroker now that Session no longer carries `pending`;
+   *  the pump only needs it for its idle-wait diagnostic. */
+  pendingPermissionCount: (session: Session) => number
   /** The pump's ONLY lifecycle signal: this pump's stream has ended. The
    *  manager owns every decision that follows (auto-resume vs terminate,
    *  subscriber teardown, terminal persist) under the session's op lock —
@@ -909,7 +913,7 @@ export interface PumpDeps {
    *  separately rewindable patch; the previous anchor still is). Optional so
    *  test fixtures that don't exercise snapshot behavior can omit it. */
   recordTurnSnapshot?: (sessionId: string, resultUuid: string, assistantUuid: string) => void
-  /** Called whenever `session.tasks` changed so the manager can persist the
+  /** Called whenever `session.taskState.tasks` changed so the manager can persist the
    *  durable sidecar. Fire-and-forget; a missed write only costs the panel
    *  its history across a restart. */
   recordTasksSnapshot?: (sessionId: string) => void
@@ -1138,11 +1142,12 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
     // cadence histogram (pump_next_gap_ms).
     let lastNextResolvedAt: number | undefined
     const idleTimer = setTimeout(() => {
-      if (session.pendingTurns === 0 && session.pending.size === 0) return
+      const pendingPermissions = deps.pendingPermissionCount(session)
+      if (session.pendingTurns === 0 && pendingPermissions === 0) return
       log.warn(
         `[session ${session.id}] query.next() idle for ${Date.now() - nextStartedAt}ms ` +
         `(waiting for msg #${msgCount + 1}, ` +
-        `pendingTurns=${session.pendingTurns}, pending perms=${session.pending.size})`,
+        `pendingTurns=${session.pendingTurns}, pending perms=${pendingPermissions})`,
       )
     }, 60_000)
     // Don't let this per-session watchdog hold the event loop alive on its
@@ -1220,7 +1225,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         if (msg.type === 'user' && getParentToolUseId(msg) == null) {
           const origin = classifyUserFrameOrigin(
             msg,
-            (u) => (session.promptUuids ?? []).some((e) => e.u === u),
+            (u) => (session.dispatch.promptUuids ?? []).some((e) => e.u === u),
           )
           if (origin === 'host-echo') {
             // Hand the echo's on-disk uuid (`v`) to the manager so it can pair
@@ -1268,7 +1273,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         if (session.pendingTurns === 0 && isNotif) {
           stampUnaccountedTurn(session, deps)
         }
-        // Fold the injection into session.tasks (the task map's XML path —
+        // Fold the injection into session.taskState.tasks (the task map's XML path —
         // applyTaskEvent only handles the system-frame shape). The function
         // itself decides foldability: a <tool-use-id> keys/upserts a record,
         // a result-bearing no-id completion merges into (or creates) the
@@ -1492,7 +1497,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
               : [suggestion, ...batch.filter((s) => s !== suggestion)]
             session.lastPromptSuggestion = suggestion
             session.lastPromptSuggestions = suggestions
-            for (const sub of session.promptSuggestionSubscribers) {
+            for (const sub of session.channels.promptSuggestionSubscribers) {
               try { sub.push({ suggestion, suggestions }) } catch { /* subscriber dead — skip */ }
             }
           }
@@ -1521,7 +1526,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // these must not evict durable content) nor surviving replay. The
         // client mirrors it into a transient WorkingBubble slot.
         if (msg.type === 'system' && (msg as { subtype?: string }).subtype === 'thinking_tokens') {
-          for (const sub of session.subscribers.values()) {
+          for (const sub of session.channels.subscribers.values()) {
             try { sub.push(msg) } catch { /* subscriber dead — skip */ }
           }
           continue
@@ -1536,7 +1541,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           const st = sessionStateOf(msg)
           if (st && st !== session.lastSessionState) {
             session.lastSessionState = st
-            for (const sub of session.subscribers.values()) {
+            for (const sub of session.channels.subscribers.values()) {
               try { sub.push(msg) } catch { /* subscriber dead — skip */ }
             }
           }
@@ -1789,10 +1794,10 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // bandwidth and client memory. A rebuild-required frame is suppressed
         // entirely (its payload lives in the durable rebuild-pending batch).
         if (!rebuildRequired && shouldBroadcastMessage(msg as { type?: string; subtype?: string })) {
-          for (const sub of session.subscribers.values()) {
+          for (const sub of session.channels.subscribers.values()) {
             try { sub.push(msg) } catch { /* subscriber dead — don't break broadcast to others */ }
           }
-          for (const sub of session.pluginSubscribers.values()) {
+          for (const sub of session.channels.pluginSubscribers.values()) {
             try { sub.push(msg) } catch { /* subscriber dead — don't break broadcast to others */ }
           }
         }
@@ -2046,7 +2051,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
       session_id: session.id,
       receivedAt: Date.now(),
     } as unknown as SDKMessage
-    for (const sub of session.subscribers.values()) {
+    for (const sub of session.channels.subscribers.values()) {
       try { sub.push(synthetic) } catch { /* subscriber dead — skip */ }
     }
   } finally {
@@ -2503,7 +2508,7 @@ export function applyContextUsage(session: Session, usage: LiteContextUsage): vo
     return
   }
   session.lastContextUsage = usage
-  for (const sub of session.contextUsageSubscribers) {
+  for (const sub of session.channels.contextUsageSubscribers) {
     try { sub.push(usage) } catch { /* subscriber dead — skip */ }
   }
 }

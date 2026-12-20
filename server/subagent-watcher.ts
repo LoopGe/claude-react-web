@@ -726,14 +726,14 @@ export class BackgroundWatcherRegistry {
     perSession.set(toolUseId, entry)
     // Seed a TaskRecord for this watcher-tracked subagent. CLI versions that
     // emit no task_* frames for background Agent dispatches (the watcher's
-    // reason to exist) would otherwise never surface in session.tasks /
+    // reason to exist) would otherwise never surface in session.taskState.tasks /
     // the TasksPanel. A real task_started arriving later overwrites the seed
     // via applyTaskEvent's upsert; the watcher's own synthesized completion
     // settles it otherwise.
     const now = Date.now()
-    const seeded = session.tasks.get(agentId)
+    const seeded = session.taskState.tasks.get(agentId)
     if (!seeded) {
-      session.tasks.set(agentId, {
+      session.taskState.tasks.set(agentId, {
         taskId: agentId,
         toolUseId,
         description: 'Background subagent',
@@ -782,9 +782,9 @@ export class BackgroundWatcherRegistry {
     // fold already settled the seed itself and it is left intact).
     if (session) {
       let removed = false
-      for (const [taskId, rec] of session.tasks) {
+      for (const [taskId, rec] of session.taskState.tasks) {
         if (rec.toolUseId === toolUseId && !isTerminalTaskStatus(rec.status)) {
-          session.tasks.delete(taskId)
+          session.taskState.tasks.delete(taskId)
           removed = true
         }
       }
@@ -823,7 +823,7 @@ export class BackgroundWatcherRegistry {
       completion,
     })
     pushBounded(session.history, msg, this.deps.historyCap)
-    for (const sub of session.subscribers.values()) {
+    for (const sub of session.channels.subscribers.values()) {
       try { sub.push(msg) } catch { /* subscriber dead — skip */ }
     }
     // Fold the same notification into the task-state cache so the seeded
@@ -967,7 +967,7 @@ export class BackgroundWatcherRegistry {
     if (live.size > 0) {
       let anyKnown = false
       for (const id of live) {
-        if (session.tasks.has(id)) { anyKnown = true; break }
+        if (session.taskState.tasks.has(id)) { anyKnown = true; break }
       }
       if (!anyKnown) {
         for (const entry of perSession.values()) {

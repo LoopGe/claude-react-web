@@ -34,7 +34,7 @@ type StreamHandler = (req: StreamRequest, round: number) => CanonicalEvent[] | P
 
 type LiveSession = {
   handle: ProviderSessionHandle
-  tasks: Map<string, TaskRecordUi>
+  taskState: { tasks: Map<string, TaskRecordUi> }
   subagentHistory: Frame[]
 }
 
@@ -237,7 +237,7 @@ describe('native background task acceptance through direct provider handles', ()
         expect(topLevelResults(frames)).toHaveLength(2)
       }, { timeout: 5000 })
 
-      const panel = liveSession(fx.sm, id).tasks.get('bash-detach')
+      const panel = liveSession(fx.sm, id).taskState.tasks.get('bash-detach')
       expect(panel).toMatchObject({ status: 'completed', isBackgrounded: true })
       expect(panel?.result).toContain(bash.output)
       const outputResults = toolResultBlocks(frames, 'read-bash-output')
@@ -347,7 +347,7 @@ describe('native background task acceptance through direct provider handles', ()
       // The outer Agent stays foreground: it has a live task record (foreground
       // subagents appear in the panel — claude parity) but is NOT backgrounded,
       // so detaching the nested Bash did not detach it.
-      expect(liveSession(fx.sm, id).tasks.get('outer-agent')).toMatchObject({ isBackgrounded: false })
+      expect(liveSession(fx.sm, id).taskState.tasks.get('outer-agent')).toMatchObject({ isBackgrounded: false })
       // The foreground Agent may already have emitted its REAL report (its
       // nested round completed while the detached Bash keeps running), but it
       // must never have received a detach acknowledgement.
@@ -407,12 +407,12 @@ describe('native background task acceptance through direct provider handles', ()
       await handle.interrupt!()
       await vi.waitFor(() => expect(topLevelResults(frames)).toHaveLength(1), { timeout: 5000 })
       expect(topLevelResults(frames)[0].result).toBe('interrupted by user')
-      expect(liveSession(fx.sm, id).tasks.get('interrupt-stop')?.status).toBe('running')
+      expect(liveSession(fx.sm, id).taskState.tasks.get('interrupt-stop')?.status).toBe('running')
       expect(taskNotifications(frames, 'interrupt-stop')).toHaveLength(0)
 
       await handle.stopTask!('interrupt-stop')
       await vi.waitFor(() => {
-        expect(liveSession(fx.sm, id).tasks.get('interrupt-stop')?.status).toBe('stopped')
+        expect(liveSession(fx.sm, id).taskState.tasks.get('interrupt-stop')?.status).toBe('stopped')
       }, { timeout: 5000 })
       const notifications = taskNotifications(frames, 'interrupt-stop')
       expect(notifications).toHaveLength(1)
@@ -446,7 +446,7 @@ describe('native background task acceptance through direct provider handles', ()
     // microtask later, so wait for it rather than racing the detach resolution.
     await vi.waitFor(() => expect(toolResultBlocks(detachedFrames.frames, 'restart-detached')).toHaveLength(1))
     await vi.waitFor(() => {
-      expect(liveSession(first.sm, detachedId).tasks.get('restart-detached')).toMatchObject({
+      expect(liveSession(first.sm, detachedId).taskState.tasks.get('restart-detached')).toMatchObject({
         status: 'running',
         isBackgrounded: true,
       })
@@ -461,7 +461,7 @@ describe('native background task acceptance through direct provider handles', ()
     const foregroundFrames = collectFrames(first.sm, foregroundId)
     await first.sm.send(foregroundId, 'destroy a foreground call')
     await waitForFile(foreground.started)
-    expect(liveSession(first.sm, foregroundId).tasks).toHaveLength(0)
+    expect(liveSession(first.sm, foregroundId).taskState.tasks.size).toBe(0)
 
     await first.sm.shutdown()
     detachedFrames.unsubscribe()
@@ -482,13 +482,13 @@ describe('native background task acceptance through direct provider handles', ()
     sessionIds.push({ sm: resumed.sm, id: resumedInfo.id })
     const resumedForeground = await resumed.sm.resume(foregroundId)
     sessionIds.push({ sm: resumed.sm, id: resumedForeground.id })
-    expect(liveSession(resumed.sm, foregroundId).tasks).toHaveLength(0)
+    expect(liveSession(resumed.sm, foregroundId).taskState.tasks.size).toBe(0)
     await vi.waitFor(() => {
-      expect(liveSession(resumed.sm, detachedId).tasks.get('restart-detached')).toBeDefined()
+      expect(liveSession(resumed.sm, detachedId).taskState.tasks.get('restart-detached')).toBeDefined()
     }, { timeout: 5000 })
-    const historical = liveSession(resumed.sm, detachedId).tasks.get('restart-detached')
+    const historical = liveSession(resumed.sm, detachedId).taskState.tasks.get('restart-detached')
     expect(historical?.status).toBe('stopped')
-    expect([...liveSession(resumed.sm, detachedId).tasks.values()].every(
+    expect([...liveSession(resumed.sm, detachedId).taskState.tasks.values()].every(
       (task) => ['completed', 'failed', 'killed', 'stopped'].includes(task.status),
     )).toBe(true)
 
@@ -499,13 +499,13 @@ describe('native background task acceptance through direct provider handles', ()
     expect(oldOutput).toHaveLength(1)
     expect(oldOutput[0].is_error).toBe(true)
     expect(toolResultText(oldOutput[0])).toContain('Unknown or expired task restart-detached')
-    expect(liveSession(resumed.sm, detachedId).tasks.get('restart-detached')).toEqual(historical)
+    expect(liveSession(resumed.sm, detachedId).taskState.tasks.get('restart-detached')).toEqual(historical)
     expect(toolResultBlocks(
       [...detachedFrames.frames, ...afterRestart.frames],
       'restart-detached',
     )).toHaveLength(1)
     expect(topLevelResults(afterRestart.frames)).toHaveLength(1)
-    expect(liveSession(resumed.sm, foregroundId).tasks).toHaveLength(0)
+    expect(liveSession(resumed.sm, foregroundId).taskState.tasks.size).toBe(0)
     afterRestart.unsubscribe()
   }, 30000)
 
@@ -539,7 +539,7 @@ describe('native background task acceptance through direct provider handles', ()
       // A foreground shell emits NO task frame (claude parity), so a panel
       // record at all proves the detach's task/started(isBackgrounded:true)
       // was emitted and folded.
-      expect(liveSession(fx.sm, id).tasks.get('model-bg-bash')).toMatchObject({
+      expect(liveSession(fx.sm, id).taskState.tasks.get('model-bg-bash')).toMatchObject({
         status: 'running',
         isBackgrounded: true,
       })
@@ -553,7 +553,7 @@ describe('native background task acceptance through direct provider handles', ()
         expect(taskNotifications(frames, 'model-bg-bash')).toHaveLength(1)
         expect(topLevelResults(frames)).toHaveLength(2)
       }, { timeout: 5000 })
-      const panel = liveSession(fx.sm, id).tasks.get('model-bg-bash')
+      const panel = liveSession(fx.sm, id).taskState.tasks.get('model-bg-bash')
       expect(panel).toMatchObject({ status: 'completed', isBackgrounded: true })
       expect(panel?.result).toContain(bash.output)
       const outputResults = toolResultBlocks(frames, 'read-model-bg')
@@ -596,7 +596,7 @@ describe('native background task acceptance through direct provider handles', ()
       // No handle.stopTask / REST call anywhere in this test: the model's
       // TaskStop tool call is the ONLY stop trigger.
       await vi.waitFor(() => expect(fx.requests).toHaveLength(2), { timeout: 5000 })
-      expect(liveSession(fx.sm, id).tasks.get('model-task-stop')).toMatchObject({
+      expect(liveSession(fx.sm, id).taskState.tasks.get('model-task-stop')).toMatchObject({
         status: 'running',
         isBackgrounded: true,
       })
@@ -612,7 +612,7 @@ describe('native background task acceptance through direct provider handles', ()
       expect(stopResults).toHaveLength(1)
       expect(stopResults[0].is_error).toBe(false)
       expect(toolResultText(stopResults[0])).toContain('stopped')
-      expect(liveSession(fx.sm, id).tasks.get('model-task-stop')).toMatchObject({
+      expect(liveSession(fx.sm, id).taskState.tasks.get('model-task-stop')).toMatchObject({
         status: 'stopped',
         isBackgrounded: true,
       })
@@ -665,7 +665,7 @@ describe('native background task acceptance through direct provider handles', ()
       expect(acknowledgements).toHaveLength(1)
       expect(acknowledgements[0].is_error).toBe(false)
       expect(toolResultText(acknowledgements[0])).toContain('TaskOutput')
-      expect(liveSession(fx.sm, id).tasks.get('model-bg-agent')).toMatchObject({
+      expect(liveSession(fx.sm, id).taskState.tasks.get('model-bg-agent')).toMatchObject({
         status: 'running',
         isBackgrounded: true,
       })
@@ -732,7 +732,7 @@ describe('native background task acceptance through direct provider handles', ()
         expect(results).toHaveLength(1)
         expect(results[0].is_error).toBe(false)
         expect(toolResultText(results[0])).toBe(report)
-        expect(liveSession(fx.sm, id).tasks.get(callId)).toMatchObject({
+        expect(liveSession(fx.sm, id).taskState.tasks.get(callId)).toMatchObject({
           status: 'completed',
           isBackgrounded: false,
         })
@@ -824,7 +824,7 @@ describe.runIf(process.platform === 'win32')('native background task acceptance:
       expect(acknowledgements).toHaveLength(1)
       expect(acknowledgements[0].is_error).toBe(false)
       expect(toolResultText(acknowledgements[0])).toContain('TaskOutput')
-      expect(liveSession(fx.sm, id).tasks.get('model-bg-ps')).toMatchObject({
+      expect(liveSession(fx.sm, id).taskState.tasks.get('model-bg-ps')).toMatchObject({
         status: 'running',
         isBackgrounded: true,
       })
@@ -836,7 +836,7 @@ describe.runIf(process.platform === 'win32')('native background task acceptance:
         expect(taskNotifications(frames, 'model-bg-ps')).toHaveLength(1)
         expect(topLevelResults(frames)).toHaveLength(2)
       }, { timeout: 10000 })
-      const panel = liveSession(fx.sm, id).tasks.get('model-bg-ps')
+      const panel = liveSession(fx.sm, id).taskState.tasks.get('model-bg-ps')
       expect(panel).toMatchObject({ status: 'completed', isBackgrounded: true })
       expect(panel?.result).toContain(output)
       const outputResults = toolResultBlocks(frames, 'read-model-bg-ps')

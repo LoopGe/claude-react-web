@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { SessionEventBroadcaster } from './session-broadcaster.js'
-import type { Session } from './session-types.js'
+import { createSessionChannels, type Session } from './session-types.js'
 import type { WsGitSnapshot } from './ws-protocol.js'
 import type { GitStatus } from '../shared/git-types.js'
 import type { SessionStats } from '../shared/session-stats.js'
@@ -55,10 +55,7 @@ import { deriveTaskListForSession } from './tasklist-state.js'
 function makeSession(id: string, cwd: string, repoRoot?: string): Session {
   return {
     id, cwd, repoRoot,
-    gitStatusSubscribers: new Set(),
-    tasklistSubscribers: new Set(),
-    sessionClearedSubscribers: new Set(),
-    sessionStatsSubscribers: new Set(),
+    channels: createSessionChannels(),
     terminated: false,
   } as unknown as Session
 }
@@ -460,7 +457,7 @@ describe('SessionEventBroadcaster session-stats channel', () => {
     expect(sub.snapshot).toEqual(cached)
     const next = sub.iterable[Symbol.asyncIterator]().next()
     const pushed: SessionStats = { ...cached, turns: 2 }
-    for (const p of s.sessionStatsSubscribers) p.push(pushed)
+    for (const p of s.channels.sessionStatsSubscribers) p.push(pushed)
     await expect(next).resolves.toEqual({ done: false, value: pushed })
     sub.unsubscribe()
   })

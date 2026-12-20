@@ -144,7 +144,7 @@ async function makeSteeringSession() {
   registry.register(provider)
   const sm = new SessionManager({ store, providers: registry })
   const info = await sm.create({ cwd: undefined, model: 'test-model', provider: 'fake' })
-  const s = (sm as unknown as { sessions: Map<string, { pendingTurns: number; turnActive?: boolean; steeredInFlight: Map<string, AgentUserMessage>; promptUuids?: Array<{ u: string; v?: string; c?: number }>; history: AgentUserMessage[]; id: string; handle: FakeHandle }> }).sessions.get(info.id)!
+  const s = (sm as unknown as { sessions: Map<string, { pendingTurns: number; turnActive?: boolean; dispatch: { steeredInFlight: Map<string, AgentUserMessage>; promptUuids?: Array<{ u: string; v?: string; c?: number }> }; history: AgentUserMessage[]; id: string; handle: FakeHandle }> }).sessions.get(info.id)!
   return { sm, s, handle: s.handle, info, dir, provider }
 }
 
@@ -156,7 +156,7 @@ async function makeSyncConsumeSession() {
   registry.register(new SynchronousConsumeProvider())
   const sm = new SessionManager({ store, providers: registry })
   const info = await sm.create({ cwd: undefined, model: 'test-model', provider: 'fake-sync' })
-  const s = (sm as unknown as { sessions: Map<string, { pendingTurns: number; turnActive?: boolean; steeredInFlight: Map<string, AgentUserMessage>; promptUuids?: Array<{ u: string; v?: string }>; history: AgentUserMessage[]; id: string; handle: SynchronousConsumeHandle }> }).sessions.get(info.id)!
+  const s = (sm as unknown as { sessions: Map<string, { pendingTurns: number; turnActive?: boolean; dispatch: { steeredInFlight: Map<string, AgentUserMessage>; promptUuids?: Array<{ u: string; v?: string }> }; history: AgentUserMessage[]; id: string; handle: SynchronousConsumeHandle }> }).sessions.get(info.id)!
   return { sm, s, handle: s.handle, info, dir }
 }
 
@@ -184,7 +184,7 @@ describe('consumption-driven turn state', () => {
     // firing onInputConsumed — the turn-start signal for BOTH providers.
     await new Promise((r) => setTimeout(r, 50))
     expect(s.turnActive).toBe(true)
-    expect(s.promptUuids?.find((e) => e.u === first.uuid)?.c).toEqual(expect.any(Number))
+    expect(s.dispatch.promptUuids?.find((e) => e.u === first.uuid)?.c).toEqual(expect.any(Number))
     await sm.shutdown()
   })
 
@@ -255,7 +255,7 @@ describe('queue-first sends + explicit steer routing', () => {
     expect((second as { receivedAt?: number }).receivedAt).toEqual(expect.any(Number))
     // ring 仍只有 first；第二条在 writer 的 queued-not-published 里等回合终结
     expect(s.history).toHaveLength(1)
-    expect(s.promptUuids?.map((e) => e.u)).toEqual([first.uuid, second.uuid])
+    expect(s.dispatch.promptUuids?.map((e) => e.u)).toEqual([first.uuid, second.uuid])
     const writer = (sm as unknown as {
       writerFor(id: string): { queuedOps: ReadonlyArray<{ operationId: string }> }
     }).writerFor(info.id)
@@ -277,12 +277,12 @@ describe('queue-first sends + explicit steer routing', () => {
     // The steered prompt is published into the transcript now.
     expect(s.history).toHaveLength(2)
     // A steered message starts no turn: only the real turn keeps a prompt uuid.
-    expect(s.promptUuids?.map((e) => e.u)).toEqual([first.uuid])
+    expect(s.dispatch.promptUuids?.map((e) => e.u)).toEqual([first.uuid])
     // sidecar 已落盘
     const steeredLoaded = await (sm as unknown as { steeredStore: { load(id: string): Promise<Array<{ u: string }>> } }).steeredStore.load(info.id)
     expect(steeredLoaded?.map((e) => e.u)).toEqual([second.uuid])
     // steeredInFlight 持有原文
-    expect(s.steeredInFlight.get(second.uuid!)).toBeTruthy()
+    expect(s.dispatch.steeredInFlight.get(second.uuid!)).toBeTruthy()
     await sm.shutdown()
   })
 
@@ -344,7 +344,7 @@ describe('queue-first sends + explicit steer routing', () => {
     // materializes at the turn terminal). It is recorded in the ledger, not lost.
     expect(handle.enqueueUserMessage).toHaveBeenCalledTimes(1)
     expect((img as { steeredAt?: number }).steeredAt).toBeUndefined()
-    expect(s_of(sm, info.id).promptUuids?.map((e) => e.u)).toContain((img as { uuid: string }).uuid)
+    expect(s_of(sm, info.id).dispatch.promptUuids?.map((e) => e.u)).toContain((img as { uuid: string }).uuid)
     await sm.shutdown()
   })
 
@@ -360,7 +360,7 @@ describe('queue-first sends + explicit steer routing', () => {
     // 'second' materializes at the turn terminal). Both prompt uuids present.
     expect(handle.enqueueUserMessage).toHaveBeenCalledTimes(1)
     expect((second as { steeredAt?: number }).steeredAt).toBeUndefined()
-    expect(s_of(sm, info.id).promptUuids?.map((e) => e.u)).toEqual([first_uuid(sm, info.id), second.uuid])
+    expect(s_of(sm, info.id).dispatch.promptUuids?.map((e) => e.u)).toEqual([first_uuid(sm, info.id), second.uuid])
     const writer = (sm as unknown as {
       writerFor(id: string): { queuedOps: ReadonlyArray<{ operationId: string }> }
     }).writerFor(info.id)
@@ -380,7 +380,7 @@ describe('queue-first sends + explicit steer routing', () => {
     // Still queued-not-published — only 'first' is in the ring now; 'second'
     // materializes at the turn terminal (recorded in the ledger, not lost).
     expect(s.history).toHaveLength(1)
-    expect(s_of(sm, info.id).promptUuids?.map((e) => e.u)).toContain((second as { uuid: string }).uuid)
+    expect(s_of(sm, info.id).dispatch.promptUuids?.map((e) => e.u)).toContain((second as { uuid: string }).uuid)
     await sm.shutdown()
   })
 
@@ -400,7 +400,7 @@ describe('queue-first sends + explicit steer routing', () => {
     // queued-not-published: only 'first' enqueued immediately; the slash
     // prompt materializes at the turn terminal (recorded in the ledger).
     expect(handle.enqueueUserMessage).toHaveBeenCalledTimes(1)
-    expect(s_of(sm, info.id).promptUuids?.map((e) => e.u)).toContain((second as { uuid: string }).uuid)
+    expect(s_of(sm, info.id).dispatch.promptUuids?.map((e) => e.u)).toContain((second as { uuid: string }).uuid)
     const writer = (sm as unknown as {
       writerFor(id: string): { queuedOps: ReadonlyArray<{ operationId: string }> }
     }).writerFor(info.id)
@@ -411,10 +411,10 @@ describe('queue-first sends + explicit steer routing', () => {
 
 // 测试内省 helper（私有 map 访问集中在两处，用后即弃）
 function s_of(sm: SessionManager, id: string) {
-  return (sm as unknown as { sessions: Map<string, { promptUuids?: Array<{ u: string }> }> }).sessions.get(id)!
+  return (sm as unknown as { sessions: Map<string, { dispatch: { promptUuids?: Array<{ u: string }> } }> }).sessions.get(id)!
 }
 function first_uuid(sm: SessionManager, id: string) {
-  return s_of(sm, id).promptUuids![0]!.u
+  return s_of(sm, id).dispatch.promptUuids![0]!.u
 }
 
 // ── Task 7: 投递确认（onSupplementDelivered → 帧 + 戳 + sidecar）────────
@@ -446,7 +446,7 @@ describe('supplement delivery handler', () => {
     expect(ringEntry.injectedAt).toEqual(expect.any(Number))
     expect(ringEntry.injectedAt).toBeGreaterThanOrEqual(steeredAt!)
     // in-flight 清空 + sidecar 更新
-    expect(s.steeredInFlight.size).toBe(0)
+    expect(s.dispatch.steeredInFlight.size).toBe(0)
     const sidecar = await (sm as unknown as { steeredStore: { load(id: string): Promise<Array<{ u: string; injectedAt?: number }>> } }).steeredStore.load(info.id)
     expect(sidecar?.[0]).toMatchObject({ u: second.uuid, injectedAt: expect.any(Number) })
     // live 帧已广播
@@ -468,8 +468,8 @@ describe('supplement delivery handler', () => {
     // aborted = handle 销毁（unload / respawn / crash-recovery 的统一路径）：
     // supplement 已不可投递，in-flight 跟踪必须清掉，否则残留 uuid 会让
     // respawn 后的会话带着幽灵条目（终审 Important #2）。
-    expect(s.steeredInFlight.has(second.uuid!)).toBe(false)
-    expect(s.steeredInFlight.size).toBe(0)
+    expect(s.dispatch.steeredInFlight.has(second.uuid!)).toBe(false)
+    expect(s.dispatch.steeredInFlight.size).toBe(0)
     await sm.shutdown()
   })
   it('steeringSupported reflects the handle runtime state, falling back to provider capability', async () => {
@@ -498,7 +498,7 @@ describe('turn-end steer fallback', () => {
     const first = await sm.send(info.id, 'first message')
     const second = await sm.send(info.id, 'pivot now')
     expect(await sm.steerQueuedMessage(info.id, second.uuid!)).toBe(true)
-    expect(s.steeredInFlight.size).toBe(1)
+    expect(s.dispatch.steeredInFlight.size).toBe(1)
     handle.drainSupplements.mockReturnValue([{ uuid: second.uuid! }])
     handle.enqueueUserMessage.mockClear()
 
@@ -508,10 +508,10 @@ describe('turn-end steer fallback', () => {
     expect(handle.enqueueUserMessage).toHaveBeenCalledWith(expect.objectContaining({ uuid: second.uuid! }))
     expect((second as { requeuedAt?: number }).requeuedAt).toEqual(expect.any(Number))
     // 【补录】promptUuids 现在两条都有（second 此刻起会 echo）
-    expect(s.promptUuids?.map((e) => e.u)).toEqual([first.uuid, second.uuid])
+    expect(s.dispatch.promptUuids?.map((e) => e.u)).toEqual([first.uuid, second.uuid])
     const sidecar = await (sm as unknown as { steeredStore: { load(id: string): Promise<Array<{ u: string; requeuedAt?: number }>> } }).steeredStore.load(info.id)
     expect(sidecar?.[0]).toMatchObject({ u: second.uuid, requeuedAt: expect.any(Number) })
-    expect(s.steeredInFlight.size).toBe(0)
+    expect(s.dispatch.steeredInFlight.size).toBe(0)
     await sm.shutdown()
   })
   it('requeues with the prompt uuid recorded BEFORE enqueue (synchronous consume pairs it)', async () => {
@@ -523,17 +523,17 @@ describe('turn-end steer fallback', () => {
     const { sm, s, handle, info } = ctx
     const first = await sm.send(info.id, 'first message')
     // The ordinary dispatch path already records before enqueue.
-    expect(s.promptUuids?.find((e) => e.u === first.uuid)?.v).toBe(first.uuid)
+    expect(s.dispatch.promptUuids?.find((e) => e.u === first.uuid)?.v).toBe(first.uuid)
     // A mid-turn send queues and records a prompt uuid; the explicit steer
     // promotes it and prunes that entry (a steered message starts no turn).
     const second = await sm.send(info.id, 'pivot now')
-    expect(s.promptUuids?.map((e) => e.u)).toEqual([first.uuid, second.uuid])
+    expect(s.dispatch.promptUuids?.map((e) => e.u)).toEqual([first.uuid, second.uuid])
     expect(await sm.steerQueuedMessage(info.id, second.uuid!)).toBe(true)
-    expect(s.promptUuids?.map((e) => e.u)).toEqual([first.uuid])
+    expect(s.dispatch.promptUuids?.map((e) => e.u)).toEqual([first.uuid])
     handle.drainSupplements.mockReturnValue([{ uuid: second.uuid! }])
     ;(sm as unknown as { drainAndRequeueSteered: (s: unknown, settlesTurn: boolean) => void }).drainAndRequeueSteered(s, true)
     // Requeued: recorded before the synchronous consume, which paired it.
-    expect(s.promptUuids?.find((e) => e.u === second.uuid)?.v).toBe(second.uuid)
+    expect(s.dispatch.promptUuids?.find((e) => e.u === second.uuid)?.v).toBe(second.uuid)
     await sm.shutdown()
   })
   it('a non-settling bookend (settlesTurn=false) is a turn-end no-op — no close, no requeue', async () => {
@@ -554,7 +554,7 @@ describe('turn-end steer fallback', () => {
     expect(handle.noteTurnSettled).not.toHaveBeenCalled()
     expect(handle.drainSupplements).not.toHaveBeenCalled()
     expect(handle.enqueueUserMessage).not.toHaveBeenCalled()
-    expect(s.steeredInFlight.size).toBe(1) // steer stays pending for injection
+    expect(s.dispatch.steeredInFlight.size).toBe(1) // steer stays pending for injection
     await sm.shutdown()
   })
   it('leaves delivered entries alone (drain returns empty → no-op)', async () => {
@@ -574,7 +574,7 @@ describe('turn-end steer fallback', () => {
 
 // ── Task 9: interrupt 集成（先 drain，两态语义）──────────────────────────
 
-async function seedSteeredPending(sm: SessionManager, s: { id: string; steeredInFlight: Map<string, AgentUserMessage> }, handle: FakeHandle, text = 'pivot') {
+async function seedSteeredPending(sm: SessionManager, s: { id: string; dispatch: { steeredInFlight: Map<string, AgentUserMessage> } }, handle: FakeHandle, text = 'pivot') {
   // 直接复用 send 路径置 mid-turn + steer，然后让 drain 返回该 uuid
   await sm.send(s.id, 'first')
   const steered = await sm.send(s.id, text)
@@ -594,7 +594,7 @@ describe('interrupt steer integration', () => {
     await sm.interrupt(info.id) // 无 cancelQueued
     expect(handle.enqueueUserMessage).toHaveBeenCalledWith(expect.objectContaining({ uuid: steered.uuid }))
     expect((steered as { requeuedAt?: number }).requeuedAt).toEqual(expect.any(Number))
-    expect(s.steeredInFlight.size).toBe(0)
+    expect(s.dispatch.steeredInFlight.size).toBe(0)
     await sm.shutdown()
   })
   it('cancelQueued withdraws steer pending AFTER draining them, before the provider interrupt', async () => {
@@ -616,8 +616,8 @@ describe('interrupt steer integration', () => {
     expect(calls).toEqual(['drain', 'provider-interrupt'])
     // 撤回：ring 移除、withdrawnUuids、帧、sidecar、in-flight 清空
     expect(s.history.find((m) => (m as { uuid?: string }).uuid === steered.uuid)).toBeUndefined()
-    expect((s as unknown as { withdrawnUuids: string[] }).withdrawnUuids).toContain(steered.uuid)
-    expect(s.steeredInFlight.size).toBe(0)
+    expect((s as unknown as { dispatch: { withdrawnUuids: string[] } }).dispatch.withdrawnUuids).toContain(steered.uuid)
+    expect(s.dispatch.steeredInFlight.size).toBe(0)
     const sidecar = await (sm as unknown as { steeredStore: { load(id: string): Promise<Array<{ u: string; withdrawnAt?: number }>> } }).steeredStore.load(info.id)
     expect(sidecar?.[0]).toMatchObject({ u: steered.uuid, withdrawnAt: expect.any(Number) })
     await sm.shutdown()

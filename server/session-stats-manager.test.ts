@@ -6,7 +6,7 @@ import { SessionManager } from './session-manager.js'
 import { SessionStore } from './persistence.js'
 import { ProviderRegistry } from './providers/registry.js'
 import { NativeSessionLog } from './providers/native/session-log/log.js'
-import type { Session } from './session-types.js'
+import { createSessionChannels, type Session } from './session-types.js'
 import type { SessionStats } from '../shared/session-stats.js'
 
 const STATS: SessionStats = {
@@ -51,7 +51,7 @@ async function setup(handle: { getSessionStats?: () => Promise<unknown> } | null
     provider: 'test',
     terminated: opts.terminated ?? false,
     handle: handle ?? {},
-    sessionStatsSubscribers: new Set([{ push }]),
+    channels: { ...createSessionChannels(), sessionStatsSubscribers: new Set([{ push }]) },
     sessionStatsRefreshSeq: 0,
   } as unknown as Session
   managers.push({ sm, session })
