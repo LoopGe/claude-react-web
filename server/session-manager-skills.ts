@@ -96,14 +96,14 @@ export class SessionSkillManager {
     const reloaded: string[] = []
     const failed: { id: string; error: string }[] = []
     for (const s of this.deps.sessions.values()) {
-      if (!s.running || s.terminated) continue
-      if (target && (s.cwd ?? '').toLowerCase() !== target) continue
+      if (!s.running || s.meta.terminated) continue
+      if (target && (s.meta.cwd ?? '').toLowerCase() !== target) continue
       if (!s.handle.reloadSkills) continue
       try {
-        await this.reloadSkills(s.id)
-        reloaded.push(s.id)
+        await this.reloadSkills(s.meta.id)
+        reloaded.push(s.meta.id)
       } catch (err) {
-        failed.push({ id: s.id, error: err instanceof Error ? err.message : String(err) })
+        failed.push({ id: s.meta.id, error: err instanceof Error ? err.message : String(err) })
       }
     }
     return { reloaded, failed }
@@ -127,7 +127,7 @@ export class SessionSkillManager {
       !override || override.kind === 'inherit' ? undefined : override
     s.skillOverride = next
     await this.applyDynamicSkillOverrides(s)
-    s.lastActivityAt = Date.now()
+    s.meta.lastActivityAt = Date.now()
     this.deps.persist(s)
     return this.deps.info(s)
   }
@@ -146,7 +146,7 @@ export class SessionSkillManager {
   async setToolProfile(id: string, profile: SessionToolProfile | undefined): Promise<SessionInfo> {
     const s = this.deps.requireLive(id)
     s.toolProfile = profile
-    s.lastActivityAt = Date.now()
+    s.meta.lastActivityAt = Date.now()
     log.info(`[session ${id}] tool profile set:`, profile)
     return this.deps.info(s)
   }
@@ -167,13 +167,13 @@ export class SessionSkillManager {
     const policy = this.deps.effectiveSkillPolicyFor(s.skillOverride)
     let availableSkills: string[]
     try {
-      const list = await listSkills(s.cwd)
+      const list = await listSkills(s.meta.cwd)
       const contributed = this.deps.listContributionSkills
         ? await this.deps.listContributionSkills(s)
         : []
       availableSkills = [...list.skills, ...contributed].map((skill) => skill.name)
     } catch (err) {
-      log.warn(`[session ${s.id}] applyDynamicSkillOverrides: listSkills failed:`, err)
+      log.warn(`[session ${s.meta.id}] applyDynamicSkillOverrides: listSkills failed:`, err)
       availableSkills = []
     }
     const map = policyToDynamicSkillOverrides(policy, availableSkills)
@@ -193,8 +193,8 @@ export class SessionSkillManager {
       'supported commands',
       'supportsCommands',
     )
-    const commands = await this.deps.timeSdkControl(s.id, 'supportedCommands', supportedCommands)
-    this.deps.broadcastCommandsChanged(s.id, commands as unknown[])
+    const commands = await this.deps.timeSdkControl(s.meta.id, 'supportedCommands', supportedCommands)
+    this.deps.broadcastCommandsChanged(s.meta.id, commands as unknown[])
   }
 
   /** Re-broadcast the global skill policy to every live session that's
@@ -213,14 +213,14 @@ export class SessionSkillManager {
     const applied: string[] = []
     const failed: { id: string; error: string }[] = []
     for (const s of this.deps.sessions.values()) {
-      if (!s.running || s.terminated) continue
+      if (!s.running || s.meta.terminated) continue
       if (s.skillOverride && s.skillOverride.kind !== 'inherit') continue
       if (typeof s.handle.applyFlagSettings !== 'function') continue
       try {
         await this.applyDynamicSkillOverrides(s)
-        applied.push(s.id)
+        applied.push(s.meta.id)
       } catch (err) {
-        failed.push({ id: s.id, error: err instanceof Error ? err.message : String(err) })
+        failed.push({ id: s.meta.id, error: err instanceof Error ? err.message : String(err) })
       }
     }
     return { applied, failed }

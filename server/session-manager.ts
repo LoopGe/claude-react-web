@@ -36,7 +36,7 @@ import { existsSync, statSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { SessionStore } from './persistence.js'
-import { coerceMemory, sessionMetaFromOptions, toSessionMeta, type SessionMeta, type SessionMetaSnapshot } from './session-meta.js'
+import { coerceMemory, sessionMetaForSpawn, sessionMetaFromOptions, toSessionMeta, type SessionMeta } from './session-meta.js'
 import type { StoreIndexSync } from './json-file-store.js'
 import { PromptUuidStore, rewriteSeedPromptUuids, retainPromptUuidEntries, type PromptUuidEntry } from './prompt-uuid-store.js'
 import { ClientOperationStore } from './client-operation-store.js'
@@ -1324,7 +1324,7 @@ export class SessionManager {
     // broadcastDialogResolved, so the hook there covers them all — the CLI
     // contract is evict on ANY resolution, never on receipt.
     this.dialogBroker = new DialogBroker((s, _did, _decision, retracted) => {
-      if (retracted && retracted.length > 0) this.evictTranscriptAndBroadcast(s.id, retracted)
+      if (retracted && retracted.length > 0) this.evictTranscriptAndBroadcast(s.meta.id, retracted)
     }, (id) => this.transcriptHead(id)?.generation)
     this.clientDebugBroker = new ClientDebugBroker((frame) => {
       // Only real WS connections subscribe to this channel (see the field
@@ -1481,7 +1481,7 @@ export class SessionManager {
         // The watcher's synthesized completion settles a background subagent
         // OUTSIDE the pump loop (no onBackgroundTaskSettled dep fires) — it can
         // clear the last quiesce blocker, so re-evaluate the pending rebuild.
-        this.schedulePendingRebuilds(s.id)
+        this.schedulePendingRebuilds(s.meta.id)
       },
       broadcastGlobal: (ev) => this.broadcastGlobal(ev),
       info: (s) => this.info(s),
@@ -1499,7 +1499,7 @@ export class SessionManager {
       info: (s) => this.info(s),
       sessions: this.sessions,
       effectiveSkillPolicyFor: (override) => effectiveSkillPolicyFor(override),
-      listContributionSkills: (s) => this.contributionSkillsFor(s),
+      listContributionSkills: (s) => this.contributionSkillsFor(s.meta),
     })
 
     log.info(
@@ -1518,7 +1518,7 @@ export class SessionManager {
       subtype: 'error',
       error: text,
       uuid: randomUUID(),
-      session_id: session.id,
+      session_id: session.meta.id,
       receivedAt: Date.now(),
     } as unknown as SDKMessage
     for (const sub of session.channels.subscribers.values()) {
@@ -1586,7 +1586,7 @@ export class SessionManager {
     // the map between the initial running check and here, persisting would
     // overwrite the terminal state written by unload(). Same guard pattern
     // used in pushToSession() and cleanupPump.
-    if (!this.sessions.has(s.id)) return
+    if (!this.sessions.has(s.meta.id)) return
     this.writeStore(s)
     this.broadcastGlobal({ kind: 'update', session: this.info(s) })
   }
@@ -1596,8 +1596,8 @@ export class SessionManager {
   private applyActiveWorktree(id: string, next: ActiveWorktreeInfo | null): void {
     const s = this.sessions.get(id)
     if (!s) return
-    if (sameActiveWorktreeInfo(s.activeWorktree ?? null, next)) return
-    s.activeWorktree = next ?? undefined
+    if (sameActiveWorktreeInfo(s.meta.activeWorktree ?? null, next)) return
+    s.meta.activeWorktree = next ?? undefined
     this.persist(s)
   }
 
@@ -1612,8 +1612,8 @@ export class SessionManager {
   /** Fire-and-forget persist of `session.taskState.tasks` to its sidecar. A failed
    *  write only costs the panel its history across a restart. */
   private persistTasks(session: Session): void {
-    void this.taskResultStore.save(session.id, Array.from(session.taskState.tasks.values())).catch((err) => {
-      log.warn(`[${session.id}] task-result persist failed: ${err}`)
+    void this.taskResultStore.save(session.meta.id, Array.from(session.taskState.tasks.values())).catch((err) => {
+      log.warn(`[${session.meta.id}] task-result persist failed: ${err}`)
     })
   }
 
@@ -1637,7 +1637,7 @@ export class SessionManager {
       if (this.sessions.get(id) !== session) return
       if (!records || records.length === 0) return
       let reconciled = false
-      if (!this.capsOf(session.provider).tasksSurviveRestart) {
+      if (!this.capsOf(session.meta.provider).tasksSurviveRestart) {
         const plan = planTaskRestartNotice(records, Date.now())
         records = plan.records
         reconciled = plan.changed
@@ -1665,11 +1665,13 @@ export class SessionManager {
    *  tell which arrives first, which races with the optimistic POST
    *  response and produces duplicate cards. */
   private writeStore(s: Session): void {
-    if (!this.store || this.deferredPublications.has(s.id)) return
+    if (!this.store || this.deferredPublications.has(s.meta.id)) return
     // Both rings count — parity with the old single mixed ring. The
     // field-by-field projection lives in session-meta.ts (`toSessionMeta`),
     // which is compile-time checked to cover every `SessionMeta` key.
-    this.store.upsert(toSessionMeta(s, s.history.length + s.subagentHistory.length))
+    const messageCount = s.history.length + s.subagentHistory.length
+    s.meta.messageCount = messageCount
+    this.store.upsert(toSessionMeta(s.meta, messageCount))
   }
 
   private broadcastGlobal(ev: GlobalSessionEvent): void {
@@ -1732,15 +1734,9 @@ export class SessionManager {
     }
   }
 
-  /** Options we store and expose on SessionInfo (subset of full SDK Options).
-   *  The field list itself lives in session-meta.ts (sessionMetaFromOptions). */
-  private snapshotMeta(opts: Options, provider: string): SessionMetaSnapshot {
-    return sessionMetaFromOptions(opts, provider)
-  }
-
   /** Effective per-session CLI debug intent: session override ?? global default. */
   private resolveCliDebug(s: Session): boolean {
-    return s.cliDebug ?? defaultConfig.cliDebug ?? false
+    return s.meta.cliDebug ?? defaultConfig.cliDebug ?? false
   }
 
   /** The start-as custom agent name to carry onto a re-spawn (resume/fork),
@@ -1919,10 +1915,10 @@ export class SessionManager {
       // would advertise canRetryResume but do nothing). Hard-terminal zombies
       // are returned as-is: there's nothing to retry and the client shows the
       // ended banner off the terminated info.
-      if (live.terminated && isTransientTerminatedReason(live.terminatedReason)) {
+      if (live.meta.terminated && isTransientTerminatedReason(live.meta.terminatedReason)) {
         log.info(
           `[session ${id}] resume requested on live transiently-terminated zombie ` +
-          `(reason=${live.terminatedReason}); unloading before re-spawn`,
+          `(reason=${live.meta.terminatedReason}); unloading before re-spawn`,
         )
         await this.unload(id)
       } else {
@@ -2554,7 +2550,7 @@ export class SessionManager {
 
   private async doFork(id: string, opts?: ForkOpts): Promise<SessionInfo> {
     const live = this.sessions.get(id)
-    let meta = live ?? this.store?.get(id)
+    let meta: SessionMeta | undefined = live ? live.meta : this.store?.get(id)
     if (!meta) throw new HttpError(404, `session ${id} not found`)
     this.assertTranscriptMutable(id)
     // Durable-aware (Task 5): a DORMANT source's holder is gone, so the sync
@@ -2808,7 +2804,7 @@ export class SessionManager {
     // turn" button forks a fast-mode session, so without this the fork would
     // silently drop fast mode. Best-effort: a failure is logged and the fork
     // still completes.
-    const sourceFastMode = live?.fastMode ?? meta.fastMode
+    const sourceFastMode = live?.meta.fastMode ?? meta.fastMode
     if (sourceFastMode) {
       const provider = this.providers.get(sourceProvider)
       if (provider?.capabilities?.supportsFastMode) {
@@ -2890,7 +2886,7 @@ export class SessionManager {
     //    Older history beyond the seed is paged in by the client's
     //    loadOlder() scroll-up.
     const liveX = this.sessions.get(id)
-    const metaX = liveX ?? this.store?.get(id)
+    const metaX = liveX ? liveX.meta : this.store?.get(id)
     const historySeed = await this.composeCutSeed(id, fromAssistantUuid, { live: liveX !== undefined })
     log.info(`[session ${id}] discard historySeed: ${historySeed.length} msgs`)
     const forkInfo = await this.fork(id, { resumeSessionAt: fromAssistantUuid, historySeed, inheritIdentity: true })
@@ -3094,7 +3090,7 @@ export class SessionManager {
     // only). A dormant X's subprocess is provably gone: every agent it
     // launched is terminal-or-dead, so 'stopped' is honest there.
     if (!opts.live) {
-      const meta = this.sessions.get(id) ?? this.store?.get(id)
+      const meta = this.sessions.get(id)?.meta ?? this.store?.get(id)
       const extra = await backfillSubagentCompletions(seed, { cwd: meta?.cwd, sessionId: id })
       if (extra.length > 0) {
         log.info(
@@ -3150,13 +3146,13 @@ export class SessionManager {
     // attach a preview without a second pass. readHistoryEntries returns
     // every renderable message in chronological order.
     const live = this.sessions.get(id)
-    const meta = live ?? this.store?.get(id)
-    const providerName = (live?.provider ?? meta?.provider ?? this.defaultProvider)
+    const meta = live ? live.meta : this.store?.get(id)
+    const providerName = (live?.meta.provider ?? meta?.provider ?? this.defaultProvider)
     const provider = this.providers.get(providerName)
     const uuidToMessage = new Map<string, unknown>()
     if (provider?.readHistoryEntries) {
       try {
-        const afterUuid = live?.forkBoundaryUuid ?? meta?.forkBoundaryUuid
+        const afterUuid = live?.meta.forkBoundaryUuid ?? meta?.forkBoundaryUuid
         const entries = await provider.readHistoryEntries(id, afterUuid ? { afterUuid } : {})
         for (const entry of entries) {
           const uuid = (entry.message as { uuid?: string }).uuid
@@ -3182,7 +3178,7 @@ export class SessionManager {
    *  marked with `parentId` so the UI can distinguish it. */
   async createSideChat(parentId: string): Promise<SessionInfo> {
     const live = this.sessions.get(parentId)
-    const meta = live ?? this.store?.get(parentId)
+    const meta = live ? live.meta : this.store?.get(parentId)
     if (!meta) throw new HttpError(404, `parent session ${parentId} not found`)
     this.assertTranscriptMutable(parentId)
     // Durable-aware (Task 5): a dormant parent's holder is gone; refuse Side
@@ -3326,9 +3322,9 @@ export class SessionManager {
    *  is re-captured whenever missing so sessions persisted before the
    *  field existed heal on their next spawn. */
   private captureGitHead(session: Session): void {
-    if (!session.cwd) return
-    const capturedFor = session.cwd
-    if (!session.gitStartSha) {
+    if (!session.meta.cwd) return
+    const capturedFor = session.meta.cwd
+    if (!session.meta.gitStartSha) {
       void tryCaptureGitHead(capturedFor).then((sha) => {
         // Identity check (not .has): a replaced Session object under the same
         // id must not write. cwd check: a relocation mid-capture must not let
@@ -3336,17 +3332,17 @@ export class SessionManager {
         // this field — these callbacks land at an arbitrary point relative to
         // any locked op on the session, so a wholesale writeStore here could
         // revert a concurrent meta write.
-        if (!sha || session.terminated || session.cwd !== capturedFor || this.sessions.get(session.id) !== session) return
-        session.gitStartSha = sha
-        this.store?.patch(session.id, { gitStartSha: sha })
+        if (!sha || session.meta.terminated || session.meta.cwd !== capturedFor || this.sessions.get(session.meta.id) !== session) return
+        session.meta.gitStartSha = sha
+        this.store?.patch(session.meta.id, { gitStartSha: sha })
         this.broadcastGlobal({ kind: 'update', session: this.info(session) })
       }).catch(() => {})
     }
-    if (!session.repoRoot) {
+    if (!session.meta.repoRoot) {
       void tryCaptureRepoRoot(capturedFor).then((root) => {
-        if (!root || session.terminated || session.cwd !== capturedFor || this.sessions.get(session.id) !== session) return
-        session.repoRoot = root
-        this.store?.patch(session.id, { repoRoot: root })
+        if (!root || session.meta.terminated || session.meta.cwd !== capturedFor || this.sessions.get(session.meta.id) !== session) return
+        session.meta.repoRoot = root
+        this.store?.patch(session.meta.id, { repoRoot: root })
       }).catch(() => {})
     }
   }
@@ -3356,12 +3352,12 @@ export class SessionManager {
   private syncEffectiveSettings(session: Session): void {
     const settings = session.handle.getEffectiveSettings?.()
     if (!settings) return
-    session.model = settings.model
+    session.meta.model = settings.model
     if (settings.permissionMode !== undefined) {
-      session.permissionMode = settings.permissionMode as Session['permissionMode']
+      session.meta.permissionMode = settings.permissionMode as Session['meta']['permissionMode']
     }
-    session.effortLevel = settings.effortLevel as Session['effortLevel']
-    session.agent = settings.agent ?? undefined
+    session.meta.effortLevel = settings.effortLevel as Session['meta']['effortLevel']
+    session.meta.agent = settings.agent ?? undefined
   }
 
   /** Shared spawn path for create(), resume(), and fork(). */
@@ -3456,8 +3452,7 @@ export class SessionManager {
     }
 
     const existingMeta = this.store?.get(id)
-    const createdAt = existingMeta?.createdAt ?? Date.now()
-    const metaSnapshot = this.snapshotMeta(fullOpts, providerName)
+    const metaSnapshot = sessionMetaFromOptions(fullOpts, providerName)
 
     // Profile resolution: prefer opts.profileId (create/fork), fall back to
     // persisted meta (resume/respawn). A dangling pin self-heals to the
@@ -3484,62 +3479,58 @@ export class SessionManager {
       else seedMain.push(m)
     }
 
-    const session: Session = {
+    // Seed the in-memory ring with the on-disk transcript tail on resume.
+    // A normally-running session maintains the invariant "history holds the
+    // session's recent messages"; a resumed session starts with an empty
+    // ring because the SDK loads the transcript as CONTEXT and never
+    // re-emits it through the Query stream. Without this seed, the first
+    // subscribe replays nothing and the client shows a blank transcript
+    // until a new turn lands. Seeding here ? before the pump starts and the
+    // session enters the map ? restores the invariant so replay / reconnect
+    // / second-panel subscribe all see the history with zero client-side
+    // special-casing. readHistoryPage already normalizes to the live wire
+    // shape AND applies the same oversized-tool_result cap the live pump
+    // does (see history-reader.ts / trimLargeToolResults), so seeded and
+    // live frames are indistinguishable downstream.
+    // Seed split by frame origin: main-thread frames go to `history`,
+    // subagent frames (parent_tool_use_id != null ? only present in seeds
+    // built from a live session's merged view, e.g. discard(); the
+    // claude/CLI disk reader drops isSidechain lines, while the native log
+    // keeps them) to `subagentHistory`. Each ring takes
+    // its own tail, so neither budget can crowd the other at seed time.
+    // stampReceivedAt fills in any frame that lacks a timestamp (a disk
+    // line without one) so the mergedHistory sort stays a total order.
+    const historySeedMain = seedMain.slice(-this.historyCap)
+    const historySeedSub = seedSub.slice(-this.subagentHistoryCap)
+    // Persisted metadata is built once here (precedence / lifecycle resets
+    // live in sessionMetaForSpawn). Every later field mutation goes through
+    // the meta helpers ? there are no flat persisted fields on Session.
+    const meta = sessionMetaForSpawn({
       id,
-      createdAt,
-      lastActivityAt: Date.now(),
-      ...metaSnapshot,
-      // Title / cwd are re-read from the persisted meta, like gitStartSha /
-      // lastTurnAt / hooks below: the persisted meta is the carry path for a
-      // same-id spawn (resume / respawnFresh). The op lock serializes setCwd /
-      // rename against resume, so they can no longer land inside the
-      // resume → spawn window; writeStore below is still a wholesale replace
-      // from this projection.
-      title: existingMeta?.title ?? metaSnapshot.title,
-      cwd: existingMeta?.cwd ?? metaSnapshot.cwd,
-      worktree: existingMeta?.worktree ?? metaSnapshot.worktree,
-      // Last-known active worktree: keeps the created/resumed SessionInfo (and
-      // the on-disk claim) truthful until the provider's async restore settles
-      // and reports the authoritative value (or null to clear a stale one).
-      activeWorktree: existingMeta?.activeWorktree,
+      provider: providerName,
+      now: Date.now(),
+      opts: fullOpts,
+      snapshot: metaSnapshot,
+      existingMeta,
+      prefs,
+      messageCount: historySeedMain.length + historySeedSub.length,
+    })
+
+    const session: Session = {
+      meta,
       // Carry a spawn-scoped tool-surface profile. A caller-supplied profile
       // (/clear, fork) wins; otherwise capture any create-body passthrough so
-      // it too survives a later /clear. RAM-only — see Session.toolProfile.
+      // it too survives a later /clear. RAM-only ? see Session.toolProfile.
       toolProfile: toolProfile ?? extractToolProfile(fullOpts),
       // The profile this subprocess is spawned WITH, recorded for the aux
       // calls: an unpinned session keeps running on it even after the user
-      // activates another profile (RAM-only — see Session.spawnProfile).
+      // activates another profile (RAM-only ? see Session.spawnProfile).
       spawnProfile: profile,
-      model: metaSnapshot.model,
-      // Legacy callers may still send permissionMode 'plan'; fold it to
-      // 'default' so no live session ever runs under the retired mode.
-      permissionMode: requestedMode === 'plan' ? 'default' : requestedMode,
       handle: undefined as unknown as ProviderSessionHandle,
       canUseTool: undefined,
       channels: createSessionChannels(),
-      // Seed the in-memory ring with the on-disk transcript tail on resume.
-      // A normally-running session maintains the invariant "history holds the
-      // session's recent messages"; a resumed session starts with an empty
-      // ring because the SDK loads the transcript as CONTEXT and never
-      // re-emits it through the Query stream. Without this seed, the first
-      // subscribe replays nothing and the client shows a blank transcript
-      // until a new turn lands. Seeding here — before the pump starts and the
-      // session enters the map — restores the invariant so replay / reconnect
-      // / second-panel subscribe all see the history with zero client-side
-      // special-casing. readHistoryPage already normalizes to the live wire
-      // shape AND applies the same oversized-tool_result cap the live pump
-      // does (see history-reader.ts / trimLargeToolResults), so seeded and
-      // live frames are indistinguishable downstream.
-      // Seed split by frame origin: main-thread frames go to `history`,
-      // subagent frames (parent_tool_use_id != null — only present in seeds
-      // built from a live session's merged view, e.g. discard(); the
-      // claude/CLI disk reader drops isSidechain lines, while the native log
-      // keeps them) to `subagentHistory`. Each ring takes
-      // its own tail, so neither budget can crowd the other at seed time.
-      // stampReceivedAt fills in any frame that lacks a timestamp (a disk
-      // line without one) so the mergedHistory sort stays a total order.
-      history: seedMain.slice(-this.historyCap),
-      subagentHistory: seedSub.slice(-this.subagentHistoryCap),
+      history: historySeedMain,
+      subagentHistory: historySeedSub,
       autoCompacting: false,
       lastContextUsage: undefined,
       lastSessionStats: undefined,
@@ -3550,65 +3541,8 @@ export class SessionManager {
       hookRuns: [],
       pumpTask: Promise.resolve(),
       running: true,
-      terminated: false,
       pendingTurns: 0,
-      // Preserve gitStartSha across resumes — the persisted meta carries
-      // it forward so the "This session" anchor stays stable even if the
-      // server restarts. New sessions get a fresh capture below.
-      gitStartSha: existingMeta?.gitStartSha,
-      repoRoot: existingMeta?.repoRoot,
-      fastMode: existingMeta?.fastMode,
-      // Auto-memory intent. Resume paths (same id) restore from the
-      // persisted meta; create/fork/clear pass the intent on opts where
-      // snapshotMeta captured it. `??` so an explicit intent survives.
-      memory: existingMeta?.memory ?? metaSnapshot.memory,
-      // Pure-UI pref overrides + first-party tool pins. An explicit `prefs`
-      // arg (fork / clear carrying the source's overrides onto a NEW id, where
-      // no persisted meta exists) wins; otherwise restore from the persisted
-      // meta so a resumed session keeps its override instead of silently
-      // reverting to the global default (and then having writeStore() clobber
-      // the persisted value). `??` (not `||`) so an explicit `false` override
-      // survives.
-      showPinnedUserMessage: prefs?.showPinnedUserMessage ?? existingMeta?.showPinnedUserMessage,
-      autoRecap: prefs?.autoRecap ?? existingMeta?.autoRecap,
-      transcriptDetail: prefs?.transcriptDetail ?? existingMeta?.transcriptDetail,
-      cliDebug: existingMeta?.cliDebug ?? metaSnapshot.cliDebug,
-      appToolsGit: prefs?.appToolsGit ?? existingMeta?.appToolsGit,
-      firstPartyTools: prefs?.firstPartyTools ?? existingMeta?.firstPartyTools,
-      pinned: (prefs?.pinned ?? existingMeta?.pinned) ? true : undefined,
-      hooks: existingMeta?.hooks ?? metaSnapshot.hooks,
-      // Additional working directories. Same-id resume keeps the persisted
-      // list (spawn opts carry it too, but the explicit fallback keeps a
-      // resume that did not walk the resume builder — e.g. a recreate chain —
-      // from clobbering the stored intent); create/fork/clear pass theirs.
-      additionalDirectories:
-        existingMeta?.additionalDirectories ?? metaSnapshot.additionalDirectories,
-      // Carry lastTurnAt forward from the persisted meta on resume. The
-      // pump only stamps `lastTurnAt` when a real `result` lands
-      // (session-pump.ts); a bare resume emits system/init but NO result,
-      // so without this the resurrected session starts with
-      // lastTurnAt === undefined. writeStore() below is a wholesale
-      // replace (not a merge), so it would then overwrite the on-disk
-      // lastTurnAt with undefined — and the NEXT resume (after the
-      // session goes dormant again without a new completed turn) trips
-      // the `!meta.lastTurnAt` "the first turn never completed" guard in
-      // resume() and marks the session terminated. create()/fork() pass
-      // a fresh id (no existingMeta) so this stays undefined for them.
-      lastTurnAt: existingMeta?.lastTurnAt,
-      // Side Chat parentId — set here so the `created` broadcast already
-      // carries the field, avoiding a sidebar flash of the session without it.
-      parentId: (opts as Record<string, unknown>).parentId as string | undefined,
-      // Agent Team binding: resume keeps the persisted binding; fresh spawns
-      // (create / fork / clear / teammate spawn) capture it from opts — a
-      // fork/clear starts with none, so it becomes an ordinary session.
-      teamRootId: existingMeta?.teamRootId ?? metaSnapshot.teamRootId,
-      teamName: existingMeta?.teamName ?? metaSnapshot.teamName,
-      teamParentId: existingMeta?.teamParentId ?? metaSnapshot.teamParentId,
-      teamMode: existingMeta?.teamMode ?? metaSnapshot.teamMode,
-      // Side Chat fork boundary uuid — captured by createSideChat so history
-      // reads can exclude the inherited parent prefix via `afterUuid`.
-      forkBoundaryUuid: (opts as Record<string, unknown>).forkBoundaryUuid as string | undefined,
-      // Seed the session-level skill override. RAM-only — fork() passes
+      // Seed the session-level skill override. RAM-only ? fork() passes
       // the parent's value through; create()/resume() pass undefined and
       // fall back to the global config via the spawn-time projection
       // below. Stored on the Session so info()/persist() can broadcast it
@@ -3617,10 +3551,6 @@ export class SessionManager {
       // Seed dispatch-side runtime state; promptUuids carries the resume
       // sidecar (empty for fresh spawn / fork / clear).
       dispatch: { ...createSessionDispatchState(), promptUuids: promptUuids ?? [] },
-      // A fresh spawn (create / resume / fork / clear) is live, so it's no
-      // longer in the deliberately-slept state. This clears a persisted
-      // slept:true when the user resumes a session they had slept.
-      slept: false,
     }
 
     // Resolve the native auto-memory containment roots before the broker
@@ -3655,7 +3585,7 @@ export class SessionManager {
         session,
         undefined,
         (s) => {
-          if (!this.sessions.has(s.id)) return
+          if (!this.sessions.has(s.meta.id)) return
           this.broadcastGlobal({ kind: 'update', session: this.info(s) })
         },
       )
@@ -3675,7 +3605,7 @@ export class SessionManager {
         session,
         undefined,
         (s) => {
-          if (!this.sessions.has(s.id)) return
+          if (!this.sessions.has(s.meta.id)) return
           this.broadcastGlobal({ kind: 'update', session: this.info(s) })
         },
       )
@@ -3770,11 +3700,11 @@ export class SessionManager {
       permissionMode: requestedMode === 'plan' ? 'default' : requestedMode,
       title: fullOpts.title,
       betas: Array.isArray(fullOpts.betas) ? fullOpts.betas : undefined,
-      effortLevel: session.effortLevel,
-      thinking: session.thinking,
-      taskBudget: session.taskBudget,
-      fastMode: session.fastMode,
-      memory: session.memory,
+      effortLevel: session.meta.effortLevel,
+      thinking: session.meta.thinking,
+      taskBudget: session.meta.taskBudget,
+      fastMode: session.meta.fastMode,
+      memory: session.meta.memory,
       cliDebug: this.resolveCliDebug(session),
       env: customEnv,
       mcpServers: fullOpts.mcpServers as Record<string, unknown> | undefined,
@@ -3970,7 +3900,7 @@ export class SessionManager {
           ? await this.clientOperationStore.get(id, clientOperationId)
           : null
         if (prior) return { uuid: prior.promptUuid, receivedAt: prior.receivedAt } as SentUserMessage
-        if (this.capsOf(s.provider).hostDrivenAutoCompact && this.phaseOf(s) === 'idle') {
+        if (this.capsOf(s.meta.provider).hostDrivenAutoCompact && this.phaseOf(s) === 'idle') {
           await this.autoCompactBeforeSend(s, lifecycle)
           this.assertSendCurrent(s, lifecycle)
         }
@@ -3983,7 +3913,7 @@ export class SessionManager {
           message: { role: 'user', content: text },
           parent_tool_use_id: null,
           uuid: randomUUID(),
-          session_id: s.id,
+          session_id: s.meta.id,
           ...(skillMentions === undefined || skillMentions.names.length === 0 ? {} : { skillMentions }),
           ...(origin !== undefined ? { origin } : {}),
         }
@@ -3991,7 +3921,7 @@ export class SessionManager {
           `[session ${id}] send PRE-PUSH — ${text.length} chars, uuid=${userMsg.uuid}, ` +
           `pendingTurns=${s.pendingTurns}, input.closed=${s.handle.closed}, ` +
           `input.queueDepth=${s.handle.queueDepth}, ` +
-          `running=${s.running}, terminated=${s.terminated}`,
+          `running=${s.running}, terminated=${s.meta.terminated}`,
         )
         const sent = this.dispatchNewUserMessage(s, userMsg, undefined, clientOperationId)
         if (clientOperationId) {
@@ -4089,7 +4019,7 @@ export class SessionManager {
           ? await this.clientOperationStore.get(id, clientOperationId)
           : null
         if (prior) return { uuid: prior.promptUuid, receivedAt: prior.receivedAt } as SentUserMessage
-        if (this.capsOf(s.provider).hostDrivenAutoCompact && this.phaseOf(s) === 'idle') {
+        if (this.capsOf(s.meta.provider).hostDrivenAutoCompact && this.phaseOf(s) === 'idle') {
           await this.autoCompactBeforeSend(s, lifecycle)
           this.assertSendCurrent(s, lifecycle)
         }
@@ -4122,10 +4052,10 @@ export class SessionManager {
           message: { role: 'user', content: publicAttachmentContent(resolvedContent) as ProviderInputContentBlock[] },
           parent_tool_use_id: null,
           uuid: randomUUID(),
-          session_id: s.id,
+          session_id: s.meta.id,
           ...(skillMentions === undefined || skillMentions.names.length === 0 ? {} : { skillMentions }),
         }
-        if (this.capsOf(s.provider).persistentAttachmentRefs) {
+        if (this.capsOf(s.meta.provider).persistentAttachmentRefs) {
           userUuid = userMsg.uuid!
           this.registerAttachmentLeases(id, userUuid, leaseIds)
           leaseRegistered = true
@@ -4158,14 +4088,14 @@ export class SessionManager {
         }
         return sent
       } catch (err) {
-        if (this.capsOf(s.provider).persistentAttachmentRefs) {
+        if (this.capsOf(s.meta.provider).persistentAttachmentRefs) {
           if (leaseRegistered && userUuid !== undefined) {
             this.releaseAttachmentLeasesForUuid(id, userUuid)
           } else this.releaseAttachmentLeaseIds(leaseIds)
         }
         throw err
       } finally {
-        if (!this.capsOf(s.provider).persistentAttachmentRefs) this.releaseAttachmentLeaseIds(leaseIds)
+        if (!this.capsOf(s.meta.provider).persistentAttachmentRefs) this.releaseAttachmentLeaseIds(leaseIds)
         this.endSend(s, lifecycle)
       }
     })
@@ -4193,7 +4123,7 @@ export class SessionManager {
     // admission closed was a quiesce blocker; its settle re-evaluates the pending
     // rebuild. A send that dispatched a turn keeps pendingTurns > 0, so the
     // scheduler stays gated until that turn settles.
-    this.schedulePendingRebuilds(s.id)
+    this.schedulePendingRebuilds(s.meta.id)
   }
 
   private cancelPendingSend(id: string, reason: 'interrupt' | 'clear' | 'delete'): void {
@@ -4210,18 +4140,18 @@ export class SessionManager {
     lifecycle: SendLifecycleState & { controller: AbortController },
   ): void {
     if (lifecycle.controller.signal.aborted) {
-      throw new HttpError(409, `session ${s.id} send was interrupted`)
+      throw new HttpError(409, `session ${s.meta.id} send was interrupted`)
     }
-    const current = this.requireSendable(s.id)
+    const current = this.requireSendable(s.meta.id)
     const state = this.sendState(s)
     if (
       current !== s ||
-      this.sessions.get(s.id) !== s ||
+      this.sessions.get(s.meta.id) !== s ||
       s.clearing ||
       state.interruptEpoch !== lifecycle.interruptEpoch ||
       state.clearGeneration !== lifecycle.clearGeneration
     ) {
-      throw new HttpError(409, `session ${s.id} changed while attachments were resolving`)
+      throw new HttpError(409, `session ${s.meta.id} changed while attachments were resolving`)
     }
     state.controller = lifecycle.controller
   }
@@ -4236,7 +4166,7 @@ export class SessionManager {
     s: Session,
     lifecycle: SendLifecycleState & { controller: AbortController },
   ): Promise<void> {
-    if (!this.capsOf(s.provider).hostDrivenAutoCompact || this.phaseOf(s) !== 'idle') return
+    if (!this.capsOf(s.meta.provider).hostDrivenAutoCompact || this.phaseOf(s) !== 'idle') return
     let joined: Promise<void> | undefined
     for (;;) {
       const inFlight = this.autoCompactOperations.get(s)
@@ -4244,14 +4174,14 @@ export class SessionManager {
         try {
           await inFlight.promise
         } catch (err) {
-          log.warn(`[session ${s.id}] auto-compact before send failed:`, err)
+          log.warn(`[session ${s.meta.id}] auto-compact before send failed:`, err)
         }
         this.assertSendCurrent(s, lifecycle)
         joined = inFlight.promise
         continue
       }
       const operationBeforeUsage = this.autoCompactOperations.get(s)
-      const raw = await this.contextUsage(s.id)
+      const raw = await this.contextUsage(s.meta.id)
       this.assertSendCurrent(s, lifecycle)
       // A post-turn trigger may have compacted while the control call was in
       // flight. Its raw snapshot is now stale even if the operation has already
@@ -4260,7 +4190,7 @@ export class SessionManager {
       try {
         await this.maybeAutoCompact(s, autoCompactPressureFromRaw(raw))
       } catch (err) {
-        log.warn(`[session ${s.id}] auto-compact before send failed:`, err)
+        log.warn(`[session ${s.meta.id}] auto-compact before send failed:`, err)
       }
       this.assertSendCurrent(s, lifecycle)
       return
@@ -4280,7 +4210,7 @@ export class SessionManager {
     providerContent?: readonly (ProviderContentBlock | ResolvedImageBlock)[],
     clientOperationId?: string,
   ): SentUserMessage {
-    const rollbackAnchor = this.captureAnchor(s.id, s, userMsg.uuid!)
+    const rollbackAnchor = this.captureAnchor(s.meta.id, s, userMsg.uuid!)
     try {
       this.dispatchUserMessage(s, userMsg, providerContent, clientOperationId)
       return userMsg as SentUserMessage
@@ -4301,7 +4231,7 @@ export class SessionManager {
    *  (onInputConsumed), so the anchor reflects the actual pre-turn tree
    *  rather than a mid-previous-turn snapshot. */
   private captureAnchor(id: string, s: Session, userUuid: string): () => void {
-    const cwd = s.cwd
+    const cwd = s.meta.cwd
     if (!cwd) return () => {}
     // Must match phaseOf exactly — includes clearing + backgroundSubagentCount.
     if (this.phaseOf(s) !== 'idle') {
@@ -4329,7 +4259,7 @@ export class SessionManager {
    *  time IS the correct pre-turn tree: the SDK read the message but has
    *  not started its tools yet. */
   private captureAnchorNow(id: string, s: Session, userUuid: string, shouldRecord: () => boolean = () => true): void {
-    const cwd = s.cwd
+    const cwd = s.meta.cwd
     if (!cwd) return
     const state: SessionTurnSnapshot = {
       messageId: userUuid,
@@ -4373,12 +4303,12 @@ export class SessionManager {
       if (state !== undefined) {
         // The barrier: on a cold repo the first capture can take seconds.
         await state.anchorReady
-        for (const target of toolTargetPaths(toolName, input, session.cwd ?? '')) {
+        for (const target of toolTargetPaths(toolName, input, session.meta.cwd ?? '')) {
           if (state.captures.has(target)) continue
           try {
-            state.captures.set(target, await this.snapshots.captureToolTarget(session.id, target))
+            state.captures.set(target, await this.snapshots.captureToolTarget(session.meta.id, target))
           } catch (err) {
-            log.warn(`[session ${session.id}] tool-target capture failed for ${target}: ${(err as Error).message ?? err}`)
+            log.warn(`[session ${session.meta.id}] tool-target capture failed for ${target}: ${(err as Error).message ?? err}`)
           }
         }
       }
@@ -4468,7 +4398,7 @@ export class SessionManager {
       // receivedAt is the server's receive moment — queue time, not the later
       // materialization — so the published frame carries the true stamp.
       stampReceivedAt(userMsg as SDKUserMessage)
-      const writer = this.writerFor(s.id)
+      const writer = this.writerFor(s.meta.id)
       const dispatchOrdinal = writer.nextDispatchOrdinal()
       // Dispatch ledger (spec §8.1 drain-preserve): track the queued prompt's
       // ordinal/kind/payload so a rebuild quiesce can preserve + replay it.
@@ -4485,7 +4415,7 @@ export class SessionManager {
         // recognize its own queued bubble and not paint a duplicate (§8.3).
         ...(clientOperationId !== undefined ? { clientOperationId } : {}),
       }).catch((err) => {
-        log.warn(`[session ${s.id}] queued-not-published commit failed: ${(err as Error).message ?? err}`)
+        log.warn(`[session ${s.meta.id}] queued-not-published commit failed: ${(err as Error).message ?? err}`)
       })
       return
     }
@@ -4494,7 +4424,7 @@ export class SessionManager {
     // (the ledger holds only the unconsumed drainable set). An idle prompt is
     // usually consumed synchronously; a provider that parks it (native durable-
     // retry) leaves it in the host queue, where the drain preserves + replays it.
-    const writer = this.writerFor(s.id)
+    const writer = this.writerFor(s.meta.id)
     const dispatchOrdinal = writer.nextDispatchOrdinal()
     const ledger = (s.dispatch.dispatchLedger ??= new Map())
     ledger.set(userMsg.uuid!, { kind: 'user', dispatchOrdinal, payload: userMsg as SDKUserMessage, providerPayload: forSdk })
@@ -4524,7 +4454,7 @@ export class SessionManager {
       payload: userMsg,
       providerPayload: forSdk,
     }).catch((err) => {
-      log.warn(`[session ${s.id}] dispatch-state commit failed: ${(err as Error).message ?? err}`)
+      log.warn(`[session ${s.meta.id}] dispatch-state commit failed: ${(err as Error).message ?? err}`)
     })
   }
 
@@ -4642,7 +4572,7 @@ export class SessionManager {
     const idx = list.findIndex((e) => e.u === echoUuid && e.v == null)
     if (idx === -1) return // already paired, or no such send (resume replay)
     list[idx] = { ...list[idx], v: echoUuid }
-    void this.promptUuidStore.save(s.id, list)
+    void this.promptUuidStore.save(s.meta.id, list)
   }
 
 
@@ -4665,7 +4595,7 @@ export class SessionManager {
     // path for ALL sends (behavior-preserving) and adds fire-and-forget durable
     // dispatch states via the writer; the durable-before-publish appendDurable
     // publish path (D1) lands in Task 2.
-    this.recordTranscriptFor(s.id, ringMessage)
+    this.recordTranscriptFor(s.meta.id, ringMessage)
     for (const sub of s.channels.subscribers.values()) sub.push(ringMessage)
     this.afterUserMessagePublished(s)
   }
@@ -4673,7 +4603,7 @@ export class SessionManager {
   /** Lifecycle bookkeeping shared by every user-prompt publish path (D1):
    *  working-state, auto-resume reset, recap/summary invalidation, persist. */
   private afterUserMessagePublished(s: Session): void {
-    s.lastActivityAt = Date.now()
+    s.meta.lastActivityAt = Date.now()
     // Mark the session as mid-turn. We cap at 1 (not a true counter)
     // because the SDK may merge multiple queued user messages into fewer
     // assistant turns — a true count would inflate permanently. The pump
@@ -4685,7 +4615,7 @@ export class SessionManager {
     this.autoResumeCounts.delete(s)
     // Invalidate the stored recap — a new message means it's stale.
     // The next idle window triggers a fresh generation.
-    this.recapManager.invalidate(s.id)
+    this.recapManager.invalidate(s.meta.id)
     // A new turn invalidates the previous turn's completion summary. If this
     // turn ends WITHOUT a result frame (interrupt heal, local `!` command,
     // clean query shutdown), the client's working→false edge would otherwise
@@ -4694,7 +4624,7 @@ export class SessionManager {
     // Guard against concurrent unload(): if the session was removed from
     // the map between the initial running check and here, persisting would
     // overwrite the terminal state written by unload().
-    if (this.sessions.has(s.id) && s.running) this.persist(s)
+    if (this.sessions.has(s.meta.id) && s.running) this.persist(s)
   }
 
   /** The session's durable dispatch writer (T7b, D5), lazily created. Deps look
@@ -4749,8 +4679,8 @@ export class SessionManager {
           publishQueued: (op) => {
             const s = session()
             if (!s) return
-            const frame = this.queuedStatusFrame(s.id, op)
-            if (frame) this.pushMessageStatus(s.id, frame)
+            const frame = this.queuedStatusFrame(s.meta.id, op)
+            if (frame) this.pushMessageStatus(s.meta.id, frame)
           },
           // Ring append + lifecycle bookkeeping for a materialized prompt, AFTER
           // appendDurable's seq allocation + fsync + broadcast (durable-before-
@@ -4883,7 +4813,7 @@ export class SessionManager {
         if (opts?.cancelQueued) {
           uuids.add(steerUuid)
           s.dispatch.steeredInFlight.delete(steerUuid)
-          void this.steeredStore.markWithdrawn(s.id, steerUuid, Date.now())
+          void this.steeredStore.markWithdrawn(s.meta.id, steerUuid, Date.now())
         }
       }
       // Queued-not-published withdrawals join the same union: their uuids are
@@ -5018,7 +4948,7 @@ export class SessionManager {
         `[session ${id}] interrupt() resolved in ${Date.now() - startedAt}ms, ` +
         `withdrawn=${removed} (receipt=${receiptNote})`,
       )
-      s.lastActivityAt = Date.now()
+      s.meta.lastActivityAt = Date.now()
       this.persist(s)
       return removed
     } catch (err) {
@@ -5071,9 +5001,9 @@ export class SessionManager {
         kept++
       }
     }
-    this.releaseAttachmentLeasesForMessages(s.id, msgs)
+    this.releaseAttachmentLeasesForMessages(s.meta.id, msgs)
     if (kept > 0) {
-      log.debug(`[session ${s.id}] cancelQueued kept ${kept} non-user-turn message(s) in the input queue`)
+      log.debug(`[session ${s.meta.id}] cancelQueued kept ${kept} non-user-turn message(s) in the input queue`)
     }
     return { msgs, uuids }
   }
@@ -5154,7 +5084,7 @@ export class SessionManager {
       }
       this.pushMessageStatus(id, { kind: 'messages-withdrawn', sessionId: id, uuids: [uuid] })
       this.evictTranscriptAndBroadcast(id, [uuid])
-      s.lastActivityAt = Date.now()
+      s.meta.lastActivityAt = Date.now()
       this.persist(s)
       log.info(`[session ${id}] withdrew queued message ${uuid} (${op ? 'queued-not-published' : 'host-queue'})`)
       return 1
@@ -5229,7 +5159,7 @@ export class SessionManager {
       'background tasks',
       'supportsTaskControl',
     )(toolUseId)
-    s.lastActivityAt = Date.now()
+    s.meta.lastActivityAt = Date.now()
     this.persist(s)
     return result
   }
@@ -5263,7 +5193,7 @@ export class SessionManager {
       'task stop',
       'supportsTaskControl',
     )(taskId)
-    s.lastActivityAt = Date.now()
+    s.meta.lastActivityAt = Date.now()
     this.persist(s)
   }
 
@@ -5308,7 +5238,7 @@ export class SessionManager {
     // committed generation. An exec already in flight when admission closed is
     // accepted work — quiesceEligible blocks on it until it settles.
     this.assertRebuildAdmission(id)
-    const cwd = s.cwd
+    const cwd = s.meta.cwd
     if (!cwd) throw new HttpError(400, 'session has no cwd — cannot run a shell command')
     const share = opts.share ?? false
     log.info(`[session ${id}] exec${share ? ' (shared)' : ' (local)'}: ${command.slice(0, 120)}`)
@@ -5340,7 +5270,7 @@ export class SessionManager {
       message: { role: 'user', content: text },
       parent_tool_use_id: null,
       uuid: randomUUID(),
-      session_id: s.id,
+      session_id: s.meta.id,
     }
     if (share) {
       // `!!` — inject into the SDK transcript so the model sees the output.
@@ -5404,7 +5334,7 @@ export class SessionManager {
     const existing = this.terminals.get(id)
     if (existing) return existing
     const live = this.sessions.get(id)
-    const meta = live ?? this.store?.get(id)
+    const meta = live ? live.meta : this.store?.get(id)
     if (!meta) throw new HttpError(404, `session ${id} not found`)
     const cwd = meta.cwd
     if (!cwd) throw new HttpError(400, 'session has no cwd — cannot open a terminal')
@@ -5600,7 +5530,7 @@ export class SessionManager {
    *  Idempotent: a second clear() while one is already in flight returns the
    *  current SessionInfo without re-driving the lifecycle. */
   private assertTeamSessionClearable(id: string): void {
-    const teamRoot = this.sessions.get(id)?.teamRootId ?? this.store?.get(id)?.teamRootId
+    const teamRoot = this.sessions.get(id)?.meta.teamRootId ?? this.store?.get(id)?.teamRootId
     if (!teamRoot) return
     throw new HttpError(400, 'team_session_not_clearable', {
       error: 'team sessions cannot be cleared in v1',
@@ -5712,10 +5642,10 @@ export class SessionManager {
       // which exposes effective values. Other providers keep the old settings.
       const resetBase = s.handle.getResetBaseSettings?.()
       const settings = {
-        provider: s.provider,
-        cwd: s.cwd,
-        model: resetBase ? resetBase.model : s.model,
-        permissionMode: (resetBase ? resetBase.permissionMode : s.permissionMode) as Session['permissionMode'],
+        provider: s.meta.provider,
+        cwd: s.meta.cwd,
+        model: resetBase ? resetBase.model : s.meta.model,
+        permissionMode: (resetBase ? resetBase.permissionMode : s.meta.permissionMode) as Session['meta']['permissionMode'],
         // Plain /clear starts a FRESH conversation, so Y is untitled — the
         // sidebar falls back to the id prefix and the first post-clear message
         // auto-titles it. Carrying X's title over would stick a stale label on
@@ -5724,29 +5654,29 @@ export class SessionManager {
         // conversation, so it keeps X's title: the client's isFirstUserTurn is
         // suppressed by the seeded summary, so a compacted Y would otherwise
         // stay untitled forever.
-        title: opts?.seedText ? s.title : undefined,
-        effortLevel: (resetBase ? resetBase.effortLevel : s.effortLevel) as Session['effortLevel'],
+        title: opts?.seedText ? s.meta.title : undefined,
+        effortLevel: (resetBase ? resetBase.effortLevel : s.meta.effortLevel) as Session['meta']['effortLevel'],
         skills: resetBase?.skills,
-        thinking: s.thinking,
-        taskBudget: s.taskBudget,
-        autoCompactWindow: s.autoCompactWindow,
-        betas: s.betas,
-        hooks: s.hooks,
+        thinking: s.meta.thinking,
+        taskBudget: s.meta.taskBudget,
+        autoCompactWindow: s.meta.autoCompactWindow,
+        betas: s.meta.betas,
+        hooks: s.meta.hooks,
         // /clear resets the conversation, not the configuration: X's extra
         // working directories carry onto Y (already normalized absolute).
-        additionalDirectories: s.additionalDirectories,
-        fastMode: s.fastMode,
-        enabledPlugins: s.enabledPlugins,
+        additionalDirectories: s.meta.additionalDirectories,
+        fastMode: s.meta.fastMode,
+        enabledPlugins: s.meta.enabledPlugins,
         // /clear resets the conversation, not the composition: Y keeps X's
         // preset label + revision (and the already-carried composition fields).
-        preset: s.preset,
-        presetRevision: s.presetRevision,
+        preset: s.meta.preset,
+        presetRevision: s.meta.presetRevision,
         // Carry X's MCP selection onto Y — a /clear must not widen the tool
         // set to whatever is globally enabled right now (same semantics as
         // resume / fork; applySessionMcpServers consumes this).
-        mcpServerNames: s.mcpServerNames,
-        parentId: s.parentId,
-        memory: s.memory,
+        mcpServerNames: s.meta.mcpServerNames,
+        parentId: s.meta.parentId,
+        memory: s.meta.memory,
         // Carry X's session-level skill override onto Y so a pinned restrictive
         // policy survives /clear. fork() forwards this via its 5th spawn() arg;
         // clear() must do the same or Y silently falls back to the global
@@ -5759,7 +5689,7 @@ export class SessionManager {
         // (and compact, which shares this path) resets the CONVERSATION, not
         // the session's configuration. Dropping it here would silently hand
         // back a plain session after twenty turns as a custom agent.
-        agent: s.agent,
+        agent: s.meta.agent,
         // Carry X's worktree isolation onto Y: X's cwd IS the worktree path,
         // so Y runs there — without the metadata Y would be an unbadged
         // session inside a worktree dir the delete-confirm dirty check never
@@ -5770,8 +5700,8 @@ export class SessionManager {
         // recorded path — backfill it from X's cwd (the actual dir), so Y's
         // meta claims the inherited dir for cleanup, the dirty check and the
         // orphan sweep instead of relying on cwd fallbacks everywhere.
-        worktree: s.worktree
-          ? { ...s.worktree, path: s.worktree.path ?? s.cwd }
+        worktree: s.meta.worktree
+          ? { ...s.meta.worktree, path: s.meta.worktree.path ?? s.meta.cwd }
           : undefined,
       }
 
@@ -5785,19 +5715,19 @@ export class SessionManager {
       // collapses to `undefined` rather than an empty object, so spawn's
       // `prefs?.field ?? existingMeta?.field` fallback stays live for any
       // future same-id caller — an empty object would shadow it.
-      const carriedPrefs = s.showPinnedUserMessage !== undefined
-        || s.autoRecap !== undefined
-        || s.transcriptDetail !== undefined
-        || s.appToolsGit !== undefined
-        || s.firstPartyTools !== undefined
-        || s.pinned !== undefined
+      const carriedPrefs = s.meta.showPinnedUserMessage !== undefined
+        || s.meta.autoRecap !== undefined
+        || s.meta.transcriptDetail !== undefined
+        || s.meta.appToolsGit !== undefined
+        || s.meta.firstPartyTools !== undefined
+        || s.meta.pinned !== undefined
         ? {
-            showPinnedUserMessage: s.showPinnedUserMessage,
-            autoRecap: s.autoRecap,
-            transcriptDetail: s.transcriptDetail,
-            appToolsGit: s.appToolsGit,
-            firstPartyTools: s.firstPartyTools,
-            pinned: s.pinned,
+            showPinnedUserMessage: s.meta.showPinnedUserMessage,
+            autoRecap: s.meta.autoRecap,
+            transcriptDetail: s.meta.transcriptDetail,
+            appToolsGit: s.meta.appToolsGit,
+            firstPartyTools: s.meta.firstPartyTools,
+            pinned: s.meta.pinned,
           }
         : undefined
 
@@ -6110,7 +6040,7 @@ export class SessionManager {
       type: 'system',
       subtype: 'compact_boundary',
       uuid: randomUUID(),
-      session_id: s.id,
+      session_id: s.meta.id,
       ...(handoff ? { handoff: true } : {}),
       compact_metadata: {
         trigger: handoff ? 'manual' : 'auto',
@@ -6122,7 +6052,7 @@ export class SessionManager {
     // Seq-assign the synthetic divider before broadcast (Task 3) — it is a
     // renderable system frame (compact_boundary) the client shows as a
     // top-level transcript row.
-    this.recordTranscriptFor(s.id, boundary)
+    this.recordTranscriptFor(s.meta.id, boundary)
     for (const sub of s.channels.subscribers.values()) {
       try { sub.push(boundary) } catch { /* dropped */ }
     }
@@ -6131,7 +6061,7 @@ export class SessionManager {
     // Native already persisted it through the durable barrier above.
     const control = s.handle.sendControlMessage
     if (!durableSeed && typeof control !== 'function') {
-      throw new HttpError(501, `provider ${s.provider} does not support compact seeding`)
+      throw new HttpError(501, `provider ${s.meta.provider} does not support compact seeding`)
     }
     const seed: SDKUserMessage & { isCompactSummary: true } = {
       type: 'user',
@@ -6141,7 +6071,7 @@ export class SessionManager {
       isCompactSummary: true,
       shouldQuery: false,
       uuid: seedUuid,
-      session_id: s.id,
+      session_id: s.meta.id,
     }
     if (!durableSeed) {
       control.call(s.handle, seed)
@@ -6149,16 +6079,16 @@ export class SessionManager {
       // riding the host input queue is preserved by a rebuild quiesce and
       // replayed via sendControlMessage BEFORE its dependent user turn.
       const ledger = (s.dispatch.dispatchLedger ??= new Map())
-      ledger.set(seedUuid, { kind: 'control', dispatchOrdinal: this.writerFor(s.id).nextDispatchOrdinal(), payload: seed })
+      ledger.set(seedUuid, { kind: 'control', dispatchOrdinal: this.writerFor(s.meta.id).nextDispatchOrdinal(), payload: seed })
     }
     stampReceivedAt(seed)
     pushBounded(s.history, seed, this.historyCap)
     // Seq-assign the hand-off seed before broadcast (Task 3).
-    this.recordTranscriptFor(s.id, seed)
+    this.recordTranscriptFor(s.meta.id, seed)
     for (const sub of s.channels.subscribers.values()) {
       try { sub.push(seed) } catch { /* dropped */ }
     }
-    s.lastActivityAt = Date.now() // restart the idle clock on Y
+    s.meta.lastActivityAt = Date.now() // restart the idle clock on Y
   }
 
   /** Native auto-compact (P1.1): when an IDLE session has crossed its
@@ -6202,7 +6132,7 @@ export class SessionManager {
     // Degraded fence (spec §10): a degraded holder accepts no durable append,
     // so compacting would append the provider marker + ring frames with no seq
     // rows. A degraded session compacts only after recovery lifts the fence.
-    if (this.transcriptStores.get(s.id)?.degraded === true) return
+    if (this.transcriptStores.get(s.meta.id)?.degraded === true) return
     const compactInPlace = s.handle.compactInPlace
     if (!compactInPlace) return
     if (this.phaseOf(s) !== 'idle') return
@@ -6240,8 +6170,8 @@ export class SessionManager {
     const dispatchHook = s.handle.dispatchHook
     if (!dispatchHook) return {}
     const decision = await dispatchHook.call(s.handle, 'PreCompact', {
-      session_id: s.id,
-      cwd: s.cwd,
+      session_id: s.meta.id,
+      cwd: s.meta.cwd,
       hook_event_name: 'PreCompact',
       trigger,
       // CLI parity: the hook sees the user's `/compact` focus instructions
@@ -6250,7 +6180,7 @@ export class SessionManager {
     })
     if (decision.action === 'block') {
       const reason = decision.block?.reason ?? ''
-      log.info(`[session ${s.id}] ${trigger} compact blocked by PreCompact hook: ${reason}`)
+      log.info(`[session ${s.meta.id}] ${trigger} compact blocked by PreCompact hook: ${reason}`)
       return { blockedBy: reason }
     }
     return { instructions: decision.customInstructions }
@@ -6262,7 +6192,7 @@ export class SessionManager {
     compactInPlace: NonNullable<ProviderSessionHandle['compactInPlace']>,
   ): Promise<boolean> {
     const usage = pressure === undefined
-      ? this.getCachedContextUsage(s.id) ?? s.lastContextUsage
+      ? this.getCachedContextUsage(s.meta.id) ?? s.lastContextUsage
       : pressure
     if (!usage) return false
     const threshold = usage.autoCompactThreshold
@@ -6295,8 +6225,8 @@ export class SessionManager {
   private async runManualCompact(s: Session): Promise<void> {
     const request = s.manualCompactRequest
     if (!request) return
-    if (this.sessions.get(s.id) !== s) return
-    if (this.transcriptStores.get(s.id)?.degraded === true) return
+    if (this.sessions.get(s.meta.id) !== s) return
+    if (this.transcriptStores.get(s.meta.id)?.degraded === true) return
     const compactInPlace = s.handle.compactInPlace
     if (!compactInPlace) return
     if (this.phaseOf(s) !== 'idle') return
@@ -6362,7 +6292,7 @@ export class SessionManager {
     // A user turn (or a load/clear/delete) can win the summarization window.
     // Idle compacts re-check identity + idle phase; mid-turn compacts re-check
     // identity, the turn signal, and that the live history did not move.
-    if (this.sessions.get(s.id) !== s) return false
+    if (this.sessions.get(s.meta.id) !== s) return false
     if (turnMode) {
       if (opts?.signal?.aborted) return false
       if (s.handle.getCompactionInputRevision?.() !== revision) return false
@@ -6392,7 +6322,7 @@ export class SessionManager {
     // cached window returns for mid-turn assistant-frame updates.
     this.reconcileContextUsage(s)
     log.info(
-      `[session ${s.id}] ${trigger === 'manual' ? 'manual compact' : 'auto-compact'}: appended compact marker, history retained ` +
+      `[session ${s.meta.id}] ${trigger === 'manual' ? 'manual compact' : 'auto-compact'}: appended compact marker, history retained ` +
       `(pre_tokens=${preTokens}${threshold !== undefined ? `, threshold=${threshold}` : ''})`,
     )
     return true
@@ -6420,7 +6350,7 @@ export class SessionManager {
     const s = this.sessions.get(id)
     if (!s) return false
     // Degraded fence (spec §10): no durable append is accepted here.
-    if (this.transcriptStores.get(s.id)?.degraded === true) return false
+    if (this.transcriptStores.get(s.meta.id)?.degraded === true) return false
     const compactInPlace = s.handle.compactInPlace
     if (!compactInPlace) return false
     // Turn-mode compaction requires the live-history input and its revision
@@ -6443,7 +6373,7 @@ export class SessionManager {
           try {
             await inFlight.promise
           } catch (err) {
-            log.warn(`[session ${s.id}] joined auto-compact failed:`, err)
+            log.warn(`[session ${s.meta.id}] joined auto-compact failed:`, err)
           }
           if (req.signal.aborted || this.sessions.get(id) !== s) return false
           // The joined operation records its own outcome, so a splice that
@@ -6458,14 +6388,14 @@ export class SessionManager {
       const operation = this.runInPlaceCompact(
         s, compactInPlace, preTokens, 'auto', threshold, undefined, { mode: 'turn', signal: req.signal },
       ).catch((err) => {
-        log.warn(`[session ${s.id}] in-turn compaction failed:`, err)
+        log.warn(`[session ${s.meta.id}] in-turn compaction failed:`, err)
         return false
       })
       return await this.trackAutoCompact(s, operation)
     } finally {
       if (!wasCompacting && s.compacting) {
         s.compacting = undefined
-        if (this.sessions.get(s.id) === s) {
+        if (this.sessions.get(s.meta.id) === s) {
           this.broadcastGlobal({ kind: 'update', session: this.info(s) })
         }
       }
@@ -6517,7 +6447,7 @@ export class SessionManager {
       type: 'system',
       subtype: 'compact_boundary',
       uuid,
-      session_id: s.id,
+      session_id: s.meta.id,
       compact_metadata: {
         trigger,
         pre_tokens: preTokens,
@@ -6525,7 +6455,7 @@ export class SessionManager {
     }
     stampReceivedAt(boundary)
     pushBounded(s.history, boundary, this.historyCap)
-    this.recordTranscriptFor(s.id, boundary)
+    this.recordTranscriptFor(s.meta.id, boundary)
     for (const sub of s.channels.subscribers.values()) {
       try { sub.push(boundary) } catch { /* dropped */ }
     }
@@ -6538,16 +6468,16 @@ export class SessionManager {
       isCompactSummary: true,
       shouldQuery: false,
       uuid: summaryUuid,
-      session_id: s.id,
+      session_id: s.meta.id,
     }
     stampReceivedAt(seed)
     pushBounded(s.history, seed, this.historyCap)
-    this.recordTranscriptFor(s.id, seed)
+    this.recordTranscriptFor(s.meta.id, seed)
     for (const sub of s.channels.subscribers.values()) {
       try { sub.push(seed) } catch { /* dropped */ }
     }
-    s.lastActivityAt = Date.now()
-    log.info(`[session ${s.id}] ${trigger === 'manual' ? 'manual compact' : 'auto-compact'}: pushed compact frames at ${timestamp}`)
+    s.meta.lastActivityAt = Date.now()
+    log.info(`[session ${s.meta.id}] ${trigger === 'manual' ? 'manual compact' : 'auto-compact'}: pushed compact frames at ${timestamp}`)
   }
 
   /** Put a live, idle session into dormant state to release its resources
@@ -6594,7 +6524,7 @@ export class SessionManager {
       // the flag survives a server restart and the client can distinguish
       // this from a passive restart/crash dormant state (and skip auto-resume
       // paths). Cleared on the next spawn() (resume / fresh).
-      s.slept = true
+      s.meta.slept = true
       await this.unload(id) // no opts => dormant, not terminated; keep store + transcript
       // Read the info off the (now-detached) session object directly rather
       // than this.get(id): `s` is the ground truth we just unloaded, and this
@@ -6656,7 +6586,7 @@ export class SessionManager {
       id,
       { agent: name ?? null },
       'agent',
-      (s) => { s.agent = name ?? undefined },
+      (s) => { s.meta.agent = name ?? undefined },
     )
   }
 
@@ -6672,9 +6602,9 @@ export class SessionManager {
         'supportsModelSwitch',
       )
       await pickModel(model)
-      s.model = model
+      s.meta.model = model
       this.syncEffectiveSettings(s)
-      s.lastActivityAt = Date.now()
+      s.meta.lastActivityAt = Date.now()
       this.applyModelDerivedState(s)
       this.persist(s)
       return this.info(s)
@@ -6694,7 +6624,7 @@ export class SessionManager {
    *  the next respawn, which re-stamps `spawnProfile` (same rule as
    *  `auxTargetFor`: mirror the PROCESS, not the pin). */
   private applyCapabilityProjection(s: Session): void {
-    const capabilities = resolveModelCapabilities(s.spawnProfile ?? effectiveProfileFor(s.profileId), s.model)
+    const capabilities = resolveModelCapabilities(s.spawnProfile ?? effectiveProfileFor(s.meta.profileId), s.meta.model)
     // A mutable copy: SessionInfo's array is rewritten in place on switch and
     // must never alias the shared catalog/default array.
     s.effortLevels = [...capabilities.effort]
@@ -6741,39 +6671,39 @@ export class SessionManager {
   pendingSessionsOnProfile(profileId: string, next: ProviderProfile): string[] {
     const ids: string[] = []
     for (const s of this.sessions.values()) {
-      if (this.isSessionDeleteTombstoned(s.id)) continue
-      if (s.terminatedReason === 'deleted') continue
+      if (this.isSessionDeleteTombstoned(s.meta.id)) continue
+      if (s.meta.terminatedReason === 'deleted') continue
       if (s.spawnProfile.id !== profileId) continue
       // A wire-protocol change alters the dialect of every request this session
       // sends: it must respawn to pick up the new adapter.
       if (profileProtocol(s.spawnProfile) !== profileProtocol(next)) {
-        ids.push(s.id)
+        ids.push(s.meta.id)
         continue
       }
       if (
-        s.model !== undefined &&
-        s.spawnProfile.modelContextWindows?.[s.model] !== next.modelContextWindows?.[s.model]
+        s.meta.model !== undefined &&
+        s.spawnProfile.modelContextWindows?.[s.meta.model] !== next.modelContextWindows?.[s.meta.model]
       ) {
-        ids.push(s.id)
+        ids.push(s.meta.id)
         continue
       }
       // Output caps follow the same spawn-snapshot rule: the profile ceiling
       // or the running model's exact-id cap changed → this session needs a
       // respawn to pick it up (the global value is live and lands without one).
       if (s.spawnProfile.maxOutputTokens !== next.maxOutputTokens) {
-        ids.push(s.id)
+        ids.push(s.meta.id)
         continue
       }
       if (
-        s.model !== undefined &&
-        s.spawnProfile.modelMaxOutputTokens?.[s.model] !== next.modelMaxOutputTokens?.[s.model]
+        s.meta.model !== undefined &&
+        s.spawnProfile.modelMaxOutputTokens?.[s.meta.model] !== next.modelMaxOutputTokens?.[s.meta.model]
       ) {
-        ids.push(s.id)
+        ids.push(s.meta.id)
         continue
       }
-      const held = resolveModelCapabilities(s.spawnProfile, s.model)
-      const wanted = resolveModelCapabilities(next, s.model)
-      if (!sameCapabilities(held, wanted)) ids.push(s.id)
+      const held = resolveModelCapabilities(s.spawnProfile, s.meta.model)
+      const wanted = resolveModelCapabilities(next, s.meta.model)
+      if (!sameCapabilities(held, wanted)) ids.push(s.meta.id)
     }
     return ids
   }
@@ -6794,7 +6724,7 @@ export class SessionManager {
     const skipped: string[] = []
     for (const id of ids) {
       const s = this.sessions.get(id)
-      if (!s || s.terminatedReason === 'deleted' || this.isSessionDeleteTombstoned(id)) {
+      if (!s || s.meta.terminatedReason === 'deleted' || this.isSessionDeleteTombstoned(id)) {
         skipped.push(id)
         continue
       }
@@ -6834,18 +6764,18 @@ export class SessionManager {
   async setProfile(id: string, profileId: string, apply: 'now' | 'deferred' = 'now'): Promise<SessionInfo> {
     return this.opLock.run(id, async () => {
       const s = this.requireLive(id)
-      if (s.profileId === profileId) return this.info(s)
+      if (s.meta.profileId === profileId) return this.info(s)
       const profile = findProfile(defaultConfig.profiles, profileId)
       if (!profile) throw new HttpError(400, `profile ${profileId} not found`)
-      s.profileId = profileId
+      s.meta.profileId = profileId
       // The pin carries the profile's default model: model ids are
       // provider-specific, so the old model is unservable under the new
       // endpoint. Same derived-field refresh setModel does after a successful
       // switch — minus syncEffectiveSettings, which would read the OLD
       // handle's effective settings back over the new model.
-      s.model = profileDefaultModel(profile)
+      s.meta.model = profileDefaultModel(profile)
       this.applyModelDerivedState(s)
-      s.lastActivityAt = Date.now()
+      s.meta.lastActivityAt = Date.now()
       this.persist(s)
       if (apply === 'now') {
         await this.restart(id)
@@ -6864,7 +6794,7 @@ export class SessionManager {
         return this.info(s)
       }
       const resumeOpts = await this.buildResumeOpts(s)
-      if (this.isSessionDeleteTombstoned(id) || this.sessions.get(id) !== s || s.terminatedReason === 'deleted') {
+      if (this.isSessionDeleteTombstoned(id) || this.sessions.get(id) !== s || s.meta.terminatedReason === 'deleted') {
         throw new HttpError(410, `session ${id} was deleted and cannot be restarted`)
       }
       await this.respawnInPlace(s, resumeOpts, 'restart')
@@ -6898,7 +6828,7 @@ export class SessionManager {
       // switches in place between turns, so the session keeps its context and
       // no sleep/resume round trip is needed. A turn in flight is refused (the
       // tools of that turn already read the old directory).
-      if (live && live.running && !live.terminated && live.handle.setWorkingDirectory) {
+      if (live && live.running && !live.meta.terminated && live.handle.setWorkingDirectory) {
         if (live.pendingTurns > 0 || live.turnActive === true) {
           throw new HttpError(409, `session ${id} is mid-turn — wait for it to finish, then change the workspace`)
         }
@@ -6907,12 +6837,12 @@ export class SessionManager {
         } catch (err) {
           throw new HttpError(409, `cannot change the workspace: ${err instanceof Error ? err.message : String(err)}`)
         }
-        live.cwd = cwd
+        live.meta.cwd = cwd
         // Git anchors and the worktree isolation belong to the OLD tree.
-        live.repoRoot = undefined
-        live.gitStartSha = undefined
-        live.worktree = undefined
-        live.lastActivityAt = Date.now()
+        live.meta.repoRoot = undefined
+        live.meta.gitStartSha = undefined
+        live.meta.worktree = undefined
+        live.meta.lastActivityAt = Date.now()
         this.persist(live)
         this.store?.patch(id, { repoRoot: undefined, gitStartSha: undefined, worktree: undefined })
         void this.snapshotStore.remove(id)
@@ -6986,9 +6916,9 @@ export class SessionManager {
   async setAdditionalDirectories(id: string, value: unknown): Promise<SessionInfo> {
     return this.opLock.run(id, async () => {
       const live = this.sessions.get(id)
-      const baseCwd = live?.cwd ?? this.store?.get(id)?.cwd
+      const baseCwd = live?.meta.cwd ?? this.store?.get(id)?.cwd
       const dirs = normalizeAdditionalDirectories(baseCwd, value)
-      if (live && live.running && !live.terminated) {
+      if (live && live.running && !live.meta.terminated) {
         if (!live.handle.setAdditionalDirectories) {
           throw new HttpError(
             409,
@@ -7004,8 +6934,8 @@ export class SessionManager {
         } catch (err) {
           throw new HttpError(409, `cannot change the additional directories: ${err instanceof Error ? err.message : String(err)}`)
         }
-        live.additionalDirectories = dirs
-        live.lastActivityAt = Date.now()
+        live.meta.additionalDirectories = dirs
+        live.meta.lastActivityAt = Date.now()
         this.persist(live)
         const liveInfo = this.info(live)
         this.broadcastGlobal({ kind: 'update', session: liveInfo })
@@ -7035,14 +6965,14 @@ export class SessionManager {
       const trimmed = title.trim() || undefined
       const live = this.sessions.get(id)
       if (live) {
-        live.title = trimmed
-        live.lastActivityAt = Date.now()
+        live.meta.title = trimmed
+        live.meta.lastActivityAt = Date.now()
         this.persist(live)
         // Best-effort: mirror the manual title into the provider's on-disk
         // transcript so it survives an external `claude --resume` (which prefers
         // the transcript title over this app's metadata). Fire-and-forget — the
         // metadata rename is authoritative and must not block on a failed write.
-        this.trackTitleWrite(id, () => this.persistTitleToTranscript(live.provider, id, trimmed))
+        this.trackTitleWrite(id, () => this.persistTitleToTranscript(live.meta.provider, id, trimmed))
         return this.info(live)
       }
       if (!this.store) throw new HttpError(404, `session ${id} not found`)
@@ -7067,7 +6997,7 @@ export class SessionManager {
     return this.opLock.run(id, () => {
       const live = this.sessions.get(id)
       if (live) {
-        live.pinned = value
+        live.meta.pinned = value
         this.persist(live)
         return this.info(live)
       }
@@ -7125,8 +7055,8 @@ export class SessionManager {
     // Local state is updated FIRST and unconditionally — it is the source of
     // truth for canUseTool and the UI, and guarantees the switch never fails
     // (including — bypassPermissions, which the SDK refuses mid-session).
-    s.permissionMode = mode
-    s.lastActivityAt = Date.now()
+    s.meta.permissionMode = mode
+    s.meta.lastActivityAt = Date.now()
     // The provider owns the actual base mode in its handle (incl.
     // acceptEdits/bypassPermissions), so it receives the mode as-is.
     // Any provider error is swallowed: local state already took effect, so
@@ -7159,7 +7089,7 @@ export class SessionManager {
 
   getHooks(id: string): { hooks: SessionHooksConfig; runs: HookRunRecord[] } {
     const s = this.sessions.get(id)
-    if (s) return { hooks: s.hooks ?? {}, runs: s.hookRuns.slice() }
+    if (s) return { hooks: s.meta.hooks ?? {}, runs: s.hookRuns.slice() }
     const meta = this.store?.get(id)
     if (!meta) throw new HttpError(404, `session ${id} not found`)
     return { hooks: meta.hooks ?? {}, runs: [] }
@@ -7171,7 +7101,7 @@ export class SessionManager {
       id,
       { hooks: toSdkHooksSettings(normalized) },
       'hooks',
-      (s) => { s.hooks = normalized },
+      (s) => { s.meta.hooks = normalized },
     )
     return { session, hooks: normalized }
   }
@@ -7180,7 +7110,7 @@ export class SessionManager {
     const s = this.require(id)
     const logsDir = this.store ? join(this.store.getDir(), 'logs') : undefined
     const global = defaultConfig.cliDebug ?? false
-    const perSession = s.cliDebug
+    const perSession = s.meta.cliDebug
     const [stderrTail, debugLog] = await Promise.all([
       readStderrTail(logsDir, id),
       cliLogInfo(logsDir, id),
@@ -7200,11 +7130,11 @@ export class SessionManager {
       const s = this.require(id)
       const v = body?.cliDebug
       if (v === undefined) throw new HttpError(400, 'cliDebug (boolean or null) is required')
-      s.cliDebug = v === null ? undefined : v
+      s.meta.cliDebug = v === null ? undefined : v
       this.writeStore(s)
       const global = defaultConfig.cliDebug ?? false
       return {
-        cliDebug: { global, perSession: s.cliDebug, effective: s.cliDebug ?? global },
+        cliDebug: { global, perSession: s.meta.cliDebug, effective: s.meta.cliDebug ?? global },
         note: 'applies on the next session start',
       }
     })
@@ -7342,7 +7272,7 @@ export class SessionManager {
       )(flags)
       mutate(s)
       this.syncEffectiveSettings(s)
-      s.lastActivityAt = Date.now()
+      s.meta.lastActivityAt = Date.now()
       this.persist(s)
       return this.info(s)
     })
@@ -7359,7 +7289,7 @@ export class SessionManager {
       id,
       { fastMode: enabled },
       'fast mode',
-      (s) => { s.fastMode = enabled },
+      (s) => { s.meta.fastMode = enabled },
       'supportsFastMode',
     )
   }
@@ -7424,14 +7354,14 @@ export class SessionManager {
    *  both settings doors so the live core, the persisted meta and the broker
    *  roots never diverge. */
   private mirrorMemorySettings(s: Session, partial: MemorySettingsPartial): void {
-    const next: SessionMemorySettings = { ...(s.memory ?? {}) }
+    const next: SessionMemorySettings = { ...(s.meta.memory ?? {}) }
     for (const [key, value] of Object.entries(partial)) {
       const k = key as keyof SessionMemorySettings
       if (value == null || (k === 'autoMemoryDirectory' && !String(value).trim())) delete next[k]
       else if (k === 'autoMemoryDirectory') next[k] = String(value).trim()
       else next[k] = value as boolean
     }
-    s.memory = Object.keys(next).length > 0 ? next : undefined
+    s.meta.memory = Object.keys(next).length > 0 ? next : undefined
     this.refreshMemoryRoots(s)
   }
 
@@ -7456,19 +7386,19 @@ export class SessionManager {
    *  realpath resolve at settings time; this guard keeps a bad create-body /
    *  persisted intent from crashing the spawn or granting access. */
   private refreshMemoryRoots(s: Session): void {
-    if (!s.cwd || !this.store) {
+    if (!s.meta.cwd || !this.store) {
       s.memoryRoots = undefined
       return
     }
     try {
-      if (!this.providers.get(s.provider).capabilities.hostAutoMemoryStore) {
+      if (!this.providers.get(s.meta.provider).capabilities.hostAutoMemoryStore) {
         s.memoryRoots = undefined
         return
       }
-      s.memoryRoots = resolveMemoryRoots(s.cwd, this.store.getDir(), s.memory?.autoMemoryDirectory)
+      s.memoryRoots = resolveMemoryRoots(s.meta.cwd, this.store.getDir(), s.meta.memory?.autoMemoryDirectory)
     } catch (err) {
       s.memoryRoots = undefined
-      log.warn(`[session ${s.id}] auto-memory roots unavailable: ${err instanceof Error ? err.message : String(err)}`)
+      log.warn(`[session ${s.meta.id}] auto-memory roots unavailable: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -7489,15 +7419,15 @@ export class SessionManager {
     return this.opLock.run(id, () => {
       const s = this.requireLive(id)
       if ('showPinnedUserMessage' in partial) {
-        s.showPinnedUserMessage = partial.showPinnedUserMessage
+        s.meta.showPinnedUserMessage = partial.showPinnedUserMessage
       }
       if ('autoRecap' in partial) {
-        s.autoRecap = partial.autoRecap
+        s.meta.autoRecap = partial.autoRecap
       }
       if ('transcriptDetail' in partial) {
-        s.transcriptDetail = partial.transcriptDetail
+        s.meta.transcriptDetail = partial.transcriptDetail
       }
-      s.lastActivityAt = Date.now()
+      s.meta.lastActivityAt = Date.now()
       this.persist(s)
       return this.info(s)
     })
@@ -7522,7 +7452,7 @@ export class SessionManager {
       id,
       { effortLevel: level as 'low' | 'medium' | 'high' | 'xhigh' },
       'effort level',
-      (s) => { s.effortLevel = level },
+      (s) => { s.meta.effortLevel = level },
       'supportsEffortLevel',
     )
   }
@@ -7579,8 +7509,8 @@ export class SessionManager {
         'thinking config',
         'supportsThinkingControl',
       )(tokens, display)
-      s.thinking = setting
-      s.lastActivityAt = Date.now()
+      s.meta.thinking = setting
+      s.meta.lastActivityAt = Date.now()
       this.persist(s)
       return this.info(s)
     })
@@ -7598,8 +7528,8 @@ export class SessionManager {
     return this.opLock.run(id, async () => {
       const live = this.sessions.get(id)
       if (live) {
-        live.taskBudget = value
-        live.lastActivityAt = Date.now()
+        live.meta.taskBudget = value
+        live.meta.lastActivityAt = Date.now()
         this.persist(live)
         return this.info(live)
       }
@@ -7625,8 +7555,8 @@ export class SessionManager {
     this.assertRebuildAdmission(id)
     if (opts?.materialize) {
       const s = this.requireLive(id)
-      const base = s.enabledPlugins !== undefined
-        ? [...s.enabledPlugins]
+      const base = s.meta.enabledPlugins !== undefined
+        ? [...s.meta.enabledPlugins]
         : this.contributionRegistry.selectionTokens()
       // A content no-op must not pin: an unpinned session follows the global
       // list, and freezing it to the toggle-time set would cut it off from
@@ -7673,11 +7603,11 @@ export class SessionManager {
     for (const s of [...this.sessions.values()]) {
       if (!s.handle) continue
       try {
-        const result = await this.reloadPlugins(s.id)
+        const result = await this.reloadPlugins(s.meta.id)
         const commands = (result as { skills?: unknown } | undefined)?.skills
-        if (Array.isArray(commands)) this.broadcastCommandsChanged(s.id, commands)
+        if (Array.isArray(commands)) this.broadcastCommandsChanged(s.meta.id, commands)
       } catch (err) {
-        log.warn(`[session ${s.id}] contribution source reload failed:`, err)
+        log.warn(`[session ${s.meta.id}] contribution source reload failed:`, err)
       }
     }
   }
@@ -7691,25 +7621,23 @@ export class SessionManager {
   /** Skills contributed by the session's sources. Best-effort: a broken source
    *  yields no contributed skills rather than failing the skill-policy path. */
   async listContributionSkills(id: string): Promise<SkillRecord[]> {
-    return this.contributionSkillsFor(this.get(id))
+    this.get(id) // 404 for unknown sessions
+    const meta = this.sessions.get(id)?.meta ?? this.store?.get(id)
+    if (!meta) throw new HttpError(404, `session ${id} not found`)
+    return this.contributionSkillsFor(meta)
   }
 
-  private async contributionSkillsFor(s: {
-    id: string
-    cwd?: string
-    provider?: string
-    enabledPlugins?: string[]
-  }): Promise<SkillRecord[]> {
+  private async contributionSkillsFor(meta: SessionMeta): Promise<SkillRecord[]> {
     try {
       const snapshot = await this.contributionRegistry.snapshot({
-        sessionId: s.id,
-        cwd: s.cwd ?? '',
-        providerId: s.provider ?? this.defaultProvider,
-        ...(s.enabledPlugins !== undefined ? { selection: s.enabledPlugins } : {}),
+        sessionId: meta.id,
+        cwd: meta.cwd ?? '',
+        providerId: meta.provider ?? this.defaultProvider,
+        ...(meta.enabledPlugins !== undefined ? { selection: meta.enabledPlugins } : {}),
       })
       return snapshot.skills
     } catch (err) {
-      log.warn(`[session ${s.id}] contribution skill snapshot failed:`, err)
+      log.warn(`[session ${meta.id}] contribution skill snapshot failed:`, err)
       return []
     }
   }
@@ -7741,14 +7669,14 @@ export class SessionManager {
     }
     const effectiveNext = normalised ?? [...all]
     const nextSet = new Set(effectiveNext)
-    const currentSet = new Set(live.enabledPlugins ?? [...all])
+    const currentSet = new Set(live.meta.enabledPlugins ?? [...all])
     const flags: Record<string, boolean> = {}
     for (const key of new Set([...all, ...currentSet, ...nextSet])) flags[key] = nextSet.has(key)
     const info = await this.applyFlagSettingAndPersist(
       id,
       { enabledPlugins: flags },
       'plugins',
-      (s) => { s.enabledPlugins = normalised },
+      (s) => { s.meta.enabledPlugins = normalised },
       'supportsPlugins',
     )
     try {
@@ -7858,9 +7786,9 @@ export class SessionManager {
     for (const s of [...this.sessions.values()]) {
       if (!s.running || !s.handle) continue
       try {
-        await this.mcp.reconnectMcpServer(s.id, serverName)
+        await this.mcp.reconnectMcpServer(s.meta.id, serverName)
       } catch (err) {
-        log.debug(`[session ${s.id}] managed MCP reconnect skipped for ${serverName}: ${(err as Error).message}`)
+        log.debug(`[session ${s.meta.id}] managed MCP reconnect skipped for ${serverName}: ${(err as Error).message}`)
       }
     }
   }
@@ -8123,12 +8051,12 @@ export class SessionManager {
         if (!stale) return
         if (rearmDepth >= MAX_RECONCILE_REARMS) {
           log.debug(
-            `[session ${s.id}] context-usage reconcile re-arm cap (${rearmDepth}) hit — waiting for the next result`,
+            `[session ${s.meta.id}] context-usage reconcile re-arm cap (${rearmDepth}) hit — waiting for the next result`,
           )
           return
         }
         log.debug(
-          `[session ${s.id}] context-usage reconcile skipped (newer snapshot in flight) — re-arming against it`,
+          `[session ${s.meta.id}] context-usage reconcile skipped (newer snapshot in flight) — re-arming against it`,
         )
         this.reconcileContextUsage(s, timeoutMs, rearmDepth + 1)
       },
@@ -8190,13 +8118,13 @@ export class SessionManager {
   private seedContextUsage(s: Session): void {
     if (s.lastContextUsage) return
     if (Date.now() - (s.lastContextUsageSeedAt ?? 0) < CONTEXT_USAGE_SEED_MIN_INTERVAL_MS) return
-    const lastTurnAtFire = s.lastTurnAt
+    const lastTurnAtFire = s.meta.lastTurnAt
     const started = this.fireContextUsageProbe(s, {
       flag: 'contextUsageSeedInFlight',
       skipMidTurn: true,
       label: 'context-usage seed probe',
       onResolved: (raw) => {
-        if (s.lastContextUsage || s.lastTurnAt !== lastTurnAtFire) return
+        if (s.lastContextUsage || s.meta.lastTurnAt !== lastTurnAtFire) return
         // allowZeroTotal: a backend with nothing to measure yet answers an
         // exact zero (native prices its pre-turn total and only answers 0
         // when it has no sections either; a claude backend can answer 0
@@ -8267,7 +8195,7 @@ export class SessionManager {
       timeoutMs?: number
     },
   ): boolean {
-    if (!s.running || s.terminated) return false
+    if (!s.running || s.meta.terminated) return false
     if (opts.skipMidTurn && s.pendingTurns > 0) return false
     if (s[opts.flag]) return false
     const fn = s.handle.getContextUsage
@@ -8310,13 +8238,13 @@ export class SessionManager {
           try {
             opts.onResolved(raw)
           } catch (err) {
-            log.debug(`[session ${s.id}] ${opts.label} handler failed:`, err)
+            log.debug(`[session ${s.meta.id}] ${opts.label} handler failed:`, err)
           }
         })
         .catch((err) => {
           // Transport/timeout only — response-handler errors are contained
           // above with their own label.
-          log.debug(`[session ${s.id}] ${opts.label} failed (transport/timeout):`, err)
+          log.debug(`[session ${s.meta.id}] ${opts.label} failed (transport/timeout):`, err)
         })
         .finally(() => {
           if (timer != null) clearTimeout(timer)
@@ -8328,13 +8256,13 @@ export class SessionManager {
           try {
             opts.onSettled?.()
           } catch (err) {
-            log.debug(`[session ${s.id}] ${opts.label} onSettled failed:`, err)
+            log.debug(`[session ${s.meta.id}] ${opts.label} onSettled failed:`, err)
           }
         })
     } catch (err) {
       if (timer != null) clearTimeout(timer)
       s[opts.flag] = false
-      log.debug(`[session ${s.id}] ${opts.label} threw synchronously:`, err)
+      log.debug(`[session ${s.meta.id}] ${opts.label} threw synchronously:`, err)
     }
     // "Started" = past every guard with the flag held. A synchronous handle
     // throw above still counts as started (the cooldown/flag machinery
@@ -8369,8 +8297,8 @@ export class SessionManager {
     const live = this.sessions.get(id)
     if (
       live
-      && !live.terminated
-      && this.capsOf(live.provider).supportsSessionStats
+      && !live.meta.terminated
+      && this.capsOf(live.meta.provider).supportsSessionStats
     ) {
       const fn = this.requireHandleMethod<() => Promise<unknown>>(
         live,
@@ -8394,7 +8322,7 @@ export class SessionManager {
     const s = this.sessions.get(id)
     const handle = s?.handle
     if (!s || !handle || typeof handle.getSessionStats !== 'function') return
-    if (!this.capsOf(s.provider).supportsSessionStats) return
+    if (!this.capsOf(s.meta.provider).supportsSessionStats) return
     const seq = (s.sessionStatsRefreshSeq ?? 0) + 1
     s.sessionStatsRefreshSeq = seq
     void handle.getSessionStats().then((raw) => {
@@ -8442,7 +8370,7 @@ export class SessionManager {
     // Guard FIRST: a named session must never trigger an LLM title call
     // unless the user explicitly asked to regenerate.
     // The default path stays strictly overwrite-free.
-    if (s.title && !opts?.force) return this.info(s)
+    if (s.meta.title && !opts?.force) return this.info(s)
     const fn = this.requireHandleMethod<(
       desc: string,
       refs?: readonly ImageAttachmentRef[],
@@ -8458,7 +8386,7 @@ export class SessionManager {
     // rename (or a second tab's title call) that landed in that window
     // must not be clobbered — the no-overwrite guard only held at entry.
     // A force call is the user's own regenerate, so it proceeds.
-    if (s.title && !opts?.force) return this.info(s)
+    if (s.meta.title && !opts?.force) return this.info(s)
     // The provider's title control resolves to the title STRING itself, not a
     // `{ title }` wrapper object. Parsing `raw.title` against a plain string
     // always yielded '' — so auto-title silently produced no title for every
@@ -8474,8 +8402,8 @@ export class SessionManager {
       if (opts?.force) throw new HttpError(422, 'title generation produced no valid title')
       return this.info(s)
     }
-    s.title = generated
-    s.lastActivityAt = Date.now()
+    s.meta.title = generated
+    s.meta.lastActivityAt = Date.now()
     // persist() broadcasts the session-update itself — no extra frame here
     // (same as rename()).
     this.persist(s)
@@ -8503,7 +8431,7 @@ export class SessionManager {
     // Live or dormant — do NOT requireLive. The snapshot sidecar is the
     // authority, so a dormant/terminated session can still rewind files.
     const live = this.sessions.get(id)
-    const meta = live ?? this.store?.get(id)
+    const meta = live ? live.meta : this.store?.get(id)
     if (!live && !meta) {
       throw new HttpError(404, `session ${id} not found`)
     }
@@ -8538,7 +8466,7 @@ export class SessionManager {
   }> {
     // 404 for unknown sessions — same pattern as rewindFiles.
     const live = this.sessions.get(id)
-    const meta = live ?? this.store?.get(id)
+    const meta = live ? live.meta : this.store?.get(id)
     if (!live && !meta) {
       throw new HttpError(404, `session ${id} not found`)
     }
@@ -8549,7 +8477,7 @@ export class SessionManager {
     if (!snapMeta) {
       // No snapshot meta yet — probe whether the session cwd is inside a
       // git worktree so we can report the correct reason.
-      const cwd = live?.cwd ?? (meta as { cwd?: string } | undefined)?.cwd
+      const cwd = live?.meta.cwd ?? (meta as { cwd?: string } | undefined)?.cwd
       if (cwd) {
         try {
           const { isInsideWorkTree } = await import('./git.js')
@@ -8701,7 +8629,7 @@ export class SessionManager {
     }>
   }> {
     const live = this.sessions.get(id)
-    const meta = live ?? this.store?.get(id)
+    const meta = live ? live.meta : this.store?.get(id)
     if (!live && !meta) {
       throw new HttpError(404, `session ${id} not found`)
     }
@@ -8749,7 +8677,7 @@ export class SessionManager {
     // contents at all).
     if (result.available && !result.truncated && !result.binary && typeof s.handle.seedReadState === 'function') {
       try {
-        const st = await stat(isAbsolute(path) ? path : resolve(s.cwd!, path))
+        const st = await stat(isAbsolute(path) ? path : resolve(s.meta.cwd!, path))
         await s.handle.seedReadState(path, Math.floor(st.mtimeMs))
       } catch (err) {
         log.debug(`[session ${id}] seedReadState skipped for ${path}:`, err)
@@ -8769,8 +8697,8 @@ export class SessionManager {
     return provider
   }
 
-  private subagentTranscriptContext(id: string): { provider: AgentProvider; meta: Session | SessionMeta } {
-    const meta = this.sessions.get(id) ?? this.store?.get(id)
+  private subagentTranscriptContext(id: string): { provider: AgentProvider; meta: SessionMeta } {
+    const meta = this.sessions.get(id)?.meta ?? this.store?.get(id)
     if (!meta) throw new HttpError(404, `session ${id} not found`)
     const providerName = meta.provider ?? this.defaultProvider
     let provider: AgentProvider
@@ -8859,7 +8787,7 @@ export class SessionManager {
   ): Promise<void> {
     const s = this.requireLiveApprovalSession(sid)
     this.permBroker.decide(s, pid, decision)
-    s.lastActivityAt = Date.now()
+    s.meta.lastActivityAt = Date.now()
     this.persist(s)
   }
 
@@ -8873,7 +8801,7 @@ export class SessionManager {
   ): Promise<void> {
     const s = this.requireLiveApprovalSession(sid)
     this.permBroker.resolvePlanReview(s, pid, decision)
-    s.lastActivityAt = Date.now()
+    s.meta.lastActivityAt = Date.now()
     this.persist(s)
   }
 
@@ -8891,7 +8819,7 @@ export class SessionManager {
   answerQuestion(sid: string, pid: string, answers: QuestionAnswer[]): void {
     const s = this.requireLiveApprovalSession(sid)
     this.permBroker.answerQuestion(s, pid, answers)
-    s.lastActivityAt = Date.now()
+    s.meta.lastActivityAt = Date.now()
     this.persist(s)
   }
 
@@ -8899,7 +8827,7 @@ export class SessionManager {
   clarifyQuestion(sid: string, pid: string, feedback: string): void {
     const s = this.requireLiveApprovalSession(sid)
     this.permBroker.clarifyQuestion(s, pid, feedback)
-    s.lastActivityAt = Date.now()
+    s.meta.lastActivityAt = Date.now()
     this.persist(s)
   }
 
@@ -8917,7 +8845,7 @@ export class SessionManager {
     const normalized = normalizeApprovalRequest(request)
     if (!normalized) throw new HttpError(400, 'invalid plugin approval request')
     const s = this.sessions.get(sid)
-    if (!s || s.terminated) return { outcome: 'unavailable', reason: 'Session is not active.' }
+    if (!s || s.meta.terminated) return { outcome: 'unavailable', reason: 'Session is not active.' }
     const signal = options.signal ?? new AbortController().signal
     if (signal.aborted) return { outcome: 'cancelled' }
     const approval = { ...normalized, remember: normalized.remember === true }
@@ -8933,14 +8861,14 @@ export class SessionManager {
   /** Global permission-request mirror — for desktop notifications on dormant
    *  sessions. Shared by tool permissions, questions, and plugin approvals. */
   private notifyGlobalPermissionRequest(s: Session, snapshot: PermissionRequestSnapshot): void {
-    this.broadcastGlobal({ kind: 'permission_request', sessionId: s.id, request: snapshot })
+    this.broadcastGlobal({ kind: 'permission_request', sessionId: s.meta.id, request: snapshot })
     // A teammate's first pending request of a wait burst notifies the lead once
     // (pending is already populated when this fires; later concurrent requests
     // see size > 1 and stay quiet). The user answers on the Team page — the
     // lead model only receives a notice.
-    if (s.teamRootId && s.teamRootId !== s.id && this.permBroker.pendingCount(s) === 1) {
-      void this.teamService.onMemberWaitingApproval(s.id, permissionRequestLabel(snapshot, resolveHostText))
-        .catch((err) => log.warn(`[session ${s.id}] team approval notice failed:`, err))
+    if (s.meta.teamRootId && s.meta.teamRootId !== s.meta.id && this.permBroker.pendingCount(s) === 1) {
+      void this.teamService.onMemberWaitingApproval(s.meta.id, permissionRequestLabel(snapshot, resolveHostText))
+        .catch((err) => log.warn(`[session ${s.meta.id}] team approval notice failed:`, err))
     }
   }
 
@@ -8949,7 +8877,7 @@ export class SessionManager {
    *  if the session was unloaded mid-flight — info(s) would still work but the
    *  broadcast would race the `removed`. */
   private notifyPermissionPendingChanged(s: Session): void {
-    if (!this.sessions.has(s.id)) return
+    if (!this.sessions.has(s.meta.id)) return
     this.broadcastGlobal({ kind: 'update', session: this.info(s) })
   }
 
@@ -8971,7 +8899,7 @@ export class SessionManager {
   decideElicitation(id: string, eid: string, decision: ElicitationDecision): void {
     const s = this.require(id)
     this.elicitBroker.decideElicitation(s, eid, decision)
-    s.lastActivityAt = Date.now()
+    s.meta.lastActivityAt = Date.now()
     this.persist(s)
   }
 
@@ -8993,7 +8921,7 @@ export class SessionManager {
   decideDialog(id: string, did: string, decision: UserDialogDecision): void {
     const s = this.require(id)
     this.dialogBroker.decideDialog(s, did, decision)
-    s.lastActivityAt = Date.now()
+    s.meta.lastActivityAt = Date.now()
     this.persist(s)
   }
 
@@ -9056,7 +8984,7 @@ export class SessionManager {
    *  with the broadcaster so the live WS snapshot and the HTTP read take one
    *  path. */
   private tasklistSource(id: string): TasklistSource | undefined {
-    const providerName = this.sessions.get(id)?.provider ?? this.store?.get(id)?.provider ?? this.defaultProvider
+    const providerName = this.sessions.get(id)?.meta.provider ?? this.store?.get(id)?.provider ?? this.defaultProvider
     return this.providers.get(providerName).tasklistSource?.(id)
   }
 
@@ -9086,7 +9014,7 @@ export class SessionManager {
 
   private teamModeEnabled(rootId: string): boolean {
     const live = this.sessions.get(rootId)
-    if (live) return live.teamMode === true
+    if (live) return live.meta.teamMode === true
     return this.store?.get(rootId)?.teamMode === true
   }
 
@@ -9110,23 +9038,23 @@ export class SessionManager {
   private teamSessionState(id: string): TeamHostSessionState | undefined {
     const live = this.sessions.get(id)
     if (live) {
-      const wt = live.worktree
-      const active = live.activeWorktree
+      const wt = live.meta.worktree
+      const active = live.meta.activeWorktree
       const worktreeBranch = wt?.branch ?? active?.branch ?? undefined
-      const worktreePath = wt ? (wt.path ?? live.cwd) : active?.path
+      const worktreePath = wt ? (wt.path ?? live.meta.cwd) : active?.path
       return {
         id,
-        teamRootId: live.teamRootId,
-        teamName: live.teamName,
-        teamParentId: live.teamParentId,
-        teamMode: live.teamMode,
+        teamRootId: live.meta.teamRootId,
+        teamName: live.meta.teamName,
+        teamParentId: live.meta.teamParentId,
+        teamMode: live.meta.teamMode,
         running: live.running,
-        slept: live.slept,
-        terminated: live.terminated,
+        slept: live.meta.slept,
+        terminated: live.meta.terminated,
         phase: this.phaseOf(live),
         pendingPermissionCount: this.permBroker.pendingCount(live),
         lastTurnSummary: live.lastTurnSummary,
-        ...(live.cwd !== undefined ? { baseCwd: live.cwd } : {}),
+        ...(live.meta.cwd !== undefined ? { baseCwd: live.meta.cwd } : {}),
         ...(worktreeBranch !== undefined ? { worktreeBranch } : {}),
         ...(worktreePath !== undefined ? { worktreePath } : {}),
       }
@@ -9158,7 +9086,7 @@ export class SessionManager {
   /** Read-only cross-host ownership probe via the provider's session writer
    *  lease. */
   private sessionHeldElsewhere(id: string, providerName?: string): boolean {
-    const name = providerName ?? this.sessions.get(id)?.provider ?? this.store?.get(id)?.provider ?? this.defaultProvider
+    const name = providerName ?? this.sessions.get(id)?.meta.provider ?? this.store?.get(id)?.provider ?? this.defaultProvider
     try {
       return this.providers.get(name).isSessionHeldElsewhere?.(id) === true
     } catch {
@@ -9175,9 +9103,9 @@ export class SessionManager {
       byId.set(meta.id, { id: meta.id, name: meta.teamName, parentId: meta.teamParentId ?? rootId })
     }
     for (const live of this.sessions.values()) {
-      if (live.id === rootId || live.teamRootId !== rootId || !live.teamName) continue
-      if (!byId.has(live.id)) {
-        byId.set(live.id, { id: live.id, name: live.teamName, parentId: live.teamParentId ?? rootId })
+      if (live.meta.id === rootId || live.meta.teamRootId !== rootId || !live.meta.teamName) continue
+      if (!byId.has(live.meta.id)) {
+        byId.set(live.meta.id, { id: live.meta.id, name: live.meta.teamName, parentId: live.meta.teamParentId ?? rootId })
       }
     }
     return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name))
@@ -9190,9 +9118,9 @@ export class SessionManager {
     return this.opLock.run(sessionId, () => {
       const live = this.sessions.get(sessionId)
       if (live) {
-        const oldName = live.teamName
-        live.teamName = name
-        if (!live.title || live.title === oldName) live.title = name
+        const oldName = live.meta.teamName
+        live.meta.teamName = name
+        if (!live.meta.title || live.meta.title === oldName) live.meta.title = name
         this.persist(live)
         return
       }
@@ -9215,7 +9143,7 @@ export class SessionManager {
     isolation: TeamIsolationMode = 'shared',
   ): Promise<{ sessionId: string }> {
     const liveRoot = this.sessions.get(rootId)
-    const root = liveRoot ?? this.store?.get(rootId)
+    const root = liveRoot ? liveRoot.meta : this.store?.get(rootId)
     if (!root) throw new TeamError('TEAM_SESSION_NOT_FOUND', `session ${rootId} not found`, 404)
     const opts = this.baseSpawnOptions({
       provider: root.provider,
@@ -9269,7 +9197,7 @@ export class SessionManager {
       // Cut the member's worktree from the lead's CURRENT workspace HEAD
       // (including an entered/scoped worktree), never a possibly-stale main
       // repo HEAD.
-      const baseCwd = liveRoot?.activeWorktree?.path ?? root.activeWorktree?.path ?? root.cwd
+      const baseCwd = liveRoot?.meta.activeWorktree?.path ?? root.activeWorktree?.path ?? root.cwd
       if (!baseCwd) {
         throw new TeamError('TEAM_ISOLATION_FAILED', 'worktree isolation requires a session working directory', 400)
       }
@@ -9326,7 +9254,7 @@ export class SessionManager {
       }
       throw err
     }
-    const sourceFastMode = liveRoot?.fastMode ?? root.fastMode
+    const sourceFastMode = liveRoot?.meta.fastMode ?? root.fastMode
     if (sourceFastMode) {
       try {
         await this.setFastMode(info.id, true)
@@ -9358,7 +9286,7 @@ export class SessionManager {
       }
       live = this.sessions.get(id)
     }
-    if (!live || live.terminated) return { ok: false, error: 'target session is unavailable' }
+    if (!live || live.meta.terminated) return { ok: false, error: 'target session is unavailable' }
     const busyBefore = this.phaseOf(live) === 'working'
     try {
       const sent = await this.send(id, input.text, undefined, undefined, input.origin)
@@ -9398,7 +9326,7 @@ export class SessionManager {
       const live = this.sessions.get(id)
       const meta = this.store?.get(id)
       if (!live && !meta) throw new HttpError(404, `session ${id} not found`)
-      const current = live ?? meta!
+      const current = live ? live.meta : meta!
       const boundRoot = current.teamRootId
       if (boundRoot && boundRoot !== id) {
         throw new TeamError('TEAM_ROOT_REQUIRED', 'team mode can only be changed on the lead session', 400)
@@ -9426,10 +9354,10 @@ export class SessionManager {
         }
       }
       if (live) {
-        live.teamRootId = id
-        live.teamName = TEAM_LEAD_NAME
-        live.teamParentId = undefined
-        live.teamMode = enabled
+        live.meta.teamRootId = id
+        live.meta.teamName = TEAM_LEAD_NAME
+        live.meta.teamParentId = undefined
+        live.meta.teamMode = enabled
         this.persist(live)
       } else {
         const next = this.store!.patch(id, {
@@ -9704,9 +9632,9 @@ export class SessionManager {
       // consume an entry that does not exist yet.
       this.recordPromptUuid(s, userMsg)
       s.handle.enqueueUserMessage({ ...userMsg })
-      void this.steeredStore.markRequeued(s.id, uuid, at)
-      this.pushMessageStatus(s.id, { kind: 'message-steered', sessionId: s.id, uuid, state: 'requeued' })
-      log.info(`[session ${s.id}] steered ${uuid.slice(0, 8)} requeued as next-turn prompt`)
+      void this.steeredStore.markRequeued(s.meta.id, uuid, at)
+      this.pushMessageStatus(s.meta.id, { kind: 'message-steered', sessionId: s.meta.id, uuid, state: 'requeued' })
+      log.info(`[session ${s.meta.id}] steered ${uuid.slice(0, 8)} requeued as next-turn prompt`)
     }
   }
 
@@ -9817,17 +9745,17 @@ export class SessionManager {
       if (hasAttachments) {
         options = {
           attachmentContent: projection.content,
-          effectiveModel: s.handle.getEffectiveSettings?.().model ?? s.model,
+          effectiveModel: s.handle.getEffectiveSettings?.().model ?? s.meta.model,
           hasAttachments,
           hasNativeMedia: projection.hasNativeMedia,
         }
       }
     }
-    const summary = await summarizeForCompact(merged, this.auxTargetFor(s.id, 'recap'), {
+    const summary = await summarizeForCompact(merged, this.auxTargetFor(s.meta.id, 'recap'), {
       ...options,
       signal,
       customInstructions,
-      onUsage: (usage, model) => this.auxUsage.record(s.id, 'compactSummary', usage, model),
+      onUsage: (usage, model) => this.auxUsage.record(s.meta.id, 'compactSummary', usage, model),
     })
     // A summarizer mock/provider that resolves blank must never turn an
     // attachment-bearing compact into a destructive plain clear.
@@ -9864,7 +9792,7 @@ export class SessionManager {
           message: { role: 'user', content: [{ type: 'text', text: body }] },
           parent_tool_use_id: null,
           uuid: randomUUID(),
-          session_id: s.id,
+          session_id: s.meta.id,
         })
       }
     }
@@ -10047,8 +9975,8 @@ export class SessionManager {
       if (m.cwd) claimedDirs.add(m.cwd)
     }
     for (const s of this.sessions.values()) {
-      if (s.worktree?.path) claimedDirs.add(s.worktree.path)
-      if (s.cwd) claimedDirs.add(s.cwd)
+      if (s.meta.worktree?.path) claimedDirs.add(s.meta.worktree.path)
+      if (s.meta.cwd) claimedDirs.add(s.meta.cwd)
     }
     void sweepOrphanWorktrees(store.getDir(), { claimedDirs, log }).then((n) => {
       if (n > 0) log.info(`[worktree-gc] swept ${n} orphaned worktree dir(s)`)
@@ -10065,7 +9993,7 @@ export class SessionManager {
       let transcriptImages = 0
       let transcriptBytes = 0
       for (const session of sessions) {
-        const payload = this.transcriptStores.get(session.id)?.store.imagePayload()
+        const payload = this.transcriptStores.get(session.meta.id)?.store.imagePayload()
         if (payload !== undefined) {
           transcriptImages += payload.images
           transcriptBytes += payload.bytes
@@ -10157,7 +10085,7 @@ export class SessionManager {
    *  path (recordTranscriptFor) unchanged. */
   private ingestDurableMessage(s: Session, msg: SDKMessage): 'rebuild-required' | void {
     if (this.detectLiveRebuildTrigger(s, msg)) return 'rebuild-required'
-    this.recordTranscriptFor(s.id, msg)
+    this.recordTranscriptFor(s.meta.id, msg)
   }
 
   /** Whether a live result/completion frame is a genuine chronology anomaly
@@ -10182,7 +10110,7 @@ export class SessionManager {
     if (!isRenderableSdkMessage(msg as Parameters<typeof isRenderableSdkMessage>[0])) return false
     // Empty result bookends are excluded before identity/placement (spec §5.1).
     if (isResult && isEmptyResultFrame(msg as { type?: string })) return false
-    const t = this.transcriptStores.get(s.id)
+    const t = this.transcriptStores.get(s.meta.id)
     // No store yet (nothing to invert) or degraded (the retry fence owns recovery).
     if (!t || t.degraded) return false
 
@@ -10209,7 +10137,7 @@ export class SessionManager {
 
     const uuid = typeof m.uuid === 'string' ? m.uuid : null
     log.info(
-      `[session ${s.id}] live chronology anomaly: ${isResult ? 'result' : 'completion'} ` +
+      `[session ${s.meta.id}] live chronology anomaly: ${isResult ? 'result' : 'completion'} ` +
       `${uuid ?? '(uuid-less)'} belongs before the transcript tail — REBUILD_REQUIRED`,
     )
     metrics.count('transcript_live_rebuild_trigger_total', { kind: isResult ? 'result' : 'completion' })
@@ -10234,10 +10162,10 @@ export class SessionManager {
     // record still carries the payload into that reconcile's canonical compose;
     // a COMPLETION revision keeps its prior copy in the store (uuid dedup). The
     // failure is logged loudly rather than silently head-appending the inversion.
-    void this.beginTranscriptRebuild(s.id, op).catch((err) => {
-      log.warn(`[session ${s.id}] rebuild-pending persist failed for live anomaly (retrying once): ${(err as Error).message ?? err}`)
-      void this.beginTranscriptRebuild(s.id, op).catch((err2) => {
-        log.error(`[session ${s.id}] rebuild-pending persist failed twice; anomalous frame stays suppressed (admission restored), recover via reconcile/retry: ${(err2 as Error).message ?? err2}`)
+    void this.beginTranscriptRebuild(s.meta.id, op).catch((err) => {
+      log.warn(`[session ${s.meta.id}] rebuild-pending persist failed for live anomaly (retrying once): ${(err as Error).message ?? err}`)
+      void this.beginTranscriptRebuild(s.meta.id, op).catch((err2) => {
+        log.error(`[session ${s.meta.id}] rebuild-pending persist failed twice; anomalous frame stays suppressed (admission restored), recover via reconcile/retry: ${(err2 as Error).message ?? err2}`)
       })
     })
     return true
@@ -10298,7 +10226,7 @@ export class SessionManager {
    *  until its CLI subprocess copies it). Undefined = the session's own
    *  meta.forkBoundaryUuid (the normal readHistoryPage semantics). */
   private async composeTranscriptEntries(id: string, afterUuidOverride?: string): Promise<SDKMessage[]> {
-    const meta = this.sessions.get(id) ?? this.store?.get(id)
+    const meta = this.sessions.get(id)?.meta ?? this.store?.get(id)
     const provider = this.providers.get(meta?.provider ?? this.defaultProvider)
     if (!provider?.readHistoryEntries) return []
     const afterUuid = afterUuidOverride ?? meta?.forkBoundaryUuid
@@ -10867,7 +10795,7 @@ export class SessionManager {
    *  drainedToPending bucket (no auto re-dispatch); only replayDrained consumes
    *  them. Returns the preserved ops in dispatchOrdinal order. */
   private async drainInputQueue(s: Session): Promise<DispatchOp[]> {
-    const writer = this.writerFor(s.id)
+    const writer = this.writerFor(s.meta.id)
     const ledger = s.dispatch.dispatchLedger ?? new Map()
     const ops: DispatchOp[] = []
     // Destructively pull the three live homes, capturing each piece so a failed
@@ -10887,7 +10815,7 @@ export class SessionManager {
       if (typeof uuid !== 'string') {
         // Surface loudly (review #11): a uuid-less host-queue entry cannot be
         // preserved/replayed by uuid; restore it rather than silently discard.
-        log.warn(`[session ${s.id}] rebuild drain: host-queue entry without a uuid restored, not preserved`)
+        log.warn(`[session ${s.meta.id}] rebuild drain: host-queue entry without a uuid restored, not preserved`)
         s.handle.enqueueUserMessage(m)
         continue
       }
@@ -10908,7 +10836,7 @@ export class SessionManager {
       const userMsg = s.dispatch.steeredInFlight.get(uuid)
       s.dispatch.steeredInFlight.delete(uuid)
       if (!userMsg) {
-        log.warn(`[session ${s.id}] rebuild drain: supplement ${uuid} had no in-flight payload (already delivered/withdrawn)`)
+        log.warn(`[session ${s.meta.id}] rebuild drain: supplement ${uuid} had no in-flight payload (already delivered/withdrawn)`)
         continue
       }
       suppRestores.push({ uuid, userMsg })
@@ -10937,11 +10865,11 @@ export class SessionManager {
         const enq = (s.handle as ProviderSessionHandle & { enqueueSupplement?: (e: { uuid: string; text: string }) => boolean }).enqueueSupplement
         enq?.call(s.handle, { uuid, text: userTextOf(userMsg) })
       }
-      log.error(`[session ${s.id}] rebuild drain commit failed; restored ${ops.length} input(s) to live queues: ${(err as Error).message ?? err}`)
+      log.error(`[session ${s.meta.id}] rebuild drain commit failed; restored ${ops.length} input(s) to live queues: ${(err as Error).message ?? err}`)
       throw err
     }
     if (ops.length > 0) {
-      log.info(`[session ${s.id}] rebuild quiesce drained ${ops.length} input(s) to pending (preserve-replay)`)
+      log.info(`[session ${s.meta.id}] rebuild quiesce drained ${ops.length} input(s) to pending (preserve-replay)`)
     }
     return ops
   }
@@ -11417,8 +11345,8 @@ export class SessionManager {
       || s.execAbort !== undefined
     ) blockers.push('turn')
     if (this.backgroundWorkCount(s) > 0) blockers.push('background-task')
-    if (this.pluginInvocationProbe?.(s.id) === true) blockers.push('plugin-invocation')
-    if (!this.subscriptionHub.allSubscribersCapable(s.id)) blockers.push('client-upgrade')
+    if (this.pluginInvocationProbe?.(s.meta.id) === true) blockers.push('plugin-invocation')
+    if (!this.subscriptionHub.allSubscribersCapable(s.meta.id)) blockers.push('client-upgrade')
     return blockers
   }
 
@@ -11569,7 +11497,7 @@ export class SessionManager {
    *  empty floor) is wired with a future in-band clear producer. */
   private async providerHasResetFloor(id: string, latest: ResetJournalEntry): Promise<boolean> {
     if (latest.reason === 'compact' && latest.seedBoundaryUuid) {
-      const meta = this.sessions.get(id) ?? this.store?.get(id)
+      const meta = this.sessions.get(id)?.meta ?? this.store?.get(id)
       const provider = this.providers.get(meta?.provider ?? this.defaultProvider)
       if (!provider?.readHistoryForReconcile) return false
       const result = await provider.readHistoryForReconcile(id, {})
@@ -12119,15 +12047,15 @@ export class SessionManager {
       }
       const live = this.sessions.get(id)
       const previousLifecycle = live
-        ? { terminated: live.terminated, terminatedReason: live.terminatedReason, running: live.running }
+        ? { terminated: live.meta.terminated, terminatedReason: live.meta.terminatedReason, running: live.running }
         : undefined
       try {
         await this.unload(id, { terminated: true, reason: 'deleted', awaitDestroy: opts?.deleteTranscript === true })
       } catch (err) {
         this.failPermanentDelete(id, true)
         if (live && previousLifecycle) {
-          live.terminated = previousLifecycle.terminated
-          live.terminatedReason = previousLifecycle.terminatedReason
+          live.meta.terminated = previousLifecycle.terminated
+          live.meta.terminatedReason = previousLifecycle.terminatedReason
           live.running = previousLifecycle.running
           this.broadcastGlobal({ kind: 'update', session: this.info(live) })
         }
@@ -12281,8 +12209,8 @@ export class SessionManager {
     const s = this.sessions.get(id)
     if (!s) return
     if (opts.terminated) {
-      s.terminated = true
-      if (opts.reason) s.terminatedReason = opts.reason
+      s.meta.terminated = true
+      if (opts.reason) s.meta.terminatedReason = opts.reason
     }
     s.running = false
     // Abort any in-flight `!`/`!!` exec so its child process doesn't outlive
@@ -12403,9 +12331,9 @@ export class SessionManager {
     const out: SessionInfo[] = []
     const seen = new Set<string>()
     for (const s of this.sessions.values()) {
-      if (this.deferredPublications.has(s.id)) continue
+      if (this.deferredPublications.has(s.meta.id)) continue
       out.push(this.info(s))
-      seen.add(s.id)
+      seen.add(s.meta.id)
     }
     if (this.store) {
       for (const meta of this.store.list()) {
@@ -12459,19 +12387,19 @@ export class SessionManager {
   listActivity(): SessionActivity[] {
     const out: SessionActivity[] = []
     for (const s of this.sessions.values()) {
-      if (this.deferredPublications.has(s.id)) continue
+      if (this.deferredPublications.has(s.meta.id)) continue
       const isWorking = s.running && s.pendingTurns > 0
       out.push({
-        sessionId: s.id,
-        provider: s.provider,
-        cwd: s.cwd,
-        model: s.model,
+        sessionId: s.meta.id,
+        provider: s.meta.provider,
+        cwd: s.meta.cwd,
+        model: s.meta.model,
         running: s.running,
-        terminated: s.terminated,
-        slept: s.slept,
+        terminated: s.meta.terminated,
+        slept: s.meta.slept,
         pendingTurns: s.pendingTurns,
         pendingPermissions: this.permBroker.pendingCount(s),
-        lastActivityAt: s.lastActivityAt,
+        lastActivityAt: s.meta.lastActivityAt,
         workingSince: isWorking ? s.workingSince : undefined,
         historyLength: s.history.length + s.subagentHistory.length,
       })
@@ -12509,10 +12437,10 @@ export class SessionManager {
       for (const s of raw) {
         const live = this.sessions.get(s.sessionId)
         const meta = this.store?.get(s.sessionId)
-        const providerName = s.provider ?? live?.provider ?? meta?.provider ?? provider.name
-        if (live && live.provider !== providerName) continue
+        const providerName = s.provider ?? live?.meta.provider ?? meta?.provider ?? provider.name
+        if (live && live.meta.provider !== providerName) continue
         if (!live && meta?.provider && meta.provider !== providerName) continue
-        const terminated = live?.terminated ?? meta?.terminated ?? false
+        const terminated = live?.meta.terminated ?? meta?.terminated ?? false
         // A session this app already knows shows a REAL title, not the SDK's
         // disk-derived display title — that one prefers the LAST user
         // prompt, so the /resume picker read every untitled session as "the
@@ -12524,7 +12452,7 @@ export class SessionManager {
         // longer derives one from firstPrompt/summary either) — the picker
         // labels untitled rows itself from `firstPrompt` as a display-only
         // preview, and the sidebar falls back to the id prefix.
-        const knownTitle = s.customTitle ?? live?.title ?? meta?.title
+        const knownTitle = s.customTitle ?? live?.meta.title ?? meta?.title
         mapped.push({
           ...s,
           ...(knownTitle ? { title: knownTitle } : {}),
@@ -12536,7 +12464,7 @@ export class SessionManager {
           // resume() will still attempt it, so let the picker offer retry.
           canRetryResume:
             terminated &&
-            isTransientTerminatedReason(live?.terminatedReason ?? meta?.terminatedReason),
+            isTransientTerminatedReason(live?.meta.terminatedReason ?? meta?.terminatedReason),
         })
       }
     }
@@ -12690,7 +12618,7 @@ export class SessionManager {
     field: 'recap' | 'commitMessage' | 'classifier' | 'pluginAi',
   ): AuxLlmTarget | undefined {
     const live = this.sessions.get(id)
-    const session = live ?? this.store?.get(id)
+    const session = live ? live.meta : this.store?.get(id)
     if (!session) return undefined
     // A LIVE session must mirror what its subprocess is really running with:
     // the profile captured at spawn — activating another profile does not
@@ -12755,8 +12683,8 @@ export class SessionManager {
     // Side Chat: exclude the inherited parent prefix via the fork boundary so
     // paging (the client's loadOlder scroll-up) never surfaces the parent's
     // history inside the Side Chat UI. Undefined for non-Side-Chat sessions.
-    const afterUuid = live?.forkBoundaryUuid ?? meta?.forkBoundaryUuid
-    let page = await this.readProviderHistoryPage(live?.provider ?? meta?.provider ?? this.defaultProvider, id, {
+    const afterUuid = live?.meta.forkBoundaryUuid ?? meta?.forkBoundaryUuid
+    let page = await this.readProviderHistoryPage(live?.meta.provider ?? meta?.provider ?? this.defaultProvider, id, {
       ...opts,
       ...(afterUuid ? { afterUuid } : {}),
     })
@@ -12801,7 +12729,7 @@ export class SessionManager {
     const searchSession = async (info: SessionInfo) => {
       const live = this.sessions.get(info.id)
       const meta = this.store?.get(info.id)
-      const providerName = live?.provider ?? meta?.provider ?? info.provider ?? this.defaultProvider
+      const providerName = live?.meta.provider ?? meta?.provider ?? info.provider ?? this.defaultProvider
       const provider = this.providers.get(providerName)
       if (!provider.readHistoryEntries) return
 
@@ -12809,7 +12737,7 @@ export class SessionManager {
       try {
         // Side Chat: exclude the inherited parent prefix via the fork boundary
         // so parent content doesn't surface as a hit under the Side Chat title.
-        const afterUuid = live?.forkBoundaryUuid ?? meta?.forkBoundaryUuid
+        const afterUuid = live?.meta.forkBoundaryUuid ?? meta?.forkBoundaryUuid
         entries = await provider.readHistoryEntries(info.id, afterUuid ? { afterUuid } : {})
       } catch (err) {
         log.warn(`[session-manager] searchMessages(${info.id}) history read failed:`, err)
@@ -12881,7 +12809,7 @@ export class SessionManager {
    */
   inspectQuit(): { activeTasks: boolean } {
     for (const s of this.sessions.values()) {
-      if (s.terminated) continue
+      if (s.meta.terminated) continue
       if (sessionInterruptsQuit({
         pendingTurns: s.pendingTurns,
         turnActive: s.turnActive === true,
@@ -12949,7 +12877,7 @@ export class SessionManager {
    *  the Query is still running — the precondition for send/sendContent. */
   private requireRunnable(id: string): Session {
     const s = this.require(id)
-    if (s.terminated) {
+    if (s.meta.terminated) {
       log.warn(`[session ${id}] send rejected — session is terminated`)
       throw new HttpError(410, `session ${id} is terminated`)
     }
@@ -13030,10 +12958,10 @@ export class SessionManager {
     capability?: keyof ProviderCapabilities,
     opts?: ControlWrapOpts,
   ): T {
-    if (capability) this.requireProviderCapability(s.provider, capability, action)
+    if (capability) this.requireProviderCapability(s.meta.provider, capability, action)
     const fn = s.handle[method]
     if (typeof fn !== 'function') {
-      throw new HttpError(501, `provider ${s.provider} does not support ${action}`)
+      throw new HttpError(501, `provider ${s.meta.provider} does not support ${action}`)
     }
     const bound = fn.bind(s.handle) as (...args: never[]) => unknown
     // Wrap so every SDK control failure surfaces as a semantic 502 naming the
@@ -13050,7 +12978,7 @@ export class SessionManager {
         // (interrupt-while-idle, capability 501s, …) out of the warn log —
         // those are expected client-visible responses, not anomalies.
         if (err instanceof HttpError) throw err
-        log.warn(`[session ${s.id}] ${action} failed:`, err)
+        log.warn(`[session ${s.meta.id}] ${action} failed:`, err)
         throw controlHttpError(action, err, opts)
       }
     }
@@ -13189,10 +13117,10 @@ export class SessionManager {
   private info(s: Session): SessionInfo {
     const isWorking = s.running && s.pendingTurns > 0
     return {
-      ...this.projectSharedSessionFields(s),
+      ...this.projectSharedSessionFields({ ...s.meta, firstPartyRevision: s.firstPartyRevision }),
       subscribers: s.channels.subscribers.size,
       messageCount: s.history.length + s.subagentHistory.length,
-      betas: s.betas,
+      betas: s.meta.betas,
       fastModeState: s.fastModeState,
       fastModeSupported: s.fastModeSupported,
       sandbox: s.handle.getSandboxStatus?.(),
@@ -13202,7 +13130,7 @@ export class SessionManager {
       thinkingSupported: s.thinkingSupported,
       steeringSupported:
         (s.handle as ProviderSessionHandle).steeringActive ??
-        this.capsOf(s.provider).supportsSteering,
+        this.capsOf(s.meta.provider).supportsSteering,
       running: s.running,
       working: isWorking,
       workingSince: isWorking ? s.workingSince : undefined,
@@ -13231,7 +13159,7 @@ export class SessionManager {
       lastTurnSummary: s.lastTurnSummary,
       recap: s.recap,
       skillOverride: s.skillOverride,
-      transcriptDegraded: this.transcriptStores.get(s.id)?.degraded === true,
+      transcriptDegraded: this.transcriptStores.get(s.meta.id)?.degraded === true,
     }
   }
 
@@ -13279,7 +13207,7 @@ export class SessionManager {
    *  caller, but anything else that wants "is the session quiet right
    *  now?" should read `phase` rather than re-implementing the rule. */
   phaseOf(s: Session): SessionPhase {
-    if (s.terminated) return 'terminated'
+    if (s.meta.terminated) return 'terminated'
     if (!s.running) return 'dormant'
     // Any in-flight assistant turn, queued user input, unanswered
     // tool-permission prompt, or running background subagent counts as
@@ -13293,7 +13221,7 @@ export class SessionManager {
     if (this.backgroundSubagentCount(s) > 0) return 'working'
     // A running embedded terminal joins the idle guard exactly like a
     // background subagent: sleep must not silently kill the user's shell.
-    if (this.terminals.get(s.id)?.running) return 'working'
+    if (this.terminals.get(s.meta.id)?.running) return 'working'
     return 'idle'
   }
 
@@ -13333,7 +13261,7 @@ export class SessionManager {
     // (CLI-authoritative folded task map; see backgroundWorkCount).
     if (this.backgroundWorkCount(s) > 0) return false
     // Accepted plugin invocation — registered work that must complete first.
-    if (this.pluginInvocationProbe?.(s.id) === true) return false
+    if (this.pluginInvocationProbe?.(s.meta.id) === true) return false
     // In-flight send (the send lifecycle controller is set until dispatch settles).
     if (this.sendState(s).controller !== undefined) return false
     // In-flight `!`/`!!` exec (Task 5): a running shell command is executing work
@@ -13399,12 +13327,12 @@ export class SessionManager {
           // enqueue (and queueDepth rise) lands a moment later. A background
           // bookend (settlesTurn=false) is not a turn end — leave the queue
           // intact. Failures are logged, never thrown (Task 6 re-materializes).
-          const writer = this.writerFor(s.id)
+          const writer = this.writerFor(s.meta.id)
           const materialized = settlesTurn ? writer.queuedCount : 0
           const drain = materialized > 0 ? writer.materializeQueued() : undefined
           if (drain) {
             void drain.catch((err) => {
-              log.warn(`[session ${s.id}] queued materialization failed: ${(err as Error).message ?? err}`)
+              log.warn(`[session ${s.meta.id}] queued materialization failed: ${(err as Error).message ?? err}`)
             })
           }
           // In-process cores hold an injection-only turn until this terminal's
@@ -13422,12 +13350,12 @@ export class SessionManager {
           setImmediate(() => {
             if (s.manualCompactRequest) {
               void this.runManualCompact(s).catch((err) => {
-                log.warn(`[session ${s.id}] manual compact failed:`, err)
+                log.warn(`[session ${s.meta.id}] manual compact failed:`, err)
               })
               return
             }
             void this.maybeAutoCompact(s).catch((err) => {
-              log.warn(`[session ${s.id}] auto-compact failed:`, err)
+              log.warn(`[session ${s.meta.id}] auto-compact failed:`, err)
             })
           })
           // Auto pending-rebuild (spec §8.1, Task 4): a REAL turn terminal is a
@@ -13436,14 +13364,14 @@ export class SessionManager {
           // dep returns, so quiesceEligible must read the settled state. A
           // background bookend (settlesTurn=false) is not a turn end.
           if (settlesTurn) {
-            setImmediate(() => this.schedulePendingRebuilds(s.id))
+            setImmediate(() => this.schedulePendingRebuilds(s.meta.id))
             // Teammate turn settled: TeamService injects a completion notice
             // into the lead (no-op for leads / non-team sessions). Deferred so
             // phaseOf sees the pump's post-result idle state (and a member
             // with more queued turns stays 'working' and reports later).
             setImmediate(() => {
-              void this.teamService.onTurnSettled(s.id).catch((err) => {
-                log.warn(`[session ${s.id}] team turn-settled notice failed: ${(err as Error).message ?? err}`)
+              void this.teamService.onTurnSettled(s.meta.id).catch((err) => {
+                log.warn(`[session ${s.meta.id}] team turn-settled notice failed: ${(err as Error).message ?? err}`)
               })
             })
           }
@@ -13462,7 +13390,7 @@ export class SessionManager {
         // fast-mode state is transient and re-reported after respawn, so it
         // doesn't belong in persisted meta.
         broadcastInfo: (s) => {
-          if (!this.sessions.has(s.id)) return
+          if (!this.sessions.has(s.meta.id)) return
           this.broadcastGlobal({ kind: 'update', session: this.info(s) })
         },
         broadcastCommandsChanged: (id, commands) => this.broadcastCommandsChanged(id, commands),
@@ -13489,7 +13417,7 @@ export class SessionManager {
           this.broadcastGlobal({ kind: 'cli_notification', sessionId, notification })
         },
         onPromptEcho: (s, echoUuid) => {
-          if (this.sessions.has(s.id)) this.onPromptEcho(s, echoUuid)
+          if (this.sessions.has(s.meta.id)) this.onPromptEcho(s, echoUuid)
         },
         recordTurnAnchor: (sessionId, assistantUuid, completedAt) => {
           // Fire-and-forget on the turn path; a missed anchor only means
@@ -13511,7 +13439,7 @@ export class SessionManager {
           // this turn's changed-files card. The service's internal lock
           // serializes against any concurrent rewind for the same session.
           const session = this.sessions.get(sessionId)
-          const cwd = session?.cwd
+          const cwd = session?.meta.cwd
           if (!session || !cwd) return
           // Capture the state object now: a queued next turn replaces
           // session.turnSnapshot before this async work finishes.
@@ -13679,11 +13607,11 @@ export class SessionManager {
    *  Returns true if the session was successfully re-spawned. */
   private async autoResume(session: Session): Promise<boolean> {
     // Guard: session must still be live and not explicitly stopped
-    if (!this.sessions.has(session.id)) return false
-    if (session.terminated) return false
+    if (!this.sessions.has(session.meta.id)) return false
+    if (session.meta.terminated) return false
     // Degraded fence (spec §10): never auto-resume a degraded holder into a
     // live pump; recovery is an explicit Retry, not an idle ladder step.
-    if (this.transcriptStores.get(session.id)?.degraded === true) return false
+    if (this.transcriptStores.get(session.meta.id)?.degraded === true) return false
     // Guard: SessionManager.clear() is mid-flight and drives its own
     // respawn path. Returning false here lets handlePumpExit skip its
     // terminate tail (the `clearing` branch above) and clear() do the
@@ -13693,22 +13621,22 @@ export class SessionManager {
     // Guard: the SDK only writes session data to disk after the first
     // `result` message. If no turn was completed, resume would fail
     // with "No conversation found with session ID: <uuid>".
-    if (!session.lastTurnAt) {
-      log.warn(`[session ${session.id}] auto-resume skipped — no completed turns (no disk data)`)
+    if (!session.meta.lastTurnAt) {
+      log.warn(`[session ${session.meta.id}] auto-resume skipped — no completed turns (no disk data)`)
       return false
     }
 
     // Track consecutive resumes to avoid infinite loops
     const resumeCount = this.autoResumeCounts.get(session) ?? 0
     if (resumeCount >= SessionManager.MAX_AUTO_RESUME) {
-      log.warn(`[session ${session.id}] auto-resume limit reached (${resumeCount}/${SessionManager.MAX_AUTO_RESUME}), giving up`)
+      log.warn(`[session ${session.meta.id}] auto-resume limit reached (${resumeCount}/${SessionManager.MAX_AUTO_RESUME}), giving up`)
       return false
     }
     if (resumeCount >= SessionManager.MAX_AUTO_RESUME * 0.75) {
-      log.warn(`[session ${session.id}] auto-resume count approaching limit (${resumeCount}/${SessionManager.MAX_AUTO_RESUME})`)
+      log.warn(`[session ${session.meta.id}] auto-resume count approaching limit (${resumeCount}/${SessionManager.MAX_AUTO_RESUME})`)
     }
 
-    log.info(`[session ${session.id}] auto-resuming (attempt ${resumeCount + 1}/${SessionManager.MAX_AUTO_RESUME})`)
+    log.info(`[session ${session.meta.id}] auto-resuming (attempt ${resumeCount + 1}/${SessionManager.MAX_AUTO_RESUME})`)
 
     // Keep the old handle (and its input queue) OPEN while buildResumeOpts
     // runs async (e.g. MCP OAuth refresh). A user turn sent during this
@@ -13731,7 +13659,7 @@ export class SessionManager {
       // are cleaned up exactly as the pre-window destroy used to, instead of
       // lingering on a terminated session.
       const stranded = session.handle.drainQueuedInput?.() ?? []
-      this.releaseAttachmentLeasesForMessages(session.id, stranded)
+      this.releaseAttachmentLeasesForMessages(session.meta.id, stranded)
       for (const msg of stranded) {
         this.broadcastSystemNotice(session, `自动恢复失败，消息未送达：${describeUserMessage(msg)}`)
       }
@@ -13743,7 +13671,7 @@ export class SessionManager {
     // may have set `clearing` to drive its own respawn. Returning true makes
     // cleanupPump skip its termination tail in both cases (the session is
     // either gone or being taken over by clear()).
-    if (!this.sessions.has(session.id) || session.terminated || session.clearing) return true
+    if (!this.sessions.has(session.meta.id) || session.meta.terminated || session.clearing) return true
     await this.respawnInPlace(session, resumeOpts, 'auto-resume')
     this.autoResumeCounts.set(session, resumeCount + 1)
     return true
@@ -13782,7 +13710,7 @@ export class SessionManager {
     // state. Still release parked permits and end subscriber queues so an
     // attached client doesn't hang on a dead channel (idempotent when unload
     // already did both).
-    if (this.sessions.get(session.id) !== session) {
+    if (this.sessions.get(session.meta.id) !== session) {
       this.abandonPumpExit(session)
       return
     }
@@ -13793,19 +13721,19 @@ export class SessionManager {
     if (session.handle !== pumpHandle || session.clearing) return
     // unload() stamped terminated before destroying the handle: it owns the
     // teardown and may be awaiting this pumpTask — close lock-free.
-    if (session.terminated) {
+    if (session.meta.terminated) {
       this.closePumpExit(session)
       return
     }
-    await this.opLock.run(session.id, async () => {
+    await this.opLock.run(session.meta.id, async () => {
       // Re-check under the lock: a restart / clear / unload that landed after
       // the fast path shows up here before any decision runs.
-      if (this.sessions.get(session.id) !== session) {
+      if (this.sessions.get(session.meta.id) !== session) {
         this.abandonPumpExit(session)
         return
       }
       if (session.handle !== pumpHandle || session.clearing) return
-      if (session.terminated) {
+      if (session.meta.terminated) {
         this.closePumpExit(session)
         return
       }
@@ -13813,18 +13741,18 @@ export class SessionManager {
       // intent, and the respawn keeps the session alive transparently. A
       // throw (resume-opts build or respawn failure) falls through to the
       // terminate tail, same as a declined resume.
-      if (!session.error && this.autoResumeEnabled) {
+      if (!session.meta.error && this.autoResumeEnabled) {
         try {
           const resumed = await this.autoResume(session)
           if (resumed) return
         } catch (resumeErr) {
-          log.error(`[session ${session.id}] auto-resume failed, falling back to termination:`, resumeErr)
+          log.error(`[session ${session.meta.id}] auto-resume failed, falling back to termination:`, resumeErr)
         }
         // The resume attempt awaits (buildResumeOpts, respawn): re-check
         // before terminating so a concurrent unload / restart / clear that
         // landed inside it owns the outcome.
-        if (this.sessions.get(session.id) !== session) return
-        if (session.handle !== pumpHandle || session.clearing || session.terminated) return
+        if (this.sessions.get(session.meta.id) !== session) return
+        if (session.handle !== pumpHandle || session.clearing || session.meta.terminated) return
       }
       this.closePumpExit(session)
     })
@@ -13836,7 +13764,7 @@ export class SessionManager {
    *  path and the locked terminate decision. */
   private closePumpExit(session: Session): void {
     session.running = false
-    session.terminated = true
+    session.meta.terminated = true
     // Dead end for task records: the provider is gone, so no Stop hook and no
     // completion frame will ever settle what is left in the map, and a
     // `running` record would spin in the TasksPanel for the rest of the
@@ -13845,12 +13773,12 @@ export class SessionManager {
     // settled counts.
     if (settleTasksOnProcessExit(session)) {
       try { this.persistTasks(session) }
-      catch (err) { log.warn(`[session ${session.id}] recordTasksSnapshot threw: ${err}`) }
+      catch (err) { log.warn(`[session ${session.meta.id}] recordTasksSnapshot threw: ${err}`) }
     }
     // Only stamp a reason when none was set upstream (e.g. 'stuck' by the
     // health monitor's force-unload, or unload's own reason).
-    if (!session.terminatedReason) {
-      session.terminatedReason = session.error ? 'query_error' : 'query_ended'
+    if (!session.meta.terminatedReason) {
+      session.meta.terminatedReason = session.meta.error ? 'query_error' : 'query_ended'
     }
     // Reset pending turns so the UI doesn't stay stuck in "working" when the
     // SDK merged queued messages into fewer turns than were sent, or the
@@ -14016,23 +13944,23 @@ export class SessionManager {
    *  refreshing. */
   private async buildResumeOpts(session: Session): Promise<Options> {
     const resumeOpts: Options = {
-      resume: session.id,
-      cwd: session.cwd,
-      model: session.model,
-      permissionMode: session.permissionMode,
-      title: session.title,
-      effort: session.effortLevel,
-      thinking: thinkingForSpawn(session.thinking),
-      taskBudget: session.taskBudget,
-      betas: session.betas as Options['betas'],
+      resume: session.meta.id,
+      cwd: session.meta.cwd,
+      model: session.meta.model,
+      permissionMode: session.meta.permissionMode,
+      title: session.meta.title,
+      effort: session.meta.effortLevel,
+      thinking: thinkingForSpawn(session.meta.thinking),
+      taskBudget: session.meta.taskBudget,
+      betas: session.meta.betas as Options['betas'],
       // Spawn-time-only reach: an in-place respawn must re-pass it or the
       // recovered session silently loses access to the user's extra
       // working directories.
-      additionalDirectories: session.additionalDirectories,
-      settings: session.hooks || session.autoCompactWindow !== undefined
+      additionalDirectories: session.meta.additionalDirectories,
+      settings: session.meta.hooks || session.meta.autoCompactWindow !== undefined
         ? ({
-            ...(session.hooks ? { hooks: toSdkHooksSettings(session.hooks) } : {}),
-            ...(session.autoCompactWindow !== undefined ? { autoCompactWindow: session.autoCompactWindow } : {}),
+            ...(session.meta.hooks ? { hooks: toSdkHooksSettings(session.meta.hooks) } : {}),
+            ...(session.meta.autoCompactWindow !== undefined ? { autoCompactWindow: session.meta.autoCompactWindow } : {}),
           } as Settings)
         : undefined,
     }
@@ -14042,7 +13970,7 @@ export class SessionManager {
     // idle-exits and is auto-resumed would silently drop the boundary and the
     // model would behave like a normal workspace-mutating session. Re-inject
     // the same systemPrompt on resume so the boundary survives.
-    if (session.parentId) {
+    if (session.meta.parentId) {
       resumeOpts.systemPrompt = {
         type: 'preset',
         preset: 'claude_code',
@@ -14055,7 +13983,7 @@ export class SessionManager {
     // boundary above when present, same as the spawn() funnel.
     resumeOpts.systemPrompt = withFileReferenceGuidance(resumeOpts.systemPrompt)
     // Re-apply the session's OWN MCP selection (same as resume/fork).
-    await this.applySessionMcpServers(resumeOpts, session.mcpServerNames, session.id)
+    await this.applySessionMcpServers(resumeOpts, session.meta.mcpServerNames, session.meta.id)
     if (session.canUseTool) resumeOpts.canUseTool = session.canUseTool
     // Re-apply the elicitation callback too — without it the resumed Query
     // auto-declines every MCP elicitation (OAuth auth prompts included).
@@ -14081,8 +14009,8 @@ export class SessionManager {
    *  Throws if createSession fails — callers wrap per their semantics
    *  (autoResume lets it propagate to handlePumpExit). */
   private async respawnInPlace(session: Session, resumeOpts: Options, destroyReason: string): Promise<void> {
-    if (this.isSessionDeleteTombstoned(session.id)) {
-      throw new HttpError(410, `session ${session.id} was deleted and cannot be restarted`)
+    if (this.isSessionDeleteTombstoned(session.meta.id)) {
+      throw new HttpError(410, `session ${session.meta.id} was deleted and cannot be restarted`)
     }
     // Recover any user turns queued but NOT yet consumed by the crashed CLI.
     // Without this, a message sent mid-turn that the SDK hadn't read yet is
@@ -14094,10 +14022,10 @@ export class SessionManager {
     // turn is dropped by the pump's echo filter — no duplicate bubble.)
     const pendingInput = session.handle.drainQueuedInput?.() ?? []
     await this.destroyProviderHandle(session.handle, destroyReason)
-    if (this.isSessionDeleteTombstoned(session.id) || this.sessions.get(session.id) !== session) {
-      throw new HttpError(410, `session ${session.id} was deleted and cannot be restarted`)
+    if (this.isSessionDeleteTombstoned(session.meta.id) || this.sessions.get(session.meta.id) !== session) {
+      throw new HttpError(410, `session ${session.meta.id} was deleted and cannot be restarted`)
     }
-    const provider = this.providers.get(session.provider)
+    const provider = this.providers.get(session.meta.provider)
     // Inject the first-party in-process MCP servers (same as spawn()): they
     // exist only when passed per-spawn, so an in-place respawn must re-inject
     // or they silently vanish from the recovered session. Record the
@@ -14120,74 +14048,74 @@ export class SessionManager {
     delete sdkOptions.enabledMcpServers
     // The profile this respawn actually spawns under — stamped onto
     // spawnProfile below so auxTargetFor mirrors the NEW subprocess.
-    const spawnProfile = effectiveProfileFor(session.profileId)
+    const spawnProfile = effectiveProfileFor(session.meta.profileId)
     try { session.handle = provider.createSession({
-      id: session.id,
-      provider: session.provider,
+      id: session.meta.id,
+      provider: session.meta.provider,
       profile: spawnProfile,
-      cwd: session.cwd,
-      model: session.model,
+      cwd: session.meta.cwd,
+      model: session.meta.model,
       // Carry the start-as agent forward only while its def still exists and
       // is enabled (same drop-guard as create/resume/fork); otherwise the
       // respawn drops it (logged) to a normal session. Options.agents is
       // freshly re-injected at each respawn, so passing a stale/deleted name
       // would otherwise set Options.agent to an absent entry.
-      agent: this.effectiveStartAsAgent({ agent: session.agent }, 'respawn', session.id),
-      permissionMode: session.permissionMode,
-      title: session.title,
-      betas: session.betas,
-      effortLevel: session.effortLevel,
-      thinking: session.thinking,
-      taskBudget: session.taskBudget,
-      fastMode: session.fastMode,
-      memory: session.memory,
+      agent: this.effectiveStartAsAgent({ agent: session.meta.agent }, 'respawn', session.meta.id),
+      permissionMode: session.meta.permissionMode,
+      title: session.meta.title,
+      betas: session.meta.betas,
+      effortLevel: session.meta.effortLevel,
+      thinking: session.meta.thinking,
+      taskBudget: session.meta.taskBudget,
+      fastMode: session.meta.fastMode,
+      memory: session.meta.memory,
       cliDebug: this.resolveCliDebug(session),
-      enabledPlugins: session.enabledPlugins,
+      enabledPlugins: session.meta.enabledPlugins,
       includeHookEvents: true,
-      inProcessHookForward: (_sid, event) => this.recordHookRun(session.id, event),
+      inProcessHookForward: (_sid, event) => this.recordHookRun(session.meta.id, event),
       inProcessTaskSnapshot: (_sid, tasks) => {
-        void this.reconcileTasksFromStopHook(session.id, tasks).catch((err) => {
-          log.warn(`[session ${session.id}] Stop-hook task reconcile failed:`, err)
+        void this.reconcileTasksFromStopHook(session.meta.id, tasks).catch((err) => {
+          log.warn(`[session ${session.meta.id}] Stop-hook task reconcile failed:`, err)
         })
       },
-      inProcessSubagentStop: (_sid, info) => this.settleBackgroundSubagentFromHook(session.id, info),
+      inProcessSubagentStop: (_sid, info) => this.settleBackgroundSubagentFromHook(session.meta.id, info),
       forwardSubagentText: this.forwardSubagentText,
-      resume: session.id,
-      onUserMessageConsumed: (msg) => this.onInputConsumed(session.id, msg),
+      resume: session.meta.id,
+      onUserMessageConsumed: (msg) => this.onInputConsumed(session.meta.id, msg),
       onUserMessagePersistence: (msg) => {
-        if (typeof msg.uuid === 'string') this.releaseAttachmentLeasesForUuid(session.id, msg.uuid)
+        if (typeof msg.uuid === 'string') this.releaseAttachmentLeasesForUuid(session.meta.id, msg.uuid)
       },
-      onSupplementDelivered: (uuid, outcome) => this.onSupplementDelivered(session.id, uuid, outcome),
+      onSupplementDelivered: (uuid, outcome) => this.onSupplementDelivered(session.meta.id, uuid, outcome),
       canUseTool: session.canUseTool as ((...args: unknown[]) => Promise<unknown>) | undefined,
       // Same /compact request binding as the spawn funnel: an in-place respawn
       // must re-bind it or a recovered native session loses the control action.
       requestCompact: async (instructions) => {
-        const s = this.sessions.get(session.id)
+        const s = this.sessions.get(session.meta.id)
         if (s) s.manualCompactRequest = { instructions }
       },
       // Same mid-turn compaction binding as the spawn funnel: an in-place
       // respawn must re-bind it or a recovered native session loses in-turn
       // pressure compaction and overflow recovery.
-      compactDuringTurn: (req) => this.compactDuringTurn(session.id, req),
+      compactDuringTurn: (req) => this.compactDuringTurn(session.meta.id, req),
       onPluginErrors: (errors) => {
-        const s = this.sessions.get(session.id)
+        const s = this.sessions.get(session.meta.id)
         if (s && !pluginErrorsEqual(s.pluginErrors, errors)) {
           s.pluginErrors = errors.length > 0 ? errors : undefined
           this.broadcastGlobal({ kind: 'update', session: this.info(s) })
         }
       },
-      onActiveWorktree: (worktree) => this.applyActiveWorktree(session.id, worktree),
+      onActiveWorktree: (worktree) => this.applyActiveWorktree(session.meta.id, worktree),
       onElicitation: session.onElicitation as ((...args: unknown[]) => Promise<unknown>) | undefined,
       onUserDialog: session.onUserDialog as ((...args: unknown[]) => Promise<unknown>) | undefined,
       supportedDialogKinds: session.onUserDialog ? [...SUPPORTED_DIALOG_KINDS] : undefined,
-      systemPromptAppend: nativeSystemPromptAppend(session.parentId),
+      systemPromptAppend: nativeSystemPromptAppend(session.meta.parentId),
       teamPort: this.teamToolPort,
       providerExtras: { sdkOptions },
     })
     } catch (err) {
       // The old queue is already drained. If no replacement can accept it,
       // terminate its lease ownership instead of stranding it in this local.
-      this.releaseAttachmentLeasesForMessages(session.id, pendingInput)
+      this.releaseAttachmentLeasesForMessages(session.meta.id, pendingInput)
       throw err
     }
     // Re-enqueue recovered turns onto the fresh handle, oldest first.
@@ -14202,8 +14130,8 @@ export class SessionManager {
     // leaving the old projection would be the same chip/wire split in reverse.
     this.applyCapabilityProjection(session)
     session.running = true
-    session.error = undefined
-    session.terminatedReason = undefined
+    session.meta.error = undefined
+    session.meta.terminatedReason = undefined
     session.autoInterruptedAt = undefined
     // The respawn re-resolves the profile/backend, so the usage-wire shape may
     // differ from the crashed handle's. Drop the latch so the first real result
@@ -14214,8 +14142,8 @@ export class SessionManager {
     // tombstoned the snapshot sidecar (snapshotStore.remove), and an
     // in-place respawn is this session's "next spawn" — un-tombstone so the
     // next turn's capture can re-establish snapshots against the new tree.
-    this.snapshotStore.revive(session.id)
-    this.snapshots.revive(session.id)
+    this.snapshotStore.revive(session.meta.id)
+    this.snapshots.revive(session.meta.id)
     this.broadcastGlobal({ kind: 'update', session: this.info(session) })
     session.pumpTask = this.pump(session)
   }

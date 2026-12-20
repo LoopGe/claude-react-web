@@ -144,7 +144,7 @@ async function makeSteeringSession() {
   registry.register(provider)
   const sm = new SessionManager({ store, providers: registry })
   const info = await sm.create({ cwd: undefined, model: 'test-model', provider: 'fake' })
-  const s = (sm as unknown as { sessions: Map<string, { pendingTurns: number; turnActive?: boolean; dispatch: { steeredInFlight: Map<string, AgentUserMessage>; promptUuids?: Array<{ u: string; v?: string; c?: number }> }; history: AgentUserMessage[]; id: string; handle: FakeHandle }> }).sessions.get(info.id)!
+  const s = (sm as unknown as { sessions: Map<string, { pendingTurns: number; turnActive?: boolean; dispatch: { steeredInFlight: Map<string, AgentUserMessage>; promptUuids?: Array<{ u: string; v?: string; c?: number }> }; history: AgentUserMessage[]; meta: { id: string }; handle: FakeHandle }> }).sessions.get(info.id)!
   return { sm, s, handle: s.handle, info, dir, provider }
 }
 
@@ -156,7 +156,7 @@ async function makeSyncConsumeSession() {
   registry.register(new SynchronousConsumeProvider())
   const sm = new SessionManager({ store, providers: registry })
   const info = await sm.create({ cwd: undefined, model: 'test-model', provider: 'fake-sync' })
-  const s = (sm as unknown as { sessions: Map<string, { pendingTurns: number; turnActive?: boolean; dispatch: { steeredInFlight: Map<string, AgentUserMessage>; promptUuids?: Array<{ u: string; v?: string }> }; history: AgentUserMessage[]; id: string; handle: SynchronousConsumeHandle }> }).sessions.get(info.id)!
+  const s = (sm as unknown as { sessions: Map<string, { pendingTurns: number; turnActive?: boolean; dispatch: { steeredInFlight: Map<string, AgentUserMessage>; promptUuids?: Array<{ u: string; v?: string }> }; history: AgentUserMessage[]; meta: { id: string }; handle: SynchronousConsumeHandle }> }).sessions.get(info.id)!
   return { sm, s, handle: s.handle, info, dir }
 }
 
@@ -574,11 +574,11 @@ describe('turn-end steer fallback', () => {
 
 // ── Task 9: interrupt 集成（先 drain，两态语义）──────────────────────────
 
-async function seedSteeredPending(sm: SessionManager, s: { id: string; dispatch: { steeredInFlight: Map<string, AgentUserMessage> } }, handle: FakeHandle, text = 'pivot') {
+async function seedSteeredPending(sm: SessionManager, s: { meta: { id: string }; dispatch: { steeredInFlight: Map<string, AgentUserMessage> } }, handle: FakeHandle, text = 'pivot') {
   // 直接复用 send 路径置 mid-turn + steer，然后让 drain 返回该 uuid
-  await sm.send(s.id, 'first')
-  const steered = await sm.send(s.id, text)
-  expect(await sm.steerQueuedMessage(s.id, steered.uuid!)).toBe(true)
+  await sm.send(s.meta.id, 'first')
+  const steered = await sm.send(s.meta.id, text)
+  expect(await sm.steerQueuedMessage(s.meta.id, steered.uuid!)).toBe(true)
   handle.drainSupplements.mockReturnValue([{ uuid: steered.uuid! }])
   return steered
 }

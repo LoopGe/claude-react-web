@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolveEffectiveSkillPolicy, type EffectiveSkillPolicy, type SessionSkillOverride, type SkillRecord } from '../shared/skills.js'
 import { SessionSkillManager, type SkillManagerDeps } from './session-manager-skills.js'
 import type { Session } from './session-types.js'
+import type { SessionMeta } from './session-meta.js'
 
 /** Build a manager whose provider answers `result` for one reload, with the
  *  owner callbacks (the only behavior under test) recorded. */
@@ -13,7 +14,7 @@ function managerFor(result: unknown) {
   const reloadSkills = vi.fn(async () => result)
   const broadcastCommandsChanged = vi.fn()
   const deps = {
-    requireLive: () => ({ id: 's1' }) as unknown as Session,
+    requireLive: () => ({ meta: { id: 's1', provider: 'test', createdAt: 0, lastActivityAt: 0, messageCount: 0, terminated: false } }) as unknown as Session,
     requireHandleMethod: () => reloadSkills,
     timeSdkControl: async (_id: string, _label: string, fn: () => Promise<unknown>) => fn(),
     broadcastCommandsChanged,
@@ -58,7 +59,10 @@ describe('SessionSkillManager.setSkillOverride', () => {
   })
 
   it('broadcasts the command catalog after an override change, including an EMPTY one', async () => {
-    const session = { id: 's1', cwd: join(root, 'project'), skillOverride: undefined } as unknown as Session
+    const session = {
+      meta: { id: 's1', provider: 'test', createdAt: 0, lastActivityAt: 0, cwd: join(root, 'project'), messageCount: 0, terminated: false },
+      skillOverride: undefined,
+    } as unknown as Session
     const applyFlagSettings = vi.fn(async () => {})
     const supportedCommands = vi.fn(async (): Promise<unknown[]> => [])
     const broadcastCommandsChanged = vi.fn()
@@ -117,7 +121,7 @@ describe('SessionSkillManager.setSkillOverride', () => {
       await writeFile(join(dir, 'SKILL.md'), skillMd(name), 'utf8')
     }
     return async (s) => {
-      if (s.enabledPlugins !== undefined && !s.enabledPlugins.includes('superpowers@mp')) return []
+      if (s.meta.enabledPlugins !== undefined && !s.meta.enabledPlugins.includes('superpowers@mp')) return []
       return ['demo', 'other'].map((name) => ({
         scope: 'plugin' as const,
         name: `superpowers:${name}`,
@@ -157,8 +161,8 @@ describe('SessionSkillManager.setSkillOverride', () => {
     return { manager: new SessionSkillManager(deps), applyFlagSettings }
   }
 
-  function pluginSession(extra?: Partial<Session>): Session {
-    return { id: 's1', cwd: join(root, 'project'), skillOverride: undefined, ...extra } as unknown as Session
+  function pluginSession(extra?: Partial<SessionMeta>): Session {
+    return { meta: { id: 's1', cwd: join(root, 'project'), ...extra }, skillOverride: undefined } as unknown as Session
   }
 
   it('disabled forces plugin skills off alongside user/project skills', async () => {

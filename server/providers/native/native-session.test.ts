@@ -12342,9 +12342,7 @@ describe('native session sandbox seam', () => {
    *  integration tests wiring the real native session to the real broker. */
   function minimalBrokerSession(id: string, cwd: string, permissionMode = 'default'): Session {
     return {
-      id,
-      cwd,
-      permissionMode,
+      meta: { id, provider: 'native', createdAt: 0, lastActivityAt: 0, cwd, permissionMode, messageCount: 0, terminated: false },
       channels: createSessionChannels(),
     } as unknown as Session
   }

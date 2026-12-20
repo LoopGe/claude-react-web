@@ -4,6 +4,16 @@ import { toolServerRegistry } from './tool-servers/registry.js'
 import { HOST_TOOL_PLUGIN_ID } from '../shared/first-party.js'
 import type { PluginToolContext } from './tool-servers/types.js'
 
+function makeSession(meta: Record<string, unknown>, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const defaults: Record<string, unknown> = {
+    id: 's1', provider: 'test', createdAt: 0, lastActivityAt: 0, messageCount: 0, terminated: false,
+  }
+  for (const [key, value] of Object.entries(defaults)) {
+    if (!(key in meta)) meta[key] = value
+  }
+  return { meta, ...extra }
+}
+
 function makeDeps(session: Record<string, unknown>, extraConfigs: Record<string, unknown> = {}) {
   const setMcpServers = vi.fn(async (_servers: Record<string, unknown>) => ({ added: ['b'], removed: [], errors: {} }))
   const configs: Record<string, unknown> = {
@@ -33,33 +43,33 @@ function makeDeps(session: Record<string, unknown>, extraConfigs: Record<string,
 
 describe('SessionMcpManager attach', () => {
   it('attach preserves an inheriting session (no mcpServerNames stamp)', async () => {
-    const session: Record<string, unknown> = { id: 's1', cwd: undefined, mcpServerNames: undefined, dynamicMcpServers: { inline: { type: 'stdio', command: 'node' } } }
+    const meta: Record<string, unknown> = { cwd: undefined, mcpServerNames: undefined }
+    const session = makeSession(meta, { dynamicMcpServers: { inline: { type: 'stdio', command: 'node' } } })
     const { deps, setMcpServers } = makeDeps(session)
     const m = new SessionMcpManager(deps)
     const res = await m.attachGlobalMcpServer('s1', 'b')
     expect(res.added).toEqual(['b'])
-    expect(session.mcpServerNames).toBeUndefined()
+    expect(meta.mcpServerNames).toBeUndefined()
     expect(setMcpServers).toHaveBeenCalledWith({ a: expect.anything(), inline: { type: 'stdio', command: 'node' }, b: expect.anything() })
   })
 
   it('attach stamps an own-list session', async () => {
-    const session: Record<string, unknown> = { id: 's1', cwd: undefined, mcpServerNames: ['a'], dynamicMcpServers: undefined }
+    const meta: Record<string, unknown> = { cwd: undefined, mcpServerNames: ['a'] }
+    const session = makeSession(meta, { dynamicMcpServers: undefined })
     const { deps } = makeDeps(session)
     const m = new SessionMcpManager(deps)
     await m.attachGlobalMcpServer('s1', 'b')
-    expect(session.mcpServerNames).toEqual(['a', 'b'])
+    expect(meta.mcpServerNames).toEqual(['a', 'b'])
   })
 })
 
 describe('SessionMcpManager setFirstPartyTool', () => {
   it('re-runs setMcpServers on a live session and persists the override', async () => {
-    const session: Record<string, unknown> = {
-      id: 's1',
+    const meta: Record<string, unknown> = { cwd: '/tmp', firstPartyTools: undefined }
+    const session = makeSession(meta, {
       running: true,
-      cwd: '/tmp',
-      firstPartyTools: undefined,
       dynamicMcpServers: { inline: { type: 'stdio', command: 'node' } },
-    }
+    })
     const { deps, setMcpServers } = makeDeps(session)
     const m = new SessionMcpManager(deps)
 
@@ -70,28 +80,25 @@ describe('SessionMcpManager setFirstPartyTool', () => {
     expect(setMcpServers).toHaveBeenCalledWith(
       expect.objectContaining({ inline: { type: 'stdio', command: 'node' } }),
     )
-    expect(session.firstPartyTools).toEqual({ 'git-tools': false })
+    expect(meta.firstPartyTools).toEqual({ 'git-tools': false })
   })
 
   it('reverts the override when live re-injection fails', async () => {
     const prior = { 'git-tools': true }
-    const session: Record<string, unknown> = {
-      id: 's1',
+    const meta: Record<string, unknown> = { cwd: '/tmp', firstPartyTools: prior, appToolsGit: true }
+    const session = makeSession(meta, {
       running: true,
-      cwd: '/tmp',
-      firstPartyTools: prior,
-      appToolsGit: true,
       dynamicMcpServers: { inline: { type: 'stdio', command: 'node' } },
-    }
+    })
     const { deps, setMcpServers } = makeDeps(session)
     setMcpServers.mockRejectedValueOnce(new Error('boom'))
     const m = new SessionMcpManager(deps)
 
     await expect(m.setFirstPartyTool('s1', 'git-tools', false)).rejects.toThrow('boom')
 
-    expect(session.firstPartyTools).toEqual(prior)
+    expect(meta.firstPartyTools).toEqual(prior)
     // The legacy appToolsGit surface is reverted alongside the canonical map.
-    expect(session.appToolsGit).toBe(true)
+    expect(meta.appToolsGit).toBe(true)
   })
 })
 
@@ -101,7 +108,7 @@ describe('SessionMcpManager setFirstPartyTool', () => {
 // servers: a plugin entry here would double-load on the claude path.
 describe('SessionMcpManager plugin boundary', () => {
   it('live replace forwards only the user map + first-party injection', async () => {
-    const session: Record<string, unknown> = { id: 's1', cwd: undefined, dynamicMcpServers: {} }
+    const session = makeSession({ cwd: undefined }, { dynamicMcpServers: {} })
     const { deps, setMcpServers } = makeDeps(session)
     const m = new SessionMcpManager(deps)
     const userMap = { inline: { type: 'stdio', command: 'node' } }
@@ -128,7 +135,7 @@ describe('SessionMcpManager first-party vs user MCP conflicts', () => {
       createContext: () => ({}) as unknown as PluginToolContext,
     })
     try {
-      const session: Record<string, unknown> = { id: 's1', cwd: '/tmp', dynamicMcpServers: {} }
+      const session = makeSession({ cwd: '/tmp' }, { dynamicMcpServers: {} })
       const { deps, setMcpServers } = makeDeps(session)
       const m = new SessionMcpManager(deps)
       await m.setMcpServers('s1', { 'mcp-tools': { type: 'stdio', command: 'node' } })
@@ -149,45 +156,39 @@ describe('SessionMcpManager detach', () => {
   // Post-remove state: the global store no longer defines the target. It must
   // NOT be re-carried as an inline entry (that would re-add it).
   it('drops the removed server from an own-list session', async () => {
-    const session: Record<string, unknown> = {
-      id: 's1',
-      cwd: undefined,
-      mcpServerNames: ['a', 'pw'],
+    const meta: Record<string, unknown> = { cwd: undefined, mcpServerNames: ['a', 'pw'] }
+    const session = makeSession(meta, {
       dynamicMcpServers: { a: { type: 'stdio', command: 'node' }, pw: { type: 'stdio', command: 'node' } },
-    }
+    })
     const { deps, setMcpServers } = makeDeps(session)
     const m = new SessionMcpManager(deps)
     await m.detachGlobalMcpServer('s1', 'pw')
     expect(setMcpServers).toHaveBeenCalledTimes(1)
     expect(setMcpServers).toHaveBeenCalledWith({ a: expect.anything() })
-    expect(session.mcpServerNames).toEqual(['a'])
+    expect(meta.mcpServerNames).toEqual(['a'])
   })
 
   it('leaves an inheriting session inheriting', async () => {
-    const session: Record<string, unknown> = {
-      id: 's1',
-      cwd: undefined,
-      mcpServerNames: undefined,
+    const meta: Record<string, unknown> = { cwd: undefined, mcpServerNames: undefined }
+    const session = makeSession(meta, {
       dynamicMcpServers: { a: { type: 'stdio', command: 'node' }, pw: { type: 'stdio', command: 'node' } },
-    }
+    })
     const { deps, setMcpServers } = makeDeps(session)
     const m = new SessionMcpManager(deps)
     await m.detachGlobalMcpServer('s1', 'pw')
     expect(setMcpServers).toHaveBeenCalledWith({ a: expect.anything() })
-    expect(session.mcpServerNames).toBeUndefined()
+    expect(meta.mcpServerNames).toBeUndefined()
   })
 
   it('drops a still-stored disabled server (set_enabled(false) shape)', async () => {
-    const session: Record<string, unknown> = {
-      id: 's1',
-      cwd: undefined,
-      mcpServerNames: ['a', 'pw'],
+    const meta: Record<string, unknown> = { cwd: undefined, mcpServerNames: ['a', 'pw'] }
+    const session = makeSession(meta, {
       dynamicMcpServers: { a: { type: 'stdio', command: 'node' }, pw: { type: 'stdio', command: 'node' } },
-    }
+    })
     const { deps, setMcpServers } = makeDeps(session, { pw: { type: 'stdio', command: 'node', enabled: false } })
     const m = new SessionMcpManager(deps)
     await m.detachGlobalMcpServer('s1', 'pw')
     expect(setMcpServers).toHaveBeenCalledWith({ a: expect.anything() })
-    expect(session.mcpServerNames).toEqual(['a'])
+    expect(meta.mcpServerNames).toEqual(['a'])
   })
 })

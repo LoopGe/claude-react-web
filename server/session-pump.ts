@@ -384,7 +384,7 @@ async function taskNotificationWithOutput(session: Session, msg: SDKMessage): Pr
     const result = await readFile(raw.output_file, 'utf8')
     return { ...msg, result } as unknown as SDKMessage
   } catch (err) {
-    log.warn(`[session ${session.id}] failed reading output for task ${String(raw.task_id ?? '')}:`, err)
+    log.warn(`[session ${session.meta.id}] failed reading output for task ${String(raw.task_id ?? '')}:`, err)
     return msg
   }
 }
@@ -1090,7 +1090,7 @@ export function hookLifecycleMessage(msg: SDKMessage): HookRuntimeEvent | null {
  * system message so the frontend can surface them.
  */
 export async function pump(session: Session, deps: PumpDeps): Promise<void> {
-  log.info(`[session ${session.id}] pump started`)
+  log.info(`[session ${session.meta.id}] pump started`)
   let msgCount = 0
   // SDK >=0.3.268 numbers result frames per run (`result_index`, from 0) in
   // delivery order. A pump owns exactly one run, so a gap means a result frame
@@ -1145,7 +1145,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
       const pendingPermissions = deps.pendingPermissionCount(session)
       if (session.pendingTurns === 0 && pendingPermissions === 0) return
       log.warn(
-        `[session ${session.id}] query.next() idle for ${Date.now() - nextStartedAt}ms ` +
+        `[session ${session.meta.id}] query.next() idle for ${Date.now() - nextStartedAt}ms ` +
         `(waiting for msg #${msgCount + 1}, ` +
         `pendingTurns=${session.pendingTurns}, pending perms=${pendingPermissions})`,
       )
@@ -1164,7 +1164,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // + run the initialize handshake — the critical path for a fresh
         // session's first turn).
         if (session.bootStartedAt === undefined) session.bootStartedAt = Date.now()
-        log.debug(`[session ${session.id}] pump awaiting iter.next() for msg #${msgCount + 1}`)
+        log.debug(`[session ${session.meta.id}] pump awaiting iter.next() for msg #${msgCount + 1}`)
         const step: IteratorResult<SDKMessage> = await Promise.race([iter.next(), abortPromise])
         if (step.done) {
           // When the loop exits (normally or via abort signal), explicitly
@@ -1236,8 +1236,8 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
             // entry is already paired).
             const echoUuid = (msg as { uuid?: string }).uuid
             if (echoUuid) deps.onPromptEcho?.(session, echoUuid)
-            deps.onTaskListChanged?.(session.id)
-            log.debug(`[session ${session.id}] dropping echoed top-level user message uuid=${echoUuid}`)
+            deps.onTaskListChanged?.(session.meta.id)
+            log.debug(`[session ${session.meta.id}] dropping echoed top-level user message uuid=${echoUuid}`)
             continue
           }
           if (origin === 'cli-synthetic') {
@@ -1251,13 +1251,13 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
               // classification identical.
               m.isMeta = true
             }
-            deps.onTaskListChanged?.(session.id)
+            deps.onTaskListChanged?.(session.meta.id)
           } else if (origin === 'cli-other') {
             // Fail-visible residue: a foreign uuid with no markers. Empty on
             // the pinned SDK; forward unchanged and log so a new frame class
             // is diagnosable instead of silently hijacking turn state.
-            log.debug(`[session ${session.id}] forwarding unmarked foreign user frame uuid=${(msg as { uuid?: string }).uuid} (cli-other)`)
-            deps.onTaskListChanged?.(session.id)
+            log.debug(`[session ${session.meta.id}] forwarding unmarked foreign user frame uuid=${(msg as { uuid?: string }).uuid} (cli-other)`)
+            deps.onTaskListChanged?.(session.meta.id)
           }
           // tool-result / task-notification origins fall through to the
           // existing handling below (notification stamping, ring append).
@@ -1280,26 +1280,26 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // task-id record, and anything else (monitor events, status-only
         // notices) is a no-op. Persist the sidecar only on an actual fold.
         if (isNotif && applyTaskNotificationInjection(session, msg)) {
-          try { deps.recordTasksSnapshot?.(session.id) }
-          catch (err) { log.warn(`[session ${session.id}] recordTasksSnapshot threw: ${err}`) }
+          try { deps.recordTasksSnapshot?.(session.meta.id) }
+          catch (err) { log.warn(`[session ${session.meta.id}] recordTasksSnapshot threw: ${err}`) }
         }
         log.debug(
-          `[session ${session.id}] msg #${msgCount + 1} received d` +
+          `[session ${session.meta.id}] msg #${msgCount + 1} received d` +
           `type=${msg.type}${msgSubtype ? `/${msgSubtype}` : ''} ` +
           `(next() took ${Date.now() - nextStartedAt}ms)`,
         )
         const changedCommands = commandsChanged(msg)
         if (changedCommands) {
-          deps.broadcastCommandsChanged?.(session.id, changedCommands)
+          deps.broadcastCommandsChanged?.(session.meta.id, changedCommands)
           continue
         }
         const hookEvent = hookLifecycleMessage(msg)
         if (hookEvent) {
           const existing = session.hookRuns.find((run) => run.id === hookEvent.run.id)
           if (existing) hookEvent.run.startedAt = existing.startedAt
-          session.lastActivityAt = Date.now()
+          session.meta.lastActivityAt = Date.now()
           session.autoInterruptedAt = undefined
-          deps.recordHookRun?.(session.id, hookEvent)
+          deps.recordHookRun?.(session.meta.id, hookEvent)
           continue
         }
         // Detect filesystem-mutating tool_use ids so we can fire a debounced
@@ -1335,17 +1335,17 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // it landed (the worktree is now in its post-mutation state).
         if (msg.type === 'user') {
           if (applyTaskToolResults(session, msg)) {
-            try { deps.recordTasksSnapshot?.(session.id) }
-            catch (err) { log.warn(`[session ${session.id}] recordTasksSnapshot threw: ${err}`) }
+            try { deps.recordTasksSnapshot?.(session.meta.id) }
+            catch (err) { log.warn(`[session ${session.meta.id}] recordTasksSnapshot threw: ${err}`) }
           }
           for (const id of toolResultIds(msg)) {
             if (pendingMutatingToolUses.has(id)) {
               pendingMutatingToolUses.delete(id)
-              if (deps.broadcaster) scheduleGitBroadcast(deps.broadcaster, session.id)
+              if (deps.broadcaster) scheduleGitBroadcast(deps.broadcaster, session.meta.id)
             }
             if (pendingTaskToolUses.has(id)) {
               pendingTaskToolUses.delete(id)
-              deps.onTaskListChanged?.(session.id)
+              deps.onTaskListChanged?.(session.meta.id)
             }
           }
           // Async/background subagent launch acks: hand the agentId to the
@@ -1353,14 +1353,14 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           if (deps.onBackgroundSubagentLaunched) {
             for (const { toolUseId, agentId } of backgroundSubagentLaunches(msg)) {
               try {
-                deps.onBackgroundSubagentLaunched(session.id, toolUseId, agentId)
+                deps.onBackgroundSubagentLaunched(session.meta.id, toolUseId, agentId)
               } catch (err) {
-                log.warn(`[session ${session.id}] onBackgroundSubagentLaunched threw for agentId=${agentId}:`, err)
+                log.warn(`[session ${session.meta.id}] onBackgroundSubagentLaunched threw for agentId=${agentId}:`, err)
               }
             }
           }
         }
-        session.lastActivityAt = Date.now()
+        session.meta.lastActivityAt = Date.now()
         // Cold-start instrumentation: log once when the init handshake lands
         // (the first `system/init` frame), quantifying CLI spawn + module load
         // + MCP connect + handshake — the portion startup()/WarmQuery would
@@ -1374,7 +1374,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           if (bootMs !== undefined) metrics.observe('session_spawn_ms', bootMs)
           const model = typeof (msg as { model?: unknown }).model === 'string' ? (msg as { model?: string }).model : ''
           log.info(
-            `[${session.id}] init handshake done in ${bootMs ?? '?'}ms from pump start` +
+            `[${session.meta.id}] init handshake done in ${bootMs ?? '?'}ms from pump start` +
               (model ? ` (model=${model})` : ''),
           )
           // Zero-turn Context bar seed (retry leg) — see
@@ -1386,7 +1386,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
             try {
               deps.seedContextUsage(session)
             } catch (err) {
-              log.warn(`[${session.id}] seedContextUsage threw:`, err)
+              log.warn(`[${session.meta.id}] seedContextUsage threw:`, err)
             }
           }
         }
@@ -1405,11 +1405,11 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           // the callback's state on every init/respawn. Single writer per
           // provider: the claude pump folds init frames; native's callback owns
           // its own field.
-          if (session.provider !== 'native') {
+          if (session.meta.provider !== 'native') {
             const errs = pluginErrorsOf(msg)
             if (errs !== undefined && !pluginErrorsEqual(session.pluginErrors, errs)) {
               if (errs.length > 0) {
-                log.warn(`[${session.id}] plugin load errors: ${errs.map((e) => `${e.plugin} (${e.type}): ${e.message}`).join('; ')}`)
+                log.warn(`[${session.meta.id}] plugin load errors: ${errs.map((e) => `${e.plugin} (${e.type}): ${e.message}`).join('; ')}`)
               }
               session.pluginErrors = errs
               deps.broadcastInfo?.(session)
@@ -1425,7 +1425,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         {
           const fms = fastModeStateOf(msg)
           log.trace('fastModeState check', {
-            sessionId: session.id,
+            sessionId: session.meta.id,
             msgType: msg.type,
             msgSubtype: (msg as { subtype?: string }).subtype,
             extracted: fms,
@@ -1436,7 +1436,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
             const prev = session.fastModeState
             session.fastModeState = fms
             log.trace('fastModeState updated', {
-              sessionId: session.id,
+              sessionId: session.meta.id,
               from: prev,
               to: fms,
             })
@@ -1454,7 +1454,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
             const prev = session.compacting
             session.compacting = compacting
             log.trace('compacting updated', {
-              sessionId: session.id,
+              sessionId: session.meta.id,
               from: prev,
               to: compacting,
             })
@@ -1512,10 +1512,10 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         if (msg.type === 'system' && (msg as { subtype?: string }).subtype === 'notification') {
           const n = cliNotificationOf(msg)
           if (n) {
-            try { deps.onCliNotification?.(session.id, n) }
-            catch (err) { log.warn(`[session ${session.id}] onCliNotification threw: ${err}`) }
+            try { deps.onCliNotification?.(session.meta.id, n) }
+            catch (err) { log.warn(`[session ${session.meta.id}] onCliNotification threw: ${err}`) }
           } else {
-            log.warn(`[session ${session.id}] dropped malformed notification frame (missing text/priority)`)
+            log.warn(`[session ${session.meta.id}] dropped malformed notification frame (missing text/priority)`)
           }
           continue
         }
@@ -1573,7 +1573,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         if (msg.type === 'system' && (msg as { subtype?: string }).subtype === 'files_persisted') {
           const f = msg as { files?: unknown; failed?: unknown }
           log.info(
-            `[${session.id}] files_persisted files=${JSON.stringify(f.files ?? [])} failed=${JSON.stringify(f.failed ?? [])}`,
+            `[${session.meta.id}] files_persisted files=${JSON.stringify(f.files ?? [])} failed=${JSON.stringify(f.failed ?? [])}`,
           )
           continue
         }
@@ -1588,8 +1588,8 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           const subtype = (msg as { subtype?: string }).subtype
           if (subtype === 'task_started' || subtype === 'task_updated' || subtype === 'task_progress') {
             applyTaskEvent(session, msg)
-            try { deps.recordTasksSnapshot?.(session.id) }
-            catch (err) { log.warn(`[session ${session.id}] recordTasksSnapshot threw: ${err}`) }
+            try { deps.recordTasksSnapshot?.(session.meta.id) }
+            catch (err) { log.warn(`[session ${session.meta.id}] recordTasksSnapshot threw: ${err}`) }
             continue
           }
           // REPLACE-semantics live-set snapshot (see applyBackgroundTasksChanged).
@@ -1597,36 +1597,36 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           // history ring or the message channel.
           if (subtype === 'background_tasks_changed') {
             applyBackgroundTasksChanged(session, msg)
-            try { deps.recordTasksSnapshot?.(session.id) }
-            catch (err) { log.warn(`[session ${session.id}] recordTasksSnapshot threw: ${err}`) }
+            try { deps.recordTasksSnapshot?.(session.meta.id) }
+            catch (err) { log.warn(`[session ${session.meta.id}] recordTasksSnapshot threw: ${err}`) }
             // A live-set replace can settle running background tasks — notify the
             // pending-rebuild scheduler (spec §8.1, Task 4).
-            try { deps.onBackgroundTaskSettled?.(session.id) }
-            catch (err) { log.warn(`[session ${session.id}] onBackgroundTaskSettled threw: ${err}`) }
+            try { deps.onBackgroundTaskSettled?.(session.meta.id) }
+            catch (err) { log.warn(`[session ${session.meta.id}] onBackgroundTaskSettled threw: ${err}`) }
             continue
           }
           if (subtype === 'task_notification') {
             const taskMsg = await taskNotificationWithOutput(session, msg)
             applyTaskEvent(session, taskMsg)
-            try { deps.recordTasksSnapshot?.(session.id) }
-            catch (err) { log.warn(`[session ${session.id}] recordTasksSnapshot threw: ${err}`) }
+            try { deps.recordTasksSnapshot?.(session.meta.id) }
+            catch (err) { log.warn(`[session ${session.meta.id}] recordTasksSnapshot threw: ${err}`) }
             const toolUseId = (msg as { tool_use_id?: string }).tool_use_id
             if (toolUseId) {
-              try { deps.onTaskNotification?.(session.id, toolUseId) }
-              catch (err) { log.warn(`[session ${session.id}] onTaskNotification threw: ${err}`) }
+              try { deps.onTaskNotification?.(session.meta.id, toolUseId) }
+              catch (err) { log.warn(`[session ${session.meta.id}] onTaskNotification threw: ${err}`) }
             }
             // A completion also re-derives the tasklist snapshot: a
             // background subagent's Task* events live ONLY in its sidechain
             // file (no live frames carry them), so without this trigger the
             // checklist keeps showing the task in_progress until the next
             // user message or main-thread Task tool_result.
-            try { deps.onTaskListChanged?.(session.id) }
-            catch (err) { log.warn(`[session ${session.id}] onTaskListChanged threw: ${err}`) }
+            try { deps.onTaskListChanged?.(session.meta.id) }
+            catch (err) { log.warn(`[session ${session.meta.id}] onTaskListChanged threw: ${err}`) }
             // A completion settles a background task — notify the pending-rebuild
             // scheduler (spec §8.1, Task 4). The fold above already terminal-ized
             // the record, so backgroundSubagentCount reflects the settled state.
-            try { deps.onBackgroundTaskSettled?.(session.id) }
-            catch (err) { log.warn(`[session ${session.id}] onBackgroundTaskSettled threw: ${err}`) }
+            try { deps.onBackgroundTaskSettled?.(session.meta.id) }
+            catch (err) { log.warn(`[session ${session.meta.id}] onBackgroundTaskSettled threw: ${err}`) }
           }
         }
         // Only durable transcript messages enter the bounded history ring
@@ -1715,7 +1715,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           ) {
             if (!session.aggregateUsageWire) {
               log.debug(
-                `[session ${session.id}] aggregate-reporting usage wire confirmed ` +
+                `[session ${session.meta.id}] aggregate-reporting usage wire confirmed ` +
                 `(iterations empty/null on a real result) — mid-turn assistant context ` +
                 `derivation disabled; the reconcile probe is authoritative`,
               )
@@ -1728,7 +1728,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           // available — see the gate inside.
           const usage = liteContextUsageFromResult(msg, session.lastSdkAutoCompact, {
             allowUnverifiableFallback: !canProbe,
-            windowOverride: session.autoCompactWindow,
+            windowOverride: session.meta.autoCompactWindow,
             cached: session.lastContextUsage,
           })
           resultUsage = usage
@@ -1748,7 +1748,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
             const initMs = session.initAtMs !== undefined ? session.firstTurnAtMs - session.initAtMs : undefined
             const r = msg as { ttft_ms?: unknown; request_sent_wall_ms?: unknown; time_to_request_from_spawn_ms?: unknown }
             log.info(
-              `[${session.id}] first result: ${bootMs ?? '?'}ms from pump start` +
+              `[${session.meta.id}] first result: ${bootMs ?? '?'}ms from pump start` +
                 (initMs !== undefined ? `, ${initMs}ms after init` : '') +
                 ` ttft_ms=${typeof r.ttft_ms === 'number' ? r.ttft_ms : 'n/a'}` +
                 ` request_sent_wall_ms=${typeof r.request_sent_wall_ms === 'number' ? r.request_sent_wall_ms : 'n/a'}` +
@@ -1811,8 +1811,8 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           if (Array.isArray(rawRetracted)) {
             const uuids = rawRetracted.filter((u): u is string => typeof u === 'string')
             if (uuids.length > 0) {
-              try { deps.onTranscriptEvict?.(session.id, uuids) }
-              catch (err) { log.warn(`[session ${session.id}] onTranscriptEvict threw: ${err}`) }
+              try { deps.onTranscriptEvict?.(session.meta.id, uuids) }
+              catch (err) { log.warn(`[session ${session.meta.id}] onTranscriptEvict threw: ${err}`) }
             }
           }
         }
@@ -1826,8 +1826,8 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           || msg.type === 'result'
           || (msg.type === 'user' && toolResultIds(msg).length > 0)
         ) {
-          try { deps.refreshSessionStats?.(session.id) }
-          catch (err) { log.warn(`[session ${session.id}] refreshSessionStats threw: ${err}`) }
+          try { deps.refreshSessionStats?.(session.meta.id) }
+          catch (err) { log.warn(`[session ${session.meta.id}] refreshSessionStats threw: ${err}`) }
         }
         msgCount++
         // Also derive a snapshot from each main-thread `assistant` message
@@ -1883,7 +1883,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           if (typeof resultIndex === 'number' && Number.isFinite(resultIndex)) {
             if (lastResultIndex !== undefined && resultIndex > lastResultIndex + 1) {
               log.warn(
-                `[session ${session.id}] result frame gap: index ${resultIndex} after ${lastResultIndex} ` +
+                `[session ${session.meta.id}] result frame gap: index ${resultIndex} after ${lastResultIndex} ` +
                 `(${resultIndex - lastResultIndex - 1} lost)`,
               )
             }
@@ -1902,7 +1902,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
             // success turn as a cut point (not just the in-memory
             // lastSafeResumeUuid, which only tracks the most recent one).
             // Fire-and-forget: the turn path doesn't block on disk writes.
-            deps.recordTurnAnchor?.(session.id, session.lastAssistantUuid, Date.now())
+            deps.recordTurnAnchor?.(session.meta.id, session.lastAssistantUuid, Date.now())
           }
           // Persist the result frame itself to the result-frames sidecar.
           // The SDK doesn't write result to the on-disk transcript, so
@@ -1913,7 +1913,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           if (!emptyResult) {
             const resultUuid = (msg as { uuid?: string }).uuid
             if (resultUuid && session.lastAssistantUuid) {
-              deps.recordResultFrame?.(session.id, resultUuid, session.lastAssistantUuid, msg)
+              deps.recordResultFrame?.(session.meta.id, resultUuid, session.lastAssistantUuid, msg)
             }
             // Kept in this block so the turn's result uuid is in scope for the
             // changed-files record below (empty results are never turns).
@@ -1970,7 +1970,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           // result-frame writes; a missed patch only means this turn's
           // mutations aren't separately rewindable.
           if (!emptyResult && resultFrameUuid && session.lastAssistantUuid) {
-            deps.recordTurnSnapshot?.(session.id, resultFrameUuid, session.lastAssistantUuid)
+            deps.recordTurnSnapshot?.(session.meta.id, resultFrameUuid, session.lastAssistantUuid)
           }
           // Mid-run steering turn-end fallback (spec §6.3): drain undelivered
           // supplements and requeue them as normal next-turn prompts BEFORE
@@ -1985,7 +1985,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           const materialized = (await deps.onTurnSettling?.(session, !(emptyResult && localCommandOf(msg) === null))) ?? 0
           const moreQueued = session.handle.queueDepth > 0 || materialized > 0
           log.debug(
-            `[session ${session.id}] result received — total msgs: ${msgCount}, ` +
+            `[session ${session.meta.id}] result received — total msgs: ${msgCount}, ` +
             `input.queueDepth=${session.handle.queueDepth}, moreQueued=${moreQueued}`,
           )
           // The turn this result closes is done. With moreQueued the next
@@ -2026,29 +2026,29 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
             session.compacting = undefined
             deps.broadcastInfo?.(session)
           }
-          session.lastTurnAt = Date.now()
+          session.meta.lastTurnAt = Date.now()
           try { deps.persist(session) } catch (err) {
-            log.warn(`[session ${session.id}] persist failed after result: ${err}`)
+            log.warn(`[session ${session.meta.id}] persist failed after result: ${err}`)
           }
         }
       }
     } finally {
       clearTimeout(idleTimer)
     }
-    log.info(`[session ${session.id}] pump ended normally d${msgCount} messages processed`)
+    log.info(`[session ${session.meta.id}] pump ended normally d${msgCount} messages processed`)
   } catch (err) {
-    session.error = err instanceof Error ? err.message : String(err)
+    session.meta.error = err instanceof Error ? err.message : String(err)
     // Log with full context — the message alone often omits the stack
     // frame that points at the real culprit (e.g. missing API key,
     // model name typo, the provider failed to start).
-    log.error(`[session ${session.id}] pump error after ${msgCount} messages:`, err)
+    log.error(`[session ${session.meta.id}] pump error after ${msgCount} messages:`, err)
     // Broadcast a synthetic error message so subscribers know what happened.
     const synthetic: SDKMessage = {
       type: 'system',
       subtype: 'error',
-      error: session.error,
+      error: session.meta.error,
       uuid: randomUUID(),
-      session_id: session.id,
+      session_id: session.meta.id,
       receivedAt: Date.now(),
     } as unknown as SDKMessage
     for (const sub of session.channels.subscribers.values()) {
@@ -2071,7 +2071,7 @@ async function cleanupPump(session: Session, deps: PumpDeps, pumpHandle: Provide
   try {
     await deps.onPumpExit(session, pumpHandle)
   } catch (cleanupErr) {
-    log.error(`[session ${session.id}] pump exit handling error:`, cleanupErr)
+    log.error(`[session ${session.meta.id}] pump exit handling error:`, cleanupErr)
   }
 }
 
@@ -2283,7 +2283,7 @@ export function applySdkAutoCompactFacts(
   // fallback derivation uses (the spawn-intent window when set) — deriving
   // against the model window on a pinned session would "drift" permanently
   // and warn on every probe with the wrong diagnosis.
-  const pinned = session.autoCompactWindow
+  const pinned = session.meta.autoCompactWindow
   const effectiveWindow = pinned && pinned > 0 ? pinned : last.maxTokens
   // A threshold-less fact set (the disabled shape), or one for a different
   // model, must NOT resolve the local formula here — that would overwrite a

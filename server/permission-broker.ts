@@ -315,11 +315,11 @@ export class PermissionBroker {
   ): Promise<R> {
     return new Promise<R>((resolve) => {
       const pid = randomUUID()
-      if (label) log.info(`[session ${session.id}] ${label} ${pid}`)
+      if (label) log.info(`[session ${session.meta.id}] ${label} ${pid}`)
       const abortHandler = () => {
         if (!this.pendingOf(session).has(pid)) return
         this.pendingOf(session).delete(pid)
-        log.info(`[session ${session.id}] permission ${pid} aborted (interrupt)`)
+        log.info(`[session ${session.meta.id}] permission ${pid} aborted (interrupt)`)
         resolve(abortedResult(ctx.toolUseID))
         broadcastRes(session, pid, {
           behavior: 'deny',
@@ -443,7 +443,7 @@ export class PermissionBroker {
       // holder (turn-start snapshot, refreshed in place by an explicit user
       // mode switch so the next call binds the new mode), while all other
       // callers retain the session's current next-turn value.
-      const mode = ctx.permissionMode ?? session.permissionMode ?? 'default'
+      const mode = ctx.permissionMode ?? session.meta.permissionMode ?? 'default'
       const sandboxBoundary = ctx.sandboxFacts?.boundary ?? ctx.sandboxBoundary ?? 'none'
       const escalationCapable = sandboxBoundary === 'process' || sandboxBoundary === 'write-fence'
       const denyResult = (message: string): BrokerPermissionResult => ({
@@ -600,7 +600,7 @@ export class PermissionBroker {
       // refused — a cwd-internal junction into a read-only store passes the
       // lexical root resolve and the tool's lexical cwd check, but the core's
       // realpath guard rejects it and this gate keeps the write prompting.
-      if (session.memoryRoots && session.memory?.autoMemoryEnabled !== false && mode !== 'dontAsk') {
+      if (session.memoryRoots && session.meta.memory?.autoMemoryEnabled !== false && mode !== 'dontAsk') {
         const validated = session.handle.getAutoMemoryRoots?.()
         if (validated) {
           const roots: MemoryRoots = {
@@ -612,10 +612,10 @@ export class PermissionBroker {
           // tool executes against (the acceptEdits convention), so the exemption
           // judges the path actually written, not one anchored at process.cwd().
           // Sensitive files under an override root still prompt.
-          if (await isMemoryRootWrite(toolName, toolInput, roots, session.cwd)) {
+          if (await isMemoryRootWrite(toolName, toolInput, roots, session.meta.cwd)) {
             return allowResult(toolInput)
           }
-          if (await isMemoryRootRead(toolName, toolInput, roots, session.cwd)) {
+          if (await isMemoryRootRead(toolName, toolInput, roots, session.meta.cwd)) {
             return allowResult(toolInput)
           }
         }
@@ -733,8 +733,8 @@ export class PermissionBroker {
         // still prompt). isInScopeEditTool is the single source of truth for
         // "which tools are editing tools" (it returns false for any non-edit
         // tool), so no separate name-set guard is needed. Fail-closed.
-        const extraRoots = session.additionalDirectories
-        const isInScopeEdit = isInScopeEditTool(toolName, toolInput, session.cwd, extraRoots)
+        const extraRoots = session.meta.additionalDirectories
+        const isInScopeEdit = isInScopeEditTool(toolName, toolInput, session.meta.cwd, extraRoots)
         // Bash: auto-approve ONLY the whitelisted filesystem commands operating
         // on in-scope paths (mkdir/touch/rm/rmdir/mv/cp). The check is strictly
         // fail-closed — anything unprovable (shell metacharacters, paths
@@ -744,10 +744,10 @@ export class PermissionBroker {
         const commandText = typeof command === 'string' ? command : undefined
         const isSafeBash =
           toolName === 'Bash' &&
-          isAutoApprovableEditBash(commandText, session.cwd, extraRoots)
+          isAutoApprovableEditBash(commandText, session.meta.cwd, extraRoots)
         const isSafePowerShell =
           toolName === 'PowerShell' &&
-          isAutoApprovableEditPowerShell(commandText, session.cwd, extraRoots)
+          isAutoApprovableEditPowerShell(commandText, session.meta.cwd, extraRoots)
         if (isInScopeEdit || isSafeBash || isSafePowerShell) {
           return allowResult(toolInput)
         }
@@ -805,7 +805,7 @@ export class PermissionBroker {
       // Placed AFTER SubmitPlan/AskUserQuestion so interactive and
       // plan-review flows are never silently handled by the classifier.
       if (mode === 'auto') {
-        const tracker = this.getDenialTracker(session.id)
+        const tracker = this.getDenialTracker(session.meta.id)
 
         // 1. Safe tools — always allow, no classifier needed.
         if (SAFE_AUTO_TOOLS.has(toolName) || firstPartyReadOnlyTools().has(toolName)) {
@@ -819,12 +819,12 @@ export class PermissionBroker {
         //    classifier.  Avoids an API round-trip for every routine
         //    Edit/Write, which was the main source of "auto mode still shows
         //    dialogs" complaints.
-        const extraRoots = session.additionalDirectories
-        const isInScopeEdit = isInScopeEditTool(toolName, toolInput, session.cwd, extraRoots)
+        const extraRoots = session.meta.additionalDirectories
+        const isInScopeEdit = isInScopeEditTool(toolName, toolInput, session.meta.cwd, extraRoots)
         const command = (toolInput as { command?: unknown })?.command
         const commandText = typeof command === 'string' ? command : undefined
-        const isSafeBash = toolName === 'Bash' && isAutoApprovableEditBash(commandText, session.cwd, extraRoots)
-        const isSafePowerShell = toolName === 'PowerShell' && isAutoApprovableEditPowerShell(commandText, session.cwd, extraRoots)
+        const isSafeBash = toolName === 'Bash' && isAutoApprovableEditBash(commandText, session.meta.cwd, extraRoots)
+        const isSafePowerShell = toolName === 'PowerShell' && isAutoApprovableEditPowerShell(commandText, session.meta.cwd, extraRoots)
         if (isInScopeEdit || isSafeBash || isSafePowerShell) {
           tracker.recordAllow()
           return allowResult(toolInput)
@@ -834,7 +834,7 @@ export class PermissionBroker {
         //    classifier denials, stop calling the classifier and fall
         //    through to the human prompt for the rest of the session.
         if (!tracker.shouldUseClassifier) {
-          log.warn(`auto denial limit reached for session ${session.id}, falling back to prompt`)
+          log.warn(`auto denial limit reached for session ${session.meta.id}, falling back to prompt`)
           // fall through
         } else if (this.classifierLimiter.tryAcquire()) {
           // 4. AI classifier — the final decision layer.
@@ -844,10 +844,10 @@ export class PermissionBroker {
               toolName,
               toolInput: cleaned,
               messages: getMessagesForClassifier(session, 5),
-              cwd: session.cwd ?? '',
+              cwd: session.meta.cwd ?? '',
               signal: ctx.signal,
-              target: this.auxTargetFor(session.id),
-              onUsage: (usage, model) => this.recordAuxUsage?.(session.id, usage, model),
+              target: this.auxTargetFor(session.meta.id),
+              onUsage: (usage, model) => this.recordAuxUsage?.(session.meta.id, usage, model),
             })
             if (result.allow) {
               tracker.recordAllow()
@@ -914,7 +914,7 @@ export class PermissionBroker {
     if (p.kind === 'plan-review') {
       throw new HttpError(400, `pending ${pid} is a plan review, use /plan-reviews instead`)
     }
-    log.info(`[session ${session.id}] decide ${pid} -> ${decision.behavior} (${p.toolName})`)
+    log.info(`[session ${session.meta.id}] decide ${pid} -> ${decision.behavior} (${p.toolName})`)
     if (p.kind === 'question') {
       throw new HttpError(
         400,
@@ -985,7 +985,7 @@ export class PermissionBroker {
     if (p.kind !== 'plan-review') {
       throw new HttpError(400, `pending ${pid} is not a plan review`)
     }
-    log.info(`[session ${session.id}] plan review ${pid} -> ${decision.action}`)
+    log.info(`[session ${session.meta.id}] plan review ${pid} -> ${decision.action}`)
     this.cleanupPending(p)
     this.pendingOf(session).delete(pid)
 
@@ -1117,7 +1117,7 @@ export class PermissionBroker {
           message: 'session closed',
         })
       } catch (err) {
-        log.error(`[session ${session.id}] failed to deny permission ${pid}:`, err)
+        log.error(`[session ${session.meta.id}] failed to deny permission ${pid}:`, err)
       }
     }
     this.pendingOf(session).clear()

@@ -6,10 +6,12 @@ import {
   coerceTaskBudget,
   normalizeLegacyPlanPermissionMode,
   parseSessionMeta,
+  sessionMetaForSpawn,
   sessionMetaFromOptions,
   toSessionMeta,
   type AllMetaKeysListed,
   type SessionMeta,
+  type SessionMetaLive,
 } from './session-meta.js'
 import type { Options } from '../shared/sdk-shapes/index.js'
 
@@ -221,5 +223,141 @@ describe('session-meta contract', () => {
       'native',
     )
     expect(fallback.mcpServerNames).toEqual(['alpha', 'beta'])
+  })
+
+  it('sessionMetaForSpawn builds fresh spawn meta from options, prefs and lifecycle defaults', () => {
+    const opts = {
+      cwd: REPO,
+      model: 'claude-sonnet-4-5',
+      permissionMode: 'plan',
+      parentId: 'parent-1',
+      forkBoundaryUuid: 'boundary-1',
+      teamRootId: 'lead-1',
+      teamName: 'lead',
+      teamParentId: 'lead-1',
+      teamMode: true,
+    } as unknown as Options
+    const snapshot = sessionMetaFromOptions(opts, 'native')
+    const meta = sessionMetaForSpawn({
+      id: 'fresh-1',
+      provider: 'native',
+      now: 1234,
+      opts,
+      snapshot,
+      prefs: {
+        showPinnedUserMessage: false,
+        autoRecap: true,
+        transcriptDetail: 'classic',
+        appToolsGit: false,
+        firstPartyTools: { 'git-tools': null },
+        pinned: true,
+      },
+      messageCount: 7,
+    }) satisfies SessionMetaLive
+    expect(meta).toMatchObject({
+      id: 'fresh-1',
+      provider: 'native',
+      createdAt: 1234,
+      lastActivityAt: 1234,
+      cwd: REPO,
+      model: 'claude-sonnet-4-5',
+      permissionMode: 'default',
+      messageCount: 7,
+      terminated: false,
+      slept: false,
+      pinned: true,
+      showPinnedUserMessage: false,
+      autoRecap: true,
+      transcriptDetail: 'classic',
+      appToolsGit: false,
+      firstPartyTools: { 'git-tools': null },
+      parentId: 'parent-1',
+      forkBoundaryUuid: 'boundary-1',
+      teamRootId: 'lead-1',
+      teamName: 'lead',
+      teamParentId: 'lead-1',
+      teamMode: true,
+    })
+    expect(meta.terminatedReason).toBeUndefined()
+    expect(meta.error).toBeUndefined()
+  })
+
+  it('sessionMetaForSpawn carries resume-owned fields and resets lifecycle/prefs precedence', () => {
+    const existingMeta: SessionMeta = {
+      ...fullMeta(),
+      id: 'resume-1',
+      createdAt: 100,
+      terminated: true,
+      terminatedReason: 'query_ended',
+      error: 'boom',
+      slept: true,
+      lastTurnAt: 555,
+      gitStartSha: 'sha-old',
+      repoRoot: 'root-old',
+      worktree: { mainRepoPath: REPO, branch: 'wt/old', baseSha: 'abc', path: '/wt/old' },
+      activeWorktree: { name: 'wt-old', path: '/wt/old', branch: 'wt/old' },
+      hooks: { Stop: [] },
+      additionalDirectories: [EXTRA],
+      cliDebug: true,
+      showPinnedUserMessage: true,
+      autoRecap: false,
+      transcriptDetail: 'standard',
+      appToolsGit: true,
+      firstPartyTools: { 'git-tools': true },
+      pinned: true,
+      title: 'old title',
+      teamRootId: 'resume-1',
+      teamName: 'lead',
+      teamParentId: undefined,
+      teamMode: true,
+    }
+    const opts = {
+      cwd: REPO,
+      model: 'new-model',
+      permissionMode: 'acceptEdits',
+      title: 'snapshot title',
+    } as unknown as Options
+    const snapshot = sessionMetaFromOptions(opts, 'native')
+    const meta = sessionMetaForSpawn({
+      id: 'resume-1',
+      provider: 'native',
+      now: 2000,
+      opts,
+      snapshot,
+      existingMeta,
+      prefs: { showPinnedUserMessage: false, pinned: false },
+      messageCount: 3,
+    })
+    expect(meta).toMatchObject({
+      id: 'resume-1',
+      createdAt: 100,
+      lastActivityAt: 2000,
+      title: 'old title',
+      cwd: REPO,
+      worktree: existingMeta.worktree,
+      activeWorktree: existingMeta.activeWorktree,
+      gitStartSha: 'sha-old',
+      repoRoot: 'root-old',
+      lastTurnAt: 555,
+      terminated: false,
+      slept: false,
+      pinned: undefined,
+      showPinnedUserMessage: false,
+      autoRecap: false,
+      transcriptDetail: 'standard',
+      cliDebug: true,
+      appToolsGit: true,
+      firstPartyTools: { 'git-tools': true },
+      hooks: existingMeta.hooks,
+      additionalDirectories: [EXTRA],
+      teamRootId: 'resume-1',
+      teamName: 'lead',
+      teamMode: true,
+      permissionMode: 'acceptEdits',
+      model: 'new-model',
+      messageCount: 3,
+    })
+    expect(meta.terminatedReason).toBeUndefined()
+    expect(meta.error).toBeUndefined()
   })
 })

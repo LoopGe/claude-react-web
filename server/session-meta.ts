@@ -422,15 +422,16 @@ function coerceActiveWorktree(raw: unknown): ActiveWorktreeInfo | undefined {
   return { name: w.name, path: w.path, branch: w.branch }
 }
 
-/** Everything a live Session carries that is persisted. Session satisfies
- *  this structurally (it has all these fields plus runtime-only ones);
- *  passing a Session keeps the source explicit. */
+/** Everything a persisted Session carries except the derived messageCount.
+ *  `Session.meta` satisfies this structurally; passing it keeps the source
+ *  explicit. */
 export type SessionMetaSource = Omit<SessionMeta, 'messageCount'>
 
-/** Single live-Session -> persisted-meta projection. Copies exactly
+/** Single Session.meta -> persisted-meta projection. Copies exactly
  *  SESSION_META_KEYS (compile-time checked to cover `keyof SessionMeta`), so a
  *  new persisted field cannot be silently dropped on write. `messageCount` is
- *  derived by the caller from the live rings (the Session does not store it). */
+ *  re-checkpointed by the caller from the live rings (writeStore stamps it on
+ *  s.meta first). */
 export function toSessionMeta(s: SessionMetaSource, messageCount: number): SessionMeta {
   const out: Record<string, unknown> = { messageCount }
   const source = s as unknown as Record<string, unknown>
@@ -470,6 +471,93 @@ export type SessionMetaSnapshot = Pick<
   | 'teamParentId'
   | 'teamMode'
 > & { provider: string }
+
+/** The live-session flavour of SessionMeta: provider is resolved at spawn and
+ *  never optional once a Session exists. Disk parsing still returns the wider
+ *  SessionMeta (legacy rows may omit provider; parseSessionMeta fills it). */
+export type SessionMetaLive = SessionMeta & { provider: string }
+
+/** The spawn-time metadata overrides carried by the create / resume / fork /
+ *  clear funnel and keyed onto the persisted meta. */
+export interface SessionSpawnPrefs {
+  showPinnedUserMessage?: boolean
+  autoRecap?: boolean
+  transcriptDetail?: TranscriptDetailMode
+  appToolsGit?: boolean
+  firstPartyTools?: Record<string, boolean | null>
+  pinned?: boolean
+}
+
+export interface SessionSpawnMetaInput {
+  id: string
+  provider: string
+  now: number
+  opts: Options
+  snapshot: SessionMetaSnapshot
+  existingMeta?: SessionMeta
+  prefs?: SessionSpawnPrefs
+  /** Current seeded ring sizes; writeStore re-checkpoints it later from the
+   *  live rings. */
+  messageCount?: number
+}
+
+/** Build the complete persisted meta for one spawn (create / resume / fork /
+ *  clear / teammate). This mirrors the old spawn literal's precedence rules:
+ *  same-id resumes carry persisted ownership/UI fields via `existingMeta`,
+ *  while fresh spawns take the options snapshot; lifecycle resets to live
+ *  (`terminated: false`, `slept: false`, no error). */
+export function sessionMetaForSpawn(input: SessionSpawnMetaInput): SessionMetaLive {
+  const { id, provider, now, opts, snapshot, existingMeta, prefs } = input
+  const record = opts as Record<string, unknown>
+  return {
+    id,
+    provider,
+    createdAt: existingMeta?.createdAt ?? now,
+    lastActivityAt: now,
+    cwd: existingMeta?.cwd ?? snapshot.cwd,
+    model: snapshot.model,
+    agent: snapshot.agent,
+    preset: snapshot.preset,
+    presetRevision: snapshot.presetRevision,
+    profileId: snapshot.profileId,
+    permissionMode: opts.permissionMode === 'plan' ? 'default' : opts.permissionMode,
+    title: existingMeta?.title ?? snapshot.title,
+    betas: snapshot.betas,
+    fastMode: existingMeta?.fastMode,
+    memory: existingMeta?.memory ?? snapshot.memory,
+    effortLevel: snapshot.effortLevel,
+    thinking: snapshot.thinking,
+    taskBudget: snapshot.taskBudget,
+    autoCompactWindow: snapshot.autoCompactWindow,
+    hooks: existingMeta?.hooks ?? snapshot.hooks,
+    additionalDirectories: existingMeta?.additionalDirectories ?? snapshot.additionalDirectories,
+    messageCount: input.messageCount ?? 0,
+    terminated: false,
+    terminatedReason: undefined,
+    error: undefined,
+    lastTurnAt: existingMeta?.lastTurnAt,
+    gitStartSha: existingMeta?.gitStartSha,
+    repoRoot: existingMeta?.repoRoot,
+    worktree: existingMeta?.worktree ?? snapshot.worktree,
+    activeWorktree: existingMeta?.activeWorktree,
+    parentId: record.parentId as string | undefined,
+    forkBoundaryUuid: record.forkBoundaryUuid as string | undefined,
+    mcpServerNames: snapshot.mcpServerNames,
+    enabledPlugins: snapshot.enabledPlugins,
+    showPinnedUserMessage: prefs?.showPinnedUserMessage ?? existingMeta?.showPinnedUserMessage,
+    autoRecap: prefs?.autoRecap ?? existingMeta?.autoRecap,
+    transcriptDetail: prefs?.transcriptDetail ?? existingMeta?.transcriptDetail,
+    cliDebug: existingMeta?.cliDebug ?? snapshot.cliDebug,
+    appToolsGit: prefs?.appToolsGit ?? existingMeta?.appToolsGit,
+    firstPartyTools: prefs?.firstPartyTools ?? existingMeta?.firstPartyTools,
+    slept: false,
+    pinned: (prefs?.pinned ?? existingMeta?.pinned) ? true : undefined,
+    teamRootId: existingMeta?.teamRootId ?? snapshot.teamRootId,
+    teamName: existingMeta?.teamName ?? snapshot.teamName,
+    teamParentId: existingMeta?.teamParentId ?? snapshot.teamParentId,
+    teamMode: existingMeta?.teamMode ?? snapshot.teamMode,
+  }
+}
 
 /** Project spawn Options onto the persisted session-meta subset. */
 export function sessionMetaFromOptions(opts: Options, provider: string): SessionMetaSnapshot {

@@ -31,9 +31,12 @@ describe('SessionHealthMonitor', () => {
   it('escalated force-unload passes terminated (not terminate)', () => {
     vi.useFakeTimers()
     const unload = vi.fn(async () => {})
-    const s = { running: true, terminated: false,
-      pendingTurns: 1, lastActivityAt: 0,
-      history: [], subagentHistory: [], handle: {}, channels: createSessionChannels() } as unknown as Session
+    const s = {
+      meta: { id: 's1', provider: 'test', createdAt: 0, lastActivityAt: 0, messageCount: 0, terminated: false },
+      running: true,
+      pendingTurns: 1,
+      history: [], subagentHistory: [], handle: {}, channels: createSessionChannels(),
+    } as unknown as Session
     const monitor = new SessionHealthMonitor({
       sessions: new Map([['s1', s]]), workingStuckMs: 1000, pendingPermissionCount: () => 0, unload })
     try {

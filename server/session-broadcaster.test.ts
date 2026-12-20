@@ -54,9 +54,17 @@ import { deriveTaskListForSession } from './tasklist-state.js'
 
 function makeSession(id: string, cwd: string, repoRoot?: string): Session {
   return {
-    id, cwd, repoRoot,
+    meta: {
+      id,
+      provider: 'test',
+      createdAt: 0,
+      lastActivityAt: 0,
+      cwd,
+      repoRoot,
+      messageCount: 0,
+      terminated: false,
+    },
     channels: createSessionChannels(),
-    terminated: false,
   } as unknown as Session
 }
 

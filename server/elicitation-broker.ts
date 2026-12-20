@@ -101,12 +101,12 @@ export class ElicitationBroker {
     return new Promise<ElicitationResult>((resolve) => {
       const id = request.elicitationId ?? randomUUID()
       log.info(
-        `[session ${session.id}] elicitation ${id} server=${request.serverName} mode=${request.mode ?? 'none'}`,
+        `[session ${session.meta.id}] elicitation ${id} server=${request.serverName} mode=${request.mode ?? 'none'}`,
       )
       const abortHandler = () => {
         if (!this.pendingOf(session).has(id)) return
         this.pendingOf(session).delete(id)
-        log.info(`[session ${session.id}] elicitation ${id} aborted (interrupt)`)
+        log.info(`[session ${session.meta.id}] elicitation ${id} aborted (interrupt)`)
         resolve({ action: 'cancel' })
         broadcastRes(session, id, { action: 'cancel' })
         notifyPendingChanged(session)
@@ -161,7 +161,7 @@ export class ElicitationBroker {
     this.cleanupPending(p)
     this.pendingOf(session).delete(eid)
     log.info(
-      `[session ${session.id}] elicitation ${eid} decided action=${decision.action}` +
+      `[session ${session.meta.id}] elicitation ${eid} decided action=${decision.action}` +
       (decision.content ? ` fields=${Object.keys(decision.content).length}` : ''),
     )
     p.resolve(decision as ElicitationResult)
@@ -178,7 +178,7 @@ export class ElicitationBroker {
         p.resolve({ action: 'cancel' })
         this.broadcastElicitationResolved(session, eid, { action: 'cancel' })
       } catch (err) {
-        log.error(`[session ${session.id}] failed to cancel elicitation ${eid}:`, err)
+        log.error(`[session ${session.meta.id}] failed to cancel elicitation ${eid}:`, err)
       }
     }
     this.pendingOf(session).clear()

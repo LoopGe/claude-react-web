@@ -181,7 +181,7 @@ export class SessionMcpManager {
     // client's "available" computation stays in sync and an immediate
     // first-party toggle can re-run injection. Both keep the user-configured
     // set (pre-injection) — first-party servers are surfaced separately.
-    if (opts?.stampNames !== false) s.mcpServerNames = Object.keys(servers)
+    if (opts?.stampNames !== false) s.meta.mcpServerNames = Object.keys(servers)
     s.dynamicMcpServers = servers
     this.deps.writeStore(s)
     this.deps.broadcastGlobal({ kind: 'update', session: this.deps.info(s) })
@@ -214,7 +214,7 @@ export class SessionMcpManager {
     const s = this.deps.requireLive(id)
     const dynamic = s.dynamicMcpServers ?? {}
     const next = plan({
-      sessionNames: s.mcpServerNames,
+      sessionNames: s.meta.mcpServerNames,
       runtimeNames: Object.keys(dynamic),
       globalEnabledNames: Object.keys(this.deps.mcpStore?.toSdkConfig() ?? {}),
       name,
@@ -272,14 +272,14 @@ export class SessionMcpManager {
    *  server (host built-ins and plugin tool servers alike) lives in the one
    *  generic registry. */
   firstPartyEnabled(s: Session, name: string): boolean {
-    let so = s.firstPartyTools?.[name]
+    let so = s.meta.firstPartyTools?.[name]
     // Live-map fallback for an unmigrated pre-rename key (create body or a
     // stale writer). Persistence coerceMeta also migrates on reload.
     if (name === APP_TOOLS_SERVER_NAME && so === undefined) {
-      so = s.firstPartyTools?.[LEGACY_GIT_TOOLS_SERVER_NAME]
+      so = s.meta.firstPartyTools?.[LEGACY_GIT_TOOLS_SERVER_NAME]
     }
     if (so !== undefined && so !== null) return so
-    if (name === APP_TOOLS_SERVER_NAME && s.appToolsGit !== undefined) return s.appToolsGit
+    if (name === APP_TOOLS_SERVER_NAME && s.meta.appToolsGit !== undefined) return s.meta.appToolsGit
     const go = defaultConfig.firstPartyTools?.[name]?.enabled
     if (go !== undefined) return go
     if (name === APP_TOOLS_SERVER_NAME && defaultConfig.appToolsGit !== undefined) return defaultConfig.appToolsGit
@@ -295,12 +295,12 @@ export class SessionMcpManager {
   ): { servers: Record<string, unknown> | undefined; errors: Record<string, string>; injectedNames: string[] } {
     const errors: Record<string, string> = {}
     const merged = toolServerRegistry.injectAll(
-      s.cwd ?? null,
-      s.id,
+      s.meta.cwd ?? null,
+      s.meta.id,
       (name) => this.firstPartyEnabled(s, name),
       (name, message) => {
         errors[name] = message
-        log.error(`[session ${s.id}] tool server ${name} build failed: ${message}`)
+        log.error(`[session ${s.meta.id}] tool server ${name} build failed: ${message}`)
       },
     ) ?? {}
     // A user-configured MCP server with the same id wins the namespace; never
@@ -310,7 +310,7 @@ export class SessionMcpManager {
         delete merged[name]
         const message = `tool server '${name}' conflicts with a configured MCP server; not injected`
         errors[name] = message
-        log.error(`[session ${s.id}] ${message}`)
+        log.error(`[session ${s.meta.id}] ${message}`)
       }
     }
     return {
@@ -348,7 +348,7 @@ export class SessionMcpManager {
     for (const server of toolServerRegistry.list()) {
       if (!server.active) continue
       const enabled = this.firstPartyEnabled(s, server.serverId)
-      const hasCwd = !!s.cwd
+      const hasCwd = !!s.meta.cwd
       const injected = enabled && (!server.requiresCwd || hasCwd)
       out.push({
         name: server.serverId,
@@ -385,16 +385,16 @@ export class SessionMcpManager {
     // Snapshot the raw map (including any unmigrated legacy key) so a failed
     // live re-injection restores the exact prior state; operate on a migrated
     // copy so the pin lands under the canonical key.
-    const original = s.firstPartyTools
-    const originalAppToolsGit = s.appToolsGit
+    const original = s.meta.firstPartyTools
+    const originalAppToolsGit = s.meta.appToolsGit
     const migrated = migrateLegacyGitToolsKey(original) ?? {}
     const next: Record<string, boolean | null> = { ...migrated }
     if (enabled === null) delete next[server]
     else next[server] = enabled
-    s.firstPartyTools = Object.keys(next).length > 0 ? next : undefined
+    s.meta.firstPartyTools = Object.keys(next).length > 0 ? next : undefined
     // Keep the legacy appToolsGit surface coherent for the git-tools entry.
-    if (server === APP_TOOLS_SERVER_NAME) s.appToolsGit = enabled ?? undefined
-    s.lastActivityAt = Date.now()
+    if (server === APP_TOOLS_SERVER_NAME) s.meta.appToolsGit = enabled ?? undefined
+    s.meta.lastActivityAt = Date.now()
 
     if (s.running) {
       try {
@@ -403,8 +403,8 @@ export class SessionMcpManager {
         // Revert only while the failed request still owns the live handle;
         // a respawn may already have applied the new override successfully.
         if (s.handle === handle) {
-          s.firstPartyTools = original
-          if (server === APP_TOOLS_SERVER_NAME) s.appToolsGit = originalAppToolsGit
+          s.meta.firstPartyTools = original
+          if (server === APP_TOOLS_SERVER_NAME) s.meta.appToolsGit = originalAppToolsGit
           this.deps.broadcastGlobal({ kind: 'update', session: this.deps.info(s) })
         }
         throw err
@@ -423,9 +423,9 @@ export class SessionMcpManager {
     for (const s of this.deps.listSessions()) {
       if (!s.running) continue
       try {
-        await this.setMcpServers(s.id, s.dynamicMcpServers ?? {}, { stampNames: false })
+        await this.setMcpServers(s.meta.id, s.dynamicMcpServers ?? {}, { stampNames: false })
       } catch (err) {
-        log.warn(`[session ${s.id}] tool server refresh after ${reason} failed: ${(err as Error).message}`)
+        log.warn(`[session ${s.meta.id}] tool server refresh after ${reason} failed: ${(err as Error).message}`)
       }
     }
   }

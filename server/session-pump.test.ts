@@ -1587,6 +1587,7 @@ describe('trimLargeToolResults', () => {
 function makeTaskSession(): { session: Session; snapshots: TaskRecordUi[][] } {
   const snapshots: TaskRecordUi[][] = []
   const session = {
+    meta: { id: 's-task', provider: 'test', createdAt: 0, lastActivityAt: 0, messageCount: 0, terminated: false },
     taskState: { tasks: new Map<string, TaskRecordUi>(), revision: 0 },
     channels: {
       ...createSessionChannels(),
@@ -2624,7 +2625,17 @@ function makePumpSession(msgs: SDKMessage[]): {
   const pluginBroadcasts: SDKMessage[] = []
   const taskSnapshots: TaskRecordUi[][] = []
   const session = {
-    id: 's-pump',
+    meta: {
+      id: 's-pump',
+      provider: 'test',
+      createdAt: 0,
+      lastActivityAt: 0,
+      messageCount: 0,
+      terminated: false,
+      terminatedReason: undefined,
+      error: undefined,
+      lastTurnAt: undefined,
+    },
     // The claude provider's handle exposes getContextUsage — the reconcile
     // fire gate checks for it (a provider WITHOUT it falls back to the
     // unverifiable derivation instead of freezing the bar). Tests that need
@@ -2642,18 +2653,13 @@ function makePumpSession(msgs: SDKMessage[]): {
     subagentHistory: [],
     hookRuns: [],
     pendingTurns: 0,
-    lastActivityAt: 0,
     lastPromptSuggestion: undefined,
     lastContextUsage: undefined,
     lastAssistantUuid: undefined,
     lastSafeResumeUuid: undefined,
-    lastTurnAt: undefined,
     fastModeState: undefined,
     autoInterruptedAt: undefined,
-    error: undefined,
     clearing: false,
-    terminated: false,
-    terminatedReason: undefined,
     running: true,
   } as unknown as Session
   return { session, broadcasts, pluginBroadcasts, taskSnapshots }
@@ -2943,7 +2949,7 @@ describe('pump: plugin load error tracking (init plugin_errors, SDK 0.3.295)', (
 
   it('a native session\'s pluginErrors are owned by the onPluginErrors callback, not the init fold', async () => {
     const { session } = makePumpSession([sysFrame('init')])
-    session.provider = 'native'
+    session.meta.provider = 'native'
     const errs = [{ plugin: 'parity@mp', type: 'mcpb', message: 'MCPB/DXT binary bundles are not supported on the native provider' }]
     session.pluginErrors = errs
     const broadcastInfo = vi.fn()
@@ -4963,7 +4969,7 @@ describe('pump: onTaskListChanged', () => {
     ])
     await pump(session, makePumpDeps({ onTaskListChanged }))
 
-    expect(onTaskListChanged).toHaveBeenCalledWith(session.id) // TaskCreate 结果落地
+    expect(onTaskListChanged).toHaveBeenCalledWith(session.meta.id) // TaskCreate 结果落地
   })
 
   it('fires onTaskListChanged when a TaskUpdate(deleted) result lands (tombstone broadcast)', async () => {
@@ -4974,7 +4980,7 @@ describe('pump: onTaskListChanged', () => {
     ])
     await pump(session, makePumpDeps({ onTaskListChanged }))
 
-    expect(onTaskListChanged).toHaveBeenCalledWith(session.id)
+    expect(onTaskListChanged).toHaveBeenCalledWith(session.meta.id)
   })
 
   it('keeps a compact summary out of the top-level user echo drop', async () => {
@@ -5048,7 +5054,7 @@ describe('pump: onTaskListChanged', () => {
     ])
     await pump(session, makePumpDeps({ onTaskListChanged }))
 
-    expect(onTaskListChanged).toHaveBeenCalledWith(session.id)
+    expect(onTaskListChanged).toHaveBeenCalledWith(session.meta.id)
   })
 
   it('does NOT fire for a tool_result-carrying user frame alone', async () => {
@@ -5079,7 +5085,7 @@ describe('pump: model_refusal_fallback retraction hook', () => {
     await pump(session, makePumpDeps({ onTranscriptEvict }))
 
     expect(onTranscriptEvict).toHaveBeenCalledTimes(1)
-    expect(onTranscriptEvict).toHaveBeenCalledWith(session.id, ['u1', 'u2'])
+    expect(onTranscriptEvict).toHaveBeenCalledWith(session.meta.id, ['u1', 'u2'])
   })
 
   it('does not fire without a retraction list; a thrower dep does not kill the pump', async () => {

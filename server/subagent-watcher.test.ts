@@ -442,8 +442,7 @@ describe('BackgroundWatcherRegistry.settleByAgentId', () => {
     const pushed: unknown[] = []
     const snapshots: TaskRecordUi[][] = []
     const session = {
-      id: 's1',
-      cwd: 'D:/nonexistent-cwd',
+      meta: { id: 's1', provider: 'test', createdAt: 0, lastActivityAt: 0, cwd: 'D:/nonexistent-cwd', messageCount: 0, terminated: false },
       history: [] as unknown[],
       taskState: { tasks: new Map<string, TaskRecordUi>(), revision: 0 },
       channels: {
@@ -455,7 +454,7 @@ describe('BackgroundWatcherRegistry.settleByAgentId', () => {
     const registry = new BackgroundWatcherRegistry({
       applyTaskEvent,
       broadcastGlobal: (ev) => broadcasts.push(ev),
-      info: (s) => ({ id: s.id }) as never,
+      info: (s) => ({ id: s.meta.id }) as never,
       historyCap: 100,
       getSession: () => session,
     })
@@ -501,7 +500,7 @@ describe('BackgroundWatcherRegistry.settleByAgentId', () => {
     // hook hands us the real path, so a session whose cwd would encode to
     // nothing usable still recovers the subagent's text.
     const { registry, session, pushed } = setup()
-    ;(session as { cwd?: string }).cwd = undefined
+    session.meta.cwd = undefined
     const file = terminalTranscript('found via hook path')
     registry.start(session, TOOL_USE, AGENT)
     // No cwd → start() refuses to arm a poller, so settle has nothing to find.
@@ -641,7 +640,7 @@ describe('BackgroundWatcherRegistry.settleByAgentId', () => {
       // only reliable finality signal: the SubagentStop hook also fires at
       // pauses, where the agent STAYS listed. Leaving the list = final.
       const { registry, session, pushed } = setup()
-      ;(session as { cwd?: string }).cwd = '/proj'
+      session.meta.cwd = '/proj'
       const f = subagentTranscriptPath('/proj', 's1', AGENT)
       mkdirSync(path.dirname(f), { recursive: true })
       writeFileSync(
@@ -902,8 +901,7 @@ describe('BackgroundWatcherRegistry — by-id lookup, settle races, process exit
   function makeSession(id = 's1') {
     const pushed: unknown[] = []
     const session = {
-      id,
-      cwd: '/proj',
+      meta: { id, provider: 'test', createdAt: 0, lastActivityAt: 0, cwd: '/proj', messageCount: 0, terminated: false },
       history: [] as unknown[],
       taskState: { tasks: new Map<string, TaskRecordUi>(), revision: 0 },
       channels: {
@@ -919,7 +917,7 @@ describe('BackgroundWatcherRegistry — by-id lookup, settle races, process exit
     return new BackgroundWatcherRegistry({
       applyTaskEvent,
       broadcastGlobal: () => {},
-      info: (s) => ({ id: s.id }) as never,
+      info: (s) => ({ id: s.meta.id }) as never,
       historyCap: 100,
       getSession,
     })

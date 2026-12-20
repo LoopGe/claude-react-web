@@ -113,7 +113,7 @@ export class DialogBroker {
       // CLI subprocess until the session dies.
       if (!SUPPORTED_DIALOG_KINDS.includes(request.dialogKind)) {
         log.warn(
-          `[session ${session.id}] user dialog kind=${request.dialogKind} not supported — auto-cancelling`,
+          `[session ${session.meta.id}] user dialog kind=${request.dialogKind} not supported — auto-cancelling`,
         )
         return Promise.resolve({ behavior: 'cancelled' })
       }
@@ -150,13 +150,13 @@ export class DialogBroker {
       const id = randomUUID()
       const retractedMessageUuids = extractRetractedUuids(request.payload)
       log.info(
-        `[session ${session.id}] user dialog ${id} kind=${request.dialogKind}` +
+        `[session ${session.meta.id}] user dialog ${id} kind=${request.dialogKind}` +
         (retractedMessageUuids ? ` retracted=${retractedMessageUuids.length}` : ''),
       )
       const abortHandler = () => {
         if (!this.pendingOf(session).has(id)) return
         this.pendingOf(session).delete(id)
-        log.info(`[session ${session.id}] user dialog ${id} aborted (interrupt)`)
+        log.info(`[session ${session.meta.id}] user dialog ${id} aborted (interrupt)`)
         resolve({ behavior: 'cancelled' })
         broadcastRes(session, id, { behavior: 'cancelled' }, retractedMessageUuids)
         notifyPendingChanged(session)
@@ -207,7 +207,7 @@ export class DialogBroker {
     this.cleanupPending(p)
     this.pendingOf(session).delete(did)
     log.info(
-      `[session ${session.id}] user dialog ${did} decided behavior=${decision.behavior}` +
+      `[session ${session.meta.id}] user dialog ${did} decided behavior=${decision.behavior}` +
       (decision.behavior === 'completed' ? ` result=${String(decision.result)}` : ''),
     )
     p.resolve(decision as UserDialogResult)
@@ -234,7 +234,7 @@ export class DialogBroker {
           extractRetractedUuids(p.payload),
         )
       } catch (err) {
-        log.error(`[session ${session.id}] failed to cancel dialog ${did}:`, err)
+        log.error(`[session ${session.meta.id}] failed to cancel dialog ${did}:`, err)
       }
     }
     this.pendingOf(session).clear()
@@ -290,7 +290,7 @@ export class DialogBroker {
     decision: UserDialogDecision,
     retractedMessageUuids?: string[],
   ): void {
-    const generation = this.generationOf?.(session.id)
+    const generation = this.generationOf?.(session.meta.id)
     for (const sub of session.channels.dialogSubscribers.values()) {
       sub.push({ kind: 'resolved', did, decision, retractedMessageUuids, generation })
     }

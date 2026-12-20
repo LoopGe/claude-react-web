@@ -91,8 +91,7 @@ describe('askUserQuestionTool', () => {
   it('schema-shaped input becomes a pending kind:question through the broker', async () => {
     const broker = new PermissionBroker(() => undefined)
     const session = {
-      id: 'native-ask',
-      permissionMode: 'default',
+      meta: { id: 'native-ask', provider: 'native', createdAt: 0, lastActivityAt: 0, permissionMode: 'default', messageCount: 0, terminated: false },
       channels: createSessionChannels(),
     } as unknown as Session
     const canUseTool = broker.buildCanUseTool(session, () => {})

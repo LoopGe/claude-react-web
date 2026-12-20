@@ -82,7 +82,7 @@ interface GitGroupState {
  *  cwd string equality for non-repo sessions and pre-upgrade metas. The
  *  `?? s.id` last resort keeps cwd-less sessions in their own group. */
 function gitGroupKey(s: Session): string {
-  return s.repoRoot ?? s.cwd ?? s.id
+  return s.meta.repoRoot ?? s.meta.cwd ?? s.meta.id
 }
 
 export class SessionEventBroadcaster {
@@ -332,7 +332,7 @@ export class SessionEventBroadcaster {
    *  running compute re-triggers once when it finishes. */
   broadcastGitStatusChanged(id: string, opts?: { snapshot?: Partial<GitSnapshotPayload> }): void {
     const s = this.sessions.get(id)
-    if (!s || !s.cwd) return
+    if (!s || !s.meta.cwd) return
     const key = gitGroupKey(s)
     const st = this.gitGroupStateFor(key)
     const onError = (err: unknown): void => {
@@ -367,9 +367,9 @@ export class SessionEventBroadcaster {
    *  live member with a cwd, else null. */
   private liveGitGroupMember(key: string, preferId: string): string | null {
     const preferred = this.sessions.get(preferId)
-    if (preferred?.cwd && gitGroupKey(preferred) === key) return preferId
+    if (preferred?.meta.cwd && gitGroupKey(preferred) === key) return preferId
     for (const other of this.sessions.values()) {
-      if (other.cwd && gitGroupKey(other) === key) return other.id
+      if (other.meta.cwd && gitGroupKey(other) === key) return other.meta.id
     }
     return null
   }
@@ -393,7 +393,7 @@ export class SessionEventBroadcaster {
     seq: number,
     partial?: Partial<GitSnapshotPayload>,
   ): Promise<void> {
-    const cwd = s.cwd!
+    const cwd = s.meta.cwd!
     const { status, branches, stashes } = await getGitSnapshot(cwd, partial)
     // Stale: a compute that started later already applied (or the group
     // was pruned while this one ran — its state object is no longer the
@@ -403,7 +403,7 @@ export class SessionEventBroadcaster {
       return
     }
     st.appliedSeq = seq
-    const frame: WsGitSnapshot = { kind: 'git-snapshot', sessionId: s.id, cwd, repoRoot: key, status, branches, stashes }
+    const frame: WsGitSnapshot = { kind: 'git-snapshot', sessionId: s.meta.id, cwd, repoRoot: key, status, branches, stashes }
     this.gitSnapshots.set(key, frame)
     this.pruneGitSnapshots()
     for (const other of this.sessions.values()) {
@@ -445,7 +445,7 @@ export class SessionEventBroadcaster {
     if (!s) return null
     const key = gitGroupKey(s)
     for (const other of this.sessions.values()) {
-      if (other.id !== sessionId && gitGroupKey(other) === key) return other.id
+      if (other.meta.id !== sessionId && gitGroupKey(other) === key) return other.meta.id
     }
     return null
   }
@@ -529,7 +529,7 @@ export class SessionEventBroadcaster {
      *  client. Empty = nothing. */
     seed?: () => Iterable<T>,
   ): { iterable: AsyncIterable<T>; unsubscribe: () => void } {
-    const pushable = createPushable<T>(`${label}-${s.id.slice(0, 8)}`, maxSize)
+    const pushable = createPushable<T>(`${label}-${s.meta.id.slice(0, 8)}`, maxSize)
     if (seed) {
       for (const frame of seed()) pushable.push(frame)
     }

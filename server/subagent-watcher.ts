@@ -685,7 +685,7 @@ export class BackgroundWatcherRegistry {
    *  the client reducer's completion branch flips the `background` record to
    *  `done` with the subagent's real output. */
   start(session: Session, toolUseId: string, agentId: string): void {
-    const sessionId = session.id
+    const sessionId = session.meta.id
     // One watcher per (session, toolUseId). A duplicate launch ack (replay,
     // re-broadcast) must not stack a second poller on the same transcript.
     let perSession = this.watchers.get(sessionId)
@@ -694,11 +694,11 @@ export class BackgroundWatcherRegistry {
       this.watchers.set(sessionId, perSession)
     }
     if (perSession.has(toolUseId)) return
-    if (!session.cwd) return // without a cwd the subagent transcript path can't be computed
+    if (!session.meta.cwd) return // without a cwd the subagent transcript path can't be computed
     const settleGate = { paused: false }
-    const tail = new TranscriptTail(subagentTranscriptPath(session.cwd, sessionId, agentId))
+    const tail = new TranscriptTail(subagentTranscriptPath(session.meta.cwd, sessionId, agentId))
     const stop = watchBackgroundSubagent({
-      cwd: session.cwd,
+      cwd: session.meta.cwd,
       sessionId,
       agentId,
       toolUseId,
@@ -817,7 +817,7 @@ export class BackgroundWatcherRegistry {
     const session = this.deps.getSession(sessionId)
     if (!session) return
     const msg = buildTaskNotificationFrame({
-      sessionId: session.id,
+      sessionId: session.meta.id,
       toolUseId,
       agentId,
       completion,
@@ -875,7 +875,7 @@ export class BackgroundWatcherRegistry {
       backgroundTasks?: Array<{ id: string; status?: string }>
     } = {},
   ): Promise<boolean> {
-    const perSession = this.watchers.get(session.id)
+    const perSession = this.watchers.get(session.meta.id)
     if (!perSession) return false
     let match: { toolUseId: string; entry: WatcherEntry } | undefined
     for (const [toolUseId, entry] of perSession) {
@@ -891,13 +891,13 @@ export class BackgroundWatcherRegistry {
     if (opts.backgroundTasks !== undefined && opts.backgroundTasks.length > 0) {
       match.entry.settleGate.paused = true
       log.info(
-        `[${session.id}] background subagent agentId=${agentId} toolUseId=${match.toolUseId} ` +
+        `[${session.meta.id}] background subagent agentId=${agentId} toolUseId=${match.toolUseId} ` +
         `stop held open — in-flight list non-empty [${opts.backgroundTasks.map((t) => t.id).join(', ')}]`,
       )
       return false
     }
     // Claim synchronously, before the first await.
-    const sessionId = session.id
+    const sessionId = session.meta.id
     const { toolUseId, entry } = match
     try { entry.stop() } catch { /* ignore */ }
     perSession.delete(toolUseId)
@@ -955,7 +955,7 @@ export class BackgroundWatcherRegistry {
    *  reads are awaited, so a concurrent poll tick / hook settle is a no-op;
    *  the caller awaits this before running the generic sweep. */
   async settleUnlisted(session: Session, live: Set<string>): Promise<boolean> {
-    const perSession = this.watchers.get(session.id)
+    const perSession = this.watchers.get(session.meta.id)
     if (!perSession || perSession.size === 0) return false
     // Id-space guard, mirroring the generic sweep's bail (session-pump.ts):
     // a non-empty list that matches NO known task record is more likely an
@@ -975,11 +975,11 @@ export class BackgroundWatcherRegistry {
         }
       }
       if (!anyKnown) {
-        log.warn(`[session ${session.id}] in-flight list matches no known task record — skipping watcher sweep (id-space mismatch?)`)
+        log.warn(`[session ${session.meta.id}] in-flight list matches no known task record — skipping watcher sweep (id-space mismatch?)`)
         return false
       }
     }
-    const sessionId = session.id
+    const sessionId = session.meta.id
     const claimed: Array<[string, WatcherEntry]> = []
     for (const [toolUseId, entry] of Array.from(perSession.entries())) {
       if (live.has(entry.agentId)) continue

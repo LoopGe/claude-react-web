@@ -15,10 +15,14 @@ function makeFakeSession(overrides: Partial<Session> = {}): Session {
     },
   }
   return {
-    id: 'test-session',
-    provider: 'test',
-    createdAt: Date.now(),
-    lastActivityAt: Date.now(),
+    meta: {
+      id: 'test-session',
+      provider: 'test',
+      createdAt: Date.now(),
+      lastActivityAt: Date.now(),
+      messageCount: 0,
+      terminated: false,
+    },
     handle: {
       provider: 'test',
       messages,
@@ -38,7 +42,6 @@ function makeFakeSession(overrides: Partial<Session> = {}): Session {
     subagentHistory: [],
     pumpTask: Promise.resolve(),
     running: true,
-    terminated: false,
     pendingTurns: 0,
     ...overrides,
   } as unknown as Session

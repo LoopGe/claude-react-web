@@ -3,10 +3,9 @@ import { createSessionChannels, endAllSubscribers, type Session } from './sessio
 
 function fakeSession(): Session {
   return {
-    id: 's1', provider: 'test', createdAt: 0, lastActivityAt: 0,
-    handle: {} as any, pumpTask: Promise.resolve(), running: true, terminated: false,
+    meta: { id: 's1', provider: 'test', createdAt: 0, lastActivityAt: 0, messageCount: 0, terminated: false },
+    handle: {} as any, pumpTask: Promise.resolve(), running: true,
     channels: createSessionChannels(),
-    pending: new Map(), elicitationPending: new Map(), dialogPending: new Map(),
     history: [], subagentHistory: [],
   } as unknown as Session
 }

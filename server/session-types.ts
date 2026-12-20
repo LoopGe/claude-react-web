@@ -6,18 +6,18 @@ import type { CanUseTool, EffortLevel, ElicitationResult, FastModeState, OnElici
 import type { Pushable } from './pushable.js'
 import type { ProviderProfile } from './config.js'
 import type { MemoryRoots } from './memory-permission.js'
+import type { SessionMeta, SessionMetaLive } from './session-meta.js'
 import type { SessionStore } from './persistence.js'
 import type { McpConfigStore } from './mcp-config.js'
 import type { ManagedMcpRegistry } from './mcp/managed-registry.js'
 import type { ContributionRegistry } from './session-contributions/registry.js'
 import type { AgentStoreReadSurface } from '../shared/agent-definitions.js'
-import type { ActiveWorktreeInfo, PluginLoadError, SessionInfoBase, SessionMemorySettings, ThinkingSetting, WorktreeInfo } from '../shared/session-info.js'
+import type { PluginLoadError, SessionInfoBase } from '../shared/session-info.js'
 import type { ProviderRegistry } from './providers/registry.js'
 import type { ProviderSessionHandle } from './providers/types.js'
 import type { FileCopy } from './snapshot/capture.js'
-import type { HookRunRecord, HookRuntimeEvent, SessionHooksConfig } from '../shared/hooks.js'
+import type { HookRunRecord, HookRuntimeEvent } from '../shared/hooks.js'
 import type { SessionSkillOverride } from '../shared/skills.js'
-import type { TranscriptDetailMode } from '../shared/transcript-detail.js'
 import type { SessionToolProfile } from '../shared/tool-profile.js'
 import type { PromptUuidEntry } from './prompt-uuid-store.js'
 import type { ElicitationDecision, ElicitationRequestUi } from '../shared/elicitation.js'
@@ -476,41 +476,11 @@ export function createSessionDispatchState(): SessionDispatchState {
 }
 
 export interface Session {
-  id: string
-  provider: string
-  createdAt: number
-  lastActivityAt: number
-  cwd?: string
-  model?: string
-  /** Start-as custom agent name (SDK Options.agent). Stored on the live
-   *  session; persisted via SessionMeta so resume/restart/fork keep the
-   *  persona (dropped with a warning if its def is later deleted/disabled). */
-  agent?: string
-  /** YAML preset this session was composed from. Persisted via SessionMeta so
-   *  the UI label survives resume/restart/fork; resume uses the stored
-   *  composition values and never re-resolves the preset. */
-  preset?: string
-  /** Preset YAML content hash captured at create time (provenance, not a
-   *  re-resolution trigger). Persisted via SessionMeta. */
-  presetRevision?: string
-  /** Provider profile id this session is pinned to. Undefined = follow the
-   *  active profile. Persisted via SessionMeta; resolved at spawn. */
-  profileId?: string
-  permissionMode?: SdkAgentPermissionMode
-  title?: string
-  /** Anthropic beta flags the session was spawned with (e.g.
-   *  `context-1m-...`). Stored on the live session so restart / resume
-   *  / fork can re-apply them and the context window stays consistent. */
-  betas?: string[]
-  /** User intent: whether fast mode is requested for this session. Set via
-   *  setFastMode (forwarded to the SDK as applyFlagSettings({ fastMode })),
-   *  persisted so it survives resume/restart, and re-applied on respawn. */
-  fastMode?: boolean
-  /** Per-session auto-memory settings (enable / directory / auto-dream).
-   *  Set via setMemorySettings (forwarded to the SDK as applyFlagSettings
-   *  memory keys), persisted so it survives resume/restart, and re-applied
-   *  on respawn. Undefined when no memory key has been pinned. */
-  memory?: SessionMemorySettings
+  /** Persisted metadata for this session: the single mutable source for every
+   *  SessionMeta field. `messageCount` is checkpointed in writeStore from the
+   *  live rings; everything else is written through patchMeta/updateMeta. */
+  meta: SessionMetaLive
+
   /** Resolved native auto-memory containment roots for the permission broker
    *  (own = CRW-managed writable store, claude = CLI-managed read-only compat
    *  dir). NATIVE-only: claude sessions keep their CLI-managed memory and leave
@@ -571,18 +541,6 @@ export interface Session {
    *  the next init frame repopulates. See PluginLoadError in
    *  shared/session-info.ts for the shape. */
   pluginErrors?: PluginLoadError[]
-  /** User intent: reasoning effort level ('low'|'medium'|'high'|'xhigh'|
-   *  'max'). Controls how many tokens the model spends. Persisted, re-applied
-   *  on respawn. Undefined means no explicit level (SDK default 'high'). */
-  effortLevel?: EffortLevel
-  /** Structured hooks config for this session. Persisted and re-applied on resume. */
-  hooks?: SessionHooksConfig
-  /** User intent: directories the session may access beyond its cwd (SDK
-   *  `Options.additionalDirectories` / CLI `--add-dir`), normalized to
-   *  absolute paths at spawn. Persisted via SessionMeta; read by the permission
-   *  broker so acceptEdits / auto treat edits there as in-scope, and by the
-   *  native provider to widen its file-tool containment roots. */
-  additionalDirectories?: string[]
   /** Effort levels the CURRENT model supports, fetched from the SDK
    *  (supportedModels) at spawn / model-change. Three-state:
    *   - undefined: capability unknown (not fetched yet, model not matched,
@@ -592,15 +550,6 @@ export interface Session {
    *  Not persisted — re-fetched on every spawn (capability tracks the
    *  model + SDK version, not the conversation). */
   effortLevels?: EffortLevel[]
-  /** User intent: extended-thinking config (SDK ThinkingConfig shape).
-   *  Persisted, re-applied on respawn via Options.thinking. Undefined means
-   *  no explicit choice (SDK/model default). */
-  thinking?: ThinkingSetting
-  /** User intent: API-side task budget in tokens (SDK Options.taskBudget).
-   *  Persisted, re-applied on respawn via Options.taskBudget — pure
-   *  spawn-time key (no Settings entry, no control method), so a running
-   *  session is never contacted. */
-  taskBudget?: { total: number }
   /** Whether the CURRENT route supports extended thinking at all — resolved
    *  from its declared capabilities (`shared/model-capability.ts`), NOT guessed
    *  from the id and NOT taken from the old SDK report. Three-state:
@@ -609,16 +558,6 @@ export interface Session {
    *   - true     : supported.
    *  Not persisted — re-derived on every spawn / model switch. */
   thinkingSupported?: boolean
-  /** Spawn intent: the auto-compact window chosen on the New session form
-   *  (absolute tokens; undefined = auto). Folded into
-   *  `Options.settings.autoCompactWindow` on every spawn. Both providers read
-   *  it at spawn as a policy window clamped under the model window: claude
-   *  hands it to the CLI, native derives its compaction threshold from
-   *  `min(modelWindow, pin)`. Spawn-time only — claude's runtime
-   *  `applyFlagSettings` channel is inert for this key
-   *  (docs/research/2026-11-25-claude-cli-auto-compact.md §4.2.1), and native
-   *  has no live-setter channel. */
-  autoCompactWindow?: number
   handle: ProviderSessionHandle
   /** Every per-session outbound subscriber collection (messages, permissions,
    *  elicitations, dialogs, plugins, usage, stats, suggestions, tasks, git,
@@ -639,9 +578,6 @@ export interface Session {
   subagentHistory: SDKMessage[]
   pumpTask: Promise<void>
   running: boolean
-  terminated: boolean
-  terminatedReason?: string
-  error?: string
   /** Pending turns (user messages sent but no matching `result` yet). A
    *  simple counter rather than a set because we don't need to identify
    *  which specific turn is outstanding — just whether ANY is. */
@@ -675,8 +611,6 @@ export interface Session {
    *  when state actually progresses (lastActivityAt moves) or the turn
    *  completes. */
   autoInterruptedAt?: number
-  /** Timestamp of the last `result` message, used for the unread badge. */
-  lastTurnAt?: number
   /** One-line excerpt of the last completed turn's final reply, shown by the
    *  client's turn-complete toast / desktop notification. Written by the pump
    *  on the `result` frame BEFORE persist(), so the session-update that flips
@@ -700,42 +634,6 @@ export interface Session {
    *  semantics. undefined when no turn has completed (the first-turn-crash
    *  floor). Runtime-only. */
   lastSafeResumeUuid?: string
-  /** Snapshot of HEAD captured at session spawn. Anchors the
-   *  session-scoped `session-files` / `session-diff` routes (no current UI
-   *  consumer). Mirrored into SessionInfo and persisted via SessionMeta so
-   *  it survives resume + server restart. */
-  gitStartSha?: string
-  /** Work-tree top level captured at spawn (git rev-parse --show-toplevel).
-   *  The git-snapshot fan-out group key: sessions sharing a repoRoot share
-   *  one pushed git snapshot. Undefined for non-repo cwds (fallback key:
-   *  cwd) and for sessions spawned before this field existed (until their
-   *  next respawn). Persisted via SessionMeta. */
-  repoRoot?: string
-  /** Worktree isolation metadata. Undefined = the session runs in the user's
-   *  own checkout. Persisted; survives resume/restart. */
-  worktree?: WorktreeInfo
-  /** Agent-entered worktree (EnterWorktree until ExitWorktree), reported by
-   *  the provider's onActiveWorktree callback. Persisted as last-known via
-   *  SessionMeta; authoritative value is re-derived on resume. */
-  activeWorktree?: ActiveWorktreeInfo
-  /** When present, this session is a Side Chat forked from the
-   *  indicated parent session. Set by createSideChat(), persisted via
-   *  SessionMeta, and mirrored into SessionInfo. */
-  parentId?: string
-  /** uuid of the parent's last renderable message at Side-Chat fork time.
-   *  The fork copies the parent's transcript verbatim into this session's
-   *  on-disk file, then appends the side chat's own turns — so everything
-   *  up to AND including this uuid is inherited parent context that the UI
-   *  must never display (it's reference-only, per SIDE_DEVELOPER_INSTRUCTIONS).
-   *  Used as the `afterUuid` boundary for history reads (getHistoryPage /
-   *  resume seed / search) so paging and resume-seeding surface only the
-   *  side chat's own messages. Undefined for non-Side-Chat sessions. */
-  forkBoundaryUuid?: string
-  /** Names of MCP servers the session was spawned with. Derived from
-   *  the resolved mcpServers config at create / resume / fork. Persisted
-   *  via SessionMeta and mirrored into SessionInfo so the client can
-   *  compute "available" reliably without the flaky mcp-status request. */
-  mcpServerNames?: string[]
   /** Runtime-only: the last user-configured dynamic MCP servers map passed
    *  to setMcpServers (pre-injection — never contains first-party servers).
    *  Initialized at spawn from the pre-injection mcpServers map. Used by the
@@ -748,9 +646,6 @@ export interface Session {
   /** Runtime-only injection token, mirrored into SessionInfo so clients can
    *  invalidate first-party status caches after every injection attempt. */
   firstPartyRevision?: string
-  /** Compound keys of the plugin subset this session was spawned with.
-   *  `undefined` = all enabled; `[]` = none. Persisted via SessionMeta. */
-  enabledPlugins?: string[]
   /** Last pushed session-statistics snapshot, served to a fresh subscriber so
    *  a reconnect paints immediately instead of waiting for the next settle. */
   lastSessionStats?: SessionStats
@@ -907,53 +802,20 @@ export interface Session {
    *  (a config edit or a deferred pin replaces the config's profile OBJECTS).
    *  Re-stamped on respawn. Required: a session always has a spawn profile. */
   spawnProfile: ProviderProfile
-  /** Per-session override for the pinned "current question" header.
-   *  Undefined = inherit the global config default; a boolean pins it.
-   *  Persisted via SessionMeta and mirrored into SessionInfo. Pure UI
-   *  pref — no SDK applyFlagSettings call. */
-  showPinnedUserMessage?: boolean
-  /** Per-session override for idle auto-recap. Undefined = inherit the
-   *  global config default; a boolean pins it. Persisted via SessionMeta
-   *  and mirrored into SessionInfo. Pure UI pref — no SDK call. */
-  autoRecap?: boolean
-  /** Per-session transcript detail override. Undefined = inherit the global
-   *  config default. Persisted via SessionMeta and mirrored into SessionInfo. */
-  transcriptDetail?: TranscriptDetailMode
-  /** User intent: per-session CLI debug logging. undefined = inherit the
-   *  global config default. Persisted so resume/fork/restart keep the intent. */
-  cliDebug?: boolean
-  /** Per-session override for the first-party `git-tools` git MCP server.
-   *  Undefined = inherit the global config default; a boolean pins it.
-   *  Persisted via SessionMeta and mirrored into SessionInfo. Read at
-   *  spawn / live setMcpServers; not itself an SDK call. */
-  appToolsGit?: boolean
-  /** Per-session overrides for first-party tool servers (keyed by server
-   *  name, e.g. `git-tools`). `true`/`false` pin that server; `null` clears
-   *  the override to inherit the global default. `appToolsGit` is the legacy
-   *  single-entry form of `firstPartyTools['git-tools']`. */
-  firstPartyTools?: Record<string, boolean | null>
-  /** True when the user explicitly slept this session via the "Sleep"
-   *  action. Distinguishes deliberate dormancy from passive restart/crash
-   *  dormancy so the client can skip auto-resume paths for slept sessions.
-   *  Set by sleep(), cleared by spawn() (resume / fresh). Persisted via
-   *  SessionMeta and mirrored into SessionInfo. */
-  slept?: boolean
-  /** True when the user pinned this session to the top of its sidebar
-   *  section. Persisted via SessionMeta and mirrored into SessionInfo. */
-  pinned?: boolean
-  /** Agent Team binding (mirrors SessionMeta): lead root has `teamRootId ===
-   *  id` + `teamName: 'lead'` + `teamMode`; a teammate has `teamRootId` =
-   *  lead id, a unique `teamName`, and `teamParentId` = lead id. */
-  teamRootId?: string
-  teamName?: string
-  teamParentId?: string
-  teamMode?: boolean
   /** The turn currently being recorded for the changed-files card: its
    *  start tree, the promise the first tool waits on, and the before-copies
    *  taken around file-tool calls. Replaced at each turn start and cleared
    *  once its summary is recorded. Runtime-only. */
   turnSnapshot?: SessionTurnSnapshot
 }
+
+/** Compile-time guard for the Phase 2 boundary: every persisted SessionMeta
+ *  field lives under `Session.meta`; no flat persisted key may reappear on
+ *  `Session`. A leaked field resolves this type to `never` and fails the
+ *  assignment below. */
+type PersistedSessionKeyLeak = Extract<keyof Session, keyof SessionMeta>
+export type SessionHasNoPersistedFlatKeys = [PersistedSessionKeyLeak] extends [never] ? true : never
+export const SESSION_HAS_NO_PERSISTED_FLAT_KEYS: SessionHasNoPersistedFlatKeys = true
 
 /** Per-turn snapshot state backing one changed-files card. */
 export interface SessionTurnSnapshot {

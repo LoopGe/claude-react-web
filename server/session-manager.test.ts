@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockedFunction } from 'vitest'
+import type { SessionMeta } from './session-meta.js'
 
 // Worktree-chain tests spawn real git per op (add/remove/prune/recreate) —
 // well past the 5s default on Windows. Budget follows the heavy-suite
@@ -1658,7 +1659,7 @@ describe('SessionManager', () => {
     }
     const session = internals.sessions.get(info.id)!
     // Establish the autoResume precondition (a completed turn).
-    ;(session as { lastTurnAt?: number }).lastTurnAt = Date.now()
+    ;(session as { meta: { lastTurnAt?: number } }).meta.lastTurnAt = Date.now()
     let releaseResumeOpts!: (opts: Record<string, unknown>) => void
     internals.buildResumeOpts = vi.fn((): Promise<Record<string, unknown>> => new Promise((resolve) => {
       releaseResumeOpts = resolve
@@ -2292,7 +2293,7 @@ describe('SessionManager', () => {
     process.env.CLAUDE_CONFIG_DIR = dir
     const smPrivate = sm as unknown as {
       pendingTitleWrites: Map<string, Promise<void>>
-      sessions: Map<string, { terminated: boolean }>
+      sessions: Map<string, { meta: { terminated: boolean } }>
     }
     const titleFailure = Promise.reject(new Error('title write failed'))
     void titleFailure.catch(() => {})
@@ -2302,7 +2303,7 @@ describe('SessionManager', () => {
       await expect(sm.clear(info.id, { deleteTranscript: true })).rejects.toThrow('title write failed')
       const replacement = mockHandles[1].options.sessionId as string
       smPrivate.pendingTitleWrites.delete(info.id)
-      smPrivate.sessions.get(replacement)!.terminated = true
+      smPrivate.sessions.get(replacement)!.meta.terminated = true
 
       await expect(sm.clear(info.id, { deleteTranscript: true })).rejects.toThrow(/ended|terminated/i)
       expect(existsSync(mainPath)).toBe(true)
@@ -7051,9 +7052,9 @@ describe('SessionManager', () => {
     expect(store.get(info.id)?.additionalDirectories, 'persisted meta').toEqual([resolve('/opt/shared')])
     // The LIVE Session (not the wire SessionInfo) carries the same list — the
     // permission broker reads it for acceptEdits / auto in-scope decisions.
-    const live = (sm as unknown as { sessions: Map<string, { additionalDirectories?: string[] }> })
+    const live = (sm as unknown as { sessions: Map<string, { meta: { additionalDirectories?: string[] } }> })
       .sessions.get(info.id)!
-    expect(live.additionalDirectories, 'live session').toEqual([resolve('/opt/shared')])
+    expect(live.meta.additionalDirectories, 'live session').toEqual([resolve('/opt/shared')])
   })
 
   it('the create-time additional directories survive a /clear respawn', async () => {
@@ -8336,8 +8337,8 @@ describe('SessionManager', () => {
       expect(side.parentId).toBe(parent.id)
       // The boundary was captured from the parent's newest message.
       expect(readPage).toHaveBeenCalledWith(expect.anything(), parent.id, { limit: 1 })
-      const liveSide = (sm as unknown as { sessions: Map<string, { forkBoundaryUuid?: string }> }).sessions.get(side.id)
-      expect(liveSide?.forkBoundaryUuid).toBe('a-parent')
+      const liveSide = (sm as unknown as { sessions: Map<string, { meta: { forkBoundaryUuid?: string } }> }).sessions.get(side.id)
+      expect(liveSide?.meta.forkBoundaryUuid).toBe('a-parent')
 
       // getHistoryPage must forward afterUuid so the inherited prefix stays
       // out of the Side Chat UI.
@@ -15106,8 +15107,8 @@ describe('setMcpServers (dynamic, on a live session)', () => {
   it('omits git-tools from live setMcpServers when the session override disables it', async () => {
     const info = await sm.create({ cwd: TEST_CWD })
     // Simulate a per-session override turning git-tools off (setAppTools path).
-    const session = (sm as unknown as { sessions: Map<string, { appToolsGit?: boolean }> }).sessions.get(info.id)!
-    session.appToolsGit = false
+    const session = (sm as unknown as { sessions: Map<string, { meta: { appToolsGit?: boolean } }> }).sessions.get(info.id)!
+    session.meta.appToolsGit = false
     await sm.setMcpServers(info.id, { x: { type: 'stdio', command: 'node' } })
     expect(mockHandles[0].setMcpServers).toHaveBeenCalledWith({ x: { type: 'stdio', command: 'node' } })
   })
@@ -15135,8 +15136,8 @@ describe('setMcpServers (dynamic, on a live session)', () => {
 
   it('firstPartyEnabled honors an unmigrated apptools session override', async () => {
     const info = await sm.create({ cwd: TEST_CWD })
-    const session = (sm as unknown as { sessions: Map<string, { firstPartyTools?: Record<string, boolean | null> }> }).sessions.get(info.id)!
-    session.firstPartyTools = { apptools: false }
+    const session = (sm as unknown as { sessions: Map<string, { meta: { firstPartyTools?: Record<string, boolean | null> } }> }).sessions.get(info.id)!
+    session.meta.firstPartyTools = { apptools: false }
     const mcp = (sm as unknown as { mcp: { firstPartyEnabled(s: unknown, name: string): boolean } }).mcp
     expect(mcp.firstPartyEnabled(session, 'git-tools')).toBe(false)
   })
@@ -15151,7 +15152,8 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     const resolve = (session: Session, name: string): boolean =>
       (sm as unknown as { mcp: { firstPartyEnabled(s: Session, n: string): boolean } }).mcp
         .firstPartyEnabled(session, name)
-    const sessionWith = (over: Partial<Session>): Session => ({ id: 'chain', ...over }) as unknown as Session
+    const sessionWith = (over: Partial<SessionMeta>): Session =>
+      ({ meta: { id: 'chain', ...over } }) as unknown as Session
 
     it('a session override wins over every lower layer', () => {
       __setConfigForTest({ firstPartyTools: { 'git-tools': { enabled: true } }, appToolsGit: true })
@@ -15185,8 +15187,8 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     const info = await sm.create({ cwd: TEST_CWD })
     mockHandles[0].setMcpServers.mockRejectedValueOnce(new Error('sdk down'))
     await expect(sm.setFirstPartyTool(info.id, 'git-tools', false)).rejects.toThrow('sdk down')
-    const session = (sm as unknown as { sessions: Map<string, { firstPartyTools?: Record<string, boolean | null> }> }).sessions.get(info.id)!
-    expect(session.firstPartyTools?.['git-tools']).toBeUndefined()
+    const session = (sm as unknown as { sessions: Map<string, { meta: { firstPartyTools?: Record<string, boolean | null> } }> }).sessions.get(info.id)!
+    expect(session.meta.firstPartyTools?.['git-tools']).toBeUndefined()
   })
 
   it('setFirstPartyTool on a non-running session only persists (no SDK call)', async () => {
@@ -15298,14 +15300,14 @@ describe('setMcpServers (dynamic, on a live session)', () => {
   it('restores a legacy appToolsGit-only override after a failed toggle', async () => {
     const info = await sm.create({ cwd: TEST_CWD })
     const session = (sm as unknown as {
-      sessions: Map<string, { appToolsGit?: boolean; firstPartyTools?: Record<string, boolean | null> }>
+      sessions: Map<string, { meta: { appToolsGit?: boolean; firstPartyTools?: Record<string, boolean | null> } }>
     }).sessions.get(info.id)!
-    session.firstPartyTools = undefined
-    session.appToolsGit = false
+    session.meta.firstPartyTools = undefined
+    session.meta.appToolsGit = false
     mockHandles[0].setMcpServers.mockRejectedValueOnce(new Error('SDK update failed'))
 
     await expect(sm.setFirstPartyTool(info.id, 'git-tools', true)).rejects.toThrow('SDK update failed')
-    expect(session.appToolsGit).toBe(false)
+    expect(session.meta.appToolsGit).toBe(false)
   })
 
   it('does not overwrite newer first-party status when an old handle fails', async () => {
@@ -16710,14 +16712,14 @@ describe('cliDebug resolution', () => {
   it('resolves the effective cliDebug as session override ?? global default', () => {
     // defaultConfig.cliDebug = false (the DEFAULTS default)
     const smLocal = new SessionManager({ defaultProvider: 'test', store: new SessionStore({ stateDir: makeTmpDir() }) })
-    const sess = { cliDebug: undefined } as Session
+    const sess = { meta: { cliDebug: undefined } } as unknown as Session
     // No override → false (global default)
     expect((smLocal as unknown as { resolveCliDebug(s: Session): boolean }).resolveCliDebug(sess)).toBe(false)
     // Explicit session override → true
-    sess.cliDebug = true
+    sess.meta.cliDebug = true
     expect((smLocal as unknown as { resolveCliDebug(s: Session): boolean }).resolveCliDebug(sess)).toBe(true)
     // Explicit false override
-    sess.cliDebug = false
+    sess.meta.cliDebug = false
     expect((smLocal as unknown as { resolveCliDebug(s: Session): boolean }).resolveCliDebug(sess)).toBe(false)
   })
 })
@@ -16734,7 +16736,7 @@ describe('cliDebug persistence', () => {
     // PUT route (Task 5) will do, then trigger a persist.
     const session = (smLocal as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)
     expect(session).toBeDefined()
-    session!.cliDebug = true
+    session!.meta.cliDebug = true
     ;(smLocal as unknown as { writeStore(s: Session): void }).writeStore(session!)
     expect(store.get(info.id)?.cliDebug).toBe(true)
   })
@@ -17021,10 +17023,10 @@ describe('clear() worktree inheritance (legacy path-less meta)', () => {
     const xWt = store.get(info.id)!.worktree!
     const legacyWt = { mainRepoPath: xWt.mainRepoPath, branch: xWt.branch, baseSha: xWt.baseSha }
     const internals = sm as unknown as {
-      sessions: Map<string, { worktree?: typeof legacyWt }>
+      sessions: Map<string, { meta: { worktree?: typeof legacyWt } }>
       sweepOrphansTick: () => void
     }
-    internals.sessions.get(info.id)!.worktree = legacyWt
+    internals.sessions.get(info.id)!.meta.worktree = legacyWt
     store.upsert({ ...store.get(info.id)!, worktree: legacyWt })
     const back = new Date(Date.now() - 11 * 60_000)
     await nodeFs.utimes(wtPath, back, back)

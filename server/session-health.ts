@@ -96,14 +96,14 @@ export class SessionHealthMonitor {
    *     respond before kicking again. After that escalate to unload. */
   private checkStuck(id: string, s: Session, now: number): void {
     if (this.deps.workingStuckMs <= 0) return
-    if (!s.running || s.terminated) return
+    if (!s.running || s.meta.terminated) return
     const pendingPermissions = this.deps.pendingPermissionCount(s)
     // Only check sessions that are actively working (mid-turn).
     // Idle sessions (pendingTurns=0, no pending permissions) are not stuck —
     // they are waiting for user input and should persist indefinitely.
     if (s.pendingTurns === 0 && pendingPermissions === 0) return
 
-    const idleSince = now - s.lastActivityAt
+    const idleSince = now - s.meta.lastActivityAt
     if (idleSince <= this.deps.workingStuckMs) return
 
     // Init never landed: no point sending interrupt control frames into a

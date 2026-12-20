@@ -33,6 +33,7 @@ toolServerRegistry.register({
   createContext: () => ({}) as unknown as PluginToolContext,
 })
 import { createSessionChannels, createSessionDispatchState, type Session, type PendingPermission } from './session-types.js'
+import { SESSION_META_KEYS, type SessionMeta } from './session-meta.js'
 import { __setConfigForTest } from './config.js'
 
 // The auto-mode classifier is stubbed so a test can assert which model the
@@ -45,7 +46,9 @@ vi.mock('./auto-classifier.js', async (importOriginal) => ({
 
 // 鈹€鈹€鈹€ Helpers 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
 
-function makeFakeSession(overrides: Partial<Session> = {}): Session {
+type FakeSessionOverrides = Partial<Omit<Session, 'meta'>> & Partial<SessionMeta> & { meta?: Partial<SessionMeta> }
+
+function makeFakeSession(overrides: FakeSessionOverrides = {}): Session {
   const ac = new AbortController()
   const messages = {
     [Symbol.asyncIterator]() {
@@ -55,11 +58,26 @@ function makeFakeSession(overrides: Partial<Session> = {}): Session {
       }
     },
   }
-  return {
+  const { meta: metaOverrides, ...rest } = overrides
+  const meta: SessionMeta = {
     id: 'test-session',
     provider: 'test',
     createdAt: Date.now(),
     lastActivityAt: Date.now(),
+    messageCount: 0,
+    terminated: false,
+  }
+  const runtime: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(rest)) {
+    if ((SESSION_META_KEYS as readonly string[]).includes(key)) {
+      ;(meta as unknown as Record<string, unknown>)[key] = value
+    } else {
+      runtime[key] = value
+    }
+  }
+  if (metaOverrides) Object.assign(meta, metaOverrides)
+  return {
+    meta,
     spawnProfile: { id: 'default', name: 'default', authToken: '', baseUrl: '', modelList: [], recapModel: '' },
     handle: {
       provider: 'test',
@@ -96,11 +114,10 @@ function makeFakeSession(overrides: Partial<Session> = {}): Session {
     hookRuns: [],
     pumpTask: Promise.resolve(),
     running: true,
-    terminated: false,
     pendingTurns: 0,
     autoCompacting: false,
-    ...overrides,
-  }
+    ...runtime,
+  } as unknown as Session
 }
 
 type ToolPermissionPending = Extract<PendingPermission, { kind: 'permission' }>
@@ -202,11 +219,11 @@ describe('PermissionBroker', () => {
       const locked = await canUseTool('Write', input, { ...options, permissionMode: 'dontAsk' })
       expect(locked.behavior).toBe('deny')
 
-      session.permissionMode = 'dontAsk'
+      session.meta.permissionMode = 'dontAsk'
       const bypassed = await canUseTool('Write', input, { ...options, permissionMode: 'bypassPermissions' })
       expect(bypassed.behavior).toBe('allow')
 
-      session.permissionMode = 'default'
+      session.meta.permissionMode = 'default'
       const accepted = await canUseTool('Write', input, { ...options, permissionMode: 'acceptEdits' })
       expect(accepted.behavior).toBe('allow')
       expect(broker.pendingOf(session).size).toBe(0)
@@ -1710,8 +1727,8 @@ describe('memory-root exemption', () => {
     return { base, own, claude, outside }
   }
 
-  function nativeSession(roots: { own: string; external: string[] }, mode: string, cwd: string, memory?: Session['memory']): Session {
-    const session = makeFakeSession({ provider: 'native', permissionMode: mode as Session['permissionMode'], cwd, memoryRoots: roots, memory })
+  function nativeSession(roots: { own: string; external: string[] }, mode: string, cwd: string, memory?: Session['meta']['memory']): Session {
+    const session = makeFakeSession({ provider: 'native', permissionMode: mode as Session['meta']['permissionMode'], cwd, memoryRoots: roots, memory })
     // The exemption requires the core's realpath-validated roots to have settled
     // (handle.getAutoMemoryRoots). The fake handle reports the same roots the
     // lexical fixture uses — a real native session's seed validates these.

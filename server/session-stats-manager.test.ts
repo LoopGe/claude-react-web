@@ -28,7 +28,7 @@ afterEach(async () => {
   for (const { sm, session } of managers.splice(0)) {
     // Drop the injected fake session before shutdown so teardown does not try
     // to destroy its minimal handle (which only carries getSessionStats).
-    ;(sm as unknown as { sessions: Map<string, Session> }).sessions.delete(session.id)
+    ;(sm as unknown as { sessions: Map<string, Session> }).sessions.delete(session.meta.id)
     await sm.shutdown()
   }
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -47,9 +47,14 @@ async function setup(handle: { getSessionStats?: () => Promise<unknown> } | null
   const sm = new SessionManager({ store, providers: registry })
   const push = vi.fn()
   const session = {
-    id: 's-live',
-    provider: 'test',
-    terminated: opts.terminated ?? false,
+    meta: {
+      id: 's-live',
+      provider: 'test',
+      createdAt: 0,
+      lastActivityAt: 0,
+      messageCount: 0,
+      terminated: opts.terminated ?? false,
+    },
     handle: handle ?? {},
     channels: { ...createSessionChannels(), sessionStatsSubscribers: new Set([{ push }]) },
     sessionStatsRefreshSeq: 0,
