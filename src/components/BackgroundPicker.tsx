@@ -30,6 +30,7 @@ import {
   type BackgroundMedia,
   type BackgroundSetting,
 } from '../theme'
+import { FileInput } from './ui/FormControls'
 
 type PickerMode = 'none' | BackgroundMedia
 
@@ -334,8 +335,7 @@ export function BackgroundPicker({ setting, onChange }: Props) {
           <div className="appearance-bg-upload-row">
             <label className="btn">
               {t(ui.uploadKey)}
-              <input
-                type="file"
+              <FileInput
                 accept={ui.accept}
                 className="u-hidden"
                 onChange={(e) => {

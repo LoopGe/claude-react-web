@@ -41,7 +41,7 @@ import {
   IconTrash,
   IconX,
 } from './icons/ToolIcons'
-import { Input } from './ui/FormControls'
+import { FileInput } from './ui/FormControls'
 
 /** Tail of the cwd for display: last two segments. */
 function cwdTail(cwd: string): string {
@@ -288,9 +288,8 @@ export function UploadsManagerDialog({ open = true, onClose, resourceSessionId =
         {/* Hidden file input driven by the paperclip button above. Kept at
             the end of the header; useFocusTrap also skips hidden inputs
             when computing its Tab-wrap boundaries. */}
-        <Input
+        <FileInput
           ref={fileInputRef}
-          type="file"
           multiple
           hidden
           onChange={onFileInputChange}

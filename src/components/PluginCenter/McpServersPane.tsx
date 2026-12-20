@@ -13,6 +13,7 @@ import { EmptyState } from '../EmptyState'
 import { HoverHint } from '../HoverHint'
 import { McpToolsList } from '../McpToolsList'
 import { IconCheck, IconTerminal, IconX } from '../icons/ToolIcons'
+import { FileInput } from '../ui/FormControls'
 
 // McpInstaller is a heavy modal-within-modal; import/export are on-demand
 // dialogs. Lazy-load all three so selecting the pane does not carry their
@@ -163,9 +164,8 @@ export function McpServersPane() {
         </Suspense>
       )}
 
-      <input
+      <FileInput
         ref={importInputRef}
-        type="file"
         accept=".json,application/json"
         className="u-hidden"
         onChange={(e) => {

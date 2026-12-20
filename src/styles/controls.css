@@ -274,7 +274,7 @@
   border-style: solid;
 }
 
-/* Custom-colour swatch: a <label> wrapping a hidden native colour input.
+/* Custom-colour swatch: a <label> wrapping a transparent ColorInput.
    When no preset is active it shows a dashed ring + "+"; once a custom
    colour is picked it fills with that colour like a preset swatch. */
 .accent-swatch-custom {
@@ -289,7 +289,7 @@
 .accent-swatch-custom.active {
   border-style: solid;
 }
-.accent-swatch-custom input[type='color'] {
+.ui-color-input {
   position: absolute;
   inset: 0;
   width: 100%;

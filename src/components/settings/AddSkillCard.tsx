@@ -32,7 +32,7 @@ import type {
   SkillImportResponse,
   SkillRecord,
 } from '../../../shared/skills'
-import { Checkbox, Input } from '../ui/FormControls'
+import { Checkbox, FileInput, Input } from '../ui/FormControls'
 
 interface DragFileEntry extends FileSystemEntry {
   file(callback: (file: File) => void, errorCallback?: (error: DOMException) => void): void
@@ -807,10 +807,9 @@ export function AddSkillCard({
               onChange={(event) => setImportName(event.target.value)}
             />
             <span className="settings-note">{t('skillAdd.dirUploadNote')}</span>
-            <input
+            <FileInput
               ref={fileInputRef}
               className="settings-skill-file-input"
-              type="file"
               multiple
               onChange={(event) => void importBrowserFiles(Array.from(event.currentTarget.files ?? []))}
               {...directoryInputProps}

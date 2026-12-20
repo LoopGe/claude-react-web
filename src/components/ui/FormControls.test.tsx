@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
-import { Button, Checkbox, Disclosure, Input, Link, Radio, Select, Textarea } from './FormControls'
+import { Button, Checkbox, ColorInput, Disclosure, FileInput, Input, Link, Radio, Select, Textarea } from './FormControls'
 
 describe('FormControls', () => {
   it('Input, Textarea and Select always carry their shared class and keep caller classes', () => {
@@ -25,6 +25,21 @@ describe('FormControls', () => {
     )
     expect((screen.getByLabelText('agree') as HTMLInputElement).type).toBe('checkbox')
     expect((screen.getByLabelText('pick') as HTMLInputElement).type).toBe('radio')
+  })
+
+  it('FileInput and ColorInput own the hidden native picker types', () => {
+    render(
+      <>
+        <FileInput aria-label="upload" className="u-hidden" />
+        <ColorInput aria-label="colour" className="extra" />
+      </>,
+    )
+    const file = screen.getByLabelText('upload') as HTMLInputElement
+    expect(file.type).toBe('file')
+    expect(file.className).toBe('u-hidden')
+    const color = screen.getByLabelText('colour') as HTMLInputElement
+    expect(color.type).toBe('color')
+    expect(color.className).toBe('ui-color-input extra')
   })
 
   it('Button defaults to type=button and maps variants onto the shared button classes', () => {

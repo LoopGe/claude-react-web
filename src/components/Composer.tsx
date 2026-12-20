@@ -53,6 +53,7 @@ import { PANEL_SELECTOR } from '../theme'
 import { SchedulePicker } from './SchedulePicker'
 import { HoverHint } from './HoverHint'
 import { PluginContributionSlot } from '../app-plugins/PluginContributionSlot'
+import { FileInput } from './ui/FormControls'
 
 // Mouse-wheel history navigation tuning. A single wheel notch fires several
 // wheel events totalling ~100px of deltaY; accumulate across events and gate
@@ -1811,9 +1812,8 @@ export const Composer = memo(function Composer({
           the floating card (KiroCrew's composer shelf), not another toolbar
           row inside it. */}
       {composerShelf && <div className="composer-shelf">{composerShelf}</div>}
-      <input
+      <FileInput
         ref={fileInputRef}
-        type="file"
         multiple
         aria-hidden
         tabIndex={-1}

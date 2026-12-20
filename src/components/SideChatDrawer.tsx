@@ -55,6 +55,7 @@ import { motionSuppressed } from '../utils/reduced-motion'
 import { computeWaiting } from '../session-store/normalize'
 import { hasTranscriptBackground } from '../session-store/sidechain-index'
 import type { TranscriptDetailMode } from '../../shared/transcript-detail'
+import { FileInput } from './ui/FormControls'
 
 interface SendMessageResponse {
   ok: boolean
@@ -528,9 +529,8 @@ export const SideChatDrawer = memo(function SideChatDrawer({
             </button>
           </div>
         </div>
-        <input
+        <FileInput
           ref={fileInputRef}
-          type="file"
           accept={SUPPORTED_IMAGE_MEDIA_TYPES.join(',')}
           multiple
           aria-hidden

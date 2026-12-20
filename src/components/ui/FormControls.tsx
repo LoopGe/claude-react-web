@@ -27,6 +27,16 @@ export function Radio({ className, ...rest }: Omit<ComponentProps<'input'>, 'typ
   return <input type="radio" className={className} {...rest} />
 }
 
+/** Native file picker. Usually hidden behind the caller's label/button. */
+export function FileInput({ className, ...rest }: Omit<ComponentProps<'input'>, 'type'>) {
+  return <input type="file" className={className} {...rest} />
+}
+
+/** Native colour picker laid transparently over the caller's swatch. */
+export function ColorInput({ className, ...rest }: Omit<ComponentProps<'input'>, 'type'>) {
+  return <input type="color" className={cx('ui-color-input', className)} {...rest} />
+}
+
 export type ButtonVariant = 'default' | 'primary' | 'danger' | 'danger-solid' | 'icon' | 'plain'
 
 const BUTTON_VARIANT_CLASS: Record<ButtonVariant, string> = {
