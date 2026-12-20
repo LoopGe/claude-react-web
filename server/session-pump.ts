@@ -16,6 +16,7 @@ import { getParentToolUseId, isTranscriptMessage, pushBounded, stampReceivedAt, 
 import { mutatingToolUseId, scheduleGitBroadcast } from './git-broadcast.js'
 import { metrics } from './metrics.js'
 import { parseAckAgentId } from './subagent-watcher.js'
+import { patchSessionMeta, touchSessionMeta } from './session-meta.js'
 
 /** Anchored signature of an async/background subagent launch ack (the
  *  tool_result content the CLI returns immediately for a run_in_background
@@ -1297,7 +1298,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         if (hookEvent) {
           const existing = session.hookRuns.find((run) => run.id === hookEvent.run.id)
           if (existing) hookEvent.run.startedAt = existing.startedAt
-          session.meta.lastActivityAt = Date.now()
+          touchSessionMeta(session.meta)
           session.autoInterruptedAt = undefined
           deps.recordHookRun?.(session.meta.id, hookEvent)
           continue
@@ -1360,7 +1361,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
             }
           }
         }
-        session.meta.lastActivityAt = Date.now()
+        touchSessionMeta(session.meta)
         // Cold-start instrumentation: log once when the init handshake lands
         // (the first `system/init` frame), quantifying CLI spawn + module load
         // + MCP connect + handshake — the portion startup()/WarmQuery would
@@ -2026,7 +2027,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
             session.compacting = undefined
             deps.broadcastInfo?.(session)
           }
-          session.meta.lastTurnAt = Date.now()
+          patchSessionMeta(session.meta, { lastTurnAt: Date.now() })
           try { deps.persist(session) } catch (err) {
             log.warn(`[session ${session.meta.id}] persist failed after result: ${err}`)
           }
@@ -2037,7 +2038,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
     }
     log.info(`[session ${session.meta.id}] pump ended normally d${msgCount} messages processed`)
   } catch (err) {
-    session.meta.error = err instanceof Error ? err.message : String(err)
+    patchSessionMeta(session.meta, { error: err instanceof Error ? err.message : String(err) })
     // Log with full context — the message alone often omits the stack
     // frame that points at the real culprit (e.g. missing API key,
     // model name typo, the provider failed to start).

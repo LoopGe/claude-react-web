@@ -477,6 +477,33 @@ export type SessionMetaSnapshot = Pick<
  *  SessionMeta (legacy rows may omit provider; parseSessionMeta fills it). */
 export type SessionMetaLive = SessionMeta & { provider: string }
 
+/** Mutable persisted fields accepted by the meta write gateway. Identity
+ *  (id/provider/createdAt) is fixed at spawn and messageCount is checkpointed
+ *  from the live rings, so neither belongs to a patch. */
+export type SessionMetaPatch = Partial<
+  Omit<SessionMeta, 'id' | 'provider' | 'createdAt' | 'messageCount'>
+>
+
+/** Apply a field patch to the live meta object. This and updateMeta are the
+ *  only mutation points for Session.meta: callers own persist/broadcast
+ *  timing (pump/manager collaborators) by passing through here first. */
+export function patchSessionMeta(meta: SessionMetaLive, patch: SessionMetaPatch): void {
+  Object.assign(meta, patch)
+}
+
+/** Stamp live activity on the meta object without persisting (callers keep
+ *  their existing persist timing; pin changes deliberately skip this). */
+export function touchSessionMeta(meta: SessionMetaLive, now: number = Date.now()): void {
+  meta.lastActivityAt = now
+}
+
+/** Checkpoint the ring-derived messageCount onto meta and return the fresh
+ *  persisted copy handed to SessionStore (never aliases the live meta). */
+export function checkpointSessionMeta(meta: SessionMetaLive, messageCount: number): SessionMeta {
+  meta.messageCount = messageCount
+  return toSessionMeta(meta, messageCount)
+}
+
 /** The spawn-time metadata overrides carried by the create / resume / fork /
  *  clear funnel and keyed onto the persisted meta. */
 export interface SessionSpawnPrefs {

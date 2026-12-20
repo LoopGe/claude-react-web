@@ -27,6 +27,7 @@ import type { SkillRecord } from '../shared/skills.js'
 import type { ControlWrapOpts } from './errors.js'
 import type { Session, SessionInfo } from './session-types.js'
 import type { ProviderCapabilities, ProviderSessionHandle } from './providers/types.js'
+import { touchSessionMeta } from './session-meta.js'
 import { createLogger } from './log.js'
 
 const log = createLogger('skill-manager')
@@ -127,7 +128,7 @@ export class SessionSkillManager {
       !override || override.kind === 'inherit' ? undefined : override
     s.skillOverride = next
     await this.applyDynamicSkillOverrides(s)
-    s.meta.lastActivityAt = Date.now()
+    touchSessionMeta(s.meta)
     this.deps.persist(s)
     return this.deps.info(s)
   }
@@ -146,7 +147,7 @@ export class SessionSkillManager {
   async setToolProfile(id: string, profile: SessionToolProfile | undefined): Promise<SessionInfo> {
     const s = this.deps.requireLive(id)
     s.toolProfile = profile
-    s.meta.lastActivityAt = Date.now()
+    touchSessionMeta(s.meta)
     log.info(`[session ${id}] tool profile set:`, profile)
     return this.deps.info(s)
   }

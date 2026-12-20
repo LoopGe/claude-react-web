@@ -2,13 +2,16 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   SESSION_META_KEYS,
+  checkpointSessionMeta,
   coerceMemory,
   coerceTaskBudget,
   normalizeLegacyPlanPermissionMode,
   parseSessionMeta,
+  patchSessionMeta,
   sessionMetaForSpawn,
   sessionMetaFromOptions,
   toSessionMeta,
+  touchSessionMeta,
   type AllMetaKeysListed,
   type SessionMeta,
   type SessionMetaLive,
@@ -359,5 +362,24 @@ describe('session-meta contract', () => {
     })
     expect(meta.terminatedReason).toBeUndefined()
     expect(meta.error).toBeUndefined()
+  })
+
+  it('meta write helpers patch/touch/checkpoint without aliasing the store copy', () => {
+    const live = fullMeta() as SessionMetaLive
+    patchSessionMeta(live, { title: 'renamed', pinned: true, agent: undefined })
+    expect(live.title).toBe('renamed')
+    expect(live.pinned).toBe(true)
+    expect(live.agent).toBeUndefined()
+    expect(live.id).toBe('sess-full')
+
+    touchSessionMeta(live, 9999)
+    expect(live.lastActivityAt).toBe(9999)
+
+    const checkpoint = checkpointSessionMeta(live, 42)
+    expect(live.messageCount).toBe(42)
+    expect(checkpoint.messageCount).toBe(42)
+    expect(checkpoint).not.toBe(live)
+    live.title = 'mutated-after-checkpoint'
+    expect(checkpoint.title).toBe('renamed')
   })
 })

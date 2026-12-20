@@ -29,6 +29,7 @@ import { LEGACY_GIT_TOOLS_SERVER_NAME, migrateLegacyGitToolsKey } from '../share
 import { toolServerRegistry } from './tool-servers/registry.js'
 import { resolveHostText } from '../shared/app-plugins/localized-text.js'
 import { config as defaultConfig } from './config.js'
+import { patchSessionMeta, touchSessionMeta } from './session-meta.js'
 import type { McpConfigStore } from './mcp-config.js'
 import type { GlobalSessionEvent, Session, SessionInfo, FirstPartyToolServerStatus } from './session-types.js'
 import type { ProviderCapabilities, ProviderSessionHandle } from './providers/types.js'
@@ -181,7 +182,7 @@ export class SessionMcpManager {
     // client's "available" computation stays in sync and an immediate
     // first-party toggle can re-run injection. Both keep the user-configured
     // set (pre-injection) — first-party servers are surfaced separately.
-    if (opts?.stampNames !== false) s.meta.mcpServerNames = Object.keys(servers)
+    if (opts?.stampNames !== false) patchSessionMeta(s.meta, { mcpServerNames: Object.keys(servers) })
     s.dynamicMcpServers = servers
     this.deps.writeStore(s)
     this.deps.broadcastGlobal({ kind: 'update', session: this.deps.info(s) })
@@ -391,10 +392,12 @@ export class SessionMcpManager {
     const next: Record<string, boolean | null> = { ...migrated }
     if (enabled === null) delete next[server]
     else next[server] = enabled
-    s.meta.firstPartyTools = Object.keys(next).length > 0 ? next : undefined
-    // Keep the legacy appToolsGit surface coherent for the git-tools entry.
-    if (server === APP_TOOLS_SERVER_NAME) s.meta.appToolsGit = enabled ?? undefined
-    s.meta.lastActivityAt = Date.now()
+    patchSessionMeta(s.meta, {
+      firstPartyTools: Object.keys(next).length > 0 ? next : undefined,
+      // Keep the legacy appToolsGit surface coherent for the git-tools entry.
+      ...(server === APP_TOOLS_SERVER_NAME ? { appToolsGit: enabled ?? undefined } : {}),
+    })
+    touchSessionMeta(s.meta)
 
     if (s.running) {
       try {
@@ -403,8 +406,10 @@ export class SessionMcpManager {
         // Revert only while the failed request still owns the live handle;
         // a respawn may already have applied the new override successfully.
         if (s.handle === handle) {
-          s.meta.firstPartyTools = original
-          if (server === APP_TOOLS_SERVER_NAME) s.meta.appToolsGit = originalAppToolsGit
+          patchSessionMeta(s.meta, {
+            firstPartyTools: original,
+            ...(server === APP_TOOLS_SERVER_NAME ? { appToolsGit: originalAppToolsGit } : {}),
+          })
           this.deps.broadcastGlobal({ kind: 'update', session: this.deps.info(s) })
         }
         throw err
