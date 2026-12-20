@@ -250,6 +250,11 @@ export const en = {
   'appMp.bundled': 'Bundled',
   'appMp.pluginsBadge': '{count} plugins',
   'appMp.remove': 'Remove',
+  'appMp.removeTitle': 'Remove marketplace?',
+  'appMp.removeMessage':
+    'Plugins installed from this marketplace will be uninstalled. Their configuration and data are kept.',
+  'appMp.removeBundledNote': 'The bundled marketplace won’t be restored automatically on restart.',
+  'appMp.removeConfirm': 'Remove marketplace',
   'appMp.bundledWithApp': 'Bundled with app',
   'appMp.readPluginsFailed': 'Couldn’t read this marketplace’s plugins: {message}',
   'appMp.installFailed': 'Install failed: {message}',

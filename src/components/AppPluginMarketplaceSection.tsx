@@ -31,6 +31,7 @@ import type {
 import { StatusBadge } from './StatusBadge'
 import { useT } from '../i18n/useT'
 import { MarketplaceUpdateButton } from './MarketplaceUpdateButton'
+import { ConfirmDialog } from './ConfirmDialog'
 import { CHECK_UPDATES_TIMEOUT_MS, MARKETPLACE_PULL_TIMEOUT_MS } from '../marketplace-update'
 import { subscribeSettingsChanged } from '../utils/settings-sync'
 
@@ -42,6 +43,7 @@ export function AppPluginMarketplaceSection() {
   const [addSubdir, setAddSubdir] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [pendingRemove, setPendingRemove] = useState<AppPluginMarketplaceInfo | null>(null)
   const [expanded, setExpanded] = useState<string | null>(null)
   // Bumped per marketplace after a successful pull so that row's expanded
   // plugin list refetches (the freshly-pulled catalog may have changed).
@@ -524,13 +526,38 @@ export function AppPluginMarketplaceSection() {
             updateStatus={updateById[mp.id]}
             updating={updatingIds.has(mp.id)}
             onUpdate={() => void handleRowUpdate(mp.id)}
-            onRemove={() => removeMp(mp.id)}
+            onRemove={() => setPendingRemove(mp)}
             reloadToken={reloadTokens[mp.id] ?? 0}
             busy={busy || bulkBusy}
           />
         ))}
       </ul>
       </div>
+
+      {pendingRemove && (
+        <ConfirmDialog
+          title={t('appMp.removeTitle')}
+          message={(
+            <>
+              <p>
+                <strong>{pendingRemove.displayName}</strong>
+              </p>
+              <p>{t('appMp.removeMessage')}</p>
+              {pendingRemove.sourceType === 'local' && (
+                <p>{t('appMp.removeBundledNote')}</p>
+              )}
+            </>
+          )}
+          confirmLabel={t('appMp.removeConfirm')}
+          destructive
+          onConfirm={() => {
+            const id = pendingRemove.id
+            setPendingRemove(null)
+            return removeMp(id)
+          }}
+          onCancel={() => setPendingRemove(null)}
+        />
+      )}
     </section>
   )
 }

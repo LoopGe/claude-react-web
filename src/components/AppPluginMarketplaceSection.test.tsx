@@ -266,6 +266,78 @@ describe('AppPluginMarketplaceSection row Update control', () => {
   })
 })
 
+describe('AppPluginMarketplaceSection remove confirmation', () => {
+  const openRemove = (container: HTMLElement, name: string) => {
+    fireEvent.click(
+      Array.from(rowOf(container, name)!.querySelectorAll('button'))
+        .find((b) => b.getAttribute('aria-label') === `More actions for ${name}`)!,
+    )
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }))
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    let removed = false
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+      if (url === '/app-plugins/marketplaces') {
+        return Promise.resolve({
+          marketplaces: removed ? [mkMp('mp2', 'local')] : [mkMp('mp1', 'https'), mkMp('mp2', 'local')],
+        })
+      }
+      return Promise.resolve({ plugins: [] })
+    })
+    ;(api.post as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+      if (url === '/app-plugins/marketplaces/check-updates') {
+        return Promise.resolve({ ok: true, updates: [] })
+      }
+      return Promise.resolve({})
+    })
+    ;(apiRequest as ReturnType<typeof vi.fn>).mockImplementation(async () => { removed = true })
+  })
+
+  it('asks before removing and sends the DELETE only after confirming', async () => {
+    const { container } = render(<AppPluginMarketplaceSection />)
+    await waitFor(() => expect(rowOf(container, 'MP mp1')).toBeDefined())
+
+    openRemove(container, 'MP mp1')
+    expect(screen.getByRole('dialog', { name: 'Remove marketplace?' })).toBeTruthy()
+    expect(screen.getByText(/Plugins installed from this marketplace will be uninstalled/)).toBeTruthy()
+    expect(apiRequest).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove marketplace' }))
+    await waitFor(() =>
+      expect(apiRequest).toHaveBeenCalledWith('/app-plugins/marketplaces/mp1', {
+        method: 'DELETE',
+        body: JSON.stringify({ confirm: true }),
+      }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(rowOf(container, 'MP mp1')).toBeUndefined())
+    expect(rowOf(container, 'MP mp2')).toBeDefined()
+  })
+
+  it('cancels without sending a DELETE', async () => {
+    const { container } = render(<AppPluginMarketplaceSection />)
+    await waitFor(() => expect(rowOf(container, 'MP mp1')).toBeDefined())
+
+    openRemove(container, 'MP mp1')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(apiRequest).not.toHaveBeenCalled()
+    expect(rowOf(container, 'MP mp1')).toBeDefined()
+  })
+
+  it('warns that a bundled marketplace will not be restored', async () => {
+    const { container } = render(<AppPluginMarketplaceSection />)
+    await waitFor(() => expect(rowOf(container, 'MP mp2')).toBeDefined())
+
+    openRemove(container, 'MP mp2')
+    expect(
+      screen.getByText('The bundled marketplace won’t be restored automatically on restart.'),
+    ).toBeTruthy()
+  })
+})
+
 // These mirror MarketplaceTab's equivalents: the two panels implement the same
 // pull/check race bookkeeping, so the same guards must hold in both.
 describe('AppPluginMarketplaceSection check/pull races', () => {
@@ -370,6 +442,7 @@ describe('AppPluginMarketplaceSection check/pull races', () => {
         .find((b) => b.getAttribute('aria-label') === 'More actions for MP mp1')!,
     )
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove marketplace' }))
     await waitFor(() => expect(container.textContent).toContain('No marketplaces added.'))
 
     // The late response still names mp1 — it must not badge anything.
