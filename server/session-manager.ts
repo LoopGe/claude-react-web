@@ -35,7 +35,8 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { isAbsolute, join, resolve, sep } from 'node:path'
-import { SessionStore, coerceMemory, coerceTaskBudget, type SessionMeta } from './persistence.js'
+import { SessionStore } from './persistence.js'
+import { coerceMemory, sessionMetaFromOptions, toSessionMeta, type SessionMeta, type SessionMetaSnapshot } from './session-meta.js'
 import type { StoreIndexSync } from './json-file-store.js'
 import { PromptUuidStore, rewriteSeedPromptUuids, retainPromptUuidEntries, type PromptUuidEntry } from './prompt-uuid-store.js'
 import { ClientOperationStore } from './client-operation-store.js'
@@ -134,7 +135,7 @@ import { filterClientEnv } from './session-env.js'
 import { resolveModelCapabilities, sameCapabilities } from '../shared/model-capability.js'
 import { profileProtocol, type ProviderProfile } from '../shared/profile.js'
 import type { ModelInfo } from '../shared/model-info.js'
-import { coerceThinkingSetting, sameActiveWorktreeInfo, type ActiveWorktreeInfo, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
+import { sameActiveWorktreeInfo, type ActiveWorktreeInfo, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
 import { isTerminalTaskStatus, pageTaskResult, taskResultVersionForRecord, type TaskRecordUi, type TaskResultPage, type TaskResultUnavailable } from '../shared/tasks.js'
 import { sessionInterruptsQuit } from './session-quit.js'
 import { type RewindFilesResult } from '../shared/rewind.js'
@@ -1661,62 +1662,10 @@ export class SessionManager {
    *  response and produces duplicate cards. */
   private writeStore(s: Session): void {
     if (!this.store || this.deferredPublications.has(s.id)) return
-    this.store.upsert({
-      id: s.id,
-      provider: s.provider,
-      createdAt: s.createdAt,
-      lastActivityAt: s.lastActivityAt,
-      cwd: s.cwd,
-      model: s.model,
-      agent: s.agent,
-      // Preset provenance snapshot: survives restarts so the label and the
-      // create-time composition stay auditable. Never used to re-resolve.
-      preset: s.preset,
-      presetRevision: s.presetRevision,
-      // The profile pin must survive a restart: resume() re-pins from it
-      // (below), and the auxiliary-call resolution (auxTargetFor)
-      // needs it to resolve the session's own model — without it a
-      // dormant session is looked up against whichever profile happens to be
-      // active.
-      profileId: s.profileId,
-      permissionMode: s.permissionMode,
-      title: s.title,
-      betas: s.betas,
-      fastMode: s.fastMode,
-      memory: s.memory,
-      effortLevel: s.effortLevel,
-      thinking: s.thinking,
-      taskBudget: s.taskBudget,
-      autoCompactWindow: s.autoCompactWindow,
-      hooks: s.hooks,
-      additionalDirectories: s.additionalDirectories,
-      // Both rings count — parity with the old single mixed ring.
-      messageCount: s.history.length + s.subagentHistory.length,
-      terminated: s.terminated,
-      terminatedReason: s.terminatedReason,
-      error: s.error,
-      lastTurnAt: s.lastTurnAt,
-      gitStartSha: s.gitStartSha,
-      repoRoot: s.repoRoot,
-      worktree: s.worktree,
-      activeWorktree: s.activeWorktree,
-      parentId: s.parentId,
-      forkBoundaryUuid: s.forkBoundaryUuid,
-      mcpServerNames: s.mcpServerNames,
-      enabledPlugins: s.enabledPlugins,
-      showPinnedUserMessage: s.showPinnedUserMessage,
-      autoRecap: s.autoRecap,
-      transcriptDetail: s.transcriptDetail,
-      cliDebug: s.cliDebug,
-      appToolsGit: s.appToolsGit,
-      firstPartyTools: s.firstPartyTools,
-      slept: s.slept,
-      pinned: s.pinned,
-      teamRootId: s.teamRootId,
-      teamName: s.teamName,
-      teamParentId: s.teamParentId,
-      teamMode: s.teamMode,
-    })
+    // Both rings count — parity with the old single mixed ring. The
+    // field-by-field projection lives in session-meta.ts (`toSessionMeta`),
+    // which is compile-time checked to cover every `SessionMeta` key.
+    this.store.upsert(toSessionMeta(s, s.history.length + s.subagentHistory.length))
   }
 
   private broadcastGlobal(ev: GlobalSessionEvent): void {
@@ -1779,83 +1728,10 @@ export class SessionManager {
     }
   }
 
-  /** Options we store and expose on SessionInfo (subset of full SDK Options). */
-  private snapshotMeta(opts: Options, provider: string): { provider: string; cwd?: string; model?: string; agent?: string; preset?: string; presetRevision?: string; profileId?: string; permissionMode?: SdkAgentPermissionMode; title?: string; betas?: string[]; additionalDirectories?: string[]; memory?: SessionMemorySettings; effortLevel?: EffortLevel; thinking?: ThinkingSetting; taskBudget?: { total: number }; autoCompactWindow?: number; hooks?: SessionHooksConfig; mcpServerNames?: string[]; enabledPlugins?: string[]; cliDebug?: boolean; worktree?: WorktreeInfo; teamRootId?: string; teamName?: string; teamParentId?: string; teamMode?: boolean } {
-    const settingsHooks = typeof opts.settings === 'object' && opts.settings && !Array.isArray(opts.settings)
-      ? (opts.settings as { hooks?: SessionHooksConfig }).hooks
-      : undefined
-    return {
-      provider,
-      cwd: opts.cwd,
-      model: opts.model,
-      // Start-as custom agent name (Options.agent), persisted so resume/fork
-      // restart the session in the same persona.
-      agent: opts.agent,
-      // Preset provenance. Captured from the create/resume Options (the route
-      // sets them after resolution; re-spawn builders copy them back from the
-      // stored meta). Never re-resolved here — the composition values captured
-      // alongside are the session's contract.
-      preset: (opts as { preset?: string }).preset,
-      presetRevision: (opts as { presetRevision?: string }).presetRevision,
-      profileId: (opts as { profileId?: string }).profileId,
-      permissionMode: opts.permissionMode === 'plan' ? 'default' : opts.permissionMode,
-      title: opts.title,
-      // `betas` carries flags like `context-1m-...` that change the
-      // model's context window. Must survive restart / resume / fork
-      // or the user's 1M session silently downgrades to 200k.
-      betas: Array.isArray(opts.betas) ? opts.betas : undefined,
-      // Additional working directories (SDK Options.additionalDirectories).
-      // Normalized here — the one place every spawn path projects meta from —
-      // so the persisted list, the live Session the broker reads, and the SDK
-      // payload all agree on absolute paths.
-      additionalDirectories: normalizeAdditionalDirectories(
-        opts.cwd,
-        (opts as { additionalDirectories?: unknown }).additionalDirectories,
-      ),
-      // Memory passed at create time (app-level `memory` body field) is the
-      // session's initial memory intent; coerced through the same gate as
-      // persisted metadata.
-      memory: coerceMemory((opts as { memory?: unknown }).memory),
-      // Effort passed at create time (Options.effort) becomes the session's
-      // initial effortLevel so a create-time choice persists like the others.
-      effortLevel: opts.effort,
-      // Same for thinking: a create-time Options.thinking becomes the
-      // session's initial thinking intent.
-      thinking: coerceThinkingSetting(opts.thinking),
-      // Same for taskBudget: a create-time Options.taskBudget becomes the
-      // session's initial budget intent (pure spawn-time key — re-applied on
-      // re-spawn only).
-      taskBudget: coerceTaskBudget(opts.taskBudget),
-      // Auto-compact window — a spawn INTENT (folded into
-      // Options.settings.autoCompactWindow on every spawn; the applyFlagSettings
-      // channel is inert for this key). Read from the `settings` map — the one
-      // place every spawn path carries it (create body, baseSpawnOptions and
-      // the side-chat / resume builders fold it there). Normalised to a
-      // positive finite token count (undefined = "auto").
-      autoCompactWindow: (() => {
-        const w = (opts as { settings?: { autoCompactWindow?: unknown } }).settings?.autoCompactWindow
-        return typeof w === 'number' && Number.isFinite(w) && w > 0 ? Math.round(w) : undefined
-      })(),
-      hooks: settingsHooks,
-      // Capture the resolved MCP server names so the client can compute
-      // "available" without the flaky mcp-status SDK control request.
-      // Prefer the explicit user selection (create route / re-spawn carry it;
-      // may be [] = deliberate none) over the resolved spawn map — unknown
-      // names stay visible and self-heal out on the next applySessionMcpServers.
-      mcpServerNames: (opts as { enabledMcpServers?: string[] }).enabledMcpServers
-        ?? (opts.mcpServers ? Object.keys(opts.mcpServers as Record<string, unknown>) : undefined),
-      enabledPlugins: (opts as { enabledPlugins?: string[] }).enabledPlugins,
-      cliDebug: (opts as { cliDebug?: boolean }).cliDebug,
-      worktree: (opts as { worktree?: WorktreeInfo }).worktree,
-      // Agent Team binding — app-level spawn metadata (not an SDK Option; the
-      // spawn funnel strips these keys before reaching the provider).
-      teamRootId: (opts as { teamRootId?: string }).teamRootId,
-      teamName: (opts as { teamName?: string }).teamName,
-      teamParentId: (opts as { teamParentId?: string }).teamParentId,
-      teamMode: typeof (opts as { teamMode?: unknown }).teamMode === 'boolean'
-        ? (opts as { teamMode: boolean }).teamMode
-        : undefined,
-    }
+  /** Options we store and expose on SessionInfo (subset of full SDK Options).
+   *  The field list itself lives in session-meta.ts (sessionMetaFromOptions). */
+  private snapshotMeta(opts: Options, provider: string): SessionMetaSnapshot {
+    return sessionMetaFromOptions(opts, provider)
   }
 
   /** Effective per-session CLI debug intent: session override ?? global default. */
