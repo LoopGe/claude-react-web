@@ -653,7 +653,10 @@ app.on('web-contents-created', (_event, contents) => {
 
 app.on('child-process-gone', (_event, details) => {
   if (details.reason === 'clean-exit') return
-  const system = details.systemErrorCode === undefined ? '' : ` systemErrorCode=${details.systemErrorCode}`
+  // Electron reports this Chromium detail at runtime, but 33.x's bundled d.ts
+  // omits it from `Details`; read it through an optional narrow view.
+  const systemErrorCode = (details as typeof details & { systemErrorCode?: number }).systemErrorCode
+  const system = systemErrorCode === undefined ? '' : ` systemErrorCode=${systemErrorCode}`
   note(
     `child-process-gone:${details.type}:${details.reason}`,
     `child-process-gone type=${details.type} name=${details.name ?? ''} service=${details.serviceName ?? ''} `

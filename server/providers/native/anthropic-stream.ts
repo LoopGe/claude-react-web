@@ -1,5 +1,5 @@
 import { createLogger } from '../../log.js'
-import { EFFORT_LEVEL_VALUES, type ModelCapabilities } from '../../../shared/model-capability.js'
+import { EFFORT_LEVEL_VALUES, type EffortLevel as ModelEffortLevel, type ModelCapabilities } from '../../../shared/model-capability.js'
 import type { ThinkingDisplay, ThinkingSetting } from '../../../shared/session-info.js'
 import { parseSseStream, type SseEvent } from './sse.js'
 import type { CanonicalEvent } from './canonical.js'
@@ -28,8 +28,12 @@ export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 /** Runtime membership list for the union above — the live-control path
  *  validates against it so an invalid level fails loudly instead of being
- *  silently omitted from the request. */
-export const EFFORT_LEVELS: readonly EffortLevel[] = EFFORT_LEVEL_VALUES
+ *  silently omitted from the request. The canonical ladder is now a subset of
+ *  the opaque model-declared level ids; keep only the session-control values
+ *  here until live effort control moves to `capabilities.reasoning`. */
+export const EFFORT_LEVELS: readonly EffortLevel[] = EFFORT_LEVEL_VALUES.filter(
+  (level): level is EffortLevel => level === 'low' || level === 'medium' || level === 'high' || level === 'xhigh' || level === 'max',
+)
 
 /** The beta gate fast mode rides on. */
 export const FAST_MODE_BETA = 'fast-mode-2026-02-01'
@@ -59,7 +63,7 @@ export interface StreamRequest {
   thinkingDisplay?: ThinkingDisplay
   /** Reasoning effort. Model-gated at build time: a level the model does not
    *  support is OMITTED, never sent (the API answers 400 for it). */
-  effort?: EffortLevel
+  effort?: ModelEffortLevel
   /** Fast-mode intent. Model-gated at build time, like `effort`: the
    *  `speed` field AND the beta header are omitted together. */
   fastMode?: boolean

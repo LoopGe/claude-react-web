@@ -270,7 +270,16 @@ afterEach(async () => {
   await new Promise((r) => setTimeout(r, 80)) // let in-flight sidecar writes land before rmdir
   // maxRetries absorbs the Windows EBUSY from a fire-and-forget git anchor
   // probe (captureGitHead) still holding the temp dir as its cwd.
-  for (const d of dirs) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  for (const d of dirs) {
+    try {
+      await rm(d, { recursive: true, force: true, maxRetries: 30, retryDelay: 150 })
+    } catch (err) {
+      // Temp-dir cleanup only: Windows can keep EBUSY after a stdio child exits
+      // under load; never turn that into a test failure.
+      const code = (err as NodeJS.ErrnoException).code
+      if (code !== 'EBUSY' && code !== 'EPERM' && code !== 'ENOTEMPTY') throw err
+    }
+  }
   dirs.length = 0
 })
 

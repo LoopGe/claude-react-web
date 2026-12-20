@@ -111,7 +111,6 @@ describe('claude compat seam', () => {
     expect(callers).toEqual([
       'server/compat/claude-compat.ts',
       'server/history-reader.ts',
-      'server/routes/config-routes.ts',
       'server/session-manager.ts',
       'server/skills.ts',
       'server/subagent-watcher.ts',

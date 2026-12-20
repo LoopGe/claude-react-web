@@ -109,6 +109,7 @@ export const MOTION_DURATION_TOKENS: ReadonlyArray<{ token: string; baseMs: numb
   { token: '--motion-duration-moderate', baseMs: 240 },
   { token: '--motion-duration-slow', baseMs: 320 },
   { token: '--motion-duration-panel-enter', baseMs: 320 },
+  { token: '--motion-duration-spin', baseMs: 800 },
 ]
 
 /** Runtime type guard for values read from config.json / the PUT body. */

@@ -7,6 +7,7 @@ import type { ModelCapabilities } from '../../../shared/model-capability.js'
  *  builder must never look at `model` to decide what to send. */
 const caps = (over: Partial<ModelCapabilities> = {}): ModelCapabilities => ({
   thinking: false,
+  reasoning: { efforts: [] },
   effort: [],
   fastMode: false,
   source: 'default',

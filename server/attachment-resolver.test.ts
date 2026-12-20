@@ -13,6 +13,21 @@ vi.mock('node:fs', async (importOriginal) => {
   return { ...actual, createReadStream: vi.fn(actual.createReadStream) }
 })
 
+// Creating a file symlink needs no privileges on POSIX but does on Windows
+// unless developer mode is on; skip only where the platform forbids it.
+const canFileSymlink = (() => {
+  const base = mkdtempSync(join(tmpdir(), 'crw-attach-sym-'))
+  try {
+    writeFileSync(join(base, 'target.txt'), 'x')
+    symlinkSync(join(base, 'target.txt'), join(base, 'link.txt'), 'file')
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  }
+})()
+
 function sha256(bytes: Buffer | string): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
@@ -113,7 +128,7 @@ describe('resolveAttachmentContent', () => {
     await expect(resolve([file(entry)])).rejects.toMatchObject({ status: 400 })
   })
 
-  it('rejects a symlink whose realpath escapes the approved upload root', async () => {
+  it.skipIf(!canFileSymlink)('rejects a symlink whose realpath escapes the approved upload root', async () => {
     const outside = join(stateDir, 'outside.txt')
     writeFileSync(outside, 'secret')
     const link = join(uploadDir, 'escape.txt')

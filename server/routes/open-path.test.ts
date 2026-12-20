@@ -13,7 +13,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { Hono } from 'hono'
 import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises'
 import { EventEmitter } from 'node:events'
-import { resolve, win32 } from 'node:path'
+import { join, resolve, win32 } from 'node:path'
 
 type SpawnChild = EventEmitter & { unref: () => void }
 
@@ -148,7 +148,7 @@ beforeEach(async () => {
   platformMock.mockReturnValue('darwin')
   execFileMock.mockImplementation((_file, _args, _opts, cb) => cb(null, '', ''))
   stubSpawnEvent('spawn')
-  tmpDir = await mkdtemp('/tmp/open-path-test-')
+  tmpDir = await mkdtemp(join(process.env.TEMP || process.env.TMP || process.env.TMPDIR || '/tmp', 'open-path-test-'))
 })
 
 afterEach(async () => {

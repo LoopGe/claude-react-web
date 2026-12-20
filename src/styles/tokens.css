@@ -179,7 +179,7 @@
      one transition instead of a flash. */
   --motion-duration-panel-enter: 320ms;
   /* One loop length for every ring spinner. */
-  --motion-duration-spin: 0.8s;
+  --motion-duration-spin: 800ms;
   --motion-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-ease-enter: var(--motion-ease-standard);
   --motion-ease-exit: cubic-bezier(0.4, 0, 1, 1);

@@ -94,7 +94,7 @@ describe('NativeReadState host observations', () => {
     const { dir, path } = await fixture('before')
     state.observeHost(await hostObservation(path))
 
-    await writeFile(path, 'after!')
+    await writeFile(path, 'after-change')
     await state.seedReadState(dir, path, Math.floor((await stat(path)).mtimeMs))
 
     await expectNotEditable(state, dir, path)

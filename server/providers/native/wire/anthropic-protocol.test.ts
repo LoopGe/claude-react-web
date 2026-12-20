@@ -11,7 +11,7 @@ import { assembleAnthropicRequest, prepareAnthropicRequest, ANTHROPIC_PROTOCOL }
 import type { NativeStreamRequest, WireRuntime } from './protocol.js'
 
 const CAPS: ModelCapabilities = Object.freeze({
-  thinking: true, effort: ['low', 'high'] as const, fastMode: true, source: 'declared',
+  thinking: true, reasoning: { efforts: [] }, effort: ['low', 'high'] as const, fastMode: true, source: 'declared',
 })
 
 function tool(name: string, schema: Record<string, unknown>): ToolDef {

@@ -157,8 +157,10 @@ describe('native Agent Team e2e', () => {
 
     fx.setStream(() => textTurn('member done'))
     await fx.sm.send(sessionId, 'work on something')
-    await vi.waitFor(() => expect(fx.requests).toHaveLength(1))
-    const req = fx.requests[0]
+    // The teammate's own turn is followed by a Team notice delivered to the
+    // lead, which starts a second (lead) request in the shared fixture.
+    await vi.waitFor(() => expect(fx.requests.some((r) => r.system.includes('You are teammate "worker"'))).toBe(true))
+    const req = fx.requests.find((r) => r.system.includes('You are teammate "worker"'))!
     const names = toolNames(req)
     expect(names).toEqual(expect.arrayContaining(TEAM_TOOL_NAMES.filter((n) => n !== 'team_spawn')))
     expect(names).not.toContain('team_spawn')

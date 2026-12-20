@@ -257,7 +257,9 @@ export function createWorktreePort(): NativeWorktreePort {
       const top = await repoTopLevel(cwd)
       if (top === null) return null
       const entries = await listWorktrees(top)
-      return entries.map((entry) => ({ path: entry.path, branch: entry.branch }))
+      // git prints worktree paths in its own format (forward slashes on
+      // Windows); the port contract is OS-native paths.
+      return entries.map((entry) => ({ path: resolve(entry.path), branch: entry.branch }))
     },
 
     async create(cwd, name) {
@@ -288,7 +290,7 @@ export function createWorktreePort(): NativeWorktreePort {
       const entries = await listWorktrees(top)
       const match = entries.find((entry) => resolve(entry.path) === target)
       if (!match) throw new Error(`git lists no worktree at ${target}`)
-      return { path: match.path, branch: match.branch }
+      return { path: resolve(match.path), branch: match.branch }
     },
 
     async inspect(worktreePath, mainCwd) {

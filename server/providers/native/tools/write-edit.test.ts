@@ -27,7 +27,10 @@ let editTool: ReturnType<typeof createEditTool>
 
 afterEach(async () => { if (dir) await rm(dir, { recursive: true, force: true }) })
 beforeEach(() => {
-  withNativeFileMock.mockClear()
+  // Reset (not just clear): a leaked mockImplementationOnce from an earlier
+  // test would otherwise be consumed by this test's unrelated first call.
+  withNativeFileMock.mockReset()
+  withNativeFileMock.mockImplementation(realWithNativeFile)
   state = new NativeReadState()
   readTool = createReadTool(state)
   editTool = createEditTool(state)
@@ -284,8 +287,10 @@ describe('editTool', () => {
       },
     }))
 
-    await expect(editTool.run(input('before', 'edited'), ctx(dir))).rejects.toThrow(/readback|changed|verify/i)
-    expect(await readFile(join(dir, 'a.txt'), 'utf-8')).toBe('edited')
+    // Different output length guarantees the file identity changes on every
+    // filesystem/timestamp granularity, so the stale observation cannot match.
+    await expect(editTool.run(input('before', 'edited-longer'), ctx(dir))).rejects.toThrow(/readback|changed|verify/i)
+    expect(await readFile(join(dir, 'a.txt'), 'utf-8')).toBe('edited-longer')
     await expect(state.assertEditable(dir, 'a.txt')).rejects.toThrow(/read|changed/i)
   })
 

@@ -6,6 +6,7 @@
 // the tool names, the `name`/`path` input fields, and the name resolution
 // pinned here are a host contract.
 import { describe, expect, it } from 'vitest'
+import { join, resolve } from 'node:path'
 import type { NativeWorktreePort } from '../ports.js'
 import {
   createEnterWorktreeTool,
@@ -141,10 +142,12 @@ describe('EnterWorktree', () => {
     const tool = createEnterWorktreeTool({ port, session: state.session })
 
     const result = await tool.run({ path: '.claude/worktrees/other' }, ctx())
+    const repoRoot = resolve('/repo')
+    const target = join(repoRoot, '.claude', 'worktrees', 'other')
 
-    expect(calls).toEqual([{ method: 'adopt', args: ['/repo', '/repo/.claude/worktrees/other'] }])
-    expect(result.text).toContain('Entered the worktree at “/repo/.claude/worktrees/other” on branch “worktree-adopted”.')
-    expect(state.session.cwd()).toBe('/repo/.claude/worktrees/other')
+    expect(calls).toEqual([{ method: 'adopt', args: ['/repo', target] }])
+    expect(result.text).toContain(`Entered the worktree at “${target}” on branch “worktree-adopted”.`)
+    expect(state.session.cwd()).toBe(target)
   })
 
   it('switches from one worktree into another when path is given', async () => {

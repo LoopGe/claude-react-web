@@ -147,7 +147,14 @@ afterEach(async () => {
   for (const sm of managers) await sm.shutdown()
   managers.length = 0
   await new Promise((resolve) => setTimeout(resolve, 80))
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  for (const dir of dirs) {
+    try {
+      await rm(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 150 })
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code !== 'EBUSY' && code !== 'EPERM' && code !== 'ENOTEMPTY') throw err
+    }
+  }
   dirs.length = 0
 })
 
@@ -159,7 +166,7 @@ describe('native worktree isolation end to end', () => {
     const fx = await makeFixture(stateDir)
     fx.setStream((_req, round) => {
       if (round === 1) return toolUseTurn('tu-enter', 'EnterWorktree', { name: 'iso' })
-      if (round === 2) return toolUseTurn('tu-pwd', 'Bash', { command: 'pwd' })
+      if (round === 2) return toolUseTurn('tu-pwd', 'Bash', { command: 'node -p "process.cwd()"' })
       return textTurn('done')
     })
     const id = await createSession(fx.sm, repo)
@@ -183,7 +190,7 @@ describe('native worktree isolation end to end', () => {
       })
     })
     box.unsubscribe()
-  })
+  }, 20_000)
 
   it('a refused EnterWorktree never reports a worktree', async () => {
     const repo = await makeRepo()
@@ -225,7 +232,7 @@ describe('native worktree isolation end to end', () => {
     // Restart: a fresh provider/manager over the same state dir.
     const resumed = await makeFixture(stateDir)
     resumed.setStream((_req, round) => {
-      if (round === 1) return toolUseTurn('tu-pwd', 'Bash', { command: 'pwd' })
+      if (round === 1) return toolUseTurn('tu-pwd', 'Bash', { command: 'node -p "process.cwd()"' })
       return textTurn('resumed')
     })
     const info = await resumed.sm.resume(id, { permissionMode: 'bypassPermissions' })
@@ -259,7 +266,7 @@ describe('native worktree isolation end to end', () => {
     fx.setStream((_req, round) => {
       if (round === 1) return toolUseTurn('tu-enter', 'EnterWorktree', { name: 'keep-me' })
       if (round === 2) return toolUseTurn('tu-exit', 'ExitWorktree', { action: 'keep' })
-      if (round === 3) return toolUseTurn('tu-pwd', 'Bash', { command: 'pwd' })
+      if (round === 3) return toolUseTurn('tu-pwd', 'Bash', { command: 'node -p "process.cwd()"' })
       return textTurn('done')
     })
     const id = await createSession(fx.sm, repo)
@@ -271,9 +278,11 @@ describe('native worktree isolation end to end', () => {
     expect(toolResultText(box.frames, 'tu-pwd')).toContain(`${repo}\n`)
     expect(fx.sm.get(id)?.activeWorktree).toBeUndefined()
     // "keep" left the directory on disk.
+    // git prints worktree paths with forward slashes even on Windows.
+    const keepPath = worktreeOf(repo, 'keep-me').replaceAll('\\', '/')
     await expect(runGit(repo, ['worktree', 'list', '--porcelain'])).resolves.toMatchObject({
-      stdout: expect.stringContaining(worktreeOf(repo, 'keep-me')),
+      stdout: expect.stringContaining(keepPath),
     })
     box.unsubscribe()
-  })
+  }, 20_000)
 })

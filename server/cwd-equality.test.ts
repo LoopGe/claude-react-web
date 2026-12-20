@@ -22,7 +22,7 @@ describe('sameCwd', () => {
     const real = join(base, 'real-dir')
     const link = join(base, 'link-dir')
     mkdirSync(real)
-    symlinkSync(real, link, 'dir')
+    symlinkSync(real, link, process.platform === 'win32' ? 'junction' : 'dir')
     // The canonical forms of BOTH spellings are the same resolved dir.
     expect(sameCwd(link, real)).resolves.toBe(true)
     expect(sameCwd(real, link)).resolves.toBe(true)
@@ -57,7 +57,7 @@ describe('canonicalCwd', () => {
     const real = join(base, 'real-dir')
     const link = join(base, 'link-dir')
     mkdirSync(real)
-    symlinkSync(real, link, 'dir')
+    symlinkSync(real, link, process.platform === 'win32' ? 'junction' : 'dir')
     const fromReal = await canonicalCwd(real)
     const fromLink = await canonicalCwd(link)
     expect(fromLink).toBe(fromReal)

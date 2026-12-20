@@ -1,11 +1,26 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Hono } from 'hono'
 import { buildSessionRouter } from './sessions.js'
 import { HttpError, createErrorHandler } from '../errors.js'
 import type { SessionManager } from '../session-manager.js'
+
+// File symlinks need developer mode on Windows; skip only where forbidden.
+const canFileSymlink = (() => {
+  const base = mkdtempSync(join(tmpdir(), 'mention-stat-sym-'))
+  try {
+    writeFileSync(join(base, 'target.md'), 'x')
+    symlinkSync(join(base, 'target.md'), join(base, 'link.md'), 'file')
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  }
+})()
 
 async function makeRepo() {
   const cwd = await mkdtemp(join(tmpdir(), 'mention-stat-'))
@@ -100,7 +115,7 @@ describe('POST /sessions/:id/mention-stat', () => {
     expect(((await res.json()) as StatsBody).stats).toEqual([])
   })
 
-  it('reports a dangling symlink as missing', async () => {
+  it.skipIf(!canFileSymlink)('reports a dangling symlink as missing', async () => {
     const cwd = await makeRepo()
     await symlink(join(cwd, 'nowhere'), join(cwd, 'link'))
     const { app } = appFor(cwd)

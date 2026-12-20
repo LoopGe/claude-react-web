@@ -6158,7 +6158,11 @@ export class SessionManager {
     const tracked = settled.finally(() => {
       s.autoCompacting = false
     })
-    this.autoCompactOperations.set(s, { promise: tracked.then(() => undefined), hasLanded: () => landed })
+    // Handle the rejection on the stored completion so an unjoined failure is
+    // not an unhandled rejection; joiners still observe it through `promise`.
+    const completion = tracked.then(() => undefined)
+    completion.catch(() => {})
+    this.autoCompactOperations.set(s, { promise: completion, hasLanded: () => landed })
     return tracked
   }
 
@@ -6629,7 +6633,10 @@ export class SessionManager {
     const capabilities = resolveModelCapabilities(s.spawnProfile ?? effectiveProfileFor(s.meta.profileId), s.meta.model)
     // A mutable copy: SessionInfo's array is rewritten in place on switch and
     // must never alias the shared catalog/default array.
-    s.effortLevels = [...capabilities.effort]
+    // capabilities.effort is the deprecated opaque-id derived list; the
+    // SessionInfo/Session effort surface is still the canonical ladder until
+    // live effort control migrates to capabilities.reasoning.
+    s.effortLevels = [...capabilities.effort] as typeof s.effortLevels
     s.thinkingSupported = capabilities.thinking
     s.fastModeSupported = capabilities.fastMode
   }

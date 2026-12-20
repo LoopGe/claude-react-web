@@ -20,7 +20,7 @@ import {
 import { apiHttpError } from '../../../retry.js'
 import type { PreparedWireRequest, WireRuntime } from './protocol.js'
 
-const CAPS: ModelCapabilities = Object.freeze({ thinking: false, effort: [] as const, fastMode: false, source: 'default' })
+const CAPS: ModelCapabilities = Object.freeze({ thinking: false, reasoning: { efforts: [] }, effort: [] as const, fastMode: false, source: 'default' })
 const SIGNAL = new AbortController().signal
 
 function tool(name: string, schema: Record<string, unknown>): ToolDef {
@@ -229,7 +229,7 @@ describe('prepareOpenAIRequest', () => {
 
 describe('buildOpenAIBody', () => {
   it('builds the Chat Completions body with stream usage, tools, schema format and effort', () => {
-    const withEffort: ModelCapabilities = { thinking: false, effort: ['low', 'xhigh'], fastMode: false, source: 'declared' }
+    const withEffort: ModelCapabilities = { thinking: false, reasoning: { efforts: [] }, effort: ['low', 'xhigh'], fastMode: false, source: 'declared' }
     const body = buildOpenAIBody(
       prepared({
         tools: [{ type: 'function', function: { name: 'Bash' } }],

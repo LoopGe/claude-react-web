@@ -14,7 +14,7 @@ import {
   writeFile,
   type FileHandle,
 } from 'node:fs/promises'
-import { createReadStream } from 'node:fs'
+import { createReadStream, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 import { Readable } from 'node:stream'
@@ -73,8 +73,22 @@ async function fixture(contents: string | Buffer = 'alpha', name = 'a.txt'): Pro
   return path
 }
 
+// File symlinks need developer mode on Windows; junctions for directories work.
+const canFileSymlink = (() => {
+  const base = mkdtempSync(join(tmpdir(), 'crw-file-read-sym-'))
+  try {
+    writeFileSync(join(base, 'target.txt'), 'x')
+    symlinkSync(join(base, 'target.txt'), join(base, 'link.txt'), 'file')
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  }
+})()
+
 describe('resolveNativeReadTarget', () => {
-  it('resolves relative, absolute, and cwd-internal symlink paths', async () => {
+  it.skipIf(!canFileSymlink)('resolves relative, absolute, and cwd-internal symlink paths', async () => {
     const file = await fixture()
     await symlink(file, join(dir, 'link.txt'), 'file')
 

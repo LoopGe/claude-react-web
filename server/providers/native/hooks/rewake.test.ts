@@ -515,10 +515,13 @@ describe('session idle wake delivery (RS §4.4)', () => {
         expect(results(h.frames)).toHaveLength(1)
       }, { timeout: 15_000 })
       // Give a stray wake a window to appear before asserting it never does.
+      // The async hook's touch may finish after the turn result under load.
+      await vi.waitFor(async () => {
+        await expect(readFile(join(h.dir, 'ran.flag'), 'utf8')).resolves.toBe('')
+      }, { timeout: 15_000 })
       await new Promise((resolve) => setTimeout(resolve, 300))
       expect(results(h.frames)).toHaveLength(1)
       expect(h.requests).toHaveLength(1)
-      await expect(readFile(join(h.dir, 'ran.flag'), 'utf8')).resolves.toBe('')
     } finally {
       await h.destroy()
     }

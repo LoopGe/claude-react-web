@@ -50,7 +50,8 @@ describe('host worktree port', () => {
 
     expect(created).toEqual({ path: join(repo, '.claude', 'worktrees', 'p0-fixes'), branch: 'worktree-p0-fixes' })
     // A real checkout, not just a registration.
-    await expect(fs.readFile(join(created.path, 'README.md'), 'utf8')).resolves.toBe('hello\n')
+    // Windows git may check out with CRLF conversion; the content is what matters.
+    await expect(fs.readFile(join(created.path, 'README.md'), 'utf8')).resolves.toMatch(/^hello\r?\n$/)
     const branch = await runGit(created.path, ['rev-parse', '--abbrev-ref', 'HEAD'])
     expect(branch.stdout.trim()).toBe('worktree-p0-fixes')
     const listed = await port.list(repo)

@@ -3506,7 +3506,9 @@ describe('SessionManager', () => {
         autoCompactThreshold: 160_000,
       }))
       live.handle.compactInPlace = vi.fn(async () => {})
-      vi.mocked(summarizeForCompact).mockRejectedValueOnce(new Error('summary unavailable'))
+      vi.mocked(summarizeForCompact).mockImplementationOnce(async () => {
+        throw new Error('summary unavailable')
+      })
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       try {
         await expect(sm.send(info.id, 'still send')).resolves.toMatchObject({
@@ -8615,37 +8617,45 @@ describe('SessionManager', () => {
   it.each(['bypassPermissions', 'acceptEdits'] as const)(
     'keeps an in-flight default permission prompt when the mode becomes %s mid-turn',
     async (nextMode) => {
-      const info = await sm.create({ provider: 'native', cwd: TEST_CWD, permissionMode: 'default' })
-      const provider = (sm as unknown as { providers: { get(name: string): NativeProvider } }).providers.get('native')
-      const filePath = join(TEST_CWD, `mode-${nextMode}.txt`)
-      let requests = 0
-      provider._testStream = async function* () {
-        requests++
-        if (requests === 1) {
-          for (const event of nativeWriteTurn('write-current', filePath)) yield event
-        } else if (requests === 2) {
-          for (const event of nativeTextTurn('current-done')) yield event
-        } else if (requests === 3) {
-          for (const event of nativeWriteTurn('write-next', filePath)) yield event
-        } else {
-          for (const event of nativeTextTurn('next-done')) yield event
+      // Default sandbox is workspace-write, which auto-allows in-workspace
+      // edits in Ask mode; disable it so the Write prompts as this test intends.
+      const beforeSandbox = defaultConfig.sandbox
+      __setConfigForTest({ sandbox: { mode: 'off' } })
+      try {
+        const info = await sm.create({ provider: 'native', cwd: TEST_CWD, permissionMode: 'default' })
+        const provider = (sm as unknown as { providers: { get(name: string): NativeProvider } }).providers.get('native')
+        const filePath = join(TEST_CWD, `mode-${nextMode}.txt`)
+        let requests = 0
+        provider._testStream = async function* () {
+          requests++
+          if (requests === 1) {
+            for (const event of nativeWriteTurn('write-current', filePath)) yield event
+          } else if (requests === 2) {
+            for (const event of nativeTextTurn('current-done')) yield event
+          } else if (requests === 3) {
+            for (const event of nativeWriteTurn('write-next', filePath)) yield event
+          } else {
+            for (const event of nativeTextTurn('next-done')) yield event
+          }
         }
+
+        await sm.send(info.id, 'current')
+        await waitFor(() => sm.listPending(info.id).length === 1)
+        // The chip switch lands while the ask is on screen: the pending prompt
+        // survives (the user still answers it), and the NEXT tool call binds the
+        // new mode — the write in 'next' is auto-allowed, no second ask.
+        await sm.setPermissionMode(info.id, nextMode)
+        expect(sm.listPending(info.id)).toHaveLength(1)
+        await sm.decide(info.id, sm.listPending(info.id)[0].id, { behavior: 'allow' })
+        await waitFor(() => requests === 2 && sm.get(info.id).phase === 'idle')
+
+        await sm.send(info.id, 'next')
+        await waitFor(() => requests === 4 && sm.get(info.id).phase === 'idle')
+        expect(sm.listPending(info.id)).toHaveLength(0)
+        expect(sm.get(info.id).permissionMode).toBe(nextMode)
+      } finally {
+        __setConfigForTest({ sandbox: beforeSandbox })
       }
-
-      await sm.send(info.id, 'current')
-      await waitFor(() => sm.listPending(info.id).length === 1)
-      // The chip switch lands while the ask is on screen: the pending prompt
-      // survives (the user still answers it), and the NEXT tool call binds the
-      // new mode — the write in 'next' is auto-allowed, no second ask.
-      await sm.setPermissionMode(info.id, nextMode)
-      expect(sm.listPending(info.id)).toHaveLength(1)
-      await sm.decide(info.id, sm.listPending(info.id)[0].id, { behavior: 'allow' })
-      await waitFor(() => requests === 2 && sm.get(info.id).phase === 'idle')
-
-      await sm.send(info.id, 'next')
-      await waitFor(() => requests === 4 && sm.get(info.id).phase === 'idle')
-      expect(sm.listPending(info.id)).toHaveLength(0)
-      expect(sm.get(info.id).permissionMode).toBe(nextMode)
     },
   )
 
