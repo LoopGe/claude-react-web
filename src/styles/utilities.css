@@ -2588,45 +2588,70 @@ button.tool-group-failed-jump:focus-visible {
 .settings-cap-field-hint {
   margin: 0;
 }
-.settings-cap-rows {
+.settings-cap-effort {
+  gap: var(--space-2);
+}
+.settings-cap-mode-toggle {
+  display: flex;
+  align-self: flex-start;
+  max-width: 100%;
+}
+.settings-cap-mode-toggle .segmented-btn {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-cap-field .segmented-btn:disabled {
+  opacity: var(--v2-disabled-opacity, 0.5);
+  cursor: not-allowed;
+}
+.settings-cap-levels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.settings-cap-level-head,
+.settings-cap-level-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) var(--size-26px);
+  gap: var(--space-2);
+}
+.settings-cap-level-head {
+  align-items: center;
+  color: var(--fg-muted);
+  font-size: var(--fs-2xs);
+}
+.settings-cap-level-row {
+  align-items: start;
+}
+.settings-cap-level-id {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  min-width: 0;
 }
-.settings-cap-seg,
-.settings-cap-chips {
+.settings-cap-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+.settings-cap-level-input {
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+}
+.settings-cap-level-remove {
+  justify-self: end;
+  margin-top: var(--space-1);
+}
+.settings-cap-level-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1);
+  gap: var(--space-2);
 }
-.settings-cap-seg-btn,
-.settings-cap-chip-btn {
-  padding: 3px var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--fg-muted);
-  font-size: var(--fs-xs);
-  cursor: pointer;
-}
-.settings-cap-seg-btn:hover:not(:disabled),
-.settings-cap-chip-btn:hover:not(:disabled) {
-  color: var(--fg);
-  border-color: var(--fg-muted);
-}
-.settings-cap-seg-btn.is-active,
-.settings-cap-chip-btn.is-active {
-  color: var(--accent-text);
-  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-.settings-cap-seg-btn:disabled,
-.settings-cap-chip-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.settings-cap-field.is-invalid .settings-cap-seg,
-.settings-cap-field.is-invalid .settings-cap-chips {
+.settings-cap-field.is-invalid .settings-cap-mode-toggle,
+.settings-cap-field.is-invalid .settings-cap-rows {
   outline: 1px solid var(--danger);
   outline-offset: 2px;
   border-radius: var(--radius-sm);

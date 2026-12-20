@@ -495,7 +495,7 @@ function ProfileCard({
       )
       row?.scrollIntoView?.({ block: 'center' })
       row
-        ?.querySelector<HTMLElement>('.settings-cap-body .settings-cap-seg-btn, .settings-cap-body .settings-cap-chip-btn')
+        ?.querySelector<HTMLElement>('.settings-cap-body .segmented-btn')
         ?.focus()
     }, 0)
     return () => clearTimeout(timer)

@@ -18,7 +18,7 @@ import { AnimatedCollapse } from './AnimatedCollapse'
 import { HoverHint } from './HoverHint'
 import { cx } from '../utils/cx'
 import { useT, type TFunction } from '../i18n/useT'
-import { IconPencil } from './icons/ToolIcons'
+import { IconPencil, IconX } from './icons/ToolIcons'
 import { CLEAN, capApplyLine, capApplyPending, type CapApplyState } from './model-capabilities-apply'
 import {
   CANONICAL_EFFORT_IDS,
@@ -243,12 +243,12 @@ function TriState({ label, value, inheritedValue, onChange, disabled, invalid }:
   return (
     <div className={cx('settings-cap-field', invalid && 'is-invalid')}>
       <span className="settings-cap-field-label">{label}</span>
-      <div className="settings-cap-seg" role="radiogroup" aria-label={label}>
+      <div className="segmented settings-cap-mode-toggle" role="radiogroup" aria-label={label}>
         <button
           type="button"
           role="radio"
           aria-checked={value === undefined}
-          className={cx('settings-cap-seg-btn', value === undefined && 'is-active')}
+          className={cx('segmented-btn', value === undefined && 'active')}
           onClick={() => onChange(undefined)}
           disabled={disabled}
         >
@@ -260,7 +260,7 @@ function TriState({ label, value, inheritedValue, onChange, disabled, invalid }:
           type="button"
           role="radio"
           aria-checked={value === true}
-          className={cx('settings-cap-seg-btn', value === true && 'is-active')}
+          className={cx('segmented-btn', value === true && 'active')}
           onClick={() => onChange(true)}
           disabled={disabled}
         >
@@ -270,7 +270,7 @@ function TriState({ label, value, inheritedValue, onChange, disabled, invalid }:
           type="button"
           role="radio"
           aria-checked={value === false}
-          className={cx('settings-cap-seg-btn', value === false && 'is-active')}
+          className={cx('segmented-btn', value === false && 'active')}
           onClick={() => onChange(false)}
           disabled={disabled}
         >
@@ -325,9 +325,9 @@ function LevelIdInput({
   }
 
   return (
-    <>
+    <div className="settings-cap-level-id">
       <input
-        className="input"
+        className="input settings-cap-level-input"
         type="text"
         aria-label={`${t('profiles.caps.level')} ${index + 1}`}
         aria-invalid={error !== null}
@@ -346,7 +346,7 @@ function LevelIdInput({
       {error !== null && (
         <span className="hint settings-cap-field-hint is-invalid" role="alert">{error}</span>
       )}
-    </>
+    </div>
   )
 }
 
@@ -453,35 +453,38 @@ function ReasoningLevelsEditor({
     onChange(next)
   }
   const defaultOptions = state === 'inherit' ? inheritedReasoning.efforts : validEntries.map(([level]) => ({ id: level }))
-  const defaultSelect = (
-    <select
-      className="input"
-      aria-label={t('profiles.caps.defaultLevel')}
-      value={defaultEffort !== undefined && defaultOptions.some(option => option.id === defaultEffort) ? defaultEffort : ''}
-      disabled={disabled || defaultOptions.length === 0}
-      onChange={(event) => setDefault(event.target.value)}
-    >
-      <option value="">
-        {t('profiles.caps.defaultInherit', {
-          state: inheritedReasoning.defaultEffort === undefined
-            ? t('profiles.caps.defaultNone')
-            : reasoningEffortName(inheritedReasoning.defaultEffort),
-        })}
-      </option>
-      {defaultOptions.map((option) => (
-        <option key={option.id} value={option.id}>{reasoningEffortName(option.id)}</option>
-      ))}
-    </select>
+  const defaultField = (
+    <label className="settings-cap-field">
+      <span className="settings-cap-field-label">{t('profiles.caps.defaultLevel')}</span>
+      <select
+        className="input"
+        aria-label={t('profiles.caps.defaultLevel')}
+        value={defaultEffort !== undefined && defaultOptions.some(option => option.id === defaultEffort) ? defaultEffort : ''}
+        disabled={disabled || defaultOptions.length === 0}
+        onChange={(event) => setDefault(event.target.value)}
+      >
+        <option value="">
+          {t('profiles.caps.defaultInherit', {
+            state: inheritedReasoning.defaultEffort === undefined
+              ? t('profiles.caps.defaultNone')
+              : reasoningEffortName(inheritedReasoning.defaultEffort),
+          })}
+        </option>
+        {defaultOptions.map((option) => (
+          <option key={option.id} value={option.id}>{reasoningEffortName(option.id)}</option>
+        ))}
+      </select>
+    </label>
   )
 
   return (
-    <div className={cx('settings-cap-field', invalid && 'is-invalid')}>
+    <div className={cx('settings-cap-field', 'settings-cap-effort', invalid && 'is-invalid')}>
       <span className="settings-cap-field-label">{t('profiles.caps.effort')}</span>
-      <div className="settings-cap-chips" role="group" aria-label={t('profiles.caps.effortLevels')}>
+      <div className="segmented settings-cap-mode-toggle" role="group" aria-label={t('profiles.caps.effortLevels')}>
         <button
           type="button"
           aria-pressed={state === 'inherit'}
-          className={cx('settings-cap-chip-btn', state === 'inherit' && 'is-active')}
+          className={cx('segmented-btn', state === 'inherit' && 'active')}
           onClick={() => setState('inherit')}
           disabled={disabled}
         >
@@ -490,7 +493,7 @@ function ReasoningLevelsEditor({
         <button
           type="button"
           aria-pressed={state === 'custom'}
-          className={cx('settings-cap-chip-btn', state === 'custom' && 'is-active')}
+          className={cx('segmented-btn', state === 'custom' && 'active')}
           onClick={() => setState('custom')}
           disabled={disabled}
         >
@@ -499,7 +502,7 @@ function ReasoningLevelsEditor({
         <button
           type="button"
           aria-pressed={state === 'none'}
-          className={cx('settings-cap-chip-btn', state === 'none' && 'is-active')}
+          className={cx('segmented-btn', state === 'none' && 'active')}
           onClick={() => setState('none')}
           disabled={disabled}
         >
@@ -507,66 +510,75 @@ function ReasoningLevelsEditor({
         </button>
       </div>
       {state === 'custom' && (
-        <div className="settings-cap-rows" role="group" aria-label={t('profiles.caps.reasoningRows')}>
-          {entries.map(([level, wire], index) => (
-            <div key={level} className="settings-cap-chips">
-              <LevelIdInput
-                level={level}
-                index={index}
-                used={new Set([...used].filter(id => id !== level))}
-                disabled={disabled}
-                onCommit={(next) => changeLevel(index, next)}
-              />
-              <input
-                className="input"
-                type="text"
-                aria-label={`${reasoningEffortName(level) || t('profiles.caps.level')} ${t('profiles.caps.apiValue')}`}
-                aria-invalid={wireIssue(level)}
-                value={wire}
-                placeholder={t('profiles.caps.apiValuePlaceholder')}
-                disabled={disabled}
-                onChange={(event) => editWire(index, event.target.value)}
-              />
+        <>
+          <div className="settings-cap-levels">
+            <div className="settings-cap-level-head" aria-hidden="true">
+              <span>{t('profiles.caps.level')}</span>
+              <span>{t('profiles.caps.apiValue')}</span>
+              <span />
+            </div>
+            <div className="settings-cap-rows" role="group" aria-label={t('profiles.caps.reasoningRows')}>
+              {entries.map(([level, wire], index) => (
+                <div key={level} className="settings-cap-level-row">
+                  <LevelIdInput
+                    level={level}
+                    index={index}
+                    used={new Set([...used].filter(id => id !== level))}
+                    disabled={disabled}
+                    onCommit={(next) => changeLevel(index, next)}
+                  />
+                  <input
+                    className="input settings-cap-level-input"
+                    type="text"
+                    aria-label={`${reasoningEffortName(level) || t('profiles.caps.level')} ${t('profiles.caps.apiValue')}`}
+                    aria-invalid={wireIssue(level)}
+                    value={wire}
+                    placeholder={t('profiles.caps.apiValuePlaceholder')}
+                    disabled={disabled}
+                    onChange={(event) => editWire(index, event.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn settings-cap-level-remove"
+                    aria-label={`${t('profiles.caps.removeLevel')} ${reasoningEffortName(level) || index + 1}`}
+                    title={t('profiles.caps.removeLevel')}
+                    disabled={disabled}
+                    onClick={() => removeLevel(index)}
+                  >
+                    <IconX size={14} />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="settings-cap-level-actions">
               <button
                 type="button"
-                className="btn-icon-sm"
-                aria-label={`${t('profiles.caps.removeLevel')} ${reasoningEffortName(level) || index + 1}`}
-                title={t('profiles.caps.removeLevel')}
+                className="btn btn-xs"
+                onClick={addLevel}
                 disabled={disabled}
-                onClick={() => removeLevel(index)}
               >
-                ×
+                {t('profiles.caps.addLevel')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs"
+                onClick={addOff}
+                disabled={disabled || used.has('off')}
+              >
+                {t('profiles.caps.addOff')}
               </button>
             </div>
-          ))}
-          <div className="settings-cap-chips">
-            <button
-              type="button"
-              className="btn btn-xs"
-              onClick={addLevel}
-              disabled={disabled}
-            >
-              {t('profiles.caps.addLevel')}
-            </button>
-            <button
-              type="button"
-              className="btn btn-xs"
-              onClick={addOff}
-              disabled={disabled || used.has('off')}
-            >
-              {t('profiles.caps.addOff')}
-            </button>
           </div>
-          {defaultSelect}
+          {defaultField}
           <span className="hint settings-cap-field-hint">{t('profiles.caps.reasoningHint')}</span>
-        </div>
+        </>
       )}
       {state === 'inherit' && (
         <>
           <span className="hint settings-cap-field-hint">
             {t('profiles.caps.inheritHint', { levels: levelsLabel(inheritedReasoning.efforts, t) })}
           </span>
-          {defaultSelect}
+          {defaultField}
         </>
       )}
       {state === 'none' && (
