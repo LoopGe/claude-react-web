@@ -21,6 +21,7 @@ import { Overlay } from './Overlay'
 import { useT } from '../i18n/useT'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import type { SessionInfo } from '../types'
+import { Checkbox } from './ui/FormControls'
 
 interface Props {
   /** Name of the profile being activated (for the dialog title). */
@@ -86,8 +87,7 @@ export function ProfileActivateDialog({ profileName, sessions, busy = false, onC
               {sessions.map((s) => (
                 <li key={s.id}>
                   <label className="profile-activate-session">
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       checked={selected.has(s.id)}
                       onChange={() => toggle(s.id)}
                       disabled={busy}

@@ -18,6 +18,7 @@ import { useState } from 'react'
 import { Overlay } from './Overlay'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useT } from '../i18n/useT'
+import { Checkbox } from './ui/FormControls'
 
 interface Props {
   title: string
@@ -116,8 +117,7 @@ export function ConfirmDialog({
         <div className="confirm-dialog-message">{message}</div>
         {checkboxLabel && (
           <label className="confirm-dialog-checkbox">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={checked}
               onChange={(e) => handleCheckboxChange(e.target.checked)}
               disabled={busy}

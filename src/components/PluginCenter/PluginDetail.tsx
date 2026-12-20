@@ -16,6 +16,7 @@ import { ToolServersSection } from './ToolServersSection'
 import { usePluginPanelMount, settingsPagePanelKey } from '../../app-plugins/panel-registry'
 import { ConnectorAccountSection } from './ConnectorAccountSection'
 import { usePluginTranslateServices } from '../../app-plugins/usePluginPanelServices'
+import { Checkbox } from '../ui/FormControls'
 
 export function PluginDetail({
   plugin,
@@ -316,8 +317,7 @@ function PermissionsSection({ plugin }: { plugin: AppPluginClientInfo }) {
         {declared.map((permission) => (
           <li key={permission.permission}>
             <label>
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={grantedSet.has(permission.permission)}
                 onChange={() => toggle(permission.permission)}
               />
@@ -427,7 +427,7 @@ function ConfigInput({ prop, value, onChange, modelList }: {
 }) {
   switch (prop.type) {
     case 'boolean':
-      return <input type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked)} />
+      return <Checkbox checked={!!value} onChange={(e) => onChange(e.target.checked)} />
     case 'number':
       // Empty → null (not undefined, which JSON.stringify drops) so the server
       // sees the key and clears the stored value → next read applies the default.

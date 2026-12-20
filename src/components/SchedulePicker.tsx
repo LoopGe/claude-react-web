@@ -9,6 +9,7 @@ import { FloatingSurfaceProvider, useFloatingSurface } from '../hooks/useFloatin
 import { markPortaledSurface } from '../theme'
 import { IconClock, IconX } from './icons/ToolIcons'
 import { useT } from '../i18n/useT'
+import { Input } from './ui/FormControls'
 
 const PRESET_REL = [
   { key: 'composer.schedule.in10', ms: 10 * 60_000 },
@@ -132,7 +133,7 @@ export function SchedulePicker({ anchorRect, ownerPanel, onPick, onClose }: Prop
             </div>
             <label className="schedule-custom">
               <span>{t('composer.schedule.customTime')}</span>
-              <input
+              <Input
                 type="datetime-local"
                 aria-label={t('composer.schedule.customTime')}
                 value={custom}

@@ -13,6 +13,7 @@ import type { McpImportPreviewServer, McpImportResult } from '../types'
 import { Overlay } from './Overlay'
 import { IconX } from './icons/ToolIcons'
 import { useT } from '../i18n/useT'
+import { Checkbox } from './ui/FormControls'
 
 interface Props {
   open?: boolean
@@ -170,7 +171,7 @@ export function McpImportDialog({ open = true, file, onClose, onImported }: Prop
                   <ImportRow key={s.name} srv={s} checked={!!checked[s.name]} onToggle={(v) => setChecked((prev) => ({ ...prev, [s.name]: v }))} />
                 ))}
                 <label className="u-flex u-items-center u-gap-2 u-fs-base u-mt-1">
-                  <input type="checkbox" checked={conflicts.length > 0 && conflicts.every((s) => checked[s.name])} onChange={(e) => toggleConflict(e.target.checked)} />
+                  <Checkbox checked={conflicts.length > 0 && conflicts.every((s) => checked[s.name])} onChange={(e) => toggleConflict(e.target.checked)} />
                   {t('import.overwriteAll')}
                 </label>
               </div>
@@ -241,7 +242,7 @@ function ImportRow({ srv, checked, onToggle }: {
   const secretKeys = [...(srv.envKeys ?? []), ...(srv.headerKeys ?? [])]
   return (
     <label className="u-flex u-items-center u-gap-2 u-fs-base">
-      <input type="checkbox" checked={checked} onChange={(e) => onToggle(e.target.checked)} />
+      <Checkbox checked={checked} onChange={(e) => onToggle(e.target.checked)} />
       <span className="u-weight-medium">{srv.name}</span>
       <span className="settings-card-badge">{srv.type}</span>
       {secretKeys.length > 0 && (

@@ -32,6 +32,7 @@ import type {
   SkillImportResponse,
   SkillRecord,
 } from '../../../shared/skills'
+import { Checkbox, Input } from '../ui/FormControls'
 
 interface DragFileEntry extends FileSystemEntry {
   file(callback: (file: File) => void, errorCallback?: (error: DOMException) => void): void
@@ -697,7 +698,7 @@ export function AddSkillCard({
                 <div className="settings-skill-picker-toolbar">
                   <label className="settings-skill-picker-search">
                     <IconSearch size={14} aria-hidden />
-                    <input
+                    <Input
                       value={repoFilter}
                       onChange={(e) => setRepoFilter(e.target.value)}
                       placeholder={t('skillAdd.filterPlaceholder')}
@@ -707,8 +708,7 @@ export function AddSkillCard({
                     />
                   </label>
                   <label className="settings-skill-picker-select-all">
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       checked={allVisibleSelected}
                       onChange={toggleAllVisible}
                       disabled={batchInstalling}
@@ -723,8 +723,7 @@ export function AddSkillCard({
                     const status = batchStatus.get(skill.relativePath)
                     return (
                       <label key={skill.relativePath} className="settings-skill-picker-row">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={repoSelected.has(skill.relativePath)}
                           onChange={() => toggleOne(skill.relativePath)}
                           disabled={batchInstalling}
@@ -857,8 +856,7 @@ export function AddSkillCard({
           )}
           {targetMissing && <span className="settings-note warn">{t('skillAdd.targetMissing')}</span>}
           <label className="settings-skill-overwrite">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={replaceExisting}
               disabled={busy}
               onChange={(e) => setReplaceExisting(e.target.checked)}

@@ -20,6 +20,7 @@ import { FloatingSurfaceProvider } from '../../hooks/useFloatingSurface'
 import { useMergedRef } from '../../utils/mergedRef'
 import { directoryMissing } from '../../utils/fs-validation'
 import { isAbsolutePath, shortenPath, basenameOf, parentOf, initialOf } from '../../utils/paths'
+import { Button } from '../ui/FormControls'
 
 export interface ProjectPickerProps {
   /** Trigger element id, so the field's <label htmlFor> can point at it
@@ -323,7 +324,8 @@ export function ProjectPicker({
             </div>
 
             <div className="project-picker-foot">
-              <button
+              <Button
+                variant="plain"
                 type="button"
                 onClick={() => {
                   close()
@@ -332,7 +334,7 @@ export function ProjectPicker({
               >
                 <IconFolder size={14} aria-hidden />
                 {t('projectPicker.open')}
-              </button>
+              </Button>
             </div>
           </div>,
           document.body,

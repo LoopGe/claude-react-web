@@ -19,6 +19,7 @@ import { api } from '../../hooks/useApi'
 import { useT } from '../../i18n/useT'
 import { formatError } from '../../utils/format-error'
 import { AgentPresetEditor } from './AgentPresetEditor'
+import { Input, Select, Textarea } from '../ui/FormControls'
 
 type View = { kind: 'list' } | { kind: 'create' } | { kind: 'edit'; name: string }
 
@@ -331,7 +332,7 @@ function PresetCreateForm({
         <legend>{t('panel.agents.basic')}</legend>
         <label className="settings-field">
           <span>{t('panel.agents.createFrom')}</span>
-          <select
+          <Select
             value={baseName}
             disabled={saving || loadingBase}
             aria-label={t('panel.agents.createFrom')}
@@ -343,7 +344,7 @@ function PresetCreateForm({
                 {preset.name}
               </option>
             ))}
-          </select>
+          </Select>
           <span className="hint">
             {loadingBase
               ? t('panel.agents.loadingYaml')
@@ -353,7 +354,7 @@ function PresetCreateForm({
         </label>
         <label className="settings-field">
           <span>{t('panel.agents.name')}</span>
-          <input
+          <Input
             type="text"
             value={name}
             disabled={loadingBase || saving}
@@ -362,7 +363,7 @@ function PresetCreateForm({
         </label>
         <label className="settings-field">
           <span>{t('panel.agents.description')}</span>
-          <input
+          <Input
             type="text"
             value={description}
             disabled={loadingBase || saving}
@@ -371,7 +372,7 @@ function PresetCreateForm({
         </label>
         <label className="settings-field">
           <span>{baseDoc ? t('panel.agents.prompt') : t('panel.agents.promptOptional')}</span>
-          <textarea
+          <Textarea
             rows={4}
             value={prompt}
             disabled={loadingBase || saving}

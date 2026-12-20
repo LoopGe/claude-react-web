@@ -21,6 +21,7 @@ import { useMergedRef } from '../utils/mergedRef'
 import type { ProviderProfile } from '../types/config'
 import { isReservedProfileTemplateId } from '../../shared/profile-templates'
 import { cx } from '../utils/cx'
+import { Radio } from './ui/FormControls'
 
 interface Props {
   /** Candidate template profiles; "Blank" is synthesized by the dialog. */
@@ -101,8 +102,7 @@ export function ProfileCreateDialog({ profiles, busy = false, error, onConfirm, 
         <ul className="profile-create-options" ref={setListOs}>
           <li>
             <label className={cx('profile-create-option', selected === 'blank' && 'selected')}>
-              <input
-                type="radio"
+              <Radio
                 name="profile-create-template"
                 checked={selected === 'blank'}
                 disabled={busy}
@@ -130,8 +130,7 @@ export function ProfileCreateDialog({ profiles, busy = false, error, onConfirm, 
                   className={cx('profile-create-option', selected === p.id && !reserved && 'selected')}
                   title={reserved ? t('profiles.create.reserved', { id: p.id }) : undefined}
                 >
-                  <input
-                    type="radio"
+                  <Radio
                     name="profile-create-template"
                     checked={selected === p.id && !reserved}
                     disabled={busy || reserved}

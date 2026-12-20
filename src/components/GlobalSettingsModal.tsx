@@ -45,6 +45,7 @@ import { formatRelativeFromMs } from '../utils/format'
 import { SettingsTabNav } from './SettingsTabNav'
 import type { SettingsNavGroup } from './SettingsTabNav'
 import { CLAUDE_REACT_WEB_NAME, CONFIG_FILE_NAME, LOG_LEVEL_ENV, LOG_SCOPES_ENV, NPM_REGISTRY_URL, PROJECT_SKILL_DIR } from './settings/settings-copy'
+import { Checkbox, Radio } from './ui/FormControls'
 
 // ResetConfigDialog is only opened on demand from inside the settings dialog,
 // so load it lazily so the global-settings chunk isn't carrying its weight on
@@ -897,7 +898,7 @@ function SkillsTab({
           <div className="settings-skill-mode-grid">
             {loadModeOptions.map((option) => (
               <label key={option.mode} className={`settings-skill-mode-card${skillLoadMode === option.mode ? ' active' : ''}`}>
-                <input type="radio" checked={skillLoadMode === option.mode} onChange={() => onSkillLoadModeChange(option.mode)} />
+                <Radio checked={skillLoadMode === option.mode} onChange={() => onSkillLoadModeChange(option.mode)} />
                 <span>
                   <strong>{option.title}</strong>
                   <small>{option.desc}</small>
@@ -910,7 +911,7 @@ function SkillsTab({
               {skillNames.length === 0 && <EmptyState icon={<IconSparkles size={16} />} title={t('global.skills.noneYet')} />}
               {skillNames.map((name) => (
                 <label key={name} className={`settings-skill-check${enabledSkills.includes(name) ? ' active' : ''}`}>
-                  <input type="checkbox" checked={enabledSkills.includes(name)} onChange={() => toggleEnabled(name)} />
+                  <Checkbox checked={enabledSkills.includes(name)} onChange={() => toggleEnabled(name)} />
                   <span>{name}</span>
                 </label>
               ))}

@@ -16,6 +16,7 @@ import { useLocalizedText } from '../../i18n/localizedText'
 import { useT } from '../../i18n/useT'
 import type { PluginManifest } from '../../../shared/app-plugins/manifest.js'
 import type { NormalisedPermission } from '../../../shared/app-plugins/permissions.js'
+import { Checkbox } from '../ui/FormControls'
 
 /** Mirrors the server's inspect response (server/app-plugins). */
 interface Inspection {
@@ -278,7 +279,7 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
 
             {inspection.ok && (
               <label className="u-flex u-items-center u-gap-2 u-fs-base u-mt-2">
-                <input type="checkbox" checked={enableNow} onChange={(e) => setEnableNow(e.target.checked)} />
+                <Checkbox checked={enableNow} onChange={(e) => setEnableNow(e.target.checked)} />
                 {t('install.enableAfter')}
               </label>
             )}

@@ -21,6 +21,7 @@ import { useMergedRef } from '../utils/mergedRef'
 import { Overlay } from './Overlay'
 import { IconShield, IconExternalLink } from './icons/ToolIcons'
 import { useT } from '../i18n/useT'
+import { Checkbox } from './ui/FormControls'
 
 interface Props {
   open?: boolean
@@ -279,9 +280,8 @@ export function ElicitationDialog({ open = true, request, onDecide }: Props) {
                   {f.description && <span className="elicit-field-desc">{f.description}</span>}
                   {f.type === 'boolean' ? (
                     <label className="elicit-checkbox">
-                      <input
+                      <Checkbox
                         id={`elicit-${f.name}`}
-                        type="checkbox"
                         checked={values[f.name] === true}
                         disabled={busy}
                         onChange={(e) =>

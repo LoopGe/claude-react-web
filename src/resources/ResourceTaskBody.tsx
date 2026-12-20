@@ -13,6 +13,7 @@ import { isSafeUrl } from '../components/tool-views/shared'
 import { ElapsedTimer } from '../components/ElapsedTimer'
 import { SubagentTranscriptBody } from '../components/SubagentTranscriptBody'
 import { TaskResultBlock, TaskStatusIcon, TaskTypeIcon } from '../components/task-parts'
+import { Link } from '../components/ui/FormControls'
 import { TaskResultView, type TaskResultState } from '../components/TaskResultView'
 import { useTaskResult } from '../hooks/useTaskResult'
 import { canonicalResultText, hasRicherCanonicalResult as hasRicherResult } from '../utils/task-result'
@@ -184,9 +185,9 @@ function TaskDetails({
               {/* Untrusted tool/MCP data: never turn an unsafe scheme into a
                   live navigation target. */}
               {isSafeUrl(link.uri) ? (
-                <a href={link.uri} target="_blank" rel="noreferrer noopener">
+                <Link href={link.uri} target="_blank" rel="noreferrer noopener">
                   {link.title ?? link.name}
-                </a>
+                </Link>
               ) : (
                 <span>{link.title ?? link.name}</span>
               )}

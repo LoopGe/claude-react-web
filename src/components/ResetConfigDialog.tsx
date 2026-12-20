@@ -7,6 +7,7 @@ import { IconX } from './icons/ToolIcons'
 import { SERVER_RESET_ITEMS, DANGER_ITEMS, type ServerResetItem, type BrowserDataItem } from '../../shared/reset'
 import { Overlay } from './Overlay'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
+import { Checkbox } from './ui/FormControls'
 
 const BROWSER_CHILDREN: BrowserDataItem[] = ['input-history', 'drafts', 'appearance']
 const SERVER_LABELS: Record<ServerResetItem, RuntimeKey> = {
@@ -117,7 +118,7 @@ export function ResetConfigDialog({ open, onClose }: Props) {
 
   const renderServer = (it: ServerResetItem) => (
     <label key={it} className="reset-row">
-      <input type="checkbox" checked={server.has(it)} onChange={() => toggleServer(it)} />
+      <Checkbox checked={server.has(it)} onChange={() => toggleServer(it)} />
       <span>{tRuntime(SERVER_LABELS[it])}</span>
     </label>
   )
@@ -137,12 +138,12 @@ export function ResetConfigDialog({ open, onClose }: Props) {
           <div className="reset-group">
             <div className="reset-group-label">{t('reset.group.browser')}</div>
             <label className="reset-row">
-              <input type="checkbox" ref={(el) => { if (el) el.indeterminate = someBrowser }} checked={allBrowser} onChange={toggleAllBrowser} />
+              <Checkbox ref={(el) => { if (el) el.indeterminate = someBrowser }} checked={allBrowser} onChange={toggleAllBrowser} />
               <span><strong>{t('reset.group.browser')}</strong> {t('reset.browserAllHint')}</span>
             </label>
             <div className="reset-sub">
               {BROWSER_CHILDREN.map((c) => (
-                <label key={c} className="reset-row"><input type="checkbox" checked={browser.has(c)} onChange={() => toggleBrowser(c)} /><span>{tRuntime(BROWSER_LABELS[c])}</span></label>
+                <label key={c} className="reset-row"><Checkbox checked={browser.has(c)} onChange={() => toggleBrowser(c)} /><span>{tRuntime(BROWSER_LABELS[c])}</span></label>
               ))}
             </div>
           </div>

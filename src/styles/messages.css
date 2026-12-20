@@ -905,12 +905,10 @@
 
 /* --- Agent-definition form (Settings → Agents → New/Edit) --------------
    The form's own class names live here: chip-based tag inputs, the inline
-   checkbox row, block textareas, and a fieldset/legend reset. Its bare
-   <input>/<textarea>/<select> controls intentionally carry no .input class,
-   so the shared control chrome is reproduced scoped under .agent-def-form.
-   The global `select` rule already draws every select's dropdown arrow and
-   enforces its padding-right gutter, so these rules only supply the box
-   (border/radius/padding/width). */
+   checkbox row, block textareas, and a fieldset/legend reset. Controls are
+   rendered through ui/FormControls, which supplies the shared .input /
+   .textarea / .select chrome; the rules below add the form-local hover
+   pairing and semantics. */
 .agent-def-form {
   display: flex;
   flex-direction: column;
@@ -1177,24 +1175,6 @@
   color: var(--fg);
   flex: 1;
 }
-/* Shared control chrome (mirrors .input/.textarea/.select in controls.css). */
-.agent-def-form input[type="text"],
-.agent-def-form input[type="number"],
-.agent-def-form select,
-.agent-def-form textarea {
-  background-color: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-2-5);
-  color: var(--fg);
-  width: 100%;
-}
-.agent-def-form textarea {
-  resize: vertical;
-  min-height: 60px;
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-}
 .agent-def-form input[type="text"]:hover,
 .agent-def-form input[type="number"]:hover,
 .agent-def-form select:hover,
@@ -1250,32 +1230,17 @@
 }
 
 /* --- Tools tab (Settings → Tools) --------------------------------------
-   Same gap as the agent-definition form: bare <input>/<textarea> controls
-   (no .input class) plus .field-label / .settings-hint captions that have no
-   standalone rule. Scoped under .tools-tab so the generic .field-label name
-   never leaks into StructuredPanel, whose own .structured-panel .field-label
-   rule is self-contained. (The old .settings-hint explainer moved into the
-   group's .settings-group-desc when the tab became a settings-group — no
+   .field-label / .settings-hint captions that have no standalone rule.
+   Controls come from ui/FormControls (.input/.textarea); only the hover
+   border lives below. Scoped under .tools-tab so the generic .field-label
+   name never leaks into StructuredPanel, whose own .structured-panel
+   .field-label rule is self-contained. (The old .settings-hint explainer moved into the group's
+   .settings-group-desc when the tab became a settings-group — no
    .settings-hint remains under .tools-tab.) */
 .tools-tab .field-label {
   display: block;
   font-size: var(--fs-sm);
   color: var(--fg-muted);
-}
-.tools-tab input,
-.tools-tab textarea {
-  background-color: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-2-5);
-  color: var(--fg);
-  width: 100%;
-}
-.tools-tab textarea {
-  resize: vertical;
-  min-height: 60px;
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
 }
 .tools-tab input:hover,
 .tools-tab textarea:hover {

@@ -30,6 +30,7 @@ import type {
 import { PanelOverlay } from '../PanelOverlay'
 import { Overlay } from '../Overlay'
 import { formatBytes, formatRelativeFromMs } from '../../utils/format'
+import { Checkbox } from '../ui/FormControls'
 
 /** Rows are host-issued proposals; drop malformed wire entries instead of
  *  letting one bad plugin response break the native resume list. */
@@ -366,8 +367,7 @@ export function ResumeSessionDialog({ open = true, defaultCwd, onResume, onCance
 
         {defaultCwd && (
           <label className="u-flex u-items-center u-gap-2 u-mt-2 u-fs-base u-muted u-pointer">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={allProjects}
               onChange={(e) => setAllProjects(e.target.checked)}
             />

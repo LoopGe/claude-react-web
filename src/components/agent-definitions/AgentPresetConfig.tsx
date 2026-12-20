@@ -24,6 +24,7 @@ import { api } from '../../hooks/useApi'
 import { useLocale, useT } from '../../i18n/useT'
 import { formatError } from '../../utils/format-error'
 import { SettingsRow } from '../SettingsRow'
+import { Checkbox, Disclosure, Input, Select, Textarea } from '../ui/FormControls'
 
 interface ToolServerInfo {
   id: string
@@ -95,8 +96,7 @@ function AllToggle({
 }) {
   return (
     <label className="preset-check-all">
-      <input
-        type="checkbox"
+      <Checkbox
         checked={checked}
         disabled={disabled}
         aria-label={ariaLabel}
@@ -166,7 +166,7 @@ function MultiCheck({
   return (
     <div className="preset-check-wrap">
       {allOptions.length > 6 && (
-        <input
+        <Input
           type="text"
           className="preset-check-search"
           value={query}
@@ -181,8 +181,7 @@ function MultiCheck({
         ) : (
           filtered.map((option) => (
             <label key={option.value} className="preset-check-item">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={selectedSet.has(option.value)}
                 disabled={readOnly}
                 onChange={(event) => toggle(option.value, event.target.checked)}
@@ -197,7 +196,7 @@ function MultiCheck({
       </div>
       {!readOnly && addPlaceholder && (
         <div className="preset-custom-add">
-          <input
+          <Input
             type="text"
             value={draft}
             placeholder={addPlaceholder}
@@ -356,10 +355,10 @@ export function AgentPresetConfig({
 
       <ConfigSection title={t('panel.agents.basicSection')}>
         <SettingsRow title={t('panel.agents.name')} hint={t('panel.agents.nameImmutable')} stack>
-          <input type="text" value={doc.name} readOnly aria-label={t('panel.agents.name')} />
+          <Input type="text" value={doc.name} readOnly aria-label={t('panel.agents.name')} />
         </SettingsRow>
         <SettingsRow title={t('panel.agents.description')} stack>
-          <input
+          <Input
             type="text"
             value={doc.description}
             readOnly={readOnly}
@@ -368,7 +367,7 @@ export function AgentPresetConfig({
           />
         </SettingsRow>
         <SettingsRow title={t('panel.agents.prompt')} stack>
-          <textarea
+          <Textarea
             className="preset-prompt"
             rows={8}
             value={doc.prompt}
@@ -381,7 +380,7 @@ export function AgentPresetConfig({
 
       <ConfigSection title={t('panel.agents.modelSection')}>
         <SettingsRow title={t('panel.agents.model')} stack>
-          <select
+          <Select
             value={doc.model ?? ''}
             disabled={readOnly}
             aria-label={t('panel.agents.model')}
@@ -393,12 +392,12 @@ export function AgentPresetConfig({
                 {model.displayName ? `${model.displayName} (${model.id})` : model.id}
               </option>
             ))}
-          </select>
+          </Select>
         </SettingsRow>
         <SettingsRow title={t('panel.agents.effort')} stack>
           {typeof doc.effort === 'number' ? (
             <div className="preset-inline-row">
-              <input
+              <Input
                 type="number"
                 step="any"
                 value={doc.effort}
@@ -420,7 +419,7 @@ export function AgentPresetConfig({
               </button>
             </div>
           ) : (
-            <select
+            <Select
               value={doc.effort ?? ''}
               disabled={readOnly}
               aria-label={t('panel.agents.effort')}
@@ -436,11 +435,11 @@ export function AgentPresetConfig({
                   {level}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
         </SettingsRow>
         <SettingsRow title={t('panel.agents.permissionMode')} hint={permissionHint} stack>
-          <select
+          <Select
             value={permissionPreset}
             disabled={readOnly}
             aria-label={t('panel.agents.permissionMode')}
@@ -458,10 +457,10 @@ export function AgentPresetConfig({
                 {tCommon(preset.labelKey)}
               </option>
             ))}
-          </select>
+          </Select>
         </SettingsRow>
         <SettingsRow title={t('panel.agents.maxTurns')} hint={t('panel.agents.maxTurnsHint')} stack>
-          <input
+          <Input
             type="number"
             min={1}
             value={doc.maxTurns ?? ''}
@@ -520,8 +519,7 @@ export function AgentPresetConfig({
             </SettingsRow>
           )
         ) : (
-          <details className="preset-details">
-            <summary>{t('panel.agents.disallowedTools')}</summary>
+          <Disclosure className="preset-details" summary={t('panel.agents.disallowedTools')}>
             <SettingsRow
               title={t('panel.agents.disallowedTools')}
               hint={t('panel.agents.disallowedToolsHint')}
@@ -537,7 +535,7 @@ export function AgentPresetConfig({
                 emptyText={t('panel.agents.noToolCatalog')}
               />
             </SettingsRow>
-          </details>
+          </Disclosure>
         )}
         <SettingsRow title={t('panel.agents.skills')} stack>
           {readOnly ? (
@@ -625,7 +623,7 @@ export function AgentPresetConfig({
                         {defaultState}
                       </span>
                     </div>
-                    <select
+                    <Select
                       value={value}
                       disabled={readOnly}
                       aria-label={`${t('panel.agents.toolServers')}: ${localized(server.title) || server.id}`}
@@ -639,7 +637,7 @@ export function AgentPresetConfig({
                       <option value="inherit">{t('panel.agents.inherit')}</option>
                       <option value="on">{t('panel.agents.on')}</option>
                       <option value="off">{t('panel.agents.off')}</option>
-                    </select>
+                    </Select>
                   </div>
                 )
               })}
@@ -651,7 +649,7 @@ export function AgentPresetConfig({
           hint={t('panel.agents.sessionMcpHint')}
           stack
         >
-          <select
+          <Select
             value={sessionMcpMode}
             disabled={readOnly}
             aria-label={t('panel.agents.compositionMcpServers')}
@@ -665,7 +663,7 @@ export function AgentPresetConfig({
             <option value="inherit">{t('panel.agents.modeInherit')}</option>
             <option value="none">{t('panel.agents.modeNone')}</option>
             <option value="only">{t('panel.agents.modeOnly')}</option>
-          </select>
+          </Select>
           {sessionMcpMode === 'only' && (
             <MultiCheck
               options={mcpOptions}
@@ -678,7 +676,7 @@ export function AgentPresetConfig({
           )}
         </SettingsRow>
         <SettingsRow title={t('panel.agents.thinking')} stack>
-          <select
+          <Select
             value={thinkMode}
             disabled={readOnly}
             aria-label={t('panel.agents.thinking')}
@@ -700,9 +698,9 @@ export function AgentPresetConfig({
             <option value="adaptive">{t('panel.agents.thinkingAdaptive')}</option>
             <option value="disabled">{t('panel.agents.thinkingDisabled')}</option>
             <option value="enabled">{t('panel.agents.thinkingEnabled')}</option>
-          </select>
+          </Select>
           {thinkMode === 'enabled' && (
-            <input
+            <Input
               type="number"
               min={1}
               value={thinkBudget ?? ''}

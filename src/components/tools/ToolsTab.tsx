@@ -4,6 +4,7 @@ import { api } from '../../hooks/useApi'
 import { useToast } from '../../hooks/useToast'
 import { useT } from '../../i18n/useT'
 import { TOOLS_ALLOWED_PLACEHOLDER, TOOLS_DISALLOWED_PLACEHOLDER } from '../settings/settings-copy'
+import { Input, Textarea } from '../ui/FormControls'
 
 /** First-party built-in tools a session can enable / allow / disallow. The
  *  list is illustrative — unknown names are forwarded to the SDK verbatim. */
@@ -113,15 +114,15 @@ export default function ToolsTab({ sessionId }: Props) {
         </div>
         <div className="settings-group-body tools-tab">
           <label className="field-label">{t('panel.tools.toolsLabel')}</label>
-          <input value={tools} onChange={(e) => setTools(e.target.value)} placeholder={BUILTIN_TOOLS.join(', ')} />
+          <Input value={tools} onChange={(e) => setTools(e.target.value)} placeholder={BUILTIN_TOOLS.join(', ')} />
           <label className="field-label">{t('panel.tools.allowedLabel')}</label>
-          <input value={allowed} onChange={(e) => setAllowed(e.target.value)} placeholder={TOOLS_ALLOWED_PLACEHOLDER} />
+          <Input value={allowed} onChange={(e) => setAllowed(e.target.value)} placeholder={TOOLS_ALLOWED_PLACEHOLDER} />
           <label className="field-label">{t('panel.tools.disallowedLabel')}</label>
-          <input value={disallowed} onChange={(e) => setDisallowed(e.target.value)} placeholder={TOOLS_DISALLOWED_PLACEHOLDER} />
+          <Input value={disallowed} onChange={(e) => setDisallowed(e.target.value)} placeholder={TOOLS_DISALLOWED_PLACEHOLDER} />
           <label className="field-label">{t('panel.tools.aliasesLabel')}</label>
-          <textarea value={aliases} onChange={(e) => setAliases(e.target.value)} rows={3} />
+          <Textarea value={aliases} onChange={(e) => setAliases(e.target.value)} rows={3} />
           <label className="field-label">{t('panel.tools.configLabel')}</label>
-          <textarea value={config} onChange={(e) => setConfig(e.target.value)} rows={3} />
+          <Textarea value={config} onChange={(e) => setConfig(e.target.value)} rows={3} />
           <button className="btn btn-sm" onClick={() => void saveProfile()} disabled={saving}>
             {saving ? t('panel.tools.saving') : t('panel.tools.save')}
           </button>

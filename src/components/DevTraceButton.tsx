@@ -24,6 +24,7 @@ import { HoverPopover } from './HoverPopover'
 import { IconCircleDot, IconGauge } from './icons/ToolIcons'
 import { useT } from '../i18n/useT'
 import type { ChatKey } from '../../shared/i18n/dictionaries/en/chat'
+import { Checkbox } from './ui/FormControls'
 
 const CAPTURE_WINDOW_MS = 10_000
 const CAPTURE_TAIL_MS = 2_000
@@ -192,8 +193,7 @@ export function DevTraceButton() {
           <div className="dev-trace-menu-title">{t('devTrace.menuTitle')}</div>
           {OPTION_LABELS.map(({ key, label }) => (
             <label key={key} className="dev-trace-menu-option">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={recordOptions[key]}
                 onChange={() => {
                   setRecordOptions((current) => ({ ...current, [key]: !current[key] }))

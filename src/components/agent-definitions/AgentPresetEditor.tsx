@@ -22,6 +22,7 @@ import { useT, type TFunction } from '../../i18n/useT'
 import { formatError } from '../../utils/format-error'
 import { SettingsRow } from '../SettingsRow'
 import { AgentPresetConfig } from './AgentPresetConfig'
+import { Input, Textarea } from '../ui/FormControls'
 
 export interface AgentPresetEditorProps {
   name: string
@@ -344,7 +345,7 @@ export function AgentPresetEditor({
                     hint={t('panel.agents.copyToCustomHint')}
                     stack
                   >
-                    <input
+                    <Input
                       type="text"
                       value={copyName}
                       aria-label={t('panel.agents.copyName')}
@@ -391,7 +392,7 @@ export function AgentPresetEditor({
             {yaml === null ? (
               <div className="settings-note">{t('panel.agents.loadingYaml')}</div>
             ) : (
-              <textarea
+              <Textarea
                 className="preset-yaml"
                 aria-label={t('panel.agents.yamlEditor')}
                 rows={18}

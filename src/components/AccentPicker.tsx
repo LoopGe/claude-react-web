@@ -13,6 +13,7 @@ import { ACCENT_COLORS, isPresetAccent } from '../theme'
 import { useRecentColors } from '../hooks/useRecentColors'
 import { useT } from '../i18n/useT'
 import { HoverHint } from './HoverHint'
+import { Input } from './ui/FormControls'
 
 // --- Custom-colour swatch ---------------------------------------------------
 
@@ -51,7 +52,7 @@ function CustomColorSwatch({ onChange, onCommitColor }: CustomColorSwatchProps) 
         style={{ '--swatch': 'transparent', '--swatch-strong': 'var(--fg)' } as CSSProperties}
         aria-label={t('appearance.accent.addCustom')}
       >
-        <input
+        <Input
           ref={inputRef}
           type="color"
           defaultValue={ACCENT_COLORS[0].accent}

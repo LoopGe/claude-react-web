@@ -68,6 +68,7 @@ const McpInstaller = lazy(() =>
 import { formatTokens, formatJson } from '../utils/format'
 import { pluginTagOf } from '../utils/text'
 import type { ContextUsage } from '../types/context-usage'
+import { Checkbox, Radio } from './ui/FormControls'
 
 // Session-scoped leaves only. Agent definitions and server performance
 // metrics are app-wide and live in GlobalSettingsModal.
@@ -1974,8 +1975,7 @@ function SessionSkillPolicyCard({
             key={option}
             className={`settings-skill-mode-card${kind === option ? ' active' : ''}`}
           >
-            <input
-              type="radio"
+            <Radio
               name={`session-skill-${session.id}`}
               checked={kind === option}
               disabled={disabled}
@@ -2001,8 +2001,7 @@ function SessionSkillPolicyCard({
               key={name}
               className={`settings-skill-check${allowlistSet.has(name) ? ' active' : ''}`}
             >
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={allowlistSet.has(name)}
                 disabled={disabled}
                 onChange={() => toggleAllow(name)}

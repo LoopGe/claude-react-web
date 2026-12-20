@@ -16,6 +16,7 @@ import { IconFolder, IconX } from './icons/ToolIcons'
 import { AnimatedCollapse } from './AnimatedCollapse'
 import { Overlay } from './Overlay'
 import { useT } from '../i18n/useT'
+import { Checkbox } from './ui/FormControls'
 
 interface DirEntry {
   name: string
@@ -221,7 +222,7 @@ export function DirectoryPicker({
             ↑ {t('directory.up')}
           </button>
           <label className="toggle">
-            <input type="checkbox" checked={showHidden} onChange={(e) => {
+            <Checkbox checked={showHidden} onChange={(e) => {
               setShowHidden(e.target.checked)
               void loadList(path, e.target.checked)
             }} />

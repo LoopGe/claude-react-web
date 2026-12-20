@@ -10,6 +10,7 @@
 
 import { memo, useMemo } from 'react'
 import { Markdown } from '../Markdown'
+import { Disclosure } from '../ui/FormControls'
 import type { SdkMessage } from '../../types'
 import { formatFullTimestamp } from '../../utils/format'
 import { formatApiErrorForDisplay } from '../../utils/format-error'
@@ -800,12 +801,11 @@ export const MessageView = memo(function MessageView({
             {msg.context_usage && <ContextUsageReportCard usage={msg.context_usage} />}
             {msg.usage_report && <UsageReportCard report={msg.usage_report} />}
             {(msg.context_usage || msg.usage_report) ? (
-              <details className="msg-report-raw">
-                <summary>{t('msg.rawOutput')}</summary>
+              <Disclosure className="msg-report-raw" summary={t('msg.rawOutput')}>
                 {blocks.map((b, i) => (
                   <BlockView key={i} block={b} searchQuery={searchQuery} activeMatchIdx={blockActiveIdx[i]} toolResultActiveMatchIdx={activeResultIdxByBlock?.[i]} />
                 ))}
-              </details>
+              </Disclosure>
             ) : (
               blocks.map((b, i) => (
                 <BlockView key={i} block={b} searchQuery={searchQuery} activeMatchIdx={blockActiveIdx[i]} toolResultActiveMatchIdx={activeResultIdxByBlock?.[i]} />

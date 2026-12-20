@@ -16,6 +16,7 @@ import { useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import { useT } from '../i18n/useT'
 import { ProjectPicker } from './session-list/ProjectPicker'
+import { Disclosure } from './ui/FormControls'
 
 type CardAction = () => void | Promise<void>
 
@@ -183,10 +184,9 @@ function ErrorCard({
         </div>
       )}
       {stderrTail && stderrTail.length > 0 && (
-        <details className="chat-panel-stderr-details">
-          <summary>stderr</summary>
+        <Disclosure className="chat-panel-stderr-details" summary="stderr">
           <pre className="diag-stderr">{stderrTail.slice(-STDERR_TAIL_LINES).join('\n')}</pre>
-        </details>
+        </Disclosure>
       )}
       {(showResume || showFork) && (
         <div className="empty-state-actions">

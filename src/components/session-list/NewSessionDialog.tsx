@@ -38,6 +38,7 @@ import { NEW_SESSION_AUTO_COMPACT_WINDOW_KEY } from '../../constants/recentKeys'
 import { clamp } from '../../utils/clamp'
 import { groupNameIssue } from '../../utils/group-name'
 import { groupSizeLabel } from '../../utils/group-active'
+import { Checkbox } from '../ui/FormControls'
 
 /** The create-dialog controls a preset composition can write. */
 interface PresetFieldSnapshot {
@@ -1154,8 +1155,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                             key={srv.name}
                             className="u-flex u-items-center u-gap-2 u-fs-base u-pointer"
                           >
-                            <input
-                              type="checkbox"
+                            <Checkbox
                               checked={enabledMcpServers.has(srv.name)}
                               onChange={() => toggleGlobalMcp(srv.name)}
                             />
@@ -1206,8 +1206,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                           key={name}
                           className="u-flex u-items-center u-gap-2 u-fs-base u-pointer"
                         >
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             checked={checked}
                             onChange={() => toggleFirstParty(name, def.enabled)}
                           />
@@ -1233,8 +1232,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                           key={key}
                           className="u-flex u-items-center u-gap-2 u-fs-base u-pointer"
                         >
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             checked={enabledPlugins.has(key)}
                             onChange={() => togglePlugin(key)}
                           />

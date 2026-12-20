@@ -13,6 +13,7 @@ import type { McpServerConfigMeta, McpServerInput } from '../types'
 import { IconX } from './icons/ToolIcons'
 import { useT } from '../i18n/useT'
 import { Overlay } from './Overlay'
+import { Checkbox } from './ui/FormControls'
 
 interface Props {
   open?: boolean
@@ -315,8 +316,7 @@ function McpInstallerForm({ open = true, server, onSave, onClose }: Props) {
 
           {/* alwaysLoad */}
           <label className="u-flex u-items-center u-gap-2 u-fs-base">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={alwaysLoad}
               onChange={(e) => setAlwaysLoad(e.target.checked)}
             />

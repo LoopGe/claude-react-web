@@ -34,6 +34,7 @@ import {
   useOptionalTeamAttentionStore,
   useTeamAttention,
 } from '../team/team-attention'
+import { Checkbox } from '../components/ui/FormControls'
 
 const MESSAGES_SHOWN = 50
 
@@ -314,8 +315,7 @@ function TaskDraftFields({
           <div className="team-dep-list">
             {depCandidates.map((other) => (
               <label key={other.id} className="team-dep-item">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={draft.blockedBy.includes(other.id)}
                   disabled={disabled}
                   onChange={() => onChange((prev) => ({ ...prev, blockedBy: toggleDep(prev.blockedBy, other.id) }))}
@@ -1130,13 +1130,12 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                   {editOwnerChanged && editOwner !== '' && editOwner !== TEAM_LEAD_NAME && (
                     editUnavailable !== null ? (
                       <label className="team-check-row">
-                        <input type="checkbox" disabled />
+                        <Checkbox disabled />
                         <span>{unavailableText(editOwner, editUnavailable)}</span>
                       </label>
                     ) : (
                       <label className="team-check-row">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={editNotify}
                           disabled={busy}
                           onChange={(e) => setEditNotify(e.target.checked)}
@@ -1307,8 +1306,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                 {snapshot.enabled ? (
                   <>
                     <label className="team-check-row">
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={snapshot.writeScopesMode === 'enforced'}
                         disabled={settingsBusy || Boolean(snapshot.failure)}
                         onChange={(e) => void setWriteScopesMode(e.target.checked ? 'enforced' : 'advisory')}
@@ -1511,13 +1509,12 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                   {newTaskOwner !== '' && newTaskOwner !== TEAM_LEAD_NAME && (
                     newTaskUnavailable !== null ? (
                       <label className="team-check-row">
-                        <input type="checkbox" disabled />
+                        <Checkbox disabled />
                         <span>{unavailableText(newTaskOwner, newTaskUnavailable)}</span>
                       </label>
                     ) : (
                       <label className="team-check-row">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={newTaskNotify}
                           disabled={taskBusy !== null}
                           onChange={(e) => setNewTaskNotify(e.target.checked)}

@@ -4223,3 +4223,8 @@ select.input {
 @media (prefers-reduced-motion: reduce) {
   .work-run-chevron { transition: none; }
 }
+
+/* Text links rendered through components/ui/FormControls Link: accent ink,
+   underline on hover (same language as Markdown links). */
+.ui-link { color: var(--accent-text); text-decoration: none; }
+.ui-link:hover { text-decoration: underline; }

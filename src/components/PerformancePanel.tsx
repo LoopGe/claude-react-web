@@ -5,6 +5,7 @@ import { PerfSparkline } from './PerfSparkline'
 import { useT } from '../i18n/useT'
 import { formatBytes, formatElapsed } from '../utils/format'
 import type { MetricsBucketSnapshot, MetricsHistogramSnapshot, MetricsSnapshot } from '../../shared/metrics.js'
+import { Checkbox } from './ui/FormControls'
 
 /** Millisecond formatting: integers once large, one decimal below. */
 function fmtMs(v: number): string {
@@ -226,7 +227,7 @@ export function PerformancePanel() {
         <h4>{t('panel.perf.title')}</h4>
         <div className="perf-controls">
           <label className="perf-auto">
-            <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
+            <Checkbox checked={auto} onChange={(e) => setAuto(e.target.checked)} />
             {t('panel.perf.auto')}
           </label>
           <button className="btn btn-sm" onClick={() => void refresh()}>

@@ -16,6 +16,7 @@ import { TurnDiffView } from './TurnDiffView'
 import { FullDiffViewer } from './FullDiffViewer'
 import { FieldPicker } from './FieldPicker'
 import { useT } from '../i18n/useT'
+import { Button } from './ui/FormControls'
 
 export interface TurnChangesPanelProps {
   sessionId: string
@@ -92,8 +93,22 @@ export function TurnChangesPanel({ sessionId, resultUuid, initialIndex }: TurnCh
           />
         </div>
         <div className="turn-review-diff-modes" role="group" aria-label={t('review.viewAria')}>
-          <button type="button" aria-pressed={view === 'changes'} onClick={() => { selectView('changes') }}>{t('review.part')}</button>
-          <button type="button" aria-pressed={view === 'full-file'} onClick={() => { selectView('full-file') }}>{t('review.full')}</button>
+          <Button
+            variant="plain"
+            type="button"
+            aria-pressed={view === 'changes'}
+            onClick={() => { selectView('changes') }}
+          >
+            {t('review.part')}
+          </Button>
+          <Button
+            variant="plain"
+            type="button"
+            aria-pressed={view === 'full-file'}
+            onClick={() => { selectView('full-file') }}
+          >
+            {t('review.full')}
+          </Button>
         </div>
       </header>
       <div className="turn-review-diff">

@@ -13,6 +13,7 @@ import type { McpServerConfigMeta, McpExportFile } from '../types'
 import { Overlay } from './Overlay'
 import { IconX } from './icons/ToolIcons'
 import { useT } from '../i18n/useT'
+import { Checkbox } from './ui/FormControls'
 
 interface Props {
   open?: boolean
@@ -117,8 +118,7 @@ export function McpExportDialog({ open = true, servers, onClose }: Props) {
         {servers.length === 0 && <div className="hint">{t('export.none')}</div>}
         {servers.map((srv) => (
           <label key={srv.name} className="u-flex u-items-center u-gap-2 u-fs-base">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={!!selected[srv.name]}
               onChange={(e) => setSelected((prev) => ({ ...prev, [srv.name]: e.target.checked }))}
             />
@@ -127,7 +127,7 @@ export function McpExportDialog({ open = true, servers, onClose }: Props) {
           </label>
         ))}
         <label className="u-flex u-items-center u-gap-2 u-fs-base">
-          <input type="checkbox" checked={includeSecrets} onChange={(e) => setIncludeSecrets(e.target.checked)} />
+          <Checkbox checked={includeSecrets} onChange={(e) => setIncludeSecrets(e.target.checked)} />
           {t('export.includeSecrets')}
         </label>
         {!includeSecrets && (
