@@ -4,14 +4,32 @@ import { toolServerRegistry } from './tool-servers/registry.js'
 import { HOST_TOOL_PLUGIN_ID } from '../shared/first-party.js'
 import type { PluginToolContext } from './tool-servers/types.js'
 
-function makeSession(meta: Record<string, unknown>, extra: Record<string, unknown> = {}): Record<string, unknown> {
+type FakeSession = {
+  meta: Record<string, unknown>
+  runtime: {
+    capabilities: Record<string, unknown>
+    turn: { running: boolean }
+    misc: { dynamicMcpServers?: Record<string, unknown> }
+  }
+  services: { handle: Record<string, unknown> }
+}
+
+function makeSession(meta: Record<string, unknown>, extra: { running?: boolean; dynamicMcpServers?: Record<string, unknown> } = {}): FakeSession {
   const defaults: Record<string, unknown> = {
     id: 's1', provider: 'test', createdAt: 0, lastActivityAt: 0, messageCount: 0, terminated: false,
   }
   for (const [key, value] of Object.entries(defaults)) {
     if (!(key in meta)) meta[key] = value
   }
-  return { meta, ...extra }
+  return {
+    meta,
+    runtime: {
+      capabilities: {},
+      turn: { running: extra.running === true },
+      misc: { dynamicMcpServers: extra.dynamicMcpServers },
+    },
+    services: { handle: {} },
+  }
 }
 
 function makeDeps(session: Record<string, unknown>, extraConfigs: Record<string, unknown> = {}) {
@@ -143,7 +161,7 @@ describe('SessionMcpManager first-party vs user MCP conflicts', () => {
       // The user's config is preserved verbatim; the in-process server is not
       // layered over it.
       expect(forwarded['mcp-tools']).toEqual({ type: 'stdio', command: 'node' })
-      expect(session.firstPartyErrors).toEqual({
+      expect(session.runtime.capabilities.firstPartyErrors).toEqual({
         'mcp-tools': "tool server 'mcp-tools' conflicts with a configured MCP server; not injected",
       })
     } finally {

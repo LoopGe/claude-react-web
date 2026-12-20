@@ -206,8 +206,8 @@ async function sendAndWait(
   }, { timeout: 5000 })
 }
 
-function liveSession(sm: SessionManager, id: string): { handle: ProviderSessionHandle } {
-  return (sm as unknown as { sessions: Map<string, { handle: ProviderSessionHandle }> })
+function liveSession(sm: SessionManager, id: string): { services: { handle: ProviderSessionHandle } } {
+  return (sm as unknown as { sessions: Map<string, { services: { handle: ProviderSessionHandle } }> })
     .sessions.get(id)!
 }
 
@@ -678,7 +678,7 @@ describe('native subagent transcripts end to end', () => {
         : { permissionMode: 'bypassPermissions' })
       const agentId = `agent-${failure}`
       if (failure === 'descriptor-write') {
-        const log = (nativeCoreOf(liveSession(fx.sm, id).handle) as unknown as { log: NativeSessionLog }).log
+        const log = (nativeCoreOf(liveSession(fx.sm, id).services.handle) as unknown as { log: NativeSessionLog }).log
         const originalAppendDurable = log.appendDurable.bind(log)
         vi.spyOn(log, 'appendDurable').mockImplementation(async (input) => {
           if ((input as { type?: string }).type === 'subagent/descriptor') {

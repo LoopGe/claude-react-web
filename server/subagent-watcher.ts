@@ -726,14 +726,14 @@ export class BackgroundWatcherRegistry {
     perSession.set(toolUseId, entry)
     // Seed a TaskRecord for this watcher-tracked subagent. CLI versions that
     // emit no task_* frames for background Agent dispatches (the watcher's
-    // reason to exist) would otherwise never surface in session.taskState.tasks /
+    // reason to exist) would otherwise never surface in session.runtime.tasks.tasks /
     // the TasksPanel. A real task_started arriving later overwrites the seed
     // via applyTaskEvent's upsert; the watcher's own synthesized completion
     // settles it otherwise.
     const now = Date.now()
-    const seeded = session.taskState.tasks.get(agentId)
+    const seeded = session.runtime.tasks.tasks.get(agentId)
     if (!seeded) {
-      session.taskState.tasks.set(agentId, {
+      session.runtime.tasks.tasks.set(agentId, {
         taskId: agentId,
         toolUseId,
         description: 'Background subagent',
@@ -782,9 +782,9 @@ export class BackgroundWatcherRegistry {
     // fold already settled the seed itself and it is left intact).
     if (session) {
       let removed = false
-      for (const [taskId, rec] of session.taskState.tasks) {
+      for (const [taskId, rec] of session.runtime.tasks.tasks) {
         if (rec.toolUseId === toolUseId && !isTerminalTaskStatus(rec.status)) {
-          session.taskState.tasks.delete(taskId)
+          session.runtime.tasks.tasks.delete(taskId)
           removed = true
         }
       }
@@ -822,8 +822,8 @@ export class BackgroundWatcherRegistry {
       agentId,
       completion,
     })
-    pushBounded(session.history, msg, this.deps.historyCap)
-    for (const sub of session.channels.subscribers.values()) {
+    pushBounded(session.runtime.transcript.history, msg, this.deps.historyCap)
+    for (const sub of session.runtime.channels.subscribers.values()) {
       try { sub.push(msg) } catch { /* subscriber dead — skip */ }
     }
     // Fold the same notification into the task-state cache so the seeded
@@ -967,7 +967,7 @@ export class BackgroundWatcherRegistry {
     if (live.size > 0) {
       let anyKnown = false
       for (const id of live) {
-        if (session.taskState.tasks.has(id)) { anyKnown = true; break }
+        if (session.runtime.tasks.tasks.has(id)) { anyKnown = true; break }
       }
       if (!anyKnown) {
         for (const entry of perSession.values()) {

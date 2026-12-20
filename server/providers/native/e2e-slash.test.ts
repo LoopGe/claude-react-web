@@ -246,8 +246,8 @@ async function sendAndWait(
 
 /** The manager's ring entry (the UI-facing copy) for one typed prompt. */
 function ringUserFrame(fx: Fixture, id: string, content: string): Frame | undefined {
-  const s = (fx.sm as unknown as { sessions: Map<string, { history: Frame[] }> }).sessions.get(id)!
-  return s.history.find((f) => f.type === 'user' && f.message?.content === content)
+  const s = (fx.sm as unknown as { sessions: Map<string, { runtime: { transcript: { history: Frame[] } } }> }).sessions.get(id)!
+  return s.runtime.transcript.history.find((f) => f.type === 'user' && f.message?.content === content)
 }
 
 /** The durable hidden-instruction events of a session log, in order. */
@@ -371,7 +371,7 @@ describe('native slash surface end to end through SessionManager', () => {
 
     // Compaction pairing treats a command expansion exactly like a skill one.
     const core = nativeCoreOf(
-      (fx.sm as unknown as { sessions: Map<string, { handle: ProviderSessionHandle }> }).sessions.get(id)!.handle,
+      (fx.sm as unknown as { sessions: Map<string, { services: { handle: ProviderSessionHandle } }> }).sessions.get(id)!.services.handle,
     ) as unknown as { getSkillCompactionEntries(): Array<{ afterUserUuid: string; body: string }> }
     const raw = rawUserEvents(stateDir, id)
     expect(core.getSkillCompactionEntries()).toEqual([
@@ -577,9 +577,9 @@ describe('native slash surface end to end through SessionManager', () => {
     expect(resumed.id).toBe(id)
     sessionIds.push({ sm: second.sm, id })
     const live = (second.sm as unknown as {
-      sessions: Map<string, { handle: ProviderSessionHandle }>
+      sessions: Map<string, { services: { handle: ProviderSessionHandle } }>
     }).sessions.get(id)
-    const modelHistory = (nativeCoreOf(live!.handle) as unknown as {
+    const modelHistory = (nativeCoreOf(live!.services.handle) as unknown as {
       history: Array<{ role: string; content: unknown }>
     }).history
     const shape = (ms: Array<{ role: string; content: unknown }>) =>
@@ -799,9 +799,9 @@ describe('native /compact control action', () => {
     // SAME session id — no handoff replacement. Compact is an APPEND
     // (retain-history design): the ring keeps the pre-compact conversation
     // and the manual divider + summary append AFTER it, in that order.
-    const live = (fx.sm as unknown as { sessions: Map<string, { history: Frame[] }> }).sessions
+    const live = (fx.sm as unknown as { sessions: Map<string, { runtime: { transcript: { history: Frame[] } } }> }).sessions
     expect(live.has(id)).toBe(true)
-    const ring = live.get(id)!.history
+    const ring = live.get(id)!.runtime.transcript.history
     const helloIdx = ring.findIndex((f) => f.type === 'user' && f.message?.content === 'hello')
     const boundaryIdx = ring.findIndex((f) => f.type === 'system' && f.subtype === 'compact_boundary')
     const summaryIdx = ring.findIndex((f) => f.type === 'user' && f.isCompactSummary === true && f.message?.content === 'MOCK SUMMARY')

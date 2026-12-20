@@ -47,8 +47,8 @@ type StreamRequest = {
 type StreamHandler = (req: StreamRequest, round: number) => CanonicalEvent[] | Promise<CanonicalEvent[]>
 
 type LiveSession = {
-  handle: ProviderSessionHandle
-  taskState: { tasks: Map<string, TaskRecordUi> }
+  services: { handle: ProviderSessionHandle }
+  runtime: { tasks: { tasks: Map<string, TaskRecordUi> } }
 }
 
 type Fixture = {
@@ -265,7 +265,7 @@ describe('native mid-turn Monitor/task-notification delivery', () => {
     })
     const id = await createSession(fx, dir, 'mon-mid')
     const { frames, unsubscribe } = collectFrames(fx.sm, id)
-    const handle = liveSession(fx.sm, id).handle
+    const handle = liveSession(fx.sm, id).services.handle
 
     try {
       await fx.sm.send(id, 'watch then work')
@@ -307,7 +307,7 @@ describe('native mid-turn Monitor/task-notification delivery', () => {
       expect(injections).toHaveLength(1)
       expect(parseTaskNotificationInjection(injections[0])).toBeNull()
       expect(classifyTaskNotificationInjection(injections[0])).toEqual({ foldable: false, hasPayload: true })
-      expect(liveSession(fx.sm, id).taskState.tasks.get('mon-mid')?.status).toBe('running')
+      expect(liveSession(fx.sm, id).runtime.tasks.tasks.get('mon-mid')?.status).toBe('running')
       // No informational banner (that is the hook-rewake path).
       expect(informationalBanners(frames)).toHaveLength(0)
       // No stray second turn after stabilization.
@@ -344,7 +344,7 @@ describe('native mid-turn Monitor/task-notification delivery', () => {
     })
     const id = await createSession(fx, dir, 'mon-rewake', hooks)
     const { frames, unsubscribe } = collectFrames(fx.sm, id)
-    const handle = liveSession(fx.sm, id).handle
+    const handle = liveSession(fx.sm, id).services.handle
 
     try {
       await fx.sm.send(id, 'go')
@@ -402,7 +402,7 @@ describe('native mid-turn Monitor/task-notification delivery', () => {
     })
     const id = await createSession(fx, dir, 'mon-priority')
     const { frames, unsubscribe } = collectFrames(fx.sm, id)
-    const handle = liveSession(fx.sm, id).handle
+    const handle = liveSession(fx.sm, id).services.handle
 
     try {
       await fx.sm.send(id, 'first prompt')
@@ -465,7 +465,7 @@ describe('native mid-turn Monitor/task-notification delivery', () => {
       }, { timeout: 5000 })
       // Expiry is the designed end of a watch, not a failure → completed.
       expect(taskNotifications(frames, 'mon-expiry')[0].status).toBe('completed')
-      expect(liveSession(fx.sm, id).taskState.tasks.get('mon-expiry')).toMatchObject({ status: 'completed', isBackgrounded: true })
+      expect(liveSession(fx.sm, id).runtime.tasks.tasks.get('mon-expiry')).toMatchObject({ status: 'completed', isBackgrounded: true })
       // The foldable status injection carries the expiry result.
       const injections = injectionFrames(frames)
       expect(injections).toHaveLength(1)
@@ -502,21 +502,21 @@ describe('native mid-turn Monitor/task-notification delivery', () => {
       await fx.sm.send(id, 'first watch')
       await vi.waitFor(() => {
         expect(topLevelResults(frames)).toHaveLength(2)
-        expect(liveSession(fx.sm, id).taskState.tasks.get('mon-rearm-1')?.status).toBe('completed')
+        expect(liveSession(fx.sm, id).runtime.tasks.tasks.get('mon-rearm-1')?.status).toBe('completed')
       }, { timeout: 5000 })
 
       // Phase 2: a fresh user turn launches a SECOND Monitor — re-arm works.
       await fx.sm.send(id, 'second watch')
       await waitForFile(second.started)
       await vi.waitFor(() => {
-        expect(liveSession(fx.sm, id).taskState.tasks.get('mon-rearm-2')?.status).toBe('running')
+        expect(liveSession(fx.sm, id).runtime.tasks.tasks.get('mon-rearm-2')?.status).toBe('running')
         expect(toolResultBlocks(frames, 'mon-rearm-2')).toHaveLength(1)
         // The loop hands the tool's own acknowledgement through to the
         // tool_result — the shape MonitorBar parses for the task id.
         expect(JSON.stringify(toolResultBlocks(frames, 'mon-rearm-2')[0].content))
           .toContain('Monitor started (task mon-rearm-2,')
       }, { timeout: 5000 })
-      expect(liveSession(fx.sm, id).taskState.tasks.get('mon-rearm-1')?.status).toBe('completed')
+      expect(liveSession(fx.sm, id).runtime.tasks.tasks.get('mon-rearm-1')?.status).toBe('completed')
 
       // The second watch delivers an event (idle continuation here), proving the
       // re-armed watch is live and injecting.
@@ -525,7 +525,7 @@ describe('native mid-turn Monitor/task-notification delivery', () => {
       await vi.waitFor(() => {
         expect(injectionFrames(frames).some((f) => JSON.stringify(f).includes(second.line))).toBe(true)
       }, { timeout: 5000 })
-      expect(liveSession(fx.sm, id).taskState.tasks.get('mon-rearm-2')?.status).toBe('running')
+      expect(liveSession(fx.sm, id).runtime.tasks.tasks.get('mon-rearm-2')?.status).toBe('running')
     } finally {
       unsubscribe()
     }
@@ -550,7 +550,7 @@ describe('native mid-turn Monitor/task-notification delivery', () => {
     })
     const id = await createSession(first, dir, 'mon-resume')
     const firstFrames = collectFrames(first.sm, id)
-    const handle = liveSession(first.sm, id).handle
+    const handle = liveSession(first.sm, id).services.handle
 
     try {
       await first.sm.send(id, 'detach then read')
@@ -561,7 +561,7 @@ describe('native mid-turn Monitor/task-notification delivery', () => {
       // completion injects MID-TURN (round 3) and persists as a user/message.
       await bash.release()
       await vi.waitFor(
-        () => expect(liveSession(first.sm, id).taskState.tasks.get('mon-resume-bash')?.status).toBe('completed'),
+        () => expect(liveSession(first.sm, id).runtime.tasks.tasks.get('mon-resume-bash')?.status).toBe('completed'),
         { timeout: 5000 },
       )
       releaseRound2()

@@ -278,17 +278,14 @@ function liveSession(
   sm: SessionManager,
   id: string,
 ): {
-  history: Frame[]
-  handle: { history: ModelMessage[]; log: NativeSessionLog }
+  runtime: { transcript: { history: Frame[] } }
+  services: { handle: { history: ModelMessage[]; log: NativeSessionLog } }
 } {
   return (
     sm as unknown as {
       sessions: Map<
         string,
-        {
-          history: Frame[]
-          handle: { history: ModelMessage[]; log: NativeSessionLog }
-        }
+        { runtime: { transcript: { history: Frame[] } }; services: { handle: { history: ModelMessage[]; log: NativeSessionLog } } }
       >
     }
   ).sessions.get(id)!
@@ -432,7 +429,7 @@ describe('native attachment fidelity end to end', () => {
       content: [{ type: 'text', text: canonicalSkillBody(cwd, 'demo', 'DEMO SKILL BODY\n') + '\n\nARGUMENTS: retain these args' }],
     })
 
-    const liveRaw = userFrameByUuid(liveSession(first.sm, id).history, initial.uuid)
+    const liveRaw = userFrameByUuid(liveSession(first.sm, id).runtime.transcript.history, initial.uuid)
     expect(publicContent(liveRaw).map((block) => block.type)).toEqual(['file', 'text', 'file', 'file'])
     expect(
       publicContent(liveRaw)
@@ -561,7 +558,7 @@ describe('native attachment fidelity end to end', () => {
     await vi.waitFor(
       () => {
         expect(
-          liveSession(resumed.sm, fork.id).history.some((frame) => frame.subtype === 'compact_boundary'),
+          liveSession(resumed.sm, fork.id).runtime.transcript.history.some((frame) => frame.subtype === 'compact_boundary'),
         ).toBe(true)
       },
       { timeout: 10000 },
@@ -682,7 +679,7 @@ describe('native attachment fidelity end to end', () => {
 
     expect(await fx.sm.interrupt(id, { cancelQueued: true })).toBe(1)
     await waitForResult(seen.frames, 0)
-    expect(liveSession(fx.sm, id).history.some((frame) => frame.uuid === sent.uuid)).toBe(false)
+    expect(liveSession(fx.sm, id).runtime.transcript.history.some((frame) => frame.uuid === sent.uuid)).toBe(false)
     expect(
       legacyEventsOf(loadNativeSessionLogSync(stateDir, id)).some(
         (event) => event.type === 'user' && event.uuid === sent.uuid,

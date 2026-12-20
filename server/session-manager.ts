@@ -133,9 +133,8 @@ import {
   type DebugSessionSummary,
   type DebugSessionDetail,
   type TaskOutputStreamResult,
-  createSessionChannels,
-  createSessionDispatchState,
-  createSessionTaskState,
+  createSessionRuntime,
+  createSessionServices,
   endAllSubscribers,
 } from './session-types.js'
 import { ContributionRegistry } from './session-contributions/registry.js'
@@ -1086,7 +1085,7 @@ export class SessionManager {
   private steeredStore: SteeredStore
   private turnAnchorStore: TurnAnchorStore
   private resultFrameStore: ResultFrameStore
-  /** Durable mirror of the in-memory `session.taskState.tasks` map (the TasksPanel's
+  /** Durable mirror of the in-memory `session.runtime.tasks.tasks` map (the TasksPanel's
    *  record set). Mirrors the resultFrameStore sidecar pattern: one store per
    *  manager, one JSON file per session, full-replace snapshots. Without it a
    *  server restart wipes the panel's completed-task history. */
@@ -1416,7 +1415,7 @@ export class SessionManager {
       setRecap: (id, recap) => {
         const s = this.sessions.get(id)
         if (!s) return
-        s.recap = recap
+        s.runtime.transcript.recap = recap
       },
       broadcastRecap: (id, recap) => this.broadcastSessionRecap(id, recap),
       recordUsage: (id, usage, model) => this.auxUsage.record(id, 'recap', usage, model),
@@ -1501,7 +1500,7 @@ export class SessionManager {
       session_id: session.meta.id,
       receivedAt: Date.now(),
     } as unknown as SDKMessage
-    for (const sub of session.channels.subscribers.values()) {
+    for (const sub of session.runtime.channels.subscribers.values()) {
       try { sub.push(msg) } catch { /* subscriber dead — skip */ }
     }
   }
@@ -1612,15 +1611,15 @@ export class SessionManager {
     await this.store?.flush()
   }
 
-  /** Fire-and-forget persist of `session.taskState.tasks` to its sidecar. A failed
+  /** Fire-and-forget persist of `session.runtime.tasks.tasks` to its sidecar. A failed
    *  write only costs the panel its history across a restart. */
   private persistTasks(session: Session): void {
-    void this.taskResultStore.save(session.meta.id, Array.from(session.taskState.tasks.values())).catch((err) => {
+    void this.taskResultStore.save(session.meta.id, Array.from(session.runtime.tasks.tasks.values())).catch((err) => {
       log.warn(`[${session.meta.id}] task-result persist failed: ${err}`)
     })
   }
 
-  /** Fill `session.taskState.tasks` from the durable sidecar after spawn. Fire-and-
+  /** Fill `session.runtime.tasks.tasks` from the durable sidecar after spawn. Fire-and-
    *  forget: a failed load leaves old tasks invisible (the pre-feature
    *  behaviour) but never blocks spawn. Only fills MISSING keys so a live
    *  task frame that already landed wins (spec review focus #3). Native
@@ -1629,7 +1628,7 @@ export class SessionManager {
    *  the CLI's own restart notice, the task loss is handed to the model as
    *  startup context (see task-restart-notice.ts). */
   private hydrateTasks(id: string, session: Session): void {
-    session.taskState.hydration = (async () => {
+    session.runtime.tasks.hydration = (async () => {
       let records: TaskRecordUi[] | null = null
       try {
         records = await this.taskResultStore.load(id)
@@ -1649,12 +1648,12 @@ export class SessionManager {
         // next user turn as startup context; providers whose own process
         // already reports the restart (claude) leave the handle member absent.
         if (plan.notice) {
-          try { session.handle.queueStartupContext?.(plan.notice) }
+          try { session.services.handle.queueStartupContext?.(plan.notice) }
           catch (err) { log.warn(`[${id}] queueing the task restart notice failed: ${err}`) }
         }
       }
       for (const rec of records) {
-        if (!session.taskState.tasks.has(rec.taskId)) session.taskState.tasks.set(rec.taskId, rec)
+        if (!session.runtime.tasks.tasks.has(rec.taskId)) session.runtime.tasks.tasks.set(rec.taskId, rec)
       }
       if (reconciled) this.persistTasks(session)
       pruneAndBroadcastTasks(session)
@@ -1672,7 +1671,7 @@ export class SessionManager {
     // Both rings count — parity with the old single mixed ring. The
     // field-by-field projection lives in session-meta.ts (`toSessionMeta`),
     // which is compile-time checked to cover every `SessionMeta` key.
-    const messageCount = s.history.length + s.subagentHistory.length
+    const messageCount = s.runtime.transcript.history.length + s.runtime.transcript.subagentHistory.length
     this.store.upsert(checkpointSessionMeta(s.meta, messageCount))
   }
 
@@ -2629,7 +2628,7 @@ export class SessionManager {
         betas: meta.betas,
         // SessionMeta tracks messageCount; the live Session tracks
         // history. Use whichever applies. (`meta` is one or the other.)
-        messageCount: live ? live.history.length + live.subagentHistory.length : (meta as SessionMeta).messageCount,
+        messageCount: live ? live.runtime.transcript.history.length + live.runtime.transcript.subagentHistory.length : (meta as SessionMeta).messageCount,
         terminated: true,
         terminatedReason: 'transcript_missing',
         lastTurnAt: meta.lastTurnAt,
@@ -2703,7 +2702,7 @@ export class SessionManager {
     // initial skills (Options.skills) and so applyDynamicSkillOverrides
     // below can re-pin the same map at the flag layer if the parent had
     // moved away from `inherit`.
-    const parentOverride = live?.skillOverride
+    const parentOverride = live?.runtime.ramOverrides.skillOverride
     // Seq-space ordering guarantee (Task 3, review round 1): pre-seed the
     // fork's store from the source's composition BEFORE spawn starts the
     // fork's pump — same contract as resume()'s pre-spawn reconcile.
@@ -2783,7 +2782,7 @@ export class SessionManager {
       opts?.replacesSource,
       // Carry the parent's tool-surface profile so a fork doesn't silently
       // drop a configured built-in tool set (RAM-only, like skillOverride).
-      live?.toolProfile,
+      live?.runtime.ramOverrides.toolProfile,
     )
     if (parentOverride && parentOverride.kind !== 'inherit') {
       // Best-effort — the dynamic flag-layer pin matters mostly when the
@@ -3212,7 +3211,7 @@ export class SessionManager {
         permissionMode: meta.permissionMode,
         title: meta.title,
         betas: meta.betas,
-        messageCount: live ? live.history.length + live.subagentHistory.length : (meta as SessionMeta).messageCount,
+        messageCount: live ? live.runtime.transcript.history.length + live.runtime.transcript.subagentHistory.length : (meta as SessionMeta).messageCount,
         terminated: true,
         terminatedReason: 'transcript_missing',
         lastTurnAt: meta.lastTurnAt,
@@ -3352,7 +3351,7 @@ export class SessionManager {
   /** Mirror the provider's next-turn values into the one Session object read
    *  by SessionInfo, persistence, auxiliary calls, and the permission broker. */
   private syncEffectiveSettings(session: Session): void {
-    const settings = session.handle.getEffectiveSettings?.()
+    const settings = session.services.handle.getEffectiveSettings?.()
     if (!settings) return
     this.patchMeta(session, {
       model: settings.model,
@@ -3520,41 +3519,37 @@ export class SessionManager {
       messageCount: historySeedMain.length + historySeedSub.length,
     })
 
-    const session: Session = {
-      meta,
-      // Carry a spawn-scoped tool-surface profile. A caller-supplied profile
-      // (/clear, fork) wins; otherwise capture any create-body passthrough so
-      // it too survives a later /clear. RAM-only ? see Session.toolProfile.
-      toolProfile: toolProfile ?? extractToolProfile(fullOpts),
+    const runtime = createSessionRuntime({
       // The profile this subprocess is spawned WITH, recorded for the aux
       // calls: an unpinned session keeps running on it even after the user
-      // activates another profile (RAM-only ? see Session.spawnProfile).
+      // activates another profile (RAM-only — see SessionCapabilityState.spawnProfile).
       spawnProfile: profile,
-      handle: undefined as unknown as ProviderSessionHandle,
-      canUseTool: undefined,
-      channels: createSessionChannels(),
+    })
+    // Seed dispatch-side runtime state; promptUuids carries the resume
+    // sidecar (empty for fresh spawn / fork / clear).
+    runtime.dispatch = { ...runtime.dispatch, promptUuids: promptUuids ?? [] }
+    runtime.turn = { ...runtime.turn, running: true }
+    runtime.transcript = {
+      ...runtime.transcript,
       history: historySeedMain,
       subagentHistory: historySeedSub,
-      autoCompacting: false,
-      lastContextUsage: undefined,
-      lastSessionStats: undefined,
-      lastSdkAutoCompact: undefined,
-      lastPromptSuggestion: undefined,
-      lastPromptSuggestions: undefined,
-      taskState: createSessionTaskState(),
-      hookRuns: [],
-      pumpTask: Promise.resolve(),
-      running: true,
-      pendingTurns: 0,
-      // Seed the session-level skill override. RAM-only ? fork() passes
+    }
+    runtime.ramOverrides = {
+      // Carry a spawn-scoped tool-surface profile. A caller-supplied profile
+      // (/clear, fork) wins; otherwise capture any create-body passthrough so
+      // it too survives a later /clear. RAM-only — see SessionRamOverrideState.
+      toolProfile: toolProfile ?? extractToolProfile(fullOpts),
+      // Seed the session-level skill override. RAM-only — fork() passes
       // the parent's value through; create()/resume() pass undefined and
       // fall back to the global config via the spawn-time projection
       // below. Stored on the Session so info()/persist() can broadcast it
       // and so applyDynamicSkillOverrides can re-apply on later switches.
       skillOverride,
-      // Seed dispatch-side runtime state; promptUuids carries the resume
-      // sidecar (empty for fresh spawn / fork / clear).
-      dispatch: { ...createSessionDispatchState(), promptUuids: promptUuids ?? [] },
+    }
+    const session: Session = {
+      meta,
+      runtime,
+      services: createSessionServices(undefined as unknown as ProviderSessionHandle),
     }
 
     // Resolve the native auto-memory containment roots before the broker
@@ -3572,10 +3567,10 @@ export class SessionManager {
       // broker resolves, so the first tool of a turn cannot outrun the
       // turn-start snapshot or its own before-copy.
       const canUseTool = this.withSnapshotCapture(session, broker)
-      session.canUseTool = canUseTool
+      session.services.canUseTool = canUseTool
       fullOpts.canUseTool = canUseTool
     } else {
-      session.canUseTool = fullOpts.canUseTool as Session['canUseTool']
+      session.services.canUseTool = fullOpts.canUseTool as Session['services']['canUseTool']
     }
 
     // Elicitation (MCP OAuth auth / server-initiated forms). Mirrors the
@@ -3593,10 +3588,10 @@ export class SessionManager {
           this.broadcastGlobal({ kind: 'update', session: this.info(s) })
         },
       )
-      session.onElicitation = onElicitation
+      session.services.onElicitation = onElicitation
       fullOpts.onElicitation = onElicitation
     } else {
-      session.onElicitation = fullOpts.onElicitation as Session['onElicitation']
+      session.services.onElicitation = fullOpts.onElicitation as Session['services']['onElicitation']
     }
 
     // User dialogs (blocking CLI prompts, e.g. refusal fallback). Mirrors the
@@ -3613,13 +3608,13 @@ export class SessionManager {
           this.broadcastGlobal({ kind: 'update', session: this.info(s) })
         },
       )
-      session.onUserDialog = onUserDialog
+      session.services.onUserDialog = onUserDialog
       fullOpts.onUserDialog = onUserDialog
       ;(fullOpts as { supportedDialogKinds?: string[] }).supportedDialogKinds = [
         ...SUPPORTED_DIALOG_KINDS,
       ]
     } else {
-      session.onUserDialog = fullOpts.onUserDialog as Session['onUserDialog']
+      session.services.onUserDialog = fullOpts.onUserDialog as Session['services']['onUserDialog']
     }
 
     // @-reference guidance on EVERY spawn path that passes through this
@@ -3631,7 +3626,7 @@ export class SessionManager {
     fullOpts.systemPrompt = withFileReferenceGuidance(fullOpts.systemPrompt)
 
     const sdkOptions = {
-      ...applyToolProfile(applySkillPolicyToOptions(fullOpts, skillOverride, preserveBaseSkillPolicy), session.toolProfile),
+      ...applyToolProfile(applySkillPolicyToOptions(fullOpts, skillOverride, preserveBaseSkillPolicy), session.runtime.ramOverrides.toolProfile),
     } as Options & { provider?: string }
     delete sdkOptions.provider
     // Normalize the spawn-time additional working directories ONCE, on the
@@ -3691,8 +3686,8 @@ export class SessionManager {
     // persisted `mcpServerNames` stays the user-configured set. Record the
     // pre-injection user map so an immediate first-party toggle can re-run
     // injection without dropping the user's servers.
-    session.dynamicMcpServers = fullOpts.mcpServers as Record<string, unknown> | undefined
-    session.firstPartyErrors = undefined
+    session.runtime.misc.dynamicMcpServers = fullOpts.mcpServers as Record<string, unknown> | undefined
+    session.runtime.capabilities.firstPartyErrors = undefined
     fullOpts.mcpServers = this.mcp.injectAll(fullOpts.mcpServers as Record<string, unknown> | undefined, session) as Options['mcpServers'] | undefined
     const handle = provider.createSession({
       id,
@@ -3749,7 +3744,7 @@ export class SessionManager {
       // nothing to compact.
       requestCompact: async (instructions) => {
         const s = this.sessions.get(id)
-        if (s) s.manualCompactRequest = { instructions }
+        if (s) s.runtime.compaction.manualCompactRequest = { instructions }
       },
       // Host-bound mid-turn compaction (native loop round boundary): pressure
       // or post-overflow recovery while the turn is live. The session awaits
@@ -3760,8 +3755,8 @@ export class SessionManager {
       // the same pluginErrors surface the claude pump folds from init frames.
       onPluginErrors: (errors) => {
         const s = this.sessions.get(id)
-        if (s && !pluginErrorsEqual(s.pluginErrors, errors)) {
-          s.pluginErrors = errors.length > 0 ? errors : undefined
+        if (s && !pluginErrorsEqual(s.runtime.capabilities.pluginErrors, errors)) {
+          s.runtime.capabilities.pluginErrors = errors.length > 0 ? errors : undefined
           this.broadcastGlobal({ kind: 'update', session: this.info(s) })
         }
       },
@@ -3780,7 +3775,7 @@ export class SessionManager {
       teamPort: this.teamToolPort,
       providerExtras: { sdkOptions },
     })
-    session.handle = handle
+    session.services.handle = handle
     this.syncEffectiveSettings(session)
 
     // Same-id replacement (resume()/respawnFresh() spawn with an existing
@@ -3790,10 +3785,10 @@ export class SessionManager {
     // destroy() detaches the old handle's lifecycle callbacks so its exit
     // can't fire cleanup into the new session.
     const superseded = this.sessions.get(id)
-    if (superseded && superseded.handle && superseded.handle !== handle) {
+    if (superseded && superseded.services.handle && superseded.services.handle !== handle) {
       log.warn(`[session ${id}] spawn superseding a live session — destroying prior handle`)
       try {
-        void this.destroyProviderHandle(superseded.handle, 'session superseded by new spawn').catch((err) => {
+        void this.destroyProviderHandle(superseded.services.handle, 'session superseded by new spawn').catch((err) => {
           log.warn(`[session ${id}] failed to destroy superseded handle:`, err)
         })
       } catch (err) {
@@ -3801,7 +3796,7 @@ export class SessionManager {
       }
     }
 
-    session.pumpTask = this.pump(session)
+    session.runtime.turn.pumpTask = this.pump(session)
     // Clear any snapshot / sidecar tombstone from a previous session with
     // this id, so the new session's sidecar writes are not silently suppressed.
     this.snapshotStore.revive(id)
@@ -3817,7 +3812,7 @@ export class SessionManager {
       this.deferredPublications.set(id, { joinGroupOf, evictingSource, replacesSource })
     }
     this.sessions.set(id, session)
-    // Fill session.taskState.tasks from the durable sidecar (fire-and-forget — see the
+    // Fill session.runtime.tasks.tasks from the durable sidecar (fire-and-forget — see the
     // method). AFTER the map insert so a load that lands late still folds into
     // the live object everyone else resolves by id.
     this.hydrateTasks(id, session)
@@ -3923,9 +3918,9 @@ export class SessionManager {
         }
         log.debug(
           `[session ${id}] send PRE-PUSH — ${text.length} chars, uuid=${userMsg.uuid}, ` +
-          `pendingTurns=${s.pendingTurns}, input.closed=${s.handle.closed}, ` +
-          `input.queueDepth=${s.handle.queueDepth}, ` +
-          `running=${s.running}, terminated=${s.meta.terminated}`,
+          `pendingTurns=${s.runtime.turn.pendingTurns}, input.closed=${s.services.handle.closed}, ` +
+          `input.queueDepth=${s.services.handle.queueDepth}, ` +
+          `running=${s.runtime.turn.running}, terminated=${s.meta.terminated}`,
         )
         const sent = this.dispatchNewUserMessage(s, userMsg, undefined, clientOperationId)
         if (clientOperationId) {
@@ -4072,7 +4067,7 @@ export class SessionManager {
         }
         log.debug(
           `[session ${id}] sendContent PRE-PUSH — blocks=[${blockSummary}], uuid=${userMsg.uuid}, ` +
-          `pendingTurns=${s.pendingTurns}, input.closed=${s.handle.closed}`,
+          `pendingTurns=${s.runtime.turn.pendingTurns}, input.closed=${s.services.handle.closed}`,
         )
         const sent = this.dispatchNewUserMessage(s, userMsg, resolvedContent, clientOperationId)
         if (clientOperationId) {
@@ -4151,7 +4146,7 @@ export class SessionManager {
     if (
       current !== s ||
       this.sessions.get(s.meta.id) !== s ||
-      s.clearing ||
+      s.runtime.turn.clearing ||
       state.interruptEpoch !== lifecycle.interruptEpoch ||
       state.clearGeneration !== lifecycle.clearGeneration
     ) {
@@ -4220,7 +4215,7 @@ export class SessionManager {
       return userMsg as SentUserMessage
     } catch (err) {
       rollbackAnchor()
-      s.dispatch.promptUuids = (s.dispatch.promptUuids ?? []).filter((entry) => entry.u !== userMsg.uuid)
+      s.runtime.dispatch.promptUuids = (s.runtime.dispatch.promptUuids ?? []).filter((entry) => entry.u !== userMsg.uuid)
       throw err
     }
   }
@@ -4240,19 +4235,19 @@ export class SessionManager {
     // Must match phaseOf exactly — includes clearing + backgroundSubagentCount.
     if (this.phaseOf(s) !== 'idle') {
       // Defer — capture on consume when the session is between turns.
-      if (!s.dispatch.pendingSnapshotAnchors) s.dispatch.pendingSnapshotAnchors = []
-      s.dispatch.pendingSnapshotAnchors.push(userUuid)
+      if (!s.runtime.dispatch.pendingSnapshotAnchors) s.runtime.dispatch.pendingSnapshotAnchors = []
+      s.runtime.dispatch.pendingSnapshotAnchors.push(userUuid)
       log.debug(`[session ${id}] snapshot anchor deferred for ${userUuid.slice(0, 8)} (session working)`)
       return () => {
-        s.dispatch.pendingSnapshotAnchors = (s.dispatch.pendingSnapshotAnchors ?? []).filter((uuid) => uuid !== userUuid)
+        s.runtime.dispatch.pendingSnapshotAnchors = (s.runtime.dispatch.pendingSnapshotAnchors ?? []).filter((uuid) => uuid !== userUuid)
       }
     }
-    const previous = s.turnSnapshot
+    const previous = s.runtime.transcript.turnSnapshot
     let active = true
     this.captureAnchorNow(id, s, userUuid, () => active)
     return () => {
       active = false
-      if (s.turnSnapshot?.messageId === userUuid) s.turnSnapshot = previous
+      if (s.runtime.transcript.turnSnapshot?.messageId === userUuid) s.runtime.transcript.turnSnapshot = previous
     }
   }
 
@@ -4273,7 +4268,7 @@ export class SessionManager {
       anchorReady: Promise.resolve(),
       captures: new Map(),
     }
-    s.turnSnapshot = state
+    s.runtime.transcript.turnSnapshot = state
     state.anchorReady = (async () => {
       try {
         // 15s timeout: a slow git subprocess (especially the first capture
@@ -4303,7 +4298,7 @@ export class SessionManager {
    */
   private withSnapshotCapture(session: Session, broker: BrokerCanUseTool): BrokerCanUseTool {
     return async (toolName, input, options) => {
-      const state = session.turnSnapshot
+      const state = session.runtime.transcript.turnSnapshot
       if (state !== undefined) {
         // The barrier: on a cold repo the first capture can take seconds.
         await state.anchorReady
@@ -4358,11 +4353,11 @@ export class SessionManager {
     // suppresses a fresh suggestion for this turn (plan mode / API error /
     // first turn) — a later resubscribe resurrects the stale prediction.
     // Clear it here, matching the client's own send-time clear.
-    if (s.lastPromptSuggestion != null) {
-      s.lastPromptSuggestion = undefined
+    if (s.runtime.transcript.lastPromptSuggestion != null) {
+      s.runtime.transcript.lastPromptSuggestion = undefined
     }
-    if (s.lastPromptSuggestions != null) {
-      s.lastPromptSuggestions = undefined
+    if (s.runtime.transcript.lastPromptSuggestions != null) {
+      s.runtime.transcript.lastPromptSuggestions = undefined
     }
     // Sends NEVER steer implicitly: a mid-turn prompt always takes the queue
     // route below. Steering is an explicit per-message action on the queued
@@ -4397,7 +4392,7 @@ export class SessionManager {
     // parked prompt keeps queueDepth > 0). Queueing here would strand the retry
     // forever; fall through to the synchronous path so the enqueue releases the
     // pause and the retry reaches the model.
-    if ((s.pendingTurns > 0 || s.turnActive === true) && !s.handle.awaitingDurableRetry) {
+    if ((s.runtime.turn.pendingTurns > 0 || s.runtime.turn.turnActive === true) && !s.services.handle.awaitingDurableRetry) {
       this.recordPromptUuid(s, userMsg)
       // receivedAt is the server's receive moment — queue time, not the later
       // materialization — so the published frame carries the true stamp.
@@ -4406,7 +4401,7 @@ export class SessionManager {
       const dispatchOrdinal = writer.nextDispatchOrdinal()
       // Dispatch ledger (spec §8.1 drain-preserve): track the queued prompt's
       // ordinal/kind/payload so a rebuild quiesce can preserve + replay it.
-      const ledger = (s.dispatch.dispatchLedger ??= new Map())
+      const ledger = (s.runtime.dispatch.dispatchLedger ??= new Map())
       ledger.set(userMsg.uuid!, { kind: 'user', dispatchOrdinal, payload: userMsg as SDKUserMessage, providerPayload: forSdk })
       void writer.enqueueDispatch({
         operationId: userMsg.uuid!,
@@ -4430,7 +4425,7 @@ export class SessionManager {
     // retry) leaves it in the host queue, where the drain preserves + replays it.
     const writer = this.writerFor(s.meta.id)
     const dispatchOrdinal = writer.nextDispatchOrdinal()
-    const ledger = (s.dispatch.dispatchLedger ??= new Map())
+    const ledger = (s.runtime.dispatch.dispatchLedger ??= new Map())
     ledger.set(userMsg.uuid!, { kind: 'user', dispatchOrdinal, payload: userMsg as SDKUserMessage, providerPayload: forSdk })
     // Record the sent prompt BEFORE enqueue: a provider that consumes the
     // message synchronously (the native direct hand-off) pairs the uuid inside
@@ -4438,7 +4433,7 @@ export class SessionManager {
     // returns. Claude is unaffected — its pairing happens later in
     // onPromptEcho when the SDK replays the prompt.
     this.recordPromptUuid(s, userMsg)
-    s.handle.enqueueUserMessage(forSdk)
+    s.services.handle.enqueueUserMessage(forSdk)
     // Direct-hand-off case: the consume hook already ran, synchronously,
     // inside enqueueUserMessage. Carry its stamp onto the copy that enters
     // the ring (and the broadcast) before pushToSession runs — see docblock.
@@ -4475,7 +4470,7 @@ export class SessionManager {
   async steerQueuedMessage(id: string, uuid: string): Promise<boolean> {
     return this.opLock.run(id, async () => {
       const s = this.requireLive(id)
-      if (s.dispatch.withdrawnUuids.includes(uuid)) return false
+      if (s.runtime.dispatch.withdrawnUuids.includes(uuid)) return false
       const writer = this.writerFor(id)
       return writer.runSerialized(() => {
         // Capture the position BEFORE the take so a refusal restores the prompt
@@ -4486,7 +4481,7 @@ export class SessionManager {
         const op = writer.takeQueued(uuid)
         if (!op) return false
         const userMsg = op.payload as AnyAgentUserMessage
-        const enqueue = (s.handle as ProviderSessionHandle & {
+        const enqueue = (s.services.handle as ProviderSessionHandle & {
           enqueueSupplement?: (entry: { uuid: string; text: string }) => boolean
         }).enqueueSupplement
         const text = userTextOf(userMsg)
@@ -4499,8 +4494,8 @@ export class SessionManager {
           // supplement injects literal text at a tool-hook boundary, so the
           // interception would never run; leave it queued.
           && !isSlashInvocation(text)
-          && (s.pendingTurns > 0 || s.turnActive === true)
-          && enqueue.call(s.handle, { uuid, text })
+          && (s.runtime.turn.pendingTurns > 0 || s.runtime.turn.turnActive === true)
+          && enqueue.call(s.services.handle, { uuid, text })
         if (!admitted) {
           // Restore at its original position: the prompt never left the user's
           // ordered queue from its point of view, and the turn terminal will
@@ -4509,21 +4504,21 @@ export class SessionManager {
           return false
         }
         const steeredAt = stampSteeredAt(userMsg)
-        s.dispatch.steeredInFlight.set(uuid, userMsg as SDKUserMessage)
+        s.runtime.dispatch.steeredInFlight.set(uuid, userMsg as SDKUserMessage)
         // Dispatch ledger (spec §8.1 drain-preserve): an undelivered supplement
         // is preserved by a rebuild quiesce and replayed as a normal queued
         // user turn. Keep the op's original ordinal so the replay order matches
         // the user's send order.
-        const ledger = (s.dispatch.dispatchLedger ??= new Map())
+        const ledger = (s.runtime.dispatch.dispatchLedger ??= new Map())
         ledger.set(uuid, { kind: 'supplement', dispatchOrdinal: op.dispatchOrdinal, payload: userMsg as SDKUserMessage })
         // The queued route recorded this prompt as an upcoming turn; a steered
         // message starts no turn, so its prompt-ledger entry and deferred
         // snapshot anchor must not survive (the same skip list as the old
         // automatic steer path).
-        s.dispatch.promptUuids = (s.dispatch.promptUuids ?? []).filter((e) => e.u !== uuid)
-        if (s.dispatch.pendingSnapshotAnchors?.length) {
-          s.dispatch.pendingSnapshotAnchors = s.dispatch.pendingSnapshotAnchors.filter((u) => u !== uuid)
-          if (s.dispatch.pendingSnapshotAnchors.length === 0) s.dispatch.pendingSnapshotAnchors = undefined
+        s.runtime.dispatch.promptUuids = (s.runtime.dispatch.promptUuids ?? []).filter((e) => e.u !== uuid)
+        if (s.runtime.dispatch.pendingSnapshotAnchors?.length) {
+          s.runtime.dispatch.pendingSnapshotAnchors = s.runtime.dispatch.pendingSnapshotAnchors.filter((u) => u !== uuid)
+          if (s.runtime.dispatch.pendingSnapshotAnchors.length === 0) s.runtime.dispatch.pendingSnapshotAnchors = undefined
         }
         void this.steeredStore.record(id, { u: uuid, text, steeredAt })
         // Publish the prompt now (seq + ring + broadcast). The broadcast carries
@@ -4552,12 +4547,12 @@ export class SessionManager {
     if (userMsg.parent_tool_use_id != null) return // not a top-level prompt (defensive)
     const u = typeof userMsg.uuid === 'string' ? userMsg.uuid : null
     if (!u) return
-    const next = [...(s.dispatch.promptUuids ?? []), { u }]
+    const next = [...(s.runtime.dispatch.promptUuids ?? []), { u }]
     // Retention by consumption lifecycle (see retainPromptUuidEntries): every
     // unconsumed entry stays (withdrawal/heal probes and a possible late echo
     // need them); consumed-unpaired entries drop (no echo will pair them on
     // the pinned SDK); paired mappings are bounded to historyCap.
-    s.dispatch.promptUuids = retainPromptUuidEntries(next, this.historyCap)
+    s.runtime.dispatch.promptUuids = retainPromptUuidEntries(next, this.historyCap)
     // No sidecar save here — see onPromptEcho (the persisted mapping is only
     // useful once its SDK uuid `v` is known, which happens at echo time).
   }
@@ -4571,7 +4566,7 @@ export class SessionManager {
    *  this is a no-op. The echo does NOT arm turn state: consumption is the
    *  turn-start signal (onInputConsumed), cleared on `result` (pump). */
   private onPromptEcho(s: Session, echoUuid: string): void {
-    const list = s.dispatch.promptUuids
+    const list = s.runtime.dispatch.promptUuids
     if (!list || list.length === 0) return
     const idx = list.findIndex((e) => e.u === echoUuid && e.v == null)
     if (idx === -1) return // already paired, or no such send (resume replay)
@@ -4591,7 +4586,7 @@ export class SessionManager {
     // user messages back, so without this step the client would never
     // see its own sent text.
     stampReceivedAt(ringMessage)
-    pushBounded(s.history, ringMessage, this.historyCap)
+    pushBounded(s.runtime.transcript.history, ringMessage, this.historyCap)
     // Seq-assign the prompt at ingestion, BEFORE the subscriber broadcast
     // (Task 3). The pump drops the SDK's echo of top-level user input, so
     // this ring append is the only copy — without recording here, user
@@ -4600,7 +4595,7 @@ export class SessionManager {
     // dispatch states via the writer; the durable-before-publish appendDurable
     // publish path (D1) lands in Task 2.
     this.recordTranscriptFor(s.meta.id, ringMessage)
-    for (const sub of s.channels.subscribers.values()) sub.push(ringMessage)
+    for (const sub of s.runtime.channels.subscribers.values()) sub.push(ringMessage)
     this.afterUserMessagePublished(s)
   }
 
@@ -4612,8 +4607,8 @@ export class SessionManager {
     // because the SDK may merge multiple queued user messages into fewer
     // assistant turns — a true count would inflate permanently. The pump
     // resets to 1 after each result if more items are still queued.
-    if (s.pendingTurns === 0) s.workingSince = Date.now()
-    if (s.pendingTurns < 1) s.pendingTurns = 1
+    if (s.runtime.turn.pendingTurns === 0) s.runtime.turn.workingSince = Date.now()
+    if (s.runtime.turn.pendingTurns < 1) s.runtime.turn.pendingTurns = 1
     // User is actively interacting — reset the auto-resume counter so a
     // future idle timeout gets fresh attempts.
     this.autoResumeCounts.delete(s)
@@ -4624,11 +4619,11 @@ export class SessionManager {
     // turn ends WITHOUT a result frame (interrupt heal, local `!` command,
     // clean query shutdown), the client's working→false edge would otherwise
     // re-announce the previous reply in its toast.
-    s.lastTurnSummary = undefined
+    s.runtime.turn.lastTurnSummary = undefined
     // Guard against concurrent unload(): if the session was removed from
     // the map between the initial running check and here, persisting would
     // overwrite the terminal state written by unload().
-    if (this.sessions.has(s.meta.id) && s.running) this.persist(s)
+    if (this.sessions.has(s.meta.id) && s.runtime.turn.running) this.persist(s)
   }
 
   /** The session's durable dispatch writer (T7b, D5), lazily created. Deps look
@@ -4658,7 +4653,7 @@ export class SessionManager {
           publish: (msg) => {
             const s = session()
             if (!s) return
-            for (const sub of s.channels.subscribers.values()) {
+            for (const sub of s.runtime.channels.subscribers.values()) {
               try { sub.push(msg as SessionLiveFrame) } catch { /* subscriber dead — skip */ }
             }
           },
@@ -4666,7 +4661,7 @@ export class SessionManager {
             const s = session()
             if (!s) throw new Error('session gone during dispatch')
             const forSdk = (op.providerPayload ?? op.payload) as AgentUserMessage
-            s.handle.enqueueUserMessage(forSdk)
+            s.services.handle.enqueueUserMessage(forSdk)
             const consumedAt = (forSdk as { consumedAt?: number }).consumedAt
             if (typeof consumedAt === 'number') stampConsumedAt(op.payload as AnyAgentUserMessage, consumedAt)
           },
@@ -4674,7 +4669,7 @@ export class SessionManager {
           dispatchControl: async () => { throw new Error('writer control dispatch not wired (T7b Task 1: user only)') },
           isTurnActive: () => {
             const s = session()
-            return s ? (s.pendingTurns > 0 || s.turnActive === true) : false
+            return s ? (s.runtime.turn.pendingTurns > 0 || s.runtime.turn.turnActive === true) : false
           },
           generation: () => holder().store.generation,
           // queued-not-published signal (spec §8.1): tell other attached tabs a
@@ -4693,7 +4688,7 @@ export class SessionManager {
           afterMaterialize: (msg) => {
             const s = session()
             if (!s) return
-            pushBounded(s.history, msg as SDKUserMessage, this.historyCap)
+            pushBounded(s.runtime.transcript.history, msg as SDKUserMessage, this.historyCap)
             this.afterUserMessagePublished(s)
           },
         },
@@ -4737,12 +4732,12 @@ export class SessionManager {
     this.cancelPendingSend(id, 'interrupt')
     // A pending manual /compact request is user intent the Stop cancels: drop
     // it so the interrupted control turn's settle does not compact anyway.
-    s.manualCompactRequest = undefined
+    s.runtime.compaction.manualCompactRequest = undefined
     const startedAt = Date.now()
     log.info(
-      `[session ${id}] interrupt requested — pendingTurns=${s.pendingTurns}, ` +
+      `[session ${id}] interrupt requested — pendingTurns=${s.runtime.turn.pendingTurns}, ` +
       `pending perms=${this.permBroker.pendingCount(s)}, ` +
-      `workingFor=${s.workingSince ? Date.now() - s.workingSince : 0}ms` +
+      `workingFor=${s.runtime.turn.workingSince ? Date.now() - s.runtime.turn.workingSince : 0}ms` +
       `${opts?.cancelQueued ? ', cancelQueued=1' : ''}`,
     )
     // User turns are exactly the still-UNCONSUMED promptUuids entries
@@ -4755,13 +4750,13 @@ export class SessionManager {
     // disk; the receipt only ever lists queued/pending-dispatch messages,
     // but a conservative filter keeps the live ring and the transcript
     // consistent even if that ever changes) out of the removal set.
-    const queuedUserUuids = new Set((s.dispatch.promptUuids ?? []).filter((e) => e.c == null).map((e) => e.u))
+    const queuedUserUuids = new Set((s.runtime.dispatch.promptUuids ?? []).filter((e) => e.c == null).map((e) => e.u))
     // Steer pending 先于一切（spec §6.4 竞态对策）：drain 清空后，interrupt
     // 期间并发的 hook 边界只见空队列——这是 multica writing-flag 串行化的
     // 进程内等价物。plain interrupt 与「queued 消息在 Stop 后存活」语义对齐
     // → 余量转排队；cancelQueued 的余量并入下方撤回集合。
     const steerLeftovers =
-      (s.handle as ProviderSessionHandle & { drainSupplements?: () => Array<{ uuid: string }> }).drainSupplements?.() ?? []
+      (s.services.handle as ProviderSessionHandle & { drainSupplements?: () => Array<{ uuid: string }> }).drainSupplements?.() ?? []
     if (!opts?.cancelQueued && steerLeftovers.length > 0) {
       this.requeueSteeredLeftovers(s, steerLeftovers)
     }
@@ -4790,7 +4785,7 @@ export class SessionManager {
       // before dispatch — the send-then-quick-Stop shape. Filtering the
       // receipt by c would ghost that bubble forever. Control seeds and
       // CLI-internal uuids have no ledger entry and stay excluded.
-      const ledgerEntry = (u: string) => (s.dispatch.promptUuids ?? []).find((e) => e.u === u)
+      const ledgerEntry = (u: string) => (s.runtime.dispatch.promptUuids ?? []).find((e) => e.u === u)
       const uuids = new Set<string>()
       for (const u of drainedUuids) {
         const e = ledgerEntry(u)
@@ -4808,7 +4803,7 @@ export class SessionManager {
       // below then reads the dead state and clears working. A running turn's
       // prompt is never in the receipt (it lists queued/pending-dispatch
       // only), so an actually-in-flight turn keeps its owed-result authority.
-      if (cancelledConsumed) s.turnActive = false
+      if (cancelledConsumed) s.runtime.turn.turnActive = false
       // Steer 撤回（cancelQueued 路径）：steered 消息从不在 promptUuids 里
       // （dispatch 即跳过记录，requeue 时才补录——而被撤回的不会再 requeue），
       // 所以绕过 stillUnpaired 过滤直接并入。ring 移除 / withdrawnUuids /
@@ -4816,7 +4811,7 @@ export class SessionManager {
       for (const { uuid: steerUuid } of steerLeftovers) {
         if (opts?.cancelQueued) {
           uuids.add(steerUuid)
-          s.dispatch.steeredInFlight.delete(steerUuid)
+          s.runtime.dispatch.steeredInFlight.delete(steerUuid)
           void this.steeredStore.markWithdrawn(s.meta.id, steerUuid, Date.now())
         }
       }
@@ -4831,7 +4826,7 @@ export class SessionManager {
       }
       let removed = 0
       if (uuids.size > 0) {
-        removed = removeFromHistory(s.history, uuids)
+        removed = removeFromHistory(s.runtime.transcript.history, uuids)
         // Count queued-not-published withdrawals too — they never entered the
         // ring, so removeFromHistory does not see them, but they ARE withdrawn.
         removed += withdrawnQueuedOps.length
@@ -4880,23 +4875,23 @@ export class SessionManager {
         // or consumed-but-cancelled) is dead work; keeping it would make the
         // heal probe read "work still queued" or retain a dead entry. The
         // sidecar persists paired mappings at echo time, so no save here.
-        s.dispatch.promptUuids = (s.dispatch.promptUuids ?? []).filter((e) => !uuids.has(e.u))
+        s.runtime.dispatch.promptUuids = (s.runtime.dispatch.promptUuids ?? []).filter((e) => !uuids.has(e.u))
         // Dispatch-ledger retention (review #8): a withdrawn entry is dead work —
         // drop it so the ledger stays bounded to the unconsumed drainable set.
-        for (const u of uuids) s.dispatch.dispatchLedger?.delete(u)
+        for (const u of uuids) s.runtime.dispatch.dispatchLedger?.delete(u)
         // A withdrawn prompt's deferred snapshot anchor is dead too — drop it
         // so it cannot linger until /clear (mirrors the steer-path cleanup).
-        if (s.dispatch.pendingSnapshotAnchors?.length) {
-          s.dispatch.pendingSnapshotAnchors = s.dispatch.pendingSnapshotAnchors.filter((u) => !uuids.has(u))
-          if (s.dispatch.pendingSnapshotAnchors.length === 0) s.dispatch.pendingSnapshotAnchors = undefined
+        if (s.runtime.dispatch.pendingSnapshotAnchors?.length) {
+          s.runtime.dispatch.pendingSnapshotAnchors = s.runtime.dispatch.pendingSnapshotAnchors.filter((u) => !uuids.has(u))
+          if (s.runtime.dispatch.pendingSnapshotAnchors.length === 0) s.runtime.dispatch.pendingSnapshotAnchors = undefined
         }
         // Remember the withdrawal (capped) so a tab that reconnects after the
         // stop still evicts its bubbles — no later frame or page ever re-sends
         // the withdrawn messages, so the synthetic replay of withdrawnUuids is
         // the only signal a reconnecting tab gets.
-        s.dispatch.withdrawnUuids.push(...uuids)
-        if (s.dispatch.withdrawnUuids.length > WITHDRAWN_UUIDS_CAP) {
-          s.dispatch.withdrawnUuids.splice(0, s.dispatch.withdrawnUuids.length - WITHDRAWN_UUIDS_CAP)
+        s.runtime.dispatch.withdrawnUuids.push(...uuids)
+        if (s.runtime.dispatch.withdrawnUuids.length > WITHDRAWN_UUIDS_CAP) {
+          s.runtime.dispatch.withdrawnUuids.splice(0, s.runtime.dispatch.withdrawnUuids.length - WITHDRAWN_UUIDS_CAP)
         }
         this.pushMessageStatus(id, { kind: 'messages-withdrawn', sessionId: id, uuids: [...uuids] })
         // Tombstone the seq store for the withdrawn prompts (same funnel as
@@ -4929,17 +4924,17 @@ export class SessionManager {
       // alone: an aborted (or newly-started) turn's result stays the
       // authority and the pump's moreQueued check re-evaluates then.
       if (
-        s.pendingTurns > 0 &&
-        s.handle.queueDepth === 0 &&
-        !s.turnActive &&
-        !(s.dispatch.promptUuids ?? []).some((e) => e.c == null)
+        s.runtime.turn.pendingTurns > 0 &&
+        s.services.handle.queueDepth === 0 &&
+        !s.runtime.turn.turnActive &&
+        !(s.runtime.dispatch.promptUuids ?? []).some((e) => e.c == null)
       ) {
         log.info(
           `[session ${id}] interrupt left no pending or in-flight turn — ` +
-          `clearing working state (pendingTurns was ${s.pendingTurns})`,
+          `clearing working state (pendingTurns was ${s.runtime.turn.pendingTurns})`,
         )
-        s.pendingTurns = 0
-        s.workingSince = undefined
+        s.runtime.turn.pendingTurns = 0
+        s.runtime.turn.workingSince = undefined
         // No explicit broadcastGlobal here: the persist(s) on the success
         // path below emits the session-update with this fresh idle state —
         // broadcasting here too would send every global subscriber two
@@ -4963,7 +4958,7 @@ export class SessionManager {
       // seeds carry shouldQuery:false and never start a turn.)
       if (withdrawnMsgs.length > 0) {
         log.warn(`[session ${id}] interrupt failed; re-enqueueing ${withdrawnMsgs.length} withdrawn message(s)`)
-        for (const m of withdrawnMsgs) s.handle.enqueueUserMessage(m)
+        for (const m of withdrawnMsgs) s.services.handle.enqueueUserMessage(m)
       }
       // Restore queued-not-published ops too — they materialize at the next turn
       // terminal instead of being lost (no durable withdrawn state was committed
@@ -4991,7 +4986,7 @@ export class SessionManager {
    *  strand the already-painted 'queued' bubbles with no withdrawal frame and
    *  nothing to restore on a failed interrupt. */
   private withdrawHostQueue(s: Session, userTurnUuids: ReadonlySet<string>): { msgs: AgentUserMessage[]; uuids: string[] } {
-    const drained = s.handle.drainQueuedInput?.() ?? []
+    const drained = s.services.handle.drainQueuedInput?.() ?? []
     const msgs: AgentUserMessage[] = []
     const uuids: string[] = []
     let kept = 0
@@ -5001,7 +4996,7 @@ export class SessionManager {
         msgs.push(m)
         uuids.push(u)
       } else {
-        s.handle.enqueueUserMessage(m)
+        s.services.handle.enqueueUserMessage(m)
         kept++
       }
     }
@@ -5027,14 +5022,14 @@ export class SessionManager {
   async withdrawQueuedMessage(id: string, uuid: string): Promise<number> {
     return this.opLock.run(id, async () => {
       const s = this.requireLive(id)
-      if (s.dispatch.withdrawnUuids.includes(uuid)) return 0
+      if (s.runtime.dispatch.withdrawnUuids.includes(uuid)) return 0
       const writer = this.writerFor(id)
       // Both lookups MUST stay in one synchronous block: takeQueued racing
       // materializeQueued's post-append check breaks its loop (no ring push,
       // no provider dispatch), and anything it already handed to the host
       // queue is found by the second lookup.
       const op = writer.takeQueued(uuid)
-      const hostMsg = op ? null : (s.handle.withdrawQueuedInput?.(uuid) ?? null)
+      const hostMsg = op ? null : (s.services.handle.withdrawQueuedInput?.(uuid) ?? null)
       if (!op && !hostMsg) {
         throw new HttpError(409, `message ${uuid} is not queued (already consumed or started)`)
       }
@@ -5073,18 +5068,18 @@ export class SessionManager {
       const uuids = new Set([uuid])
       // removeFromHistory no-ops for a queued-not-published prompt; a prompt
       // materialized mid-race (seq allocated) is removed and tombstoned below.
-      removeFromHistory(s.history, uuids)
+      removeFromHistory(s.runtime.transcript.history, uuids)
       // A withdrawn prompt is dead work: drop the ledger entries so the heal
       // probe reads idle, and the deferred snapshot anchor so it cannot linger.
-      s.dispatch.promptUuids = (s.dispatch.promptUuids ?? []).filter((e) => !uuids.has(e.u))
-      s.dispatch.dispatchLedger?.delete(uuid)
-      if (s.dispatch.pendingSnapshotAnchors?.length) {
-        s.dispatch.pendingSnapshotAnchors = s.dispatch.pendingSnapshotAnchors.filter((u) => !uuids.has(u))
-        if (s.dispatch.pendingSnapshotAnchors.length === 0) s.dispatch.pendingSnapshotAnchors = undefined
+      s.runtime.dispatch.promptUuids = (s.runtime.dispatch.promptUuids ?? []).filter((e) => !uuids.has(e.u))
+      s.runtime.dispatch.dispatchLedger?.delete(uuid)
+      if (s.runtime.dispatch.pendingSnapshotAnchors?.length) {
+        s.runtime.dispatch.pendingSnapshotAnchors = s.runtime.dispatch.pendingSnapshotAnchors.filter((u) => !uuids.has(u))
+        if (s.runtime.dispatch.pendingSnapshotAnchors.length === 0) s.runtime.dispatch.pendingSnapshotAnchors = undefined
       }
-      s.dispatch.withdrawnUuids.push(uuid)
-      if (s.dispatch.withdrawnUuids.length > WITHDRAWN_UUIDS_CAP) {
-        s.dispatch.withdrawnUuids.splice(0, s.dispatch.withdrawnUuids.length - WITHDRAWN_UUIDS_CAP)
+      s.runtime.dispatch.withdrawnUuids.push(uuid)
+      if (s.runtime.dispatch.withdrawnUuids.length > WITHDRAWN_UUIDS_CAP) {
+        s.runtime.dispatch.withdrawnUuids.splice(0, s.runtime.dispatch.withdrawnUuids.length - WITHDRAWN_UUIDS_CAP)
       }
       this.pushMessageStatus(id, { kind: 'messages-withdrawn', sessionId: id, uuids: [uuid] })
       this.evictTranscriptAndBroadcast(id, [uuid])
@@ -5104,7 +5099,7 @@ export class SessionManager {
    *  evictions — so a dropped live frame self-heals. */
   private pushMessageStatus(id: string, frame: WsMessageConsumed | WsMessageSteered | WsMessageQueued | WsMessagesWithdrawn | WsMessagesEvicted | WsTurnChanges): void {
     const s = this.sessions.get(id)
-    if (!s || s.channels.messageStatusSubscribers.size === 0) return
+    if (!s || s.runtime.channels.messageStatusSubscribers.size === 0) return
     // Stamp the generation AT EMISSION (spec §8.3): a frame queued before a
     // rebuild must keep the generation it was emitted under, so the client
     // drops it whole instead of applying old-gen intent to the new space.
@@ -5112,7 +5107,7 @@ export class SessionManager {
     if (frame.kind !== 'turn-changes' && frame.kind !== 'messages-evicted' && frame.generation === undefined) {
       frame = { ...frame, generation: this.transcriptHead(id)?.generation ?? 0 }
     }
-    for (const sub of s.channels.messageStatusSubscribers) {
+    for (const sub of s.runtime.channels.messageStatusSubscribers) {
       try { sub.push(frame) } catch { /* subscriber dead — skip */ }
     }
   }
@@ -5177,7 +5172,7 @@ export class SessionManager {
       this.requireKnownSession(id)
       return { kind: 'unavailable', reason: 'session-dormant' }
     }
-    const handle = this.sessions.get(id)!.handle
+    const handle = this.sessions.get(id)!.services.handle
     if (typeof handle.subscribeTaskOutput !== 'function') {
       return { kind: 'unavailable', reason: 'unsupported' }
     }
@@ -5250,7 +5245,7 @@ export class SessionManager {
     // SIGKILL the child mid-run (the "stop" button on the bash card). Cleared
     // in the finally below. `!` is serial so at most one exec is in flight.
     const controller = new AbortController()
-    s.execAbort = controller
+    s.runtime.misc.execAbort = controller
     let result
     try {
       result = await execCommand(cwd, command, {
@@ -5258,7 +5253,7 @@ export class SessionManager {
         signal: controller.signal,
       })
     } finally {
-      if (s.execAbort === controller) s.execAbort = undefined
+      if (s.runtime.misc.execAbort === controller) s.runtime.misc.execAbort = undefined
     }
     // Build the synthetic user message with <bash-*> tags (mirrors Claude
     // Code's format). <bash-exit> lets the renderer show a status badge
@@ -5288,7 +5283,7 @@ export class SessionManager {
       // and an unconditional reset would wipe a genuinely in-flight SDK
       // turn's working state (WorkingBubble vanishes, phase-gated routes
       // open, health check stops watching the session).
-      const wasMidTurn = s.pendingTurns > 0 || s.turnActive === true
+      const wasMidTurn = s.runtime.turn.pendingTurns > 0 || s.runtime.turn.turnActive === true
       this.pushToSession(s, userMsg)
       // pushToSession marks the session mid-turn (pendingTurns=1, workingSince)
       // expecting an SDK `result` to clear it — but the local path triggers no
@@ -5299,9 +5294,9 @@ export class SessionManager {
       // a real turn was already in flight, leave its state alone — its
       // result stays the authority (and the session SHOULD read working).
       if (!wasMidTurn) {
-        s.pendingTurns = 0
-        s.workingSince = undefined
-        s.turnActive = false
+        s.runtime.turn.pendingTurns = 0
+        s.runtime.turn.workingSince = undefined
+        s.runtime.turn.turnActive = false
         this.broadcastGlobal({ kind: 'update', session: this.info(s) })
       }
     }
@@ -5317,7 +5312,7 @@ export class SessionManager {
    *  client needs no special handling. */
   abortExec(id: string): void {
     const s = this.sessions.get(id)
-    s?.execAbort?.abort()
+    s?.runtime.misc.execAbort?.abort()
   }
 
   // --- embedded terminal (one PTY slot per session) -------------------------
@@ -5551,7 +5546,7 @@ export class SessionManager {
     // while one is in flight returns the current info at once, as it always
     // has, instead of waiting for the first to remove X and then 404ing.
     const inFlight = this.sessions.get(id)
-    if (inFlight?.clearing) {
+    if (inFlight?.runtime.turn.clearing) {
       if (opts?.deleteTranscript) {
         throw new HttpError(409, `session ${id} is already clearing; retry permanent clear after it finishes`)
       }
@@ -5577,22 +5572,22 @@ export class SessionManager {
       }
       if (replacement) {
         const source = this.sessions.get(id)
-        if (source?.clearing) {
+        if (source?.runtime.turn.clearing) {
           throw new HttpError(409, `session ${id} is already clearing; retry permanent clear after it finishes`)
         }
-        if (source) source.clearing = true
+        if (source) source.runtime.turn.clearing = true
         try {
           await this.deleteSourceForPermanentClear(id, replacementId)
           return this.info(this.requireRunnable(replacementId))
         } finally {
-          if (source) source.clearing = false
+          if (source) source.runtime.turn.clearing = false
         }
       }
       this.permanentClearReplacementIds.delete(id)
     }
 
     const s = this.requireRunnable(id)
-    if (s.clearing) {
+    if (s.runtime.turn.clearing) {
       if (opts?.deleteTranscript) {
         throw new HttpError(409, `session ${id} is already clearing; retry permanent clear after it finishes`)
       }
@@ -5612,7 +5607,7 @@ export class SessionManager {
       throw new HttpError(409, `session ${id} became busy while the hand-off summary was generated; retry when idle`)
     }
 
-    s.clearing = true
+    s.runtime.turn.clearing = true
     log.info(`[session ${id}] clear: detaching pre-clear conversation`)
     try {
       // Resolve any pending tool-permission requests so SDK awaiters
@@ -5625,7 +5620,7 @@ export class SessionManager {
       // interrupt lands against the OLD Query; its result frame won't
       // matter once we unload, but interrupting first lets the SDK exit
       // cleanly instead of mid-API-call.
-      if (s.pendingTurns > 0 || s.handle.queueDepth > 0) {
+      if (s.runtime.turn.pendingTurns > 0 || s.services.handle.queueDepth > 0) {
         try {
           await this.requireHandleMethod<() => Promise<void>>(
             s,
@@ -5637,14 +5632,14 @@ export class SessionManager {
           log.warn(`[session ${id}] clear: interrupt before detach failed:`, err)
         }
       }
-      s.handle.clearQueuedInput?.()
+      s.services.handle.clearQueuedInput?.()
 
       // Capture the settings to clone into the fresh session BEFORE unloading
       // X (unload destroys the handle and removes X from the live map). A
       // provider with base/effective persona state supplies the pre-persona
       // base; its explicit undefined fields must not fall back to SessionInfo,
       // which exposes effective values. Other providers keep the old settings.
-      const resetBase = s.handle.getResetBaseSettings?.()
+      const resetBase = s.services.handle.getResetBaseSettings?.()
       const settings = {
         provider: s.meta.provider,
         cwd: s.meta.cwd,
@@ -5685,10 +5680,10 @@ export class SessionManager {
         // policy survives /clear. fork() forwards this via its 5th spawn() arg;
         // clear() must do the same or Y silently falls back to the global
         // (possibly permissive) policy.
-        skillOverride: s.skillOverride,
+        skillOverride: s.runtime.ramOverrides.skillOverride,
         // Carry X's tool-surface profile onto Y the same way (tool surface is
         // spawn-time, so a fresh spawn would lose a configured tool set).
-        toolProfile: resetBase ? resetBase.toolProfile : s.toolProfile,
+        toolProfile: resetBase ? resetBase.toolProfile : s.runtime.ramOverrides.toolProfile,
         // Carry X's main-thread persona onto Y for the same reason: /clear
         // (and compact, which shares this path) resets the CONVERSATION, not
         // the session's configuration. Dropping it here would silently hand
@@ -5795,7 +5790,7 @@ export class SessionManager {
       // keeps the `s.clearing` idempotency guard effective for the whole
       // spawn+fastMode window: a concurrent second clear(id) returns X's info
       // instead of racing into a 404 once X is removed.
-      const deferSeedPublication = Boolean(opts?.seedText && typeof s.handle.seedCompactSummary === 'function')
+      const deferSeedPublication = Boolean(opts?.seedText && typeof s.services.handle.seedCompactSummary === 'function')
       const newY = this.spawn(
         randomUUID(),
         freshOpts,
@@ -5897,7 +5892,7 @@ export class SessionManager {
       if (opts?.deleteTranscript) return this.info(this.requireRunnable(newYId))
       return newY
     } finally {
-      s.clearing = false
+      s.runtime.turn.clearing = false
     }
   }
 
@@ -5946,7 +5941,7 @@ export class SessionManager {
     const handoff = opts?.handoff === true ? new AbortController() : undefined
     let summary: string
     if (handoff) {
-      s.handoffAbort = handoff
+      s.runtime.compaction.handoffAbort = handoff
       const timer = setTimeout(
         () => handoff.abort(new HttpError(504, `handoff summary timed out after ${COMPACT_SUMMARY_TIMEOUT_MS / 60_000} minutes`)),
         COMPACT_SUMMARY_TIMEOUT_MS,
@@ -5956,7 +5951,7 @@ export class SessionManager {
         summary = await this.summarizeMergedForCompact(s, merged, handoff.signal, pre.instructions)
       } finally {
         clearTimeout(timer)
-        s.handoffAbort = undefined
+        s.runtime.compaction.handoffAbort = undefined
       }
     } else {
       summary = await this.summarizeMergedForCompact(s, merged, undefined, pre.instructions)
@@ -5978,7 +5973,7 @@ export class SessionManager {
       return this.clear(id)
     }
     log.info(`[session ${id}] compact: summarised ${merged.length} messages, seeding fresh session`)
-    const attachments = s.handle.getAttachmentCatalog?.()
+    const attachments = s.services.handle.getAttachmentCatalog?.()
     return this.clear(id, { seedText: summary, handoff: opts?.handoff === true, attachments })
   }
 
@@ -5989,8 +5984,8 @@ export class SessionManager {
    *  already past it (the clear/spawn tail is not cancellable). Idempotent. */
   cancelHandoff(id: string): boolean {
     const s = this.sessions.get(id)
-    if (!s?.handoffAbort) return false
-    s.handoffAbort.abort(new HttpError(409, 'handoff cancelled'))
+    if (!s?.runtime.compaction.handoffAbort) return false
+    s.runtime.compaction.handoffAbort.abort(new HttpError(409, 'handoff cancelled'))
     return true
   }
 
@@ -6019,12 +6014,12 @@ export class SessionManager {
     attachments?: ProviderCompactSeed['attachments'],
   ): Promise<void> {
     const s = this.sessions.get(sessionId)
-    if (!s || !s.running) return
+    if (!s || !s.runtime.turn.running) return
     const seedUuid = randomUUID()
     const timestamp = new Date().toISOString()
-    const durableSeed = s.handle.seedCompactSummary
+    const durableSeed = s.services.handle.seedCompactSummary
     if (durableSeed) {
-      await durableSeed.call(s.handle, summary, {
+      await durableSeed.call(s.services.handle, summary, {
         uuid: seedUuid,
         timestamp,
         attachments: attachments ?? [],
@@ -6048,22 +6043,22 @@ export class SessionManager {
       ...(handoff ? { handoff: true } : {}),
       compact_metadata: {
         trigger: handoff ? 'manual' : 'auto',
-        pre_tokens: s.lastContextUsage?.totalTokens ?? 0,
+        pre_tokens: s.runtime.usage.lastContextUsage?.totalTokens ?? 0,
       },
     }
     stampReceivedAt(boundary)
-    pushBounded(s.history, boundary, this.historyCap)
+    pushBounded(s.runtime.transcript.history, boundary, this.historyCap)
     // Seq-assign the synthetic divider before broadcast (Task 3) — it is a
     // renderable system frame (compact_boundary) the client shows as a
     // top-level transcript row.
     this.recordTranscriptFor(s.meta.id, boundary)
-    for (const sub of s.channels.subscribers.values()) {
+    for (const sub of s.runtime.channels.subscribers.values()) {
       try { sub.push(boundary) } catch { /* dropped */ }
     }
 
     // 2) User-role summary — seed the SDK (no turn) AND broadcast locally.
     // Native already persisted it through the durable barrier above.
-    const control = s.handle.sendControlMessage
+    const control = s.services.handle.sendControlMessage
     if (!durableSeed && typeof control !== 'function') {
       throw new HttpError(501, `provider ${s.meta.provider} does not support compact seeding`)
     }
@@ -6078,18 +6073,18 @@ export class SessionManager {
       session_id: s.meta.id,
     }
     if (!durableSeed) {
-      control.call(s.handle, seed)
+      control.call(s.services.handle, seed)
       // Dispatch ledger (spec §8.1 drain-preserve): a compact hand-off seed
       // riding the host input queue is preserved by a rebuild quiesce and
       // replayed via sendControlMessage BEFORE its dependent user turn.
-      const ledger = (s.dispatch.dispatchLedger ??= new Map())
+      const ledger = (s.runtime.dispatch.dispatchLedger ??= new Map())
       ledger.set(seedUuid, { kind: 'control', dispatchOrdinal: this.writerFor(s.meta.id).nextDispatchOrdinal(), payload: seed })
     }
     stampReceivedAt(seed)
-    pushBounded(s.history, seed, this.historyCap)
+    pushBounded(s.runtime.transcript.history, seed, this.historyCap)
     // Seq-assign the hand-off seed before broadcast (Task 3).
     this.recordTranscriptFor(s.meta.id, seed)
-    for (const sub of s.channels.subscribers.values()) {
+    for (const sub of s.runtime.channels.subscribers.values()) {
       try { sub.push(seed) } catch { /* dropped */ }
     }
     this.touchMeta(s) // restart the idle clock on Y
@@ -6137,11 +6132,11 @@ export class SessionManager {
     // so compacting would append the provider marker + ring frames with no seq
     // rows. A degraded session compacts only after recovery lifts the fence.
     if (this.transcriptStores.get(s.meta.id)?.degraded === true) return
-    const compactInPlace = s.handle.compactInPlace
+    const compactInPlace = s.services.handle.compactInPlace
     if (!compactInPlace) return
     if (this.phaseOf(s) !== 'idle') return
-    if (s.autoCompacting) return
-    s.autoCompacting = true
+    if (s.runtime.compaction.autoCompacting) return
+    s.runtime.compaction.autoCompacting = true
     return this.trackAutoCompact(s, this.runAutoCompact(s, pressure, compactInPlace)).then(() => undefined)
   }
 
@@ -6156,7 +6151,7 @@ export class SessionManager {
       return result
     })
     const tracked = settled.finally(() => {
-      s.autoCompacting = false
+      s.runtime.compaction.autoCompacting = false
     })
     // Handle the rejection on the stored completion so an unjoined failure is
     // not an unhandled rejection; joiners still observe it through `promise`.
@@ -6175,9 +6170,9 @@ export class SessionManager {
    *  CLI fires its own compact hooks) omit dispatchHook, so this is a no-op that
    *  never blocks. The matcher target is `trigger` (RS §3). */
   private async preCompactDispatch(s: Session, trigger: 'auto' | 'manual', customInstructions?: string): Promise<{ instructions?: string; blockedBy?: string }> {
-    const dispatchHook = s.handle.dispatchHook
+    const dispatchHook = s.services.handle.dispatchHook
     if (!dispatchHook) return {}
-    const decision = await dispatchHook.call(s.handle, 'PreCompact', {
+    const decision = await dispatchHook.call(s.services.handle, 'PreCompact', {
       session_id: s.meta.id,
       cwd: s.meta.cwd,
       hook_event_name: 'PreCompact',
@@ -6200,7 +6195,7 @@ export class SessionManager {
     compactInPlace: NonNullable<ProviderSessionHandle['compactInPlace']>,
   ): Promise<boolean> {
     const usage = pressure === undefined
-      ? this.getCachedContextUsage(s.meta.id) ?? s.lastContextUsage
+      ? this.getCachedContextUsage(s.meta.id) ?? s.runtime.usage.lastContextUsage
       : pressure
     if (!usage) return false
     const threshold = usage.autoCompactThreshold
@@ -6231,18 +6226,18 @@ export class SessionManager {
    *  block) consumes the request without retry, and the retry fires only at a
    *  turn settle, so a non-turn idle transition (terminal exit) does not retry. */
   private async runManualCompact(s: Session): Promise<void> {
-    const request = s.manualCompactRequest
+    const request = s.runtime.compaction.manualCompactRequest
     if (!request) return
     if (this.sessions.get(s.meta.id) !== s) return
     if (this.transcriptStores.get(s.meta.id)?.degraded === true) return
-    const compactInPlace = s.handle.compactInPlace
+    const compactInPlace = s.services.handle.compactInPlace
     if (!compactInPlace) return
     if (this.phaseOf(s) !== 'idle') return
-    if (s.autoCompacting) return
-    s.manualCompactRequest = undefined
-    s.autoCompacting = true
+    if (s.runtime.compaction.autoCompacting) return
+    s.runtime.compaction.manualCompactRequest = undefined
+    s.runtime.compaction.autoCompacting = true
     return this.trackAutoCompact(s, this.runInPlaceCompact(
-      s, compactInPlace, s.lastContextUsage?.totalTokens ?? 0, 'manual', undefined, request.instructions,
+      s, compactInPlace, s.runtime.usage.lastContextUsage?.totalTokens ?? 0, 'manual', undefined, request.instructions,
     )).then(() => undefined)
   }
 
@@ -6286,12 +6281,12 @@ export class SessionManager {
     if (turnMode) {
       // Mid-turn compaction requires the live-history input and its revision
       // guard (native implements both); fail closed otherwise.
-      revision = s.handle.getCompactionInputRevision?.()
-      const liveInput = s.handle.getLiveCompactionInput?.()
+      revision = s.services.handle.getCompactionInputRevision?.()
+      const liveInput = s.services.handle.getLiveCompactionInput?.()
       if (revision === undefined || liveInput === undefined) return false
       span = liveInput
     } else {
-      span = s.handle.getCompactionInput?.() ?? this.ringSliceForCompact(s)
+      span = s.services.handle.getCompactionInput?.() ?? this.ringSliceForCompact(s)
     }
     const summary = await this.summarizeMergedForCompact(
       s, span, opts?.signal, mergeCompactInstructions(focusInstructions, pre.instructions),
@@ -6303,7 +6298,7 @@ export class SessionManager {
     if (this.sessions.get(s.meta.id) !== s) return false
     if (turnMode) {
       if (opts?.signal?.aborted) return false
-      if (s.handle.getCompactionInputRevision?.() !== revision) return false
+      if (s.services.handle.getCompactionInputRevision?.() !== revision) return false
     } else if (this.phaseOf(s) !== 'idle') return false
     const uuid = randomUUID()
     // D8: one summary identity for both halves — the provider persists it on
@@ -6312,13 +6307,13 @@ export class SessionManager {
     // card instead of appending the disk summary as a second copy.
     const summaryUuid = randomUUID()
     const timestamp = new Date().toISOString()
-    await compactInPlace.call(s.handle, summary, { uuid, timestamp, summaryUuid, trigger })
+    await compactInPlace.call(s.services.handle, summary, { uuid, timestamp, summaryUuid, trigger })
     // Append, not reset: the provider swapped its model history and appended
     // its durable marker; the ring, seq space and app sidecars keep the
     // pre-compact conversation, and the boundary + summary append normally.
     // Clearing the cached usage prevents a turn that settles without a fresh
     // usage payload from re-triggering on the stale pre-compact high.
-    s.lastContextUsage = undefined
+    s.runtime.usage.lastContextUsage = undefined
     this.pushCompactFrames(s, summary, uuid, timestamp, preTokens, summaryUuid, trigger)
     // The cleared snapshot also carried the window/model the pump's mid-turn
     // assistant derivation needs (liteContextUsageFromAssistant returns null
@@ -6359,14 +6354,14 @@ export class SessionManager {
     if (!s) return false
     // Degraded fence (spec §10): no durable append is accepted here.
     if (this.transcriptStores.get(s.meta.id)?.degraded === true) return false
-    const compactInPlace = s.handle.compactInPlace
+    const compactInPlace = s.services.handle.compactInPlace
     if (!compactInPlace) return false
     // Turn-mode compaction requires the live-history input and its revision
     // guard (native implements both); fail closed otherwise.
-    if (!s.handle.getCompactionInputRevision || !s.handle.getLiveCompactionInput) return false
-    const wasCompacting = s.compacting === true
+    if (!s.services.handle.getCompactionInputRevision || !s.services.handle.getLiveCompactionInput) return false
+    const wasCompacting = s.runtime.compaction.compacting === true
     if (!wasCompacting) {
-      s.compacting = true
+      s.runtime.compaction.compacting = true
       this.broadcastGlobal({ kind: 'update', session: this.info(s) })
     }
     try {
@@ -6375,7 +6370,7 @@ export class SessionManager {
       // signal (an overflow retry continues from it, pressure re-measures next
       // round). Otherwise start our own compaction: an idle op may have skipped
       // precisely because this turn already made the session non-idle.
-      if (s.autoCompacting) {
+      if (s.runtime.compaction.autoCompacting) {
         const inFlight = this.autoCompactOperations.get(s)
         if (inFlight !== undefined) {
           try {
@@ -6388,10 +6383,10 @@ export class SessionManager {
           // landed before this join was requested still counts as success.
           if (inFlight.hasLanded()) return true
         }
-        if (s.autoCompacting) return false
+        if (s.runtime.compaction.autoCompacting) return false
       }
-      s.autoCompacting = true
-      const preTokens = req.pressure?.totalTokens ?? s.lastContextUsage?.totalTokens ?? 0
+      s.runtime.compaction.autoCompacting = true
+      const preTokens = req.pressure?.totalTokens ?? s.runtime.usage.lastContextUsage?.totalTokens ?? 0
       const threshold = req.trigger === 'pressure' ? req.pressure?.threshold : undefined
       const operation = this.runInPlaceCompact(
         s, compactInPlace, preTokens, 'auto', threshold, undefined, { mode: 'turn', signal: req.signal },
@@ -6401,8 +6396,8 @@ export class SessionManager {
       })
       return await this.trackAutoCompact(s, operation)
     } finally {
-      if (!wasCompacting && s.compacting) {
-        s.compacting = undefined
+      if (!wasCompacting && s.runtime.compaction.compacting) {
+        s.runtime.compaction.compacting = undefined
         if (this.sessions.get(s.meta.id) === s) {
           this.broadcastGlobal({ kind: 'update', session: this.info(s) })
         }
@@ -6462,9 +6457,9 @@ export class SessionManager {
       },
     }
     stampReceivedAt(boundary)
-    pushBounded(s.history, boundary, this.historyCap)
+    pushBounded(s.runtime.transcript.history, boundary, this.historyCap)
     this.recordTranscriptFor(s.meta.id, boundary)
-    for (const sub of s.channels.subscribers.values()) {
+    for (const sub of s.runtime.channels.subscribers.values()) {
       try { sub.push(boundary) } catch { /* dropped */ }
     }
 
@@ -6479,9 +6474,9 @@ export class SessionManager {
       session_id: s.meta.id,
     }
     stampReceivedAt(seed)
-    pushBounded(s.history, seed, this.historyCap)
+    pushBounded(s.runtime.transcript.history, seed, this.historyCap)
     this.recordTranscriptFor(s.meta.id, seed)
-    for (const sub of s.channels.subscribers.values()) {
+    for (const sub of s.runtime.channels.subscribers.values()) {
       try { sub.push(seed) } catch { /* dropped */ }
     }
     this.touchMeta(s)
@@ -6630,15 +6625,15 @@ export class SessionManager {
    *  the next respawn, which re-stamps `spawnProfile` (same rule as
    *  `auxTargetFor`: mirror the PROCESS, not the pin). */
   private applyCapabilityProjection(s: Session): void {
-    const capabilities = resolveModelCapabilities(s.spawnProfile ?? effectiveProfileFor(s.meta.profileId), s.meta.model)
+    const capabilities = resolveModelCapabilities(s.runtime.capabilities.spawnProfile, s.meta.model)
     // A mutable copy: SessionInfo's array is rewritten in place on switch and
     // must never alias the shared catalog/default array.
     // capabilities.effort is the deprecated opaque-id derived list; the
     // SessionInfo/Session effort surface is still the canonical ladder until
     // live effort control migrates to capabilities.reasoning.
-    s.effortLevels = [...capabilities.effort] as typeof s.effortLevels
-    s.thinkingSupported = capabilities.thinking
-    s.fastModeSupported = capabilities.fastMode
+    s.runtime.capabilities.effortLevels = [...capabilities.effort] as typeof s.runtime.capabilities.effortLevels
+    s.runtime.capabilities.thinkingSupported = capabilities.thinking
+    s.runtime.capabilities.fastModeSupported = capabilities.fastMode
   }
 
   /** Refresh the state derived from `s.model` after it changes — the single
@@ -6656,7 +6651,7 @@ export class SessionManager {
     // window. resolveAutoCompactThreshold gates on the model name so a stale
     // entry can't leak into the bar, but drop it eagerly so the next turn
     // doesn't carry a dead object around.
-    s.lastSdkAutoCompact = undefined
+    s.runtime.usage.lastSdkAutoCompact = undefined
   }
 
   /** Sessions whose spawn-time model settings DIFFER from the ones `next`
@@ -6682,16 +6677,16 @@ export class SessionManager {
     for (const s of this.sessions.values()) {
       if (this.isSessionDeleteTombstoned(s.meta.id)) continue
       if (s.meta.terminatedReason === 'deleted') continue
-      if (s.spawnProfile.id !== profileId) continue
+      if (s.runtime.capabilities.spawnProfile.id !== profileId) continue
       // A wire-protocol change alters the dialect of every request this session
       // sends: it must respawn to pick up the new adapter.
-      if (profileProtocol(s.spawnProfile) !== profileProtocol(next)) {
+      if (profileProtocol(s.runtime.capabilities.spawnProfile) !== profileProtocol(next)) {
         ids.push(s.meta.id)
         continue
       }
       if (
         s.meta.model !== undefined &&
-        s.spawnProfile.modelContextWindows?.[s.meta.model] !== next.modelContextWindows?.[s.meta.model]
+        s.runtime.capabilities.spawnProfile.modelContextWindows?.[s.meta.model] !== next.modelContextWindows?.[s.meta.model]
       ) {
         ids.push(s.meta.id)
         continue
@@ -6699,18 +6694,18 @@ export class SessionManager {
       // Output caps follow the same spawn-snapshot rule: the profile ceiling
       // or the running model's exact-id cap changed → this session needs a
       // respawn to pick it up (the global value is live and lands without one).
-      if (s.spawnProfile.maxOutputTokens !== next.maxOutputTokens) {
+      if (s.runtime.capabilities.spawnProfile.maxOutputTokens !== next.maxOutputTokens) {
         ids.push(s.meta.id)
         continue
       }
       if (
         s.meta.model !== undefined &&
-        s.spawnProfile.modelMaxOutputTokens?.[s.meta.model] !== next.modelMaxOutputTokens?.[s.meta.model]
+        s.runtime.capabilities.spawnProfile.modelMaxOutputTokens?.[s.meta.model] !== next.modelMaxOutputTokens?.[s.meta.model]
       ) {
         ids.push(s.meta.id)
         continue
       }
-      const held = resolveModelCapabilities(s.spawnProfile, s.meta.model)
+      const held = resolveModelCapabilities(s.runtime.capabilities.spawnProfile, s.meta.model)
       const wanted = resolveModelCapabilities(next, s.meta.model)
       if (!sameCapabilities(held, wanted)) ids.push(s.meta.id)
     }
@@ -6740,7 +6735,7 @@ export class SessionManager {
       // The same pre-condition `restart()` checks under the op lock. A session
       // that becomes busy in between is caught there and changes nothing, so
       // the worst case is a stale "restarted" label, not a lost turn.
-      if (s.pendingTurns > 0 || s.handle.queueDepth > 0 || s.clearing) {
+      if (s.runtime.turn.pendingTurns > 0 || s.services.handle.queueDepth > 0 || s.runtime.turn.clearing) {
         busy.push(id)
         continue
       }
@@ -6798,7 +6793,7 @@ export class SessionManager {
   async restart(id: string): Promise<SessionInfo> {
     return this.opLock.run(id, async () => {
       const s = this.requireLive(id)
-      if (s.pendingTurns > 0 || s.handle.queueDepth > 0 || s.clearing) {
+      if (s.runtime.turn.pendingTurns > 0 || s.services.handle.queueDepth > 0 || s.runtime.turn.clearing) {
         return this.info(s)
       }
       const resumeOpts = await this.buildResumeOpts(s)
@@ -6836,12 +6831,12 @@ export class SessionManager {
       // switches in place between turns, so the session keeps its context and
       // no sleep/resume round trip is needed. A turn in flight is refused (the
       // tools of that turn already read the old directory).
-      if (live && live.running && !live.meta.terminated && live.handle.setWorkingDirectory) {
-        if (live.pendingTurns > 0 || live.turnActive === true) {
+      if (live && live.runtime.turn.running && !live.meta.terminated && live.services.handle.setWorkingDirectory) {
+        if (live.runtime.turn.pendingTurns > 0 || live.runtime.turn.turnActive === true) {
           throw new HttpError(409, `session ${id} is mid-turn — wait for it to finish, then change the workspace`)
         }
         try {
-          await live.handle.setWorkingDirectory(cwd)
+          await live.services.handle.setWorkingDirectory(cwd)
         } catch (err) {
           throw new HttpError(409, `cannot change the workspace: ${err instanceof Error ? err.message : String(err)}`)
         }
@@ -6863,7 +6858,7 @@ export class SessionManager {
       }
       // The "sleep it first" 409 exists only because a live provider keeps the
       // cwd it was spawned with.
-      if (live && live.running) {
+      if (live && live.runtime.turn.running) {
         throw new HttpError(
           409,
           `session ${id} is running — sleep it first, then change the workspace ` +
@@ -6928,19 +6923,19 @@ export class SessionManager {
       const live = this.sessions.get(id)
       const baseCwd = live?.meta.cwd ?? this.store?.get(id)?.cwd
       const dirs = normalizeAdditionalDirectories(baseCwd, value)
-      if (live && live.running && !live.meta.terminated) {
-        if (!live.handle.setAdditionalDirectories) {
+      if (live && live.runtime.turn.running && !live.meta.terminated) {
+        if (!live.services.handle.setAdditionalDirectories) {
           throw new HttpError(
             409,
             `session ${id} is running — sleep it first, then change the additional directories ` +
             `(a live CLI keeps the directories it was spawned with)`,
           )
         }
-        if (live.pendingTurns > 0 || live.turnActive === true) {
+        if (live.runtime.turn.pendingTurns > 0 || live.runtime.turn.turnActive === true) {
           throw new HttpError(409, `session ${id} is mid-turn — wait for it to finish, then change the additional directories`)
         }
         try {
-          await live.handle.setAdditionalDirectories(dirs ?? [])
+          await live.services.handle.setAdditionalDirectories(dirs ?? [])
         } catch (err) {
           throw new HttpError(409, `cannot change the additional directories: ${err instanceof Error ? err.message : String(err)}`)
         }
@@ -7097,7 +7092,7 @@ export class SessionManager {
 
   getHooks(id: string): { hooks: SessionHooksConfig; runs: HookRunRecord[] } {
     const s = this.sessions.get(id)
-    if (s) return { hooks: s.meta.hooks ?? {}, runs: s.hookRuns.slice() }
+    if (s) return { hooks: s.meta.hooks ?? {}, runs: s.runtime.transcript.hookRuns.slice() }
     const meta = this.store?.get(id)
     if (!meta) throw new HttpError(404, `session ${id} not found`)
     return { hooks: meta.hooks ?? {}, runs: [] }
@@ -7172,10 +7167,10 @@ export class SessionManager {
       const s = this.sessions.get(info.id)
       out.push({
         ...debugSummaryFromInfo(info),
-        pendingTurns: s?.pendingTurns ?? 0,
+        pendingTurns: s?.runtime.turn.pendingTurns ?? 0,
         pendingPermissions: this.permBroker.pendingCount(s),
-        queuedInputs: s ? countQueuedUserTurns(s.history) : 0,
-        firstPartyErrors: s?.firstPartyErrors,
+        queuedInputs: s ? countQueuedUserTurns(s.runtime.transcript.history) : 0,
+        firstPartyErrors: s?.runtime.capabilities.firstPartyErrors,
       })
     }
     return out
@@ -7202,10 +7197,10 @@ export class SessionManager {
     const contextUsageLive = s ? await this.contextUsageOrNull(id) : null
     return {
       ...debugSummaryFromInfo(info),
-      pendingTurns: s?.pendingTurns ?? 0,
+      pendingTurns: s?.runtime.turn.pendingTurns ?? 0,
       pendingPermissions: this.permBroker.pendingCount(s),
-      queuedInputs: s ? countQueuedUserTurns(s.history) : 0,
-      firstPartyErrors: s?.firstPartyErrors,
+      queuedInputs: s ? countQueuedUserTurns(s.runtime.transcript.history) : 0,
+      firstPartyErrors: s?.runtime.capabilities.firstPartyErrors,
       historyTail: (() => {
         if (!s) return []
         const limit = Math.max(0, historyLimit)
@@ -7214,10 +7209,10 @@ export class SessionManager {
         const tail = limit === 0 ? [] : this.mergedHistory(s).slice(-limit)
         return tail.map(projectHistoryFrame)
       })(),
-      withdrawnUuids: s ? [...s.dispatch.withdrawnUuids] : [],
-      steeredInFlight: s ? [...s.dispatch.steeredInFlight.keys()] : [],
-      promptUuids: (s?.dispatch.promptUuids ?? []).map((e) => ({ u: e.u, v: e.v })),
-      tasks: (s ? [...s.taskState.tasks.values()] : []).map((t) => ({
+      withdrawnUuids: s ? [...s.runtime.dispatch.withdrawnUuids] : [],
+      steeredInFlight: s ? [...s.runtime.dispatch.steeredInFlight.keys()] : [],
+      promptUuids: (s?.runtime.dispatch.promptUuids ?? []).map((e) => ({ u: e.u, v: e.v })),
+      tasks: (s ? [...s.runtime.tasks.tasks.values()] : []).map((t) => ({
         taskId: t.taskId,
         taskType: t.taskType,
         status: t.status,
@@ -7324,7 +7319,7 @@ export class SessionManager {
    *  store answers `available:false` — this NEVER creates or writes a store. */
   async getMemoryStore(id: string): Promise<MemoryStoreResponse> {
     const s = this.require(id)
-    const handle = s.handle as ProviderSessionHandle | undefined
+    const handle = s.services.handle as ProviderSessionHandle | undefined
     if (!handle) return { available: false, reason: 'dormant' }
     if (!handle.getMemoryStore) return { available: false, reason: 'unsupported' }
     const store = await handle.getMemoryStore()
@@ -7337,7 +7332,7 @@ export class SessionManager {
   /** Read-only ONE-file audit read. Null = absent file or no audit surface. */
   async readMemoryFile(id: string, source: 'own' | string, name: string): Promise<MemoryFileResponse | null> {
     const s = this.require(id)
-    const handle = s.handle as ProviderSessionHandle | undefined
+    const handle = s.services.handle as ProviderSessionHandle | undefined
     const file = await handle?.readMemoryFileAudit?.(source, name)
     if (!file) return null
     return { source, name, ...file }
@@ -7396,17 +7391,17 @@ export class SessionManager {
    *  persisted intent from crashing the spawn or granting access. */
   private refreshMemoryRoots(s: Session): void {
     if (!s.meta.cwd || !this.store) {
-      s.memoryRoots = undefined
+      s.runtime.capabilities.memoryRoots = undefined
       return
     }
     try {
       if (!this.providers.get(s.meta.provider).capabilities.hostAutoMemoryStore) {
-        s.memoryRoots = undefined
+        s.runtime.capabilities.memoryRoots = undefined
         return
       }
-      s.memoryRoots = resolveMemoryRoots(s.meta.cwd, this.store.getDir(), s.meta.memory?.autoMemoryDirectory)
+      s.runtime.capabilities.memoryRoots = resolveMemoryRoots(s.meta.cwd, this.store.getDir(), s.meta.memory?.autoMemoryDirectory)
     } catch (err) {
-      s.memoryRoots = undefined
+      s.runtime.capabilities.memoryRoots = undefined
       log.warn(`[session ${s.meta.id}] auto-memory roots unavailable: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
@@ -7603,7 +7598,7 @@ export class SessionManager {
 
   private async reloadContributionSources(): Promise<void> {
     for (const s of [...this.sessions.values()]) {
-      if (!s.handle) continue
+      if (!s.services.handle) continue
       try {
         const result = await this.reloadPlugins(s.meta.id)
         const commands = (result as { skills?: unknown } | undefined)?.skills
@@ -7786,7 +7781,7 @@ export class SessionManager {
    *  that do not mount it simply fail the reconnect and are skipped. */
   async reconnectManagedMcpServer(serverName: string): Promise<void> {
     for (const s of [...this.sessions.values()]) {
-      if (!s.running || !s.handle) continue
+      if (!s.runtime.turn.running || !s.services.handle) continue
       try {
         await this.mcp.reconnectMcpServer(s.meta.id, serverName)
       } catch (err) {
@@ -8004,14 +7999,14 @@ export class SessionManager {
     // snapshot replaced the cache; applying then would drag the bar
     // backwards. Identity works because applyContextUsage always REPLACES
     // the object. On a skip, the re-arm below re-fires against the newest.
-    const lastAtFire = s.lastContextUsage
+    const lastAtFire = s.runtime.usage.lastContextUsage
     let stale = false
     this.fireContextUsageProbe(s, {
       flag: 'contextUsageProbeInFlight',
       timeoutMs,
       label: 'context-usage reconcile probe',
       onResolved: (raw) => {
-        if (s.lastContextUsage !== lastAtFire) {
+        if (s.runtime.usage.lastContextUsage !== lastAtFire) {
           // A newer snapshot landed while this probe was in flight (a
           // hybrid wire whose assistant frames carry usage, a resume
           // re-seed, an assistant-derived update). Mark stale — the re-arm
@@ -8022,9 +8017,9 @@ export class SessionManager {
           stale = true
           return
         }
-        const corrected = liteContextUsageFromSdkUsage(raw, s.lastContextUsage)
+        const corrected = liteContextUsageFromSdkUsage(raw, s.runtime.usage.lastContextUsage)
         if (corrected) {
-          const last = s.lastContextUsage
+          const last = s.runtime.usage.lastContextUsage
           // No-churn: an identical reading (same totals, window, model,
           // threshold) replaces the object and re-broadcasts for nothing —
           // steady-state turns that only consumed cache reads hit this
@@ -8118,15 +8113,15 @@ export class SessionManager {
    *  COMPLETED mid-flight but every snapshot for it failed to land — the
    *  zero-turn reading must not paint itself as post-turn truth. */
   private seedContextUsage(s: Session): void {
-    if (s.lastContextUsage) return
-    if (Date.now() - (s.lastContextUsageSeedAt ?? 0) < CONTEXT_USAGE_SEED_MIN_INTERVAL_MS) return
+    if (s.runtime.usage.lastContextUsage) return
+    if (Date.now() - (s.runtime.usage.lastContextUsageSeedAt ?? 0) < CONTEXT_USAGE_SEED_MIN_INTERVAL_MS) return
     const lastTurnAtFire = s.meta.lastTurnAt
     const started = this.fireContextUsageProbe(s, {
       flag: 'contextUsageSeedInFlight',
       skipMidTurn: true,
       label: 'context-usage seed probe',
       onResolved: (raw) => {
-        if (s.lastContextUsage || s.meta.lastTurnAt !== lastTurnAtFire) return
+        if (s.runtime.usage.lastContextUsage || s.meta.lastTurnAt !== lastTurnAtFire) return
         // allowZeroTotal: a backend with nothing to measure yet answers an
         // exact zero (native prices its pre-turn total and only answers 0
         // when it has no sections either; a claude backend can answer 0
@@ -8140,7 +8135,7 @@ export class SessionManager {
         this.foldSdkAutoCompactFacts(s, raw)
       },
     })
-    if (started) s.lastContextUsageSeedAt = Date.now()
+    if (started) s.runtime.usage.lastContextUsageSeedAt = Date.now()
   }
 
   /** Public seed entry for the WS subscribe path: a tab attached to a session
@@ -8197,12 +8192,12 @@ export class SessionManager {
       timeoutMs?: number
     },
   ): boolean {
-    if (!s.running || s.meta.terminated) return false
-    if (opts.skipMidTurn && s.pendingTurns > 0) return false
-    if (s[opts.flag]) return false
-    const fn = s.handle.getContextUsage
+    if (!s.runtime.turn.running || s.meta.terminated) return false
+    if (opts.skipMidTurn && s.runtime.turn.pendingTurns > 0) return false
+    if (s.runtime.usage[opts.flag]) return false
+    const fn = s.services.handle.getContextUsage
     if (typeof fn !== 'function') return false
-    s[opts.flag] = true
+    s.runtime.usage[opts.flag] = true
     const timeoutMs = opts.timeoutMs ?? CONTEXT_USAGE_PROBE_TIMEOUT_MS
     let timer: NodeJS.Timeout | undefined
     // try/catch as well as .catch(): a handle that throws SYNCHRONOUSLY
@@ -8213,7 +8208,7 @@ export class SessionManager {
       // no per-category token-count API calls. Both consumers only need the
       // scalar totals/facts, not the SettingsPanel breakdown.
       const startedAt = Date.now()
-      const call = fn.call(s.handle, { detail: 'summary' })
+      const call = fn.call(s.services.handle, { detail: 'summary' })
       // Observe the ACTUAL round-trip in the same series timeSdkControl
       // records for every other control op — the timeout race below may
       // settle first, but the underlying call's duration (and this probe
@@ -8250,7 +8245,7 @@ export class SessionManager {
         })
         .finally(() => {
           if (timer != null) clearTimeout(timer)
-          s[opts.flag] = false
+          s.runtime.usage[opts.flag] = false
           // Flag FIRST, then the hook — a re-arm here must pass the guard.
           // Contained: a synchronous throw here would otherwise become an
           // unhandled rejection on the already-chained promise (fatal on
@@ -8263,7 +8258,7 @@ export class SessionManager {
         })
     } catch (err) {
       if (timer != null) clearTimeout(timer)
-      s[opts.flag] = false
+      s.runtime.usage[opts.flag] = false
       log.debug(`[session ${s.meta.id}] ${opts.label} threw synchronously:`, err)
     }
     // "Started" = past every guard with the flag held. A synchronous handle
@@ -8322,17 +8317,17 @@ export class SessionManager {
    *  newer snapshot, equality-guarded so subscribers only see real movement. */
   refreshSessionStats(id: string): void {
     const s = this.sessions.get(id)
-    const handle = s?.handle
+    const handle = s?.services.handle
     if (!s || !handle || typeof handle.getSessionStats !== 'function') return
     if (!this.capsOf(s.meta.provider).supportsSessionStats) return
-    const seq = (s.sessionStatsRefreshSeq ?? 0) + 1
-    s.sessionStatsRefreshSeq = seq
+    const seq = (s.runtime.usage.sessionStatsRefreshSeq ?? 0) + 1
+    s.runtime.usage.sessionStatsRefreshSeq = seq
     void handle.getSessionStats().then((raw) => {
-      if (s.sessionStatsRefreshSeq !== seq || this.sessions.get(id) !== s) return
+      if (s.runtime.usage.sessionStatsRefreshSeq !== seq || this.sessions.get(id) !== s) return
       const stats = raw as SessionStats
-      if (s.lastSessionStats !== undefined && sameSessionStats(s.lastSessionStats, stats)) return
-      s.lastSessionStats = stats
-      for (const sub of s.channels.sessionStatsSubscribers) {
+      if (s.runtime.usage.lastSessionStats !== undefined && sameSessionStats(s.runtime.usage.lastSessionStats, stats)) return
+      s.runtime.usage.lastSessionStats = stats
+      for (const sub of s.runtime.channels.sessionStatsSubscribers) {
         try { sub.push(stats) } catch { /* subscriber dead — skip */ }
       }
     }).catch((err: unknown) => {
@@ -8502,16 +8497,16 @@ export class SessionManager {
     for (;;) {
       const live = this.sessions.get(id)
       if (live) {
-        const current = live.taskState.tasks.get(taskId)
+        const current = live.runtime.tasks.tasks.get(taskId)
         if (current) {
           // Hydration only fills missing keys; an already-live canonical record
           // is independent of the sidecar read and must not wait behind it.
           return current
         }
-        await live.taskState.hydration
+        await live.runtime.tasks.hydration
         // Hydration may outlive sleep/unload or a respawn. Only the session
         // still registered after the await owns the authoritative task map.
-        if (this.sessions.get(id) === live) return live.taskState.tasks.get(taskId)
+        if (this.sessions.get(id) === live) return live.runtime.tasks.tasks.get(taskId)
         continue
       }
       const records = await this.taskResultStore.load(id)
@@ -8545,7 +8540,7 @@ export class SessionManager {
 
   private async knownTaskOutputIds(id: string, record: TaskRecordUi): Promise<ReadonlySet<string>> {
     const live = this.sessions.get(id)
-    if (live) return new Set([...live.taskState.tasks.keys(), record.taskId])
+    if (live) return new Set([...live.runtime.tasks.tasks.keys(), record.taskId])
     const records = await this.taskResultStore.load(id)
     return new Set([...(records ?? []).map((candidate) => candidate.taskId), record.taskId])
   }
@@ -8674,10 +8669,10 @@ export class SessionManager {
     // fully "read" when the model only ever saw the first N bytes, letting a
     // later Edit proceed from incomplete knowledge; a binary result has no
     // contents at all).
-    if (result.available && !result.truncated && !result.binary && typeof s.handle.seedReadState === 'function') {
+    if (result.available && !result.truncated && !result.binary && typeof s.services.handle.seedReadState === 'function') {
       try {
         const st = await stat(isAbsolute(path) ? path : resolve(s.meta.cwd!, path))
-        await s.handle.seedReadState(path, Math.floor(st.mtimeMs))
+        await s.services.handle.seedReadState(path, Math.floor(st.mtimeMs))
       } catch (err) {
         log.debug(`[session ${id}] seedReadState skipped for ${path}:`, err)
       }
@@ -9025,12 +9020,12 @@ export class SessionManager {
         teamName: live.meta.teamName,
         teamParentId: live.meta.teamParentId,
         teamMode: live.meta.teamMode,
-        running: live.running,
+        running: live.runtime.turn.running,
         slept: live.meta.slept,
         terminated: live.meta.terminated,
         phase: this.phaseOf(live),
         pendingPermissionCount: this.permBroker.pendingCount(live),
-        lastTurnSummary: live.lastTurnSummary,
+        lastTurnSummary: live.runtime.turn.lastTurnSummary,
         ...(live.meta.cwd !== undefined ? { baseCwd: live.meta.cwd } : {}),
         ...(worktreeBranch !== undefined ? { worktreeBranch } : {}),
         ...(worktreePath !== undefined ? { worktreePath } : {}),
@@ -9215,13 +9210,13 @@ export class SessionManager {
         opts,
         undefined,
         undefined,
-        liveRoot?.skillOverride,
+        liveRoot?.runtime.ramOverrides.skillOverride,
         prefs,
         undefined,
         undefined,
         undefined,
         undefined,
-        liveRoot?.toolProfile,
+        liveRoot?.runtime.ramOverrides.toolProfile,
       )
     } catch (err) {
       // The worktree was provisioned BEFORE spawn and has no session meta yet,
@@ -9481,7 +9476,7 @@ export class SessionManager {
     const current = this.sessions.get(id)
     if (!current) return
     const swept = reconcileTaskMapFromStopHook(current, tasks)
-    // The sweep mutates session.taskState.tasks OUTSIDE the pump loop (no deps there),
+    // The sweep mutates session.runtime.tasks.tasks OUTSIDE the pump loop (no deps there),
     // so persist its outcome explicitly — gated on its "anything changed"
     // boolean to avoid no-op writes. `settled`'s folds are persisted by the
     // watcher's applyTaskEvent wrapper, which runs per synthesized frame.
@@ -9559,21 +9554,21 @@ export class SessionManager {
       // supplement 已不可投递——清掉 in-flight 跟踪，否则残留 uuid 随
       // 会话存活（终审 Important #2）。ring 条目保留无终态的 steeredAt，
       // 客户端按 orphan 规则渲染（spec §8.3）。
-      s.dispatch.steeredInFlight.delete(uuid)
+      s.runtime.dispatch.steeredInFlight.delete(uuid)
       return
     }
     // 与 onInputConsumed 相同的后向 uuid 扫描：只认主线程用户帧。
-    for (let i = s.history.length - 1; i >= 0; i--) {
-      const entry = s.history[i] as ({ type?: string; uuid?: string } | undefined)
+    for (let i = s.runtime.transcript.history.length - 1; i >= 0; i--) {
+      const entry = s.runtime.transcript.history[i] as ({ type?: string; uuid?: string } | undefined)
       if (entry?.type === 'user' && entry.uuid === uuid) {
         stampInjectedAt(entry)
         break
       }
     }
-    s.dispatch.steeredInFlight.delete(uuid)
+    s.runtime.dispatch.steeredInFlight.delete(uuid)
     // Dispatch-ledger retention (review #8): a delivered supplement is no longer
     // undelivered/drainable — drop its ledger entry.
-    s.dispatch.dispatchLedger?.delete(uuid)
+    s.runtime.dispatch.dispatchLedger?.delete(uuid)
     void this.steeredStore.markInjected(id, uuid, Date.now())
     this.pushMessageStatus(id, { kind: 'message-steered', sessionId: id, uuid, state: 'injected' })
     log.info(`[session ${id}] steered ${uuid.slice(0, 8)} injected at ${outcome.boundary}`)
@@ -9592,8 +9587,8 @@ export class SessionManager {
    *  被 steer 进一个不存在的 turn（2026-11-19 卡死会话的根因之一）。 */
   private drainAndRequeueSteered(s: Session, settlesTurn: boolean): void {
     if (!settlesTurn) return
-    s.handle.noteTurnSettled?.()
-    this.requeueSteeredLeftovers(s, s.handle.drainSupplements?.() ?? [])
+    s.services.handle.noteTurnSettled?.()
+    this.requeueSteeredLeftovers(s, s.services.handle.drainSupplements?.() ?? [])
   }
 
   /** Requeue 一组已 drain 的 steer 余量（turn 结束与 plain interrupt 共用，
@@ -9602,8 +9597,8 @@ export class SessionManager {
    *  message-steered {state:'requeued'} 帧。 */
   private requeueSteeredLeftovers(s: Session, leftovers: Array<{ uuid: string }>): void {
     for (const { uuid } of leftovers) {
-      const userMsg = s.dispatch.steeredInFlight.get(uuid)
-      s.dispatch.steeredInFlight.delete(uuid)
+      const userMsg = s.runtime.dispatch.steeredInFlight.get(uuid)
+      s.runtime.dispatch.steeredInFlight.delete(uuid)
       if (!userMsg) continue
       const at = stampRequeuedAt(userMsg)
       // 【补录】requeue 后它就是一条普通 prompt——此刻才进 ledger（spec §6.3；
@@ -9612,7 +9607,7 @@ export class SessionManager {
       // native direct hand-off stamps c inside enqueueUserMessage) would else
       // consume an entry that does not exist yet.
       this.recordPromptUuid(s, userMsg)
-      s.handle.enqueueUserMessage({ ...userMsg })
+      s.services.handle.enqueueUserMessage({ ...userMsg })
       void this.steeredStore.markRequeued(s.meta.id, uuid, at)
       this.pushMessageStatus(s.meta.id, { kind: 'message-steered', sessionId: s.meta.id, uuid, state: 'requeued' })
       log.info(`[session ${s.meta.id}] steered ${uuid.slice(0, 8)} requeued as next-turn prompt`)
@@ -9630,17 +9625,17 @@ export class SessionManager {
       // Dispatch-ledger retention (review #8): a consumed entry is no longer
       // drainable, so drop it — the ledger holds only the unconsumed set the
       // rebuild drain needs, not every payload for the session lifetime.
-      s.dispatch.dispatchLedger?.delete(uuid)
+      s.runtime.dispatch.dispatchLedger?.delete(uuid)
       // Consumption is the turn-start signal for BOTH providers: the SDK
       // read the prompt off the input queue, so a turn is under way and an
       // aborted result stays owed until `result` clears it. A shouldQuery:false
       // control message (the compact hand-off seed) joins the conversation
       // without starting a turn — it must not arm turn state.
       if ((msg as { shouldQuery?: boolean }).shouldQuery !== false) {
-        s.turnActive = true
+        s.runtime.turn.turnActive = true
         // The consumption fact on the ledger entry: withdrawal eligibility
         // and the interrupt dead-state heal read `c`, not echo pairing.
-        const list = s.dispatch.promptUuids
+        const list = s.runtime.dispatch.promptUuids
         if (list) {
           const idx = list.findIndex((e) => e.u === uuid && e.c == null)
           if (idx >= 0) list[idx] = { ...list[idx], c: consumedAt }
@@ -9651,15 +9646,15 @@ export class SessionManager {
       // also the pairing point; without this every sent prompt stays unpaired
       // and `promptUuids` grows without bound. Claude keeps the SDK-echo
       // pairing in onPromptEcho (exact uuid).
-      if (s.handle.echoesUserPrompts === false) {
-        const list = s.dispatch.promptUuids
+      if (s.services.handle.echoesUserPrompts === false) {
+        const list = s.runtime.dispatch.promptUuids
         if (list) {
           const idx = list.findIndex((e) => e.v == null && e.u === uuid)
           if (idx >= 0) list[idx] = { ...list[idx], v: uuid }
         }
       }
-      for (let i = s.history.length - 1; i >= 0; i--) {
-        const entry = s.history[i] as { type?: string; uuid?: string } | undefined
+      for (let i = s.runtime.transcript.history.length - 1; i >= 0; i--) {
+        const entry = s.runtime.transcript.history[i] as { type?: string; uuid?: string } | undefined
         if (entry?.type === 'user' && entry.uuid === uuid) {
           stampConsumedAt(entry, consumedAt)
           break
@@ -9670,12 +9665,12 @@ export class SessionManager {
       // MUST use captureAnchorNow — captureAnchor re-checks idle, and at
       // consume time pendingTurns is still >= 1, which would re-defer
       // forever and orphan the anchor.
-      const anchors = s.dispatch.pendingSnapshotAnchors
+      const anchors = s.runtime.dispatch.pendingSnapshotAnchors
       if (anchors) {
         const idx = anchors.indexOf(uuid)
         if (idx !== -1) {
           anchors.splice(idx, 1)
-          if (anchors.length === 0) s.dispatch.pendingSnapshotAnchors = undefined
+          if (anchors.length === 0) s.runtime.dispatch.pendingSnapshotAnchors = undefined
           this.captureAnchorNow(id, s, uuid)
         }
       }
@@ -9694,9 +9689,9 @@ export class SessionManager {
     const s = this.sessions.get(id)
     if (!s) return
     // Per-session recap channel — drives live UI on the active panel.
-    if (s.channels.recapSubscribers.size > 0) {
+    if (s.runtime.channels.recapSubscribers.size > 0) {
       const frame = { kind: 'session-recap-update' as const, sessionId: id, recap }
-      for (const sub of s.channels.recapSubscribers) {
+      for (const sub of s.runtime.channels.recapSubscribers) {
         try { sub.push(frame) } catch { /* subscriber dead — skip */ }
       }
     }
@@ -9716,7 +9711,7 @@ export class SessionManager {
       hasAttachments: boolean
       hasNativeMedia: boolean
     } | undefined
-    const occurrences = s.handle.getAttachmentOccurrences?.()
+    const occurrences = s.services.handle.getAttachmentOccurrences?.()
     if (occurrences) {
       const projection = await buildCompactAttachmentContent(merged, occurrences, {
         uploadStore: this.uploadStore,
@@ -9726,7 +9721,7 @@ export class SessionManager {
       if (hasAttachments) {
         options = {
           attachmentContent: projection.content,
-          effectiveModel: s.handle.getEffectiveSettings?.().model ?? s.meta.model,
+          effectiveModel: s.services.handle.getEffectiveSettings?.().model ?? s.meta.model,
           hasAttachments,
           hasNativeMedia: projection.hasNativeMedia,
         }
@@ -9752,7 +9747,7 @@ export class SessionManager {
    *  continue to expose only the user's original invocation. */
   private mergedHistoryForCompaction(s: Session): SDKMessage[] {
     const merged = this.mergedHistory(s)
-    const entries = s.handle.getSkillCompactionEntries?.()
+    const entries = s.services.handle.getSkillCompactionEntries?.()
     if (!entries?.length) return merged
 
     const bodiesByAnchor = new Map<string, string[]>()
@@ -9791,7 +9786,7 @@ export class SessionManager {
    *  same-ms frames tie, and a stable sort over `[...main, ...sub]` would
    *  float same-ms subagent frames after every main frame. */
   private mergedHistory(s: Session): SDKMessage[] {
-    return [...s.history, ...s.subagentHistory].sort(
+    return [...s.runtime.transcript.history, ...s.runtime.transcript.subagentHistory].sort(
       (a, b) =>
         ((a as { receivedAt?: number }).receivedAt ?? 0) -
         ((b as { receivedAt?: number }).receivedAt ?? 0),
@@ -9807,7 +9802,7 @@ export class SessionManager {
     const s = this.require(id)
     const subId = randomUUID()
     const sub = createAsyncSubscription<SessionLiveFrame>(() => {
-      s.channels.subscribers.delete(subId)
+      s.runtime.channels.subscribers.delete(subId)
       this.subscriptionHub.detach(id, subId)
       // Capability change (spec §8.1, Task 4): a departing subscriber can clear
       // the last incapable blocker (or remove the capable consumer). Re-evaluate.
@@ -9819,7 +9814,7 @@ export class SessionManager {
       end: sub.end,
       get closed() { return sub.closed },
     }
-    s.channels.subscribers.set(subId, sdkSub)
+    s.runtime.channels.subscribers.set(subId, sdkSub)
     // A browser subscribe (opts present — frame-bridge always passes it)
     // registers its ordered-rebase capability in the manager-owned hub.
     // Internal consumers (subscribeLiveSubagentFrames, plugin sources) pass
@@ -9843,7 +9838,7 @@ export class SessionManager {
       iterable: sub.iterable,
       unsubscribe: () => {
         sub.end()
-        s.channels.subscribers.delete(subId)
+        s.runtime.channels.subscribers.delete(subId)
         this.subscriptionHub.detach(id, subId)
         // Capability change (spec §8.1, Task 4): end() does NOT run the iterator
         // cleanup callback, so the detach re-evaluation must also fire here.
@@ -9880,16 +9875,16 @@ export class SessionManager {
       end: () => {
         if (sub.closed) return
         sub.closed = true
-        s.channels.pluginSubscribers.delete(subId)
+        s.runtime.channels.pluginSubscribers.delete(subId)
         onEnd?.()
       },
     }
-    s.channels.pluginSubscribers.set(subId, sub)
+    s.runtime.channels.pluginSubscribers.set(subId, sub)
     return {
       unsubscribe: () => {
         if (sub.closed) return
         sub.closed = true
-        s.channels.pluginSubscribers.delete(subId)
+        s.runtime.channels.pluginSubscribers.delete(subId)
       },
     }
   }
@@ -9970,7 +9965,7 @@ export class SessionManager {
   private async recordRetentionMetrics(): Promise<void> {
     try {
       const sessions = [...this.sessions.values()]
-      const ring = ringImagePayload(sessions)
+      const ring = ringImagePayload(sessions.map((s) => s.runtime.transcript))
       let transcriptImages = 0
       let transcriptBytes = 0
       for (const session of sessions) {
@@ -10114,7 +10109,7 @@ export class SessionManager {
       aliases: [],
       evicted: false,
     }
-    if (detectRebuildTrigger(old, incoming, { assistantUuid: s.lastAssistantUuid ?? null }) === 'append-only') return false
+    if (detectRebuildTrigger(old, incoming, { assistantUuid: s.runtime.turn.lastAssistantUuid ?? null }) === 'append-only') return false
 
     const uuid = typeof m.uuid === 'string' ? m.uuid : null
     log.info(
@@ -10613,13 +10608,13 @@ export class SessionManager {
         rebaseEpoch: epochs.rebaseEpoch,
         clearEpoch: epochs.clearEpoch,
       }
-      for (const sub of live.channels.subscribers.values()) sub.push(envelope)
+      for (const sub of live.runtime.channels.subscribers.values()) sub.push(envelope)
       // Plugin subscriptions are a SEPARATE map (spec §8.3 plugin protocol):
       // fan the envelope out to them too — each plugin's registry push callback
       // forwards the typed reset to capable plugins and reset-required +
       // release to incapable ones. Per-subscriber try/catch mirrors the pump's
       // dead-subscriber isolation.
-      for (const sub of live.channels.pluginSubscribers.values()) {
+      for (const sub of live.runtime.channels.pluginSubscribers.values()) {
         try { sub.push(envelope) } catch { /* plugin subscriber dead — skip */ }
       }
     }
@@ -10777,7 +10772,7 @@ export class SessionManager {
    *  them. Returns the preserved ops in dispatchOrdinal order. */
   private async drainInputQueue(s: Session): Promise<DispatchOp[]> {
     const writer = this.writerFor(s.meta.id)
-    const ledger = s.dispatch.dispatchLedger ?? new Map()
+    const ledger = s.runtime.dispatch.dispatchLedger ?? new Map()
     const ops: DispatchOp[] = []
     // Destructively pull the three live homes, capturing each piece so a failed
     // durable commit can RESTORE them (review #3) — emptying the queues before the
@@ -10790,14 +10785,14 @@ export class SessionManager {
     // 2. host Pushable: unconsumed user turns + control seeds. The ledger holds
     //    the PUBLIC payload (the host queue holds the resolved form); replay
     //    re-resolves attachments from the public form (spec §10).
-    const hostMsgs = s.handle.drainQueuedInput?.() ?? []
+    const hostMsgs = s.services.handle.drainQueuedInput?.() ?? []
     for (const m of hostMsgs) {
       const uuid = (m as { uuid?: unknown }).uuid
       if (typeof uuid !== 'string') {
         // Surface loudly (review #11): a uuid-less host-queue entry cannot be
         // preserved/replayed by uuid; restore it rather than silently discard.
         log.warn(`[session ${s.meta.id}] rebuild drain: host-queue entry without a uuid restored, not preserved`)
-        s.handle.enqueueUserMessage(m)
+        s.services.handle.enqueueUserMessage(m)
         continue
       }
       const entry = ledger.get(uuid)
@@ -10811,11 +10806,11 @@ export class SessionManager {
       })
     }
     // 3. undelivered supplements → replayed as normal queued user turns.
-    const supplements = (s.handle as ProviderSessionHandle & { drainSupplements?: () => Array<{ uuid: string }> }).drainSupplements?.() ?? []
+    const supplements = (s.services.handle as ProviderSessionHandle & { drainSupplements?: () => Array<{ uuid: string }> }).drainSupplements?.() ?? []
     const suppRestores: Array<{ uuid: string; userMsg: SDKUserMessage }> = []
     for (const { uuid } of supplements) {
-      const userMsg = s.dispatch.steeredInFlight.get(uuid)
-      s.dispatch.steeredInFlight.delete(uuid)
+      const userMsg = s.runtime.dispatch.steeredInFlight.get(uuid)
+      s.runtime.dispatch.steeredInFlight.delete(uuid)
       if (!userMsg) {
         log.warn(`[session ${s.meta.id}] rebuild drain: supplement ${uuid} had no in-flight payload (already delivered/withdrawn)`)
         continue
@@ -10839,12 +10834,12 @@ export class SessionManager {
       // direct-hand-off consumes. Rethrow so the executor aborts the quiesce.
       writer.restoreQueued(queuedOps)
       for (const m of hostMsgs) {
-        if (typeof (m as { uuid?: unknown }).uuid === 'string') s.handle.enqueueUserMessage(m)
+        if (typeof (m as { uuid?: unknown }).uuid === 'string') s.services.handle.enqueueUserMessage(m)
       }
       for (const { uuid, userMsg } of suppRestores) {
-        s.dispatch.steeredInFlight.set(uuid, userMsg)
-        const enq = (s.handle as ProviderSessionHandle & { enqueueSupplement?: (e: { uuid: string; text: string }) => boolean }).enqueueSupplement
-        enq?.call(s.handle, { uuid, text: userTextOf(userMsg) })
+        s.runtime.dispatch.steeredInFlight.set(uuid, userMsg)
+        const enq = (s.services.handle as ProviderSessionHandle & { enqueueSupplement?: (e: { uuid: string; text: string }) => boolean }).enqueueSupplement
+        enq?.call(s.services.handle, { uuid, text: userTextOf(userMsg) })
       }
       log.error(`[session ${s.meta.id}] rebuild drain commit failed; restored ${ops.length} input(s) to live queues: ${(err as Error).message ?? err}`)
       throw err
@@ -10871,7 +10866,7 @@ export class SessionManager {
     const drained = view?.drainedToPending ?? []
     if (drained.length === 0) return
     const s = this.sessions.get(id)
-    if (!s || !s.running) return
+    if (!s || !s.runtime.turn.running) return
     const writer = this.writerFor(id)
     // RF5 (final review #3): seed the dispatch-ordinal floor past every replayed
     // entry (drained is non-empty here) so a later new send allocates ABOVE them
@@ -10902,7 +10897,7 @@ export class SessionManager {
     // direct hand-off) drops it again — the ledger holds only the unconsumed
     // set (onInputConsumed owns the drop, unchanged).
     const registerLedger = (op: PendingInputOp): void => {
-      ;(s.dispatch.dispatchLedger ??= new Map()).set(op.operationId, {
+      ;(s.runtime.dispatch.dispatchLedger ??= new Map()).set(op.operationId, {
         kind: op.kind ?? 'user',
         dispatchOrdinal: op.dispatchOrdinal,
         payload: op.payload as SDKUserMessage,
@@ -10913,9 +10908,9 @@ export class SessionManager {
       if (kind === 'control') {
         if (!(await advance(op))) break
         registerLedger(op)
-        const control = s.handle.sendControlMessage
-        if (typeof control === 'function') control.call(s.handle, op.payload as AgentUserMessage)
-        else s.handle.enqueueUserMessage(op.payload as AgentUserMessage)
+        const control = s.services.handle.sendControlMessage
+        if (typeof control === 'function') control.call(s.services.handle, op.payload as AgentUserMessage)
+        else s.services.handle.enqueueUserMessage(op.payload as AgentUserMessage)
       } else {
         // Re-resolve attachment file blocks from the public payload (spec §10).
         // On failure STRAND the unresolved tail (review #4, mirrors
@@ -10938,7 +10933,7 @@ export class SessionManager {
           // Materialize: allocate seq + fsync + broadcast BEFORE the provider
           // enqueue, then ring + lifecycle bookkeeping (durable-before-publish).
           await writer.appendDurable(op.payload)
-          pushBounded(s.history, op.payload as SDKUserMessage, this.historyCap)
+          pushBounded(s.runtime.transcript.history, op.payload as SDKUserMessage, this.historyCap)
           this.afterUserMessagePublished(s)
         }
         // Backfill the promptUuids ledger for EVERY replayed user/supplement turn
@@ -10946,12 +10941,12 @@ export class SessionManager {
         // probe sees it. Guard against duplicating an existing unconsumed entry
         // (the same-process auto path already recorded it at send time); the
         // crash-restart path lacks it (recordPromptUuid persists only at echo).
-        if (!(s.dispatch.promptUuids ?? []).some((e) => e.u === op.operationId && e.c == null)) {
+        if (!(s.runtime.dispatch.promptUuids ?? []).some((e) => e.u === op.operationId && e.c == null)) {
           this.recordPromptUuid(s, op.payload as AnyAgentUserMessage)
         }
         if (!(await advance(op))) break
         registerLedger(op)
-        s.handle.enqueueUserMessage(forSdk)
+        s.services.handle.enqueueUserMessage(forSdk)
       }
       dispatched.add(op.operationId)
     }
@@ -11037,7 +11032,7 @@ export class SessionManager {
     const view = t?.pendingRecovery
     if (!view) return
     const s = this.sessions.get(id)
-    if (!s || !s.running) return
+    if (!s || !s.runtime.turn.running) return
     const recovered = [...view.queued, ...view.notAttempted]
       .sort((a, b) => a.dispatchOrdinal - b.dispatchOrdinal)
     if (recovered.length > 0) {
@@ -11320,10 +11315,10 @@ export class SessionManager {
   private rebuildBlockersOf(s: Session): RebuildBlocker[] {
     const blockers: RebuildBlocker[] = []
     if (
-      s.clearing || s.handoffAbort
-      || s.pendingTurns > 0 || s.turnActive === true
+      s.runtime.turn.clearing || s.runtime.compaction.handoffAbort
+      || s.runtime.turn.pendingTurns > 0 || s.runtime.turn.turnActive === true
       || this.sendState(s).controller !== undefined
-      || s.execAbort !== undefined
+      || s.runtime.misc.execAbort !== undefined
     ) blockers.push('turn')
     if (this.backgroundWorkCount(s) > 0) blockers.push('background-task')
     if (this.pluginInvocationProbe?.(s.meta.id) === true) blockers.push('plugin-invocation')
@@ -11352,7 +11347,7 @@ export class SessionManager {
       pendingOperationCount: this.transcriptWriters.get(id)?.pendingRebuilds.length ?? 0,
     }
     this.rebuildWaitingEmitted.add(id)
-    for (const sub of s.channels.subscribers.values()) sub.push(frame)
+    for (const sub of s.runtime.channels.subscribers.values()) sub.push(frame)
   }
 
   /** Clear the rebuild-waiting status (spec §8.1, Task 6): an EMPTY blockers
@@ -11366,7 +11361,7 @@ export class SessionManager {
     const s = this.sessions.get(id)
     if (!s) return
     const frame: WsRebuildWaiting = { kind: 'rebuild-waiting', sessionId: id, blockers: [], pendingOperationCount: 0 }
-    for (const sub of s.channels.subscribers.values()) sub.push(frame)
+    for (const sub of s.runtime.channels.subscribers.values()) sub.push(frame)
   }
 
   /** Defer a pending rebuild (spec §8.1, Task 6): the user chooses to keep
@@ -12028,7 +12023,7 @@ export class SessionManager {
       }
       const live = this.sessions.get(id)
       const previousLifecycle = live
-        ? { terminated: live.meta.terminated, terminatedReason: live.meta.terminatedReason, running: live.running }
+        ? { terminated: live.meta.terminated, terminatedReason: live.meta.terminatedReason, running: live.runtime.turn.running }
         : undefined
       try {
         await this.unload(id, { terminated: true, reason: 'deleted', awaitDestroy: opts?.deleteTranscript === true })
@@ -12039,7 +12034,7 @@ export class SessionManager {
             terminated: previousLifecycle.terminated,
             terminatedReason: previousLifecycle.terminatedReason,
           })
-          live.running = previousLifecycle.running
+          live.runtime.turn.running = previousLifecycle.running
           this.broadcastGlobal({ kind: 'update', session: this.info(live) })
         }
         throw err
@@ -12197,12 +12192,12 @@ export class SessionManager {
         ...(opts.reason ? { terminatedReason: opts.reason } : {}),
       })
     }
-    s.running = false
+    s.runtime.turn.running = false
     // Abort any in-flight `!`/`!!` exec so its child process doesn't outlive
     // the session. execInSession's finally still clears execAbort, but this
     // fires the SIGKILL promptly rather than letting the orphan run to its
     // timeout / natural completion.
-    s.execAbort?.abort()
+    s.runtime.misc.execAbort?.abort()
     // Embedded terminal: same lifecycle bound — kill the shell tree, but
     // KEEP the persisted screen (unload is reversible; a later create
     // restores it). Delete removes the file separately (doDeleteLocked).
@@ -12210,12 +12205,12 @@ export class SessionManager {
     // Abort an in-flight /handoff summarize on the same lifecycle bound: its
     // aux call must not keep burning tokens against a session being torn down
     // (the compact tail would 404 anyway once the store entry is gone).
-    s.handoffAbort?.abort(new HttpError(409, 'session closed'))
+    s.runtime.compaction.handoffAbort?.abort(new HttpError(409, 'session closed'))
     // Stop polling any background subagents' transcripts — a late completion
     // must not broadcast into a session being torn down.
     this.stopBackgroundSubagentWatchers(id)
-    if (opts.awaitDestroy) await this.destroyProviderHandle(s.handle, opts.reason ?? 'unload')
-    else void this.destroyProviderHandle(s.handle, opts.reason ?? 'unload').catch((err) => {
+    if (opts.awaitDestroy) await this.destroyProviderHandle(s.services.handle, opts.reason ?? 'unload')
+    else void this.destroyProviderHandle(s.services.handle, opts.reason ?? 'unload').catch((err) => {
       log.warn(`[session ${id}] provider destroy failed:`, err)
     })
     // Native destroy withdraws pending durable input synchronously, before its
@@ -12225,7 +12220,7 @@ export class SessionManager {
     // pump so the SDK subprocess has time to exit cleanly.
     if (opts.terminated) {
       try {
-        await raceWithFallback(s.pumpTask ?? Promise.resolve(), 1000, undefined)
+        await raceWithFallback(s.runtime.turn.pumpTask ?? Promise.resolve(), 1000, undefined)
       } catch { /* pump swallows errors internally */ }
     }
     this.permBroker.denyAll(s)
@@ -12373,20 +12368,20 @@ export class SessionManager {
     const out: SessionActivity[] = []
     for (const s of this.sessions.values()) {
       if (this.deferredPublications.has(s.meta.id)) continue
-      const isWorking = s.running && s.pendingTurns > 0
+      const isWorking = s.runtime.turn.running && s.runtime.turn.pendingTurns > 0
       out.push({
         sessionId: s.meta.id,
         provider: s.meta.provider,
         cwd: s.meta.cwd,
         model: s.meta.model,
-        running: s.running,
+        running: s.runtime.turn.running,
         terminated: s.meta.terminated,
         slept: s.meta.slept,
-        pendingTurns: s.pendingTurns,
+        pendingTurns: s.runtime.turn.pendingTurns,
         pendingPermissions: this.permBroker.pendingCount(s),
         lastActivityAt: s.meta.lastActivityAt,
-        workingSince: isWorking ? s.workingSince : undefined,
-        historyLength: s.history.length + s.subagentHistory.length,
+        workingSince: isWorking ? s.runtime.turn.workingSince : undefined,
+        historyLength: s.runtime.transcript.history.length + s.runtime.transcript.subagentHistory.length,
       })
     }
     return out
@@ -12443,7 +12438,7 @@ export class SessionManager {
           ...(knownTitle ? { title: knownTitle } : {}),
           provider: providerName,
           known: !!live || !!meta,
-          running: !!live && live.running,
+          running: !!live && live.runtime.turn.running,
           terminated,
           // Transient-terminated (crash / query error): the server's
           // resume() will still attempt it, so let the picker offer retry.
@@ -12610,7 +12605,7 @@ export class SessionManager {
     // re-resolve a running session's model or credentials, only a restart
     // does. A dormant session has no subprocess, so its persisted pin decides,
     // else the active profile it would be resumed with.
-    const profile = effectiveProfileFor(live ? live.spawnProfile.id : session.profileId)
+    const profile = effectiveProfileFor(live ? live.runtime.capabilities.spawnProfile.id : session.profileId)
     const fallback = session.model
     // autoClassifierModel is a GLOBAL setting (no profile carries it), so it is
     // only meaningful for a session running on the profile it was written for.
@@ -12645,7 +12640,7 @@ export class SessionManager {
    *  from the last context-usage frame — never touches the SDK (contrast the
    *  live `contextUsage(id)` above, which round-trips to the subprocess). */
   getCachedContextUsage(id: string): import('./session-pump.js').LiteContextUsage | null {
-    return this.sessions.get(id)?.lastContextUsage ?? null
+    return this.sessions.get(id)?.runtime.usage.lastContextUsage ?? null
   }
 
   /** Offset-paginated read of a session's FULL transcript from disk, used by
@@ -12796,12 +12791,12 @@ export class SessionManager {
     for (const s of this.sessions.values()) {
       if (s.meta.terminated) continue
       if (sessionInterruptsQuit({
-        pendingTurns: s.pendingTurns,
-        turnActive: s.turnActive === true,
+        pendingTurns: s.runtime.turn.pendingTurns,
+        turnActive: s.runtime.turn.turnActive === true,
         pendingPermissions: this.permBroker.pendingCount(s),
-        queueDepth: s.handle.queueDepth,
-        clearing: s.clearing === true,
-        handoffActive: s.handoffAbort !== undefined,
+        queueDepth: s.services.handle.queueDepth,
+        clearing: s.runtime.turn.clearing === true,
+        handoffActive: s.runtime.compaction.handoffAbort !== undefined,
         // Same "background work" rule as quiesce eligibility: running/stopped
         // shells, workflows, and backgrounded subagents; foreground work is
         // already covered by pendingTurns/turnActive, and ambient/skipTranscript
@@ -12829,7 +12824,7 @@ export class SessionManager {
     // Collect pump tasks before unload removes sessions from the map.
     const pumpTasks: Promise<void>[] = []
     for (const id of ids) {
-      const task = this.sessions.get(id)?.pumpTask
+      const task = this.sessions.get(id)?.runtime.turn.pumpTask
       if (task) pumpTasks.push(task)
     }
     // Unload without terminating: the user may have exited cleanly and
@@ -12866,7 +12861,7 @@ export class SessionManager {
       log.warn(`[session ${id}] send rejected — session is terminated`)
       throw new HttpError(410, `session ${id} is terminated`)
     }
-    if (!s.running) {
+    if (!s.runtime.turn.running) {
       log.warn(`[session ${id}] send rejected — session is not running`)
       throw new HttpError(409, `session ${id} is not running; resume it first`)
     }
@@ -12891,10 +12886,10 @@ export class SessionManager {
    *  (local !bash, doesn't touch the SDK handle). */
   private requireSendable(id: string): Session {
     const s = this.requireRunnable(id)
-    if (s.handoffAbort) {
+    if (s.runtime.compaction.handoffAbort) {
       throw new HttpError(409, `session ${id} is handing off; retry when the new session is ready`)
     }
-    if (s.handle.closed) {
+    if (s.services.handle.closed) {
       log.warn(`[session ${id}] send rejected — provider input is closed`)
       throw new HttpError(409, `session ${id} is not ready for input; retry shortly`)
     }
@@ -12909,7 +12904,7 @@ export class SessionManager {
    *  SDK and end up as an unhandled error in the Hono router. */
   private requireLive(id: string): Session {
     const s = this.require(id)
-    if (!s.running) {
+    if (!s.runtime.turn.running) {
       throw new HttpError(410, `session ${id} is not running`)
     }
     return s
@@ -12944,11 +12939,11 @@ export class SessionManager {
     opts?: ControlWrapOpts,
   ): T {
     if (capability) this.requireProviderCapability(s.meta.provider, capability, action)
-    const fn = s.handle[method]
+    const fn = s.services.handle[method]
     if (typeof fn !== 'function') {
       throw new HttpError(501, `provider ${s.meta.provider} does not support ${action}`)
     }
-    const bound = fn.bind(s.handle) as (...args: never[]) => unknown
+    const bound = fn.bind(s.services.handle) as (...args: never[]) => unknown
     // Wrap so every SDK control failure surfaces as a semantic 502 naming the
     // action, instead of a bare 500 with an opaque SDK error string (e.g. an
     // MCP reconnect surfacing "Connection closed"). Facts only — the action
@@ -12983,24 +12978,24 @@ export class SessionManager {
   /** Assemble the live-only SessionInfo fields from the live Session/handle.
    *  Everything else comes from the shared projectSessionInfo base. */
   private liveInfoOverlay(s: Session): SessionLiveOverlay {
-    const isWorking = s.running && s.pendingTurns > 0
+    const isWorking = s.runtime.turn.running && s.runtime.turn.pendingTurns > 0
     return {
-      subscribers: s.channels.subscribers.size,
-      messageCount: s.history.length + s.subagentHistory.length,
+      subscribers: s.runtime.channels.subscribers.size,
+      messageCount: s.runtime.transcript.history.length + s.runtime.transcript.subagentHistory.length,
       betas: s.meta.betas,
-      fastModeState: s.fastModeState,
-      fastModeSupported: s.fastModeSupported,
-      sandbox: s.handle.getSandboxStatus?.(),
-      compacting: s.compacting,
-      pluginErrors: s.pluginErrors,
-      effortLevels: s.effortLevels,
-      thinkingSupported: s.thinkingSupported,
+      fastModeState: s.runtime.capabilities.fastModeState,
+      fastModeSupported: s.runtime.capabilities.fastModeSupported,
+      sandbox: s.services.handle.getSandboxStatus?.(),
+      compacting: s.runtime.compaction.compacting,
+      pluginErrors: s.runtime.capabilities.pluginErrors,
+      effortLevels: s.runtime.capabilities.effortLevels,
+      thinkingSupported: s.runtime.capabilities.thinkingSupported,
       steeringSupported:
-        (s.handle as ProviderSessionHandle).steeringActive ??
+        (s.services.handle as ProviderSessionHandle).steeringActive ??
         this.capsOf(s.meta.provider).supportsSteering,
-      running: s.running,
+      running: s.runtime.turn.running,
       working: isWorking,
-      workingSince: isWorking ? s.workingSince : undefined,
+      workingSince: isWorking ? s.runtime.turn.workingSince : undefined,
       // Background (async) subagents still in flight. The parent turn may
       // have completed (working=false) while these keep running; the sidebar
       // uses the count to show a 'waiting' state instead of plain 'live'.
@@ -13023,11 +13018,11 @@ export class SessionManager {
       // (never persisted). Cleared when a turn is dispatched or first
       // observed, so a turn ending without a result cannot re-announce an
       // unrelated reply.
-      lastTurnSummary: s.lastTurnSummary,
-      recap: s.recap,
-      skillOverride: s.skillOverride,
+      lastTurnSummary: s.runtime.turn.lastTurnSummary,
+      recap: s.runtime.transcript.recap,
+      skillOverride: s.runtime.ramOverrides.skillOverride,
       transcriptDegraded: this.transcriptStores.get(s.meta.id)?.degraded === true,
-      firstPartyRevision: s.firstPartyRevision,
+      firstPartyRevision: s.runtime.capabilities.firstPartyRevision,
     }
   }
 
@@ -13046,7 +13041,7 @@ export class SessionManager {
    *  on them — `working` already covers those). */
   private backgroundSubagentCount(s: Session): number {
     let n = 0
-    for (const rec of s.taskState.tasks.values()) {
+    for (const rec of s.runtime.tasks.tasks.values()) {
       if (rec.taskType !== 'subagent') continue
       if (rec.isBackgrounded === false || rec.ambient === true || rec.skipTranscript === true) continue
       if (!isTerminalTaskStatus(rec.status)) n++
@@ -13065,7 +13060,7 @@ export class SessionManager {
    *  'waiting' dot and must keep its subagent-only semantics. */
   private backgroundWorkCount(s: Session): number {
     let n = 0
-    for (const rec of s.taskState.tasks.values()) {
+    for (const rec of s.runtime.tasks.tasks.values()) {
       if (rec.isBackgrounded === false || rec.ambient === true || rec.skipTranscript === true) continue
       if (!isTerminalTaskStatus(rec.status)) n++
     }
@@ -13080,15 +13075,15 @@ export class SessionManager {
    *  now?" should read `phase` rather than re-implementing the rule. */
   phaseOf(s: Session): SessionPhase {
     if (s.meta.terminated) return 'terminated'
-    if (!s.running) return 'dormant'
+    if (!s.runtime.turn.running) return 'dormant'
     // Any in-flight assistant turn, queued user input, unanswered
     // tool-permission prompt, or running background subagent counts as
     // "working" — none of those are safe moments to summarise the
     // conversation (the transcript is still being appended to).
-    if (s.clearing) return 'working'
-    if (s.handoffAbort) return 'working'
-    if (s.pendingTurns > 0) return 'working'
-    if (s.handle.queueDepth > 0) return 'working'
+    if (s.runtime.turn.clearing) return 'working'
+    if (s.runtime.compaction.handoffAbort) return 'working'
+    if (s.runtime.turn.pendingTurns > 0) return 'working'
+    if (s.services.handle.queueDepth > 0) return 'working'
     if (this.permBroker.pendingCount(s) > 0) return 'working'
     if (this.backgroundSubagentCount(s) > 0) return 'working'
     // A running embedded terminal joins the idle guard exactly like a
@@ -13122,13 +13117,13 @@ export class SessionManager {
   quiesceEligible(s: Session): boolean {
     // Mid-unload window (final review #1): running flips false BEFORE the
     // session leaves the map — a torn-down provider is not a quiesce target.
-    if (!s.running) return false
+    if (!s.runtime.turn.running) return false
     // Active mutation windows are not quiesced (mirror phaseOf's working maps).
-    if (s.clearing || s.handoffAbort) return false
+    if (s.runtime.turn.clearing || s.runtime.compaction.handoffAbort) return false
     // Executing turn/tool work. turnActive is the CLI-side proof a turn started;
     // pendingTurns covers a dispatched turn awaiting its result (and the
     // moreQueued bridge between back-to-back turns).
-    if (s.pendingTurns > 0 || s.turnActive === true) return false
+    if (s.runtime.turn.pendingTurns > 0 || s.runtime.turn.turnActive === true) return false
     // Active/waiting background work — subagents AND shells AND workflows
     // (CLI-authoritative folded task map; see backgroundWorkCount).
     if (this.backgroundWorkCount(s) > 0) return false
@@ -13140,7 +13135,7 @@ export class SessionManager {
     // that injects a transcript frame on completion — quiescing over it would
     // race its injection against teardown. Wait for it to settle (its completion
     // dispatches a turn whose terminal re-evaluates the scheduler).
-    if (s.execAbort !== undefined) return false
+    if (s.runtime.misc.execAbort !== undefined) return false
     // Broker-blocked (pending permission/elicitation/dialog) is ELIGIBLE — the
     // rebuild settles it first. Deliberately not checked here.
     return true
@@ -13187,7 +13182,7 @@ export class SessionManager {
           // In-process cores hold an injection-only turn until this terminal's
           // queued-prompt drain settles, so a prompt queued mid-turn reaches the
           // input before a notification-only turn can take the idle window.
-          s.handle.noteHostTurnSettled?.(drain)
+          s.services.handle.noteHostTurnSettled?.(drain)
           // Native in-place compact trigger. Deferred to the next macrotask
           // so the pump has finished clearing `turnActive` / `pendingTurns` /
           // `workingSince` — phaseOf must read 'idle'. A `/compact` control
@@ -13197,7 +13192,7 @@ export class SessionManager {
           // it pending for the next settle (defer-consume retry). Fire-and-
           // forget: a failed compact is logged and the session keeps running.
           setImmediate(() => {
-            if (s.manualCompactRequest) {
+            if (s.runtime.compaction.manualCompactRequest) {
               void this.runManualCompact(s).catch((err) => {
                 log.warn(`[session ${s.meta.id}] manual compact failed:`, err)
               })
@@ -13292,7 +13287,7 @@ export class SessionManager {
           if (!session || !cwd) return
           // Capture the state object now: a queued next turn replaces
           // session.turnSnapshot before this async work finishes.
-          const state = session.turnSnapshot
+          const state = session.runtime.transcript.turnSnapshot
           void (async () => {
             try {
               const summary = await this.snapshots.recordTurn({
@@ -13303,7 +13298,7 @@ export class SessionManager {
                 startTree: state?.startTree ?? null,
                 captures: state?.captures ?? new Map(),
               })
-              if (session.turnSnapshot === state) session.turnSnapshot = undefined
+              if (session.runtime.transcript.turnSnapshot === state) session.runtime.transcript.turnSnapshot = undefined
               if (summary) {
                 this.pushMessageStatus(sessionId, { kind: 'turn-changes', sessionId, summary })
               }
@@ -13465,7 +13460,7 @@ export class SessionManager {
     // respawn path. Returning false here lets handlePumpExit skip its
     // terminate tail (the `clearing` branch above) and clear() do the
     // fresh spawn without racing against an idle resume.
-    if (session.clearing) return false
+    if (session.runtime.turn.clearing) return false
 
     // Guard: the SDK only writes session data to disk after the first
     // `result` message. If no turn was completed, resume would fail
@@ -13507,12 +13502,12 @@ export class SessionManager {
       // then destroy the old handle so its Pushable and lifecycle callbacks
       // are cleaned up exactly as the pre-window destroy used to, instead of
       // lingering on a terminated session.
-      const stranded = session.handle.drainQueuedInput?.() ?? []
+      const stranded = session.services.handle.drainQueuedInput?.() ?? []
       this.releaseAttachmentLeasesForMessages(session.meta.id, stranded)
       for (const msg of stranded) {
         this.broadcastSystemNotice(session, `自动恢复失败，消息未送达：${describeUserMessage(msg)}`)
       }
-      await this.destroyProviderHandle(session.handle, 'auto-resume-failed')
+      await this.destroyProviderHandle(session.services.handle, 'auto-resume-failed')
       throw err
     }
     // Re-check liveness after the async buildResumeOpts — a concurrent
@@ -13520,7 +13515,7 @@ export class SessionManager {
     // may have set `clearing` to drive its own respawn. Returning true makes
     // cleanupPump skip its termination tail in both cases (the session is
     // either gone or being taken over by clear()).
-    if (!this.sessions.has(session.meta.id) || session.meta.terminated || session.clearing) return true
+    if (!this.sessions.has(session.meta.id) || session.meta.terminated || session.runtime.turn.clearing) return true
     await this.respawnInPlace(session, resumeOpts, 'auto-resume')
     this.autoResumeCounts.set(session, resumeCount + 1)
     return true
@@ -13567,7 +13562,7 @@ export class SessionManager {
     // clear is mid-flight with the handle untouched): neither terminate nor
     // auto-resume may run against the superseded pump, and subscribers stay
     // attached for the replacement.
-    if (session.handle !== pumpHandle || session.clearing) return
+    if (session.services.handle !== pumpHandle || session.runtime.turn.clearing) return
     // unload() stamped terminated before destroying the handle: it owns the
     // teardown and may be awaiting this pumpTask — close lock-free.
     if (session.meta.terminated) {
@@ -13581,7 +13576,7 @@ export class SessionManager {
         this.abandonPumpExit(session)
         return
       }
-      if (session.handle !== pumpHandle || session.clearing) return
+      if (session.services.handle !== pumpHandle || session.runtime.turn.clearing) return
       if (session.meta.terminated) {
         this.closePumpExit(session)
         return
@@ -13601,7 +13596,7 @@ export class SessionManager {
         // before terminating so a concurrent unload / restart / clear that
         // landed inside it owns the outcome.
         if (this.sessions.get(session.meta.id) !== session) return
-        if (session.handle !== pumpHandle || session.clearing || session.meta.terminated) return
+        if (session.services.handle !== pumpHandle || session.runtime.turn.clearing || session.meta.terminated) return
       }
       this.closePumpExit(session)
     })
@@ -13612,7 +13607,7 @@ export class SessionManager {
    *  subscribers, persist + broadcast. Shared by the unload-owned lock-free
    *  path and the locked terminate decision. */
   private closePumpExit(session: Session): void {
-    session.running = false
+    session.runtime.turn.running = false
     this.patchMeta(session, { terminated: true })
     // Dead end for task records: the provider is gone, so no Stop hook and no
     // completion frame will ever settle what is left in the map, and a
@@ -13632,9 +13627,9 @@ export class SessionManager {
     // Reset pending turns so the UI doesn't stay stuck in "working" when the
     // SDK merged queued messages into fewer turns than were sent, or the
     // session ended before emitting a result for every queued turn.
-    session.pendingTurns = 0
-    session.workingSince = undefined
-    session.turnActive = false
+    session.runtime.turn.pendingTurns = 0
+    session.runtime.turn.workingSince = undefined
+    session.runtime.turn.turnActive = false
     this.abandonPumpExit(session, true)
   }
 
@@ -13833,14 +13828,14 @@ export class SessionManager {
     resumeOpts.systemPrompt = withFileReferenceGuidance(resumeOpts.systemPrompt)
     // Re-apply the session's OWN MCP selection (same as resume/fork).
     await this.applySessionMcpServers(resumeOpts, session.meta.mcpServerNames, session.meta.id)
-    if (session.canUseTool) resumeOpts.canUseTool = session.canUseTool
+    if (session.services.canUseTool) resumeOpts.canUseTool = session.services.canUseTool
     // Re-apply the elicitation callback too — without it the resumed Query
     // auto-declines every MCP elicitation (OAuth auth prompts included).
-    if (session.onElicitation) resumeOpts.onElicitation = session.onElicitation
+    if (session.services.onElicitation) resumeOpts.onElicitation = session.services.onElicitation
     // Same for the user-dialog callback + kinds: both keys travel together,
     // otherwise the resumed Query loses the refusal-fallback dialog.
-    if (session.onUserDialog) {
-      resumeOpts.onUserDialog = session.onUserDialog
+    if (session.services.onUserDialog) {
+      resumeOpts.onUserDialog = session.services.onUserDialog
       resumeOpts.supportedDialogKinds = [...SUPPORTED_DIALOG_KINDS]
     }
     return resumeOpts
@@ -13869,8 +13864,8 @@ export class SessionManager {
     // before destroying the handle, then re-enqueue to the fresh handle so the
     // SDK processes it as the next turn. (The SDK's echo of the re-enqueued
     // turn is dropped by the pump's echo filter — no duplicate bubble.)
-    const pendingInput = session.handle.drainQueuedInput?.() ?? []
-    await this.destroyProviderHandle(session.handle, destroyReason)
+    const pendingInput = session.services.handle.drainQueuedInput?.() ?? []
+    await this.destroyProviderHandle(session.services.handle, destroyReason)
     if (this.isSessionDeleteTombstoned(session.meta.id) || this.sessions.get(session.meta.id) !== session) {
       throw new HttpError(410, `session ${session.meta.id} was deleted and cannot be restarted`)
     }
@@ -13879,8 +13874,8 @@ export class SessionManager {
     // exist only when passed per-spawn, so an in-place respawn must re-inject
     // or they silently vanish from the recovered session. Record the
     // pre-injection user map so a first-party toggle can re-run injection.
-    session.dynamicMcpServers = resumeOpts.mcpServers as Record<string, unknown> | undefined
-    session.firstPartyErrors = undefined
+    session.runtime.misc.dynamicMcpServers = resumeOpts.mcpServers as Record<string, unknown> | undefined
+    session.runtime.capabilities.firstPartyErrors = undefined
     resumeOpts.mcpServers = this.mcp.injectAll(resumeOpts.mcpServers as Record<string, unknown> | undefined, session) as Options['mcpServers'] | undefined
     // respawnInPlace bypasses spawn()'s tool-profile projection and
     // app-level-key strip, and feeds providerExtras.sdkOptions straight into
@@ -13891,14 +13886,14 @@ export class SessionManager {
     // Options.enabledMcpServers key, and the injected map already rides as
     // Options.mcpServers.
     const sdkOptions = applyToolProfile(
-      applySkillPolicyToOptions(resumeOpts, session.skillOverride),
-      session.toolProfile,
+      applySkillPolicyToOptions(resumeOpts, session.runtime.ramOverrides.skillOverride),
+      session.runtime.ramOverrides.toolProfile,
     ) as Options & { enabledMcpServers?: unknown }
     delete sdkOptions.enabledMcpServers
     // The profile this respawn actually spawns under — stamped onto
     // spawnProfile below so auxTargetFor mirrors the NEW subprocess.
     const spawnProfile = effectiveProfileFor(session.meta.profileId)
-    try { session.handle = provider.createSession({
+    try { session.services.handle = provider.createSession({
       id: session.meta.id,
       provider: session.meta.provider,
       profile: spawnProfile,
@@ -13935,12 +13930,12 @@ export class SessionManager {
         if (typeof msg.uuid === 'string') this.releaseAttachmentLeasesForUuid(session.meta.id, msg.uuid)
       },
       onSupplementDelivered: (uuid, outcome) => this.onSupplementDelivered(session.meta.id, uuid, outcome),
-      canUseTool: session.canUseTool as ((...args: unknown[]) => Promise<unknown>) | undefined,
+      canUseTool: session.services.canUseTool as ((...args: unknown[]) => Promise<unknown>) | undefined,
       // Same /compact request binding as the spawn funnel: an in-place respawn
       // must re-bind it or a recovered native session loses the control action.
       requestCompact: async (instructions) => {
         const s = this.sessions.get(session.meta.id)
-        if (s) s.manualCompactRequest = { instructions }
+        if (s) s.runtime.compaction.manualCompactRequest = { instructions }
       },
       // Same mid-turn compaction binding as the spawn funnel: an in-place
       // respawn must re-bind it or a recovered native session loses in-turn
@@ -13948,15 +13943,15 @@ export class SessionManager {
       compactDuringTurn: (req) => this.compactDuringTurn(session.meta.id, req),
       onPluginErrors: (errors) => {
         const s = this.sessions.get(session.meta.id)
-        if (s && !pluginErrorsEqual(s.pluginErrors, errors)) {
-          s.pluginErrors = errors.length > 0 ? errors : undefined
+        if (s && !pluginErrorsEqual(s.runtime.capabilities.pluginErrors, errors)) {
+          s.runtime.capabilities.pluginErrors = errors.length > 0 ? errors : undefined
           this.broadcastGlobal({ kind: 'update', session: this.info(s) })
         }
       },
       onActiveWorktree: (worktree) => this.applyActiveWorktree(session.meta.id, worktree),
-      onElicitation: session.onElicitation as ((...args: unknown[]) => Promise<unknown>) | undefined,
-      onUserDialog: session.onUserDialog as ((...args: unknown[]) => Promise<unknown>) | undefined,
-      supportedDialogKinds: session.onUserDialog ? [...SUPPORTED_DIALOG_KINDS] : undefined,
+      onElicitation: session.services.onElicitation as ((...args: unknown[]) => Promise<unknown>) | undefined,
+      onUserDialog: session.services.onUserDialog as ((...args: unknown[]) => Promise<unknown>) | undefined,
+      supportedDialogKinds: session.services.onUserDialog ? [...SUPPORTED_DIALOG_KINDS] : undefined,
       systemPromptAppend: nativeSystemPromptAppend(session.meta.parentId),
       teamPort: this.teamToolPort,
       providerExtras: { sdkOptions },
@@ -13968,24 +13963,24 @@ export class SessionManager {
       throw err
     }
     // Re-enqueue recovered turns onto the fresh handle, oldest first.
-    for (const msg of pendingInput) session.handle.enqueueUserMessage(msg)
+    for (const msg of pendingInput) session.services.handle.enqueueUserMessage(msg)
     // The respawn IS a spawn: re-stamp the profile the subprocess actually
     // runs with (the createSession `profile` argument above). auxTargetFor
     // mirrors THIS field, so without the re-stamp a setProfile('now') restart
     // would keep routing recap / commit-message to the OLD profile's endpoint.
-    session.spawnProfile = spawnProfile
+    session.runtime.capabilities.spawnProfile = spawnProfile
     // The spawn profile changed, so the capability chips must be re-resolved
     // against it: the wire gate now reads the NEW profile's declarations, and
     // leaving the old projection would be the same chip/wire split in reverse.
     this.applyCapabilityProjection(session)
-    session.running = true
+    session.runtime.turn.running = true
     this.patchMeta(session, { error: undefined, terminatedReason: undefined })
-    session.autoInterruptedAt = undefined
+    session.runtime.turn.autoInterruptedAt = undefined
     // The respawn re-resolves the profile/backend, so the usage-wire shape may
     // differ from the crashed handle's. Drop the latch so the first real result
     // on the new handle re-classifies it (the field doc's "re-detected after
     // resume" holds for this in-place path too, not just fresh spawn()).
-    session.aggregateUsageWire = undefined
+    session.runtime.usage.aggregateUsageWire = undefined
     // Mirror spawn()'s revive: a relocation during the recovery window
     // tombstoned the snapshot sidecar (snapshotStore.remove), and an
     // in-place respawn is this session's "next spawn" — un-tombstone so the
@@ -13993,7 +13988,7 @@ export class SessionManager {
     this.snapshotStore.revive(session.meta.id)
     this.snapshots.revive(session.meta.id)
     this.broadcastGlobal({ kind: 'update', session: this.info(session) })
-    session.pumpTask = this.pump(session)
+    session.runtime.turn.pumpTask = this.pump(session)
   }
 
 }

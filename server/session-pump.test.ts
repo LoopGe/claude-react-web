@@ -28,7 +28,8 @@ import {
   type PumpDeps,
 } from './session-pump.js'
 import type { LiteContextUsage, SdkAutoCompactFacts } from './session-pump.js'
-import { createSessionChannels, createSessionDispatchState, type Session } from './session-types.js'
+import type { Session } from './session-types.js'
+import { makeSessionRuntime } from './__test-utils__/session.js'
 import type { TaskRecordUi } from '../shared/tasks.js'
 import { isTaskNotificationUserMessage, userMessageHasToolResult } from '../shared/user-frames.js'
 import { isTranscriptMessage, shouldBroadcastMessage, trimLargeToolResults } from './history-utils.js'
@@ -68,7 +69,7 @@ function backgroundAcknowledgement(toolUseId: string, taskId: string, content: s
 function captureStampingBroadcasts(session: Session) {
   const seen: Array<{ pendingTurns: number; workingSince?: number; turnActive?: boolean }> = []
   const broadcastInfo = vi.fn(() => {
-    seen.push({ pendingTurns: session.pendingTurns, workingSince: session.workingSince, turnActive: session.turnActive })
+    seen.push({ pendingTurns: session.runtime.turn.pendingTurns, workingSince: session.runtime.turn.workingSince, turnActive: session.runtime.turn.turnActive })
   })
   return { broadcastInfo, seen }
 }
@@ -112,7 +113,7 @@ describe('pump: unaccounted main-thread turn stamping', () => {
 
   it('does not stamp when the turn is already accounted (pendingTurns > 0)', async () => {
     const { session } = makePumpSession([asstFrame()])
-    session.pendingTurns = 1
+    session.runtime.turn.pendingTurns = 1
     const { broadcastInfo, seen } = captureStampingBroadcasts(session)
     await pump(session, makePumpDeps({ broadcastInfo }))
 
@@ -176,7 +177,7 @@ describe('pump: unaccounted main-thread turn stamping', () => {
   it('does not stamp a <task-notification> injection while a turn is already accounted', async () => {
     const notif = userMsg('<task-notification><task-id>t1</task-id><status>completed</status><summary>done</summary></task-notification>')
     const { session } = makePumpSession([notif])
-    session.pendingTurns = 1
+    session.runtime.turn.pendingTurns = 1
     const { broadcastInfo, seen } = captureStampingBroadcasts(session)
     await pump(session, makePumpDeps({ broadcastInfo }))
 
@@ -197,7 +198,7 @@ describe('pump: background-task terminal notify (Task 4)', () => {
     const settled: string[] = []
     await pump(session, makePumpDeps({ onBackgroundTaskSettled: (id) => settled.push(id) }))
     expect(settled).toEqual(['s-pump'])
-    expect(session.taskState.tasks.get('t1')?.status).toBe('completed')
+    expect(session.runtime.tasks.tasks.get('t1')?.status).toBe('completed')
   })
 
   it('fires onBackgroundTaskSettled after a background_tasks_changed fold', async () => {
@@ -246,10 +247,10 @@ describe('pump: user-frame origin classification', () => {
     const { broadcastInfo, seen } = captureStampingBroadcasts(session)
     await pump(session, makePumpDeps({ onPromptEcho, broadcastInfo }))
 
-    const sum = session.history.find((m) => (m as { uuid?: string }).uuid === 'sum-1') as { isCompactSummary?: boolean } | undefined
+    const sum = session.runtime.transcript.history.find((m) => (m as { uuid?: string }).uuid === 'sum-1') as { isCompactSummary?: boolean } | undefined
     expect(sum?.isCompactSummary).toBe(true)
     // the flag is consumed: a later synthetic frame is NOT a summary
-    const skill = session.history.find((m) => (m as { uuid?: string }).uuid === 'skill-2') as { isCompactSummary?: boolean; isMeta?: boolean } | undefined
+    const skill = session.runtime.transcript.history.find((m) => (m as { uuid?: string }).uuid === 'skill-2') as { isCompactSummary?: boolean; isMeta?: boolean } | undefined
     expect(skill?.isCompactSummary).toBeUndefined()
     expect(skill?.isMeta).toBe(true)
     expect(onPromptEcho).not.toHaveBeenCalled()
@@ -259,13 +260,13 @@ describe('pump: user-frame origin classification', () => {
   it('forwards a post-result <local-command-stdout> frame without arming a turn', async () => {
     const result = { type: 'result', subtype: 'success', uuid: 'r1', num_turns: 1, result: 'ok' } as unknown as SDKMessage
     const { session } = makePumpSession([result, stdoutFrame])
-    session.pendingTurns = 1
-    session.turnActive = true
+    session.runtime.turn.pendingTurns = 1
+    session.runtime.turn.turnActive = true
     const onPromptEcho = vi.fn()
     const { broadcastInfo, seen } = captureStampingBroadcasts(session)
     await pump(session, makePumpDeps({ onPromptEcho, broadcastInfo }))
 
-    const out = session.history.find((m) => (m as { uuid?: string }).uuid === 'out-1') as { isCompactSummary?: boolean; isMeta?: boolean } | undefined
+    const out = session.runtime.transcript.history.find((m) => (m as { uuid?: string }).uuid === 'out-1') as { isCompactSummary?: boolean; isMeta?: boolean } | undefined
     expect(out).toBeDefined()
     expect(out?.isCompactSummary).toBeUndefined()
     expect(onPromptEcho).not.toHaveBeenCalled()
@@ -277,7 +278,7 @@ describe('pump: user-frame origin classification', () => {
     const onPromptEcho = vi.fn()
     await pump(session, makePumpDeps({ onPromptEcho }))
 
-    const skill = session.history.find((m) => (m as { uuid?: string }).uuid === 'skill-1') as { isMeta?: boolean } | undefined
+    const skill = session.runtime.transcript.history.find((m) => (m as { uuid?: string }).uuid === 'skill-1') as { isMeta?: boolean } | undefined
     expect(skill?.isMeta).toBe(true)
     expect(onPromptEcho).not.toHaveBeenCalled()
   })
@@ -285,23 +286,23 @@ describe('pump: user-frame origin classification', () => {
   it('drops a ledger-uuid echo and pairs it by exact uuid', async () => {
     const echo = { type: 'user', uuid: 'sent-1', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text: 'hello' }] } } as unknown as SDKMessage
     const { session } = makePumpSession([echo])
-    session.dispatch.promptUuids = [{ u: 'sent-1' }]
+    session.runtime.dispatch.promptUuids = [{ u: 'sent-1' }]
     const onPromptEcho = vi.fn()
     await pump(session, makePumpDeps({ onPromptEcho }))
 
-    expect(session.history.find((m) => (m as { uuid?: string }).uuid === 'sent-1')).toBeUndefined()
+    expect(session.runtime.transcript.history.find((m) => (m as { uuid?: string }).uuid === 'sent-1')).toBeUndefined()
     expect(onPromptEcho).toHaveBeenCalledWith(session, 'sent-1')
   })
 
   it('forwards a foreign unmarked frame (cli-other) without pairing or stamping', async () => {
     const foreign = { type: 'user', uuid: 'foreign', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text: 'plain' }] } } as unknown as SDKMessage
     const { session } = makePumpSession([foreign])
-    session.dispatch.promptUuids = [{ u: 'sent-1' }]
+    session.runtime.dispatch.promptUuids = [{ u: 'sent-1' }]
     const onPromptEcho = vi.fn()
     const { broadcastInfo, seen } = captureStampingBroadcasts(session)
     await pump(session, makePumpDeps({ onPromptEcho, broadcastInfo }))
 
-    const f = session.history.find((m) => (m as { uuid?: string }).uuid === 'foreign') as { isMeta?: boolean; isCompactSummary?: boolean } | undefined
+    const f = session.runtime.transcript.history.find((m) => (m as { uuid?: string }).uuid === 'foreign') as { isMeta?: boolean; isCompactSummary?: boolean } | undefined
     expect(f).toBeDefined()
     expect(f?.isMeta).toBeUndefined()
     expect(f?.isCompactSummary).toBeUndefined()
@@ -313,10 +314,10 @@ describe('pump: user-frame origin classification', () => {
     const seed = { type: 'user', uuid: 'seed-app', isSynthetic: true, isCompactSummary: true, message: { role: 'user', content: 'SEED' } } as unknown as SDKMessage
     const seedEcho = { type: 'user', uuid: 'seed-disk', isSynthetic: true, isCompactSummary: true, message: { role: 'user', content: 'SEED' } } as unknown as SDKMessage
     const { session } = makePumpSession([boundary, seedEcho, skillFrame('skill-9')])
-    session.history.push(seed)
+    session.runtime.transcript.history.push(seed)
     await pump(session, makePumpDeps({}))
 
-    const skill = session.history.find((m) => (m as { uuid?: string }).uuid === 'skill-9') as { isCompactSummary?: boolean; isMeta?: boolean } | undefined
+    const skill = session.runtime.transcript.history.find((m) => (m as { uuid?: string }).uuid === 'skill-9') as { isCompactSummary?: boolean; isMeta?: boolean } | undefined
     expect(skill?.isCompactSummary).toBeUndefined()
     expect(skill?.isMeta).toBe(true)
   })
@@ -325,10 +326,10 @@ describe('pump: user-frame origin classification', () => {
     const seed = { type: 'user', uuid: 'seed-app', isSynthetic: true, isCompactSummary: true, message: { role: 'user', content: 'SEED' } } as unknown as SDKMessage
     const seedEcho = { type: 'user', uuid: 'seed-disk', isSynthetic: true, isCompactSummary: true, message: { role: 'user', content: 'SEED' } } as unknown as SDKMessage
     const { session } = makePumpSession([seedEcho])
-    session.history.push(seed)
+    session.runtime.transcript.history.push(seed)
     await pump(session, makePumpDeps({}))
 
-    expect(session.history.filter((m) => (m as { message?: { content?: unknown } }).message?.content === 'SEED')).toHaveLength(1)
+    expect(session.runtime.transcript.history.filter((m) => (m as { message?: { content?: unknown } }).message?.content === 'SEED')).toHaveLength(1)
   })
 })
 
@@ -1574,7 +1575,7 @@ describe('trimLargeToolResults', () => {
 })
 
 // ---------------------------------------------------------------------------
-// applyTaskEvent — fold one SDK task_* system frame into `session.taskState.tasks`
+// applyTaskEvent — fold one SDK task_* system frame into `session.runtime.tasks.tasks`
 // and push a full snapshot to the session's taskSubscribers.
 //
 // Upsert semantics are the core contract: task_updated / task_progress /
@@ -1586,13 +1587,13 @@ describe('trimLargeToolResults', () => {
 
 function makeTaskSession(): { session: Session; snapshots: TaskRecordUi[][] } {
   const snapshots: TaskRecordUi[][] = []
+  const runtime = makeSessionRuntime()
+  runtime.tasks.tasks = new Map<string, TaskRecordUi>()
+  runtime.channels.taskSubscribers = new Set([{ push: (t: TaskRecordUi[]) => snapshots.push(t) }]) as unknown as Session['runtime']['channels']['taskSubscribers']
   const session = {
     meta: { id: 's-task', provider: 'test', createdAt: 0, lastActivityAt: 0, messageCount: 0, terminated: false },
-    taskState: { tasks: new Map<string, TaskRecordUi>(), revision: 0 },
-    channels: {
-      ...createSessionChannels(),
-      taskSubscribers: new Set([{ push: (t: TaskRecordUi[]) => snapshots.push(t) }]),
-    },
+    runtime,
+    services: { handle: {} },
   } as unknown as Session
   return { session, snapshots }
 }
@@ -1610,7 +1611,7 @@ describe('applyTaskEvent', () => {
     expect(snapshots).toHaveLength(1)
     expect(snapshots[0][0].result).toBeUndefined()
     expect(snapshots[0][0].resultRef).toMatchObject({ projection: 'partial', totalChars: 100_000 })
-    expect(session.taskState.tasks.get('t1')?.result).toHaveLength(100_000)
+    expect(session.runtime.tasks.tasks.get('t1')?.result).toHaveLength(100_000)
   })
 
   it('opens the delivery ledger on a terminal frame and lets the injection settle it', () => {
@@ -1623,7 +1624,7 @@ describe('applyTaskEvent', () => {
       task_id: 't1', tool_use_id: 'tu1', status: 'completed', result: 'OUT', is_backgrounded: true,
     }))
     // The terminal frame proves the result EXISTS, not that the model saw it.
-    expect(session.taskState.tasks.get('t1')!.deliveredToModel).toBe(false)
+    expect(session.runtime.tasks.tasks.get('t1')!.deliveredToModel).toBe(false)
 
     applyTaskNotificationInjection(session, {
       type: 'user', parent_tool_use_id: null,
@@ -1631,7 +1632,7 @@ describe('applyTaskEvent', () => {
         '<task-notification><task-id>t1</task-id><tool-use-id>tu1</tool-use-id>' +
         '<status>completed</status><result>OUT</result></task-notification>' }] },
     } as unknown as SDKMessage)
-    expect(session.taskState.tasks.get('t1')!.deliveredToModel).toBe(true)
+    expect(session.runtime.tasks.tasks.get('t1')!.deliveredToModel).toBe(true)
   })
 
   it('treats a terminal task_updated patch as unread until an injection folds it', () => {
@@ -1642,7 +1643,7 @@ describe('applyTaskEvent', () => {
     applyTaskEvent(session, sysFrame('task_updated', {
       task_id: 't1', patch: { status: 'failed', end_time: 5 }, is_backgrounded: true,
     }))
-    expect(session.taskState.tasks.get('t1')!.deliveredToModel).toBe(false)
+    expect(session.runtime.tasks.tasks.get('t1')!.deliveredToModel).toBe(false)
   })
 
   it('resets the delivery ledger on a new run of the same task', () => {
@@ -1651,9 +1652,9 @@ describe('applyTaskEvent', () => {
     applyTaskEvent(session, sysFrame('task_notification', {
       task_id: 't1', status: 'completed', result: 'OLD', run_id: 'run-a', is_backgrounded: true,
     }))
-    session.taskState.tasks.set('t1', { ...session.taskState.tasks.get('t1')!, deliveredToModel: true, restartNoticedAt: 7 })
+    session.runtime.tasks.tasks.set('t1', { ...session.runtime.tasks.tasks.get('t1')!, deliveredToModel: true, restartNoticedAt: 7 })
     applyTaskEvent(session, sysFrame('task_started', { task_id: 't1', description: 'd2', run_id: 'run-b', is_backgrounded: true }))
-    const rec = session.taskState.tasks.get('t1')!
+    const rec = session.runtime.tasks.tasks.get('t1')!
     expect(rec.deliveredToModel).toBeUndefined()
     expect(rec.restartNoticedAt).toBeUndefined()
   })
@@ -1661,13 +1662,13 @@ describe('applyTaskEvent', () => {
   it('carries run_id (SDK 0.3.295) onto the record and advances it on a newer run', () => {
     const { session } = makeTaskSession()
     applyTaskEvent(session, sysFrame('task_started', { task_id: 't1', description: 'd', run_id: 'run-b' }))
-    expect(session.taskState.tasks.get('t1')?.runId).toBe('run-b')
+    expect(session.runtime.tasks.tasks.get('t1')?.runId).toBe('run-b')
 
     // A frame from a run sorting AFTER the record's run opened later —
     // accept and advance.
     applyTaskEvent(session, sysFrame('task_updated', { task_id: 't1', patch: { status: 'completed' }, run_id: 'run-c' }))
-    expect(session.taskState.tasks.get('t1')?.runId).toBe('run-c')
-    expect(session.taskState.tasks.get('t1')?.status).toBe('completed')
+    expect(session.runtime.tasks.tasks.get('t1')?.runId).toBe('run-c')
+    expect(session.runtime.tasks.tasks.get('t1')?.status).toBe('completed')
   })
 
   it('clears the previous run result when a new run starts', () => {
@@ -1679,8 +1680,8 @@ describe('applyTaskEvent', () => {
 
     applyTaskEvent(session, sysFrame('task_started', { task_id: 't1', description: 'd', run_id: 'run-b' }))
 
-    expect(session.taskState.tasks.get('t1')?.runId).toBe('run-b')
-    expect(session.taskState.tasks.get('t1')?.result).toBeUndefined()
+    expect(session.runtime.tasks.tasks.get('t1')?.runId).toBe('run-b')
+    expect(session.runtime.tasks.tasks.get('t1')?.result).toBeUndefined()
   })
 
   it('drops a late frame from a superseded run (run_id sorts before the record)', () => {
@@ -1695,8 +1696,8 @@ describe('applyTaskEvent', () => {
     applyTaskEvent(session, sysFrame('task_notification', { task_id: 't1', status: 'failed', run_id: 'run-a' }))
 
     expect(snapshots.length).toBe(before)
-    expect(session.taskState.tasks.get('t1')?.status).toBe('completed')
-    expect(session.taskState.tasks.get('t1')?.runId).toBe('run-b')
+    expect(session.runtime.tasks.tasks.get('t1')?.status).toBe('completed')
+    expect(session.runtime.tasks.tasks.get('t1')?.runId).toBe('run-b')
   })
 
   it('folds the run exit code onto the record and keeps the last known one', () => {
@@ -1704,16 +1705,16 @@ describe('applyTaskEvent', () => {
     applyTaskEvent(session, sysFrame('task_notification', {
       task_id: 't1', status: 'completed', result: 'OUT', exit_code: 2,
     }))
-    expect(session.taskState.tasks.get('t1')?.exitCode).toBe(2)
+    expect(session.runtime.tasks.tasks.get('t1')?.exitCode).toBe(2)
 
     // A later frame without a code (a monitor notification, an older producer)
     // must not erase it.
     applyTaskEvent(session, sysFrame('task_notification', { task_id: 't1', status: 'completed' }))
-    expect(session.taskState.tasks.get('t1')?.exitCode).toBe(2)
+    expect(session.runtime.tasks.tasks.get('t1')?.exitCode).toBe(2)
 
     // A non-numeric value is ignored rather than folded as `undefined`.
     applyTaskEvent(session, sysFrame('task_notification', { task_id: 't2', status: 'failed', exit_code: 'killed' }))
-    expect(session.taskState.tasks.get('t2')?.exitCode).toBeUndefined()
+    expect(session.runtime.tasks.tasks.get('t2')?.exitCode).toBeUndefined()
   })
 
   it('passes frames without run_id through (older CLIs, watcher-synthesized notifications)', () => {
@@ -1721,9 +1722,9 @@ describe('applyTaskEvent', () => {
     applyTaskEvent(session, sysFrame('task_started', { task_id: 't1', description: 'd', run_id: 'run-b' }))
     applyTaskEvent(session, sysFrame('task_notification', { task_id: 't1', status: 'completed' }))
 
-    expect(session.taskState.tasks.get('t1')?.status).toBe('completed')
+    expect(session.runtime.tasks.tasks.get('t1')?.status).toBe('completed')
     // The record keeps its known run — an untagged frame says nothing about runs.
-    expect(session.taskState.tasks.get('t1')?.runId).toBe('run-b')
+    expect(session.runtime.tasks.tasks.get('t1')?.runId).toBe('run-b')
   })
 
   it('task_started creates a running record with the frame fields narrowed', () => {
@@ -1739,7 +1740,7 @@ describe('applyTaskEvent', () => {
       ambient: true,
       receivedAt: 111,
     }))
-    expect(session.taskState.tasks.get('t1')).toMatchObject({
+    expect(session.runtime.tasks.tasks.get('t1')).toMatchObject({
       taskId: 't1',
       toolUseId: 'tu1',
       description: 'run sleep 300',
@@ -1764,11 +1765,11 @@ describe('applyTaskEvent', () => {
     applyTaskEvent(session, sysFrame('task_started', { task_id: 'agent', task_type: 'local_agent', receivedAt: 2 }))
     applyTaskEvent(session, sysFrame('task_started', { task_id: 'wf', task_type: 'local_workflow', receivedAt: 3 }))
     applyTaskEvent(session, sysFrame('task_started', { task_id: 'odd', task_type: 'brand_new_kind', receivedAt: 4 }))
-    expect(session.taskState.tasks.get('bash')?.taskType).toBe('shell')
-    expect(session.taskState.tasks.get('agent')?.taskType).toBe('subagent')
-    expect(session.taskState.tasks.get('wf')?.taskType).toBe('workflow')
+    expect(session.runtime.tasks.tasks.get('bash')?.taskType).toBe('shell')
+    expect(session.runtime.tasks.tasks.get('agent')?.taskType).toBe('subagent')
+    expect(session.runtime.tasks.tasks.get('wf')?.taskType).toBe('workflow')
     // Unknown discriminants survive rather than being dropped.
-    expect(session.taskState.tasks.get('odd')?.taskType).toBe('brand_new_kind')
+    expect(session.runtime.tasks.tasks.get('odd')?.taskType).toBe('brand_new_kind')
   })
 
   it('task_started keeps ambient undefined when the frame omits it (older CLIs)', () => {
@@ -1776,7 +1777,7 @@ describe('applyTaskEvent', () => {
     applyTaskEvent(session, sysFrame('task_started', {
       task_id: 't2', description: 'plain task', receivedAt: 5,
     }))
-    const rec = session.taskState.tasks.get('t2')!
+    const rec = session.runtime.tasks.tasks.get('t2')!
     expect(rec.ambient).toBeUndefined()
     expect(rec.skipTranscript).toBeUndefined()
   })
@@ -1787,13 +1788,13 @@ describe('applyTaskEvent', () => {
       task_id: 't-bg', tool_use_id: 'tu-bg', description: 'bg agent',
       task_type: 'local_agent', is_backgrounded: true, receivedAt: 1,
     }))
-    expect(session.taskState.tasks.get('t-bg')).toMatchObject({ taskId: 't-bg', isBackgrounded: true })
+    expect(session.runtime.tasks.tasks.get('t-bg')).toMatchObject({ taskId: 't-bg', isBackgrounded: true })
 
     applyTaskEvent(session, sysFrame('task_started', {
       task_id: 't-fg', tool_use_id: 'tu-fg', description: 'fg agent',
       task_type: 'local_agent', is_backgrounded: false, receivedAt: 2,
     }))
-    expect(session.taskState.tasks.get('t-fg')).toMatchObject({ taskId: 't-fg', isBackgrounded: false })
+    expect(session.runtime.tasks.tasks.get('t-fg')).toMatchObject({ taskId: 't-fg', isBackgrounded: false })
   })
 
   it('task_started leaves isBackgrounded undefined when the frame omits it (older CLIs)', () => {
@@ -1801,7 +1802,7 @@ describe('applyTaskEvent', () => {
     applyTaskEvent(session, sysFrame('task_started', {
       task_id: 't-x', description: 'plain', receivedAt: 3,
     }))
-    expect(session.taskState.tasks.get('t-x')?.isBackgrounded).toBeUndefined()
+    expect(session.runtime.tasks.tasks.get('t-x')?.isBackgrounded).toBeUndefined()
   })
 
   it('ignores non-system frames, non-task subtypes, and frames without a task_id', () => {
@@ -1810,7 +1811,7 @@ describe('applyTaskEvent', () => {
     applyTaskEvent(session, sysFrame('init'))
     applyTaskEvent(session, sysFrame('task_started', { task_id: '' }))
     applyTaskEvent(session, sysFrame('task_progress', { task_id: 42 }))
-    expect(session.taskState.tasks.size).toBe(0)
+    expect(session.runtime.tasks.tasks.size).toBe(0)
   })
 
   it('upserts a stub when task_updated arrives before task_started (frame loss)', () => {
@@ -1825,7 +1826,7 @@ describe('applyTaskEvent', () => {
         end_time: 123,
       },
     }))
-    expect(session.taskState.tasks.get('t1')).toMatchObject({
+    expect(session.runtime.tasks.tasks.get('t1')).toMatchObject({
       taskId: 't1',
       toolUseId: 'tu9',
       description: 'late description',
@@ -1844,7 +1845,7 @@ describe('applyTaskEvent', () => {
       subagent_type: 'Explore',
       last_tool_name: 'Read',
     }))
-    expect(session.taskState.tasks.get('t1')).toMatchObject({
+    expect(session.runtime.tasks.tasks.get('t1')).toMatchObject({
       taskId: 't1',
       toolUseId: 'tu1',
       description: 'd',
@@ -1861,7 +1862,7 @@ describe('applyTaskEvent', () => {
       task_id: 't1',
       patch: { is_backgrounded: true, status: 'bogus' },
     }))
-    expect(session.taskState.tasks.get('t1')).toMatchObject({
+    expect(session.runtime.tasks.tasks.get('t1')).toMatchObject({
       description: 'orig', // patch carried no description — preserved
       status: 'running', // invalid patch status ignored
       isBackgrounded: true,
@@ -1887,7 +1888,7 @@ describe('applyTaskEvent', () => {
       description: 'sleep',
       receivedAt: 500,
     }))
-    expect(session.taskState.tasks.get('t1')).toMatchObject({
+    expect(session.runtime.tasks.tasks.get('t1')).toMatchObject({
       description: 'sleep',
       status: 'running',
       isBackgrounded: true,
@@ -1904,7 +1905,7 @@ describe('applyTaskEvent', () => {
       summary: 'boom',
       receivedAt: 999,
     }))
-    expect(session.taskState.tasks.get('t1')).toMatchObject({
+    expect(session.runtime.tasks.tasks.get('t1')).toMatchObject({
       status: 'failed',
       endedAt: 999,
     })
@@ -1920,14 +1921,14 @@ describe('applyTaskEvent', () => {
       receivedAt: 999,
     }))
 
-    expect(session.taskState.tasks.get('t1')?.result).toBe('final output')
+    expect(session.runtime.tasks.tasks.get('t1')?.result).toBe('final output')
   })
 
   it('task_notification with a non-terminal status keeps the record status', () => {
     const { session } = makeTaskSession()
     applyTaskEvent(session, sysFrame('task_started', { task_id: 't1' }))
     applyTaskEvent(session, sysFrame('task_notification', { task_id: 't1', status: 'running' }))
-    expect(session.taskState.tasks.get('t1')?.status).toBe('running')
+    expect(session.runtime.tasks.tasks.get('t1')?.status).toBe('running')
   })
 
   it('folds the worker_restart reason and resource_links from a notification', () => {
@@ -1942,7 +1943,7 @@ describe('applyTaskEvent', () => {
         { name: 'missing-uri' },
       ],
     }))
-    expect(session.taskState.tasks.get('t1')).toMatchObject({
+    expect(session.runtime.tasks.tasks.get('t1')).toMatchObject({
       status: 'stopped',
       reason: 'worker_restart',
       resourceLinks: [{ uri: 'file:///tmp/report.md', name: 'report.md', title: 'Report', mimeType: 'text/markdown' }],
@@ -1957,8 +1958,8 @@ describe('applyTaskEvent', () => {
       reason: 'something_else',
       resource_links: 'nope',
     }))
-    expect(session.taskState.tasks.get('t1')?.reason).toBeUndefined()
-    expect(session.taskState.tasks.get('t1')?.resourceLinks).toBeUndefined()
+    expect(session.runtime.tasks.tasks.get('t1')?.reason).toBeUndefined()
+    expect(session.runtime.tasks.tasks.get('t1')?.resourceLinks).toBeUndefined()
   })
 
   it('pushes a full snapshot to every taskSubscriber on each fold', () => {
@@ -1978,18 +1979,18 @@ describe('applyTaskEvent', () => {
     }
     applyTaskEvent(session, sysFrame('task_started', { task_id: 'active-1' }))
     // 52 terminals → capped at 50, oldest evicted; the active record survives.
-    expect(session.taskState.tasks.size).toBe(51)
-    expect(session.taskState.tasks.has('t0')).toBe(false)
-    expect(session.taskState.tasks.has('t1')).toBe(false)
-    expect(session.taskState.tasks.has('t2')).toBe(true)
-    expect(session.taskState.tasks.has('t51')).toBe(true)
-    expect(session.taskState.tasks.has('active-1')).toBe(true)
+    expect(session.runtime.tasks.tasks.size).toBe(51)
+    expect(session.runtime.tasks.tasks.has('t0')).toBe(false)
+    expect(session.runtime.tasks.tasks.has('t1')).toBe(false)
+    expect(session.runtime.tasks.tasks.has('t2')).toBe(true)
+    expect(session.runtime.tasks.tasks.has('t51')).toBe(true)
+    expect(session.runtime.tasks.tasks.has('active-1')).toBe(true)
   })
 })
 
 // ---------------------------------------------------------------------------
 // applyTaskNotificationInjection — fold a harness `<task-notification>`
-// user-role XML injection into `session.taskState.tasks` (the task map's XML path;
+// user-role XML injection into `session.runtime.tasks.tasks` (the task map's XML path;
 // applyTaskEvent only handles the system-frame shape).
 // ---------------------------------------------------------------------------
 
@@ -1997,12 +1998,12 @@ describe('applyTaskNotificationInjection', () => {
   const xml = (inner: string) =>
     ({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'text', text: inner }] } }) as unknown as SDKMessage
 
-  it('folds a full injection into session.taskState.tasks with its result body', () => {
+  it('folds a full injection into session.runtime.tasks.tasks with its result body', () => {
     const { session } = makeTaskSession()
     applyTaskNotificationInjection(session, xml(
       '<task-notification><task-id>t1</task-id><tool-use-id>tu1</tool-use-id>' +
       '<status>completed</status><summary>did a thing</summary><result>THE-OUTPUT</result></task-notification>'))
-    const rec = session.taskState.tasks.get('t1')!
+    const rec = session.runtime.tasks.tasks.get('t1')!
     expect(rec.toolUseId).toBe('tu1')
     expect(rec.status).toBe('completed')
     expect(rec.result).toBe('THE-OUTPUT')
@@ -2014,7 +2015,7 @@ describe('applyTaskNotificationInjection', () => {
       '<task-notification><task-id>t1</task-id><tool-use-id>tu1</tool-use-id>' +
       '<status>completed</status><summary>Background command "x" completed</summary>' +
       '<result>R</result></task-notification>'))
-    const rec = session.taskState.tasks.get('t1')!
+    const rec = session.runtime.tasks.tasks.get('t1')!
     expect(rec.description).toBe('Background command "x" completed')
   })
 
@@ -2023,12 +2024,12 @@ describe('applyTaskNotificationInjection', () => {
     applyTaskEvent(session, sysFrame('task_notification', {
       task_id: 't1', tool_use_id: 'tu1', status: 'completed', result: 'R', is_backgrounded: true,
     }))
-    session.taskState.tasks.set('t1', { ...session.taskState.tasks.get('t1')!, deliveredToModel: false, restartNoticedAt: 11 })
+    session.runtime.tasks.tasks.set('t1', { ...session.runtime.tasks.tasks.get('t1')!, deliveredToModel: false, restartNoticedAt: 11 })
     applyTaskNotificationInjection(session, xml(
       '<task-notification><task-id>t1</task-id><tool-use-id>tu1</tool-use-id>' +
       '<status>completed</status><result>R</result></task-notification>'))
-    expect(session.taskState.tasks.get('t1')!.restartNoticedAt).toBe(11)
-    expect(session.taskState.tasks.get('t1')!.deliveredToModel).toBe(true)
+    expect(session.runtime.tasks.tasks.get('t1')!.restartNoticedAt).toBe(11)
+    expect(session.runtime.tasks.tasks.get('t1')!.deliveredToModel).toBe(true)
   })
 
   it('keys the record by tool-use-id when task-id is absent', () => {
@@ -2036,8 +2037,8 @@ describe('applyTaskNotificationInjection', () => {
     applyTaskNotificationInjection(session, xml(
       '<task-notification><tool-use-id>tu1</tool-use-id>' +
       '<status>completed</status><result>R</result></task-notification>'))
-    expect(session.taskState.tasks.get('tu1')).toBeTruthy()
-    expect(session.taskState.tasks.get('tu1')!.toolUseId).toBe('tu1')
+    expect(session.runtime.tasks.tasks.get('tu1')).toBeTruthy()
+    expect(session.runtime.tasks.tasks.get('tu1')!.toolUseId).toBe('tu1')
   })
 
   it('does NOT create a second record when task_started already keyed by task_id (Review Focus #1)', () => {
@@ -2050,18 +2051,18 @@ describe('applyTaskNotificationInjection', () => {
     applyTaskNotificationInjection(session, xml(
       '<task-notification><tool-use-id>tu1</tool-use-id>' +
       '<status>completed</status><result>R</result></task-notification>'))
-    expect(session.taskState.tasks.size).toBe(1)          // one task, one row
-    expect(session.taskState.tasks.get('abc123')).toBeTruthy()  // still under the task_id key
-    expect(session.taskState.tasks.get('abc123')!.status).toBe('completed')
-    expect(session.taskState.tasks.get('abc123')!.result).toBe('R')
-    expect(session.taskState.tasks.get('tu1')).toBeUndefined()
+    expect(session.runtime.tasks.tasks.size).toBe(1)          // one task, one row
+    expect(session.runtime.tasks.tasks.get('abc123')).toBeTruthy()  // still under the task_id key
+    expect(session.runtime.tasks.tasks.get('abc123')!.status).toBe('completed')
+    expect(session.runtime.tasks.tasks.get('abc123')!.result).toBe('R')
+    expect(session.runtime.tasks.tasks.get('tu1')).toBeUndefined()
   })
 
   it('normalises a missing status to failed and keeps the record terminal', () => {
     const { session } = makeTaskSession()
     applyTaskNotificationInjection(session, xml(
       '<task-notification><tool-use-id>tu1</tool-use-id><result>R</result></task-notification>'))
-    expect(session.taskState.tasks.get('tu1')!.status).toBe('failed')
+    expect(session.runtime.tasks.tasks.get('tu1')!.status).toBe('failed')
   })
 
   it('upserts an existing record rather than clobbering its metadata', () => {
@@ -2073,7 +2074,7 @@ describe('applyTaskNotificationInjection', () => {
     applyTaskNotificationInjection(session, xml(
       '<task-notification><task-id>t1</task-id><tool-use-id>tu1</tool-use-id>' +
       '<status>completed</status><result>R</result></task-notification>'))
-    const rec = session.taskState.tasks.get('t1')!
+    const rec = session.runtime.tasks.tasks.get('t1')!
     expect(rec.description).toBe('launch desc')
     expect(rec.taskType).toBe('shell')
     expect(rec.result).toBe('R')
@@ -2096,7 +2097,7 @@ describe('applyTaskNotificationInjection', () => {
     applyTaskNotificationInjection(session, xml(
       '<task-notification><task-id>t1</task-id><tool-use-id>tu1</tool-use-id>' +
       '<status>completed</status><result>R</result></task-notification>'))
-    const rec = session.taskState.tasks.get('t1')!
+    const rec = session.runtime.tasks.tasks.get('t1')!
     expect(rec.result).toBe('R')
     expect(rec.status).toBe('completed')
     // Upsert, not replace: the system frames' metadata survives the fold.
@@ -2107,7 +2108,7 @@ describe('applyTaskNotificationInjection', () => {
   it('ignores a non-notification frame', () => {
     const { session } = makeTaskSession()
     applyTaskNotificationInjection(session, xml('plain text'))
-    expect(session.taskState.tasks.size).toBe(0)
+    expect(session.runtime.tasks.tasks.size).toBe(0)
   })
 
   // Unroutable completions: a background agent that stops again (e.g. after a
@@ -2123,8 +2124,8 @@ describe('applyTaskNotificationInjection', () => {
     applyTaskNotificationInjection(session, xml(
       '<task-notification><task-id>a1</task-id><status>completed</status>' +
       '<summary>Agent "x" finished</summary><result>THE-REPORT</result></task-notification>'))
-    expect(session.taskState.tasks.size).toBe(1)
-    const rec = session.taskState.tasks.get('a1')!
+    expect(session.runtime.tasks.tasks.size).toBe(1)
+    const rec = session.runtime.tasks.tasks.get('a1')!
     expect(rec.status).toBe('completed')
     expect(rec.result).toBe('THE-REPORT')
     // Upsert, not replace: the launch metadata survives the fold.
@@ -2140,8 +2141,8 @@ describe('applyTaskNotificationInjection', () => {
     applyTaskNotificationInjection(session, xml(
       '<task-notification><task-id>a1</task-id><status>completed</status>' +
       '<summary>Agent "x" finished</summary><result>THE-REPORT</result></task-notification>'))
-    expect(session.taskState.tasks.size).toBe(1)
-    const rec = session.taskState.tasks.get('a1')!
+    expect(session.runtime.tasks.tasks.size).toBe(1)
+    const rec = session.runtime.tasks.tasks.get('a1')!
     expect(rec.taskId).toBe('a1')
     expect(rec.status).toBe('completed')
     expect(rec.result).toBe('THE-REPORT')
@@ -2160,7 +2161,7 @@ describe('applyTaskNotificationInjection', () => {
     applyTaskNotificationInjection(session, xml(
       '<task-notification><task-id>a1</task-id><status>completed</status>' +
       '<result>R</result></task-notification>'))
-    expect(session.taskState.tasks.get('a1')!.description).toBe('')
+    expect(session.runtime.tasks.tasks.get('a1')!.description).toBe('')
   })
 
   it('leaves an existing record untouched for a monitor event-only notification', () => {
@@ -2169,7 +2170,7 @@ describe('applyTaskNotificationInjection', () => {
     applyTaskNotificationInjection(session, xml(
       '<task-notification><task-id>m1</task-id><summary>Monitor event: "build"</summary>' +
       '<event>exe produced</event></task-notification>'))
-    const rec = session.taskState.tasks.get('m1')!
+    const rec = session.runtime.tasks.tasks.get('m1')!
     expect(rec.status).toBe('running')
     expect(rec.result).toBeUndefined()
   })
@@ -2181,7 +2182,7 @@ describe('applyTaskNotificationInjection', () => {
       '<task-notification><task-id>a1</task-id><status>stopped</status>' +
       '<summary>Background agent "x" didn\'t finish before the previous session ended</summary>' +
       '</task-notification>'))
-    const rec = session.taskState.tasks.get('a1')!
+    const rec = session.runtime.tasks.tasks.get('a1')!
     expect(rec.status).toBe('running')
     expect(rec.result).toBeUndefined()
   })
@@ -2193,7 +2194,7 @@ describe('applyTaskNotificationInjection', () => {
       '<task-notification><task-id>a1</task-id><status>completed</status><result>FIRST</result></task-notification>'))
     applyTaskNotificationInjection(session, xml(
       '<task-notification><task-id>a1</task-id><status>completed</status><result>SECOND</result></task-notification>'))
-    expect(session.taskState.tasks.get('a1')!.result).toBe('SECOND')
+    expect(session.runtime.tasks.tasks.get('a1')!.result).toBe('SECOND')
   })
 
   it('does not fold a whitespace-only result body', () => {
@@ -2202,7 +2203,7 @@ describe('applyTaskNotificationInjection', () => {
     applyTaskNotificationInjection(session, xml(
       '<task-notification><task-id>a1</task-id><status>completed</status>' +
       '<result>\n  </result></task-notification>'))
-    expect(session.taskState.tasks.get('a1')!.result).toBeUndefined()
+    expect(session.runtime.tasks.tasks.get('a1')!.result).toBeUndefined()
   })
 
   // Pump-level: the live loop must REACH the unroutable fold. The call site
@@ -2214,11 +2215,11 @@ describe('applyTaskNotificationInjection', () => {
       '<task-notification><task-id>a1</task-id><status>completed</status>' +
       '<summary>Agent "x" finished</summary><result>REPORT</result></task-notification>')
     const { session, taskSnapshots } = makePumpSession([notif])
-    session.taskState.tasks.set('a1', { taskId: 'a1', toolUseId: 'tu1', description: 'bg agent', status: 'running', updatedAt: 0 })
+    session.runtime.tasks.tasks.set('a1', { taskId: 'a1', toolUseId: 'tu1', description: 'bg agent', status: 'running', updatedAt: 0 })
     const recordTasksSnapshot = vi.fn()
     await pump(session, makePumpDeps({ recordTasksSnapshot }))
-    expect(session.taskState.tasks.get('a1')!.result).toBe('REPORT')
-    expect(session.taskState.tasks.get('a1')!.status).toBe('completed')
+    expect(session.runtime.tasks.tasks.get('a1')!.result).toBe('REPORT')
+    expect(session.runtime.tasks.tasks.get('a1')!.status).toBe('completed')
     expect(recordTasksSnapshot).toHaveBeenCalledWith('s-pump')
     expect(taskSnapshots.length).toBeGreaterThan(0)
   })
@@ -2231,10 +2232,10 @@ describe('applyTaskNotificationInjection', () => {
     // Terminal seed so the pump's process-exit settle (which stops running
     // records and persists) stays out of the way — this pins the
     // notification's OWN effect: no fold, no sidecar write.
-    session.taskState.tasks.set('m1', { taskId: 'm1', description: 'watch', status: 'completed', updatedAt: 0 })
+    session.runtime.tasks.tasks.set('m1', { taskId: 'm1', description: 'watch', status: 'completed', updatedAt: 0 })
     const recordTasksSnapshot = vi.fn()
     await pump(session, makePumpDeps({ recordTasksSnapshot }))
-    expect(session.taskState.tasks.get('m1')!.result).toBeUndefined()
+    expect(session.runtime.tasks.tasks.get('m1')!.result).toBeUndefined()
     expect(recordTasksSnapshot).not.toHaveBeenCalled()
   })
 
@@ -2248,8 +2249,8 @@ describe('applyTaskNotificationInjection', () => {
     const { session } = makePumpSession([notif])
     const recordTasksSnapshot = vi.fn()
     await pump(session, makePumpDeps({ recordTasksSnapshot }))
-    expect(session.taskState.tasks.get('a1')!.result).toBe('REPORT')
-    expect(session.taskState.tasks.get('a1')!.taskType).toBe('subagent')
+    expect(session.runtime.tasks.tasks.get('a1')!.result).toBe('REPORT')
+    expect(session.runtime.tasks.tasks.get('a1')!.taskType).toBe('subagent')
     expect(recordTasksSnapshot).toHaveBeenCalledWith('s-pump')
   })
 
@@ -2259,7 +2260,7 @@ describe('applyTaskNotificationInjection', () => {
     const { session } = makePumpSession([notif])
     const recordTasksSnapshot = vi.fn()
     await pump(session, makePumpDeps({ recordTasksSnapshot }))
-    expect(session.taskState.tasks.size).toBe(0)
+    expect(session.runtime.tasks.tasks.size).toBe(0)
     expect(recordTasksSnapshot).not.toHaveBeenCalled()
   })
 })
@@ -2281,8 +2282,8 @@ describe('applyBackgroundTasksChanged', () => {
 
     // Forward-only: the record's known run is never overwritten; the fresh
     // seed takes the entry's run.
-    expect(session.taskState.tasks.get('a0')?.runId).toBe('run-b')
-    expect(session.taskState.tasks.get('a1')?.runId).toBe('run-z')
+    expect(session.runtime.tasks.tasks.get('a0')?.runId).toBe('run-b')
+    expect(session.runtime.tasks.tasks.get('a1')?.runId).toBe('run-z')
   })
 
   it('advances runId to a LATER snapshot run (reconnect reconciliation for a missed new-run start)', () => {
@@ -2297,13 +2298,13 @@ describe('applyBackgroundTasksChanged', () => {
     applyBackgroundTasksChanged(session, sysFrame('background_tasks_changed', {
       tasks: [{ task_id: 'a0', description: 'v1', run_id: 'run-c' }],
     }))
-    expect(session.taskState.tasks.get('a0')?.runId).toBe('run-c')
-    expect(session.taskState.tasks.get('a0')?.result).toBeUndefined()
+    expect(session.runtime.tasks.tasks.get('a0')?.runId).toBe('run-c')
+    expect(session.runtime.tasks.tasks.get('a0')?.result).toBeUndefined()
 
     // Now a late frame from the dead run-b must trip the stale guard —
     // without the runId advance above, it would pass by equality.
     applyTaskEvent(session, sysFrame('task_updated', { task_id: 'a0', patch: { status: 'running' }, run_id: 'run-b' }))
-    expect(session.taskState.tasks.get('a0')?.status).toBe('completed')
+    expect(session.runtime.tasks.tasks.get('a0')?.status).toBe('completed')
   })
 
   it('skips a snapshot entry naming a run older than the record (stale-run guard)', () => {
@@ -2317,8 +2318,8 @@ describe('applyBackgroundTasksChanged', () => {
     // The snapshot push itself is unconditional (pre-existing behavior) —
     // the guard must keep the RECORD untouched: no back-fill from the
     // superseded run.
-    expect(session.taskState.tasks.get('a0')?.description).toBe('seeded')
-    expect(session.taskState.tasks.get('a0')?.runId).toBe('run-b')
+    expect(session.runtime.tasks.tasks.get('a0')?.description).toBe('seeded')
+    expect(session.runtime.tasks.tasks.get('a0')?.runId).toBe('run-b')
   })
 
   it('seeds missing records as running + backgrounded and pushes a snapshot', () => {
@@ -2329,11 +2330,11 @@ describe('applyBackgroundTasksChanged', () => {
         { task_id: 'a2', task_type: 'shell', description: 'build', ambient: true },
       ],
     }))
-    expect(session.taskState.tasks.get('a1')).toMatchObject({
+    expect(session.runtime.tasks.tasks.get('a1')).toMatchObject({
       taskId: 'a1', taskType: 'subagent', description: 'research',
       status: 'running', isBackgrounded: true, ambient: false,
     })
-    expect(session.taskState.tasks.get('a2')?.ambient).toBe(true)
+    expect(session.runtime.tasks.tasks.get('a2')?.ambient).toBe(true)
     expect(snapshots).toHaveLength(1)
     expect(snapshots[0]).toHaveLength(2)
   })
@@ -2341,8 +2342,8 @@ describe('applyBackgroundTasksChanged', () => {
   it('never demotes or deletes existing records (forward-only reconcile)', () => {
     const { session } = makeTaskSession()
     // A completed foreground task and a running background task both predate the snapshot.
-    session.taskState.tasks.set('done-1', { taskId: 'done-1', description: 'done', status: 'completed', updatedAt: 1 })
-    session.taskState.tasks.set('bg-1', {
+    session.runtime.tasks.tasks.set('done-1', { taskId: 'done-1', description: 'done', status: 'completed', updatedAt: 1 })
+    session.runtime.tasks.tasks.set('bg-1', {
       taskId: 'bg-1', description: 'keep', status: 'running', isBackgrounded: true,
       lastToolName: 'Bash', updatedAt: 1,
     })
@@ -2354,20 +2355,20 @@ describe('applyBackgroundTasksChanged', () => {
       ],
     }))
     // done-1 absent from the live set is NOT deleted.
-    expect(session.taskState.tasks.get('done-1')?.status).toBe('completed')
+    expect(session.runtime.tasks.tasks.get('done-1')?.status).toBe('completed')
     // bg-1 keeps its lastToolName + status; description already present is untouched.
-    expect(session.taskState.tasks.get('bg-1')).toMatchObject({ status: 'running', lastToolName: 'Bash', description: 'keep' })
+    expect(session.runtime.tasks.tasks.get('bg-1')).toMatchObject({ status: 'running', lastToolName: 'Bash', description: 'keep' })
     // bg-2 is seeded running.
-    expect(session.taskState.tasks.get('bg-2')).toMatchObject({ taskId: 'bg-2', status: 'running', isBackgrounded: true })
+    expect(session.runtime.tasks.tasks.get('bg-2')).toMatchObject({ taskId: 'bg-2', status: 'running', isBackgrounded: true })
   })
 
   it('back-fills only missing fields on an existing record', () => {
     const { session } = makeTaskSession()
-    session.taskState.tasks.set('x', { taskId: 'x', description: '', status: 'running', updatedAt: 1 })
+    session.runtime.tasks.tasks.set('x', { taskId: 'x', description: '', status: 'running', updatedAt: 1 })
     applyBackgroundTasksChanged(session, sysFrame('background_tasks_changed', {
       tasks: [{ task_id: 'x', task_type: 'shell', description: 'late desc' }],
     }))
-    expect(session.taskState.tasks.get('x')).toMatchObject({ description: 'late desc', taskType: 'shell', status: 'running' })
+    expect(session.runtime.tasks.tasks.get('x')).toMatchObject({ description: 'late desc', taskType: 'shell', status: 'running' })
   })
 
   it('normalizes task_type on both the seed and the back-fill path', () => {
@@ -2375,22 +2376,22 @@ describe('applyBackgroundTasksChanged', () => {
     // (probe-verified), so both writers here must fold it too — otherwise a
     // record's icon depends on which frame created it.
     const { session } = makeTaskSession()
-    session.taskState.tasks.set('has-none', { taskId: 'has-none', description: 'x', status: 'running', updatedAt: 1 })
+    session.runtime.tasks.tasks.set('has-none', { taskId: 'has-none', description: 'x', status: 'running', updatedAt: 1 })
     applyBackgroundTasksChanged(session, sysFrame('background_tasks_changed', {
       tasks: [
         { task_id: 'seeded', task_type: 'local_bash', description: 'sleep 40' },
         { task_id: 'has-none', task_type: 'local_agent', description: 'x' },
       ],
     }))
-    expect(session.taskState.tasks.get('seeded')?.taskType).toBe('shell')
-    expect(session.taskState.tasks.get('has-none')?.taskType).toBe('subagent')
+    expect(session.runtime.tasks.tasks.get('seeded')?.taskType).toBe('shell')
+    expect(session.runtime.tasks.tasks.get('has-none')?.taskType).toBe('subagent')
   })
 
   it('seeds and back-fills subagent_type from the snapshot entries (SDK 0.3.293), never overwriting', () => {
     const { session } = makeTaskSession()
     // A record created by the task_started edge stream already knows its type.
-    session.taskState.tasks.set('has-type', { taskId: 'has-type', description: 'x', status: 'running', subagentType: 'Plan', updatedAt: 1 })
-    session.taskState.tasks.set('no-type', { taskId: 'no-type', description: 'y', status: 'running', updatedAt: 1 })
+    session.runtime.tasks.tasks.set('has-type', { taskId: 'has-type', description: 'x', status: 'running', subagentType: 'Plan', updatedAt: 1 })
+    session.runtime.tasks.tasks.set('no-type', { taskId: 'no-type', description: 'y', status: 'running', updatedAt: 1 })
     applyBackgroundTasksChanged(session, sysFrame('background_tasks_changed', {
       tasks: [
         { task_id: 'seeded', task_type: 'subagent', subagent_type: 'Explore', description: 'research' },
@@ -2400,12 +2401,12 @@ describe('applyBackgroundTasksChanged', () => {
       ],
     }))
     // Seed path adopts subagent_type.
-    expect(session.taskState.tasks.get('seeded')?.subagentType).toBe('Explore')
+    expect(session.runtime.tasks.tasks.get('seeded')?.subagentType).toBe('Explore')
     // Back-fill adopts it only when the record lacked one (forward-only).
-    expect(session.taskState.tasks.get('no-type')?.subagentType).toBe('Explore')
-    expect(session.taskState.tasks.get('has-type')?.subagentType).toBe('Plan')
+    expect(session.runtime.tasks.tasks.get('no-type')?.subagentType).toBe('Explore')
+    expect(session.runtime.tasks.tasks.get('has-type')?.subagentType).toBe('Plan')
     // Entries without subagent_type leave the field untouched.
-    expect(session.taskState.tasks.get('bare')?.subagentType).toBeUndefined()
+    expect(session.runtime.tasks.tasks.get('bare')?.subagentType).toBeUndefined()
   })
 
   it("rejects 'main-session' and empty-string subagent_type values", () => {
@@ -2421,8 +2422,8 @@ describe('applyBackgroundTasksChanged', () => {
         { task_id: 'empty', task_type: 'local_agent', subagent_type: '' },
       ],
     }))
-    expect(session.taskState.tasks.get('main')?.subagentType).toBeUndefined()
-    expect(session.taskState.tasks.get('empty')?.subagentType).toBeUndefined()
+    expect(session.runtime.tasks.tasks.get('main')?.subagentType).toBeUndefined()
+    expect(session.runtime.tasks.tasks.get('empty')?.subagentType).toBeUndefined()
   })
 
   it('ignores non-system frames, other subtypes, and malformed tasks arrays', () => {
@@ -2431,7 +2432,7 @@ describe('applyBackgroundTasksChanged', () => {
     applyBackgroundTasksChanged(session, sysFrame('task_started', { task_id: 't1' }))
     applyBackgroundTasksChanged(session, { type: 'system', subtype: 'background_tasks_changed', tasks: 'nope' } as unknown as SDKMessage)
     applyBackgroundTasksChanged(session, { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: '' }] } as unknown as SDKMessage)
-    expect(session.taskState.tasks.size).toBe(0)
+    expect(session.runtime.tasks.tasks.size).toBe(0)
   })
 })
 
@@ -2451,9 +2452,9 @@ describe('reconcileTasksFromStopHook', () => {
 
   it('settles a stranded record as stopped when the CLI reports nothing in flight', () => {
     const { session, snapshots } = makeTaskSession()
-    session.taskState.tasks.set('t1', rec({ taskId: 't1', lastToolName: 'Bash' }))
+    session.runtime.tasks.tasks.set('t1', rec({ taskId: 't1', lastToolName: 'Bash' }))
     expect(reconcileTasksFromStopHook(session, [])).toBe(true)
-    const after = session.taskState.tasks.get('t1')!
+    const after = session.runtime.tasks.tasks.get('t1')!
     // stopped, not completed: it left the in-flight set, which is not proof
     // that it succeeded.
     expect(after.status).toBe('stopped')
@@ -2464,64 +2465,64 @@ describe('reconcileTasksFromStopHook', () => {
 
   it('keeps records the CLI still lists, and adopts their reported status', () => {
     const { session } = makeTaskSession()
-    session.taskState.tasks.set('live', rec({ taskId: 'live', status: 'pending' }))
-    session.taskState.tasks.set('gone', rec({ taskId: 'gone' }))
+    session.runtime.tasks.tasks.set('live', rec({ taskId: 'live', status: 'pending' }))
+    session.runtime.tasks.tasks.set('gone', rec({ taskId: 'gone' }))
     reconcileTasksFromStopHook(session, [{ id: 'live', status: 'running' }])
-    expect(session.taskState.tasks.get('live')?.status).toBe('running')
-    expect(session.taskState.tasks.get('gone')?.status).toBe('stopped')
+    expect(session.runtime.tasks.tasks.get('live')?.status).toBe('running')
+    expect(session.runtime.tasks.tasks.get('gone')?.status).toBe('stopped')
   })
 
   it('never sweeps ambient / skipTranscript records', () => {
     // Their in-flight membership in this list is not something the SDK
     // guarantees, so absence must not kill a live watcher row.
     const { session } = makeTaskSession()
-    session.taskState.tasks.set('amb', rec({ taskId: 'amb', ambient: true }))
-    session.taskState.tasks.set('skip', rec({ taskId: 'skip', skipTranscript: true }))
+    session.runtime.tasks.tasks.set('amb', rec({ taskId: 'amb', ambient: true }))
+    session.runtime.tasks.tasks.set('skip', rec({ taskId: 'skip', skipTranscript: true }))
     expect(reconcileTasksFromStopHook(session, [])).toBe(false)
-    expect(session.taskState.tasks.get('amb')?.status).toBe('running')
-    expect(session.taskState.tasks.get('skip')?.status).toBe('running')
+    expect(session.runtime.tasks.tasks.get('amb')?.status).toBe('running')
+    expect(session.runtime.tasks.tasks.get('skip')?.status).toBe('running')
   })
 
   it('never sweeps a paused record', () => {
     const { session } = makeTaskSession()
-    session.taskState.tasks.set('p', rec({ taskId: 'p', status: 'paused' }))
+    session.runtime.tasks.tasks.set('p', rec({ taskId: 'p', status: 'paused' }))
     expect(reconcileTasksFromStopHook(session, [])).toBe(false)
-    expect(session.taskState.tasks.get('p')?.status).toBe('paused')
+    expect(session.runtime.tasks.tasks.get('p')?.status).toBe('paused')
   })
 
   it('never resurrects an already-settled record the CLI still lists', () => {
     // The edge that settled it carried real completion data; this level
     // snapshot carries none, so the settled record wins.
     const { session } = makeTaskSession()
-    session.taskState.tasks.set('d', rec({ taskId: 'd', status: 'completed', endedAt: 500 }))
+    session.runtime.tasks.tasks.set('d', rec({ taskId: 'd', status: 'completed', endedAt: 500 }))
     expect(reconcileTasksFromStopHook(session, [{ id: 'd', status: 'running' }])).toBe(false)
-    expect(session.taskState.tasks.get('d')).toMatchObject({ status: 'completed', endedAt: 500 })
+    expect(session.runtime.tasks.tasks.get('d')).toMatchObject({ status: 'completed', endedAt: 500 })
   })
 
   it('bails on a non-empty list whose ids match nothing (id-space guard)', () => {
     // Acting on an unrecognisable id space would sweep every live row.
     const { session, snapshots } = makeTaskSession()
-    session.taskState.tasks.set('t1', rec({ taskId: 't1' }))
+    session.runtime.tasks.tasks.set('t1', rec({ taskId: 't1' }))
     expect(reconcileTasksFromStopHook(session, [{ id: 'agent_abc', status: 'running' }])).toBe(false)
-    expect(session.taskState.tasks.get('t1')?.status).toBe('running')
+    expect(session.runtime.tasks.tasks.get('t1')?.status).toBe('running')
     expect(snapshots).toHaveLength(0)
   })
 
   it('is a no-op (no snapshot) when nothing needs changing', () => {
     const { session, snapshots } = makeTaskSession()
-    session.taskState.tasks.set('live', rec({ taskId: 'live' }))
+    session.runtime.tasks.tasks.set('live', rec({ taskId: 'live' }))
     expect(reconcileTasksFromStopHook(session, [{ id: 'live', status: 'running' }])).toBe(false)
     expect(snapshots).toHaveLength(0)
   })
 
   it('ignores a garbage status and malformed entries', () => {
     const { session } = makeTaskSession()
-    session.taskState.tasks.set('live', rec({ taskId: 'live', status: 'pending' }))
+    session.runtime.tasks.tasks.set('live', rec({ taskId: 'live', status: 'pending' }))
     reconcileTasksFromStopHook(session, [
       { id: 'live', status: 'not-a-status' },
       { id: '' },
     ] as unknown as Array<{ id: string; status?: string }>)
-    expect(session.taskState.tasks.get('live')?.status).toBe('pending')
+    expect(session.runtime.tasks.tasks.get('live')?.status).toBe('pending')
   })
 
   it('does not adopt a terminal status from the in-flight list', () => {
@@ -2529,9 +2530,9 @@ describe('reconcileTasksFromStopHook', () => {
     // is self-contradictory, so it must not settle the record without the
     // completion data a real notification carries.
     const { session } = makeTaskSession()
-    session.taskState.tasks.set('live', rec({ taskId: 'live' }))
+    session.runtime.tasks.tasks.set('live', rec({ taskId: 'live' }))
     reconcileTasksFromStopHook(session, [{ id: 'live', status: 'completed' }])
-    expect(session.taskState.tasks.get('live')?.status).toBe('running')
+    expect(session.runtime.tasks.tasks.get('live')?.status).toBe('running')
   })
 })
 
@@ -2552,35 +2553,35 @@ describe('settleTasksOnProcessExit', () => {
 
   it('settles EVERY non-terminal record, including the ones the sweep exempts', () => {
     const { session, snapshots } = makeTaskSession()
-    session.taskState.tasks.set('plain', rec({ taskId: 'plain', lastToolName: 'Bash' }))
-    session.taskState.tasks.set('amb', rec({ taskId: 'amb', ambient: true }))
-    session.taskState.tasks.set('skip', rec({ taskId: 'skip', skipTranscript: true }))
-    session.taskState.tasks.set('paused', rec({ taskId: 'paused', status: 'paused' }))
+    session.runtime.tasks.tasks.set('plain', rec({ taskId: 'plain', lastToolName: 'Bash' }))
+    session.runtime.tasks.tasks.set('amb', rec({ taskId: 'amb', ambient: true }))
+    session.runtime.tasks.tasks.set('skip', rec({ taskId: 'skip', skipTranscript: true }))
+    session.runtime.tasks.tasks.set('paused', rec({ taskId: 'paused', status: 'paused' }))
     expect(settleTasksOnProcessExit(session)).toBe(true)
     for (const id of ['plain', 'amb', 'skip', 'paused']) {
-      const after = session.taskState.tasks.get(id)!
+      const after = session.runtime.tasks.tasks.get(id)!
       expect(after.status).toBe('stopped')
       expect(after.endedAt).toBeGreaterThan(0)
     }
     // The stale progress affordance is dropped, as in the sweep.
-    expect(session.taskState.tasks.get('plain')!.lastToolName).toBeUndefined()
+    expect(session.runtime.tasks.tasks.get('plain')!.lastToolName).toBeUndefined()
     expect(snapshots).toHaveLength(1)
   })
 
   it('leaves terminal records alone', () => {
     const { session } = makeTaskSession()
-    session.taskState.tasks.set('done', rec({ taskId: 'done', status: 'completed', endedAt: 500 }))
-    session.taskState.tasks.set('failed', rec({ taskId: 'failed', status: 'failed' }))
+    session.runtime.tasks.tasks.set('done', rec({ taskId: 'done', status: 'completed', endedAt: 500 }))
+    session.runtime.tasks.tasks.set('failed', rec({ taskId: 'failed', status: 'failed' }))
     expect(settleTasksOnProcessExit(session)).toBe(false)
-    expect(session.taskState.tasks.get('done')).toMatchObject({ status: 'completed', endedAt: 500 })
-    expect(session.taskState.tasks.get('failed')?.status).toBe('failed')
+    expect(session.runtime.tasks.tasks.get('done')).toMatchObject({ status: 'completed', endedAt: 500 })
+    expect(session.runtime.tasks.tasks.get('failed')?.status).toBe('failed')
   })
 
   it('keeps an already-recorded endedAt rather than overwriting it', () => {
     const { session } = makeTaskSession()
-    session.taskState.tasks.set('t', rec({ taskId: 't', status: 'paused', endedAt: 42 }))
+    session.runtime.tasks.tasks.set('t', rec({ taskId: 't', status: 'paused', endedAt: 42 }))
     expect(settleTasksOnProcessExit(session)).toBe(true)
-    expect(session.taskState.tasks.get('t')?.endedAt).toBe(42)
+    expect(session.runtime.tasks.tasks.get('t')?.endedAt).toBe(42)
   })
 
   it('is a no-op (no snapshot) when there is nothing to settle', () => {
@@ -2594,7 +2595,7 @@ describe('settleTasksOnProcessExit', () => {
 // pump: task lifecycle frames
 //
 // task_started / task_updated / task_progress are EPHEMERAL — they fold into
-// session.taskState.tasks and ride the dedicated `tasks` snapshot channel, but must
+// session.runtime.tasks.tasks and ride the dedicated `tasks` snapshot channel, but must
 // NEVER enter the history ring or the message broadcast (ring slots are for
 // durable transcript content; task_progress fires ~every 30s per subagent).
 // task_notification folds the SAME task state but keeps flowing through the
@@ -2624,6 +2625,12 @@ function makePumpSession(msgs: SDKMessage[]): {
   const broadcasts: SDKMessage[] = []
   const pluginBroadcasts: SDKMessage[] = []
   const taskSnapshots: TaskRecordUi[][] = []
+  const runtime = makeSessionRuntime()
+  runtime.channels.subscribers = new Map([['c1', { push: (m: SDKMessage) => broadcasts.push(m) }]]) as unknown as Session['runtime']['channels']['subscribers']
+  runtime.channels.pluginSubscribers = new Map([['p1', { push: (m: SDKMessage) => pluginBroadcasts.push(m) }]]) as unknown as Session['runtime']['channels']['pluginSubscribers']
+  runtime.channels.taskSubscribers = new Set([{ push: (t: TaskRecordUi[]) => taskSnapshots.push(t) }]) as unknown as Session['runtime']['channels']['taskSubscribers']
+  runtime.compaction.autoCompacting = false
+  runtime.turn.clearing = false
   const session = {
     meta: {
       id: 's-pump',
@@ -2640,27 +2647,10 @@ function makePumpSession(msgs: SDKMessage[]): {
     // fire gate checks for it (a provider WITHOUT it falls back to the
     // unverifiable derivation instead of freezing the bar). Tests that need
     // the no-probe provider delete it.
-    handle: { messages, abortSignal: new AbortController().signal, queueDepth: 0, getContextUsage: vi.fn(async () => ({})) },
-    channels: {
-      ...createSessionChannels(),
-      subscribers: new Map([['c1', { push: (m: SDKMessage) => broadcasts.push(m) }]]),
-      pluginSubscribers: new Map([['p1', { push: (m: SDKMessage) => pluginBroadcasts.push(m) }]]),
-      taskSubscribers: new Set([{ push: (t: TaskRecordUi[]) => taskSnapshots.push(t) }]),
+    runtime,
+    services: {
+      handle: { messages, abortSignal: new AbortController().signal, queueDepth: 0, getContextUsage: vi.fn(async () => ({})) },
     },
-    taskState: { tasks: new Map(), revision: 0 },
-    dispatch: createSessionDispatchState(),
-    history: [],
-    subagentHistory: [],
-    hookRuns: [],
-    pendingTurns: 0,
-    lastPromptSuggestion: undefined,
-    lastContextUsage: undefined,
-    lastAssistantUuid: undefined,
-    lastSafeResumeUuid: undefined,
-    fastModeState: undefined,
-    autoInterruptedAt: undefined,
-    clearing: false,
-    running: true,
   } as unknown as Session
   return { session, broadcasts, pluginBroadcasts, taskSnapshots }
 }
@@ -2719,7 +2709,7 @@ describe('pump: context_usage_lite stamp', () => {
     }))
     const expected = { percentage: 21, totalTokens: 42000, maxTokens: 200000 }
     expect(stampOf(durable[1]!)).toEqual(expected)
-    expect(stampOf(session.history.at(-1)!)).toEqual(expected)
+    expect(stampOf(session.runtime.transcript.history.at(-1)!)).toEqual(expected)
     expect(stampOf(broadcasts.find((m) => m.type === 'result')!)).toEqual(expected)
     expect(stampOf(sidecar[0]!)).toEqual(expected)
   })
@@ -2729,7 +2719,7 @@ describe('pump: context_usage_lite stamp', () => {
     ;(result as { context_usage_facts?: unknown }).context_usage_facts = { totalTokens: 50000, maxTokens: 1000000, model: 'm' }
     const { session } = makePumpSession([assistant, result])
     await pump(session, makePumpDeps())
-    expect(stampOf(session.history.at(-1)!)).toEqual({ percentage: 5, totalTokens: 50000, maxTokens: 1000000 })
+    expect(stampOf(session.runtime.transcript.history.at(-1)!)).toEqual({ percentage: 5, totalTokens: 50000, maxTokens: 1000000 })
   })
 
   it('no stamp on the aggregate wire (derivation null, no facts) — reconcile probe still fires', async () => {
@@ -2740,7 +2730,7 @@ describe('pump: context_usage_lite stamp', () => {
     const { session } = makePumpSession([assistant, result])
     const reconcileContextUsage = vi.fn()
     await pump(session, makePumpDeps({ reconcileContextUsage }))
-    expect('context_usage_lite' in (session.history.at(-1) as object)).toBe(false)
+    expect('context_usage_lite' in (session.runtime.transcript.history.at(-1) as object)).toBe(false)
     expect(reconcileContextUsage).toHaveBeenCalled()
   })
 
@@ -2755,7 +2745,7 @@ describe('pump: context_usage_lite stamp', () => {
       ;(result as { context_usage_facts?: unknown }).context_usage_facts = facts
       const { session } = makePumpSession([assistant, result])
       await pump(session, makePumpDeps())
-      expect('context_usage_lite' in (session.history.at(-1) as object)).toBe(false)
+      expect('context_usage_lite' in (session.runtime.transcript.history.at(-1) as object)).toBe(false)
     }
   })
 
@@ -2774,7 +2764,7 @@ describe('pump: context_usage_lite stamp', () => {
     const { session } = makePumpSession([assistant, result])
     const reconcileContextUsage = vi.fn()
     await pump(session, makePumpDeps({ reconcileContextUsage }))
-    expect(stampOf(session.history.at(-1)!)).toMatchObject({ totalTokens: 50000 })
+    expect(stampOf(session.runtime.transcript.history.at(-1)!)).toMatchObject({ totalTokens: 50000 })
     expect(reconcileContextUsage).toHaveBeenCalled()
   })
 })
@@ -2786,7 +2776,7 @@ describe('pump: turn-complete summary', () => {
     ])
     await pump(session, makePumpDeps())
 
-    expect(session.lastTurnSummary).toBe('第一行 第二行')
+    expect(session.runtime.turn.lastTurnSummary).toBe('第一行 第二行')
   })
 
   it('truncates the summary to the default budget', async () => {
@@ -2795,7 +2785,7 @@ describe('pump: turn-complete summary', () => {
     ])
     await pump(session, makePumpDeps())
 
-    expect(Array.from(session.lastTurnSummary!)).toHaveLength(201)
+    expect(Array.from(session.runtime.turn.lastTurnSummary!)).toHaveLength(201)
   })
 
   it('writes the summary BEFORE persist so the session-update carries it', async () => {
@@ -2803,7 +2793,7 @@ describe('pump: turn-complete summary', () => {
       { type: 'result', subtype: 'success', result: '本轮回复', uuid: 'r1' } as unknown as SDKMessage,
     ])
     const seen: Array<string | undefined> = []
-    await pump(session, makePumpDeps({ persist: (s) => { seen.push(s.lastTurnSummary) } }))
+    await pump(session, makePumpDeps({ persist: (s) => { seen.push(s.runtime.turn.lastTurnSummary) } }))
 
     // The result path's persist carries the summary (the pump-exit persist
     // lives in the manager now, and this fixture's onPumpExit is a no-op).
@@ -2814,10 +2804,10 @@ describe('pump: turn-complete summary', () => {
     const { session } = makePumpSession([
       { type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['boom'], uuid: 'r2' } as unknown as SDKMessage,
     ])
-    session.lastTurnSummary = '上一轮的回复'
+    session.runtime.turn.lastTurnSummary = '上一轮的回复'
     await pump(session, makePumpDeps())
 
-    expect(session.lastTurnSummary).toBeUndefined()
+    expect(session.runtime.turn.lastTurnSummary).toBeUndefined()
   })
 
   it('clears a previous summary when a CLI-driven turn starts', async () => {
@@ -2829,13 +2819,13 @@ describe('pump: turn-complete summary', () => {
         message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }] },
       } as unknown as SDKMessage,
     ])
-    session.lastTurnSummary = '上一轮的回复'
+    session.runtime.turn.lastTurnSummary = '上一轮的回复'
     await pump(session, makePumpDeps())
 
     // stampUnaccountedTurn is the only turn-start signal for a turn the CLI
     // started itself (e.g. a task-notification injection); leaving the slot
     // set would let it ride this turn's completion toast.
-    expect(session.lastTurnSummary).toBeUndefined()
+    expect(session.runtime.turn.lastTurnSummary).toBeUndefined()
   })
 })
 
@@ -2852,7 +2842,7 @@ describe('pump: compacting state tracking', () => {
     expect(broadcastInfo).toHaveBeenCalledTimes(2)
     expect(broadcastInfo).toHaveBeenCalledWith(session)
     // The result cleared the flag — compaction is a mid-turn phenomenon.
-    expect(session.compacting).toBeUndefined()
+    expect(session.runtime.compaction.compacting).toBeUndefined()
   })
 
   it('clears compacting when a later status frame reports not-compacting', async () => {
@@ -2867,7 +2857,7 @@ describe('pump: compacting state tracking', () => {
     // Two transitions: set (compacting) then clear (null) — the result had
     // nothing left to clear, so no third broadcast.
     expect(broadcastInfo).toHaveBeenCalledTimes(2)
-    expect(session.compacting).toBe(false)
+    expect(session.runtime.compaction.compacting).toBe(false)
   })
 
   it('treats a duplicate compacting frame as a no-op and does not re-broadcast', async () => {
@@ -2882,7 +2872,7 @@ describe('pump: compacting state tracking', () => {
     // One transition from the set; the duplicate frame is a no-op; the
     // result clears it.
     expect(broadcastInfo).toHaveBeenCalledTimes(2)
-    expect(session.compacting).toBeUndefined()
+    expect(session.runtime.compaction.compacting).toBeUndefined()
   })
 
   it('leaves compacting untouched when no status frame is seen', async () => {
@@ -2894,7 +2884,7 @@ describe('pump: compacting state tracking', () => {
     await pump(session, makePumpDeps({ broadcastInfo }))
 
     expect(broadcastInfo).not.toHaveBeenCalled()
-    expect(session.compacting).toBeUndefined()
+    expect(session.runtime.compaction.compacting).toBeUndefined()
   })
 })
 
@@ -2906,7 +2896,7 @@ describe('pump: plugin load error tracking (init plugin_errors, SDK 0.3.295)', (
     const broadcastInfo = vi.fn()
     await pump(session, makePumpDeps({ broadcastInfo }))
 
-    expect(session.pluginErrors).toEqual([{ plugin: 'a@mp', type: 'path-not-found', message: 'gone' }])
+    expect(session.runtime.capabilities.pluginErrors).toEqual([{ plugin: 'a@mp', type: 'path-not-found', message: 'gone' }])
     expect(broadcastInfo).toHaveBeenCalledWith(session)
   })
 
@@ -2920,7 +2910,7 @@ describe('pump: plugin load error tracking (init plugin_errors, SDK 0.3.295)', (
     await pump(session, makePumpDeps({ broadcastInfo }))
 
     expect(broadcastInfo).toHaveBeenCalledTimes(1)
-    expect(session.pluginErrors).toEqual(errs)
+    expect(session.runtime.capabilities.pluginErrors).toEqual(errs)
   })
 
   it('a clean init frame (absent key) clears the list and broadcasts the transition', async () => {
@@ -2932,7 +2922,7 @@ describe('pump: plugin load error tracking (init plugin_errors, SDK 0.3.295)', (
     await pump(session, makePumpDeps({ broadcastInfo }))
 
     // Latest-wins: the SDK omits the key on a clean load.
-    expect(session.pluginErrors).toEqual([])
+    expect(session.runtime.capabilities.pluginErrors).toEqual([])
     expect(broadcastInfo).toHaveBeenCalledTimes(2)
   })
 
@@ -2943,7 +2933,7 @@ describe('pump: plugin load error tracking (init plugin_errors, SDK 0.3.295)', (
     const broadcastInfo = vi.fn()
     await pump(session, makePumpDeps({ broadcastInfo }))
 
-    expect(session.pluginErrors).toBeUndefined()
+    expect(session.runtime.capabilities.pluginErrors).toBeUndefined()
     expect(broadcastInfo).not.toHaveBeenCalled()
   })
 
@@ -2951,14 +2941,14 @@ describe('pump: plugin load error tracking (init plugin_errors, SDK 0.3.295)', (
     const { session } = makePumpSession([sysFrame('init')])
     session.meta.provider = 'native'
     const errs = [{ plugin: 'parity@mp', type: 'mcpb', message: 'MCPB/DXT binary bundles are not supported on the native provider' }]
-    session.pluginErrors = errs
+    session.runtime.capabilities.pluginErrors = errs
     const broadcastInfo = vi.fn()
     await pump(session, makePumpDeps({ broadcastInfo }))
 
     // The native init frame carries no plugin_errors; folding it would read []
     // and clear the callback's state (every init/respawn). Native's field has a
     // single writer — the discovery-commit callback — so the pump leaves it.
-    expect(session.pluginErrors).toEqual(errs)
+    expect(session.runtime.capabilities.pluginErrors).toEqual(errs)
     expect(broadcastInfo).not.toHaveBeenCalled()
   })
 })
@@ -2979,9 +2969,9 @@ describe('pump: session_state_changed', () => {
       .filter((m) => (m as { subtype?: string }).subtype === 'session_state_changed')
       .map((m) => (m as { state?: string }).state)
     expect(states).toEqual(['running', 'idle'])
-    expect(session.lastSessionState).toBe('idle')
+    expect(session.runtime.turn.lastSessionState).toBe('idle')
     // Ephemeral — never entered the durable ring.
-    const ringSubtypes = session.history.map((m) => (m as { subtype?: string }).subtype)
+    const ringSubtypes = session.runtime.transcript.history.map((m) => (m as { subtype?: string }).subtype)
     expect(ringSubtypes).toEqual(['success'])
   })
 
@@ -2993,8 +2983,8 @@ describe('pump: session_state_changed', () => {
     await pump(session, makePumpDeps())
 
     expect(broadcasts).toHaveLength(1) // only the result
-    expect(session.lastSessionState).toBeUndefined()
-    expect(session.history.map((m) => (m as { subtype?: string }).subtype)).toEqual(['success'])
+    expect(session.runtime.turn.lastSessionState).toBeUndefined()
+    expect(session.runtime.transcript.history.map((m) => (m as { subtype?: string }).subtype)).toEqual(['success'])
   })
 })
 
@@ -3015,7 +3005,7 @@ describe('pump: files_persisted probe', () => {
     // Probe branch is ephemeral — only the result hit the message channel and
     // the durable ring.
     expect(broadcasts.map((m) => (m as { subtype?: string }).subtype)).toEqual(['success'])
-    expect(session.history.map((m) => (m as { subtype?: string }).subtype)).toEqual(['success'])
+    expect(session.runtime.transcript.history.map((m) => (m as { subtype?: string }).subtype)).toEqual(['success'])
   })
 })
 
@@ -3034,10 +3024,10 @@ describe('pump: cold-start timing', () => {
       }),
     ])
     await pump(session, makePumpDeps())
-    expect(session.initAtMs).toBeTypeOf('number')
+    expect(session.runtime.misc.initAtMs).toBeTypeOf('number')
     // The warm-up placeholder is NOT the user-visible first turn — timing must
     // not fire on it (otherwise "first result" ≈ init time, meaningless).
-    expect(session.firstTurnAtMs).toBeUndefined()
+    expect(session.runtime.misc.firstTurnAtMs).toBeUndefined()
   })
 
   it('stamps the first turn on a real result (usage > 0)', async () => {
@@ -3049,8 +3039,8 @@ describe('pump: cold-start timing', () => {
       }),
     ])
     await pump(session, makePumpDeps())
-    expect(session.initAtMs).toBeTypeOf('number')
-    expect(session.firstTurnAtMs).toBeTypeOf('number')
+    expect(session.runtime.misc.initAtMs).toBeTypeOf('number')
+    expect(session.runtime.misc.firstTurnAtMs).toBeTypeOf('number')
   })
 })
 
@@ -3089,7 +3079,7 @@ describe('pump: context-usage seed on init', () => {
     // The result still reached the message channel; the ring keeps init
     // (by design — fastModeState extraction) and the result.
     expect(broadcasts.map((m) => (m as { subtype?: string }).subtype)).toEqual(['success'])
-    expect(session.history.map((m) => (m as { subtype?: string }).subtype)).toEqual(['init', 'success'])
+    expect(session.runtime.transcript.history.map((m) => (m as { subtype?: string }).subtype)).toEqual(['init', 'success'])
   })
 })
 
@@ -3121,14 +3111,14 @@ describe('pump: aggregate-wire mid-turn context gate', () => {
       }),
       partialAssistant, // turn 2 mid-turn — post-latch, must be ignored
     ])
-    session.lastContextUsage = {
+    session.runtime.usage.lastContextUsage = {
       totalTokens: 142000, maxTokens: 200000, rawMaxTokens: 200000,
       percentage: 71, model: 'claude-opus-4-7', source: 'probe',
     }
     const seen: number[] = []
-    session.channels.contextUsageSubscribers = new Set([
+    session.runtime.channels.contextUsageSubscribers = new Set([
       { push: (u: LiteContextUsage) => { seen.push(u.totalTokens) } },
-    ]) as unknown as Session['channels']['contextUsageSubscribers']
+    ]) as unknown as Session['runtime']['channels']['contextUsageSubscribers']
     // Stand in for the turn-end reconcile probe: restore the CLI's accounting.
     const reconcileContextUsage = vi.fn((s: Session) => {
       applyContextUsage(s, {
@@ -3138,13 +3128,13 @@ describe('pump: aggregate-wire mid-turn context gate', () => {
     })
     await pump(session, makePumpDeps({ reconcileContextUsage }))
 
-    expect(session.aggregateUsageWire).toBe(true)
+    expect(session.runtime.usage.aggregateUsageWire).toBe(true)
     expect(reconcileContextUsage).toHaveBeenCalled()
     // The dip happened exactly once (turn 1), was corrected, and the post-latch
     // turn-2 frame did NOT drag the bar down again.
     expect(seen).toEqual([57781, 142000])
-    expect(session.lastContextUsage!.totalTokens).toBe(142000)
-    expect(session.lastContextUsage!.source).toBe('probe')
+    expect(session.runtime.usage.lastContextUsage!.totalTokens).toBe(142000)
+    expect(session.runtime.usage.lastContextUsage!.source).toBe('probe')
   })
 
   it('still derives mid-turn from assistant frames on a normal (derivable) wire', async () => {
@@ -3167,10 +3157,10 @@ describe('pump: aggregate-wire mid-turn context gate', () => {
     ])
     await pump(session, makePumpDeps())
 
-    expect(session.aggregateUsageWire).toBeFalsy()
+    expect(session.runtime.usage.aggregateUsageWire).toBeFalsy()
     // The mid-turn refresh this helper exists for still works on normal wires.
-    expect(session.lastContextUsage!.totalTokens).toBe(142506)
-    expect(session.lastContextUsage!.source).toBe('assistant')
+    expect(session.runtime.usage.lastContextUsage!.totalTokens).toBe(142506)
+    expect(session.runtime.usage.lastContextUsage!.source).toBe('assistant')
   })
 
   it('does not latch the wire when the handle cannot probe (fallback stays live)', async () => {
@@ -3188,11 +3178,11 @@ describe('pump: aggregate-wire mid-turn context gate', () => {
     ])
     // A provider without getContextUsage can never be probed — the unverifiable
     // fallback derivation stays available, so the gate must not disable it.
-    delete (session.handle as { getContextUsage?: unknown }).getContextUsage
+    delete (session.services.handle as { getContextUsage?: unknown }).getContextUsage
     await pump(session, makePumpDeps())
 
-    expect(session.aggregateUsageWire).toBeFalsy()
-    expect(session.lastContextUsage!.totalTokens).toBe(60000)
+    expect(session.runtime.usage.aggregateUsageWire).toBeFalsy()
+    expect(session.runtime.usage.lastContextUsage!.totalTokens).toBe(60000)
   })
 
   it('does NOT latch on the spawn warm-up placeholder (normal wire keeps mid-turn refresh)', async () => {
@@ -3214,16 +3204,16 @@ describe('pump: aggregate-wire mid-turn context gate', () => {
         },
       } as unknown as SDKMessage,
     ])
-    session.lastContextUsage = {
+    session.runtime.usage.lastContextUsage = {
       totalTokens: 141000, maxTokens: 200000, rawMaxTokens: 200000,
       percentage: 70.5, model: 'claude-opus-4-7', source: 'probe',
     }
     await pump(session, makePumpDeps())
 
-    expect(session.aggregateUsageWire).toBeFalsy()
+    expect(session.runtime.usage.aggregateUsageWire).toBeFalsy()
     // The real assistant frame still refreshes the bar mid-turn.
-    expect(session.lastContextUsage!.totalTokens).toBe(142506)
-    expect(session.lastContextUsage!.source).toBe('assistant')
+    expect(session.runtime.usage.lastContextUsage!.totalTokens).toBe(142506)
+    expect(session.runtime.usage.lastContextUsage!.source).toBe('assistant')
   })
 
   it('does NOT latch on an error result (a failed turn does not establish the wire)', async () => {
@@ -3236,15 +3226,15 @@ describe('pump: aggregate-wire mid-turn context gate', () => {
       } as unknown as SDKMessage,
       partialAssistant,
     ])
-    session.lastContextUsage = {
+    session.runtime.usage.lastContextUsage = {
       totalTokens: 142000, maxTokens: 200000, rawMaxTokens: 200000,
       percentage: 71, model: 'claude-opus-4-7', source: 'probe',
     }
     await pump(session, makePumpDeps())
 
-    expect(session.aggregateUsageWire).toBeFalsy()
+    expect(session.runtime.usage.aggregateUsageWire).toBeFalsy()
     // Not latched → the assistant derivation still runs (normal path).
-    expect(session.lastContextUsage!.totalTokens).toBe(57781)
+    expect(session.runtime.usage.lastContextUsage!.totalTokens).toBe(57781)
   })
 })
 
@@ -3262,14 +3252,14 @@ describe('pump: task lifecycle frames', () => {
     await pump(session, makePumpDeps({ onTaskNotification, onTaskListChanged }))
 
     // Ephemeral frames never entered the ring; notification + result did.
-    const ringSubtypes = session.history.map((m) => (m as { subtype?: string }).subtype)
+    const ringSubtypes = session.runtime.transcript.history.map((m) => (m as { subtype?: string }).subtype)
     expect(ringSubtypes).toEqual(['task_notification', 'success'])
     // Only the notification + the result turn were broadcast on the message
     // channel (the three ephemeral frames never reached it).
     expect(broadcasts.map((m) => (m as { subtype?: string }).subtype)).toEqual(['task_notification', 'success'])
     // All four frames folded task state and each pushed a full snapshot.
     expect(taskSnapshots).toHaveLength(4)
-    expect(session.taskState.tasks.get('t1')).toMatchObject({
+    expect(session.runtime.tasks.tasks.get('t1')).toMatchObject({
       status: 'completed',
       isBackgrounded: true,
       lastToolName: 'Bash',
@@ -3322,11 +3312,11 @@ describe('pump: task lifecycle frames', () => {
     const persistedResults: Array<string | undefined> = []
     await pump(session, makePumpDeps({
       recordTasksSnapshot: () => {
-        persistedResults.push(session.taskState.tasks.get('b0qa0uex5')?.result)
+        persistedResults.push(session.runtime.tasks.tasks.get('b0qa0uex5')?.result)
       },
     }))
 
-    expect(session.taskState.tasks.get('b0qa0uex5')).toMatchObject({
+    expect(session.runtime.tasks.tasks.get('b0qa0uex5')).toMatchObject({
       status: 'failed',
       result: output,
     })
@@ -3349,7 +3339,7 @@ describe('pump: task lifecycle frames', () => {
     ])
     await pump(session, makePumpDeps())
 
-    expect(session.taskState.tasks.get('t-bare')?.result).toBe('bare block output')
+    expect(session.runtime.tasks.tasks.get('t-bare')?.result).toBe('bare block output')
   })
 
   it('captures foreground output when is_backgrounded is absent', async () => {
@@ -3366,7 +3356,7 @@ describe('pump: task lifecycle frames', () => {
     ])
     await pump(session, makePumpDeps())
 
-    expect(session.taskState.tasks.get('t-legacy')?.result).toBe('legacy foreground output')
+    expect(session.runtime.tasks.tasks.get('t-legacy')?.result).toBe('legacy foreground output')
   })
 
   it.each([
@@ -3389,11 +3379,11 @@ describe('pump: task lifecycle frames', () => {
     const persistedResults: Array<string | undefined> = []
     await pump(session, makePumpDeps({
       recordTasksSnapshot: () => {
-        persistedResults.push(session.taskState.tasks.get('t-detach')?.result)
+        persistedResults.push(session.runtime.tasks.tasks.get('t-detach')?.result)
       },
     }))
 
-    expect(session.taskState.tasks.get('t-detach')?.result).toBeUndefined()
+    expect(session.runtime.tasks.tasks.get('t-detach')?.result).toBeUndefined()
     expect(persistedResults).toEqual([undefined, undefined, undefined])
   })
 
@@ -3427,11 +3417,11 @@ describe('pump: task lifecycle frames', () => {
       const persistedResults: Array<string | undefined> = []
       await pump(session, makePumpDeps({
         recordTasksSnapshot: () => {
-          persistedResults.push(session.taskState.tasks.get('bygdsikzs')?.result)
+          persistedResults.push(session.runtime.tasks.tasks.get('bygdsikzs')?.result)
         },
       }))
 
-      expect(session.taskState.tasks.get('bygdsikzs')).toMatchObject({
+      expect(session.runtime.tasks.tasks.get('bygdsikzs')).toMatchObject({
         status: 'failed',
         isBackgrounded: true,
         result: output,
@@ -3450,7 +3440,7 @@ describe('pump: task lifecycle frames', () => {
     await pump(session, makePumpDeps({ onTaskNotification }))
     expect(onTaskNotification).not.toHaveBeenCalled()
     // The frame itself still folded + broadcast as usual.
-    expect(session.taskState.tasks.get('t1')?.status).toBe('completed')
+    expect(session.runtime.tasks.tasks.get('t1')?.status).toBe('completed')
   })
 })
 
@@ -3458,12 +3448,12 @@ describe('pump: task lifecycle frames', () => {
 // pump: recordTasksSnapshot persist hook
 //
 // The manager's durable task sidecar is written ONLY through this dep —
-// every pump-loop site that mutates session.taskState.tasks must fire it, or that
+// every pump-loop site that mutates session.runtime.tasks.tasks must fire it, or that
 // mutation is silently lost across a restart.
 // ---------------------------------------------------------------------------
 
 describe('pump: recordTasksSnapshot persist hook', () => {
-  it('fires after every pump-loop site that mutates session.taskState.tasks', async () => {
+  it('fires after every pump-loop site that mutates session.runtime.tasks.tasks', async () => {
     const notifXml: SDKMessage = {
       type: 'user', parent_tool_use_id: null,
       message: {
@@ -3490,8 +3480,8 @@ describe('pump: recordTasksSnapshot persist hook', () => {
     expect(recordTasksSnapshot).toHaveBeenCalledTimes(5)
     expect(recordTasksSnapshot).toHaveBeenCalledWith('s-pump')
     // The XML fold landed (tool-use-id fallback key) before its persist fired.
-    expect(session.taskState.tasks.get('tu9')?.result).toBe('R')
-    expect(session.taskState.tasks.size).toBe(2)
+    expect(session.runtime.tasks.tasks.get('tu9')?.result).toBe('R')
+    expect(session.runtime.tasks.tasks.size).toBe(2)
   })
 
   // The clean-exit settle (settleTasksOnProcessExit on a stream end that
@@ -3561,7 +3551,7 @@ describe('pump: onTurnSettling settlesTurn classification', () => {
     const persistSnapshots: number[] = []
     let raised = false
     await pump(session, makePumpDeps({
-      persist: (s) => { persistSnapshots.push(s.pendingTurns) },
+      persist: (s) => { persistSnapshots.push(s.runtime.turn.pendingTurns) },
       onTurnSettling: async (s, settles) => {
         if (!settles) return
         // Simulate materializeQueued: an async durable commit + provider
@@ -3569,7 +3559,7 @@ describe('pump: onTurnSettling settlesTurn classification', () => {
         // the pump does not await this, moreQueued reads queueDepth=0 and the
         // working state flashes idle between back-to-back turns.
         await Promise.resolve()
-        ;(s.handle as { queueDepth: number }).queueDepth = 1
+        ;(s.services.handle as { queueDepth: number }).queueDepth = 1
         raised = true
       },
     }))
@@ -3584,13 +3574,13 @@ describe('pump: onTurnSettling settlesTurn classification', () => {
   // timer must re-anchor here — not inherit the stale /compact-send anchor.
   const anchorSnapshots = async (result: SDKMessage) => {
     const { session } = makePumpSession([result])
-    session.workingSince = 1000 // stale anchor from the control turn's send
+    session.runtime.turn.workingSince = 1000 // stale anchor from the control turn's send
     const anchors: Array<number | undefined> = []
     await pump(session, makePumpDeps({
-      persist: (s) => { anchors.push(s.workingSince) },
+      persist: (s) => { anchors.push(s.runtime.turn.workingSince) },
       onTurnSettling: async (s) => {
         await Promise.resolve()
-        ;(s.handle as { queueDepth: number }).queueDepth = 1 // input queued behind
+        ;(s.services.handle as { queueDepth: number }).queueDepth = 1 // input queued behind
       },
     }))
     return anchors
@@ -3765,7 +3755,7 @@ function addContextSubscriber(
   session: Session,
   pushes: LiteContextUsage[],
 ): void {
-  ;(session.channels.contextUsageSubscribers as Set<{ push: (u: LiteContextUsage) => void }>).add({
+  ;(session.runtime.channels.contextUsageSubscribers as Set<{ push: (u: LiteContextUsage) => void }>).add({
     push: (u: LiteContextUsage) => pushes.push(u),
   })
 }
@@ -3789,9 +3779,9 @@ describe('pump: context-usage degraded-snapshot guard', () => {
     addContextSubscriber(session, contextPushes)
     await pump(session, makePumpDeps())
 
-    expect(session.lastContextUsage).not.toBeUndefined()
-    expect(session.lastContextUsage!.totalTokens).toBe(804000)
-    expect(session.lastContextUsage!.degraded).toBeUndefined()
+    expect(session.runtime.usage.lastContextUsage).not.toBeUndefined()
+    expect(session.runtime.usage.lastContextUsage!.totalTokens).toBe(804000)
+    expect(session.runtime.usage.lastContextUsage!.degraded).toBeUndefined()
     // Subscribers saw only the healthy snapshot — the degraded 0.04% blip
     // never reached the ContextBar.
     expect(contextPushes).toHaveLength(1)
@@ -3811,9 +3801,9 @@ describe('pump: context-usage degraded-snapshot guard', () => {
     ])
     await pump(session, makePumpDeps())
 
-    expect(session.lastContextUsage!.totalTokens).toBe(400)
-    expect(session.lastContextUsage!.cacheCreationTokens).toBeUndefined()
-    expect(session.lastContextUsage!.degraded).toBe(true)
+    expect(session.runtime.usage.lastContextUsage!.totalTokens).toBe(400)
+    expect(session.runtime.usage.lastContextUsage!.cacheCreationTokens).toBeUndefined()
+    expect(session.runtime.usage.lastContextUsage!.degraded).toBe(true)
   })
 
   it('applies a degraded snapshot when no healthy last-good exists (always-corrupt proxy)', async () => {
@@ -3829,8 +3819,8 @@ describe('pump: context-usage degraded-snapshot guard', () => {
 
     // No prior healthy value to protect → the input-only estimate lands so
     // the bar shows *something* instead of freezing empty (the 1dd57aa fix).
-    expect(session.lastContextUsage!.totalTokens).toBe(400)
-    expect(session.lastContextUsage!.degraded).toBe(true)
+    expect(session.runtime.usage.lastContextUsage!.totalTokens).toBe(400)
+    expect(session.runtime.usage.lastContextUsage!.degraded).toBe(true)
     expect(contextPushes).toHaveLength(1)
     expect(contextPushes[0].degraded).toBe(true)
   })
@@ -3855,8 +3845,8 @@ describe('pump: context-usage degraded-snapshot guard', () => {
     expect(contextPushes).toHaveLength(2)
     expect(contextPushes[0].degraded).toBe(true)
     expect(contextPushes[1].degraded).toBeUndefined()
-    expect(session.lastContextUsage!.totalTokens).toBe(804000)
-    expect(session.lastContextUsage!.degraded).toBeUndefined()
+    expect(session.runtime.usage.lastContextUsage!.totalTokens).toBe(804000)
+    expect(session.runtime.usage.lastContextUsage!.degraded).toBeUndefined()
   })
 })
 
@@ -4395,13 +4385,13 @@ describe('pump: reconcileContextUsage dep', () => {
         modelUsage: { 'claude-opus-4-7': { contextWindow: 1000000 } },
       }),
     ])
-    delete (session.handle as { getContextUsage?: unknown }).getContextUsage
+    delete (session.services.handle as { getContextUsage?: unknown }).getContextUsage
     const reconcileContextUsage = vi.fn()
     await pump(session, makePumpDeps({ reconcileContextUsage }))
 
     // The old fallback ran (bar live, possibly inflated) and no probe was
     // spent — there is nothing to probe with.
-    expect(session.lastContextUsage!.totalTokens).toBe(995023)
+    expect(session.runtime.usage.lastContextUsage!.totalTokens).toBe(995023)
     expect(reconcileContextUsage).not.toHaveBeenCalled()
   })
 
@@ -4414,7 +4404,7 @@ describe('pump: reconcileContextUsage dep', () => {
     ])
     await pump(session, makePumpDeps())
 
-    expect(session.firstTurnAtMs).toBeDefined()
+    expect(session.runtime.misc.firstTurnAtMs).toBeDefined()
   })
 
   it('does not fire the reconcile dep for an empty warm-up result', async () => {
@@ -4656,13 +4646,13 @@ describe('applySdkAutoCompactFacts', () => {
 
   it('folds the CLI threshold into the cached snapshot and rebroadcasts', () => {
     const { session } = makePumpSession([])
-    session.lastContextUsage = snapshot()
+    session.runtime.usage.lastContextUsage = snapshot()
     const pushes: LiteContextUsage[] = []
     addContextSubscriber(session, pushes)
 
     applySdkAutoCompactFacts(session, { model: 'claude-opus-4-7', threshold: 164500, enabled: true })
 
-    expect(session.lastContextUsage!.autoCompactThreshold).toBe(164500)
+    expect(session.runtime.usage.lastContextUsage!.autoCompactThreshold).toBe(164500)
     expect(pushes).toHaveLength(1)
     expect(pushes[0].autoCompactThreshold).toBe(164500)
     // Nothing else in the snapshot is disturbed.
@@ -4672,15 +4662,15 @@ describe('applySdkAutoCompactFacts', () => {
 
   it('lets a same-model zero threshold replace the previous positive facts and snapshot', () => {
     const { session } = makePumpSession([])
-    session.lastSdkAutoCompact = { model: 'claude-opus-4-7', threshold: 164500, enabled: true }
-    session.lastContextUsage = { ...snapshot(), autoCompactThreshold: 164500 }
+    session.runtime.usage.lastSdkAutoCompact = { model: 'claude-opus-4-7', threshold: 164500, enabled: true }
+    session.runtime.usage.lastContextUsage = { ...snapshot(), autoCompactThreshold: 164500 }
     const pushes: LiteContextUsage[] = []
     addContextSubscriber(session, pushes)
 
     applySdkAutoCompactFacts(session, { model: 'claude-opus-4-7', threshold: 0 })
 
-    expect(session.lastSdkAutoCompact).toEqual({ model: 'claude-opus-4-7', threshold: 0, enabled: true })
-    expect(session.lastContextUsage!.autoCompactThreshold).toBe(0)
+    expect(session.runtime.usage.lastSdkAutoCompact).toEqual({ model: 'claude-opus-4-7', threshold: 0, enabled: true })
+    expect(session.runtime.usage.lastContextUsage!.autoCompactThreshold).toBe(0)
     expect(pushes).toHaveLength(1)
     expect(pushes[0].autoCompactThreshold).toBe(0)
   })
@@ -4692,13 +4682,13 @@ describe('applySdkAutoCompactFacts', () => {
 
     applySdkAutoCompactFacts(session, { model: 'claude-opus-4-7', threshold: 164500 })
 
-    expect(session.lastSdkAutoCompact).toEqual({ model: 'claude-opus-4-7', threshold: 164500 })
+    expect(session.runtime.usage.lastSdkAutoCompact).toEqual({ model: 'claude-opus-4-7', threshold: 164500 })
     expect(pushes).toHaveLength(0)
   })
 
   it('does not broadcast when the CLI agrees with what we already show', () => {
     const { session } = makePumpSession([])
-    session.lastContextUsage = snapshot()
+    session.runtime.usage.lastContextUsage = snapshot()
     const pushes: LiteContextUsage[] = []
     addContextSubscriber(session, pushes)
 
@@ -4711,13 +4701,13 @@ describe('applySdkAutoCompactFacts', () => {
     // enabled flips without moving the threshold — the bar must still switch
     // to the "off" state and every live tab needs the push.
     const { session } = makePumpSession([])
-    session.lastContextUsage = snapshot()
+    session.runtime.usage.lastContextUsage = snapshot()
     const pushes: LiteContextUsage[] = []
     addContextSubscriber(session, pushes)
 
     applySdkAutoCompactFacts(session, { model: 'claude-opus-4-7', threshold: 167000, enabled: false })
 
-    expect(session.lastContextUsage!.autoCompactEnabled).toBe(false)
+    expect(session.runtime.usage.lastContextUsage!.autoCompactEnabled).toBe(false)
     expect(pushes).toHaveLength(1)
     expect(pushes[0].autoCompactEnabled).toBe(false)
     expect(pushes[0].autoCompactThreshold).toBe(167000)
@@ -4729,16 +4719,16 @@ describe('applySdkAutoCompactFacts', () => {
     // would overwrite a real number with the local replica. The facts CACHE
     // must also keep the threshold, or the next result resolves the formula.
     const { session } = makePumpSession([])
-    session.lastSdkAutoCompact = { model: 'claude-opus-4-7', threshold: 164500, enabled: true }
-    session.lastContextUsage = { ...snapshot(), autoCompactThreshold: 164500 }
+    session.runtime.usage.lastSdkAutoCompact = { model: 'claude-opus-4-7', threshold: 164500, enabled: true }
+    session.runtime.usage.lastContextUsage = { ...snapshot(), autoCompactThreshold: 164500 }
     const pushes: LiteContextUsage[] = []
     addContextSubscriber(session, pushes)
 
     applySdkAutoCompactFacts(session, { model: 'claude-opus-4-7', enabled: false })
 
-    expect(session.lastContextUsage!.autoCompactThreshold).toBe(164500)
-    expect(session.lastContextUsage!.autoCompactEnabled).toBe(false)
-    expect(session.lastSdkAutoCompact).toEqual({
+    expect(session.runtime.usage.lastContextUsage!.autoCompactThreshold).toBe(164500)
+    expect(session.runtime.usage.lastContextUsage!.autoCompactEnabled).toBe(false)
+    expect(session.runtime.usage.lastSdkAutoCompact).toEqual({
       model: 'claude-opus-4-7',
       threshold: 164500,
       enabled: false,
@@ -4750,13 +4740,13 @@ describe('applySdkAutoCompactFacts', () => {
 
   it('caches but does not apply facts for a different model', () => {
     const { session } = makePumpSession([])
-    session.lastContextUsage = snapshot()
+    session.runtime.usage.lastContextUsage = snapshot()
     const pushes: LiteContextUsage[] = []
     addContextSubscriber(session, pushes)
 
     applySdkAutoCompactFacts(session, { model: 'claude-haiku-4-7', threshold: 90000 })
 
-    expect(session.lastContextUsage!.autoCompactThreshold).toBe(167000)
+    expect(session.runtime.usage.lastContextUsage!.autoCompactThreshold).toBe(167000)
     expect(pushes).toHaveLength(0)
   })
 })
@@ -4786,7 +4776,7 @@ describe('pump: thinking_tokens + tool_progress + refusal frames', () => {
       'success',
     ])
     // Live-only: the ring holds just the result.
-    expect(session.history.map((m) => (m as { subtype?: string }).subtype)).toEqual(['success'])
+    expect(session.runtime.transcript.history.map((m) => (m as { subtype?: string }).subtype)).toEqual(['success'])
   })
 
   it('drops tool_progress entirely: no broadcast, no ring slot', async () => {
@@ -4796,7 +4786,7 @@ describe('pump: thinking_tokens + tool_progress + refusal frames', () => {
     ])
     await pump(session, makePumpDeps())
     expect(broadcasts.map((m) => (m as { subtype?: string }).subtype)).toEqual(['success'])
-    expect(session.history).toHaveLength(1)
+    expect(session.runtime.transcript.history).toHaveLength(1)
   })
 
   it('rings + broadcasts tool_use_summary (compact recap line)', async () => {
@@ -4805,7 +4795,7 @@ describe('pump: thinking_tokens + tool_progress + refusal frames', () => {
     ])
     await pump(session, makePumpDeps())
     expect(broadcasts.map((m) => (m as { type?: string }).type)).toEqual(['tool_use_summary'])
-    expect(session.history).toHaveLength(1)
+    expect(session.runtime.transcript.history).toHaveLength(1)
   })
 
   it('rings + broadcasts permission_denied / informational / model_refusal_fallback with top-level payloads intact', async () => {
@@ -4830,14 +4820,14 @@ describe('pump: thinking_tokens + tool_progress + refusal frames', () => {
       'model_refusal_fallback',
     ])
     // ...and all three are durable ring content (replay + disk parity).
-    expect(session.history.map((m) => (m as { subtype?: string }).subtype)).toEqual([
+    expect(session.runtime.transcript.history.map((m) => (m as { subtype?: string }).subtype)).toEqual([
       'permission_denied',
       'informational',
       'model_refusal_fallback',
     ])
     // The frames pass through UNMUTATED — the top-level payloads the client
     // renders/evicts on ride along verbatim.
-    expect(session.history[2]).toMatchObject({
+    expect(session.runtime.transcript.history[2]).toMatchObject({
       retracted_message_uuids: ['u1', 'u2'],
       original_model: 'claude-opus-5',
       fallback_model: 'claude-sonnet-5',
@@ -4877,7 +4867,7 @@ describe('pump: cli notification frames', () => {
       timeoutMs: 5000,
     })
     // Ephemeral: only the result entered the ring / message broadcast.
-    const ringSubtypes = session.history.map((m) => (m as { subtype?: string }).subtype)
+    const ringSubtypes = session.runtime.transcript.history.map((m) => (m as { subtype?: string }).subtype)
     expect(ringSubtypes).toEqual(['success'])
     expect(broadcasts.map((m) => (m as { subtype?: string }).subtype)).toEqual(['success'])
   })
@@ -4889,7 +4879,7 @@ describe('pump: cli notification frames', () => {
     const onCliNotification = vi.fn()
     await pump(session, makePumpDeps({ onCliNotification }))
     expect(onCliNotification).not.toHaveBeenCalled()
-    expect(session.history).toHaveLength(0)
+    expect(session.runtime.transcript.history).toHaveLength(0)
   })
 
   it('drops a notification frame with an unknown priority', async () => {
@@ -4899,7 +4889,7 @@ describe('pump: cli notification frames', () => {
     const onCliNotification = vi.fn()
     await pump(session, makePumpDeps({ onCliNotification }))
     expect(onCliNotification).not.toHaveBeenCalled()
-    expect(session.history).toHaveLength(0)
+    expect(session.runtime.transcript.history).toHaveLength(0)
   })
 })
 
@@ -4992,7 +4982,7 @@ describe('pump: onTaskListChanged', () => {
     const { session, broadcasts } = makePumpSession([summary])
     await pump(session, makePumpDeps())
 
-    expect(session.history).toContain(summary)
+    expect(session.runtime.transcript.history).toContain(summary)
     expect(broadcasts).toContain(summary)
   })
 
@@ -5003,10 +4993,10 @@ describe('pump: onTaskListChanged', () => {
       isCompactSummary: true,
     } as unknown as SDKMessage
     const { session, broadcasts } = makePumpSession([summary])
-    session.history.push(summary)
+    session.runtime.transcript.history.push(summary)
     await pump(session, makePumpDeps())
 
-    expect(session.history).toHaveLength(1)
+    expect(session.runtime.transcript.history).toHaveLength(1)
     expect(broadcasts).not.toContain(summary)
   })
 
@@ -5023,10 +5013,10 @@ describe('pump: onTaskListChanged', () => {
       isCompactSummary: true,
     } as unknown as SDKMessage
     const { session, broadcasts } = makePumpSession([echo])
-    session.history.push(seed)
+    session.runtime.transcript.history.push(seed)
     await pump(session, makePumpDeps())
 
-    expect(session.history).toHaveLength(1)
+    expect(session.runtime.transcript.history).toHaveLength(1)
     expect(broadcasts).not.toContain(echo)
   })
 
@@ -5038,10 +5028,10 @@ describe('pump: onTaskListChanged', () => {
     } as unknown as SDKMessage
     const nativeSummary = { ...appSeed, uuid: 'native-summary-2', isSynthetic: undefined } as unknown as SDKMessage
     const { session, broadcasts } = makePumpSession([nativeSummary])
-    session.history.push(appSeed)
+    session.runtime.transcript.history.push(appSeed)
     await pump(session, makePumpDeps())
 
-    expect(session.history).toHaveLength(2)
+    expect(session.runtime.transcript.history).toHaveLength(2)
     expect(broadcasts).toContain(nativeSummary)
   })
 

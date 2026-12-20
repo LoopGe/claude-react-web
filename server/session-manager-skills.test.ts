@@ -7,6 +7,7 @@ import { resolveEffectiveSkillPolicy, type EffectiveSkillPolicy, type SessionSki
 import { SessionSkillManager, type SkillManagerDeps } from './session-manager-skills.js'
 import type { Session } from './session-types.js'
 import type { SessionMeta } from './session-meta.js'
+import { makeSessionRuntime } from './__test-utils__/session.js'
 
 /** Build a manager whose provider answers `result` for one reload, with the
  *  owner callbacks (the only behavior under test) recorded. */
@@ -14,7 +15,7 @@ function managerFor(result: unknown) {
   const reloadSkills = vi.fn(async () => result)
   const broadcastCommandsChanged = vi.fn()
   const deps = {
-    requireLive: () => ({ meta: { id: 's1', provider: 'test', createdAt: 0, lastActivityAt: 0, messageCount: 0, terminated: false } }) as unknown as Session,
+    requireLive: () => ({ meta: { id: 's1', provider: 'test', createdAt: 0, lastActivityAt: 0, messageCount: 0, terminated: false }, runtime: makeSessionRuntime(), services: { handle: {} } }) as unknown as Session,
     requireHandleMethod: () => reloadSkills,
     timeSdkControl: async (_id: string, _label: string, fn: () => Promise<unknown>) => fn(),
     broadcastCommandsChanged,
@@ -61,7 +62,8 @@ describe('SessionSkillManager.setSkillOverride', () => {
   it('broadcasts the command catalog after an override change, including an EMPTY one', async () => {
     const session = {
       meta: { id: 's1', provider: 'test', createdAt: 0, lastActivityAt: 0, cwd: join(root, 'project'), messageCount: 0, terminated: false },
-      skillOverride: undefined,
+      runtime: makeSessionRuntime(),
+      services: { handle: {} },
     } as unknown as Session
     const applyFlagSettings = vi.fn(async () => {})
     const supportedCommands = vi.fn(async (): Promise<unknown[]> => [])
@@ -162,7 +164,7 @@ describe('SessionSkillManager.setSkillOverride', () => {
   }
 
   function pluginSession(extra?: Partial<SessionMeta>): Session {
-    return { meta: { id: 's1', cwd: join(root, 'project'), ...extra }, skillOverride: undefined } as unknown as Session
+    return { meta: { id: 's1', cwd: join(root, 'project'), ...extra }, runtime: makeSessionRuntime(), services: { handle: {} } } as unknown as Session
   }
 
   it('disabled forces plugin skills off alongside user/project skills', async () => {

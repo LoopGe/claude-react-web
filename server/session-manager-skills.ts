@@ -17,7 +17,7 @@
 //
 // SessionManager retains:
 //   - The spawn-time skill policy projection (applySkillPolicyToOptions,
-//     Session.skillOverride field) — this module only handles MID-session
+//     Session.runtime.ramOverrides.skillOverride field) — this module only handles MID-session
 //     changes via applyFlagSettings, not the initial Options.skills.
 
 import { policyToDynamicSkillOverrides, type SessionSkillOverride, type EffectiveSkillPolicy } from '../shared/skills.js'
@@ -97,9 +97,9 @@ export class SessionSkillManager {
     const reloaded: string[] = []
     const failed: { id: string; error: string }[] = []
     for (const s of this.deps.sessions.values()) {
-      if (!s.running || s.meta.terminated) continue
+      if (!s.runtime.turn.running || s.meta.terminated) continue
       if (target && (s.meta.cwd ?? '').toLowerCase() !== target) continue
-      if (!s.handle.reloadSkills) continue
+      if (!s.services.handle.reloadSkills) continue
       try {
         await this.reloadSkills(s.meta.id)
         reloaded.push(s.meta.id)
@@ -121,12 +121,12 @@ export class SessionSkillManager {
    *      session scope.
    *    - {kind:'disabled'}            : every skill forced 'off'.
    *
-   *  RAM-only by design — see Session.skillOverride for the full reasoning. */
+   *  RAM-only by design — see Session.runtime.ramOverrides.skillOverride for the full reasoning. */
   async setSkillOverride(id: string, override: SessionSkillOverride | undefined): Promise<SessionInfo> {
     const s = this.deps.requireLive(id)
     const next: SessionSkillOverride | undefined =
       !override || override.kind === 'inherit' ? undefined : override
-    s.skillOverride = next
+    s.runtime.ramOverrides.skillOverride = next
     await this.applyDynamicSkillOverrides(s)
     touchSessionMeta(s.meta)
     this.deps.persist(s)
@@ -136,7 +136,7 @@ export class SessionSkillManager {
   /** Read the session's current RAM tool-surface profile. Undefined = inherit
    *  the SDK's / global defaults (create-body passthrough already applied). */
   getToolProfile(id: string): SessionToolProfile | undefined {
-    return this.deps.requireLive(id).toolProfile
+    return this.deps.requireLive(id).runtime.ramOverrides.toolProfile
   }
 
   /** Pin (or clear, with undefined) the session's tool-surface profile. Tool
@@ -146,7 +146,7 @@ export class SessionSkillManager {
    *  unloaded and a session is resumed from disk. */
   async setToolProfile(id: string, profile: SessionToolProfile | undefined): Promise<SessionInfo> {
     const s = this.deps.requireLive(id)
-    s.toolProfile = profile
+    s.runtime.ramOverrides.toolProfile = profile
     touchSessionMeta(s.meta)
     log.info(`[session ${id}] tool profile set:`, profile)
     return this.deps.info(s)
@@ -165,7 +165,7 @@ export class SessionSkillManager {
    *  (user / project / policy) take effect again. Sending undefined would
    *  leave a previous flag-layer pin in place. */
   async applyDynamicSkillOverrides(s: Session): Promise<void> {
-    const policy = this.deps.effectiveSkillPolicyFor(s.skillOverride)
+    const policy = this.deps.effectiveSkillPolicyFor(s.runtime.ramOverrides.skillOverride)
     let availableSkills: string[]
     try {
       const list = await listSkills(s.meta.cwd)
@@ -214,9 +214,9 @@ export class SessionSkillManager {
     const applied: string[] = []
     const failed: { id: string; error: string }[] = []
     for (const s of this.deps.sessions.values()) {
-      if (!s.running || s.meta.terminated) continue
-      if (s.skillOverride && s.skillOverride.kind !== 'inherit') continue
-      if (typeof s.handle.applyFlagSettings !== 'function') continue
+      if (!s.runtime.turn.running || s.meta.terminated) continue
+      if (s.runtime.ramOverrides.skillOverride && s.runtime.ramOverrides.skillOverride.kind !== 'inherit') continue
+      if (typeof s.services.handle.applyFlagSettings !== 'function') continue
       try {
         await this.applyDynamicSkillOverrides(s)
         applied.push(s.meta.id)

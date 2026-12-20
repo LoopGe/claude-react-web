@@ -291,8 +291,8 @@ async function sendAndWait(
 
 /** The manager's ring entry (the UI-facing copy) for one typed prompt. */
 function ringUserFrame(fx: Fixture, id: string, content: string): Frame | undefined {
-  const s = (fx.sm as unknown as { sessions: Map<string, { history: Frame[] }> }).sessions.get(id)!
-  return s.history.find((f) => f.type === 'user' && f.message?.content === content)
+  const s = (fx.sm as unknown as { sessions: Map<string, { runtime: { transcript: { history: Frame[] } } }> }).sessions.get(id)!
+  return s.runtime.transcript.history.find((f) => f.type === 'user' && f.message?.content === content)
 }
 
 describe('native skills end to end through SessionManager', () => {
@@ -453,10 +453,10 @@ describe('native skills end to end through SessionManager', () => {
     // what the next turn sends: it carries the ORIGINAL slash prompt and the
     // captured canonical instruction as separate user messages.
     const live = (second.sm as unknown as {
-      sessions: Map<string, { handle: { history: unknown[] } }>
+      sessions: Map<string, { services: { handle: { history: unknown[] } } }>
     }).sessions.get(id)
     expect(live).toBeDefined()
-    const modelHistory = (nativeCoreOf(live!.handle as unknown as ProviderSessionHandle) as unknown as { history: unknown[] }).history as Array<{ role: string; content: unknown }>
+    const modelHistory = (nativeCoreOf(live!.services.handle as unknown as ProviderSessionHandle) as unknown as { history: unknown[] }).history as Array<{ role: string; content: unknown }>
     expect(modelHistory).toHaveLength(5)
     // Neutral messages carry minted id/source; compare the conversation shape.
     const shape = (ms: unknown[]) => (ms as Array<Record<string, unknown>>).map(({ id: _id, source: _source, ...rest }) => rest)

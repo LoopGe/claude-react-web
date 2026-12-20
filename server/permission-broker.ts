@@ -600,13 +600,13 @@ export class PermissionBroker {
       // refused — a cwd-internal junction into a read-only store passes the
       // lexical root resolve and the tool's lexical cwd check, but the core's
       // realpath guard rejects it and this gate keeps the write prompting.
-      if (session.memoryRoots && session.meta.memory?.autoMemoryEnabled !== false && mode !== 'dontAsk') {
-        const validated = session.handle.getAutoMemoryRoots?.()
+      if (session.runtime.capabilities.memoryRoots && session.meta.memory?.autoMemoryEnabled !== false && mode !== 'dontAsk') {
+        const validated = session.services.handle.getAutoMemoryRoots?.()
         if (validated) {
           const roots: MemoryRoots = {
             own: validated.ownDir,
             external: validated.external.map((store) => store.dir),
-            sessionLogs: session.memoryRoots.sessionLogs,
+            sessionLogs: session.runtime.capabilities.memoryRoots.sessionLogs,
           }
           // session.cwd anchors relative path fields against the same base the
           // tool executes against (the acceptEdits convention), so the exemption
@@ -1133,17 +1133,17 @@ export class PermissionBroker {
   } {
     const subId = randomUUID()
     const sub = createAsyncSubscription<PermissionEvent>(() => {
-      session.channels.permissionSubscribers.delete(subId)
+      session.runtime.channels.permissionSubscribers.delete(subId)
     })
     const permSub: PermissionSubscriber = { id: subId, push: sub.push, end: sub.end }
-    session.channels.permissionSubscribers.set(subId, permSub)
+    session.runtime.channels.permissionSubscribers.set(subId, permSub)
 
     return {
       iterable: sub.iterable,
       snapshot: Array.from(this.pendingOf(session).values()).map(toSnapshot),
       unsubscribe: () => {
         sub.end()
-        session.channels.permissionSubscribers.delete(subId)
+        session.runtime.channels.permissionSubscribers.delete(subId)
       },
     }
   }
@@ -1154,7 +1154,7 @@ export class PermissionBroker {
    *  Accepts an optional pre-computed snapshot to avoid redundant toSnapshot calls. */
   broadcastPermissionRequest(session: Session, p: PendingPermission, precomputed?: PermissionRequestSnapshot): void {
     const snapshot = precomputed ?? toSnapshot(p)
-    for (const sub of session.channels.permissionSubscribers.values()) {
+    for (const sub of session.runtime.channels.permissionSubscribers.values()) {
       sub.push({ kind: 'request', payload: snapshot })
     }
   }
@@ -1165,7 +1165,7 @@ export class PermissionBroker {
     pid: string,
     decision: PermissionDecisionSummary,
   ): void {
-    for (const sub of session.channels.permissionSubscribers.values()) {
+    for (const sub of session.runtime.channels.permissionSubscribers.values()) {
       sub.push({ kind: 'resolved', pid, decision })
     }
   }

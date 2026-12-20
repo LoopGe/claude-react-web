@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { ElicitationBroker } from './elicitation-broker.js'
-import { createSessionChannels, type Session } from './session-types.js'
+import { type Session } from './session-types.js'
+import { makeSessionRuntime } from './__test-utils__/session.js'
 import { HttpError } from './errors.js'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────
@@ -23,26 +24,23 @@ function makeFakeSession(overrides: Partial<Session> = {}): Session {
       messageCount: 0,
       terminated: false,
     },
-    handle: {
-      provider: 'test',
-      messages,
-      enqueueUserMessage: vi.fn(),
-      sendControlMessage: vi.fn(),
-      clearQueuedInput: vi.fn(() => 0),
-      queueDepth: 0,
-      closed: false,
-      abortSignal: new AbortController().signal,
-      processExited: Promise.resolve(),
-      abort: vi.fn(),
-      destroy: vi.fn(),
-      reloadSkills: vi.fn(async () => ({})),
+    runtime: makeSessionRuntime(),
+    services: {
+      handle: {
+        provider: 'test',
+        messages,
+        enqueueUserMessage: vi.fn(),
+        sendControlMessage: vi.fn(),
+        clearQueuedInput: vi.fn(() => 0),
+        queueDepth: 0,
+        closed: false,
+        abortSignal: new AbortController().signal,
+        processExited: Promise.resolve(),
+        abort: vi.fn(),
+        destroy: vi.fn(),
+        reloadSkills: vi.fn(async () => ({})),
+      } as unknown as Session['services']['handle'],
     },
-    channels: createSessionChannels(),
-    history: [],
-    subagentHistory: [],
-    pumpTask: Promise.resolve(),
-    running: true,
-    pendingTurns: 0,
     ...overrides,
   } as unknown as Session
 }

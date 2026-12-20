@@ -475,12 +475,8 @@ export function createSessionDispatchState(): SessionDispatchState {
   }
 }
 
-export interface Session {
-  /** Persisted metadata for this session: the single mutable source for every
-   *  SessionMeta field. `messageCount` is checkpointed in writeStore from the
-   *  live rings; everything else is written through patchMeta/updateMeta. */
-  meta: SessionMetaLive
-
+/** Capability facts, overrides, and provider-reported diagnostics for one Session. */
+export interface SessionCapabilityState {
   /** Resolved native auto-memory containment roots for the permission broker
    *  (own = CRW-managed writable store, claude = CLI-managed read-only compat
    *  dir). NATIVE-only: claude sessions keep their CLI-managed memory and leave
@@ -490,7 +486,6 @@ export interface Session {
    *  Undefined when the roots cannot be resolved (no cwd, or an override that
    *  fails validation), which fails the exemption closed. */
   memoryRoots?: MemoryRoots
-
   /** SDK-reported runtime fast-mode state ('off' | 'cooldown' | 'on'),
    *  parsed from system/init and result messages. Read-only — reflects what
    *  the backend is actually doing (e.g. 'cooldown' after a rate limit).
@@ -506,34 +501,6 @@ export interface Session {
    *  undefined = no model set yet → UI shows the chip; false = hide it.
    *  Recomputed at spawn and on every model switch, like effortLevels. */
   fastModeSupported?: boolean
-  /** Runtime compaction state — true while compaction of the transcript is in
-   *  flight, so the WorkingBubble can show "Recap…" instead of a stale phase.
-   *  Set by the SDK's `system/status` (`status: 'compacting'`) and by the
-   *  manager during a native in-turn compaction (both with an update
-   *  broadcast); transient, not persisted. Cleared at turn end as a lifecycle
-   *  bound (compaction is a mid-turn phenomenon). */
-  compacting?: boolean
-  /** True while the manager's native in-place auto-compact
-   *  (maybeAutoCompact) is running for this session. Guards against a second
-   *  trigger racing the first (two results settling back-to-back). Runtime-only
-   *  — never persisted, reset to false in the trigger's finally. */
-  autoCompacting: boolean
-  /** A native `/compact` control turn requested in-place compaction through
-   *  the host callback (requestCompact), with the command's trailing focus
-   *  instructions (absent for a bare `/compact`). Set DURING the control turn,
-   *  before its terminal result; consumed by the post-settle trigger (the same
-   *  setImmediate point as the auto-compact trigger), which runs the manual
-   *  in-place flow under the identical idle gating. Runtime-only — never
-   *  persisted; a respawn starts fresh (undefined). */
-  manualCompactRequest?: { instructions?: string }
-  /** Abort handle + busy marker for the app-side /handoff summarize window.
-   *  Set by compact({handoff:true}) for the duration of the aux summarisation
-   *  ONLY: its presence maps phaseOf to 'working' and makes requireSendable
-   *  409, so input cannot race the seeded clear, and POST /handoff/cancel
-   *  aborts the summarisation through it (the clear/spawn tail is not
-   *  cancellable). Cleared before doClear runs and in finally on every exit
-   *  path. Runtime-only; never persisted. */
-  handoffAbort?: AbortController
   /** Plugin load failures reported by the CLI on `system/init` (SDK 0.3.295
    *  `plugin_errors`). Latest-wins per init frame — the key is omitted when
    *  the load was clean, so an init frame without it CLEARS the list. Not
@@ -558,24 +525,31 @@ export interface Session {
    *   - true     : supported.
    *  Not persisted — re-derived on every spawn / model switch. */
   thinkingSupported?: boolean
-  handle: ProviderSessionHandle
-  /** Every per-session outbound subscriber collection (messages, permissions,
-   *  elicitations, dialogs, plugins, usage, stats, suggestions, tasks, git,
-   *  tasklist, message-status, commands, hook-runs, recap, cleared). Owned as
-   *  one object so teardown is one call and Session does not carry sixteen
-   *  flat maps/sets. */
-  channels: SessionChannels
-  history: SDKMessage[]
-  /** Subagent frames only (parent_tool_use_id != null) — a separate FIFO
-   *  budget (config subagentHistoryCap) so subagent volume can never evict
-   *  main-thread frames from `history`. Every read surface (replay, getHistory,
-   *  fork seeds, compact input) goes through SessionManager.mergedHistory(),
-   *  which merges both rings in receivedAt order. Not persisted to disk —
-   *  the claude/CLI JSONL reader drops isSidechain lines, so after a server
-   *  restart a claude session's subagent transcript is gone (same as before
-   *  the split). The native provider's own session log keeps sidechain
-   *  frames (persisted with parent_tool_use_id). */
-  subagentHistory: SDKMessage[]
+  /** Runtime-only: per-first-party-server build/registration errors from the
+   *  last injection, surfaced via toolServerStatus. NOT persisted. */
+  firstPartyErrors?: Record<string, string>
+  /** Runtime-only injection token, mirrored into SessionInfo so clients can
+   *  invalidate first-party status caches after every injection attempt. */
+  firstPartyRevision?: string
+  /** The profile OBJECT this session's subprocess was actually spawned with —
+   *  the very object handed to `createSession`, which the provider keeps for the
+   *  life of the handle (`NativeSession.profile` is a readonly snapshot).
+   *
+   *  RAM-only, and NOT the same as `profileId` (the user's pin, undefined for a
+   *  session that follows the active profile): an unpinned session spawned while
+   *  profile A was active keeps running on A's endpoint and key even after the
+   *  user activates B — nothing re-resolves a running session's model or
+   *  credentials. Both readers mirror the PROCESS, not the pin:
+   *  `auxTargetFor` takes its endpoint + token from `spawnProfile.id`, and
+   *  capability projection resolves declarations against the object itself, so
+   *  the client chip cannot advertise a capability the running wire gate strips
+   *  (a config edit or a deferred pin replaces the config's profile OBJECTS).
+   *  Re-stamped on respawn. Required: a session always has a spawn profile. */
+  spawnProfile: ProviderProfile
+}
+
+/** Turn lifecycle and streaming bookkeeping for one Session. */
+export interface SessionTurnState {
   pumpTask: Promise<void>
   running: boolean
   /** Pending turns (user messages sent but no matching `result` yet). A
@@ -634,18 +608,46 @@ export interface Session {
    *  semantics. undefined when no turn has completed (the first-turn-crash
    *  floor). Runtime-only. */
   lastSafeResumeUuid?: string
-  /** Runtime-only: the last user-configured dynamic MCP servers map passed
-   *  to setMcpServers (pre-injection — never contains first-party servers).
-   *  Initialized at spawn from the pre-injection mcpServers map. Used by the
-   *  immediate first-party toggle to re-run injection without dropping the
-   *  user's servers. NOT persisted (re-established by the client on resume). */
-  dynamicMcpServers?: Record<string, unknown>
-  /** Runtime-only: per-first-party-server build/registration errors from the
-   *  last injection, surfaced via toolServerStatus. NOT persisted. */
-  firstPartyErrors?: Record<string, string>
-  /** Runtime-only injection token, mirrored into SessionInfo so clients can
-   *  invalidate first-party status caches after every injection attempt. */
-  firstPartyRevision?: string
+  /** Last authoritative CLI session state from `system/session_state_changed`
+   *  frames ('idle' | 'running' | 'requires_action'). The pump forwards the
+   *  raw frame to live subscribers only on CHANGE. Ephemeral, not persisted. */
+  lastSessionState?: 'idle' | 'running' | 'requires_action'
+}
+
+/** Compaction / handoff in-flight control state for one Session. */
+export interface SessionCompactionState {
+  /** Runtime compaction state — true while compaction of the transcript is in
+   *  flight, so the WorkingBubble can show "Recap…" instead of a stale phase.
+   *  Set by the SDK's `system/status` (`status: 'compacting'`) and by the
+   *  manager during a native in-turn compaction (both with an update
+   *  broadcast); transient, not persisted. Cleared at turn end as a lifecycle
+   *  bound (compaction is a mid-turn phenomenon). */
+  compacting?: boolean
+  /** True while the manager's native in-place auto-compact
+   *  (maybeAutoCompact) is running for this session. Guards against a second
+   *  trigger racing the first (two results settling back-to-back). Runtime-only
+   *  — never persisted, reset to false in the trigger's finally. */
+  autoCompacting: boolean
+  /** A native `/compact` control turn requested in-place compaction through
+   *  the host callback (requestCompact), with the command's trailing focus
+   *  instructions (absent for a bare `/compact`). Set DURING the control turn,
+   *  before its terminal result; consumed by the post-settle trigger (the same
+   *  setImmediate point as the auto-compact trigger), which runs the manual
+   *  in-place flow under the identical idle gating. Runtime-only — never
+   *  persisted; a respawn starts fresh (undefined). */
+  manualCompactRequest?: { instructions?: string }
+  /** Abort handle + busy marker for the app-side /handoff summarize window.
+   *  Set by compact({handoff:true}) for the duration of the aux summarisation
+   *  ONLY: its presence maps phaseOf to 'working' and makes requireSendable
+   *  409, so input cannot race the seeded clear, and POST /handoff/cancel
+   *  aborts the summarisation through it (the clear/spawn tail is not
+   *  cancellable). Cleared before doClear runs and in finally on every exit
+   *  path. Runtime-only; never persisted. */
+  handoffAbort?: AbortController
+}
+
+/** Context-usage and statistics caches/probes for one Session. */
+export interface SessionUsageState {
   /** Last pushed session-statistics snapshot, served to a fresh subscriber so
    *  a reconnect paints immediately instead of waiting for the next settle. */
   lastSessionStats?: SessionStats
@@ -702,6 +704,21 @@ export interface Session {
    *  result latches the wire, so the bar can dip once until that turn's probe
    *  lands; every later turn is stable. */
   aggregateUsageWire?: boolean
+}
+
+/** In-memory transcript rings, prompt suggestions, recap, and hook activity. */
+export interface SessionTranscriptState {
+  history: SDKMessage[]
+  /** Subagent frames only (parent_tool_use_id != null) — a separate FIFO
+   *  budget (config subagentHistoryCap) so subagent volume can never evict
+   *  main-thread frames from `history`. Every read surface (replay, getHistory,
+   *  fork seeds, compact input) goes through SessionManager.mergedHistory(),
+   *  which merges both rings in receivedAt order. Not persisted to disk —
+   *  the claude/CLI JSONL reader drops isSidechain lines, so after a server
+   *  restart a claude session's subagent transcript is gone (same as before
+   *  the split). The native provider's own session log keeps sidechain
+   *  frames (persisted with parent_tool_use_id). */
+  subagentHistory: SDKMessage[]
   /** Last predicted next-user-prompt from the SDK. Cached so a freshly
    *  subscribed tab gets the current suggestion immediately. Cleared on
    *  /clear. Not persisted. `lastPromptSuggestions` holds the whole batch
@@ -709,61 +726,9 @@ export interface Session {
    *  path and older readers. */
   lastPromptSuggestion?: string | null
   lastPromptSuggestions?: string[] | null
-  /** Last authoritative CLI session state from `system/session_state_changed`
-   *  frames ('idle' | 'running' | 'requires_action'). The pump forwards the
-   *  raw frame to live subscribers only on CHANGE. Ephemeral, not persisted. */
-  lastSessionState?: 'idle' | 'running' | 'requires_action'
-  /** Cold-start instrumentation: wall-clock ms when the pump began waiting on
-   *  the CLI's first message (boot start), when the `system/init` handshake
-   *  completed, and when the first turn's `result` landed. Logged once each by
-   *  the pump to quantify cold-start latency (create/resume/fork first turn)
-   *  before deciding whether an SDK `startup()`/WarmQuery pre-warm pool is
-   *  worth building. Not persisted. */
-  bootStartedAt?: number
-  initAtMs?: number
-  firstTurnAtMs?: number
-  /** Background-task live state (map + revision + hydration). The map folds
-   *  task_started / task_updated / task_progress / task_notification frames,
-   *  keyed by taskId. The SDK exposes no task-list query API, so this map IS
-   *  the list. Seeded both by SDK frames (applyTaskEvent in session-pump) and
-   *  by the subagent watcher (watcher-tracked agents on CLI versions that emit
-   *  no task_* frames would otherwise never appear). Cleared on /clear. Live
-   *  updates stay in this map; TaskResultStore hydrates durable records on
-   *  spawn and serves dormant result pages without resuming the provider. */
-  taskState: SessionTaskState
-  /** Dispatch-side runtime state (prompt uuids, steered-in-flight, ledger,
-   *  deferred snapshot anchors, withdrawn uuids). */
-  dispatch: SessionDispatchState
   /** Recent hook lifecycle events, kept outside chat history so the UI can
    *  inspect hook activity without rendering it as conversation content. */
   hookRuns: HookRunRecord[]
-  /** Stored canUseTool callback for auto-resume. Reused when the Query
-   *  exits cleanly and needs to be re-spawned without recreating the
-   *  permission handling logic. */
-  canUseTool?: CanUseTool
-  /** Stored onElicitation callback (MCP elicitation / OAuth auth prompts).
-   *  Mirrors canUseTool: rebuilt by ElicitationBroker.buildOnElicitation at
-   *  spawn, persisted on the Session (runtime-only), and re-applied by
-   *  buildResumeOpts / respawnInPlace so idle-exit auto-resume and crash
-   *  recovery keep elicitation handling alive. Without it the SDK
-   *  auto-declines every elicitation on the resumed Query. */
-  onElicitation?: OnElicitation
-  /** Stored onUserDialog callback (blocking CLI dialogs, e.g. refusal
-   *  fallback). Mirrors onElicitation: rebuilt by DialogBroker.buildOnUserDialog
-   *  at spawn, persisted on the Session (runtime-only), and re-applied by
-   *  buildResumeOpts / respawnInPlace so idle-exit auto-resume and crash
-   *  recovery keep dialog handling alive. Without it the SDK never sees
-   *  supportedDialogKinds on the resumed Query and the flow degrades to its
-   *  no-dialog behavior. */
-  onUserDialog?: OnUserDialog
-  /** Abort handle for the current in-flight `!`/`!!` exec, if any. `!` is
-   *  serial (the client's sendingRef blocks concurrent commands), so at most
-   *  one exec runs per session at a time — no exec-id tracking needed.
-   *  execInSession sets this before awaiting execCommand and clears it in a
-   *  finally; the /exec/abort route fires it to SIGKILL the child. Not
-   *  persisted (runtime-only); unload() aborts any in-flight exec to avoid
-   *  leaking the child process. */
-  execAbort?: AbortController
   /** AI-generated session recap state. Lives on the live session (not
    *  in `history`) so it isn't subject to the 500-msg ring-buffer cap
    *  and so the WS frame can carry it as a type payload rather than
@@ -771,6 +736,15 @@ export interface Session {
    *  (any user-initiated change to the conversation). Not persisted —
    *  unloading the session drops it; resume regenerates on demand. */
   recap?: import('../shared/session-info.js').SessionRecap
+  /** The turn currently being recorded for the changed-files card: its
+   *  start tree, the promise the first tool waits on, and the before-copies
+   *  taken around file-tool calls. Replaced at each turn start and cleared
+   *  once its summary is recorded. Runtime-only. */
+  turnSnapshot?: SessionTurnSnapshot
+}
+
+/** Explicitly run-scoped RAM-only overrides (never persisted). */
+export interface SessionRamOverrideState {
   /** Per-session skill policy override. RAM-only by design:
    *   - Initial spawn applies the GLOBAL config via Options.skills.
    *   - When this becomes anything other than `{kind:'inherit'}`, we
@@ -787,26 +761,120 @@ export interface Session {
    *  resume-from-disk so the (possibly out-of-date) profile never pins a
    *  session forever. */
   toolProfile?: SessionToolProfile
-  /** The profile OBJECT this session's subprocess was actually spawned with —
-   *  the very object handed to `createSession`, which the provider keeps for the
-   *  life of the handle (`NativeSession.profile` is a readonly snapshot).
-   *
-   *  RAM-only, and NOT the same as `profileId` (the user's pin, undefined for a
-   *  session that follows the active profile): an unpinned session spawned while
-   *  profile A was active keeps running on A's endpoint and key even after the
-   *  user activates B — nothing re-resolves a running session's model or
-   *  credentials. Both readers mirror the PROCESS, not the pin:
-   *  `auxTargetFor` takes its endpoint + token from `spawnProfile.id`, and
-   *  capability projection resolves declarations against the object itself, so
-   *  the client chip cannot advertise a capability the running wire gate strips
-   *  (a config edit or a deferred pin replaces the config's profile OBJECTS).
-   *  Re-stamped on respawn. Required: a session always has a spawn profile. */
-  spawnProfile: ProviderProfile
-  /** The turn currently being recorded for the changed-files card: its
-   *  start tree, the promise the first tool waits on, and the before-copies
-   *  taken around file-tool calls. Replaced at each turn start and cleared
-   *  once its summary is recorded. Runtime-only. */
-  turnSnapshot?: SessionTurnSnapshot
+}
+
+/** Small remaining runtime flags and caches not owned by another domain. */
+export interface SessionMiscState {
+  /** Runtime-only: the last user-configured dynamic MCP servers map passed
+   *  to setMcpServers (pre-injection — never contains first-party servers).
+   *  Initialized at spawn from the pre-injection mcpServers map. Used by the
+   *  immediate first-party toggle to re-run injection without dropping the
+   *  user's servers. NOT persisted (re-established by the client on resume). */
+  dynamicMcpServers?: Record<string, unknown>
+  /** Cold-start instrumentation: wall-clock ms when the pump began waiting on
+   *  the CLI's first message (boot start), when the `system/init` handshake
+   *  completed, and when the first turn's `result` landed. Logged once each by
+   *  the pump to quantify cold-start latency (create/resume/fork first turn)
+   *  before deciding whether an SDK `startup()`/WarmQuery pre-warm pool is
+   *  worth building. Not persisted. */
+  bootStartedAt?: number
+  initAtMs?: number
+  firstTurnAtMs?: number
+  /** Abort handle for the current in-flight `!`/`!!` exec, if any. `!` is
+   *  serial (the client's sendingRef blocks concurrent commands), so at most
+   *  one exec runs per session at a time — no exec-id tracking needed.
+   *  execInSession sets this before awaiting execCommand and clears it in a
+   *  finally; the /exec/abort route fires it to SIGKILL the child. Not
+   *  persisted (runtime-only); unload() aborts any in-flight exec to avoid
+   *  leaking the child process. */
+  execAbort?: AbortController
+}
+
+/** Per-session runtime state grouped by domain. Created at spawn with
+ *  createSessionRuntime(capabilities); nothing here is persisted to sessions.json. */
+export interface SessionRuntime {
+  /** Every per-session outbound subscriber collection (messages, permissions,
+   *  elicitations, dialogs, plugins, usage, stats, suggestions, tasks, git,
+   *  tasklist, message-status, commands, hook-runs, recap, cleared). Owned as
+   *  one object so teardown is one call and Session does not carry sixteen
+   *  flat maps/sets. */
+  channels: SessionChannels
+  /** Background-task live state (map + revision + hydration). The map folds
+   *  task_started / task_updated / task_progress / task_notification frames,
+   *  keyed by taskId. The SDK exposes no task-list query API, so this map IS
+   *  the list. Seeded both by SDK frames (applyTaskEvent in session-pump) and
+   *  by the subagent watcher (watcher-tracked agents on CLI versions that emit
+   *  no task_* frames would otherwise never appear). Cleared on /clear. Live
+   *  updates stay in this map; TaskResultStore hydrates durable records on
+   *  spawn and serves dormant result pages without resuming the provider. */
+  tasks: SessionTaskState
+  /** Dispatch-side runtime state (prompt uuids, steered-in-flight, ledger,
+   *  deferred snapshot anchors, withdrawn uuids). */
+  dispatch: SessionDispatchState
+  capabilities: SessionCapabilityState
+  turn: SessionTurnState
+  compaction: SessionCompactionState
+  usage: SessionUsageState
+  transcript: SessionTranscriptState
+  ramOverrides: SessionRamOverrideState
+  misc: SessionMiscState
+}
+
+/** External handles and callbacks wired by the host; never state to project. */
+export interface SessionServices {
+  handle: ProviderSessionHandle
+  /** Stored canUseTool callback for auto-resume. Reused when the Query
+   *  exits cleanly and needs to be re-spawned without recreating the
+   *  permission handling logic. */
+  canUseTool?: CanUseTool
+  /** Stored onElicitation callback (MCP elicitation / OAuth auth prompts).
+   *  Mirrors canUseTool: rebuilt by ElicitationBroker.buildOnElicitation at
+   *  spawn, stored on Session.services (runtime-only), and re-applied by
+   *  buildResumeOpts / respawnInPlace so idle-exit auto-resume and crash
+   *  recovery keep elicitation handling alive. Without it the SDK
+   *  auto-declines every elicitation on the resumed Query. */
+  onElicitation?: OnElicitation
+  /** Stored onUserDialog callback (blocking CLI dialogs, e.g. refusal
+   *  fallback). Mirrors onElicitation: rebuilt by DialogBroker.buildOnUserDialog
+   *  at spawn, stored on Session.services (runtime-only), and re-applied by
+   *  buildResumeOpts / respawnInPlace so idle-exit auto-resume and crash
+   *  recovery keep dialog handling alive. Without it the SDK never sees
+   *  supportedDialogKinds on the resumed Query and the flow degrades to its
+   *  no-dialog behavior. */
+  onUserDialog?: OnUserDialog
+}
+
+export interface Session {
+  /** Persisted metadata for this session: the single mutable source for every
+   *  SessionMeta field. `messageCount` is checkpointed in writeStore from the
+   *  live rings; everything else is written through patchMeta/updateMeta. */
+  meta: SessionMetaLive
+  /** Domain-grouped runtime state (never persisted). */
+  runtime: SessionRuntime
+  /** Host-wired provider handle and interactive callbacks. */
+  services: SessionServices
+}
+
+/** Fresh empty SessionRuntime for spawn and test fixtures (fresh groups and
+ *  default scalar fields; callers assign the real spawn/read values). */
+export function createSessionRuntime(capabilities: SessionCapabilityState): SessionRuntime {
+  return {
+    channels: createSessionChannels(),
+    tasks: createSessionTaskState(),
+    dispatch: createSessionDispatchState(),
+    capabilities,
+    turn: { pumpTask: Promise.resolve(), running: false, pendingTurns: 0 },
+    compaction: { autoCompacting: false },
+    usage: {},
+    transcript: { history: [], subagentHistory: [], hookRuns: [] },
+    ramOverrides: {},
+    misc: {},
+  }
+}
+
+/** Wrap a provider handle into SessionServices (callbacks optional). */
+export function createSessionServices(handle: ProviderSessionHandle): SessionServices {
+  return { handle }
 }
 
 /** Compile-time guard for the Phase 2 boundary: every persisted SessionMeta
@@ -844,7 +912,7 @@ function endAndClear<T extends { end(): void }>(
  *  clear the collections so no dangling references prevent GC.
  *  Shared across cleanupPump and unload. */
 export function endAllSubscribers(s: Session): void {
-  for (const collection of Object.values(s.channels)) {
+  for (const collection of Object.values(s.runtime.channels)) {
     endAndClear(collection as { values(): Iterable<{ end(): void }>; clear(): void })
   }
 }

@@ -13,14 +13,18 @@ const IMAGE_HANDLE = imageHandleText(
 describe('getMessagesForClassifier', () => {
   it('excludes compact summaries from user intent context', () => {
     const session = {
-      history: [
-        { type: 'user', message: { role: 'user', content: 'real question' } },
-        {
-          type: 'user',
-          isCompactSummary: true,
-          message: { role: 'user', content: 'This session is being continued from a previous conversation.' },
+      runtime: {
+        transcript: {
+          history: [
+            { type: 'user', message: { role: 'user', content: 'real question' } },
+            {
+              type: 'user',
+              isCompactSummary: true,
+              message: { role: 'user', content: 'This session is being continued from a previous conversation.' },
+            },
+          ],
         },
-      ],
+      },
     } as unknown as Session
 
     expect(getMessagesForClassifier(session, 5)).toEqual([
@@ -42,7 +46,7 @@ describe('getMessagesForClassifier', () => {
       'what should I fix first?',
     ].join('\n')
     const session = {
-      history: [{ type: 'user', message: { role: 'user', content: sent } }],
+      runtime: { transcript: { history: [{ type: 'user', message: { role: 'user', content: sent } }] } },
     } as unknown as Session
 
     expect(getMessagesForClassifier(session, 5)).toEqual([
@@ -52,19 +56,23 @@ describe('getMessagesForClassifier', () => {
 
   it('strips attachment-handle plumbing from user text (string and block content)', () => {
     const session = {
-      history: [
-        { type: 'user', message: { role: 'user', content: `look ${FILE_HANDLE} ${IMAGE_HANDLE}` } },
-        {
-          type: 'user',
-          message: {
-            role: 'user',
-            content: [
-              { type: 'text', text: 'see' },
-              { type: 'text', text: IMAGE_HANDLE },
-            ],
-          },
+      runtime: {
+        transcript: {
+          history: [
+            { type: 'user', message: { role: 'user', content: `look ${FILE_HANDLE} ${IMAGE_HANDLE}` } },
+            {
+              type: 'user',
+              message: {
+                role: 'user',
+                content: [
+                  { type: 'text', text: 'see' },
+                  { type: 'text', text: IMAGE_HANDLE },
+                ],
+              },
+            },
+          ],
         },
-      ],
+      },
     } as unknown as Session
 
     expect(getMessagesForClassifier(session, 5)).toEqual([

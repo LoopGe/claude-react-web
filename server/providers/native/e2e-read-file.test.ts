@@ -174,15 +174,11 @@ function toolResult(frames: Frame[], toolUseId: string): Frame {
 
 function liveHandle(sm: SessionManager, id: string) {
   return (sm as unknown as {
-    sessions: Map<string, {
-      history: Frame[]
-      lastContextUsage?: unknown
-      handle: {
+    sessions: Map<string, { runtime: { usage: { lastContextUsage?: unknown }; transcript: { history: Frame[] } }; services: { handle: {
         compactInPlace(summary: string, opts: { uuid: string; timestamp: string }): Promise<void>
         readFile?: unknown
         seedReadState?: unknown
-      }
-    }>
+      } } }>
   }).sessions.get(id)!
 }
 
@@ -258,7 +254,7 @@ describe('native readFile and read-state through SessionManager', () => {
     const fx = await makeFixture()
     const id = await createSession(fx)
     await fx.sm.readFile(id, 'a.txt')
-    await liveHandle(fx.sm, id).handle.compactInPlace('IN-PLACE SUMMARY', {
+    await liveHandle(fx.sm, id).services.handle.compactInPlace('IN-PLACE SUMMARY', {
       uuid: 'compact-in-place', timestamp: new Date().toISOString(),
     })
     fx.scripts.push(editTurn('edit-after-in-place', 'before', 'after'), textTurn('edited'))
@@ -320,18 +316,18 @@ describe('native readFile and read-state through SessionManager', () => {
     // the construction-time init frame lands in the ring a microtask after
     // create resolves. Wait for it so the baseline counts are stable before the
     // host read (the read itself must add nothing).
-    await vi.waitFor(() => expect(live.history.some((f) => f.type === 'system' && (f as { subtype?: string }).subtype === 'init')).toBe(true))
+    await vi.waitFor(() => expect(live.runtime.transcript.history.some((f) => f.type === 'system' && (f as { subtype?: string }).subtype === 'init')).toBe(true))
     const frameCount = stream.frames.length
-    const historyCount = live.history.length
-    const usage = live.lastContextUsage
+    const historyCount = live.runtime.transcript.history.length
+    const usage = live.runtime.usage.lastContextUsage
     const logPath = nativeSessionLogPath(fx.stateDir, id)
     const before = await readFile(logPath, 'utf8')
 
     await fx.sm.readFile(id, 'a.txt')
 
     expect(stream.frames).toHaveLength(frameCount)
-    expect(live.history).toHaveLength(historyCount)
-    expect(live.lastContextUsage).toBe(usage)
+    expect(live.runtime.transcript.history).toHaveLength(historyCount)
+    expect(live.runtime.usage.lastContextUsage).toBe(usage)
     const after = await readFile(logPath, 'utf8')
     expect(after).toBe(before)
     expect(after).not.toContain('read-state')
@@ -342,7 +338,7 @@ describe('native readFile and read-state through SessionManager', () => {
   it('advertises readFile only with working read and seed methods', async () => {
     const fx = await makeFixture()
     const id = await createSession(fx)
-    const handle = liveHandle(fx.sm, id).handle
+    const handle = liveHandle(fx.sm, id).services.handle
 
     expect(fx.provider.capabilities.supportsReadFile).toBe(true)
     expect(handle.readFile).toBeTypeOf('function')

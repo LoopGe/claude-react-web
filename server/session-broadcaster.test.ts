@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { SessionEventBroadcaster } from './session-broadcaster.js'
-import { createSessionChannels, type Session } from './session-types.js'
+import type { Session } from './session-types.js'
+import { makeSessionRuntime } from './__test-utils__/session.js'
 import type { WsGitSnapshot } from './ws-protocol.js'
 import type { GitStatus } from '../shared/git-types.js'
 import type { SessionStats } from '../shared/session-stats.js'
@@ -64,7 +65,8 @@ function makeSession(id: string, cwd: string, repoRoot?: string): Session {
       messageCount: 0,
       terminated: false,
     },
-    channels: createSessionChannels(),
+    runtime: makeSessionRuntime(),
+    services: { handle: {} },
   } as unknown as Session
 }
 
@@ -459,13 +461,13 @@ describe('SessionEventBroadcaster session-stats channel', () => {
 
   it('seeds the cached snapshot and streams live pushes', async () => {
     const s = makeSession('a', '/repo')
-    s.lastSessionStats = cached
+    s.runtime.usage.lastSessionStats = cached
     const bc = new SessionEventBroadcaster(new Map([['a', s]]))
     const sub = bc.subscribeSessionStats('a')!
     expect(sub.snapshot).toEqual(cached)
     const next = sub.iterable[Symbol.asyncIterator]().next()
     const pushed: SessionStats = { ...cached, turns: 2 }
-    for (const p of s.channels.sessionStatsSubscribers) p.push(pushed)
+    for (const p of s.runtime.channels.sessionStatsSubscribers) p.push(pushed)
     await expect(next).resolves.toEqual({ done: false, value: pushed })
     sub.unsubscribe()
   })

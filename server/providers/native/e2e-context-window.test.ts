@@ -110,15 +110,12 @@ describe('native model-window compaction', () => {
       expect(summarizeForCompact).not.toHaveBeenCalled()
 
       const live = (sm as unknown as {
-        sessions: Map<string, {
-          history: Frame[]
-          handle: {
+        sessions: Map<string, { runtime: { transcript: { history: Frame[] } }; services: { handle: {
             compactInPlace: (summary: string, opts: { uuid: string; timestamp: string }) => Promise<void>
-          }
-        }>
+          } } }>
       }).sessions.get(info.id)!
-      const compactInPlace = live.handle.compactInPlace.bind(live.handle)
-      live.handle.compactInPlace = vi.fn(async (summary, opts) => {
+      const compactInPlace = live.services.handle.compactInPlace.bind(live.services.handle)
+      live.services.handle.compactInPlace = vi.fn(async (summary, opts) => {
         order.push('compact')
         await compactInPlace(summary, opts)
       })
@@ -131,8 +128,8 @@ describe('native model-window compaction', () => {
 
       expect(order).toEqual(['stream:1', 'summary', 'compact', 'stream:2'])
       expect(summarizeForCompact).toHaveBeenCalledTimes(1)
-      const retained = JSON.stringify(live.history)
-      expect(live.history.some((frame) => frame.subtype === 'compact_boundary')).toBe(true)
+      const retained = JSON.stringify(live.runtime.transcript.history)
+      expect(live.runtime.transcript.history.some((frame) => frame.subtype === 'compact_boundary')).toBe(true)
       expect(retained).toContain('MOCK SUMMARY')
       expect(retained).toContain('small prompt')
       expect(retained).toContain('small reply')
@@ -207,13 +204,10 @@ describe('native model-window compaction', () => {
     })()
     try {
       const live = (sm as unknown as {
-        sessions: Map<string, {
-          history: Frame[]
-          handle: { compactInPlace: (summary: string, opts: { uuid: string; timestamp: string }) => Promise<void> }
-        }>
+        sessions: Map<string, { runtime: { transcript: { history: Frame[] } }; services: { handle: { compactInPlace: (summary: string, opts: { uuid: string; timestamp: string }) => Promise<void> } } }>
       }).sessions.get(info.id)!
-      const compactInPlace = live.handle.compactInPlace.bind(live.handle)
-      live.handle.compactInPlace = vi.fn(async (summary, opts) => {
+      const compactInPlace = live.services.handle.compactInPlace.bind(live.services.handle)
+      live.services.handle.compactInPlace = vi.fn(async (summary, opts) => {
         order.push('compact')
         await compactInPlace(summary, opts)
       })
@@ -232,7 +226,7 @@ describe('native model-window compaction', () => {
       const result = frames.find((frame) => frame.type === 'result')
       expect(result?.result).toBe('mid-turn done')
       expect(result?.is_error).not.toBe(true)
-      const retained = JSON.stringify(live.history)
+      const retained = JSON.stringify(live.runtime.transcript.history)
       expect(retained).toContain('first prompt')
       expect(retained).toContain('MOCK SUMMARY')
       await vi.waitFor(() => {
@@ -297,13 +291,10 @@ describe('native model-window compaction', () => {
     })()
     try {
       const live = (sm as unknown as {
-        sessions: Map<string, {
-          history: Frame[]
-          handle: { compactInPlace: (summary: string, opts: { uuid: string; timestamp: string }) => Promise<void> }
-        }>
+        sessions: Map<string, { runtime: { transcript: { history: Frame[] } }; services: { handle: { compactInPlace: (summary: string, opts: { uuid: string; timestamp: string }) => Promise<void> } } }>
       }).sessions.get(info.id)!
-      const compactInPlace = live.handle.compactInPlace.bind(live.handle)
-      live.handle.compactInPlace = vi.fn(async (summary, opts) => {
+      const compactInPlace = live.services.handle.compactInPlace.bind(live.services.handle)
+      live.services.handle.compactInPlace = vi.fn(async (summary, opts) => {
         order.push('compact')
         await compactInPlace(summary, opts)
       })
@@ -372,13 +363,10 @@ describe('native model-window compaction', () => {
     })()
     try {
       const live = (sm as unknown as {
-        sessions: Map<string, {
-          history: Frame[]
-          handle: { compactInPlace: (summary: string, opts: { uuid: string; timestamp: string }) => Promise<void> }
-        }>
+        sessions: Map<string, { runtime: { transcript: { history: Frame[] } }; services: { handle: { compactInPlace: (summary: string, opts: { uuid: string; timestamp: string }) => Promise<void> } } }>
       }).sessions.get(info.id)!
-      const compactInPlace = live.handle.compactInPlace.bind(live.handle)
-      live.handle.compactInPlace = vi.fn(async (summary, opts) => {
+      const compactInPlace = live.services.handle.compactInPlace.bind(live.services.handle)
+      live.services.handle.compactInPlace = vi.fn(async (summary, opts) => {
         order.push('compact')
         await compactInPlace(summary, opts)
       })
@@ -449,13 +437,10 @@ describe('native model-window compaction', () => {
     })()
     try {
       const live = (sm as unknown as {
-        sessions: Map<string, {
-          history: Frame[]
-          handle: { compactInPlace: (summary: string, opts: { uuid: string; timestamp: string }) => Promise<void> }
-        }>
+        sessions: Map<string, { runtime: { transcript: { history: Frame[] } }; services: { handle: { compactInPlace: (summary: string, opts: { uuid: string; timestamp: string }) => Promise<void> } } }>
       }).sessions.get(info.id)!
-      const compactInPlace = live.handle.compactInPlace.bind(live.handle)
-      live.handle.compactInPlace = vi.fn(async (summary, opts) => {
+      const compactInPlace = live.services.handle.compactInPlace.bind(live.services.handle)
+      live.services.handle.compactInPlace = vi.fn(async (summary, opts) => {
         order.push('compact')
         await compactInPlace(summary, opts)
       })

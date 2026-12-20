@@ -111,20 +111,19 @@ async function waitForResults(frames: Frame[], count: number): Promise<void> {
 /** Narrow read of the manager's live session map (private by design), the
  *  same escape hatch the sibling e2e tests use. */
 function liveSession(sm: SessionManager, id: string): {
-  history: Array<Record<string, unknown>>
-  dispatch: {
-    promptUuids?: Array<{ u: string; v?: string }>
-    steeredInFlight: Map<string, unknown>
+  runtime: {
+    transcript: { history: Array<Record<string, unknown>> }
+    dispatch: {
+      promptUuids?: Array<{ u: string; v?: string }>
+      steeredInFlight: Map<string, unknown>
+    }
   }
 } {
   return (sm as unknown as {
-    sessions: Map<string, {
-      history: Array<Record<string, unknown>>
-      dispatch: {
+    sessions: Map<string, { runtime: { dispatch: {
         promptUuids?: Array<{ u: string; v?: string }>
         steeredInFlight: Map<string, unknown>
-      }
-    }>
+      }; transcript: { history: Array<Record<string, unknown>> } } }>
   }).sessions.get(id)!
 }
 
@@ -403,7 +402,7 @@ describe('native steering through SessionManager', () => {
     expect(await sm.steerQueuedMessage(id, steer.uuid!)).toBe(true)
     // Admission is the steering path, not the next-turn queue: the bubble is
     // stamped steeredAt and never enters promptUuids (it starts no turn).
-    expect(liveSession(sm, id).dispatch.steeredInFlight.has(steer.uuid!)).toBe(true)
+    expect(liveSession(sm, id).runtime.dispatch.steeredInFlight.has(steer.uuid!)).toBe(true)
     release()
     await waitForResults(seen.frames, 1)
 
@@ -418,13 +417,13 @@ describe('native steering through SessionManager', () => {
       kind: 'message-steered', sessionId: id, uuid: steer.uuid, state: 'injected', generation: 0,
     })
     // The ring entry is stamped for replay, and the steer is no longer in flight.
-    const entry = liveSession(sm, id).history.find((m) => m.uuid === steer.uuid) as
+    const entry = liveSession(sm, id).runtime.transcript.history.find((m) => m.uuid === steer.uuid) as
       { steeredAt?: number; injectedAt?: number } | undefined
     expect(entry?.steeredAt).toEqual(expect.any(Number))
     expect(entry?.injectedAt).toEqual(expect.any(Number))
-    expect(liveSession(sm, id).dispatch.steeredInFlight.has(steer.uuid!)).toBe(false)
+    expect(liveSession(sm, id).runtime.dispatch.steeredInFlight.has(steer.uuid!)).toBe(false)
     // A steered turn is never paired as a prompt uuid (it never echoes).
-    expect(liveSession(sm, id).dispatch.promptUuids?.map((e) => e.u)).not.toContain(steer.uuid)
+    expect(liveSession(sm, id).runtime.dispatch.promptUuids?.map((e) => e.u)).not.toContain(steer.uuid)
 
     status.unsubscribe()
     seen.unsubscribe()
@@ -488,12 +487,12 @@ describe('native steering through SessionManager', () => {
     expect(statusFrames).toContainEqual({
       kind: 'message-steered', sessionId: id, uuid: steer.uuid, state: 'requeued', generation: 0,
     })
-    const entry = liveSession(sm, id).history.find((m) => m.uuid === steer.uuid) as
+    const entry = liveSession(sm, id).runtime.transcript.history.find((m) => m.uuid === steer.uuid) as
       { requeuedAt?: number } | undefined
     expect(entry?.requeuedAt).toEqual(expect.any(Number))
     // The prompt uuid was recorded BEFORE the enqueue, so the native provider's
     // synchronous consume paired it (v is stamped in the same call).
-    expect(liveSession(sm, id).dispatch.promptUuids?.find((e) => e.u === steer.uuid)?.v).toBe(steer.uuid)
+    expect(liveSession(sm, id).runtime.dispatch.promptUuids?.find((e) => e.u === steer.uuid)?.v).toBe(steer.uuid)
     // Requeued as a NORMAL prompt: the original text, never the wrapped form
     // (the wrapped guidance is only for mid-run injection).
     const serialized = JSON.stringify(requests)

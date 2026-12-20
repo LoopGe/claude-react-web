@@ -274,8 +274,8 @@ function toolResultBlock(frames: Frame[], toolUseId: string): Record<string, any
 }
 
 function liveHistory(sm: SessionManager, id: string): Frame[] {
-  return (sm as unknown as { sessions: Map<string, { history: Frame[] }> })
-    .sessions.get(id)!.history
+  return (sm as unknown as { sessions: Map<string, { runtime: { transcript: { history: Frame[] } } }> })
+    .sessions.get(id)!.runtime.transcript.history
 }
 
 async function waitForTurnEnds(stateDir: string, id: string, count: number): Promise<void> {

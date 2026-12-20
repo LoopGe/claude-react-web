@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionHealthMonitor } from './session-health'
-import { createSessionChannels, type Session } from './session-types.js'
+import type { Session } from './session-types.js'
+import { makeSessionRuntime } from './__test-utils__/session.js'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -31,11 +32,12 @@ describe('SessionHealthMonitor', () => {
   it('escalated force-unload passes terminated (not terminate)', () => {
     vi.useFakeTimers()
     const unload = vi.fn(async () => {})
+    const runtime = makeSessionRuntime()
+    runtime.turn.pendingTurns = 1
     const s = {
       meta: { id: 's1', provider: 'test', createdAt: 0, lastActivityAt: 0, messageCount: 0, terminated: false },
-      running: true,
-      pendingTurns: 1,
-      history: [], subagentHistory: [], handle: {}, channels: createSessionChannels(),
+      runtime,
+      services: { handle: { interrupt: vi.fn(async () => {}) } },
     } as unknown as Session
     const monitor = new SessionHealthMonitor({
       sessions: new Map([['s1', s]]), workingStuckMs: 1000, pendingPermissionCount: () => 0, unload })

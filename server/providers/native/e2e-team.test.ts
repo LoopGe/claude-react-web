@@ -169,8 +169,8 @@ describe('native Agent Team e2e', () => {
     await vi.waitFor(() => expect(fx.sm.get(sessionId).phase).toBe('idle'))
 
     // Nested Agent/Task runs and the subagent prompt never see Team surfaces.
-    const live = (fx.sm as unknown as { sessions: Map<string, { handle: ProviderSessionHandle }> }).sessions.get(sessionId)!
-    const core = nativeCoreOf(live.handle) as unknown as {
+    const live = (fx.sm as unknown as { sessions: Map<string, { services: { handle: ProviderSessionHandle } }> }).sessions.get(sessionId)!
+    const core = nativeCoreOf(live.services.handle) as unknown as {
       nestedTools: ToolDef[]
       subagentSystem: () => string
     }

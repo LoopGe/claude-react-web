@@ -1,4 +1,4 @@
-# Agent Note: Session persistence codec, meta ownership and unified info projection
+# Agent Note: Session state split — persistence codec, meta ownership, runtime domains and SessionServices
 
 Status: implemented
 
@@ -32,17 +32,41 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   list (which therefore also drives parsing and writing). `server/persistence.ts`
   keeps only the on-disk `SessionStore` and re-exports the public symbols old
   callers import for compatibility.
-- **Channels grouped on `Session.channels`.** `SessionChannels` (built by
+- **Channels grouped on `Session.runtime.channels`.** `SessionChannels` (built by
   `createSessionChannels()`) owns all sixteen subscriber maps/sets;
-  `endAllSubscribers` iterates `Object.values(session.channels)` instead of
-  listing flat fields.
-- **Task live state grouped on `Session.taskState`.** `createSessionTaskState()`
+  `endAllSubscribers` iterates `Object.values(session.runtime.channels)` instead
+  of listing flat fields.
+- **Task live state grouped on `Session.runtime.tasks`.** `createSessionTaskState()`
   builds `{ tasks, revision, hydration }`; the pump, watcher, broadcaster and
   manager read/write the one owned object.
-- **Dispatch state grouped on `Session.dispatch`.** `SessionDispatchState`
+- **Dispatch state grouped on `Session.runtime.dispatch`.** `SessionDispatchState`
   (built by `createSessionDispatchState()`) owns `promptUuids`,
   `steeredInFlight`, `dispatchLedger`, `pendingSnapshotAnchors`, and
   `withdrawnUuids`.
+- **All remaining runtime state is grouped under `Session.runtime` domains.**
+  `Session` is now exactly `{ meta, runtime, services }`. `SessionRuntime`
+  contains `channels`, `tasks`, `dispatch`, plus `capabilities` (`memoryRoots`,
+  `fastModeState`, `fastModeSupported`, `pluginErrors`, `effortLevels`,
+  `thinkingSupported`, `firstPartyErrors`, `firstPartyRevision`, `spawnProfile`),
+  `turn` (`pumpTask`, `running`, `pendingTurns`, `clearing`, `workingSince`,
+  `turnActive`, `autoInterruptedAt`, `lastTurnSummary`, `lastAssistantUuid`,
+  `lastSafeResumeUuid`, `lastSessionState`), `compaction` (`compacting`,
+  `autoCompacting`, `manualCompactRequest`, `handoffAbort`), `usage`
+  (`lastSessionStats`, `sessionStatsRefreshSeq`, `lastContextUsage`,
+  `lastSdkAutoCompact`, `contextUsageProbeInFlight`,
+  `contextUsageSeedInFlight`, `lastContextUsageSeedAt`, `aggregateUsageWire`),
+  `transcript` (`history`, `subagentHistory`, `lastPromptSuggestion`,
+  `lastPromptSuggestions`, `hookRuns`, `recap`, `turnSnapshot`), `ramOverrides`
+  (`skillOverride`, `toolProfile`), and `misc` (`dynamicMcpServers`,
+  `bootStartedAt`, `initAtMs`, `firstTurnAtMs`, `execAbort`).
+  `createSessionRuntime(capabilities)` builds empty buckets and scalar defaults;
+  spawn uses it and then seeds dispatch/history/turn/override fields, so test
+  fixtures and production share one shape.
+- **Provider handle and interactive callbacks live on `Session.services`.**
+  `SessionServices` holds `handle`, `canUseTool`, `onElicitation`, and
+  `onUserDialog`; `createSessionServices(handle)` wraps the provider handle.
+  Spawn wires the three callbacks in place on `services`; these are host-wired
+  capabilities, never persisted or projected runtime state.
 - **Pending prompt queues are broker-owned.** `PermissionBroker`,
   `ElicitationBroker`, and `UserDialogBroker` each hold
   `private readonly pendingBySession = new WeakMap<Session, Map<...>>()` and
@@ -109,9 +133,9 @@ from `Session` and make the broker the single owner; tests read
 `broker.pendingOf(session)` and production code goes through the broker.
 
 **Give `Session` constructor/helper objects phantom-typed runtime state.** A
-plain nested object per concern (`channels`, `taskState`, `dispatch`) is
-simpler to serialize nowhere and inspect everywhere, with factory functions
-preventing shape drift between the manager and test fixtures.
+plain nested object per concern (`runtime` domains and `services`) is simpler to
+inspect and construct, with factory functions preventing shape drift between
+the manager and test fixtures.
 
 **Keep flat persisted fields as getters/proxies over `s.meta` for a softer
 migration.** Rejected: getters preserve the old ambiguous surface and let new
@@ -119,19 +143,23 @@ code keep writing `s.title = …`; deleting the flat fields lets the compiler
 enumerate every caller and makes `SessionMetaPatch` the one mutation type.
 
 **Keep lifecycle fields on a separate runtime object and checkpoint them into
-meta only on disk write.** Rejected for this phase: live mutations and the
-persisted snapshot would have two homes; putting lifecycle on `Session.meta`
-with `messageCount` as the only write-time checkpoint keeps a single source.
-Splitting runtime by domain (and moving `handle`/callbacks into
-`SessionServices`) is deferred to the next phase so each runtime field is
-touched once.
+meta only on disk write.** Rejected: live mutations and the persisted snapshot
+would have two homes; putting lifecycle on `Session.meta` with `messageCount`
+as the only write-time checkpoint keeps a single source.
 
-**A flat intermediate `Session.runtime` wrapper plus a later domain split.**
-Deferred: source scan showed it would rename runtime fields twice
+**Phase 3: add a flat intermediate `Session.runtime` wrapper and split domains
+later.** Rejected: a source scan showed it would rename runtime fields twice
 (`s.history` → `s.runtime.history` → `s.runtime.transcript.history`) without a
-behavioral win. The existing Phase 1 groups (`channels`/`taskState`/`dispatch`)
-already cover the high-churn collections; the next phase can move the rest
-directly into final domain buckets and `SessionServices`.
+behavioral win. Phase 3 moved every remaining runtime field directly into its
+final domain bucket under `Session.runtime`, and moved the handle/callbacks into
+`Session.services`, so each call site was touched once.
+
+**Put the provider handle and callbacks in one of the runtime buckets.**
+Rejected: `handle`, `canUseTool`, `onElicitation`, and `onUserDialog` are
+host-wired capabilities rather than state to project; keeping them in
+`Session.services` makes the runtime-only guarantee obvious and lets tests build
+a runtime without inventing a provider handle. Renaming `taskState` to `tasks`
+also aligns the property name with the bucket it now lives in.
 
 ## Implementation map
 
@@ -140,9 +168,11 @@ directly into final domain buckets and `SessionServices`.
   `SessionMetaPatch`, `sessionMetaForSpawn`, write helpers.
 - `server/persistence.ts`: `SessionStore` + re-exports only.
 - `server/session-types.ts`: `SessionChannels`, `SessionTaskState`,
-  `SessionDispatchState` interfaces and their `create*` factories; `Session`
-  carries `meta`, `channels`, `taskState`, `dispatch`; compile-time
-  persisted-key leak guard.
+  `SessionDispatchState`, `SessionCapabilityState`, `SessionTurnState`,
+  `SessionCompactionState`, `SessionUsageState`, `SessionTranscriptState`,
+  `SessionRamOverrideState`, `SessionMiscState`, `SessionRuntime`,
+  `SessionServices`, their `create*` factories, and `Session` carrying exactly
+  `{ meta, runtime, services }`; compile-time persisted-key leak guard.
 - `server/session-info-projection.ts` / `.test.ts`: unified projection,
   `SESSION_INFO_SOURCE` classification, team/termination helpers.
 - `server/session-state-boundary.test.ts`: source-scan guard for direct meta
@@ -150,13 +180,17 @@ directly into final domain buckets and `SessionServices`.
 - `server/permission-broker.ts`, `server/elicitation-broker.ts`,
   `server/user-dialog-broker.ts`: per-session `WeakMap` pending storage and
   `pendingOf` (plus `PermissionBroker.pendingCount`).
-- `server/session-manager.ts`: spawn meta builder call, `patchMeta` /
-  `touchMeta` / `updateMeta` gateways, pending-count injection, info overlay
-  assembly.
+- `server/session-manager.ts`: spawn runtime construction via
+  `createSessionRuntime` / `createSessionServices`, `patchMeta` / `touchMeta` /
+  `updateMeta` gateways, pending-count injection, info overlay assembly.
 - `server/session-manager-mcp.ts`, `server/session-manager-skills.ts`,
   `server/session-pump.ts`: meta writes through the pure helpers; pump uses
-  injected `pendingPermissionCount` and `session.taskState`.
-- `server/session-health.ts`: injected `pendingPermissionCount`.
+  injected `pendingPermissionCount` and `session.runtime.tasks`.
+- `server/session-health.ts`, `server/session-broadcaster.ts`,
+  `server/subagent-watcher.ts`, brokers: runtime field access through
+  `session.runtime.*` / `session.services.*`.
+- `server/__test-utils__/session.ts`: shared test spawn profile and fresh
+  runtime helper (`makeSessionRuntime`) matching the production shape.
 
 ## Consequences
 
@@ -174,11 +208,12 @@ Given up / known edges:
   symbols there; new code should import `session-meta.ts` directly to keep the
   dependency direction clear (`session-meta.ts` must not import
   `persistence.ts`).
-- `Session` fixtures built with `as unknown as Session` bypass typechecking
-  for the new grouped fields; tests that read `tasks`/`dispatch`/`channels` or
-  persisted meta fields through narrow casts must keep those cast shapes in
-  sync (e2e `LiveSession` helpers cast `taskState.tasks`, `dispatch`,
-  `channels`; broker/manager fixtures now nest persisted fields under `meta`).
+- `Session` fixtures built with `as unknown as Session` still bypass
+  typechecking for the grouped fields; tests that read `runtime.*` or
+  `services.*` through narrow casts must keep those cast shapes in sync (e2e
+  `LiveSession` helpers now nest history/tasks/handle under `runtime` /
+  `services`; manager and broker fixtures use the shared runtime helper or
+  nest persisted fields under `meta`).
 - `PumpDeps` and `HealthMonitorDeps` gained a required
   `pendingPermissionCount` callback, so every hand-built pump/health test
   dependency must supply one.
@@ -188,8 +223,10 @@ Given up / known edges:
 - `SESSION_INFO_SOURCE` makes every new `SessionInfoBase` field a deliberate
   classification decision; adding a field to only one path fails typecheck or
   the projection parity test.
-- Live session runtime fields outside `channels`/`taskState`/`dispatch` remain
-  flat on `Session` until the next phase; `SessionServices` does not exist yet.
+- Runtime access is three levels (`s.runtime.turn.pendingTurns`) instead of
+  one; the buckets keep ownership boundaries clear, but new runtime fields must
+  be added to the matching domain interface and fixture factory (`createSessionRuntime`) in
+  lockstep with call sites.
 
 ## Testing
 
@@ -201,6 +238,8 @@ Given up / known edges:
   fallback/context reads, transient reason/phase, team helper.
 - `server/session-state-boundary.test.ts`: no direct `*.meta.<field> =`
   assignments outside `session-meta.ts`.
-- Broker, pump, manager, MCP, skills and e2e suites updated for `Session.meta`;
-  `npm run typecheck` shows only the seven pre-existing unrelated node errors;
-  full server test run matches the pre-existing Windows/environment failures.
+- Broker, pump, manager, MCP, skills, steering, file-block, watcher, broadcast,
+  health, e2e and fixture suites updated for `Session.meta`, `Session.runtime`
+  domains and `Session.services`; `npm run typecheck`, `npm run lint`,
+  `npm run verify:agent-notes` and `npm run build` pass, and the affected server
+  suites (including all native e2e suites) pass.

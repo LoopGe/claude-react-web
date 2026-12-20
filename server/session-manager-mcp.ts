@@ -154,7 +154,7 @@ export class SessionMcpManager {
     opts?: { stampNames?: boolean },
   ) {
     const s = this.deps.requireLive(id)
-    const handle = s.handle
+    const handle = s.services.handle
     // Build locally first. Session-visible revision/errors are committed only
     // after the SDK accepts the replacement and the handle is still current.
     const built = this.buildFirstPartyServers(servers, s)
@@ -167,7 +167,7 @@ export class SessionMcpManager {
     )(built.servers ?? servers)
 
     const current = this.deps.requireLive(id)
-    if (current !== s || s.handle !== handle) {
+    if (current !== s || s.services.handle !== handle) {
       throw new HttpError(409, `session ${id} changed while updating MCP servers`)
     }
 
@@ -175,15 +175,15 @@ export class SessionMcpManager {
       const message = result.errors[name]
       if (message !== undefined) built.errors[name] = message
     }
-    s.firstPartyRevision = randomUUID()
-    s.firstPartyErrors = Object.keys(built.errors).length > 0 ? built.errors : undefined
+    s.runtime.capabilities.firstPartyRevision = randomUUID()
+    s.runtime.capabilities.firstPartyErrors = Object.keys(built.errors).length > 0 ? built.errors : undefined
 
     // Update the tracked MCP server names + the runtime dynamic map so the
     // client's "available" computation stays in sync and an immediate
     // first-party toggle can re-run injection. Both keep the user-configured
     // set (pre-injection) — first-party servers are surfaced separately.
     if (opts?.stampNames !== false) patchSessionMeta(s.meta, { mcpServerNames: Object.keys(servers) })
-    s.dynamicMcpServers = servers
+    s.runtime.misc.dynamicMcpServers = servers
     this.deps.writeStore(s)
     this.deps.broadcastGlobal({ kind: 'update', session: this.deps.info(s) })
 
@@ -213,7 +213,7 @@ export class SessionMcpManager {
     action: 'attach' | 'detach',
   ): Promise<McpAttachResult> {
     const s = this.deps.requireLive(id)
-    const dynamic = s.dynamicMcpServers ?? {}
+    const dynamic = s.runtime.misc.dynamicMcpServers ?? {}
     const next = plan({
       sessionNames: s.meta.mcpServerNames,
       runtimeNames: Object.keys(dynamic),
@@ -328,8 +328,8 @@ export class SessionMcpManager {
     s: Session,
   ): Record<string, unknown> | undefined {
     const built = this.buildFirstPartyServers(servers, s)
-    s.firstPartyRevision = randomUUID()
-    s.firstPartyErrors = Object.keys(built.errors).length > 0 ? built.errors : undefined
+    s.runtime.capabilities.firstPartyRevision = randomUUID()
+    s.runtime.capabilities.firstPartyErrors = Object.keys(built.errors).length > 0 ? built.errors : undefined
     return built.servers
   }
 
@@ -363,7 +363,7 @@ export class SessionMcpManager {
           description: tool.description,
           readOnly: tool.readOnly,
         })),
-        error: s.firstPartyErrors?.[server.serverId],
+        error: s.runtime.capabilities.firstPartyErrors?.[server.serverId],
       })
     }
     return out
@@ -379,7 +379,7 @@ export class SessionMcpManager {
    *  persist the override — it applies at the next spawn. */
   async setFirstPartyTool(id: string, name: string, enabled: boolean | null): Promise<SessionInfo> {
     const s = this.deps.require(id)
-    const handle = s.handle
+    const handle = s.services.handle
     // Normalize the pre-rename server name so a stale caller cannot store a
     // pin under a key firstPartyEnabled only reads as a fallback.
     const server = name === LEGACY_GIT_TOOLS_SERVER_NAME ? APP_TOOLS_SERVER_NAME : name
@@ -399,13 +399,13 @@ export class SessionMcpManager {
     })
     touchSessionMeta(s.meta)
 
-    if (s.running) {
+    if (s.runtime.turn.running) {
       try {
-        await this.setMcpServers(id, s.dynamicMcpServers ?? {})
+        await this.setMcpServers(id, s.runtime.misc.dynamicMcpServers ?? {})
       } catch (err) {
         // Revert only while the failed request still owns the live handle;
         // a respawn may already have applied the new override successfully.
-        if (s.handle === handle) {
+        if (s.services.handle === handle) {
           patchSessionMeta(s.meta, {
             firstPartyTools: original,
             ...(server === APP_TOOLS_SERVER_NAME ? { appToolsGit: originalAppToolsGit } : {}),
@@ -415,7 +415,7 @@ export class SessionMcpManager {
         throw err
       }
     } else {
-      s.firstPartyRevision = randomUUID()
+      s.runtime.capabilities.firstPartyRevision = randomUUID()
       this.deps.persist(s)
     }
     return this.deps.info(s)
@@ -426,9 +426,9 @@ export class SessionMcpManager {
    *  the others. */
   async refreshToolServers(reason: string): Promise<void> {
     for (const s of this.deps.listSessions()) {
-      if (!s.running) continue
+      if (!s.runtime.turn.running) continue
       try {
-        await this.setMcpServers(s.meta.id, s.dynamicMcpServers ?? {}, { stampNames: false })
+        await this.setMcpServers(s.meta.id, s.runtime.misc.dynamicMcpServers ?? {}, { stampNames: false })
       } catch (err) {
         log.warn(`[session ${s.meta.id}] tool server refresh after ${reason} failed: ${(err as Error).message}`)
       }

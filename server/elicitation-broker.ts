@@ -195,17 +195,17 @@ export class ElicitationBroker {
   } {
     const subId = randomUUID()
     const sub = createAsyncSubscription<ElicitationEvent>(() => {
-      session.channels.elicitationSubscribers.delete(subId)
+      session.runtime.channels.elicitationSubscribers.delete(subId)
     })
     const elicitSub: ElicitationSubscriber = { id: subId, push: sub.push, end: sub.end }
-    session.channels.elicitationSubscribers.set(subId, elicitSub)
+    session.runtime.channels.elicitationSubscribers.set(subId, elicitSub)
 
     return {
       iterable: sub.iterable,
       snapshot: Array.from(this.pendingOf(session).values()).map(toElicitationSnapshot),
       unsubscribe: () => {
         sub.end()
-        session.channels.elicitationSubscribers.delete(subId)
+        session.runtime.channels.elicitationSubscribers.delete(subId)
       },
     }
   }
@@ -220,7 +220,7 @@ export class ElicitationBroker {
     precomputed?: ElicitationRequestUi,
   ): void {
     const snapshot = precomputed ?? toElicitationSnapshot(p)
-    for (const sub of session.channels.elicitationSubscribers.values()) {
+    for (const sub of session.runtime.channels.elicitationSubscribers.values()) {
       sub.push({ kind: 'request', payload: snapshot })
     }
   }
@@ -231,7 +231,7 @@ export class ElicitationBroker {
     eid: string,
     decision: ElicitationDecision,
   ): void {
-    for (const sub of session.channels.elicitationSubscribers.values()) {
+    for (const sub of session.runtime.channels.elicitationSubscribers.values()) {
       sub.push({ kind: 'resolved', eid, decision })
     }
   }

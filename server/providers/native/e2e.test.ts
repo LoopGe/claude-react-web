@@ -101,8 +101,8 @@ describe('native provider through SessionManager', () => {
     // (initAtMs stamp); init frames never enter the transcript ring — the
     // manager drops durable system frames outside BROADCAST_SYSTEM_SUBTYPES,
     // exactly as it does for claude sessions.
-    const s = (sm as unknown as { sessions: Map<string, { history: Frame[]; initAtMs?: number }> }).sessions.get(info.id)!
-    expect(s.initAtMs).toEqual(expect.any(Number))
+    const s = (sm as unknown as { sessions: Map<string, { runtime: { transcript: { history: Frame[] }; misc: { initAtMs?: number } } }> }).sessions.get(info.id)!
+    expect(s.runtime.misc.initAtMs).toEqual(expect.any(Number))
 
     // The prompt itself produces NO user frame (the manager broadcasts it);
     // the assistant finalize frame carries the reply text.
@@ -115,7 +115,7 @@ describe('native provider through SessionManager', () => {
 
     // The queued prompt was consumed by the session (consumedAt stamped via
     // onUserMessageConsumed), so it never replays as permanently 'queued'.
-    const user = s.history.find((m) => m.type === 'user') as { consumedAt?: number } | undefined
+    const user = s.runtime.transcript.history.find((m) => m.type === 'user') as { consumedAt?: number } | undefined
     expect(user?.consumedAt).toEqual(expect.any(Number))
   })
 

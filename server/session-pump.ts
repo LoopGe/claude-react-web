@@ -57,10 +57,10 @@ const log = createLogger('pump')
 function stampUnaccountedTurn(session: Session, deps: PumpDeps): void {
   // A CLI-started turn invalidates the previous turn's completion summary:
   // this turn's completion toast must describe THIS turn, not the last one.
-  session.lastTurnSummary = undefined
-  session.pendingTurns = 1
-  session.workingSince = Date.now()
-  session.turnActive = true
+  session.runtime.turn.lastTurnSummary = undefined
+  session.runtime.turn.pendingTurns = 1
+  session.runtime.turn.workingSince = Date.now()
+  session.runtime.turn.turnActive = true
   deps.broadcastInfo?.(session)
 }
 
@@ -121,11 +121,11 @@ function applyTaskToolResults(session: Session, msg: SDKMessage): boolean {
     if (!block || typeof block !== 'object') continue
     const b = block as { type?: unknown; tool_use_id?: unknown; content?: unknown }
     if (b.type !== 'tool_result' || typeof b.tool_use_id !== 'string') continue
-    for (const rec of session.taskState.tasks.values()) {
+    for (const rec of session.runtime.tasks.tasks.values()) {
       if (rec.taskType !== 'shell' || rec.isBackgrounded === true || rec.toolUseId !== b.tool_use_id) continue
       const text = toolResultText(b.content)
       if (!text || backgroundTaskId === rec.taskId || rec.result === text) break
-      session.taskState.tasks.set(rec.taskId, { ...rec, result: text, updatedAt: Date.now() })
+      session.runtime.tasks.tasks.set(rec.taskId, { ...rec, result: text, updatedAt: Date.now() })
       changed = true
       break
     }
@@ -160,7 +160,7 @@ export function backgroundSubagentLaunches(
   return out
 }
 
-/** System subtypes folded into `session.taskState.tasks` by applyTaskEvent. The
+/** System subtypes folded into `session.runtime.tasks.tasks` by applyTaskEvent. The
  *  first three are EPHEMERAL task-state events — the pump early-continues
  *  on them (never history ring, never the message channel). The fourth
  *  (`task_notification`) additionally flows through the normal
@@ -206,7 +206,7 @@ function isStaleRun(recordRunId: string | undefined, frameRunId: string | undefi
   return recordRunId !== undefined && frameRunId !== undefined && frameRunId < recordRunId
 }
 
-/** Fold one SDK task_* system frame into `session.taskState.tasks` and push a full
+/** Fold one SDK task_* system frame into `session.runtime.tasks.tasks` and push a full
  *  snapshot to the session's taskSubscribers. Upsert semantics: a
  *  task_updated / task_progress / task_notification may arrive without a
  *  prior task_started (frame loss / late subscribe / CLI quirks), so a
@@ -249,7 +249,7 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
   const frameTime = typeof raw.receivedAt === 'number' ? raw.receivedAt : undefined
   const runId = str(raw.run_id)
 
-  const existing = session.taskState.tasks.get(raw.task_id)
+  const existing = session.runtime.tasks.tasks.get(raw.task_id)
   // Stale-run guard (SDK 0.3.295 run_id): a resumed task keeps its task_id
   // and opens a new run, and run ids of one task sort, by plain string
   // comparison, in the order the runs opened. A frame naming a run strictly
@@ -270,7 +270,7 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
     // SDKTaskStartedMessage carries none of those fields, so the fallbacks
     // below keep the prior values; endedAt clears because the task is
     // (re)running.
-    session.taskState.tasks.set(raw.task_id, {
+    session.runtime.tasks.tasks.set(raw.task_id, {
       ...existing,
       taskId: raw.task_id,
       toolUseId: str(raw.tool_use_id) ?? existing?.toolUseId,
@@ -308,7 +308,7 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
     const rec = existing ?? {
       taskId: raw.task_id, description: '', status: 'running' as const, updatedAt: now,
     }
-    session.taskState.tasks.set(raw.task_id, {
+    session.runtime.tasks.tasks.set(raw.task_id, {
       ...rec,
       toolUseId: str(raw.tool_use_id) ?? rec.toolUseId,
       description: str(patch.description) ?? str(raw.description) ?? rec.description,
@@ -328,7 +328,7 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
     const rec = existing ?? {
       taskId: raw.task_id, toolUseId: str(raw.tool_use_id), description: '', status: 'running' as const, updatedAt: now,
     }
-    session.taskState.tasks.set(raw.task_id, {
+    session.runtime.tasks.tasks.set(raw.task_id, {
       ...rec,
       description: str(raw.description) ?? rec.description,
       subagentType: subagentTypeOf(raw.subagent_type) ?? rec.subagentType,
@@ -344,7 +344,7 @@ export function applyTaskEvent(session: Session, msg: SDKMessage): void {
     const status = raw.status === 'completed' || raw.status === 'failed' || raw.status === 'stopped'
       ? raw.status
       : rec.status
-    session.taskState.tasks.set(raw.task_id, {
+    session.runtime.tasks.tasks.set(raw.task_id, {
       ...rec,
       toolUseId: str(raw.tool_use_id) ?? rec.toolUseId,
       description: str(raw.description) ?? rec.description,
@@ -416,14 +416,14 @@ function normalizeResourceLinks(raw: unknown): TaskResourceLink[] | undefined {
  *  (which can settle several records at once). */
 function pruneTerminalTasks(session: Session): void {
   let terminals = 0
-  for (const rec of session.taskState.tasks.values()) {
+  for (const rec of session.runtime.tasks.tasks.values()) {
     if (isTerminalTaskStatus(rec.status)) terminals++
   }
   if (terminals <= MAX_TERMINAL_TASKS) return
-  for (const [taskId, rec] of session.taskState.tasks) {
+  for (const [taskId, rec] of session.runtime.tasks.tasks) {
     if (terminals <= MAX_TERMINAL_TASKS) break
     if (isTerminalTaskStatus(rec.status)) {
-      session.taskState.tasks.delete(taskId)
+      session.runtime.tasks.tasks.delete(taskId)
       terminals--
     }
   }
@@ -437,7 +437,7 @@ export function pruneAndBroadcastTasks(session: Session): void {
 }
 
 /** Fold a harness `<task-notification>` user-role XML injection into
- *  `session.taskState.tasks`. `applyTaskEvent` only handles the system-frame shape,
+ *  `session.runtime.tasks.tasks`. `applyTaskEvent` only handles the system-frame shape,
  *  so this fold is the XML injection's only path into the task map.
  *
  *  KEYING (Review Focus #1): `applyTaskEvent` keys the map by `task_id`.
@@ -471,9 +471,9 @@ export function applyTaskNotificationInjection(session: Session, msg: SDKMessage
   if (!inj) {
     const completion = parseUnroutableCompletion(frame)
     if (!completion) return false
-    const existing = session.taskState.tasks.get(completion.taskId)
+    const existing = session.runtime.tasks.tasks.get(completion.taskId)
     const now = Date.now()
-    session.taskState.tasks.set(completion.taskId, existing
+    session.runtime.tasks.tasks.set(completion.taskId, existing
       ? {
           ...existing,
           status: completion.status,
@@ -501,11 +501,11 @@ export function applyTaskNotificationInjection(session: Session, msg: SDKMessage
   // task_started under its task_id). Fall back to the injection's own key.
   let key = inj.taskId
   let existing: TaskRecordUi | undefined
-  for (const [k, rec] of session.taskState.tasks) {
+  for (const [k, rec] of session.runtime.tasks.tasks) {
     if (rec.toolUseId === inj.toolUseId) { key = k; existing = rec; break }
   }
-  if (!existing) existing = session.taskState.tasks.get(key)
-  session.taskState.tasks.set(key, {
+  if (!existing) existing = session.runtime.tasks.tasks.get(key)
+  session.runtime.tasks.tasks.set(key, {
     taskId: existing?.taskId ?? inj.taskId,
     toolUseId: inj.toolUseId,
     description: existing?.description ?? inj.summary ?? '',
@@ -536,7 +536,7 @@ export function applyTaskNotificationInjection(session: Session, msg: SDKMessage
   return true
 }
 
-/** Fold a `system/background_tasks_changed` frame into `session.taskState.tasks`.
+/** Fold a `system/background_tasks_changed` frame into `session.runtime.tasks.tasks`.
  *
  *  The SDK emits this as a REPLACE-semantics snapshot of the LIVE background
  *  task set whenever membership changes (start / completion / kill / a
@@ -559,7 +559,7 @@ export function applyBackgroundTasksChanged(session: Session, msg: SDKMessage): 
   for (const t of raw.tasks as Array<Record<string, unknown>>) {
     const taskId = typeof t.task_id === 'string' && t.task_id !== '' ? t.task_id : ''
     if (!taskId) continue
-    const existing = session.taskState.tasks.get(taskId)
+    const existing = session.runtime.tasks.tasks.get(taskId)
     // Stale-run guard, same rule as applyTaskEvent: a snapshot entry naming
     // a run strictly before the record's current run describes a superseded
     // run of the same task — forward-only reconciliation must not
@@ -583,9 +583,9 @@ export function applyBackgroundTasksChanged(session: Session, msg: SDKMessage): 
       }
       if (t.ambient === true) next.ambient = true
       next.updatedAt = now
-      session.taskState.tasks.set(taskId, next)
+      session.runtime.tasks.tasks.set(taskId, next)
     } else {
-      session.taskState.tasks.set(taskId, {
+      session.runtime.tasks.tasks.set(taskId, {
         taskId,
         description: typeof t.description === 'string' ? t.description : '',
         taskType: typeof t.task_type === 'string' ? normalizeTaskType(t.task_type) : undefined,
@@ -610,7 +610,7 @@ export interface StopHookTaskSummary {
   status?: string
 }
 
-/** Reconcile `session.taskState.tasks` against the authoritative in-flight list the CLI
+/** Reconcile `session.runtime.tasks.tasks` against the authoritative in-flight list the CLI
  *  hands to the Stop hook (`StopHookInput.background_tasks` — "In-flight
  *  background work (running/pending + backgrounded) registered in this
  *  session. Empty array when nothing is in flight").
@@ -666,7 +666,7 @@ export function reconcileTasksFromStopHook(session: Session, summaries: StopHook
   if (live.size > 0) {
     let anyKnown = false
     for (const id of live) {
-      if (session.taskState.tasks.has(id)) { anyKnown = true; break }
+      if (session.runtime.tasks.tasks.has(id)) { anyKnown = true; break }
     }
     if (!anyKnown) return false
   }
@@ -674,7 +674,7 @@ export function reconcileTasksFromStopHook(session: Session, summaries: StopHook
   const now = Date.now()
   let changed = false
 
-  for (const [taskId, rec] of session.taskState.tasks) {
+  for (const [taskId, rec] of session.runtime.tasks.tasks) {
     if (isTerminalTaskStatus(rec.status)) continue
     if (live.has(taskId)) {
       // Listed → still in flight. Adopt the CLI's status when it parses as a
@@ -685,14 +685,14 @@ export function reconcileTasksFromStopHook(session: Session, summaries: StopHook
         !isTerminalTaskStatus(reported) &&
         reported !== rec.status
       ) {
-        session.taskState.tasks.set(taskId, { ...rec, status: reported, updatedAt: now })
+        session.runtime.tasks.tasks.set(taskId, { ...rec, status: reported, updatedAt: now })
         changed = true
       }
       continue
     }
     if (rec.ambient === true || rec.skipTranscript === true) continue
     if (rec.status === 'paused') continue
-    session.taskState.tasks.set(taskId, {
+    session.runtime.tasks.tasks.set(taskId, {
       ...rec,
       status: 'stopped',
       endedAt: rec.endedAt ?? now,
@@ -737,10 +737,10 @@ export function reconcileTasksFromStopHook(session: Session, summaries: StopHook
 export function settleTasksOnProcessExit(session: Session, skipTaskIds?: ReadonlySet<string>): boolean {
   const now = Date.now()
   let changed = false
-  for (const [taskId, rec] of session.taskState.tasks) {
+  for (const [taskId, rec] of session.runtime.tasks.tasks) {
     if (isTerminalTaskStatus(rec.status)) continue
     if (skipTaskIds?.has(taskId)) continue
-    session.taskState.tasks.set(taskId, {
+    session.runtime.tasks.tasks.set(taskId, {
       ...rec,
       status: 'stopped',
       endedAt: rec.endedAt ?? now,
@@ -914,7 +914,7 @@ export interface PumpDeps {
    *  separately rewindable patch; the previous anchor still is). Optional so
    *  test fixtures that don't exercise snapshot behavior can omit it. */
   recordTurnSnapshot?: (sessionId: string, resultUuid: string, assistantUuid: string) => void
-  /** Called whenever `session.taskState.tasks` changed so the manager can persist the
+  /** Called whenever `session.runtime.tasks.tasks` changed so the manager can persist the
    *  durable sidecar. Fire-and-forget; a missed write only costs the panel
    *  its history across a restart. */
   recordTasksSnapshot?: (sessionId: string) => void
@@ -1117,14 +1117,14 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
   // The handle this pump owns. An in-place respawn (restart()) swaps
   // session.handle under a still-running pump; cleanupPump compares against
   // this to tell "my Query ended" apart from "I was superseded".
-  const myHandle = session.handle
+  const myHandle = session.services.handle
   try {
-    const iter = session.handle.messages[Symbol.asyncIterator]()
+    const iter = session.services.handle.messages[Symbol.asyncIterator]()
     // Race iter.next() against the session's abort signal so unload() can
     // break a wedged generator immediately instead of waiting for the SDK
     // subprocess to exit on its own. Built ONCE per session: once the abort
     // promise resolves, every subsequent race short-circuits to done.
-    const signal = session.handle.abortSignal
+    const signal = session.services.handle.abortSignal
     const abortPromise: Promise<IteratorResult<SDKMessage>> = new Promise((resolve) => {
       if (signal.aborted) {
         resolve({ done: true, value: undefined })
@@ -1144,11 +1144,11 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
     let lastNextResolvedAt: number | undefined
     const idleTimer = setTimeout(() => {
       const pendingPermissions = deps.pendingPermissionCount(session)
-      if (session.pendingTurns === 0 && pendingPermissions === 0) return
+      if (session.runtime.turn.pendingTurns === 0 && pendingPermissions === 0) return
       log.warn(
         `[session ${session.meta.id}] query.next() idle for ${Date.now() - nextStartedAt}ms ` +
         `(waiting for msg #${msgCount + 1}, ` +
-        `pendingTurns=${session.pendingTurns}, pending perms=${pendingPermissions})`,
+        `pendingTurns=${session.runtime.turn.pendingTurns}, pending perms=${pendingPermissions})`,
       )
     }, 60_000)
     // Don't let this per-session watchdog hold the event loop alive on its
@@ -1164,7 +1164,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // on the CLI (the first iter.next() triggers the SDK to spawn the child
         // + run the initialize handshake — the critical path for a fresh
         // session's first turn).
-        if (session.bootStartedAt === undefined) session.bootStartedAt = Date.now()
+        if (session.runtime.misc.bootStartedAt === undefined) session.runtime.misc.bootStartedAt = Date.now()
         log.debug(`[session ${session.meta.id}] pump awaiting iter.next() for msg #${msgCount + 1}`)
         const step: IteratorResult<SDKMessage> = await Promise.race([iter.next(), abortPromise])
         if (step.done) {
@@ -1205,7 +1205,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // SDK echoes them with its on-disk uuid. Do not append that echo again.
         const duplicateCompactSummary = (msg as { isSynthetic?: boolean }).isSynthetic === true &&
           (msg as { isCompactSummary?: boolean }).isCompactSummary === true &&
-          session.history.some((existing) => {
+          session.runtime.transcript.history.some((existing) => {
             const prior = existing as { isSynthetic?: boolean; isCompactSummary?: boolean }
             return prior.isSynthetic === true && prior.isCompactSummary === true &&
               userMessageText(prior) === userMessageText(msg)
@@ -1226,7 +1226,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         if (msg.type === 'user' && getParentToolUseId(msg) == null) {
           const origin = classifyUserFrameOrigin(
             msg,
-            (u) => (session.dispatch.promptUuids ?? []).some((e) => e.u === u),
+            (u) => (session.runtime.dispatch.promptUuids ?? []).some((e) => e.u === u),
           )
           if (origin === 'host-echo') {
             // Hand the echo's on-disk uuid (`v`) to the manager so it can pair
@@ -1271,10 +1271,10 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // first assistant frame), and that whole lag is otherwise unaccounted
         // turn time (live again, phase reads 'idle' mid-turn).
         const isNotif = isTaskNotificationUserMessage(msg)
-        if (session.pendingTurns === 0 && isNotif) {
+        if (session.runtime.turn.pendingTurns === 0 && isNotif) {
           stampUnaccountedTurn(session, deps)
         }
-        // Fold the injection into session.taskState.tasks (the task map's XML path —
+        // Fold the injection into session.runtime.tasks.tasks (the task map's XML path —
         // applyTaskEvent only handles the system-frame shape). The function
         // itself decides foldability: a <tool-use-id> keys/upserts a record,
         // a result-bearing no-id completion merges into (or creates) the
@@ -1296,10 +1296,10 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         }
         const hookEvent = hookLifecycleMessage(msg)
         if (hookEvent) {
-          const existing = session.hookRuns.find((run) => run.id === hookEvent.run.id)
+          const existing = session.runtime.transcript.hookRuns.find((run) => run.id === hookEvent.run.id)
           if (existing) hookEvent.run.startedAt = existing.startedAt
           touchSessionMeta(session.meta)
-          session.autoInterruptedAt = undefined
+          session.runtime.turn.autoInterruptedAt = undefined
           deps.recordHookRun?.(session.meta.id, hookEvent)
           continue
         }
@@ -1324,7 +1324,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           // NOT main-thread turns, so don't promote from them.
           if (getParentToolUseId(msg) == null) {
             const aUuid = (msg as { uuid?: string }).uuid
-            if (aUuid) session.lastAssistantUuid = aUuid
+            if (aUuid) session.runtime.turn.lastAssistantUuid = aUuid
           }
         }
         // tool_result for a mutating tool → schedule a debounced
@@ -1368,10 +1368,10 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // pre-pay.
         if (
           msg.type === 'system' && (msg as { subtype?: string }).subtype === 'init'
-          && session.initAtMs === undefined
+          && session.runtime.misc.initAtMs === undefined
         ) {
-          session.initAtMs = Date.now()
-          const bootMs = session.bootStartedAt !== undefined ? session.initAtMs - session.bootStartedAt : undefined
+          session.runtime.misc.initAtMs = Date.now()
+          const bootMs = session.runtime.misc.bootStartedAt !== undefined ? session.runtime.misc.initAtMs - session.runtime.misc.bootStartedAt : undefined
           if (bootMs !== undefined) metrics.observe('session_spawn_ms', bootMs)
           const model = typeof (msg as { model?: unknown }).model === 'string' ? (msg as { model?: string }).model : ''
           log.info(
@@ -1408,11 +1408,11 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           // its own field.
           if (session.meta.provider !== 'native') {
             const errs = pluginErrorsOf(msg)
-            if (errs !== undefined && !pluginErrorsEqual(session.pluginErrors, errs)) {
+            if (errs !== undefined && !pluginErrorsEqual(session.runtime.capabilities.pluginErrors, errs)) {
               if (errs.length > 0) {
                 log.warn(`[${session.meta.id}] plugin load errors: ${errs.map((e) => `${e.plugin} (${e.type}): ${e.message}`).join('; ')}`)
               }
-              session.pluginErrors = errs
+              session.runtime.capabilities.pluginErrors = errs
               deps.broadcastInfo?.(session)
             }
           }
@@ -1430,12 +1430,12 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
             msgType: msg.type,
             msgSubtype: (msg as { subtype?: string }).subtype,
             extracted: fms,
-            current: session.fastModeState,
-            changed: fms !== undefined && fms !== session.fastModeState,
+            current: session.runtime.capabilities.fastModeState,
+            changed: fms !== undefined && fms !== session.runtime.capabilities.fastModeState,
           })
-          if (fms !== undefined && fms !== session.fastModeState) {
-            const prev = session.fastModeState
-            session.fastModeState = fms
+          if (fms !== undefined && fms !== session.runtime.capabilities.fastModeState) {
+            const prev = session.runtime.capabilities.fastModeState
+            session.runtime.capabilities.fastModeState = fms
             log.trace('fastModeState updated', {
               sessionId: session.meta.id,
               from: prev,
@@ -1451,9 +1451,9 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // of a stale phase. Not persisted — the SDK re-reports it after respawn.
         {
           const compacting = compactingOf(msg)
-          if (compacting !== undefined && compacting !== (session.compacting ?? false)) {
-            const prev = session.compacting
-            session.compacting = compacting
+          if (compacting !== undefined && compacting !== (session.runtime.compaction.compacting ?? false)) {
+            const prev = session.runtime.compaction.compacting
+            session.runtime.compaction.compacting = compacting
             log.trace('compacting updated', {
               sessionId: session.meta.id,
               from: prev,
@@ -1466,7 +1466,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // pending auto-interrupt mark is no longer relevant — clear it so a
         // future silence triggers fresh detection rather than immediately
         // escalating to unload.
-        session.autoInterruptedAt = undefined
+        session.runtime.turn.autoInterruptedAt = undefined
         // Stamp the moment we first observed this message. Set once and only
         // if absent (the SDK type has no such field, so it's never preset)
         // so the value travels unchanged through both the history ring and
@@ -1496,9 +1496,9 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
             const suggestions = batch[0] === suggestion
               ? batch
               : [suggestion, ...batch.filter((s) => s !== suggestion)]
-            session.lastPromptSuggestion = suggestion
-            session.lastPromptSuggestions = suggestions
-            for (const sub of session.channels.promptSuggestionSubscribers) {
+            session.runtime.transcript.lastPromptSuggestion = suggestion
+            session.runtime.transcript.lastPromptSuggestions = suggestions
+            for (const sub of session.runtime.channels.promptSuggestionSubscribers) {
               try { sub.push({ suggestion, suggestions }) } catch { /* subscriber dead — skip */ }
             }
           }
@@ -1527,7 +1527,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // these must not evict durable content) nor surviving replay. The
         // client mirrors it into a transient WorkingBubble slot.
         if (msg.type === 'system' && (msg as { subtype?: string }).subtype === 'thinking_tokens') {
-          for (const sub of session.channels.subscribers.values()) {
+          for (const sub of session.runtime.channels.subscribers.values()) {
             try { sub.push(msg) } catch { /* subscriber dead — skip */ }
           }
           continue
@@ -1540,9 +1540,9 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // a dedicated slot rather than the transcript.
         if (msg.type === 'system' && (msg as { subtype?: string }).subtype === 'session_state_changed') {
           const st = sessionStateOf(msg)
-          if (st && st !== session.lastSessionState) {
-            session.lastSessionState = st
-            for (const sub of session.channels.subscribers.values()) {
+          if (st && st !== session.runtime.turn.lastSessionState) {
+            session.runtime.turn.lastSessionState = st
+            for (const sub of session.runtime.channels.subscribers.values()) {
               try { sub.push(msg) } catch { /* subscriber dead — skip */ }
             }
           }
@@ -1662,7 +1662,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // assistant frames over the stream (history is disk-seeded into the
         // ring directly), so this cannot misfire on a freshly resumed idle
         // session.
-        if (msg.type === 'assistant' && getParentToolUseId(msg) == null && session.pendingTurns === 0) {
+        if (msg.type === 'assistant' && getParentToolUseId(msg) == null && session.runtime.turn.pendingTurns === 0) {
           stampUnaccountedTurn(session, deps)
         }
         const fanoutStart = performance.now()
@@ -1690,7 +1690,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         const emptyResult = msg.type === 'result' ? isEmptyResultFrame(msg) : false
         const zeroUsage = msg.type === 'result' ? isZeroUsageResult(msg) : false
         if (msg.type === 'result') {
-          const canProbe = typeof session.handle?.getContextUsage === 'function'
+          const canProbe = typeof session.services.handle?.getContextUsage === 'function'
           // Latch the aggregate-reporting wire: a REAL turn result whose
           // top-level usage is unverifiable (empty/null iterations) on a handle
           // that CAN probe getContextUsage. This is the same condition the
@@ -1714,23 +1714,23 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
             && !zeroUsage
             && (msg as { is_error?: boolean }).is_error !== true
           ) {
-            if (!session.aggregateUsageWire) {
+            if (!session.runtime.usage.aggregateUsageWire) {
               log.debug(
                 `[session ${session.meta.id}] aggregate-reporting usage wire confirmed ` +
                 `(iterations empty/null on a real result) — mid-turn assistant context ` +
                 `derivation disabled; the reconcile probe is authoritative`,
               )
             }
-            session.aggregateUsageWire = true
+            session.runtime.usage.aggregateUsageWire = true
           }
           // Pass any authoritative threshold the CLI already told us, which
           // wins over our local replica. When the provider's handle cannot be
           // probed (no getContextUsage), the unverifiable fallback stays
           // available — see the gate inside.
-          const usage = liteContextUsageFromResult(msg, session.lastSdkAutoCompact, {
+          const usage = liteContextUsageFromResult(msg, session.runtime.usage.lastSdkAutoCompact, {
             allowUnverifiableFallback: !canProbe,
             windowOverride: session.meta.autoCompactWindow,
-            cached: session.lastContextUsage,
+            cached: session.runtime.usage.lastContextUsage,
           })
           resultUsage = usage
           // Cold-start instrumentation: log once on the FIRST REAL result —
@@ -1743,10 +1743,10 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           // (ttft_ms = time to first token, request_sent_wall_ms = wall time
           // from send to response, time_to_request_from_spawn_ms). Read
           // defensively.
-          if (!emptyResult && !zeroUsage && session.firstTurnAtMs === undefined) {
-            session.firstTurnAtMs = Date.now()
-            const bootMs = session.bootStartedAt !== undefined ? session.firstTurnAtMs - session.bootStartedAt : undefined
-            const initMs = session.initAtMs !== undefined ? session.firstTurnAtMs - session.initAtMs : undefined
+          if (!emptyResult && !zeroUsage && session.runtime.misc.firstTurnAtMs === undefined) {
+            session.runtime.misc.firstTurnAtMs = Date.now()
+            const bootMs = session.runtime.misc.bootStartedAt !== undefined ? session.runtime.misc.firstTurnAtMs - session.runtime.misc.bootStartedAt : undefined
+            const initMs = session.runtime.misc.initAtMs !== undefined ? session.runtime.misc.firstTurnAtMs - session.runtime.misc.initAtMs : undefined
             const r = msg as { ttft_ms?: unknown; request_sent_wall_ms?: unknown; time_to_request_from_spawn_ms?: unknown }
             log.info(
               `[${session.meta.id}] first result: ${bootMs ?? '?'}ms from pump start` +
@@ -1782,7 +1782,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
             // see the two rings through SessionManager.mergedHistory().
             const isSubagentFrame = getParentToolUseId(msg) != null
             pushBounded(
-              isSubagentFrame ? session.subagentHistory : session.history,
+              isSubagentFrame ? session.runtime.transcript.subagentHistory : session.runtime.transcript.history,
               msg,
               isSubagentFrame ? deps.subagentHistoryCap : deps.historyCap,
             )
@@ -1795,10 +1795,10 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // bandwidth and client memory. A rebuild-required frame is suppressed
         // entirely (its payload lives in the durable rebuild-pending batch).
         if (!rebuildRequired && shouldBroadcastMessage(msg as { type?: string; subtype?: string })) {
-          for (const sub of session.channels.subscribers.values()) {
+          for (const sub of session.runtime.channels.subscribers.values()) {
             try { sub.push(msg) } catch { /* subscriber dead — don't break broadcast to others */ }
           }
-          for (const sub of session.channels.pluginSubscribers.values()) {
+          for (const sub of session.runtime.channels.pluginSubscribers.values()) {
             try { sub.push(msg) } catch { /* subscriber dead — don't break broadcast to others */ }
           }
         }
@@ -1845,8 +1845,8 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // mid-turn only for the turn-end probe to correct it — an oscillation.
         // The probe is the sole authority on that wire; the bar holds its
         // last-good value between turns instead.
-        if (msg.type === 'assistant' && !session.aggregateUsageWire) {
-          const usage = liteContextUsageFromAssistant(msg, session.lastContextUsage)
+        if (msg.type === 'assistant' && !session.runtime.usage.aggregateUsageWire) {
+          const usage = liteContextUsageFromAssistant(msg, session.runtime.usage.lastContextUsage)
           if (usage) {
             applyContextUsage(session, usage)
           }
@@ -1869,7 +1869,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           // false already carries it. Missing/blank text (empty background
           // bookends, error results) clears the slot rather than letting the
           // previous turn's summary ride this turn's toast.
-          session.lastTurnSummary = summarizeTurnResult((msg as { result?: unknown }).result)
+          session.runtime.turn.lastTurnSummary = summarizeTurnResult((msg as { result?: unknown }).result)
           // The frame's uuid anchors the turn's changed-files card; undefined
           // only for frames the non-empty guard below rejects anyway.
           let resultFrameUuid: string | undefined
@@ -1896,14 +1896,14 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           // preserving this one. Only success counts — error_max_turns /
           // error_max_budget leave the turn in an indeterminate state, so we
           // keep the previous anchor rather than trusting a failed turn.
-          if (!emptyResult && (msg as { subtype?: string }).subtype === 'success' && session.lastAssistantUuid) {
-            session.lastSafeResumeUuid = session.lastAssistantUuid
+          if (!emptyResult && (msg as { subtype?: string }).subtype === 'success' && session.runtime.turn.lastAssistantUuid) {
+            session.runtime.turn.lastSafeResumeUuid = session.runtime.turn.lastAssistantUuid
             // Persist this turn's anchor to the sidecar so the "discard
             // messages from here onward" feature can offer ANY historical
             // success turn as a cut point (not just the in-memory
             // lastSafeResumeUuid, which only tracks the most recent one).
             // Fire-and-forget: the turn path doesn't block on disk writes.
-            deps.recordTurnAnchor?.(session.meta.id, session.lastAssistantUuid, Date.now())
+            deps.recordTurnAnchor?.(session.meta.id, session.runtime.turn.lastAssistantUuid, Date.now())
           }
           // Persist the result frame itself to the result-frames sidecar.
           // The SDK doesn't write result to the on-disk transcript, so
@@ -1913,8 +1913,8 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           // Fire-and-forget: the turn path doesn't block on disk writes.
           if (!emptyResult) {
             const resultUuid = (msg as { uuid?: string }).uuid
-            if (resultUuid && session.lastAssistantUuid) {
-              deps.recordResultFrame?.(session.meta.id, resultUuid, session.lastAssistantUuid, msg)
+            if (resultUuid && session.runtime.turn.lastAssistantUuid) {
+              deps.recordResultFrame?.(session.meta.id, resultUuid, session.runtime.turn.lastAssistantUuid, msg)
             }
             // Kept in this block so the turn's result uuid is in scope for the
             // changed-files record below (empty results are never turns).
@@ -1970,8 +1970,8 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           // restore the pre-turn state. Fire-and-forget like the anchor/
           // result-frame writes; a missed patch only means this turn's
           // mutations aren't separately rewindable.
-          if (!emptyResult && resultFrameUuid && session.lastAssistantUuid) {
-            deps.recordTurnSnapshot?.(session.meta.id, resultFrameUuid, session.lastAssistantUuid)
+          if (!emptyResult && resultFrameUuid && session.runtime.turn.lastAssistantUuid) {
+            deps.recordTurnSnapshot?.(session.meta.id, resultFrameUuid, session.runtime.turn.lastAssistantUuid)
           }
           // Mid-run steering turn-end fallback (spec §6.3): drain undelivered
           // supplements and requeue them as normal next-turn prompts BEFORE
@@ -1984,16 +1984,16 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           // the direct-hand-off case: a materialized prompt handed straight to a
           // parked SDK waiter never raises queueDepth, but it IS next-turn work.
           const materialized = (await deps.onTurnSettling?.(session, !(emptyResult && localCommandOf(msg) === null))) ?? 0
-          const moreQueued = session.handle.queueDepth > 0 || materialized > 0
+          const moreQueued = session.services.handle.queueDepth > 0 || materialized > 0
           log.debug(
             `[session ${session.meta.id}] result received — total msgs: ${msgCount}, ` +
-            `input.queueDepth=${session.handle.queueDepth}, moreQueued=${moreQueued}`,
+            `input.queueDepth=${session.services.handle.queueDepth}, moreQueued=${moreQueued}`,
           )
           // The turn this result closes is done. With moreQueued the next
           // turn hasn't STARTED yet (its echo hasn't landed), so turnActive
           // is false either way — interrupt()'s dead-working-state probe
           // reads it as "no turn in flight".
-          session.turnActive = false
+          session.runtime.turn.turnActive = false
           if (moreQueued) {
             // Keep pendingTurns=1 so the UI continues to show "working" without
             // flicker. workingSince is RE-anchored at a REAL turn boundary (not
@@ -2004,8 +2004,8 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
             // re-anchoring there would snap a live turn's age back to ~0. An
             // empty LOCAL-COMMAND result (manual /compact) is the exception: it
             // settles as a real turn end, so it re-anchors like a non-empty one.
-            session.pendingTurns = 1
-            if (!emptyResult || localCommandOf(msg) !== null) session.workingSince = Date.now()
+            session.runtime.turn.pendingTurns = 1
+            if (!emptyResult || localCommandOf(msg) !== null) session.runtime.turn.workingSince = Date.now()
           } else {
             // Every queue-empty result clears the turn state — INCLUDING empty
             // bookends. An empty bookend landing between the micro-turns of a
@@ -2016,15 +2016,15 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
             // auto-interrupt a finished session). The stamps cover the real
             // hazard — long silent stretches mid-turn, where no result arrives
             // at all and pendingTurns holds regardless.
-            session.pendingTurns = 0
-            session.workingSince = undefined
+            session.runtime.turn.pendingTurns = 0
+            session.runtime.turn.workingSince = undefined
           }
           // Compaction is a mid-turn phenomenon — a `result` means the turn
           // (and any compaction it triggered) is done. The CLI normally clears
           // `compacting` via a status frame; this is a lifecycle bound so a
           // missed frame can't stick the "Recap…" label on forever.
-          if (session.compacting) {
-            session.compacting = undefined
+          if (session.runtime.compaction.compacting) {
+            session.runtime.compaction.compacting = undefined
             deps.broadcastInfo?.(session)
           }
           patchSessionMeta(session.meta, { lastTurnAt: Date.now() })
@@ -2052,7 +2052,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
       session_id: session.meta.id,
       receivedAt: Date.now(),
     } as unknown as SDKMessage
-    for (const sub of session.channels.subscribers.values()) {
+    for (const sub of session.runtime.channels.subscribers.values()) {
       try { sub.push(synthetic) } catch { /* subscriber dead — skip */ }
     }
   } finally {
@@ -2268,8 +2268,8 @@ export function applySdkAutoCompactFacts(
   // Merge into the facts cache: a threshold-less set (the disabled shape) must
   // not drop a previously seen real threshold, or the next result would
   // resolve the formula replica over it.
-  const prev = session.lastSdkAutoCompact
-  session.lastSdkAutoCompact =
+  const prev = session.runtime.usage.lastSdkAutoCompact
+  session.runtime.usage.lastSdkAutoCompact =
     prev && prev.model === facts.model
       ? {
           ...facts,
@@ -2278,7 +2278,7 @@ export function applySdkAutoCompactFacts(
           rawMaxTokens: facts.rawMaxTokens ?? prev.rawMaxTokens,
         }
       : facts
-  const last = session.lastContextUsage
+  const last = session.runtime.usage.lastContextUsage
   if (!last) return
   // Drift comparison must derive against the same effective window the
   // fallback derivation uses (the spawn-intent window when set) — deriving
@@ -2498,7 +2498,7 @@ export function liteContextUsageFromFacts(facts: unknown): LiteContextUsage | nu
  *  the guard below doesn't fire and the input-only estimate is what the bar
  *  shows, keeping it live. */
 export function applyContextUsage(session: Session, usage: LiteContextUsage): void {
-  const last = session.lastContextUsage
+  const last = session.runtime.usage.lastContextUsage
   if (usage.degraded && last && !last.degraded) {
     log.debug(
       `[context-usage] degraded snapshot over healthy last-good → keeping ` +
@@ -2508,8 +2508,8 @@ export function applyContextUsage(session: Session, usage: LiteContextUsage): vo
     )
     return
   }
-  session.lastContextUsage = usage
-  for (const sub of session.channels.contextUsageSubscribers) {
+  session.runtime.usage.lastContextUsage = usage
+  for (const sub of session.runtime.channels.contextUsageSubscribers) {
     try { sub.push(usage) } catch { /* subscriber dead — skip */ }
   }
 }

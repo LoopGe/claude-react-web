@@ -6,7 +6,8 @@ import { SessionManager } from './session-manager.js'
 import { SessionStore } from './persistence.js'
 import { ProviderRegistry } from './providers/registry.js'
 import { NativeSessionLog } from './providers/native/session-log/log.js'
-import { createSessionChannels, type Session } from './session-types.js'
+import type { Session } from './session-types.js'
+import { makeSessionRuntime } from './__test-utils__/session.js'
 import type { SessionStats } from '../shared/session-stats.js'
 
 const STATS: SessionStats = {
@@ -46,6 +47,9 @@ async function setup(handle: { getSessionStats?: () => Promise<unknown> } | null
   } as never)
   const sm = new SessionManager({ store, providers: registry })
   const push = vi.fn()
+  const runtime = makeSessionRuntime()
+  runtime.channels.sessionStatsSubscribers = new Set([{ push }]) as unknown as Session['runtime']['channels']['sessionStatsSubscribers']
+  runtime.usage.sessionStatsRefreshSeq = 0
   const session = {
     meta: {
       id: 's-live',
@@ -55,9 +59,8 @@ async function setup(handle: { getSessionStats?: () => Promise<unknown> } | null
       messageCount: 0,
       terminated: opts.terminated ?? false,
     },
-    handle: handle ?? {},
-    channels: { ...createSessionChannels(), sessionStatsSubscribers: new Set([{ push }]) },
-    sessionStatsRefreshSeq: 0,
+    runtime,
+    services: { handle: handle ?? {} },
   } as unknown as Session
   managers.push({ sm, session })
   ;(sm as unknown as { sessions: Map<string, Session> }).sessions.set('s-live', session)
@@ -92,7 +95,7 @@ describe('SessionManager session stats', () => {
     sm.refreshSessionStats('s-live')
     await vi.waitFor(() => expect(push).toHaveBeenCalledTimes(1))
     expect(push).toHaveBeenCalledWith(STATS)
-    expect(session.lastSessionStats).toEqual(STATS)
+    expect(session.runtime.usage.lastSessionStats).toEqual(STATS)
     // Same fold again: equality guard skips the redundant push.
     sm.refreshSessionStats('s-live')
     await Promise.resolve()

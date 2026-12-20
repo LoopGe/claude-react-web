@@ -63,7 +63,8 @@ import { AnthropicModelDiscovery } from './model-discovery.js'
 import { NativeModelContextResolver, type NativeModelContext, type NativeModelRoute } from './model-context.js'
 import { HttpError } from '../../errors.js'
 import { PermissionBroker, QUESTION_RESULT } from '../../permission-broker.js'
-import { createSessionChannels, type Session } from '../../session-types.js'
+import type { Session } from '../../session-types.js'
+import { makeSessionRuntime } from '../../__test-utils__/session.js'
 import type { NativeTaskManager } from './task-manager.js'
 import type { ToolDef, ToolOutcome } from './tools/types.js'
 import { UploadStore } from '../../upload-store.js'
@@ -12430,7 +12431,8 @@ describe('native session sandbox seam', () => {
   function minimalBrokerSession(id: string, cwd: string, permissionMode = 'default'): Session {
     return {
       meta: { id, provider: 'native', createdAt: 0, lastActivityAt: 0, cwd, permissionMode, messageCount: 0, terminated: false },
-      channels: createSessionChannels(),
+      runtime: makeSessionRuntime(),
+      services: { handle: {} },
     } as unknown as Session
   }
 

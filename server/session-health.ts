@@ -96,12 +96,12 @@ export class SessionHealthMonitor {
    *     respond before kicking again. After that escalate to unload. */
   private checkStuck(id: string, s: Session, now: number): void {
     if (this.deps.workingStuckMs <= 0) return
-    if (!s.running || s.meta.terminated) return
+    if (!s.runtime.turn.running || s.meta.terminated) return
     const pendingPermissions = this.deps.pendingPermissionCount(s)
     // Only check sessions that are actively working (mid-turn).
     // Idle sessions (pendingTurns=0, no pending permissions) are not stuck —
     // they are waiting for user input and should persist indefinitely.
-    if (s.pendingTurns === 0 && pendingPermissions === 0) return
+    if (s.runtime.turn.pendingTurns === 0 && pendingPermissions === 0) return
 
     const idleSince = now - s.meta.lastActivityAt
     if (idleSince <= this.deps.workingStuckMs) return
@@ -110,10 +110,10 @@ export class SessionHealthMonitor {
     // half-spawned subprocess. Schedule unload directly. (Both rings — frame
     // arrival order guarantees main frames precede subagent ones, but summing
     // keeps the check equivalent to the pre-split single ring.)
-    if (s.history.length + s.subagentHistory.length === 0) {
+    if (s.runtime.transcript.history.length + s.runtime.transcript.subagentHistory.length === 0) {
       log.warn(
         `[session ${id}] init never completed — no messages after ${idleSince}ms ` +
-        `(pendingTurns=${s.pendingTurns}, subscribers=${s.channels.subscribers.size}). Force-unloading.`,
+        `(pendingTurns=${s.runtime.turn.pendingTurns}, subscribers=${s.runtime.channels.subscribers.size}). Force-unloading.`,
       )
       void this.deps.unload(id, { terminated: true, reason: 'init_stuck' })
       return
@@ -122,16 +122,16 @@ export class SessionHealthMonitor {
     // Mid-turn but truly stuck (lastActivityAt is older than threshold).
     // De-dup repeated kicks: if we already fired an interrupt recently,
     // wait it out before deciding what to do next.
-    if (s.autoInterruptedAt && now - s.autoInterruptedAt < AUTO_INTERRUPT_DEDUP_MS) {
+    if (s.runtime.turn.autoInterruptedAt && now - s.runtime.turn.autoInterruptedAt < AUTO_INTERRUPT_DEDUP_MS) {
       return
     }
 
     // If we ALREADY tried interrupt once and it didn't break the silence
     // (autoInterruptedAt was set, dedup window has now passed, AND we're
     // still stuck), the SDK subprocess is wedged. Escalate to unload.
-    if (s.autoInterruptedAt) {
+    if (s.runtime.turn.autoInterruptedAt) {
       log.error(
-        `[session ${id}] still silent ${now - s.autoInterruptedAt}ms after auto-interrupt — escalating to unload`,
+        `[session ${id}] still silent ${now - s.runtime.turn.autoInterruptedAt}ms after auto-interrupt — escalating to unload`,
       )
       void this.deps.unload(id, { terminated: true, reason: 'stuck' })
       return
@@ -140,16 +140,16 @@ export class SessionHealthMonitor {
     const startedAt = Date.now()
     log.warn(
       `[session ${id}] no SDK message for ${idleSince}ms — auto-interrupting ` +
-      `(pendingTurns=${s.pendingTurns}, pending perms=${pendingPermissions}, ` +
-      `subscribers=${s.channels.subscribers.size}, history=${s.history.length + s.subagentHistory.length})`,
+      `(pendingTurns=${s.runtime.turn.pendingTurns}, pending perms=${pendingPermissions}, ` +
+      `subscribers=${s.runtime.channels.subscribers.size}, history=${s.runtime.transcript.history.length + s.runtime.transcript.subagentHistory.length})`,
     )
-    s.autoInterruptedAt = now
-    if (!s.handle.interrupt) {
+    s.runtime.turn.autoInterruptedAt = now
+    if (!s.services.handle.interrupt) {
       log.warn(`[session ${id}] provider does not support interrupt; escalating to unload`)
       void this.deps.unload(id, { terminated: true, reason: 'stuck' })
       return
     }
-    s.handle.interrupt().then(
+    s.services.handle.interrupt().then(
       () => log.warn(`[session ${id}] auto-interrupt() resolved in ${Date.now() - startedAt}ms`),
       (err) => log.error(`[session ${id}] auto-interrupt() rejected after ${Date.now() - startedAt}ms:`, err),
     )

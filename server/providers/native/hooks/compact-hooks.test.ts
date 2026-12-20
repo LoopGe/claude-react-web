@@ -112,7 +112,7 @@ const callAutoCompact = (session: Session, pressure?: Pressure | null) =>
 const callManualCompact = (session: Session, instructions?: string) => {
   // Mimic the spawn binding: record the request, then drive the consumer that
   // reads it (defer-consume: the consumer clears the field only when it starts).
-  session.manualCompactRequest = { instructions }
+  session.runtime.compaction.manualCompactRequest = { instructions }
   return (sm as unknown as { runManualCompact(session: Session): Promise<void> })
     .runManualCompact(session)
 }
@@ -126,7 +126,7 @@ async function createNativeSession(): Promise<{ id: string; live: Session; core:
   // NativeProvider always constructs a NativeSession core, whose dispatchHook /
   // compactInPlace are required methods (optional only on the NativeSessionCore
   // contract) — narrow to the concrete class so spies and binds type cleanly.
-  const core = nativeCoreOf(live.handle)! as NativeSession
+  const core = nativeCoreOf(live.services.handle)! as NativeSession
   // The constructor starts the SessionStart seam asynchronously. Await it so a
   // spy installed by a test observes exactly the events it is about to drive,
   // never a late startup dispatch.
@@ -137,26 +137,26 @@ async function createNativeSession(): Promise<{ id: string; live: Session; core:
 describe('PreCompact host seam (manager, pre-summarization)', () => {
   it('exit-0 plain stdout shapes the summary — custom instructions reach summarize', async () => {
     const { live } = await createNativeSession()
-    live.handle.compactInPlace = vi.fn(async () => {})
-    live.handle.dispatchHook = vi.fn(async (): Promise<HookDecision> => ({
+    live.services.handle.compactInPlace = vi.fn(async () => {})
+    live.services.handle.dispatchHook = vi.fn(async (): Promise<HookDecision> => ({
       action: 'continue', additionalContext: [], customInstructions: 'HOOK-INSTR',
     }))
 
     await callAutoCompact(live, OVER_THRESHOLD)
 
-    expect(live.handle.dispatchHook).toHaveBeenCalledWith('PreCompact', expect.objectContaining({
+    expect(live.services.handle.dispatchHook).toHaveBeenCalledWith('PreCompact', expect.objectContaining({
       hook_event_name: 'PreCompact', trigger: 'auto',
     }))
     expect(summarizeForCompact).toHaveBeenCalledTimes(1)
     expect(vi.mocked(summarizeForCompact).mock.calls[0][2]?.customInstructions).toBe('HOOK-INSTR')
-    expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+    expect(live.services.handle.compactInPlace).toHaveBeenCalledTimes(1)
   })
 
   it('exit-2 aborts BEFORE summarization — no summarize, no journal prepare, no compactInPlace', async () => {
     const { id, live } = await createNativeSession()
     const compactInPlace = vi.fn(async () => {})
-    live.handle.compactInPlace = compactInPlace
-    live.handle.dispatchHook = vi.fn(async (): Promise<HookDecision> => ({
+    live.services.handle.compactInPlace = compactInPlace
+    live.services.handle.dispatchHook = vi.fn(async (): Promise<HookDecision> => ({
       action: 'block', block: { reason: 'nope', target: 'user' }, additionalContext: [],
     }))
 
@@ -171,32 +171,32 @@ describe('PreCompact host seam (manager, pre-summarization)', () => {
 
   it('a handle without dispatchHook (claude-shaped) compacts with no PreCompact dispatch', async () => {
     const { live } = await createNativeSession()
-    live.handle.compactInPlace = vi.fn(async () => {})
-    delete live.handle.dispatchHook
+    live.services.handle.compactInPlace = vi.fn(async () => {})
+    delete live.services.handle.dispatchHook
 
     await callAutoCompact(live, OVER_THRESHOLD)
 
     expect(summarizeForCompact).toHaveBeenCalledTimes(1)
-    expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+    expect(live.services.handle.compactInPlace).toHaveBeenCalledTimes(1)
     expect(vi.mocked(summarizeForCompact).mock.calls[0][2]?.customInstructions).toBeUndefined()
   })
 
   it('manual /compact dispatches PreCompact with trigger manual; exit-2 aborts before summarize', async () => {
     const { id, live } = await createNativeSession()
-    live.handle.dispatchHook = vi.fn(async (): Promise<HookDecision> => ({
+    live.services.handle.dispatchHook = vi.fn(async (): Promise<HookDecision> => ({
       action: 'block', block: { reason: 'manual-nope', target: 'user' }, additionalContext: [],
     }))
 
     await expect(sm.compact(id)).rejects.toMatchObject({ status: 409 })
 
-    expect(live.handle.dispatchHook).toHaveBeenCalledWith('PreCompact', expect.objectContaining({ trigger: 'manual' }))
+    expect(live.services.handle.dispatchHook).toHaveBeenCalledWith('PreCompact', expect.objectContaining({ trigger: 'manual' }))
     expect(summarizeForCompact).not.toHaveBeenCalled()
   })
 
   it('manual focus instructions reach the hook payload and merge ahead of hook stdout', async () => {
     const { live } = await createNativeSession()
-    live.handle.compactInPlace = vi.fn(async () => {})
-    live.handle.dispatchHook = vi.fn(async (): Promise<HookDecision> => ({
+    live.services.handle.compactInPlace = vi.fn(async () => {})
+    live.services.handle.dispatchHook = vi.fn(async (): Promise<HookDecision> => ({
       action: 'continue', additionalContext: [], customInstructions: 'HOOK-INSTR',
     }))
 
@@ -204,7 +204,7 @@ describe('PreCompact host seam (manager, pre-summarization)', () => {
 
     // CLI parity: the hook SEES the user's focus instructions (custom_instructions),
     // and the summarizer receives them merged Ryt-style — user first, hook after.
-    expect(live.handle.dispatchHook).toHaveBeenCalledWith('PreCompact', expect.objectContaining({
+    expect(live.services.handle.dispatchHook).toHaveBeenCalledWith('PreCompact', expect.objectContaining({
       hook_event_name: 'PreCompact', trigger: 'manual', custom_instructions: 'USER-INSTR',
     }))
     expect(vi.mocked(summarizeForCompact).mock.calls[0][2]?.customInstructions).toBe('USER-INSTR\nHOOK-INSTR')
@@ -212,14 +212,14 @@ describe('PreCompact host seam (manager, pre-summarization)', () => {
 
   it('manual without focus instructions keeps the payload null and the summary hook-only', async () => {
     const { live } = await createNativeSession()
-    live.handle.compactInPlace = vi.fn(async () => {})
-    live.handle.dispatchHook = vi.fn(async (): Promise<HookDecision> => ({
+    live.services.handle.compactInPlace = vi.fn(async () => {})
+    live.services.handle.dispatchHook = vi.fn(async (): Promise<HookDecision> => ({
       action: 'continue', additionalContext: [], customInstructions: 'HOOK-INSTR',
     }))
 
     await callManualCompact(live)
 
-    expect(live.handle.dispatchHook).toHaveBeenCalledWith('PreCompact', expect.objectContaining({
+    expect(live.services.handle.dispatchHook).toHaveBeenCalledWith('PreCompact', expect.objectContaining({
       trigger: 'manual', custom_instructions: null,
     }))
     expect(vi.mocked(summarizeForCompact).mock.calls[0][2]?.customInstructions).toBe('HOOK-INSTR')
@@ -227,26 +227,26 @@ describe('PreCompact host seam (manager, pre-summarization)', () => {
 
   it('interrupt cancels a pending manual compact request', async () => {
     const { id, live } = await createNativeSession()
-    live.manualCompactRequest = { instructions: 'keep X' }
+    live.runtime.compaction.manualCompactRequest = { instructions: 'keep X' }
     await sm.interrupt(id)
-    expect(live.manualCompactRequest).toBeUndefined()
+    expect(live.runtime.compaction.manualCompactRequest).toBeUndefined()
   })
 
   it('a busy skip preserves the request; the next idle settle consumes it', async () => {
     const { live } = await createNativeSession()
-    live.handle.compactInPlace = vi.fn(async () => {})
-    live.manualCompactRequest = { instructions: 'keep X' }
-    live.pendingTurns = 1 // phaseOf reads working — the idle gate must skip
+    live.services.handle.compactInPlace = vi.fn(async () => {})
+    live.runtime.compaction.manualCompactRequest = { instructions: 'keep X' }
+    live.runtime.turn.pendingTurns = 1 // phaseOf reads working — the idle gate must skip
     const consume = (sm as unknown as { runManualCompact(session: Session): Promise<void> }).runManualCompact
 
     await consume.call(sm, live)
     // Skipped, NOT consumed: the request survives for the next settle.
-    expect(live.manualCompactRequest).toEqual({ instructions: 'keep X' })
+    expect(live.runtime.compaction.manualCompactRequest).toEqual({ instructions: 'keep X' })
     expect(summarizeForCompact).not.toHaveBeenCalled()
 
-    live.pendingTurns = 0 // idle now
+    live.runtime.turn.pendingTurns = 0 // idle now
     await consume.call(sm, live)
-    expect(live.manualCompactRequest).toBeUndefined() // consumed at start
+    expect(live.runtime.compaction.manualCompactRequest).toBeUndefined() // consumed at start
     expect(vi.mocked(summarizeForCompact).mock.calls[0][2]?.customInstructions).toBe('keep X')
   })
 })

@@ -36,8 +36,8 @@ type StreamRequest = {
 type StreamHandler = (req: StreamRequest, round: number) => CanonicalEvent[] | Promise<CanonicalEvent[]>
 
 type LiveSession = {
-  handle: ProviderSessionHandle
-  taskState: { tasks: Map<string, TaskRecordUi> }
+  services: { handle: ProviderSessionHandle }
+  runtime: { tasks: { tasks: Map<string, TaskRecordUi> } }
 }
 
 type Fixture = {
@@ -213,7 +213,7 @@ describe('native background-completion notification injection', () => {
     })
     const id = await createSession(fx, dir, 'notif-idle')
     const { frames, unsubscribe } = collectFrames(fx.sm, id)
-    const handle = liveSession(fx.sm, id).handle
+    const handle = liveSession(fx.sm, id).services.handle
 
     try {
       await fx.sm.send(id, 'run a background command')
@@ -259,7 +259,7 @@ describe('native background-completion notification injection', () => {
       // The live operational task/notification frame STILL emits (TasksPanel
       // roster); the two host folds agree on ONE record.
       expect(taskNotifications(frames, 'notif-idle')).toHaveLength(1)
-      const tasks = liveSession(fx.sm, id).taskState.tasks
+      const tasks = liveSession(fx.sm, id).runtime.tasks.tasks
       expect(tasks.size).toBe(1)
       expect(tasks.get('notif-idle')).toMatchObject({ status: 'completed', isBackgrounded: true })
       expect(tasks.get('notif-idle')?.result).toContain(bash.output)
@@ -283,7 +283,7 @@ describe('native background-completion notification injection', () => {
     fx.setStream((_req, round) => textTurn(`ROUND-${round}`))
     const id = await createSession(fx, dir, 'startup-context')
     const { frames, unsubscribe } = collectFrames(fx.sm, id)
-    const handle = liveSession(fx.sm, id).handle
+    const handle = liveSession(fx.sm, id).services.handle
     try {
       // Hydration itself must not spend a model round: the reminder waits for
       // the user to speak (the deviation from the CLI's own wake documented
@@ -337,7 +337,7 @@ describe('native background-completion notification injection', () => {
     })
     const id = await createSession(fx, dir, 'notif-vs-wake', hooks)
     const { frames, unsubscribe } = collectFrames(fx.sm, id)
-    const handle = liveSession(fx.sm, id).handle
+    const handle = liveSession(fx.sm, id).services.handle
 
     try {
       await fx.sm.send(id, 'go')
@@ -395,7 +395,7 @@ describe('native background-completion notification injection', () => {
     })
     const id = await createSession(fx, dir, 'notif-interrupt')
     const { frames, unsubscribe } = collectFrames(fx.sm, id)
-    const handle = liveSession(fx.sm, id).handle
+    const handle = liveSession(fx.sm, id).services.handle
 
     try {
       await fx.sm.send(id, 'detach then interrupt')
@@ -434,7 +434,7 @@ describe('native background-completion notification injection', () => {
     })
     const id = await createSession(fx, dir, 'notif-destroy')
     const { frames, unsubscribe } = collectFrames(fx.sm, id)
-    const handle = liveSession(fx.sm, id).handle
+    const handle = liveSession(fx.sm, id).services.handle
 
     try {
       await fx.sm.send(id, 'detach then destroy')

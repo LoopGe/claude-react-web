@@ -1279,7 +1279,7 @@ describe('SessionManager', () => {
   // -------------------------------------------------------------------------
   // Background-task control (SDK gap #1): backgroundTasks()/stopTask() are
   // delegated through the provider handle (capability-gated), and the
-  // subagent watcher seeds/folds `session.taskState.tasks` so TasksPanel sees
+  // subagent watcher seeds/folds `session.runtime.tasks.tasks` so TasksPanel sees
   // watcher-tracked subagents the CLI never emits task_* frames for.
   // -------------------------------------------------------------------------
 
@@ -1635,8 +1635,8 @@ describe('SessionManager', () => {
       await tick()
       await tick()
       const liveTasks = (sm as unknown as {
-        sessions: Map<string, { taskState: { tasks: Map<string, { status: string }> } }>
-      }).sessions.get(info.id)!.taskState.tasks
+        sessions: Map<string, Session>
+      }).sessions.get(info.id)!.runtime.tasks.tasks
       await waitFor(() => liveTasks.get('agent-seed')?.status === 'completed')
 
       const snapshot = sm.subscribeTasks(info.id)!.snapshot
@@ -1681,9 +1681,9 @@ describe('SessionManager', () => {
   it('rejects a user turn when the provider input is already closed', async () => {
     const info = await sm.create({})
     const internals = sm as unknown as {
-      sessions: Map<string, { handle: { destroy: (reason: string) => void } }>
+      sessions: Map<string, Session>
     }
-    internals.sessions.get(info.id)!.handle.destroy('test-closed-input')
+    internals.sessions.get(info.id)!.services.handle.destroy('test-closed-input')
 
     await expect(sm.send(info.id, 'must-not-be-acknowledged')).rejects.toThrow(/not ready for input/i)
     expect(sm.getHistory(info.id)).toHaveLength(0)
@@ -1699,7 +1699,7 @@ describe('SessionManager', () => {
     await sm.send(info.id, 'third')
     expect(sm.get(info.id).working).toBe(true)
     const pendingOf = () =>
-      (sm as unknown as { sessions: Map<string, { pendingTurns: number }> }).sessions.get(info.id)!.pendingTurns
+      (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!.runtime.turn.pendingTurns
     // The invariant under test: back-to-back sends never inflate pendingTurns
     // past 1 (which would stick the UI in "working" forever once the SDK merged
     // queued messages into fewer turns). T7b: 'second'/'third' are queued-not-
@@ -1783,14 +1783,14 @@ describe('SessionManager', () => {
     // (endAllSubscribers): onEnd runs once, the map clears, and a dormant
     // session id returns null.
     const session = (sm as unknown as {
-      sessions: Map<string, { channels: { pluginSubscribers: Map<string, unknown> } }>
+      sessions: Map<string, Session>
     }).sessions.get(info.id)!
     const late: unknown[] = []
     const lateEnded = vi.fn()
     sm.subscribePluginFrames(info.id, (frame) => late.push(frame), lateEnded)
-    expect(session.channels.pluginSubscribers.size).toBe(1)
+    expect(session.runtime.channels.pluginSubscribers.size).toBe(1)
     await sm.unload(info.id)
-    expect(session.channels.pluginSubscribers.size).toBe(0)
+    expect(session.runtime.channels.pluginSubscribers.size).toBe(0)
     expect(lateEnded).toHaveBeenCalledTimes(1)
     expect(late).toHaveLength(0)
     expect(sm.subscribePluginFrames(info.id, () => {})).toBeNull()
@@ -1799,7 +1799,7 @@ describe('SessionManager', () => {
   describe('two-ring history split (main vs subagent)', () => {
     const sessionOf = (manager: SessionManager, id: string) => {
       const internals = manager as unknown as {
-        sessions: Map<string, { history: Array<{ uuid?: string }>; subagentHistory: Array<{ uuid?: string }> }>
+        sessions: Map<string, Session>
       }
       const s = internals.sessions.get(id)
       if (!s) throw new Error(`session ${id} not live`)
@@ -1813,8 +1813,8 @@ describe('SessionManager', () => {
       mockHandles[0].emit({ type: 'assistant', uuid: 's1', parent_tool_use_id: 'tu_task', message: { content: 'subagent text' } })
       await tick()
       const s = sessionOf(sm, info.id)
-      expect(uuids(s.history)).toEqual(['m1'])
-      expect(uuids(s.subagentHistory)).toEqual(['s1'])
+      expect(uuids(s.runtime.transcript.history)).toEqual(['m1'])
+      expect(uuids(s.runtime.transcript.subagentHistory)).toEqual(['s1'])
     })
 
     it('subagent volume evicts only subagent frames — the main ring is untouched', async () => {
@@ -1832,8 +1832,8 @@ describe('SessionManager', () => {
       }
       await tick()
       const s = sessionOf(smSmall, info.id)
-      expect(uuids(s.history)).toEqual(['m0', 'm1', 'm2'])
-      expect(uuids(s.subagentHistory)).toEqual(['s3', 's4'])
+      expect(uuids(s.runtime.transcript.history)).toEqual(['m0', 'm1', 'm2'])
+      expect(uuids(s.runtime.transcript.subagentHistory)).toEqual(['s3', 's4'])
       await smSmall.shutdown()
     })
 
@@ -1871,8 +1871,8 @@ describe('SessionManager', () => {
       // Y (it is dropped by the shared isRenderableSdkMessage gate, exactly
       // what a restart of X shows). Main rows keep their chronological order.
       const sY = sessionOf(sm, y.id)
-      expect(uuids(sY.subagentHistory)).toEqual([])
-      const mainUuids = uuids(sY.history)
+      expect(uuids(sY.runtime.transcript.subagentHistory)).toEqual([])
+      const mainUuids = uuids(sY.runtime.transcript.history)
       expect(mainUuids).toEqual([expect.any(String), 'asst-1', 'res-1'])
     })
 
@@ -2041,12 +2041,12 @@ describe('SessionManager', () => {
 
   it('rejects a permanent clear while an ordinary clear is already in flight', async () => {
     const info = await sm.create({})
-    const live = (sm as unknown as { sessions: Map<string, { clearing: boolean }> }).sessions.get(info.id)!
-    live.clearing = true
+    const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    live.runtime.turn.clearing = true
     try {
       await expect(sm.clear(info.id, { deleteTranscript: true })).rejects.toMatchObject({ status: 409 })
     } finally {
-      live.clearing = false
+      live.runtime.turn.clearing = false
     }
   })
 
@@ -2293,7 +2293,7 @@ describe('SessionManager', () => {
     process.env.CLAUDE_CONFIG_DIR = dir
     const smPrivate = sm as unknown as {
       pendingTitleWrites: Map<string, Promise<void>>
-      sessions: Map<string, { meta: { terminated: boolean } }>
+      sessions: Map<string, Session>
     }
     const titleFailure = Promise.reject(new Error('title write failed'))
     void titleFailure.catch(() => {})
@@ -2552,9 +2552,9 @@ describe('SessionManager', () => {
     await expect(sm.clear(info.id)).rejects.toThrow('spawn boom')
     spawnSpy.mockRestore()
     // X is still live, still runnable, no longer mid-clear.
-    const x = sm.get(info.id)
-    expect(x.id).toBe(info.id)
-    expect((x as { clearing?: boolean }).clearing).toBeFalsy()
+    const x = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    expect(x.meta.id).toBe(info.id)
+    expect(x.runtime.turn.clearing).toBeFalsy()
     // No fresh session was registered.
     expect(mockHandles).toHaveLength(1)
     // A new turn still works on X.
@@ -2938,7 +2938,7 @@ describe('SessionManager', () => {
     await tick()
 
     const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
-    live.handle.getSkillCompactionEntries = () => [
+    live.services.handle.getSkillCompactionEntries = () => [
       { afterUserUuid: rawUuid, body: 'DURABLE SKILL BODY' },
       { afterUserUuid: 'not-in-the-compaction-window', body: 'ORPHAN BODY' },
     ]
@@ -2972,10 +2972,10 @@ describe('SessionManager', () => {
 
       // The projection must stop at the summarizer input: neither real ring,
       // the live subscriber, nor transcript recording may see the hidden body.
-      expect.soft(live.history).toHaveLength(2)
-      expect.soft(live.subagentHistory).toHaveLength(1)
-      expect.soft(JSON.stringify(live.history)).not.toContain('DURABLE SKILL BODY')
-      expect.soft(JSON.stringify(live.subagentHistory)).not.toContain('DURABLE SKILL BODY')
+      expect.soft(live.runtime.transcript.history).toHaveLength(2)
+      expect.soft(live.runtime.transcript.subagentHistory).toHaveLength(1)
+      expect.soft(JSON.stringify(live.runtime.transcript.history)).not.toContain('DURABLE SKILL BODY')
+      expect.soft(JSON.stringify(live.runtime.transcript.subagentHistory)).not.toContain('DURABLE SKILL BODY')
       expect.soft(broadcasts).toEqual([])
       expect.soft(transcriptSpy).not.toHaveBeenCalled()
 
@@ -3001,10 +3001,10 @@ describe('SessionManager', () => {
     await tick()
 
     const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
-    live.handle.getSkillCompactionEntries = () => [{ afterUserUuid: rawUuid, body: 'AUTO SKILL BODY' }]
+    live.services.handle.getSkillCompactionEntries = () => [{ afterUserUuid: rawUuid, body: 'AUTO SKILL BODY' }]
     const compactInPlace = vi.fn(async () => {})
-    live.handle.compactInPlace = compactInPlace
-    live.lastContextUsage = {
+    live.services.handle.compactInPlace = compactInPlace
+    live.runtime.usage.lastContextUsage = {
       totalTokens: 90, maxTokens: 100, rawMaxTokens: 100, percentage: 90, model: 'test-model',
     }
 
@@ -3037,10 +3037,10 @@ describe('SessionManager', () => {
 
       // Inspect before the provider call: projection must not append the hidden
       // body to the rings or broadcast it (the rings are retained by compact).
-      expect.soft(live.history).toHaveLength(2)
-      expect.soft(live.subagentHistory).toHaveLength(1)
-      expect.soft(JSON.stringify(live.history)).not.toContain('AUTO SKILL BODY')
-      expect.soft(JSON.stringify(live.subagentHistory)).not.toContain('AUTO SKILL BODY')
+      expect.soft(live.runtime.transcript.history).toHaveLength(2)
+      expect.soft(live.runtime.transcript.subagentHistory).toHaveLength(1)
+      expect.soft(JSON.stringify(live.runtime.transcript.history)).not.toContain('AUTO SKILL BODY')
+      expect.soft(JSON.stringify(live.runtime.transcript.subagentHistory)).not.toContain('AUTO SKILL BODY')
       expect.soft(broadcasts).toEqual([])
       expect.soft(transcriptSpy).not.toHaveBeenCalled()
       expect.soft(compactInPlace).not.toHaveBeenCalled()
@@ -3087,7 +3087,7 @@ describe('SessionManager', () => {
         } | null,
       ): Promise<void>
     }).maybeAutoCompact(session, pressure)
-    const cachedUsage = (overrides: Partial<Session['lastContextUsage']> = {}) => ({
+    const cachedUsage = (overrides: Partial<Session['runtime']['usage']['lastContextUsage']> = {}) => ({
       totalTokens: 90,
       maxTokens: 100,
       rawMaxTokens: 100,
@@ -3099,12 +3099,12 @@ describe('SessionManager', () => {
     it('skips compact when the provider confirms threshold zero', async () => {
       const info = await sm.create({})
       const live = liveSession(info.id)
-      live.handle.compactInPlace = vi.fn(async () => {})
-      live.lastContextUsage = cachedUsage({ autoCompactThreshold: 0 })
+      live.services.handle.compactInPlace = vi.fn(async () => {})
+      live.runtime.usage.lastContextUsage = cachedUsage({ autoCompactThreshold: 0 })
 
       await callAutoCompact(live)
 
-      expect(live.handle.compactInPlace).not.toHaveBeenCalled()
+      expect(live.services.handle.compactInPlace).not.toHaveBeenCalled()
       expect(summarizeForCompact).not.toHaveBeenCalled()
     })
 
@@ -3112,14 +3112,14 @@ describe('SessionManager', () => {
       const info = await sm.create({})
       await sm.getTranscriptWindow(info.id) // create the holder
       const live = liveSession(info.id)
-      live.handle.compactInPlace = vi.fn(async () => {})
-      live.lastContextUsage = cachedUsage({ autoCompactThreshold: 100 })
+      live.services.handle.compactInPlace = vi.fn(async () => {})
+      live.runtime.usage.lastContextUsage = cachedUsage({ autoCompactThreshold: 100 })
       ;(sm as unknown as { transcriptStores: Map<string, { degraded: boolean }> })
         .transcriptStores.get(info.id)!.degraded = true
       // Pressure that WOULD fire (90/100 over a 50 threshold) — the degraded
       // fence must block the in-place compact (which deletes sidecars).
       await callAutoCompact(live, { totalTokens: 90, maxTokens: 100, model: 'test-model', autoCompactThreshold: 50 })
-      expect(live.handle.compactInPlace).not.toHaveBeenCalled()
+      expect(live.services.handle.compactInPlace).not.toHaveBeenCalled()
     })
 
     it('native compact appends to the KEPT sidecar — no reset batch, no journal, generation unchanged', async () => {
@@ -3131,9 +3131,9 @@ describe('SessionManager', () => {
       expect(await waitFor(() => sm.transcriptHead(info.id)?.headSeq === 3)).toBe(true)
       const prevGen = sm.transcriptHead(info.id)!.generation
       const live = liveSession(info.id)
-      live.handle.compactInPlace = vi.fn(async () => {})
+      live.services.handle.compactInPlace = vi.fn(async () => {})
       await callAutoCompact(live, { totalTokens: 90, maxTokens: 100, model: 'test-model', autoCompactThreshold: 50 })
-      expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+      expect(live.services.handle.compactInPlace).toHaveBeenCalledTimes(1)
       // The seq sidecar is KEPT and appended (no deletion, no reset batch):
       // the boundary + summary seq-assign onto the same space as the seed turn.
       const sidecarFile = join(dir, 'transcripts', `${info.id}.ndjson`)
@@ -3168,7 +3168,7 @@ describe('SessionManager', () => {
       const sub = sm.subscribeSessionCleared(info.id)
       void (async () => { for await (const f of sub!.iterable) frames.push(f as { kind?: string; clearedGeneration?: number }) })()
       const live = liveSession(info.id)
-      live.handle.compactInPlace = vi.fn(async () => {})
+      live.services.handle.compactInPlace = vi.fn(async () => {})
       await callAutoCompact(live, { totalTokens: 90, maxTokens: 100, model: 'test-model', autoCompactThreshold: 50 })
       await tick()
       // No universe reset: the client keeps its transcript (no cleared floor),
@@ -3261,14 +3261,14 @@ describe('SessionManager', () => {
         h.emit({ type: 'result', subtype: 'success', uuid: 'r1', session_id: info.id })
         expect(await waitFor(() => sm.transcriptHead(info.id)?.headSeq === 3)).toBe(true)
         const live = liveSession(info.id)
-        live.handle.compactInPlace = vi.fn(async () => {})
+        live.services.handle.compactInPlace = vi.fn(async () => {})
         await callAutoCompact(live, { totalTokens: 90, maxTokens: 100, model: 'test-model', autoCompactThreshold: 50 })
         const genAfter = sm.transcriptHead(info.id)!.generation
         // The real native compactInPlace appends its marker to the provider
         // log WITHOUT dropping the prior history; the mock no-op does not, so
         // simulate that evidence here: the full retained transcript + marker.
-        const boundaryUuid = (live.history.find((m) => m.type === 'system' && m.subtype === 'compact_boundary') as { uuid: string }).uuid
-        const summaryUuid = (live.history.find((m) => (m as { isCompactSummary?: boolean }).isCompactSummary === true) as { uuid: string }).uuid
+        const boundaryUuid = (live.runtime.transcript.history.find((m) => m.type === 'system' && m.subtype === 'compact_boundary') as { uuid: string }).uuid
+        const summaryUuid = (live.runtime.transcript.history.find((m) => (m as { isCompactSummary?: boolean }).isCompactSummary === true) as { uuid: string }).uuid
         const jsonlPath = join(dir, 'projects', encodeCwd(dir), `${info.id}.jsonl`)
         mkdirSync(dirname(jsonlPath), { recursive: true })
         writeFileSync(jsonlPath, [
@@ -3312,7 +3312,7 @@ describe('SessionManager', () => {
       expect(await waitFor(() => sm.transcriptHead(info.id)?.headSeq === 3)).toBe(true)
       const prevGen = sm.transcriptHead(info.id)!.generation
       const live = liveSession(info.id)
-      live.handle.compactInPlace = vi.fn(async () => {})
+      live.services.handle.compactInPlace = vi.fn(async () => {})
       await callAutoCompact(live, { totalTokens: 90, maxTokens: 100, model: 'test-model', autoCompactThreshold: 50 })
       expect(sm.transcriptHead(info.id)!.generation).toBe(prevGen)
       const epochs = sm.transcriptEpochs(info.id)
@@ -3365,44 +3365,44 @@ describe('SessionManager', () => {
     it('uses a positive provider threshold before the ratio fallback', async () => {
       const info = await sm.create({})
       const live = liveSession(info.id)
-      live.handle.compactInPlace = vi.fn(async () => {})
+      live.services.handle.compactInPlace = vi.fn(async () => {})
       // Ratio would fire at 80, but the provider's 100 threshold has not fired.
-      live.lastContextUsage = cachedUsage({ autoCompactThreshold: 100 })
+      live.runtime.usage.lastContextUsage = cachedUsage({ autoCompactThreshold: 100 })
 
       await callAutoCompact(live)
 
-      expect(live.handle.compactInPlace).not.toHaveBeenCalled()
+      expect(live.services.handle.compactInPlace).not.toHaveBeenCalled()
     })
 
     it('consumes the provider threshold without a pin prefix', async () => {
       const info = await sm.create({ settings: { autoCompactWindow: 80 } } as unknown as Parameters<typeof sm.create>[0])
       const live = liveSession(info.id)
-      live.handle.compactInPlace = vi.fn(async () => {})
+      live.services.handle.compactInPlace = vi.fn(async () => {})
       // Provider reports 100; totalTokens 90 < 100 → no compaction, even though the
       // spawn pin is 80 (the manager no longer treats the pin as a threshold).
-      live.lastContextUsage = cachedUsage({ autoCompactThreshold: 100 })
+      live.runtime.usage.lastContextUsage = cachedUsage({ autoCompactThreshold: 100 })
 
       await callAutoCompact(live)
 
-      expect(live.handle.compactInPlace).not.toHaveBeenCalled()
+      expect(live.services.handle.compactInPlace).not.toHaveBeenCalled()
     })
 
     it('uses the ratio fallback only when the threshold is absent', async () => {
       const info = await sm.create({})
       const live = liveSession(info.id)
-      live.handle.compactInPlace = vi.fn(async () => {})
-      live.lastContextUsage = cachedUsage()
+      live.services.handle.compactInPlace = vi.fn(async () => {})
+      live.runtime.usage.lastContextUsage = cachedUsage()
 
       await callAutoCompact(live)
 
-      expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+      expect(live.services.handle.compactInPlace).toHaveBeenCalledTimes(1)
     })
 
     it('accepts raw over-window pressure instead of narrowing it through the cached UI snapshot', async () => {
       const info = await sm.create({})
       const live = liveSession(info.id)
-      live.handle.compactInPlace = vi.fn(async () => {})
-      live.lastContextUsage = cachedUsage({
+      live.services.handle.compactInPlace = vi.fn(async () => {})
+      live.runtime.usage.lastContextUsage = cachedUsage({
         totalTokens: 300_000,
         maxTokens: 1_000_000,
         rawMaxTokens: 1_000_000,
@@ -3418,8 +3418,8 @@ describe('SessionManager', () => {
         autoCompactThreshold: 160_000,
       })
 
-      expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
-      const boundary = live.history.find((message) =>
+      expect(live.services.handle.compactInPlace).toHaveBeenCalledTimes(1)
+      const boundary = live.runtime.transcript.history.find((message) =>
         message.type === 'system' && message.subtype === 'compact_boundary')
       expect(boundary).toMatchObject({ compact_metadata: { pre_tokens: 300_000 } })
     })
@@ -3428,13 +3428,13 @@ describe('SessionManager', () => {
       captureNativeRequests(sm)
       const info = await sm.create({ provider: 'native', cwd: TEST_CWD, model })
       const live = liveSession(info.id)
-      const enqueue = vi.spyOn(live.handle, 'enqueueUserMessage')
+      const enqueue = vi.spyOn(live.services.handle, 'enqueueUserMessage')
       return { info, live, enqueue }
     }
 
     it('compacts against current raw usage before an idle native send enqueues', async () => {
       const { info, live, enqueue } = await nativeSendFixture()
-      live.lastContextUsage = cachedUsage({
+      live.runtime.usage.lastContextUsage = cachedUsage({
         totalTokens: 100_000,
         maxTokens: 1_000_000,
         rawMaxTokens: 1_000_000,
@@ -3442,70 +3442,70 @@ describe('SessionManager', () => {
         model: 'large',
         autoCompactThreshold: 800_000,
       })
-      live.handle.getContextUsage = vi.fn(async () => ({
+      live.services.handle.getContextUsage = vi.fn(async () => ({
         totalTokens: 300_000,
         maxTokens: 200_000,
         model: 'small',
         autoCompactThreshold: 160_000,
       }))
-      live.handle.compactInPlace = vi.fn(async () => {})
+      live.services.handle.compactInPlace = vi.fn(async () => {})
 
       await sm.send(info.id, 'down-switch')
 
       // The first call is the pre-dispatch pressure check (it must run before
       // the compact); the manager also fires a post-compact refresh probe.
-      expect(vi.mocked(live.handle.getContextUsage).mock.invocationCallOrder[0])
-        .toBeLessThan(vi.mocked(live.handle.compactInPlace).mock.invocationCallOrder[0])
-      expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(live.services.handle.getContextUsage).mock.invocationCallOrder[0])
+        .toBeLessThan(vi.mocked(live.services.handle.compactInPlace).mock.invocationCallOrder[0])
+      expect(live.services.handle.compactInPlace).toHaveBeenCalledTimes(1)
       expect(enqueue).toHaveBeenCalledTimes(1)
-      expect(vi.mocked(live.handle.compactInPlace).mock.invocationCallOrder[0])
+      expect(vi.mocked(live.services.handle.compactInPlace).mock.invocationCallOrder[0])
         .toBeLessThan(enqueue.mock.invocationCallOrder[0])
     })
 
     it('runs the same precheck for sendContent and honors threshold zero', async () => {
       const { info, live, enqueue } = await nativeSendFixture()
-      live.handle.getContextUsage = vi.fn(async () => ({
+      live.services.handle.getContextUsage = vi.fn(async () => ({
         totalTokens: 300_000,
         maxTokens: 16_000,
         model: 'small',
         autoCompactThreshold: 0,
       }))
-      live.handle.compactInPlace = vi.fn(async () => {})
+      live.services.handle.compactInPlace = vi.fn(async () => {})
 
       await sm.sendContent(info.id, [{ type: 'text', text: 'no viable proactive threshold' }])
 
-      expect(live.handle.getContextUsage).toHaveBeenCalledTimes(1)
-      expect(live.handle.compactInPlace).not.toHaveBeenCalled()
+      expect(live.services.handle.getContextUsage).toHaveBeenCalledTimes(1)
+      expect(live.services.handle.compactInPlace).not.toHaveBeenCalled()
       expect(enqueue).toHaveBeenCalledTimes(1)
     })
 
     it.each(['working', 'queued'] as const)('does not start a usage precheck while %s', async (phase) => {
       const { info, live } = await nativeSendFixture()
-      live.handle.getContextUsage = vi.fn(async () => ({
+      live.services.handle.getContextUsage = vi.fn(async () => ({
         totalTokens: 300_000,
         maxTokens: 200_000,
         model: 'small',
         autoCompactThreshold: 160_000,
       }))
-      live.handle.compactInPlace = vi.fn(async () => {})
-      if (phase === 'working') live.pendingTurns = 1
-      else Object.defineProperty(live.handle, 'queueDepth', { configurable: true, value: 1 })
+      live.services.handle.compactInPlace = vi.fn(async () => {})
+      if (phase === 'working') live.runtime.turn.pendingTurns = 1
+      else Object.defineProperty(live.services.handle, 'queueDepth', { configurable: true, value: 1 })
 
       await sm.send(info.id, phase)
 
-      expect(live.handle.getContextUsage).not.toHaveBeenCalled()
-      expect(live.handle.compactInPlace).not.toHaveBeenCalled()
+      expect(live.services.handle.getContextUsage).not.toHaveBeenCalled()
+      expect(live.services.handle.compactInPlace).not.toHaveBeenCalled()
     })
 
     it('logs a summary failure and still enqueues the user message', async () => {
       const { info, live, enqueue } = await nativeSendFixture()
-      live.handle.getContextUsage = vi.fn(async () => ({
+      live.services.handle.getContextUsage = vi.fn(async () => ({
         totalTokens: 300_000,
         maxTokens: 200_000,
         model: 'small',
         autoCompactThreshold: 160_000,
       }))
-      live.handle.compactInPlace = vi.fn(async () => {})
+      live.services.handle.compactInPlace = vi.fn(async () => {})
       vi.mocked(summarizeForCompact).mockImplementationOnce(async () => {
         throw new Error('summary unavailable')
       })
@@ -3528,13 +3528,13 @@ describe('SessionManager', () => {
       // A user's send awaits this fail-open path; the long user-invoked
       // compact deadline must not leak into it and stall sends for minutes.
       const { info, live } = await nativeSendFixture()
-      live.handle.getContextUsage = vi.fn(async () => ({
+      live.services.handle.getContextUsage = vi.fn(async () => ({
         totalTokens: 300_000,
         maxTokens: 200_000,
         model: 'small',
         autoCompactThreshold: 160_000,
       }))
-      live.handle.compactInPlace = vi.fn(async () => {})
+      live.services.handle.compactInPlace = vi.fn(async () => {})
 
       await sm.send(info.id, 'trigger')
 
@@ -3543,21 +3543,21 @@ describe('SessionManager', () => {
 
     it('surfaces usage-control errors instead of treating them as compact failures', async () => {
       const { info, live, enqueue } = await nativeSendFixture()
-      live.handle.getContextUsage = vi.fn(async () => { throw new Error('usage control unavailable') })
-      live.handle.compactInPlace = vi.fn(async () => {})
+      live.services.handle.getContextUsage = vi.fn(async () => { throw new Error('usage control unavailable') })
+      live.services.handle.compactInPlace = vi.fn(async () => {})
 
       await expect(sm.send(info.id, 'must not dispatch')).rejects.toMatchObject({
         status: 502,
         message: 'context usage failed: usage control unavailable',
       })
       expect(enqueue).not.toHaveBeenCalled()
-      expect(live.handle.compactInPlace).not.toHaveBeenCalled()
+      expect(live.services.handle.compactInPlace).not.toHaveBeenCalled()
     })
 
     it('joins an in-flight post-turn compact before enqueue without summarizing twice', async () => {
       const { info, live, enqueue } = await nativeSendFixture()
       let compacted = false
-      live.lastContextUsage = cachedUsage({
+      live.runtime.usage.lastContextUsage = cachedUsage({
         totalTokens: 300_000,
         maxTokens: 200_000,
         rawMaxTokens: 200_000,
@@ -3565,13 +3565,13 @@ describe('SessionManager', () => {
         model: 'small',
         autoCompactThreshold: 160_000,
       })
-      live.handle.getContextUsage = vi.fn(async () => ({
+      live.services.handle.getContextUsage = vi.fn(async () => ({
         totalTokens: compacted ? 0 : 300_000,
         maxTokens: 200_000,
         model: 'small',
         autoCompactThreshold: 160_000,
       }))
-      live.handle.compactInPlace = vi.fn(async () => { compacted = true })
+      live.services.handle.compactInPlace = vi.fn(async () => { compacted = true })
       let releaseSummary!: (summary: string) => void
       vi.mocked(summarizeForCompact).mockImplementationOnce(
         () => new Promise<string>((resolve) => { releaseSummary = resolve }),
@@ -3583,28 +3583,28 @@ describe('SessionManager', () => {
       await tick()
       try {
         expect(enqueue).not.toHaveBeenCalled()
-        expect(live.handle.getContextUsage).not.toHaveBeenCalled()
+        expect(live.services.handle.getContextUsage).not.toHaveBeenCalled()
       } finally {
         releaseSummary('JOINED SUMMARY')
         await postTurn
         await pendingSend
       }
 
-      expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+      expect(live.services.handle.compactInPlace).toHaveBeenCalledTimes(1)
       expect(summarizeForCompact).toHaveBeenCalledTimes(1)
       // Two calls: the post-compact refresh probe fired inside the compact and
       // the send's own pre-dispatch check after joining. The pre-release
       // assertion above pins that the send did not probe while joining.
-      expect(live.handle.getContextUsage).toHaveBeenCalledTimes(2)
+      expect(live.services.handle.getContextUsage).toHaveBeenCalledTimes(2)
       expect(enqueue).toHaveBeenCalledTimes(1)
-      expect(vi.mocked(live.handle.compactInPlace).mock.invocationCallOrder[0])
+      expect(vi.mocked(live.services.handle.compactInPlace).mock.invocationCallOrder[0])
         .toBeLessThan(enqueue.mock.invocationCallOrder[0])
     })
 
     it('refetches usage when a post-turn compact starts and finishes during the usage await', async () => {
       const { info, live, enqueue } = await nativeSendFixture()
       let compacted = false
-      live.lastContextUsage = cachedUsage({
+      live.runtime.usage.lastContextUsage = cachedUsage({
         totalTokens: 300_000,
         maxTokens: 200_000,
         rawMaxTokens: 200_000,
@@ -3613,7 +3613,7 @@ describe('SessionManager', () => {
         autoCompactThreshold: 160_000,
       })
       let resolveFirstUsage!: (value: unknown) => void
-      live.handle.getContextUsage = vi.fn()
+      live.services.handle.getContextUsage = vi.fn()
         .mockImplementationOnce(() => new Promise((resolve) => { resolveFirstUsage = resolve }))
         .mockImplementation(async () => ({
           totalTokens: compacted ? 0 : 300_000,
@@ -3621,10 +3621,10 @@ describe('SessionManager', () => {
           model: 'small',
           autoCompactThreshold: 160_000,
         }))
-      live.handle.compactInPlace = vi.fn(async () => { compacted = true })
+      live.services.handle.compactInPlace = vi.fn(async () => { compacted = true })
 
       const pendingSend = sm.send(info.id, 'fresh pressure only')
-      await vi.waitFor(() => expect(live.handle.getContextUsage).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => expect(live.services.handle.getContextUsage).toHaveBeenCalledTimes(1))
       await callAutoCompact(live)
       expect(compacted).toBe(true)
       resolveFirstUsage({
@@ -3637,20 +3637,20 @@ describe('SessionManager', () => {
 
       // Three calls: the send's first check, the post-compact refresh probe,
       // and the post-restart refetch after the join saw a new operation.
-      expect(live.handle.getContextUsage).toHaveBeenCalledTimes(3)
+      expect(live.services.handle.getContextUsage).toHaveBeenCalledTimes(3)
       expect(summarizeForCompact).toHaveBeenCalledTimes(1)
-      expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+      expect(live.services.handle.compactInPlace).toHaveBeenCalledTimes(1)
       expect(enqueue).toHaveBeenCalledTimes(1)
-      expect(vi.mocked(live.handle.compactInPlace).mock.invocationCallOrder[0])
+      expect(vi.mocked(live.services.handle.compactInPlace).mock.invocationCallOrder[0])
         .toBeLessThan(enqueue.mock.invocationCallOrder[0])
     })
 
     it('rechecks send currency after the usage await', async () => {
       const { info, live, enqueue } = await nativeSendFixture()
       let resolveUsage!: (value: unknown) => void
-      live.handle.getContextUsage = vi.fn(() => new Promise((resolve) => { resolveUsage = resolve }))
+      live.services.handle.getContextUsage = vi.fn(() => new Promise((resolve) => { resolveUsage = resolve }))
       const pending = sm.send(info.id, 'cancel me')
-      await vi.waitFor(() => expect(live.handle.getContextUsage).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => expect(live.services.handle.getContextUsage).toHaveBeenCalledTimes(1))
 
       ;(sm as unknown as { cancelPendingSend(id: string, reason: 'interrupt'): void })
         .cancelPendingSend(info.id, 'interrupt')
@@ -3681,7 +3681,7 @@ describe('SessionManager', () => {
         uuid: 'live-1',
         session_id: sessionId,
       }]
-      const cached = (overrides: Partial<Session['lastContextUsage']> = {}) => ({
+      const cached = (overrides: Partial<Session['runtime']['usage']['lastContextUsage']> = {}) => ({
         totalTokens: 900, maxTokens: 1000, rawMaxTokens: 1000, percentage: 90, model: 'test-model',
         ...overrides,
       })
@@ -3690,11 +3690,11 @@ describe('SessionManager', () => {
         const live = liveSession(info.id)
         const liveMessages = liveInput(info.id)
         let revision = 5
-        live.handle.getLiveCompactionInput = vi.fn(() => liveMessages as never)
-        live.handle.getCompactionInput = vi.fn(() => [{ type: 'user', uuid: 'ring-1' }] as never)
-        live.handle.getCompactionInputRevision = vi.fn(() => revision)
-        live.handle.compactInPlace = vi.fn(async () => { revision++ })
-        live.lastContextUsage = cached()
+        live.services.handle.getLiveCompactionInput = vi.fn(() => liveMessages as never)
+        live.services.handle.getCompactionInput = vi.fn(() => [{ type: 'user', uuid: 'ring-1' }] as never)
+        live.services.handle.getCompactionInputRevision = vi.fn(() => revision)
+        live.services.handle.compactInPlace = vi.fn(async () => { revision++ })
+        live.runtime.usage.lastContextUsage = cached()
         return {
           info,
           live,
@@ -3712,16 +3712,16 @@ describe('SessionManager', () => {
         })
         expect(result).toBe(true)
         expect(vi.mocked(summarizeForCompact).mock.calls[0][0]).toBe(liveMessages)
-        expect(live.handle.getCompactionInput).not.toHaveBeenCalled()
-        expect(live.handle.compactInPlace).toHaveBeenCalledWith('MOCK SUMMARY', {
+        expect(live.services.handle.getCompactionInput).not.toHaveBeenCalled()
+        expect(live.services.handle.compactInPlace).toHaveBeenCalledWith('MOCK SUMMARY', {
           uuid: expect.any(String), timestamp: expect.any(String), summaryUuid: expect.any(String), trigger: 'auto',
         })
-        expect(live.lastContextUsage).toBeUndefined()
-        expect(live.autoCompacting).toBe(false)
-        expect(live.compacting).toBeUndefined()
-        const history = JSON.stringify(live.history)
+        expect(live.runtime.usage.lastContextUsage).toBeUndefined()
+        expect(live.runtime.compaction.autoCompacting).toBe(false)
+        expect(live.runtime.compaction.compacting).toBeUndefined()
+        const history = JSON.stringify(live.runtime.transcript.history)
         expect(history).toContain('MOCK SUMMARY')
-        expect(live.history.some((frame) => (frame as { subtype?: string }).subtype === 'compact_boundary')).toBe(true)
+        expect(live.runtime.transcript.history.some((frame) => (frame as { subtype?: string }).subtype === 'compact_boundary')).toBe(true)
       })
 
       it('shows the compacting state while summarizing and clears it afterwards', async () => {
@@ -3746,12 +3746,12 @@ describe('SessionManager', () => {
           })
           await vi.waitFor(() => expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(1))
           expect(sm.get(info.id).compacting).toBe(true)
-          expect(liveSession(info.id).autoCompacting).toBe(true)
+          expect(liveSession(info.id).runtime.compaction.autoCompacting).toBe(true)
           await vi.waitFor(() => expect(updates.some((session) => session.compacting === true)).toBe(true))
           release('MID SUMMARY')
           await expect(pending).resolves.toBe(true)
           expect(sm.get(info.id).compacting).toBeUndefined()
-          expect(liveSession(info.id).autoCompacting).toBe(false)
+          expect(liveSession(info.id).runtime.compaction.autoCompacting).toBe(false)
           await vi.waitFor(() => expect(updates.some((session) => session.compacting === undefined)).toBe(true))
         } finally {
           globalSub.unsubscribe()
@@ -3762,8 +3762,8 @@ describe('SessionManager', () => {
         const { info, live } = await fixture()
         let release!: () => void
         const gate = new Promise<void>((resolve) => { release = resolve })
-        live.autoCompacting = true
-        const inFlight = gate.then(() => { live.autoCompacting = false })
+        live.runtime.compaction.autoCompacting = true
+        const inFlight = gate.then(() => { live.runtime.compaction.autoCompacting = false })
         ;(sm as unknown as {
           autoCompactOperations: WeakMap<Session, { promise: Promise<void>; hasLanded: () => boolean }>
         }).autoCompactOperations.set(live, { promise: inFlight, hasLanded: () => true })
@@ -3773,15 +3773,15 @@ describe('SessionManager', () => {
         release()
         await expect(pending).resolves.toBe(true)
         expect(vi.mocked(summarizeForCompact)).not.toHaveBeenCalled()
-        expect(live.handle.compactInPlace).not.toHaveBeenCalled()
+        expect(live.services.handle.compactInPlace).not.toHaveBeenCalled()
       })
 
       it('starts its own compaction after joining an idle attempt that did not land', async () => {
         const { info, live } = await fixture()
         let release!: () => void
         const gate = new Promise<void>((resolve) => { release = resolve })
-        live.autoCompacting = true
-        const inFlight = gate.then(() => { live.autoCompacting = false })
+        live.runtime.compaction.autoCompacting = true
+        const inFlight = gate.then(() => { live.runtime.compaction.autoCompacting = false })
         ;(sm as unknown as {
           autoCompactOperations: WeakMap<Session, { promise: Promise<void>; hasLanded: () => boolean }>
         }).autoCompactOperations.set(live, { promise: inFlight, hasLanded: () => false })
@@ -3793,7 +3793,7 @@ describe('SessionManager', () => {
         release()
         await expect(pending).resolves.toBe(true)
         expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(1)
-        expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+        expect(live.services.handle.compactInPlace).toHaveBeenCalledTimes(1)
       })
 
       it('ignores a retained settled compaction entry when starting mid-turn work', async () => {
@@ -3808,7 +3808,7 @@ describe('SessionManager', () => {
         })
         expect(result).toBe(true)
         expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(1)
-        expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+        expect(live.services.handle.compactInPlace).toHaveBeenCalledTimes(1)
       })
 
       it('abandons compaction when the live history revision changes during summarization', async () => {
@@ -3823,8 +3823,8 @@ describe('SessionManager', () => {
           pressure: { totalTokens: 900, maxTokens: 1000, threshold: 800, model: 'test-model' },
         })
         expect(result).toBe(false)
-        expect(live.handle.compactInPlace).not.toHaveBeenCalled()
-        expect(JSON.stringify(live.history)).not.toContain('STALE SUMMARY')
+        expect(live.services.handle.compactInPlace).not.toHaveBeenCalled()
+        expect(JSON.stringify(live.runtime.transcript.history)).not.toContain('STALE SUMMARY')
       })
 
       it('abandons compaction when the turn signal aborts during summarization', async () => {
@@ -3842,14 +3842,14 @@ describe('SessionManager', () => {
         controller.abort(new Error('stopped'))
         release('ABORTED SUMMARY')
         await expect(pending).resolves.toBe(false)
-        expect(live.handle.compactInPlace).not.toHaveBeenCalled()
-        expect(live.compacting).toBeUndefined()
-        expect(live.autoCompacting).toBe(false)
+        expect(live.services.handle.compactInPlace).not.toHaveBeenCalled()
+        expect(live.runtime.compaction.compacting).toBeUndefined()
+        expect(live.runtime.compaction.autoCompacting).toBe(false)
       })
 
       it('returns false on a PreCompact hook block without summarizing', async () => {
         const { info, live } = await fixture()
-        live.handle.dispatchHook = vi.fn(async () => ({
+        live.services.handle.dispatchHook = vi.fn(async () => ({
           action: 'block' as const, block: { reason: 'no compact now' }, additionalContext: [],
         })) as never
         const result = await callCompactDuringTurn(info.id, {
@@ -3857,7 +3857,7 @@ describe('SessionManager', () => {
         })
         expect(result).toBe(false)
         expect(vi.mocked(summarizeForCompact)).not.toHaveBeenCalled()
-        expect(live.handle.compactInPlace).not.toHaveBeenCalled()
+        expect(live.services.handle.compactInPlace).not.toHaveBeenCalled()
       })
 
       it('is disabled by nativeAutoCompact and by a zero overflow retry cap', async () => {
@@ -3924,13 +3924,13 @@ describe('SessionManager', () => {
       h.emit({ type: 'result', subtype: 'success', uuid: 'r1', session_id: info.id })
       expect(await waitFor(() => sm.transcriptHead(info.id)?.headSeq === 3)).toBe(true)
       const live = liveSession(info.id)
-      live.handle.compactInPlace = vi.fn(async () => {})
+      live.services.handle.compactInPlace = vi.fn(async () => {})
       return { info, live, promptUuid: sent.uuid }
     }
 
     it('native auto-compact appends marker, retains ring, no session-cleared / generation bump', async () => {
       const { info, live, promptUuid } = await seededSession()
-      const before = live.history.length
+      const before = live.runtime.transcript.history.length
       const genBefore = sm.transcriptHead(info.id)!.generation
       const clearedFrames: unknown[] = []
       const sub = sm.subscribeSessionCleared(info.id)
@@ -3939,13 +3939,13 @@ describe('SessionManager', () => {
       await callAutoCompact(live, overThreshold)
 
       // Ring retained + appended: the pre-compact turn survives above the marker.
-      expect(live.history.length).toBe(before + 2)
-      const uuids = live.history.map((m) => (m as { uuid?: string }).uuid)
+      expect(live.runtime.transcript.history.length).toBe(before + 2)
+      const uuids = live.runtime.transcript.history.map((m) => (m as { uuid?: string }).uuid)
       expect(uuids).toContain(promptUuid)
       expect(uuids).toContain('a1')
       expect(uuids).toContain('r1')
-      expect(live.history.some(isBoundary)).toBe(true)
-      expect(live.history.some(isSummary)).toBe(true)
+      expect(live.runtime.transcript.history.some(isBoundary)).toBe(true)
+      expect(live.runtime.transcript.history.some(isSummary)).toBe(true)
       // No universe reset: generation unchanged, boundary + summary seq-assigned
       // onto the SAME space, no reset batch in the kept sidecar.
       expect(sm.transcriptHead(info.id)!.generation).toBe(genBefore)
@@ -3964,17 +3964,17 @@ describe('SessionManager', () => {
       captureNativeRequests(sm)
       const info = await sm.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })
       const live = liveSession(info.id)
-      live.lastContextUsage = {
+      live.runtime.usage.lastContextUsage = {
         totalTokens: 90, maxTokens: 100, rawMaxTokens: 100, percentage: 90, model: 'test-model',
       }
 
       await callAutoCompact(live)
 
-      const liveSummary = live.history.find(isSummary) as { uuid: string } | undefined
-      const liveBoundary = live.history.find(isBoundary) as { uuid: string } | undefined
+      const liveSummary = live.runtime.transcript.history.find(isSummary) as { uuid: string } | undefined
+      const liveBoundary = live.runtime.transcript.history.find(isBoundary) as { uuid: string } | undefined
       expect(liveSummary).toBeDefined()
       expect(liveBoundary).toBeDefined()
-      const log = (nativeCoreOf(live.handle) as unknown as { log: NativeSessionLog }).log
+      const log = (nativeCoreOf(live.services.handle) as unknown as { log: NativeSessionLog }).log
       const compact = neutralEventsOf(log).find(
         (e): e is Extract<NativeSessionEvent, { type: 'session/compact' }> => e.type === 'session/compact',
       )
@@ -3990,15 +3990,15 @@ describe('SessionManager', () => {
     it('second compact summarizes only the post-last-boundary span (D6)', async () => {
       const { info, live, promptUuid } = await seededSession()
       await callAutoCompact(live, overThreshold)
-      const firstSummary = live.history.find(isSummary)!
-      const firstBoundary = live.history.find(isBoundary)!
+      const firstSummary = live.runtime.transcript.history.find(isSummary)!
+      const firstBoundary = live.runtime.transcript.history.find(isBoundary)!
 
       // A post-compact turn lands AFTER the marker.
       const sent2 = await sm.send(info.id, 'post turn')
       const h = mockHandles.at(-1)!
       h.emit({ type: 'assistant', uuid: 'a2', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text: 'post reply' }] } })
       h.emit({ type: 'result', subtype: 'success', uuid: 'r2', session_id: info.id })
-      expect(await waitFor(() => live.history.some((m) => (m as { uuid?: string }).uuid === 'r2'))).toBe(true)
+      expect(await waitFor(() => live.runtime.transcript.history.some((m) => (m as { uuid?: string }).uuid === 'r2'))).toBe(true)
 
       vi.mocked(summarizeForCompact).mockClear()
       vi.mocked(summarizeForCompact).mockResolvedValueOnce('SECOND SUMMARY')
@@ -4016,8 +4016,8 @@ describe('SessionManager', () => {
       expect(inputUuids).not.toContain('a1')
       expect(inputUuids).not.toContain('r1')
       expect(inputUuids).not.toContain((firstBoundary as { uuid: string }).uuid)
-      expect(live.history.some(isBoundary)).toBe(true) // ring still retains everything
-      expect(live.history.length).toBe(10) // 3 seed + 2 marker1 + 3 post turn + 2 marker2
+      expect(live.runtime.transcript.history.some(isBoundary)).toBe(true) // ring still retains everything
+      expect(live.runtime.transcript.history.length).toBe(10) // 3 seed + 2 marker1 + 3 post turn + 2 marker2
     })
 
     it('compact summary input survives ring eviction of the boundary (authoritative model history)', async () => {
@@ -4025,7 +4025,7 @@ describe('SessionManager', () => {
       const info = await sm.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })
       const live = liveSession(info.id)
       const phaseOf = (s: Session) => (sm as unknown as { phaseOf(s: Session): string }).phaseOf(s)
-      const resultCount = () => live.history.filter((m) => (m as { type?: string }).type === 'result').length
+      const resultCount = () => live.runtime.transcript.history.filter((m) => (m as { type?: string }).type === 'result').length
       const waitSettled = async (results: number) =>
         expect(await waitFor(() => resultCount() >= results && phaseOf(live) === 'idle')).toBe(true)
 
@@ -4033,8 +4033,8 @@ describe('SessionManager', () => {
       await sm.send(info.id, 'pre turn')
       await waitSettled(1)
       await callAutoCompact(live, overThreshold)
-      expect(live.history.some(isBoundary)).toBe(true)
-      expect(live.history.some(isSummary)).toBe(true)
+      expect(live.runtime.transcript.history.some(isBoundary)).toBe(true)
+      expect(live.runtime.transcript.history.some(isSummary)).toBe(true)
 
       // An early post-compact turn lands in BOTH the ring and the durable log.
       const earlySent = await sm.send(info.id, 'early post turn')
@@ -4050,11 +4050,11 @@ describe('SessionManager', () => {
           message: { role: 'assistant', content: [{ type: 'text', text: `flood filler ${i}` }] },
         } as unknown as SDKMessage
         stampReceivedAt(flood)
-        pushBounded(live.history, flood, cap)
+        pushBounded(live.runtime.transcript.history, flood, cap)
       }
-      expect(live.history.some(isBoundary)).toBe(false)
-      expect(live.history.some(isSummary)).toBe(false)
-      expect(live.history.some((m) => (m as { uuid?: string }).uuid === earlySent.uuid)).toBe(false)
+      expect(live.runtime.transcript.history.some(isBoundary)).toBe(false)
+      expect(live.runtime.transcript.history.some(isSummary)).toBe(false)
+      expect(live.runtime.transcript.history.some((m) => (m as { uuid?: string }).uuid === earlySent.uuid)).toBe(false)
 
       // The second compact must still summarize the previous summary + the
       // early post-compact turn (taken from getCompactionInput, not the ring).
@@ -4076,7 +4076,7 @@ describe('SessionManager', () => {
         type: 'user', uuid: 'authoritative-span', session_id: info.id, parent_tool_use_id: null,
         message: { role: 'user', content: [{ type: 'text', text: 'AUTHORITATIVE SPAN' }] },
       }] as unknown as SDKMessage[]
-      live.handle.getCompactionInput = () => authoritative
+      live.services.handle.getCompactionInput = () => authoritative
       vi.mocked(summarizeForCompact).mockClear()
 
       await callAutoCompact(live, overThreshold)
@@ -4084,13 +4084,13 @@ describe('SessionManager', () => {
       // The exact authoritative array reaches the summarizer verbatim — not the
       // ring slice (which holds the seed turn).
       expect(vi.mocked(summarizeForCompact).mock.calls[0][0]).toBe(authoritative)
-      expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+      expect(live.services.handle.compactInPlace).toHaveBeenCalledTimes(1)
     })
 
     it('re-probes context usage after compact so the bar refreshes and mid-turn assistant frames resume', async () => {
       const { info, live } = await seededSession()
       // Pre-compact stale high (what the ContextBar showed before compaction).
-      live.lastContextUsage = {
+      live.runtime.usage.lastContextUsage = {
         totalTokens: 930_000,
         maxTokens: 1_000_000,
         rawMaxTokens: 1_000_000,
@@ -4102,7 +4102,7 @@ describe('SessionManager', () => {
       }
       // A synthetic priced total ABOVE the 800k threshold: only the measured
       // lens (measuredTotalTokens=0) can keep the gate from re-triggering.
-      live.handle.getContextUsage = vi.fn(async () => ({
+      live.services.handle.getContextUsage = vi.fn(async () => ({
         totalTokens: 900_000,
         measuredTotalTokens: 0,
         maxTokens: 1_000_000,
@@ -4112,9 +4112,9 @@ describe('SessionManager', () => {
 
       await callAutoCompact(live, overThreshold)
 
-      await vi.waitFor(() => expect(live.lastContextUsage?.totalTokens).toBe(900_000))
-      expect(live.handle.getContextUsage).toHaveBeenCalledWith({ detail: 'summary' })
-      const refreshed = live.lastContextUsage!
+      await vi.waitFor(() => expect(live.runtime.usage.lastContextUsage?.totalTokens).toBe(900_000))
+      expect(live.services.handle.getContextUsage).toHaveBeenCalledWith({ detail: 'summary' })
+      const refreshed = live.runtime.usage.lastContextUsage!
       expect(refreshed).toMatchObject({
         totalTokens: 900_000,
         measuredTotalTokens: 0,
@@ -4126,7 +4126,7 @@ describe('SessionManager', () => {
       // The priced total exceeds the threshold; measuredTotalTokens=0 keeps it
       // from re-triggering a compact on the post-turn trigger's exact shape.
       await callAutoCompact(live)
-      expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+      expect(live.services.handle.compactInPlace).toHaveBeenCalledTimes(1)
 
       // The restored window/model carry lets the pump's mid-turn assistant
       // derivation refresh the bar again instead of holding the old 93%.
@@ -4142,8 +4142,8 @@ describe('SessionManager', () => {
           usage: { input_tokens: 100, cache_read_input_tokens: 5_000, output_tokens: 20 },
         },
       })
-      await vi.waitFor(() => expect(live.lastContextUsage?.totalTokens).toBe(5_100))
-      expect(live.lastContextUsage).toMatchObject({
+      await vi.waitFor(() => expect(live.runtime.usage.lastContextUsage?.totalTokens).toBe(5_100))
+      expect(live.runtime.usage.lastContextUsage).toMatchObject({
         totalTokens: 5_100,
         maxTokens: 1_000_000,
         model: 'test-model',
@@ -4154,7 +4154,7 @@ describe('SessionManager', () => {
     it('native compact summary excludes subagent internals, keeps results', async () => {
       const info = await sm.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })
       const live = liveSession(info.id)
-      const core = nativeCoreOf(live.handle) as unknown as { log: NativeSessionLog }
+      const core = nativeCoreOf(live.services.handle) as unknown as { log: NativeSessionLog }
       const time = Date.now()
       const agentCall = brandString<'ToolCallId'>('toolu_agent')
       // Authoritative log fixture: a main-thread delegation, its Agent result,
@@ -4182,12 +4182,12 @@ describe('SessionManager', () => {
         stampReceivedAt(m)
         return m
       }
-      live.history.push(
+      live.runtime.transcript.history.push(
         ringFrame('u-delegate', null, [{ type: 'text', text: 'delegate to the agent' }], 'user'),
         ringFrame('a-agent', null, [{ type: 'tool_use', id: 'toolu_agent', name: 'Agent', input: { prompt: 'do' } }], 'assistant'),
         ringFrame('u-agent-result', null, [{ type: 'tool_result', tool_use_id: 'toolu_agent', content: 'subagent result report' }], 'user'),
       )
-      live.subagentHistory.push(
+      live.runtime.transcript.subagentHistory.push(
         ringFrame('a-side', 'toolu_agent', [{ type: 'text', text: 'subagent-internal-chatter' }], 'assistant'),
       )
       vi.mocked(summarizeForCompact).mockClear()
@@ -4203,7 +4203,7 @@ describe('SessionManager', () => {
     it('handoff summary input unchanged by D6 floor (shared helper untouched)', async () => {
       const { info, live, promptUuid } = await seededSession()
       await callAutoCompact(live, overThreshold)
-      const ringUuids = live.history.map((m) => (m as { uuid?: string }).uuid)
+      const ringUuids = live.runtime.transcript.history.map((m) => (m as { uuid?: string }).uuid)
 
       vi.mocked(summarizeForCompact).mockClear()
       vi.mocked(summarizeForCompact).mockResolvedValueOnce('HAND-OFF')
@@ -4218,7 +4218,7 @@ describe('SessionManager', () => {
     it('no spurious re-compaction on stale usage after compact', async () => {
       const { info, live } = await seededSession()
       await callAutoCompact(live, overThreshold)
-      expect(live.lastContextUsage).toBeUndefined()
+      expect(live.runtime.usage.lastContextUsage).toBeUndefined()
 
       // A turn settles WITHOUT a fresh usage payload (no usage on the result):
       // the post-turn trigger reads the cleared cache, not the pre-compact high.
@@ -4228,9 +4228,9 @@ describe('SessionManager', () => {
       await tick()
       await callAutoCompact(live) // the post-turn trigger's exact call shape
 
-      expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+      expect(live.services.handle.compactInPlace).toHaveBeenCalledTimes(1)
       expect(summarizeForCompact).toHaveBeenCalledTimes(1)
-      expect(live.autoCompacting).toBe(false)
+      expect(live.runtime.compaction.autoCompacting).toBe(false)
     })
   })
 
@@ -4302,7 +4302,7 @@ describe('SessionManager', () => {
   it.each(['missing', 'digest', 'utf8'] as const)('compact preserves X when selected attachment hydration fails: %s', async (failure) => {
     const info = await sm.create({})
     const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
-    live.handle.getAttachmentOccurrences = () => [{
+    live.services.handle.getAttachmentOccurrences = () => [{
       messageUuid: 'u1', blockPath: [0],
       attachment: { id: failure } as never,
     }]
@@ -4319,7 +4319,7 @@ describe('SessionManager', () => {
   it('does not turn a blank attachment summary into a plain clear', async () => {
     const info = await sm.create({})
     const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
-    live.handle.getAttachmentOccurrences = () => [{
+    live.services.handle.getAttachmentOccurrences = () => [{
       messageUuid: 'u1', blockPath: [0], attachment: { id: 'notes' } as never,
     }]
     vi.mocked(buildCompactAttachmentContent).mockResolvedValueOnce({
@@ -4338,8 +4338,8 @@ describe('SessionManager', () => {
     const info = await sm.create({ model: 'effective-model' })
     const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
     const catalog = [{ id: 'catalog-entry', name: 'notes.txt' }] as never[]
-    live.handle.getAttachmentCatalog = vi.fn(() => catalog)
-    live.handle.getAttachmentOccurrences = () => [{
+    live.services.handle.getAttachmentCatalog = vi.fn(() => catalog)
+    live.services.handle.getAttachmentOccurrences = () => [{
       messageUuid: 'u1', blockPath: [0], attachment: catalog[0],
     }]
     vi.mocked(buildCompactAttachmentContent).mockResolvedValueOnce({
@@ -4372,7 +4372,7 @@ describe('SessionManager', () => {
       expect(globalSpy.mock.calls.some(([event]) =>
         (event as { kind?: string }).kind === 'created'
         && (event as { session?: { id?: string } }).session?.id === next.id)).toBe(true)
-      expect(live.handle.getAttachmentCatalog).toHaveBeenCalledTimes(1)
+      expect(live.services.handle.getAttachmentCatalog).toHaveBeenCalledTimes(1)
     } finally {
       releaseSeed?.()
       globalSpy.mockRestore()
@@ -4385,7 +4385,7 @@ describe('SessionManager', () => {
     const info = await sm.create({})
     const historyBefore = sm.getHistory(info.id)
     const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
-    live.handle.getAttachmentCatalog = vi.fn(() => [{ id: 'catalog-entry' }] as never[])
+    live.services.handle.getAttachmentCatalog = vi.fn(() => [{ id: 'catalog-entry' }] as never[])
     const seedMock = vi.fn(async () => { throw new Error('seed flush failed') })
     const proto = ClaudeSessionHandle.prototype as unknown as Record<string, unknown>
     const previousSeed = Object.getOwnPropertyDescriptor(ClaudeSessionHandle.prototype, 'seedCompactSummary')
@@ -4418,7 +4418,7 @@ describe('SessionManager', () => {
     const info = await sm.create({})
     const historyBefore = sm.getHistory(info.id)
     const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
-    live.handle.getAttachmentCatalog = vi.fn(() => [{ id: 'catalog-entry' }] as never[])
+    live.services.handle.getAttachmentCatalog = vi.fn(() => [{ id: 'catalog-entry' }] as never[])
     const seedMock = vi.fn(async () => { throw new Error('seed flush failed') })
     const proto = ClaudeSessionHandle.prototype as unknown as Record<string, unknown>
     const previousSeed = Object.getOwnPropertyDescriptor(ClaudeSessionHandle.prototype, 'seedCompactSummary')
@@ -4469,12 +4469,12 @@ describe('SessionManager', () => {
   it('auto-compact hydrates attachments without copying a duplicate catalog', async () => {
     const info = await sm.create({})
     const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
-    live.handle.getAttachmentOccurrences = () => [{
+    live.services.handle.getAttachmentOccurrences = () => [{
       messageUuid: 'u1', blockPath: [0], attachment: { id: 'notes' } as never,
     }]
-    live.handle.getAttachmentCatalog = vi.fn(() => [{ id: 'notes' }] as never[])
-    live.handle.compactInPlace = vi.fn(async () => {})
-    live.lastContextUsage = {
+    live.services.handle.getAttachmentCatalog = vi.fn(() => [{ id: 'notes' }] as never[])
+    live.services.handle.compactInPlace = vi.fn(async () => {})
+    live.runtime.usage.lastContextUsage = {
       totalTokens: 90, maxTokens: 100, rawMaxTokens: 100, percentage: 90, model: 'test-model',
     }
     vi.mocked(buildCompactAttachmentContent).mockResolvedValueOnce({
@@ -4485,10 +4485,10 @@ describe('SessionManager', () => {
 
     await (sm as unknown as { maybeAutoCompact(session: Session): Promise<void> }).maybeAutoCompact(live)
 
-    expect(live.handle.compactInPlace).toHaveBeenCalledWith('MOCK SUMMARY', {
+    expect(live.services.handle.compactInPlace).toHaveBeenCalledWith('MOCK SUMMARY', {
       uuid: expect.any(String), timestamp: expect.any(String), summaryUuid: expect.any(String), trigger: 'auto',
     })
-    expect(live.handle.getAttachmentCatalog).not.toHaveBeenCalled()
+    expect(live.services.handle.getAttachmentCatalog).not.toHaveBeenCalled()
     expect(buildCompactAttachmentContent).toHaveBeenCalledTimes(1)
   })
 
@@ -5785,14 +5785,11 @@ describe('SessionManager', () => {
   /** Reach the live Session to seed / inspect the cached usage + facts. */
   const usageStateOf = (id: string) =>
     (sm as unknown as {
-      sessions: Map<string, {
-        lastContextUsage?: Record<string, unknown>
-        lastSdkAutoCompact?: { model: string; threshold?: number }
-      }>
+      sessions: Map<string, Session>
     }).sessions.get(id)!
 
   const seedSnapshot = (id: string) => {
-    usageStateOf(id).lastContextUsage = {
+    usageStateOf(id).runtime.usage.lastContextUsage = {
       totalTokens: 50000,
       maxTokens: 200000,
       rawMaxTokens: 200000,
@@ -5816,7 +5813,7 @@ describe('SessionManager', () => {
 
     await sm.contextUsage(info.id)
 
-    expect(usageStateOf(info.id).lastSdkAutoCompact).toMatchObject({
+    expect(usageStateOf(info.id).runtime.usage.lastSdkAutoCompact).toMatchObject({
       model: 'claude-opus-4-7',
       threshold: 164500,
     })
@@ -5859,7 +5856,7 @@ describe('SessionManager', () => {
 
     await sm.contextUsage(info.id)
 
-    expect(usageStateOf(info.id).lastSdkAutoCompact).toBeUndefined()
+    expect(usageStateOf(info.id).runtime.usage.lastSdkAutoCompact).toBeUndefined()
     expect(sm.getCachedContextUsage(info.id)?.autoCompactThreshold).toBe(167000)
   })
 
@@ -5873,11 +5870,11 @@ describe('SessionManager', () => {
       categories: [],
     })
     await sm.contextUsage(info.id)
-    expect(usageStateOf(info.id).lastSdkAutoCompact).toBeDefined()
+    expect(usageStateOf(info.id).runtime.usage.lastSdkAutoCompact).toBeDefined()
 
     await sm.setModel(info.id, 'claude-haiku-4-7')
 
-    expect(usageStateOf(info.id).lastSdkAutoCompact).toBeUndefined()
+    expect(usageStateOf(info.id).runtime.usage.lastSdkAutoCompact).toBeUndefined()
   })
 
   // --- turn-end context-usage reconciliation -------------------------------
@@ -5914,7 +5911,7 @@ describe('SessionManager', () => {
   /** Seed the polluted aggregate snapshot the pump would have cached before
    *  the derive gate existed — the state every reconcile test starts from. */
   const seedAggregateSnapshot = (id: string) => {
-    usageStateOf(id).lastContextUsage = {
+    usageStateOf(id).runtime.usage.lastContextUsage = {
       totalTokens: 995023,
       maxTokens: 1000000,
       rawMaxTokens: 1000000,
@@ -6023,8 +6020,8 @@ describe('SessionManager', () => {
     // Simulate the queued-input state: the pump keeps pendingTurns=1 across
     // back-to-back turns, so a pendingTurns skip would starve the correction
     // forever (the exact 73a4960a scenario).
-    const s = usageStateOf(info.id) as unknown as { pendingTurns: number }
-    s.pendingTurns = 1
+    const s = usageStateOf(info.id)
+    s.runtime.turn.pendingTurns = 1
 
     mockHandles[0].getContextUsage.mockResolvedValueOnce({
       totalTokens: 155641,
@@ -6093,7 +6090,7 @@ describe('SessionManager', () => {
     // updater — e.g. a resume re-seed — landing between fire and response;
     // control requests have no SDK-side timeout, so this ordering is real).
     // Give the new snapshot DIFFERENT numbers so the two are distinguishable.
-    usageStateOf(info.id).lastContextUsage = {
+    usageStateOf(info.id).runtime.usage.lastContextUsage = {
       totalTokens: 600000,
       maxTokens: 1000000,
       rawMaxTokens: 1000000,
@@ -6178,7 +6175,7 @@ describe('SessionManager', () => {
     // distinctive garbage reading (111xxx) the staleness guard must skip.
     // The re-arm then targets the newest snapshot.
     const churn = (total: number) => {
-      usageStateOf(info.id).lastContextUsage = { ...seedAggregateSnapshotShape(), totalTokens: total }
+      usageStateOf(info.id).runtime.usage.lastContextUsage = { ...seedAggregateSnapshotShape(), totalTokens: total }
     }
 
     churn(600000)
@@ -6217,7 +6214,7 @@ describe('SessionManager', () => {
     })
     emitAggregateResult()
     for (let i = 0; i < 20 && sm.getCachedContextUsage(info.id)?.totalTokens !== 155641; i++) await tick()
-    const before = usageStateOf(info.id).lastContextUsage
+    const before = usageStateOf(info.id).runtime.usage.lastContextUsage
 
     // A second probe returning the SAME totals must not replace the object
     // (no redundant broadcast) — steady-state turns that only consumed
@@ -6232,7 +6229,7 @@ describe('SessionManager', () => {
     })
     emitAggregateResult()
     for (let i = 0; i < 10; i++) await tick()
-    expect(usageStateOf(info.id).lastContextUsage).toBe(before)
+    expect(usageStateOf(info.id).runtime.usage.lastContextUsage).toBe(before)
   })
 
   it('a solo autoCompactEnabled flip still replaces the snapshot (not swallowed by no-churn)', async () => {
@@ -6285,7 +6282,7 @@ describe('SessionManager', () => {
     // suite's setImmediate tick() would hang here forever.
     const tickMs = () => new Promise((r) => setTimeout(r, 0))
     const flagState = () =>
-      (usageStateOf(info.id) as unknown as { contextUsageProbeInFlight?: boolean }).contextUsageProbeInFlight
+      usageStateOf(info.id).runtime.usage.contextUsageProbeInFlight
     for (let i = 0; i < 3000 && flagState() !== false; i++) await tickMs()
 
     // The timeout freed the flag instead of wedging it for the session's life.
@@ -6344,7 +6341,7 @@ describe('SessionManager', () => {
    *  seed manually aren't rate-limited by the spawn attempt. */
   const settleSpawnProbe = async (id: string) => {
     for (let i = 0; i < 10; i++) await tick()
-    ;(usageStateOf(id) as unknown as { lastContextUsageSeedAt?: number }).lastContextUsageSeedAt = 0
+    usageStateOf(id).runtime.usage.lastContextUsageSeedAt = 0
   }
 
   it('init landing fires a background seed probe that paints the zero-turn bar', async () => {
@@ -6638,7 +6635,7 @@ describe('SessionManager', () => {
 
     // Once the cooldown window has passed, the next subscribe retries —
     // this is the self-heal path for a backend that recovered.
-    ;(usageStateOf(info.id) as unknown as { lastContextUsageSeedAt?: number }).lastContextUsageSeedAt = Date.now() - 60_000
+    usageStateOf(info.id).runtime.usage.lastContextUsageSeedAt = Date.now() - 60_000
     mockHandles[0].getContextUsage.mockResolvedValueOnce(freshSessionUsage)
     sm.ensureContextUsageSeed(info.id)
     for (let i = 0; i < 20 && sm.getCachedContextUsage(info.id) === null; i++) await tick()
@@ -6778,8 +6775,8 @@ describe('SessionManager', () => {
     const switchCwd = vi.fn(async () => {})
     // The fake handle has no cwd switch (like a CLI-backed provider); grant
     // one on the live handle the manager holds.
-    const liveHandle = (sm as unknown as { sessions: Map<string, { handle: { setWorkingDirectory?: typeof switchCwd } }> })
-      .sessions.get(info.id)!.handle
+    const liveHandle = (sm as unknown as { sessions: Map<string, Session> })
+      .sessions.get(info.id)!.services.handle
     liveHandle.setWorkingDirectory = switchCwd
     const updated = await sm.setCwd(info.id, next)
     expect(switchCwd).toHaveBeenCalledWith(next)
@@ -6797,8 +6794,8 @@ describe('SessionManager', () => {
     const info = await sm.create({ cwd: dir, model: 'm1' })
     const extra = join(dir, 'extra-root')
     const setRoots = vi.fn(async (_dirs: readonly string[]) => {})
-    const liveHandle = (sm as unknown as { sessions: Map<string, { handle: { setAdditionalDirectories?: typeof setRoots } }> })
-      .sessions.get(info.id)!.handle
+    const liveHandle = (sm as unknown as { sessions: Map<string, Session> })
+      .sessions.get(info.id)!.services.handle
     liveHandle.setAdditionalDirectories = setRoots
     // Relative entries resolve against the session cwd; duplicates collapse.
     const updated = await sm.setAdditionalDirectories(info.id, ['extra-root', extra])
@@ -7054,7 +7051,7 @@ describe('SessionManager', () => {
     expect(store.get(info.id)?.additionalDirectories, 'persisted meta').toEqual([resolve('/opt/shared')])
     // The LIVE Session (not the wire SessionInfo) carries the same list — the
     // permission broker reads it for acceptEdits / auto in-scope decisions.
-    const live = (sm as unknown as { sessions: Map<string, { meta: { additionalDirectories?: string[] } }> })
+    const live = (sm as unknown as { sessions: Map<string, Session> })
       .sessions.get(info.id)!
     expect(live.meta.additionalDirectories, 'live session').toEqual([resolve('/opt/shared')])
   })
@@ -7713,8 +7710,8 @@ describe('SessionManager', () => {
   describe('native auto-memory roots wiring (Session.memoryRoots)', () => {
     // memoryRoots is internal broker state on the live Session, not a wire
     // field — read the live session map, not the SessionInfo projection.
-    function liveRoots(id: string): Session['memoryRoots'] {
-      return (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)?.memoryRoots
+    function liveRoots(id: string): Session['runtime']['capabilities']['memoryRoots'] {
+      return (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)?.runtime.capabilities.memoryRoots
     }
 
     it('native spawn resolves the default roots; claude leaves them undefined', async () => {
@@ -7922,16 +7919,16 @@ describe('SessionManager', () => {
     const info = await sm.create({ cwd: TEST_CWD })
     // A turn in flight: `restart()` would return early without respawning, so
     // counting it as applied would be a claim nothing backs up.
-    const live = (sm as unknown as { sessions: Map<string, { pendingTurns: number }> })
+    const live = (sm as unknown as { sessions: Map<string, Session> })
       .sessions.get(info.id)!
-    live.pendingTurns = 1
+    live.runtime.turn.pendingTurns = 1
     try {
       const res = await sm.restartSessions([info.id, 'gone'])
       expect(res.busy).toEqual([info.id])
       expect(res.restarted).toEqual([])
       expect(res.skipped).toEqual(['gone'])
     } finally {
-      live.pendingTurns = 0
+      live.runtime.turn.pendingTurns = 0
       await sm.restart(info.id)
     }
   })
@@ -8339,7 +8336,7 @@ describe('SessionManager', () => {
       expect(side.parentId).toBe(parent.id)
       // The boundary was captured from the parent's newest message.
       expect(readPage).toHaveBeenCalledWith(expect.anything(), parent.id, { limit: 1 })
-      const liveSide = (sm as unknown as { sessions: Map<string, { meta: { forkBoundaryUuid?: string } }> }).sessions.get(side.id)
+      const liveSide = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(side.id)
       expect(liveSide?.meta.forkBoundaryUuid).toBe('a-parent')
 
       // getHistoryPage must forward afterUuid so the inherited prefix stays
@@ -8525,7 +8522,7 @@ describe('SessionManager', () => {
       agent: 'reviewer',
     })
     const session = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
-    const canUseTool = session.canUseTool as (
+    const canUseTool = session.services.canUseTool as (
       tool: string,
       input: unknown,
       ctx: { signal: AbortSignal; toolUseID: string },
@@ -8576,7 +8573,7 @@ describe('SessionManager', () => {
     })
 
     const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(created.id)!
-    const canUseTool = live.canUseTool as (
+    const canUseTool = live.services.canUseTool as (
       tool: string,
       input: unknown,
       ctx: { signal: AbortSignal; toolUseID: string },
@@ -8674,7 +8671,7 @@ describe('SessionManager', () => {
       provider: 'native', cwd: TEST_CWD, agent: 'reviewer', permissionMode: initial,
     })
     const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
-    const log = (nativeCoreOf(live.handle) as unknown as { log: NativeSessionLog }).log
+    const log = (nativeCoreOf(live.services.handle) as unknown as { log: NativeSessionLog }).log
     const original = (log as unknown as { appendDurable?: unknown }).appendDurable
     ;(log as unknown as { appendDurable?: unknown }).appendDurable = async () => {
       throw new Error('selection durable failed')
@@ -8684,7 +8681,7 @@ describe('SessionManager', () => {
       expect(updated.permissionMode).toBe(target)
       expect(legacyViewOf(log).filter((event) => event.type === 'session/agent')).toHaveLength(1)
 
-      const canUseTool = live.canUseTool as (
+      const canUseTool = live.services.canUseTool as (
         tool: string,
         input: unknown,
         ctx: { signal: AbortSignal; toolUseID: string },
@@ -8725,7 +8722,7 @@ describe('SessionManager', () => {
       provider: 'native', cwd: TEST_CWD, agent: 'reviewer', permissionMode: 'default',
     })
     const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
-    const log = (nativeCoreOf(live.handle) as unknown as { log: NativeSessionLog }).log
+    const log = (nativeCoreOf(live.services.handle) as unknown as { log: NativeSessionLog }).log
     const original = log.appendDurable.bind(log)
     log.appendDurable = async () => { throw new Error('base permission write failed') }
     try {
@@ -8735,7 +8732,7 @@ describe('SessionManager', () => {
       expect(store.get(info.id)?.permissionMode).toBe('bypassPermissions')
       expect(legacyViewOf(log).filter((event) => event.type === 'session/agent')).toHaveLength(1)
 
-      const canUseTool = live.canUseTool as (
+      const canUseTool = live.services.canUseTool as (
         tool: string,
         input: unknown,
         ctx: { signal: AbortSignal; toolUseID: string },
@@ -9432,11 +9429,11 @@ describe('SessionManager', () => {
   })
 
   describe('local `!` working-state reset', () => {
-    const turnStateOf = (sid: string): { pendingTurns: number; workingSince?: number; turnActive?: boolean } => {
+    const turnStateOf = (sid: string): Session['runtime']['turn'] => {
       const smAny = sm as unknown as {
-        sessions: Map<string, { pendingTurns: number; workingSince?: number; turnActive?: boolean }>
+        sessions: Map<string, Session>
       }
-      return smAny.sessions.get(sid)!
+      return smAny.sessions.get(sid)!.runtime.turn
     }
 
     it('resets to idle when no turn was pending (the local path triggers no SDK turn, so no result will ever arrive)', async () => {
@@ -9574,8 +9571,8 @@ describe('SessionManager', () => {
       // Seed the pump-cached snapshot with the aggregate-bug signature
       // (995,023 cached while the CLI's own accounting says 155,641 — a 6.4×
       // divergence; normal lens jitter is well under 1.5×).
-      ;(sm as unknown as { sessions: Map<string, { lastContextUsage?: Record<string, unknown> }> })
-        .sessions.get(info.id)!.lastContextUsage = {
+      ;(sm as unknown as { sessions: Map<string, Session> })
+        .sessions.get(info.id)!.runtime.usage.lastContextUsage = {
         totalTokens: 995023,
         maxTokens: 1000000,
         rawMaxTokens: 1000000,
@@ -9600,8 +9597,8 @@ describe('SessionManager', () => {
       expect(detail.contextUsageMismatch).toBe(true)
 
       // Matching readings (normal lens jitter) do not flag.
-      ;(sm as unknown as { sessions: Map<string, { lastContextUsage?: Record<string, unknown> }> })
-        .sessions.get(info.id)!.lastContextUsage = {
+      ;(sm as unknown as { sessions: Map<string, Session> })
+        .sessions.get(info.id)!.runtime.usage.lastContextUsage = {
         totalTokens: 155641,
         maxTokens: 1000000,
         rawMaxTokens: 1000000,
@@ -9623,8 +9620,8 @@ describe('SessionManager', () => {
       // A DEGRADED cached snapshot is the pump's self-declared estimate for a
       // corrupt turn — it never accuses the lens of lying, however far the
       // numbers drift.
-      ;(sm as unknown as { sessions: Map<string, { lastContextUsage?: Record<string, unknown> }> })
-        .sessions.get(info.id)!.lastContextUsage = {
+      ;(sm as unknown as { sessions: Map<string, Session> })
+        .sessions.get(info.id)!.runtime.usage.lastContextUsage = {
         totalTokens: 50000,
         maxTokens: 1000000,
         rawMaxTokens: 1000000,
@@ -9677,8 +9674,8 @@ describe('SessionManager', () => {
 
     type RingMessage = { type: string; uuid?: string; message: { content: unknown } }
     const ringOf = (id: string): RingMessage[] => (sm as unknown as {
-      sessions: Map<string, { history: RingMessage[] }>
-    }).sessions.get(id)!.history
+      sessions: Map<string, Session>
+    }).sessions.get(id)!.runtime.transcript.history as unknown as RingMessage[]
 
     type InputRow = { state?: string; operationId?: string; payload?: { uuid?: string; message?: { content?: unknown } }; msg?: { uuid?: string; message?: { content?: unknown } } }
     const sidecarRows = (id: string) => new TranscriptSidecar(dir, id).load() as Promise<InputRow[]>
@@ -9892,8 +9889,8 @@ describe('SessionManager', () => {
 
     type RingMessage = { type: string; uuid?: string; message: { content: unknown } }
     const ringOf = (id: string): RingMessage[] => (sm as unknown as {
-      sessions: Map<string, { history: RingMessage[] }>
-    }).sessions.get(id)!.history
+      sessions: Map<string, Session>
+    }).sessions.get(id)!.runtime.transcript.history as unknown as RingMessage[]
 
     const readPageSpy = () => vi.spyOn(
       sm as unknown as { readProviderHistoryPage: (provider: unknown, id: string, opts: { limit: number; afterUuid?: string }) => Promise<unknown> },
@@ -10537,27 +10534,32 @@ describe('SessionManager', () => {
         message: { role: 'user', content: '<local-command-stdout>Compacted </local-command-stdout>' },
       })
       await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-      const s = (sm as unknown as { sessions: Map<string, { turnActive?: boolean; pendingTurns: number; workingSince?: number; dispatch: { steeredInFlight: Map<string, unknown> }; history: Array<{ uuid?: string; consumedAt?: number; isCompactSummary?: boolean }> }> }).sessions.get(info.id)!
-      expect(s.turnActive).toBe(false)
-      expect(s.pendingTurns).toBe(0)
+      const s = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+      expect(s.runtime.turn.turnActive).toBe(false)
+      expect(s.runtime.turn.pendingTurns).toBe(0)
 
       const sent = await sm.send(info.id, '继续') as { uuid: string }
       // Delivered through the SDK input queue, not the supplement queue.
-      expect(s.dispatch.steeredInFlight.size).toBe(0)
+      expect(s.runtime.dispatch.steeredInFlight.size).toBe(0)
       await waitFor(() => h.consumed.some((m) => (m as { uuid?: string }).uuid === sent.uuid))
-      const ringEntry = s.history.find((m) => m.uuid === sent.uuid)
+      const history = s.runtime.transcript.history as Array<{
+        uuid?: string
+        consumedAt?: number
+        isCompactSummary?: boolean
+      }>
+      const ringEntry = history.find((m) => m.uuid === sent.uuid)
       expect(ringEntry?.consumedAt).toEqual(expect.any(Number))
       // The summary is in the ring, marked; the user message is NOT a summary.
-      const sum = s.history.find((m) => m.uuid === 'sum-1')
+      const sum = history.find((m) => m.uuid === 'sum-1')
       expect(sum?.isCompactSummary).toBe(true)
       expect(ringEntry?.isCompactSummary).toBeUndefined()
       // The stdout forwarded too (hidden at render, but present).
-      expect(s.history.some((m) => m.uuid === 'out-1')).toBe(true)
+      expect(history.some((m) => m.uuid === 'out-1')).toBe(true)
 
       // The next result clears the turn through the normal path.
       h.emit({ type: 'result', subtype: 'success', uuid: 'r-2', num_turns: 1, result: 'ok' })
-      await waitFor(() => s.pendingTurns === 0)
-      expect(s.workingSince).toBeUndefined()
+      await waitFor(() => s.runtime.turn.pendingTurns === 0)
+      expect(s.runtime.turn.workingSince).toBeUndefined()
     })
 
     it('crash-corrupt generation batch is demoted; reconcile rebuilds the full window from the provider log', async () => {
@@ -11553,14 +11555,14 @@ describe('SessionManager', () => {
       // auto-compact suites): compact is an APPEND — it seq-assigns its marker
       // frames onto the same space and never resolves the pending rebuild.
       const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
-      live.handle.compactInPlace = vi.fn(async () => {})
-      live.lastContextUsage = {
+      live.services.handle.compactInPlace = vi.fn(async () => {})
+      live.runtime.usage.lastContextUsage = {
         totalTokens: 90, maxTokens: 100, rawMaxTokens: 100, percentage: 90, model: 'test-model',
       }
       await (sm as unknown as { maybeAutoCompact(session: Session): Promise<void> }).maybeAutoCompact(live)
-      expect(live.handle.compactInPlace).toHaveBeenCalledTimes(1)
+      expect(live.services.handle.compactInPlace).toHaveBeenCalledTimes(1)
       expect(sm.transcriptHead(info.id)?.generation).toBe(0)
-      expect(live.history.some((m) => m.type === 'system' && m.subtype === 'compact_boundary')).toBe(true)
+      expect(live.runtime.transcript.history.some((m) => m.type === 'system' && m.subtype === 'compact_boundary')).toBe(true)
       // The durable pending rows survive the append...
       expect(readPendingRebuilds(await new TranscriptSidecar(dir, info.id).load())).toHaveLength(1)
       // ...so admission stays closed — only a rebuild/retry resolves the op.
@@ -11671,7 +11673,7 @@ describe('SessionManager', () => {
     const rebuildPendingRows = async (id: string) =>
       (await new TranscriptSidecar(dir, id).load()).filter((r) => r.kind === 'rebuild-pending')
     const liveHistory = (id: string) =>
-      (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)!.history
+      (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)!.runtime.transcript.history
 
     it('(a) a live result belonging mid-history persists rebuild-pending, closes admission, and is NOT head-appended or broadcast', async () => {
       const info = await sm.create({ cwd: TEST_CWD })
@@ -11941,7 +11943,7 @@ describe('SessionManager', () => {
     const stubExecutor = () =>
       vi.spyOn(sm, 'quiesceAndRebuild').mockResolvedValue({ generation: 1, headSeq: 0, degraded: false })
     const seedBackgroundSubagent = (s: Session, taskId = 't1') => {
-      s.taskState.tasks.set(taskId, {
+      s.runtime.tasks.tasks.set(taskId, {
         taskId, description: 'bg', status: 'running', taskType: 'subagent',
         isBackgrounded: true, updatedAt: Date.now(),
       } as TaskRecordUi)
@@ -11954,12 +11956,12 @@ describe('SessionManager', () => {
       })
       it('an executing turn (pendingTurns > 0) rejects', async () => {
         const info = await sm.create({ cwd: TEST_CWD })
-        live(info.id).pendingTurns = 1
+        live(info.id).runtime.turn.pendingTurns = 1
         expect(sm.quiesceEligible(live(info.id))).toBe(false)
       })
       it('turnActive rejects even with pendingTurns 0', async () => {
         const info = await sm.create({ cwd: TEST_CWD })
-        live(info.id).turnActive = true
+        live(info.id).runtime.turn.turnActive = true
         expect(sm.quiesceEligible(live(info.id))).toBe(false)
       })
       it('a running background subagent rejects', async () => {
@@ -11971,10 +11973,10 @@ describe('SessionManager', () => {
         const info = await sm.create({ cwd: TEST_CWD })
         const s = live(info.id)
         // backgroundSubagentCount ignores non-subagent records; quiesceEligible must not.
-        s.taskState.tasks.set('sh1', { taskId: 'sh1', description: 'bg shell', status: 'running', taskType: 'shell', isBackgrounded: true, updatedAt: Date.now() } as TaskRecordUi)
+        s.runtime.tasks.tasks.set('sh1', { taskId: 'sh1', description: 'bg shell', status: 'running', taskType: 'shell', isBackgrounded: true, updatedAt: Date.now() } as TaskRecordUi)
         expect(sm.quiesceEligible(s)).toBe(false)
-        s.taskState.tasks.delete('sh1')
-        s.taskState.tasks.set('wf1', { taskId: 'wf1', description: 'bg workflow', status: 'running', taskType: 'workflow', isBackgrounded: true, updatedAt: Date.now() } as TaskRecordUi)
+        s.runtime.tasks.tasks.delete('sh1')
+        s.runtime.tasks.tasks.set('wf1', { taskId: 'wf1', description: 'bg workflow', status: 'running', taskType: 'workflow', isBackgrounded: true, updatedAt: Date.now() } as TaskRecordUi)
         expect(sm.quiesceEligible(s)).toBe(false)
       })
       it('a broker-blocked session (pending permission ONLY) IS eligible — unlike phaseOf', async () => {
@@ -11990,8 +11992,8 @@ describe('SessionManager', () => {
       it('queued input WITHOUT an executing turn is a legal drain state (eligible)', async () => {
         const info = await sm.create({ cwd: TEST_CWD })
         const s = live(info.id)
-        Object.defineProperty(s.handle, 'queueDepth', { configurable: true, value: 1 })
-        expect(s.pendingTurns).toBe(0)
+        Object.defineProperty(s.services.handle, 'queueDepth', { configurable: true, value: 1 })
+        expect(s.runtime.turn.pendingTurns).toBe(0)
         expect(sm.quiesceEligible(s)).toBe(true)
       })
       it('an in-flight send rejects', async () => {
@@ -12010,10 +12012,10 @@ describe('SessionManager', () => {
       it('clearing and handoff windows reject', async () => {
         const info = await sm.create({ cwd: TEST_CWD })
         const s = live(info.id)
-        s.clearing = true
+        s.runtime.turn.clearing = true
         expect(sm.quiesceEligible(s)).toBe(false)
-        s.clearing = false
-        s.handoffAbort = new AbortController()
+        s.runtime.turn.clearing = false
+        s.runtime.compaction.handoffAbort = new AbortController()
         expect(sm.quiesceEligible(s)).toBe(false)
       })
       it('a mid-unload session (running=false, still in the map) is not eligible', async () => {
@@ -12022,9 +12024,9 @@ describe('SessionManager', () => {
         expect(sm.quiesceEligible(s)).toBe(true)
         // unload flips running=false BEFORE the session leaves the map — the
         // torn-down provider is not a quiesce target (final review #1).
-        s.running = false
+        s.runtime.turn.running = false
         expect(sm.quiesceEligible(s)).toBe(false)
-        s.running = true
+        s.runtime.turn.running = true
         expect(sm.quiesceEligible(s)).toBe(true)
       })
     })
@@ -12112,8 +12114,8 @@ describe('SessionManager', () => {
       // In-place compact is an APPEND: it never supersedes the durable pending
       // row nor clears the holder flag, so the rebuild remains real work.
       const s = live(info.id)
-      ;(s.handle as unknown as { compactInPlace: () => Promise<void> }).compactInPlace = vi.fn(async () => {})
-      s.lastContextUsage = { totalTokens: 90, maxTokens: 100, rawMaxTokens: 100, percentage: 90, model: 'test-model' }
+      ;(s.services.handle as unknown as { compactInPlace: () => Promise<void> }).compactInPlace = vi.fn(async () => {})
+      s.runtime.usage.lastContextUsage = { totalTokens: 90, maxTokens: 100, rawMaxTokens: 100, percentage: 90, model: 'test-model' }
       await (sm as unknown as { maybeAutoCompact(x: Session): Promise<void> }).maybeAutoCompact(s)
       expect(sm.transcriptHead(info.id)?.generation).toBe(0)
       expect(readPendingRebuilds(await new TranscriptSidecar(dir, info.id).load())).toHaveLength(1)
@@ -12142,7 +12144,7 @@ describe('SessionManager', () => {
       const info = await sm.create({ cwd: TEST_CWD })
       const exec = stubExecutor()
       await arm(info.id)
-      live(info.id).taskState.tasks.set('sh1', { taskId: 'sh1', description: 'bg shell', status: 'running', taskType: 'shell', isBackgrounded: true, updatedAt: Date.now() } as TaskRecordUi)
+      live(info.id).runtime.tasks.tasks.set('sh1', { taskId: 'sh1', description: 'bg shell', status: 'running', taskType: 'shell', isBackgrounded: true, updatedAt: Date.now() } as TaskRecordUi)
       sm.schedulePendingRebuilds(info.id)
       await tick()
       expect(exec).not.toHaveBeenCalled()
@@ -12281,17 +12283,17 @@ describe('SessionManager', () => {
       // + dispatch ledger ordinal). shouldQuery:false so it never starts a turn.
       await (sm as unknown as { seedCompactSummary(id: string, summary: string, handoff: boolean): Promise<void> })
         .seedCompactSummary(info.id, 'handoff summary', false)
-      const seedUuid = [...s.dispatch.dispatchLedger!.entries()].find(([, e]) => e.kind === 'control')![0]
+      const seedUuid = [...s.runtime.dispatch.dispatchLedger!.entries()].find(([, e]) => e.kind === 'control')![0]
       // Dependent user turn mid-turn → queued-not-published (writer queue).
       const queued = (await sm.send(info.id, 'dependent user') as { uuid: string }).uuid
       // Supplement mid-turn → steering (monkeypatch the ClaudeSessionHandle's
       // supplement surface; it has no SupplementSession under the mocked SDK).
-      const handle = s.handle as ClaudeSessionHandle
+      const handle = s.services.handle as ClaudeSessionHandle
       handle.enqueueSupplement = () => true
       const supp = (await sm.send(info.id, 'pivot supplement') as { uuid: string }).uuid
       expect(await sm.steerQueuedMessage(info.id, supp)).toBe(true)
       handle.drainSupplements = () => [{ uuid: supp }]
-      expect(s.dispatch.steeredInFlight.has(supp)).toBe(true)
+      expect(s.runtime.dispatch.steeredInFlight.has(supp)).toBe(true)
       // The queued prompt has NO public seq yet (queued-not-published guarantee):
       // seq space is first(0),A1(1),boundary(2),seed(3),supp(4) → headSeq 5.
       expect(await waitFor(() => sm.transcriptHead(info.id)?.headSeq === 5)).toBe(true)
@@ -12437,9 +12439,9 @@ describe('SessionManager', () => {
       await expect(sm.execInSession(info.id, 'echo hi', { share: true })).rejects.toMatchObject({ status: 409, message: REBUILD_REQUIRED })
       // An in-flight exec is executing work — quiesceEligible must wait for it.
       const s = live(info.id)
-      s.execAbort = new AbortController()
+      s.runtime.misc.execAbort = new AbortController()
       expect(sm.quiesceEligible(s)).toBe(false)
-      s.execAbort = undefined
+      s.runtime.misc.execAbort = undefined
       expect(sm.quiesceEligible(s)).toBe(true)
     })
   })
@@ -12617,12 +12619,12 @@ describe('SessionManager', () => {
       const queued = (await sm.send(info.id, 'queued user') as { uuid: string }).uuid
       await (sm as unknown as { seedCompactSummary(id: string, summary: string, handoff: boolean): Promise<void> })
         .seedCompactSummary(info.id, 'summary', false)
-      const handle = s.handle as ClaudeSessionHandle
+      const handle = s.services.handle as ClaudeSessionHandle
       handle.enqueueSupplement = () => true
       const supp = (await sm.send(info.id, 'pivot') as { uuid: string }).uuid
       expect(await sm.steerQueuedMessage(info.id, supp)).toBe(true)
       handle.drainSupplements = () => [{ uuid: supp }]
-      const depthBefore = s.handle.queueDepth
+      const depthBefore = s.services.handle.queueDepth
       expect(depthBefore).toBeGreaterThan(0)
       // Fail the durable drain commit once.
       const drainSpy = vi.spyOn(TranscriptWriter.prototype, 'drainToPending').mockRejectedValueOnce(new Error('disk full'))
@@ -12633,8 +12635,8 @@ describe('SessionManager', () => {
       }
       // All three homes restored; session still live (quiesce aborted).
       expect(internals().writerFor(info.id).queuedCount).toBe(1)
-      expect(s.handle.queueDepth).toBeGreaterThanOrEqual(depthBefore)
-      expect(s.dispatch.steeredInFlight.has(supp)).toBe(true)
+      expect(s.services.handle.queueDepth).toBeGreaterThanOrEqual(depthBefore)
+      expect(s.runtime.dispatch.steeredInFlight.has(supp)).toBe(true)
       expect(sm.get(info.id).running).toBe(true)
       void queued
     })
@@ -12648,7 +12650,7 @@ describe('SessionManager', () => {
       await (sm as unknown as { seedCompactSummary(id: string, summary: string, handoff: boolean): Promise<void> })
         .seedCompactSummary(info.id, 'summary', false)
       const queued = (await sm.send(info.id, 'dependent user') as { uuid: string }).uuid
-      const handle = s.handle as ClaudeSessionHandle
+      const handle = s.services.handle as ClaudeSessionHandle
       handle.enqueueSupplement = () => true
       const supp = (await sm.send(info.id, 'pivot') as { uuid: string }).uuid
       expect(await sm.steerQueuedMessage(info.id, supp)).toBe(true)
@@ -12691,14 +12693,14 @@ describe('SessionManager', () => {
       const info = await sm.create({ cwd: TEST_CWD })
       const s = live(info.id)
       await sm.send(info.id, 'first') // idle → consumed synchronously → dropped
-      expect(s.dispatch.dispatchLedger!.size).toBe(0)
+      expect(s.runtime.dispatch.dispatchLedger!.size).toBe(0)
       emitAssistant('A1', 'reply')
       const q = (await sm.send(info.id, 'queued') as { uuid: string }).uuid // mid-turn → unconsumed
-      expect(s.dispatch.dispatchLedger!.size).toBe(1)
-      expect(s.dispatch.dispatchLedger!.has(q)).toBe(true)
+      expect(s.runtime.dispatch.dispatchLedger!.size).toBe(1)
+      expect(s.runtime.dispatch.dispatchLedger!.has(q)).toBe(true)
       await sm.interrupt(info.id, { cancelQueued: true }) // withdrawn → dropped
-      expect(s.dispatch.dispatchLedger!.has(q)).toBe(false)
-      expect(s.dispatch.dispatchLedger!.size).toBe(0)
+      expect(s.runtime.dispatch.dispatchLedger!.has(q)).toBe(false)
+      expect(s.runtime.dispatch.dispatchLedger!.size).toBe(0)
     })
 
     it('RF5 (final review #3): a second drain keeps a replayed entry’s ORIGINAL ordinal + PUBLIC payload; a new send sorts AFTER it', async () => {
@@ -12723,15 +12725,15 @@ describe('SessionManager', () => {
       }
       // c1 was consumed by the spawn waiter; u1 sits unconsumed in the host queue.
       const s = live(info.id)
-      expect(s.handle.queueDepth).toBeGreaterThan(0)
-      const entry = s.dispatch.dispatchLedger!.get('u1')
+      expect(s.services.handle.queueDepth).toBeGreaterThan(0)
+      const entry = s.runtime.dispatch.dispatchLedger!.get('u1')
       expect(entry).toMatchObject({ kind: 'user', dispatchOrdinal: 5 })
       // The attachment file block survives as a file block (public form), not
       // the resolved provider form — a re-materialization renders the chip.
       expect(entry!.payload).toEqual(publicPayload)
       // Counter reseed: a fresh send allocates ABOVE the replayed max (5).
       const fresh = (await sm.send(info.id, 'fresh') as { uuid: string }).uuid
-      const freshEntry = s.dispatch.dispatchLedger!.get(fresh)
+      const freshEntry = s.runtime.dispatch.dispatchLedger!.get(fresh)
       expect(freshEntry!.dispatchOrdinal).toBeGreaterThan(5)
       // SECOND drain while u1 is still unconsumed: the replayed entry keeps its
       // original ordinal and the new send sorts AFTER it (no RF5 inversion).
@@ -12752,9 +12754,9 @@ describe('SessionManager', () => {
       const s = live(info.id)
       // cA consumed by the spawn waiter → its ledger entry dropped on consume;
       // cB still unconsumed in the host queue → re-registered for a second drain.
-      expect(s.dispatch.dispatchLedger!.has('cA')).toBe(false)
-      expect(s.dispatch.dispatchLedger!.get('cB')).toMatchObject({ kind: 'control', dispatchOrdinal: 2 })
-      expect(s.dispatch.dispatchLedger!.get('cB')!.payload).toEqual(controlPayload('cB'))
+      expect(s.runtime.dispatch.dispatchLedger!.has('cA')).toBe(false)
+      expect(s.runtime.dispatch.dispatchLedger!.get('cB')).toMatchObject({ kind: 'control', dispatchOrdinal: 2 })
+      expect(s.runtime.dispatch.dispatchLedger!.get('cB')!.payload).toEqual(controlPayload('cB'))
     })
 
     it('#10 edge: control-only drain replays via sendControlMessage', async () => {
@@ -12861,7 +12863,7 @@ describe('SessionManager', () => {
     const waitingFrames = (frames: Array<{ kind?: string; blockers?: string[]; pendingOperationCount?: number }>) =>
       frames.filter((f) => f.kind === 'rebuild-waiting')
     const seedBackground = (s: Session, taskId = 't1', taskType: 'subagent' | 'shell' = 'subagent') => {
-      s.taskState.tasks.set(taskId, { taskId, description: 'bg', status: 'running', taskType, isBackgrounded: true, updatedAt: Date.now() } as TaskRecordUi)
+      s.runtime.tasks.tasks.set(taskId, { taskId, description: 'bg', status: 'running', taskType, isBackgrounded: true, updatedAt: Date.now() } as TaskRecordUi)
     }
 
     it('a pending rebuild blocked by a running background task emits rebuild-waiting {blockers:[background-task], pendingOperationCount}', async () => {
@@ -12885,7 +12887,7 @@ describe('SessionManager', () => {
       stubExecutor()
       await arm(info.id)
       const s = live(info.id)
-      s.pendingTurns = 1
+      s.runtime.turn.pendingTurns = 1
       seedBackground(s)
       sm.setPluginInvocationProbe((id) => id === info.id)
       const incapable = sm.subscribe(info.id, { orderedRebase: false })
@@ -13128,7 +13130,7 @@ describe('SessionManager', () => {
       // Admission closed: the next send is refused REBUILD_REQUIRED.
       await expect(sm.send(info.id, 'blocked')).rejects.toMatchObject({ status: 409, message: REBUILD_REQUIRED })
       // r1 was NOT head-appended (suppressed).
-      expect(live(info.id).history.some((m) => (m as { uuid?: string }).uuid === 'r1')).toBe(false)
+      expect(live(info.id).runtime.transcript.history.some((m) => (m as { uuid?: string }).uuid === 'r1')).toBe(false)
 
       // Auto quiesce → rebuild → resume, with NO explicit Retry. Await the executor
       // the scheduler fired so the durable generation commit + resume are settled.
@@ -13252,7 +13254,7 @@ describe('SessionManager', () => {
       const first = (await sm.send(info.id, 'first') as { uuid: string }).uuid
       mockHandles[0].emit({ type: 'assistant', uuid: 'A1', parent_tool_use_id: null, message: { id: 'mA1', role: 'assistant', content: [{ type: 'text', text: 'reply' }] } })
       mockHandles[0].emit({ type: 'result', subtype: 'success', uuid: 'r1', num_turns: 1, result: 'answer' })
-      expect(await waitFor(() => live(info.id).pendingTurns === 0 && live(info.id).turnActive !== true)).toBe(true)
+      expect(await waitFor(() => live(info.id).runtime.turn.pendingTurns === 0 && live(info.id).runtime.turn.turnActive !== true)).toBe(true)
       writeJsonl(info.id, [
         JSON.stringify({ type: 'user', uuid: first, parent_tool_use_id: null, message: { role: 'user', content: 'first' } }),
         asst('A1', 'reply'),
@@ -14043,11 +14045,11 @@ describe('SessionManager', () => {
   describe('TaskResultStore wiring', () => {
     it('pages live terminal results without falling back to stale sidecar records', async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-      const session = (sm as unknown as { sessions: Map<string, { taskState: { tasks: Map<string, TaskRecordUi> } }> }).sessions.get(info.id)!
-      session.taskState.tasks.set('t1', {
+      const session = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+      session.runtime.tasks.tasks.set('t1', {
         taskId: 't1', description: 'done', status: 'completed', result: 'ab😀cd', runId: 'run-a', updatedAt: 10,
       })
-      session.taskState.tasks.set('running', {
+      session.runtime.tasks.tasks.set('running', {
         taskId: 'running', description: 'running', status: 'running', result: 'stale-live', updatedAt: 11,
       })
       const { TaskResultStore } = await import('./task-result-store.js')
@@ -14071,11 +14073,11 @@ describe('SessionManager', () => {
     it('falls back to the sidecar when a session unloads during hydration', async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
       const sessions = (sm as unknown as {
-        sessions: Map<string, { taskState: { tasks: Map<string, TaskRecordUi>; hydration?: Promise<void> } }>
+        sessions: Map<string, Session>
       }).sessions
       const session = sessions.get(info.id)!
       let finishHydration!: () => void
-      session.taskState.hydration = new Promise<void>((resolve) => { finishHydration = resolve })
+      session.runtime.tasks.hydration = new Promise<void>((resolve) => { finishHydration = resolve })
       const { TaskResultStore } = await import('./task-result-store.js')
       await new TaskResultStore(dir).save(info.id, [{
         taskId: 't1', description: 'done', status: 'completed', result: 'DURABLE', updatedAt: 10,
@@ -14099,7 +14101,7 @@ describe('SessionManager', () => {
       expect(resume).not.toHaveBeenCalled()
     })
 
-    it('hydrates session.taskState.tasks from the sidecar across a manager restart', async () => {
+    it('hydrates session.runtime.tasks.tasks from the sidecar across a manager restart', async () => {
       // 1. Seed the sidecar under a KNOWN session id. `create()` always mints
       //    a fresh UUID and does NOT accept `resume:` (session-manager.ts
       //    documents: "For resume, use resume() instead"), so we seed the
@@ -14115,11 +14117,11 @@ describe('SessionManager', () => {
       //    then call the private hydrate with the KNOWN id + its live session
       //    object, and assert the record lands.
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-      const s1 = (sm as unknown as { sessions: Map<string, { taskState: { tasks: Map<string, { result?: string; description?: string }> } }> }).sessions.get(info.id)!
+      const s1 = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
       ;(sm as unknown as { sessions: Map<string, unknown> }).sessions.set('sess-known', s1)
       ;(sm as unknown as { hydrateTasks: (id: string, s: unknown) => void }).hydrateTasks('sess-known', s1)
       await vi.waitFor(() => {
-        expect(s1.taskState.tasks.get('t1')?.result).toBe('FROM-DISK')
+        expect(s1.runtime.tasks.tasks.get('t1')?.result).toBe('FROM-DISK')
         // vi.waitFor's 1s default is tight under parallel-suite load (disk
         // reads + manager restarts can exceed it); budget follows the file's
         // 30s heavy-suite precedent.
@@ -14133,8 +14135,8 @@ describe('SessionManager', () => {
           '<task-notification><task-id>t2</task-id><tool-use-id>tu2</tool-use-id>' +
           '<status>completed</status><result>LIVE-ONE</result></task-notification>' }] },
       } as never)
-      expect(s1.taskState.tasks.get('t2')?.result).toBe('LIVE-ONE')
-      expect(s1.taskState.tasks.get('t1')?.result).toBe('FROM-DISK')
+      expect(s1.runtime.tasks.tasks.get('t2')?.result).toBe('LIVE-ONE')
+      expect(s1.runtime.tasks.tasks.get('t1')?.result).toBe('FROM-DISK')
 
       // 4. Review Focus #3 — hydrate must NOT clobber a record that already
       //    exists (a live frame that landed first wins).
@@ -14144,8 +14146,8 @@ describe('SessionManager', () => {
       ])
       ;(sm as unknown as { hydrateTasks: (id: string, s: unknown) => void }).hydrateTasks('sess-known', s1)
       await new Promise((r) => setTimeout(r, 20))
-      expect(s1.taskState.tasks.get('t2')?.result).toBe('LIVE-ONE') // unchanged — hydrate only fills holes
-      expect(s1.taskState.tasks.get('t2')?.description).not.toBe('STALE')
+      expect(s1.runtime.tasks.tasks.get('t2')?.result).toBe('LIVE-ONE') // unchanged — hydrate only fills holes
+      expect(s1.runtime.tasks.tasks.get('t2')?.description).not.toBe('STALE')
     })
 
     const respawnWithTasks = async (provider: 'native' | 'test', records: TaskRecordUi[]) => {
@@ -14276,16 +14278,16 @@ describe('SessionManager', () => {
       })
       await tick()
       const parent = (sm as unknown as {
-        sessions: Map<string, { taskState: { tasks: Map<string, { result?: string }> } }>
+        sessions: Map<string, Session>
       }).sessions.get(source.id)!
-      expect(parent.taskState.tasks.get('ft1')?.result).toBe('FROM-PARENT')
+      expect(parent.runtime.tasks.tasks.get('ft1')?.result).toBe('FROM-PARENT')
 
       const forked = await sm.fork(source.id)
       const child = (sm as unknown as {
-        sessions: Map<string, { taskState: { tasks: Map<string, { result?: string }> } }>
+        sessions: Map<string, Session>
       }).sessions.get(forked.id)!
       await vi.waitFor(() => {
-        expect(child.taskState.tasks.get('ft1')?.result).toBe('FROM-PARENT')
+        expect(child.runtime.tasks.tasks.get('ft1')?.result).toBe('FROM-PARENT')
       }, { timeout: 15_000 })
     })
 
@@ -14299,9 +14301,9 @@ describe('SessionManager', () => {
       // 'running' row) and this fails.
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
       const s1 = (sm as unknown as {
-        sessions: Map<string, { taskState: { tasks: Map<string, unknown> } }>
+        sessions: Map<string, Session>
       }).sessions.get(info.id)!
-      s1.taskState.tasks.set('tc', { taskId: 'tc', toolUseId: 'tuc', description: 'bg', status: 'running', updatedAt: 1 })
+      s1.runtime.tasks.tasks.set('tc', { taskId: 'tc', toolUseId: 'tuc', description: 'bg', status: 'running', updatedAt: 1 })
 
       mockHandles.at(-1)!.finish()
       const { TaskResultStore } = await import('./task-result-store.js')
@@ -14340,9 +14342,9 @@ describe('SessionManager', () => {
     it("pages a live run's spool and guards task/run identity", async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
       const live = (sm as unknown as {
-        sessions: Map<string, { taskState: { tasks: Map<string, TaskRecordUi> } }>
+        sessions: Map<string, Session>
       }).sessions.get(info.id)!
-      live.taskState.tasks.set('t1', {
+      live.runtime.tasks.tasks.set('t1', {
         taskId: 't1', description: 'bg shell', taskType: 'local_bash', status: 'completed',
         isBackgrounded: true, runId: 'run-a', exitCode: 2, updatedAt: 10,
       })
@@ -14369,12 +14371,12 @@ describe('SessionManager', () => {
     it('names why a task-output subscription is refused', async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
       const live = (sm as unknown as {
-        sessions: Map<string, { handle: Record<string, unknown> }>
+        sessions: Map<string, Session>
       }).sessions.get(info.id)!
       // Handle without the byte lane (a provider that cannot stream).
       expect(sm.subscribeTaskOutput(info.id, 't1')).toEqual({ kind: 'unavailable', reason: 'unsupported' })
       // Lane present, but the in-memory run record is gone (a restart).
-      live.handle.subscribeTaskOutput = () => null
+      live.services.handle.subscribeTaskOutput = () => null
       expect(sm.subscribeTaskOutput(info.id, 't1')).toEqual({ kind: 'unavailable', reason: 'task-not-live' })
       // A dormant session is a distinct cause, and an unknown id stays a 404.
       await sm.sleep(info.id)
@@ -14385,9 +14387,9 @@ describe('SessionManager', () => {
     it('answers available:false for a run that never spooled', async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
       const live = (sm as unknown as {
-        sessions: Map<string, { taskState: { tasks: Map<string, TaskRecordUi> } }>
+        sessions: Map<string, Session>
       }).sessions.get(info.id)!
-      live.taskState.tasks.set('fg', { taskId: 'fg', description: 'foreground', status: 'completed', updatedAt: 1 })
+      live.runtime.tasks.tasks.set('fg', { taskId: 'fg', description: 'foreground', status: 'completed', updatedAt: 1 })
       await expect(sm.readTaskOutput(info.id, 'fg')).resolves.toEqual({
         available: false, taskId: 'fg', reason: 'none',
       })
@@ -14414,9 +14416,9 @@ describe('SessionManager', () => {
     it('sweeps a run directory the session no longer knows on first spool touch', async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
       const live = (sm as unknown as {
-        sessions: Map<string, { taskState: { tasks: Map<string, TaskRecordUi> } }>
+        sessions: Map<string, Session>
       }).sessions.get(info.id)!
-      live.taskState.tasks.set('t1', { taskId: 't1', description: 'bg', status: 'completed', updatedAt: 1 })
+      live.runtime.tasks.tasks.set('t1', { taskId: 't1', description: 'bg', status: 'completed', updatedAt: 1 })
       await seedRun(sm, info.id, 't1', ['kept\n'])
       await seedRun(sm, info.id, 'orphan', ['gone\n'])
 
@@ -14753,19 +14755,19 @@ describe('provider control-op error wrapping', () => {
   it('setMcpServers rejects a stale response after an in-place handle replacement', async () => {
     const info = await sm.create({ cwd: TEST_CWD })
     const session = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
-    const originalHandle = session.handle
+    const originalHandle = session.services.handle
     let releaseSdk!: () => void
     const sdkGate = new Promise<void>((resolve) => { releaseSdk = resolve })
     mockHandles[0].setMcpServers.mockImplementationOnce(() => sdkGate)
     try {
       const operation = sm.setMcpServers(info.id, { old: { type: 'stdio', command: 'node' } })
       await waitFor(() => mockHandles[0].setMcpServers.mock.calls.length === 1)
-      session.handle = {} as ProviderSessionHandle
+      session.services.handle = {} as unknown as ProviderSessionHandle
       releaseSdk()
       await expect(operation).rejects.toThrow(/changed|deleted|ended/i)
     } finally {
       releaseSdk()
-      session.handle = originalHandle
+      session.services.handle = originalHandle
     }
   })
 
@@ -14957,9 +14959,9 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     const terminated: Error[] = []
     const cleanup = sm.subscribeLiveSubagentFrames(info.id, () => {}, (error) => terminated.push(error))
     const session = (sm as unknown as {
-      sessions: Map<string, { channels: { subscribers: Map<string, { push: (frame: SDKMessage) => void }> } }>
+      sessions: Map<string, Session>
     }).sessions.get(info.id)!
-    const subscriber = [...session.channels.subscribers.values()][0]
+    const subscriber = [...session.runtime.channels.subscribers.values()][0]
     const frame = {
       type: 'assistant',
       uuid: 'overflow',
@@ -14974,7 +14976,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
 
     await vi.waitFor(() => expect(terminated).toHaveLength(1))
     expect(terminated[0].message).toMatch(/ended unexpectedly/i)
-    expect(session.channels.subscribers.size).toBe(0)
+    expect(session.runtime.channels.subscribers.size).toBe(0)
     cleanup!()
     expect(terminated).toHaveLength(1)
   })
@@ -15117,7 +15119,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
   it('omits git-tools from live setMcpServers when the session override disables it', async () => {
     const info = await sm.create({ cwd: TEST_CWD })
     // Simulate a per-session override turning git-tools off (setAppTools path).
-    const session = (sm as unknown as { sessions: Map<string, { meta: { appToolsGit?: boolean } }> }).sessions.get(info.id)!
+    const session = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
     session.meta.appToolsGit = false
     await sm.setMcpServers(info.id, { x: { type: 'stdio', command: 'node' } })
     expect(mockHandles[0].setMcpServers).toHaveBeenCalledWith({ x: { type: 'stdio', command: 'node' } })
@@ -15146,7 +15148,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
 
   it('firstPartyEnabled honors an unmigrated apptools session override', async () => {
     const info = await sm.create({ cwd: TEST_CWD })
-    const session = (sm as unknown as { sessions: Map<string, { meta: { firstPartyTools?: Record<string, boolean | null> } }> }).sessions.get(info.id)!
+    const session = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
     session.meta.firstPartyTools = { apptools: false }
     const mcp = (sm as unknown as { mcp: { firstPartyEnabled(s: unknown, name: string): boolean } }).mcp
     expect(mcp.firstPartyEnabled(session, 'git-tools')).toBe(false)
@@ -15197,14 +15199,14 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     const info = await sm.create({ cwd: TEST_CWD })
     mockHandles[0].setMcpServers.mockRejectedValueOnce(new Error('sdk down'))
     await expect(sm.setFirstPartyTool(info.id, 'git-tools', false)).rejects.toThrow('sdk down')
-    const session = (sm as unknown as { sessions: Map<string, { meta: { firstPartyTools?: Record<string, boolean | null> } }> }).sessions.get(info.id)!
+    const session = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
     expect(session.meta.firstPartyTools?.['git-tools']).toBeUndefined()
   })
 
   it('setFirstPartyTool on a non-running session only persists (no SDK call)', async () => {
     const info = await sm.create({ cwd: TEST_CWD })
-    const session = (sm as unknown as { sessions: Map<string, { running: boolean }> }).sessions.get(info.id)!
-    session.running = false
+    const session = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    session.runtime.turn.running = false
     mockHandles[0].setMcpServers.mockClear()
     const next = await sm.setFirstPartyTool(info.id, 'git-tools', true)
     expect(next.firstPartyTools?.['git-tools']).toBe(true)
@@ -15249,8 +15251,8 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     expect(live.firstPartyRevision).toEqual(expect.any(String))
     expect(live.firstPartyRevision).not.toBe(initial)
 
-    const session = (sm as unknown as { sessions: Map<string, { running: boolean }> }).sessions.get(info.id)!
-    session.running = false
+    const session = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    session.runtime.turn.running = false
     const dormant = await sm.setFirstPartyTool(info.id, 'git-tools', false)
     expect(dormant.firstPartyRevision).not.toBe(live.firstPartyRevision)
   })
@@ -15310,7 +15312,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
   it('restores a legacy appToolsGit-only override after a failed toggle', async () => {
     const info = await sm.create({ cwd: TEST_CWD })
     const session = (sm as unknown as {
-      sessions: Map<string, { meta: { appToolsGit?: boolean; firstPartyTools?: Record<string, boolean | null> } }>
+      sessions: Map<string, Session>
     }).sessions.get(info.id)!
     session.meta.firstPartyTools = undefined
     session.meta.appToolsGit = false
@@ -15329,12 +15331,12 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     const pending = sm.setFirstPartyTool(info.id, 'git-tools', true)
     const assertion = expect(pending).rejects.toThrow('old handle failed')
     const session = (sm as unknown as {
-      sessions: Map<string, { handle: unknown; firstPartyRevision?: string; firstPartyErrors?: Record<string, string> }>
+      sessions: Map<string, Session>
     }).sessions.get(info.id)!
-    const oldHandle = session.handle
-    session.handle = {}
-    session.firstPartyRevision = 'new-handle-revision'
-    session.firstPartyErrors = { 'git-tools': 'new handle failure' }
+    const oldHandle = session.services.handle
+    session.services.handle = {} as Session['services']['handle']
+    session.runtime.capabilities.firstPartyRevision = 'new-handle-revision'
+    session.runtime.capabilities.firstPartyErrors = { 'git-tools': 'new handle failure' }
 
     rejectUpdate(new Error('old handle failed'))
     try {
@@ -15343,7 +15345,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
       expect(sm.get(info.id).firstPartyRevision).toBe('new-handle-revision')
       expect(sm.get(info.id).firstPartyTools?.['git-tools']).toBe(true)
     } finally {
-      session.handle = oldHandle
+      session.services.handle = oldHandle
     }
   })
 
@@ -15722,8 +15724,8 @@ describe('setMcpServers (dynamic, on a live session)', () => {
      *  transcript, which these mock sessions never write, so the ring (what
      *  a fresh subscriber replays) is the observable for removal. */
     const ringOf = (sid: string): Array<{ uuid?: string }> => {
-      const smAny = sm as unknown as { sessions: Map<string, { history: Array<{ uuid?: string }> }> }
-      return smAny.sessions.get(sid)!.history
+      const smAny = sm as unknown as { sessions: Map<string, Session> }
+      return smAny.sessions.get(sid)!.runtime.transcript.history
     }
 
     /** Session with one in-flight turn (no result emitted) and `n` user
@@ -15896,8 +15898,8 @@ describe('setMcpServers (dynamic, on a live session)', () => {
 
     /** Read the in-memory promptUuids sidecar via the manager's internals. */
     const promptUuidsOf = (sid: string): Array<{ u: string; v?: string; c?: number }> => {
-      const smAny = sm as unknown as { sessions: Map<string, { dispatch: { promptUuids?: Array<{ u: string; v?: string; c?: number }> } }> }
-      return smAny.sessions.get(sid)!.dispatch.promptUuids ?? []
+      const smAny = sm as unknown as { sessions: Map<string, Session> }
+      return smAny.sessions.get(sid)!.runtime.dispatch.promptUuids ?? []
     }
 
     it('drops the withdrawn turns from the promptUuids ledger (dead work must not read as queued)', async () => {
@@ -15925,9 +15927,9 @@ describe('setMcpServers (dynamic, on a live session)', () => {
       // lose the compact hand-off.
       const handleOf = (sid: string) => {
         const smAny = sm as unknown as {
-          sessions: Map<string, { handle: { sendControlMessage: (m: unknown) => void; queueDepth: number } }>
+          sessions: Map<string, Session>
         }
-        return smAny.sessions.get(sid)!.handle
+        return smAny.sessions.get(sid)!.services.handle
       }
       handleOf(info.id).sendControlMessage({
         type: 'user',
@@ -16002,11 +16004,11 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     })
 
     /** Read live turn-tracking fields off the manager's internal session. */
-    const turnStateOf = (sid: string): { pendingTurns: number; workingSince?: number; turnActive?: boolean } => {
+    const turnStateOf = (sid: string): Session['runtime']['turn'] => {
       const smAny = sm as unknown as {
-        sessions: Map<string, { pendingTurns: number; workingSince?: number; turnActive?: boolean }>
+        sessions: Map<string, Session>
       }
-      return smAny.sessions.get(sid)!
+      return smAny.sessions.get(sid)!.runtime.turn
     }
 
     it('withdraws the unconsumed queued turn but leaves the consumed in-flight turn owed its result', async () => {
@@ -16066,7 +16068,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
       // Settle the seed's in-flight state directly: consumption arming is
       // covered by the onInputConsumed tests; this test owns the heal gate.
       s.turnActive = true
-      const ledger = (sm as unknown as { sessions: Map<string, { dispatch: { promptUuids?: Array<{ u: string; v?: string }> } }> }).sessions.get(info.id)!.dispatch.promptUuids!
+      const ledger = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!.runtime.dispatch.promptUuids!
       ledger[0] = { ...ledger[0]!, v: ledger[0]!.u }
       expect(s.pendingTurns).toBe(1)
 
@@ -17033,7 +17035,7 @@ describe('clear() worktree inheritance (legacy path-less meta)', () => {
     const xWt = store.get(info.id)!.worktree!
     const legacyWt = { mainRepoPath: xWt.mainRepoPath, branch: xWt.branch, baseSha: xWt.baseSha }
     const internals = sm as unknown as {
-      sessions: Map<string, { meta: { worktree?: typeof legacyWt } }>
+      sessions: Map<string, Session>
       sweepOrphansTick: () => void
     }
     internals.sessions.get(info.id)!.meta.worktree = legacyWt
@@ -17850,16 +17852,16 @@ describe('file-reference guidance (spawn + resume wiring)', () => {
     await sm.send(info.id, 'first')
     await waitFor(() => requests.length === 1)
     const internals = sm as unknown as {
-      sessions: Map<string, { handle: { destroy(reason: string): Promise<void> } }>
+      sessions: Map<string, Session>
     }
     const session = internals.sessions.get(info.id)!
-    const oldHandle = session.handle
+    const oldHandle = session.services.handle
     // End the pump cleanly: cleanupPump → autoResume → buildResumeOpts →
     // respawnInPlace is the production recovery entry point (a direct
     // respawnInPlace on a still-live pump would race the old pump's
     // cleanup tail).
     await oldHandle.destroy('test clean exit')
-    await waitFor(() => session.handle !== oldHandle)
+    await waitFor(() => session.services.handle !== oldHandle)
     await sm.send(info.id, 'second')
     await waitFor(() => requests.length === 2)
     expect(requests[1].system).toContain(FILE_REFERENCE_GUIDANCE)

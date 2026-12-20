@@ -1,7 +1,8 @@
 // server/providers/native/tools/ask-user-question.test.ts
 import { describe, expect, it } from 'vitest'
 import { PermissionBroker } from '../../../permission-broker.js'
-import { createSessionChannels, type Session } from '../../../session-types.js'
+import type { Session } from '../../../session-types.js'
+import { makeSessionRuntime } from '../../../__test-utils__/session.js'
 import { ASK_USER_QUESTION_GUIDANCE, askUserQuestionTool } from './ask-user-question.js'
 import type { ToolContext } from './types.js'
 
@@ -92,7 +93,8 @@ describe('askUserQuestionTool', () => {
     const broker = new PermissionBroker(() => undefined)
     const session = {
       meta: { id: 'native-ask', provider: 'native', createdAt: 0, lastActivityAt: 0, permissionMode: 'default', messageCount: 0, terminated: false },
-      channels: createSessionChannels(),
+      runtime: makeSessionRuntime(),
+      services: { handle: {} },
     } as unknown as Session
     const canUseTool = broker.buildCanUseTool(session, () => {})
     const ac = new AbortController()

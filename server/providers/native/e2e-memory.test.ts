@@ -251,7 +251,7 @@ async function sendTurn(fx: Fixture, id: string, frames: Frame[], text = 'run th
 }
 
 function coreOf(sm: SessionManager, id: string): Core {
-  const handle = (sm as unknown as { sessions: Map<string, { handle: ProviderSessionHandle }> }).sessions.get(id)!.handle
+  const handle = (sm as unknown as { sessions: Map<string, { services: { handle: ProviderSessionHandle } }> }).sessions.get(id)!.services.handle
   return nativeCoreOf(handle) as unknown as Core
 }
 

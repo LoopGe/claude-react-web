@@ -174,8 +174,8 @@ function titleEventsOf(dir: string, id: string): string[] {
 }
 
 /** Narrow read of the manager's live session map (private by design). */
-function liveSession(sm: SessionManager, id: string): { history: Array<Record<string, unknown>> } {
-  return (sm as unknown as { sessions: Map<string, { history: Array<Record<string, unknown>> }> })
+function liveSession(sm: SessionManager, id: string): { runtime: { transcript: { history: Array<Record<string, unknown>> } } } {
+  return (sm as unknown as { sessions: Map<string, { runtime: { transcript: { history: Array<Record<string, unknown>> } } }> })
     .sessions.get(id)!
 }
 
@@ -226,10 +226,10 @@ describe('native provider persistence through SessionManager', () => {
     // live handle's model history is what the next turn actually sends — it
     // must have been rebuilt from the persisted events by `historyFromEvents`.
     const live = (second.sm as unknown as {
-      sessions: Map<string, { handle: { history: unknown[] } }>
+      sessions: Map<string, { services: { handle: { history: unknown[] } } }>
     }).sessions.get(id)
     expect(live).toBeDefined()
-    const modelHistory = JSON.stringify((nativeCoreOf(live!.handle as unknown as ProviderSessionHandle) as unknown as { history: unknown[] }).history)
+    const modelHistory = JSON.stringify((nativeCoreOf(live!.services.handle as unknown as ProviderSessionHandle) as unknown as { history: unknown[] }).history)
     expect(modelHistory).toContain(PROMPT)
     expect(modelHistory).toContain(REPLY)
   }, 20000)
@@ -245,18 +245,15 @@ describe('native provider persistence through SessionManager', () => {
     await sendTurn(sm, id)
 
     const live = (sm as unknown as {
-      sessions: Map<string, {
-        dispatch: { promptUuids?: Array<{ u: string; v?: string }> }
-        turnActive?: boolean
-      }>
+      sessions: Map<string, { runtime: { dispatch: { promptUuids?: Array<{ u: string; v?: string }> }; turn: { turnActive?: boolean } } }>
     }).sessions.get(id)!
     // The native provider never emits a top-level user echo, so without
     // pairing-at-consumption every sent prompt would remain unpaired forever
     // and the array would grow without bound.
-    expect(live.dispatch.promptUuids).toHaveLength(2)
-    expect(live.dispatch.promptUuids!.every((e) => e.v != null)).toBe(true)
+    expect(live.runtime.dispatch.promptUuids).toHaveLength(2)
+    expect(live.runtime.dispatch.promptUuids!.every((e) => e.v != null)).toBe(true)
     // The result cleared the turn-active flag (it was set at consumption).
-    expect(live.turnActive).toBe(false)
+    expect(live.runtime.turn.turnActive).toBe(false)
   }, 20000)
 
   it('fork creates a child with its own seeded native log carrying the source turn', async () => {
@@ -306,7 +303,7 @@ describe('native provider persistence through SessionManager', () => {
     expect(text).not.toContain(SECOND_PROMPT)
     expect(text).not.toContain(SECOND_REPLY)
     // The live ring (WS replay / getHistory) agrees with the page.
-    expect(JSON.stringify(liveSession(sm, child.id).history)).not.toContain(SECOND_REPLY)
+    expect(JSON.stringify(liveSession(sm, child.id).runtime.transcript.history)).not.toContain(SECOND_REPLY)
   }, 20000)
 
   it('side chat hides the inherited parent prefix from its history page but keeps it in its log', async () => {
@@ -411,7 +408,7 @@ describe('native provider persistence through SessionManager', () => {
     // The trigger is fire-and-forget behind setImmediate + an async summary,
     // so wait for the ring divider rather than a fixed tick.
     await vi.waitFor(() => {
-      expect(hasCompactBoundary(liveSession(sm, info.id).history)).toBe(true)
+      expect(hasCompactBoundary(liveSession(sm, info.id).runtime.transcript.history)).toBe(true)
     }, { timeout: 5000 })
 
     expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(1)
@@ -420,10 +417,10 @@ describe('native provider persistence through SessionManager', () => {
     // three rows (user / assistant / result) — no reset, no `session-cleared`.
     expect(sm.transcriptHead(info.id)).toEqual({ generation: 0, headSeq: 5 })
     const s = liveSession(sm, info.id)
-    expect(JSON.stringify(s.history)).toContain('MOCK SUMMARY')
+    expect(JSON.stringify(s.runtime.transcript.history)).toContain('MOCK SUMMARY')
     // The pre-compact turn stays visible in the ring above the marker.
-    expect(JSON.stringify(s.history)).toContain(PROMPT)
-    expect(JSON.stringify(s.history)).toContain(REPLY)
+    expect(JSON.stringify(s.runtime.transcript.history)).toContain(PROMPT)
+    expect(JSON.stringify(s.runtime.transcript.history)).toContain(REPLY)
 
     const log = loadNativeSessionLogSync(dir, info.id)!
     expect(legacyEventsOf(log).some((e) => e.type === 'session/compact')).toBe(true)
@@ -443,7 +440,7 @@ describe('native provider persistence through SessionManager', () => {
     await (sm as unknown as { maybeAutoCompact(x: unknown): Promise<void> })
       .maybeAutoCompact(s as unknown)
     expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(1)
-    expect(s.history.filter((m) => m.subtype === 'compact_boundary')).toHaveLength(1)
+    expect(s.runtime.transcript.history.filter((m) => m.subtype === 'compact_boundary')).toHaveLength(1)
   }, 20000)
 
   it('restart + resume retains the transcript above the compact marker while the model floors at it', async () => {
@@ -472,7 +469,7 @@ describe('native provider persistence through SessionManager', () => {
     }, { timeout: 5000 })
 
     await vi.waitFor(() => {
-      expect(hasCompactBoundary(liveSession(first.sm, info.id).history)).toBe(true)
+      expect(hasCompactBoundary(liveSession(first.sm, info.id).runtime.transcript.history)).toBe(true)
     }, { timeout: 5000 })
 
     // The renderable surface retains the pre-compact turn above the marker
@@ -502,10 +499,10 @@ describe('native provider persistence through SessionManager', () => {
     // (context + summary) regardless of the retain marker — the visible
     // transcript above does not re-enter the model's context (D3).
     const live = (second.sm as unknown as {
-      sessions: Map<string, { handle: { history: unknown[] } }>
+      sessions: Map<string, { services: { handle: { history: unknown[] } } }>
     }).sessions.get(info.id)
     expect(live).toBeDefined()
-    const modelHistory = JSON.stringify((nativeCoreOf(live!.handle as unknown as ProviderSessionHandle) as unknown as { history: unknown[] }).history)
+    const modelHistory = JSON.stringify((nativeCoreOf(live!.services.handle as unknown as ProviderSessionHandle) as unknown as { history: unknown[] }).history)
     expect(modelHistory).toContain('MOCK SUMMARY')
     expect(modelHistory).not.toContain(PROMPT)
     expect(modelHistory).not.toContain(REPLY)
@@ -536,7 +533,7 @@ describe('native provider persistence through SessionManager', () => {
     armStream(first.provider, REPLY, 100_000)
     await sendTurn(first.sm, info.id)
     await vi.waitFor(() => {
-      expect(hasCompactBoundary(liveSession(first.sm, info.id).history)).toBe(true)
+      expect(hasCompactBoundary(liveSession(first.sm, info.id).runtime.transcript.history)).toBe(true)
     }, { timeout: 5000 })
 
     // D8: the live summary frame already carries the persisted summaryUuid, and
@@ -546,7 +543,7 @@ describe('native provider persistence through SessionManager', () => {
     const summaryUuid = compact.data.summaryUuid!
     const boundaryUuid = compact.data.uuid
     expect(summaryUuid).not.toBe(boundaryUuid)
-    const liveRing = liveSession(first.sm, info.id).history
+    const liveRing = liveSession(first.sm, info.id).runtime.transcript.history
     expect((liveRing.find(isSummaryFrame) as { uuid: string }).uuid).toBe(summaryUuid)
     expect((liveRing.find(isBoundaryFrame) as { uuid: string }).uuid).toBe(boundaryUuid)
 
@@ -577,7 +574,7 @@ describe('native provider persistence through SessionManager', () => {
     // summary on the page surface (both exist, pinned by the counts above).
     expect(pageMsgs.findIndex(isBoundaryFrame)).toBeLessThan(pageMsgs.findIndex(isSummaryFrame))
 
-    const resumedRing = liveSession(second.sm, info.id).history
+    const resumedRing = liveSession(second.sm, info.id).runtime.transcript.history
     expect(resumedRing.filter(isBoundaryFrame)).toHaveLength(1)
     expect(resumedRing.filter(isSummaryFrame)).toHaveLength(1)
     expect((resumedRing.find(isSummaryFrame) as { uuid: string }).uuid).toBe(summaryUuid)
@@ -599,13 +596,13 @@ describe('native provider persistence through SessionManager', () => {
     // manager never appends its boundary + summary frames (no ring rows, no seq
     // rows). Driving compactInPlace directly reproduces exactly that state.
     const live = (first.sm as unknown as {
-      sessions: Map<string, { handle: ProviderSessionHandle }>
+      sessions: Map<string, { services: { handle: ProviderSessionHandle } }>
     }).sessions.get(id)!
     const uuid = randomUUID()
     const summaryUuid = randomUUID()
     const timestamp = new Date().toISOString()
-    await live.handle.compactInPlace!('CRASH SUMMARY', { uuid, timestamp, summaryUuid })
-    expect(hasCompactBoundary(liveSession(first.sm, id).history)).toBe(false)
+    await live.services.handle.compactInPlace!('CRASH SUMMARY', { uuid, timestamp, summaryUuid })
+    expect(hasCompactBoundary(liveSession(first.sm, id).runtime.transcript.history)).toBe(false)
     await first.sm.shutdown()
 
     // The reader synthesizes the marker from the log alone: one boundary + one
@@ -636,7 +633,7 @@ describe('native provider persistence through SessionManager', () => {
     // one clean marker pair, same identity — no duplicate, no lost divider.
     const resumed = await second.sm.resume(id)
     expect(resumed.id).toBe(id)
-    const resumedRing = liveSession(second.sm, id).history
+    const resumedRing = liveSession(second.sm, id).runtime.transcript.history
     expect(resumedRing.filter(isBoundaryFrame)).toHaveLength(1)
     expect(resumedRing.filter(isSummaryFrame)).toHaveLength(1)
     expect((resumedRing.find(isBoundaryFrame) as { uuid: string }).uuid).toBe(uuid)

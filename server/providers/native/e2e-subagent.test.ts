@@ -118,12 +118,15 @@ function isNestedRequest(req: StreamReq): boolean {
 type Frame = Record<string, any>
 
 interface LiveSession {
-  history: Frame[]
-  subagentHistory: Frame[]
-  taskState: { tasks: Map<string, TaskRecordUi> }
-  handle: {
-    history: unknown[]
-    backgroundTasks?(toolUseId?: string): Promise<boolean>
+  runtime: {
+    transcript: { history: Frame[]; subagentHistory: Frame[] }
+    tasks: { tasks: Map<string, TaskRecordUi> }
+  }
+  services: {
+    handle: {
+      history: unknown[]
+      backgroundTasks?(toolUseId?: string): Promise<boolean>
+    }
   }
 }
 
@@ -240,14 +243,14 @@ describe('native subagents end to end through SessionManager', () => {
     // 2. Sidechain frames carry the Agent tool_use id and live in the
     //    subagent ring; the main ring holds only main-thread frames.
     const live = liveSession(first.sm, info.id)
-    expect(live.history.every((f) => f.parent_tool_use_id == null)).toBe(true)
-    expect(JSON.stringify(live.history)).toContain(PROMPT)
-    expect(JSON.stringify(live.history)).not.toContain(NESTED_TOOL_PREFIX)
-    expect(live.subagentHistory).toHaveLength(SIDECHAIN_FRAMES)
-    expect(live.subagentHistory.every((f) => f.parent_tool_use_id === AGENT_ID)).toBe(true)
-    expect(live.subagentHistory.some((f) => f.type === 'assistant')).toBe(true)
-    expect(live.subagentHistory.some((f) => f.type === 'user')).toBe(true)
-    expect(JSON.stringify(live.subagentHistory)).toContain(NESTED_REPORT)
+    expect(live.runtime.transcript.history.every((f) => f.parent_tool_use_id == null)).toBe(true)
+    expect(JSON.stringify(live.runtime.transcript.history)).toContain(PROMPT)
+    expect(JSON.stringify(live.runtime.transcript.history)).not.toContain(NESTED_TOOL_PREFIX)
+    expect(live.runtime.transcript.subagentHistory).toHaveLength(SIDECHAIN_FRAMES)
+    expect(live.runtime.transcript.subagentHistory.every((f) => f.parent_tool_use_id === AGENT_ID)).toBe(true)
+    expect(live.runtime.transcript.subagentHistory.some((f) => f.type === 'assistant')).toBe(true)
+    expect(live.runtime.transcript.subagentHistory.some((f) => f.type === 'user')).toBe(true)
+    expect(JSON.stringify(live.runtime.transcript.subagentHistory)).toContain(NESTED_REPORT)
 
     // 3. The parent's Agent call is a main-thread tool_use, and its result
     //    carries the nested run's final report.
@@ -305,13 +308,13 @@ describe('native subagents end to end through SessionManager', () => {
     //     ids never reach the next request (only the Agent tool_result text
     //     legitimately does).
     const resumedLive = liveSession(second.sm, info.id)
-    const modelHistory = JSON.stringify(coreHistory(resumedLive.handle))
+    const modelHistory = JSON.stringify(coreHistory(resumedLive.services.handle))
     expect(modelHistory).toContain(PROMPT)
     expect(modelHistory).toContain(PARENT_DONE)
     expect(modelHistory).not.toContain(NESTED_TOOL_PREFIX)
     // Structured twin of the string check: a leaked sidechain USER
     // tool_result frame (not just an assistant tool_use) must fail here too.
-    const leakedNestedResults = (coreHistory(resumedLive.handle) as Array<{
+    const leakedNestedResults = (coreHistory(resumedLive.services.handle) as Array<{
       content?: Array<{ type?: string; tool_use_id?: string }>
     }>).flatMap((m) => (Array.isArray(m.content) ? m.content : []))
       .filter((b) => b.type === 'tool_result'
@@ -324,17 +327,17 @@ describe('native subagents end to end through SessionManager', () => {
     //     old `limit: historyCap` page read. Sidechain frames land in the
     //     separate subagent ring; the main-thread Agent tool_result stays in
     //     the main ring under its null parent.
-    expect(JSON.stringify(resumedLive.history)).toContain(PROMPT)
-    expect(JSON.stringify(resumedLive.history)).not.toContain(NESTED_TOOL_PREFIX)
-    const resumedAgentResult = resumedLive.history.find(
+    expect(JSON.stringify(resumedLive.runtime.transcript.history)).toContain(PROMPT)
+    expect(JSON.stringify(resumedLive.runtime.transcript.history)).not.toContain(NESTED_TOOL_PREFIX)
+    const resumedAgentResult = resumedLive.runtime.transcript.history.find(
       (f) => f.type === 'user' && f.parent_tool_use_id == null
         && f.message?.content?.[0]?.tool_use_id === AGENT_ID,
     )
     expect(resumedAgentResult).toBeDefined()
     expect(JSON.stringify(resumedAgentResult)).toContain(NESTED_REPORT)
-    expect(resumedLive.subagentHistory).toHaveLength(SIDECHAIN_FRAMES)
-    expect(resumedLive.subagentHistory.every((f) => f.parent_tool_use_id === AGENT_ID)).toBe(true)
-    expect(JSON.stringify(resumedLive.subagentHistory)).toContain(NESTED_REPORT)
+    expect(resumedLive.runtime.transcript.subagentHistory).toHaveLength(SIDECHAIN_FRAMES)
+    expect(resumedLive.runtime.transcript.subagentHistory.every((f) => f.parent_tool_use_id === AGENT_ID)).toBe(true)
+    expect(JSON.stringify(resumedLive.runtime.transcript.subagentHistory)).toContain(NESTED_REPORT)
   }, 30000)
 })
 
@@ -384,7 +387,7 @@ describe('native synchronous Agent detach', () => {
     await first.sm.send(info.id, PROMPT)
     await nestedStarted
     try {
-      expect(await liveSession(first.sm, info.id).handle.backgroundTasks!(AGENT_ID)).toBe(true)
+      expect(await liveSession(first.sm, info.id).services.handle.backgroundTasks!(AGENT_ID)).toBe(true)
       await vi.waitFor(() => {
         expect(frames.filter((f) => f.type === 'result' && f.parent_tool_use_id == null)).toHaveLength(1)
       }, { timeout: 5000 })
@@ -395,7 +398,7 @@ describe('native synchronous Agent detach', () => {
       )?.message.content[0]
       expect(parentToolResult.is_error).toBe(false)
       expect(parentToolResult.content[0].text).toContain('TaskOutput')
-      expect(liveSession(first.sm, info.id).taskState.tasks.get(AGENT_ID)).toMatchObject({
+      expect(liveSession(first.sm, info.id).runtime.tasks.tasks.get(AGENT_ID)).toMatchObject({
         taskId: AGENT_ID,
         toolUseId: AGENT_ID,
         taskType: 'subagent',
@@ -428,7 +431,7 @@ describe('native synchronous Agent detach', () => {
     expect(notification?.result).toBe('real final report')
     expect(notification?.result).not.toContain('running in the background')
     // The two host folds agree on ONE terminal record holding the real report.
-    expect(liveSession(first.sm, info.id).taskState.tasks.get(AGENT_ID)).toMatchObject({
+    expect(liveSession(first.sm, info.id).runtime.tasks.tasks.get(AGENT_ID)).toMatchObject({
       status: 'completed',
       result: 'real final report',
     })
@@ -483,10 +486,10 @@ describe('native synchronous Agent detach', () => {
     // parity), so the turn carries exactly one task_notification — the Agent's.
     expect(frames.some((f) => f.subtype === 'task_notification' && f.tool_use_id === 'nested-bash')).toBe(false)
     expect(frames.filter((f) => f.subtype === 'task_notification')).toHaveLength(1)
-    expect(liveSession(first.sm, info.id).taskState.tasks.has('nested-bash')).toBe(false)
+    expect(liveSession(first.sm, info.id).runtime.tasks.tasks.has('nested-bash')).toBe(false)
     const agentNotification = frames.find((f) => f.subtype === 'task_notification' && f.tool_use_id === AGENT_ID)
     expect(agentNotification?.result).toBe('nested Bash complete')
-    expect(liveSession(first.sm, info.id).taskState.tasks.get(AGENT_ID)).toMatchObject({ isBackgrounded: false, status: 'completed' })
+    expect(liveSession(first.sm, info.id).runtime.tasks.tasks.get(AGENT_ID)).toMatchObject({ isBackgrounded: false, status: 'completed' })
     const nestedResult = frames.find(
       (f) => f.type === 'user' && f.message?.content?.[0]?.tool_use_id === 'nested-bash',
     )
@@ -679,7 +682,7 @@ describe('native foreground subagent TasksPanel parity', () => {
       // 1. Launch folds a RUNNING foreground record keyed by the Agent tool_use
       //    id — isBackgrounded:false, taskType normalized to the friendly label.
       await vi.waitFor(() => {
-        expect(liveSession(first.sm, info.id).taskState.tasks.get(AGENT_ID)).toMatchObject({
+        expect(liveSession(first.sm, info.id).runtime.tasks.tasks.get(AGENT_ID)).toMatchObject({
           taskId: AGENT_ID,
           toolUseId: AGENT_ID,
           taskType: 'subagent',
@@ -694,7 +697,7 @@ describe('native foreground subagent TasksPanel parity', () => {
       //    still-running record.
       vi.advanceTimersByTime(PROGRESS_INTERVAL_MS)
       await vi.waitFor(() => {
-        expect(liveSession(first.sm, info.id).taskState.tasks.get(AGENT_ID)).toMatchObject({
+        expect(liveSession(first.sm, info.id).runtime.tasks.tasks.get(AGENT_ID)).toMatchObject({
           status: 'running',
           isBackgrounded: false,
           lastToolName: 'Read',
@@ -716,8 +719,8 @@ describe('native foreground subagent TasksPanel parity', () => {
     //    still foreground (isBackgrounded:false). The nested Read is not a
     //    backgroundable task, so the Agent record is the ONLY one.
     const live = liveSession(first.sm, info.id)
-    expect(live.taskState.tasks.size).toBe(1)
-    expect(live.taskState.tasks.get(AGENT_ID)).toMatchObject({
+    expect(live.runtime.tasks.tasks.size).toBe(1)
+    expect(live.runtime.tasks.tasks.get(AGENT_ID)).toMatchObject({
       taskId: AGENT_ID,
       toolUseId: AGENT_ID,
       taskType: 'subagent',
@@ -777,7 +780,7 @@ describe('native foreground subagent TasksPanel parity', () => {
 
     // A foreground shell resolves its tool loop without announcing a task: no
     // record in the fold, no lifecycle frame on the channel.
-    expect(liveSession(first.sm, info.id).taskState.tasks.size).toBe(0)
+    expect(liveSession(first.sm, info.id).runtime.tasks.tasks.size).toBe(0)
     expect(frames.some((f) => f.subtype === 'task_started' || f.subtype === 'task_notification')).toBe(false)
     const shellResult = frames.find(
       (f) => f.type === 'user'

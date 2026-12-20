@@ -251,17 +251,17 @@ export class DialogBroker {
   } {
     const subId = randomUUID()
     const sub = createAsyncSubscription<DialogEvent>(() => {
-      session.channels.dialogSubscribers.delete(subId)
+      session.runtime.channels.dialogSubscribers.delete(subId)
     })
     const dialogSub: DialogSubscriber = { id: subId, push: sub.push, end: sub.end }
-    session.channels.dialogSubscribers.set(subId, dialogSub)
+    session.runtime.channels.dialogSubscribers.set(subId, dialogSub)
 
     return {
       iterable: sub.iterable,
       snapshot: Array.from(this.pendingOf(session).values()).map(toDialogSnapshot),
       unsubscribe: () => {
         sub.end()
-        session.channels.dialogSubscribers.delete(subId)
+        session.runtime.channels.dialogSubscribers.delete(subId)
       },
     }
   }
@@ -276,7 +276,7 @@ export class DialogBroker {
     precomputed?: UserDialogRequestUi,
   ): void {
     const snapshot = precomputed ?? toDialogSnapshot(p)
-    for (const sub of session.channels.dialogSubscribers.values()) {
+    for (const sub of session.runtime.channels.dialogSubscribers.values()) {
       sub.push({ kind: 'request', payload: snapshot })
     }
   }
@@ -291,7 +291,7 @@ export class DialogBroker {
     retractedMessageUuids?: string[],
   ): void {
     const generation = this.generationOf?.(session.meta.id)
-    for (const sub of session.channels.dialogSubscribers.values()) {
+    for (const sub of session.runtime.channels.dialogSubscribers.values()) {
       sub.push({ kind: 'resolved', did, decision, retractedMessageUuids, generation })
     }
     this.onResolved?.(session, did, decision, retractedMessageUuids)

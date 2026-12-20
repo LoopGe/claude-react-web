@@ -16,7 +16,7 @@ export function getMessagesForClassifier(
 ): Array<{ role: 'user' | 'assistant'; content: string }> {
   // session.history uses the SDK's SDKMessage type which has a looser
   // shape than the frontend's SdkMessage. We access fields defensively.
-  const history = session.history ?? []
+  const history = session.runtime.transcript.history ?? []
   const result: Array<{ role: 'user' | 'assistant'; content: string }> = []
 
   // Walk backwards to grab the most recent entries first.

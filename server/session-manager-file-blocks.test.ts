@@ -248,13 +248,10 @@ function fileBlock(entry: UploadEntry): FileBlock {
 
 function liveSession(sm: SessionManager, id: string) {
   return (sm as unknown as {
-    sessions: Map<string, {
-      history: AnyAgentUserMessage[]
-      dispatch: {
+    sessions: Map<string, { runtime: { dispatch: {
         promptUuids?: Array<{ u: string; v?: string }>
         pendingSnapshotAnchors?: string[]
-      }
-    }>
+      }; transcript: { history: AnyAgentUserMessage[] } } }>
   }).sessions.get(id)!
 }
 
@@ -293,7 +290,7 @@ describe('SessionManager attachment dispatch serialization', () => {
       await new Promise((resolve) => setImmediate(resolve))
 
       expect(fx.handle.sent).toHaveLength(0)
-      expect(liveSession(fx.sm, fx.sessionId).history).toHaveLength(0)
+      expect(liveSession(fx.sm, fx.sessionId).runtime.transcript.history).toHaveLength(0)
 
       blocked.release()
       await first
@@ -303,7 +300,7 @@ describe('SessionManager attachment dispatch serialization', () => {
       // — it must NOT overtake the attachment, and only materializes (provider
       // enqueue + ring) at the prior turn's terminal.
       expect(fx.handle.sent).toHaveLength(1)
-      expect(liveSession(fx.sm, fx.sessionId).history).toHaveLength(1)
+      expect(liveSession(fx.sm, fx.sessionId).runtime.transcript.history).toHaveLength(1)
       emitTurnTerminal(fx)
       await vi.waitFor(() => expect(fx.handle.sent).toHaveLength(2))
       const firstContent = fx.handle.sent[0]!.message.content as ResolvedFileBlock[]
@@ -313,7 +310,7 @@ describe('SessionManager attachment dispatch serialization', () => {
         digest: fx.entry.digest,
         path: fx.entry.path,
       })
-      const publicContent = liveSession(fx.sm, fx.sessionId).history[0]!.message.content as FileBlock[]
+      const publicContent = liveSession(fx.sm, fx.sessionId).runtime.transcript.history[0]!.message.content as FileBlock[]
       const publicFile = publicContent.find((block) => block.type === 'file')!
       expect(publicFile.attachment.digest).toBe(fx.entry.digest)
       expect(publicFile.attachment).not.toHaveProperty('path')
@@ -335,7 +332,7 @@ describe('SessionManager attachment dispatch serialization', () => {
       await fx.sm.send(fx.sessionId, 'after stop')
       expect(fx.handle.sent).toHaveLength(1)
       expect(fx.handle.sent[0]!.message.content).toBe('after stop')
-      expect(liveSession(fx.sm, fx.sessionId).history).toHaveLength(1)
+      expect(liveSession(fx.sm, fx.sessionId).runtime.transcript.history).toHaveLength(1)
     } finally {
       await fx.sm.shutdown()
     }
@@ -374,7 +371,7 @@ describe('SessionManager attachment dispatch serialization', () => {
       await expect(first).rejects.toThrow(/interrupt|abort|clear|delete|terminated|not found/i)
       await lifecycle
       expect(fx.handle.sent).toHaveLength(0)
-      expect(session.history).toHaveLength(0)
+      expect(session.runtime.transcript.history).toHaveLength(0)
     } finally {
       await fx.sm.shutdown()
     }
@@ -399,12 +396,12 @@ describe('SessionManager attachment dispatch serialization', () => {
 
       await expect(smSendContent(fx)).rejects.toThrow('admission failed')
       const session = liveSession(fx.sm, fx.sessionId)
-      expect(session.dispatch.promptUuids?.map((entry) => entry.u)).toEqual([first.uuid])
-      expect(session.dispatch.pendingSnapshotAnchors ?? []).toHaveLength(0)
+      expect(session.runtime.dispatch.promptUuids?.map((entry) => entry.u)).toEqual([first.uuid])
+      expect(session.runtime.dispatch.pendingSnapshotAnchors ?? []).toHaveLength(0)
       // The turn-terminal result emitted to reach idle is a legitimate ring
       // entry; the guard is that the FAILED attachment send left no user bubble
       // (its uuid was rolled back), so compare the ring's user prompts only.
-      expect(session.history.filter((entry) => entry.type === 'user').map((entry) => entry.uuid)).toEqual([first.uuid])
+      expect(session.runtime.transcript.history.filter((entry) => entry.type === 'user').map((entry) => entry.uuid)).toEqual([first.uuid])
     } finally {
       await fx.sm.shutdown()
     }
@@ -483,8 +480,8 @@ describe('SessionManager attachment dispatch serialization', () => {
       }
       fx.store.record([{ ...fx.entry, sessionId: info.id }, pdfEntry])
       const nativeSession = coreOf((sm as unknown as {
-        sessions: Map<string, { handle: ProviderSessionHandle }>
-      }).sessions.get(info.id)!.handle) as unknown as {
+        sessions: Map<string, { services: { handle: ProviderSessionHandle } }>
+      }).sessions.get(info.id)!.services.handle) as unknown as {
         log: NativeSessionLog
         pumping: boolean
       }
@@ -703,8 +700,8 @@ describe('SessionManager attachment dispatch serialization', () => {
       const info = await sm.create({ provider: 'native', cwd: fx.stateDir })
       fx.store.record([{ ...fx.entry, sessionId: info.id }])
       const nativeSession = (sm as unknown as {
-        sessions: Map<string, { handle: ProviderSessionHandle }>
-      }).sessions.get(info.id)!.handle
+        sessions: Map<string, { services: { handle: ProviderSessionHandle } }>
+      }).sessions.get(info.id)!.services.handle
       const internals = coreOf(nativeSession) as unknown as {
         log: NativeSessionLog
         tasks: { destroy(): Promise<void> }
