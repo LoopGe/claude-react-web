@@ -46,9 +46,9 @@ screens; the poller deliberately does not write the file.
 - `src/utils/settings-sync.ts` dispatches a window CustomEvent per store tag.
 - `App`'s frame switch calls `notifySettingsChanged(frame.store)` and
   subscribes to `config` to force a `/config` refresh.
-- The open panels refetch their own store: GlobalSettingsModal's MCP list,
-  `useComposerSnippets`, `useAgentDefinitions` and `useUploads` (only while
-  the uploads dialog is open).
+- The open panels refetch their own store: PluginCenterPage's MCP servers
+  pane, `useComposerSnippets`, `useAgentDefinitions` and `useUploads` (only
+  while the uploads dialog is open).
 - `useUiState` subscribes to `ui-state`, refetches the canonical snapshot and
   replays any op batch that was not acknowledged yet.
 - No global React state is mutated by the notification, so unrelated screens

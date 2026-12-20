@@ -1,12 +1,12 @@
-// Global application settings modal. Edits config.json fields and manages
-// MCP server configs. All changes are persisted server-side on Save.
+// Global application settings modal. Edits config.json fields.
+// All changes are persisted server-side on Save.
 
-import { cloneElement, isValidElement, lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { cloneElement, isValidElement, lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api } from '../hooks/useApi'
 import { useRecentCwds } from '../hooks/useRecentItems'
 import { getHostCapabilities } from '../host-capabilities'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
-import { IconX, IconCheck, IconChevronDown, IconRefresh, IconSparkles, IconTerminal } from './icons/ToolIcons'
+import { IconX, IconCheck, IconChevronDown, IconRefresh, IconSparkles } from './icons/ToolIcons'
 import { EmptyState } from './EmptyState'
 import { ErrorBoundary } from './ErrorBoundary'
 import { Skeleton } from './Skeleton'
@@ -23,7 +23,6 @@ import { useSkillPreview } from '../hooks/useSkillPreview'
 import { isProjectSkillScope, isUserSkillScope, projectRootOfSkill, WRITABLE_SKILL_SCOPES } from '../../shared/skills'
 import { basenameOf } from '../utils/paths'
 import type { SkillLoadMode, SkillRecord, SkillUpdateStatus, SkillsListResponse } from '../../shared/skills'
-import type { McpConnectionTestResult, McpServerConfigMeta, McpServerTool } from '../types'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../utils/mergedRef'
 import { useToast } from '../hooks/useToast'
@@ -36,7 +35,6 @@ import { Switch } from './Switch'
 import { SettingsRow } from './SettingsRow'
 import { DaemonSection } from './settings/DaemonSection'
 import { Overlay } from './Overlay'
-import { McpToolsList } from './McpToolsList'
 import { AgentDefinitionsTab } from './agent-definitions/AgentDefinitionsTab'
 import { PerformancePanel } from './PerformancePanel'
 import type { PublishedVersions, UpdateActionResult, UpdateInfo } from '../../shared/update-info'
@@ -44,26 +42,15 @@ import { isStableVersion, isUpdateNagNeeded, isVersionNewer } from '../../shared
 import { reportUpdateResult } from '../utils/update-action'
 import { formatError } from '../utils/format-error'
 import { formatRelativeFromMs } from '../utils/format'
-import { subscribeSettingsChanged } from '../utils/settings-sync'
 import { SettingsTabNav } from './SettingsTabNav'
 import type { SettingsNavGroup } from './SettingsTabNav'
 import { CLAUDE_REACT_WEB_NAME, CONFIG_FILE_NAME, LOG_LEVEL_ENV, LOG_SCOPES_ENV, NPM_REGISTRY_URL, PROJECT_SKILL_DIR } from './settings/settings-copy'
 
-// MarketplaceTab pulls in catalog-rendering UI; McpInstaller is a heavy
-// modal-within-modal. Both are only opened on demand from inside the
-// settings dialog, so we load them lazily so the global-settings chunk
-// isn't carrying their weight on every open.
-const McpInstaller = lazy(() =>
-  import('./McpInstaller').then((m) => ({ default: m.McpInstaller })),
-)
+// ResetConfigDialog is only opened on demand from inside the settings dialog,
+// so load it lazily so the global-settings chunk isn't carrying its weight on
+// every open.
 const ResetConfigDialog = lazy(() =>
   import('./ResetConfigDialog').then((m) => ({ default: m.ResetConfigDialog })),
-)
-const McpExportDialog = lazy(() =>
-  import('./McpExportDialog').then((m) => ({ default: m.McpExportDialog })),
-)
-const McpImportDialog = lazy(() =>
-  import('./McpImportDialog').then((m) => ({ default: m.McpImportDialog })),
 )
 // ShareTab pulls in the `qrcode` dependency — lazy-load it so that weight
 // only lands when the user opens the "Open on phone" tab.
@@ -71,7 +58,7 @@ const ShareTab = lazy(() =>
   import('./ShareTab').then((m) => ({ default: m.ShareTab })),
 )
 
-type Tab = 'profiles' | 'server' | 'appearance' | 'skills' | 'agents' | 'mcp' | 'share' | 'logs' | 'about' | 'performance'
+type Tab = 'profiles' | 'server' | 'appearance' | 'skills' | 'agents' | 'share' | 'logs' | 'about' | 'performance'
 
 type LogLevel = 'error' | 'warn' | 'info' | 'debug' | 'trace'
 
@@ -184,15 +171,6 @@ export function GlobalSettingsModal({
   // as `{ disabled: true }`).
   const [updateCheckRegistry, setUpdateCheckRegistry] = useState('')
 
-  // — MCP tab state ?
-  const [mcpServers, setMcpServers] = useState<McpServerConfigMeta[]>([])
-  const [showMcpInstaller, setShowMcpInstaller] = useState(false)
-  const [mcpInstallerEdit, setMcpInstallerEdit] = useState<McpServerConfigMeta | undefined>()
-  const [showMcpExport, setShowMcpExport] = useState(false)
-  const [showMcpImport, setShowMcpImport] = useState(false)
-  const [mcpImportFile, setMcpImportFile] = useState<File | null>(null)
-  const mcpImportInputRef = useRef<HTMLInputElement>(null)
-  const mcpInstallerPresence = useExitPresence(showMcpInstaller)
   const [showResetConfig, setShowResetConfig] = useState(false)
   const resetConfigPresence = useExitPresence(showResetConfig)
 
@@ -220,45 +198,6 @@ export function GlobalSettingsModal({
     })()
     return () => { ac.abort() }
   }, [])
-
-  // Load MCP servers on mount (with proper cleanup)
-  useEffect(() => {
-    const ac = new AbortController()
-    ;(async () => {
-      try {
-        const r = await api.get<{ servers: McpServerConfigMeta[] }>('/mcp-config', { signal: ac.signal })
-        setMcpServers(r.servers)
-      } catch { /* no global config is fine */ }
-    })()
-    return () => { ac.abort() }
-  }, [])
-
-  // Imperative refresh for delete/toggle/save handlers
-  const refreshMcp = useCallback(async () => {
-    try {
-      const r = await api.get<{ servers: McpServerConfigMeta[] }>('/mcp-config')
-      setMcpServers(r.servers)
-    } catch { /* no global config is fine */ }
-  }, [])
-
-  useEffect(() => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === 'claude-react-web:mcp-oauth-complete') void refreshMcp()
-    }
-    const channel = 'BroadcastChannel' in window ? new BroadcastChannel('claude-react-web:mcp-oauth') : null
-    channel?.addEventListener('message', () => void refreshMcp())
-    window.addEventListener('storage', onStorage)
-    return () => {
-      window.removeEventListener('storage', onStorage)
-      channel?.close()
-    }
-  }, [refreshMcp])
-
-  // Another host sharing the state root changed the MCP store.
-  useEffect(
-    () => subscribeSettingsChanged('mcp', () => { void refreshMcp() }),
-    [refreshMcp],
-  )
 
   const handleSave = async () => {
     setSaving(true)
@@ -301,24 +240,6 @@ export function GlobalSettingsModal({
     }
   }
 
-  const deleteMcpServer = async (name: string) => {
-    try {
-      await api.delete(`/mcp-config/${encodeURIComponent(name)}`)
-      await refreshMcp()
-    } catch (e) {
-      setErr((e as Error).message)
-    }
-  }
-
-  const toggleMcpServer = async (name: string, enabled: boolean) => {
-    try {
-      await api.post(`/mcp-config/${encodeURIComponent(name)}/toggle`, { enabled })
-      await refreshMcp()
-    } catch (e) {
-      setErr((e as Error).message)
-    }
-  }
-
   const caps = getHostCapabilities()
   // Two-level nav (see SettingsTabNav): group pills over leaf tabs. The tab
   // state stays a flat leaf key; grouping is purely presentational.
@@ -338,7 +259,6 @@ export function GlobalSettingsModal({
       tabs: [
         { key: 'skills', label: t('tab.skills') },
         { key: 'agents', label: t('tab.agents') },
-        { key: 'mcp', label: t('tab.mcpServers') },
       ],
     },
     {
@@ -365,7 +285,6 @@ export function GlobalSettingsModal({
     tab,
     loading,
     err ?? '',
-    mcpServers.length,
     skillLoadMode,
     enabledSkills.join(','),
     updateInfo?.latest ?? '',
@@ -460,18 +379,6 @@ export function GlobalSettingsModal({
                   onEnabledSkillsChange={setEnabledSkills}
                 />
               )}
-              {tab === 'mcp' && (
-                <McpTab
-                  servers={mcpServers}
-                  onAdd={() => { setMcpInstallerEdit(undefined); setShowMcpInstaller(true) }}
-                  onEdit={(s) => { setMcpInstallerEdit(s); setShowMcpInstaller(true) }}
-                  onDelete={deleteMcpServer}
-                  onToggle={toggleMcpServer}
-                  onRefresh={refreshMcp}
-                  onImport={() => mcpImportInputRef.current?.click()}
-                  onExport={() => setShowMcpExport(true)}
-                />
-              )}
               {tab === 'share' && (
                 <Suspense fallback={<Skeleton className="lazy-tab-loading" />}>
                   <ShareTab />
@@ -515,49 +422,6 @@ export function GlobalSettingsModal({
             </button>
           </div>
         </div>
-        )}
-
-        {mcpInstallerPresence.shouldRender && (
-          <Suspense fallback={null}>
-            <McpInstaller
-              open={showMcpInstaller}
-              server={mcpInstallerEdit}
-              onSave={() => { setShowMcpInstaller(false); setMcpInstallerEdit(undefined); void refreshMcp() }}
-              onClose={() => { setShowMcpInstaller(false); setMcpInstallerEdit(undefined) }}
-            />
-          </Suspense>
-        )}
-
-        {showMcpExport && (
-          <Suspense fallback={null}>
-            <McpExportDialog
-              open={showMcpExport}
-              servers={mcpServers}
-              onClose={() => setShowMcpExport(false)}
-            />
-          </Suspense>
-        )}
-
-        <input
-          ref={mcpImportInputRef}
-          type="file"
-          accept=".json,application/json"
-          className="u-hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0]
-            if (f) { setMcpImportFile(f); setShowMcpImport(true) }
-            e.target.value = ''
-          }}
-        />
-        {showMcpImport && (
-          <Suspense fallback={null}>
-            <McpImportDialog
-              open={showMcpImport}
-              file={mcpImportFile}
-              onClose={() => setShowMcpImport(false)}
-              onImported={() => void refreshMcp()}
-            />
-          </Suspense>
         )}
 
         {resetConfigPresence.shouldRender && (
@@ -1158,254 +1022,6 @@ function SkillsTab({
           }}
           onClose={() => setShowTargetPicker(false)}
         />
-      )}
-    </div>
-  )
-}
-function McpTab({
-  servers, onAdd, onEdit, onDelete, onToggle, onRefresh, onImport, onExport,
-}: {
-  servers: McpServerConfigMeta[]
-  onAdd: () => void
-  onEdit: (s: McpServerConfigMeta) => void
-  onDelete: (name: string) => void
-  onToggle: (name: string, enabled: boolean) => void
-  onRefresh: () => void | Promise<void>
-  onImport: () => void
-  onExport: () => void
-}) {
-  const t = useT('settings')
-  return (
-    <div className="settings-stack">
-      <div className="settings-tab-head">
-        <span className="settings-note settings-mcp-count">
-          {t.plural('global.mcp.count', servers.length, { count: servers.length })}
-        </span>
-        <div className="settings-section-head-actions">
-          <button className="btn" onClick={onImport}>{t('global.mcp.import')}</button>
-          <button className="btn" onClick={onExport}>{t('global.mcp.export')}</button>
-          <button className="btn" onClick={onAdd}>{t('global.mcp.addServer')}</button>
-        </div>
-      </div>
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <h4>{t('global.mcp.serversTitle')}</h4>
-          <span className="settings-group-desc">{t('global.mcp.serversDesc')}</span>
-        </div>
-        <div className="settings-group-body settings-carded-group-body">
-          {servers.length === 0 && (
-            <EmptyState
-              icon={<IconTerminal size={16} />}
-              title={t('global.mcp.noServers')}
-              body={t('global.mcp.noServersBody')}
-            />
-          )}
-          {servers.map((srv) => (
-            <McpCard key={srv.name} server={srv} onEdit={onEdit} onDelete={onDelete} onToggle={onToggle} onRefresh={onRefresh} />
-          ))}
-        </div>
-      </section>
-    </div>
-  )
-}
-
-function McpCard({
-  server, onEdit, onDelete, onToggle, onRefresh,
-}: {
-  server: McpServerConfigMeta
-  onEdit: (s: McpServerConfigMeta) => void
-  onDelete: (name: string) => void
-  onToggle: (name: string, enabled: boolean) => void
-  onRefresh: () => void | Promise<void>
-}) {
-  const t = useT('settings')
-  const [confirmDelete, setConfirmDelete] = useState(false)
-  const [testing, setTesting] = useState(false)
-  const [authBusy, setAuthBusy] = useState(false)
-  const [toolsOpen, setToolsOpen] = useState(false)
-  const [testResult, setTestResult] = useState<McpConnectionTestResult | null>(null)
-
-  const isRemote = server.type !== 'stdio'
-  const currentTools = testResult?.tools ?? []
-  const status = testResult?.status ?? (server.enabled === false ? 'disabled' : server.oauthAuthorized ? 'authorized' : 'idle')
-  const statusColor = status === 'connected'
-    ? 'var(--ok)'
-    : status === 'needs-auth'
-      ? 'var(--warn)'
-      : status === 'failed'
-        ? 'var(--danger)'
-        : server.enabled !== false
-          ? 'var(--plugin-active)'
-          : 'var(--plugin-inactive)'
-
-  const runTest = async () => {
-    setTesting(true)
-    try {
-      const r = await api.post<{ result: McpConnectionTestResult }>(
-        `/mcp-config/${encodeURIComponent(server.name)}/test`,
-        undefined,
-        { timeoutMs: 15_000 },
-      )
-      setTestResult(r.result)
-    } catch (e) {
-      setTestResult({
-        success: false,
-        status: 'failed',
-        error: (e as Error).message,
-      })
-    } finally {
-      setTesting(false)
-    }
-  }
-
-  const listTools = async () => {
-    setTesting(true)
-    setToolsOpen(true)
-    try {
-      const r = await api.get<{ result: McpConnectionTestResult; tools: McpServerTool[] }>(
-        `/mcp-config/${encodeURIComponent(server.name)}/tools`,
-        { timeoutMs: 15_000 },
-      )
-      setTestResult({ ...r.result, tools: r.tools, toolCount: r.tools.length })
-    } catch (e) {
-      setTestResult({
-        success: false,
-        status: 'failed',
-        tools: [],
-        toolCount: 0,
-        error: (e as Error).message,
-      })
-    } finally {
-      setTesting(false)
-    }
-  }
-
-  const startAuth = async () => {
-    setAuthBusy(true)
-    try {
-      const r = await api.post<{ authorizationUrl: string }>(
-        `/mcp-config/${encodeURIComponent(server.name)}/auth/start`,
-        undefined,
-        { timeoutMs: 15_000 },
-      )
-      window.open(r.authorizationUrl, '_blank', 'noopener,noreferrer')
-      setTestResult({
-        success: false,
-        status: 'needs-auth',
-        authRequired: true,
-        error: t('global.mcp.authWindowOpened'),
-      })
-    } catch (e) {
-      setTestResult({ success: false, status: 'failed', error: (e as Error).message })
-    } finally {
-      setAuthBusy(false)
-    }
-  }
-
-  const clearAuth = async () => {
-    setAuthBusy(true)
-    try {
-      await api.delete(`/mcp-config/${encodeURIComponent(server.name)}/auth`)
-      await onRefresh()
-      setTestResult(null)
-    } catch (e) {
-      setTestResult({ success: false, status: 'failed', error: (e as Error).message })
-    } finally {
-      setAuthBusy(false)
-    }
-  }
-
-  return (
-    <div className="settings-card settings-mcp-card">
-      <div className="settings-card-head settings-mcp-card-head">
-        <span className="settings-card-dot" style={{ '--dot': statusColor } as CSSProperties} />
-        <span className="settings-card-name">
-          {server.name}
-        </span>
-        <span className="settings-card-badge">
-          {server.type}
-        </span>
-        {server.oauthAuthorized && <span className="settings-card-badge global">{t('global.mcp.authBadge')}</span>}
-        {testResult?.toolCount != null && (
-          <span className="settings-card-meta">{testResult.toolCount} {t.plural('global.mcp.toolSuffix', testResult.toolCount)}</span>
-        )}
-        <div className="settings-mcp-actions">
-          <button className="btn" onClick={() => void runTest()} disabled={testing || authBusy}>
-            {testing ? t('global.mcp.testing') : t('global.mcp.test')}
-          </button>
-          <button className="btn" onClick={() => void listTools()} disabled={testing || authBusy}>
-            {t('global.mcp.listTools')}
-          </button>
-          {isRemote && (
-            <button className="btn" onClick={() => void startAuth()} disabled={testing || authBusy}>
-              {authBusy ? t('global.mcp.authBusy') : server.oauthAuthorized ? t('global.mcp.reauth') : t('global.mcp.auth')}
-            </button>
-          )}
-          {isRemote && server.oauthAuthorized && (
-            <button className="btn btn-danger" onClick={() => void clearAuth()} disabled={testing || authBusy}>
-              {t('global.mcp.clearAuth')}
-            </button>
-          )}
-          <HoverHint label={server.enabled !== false ? t('global.mcp.disable') : t('global.mcp.enable')} side="top">
-            <button
-              className="btn"
-              onClick={() => onToggle(server.name, server.enabled === false)}
-            >
-              {server.enabled !== false ? t('state.on') : t('state.off')}
-            </button>
-          </HoverHint>
-          <button className="btn" onClick={() => onEdit(server)}>
-            {t('global.mcp.edit')}
-          </button>
-          {!confirmDelete ? (
-            <button className="btn btn-danger" onClick={() => setConfirmDelete(true)}>
-              {t('global.mcp.deleteShort')}
-            </button>
-          ) : (
-            <div className="settings-mcp-confirm">
-              <button
-                className="btn btn-danger"
-                onClick={() => { onDelete(server.name); setConfirmDelete(false) }}
-              >
-                {t('profiles.confirm')}
-              </button>
-              <button className="btn" onClick={() => setConfirmDelete(false)} aria-label={t('action.cancel')}>
-                <IconX size={12} />
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-      {(server.command || server.url) && (
-        <HoverHint
-          label={server.type === 'stdio' ? `${server.command} ${(server.args ?? []).join(' ')}` : server.url}
-          side="top"
-        >
-          <div className="settings-card-path settings-mcp-path">
-            {server.type === 'stdio'
-              ? `${server.command} ${(server.args ?? []).join(' ')}`
-              : server.url}
-          </div>
-        </HoverHint>
-      )}
-      {testResult && (
-        <div className={`settings-mcp-result status-${testResult.status}`}>
-          {testResult.success ? (
-            <>
-              <span><IconCheck size={12} /> {t('global.mcp.connected')}</span>
-              {testResult.serverInfo?.name && <span>{testResult.serverInfo.name}</span>}
-              {testResult.serverInfo?.version && <span>{testResult.serverInfo.version}</span>}
-            </>
-          ) : (
-            <>
-              <span>{testResult.status === 'needs-auth' ? t('global.mcp.authRequired') : t('global.mcp.connectionFailed')}</span>
-              {testResult.error && <span className="settings-mcp-result-error">{testResult.error}</span>}
-            </>
-          )}
-        </div>
-      )}
-      {toolsOpen && (
-        <McpToolsList tools={currentTools} loading={testing} onClose={() => setToolsOpen(false)} />
       )}
     </div>
   )

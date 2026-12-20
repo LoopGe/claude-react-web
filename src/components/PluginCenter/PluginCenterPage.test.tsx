@@ -10,7 +10,7 @@ vi.mock('../../app-plugins/usePluginRegistry', () => ({
   usePluginRegistry: () => mockRegistry,
 }))
 vi.mock('../../hooks/useApi', () => ({
-  api: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
   apiRequest: vi.fn(),
 }))
 vi.mock('../AppPluginMarketplaceSection', () => ({
@@ -93,6 +93,49 @@ describe('PluginCenterPage', () => {
     expect(discover.getAttribute('tabindex')).toBe('0')
     expect(installed.getAttribute('tabindex')).toBe('-1')
     expect(document.activeElement).toBe(discover)
+
+    fireEvent.keyDown(discover, { key: 'ArrowRight' })
+    expect(screen.getByRole('tab', { name: 'MCP servers' }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('manages configured MCP servers from the MCP servers tab', async () => {
+    let servers = [{
+      name: 'github',
+      type: 'stdio' as const,
+      command: 'npx',
+      args: ['-y', 'server-github'],
+      enabled: true,
+      createdAt: 1,
+      updatedAt: 1,
+    }]
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => {
+      if (url === '/mcp-config') return { servers }
+      if (url === '/tool-servers') return { servers: [] }
+      if (url === '/config') return {}
+      return {}
+    })
+    ;(api.post as ReturnType<typeof vi.fn>).mockImplementation(async (url: string, body: { enabled: boolean }) => {
+      if (url === '/mcp-config/github/toggle') {
+        servers = [{ ...servers[0], enabled: body.enabled }]
+      }
+      return {}
+    })
+    render(<PluginCenterPage />)
+
+    fireEvent.click(screen.getByRole('tab', { name: 'MCP servers' }))
+    expect(await screen.findByText('github')).toBeTruthy()
+    expect(screen.getByText('1 server configured')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'ON' }))
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/mcp-config/github/toggle', { enabled: false }),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Del' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() =>
+      expect(api.delete).toHaveBeenCalledWith('/mcp-config/github'),
+    )
   })
 
   it('closes Add plugin after install, returns to Installed and highlights the new card', async () => {

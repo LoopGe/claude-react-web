@@ -2,9 +2,10 @@
 //
 // Main-column page (selected from the sidebar, like DSH's Plugins panel):
 // Installed (one plugin grid and per-plugin detail), Discover (marketplace
-// catalog) and Tool servers. Mutations stay here so the list and detail share
-// one busy/error/uninstall flow; each detail section saves itself, with no
-// page-level save footer. Dialog flows (install, remove) remain overlays.
+// catalog), Connectors, MCP servers and Tool servers. Mutations stay here so
+// the list and detail share one busy/error/uninstall flow; each detail section
+// saves itself, with no page-level save footer. Dialog flows (install, remove)
+// remain overlays.
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { IconPlus, IconRefresh } from '../icons/ToolIcons'
 import { AppPluginMarketplaceSection } from '../AppPluginMarketplaceSection'
@@ -20,20 +21,22 @@ import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-st
 import { PluginCenterInstalledPane } from './PluginCenterInstalledPane'
 import { PluginDetail } from './PluginDetail'
 import { PluginInstallDialog } from './PluginInstallDialog'
+import { McpServersPane } from './McpServersPane'
 import { ToolServersPane } from './ToolServersPane'
 import { ConnectorPane } from './ConnectorPane'
 import { useToolServerDiagnostics } from './tool-server-diagnostics'
 
-type Pane = 'installed' | 'connectors' | 'discover' | 'toolServers'
+type Pane = 'installed' | 'connectors' | 'discover' | 'mcpServers' | 'toolServers'
 
-const PANE_ORDER: Pane[] = ['installed', 'connectors', 'discover', 'toolServers']
+const PANE_ORDER: Pane[] = ['installed', 'connectors', 'discover', 'mcpServers', 'toolServers']
 const PANE_LABEL: Record<
   Pane,
-  'page.installed' | 'page.connectors' | 'page.discover' | 'page.toolServers'
+  'page.installed' | 'page.connectors' | 'page.discover' | 'page.mcpServers' | 'page.toolServers'
 > = {
   installed: 'page.installed',
   connectors: 'page.connectors',
   discover: 'page.discover',
+  mcpServers: 'page.mcpServers',
   toolServers: 'page.toolServers',
 }
 
@@ -70,6 +73,7 @@ export function PluginCenterPage({ onConfigChanged }: {
     installed: null,
     connectors: null,
     discover: null,
+    mcpServers: null,
     toolServers: null,
   })
   const tabsRef = useRef<HTMLDivElement>(null)
@@ -366,6 +370,8 @@ export function PluginCenterPage({ onConfigChanged }: {
                   )
                 : pane === 'discover'
                 ? <AppPluginMarketplaceSection />
+                : pane === 'mcpServers'
+                ? <McpServersPane />
                 : (
                     <ToolServersPane
                       state={toolServers}

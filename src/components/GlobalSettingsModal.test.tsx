@@ -432,10 +432,13 @@ describe('GlobalSettingsModal grouped tab nav', () => {
     )
     await waitFor(() => expect(screen.getByText('Profiles')).toBeTruthy())
     fireEvent.click(groupBtns().find((b) => b.textContent === 'Extensions')!)
-    await waitFor(() => expect(screen.getByText('MCP Servers')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Agents')).toBeTruthy())
     expect(leafBtns().map((b) => b.textContent)).toEqual([
-      'Skills', 'Agents', 'MCP Servers',
+      'Skills', 'Agents',
     ])
+    // MCP server management moved to the Plugin Center; Settings must not
+    // keep a second entry.
+    expect(screen.queryByText('MCP Servers')).toBeNull()
     // Plugin management is a top-level surface; Settings must not link to it.
     expect(screen.queryByText('App Plugins')).toBeNull()
     // The group click must land on the group's FIRST leaf (Skills), not

@@ -394,7 +394,7 @@ Two different things live in this chapter — keep them straight:
 
 ![Global MCP config](screenshots/manual/ch8-global-mcp.png)
 
-**Global config** lives in Global Settings → `MCP Servers`: `Import` / `Export` / `+ Add Server`. Each server card offers:
+**Global config** lives in Plugin Center → `MCP servers`: `Import` / `Export` / `+ Add Server`. Each server card offers:
 
 | Button | Effect |
 | --- | --- |
@@ -481,7 +481,7 @@ Tabs in order: `General` · `Appearance` · `Context` · `Hooks` · `Plugins` ·
 
 ![Global Settings](screenshots/manual/ch9-global-server.png)
 
-Tabs: `Profiles` · `Server` · `Appearance` · `Skills` · `Agents` · `MCP Servers` · `Marketplace` · `App Plugins` · `Open on phone` · `Logs` · `About` · `Performance`. The footer notes `Changes are saved to config.json`; press `Save` to persist.
+Tabs: `Profiles` · `Server` · `Appearance` · `Skills` · `Agents` · `Marketplace` · `App Plugins` · `Open on phone` · `Logs` · `About` · `Performance`. The footer notes `Changes are saved to config.json`; press `Save` to persist.
 
 - **Server**: `Max upload size`, `History cap`, and `Working-stuck timeout`.
 - **Appearance**: the defaults (pinned current question, auto recap, tool-group cards). `Transcript spacing`, `Message text density`, `Font size`, and `Animation speed` now live in the header's Theme menu and save immediately. Message cards are headerless — hover a card to see its full date and time.

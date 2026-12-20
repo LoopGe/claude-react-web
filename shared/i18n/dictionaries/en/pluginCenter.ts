@@ -6,6 +6,7 @@ export const en = {
   'page.discover': 'Discover',
   'page.toolServers': 'Tool servers',
   'page.connectors': 'Connectors',
+  'page.mcpServers': 'MCP servers',
 
   'connectorAccount.title': '{name} account',
   'connectorAccount.hint': 'Connect {name} so the assistant can use it.',
@@ -169,6 +170,38 @@ export const en = {
   'toolServers.noLive':
     'No live Tool Provider is registered for {ids}. The plugin may be disabled or failed to activate.',
   'toolServers.liveDesc': 'Live Tool Provider registrations owned by this plugin.',
+
+  // Plugin Center → MCP servers pane (user-configured global servers).
+  'mcp.count.one': '{count} server configured',
+  'mcp.count.other': '{count} servers configured',
+  'mcp.import': 'Import',
+  'mcp.export': 'Export',
+  'mcp.addServer': '+ Add Server',
+  'mcp.serversTitle': 'Servers',
+  'mcp.serversDesc':
+    'MCP servers available to every session. Toggling here is the global default.',
+  'mcp.noServers': 'No MCP servers configured',
+  'mcp.noServersBody': 'Click “Add Server” to get started.',
+  'mcp.toolSuffix.one': 'tool',
+  'mcp.toolSuffix.other': 'tools',
+  'mcp.listTools': 'List tools',
+  'mcp.test': 'Test',
+  'mcp.testing': 'Testing…',
+  'mcp.auth': 'Auth',
+  'mcp.authBusy': 'Auth…',
+  'mcp.reauth': 'Re-auth',
+  'mcp.clearAuth': 'Clear auth',
+  'mcp.authBadge': 'auth',
+  'mcp.edit': 'Edit',
+  'mcp.deleteShort': 'Del',
+  'mcp.confirm': 'Confirm',
+  'mcp.disable': 'Disable',
+  'mcp.enable': 'Enable',
+  'mcp.connected': 'Connected',
+  'mcp.authRequired': 'Auth required',
+  'mcp.connectionFailed': 'Connection failed',
+  'mcp.authWindowOpened':
+    'Authorization window opened. After finishing auth, this list refreshes automatically; click Test to verify.',
 
   // Claude Plugin Marketplace tab.
   'mp.onlyHttps': 'only https:// URLs are supported',

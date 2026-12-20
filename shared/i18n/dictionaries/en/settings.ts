@@ -456,42 +456,6 @@ export const en = {
   'global.skills.installHere': 'Install skills here',
   'global.skills.installHereHint': 'Project skills install into {path}',
 
-  // ── Global Settings → MCP tab ──
-  'global.mcp.count.one': '{count} server configured',
-  'global.mcp.count.other': '{count} servers configured',
-  'global.mcp.import': 'Import',
-  'global.mcp.export': 'Export',
-  'global.mcp.addServer': '+ Add Server',
-  'global.mcp.serversTitle': 'Servers',
-  'global.mcp.serversDesc':
-    'MCP servers available to every session. Toggling here is the global default.',
-  'global.mcp.noServers': 'No MCP servers configured',
-  'global.mcp.noServersBody': 'Click “Add Server” to get started.',
-  'global.mcp.firstPartyTitle': 'First-party tools',
-  'global.mcp.firstPartyDesc':
-    'Global default for new sessions. Open sessions without a per-session override keep their current state — use the panel toggle for instant control.',
-  'global.mcp.toolsUnavailable': 'Tool listing unavailable: {error}',
-  'global.mcp.builtIn': 'built-in',
-  'global.mcp.toolSuffix.one': 'tool',
-  'global.mcp.toolSuffix.other': 'tools',
-  'global.mcp.listTools': 'List tools',
-  'global.mcp.test': 'Test',
-  'global.mcp.testing': 'Testing…',
-  'global.mcp.auth': 'Auth',
-  'global.mcp.authBusy': 'Auth…',
-  'global.mcp.reauth': 'Re-auth',
-  'global.mcp.clearAuth': 'Clear auth',
-  'global.mcp.authBadge': 'auth',
-  'global.mcp.edit': 'Edit',
-  'global.mcp.deleteShort': 'Del',
-  'global.mcp.disable': 'Disable',
-  'global.mcp.enable': 'Enable',
-  'global.mcp.connected': 'Connected',
-  'global.mcp.authRequired': 'Auth required',
-  'global.mcp.connectionFailed': 'Connection failed',
-  'global.mcp.authWindowOpened':
-    'Authorization window opened. After finishing auth, this list refreshes automatically; click Test to verify.',
-
   // ── Global Settings → Logs tab ──
   'global.logs.loadingConfig': 'Loading log config…',
   'global.logs.title': 'Logging',

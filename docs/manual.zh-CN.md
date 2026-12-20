@@ -394,7 +394,7 @@ Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `F
 
 ![全局 MCP 配置](screenshots/manual/ch8-global-mcp.png)
 
-**全局配置**在 全局设置 → `MCP Servers`：`Import` / `Export` / `+ Add Server`。每个服务器卡片可以：
+**全局配置**在 插件中心 → `MCP 服务器`：`Import` / `Export` / `+ Add Server`。每个服务器卡片可以：
 
 | 按钮 | 作用 |
 | --- | --- |
@@ -481,7 +481,7 @@ Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `F
 
 ![全局设置](screenshots/manual/ch9-global-server.png)
 
-标签页：`Profiles` · `Server` · `Appearance` · `Skills` · `Agents` · `MCP Servers` · `Marketplace` · `App Plugins` · `Open on phone` · `Logs` · `About` · `Performance`。底部提示 `Changes are saved to config.json`，点 `Save` 落盘。
+标签页：`Profiles` · `Server` · `Appearance` · `Skills` · `Agents` · `Marketplace` · `App Plugins` · `Open on phone` · `Logs` · `About` · `Performance`。底部提示 `Changes are saved to config.json`，点 `Save` 落盘。
 
 - **Server**：`Max upload size`、`History cap`、`Working-stuck timeout`。
 - **Appearance**：默认值（置顶当前问题、自动 recap、工具组卡片）。`Transcript spacing`、`Message text density`、`Font size`、`Animation speed` 已移到顶栏的 Theme 菜单，改动即时保存。消息卡片无卡头——悬停卡片即可查看完整日期时间。
