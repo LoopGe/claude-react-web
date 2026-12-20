@@ -31,6 +31,19 @@
 *.ttf   binary
 *.eot   binary
 *.pdf   binary
+*.exe   binary
+*.dll   binary
+*.so    binary
+*.dylib binary
+*.node  binary
+*.wasm  binary
+*.bin   binary
+*.zip   binary
+*.gz    binary
+*.tar   binary
+*.mp4   binary
+*.sqlite binary
+*.db    binary
 
 # Lockfile is text but huge — keep LF, skip noisy diffs in review tools.
 package-lock.json text eol=lf linguist-generated=true
