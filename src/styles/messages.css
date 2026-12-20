@@ -1058,6 +1058,12 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-elev);
+  /* Compact settings checklist: hide the native bar in both engines, wheel
+     and keyboard scrolling still work. */
+  scrollbar-width: none;
+}
+.agent-def-form.preset-editor .preset-check-list::-webkit-scrollbar {
+  display: none;
 }
 .agent-def-form.preset-editor .preset-check-item {
   display: flex;

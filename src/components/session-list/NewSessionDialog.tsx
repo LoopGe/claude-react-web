@@ -918,11 +918,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                 options={presetOptions}
               />
               {presetError && (
-                <span
-                  className="hint"
-                  role="alert"
-                  style={{ color: 'var(--danger)', display: 'block', marginTop: 4 }}
-                >
+                <span className="hint u-danger u-block u-mt-1" role="alert">
                   {presetError}
                 </span>
               )}
