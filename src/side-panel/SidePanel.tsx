@@ -21,6 +21,7 @@ import type { ClosedTab, ResourceTab } from '../resources/tab-store'
 import { IconChevronDown, IconDownload, IconGlobe, IconPin, IconPinOff, IconPlus, IconRotateCcw, IconX } from '../components/icons/ToolIcons'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { OverviewPage } from './OverviewPage'
+import { ContextPage } from './ContextPage'
 import { FilesPage } from './FilesPage'
 import { TeamPage } from './TeamPage'
 import { BrowserBody } from './browser/BrowserBody'
@@ -599,6 +600,8 @@ function SidePanelTabs({
           })}
         {!shown || activeSlot !== null ? null : page === 'overview' ? (
           <OverviewPage session={session} />
+        ) : page === 'context' ? (
+          <ContextPage key={session.id} session={session} />
         ) : page === 'files' ? (
           <FilesPage session={session} />
         ) : page === 'team' ? (

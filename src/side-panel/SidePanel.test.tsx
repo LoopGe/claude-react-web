@@ -205,7 +205,7 @@ describe('SidePanel', () => {
     expect(container.querySelector('.side-rail')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'New tab' }))
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Overview', 'Git', 'Files', 'Tasks', 'Team', 'Search', 'Side chat', 'Terminal', 'Browser', 'Settings',
+      'Overview', 'Context', 'Git', 'Files', 'Tasks', 'Team', 'Search', 'Side chat', 'Terminal', 'Browser', 'Settings',
     ])
   })
 

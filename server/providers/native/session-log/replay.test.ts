@@ -235,6 +235,23 @@ describe('neutral replay', () => {
     const messages = (await wire(history)) as Array<{ content: Array<{ text?: string }> }>
     expect(messages[0].content).toEqual([{ type: 'text', text: 'CTX' }])
     expect(messages[1].content).toEqual([{ type: 'text', text: 'SUMMARY' }])
+    // The compact floor is tagged as the checkpoint (context + summary); the
+    // post-compact user turn keeps its normal user source.
+    expect((history[0] as { source?: unknown }).source).toEqual({ kind: 'compaction-checkpoint', part: 'context' })
+    expect((history[1] as { source?: unknown }).source).toEqual({ kind: 'compaction-checkpoint', part: 'summary' })
+    expect((history[2] as { source?: unknown }).source).toEqual({ kind: 'user' })
+  })
+
+  it('re-tags a durable compact seed (isCompactSummary) as a checkpoint summary', () => {
+    const seed: NativeSessionEvent = {
+      type: 'user/message', seq: 0, time: TIME, parentToolUseId: null,
+      data: {
+        role: 'user', id: msgId('seed'), content: [{ type: 'text', text: 'SUMMARY' }],
+        source: { kind: 'user' }, isCompactSummary: true,
+      },
+    }
+    const history = historyFromEvents([seed])
+    expect((history[0] as { source?: unknown }).source).toEqual({ kind: 'compaction-checkpoint', part: 'summary' })
   })
 
   it('uses the LAST compact when several exist', () => {

@@ -136,7 +136,23 @@ export interface TeamNoticeSource {
   from: string
 }
 
+/** Compaction checkpoint floor: the synthetic messages that replace the
+ *  pre-compact conversation. In-place compact tags both the captured context
+ *  snapshot ('context') and the summary ('summary'); manual compact seeds tag
+ *  the summary alone. This provenance exists on reconstructed model-history
+ *  messages for context accounting — the durable seed event keeps its normal
+ *  user source + isCompactSummary flag, and the wire adapter ignores source. */
+export interface CompactionCheckpointSource {
+  kind: 'compaction-checkpoint'
+  part: 'context' | 'summary'
+}
 
+/** Narrow an arbitrary message source to the compaction checkpoint floor. */
+export function isCompactionCheckpointSource(source: unknown): source is CompactionCheckpointSource {
+  return source !== null
+    && typeof source === 'object'
+    && (source as { kind?: unknown }).kind === 'compaction-checkpoint'
+}
 
 /** Merge-extensible (declaration merging): native producers declare their
  *  OWN source kinds here (subagent continuation, compact summary, skill
@@ -152,6 +168,7 @@ export interface MessageSourceMap {
   'connector-context': ConnectorContextSource
   'team-message': TeamMessageSource
   'team-notice': TeamNoticeSource
+  'compaction-checkpoint': CompactionCheckpointSource
 }
 
 /** Derived from the mergeable map, so it widens as producers merge kinds in. */

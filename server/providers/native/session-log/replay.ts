@@ -33,6 +33,7 @@ import {
   type RequestMessage,
 } from '../vocabulary/message.js'
 import { brandString } from '../vocabulary/brand.js'
+import type { MessageSource } from '../vocabulary/source.js'
 import { isSidechainEvent as isSidechainLine } from './format.js'
 
 /** The error text a repaired tool result carries — mirrors the live loop's
@@ -116,8 +117,8 @@ export function contextSnapshot(cwd: string): string {
 /** One neutral user text message (compact seed, context, skill body,
  *  supplement). Identified + frozen like every published vocabulary message;
  *  the wire projection reads role/content only, never the minted id. */
-function userText(text: string): RequestMessage {
-  return createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+function userText(text: string, source: MessageSource = { kind: 'user' }): RequestMessage {
+  return createUserMessage({ content: [{ type: 'text', text }], source })
 }
 
 /**
@@ -133,13 +134,17 @@ function userText(text: string): RequestMessage {
  *   requires per assistant turn.
  * - `user/message` keeps its content (text / image / structured file with the
  *   FULL resolved attachment — modelForm is per-occurrence, so the catalog
- *   alone cannot recover it).
+ *   alone cannot recover it). A durable compact seed (`isCompactSummary`) is
+ *   re-tagged with the compaction-checkpoint source so context accounting can
+ *   price it separately — the event's own source stays the normal user kind.
  * - `turn/end` and `session/end-seed` are log bookkeeping, not model messages.
  * - `session/agent`, `session/attachments` and `subagent/descriptor` are
  *   history-only metadata, not model messages.
  * - a `session/compact` event is a floor: everything before the LAST one is
  *   superseded by the captured context snapshot and the summary, so replay
- *   starts there instead of rebuilding the pre-compact conversation.
+ *   starts there instead of rebuilding the pre-compact conversation. Both
+ *   floor messages carry the compaction-checkpoint source (parts 'context' /
+ *   'summary') so the context breakdown can separate the checkpoint row.
  * - a `session/skill` event is the canonical instruction body captured for the
  *   raw user invocation immediately before it. Replay inserts that stored body
  *   verbatim as a genuine user text message; it never consults the current
@@ -159,8 +164,8 @@ export function historyFromEvents(events: readonly NativeSessionEvent[]): Reques
   let start = 0
   if (compactIndex !== -1) {
     const compact = events[compactIndex] as Extract<NativeSessionEvent, { type: 'session/compact' }>
-    messages.push(userText(compact.data.context))
-    messages.push(userText(compact.data.text))
+    messages.push(userText(compact.data.context, { kind: 'compaction-checkpoint', part: 'context' }))
+    messages.push(userText(compact.data.text, { kind: 'compaction-checkpoint', part: 'summary' }))
     start = compactIndex + 1
   }
 
@@ -201,12 +206,16 @@ export function historyFromEvents(events: readonly NativeSessionEvent[]): Reques
         if (event.data.isLocalCommand) break
         // The event-level isCompactSummary marker is durable metadata, not a
         // model-message field; the clean UserMessage carries role/id/content/
-        // source only.
+        // source only. A compact seed is re-tagged with the checkpoint source
+        // so the context breakdown prices it as its own row, not as a normal
+        // user turn inside Messages.
         messages.push(freezeMessage({
           role: 'user',
           id: event.data.id,
           content: event.data.content,
-          source: event.data.source,
+          source: event.data.isCompactSummary === true
+            ? { kind: 'compaction-checkpoint', part: 'summary' }
+            : event.data.source,
         }))
         break
       case 'tool/result':

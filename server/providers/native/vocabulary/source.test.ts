@@ -3,8 +3,10 @@ import { brandString, type ToolCallId } from './brand.js'
 import {
   boundContextSummary,
   CONTEXT_SUMMARY_MAX_CHARS,
+  isCompactionCheckpointSource,
   type AgentInstructionsMessageSource,
   type AssistantProviderMetadata,
+  type CompactionCheckpointSource,
   type ConnectorContextSource,
   type ContextForm,
   type ContextFormed,
@@ -38,6 +40,7 @@ function sourceDetail(source: MessageSource): string {
     case 'connector-context': return `connector-context:${source.sections.length}`
     case 'team-message': return `team-message:${source.from}`
     case 'team-notice': return `team-notice:${source.from}`
+    case 'compaction-checkpoint': return `compaction-checkpoint:${source.part}`
   }
 }
 
@@ -67,11 +70,15 @@ describe('MessageSource', () => {
       { kind: 'connector-context', form: 'snapshot', sections: [{ name: 'mcp:demo', text: 'guidance' }] },
       { kind: 'team-message', from: 'worker' },
       { kind: 'team-notice', from: 'worker' },
+      { kind: 'compaction-checkpoint', part: 'summary' },
     ]
     expect(sources.map(sourceDetail)).toEqual([
       'user', 'anthropic/claude-test', 'toolu_01', 'system-prompt', 'instructions:0', 'skill-catalog:1', 'connector-context:1',
-      'team-message:worker', 'team-notice:worker',
+      'team-message:worker', 'team-notice:worker', 'compaction-checkpoint:summary',
     ])
+    expect(isCompactionCheckpointSource(sources[sources.length - 1])).toBe(true)
+    expect(isCompactionCheckpointSource({ kind: 'user' })).toBe(false)
+    expect(isCompactionCheckpointSource(null)).toBe(false)
   })
 
   it('derives MessageSource from the merge-extensible map', () => {
@@ -84,6 +91,7 @@ describe('MessageSource', () => {
     expectTypeOf<MessageSourceMap['connector-context']>().toEqualTypeOf<ConnectorContextSource>()
     expectTypeOf<MessageSourceMap['team-message']>().toEqualTypeOf<{ kind: 'team-message'; from: string }>()
     expectTypeOf<MessageSourceMap['team-notice']>().toEqualTypeOf<{ kind: 'team-notice'; from: string }>()
+    expectTypeOf<MessageSourceMap['compaction-checkpoint']>().toEqualTypeOf<CompactionCheckpointSource>()
     expectTypeOf<{ kind: 'team-message'; from: string }>().toMatchTypeOf<MessageSource>()
     expectTypeOf<{ kind: 'team-notice'; from: string }>().toMatchTypeOf<MessageSource>()
     expectTypeOf<{ kind: 'user' }>().toMatchTypeOf<MessageSource>()
@@ -93,6 +101,7 @@ describe('MessageSource', () => {
     expectTypeOf<AgentInstructionsMessageSource>().toMatchTypeOf<MessageSource>()
     expectTypeOf<SkillCatalogSource>().toMatchTypeOf<MessageSource>()
     expectTypeOf<ConnectorContextSource>().toMatchTypeOf<MessageSource>()
+    expectTypeOf<CompactionCheckpointSource>().toMatchTypeOf<MessageSource>()
   })
 
   it('ModelMessageSource extends AssistantProviderMetadata with kind: model', () => {

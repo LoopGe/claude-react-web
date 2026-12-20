@@ -18,7 +18,7 @@ import { contextUsageStats } from '../utils/context-usage'
 import { useLocale, useT } from '../i18n/useT'
 import { lastResultUuid, runningItems, sessionStats, workingTreeSections, changedFileCount, type RunningItem } from './overview-data'
 import { AnimatedCollapse } from '../components/AnimatedCollapse'
-import { IconCheck, IconCircleDot, IconCircle } from '../components/icons/ToolIcons'
+import { IconCheck, IconChevronRight, IconCircleDot, IconCircle } from '../components/icons/ToolIcons'
 import type { Todo } from '../components/TodoChecklist'
 import { SideCard } from './SideCard'
 
@@ -195,6 +195,7 @@ function WorkingTreeCard({ session, git }: { session: SessionInfo; git: UseGitSt
 
 function ContextCard({ sessionId }: { sessionId: string }) {
   const t = useT('chat')
+  const store = useResourcePaneStore()
   const usage = useSessionField(sessionId, 'contextUsage')
   // Same math as the composer's ContextBar: rawMaxTokens preferred, the
   // auto-compact threshold and the used percentage come from one shared util
@@ -214,7 +215,21 @@ function ContextCard({ sessionId }: { sessionId: string }) {
         ? t('sidePanel.off')
         : t('sidePanel.autoCompactAt', { tokens: formatTokens(threshold) })
   return (
-    <SideCard title={t('sidePanel.context')} aside={`${Math.round(pct)}% · ${aside}`}>
+    <SideCard
+      title={t('sidePanel.context')}
+      aside={`${Math.round(pct)}% · ${aside}`}
+      action={
+        <button
+          type="button"
+          className="side-card-action"
+          aria-label={t('sidePanel.openContext')}
+          title={t('sidePanel.openContext')}
+          onClick={() => store.open(sessionId, pageResource('context'))}
+        >
+          <IconChevronRight size={14} />
+        </button>
+      }
+    >
       <div
         className="side-meter"
         role="meter"

@@ -1132,6 +1132,93 @@ describe('NativeSession', () => {
     }
   })
 
+  it('prices the compaction checkpoint floor as its own used row', async () => {
+    const dir = await tempDir('native-composition-checkpoint-')
+    const provider = providerWithStreamer([pricedTurn('after', 100_000)], dir)
+    const session = provider.createSession({ id: 'comp-checkpoint', cwd: dir })
+    const frames: Frame[] = []
+    void (async () => { for await (const f of session.messages) frames.push(f as Frame) })()
+    const summary = 'CHECKPOINT '.repeat(200)
+    try {
+      const before = (await session.getContextUsage?.()) as NativeContextUsage
+      expect(before.categories!.some((c) => c.name === 'Compaction checkpoint')).toBe(false)
+
+      const compactable = coreOf(session) as unknown as {
+        compactInPlace(summary: string, opts: { uuid: string; timestamp: string; summaryUuid?: string }): Promise<void>
+      }
+      await compactable.compactInPlace(summary, {
+        uuid: 'c1', timestamp: '2026-11-09T00:00:00.000Z', summaryUuid: 'sum-1',
+      })
+
+      const core = coreOf(session) as unknown as {
+        history: Array<{ role: string; content: ContentBlock[]; source?: { kind?: string } }>
+      }
+      const expectedCheckpoint = core.history
+        .filter((message) => message.source?.kind === 'compaction-checkpoint')
+        .reduce((sum, message) => sum + estimateMessage(message), 0)
+      expect(expectedCheckpoint).toBeGreaterThan(200)
+
+      const after = (await session.getContextUsage?.()) as NativeContextUsage
+      const usedAfter = after.categories!.filter((c) => c.kind === 'used')
+      expect(usedAfter.reduce((sum, c) => sum + c.tokens, 0)).toBe(after.totalTokens)
+      const checkpoint = after.categories!.find((c) => c.name === 'Compaction checkpoint')!
+      expect(checkpoint.kind).toBe('used')
+      expect(checkpoint.tokens).toBe(expectedCheckpoint)
+      // The compacted history holds only the checkpoint floor: no post-compact
+      // conversation exists yet, so the Messages residual is empty.
+      expect(after.categories!.find((c) => c.name === 'Messages')!.tokens).toBe(0)
+
+      // A later turn's authoritative sample still carries the checkpoint row
+      // and preserves the used-rows-sum-to-total invariant.
+      session.enqueueUserMessage(userMsg('next') as never)
+      await vi.waitFor(() => expect(frames.some((f) => f.type === 'result' && f.result === 'after')).toBe(true))
+      const sampled = (await session.getContextUsage?.()) as NativeContextUsage
+      const usedSampled = sampled.categories!.filter((c) => c.kind === 'used')
+      expect(usedSampled.reduce((sum, c) => sum + c.tokens, 0)).toBe(sampled.totalTokens)
+      expect(sampled.categories!.some((c) => c.name === 'Compaction checkpoint')).toBe(true)
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('prices a manual compact seed as a checkpoint and keeps it across resume', async () => {
+    const dir = await tempDir('native-composition-seed-checkpoint-')
+    const summary = 'HANDOFF '.repeat(100)
+    const expected = estimateMessage(createUserMessage({
+      content: [{ type: 'text', text: summary }],
+      source: { kind: 'compaction-checkpoint', part: 'summary' },
+    }))
+    const provider = providerWithStreamer([], dir)
+    const session = provider.createSession({ id: 'seed-checkpoint', cwd: dir })
+    try {
+      await (coreOf(session) as unknown as {
+        seedCompactSummary(summary: string, opts: {
+          uuid: string; timestamp: string; attachments: readonly NativeFileAttachment[]
+        }): Promise<void>
+      }).seedCompactSummary(summary, {
+        uuid: 'seed-1', timestamp: '2026-11-09T00:00:00.000Z', attachments: [],
+      })
+      const usage = (await session.getContextUsage?.()) as NativeContextUsage
+      const used = usage.categories!.filter((c) => c.kind === 'used')
+      expect(used.reduce((sum, c) => sum + c.tokens, 0)).toBe(usage.totalTokens)
+      expect(usage.categories!.find((c) => c.name === 'Compaction checkpoint')?.tokens).toBe(expected)
+    } finally {
+      await session.destroy()
+    }
+
+    const resumed = providerWithStreamer([], dir).createSession({
+      id: 'seed-checkpoint', cwd: dir, resume: 'seed-checkpoint',
+    })
+    try {
+      const usage = (await resumed.getContextUsage?.()) as NativeContextUsage
+      expect(usage.categories!.find((c) => c.name === 'Compaction checkpoint')?.tokens).toBe(expected)
+      const used = usage.categories!.filter((c) => c.kind === 'used')
+      expect(used.reduce((sum, c) => sum + c.tokens, 0)).toBe(usage.totalTokens)
+    } finally {
+      await resumed.destroy()
+    }
+  })
+
   it('prices the pre-turn total on the summary probe the Context bar seeds from', async () => {
     // The manager's spawn/subscribe seed probe passes { detail: 'summary' } —
     // the reading that paints a fresh session's bar. Before this, that probe

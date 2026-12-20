@@ -1191,6 +1191,7 @@ export function eventRequiresV3(event: NativeSessionEvent): boolean {
         || event.data.source.kind === 'connector-context'
         || event.data.source.kind === 'team-message'
         || event.data.source.kind === 'team-notice'
+        || event.data.source.kind === 'compaction-checkpoint'
     case 'assistant/message': return event.data.stream.length > 0 || event.data.interrupted === true
     case 'tool/result': return event.data.error !== undefined || event.data.meta !== undefined
     case 'session/end-seed': return event.data.inherited === true

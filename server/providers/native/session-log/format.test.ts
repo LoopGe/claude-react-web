@@ -621,6 +621,14 @@ describe('session log format v3 (neutral)', () => {
       },
     }
     expect(eventRequiresV3(skillCatalogMessage)).toBe(true) // typed source is v3-only
+    const checkpointMessage: NativeSessionEvent = {
+      type: 'user/message', seq: 0, time: 0, parentToolUseId: null,
+      data: {
+        role: 'user', id: 'u-checkpoint' as never, content: [{ type: 'text', text: 'summary' }],
+        source: { kind: 'compaction-checkpoint', part: 'summary' },
+      },
+    }
+    expect(eventRequiresV3(checkpointMessage)).toBe(true) // typed source is v3-only
     const plainUser = { ...instructionMessage, data: { ...instructionMessage.data, source: { kind: 'user' } } } as NativeSessionEvent
     expect(eventRequiresV3(plainUser)).toBe(false)
   })

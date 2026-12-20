@@ -70,7 +70,7 @@ import { joinPromptParts, renderAutoMemorySection, renderEnvironment } from './p
 import { NativeInstructionController } from './instructions.js'
 import { reconcileSkillCatalog } from './skill-catalog.js'
 import { reconcileConnectorContext } from './connector-context.js'
-import { isAgentInstructionsSource, isConnectorContextSource, isSkillCatalogSource, type MessageSource } from './vocabulary/source.js'
+import { isAgentInstructionsSource, isCompactionCheckpointSource, isConnectorContextSource, isSkillCatalogSource, type MessageSource } from './vocabulary/source.js'
 import { readNativeEnvironment, type NativeEnvironmentFacts } from './prompt/environment.js'
 import { EFFORT_LEVELS, type EffortLevel } from './anthropic-stream.js'
 import { wireProtocolFor } from './wire/protocols.js'
@@ -4185,7 +4185,10 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     })
     this.syncAttachmentReferences()
     flushInBackground(this.log, this.opts.id, 'compact summary')
-    this.appendModelHistory(createUserMessage({ content: message.content, source: { kind: 'user' } }))
+    this.appendModelHistory(createUserMessage({
+      content: message.content,
+      source: { kind: 'compaction-checkpoint', part: 'summary' },
+    }))
   }
 
   getAttachmentOccurrences(): readonly NativeAttachmentOccurrence[] {
@@ -4256,7 +4259,10 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     })
     await this.log.flush()
     this.syncAttachmentReferences()
-    this.appendModelHistory(createUserMessage({ content: [{ type: 'text', text: summary }], source: { kind: 'user' } }))
+    this.appendModelHistory(createUserMessage({
+      content: [{ type: 'text', text: summary }],
+      source: { kind: 'compaction-checkpoint', part: 'summary' },
+    }))
   }
 
   /** Compaction-only projection of the durable raw-user → instruction pairs.
@@ -4381,8 +4387,14 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     this.history.splice(
       0,
       this.history.length,
-      createUserMessage({ content: [{ type: 'text', text: context }], source: { kind: 'user' } }),
-      createUserMessage({ content: [{ type: 'text', text: summary }], source: { kind: 'user' } }),
+      createUserMessage({
+        content: [{ type: 'text', text: context }],
+        source: { kind: 'compaction-checkpoint', part: 'context' },
+      }),
+      createUserMessage({
+        content: [{ type: 'text', text: summary }],
+        source: { kind: 'compaction-checkpoint', part: 'summary' },
+      }),
     )
     this.historyRevision++
     // The old sample indexed the pre-splice history; drop it until the next
@@ -4934,15 +4946,18 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     mcpInstructionsTokens: number
     skillTokens: number
     memoryTokens: number
+    checkpointTokens: number
     autoMemoryTokens: number
     mcpPrices: Map<string, number>
   } {
     const persona = this.currentProfile?.instruction
-    // Instruction files and the skill catalog ride history as sourced user
-    // messages, so their tokens are part of historyTokens; each keeps its own
-    // breakdown row carved out of the conversation residual.
+    // Instruction files, the skill catalog and the compaction checkpoint floor
+    // ride history as sourced user messages, so their tokens are part of
+    // historyTokens; each keeps its own breakdown row carved out of the
+    // conversation residual.
     const memoryTokens = this.instructionHistoryTokens()
     const skillTokens = this.skillCatalogHistoryTokens()
+    const checkpointTokens = this.compactionCheckpointTokens()
     // The auto-memory section prices the same session-level snapshot the
     // per-turn overlay renders (its own category, distinct from the
     // instruction chain).
@@ -4976,6 +4991,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       mcpInstructionsTokens,
       skillTokens,
       memoryTokens,
+      checkpointTokens,
       autoMemoryTokens,
       mcpPrices,
     }
@@ -5203,6 +5219,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       mcpInstructionsTokens,
       skillTokens,
       memoryTokens,
+      checkpointTokens,
       autoMemoryTokens,
       mcpPrices,
       fixedTokens: estimated,
@@ -5214,13 +5231,14 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     // fit), the rows over-state and Messages + Free sit at 0 — a genuinely
     // over-capacity request has no honest smaller split.
     const rawMessagesTokens = Math.max(0, totalTokens - estimated)
-    // Instruction and skill-catalog messages live in history, so the
-    // 'Memory Files' and 'Skills' rows are carved out of the conversation
-    // residual (clamped when a sample is smaller than the estimate); the rows
-    // still sum to totalTokens.
+    // Instruction, skill-catalog and compaction-checkpoint messages live in
+    // history, so the 'Memory Files', 'Skills' and 'Compaction checkpoint' rows
+    // are carved out of the conversation residual (clamped when a sample is
+    // smaller than the estimate); the rows still sum to totalTokens.
     const memoryUsed = Math.min(memoryTokens, rawMessagesTokens)
     const skillUsed = Math.min(skillTokens, rawMessagesTokens - memoryUsed)
-    const messagesTokens = rawMessagesTokens - memoryUsed - skillUsed
+    const checkpointUsed = Math.min(checkpointTokens, rawMessagesTokens - memoryUsed - skillUsed)
+    const messagesTokens = rawMessagesTokens - memoryUsed - skillUsed - checkpointUsed
     const bufferTokens = autoCompactThreshold > 0 ? maxTokens - autoCompactThreshold : 0
     const freeTokens = Math.max(0, maxTokens - totalTokens - bufferTokens)
 
@@ -5234,6 +5252,9 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       ...(skillUsed > 0 ? [{ name: 'Skills', tokens: skillUsed, kind: 'used' as const }] : []),
       ...(memoryUsed > 0 ? [{ name: 'Memory Files', tokens: memoryUsed, kind: 'used' as const }] : []),
       ...(autoMemoryTokens > 0 ? [{ name: 'Memory', tokens: autoMemoryTokens, kind: 'used' as const }] : []),
+      ...(checkpointUsed > 0
+        ? [{ name: 'Compaction checkpoint', tokens: checkpointUsed, kind: 'used' as const }]
+        : []),
       { name: 'Messages', tokens: messagesTokens, kind: 'used' },
       ...(bufferTokens > 0 ? [{ name: 'Autocompact buffer', tokens: bufferTokens, kind: 'buffer' as const }] : []),
       { name: 'Free space', tokens: freeTokens, kind: 'free' },
@@ -5736,6 +5757,21 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       if (message.role !== 'user') continue
       const source = (message as { source?: unknown }).source
       if (!isSkillCatalogSource(source)) continue
+      total += estimateMessage(message)
+    }
+    return total
+  }
+
+  /** Estimated tokens of the compaction checkpoint floor currently visible in
+   *  model history (the 'Compaction checkpoint' breakdown row) — the captured
+   *  context snapshot + summary for an in-place compact, or the summary alone
+   *  for a manual seed/handoff. 0 when the session has never compacted. */
+  private compactionCheckpointTokens(): number {
+    let total = 0
+    for (const message of this.history) {
+      if (message.role !== 'user') continue
+      const source = (message as { source?: unknown }).source
+      if (!isCompactionCheckpointSource(source)) continue
       total += estimateMessage(message)
     }
     return total

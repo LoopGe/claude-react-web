@@ -7,6 +7,7 @@ import type { SidePanelPage } from '../../shared/resource-address'
 import type { ChatKey } from '../../shared/i18n/dictionaries/en/chat'
 import {
   IconFolder,
+  IconGauge,
   IconGitBranch,
   IconLayers,
   IconListTodo,
@@ -19,6 +20,7 @@ import {
 
 export const PAGE_LABELS: Record<SidePanelPage, ChatKey> = {
   overview: 'sidePanel.page.overview',
+  context: 'sidePanel.page.context',
   git: 'sidePanel.page.git',
   files: 'sidePanel.page.files',
   'side-chat': 'sidePanel.page.sideChat',
@@ -33,6 +35,8 @@ export function pageIcon(page: SidePanelPage, size = 14): ReactNode {
   switch (page) {
     case 'overview':
       return <IconLayers size={size} />
+    case 'context':
+      return <IconGauge size={size} />
     case 'git':
       return <IconGitBranch size={size} />
     case 'files':
@@ -61,7 +65,7 @@ export const FIXED_PAGES: ReadonlySet<SidePanelPage> = new Set<SidePanelPage>(['
 
 /** The `+` menu's page groups, in order (separators between groups). */
 export const ADD_MENU_GROUPS: ReadonlyArray<readonly SidePanelPage[]> = [
-  ['overview', 'git', 'files', 'tasks', 'team'],
+  ['overview', 'context', 'git', 'files', 'tasks', 'team'],
   ['search', 'side-chat', 'terminal'],
   ['settings'],
 ]
