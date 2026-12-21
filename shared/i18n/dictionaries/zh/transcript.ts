@@ -186,6 +186,7 @@ export const zh = {
   'turn.forkHere': '从此处分叉',
   'turn.forkLastCompleted': '从上一个完成的轮次分叉',
   'turn.rewind': '将文件回退到本轮',
+  'turn.discard': '丢弃此消息及之后的消息',
   'turn.usageDetails': '轮次用量详情',
   'turn.usage': '轮次用量',
   'turn.cacheHit': '缓存命中',

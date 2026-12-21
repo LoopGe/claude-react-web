@@ -81,6 +81,8 @@ export const MessageView = memo(function MessageView({
   onForkTurn,
   onRewindTurn,
   isRewindable,
+  onDiscardTurn,
+  isDiscardable,
   resolveForkAnchor,
   sessionId,
   onSwitchModel,
@@ -136,6 +138,8 @@ export const MessageView = memo(function MessageView({
   onForkTurn?: (assistantUuid: string) => void
   onRewindTurn?: (userUuid: string) => void
   isRewindable?: (userUuid: string) => boolean
+  onDiscardTurn?: (assistantUuid: string) => void
+  isDiscardable?: (assistantUuid: string) => boolean
   resolveForkAnchor?: (resultMsg: SdkMessage, turnAssistantUuid: string | null) => ForkAnchor
   /** Session store id — used only by the draft branch (isDraft messages) to
    *  read the live `draft.text` from the store; harmless elsewhere. */
@@ -894,6 +898,8 @@ export const MessageView = memo(function MessageView({
           onForkTurn={onForkTurn}
           onRewindTurn={onRewindTurn}
           isRewindable={isRewindable}
+          onDiscardTurn={onDiscardTurn}
+          isDiscardable={isDiscardable}
         />
         <TurnChangesCard sessionId={sessionId} resultUuid={String(msg.uuid ?? '')} />
       </>

@@ -345,12 +345,15 @@ interface Props {
    *  available (e.g. Side Chat drawer renders its own MessageList without it). */
   onAbortBash?: () => void
   /** Turn-tail actions (turn-tail spec). Copy the turn's last assistant text,
-   *  fork from a safe anchor, rewind files to the turn's head user message.
-   *  Absent → the corresponding button does not render. */
+   *  fork from a safe anchor, rewind files to the turn's head user message,
+   *  discard the turn and everything after it. Absent → the corresponding
+   *  button does not render. */
   copyTextForTurn?: (assistantUuid: string) => string | null
   onForkTurn?: (assistantUuid: string) => void
   onRewindTurn?: (userUuid: string) => void
   isRewindable?: (userUuid: string) => boolean
+  onDiscardTurn?: (assistantUuid: string) => void
+  isDiscardable?: (assistantUuid: string) => boolean
   /** Per-result-row safe fork-anchor resolution (Chat owns the messages +
    *  discard-anchors state). Absent → no fork button. */
   resolveForkAnchor?: (resultMsg: SdkMessage, turnAssistantUuid: string | null) => ForkAnchor
@@ -477,7 +480,7 @@ function resolveSplitRoute(
   return null
 }
 
-export const MessageList = memo(function MessageList({ items, working, clearing, bottomOverlay, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, copyTextForTurn, onForkTurn, onRewindTurn, isRewindable, resolveForkAnchor, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist, workRunPresentation, transcriptDetail, workRunTurnKey, workRunTurnState }: Props) {
+export const MessageList = memo(function MessageList({ items, working, clearing, bottomOverlay, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, copyTextForTurn, onForkTurn, onRewindTurn, isRewindable, onDiscardTurn, isDiscardable, resolveForkAnchor, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist, workRunPresentation, transcriptDetail, workRunTurnKey, workRunTurnState }: Props) {
   const virtuosoRef = useRef<VirtuosoHandle>(null)
 
   // Overlay scrollbar: hides the native bar and floats a thumb over
@@ -2029,6 +2032,8 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
             onForkTurn={onForkTurn}
             onRewindTurn={onRewindTurn}
             isRewindable={isRewindable}
+            onDiscardTurn={onDiscardTurn}
+            isDiscardable={isDiscardable}
             resolveForkAnchor={resolveForkAnchor}
             foldExpanded={expandedBodies.has(foldKey)}
             foldSearchHit={foldSearchHit}
@@ -2062,8 +2067,8 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
         style={{ '--reveal-stagger': `${revealStagger}ms` } as CSSProperties}
         data-message-id={item.id}
         // The message uuid, distinct from the row id: split runs derive their
-        // row id (`uuid:rN`) but share the uuid. The context menu's discard /
-        // rewind anchors key on the uuid (Chat reads this attribute).
+        // row id (`uuid:rN`) but share the uuid. The context menu's rewind
+        // anchor keys on the uuid (Chat reads this attribute).
         data-message-uuid={item.msg.uuid}
         data-crw-optimistic-source={item.optimisticSourceId}
         data-enter-id={isEntering ? item.id : undefined}
@@ -2083,7 +2088,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     // flip-time snapshot; identity-stable between reveals.
     // resultConsumedCtx: identity-stable (useCallback []), listed because
     // itemContent reads it for `consumedKey` — a no-op for invalidation.
-  }, [isRowEntering, handleEnterAnimationEnd, handleRevealRowAnimationEnd, enterNodeRef, working, firstItemId, lastItemId, nextItemTypeMap, onSwitchModel, onAbortBash, expandedBodies, toggleBodyExpanded, toggleWorkRun, subagentCtx?.index, workflowCtx?.index, toolResults, revealSnapshot, resultConsumedCtx])
+  }, [isRowEntering, handleEnterAnimationEnd, handleRevealRowAnimationEnd, enterNodeRef, working, firstItemId, lastItemId, nextItemTypeMap, onSwitchModel, onAbortBash, onDiscardTurn, isDiscardable, expandedBodies, toggleBodyExpanded, toggleWorkRun, subagentCtx?.index, workflowCtx?.index, toolResults, revealSnapshot, resultConsumedCtx])
   /* eslint-disable react-hooks/refs -- latest row renderer for the Work Run body */
   itemContentRef.current = renderRow
   /* eslint-enable react-hooks/refs */

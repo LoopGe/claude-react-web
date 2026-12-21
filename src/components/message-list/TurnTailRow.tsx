@@ -17,7 +17,7 @@ import { formatCompactTimestamp, formatFullTimestamp } from '../../utils/format'
 import { formatApiErrorForDisplay } from '../../utils/format-error'
 import { HoverHint } from '../HoverHint'
 import { HoverPopover } from '../HoverPopover'
-import { IconCopy, IconGitFork, IconRotateCcw } from '../icons/ToolIcons'
+import { IconCopy, IconGitFork, IconRotateCcw, IconScissors } from '../icons/ToolIcons'
 
 const exact = (n: number): string => n.toLocaleString('en-US')
 
@@ -94,6 +94,8 @@ export function TurnTailRow({
   onForkTurn,
   onRewindTurn,
   isRewindable,
+  onDiscardTurn,
+  isDiscardable,
 }: {
   sessionId: string
   msg: SdkMessage
@@ -108,6 +110,11 @@ export function TurnTailRow({
   onForkTurn?: (assistantUuid: string) => void
   onRewindTurn?: (userUuid: string) => void
   isRewindable?: (userUuid: string) => boolean
+  /** Discard this turn and everything after it (replaces the former
+   *  right-click menu item). Only rendered for recorded discard anchors —
+   *  successfully completed turns' last assistant message. */
+  onDiscardTurn?: (assistantUuid: string) => void
+  isDiscardable?: (assistantUuid: string) => boolean
 }) {
   const t = useT('transcript')
   const usageRef = useRef<HTMLSpanElement>(null)
@@ -152,6 +159,7 @@ export function TurnTailRow({
   const showCopy = anchors.assistantUuid != null && copyTextForTurn != null
   const showFork = forkAnchorUuid != null && onForkTurn != null
   const showRewind = anchors.userUuid != null && onRewindTurn != null && (isRewindable?.(anchors.userUuid) ?? false)
+  const showDiscard = anchors.assistantUuid != null && onDiscardTurn != null && (isDiscardable?.(anchors.assistantUuid) ?? false)
 
   return (
     <div className="turn-tail" data-session-id={sessionId} aria-label={isInterrupted ? t('turn.ariaInterrupted') : isError ? t('turn.ariaFailed') : t('turn.ariaComplete')}>
@@ -188,6 +196,16 @@ export function TurnTailRow({
       {showRewind && (
         <button type="button" className="icon-btn" title={t('turn.rewind')} onClick={() => onRewindTurn!(anchors.userUuid!)}>
           <IconRotateCcw size={16} aria-hidden />
+        </button>
+      )}
+      {showDiscard && (
+        <button
+          type="button"
+          className="icon-btn turn-tail-discard"
+          title={t('turn.discard')}
+          onClick={() => onDiscardTurn!(anchors.assistantUuid!)}
+        >
+          <IconScissors size={16} aria-hidden />
         </button>
       )}
       <span className="turn-tail-pills">

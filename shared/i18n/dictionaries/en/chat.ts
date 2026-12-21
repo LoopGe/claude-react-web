@@ -286,8 +286,6 @@ export const en = {
   'menu.prevUser': 'Scroll to previous user message',
   'menu.nextUser': 'Scroll to next user message',
   'menu.scrollBottom': 'Scroll to bottom',
-  'menu.discard': 'Discard this message and after',
-  'menu.discardDisabled': 'Can only discard after a completed reply',
   'menu.rewindFiles': 'Rewind files to this message',
   'menu.rewindNotUser': 'Can only rewind to a sent user message',
   'menu.rewindNoSnapshots': 'File snapshots are not available for this session',

@@ -187,6 +187,7 @@ export const en = {
   'turn.forkHere': "Fork from here",
   'turn.forkLastCompleted': "Fork from last completed turn",
   'turn.rewind': "Rewind files to this turn",
+  'turn.discard': "Discard this message and after",
   'turn.usageDetails': "Turn usage details",
   'turn.usage': "Turn usage",
   'turn.cacheHit': "Cache hit",

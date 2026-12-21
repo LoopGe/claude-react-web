@@ -4154,6 +4154,7 @@ describe('MessageList', () => {
     const copyTextForTurn = vi.fn(() => 'the reply text')
     const onForkTurn = vi.fn()
     const onRewindTurn = vi.fn()
+    const onDiscardTurn = vi.fn()
     const msgs = [
       makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
       makeMsg('assistant', { uuid: 'a1', message: { content: [{ type: 'text', text: 'done' }] } }),
@@ -4166,6 +4167,8 @@ describe('MessageList', () => {
         onForkTurn={onForkTurn}
         onRewindTurn={onRewindTurn}
         isRewindable={() => true}
+        onDiscardTurn={onDiscardTurn}
+        isDiscardable={() => true}
         resolveForkAnchor={() => ({ anchorUuid: 'a1', isTurnEnd: true })}
       />,
     )
@@ -4176,6 +4179,8 @@ describe('MessageList', () => {
     expect(onForkTurn).toHaveBeenCalledWith('a1')
     fireEvent.click(container.querySelector('[title="Rewind files to this turn"]')!)
     expect(onRewindTurn).toHaveBeenCalledWith('u1')
+    fireEvent.click(container.querySelector('[title="Discard this message and after"]')!)
+    expect(onDiscardTurn).toHaveBeenCalledWith('a1')
   })
 
   describe('orphan result rows', () => {

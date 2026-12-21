@@ -153,6 +153,24 @@ describe('TurnTailRow', () => {
     expect(screen.getByTitle('Copy reply')).toBeTruthy()
   })
 
+  it('discard action: shown only for a recorded discard anchor and fires with the assistant uuid', () => {
+    const onDiscardTurn = vi.fn()
+    const first = renderTail(resultMsg(), {
+      onDiscardTurn,
+      isDiscardable: (uuid) => uuid === 'a1',
+    })
+    fireEvent.click(screen.getByTitle('Discard this message and after'))
+    expect(onDiscardTurn).toHaveBeenCalledWith('a1')
+    first.unmount()
+    // Not a legal cut point (e.g. an interrupted turn) → no discard button.
+    const second = renderTail(resultMsg(), { onDiscardTurn, isDiscardable: () => false })
+    expect(screen.queryByTitle('Discard this message and after')).toBeNull()
+    second.unmount()
+    // No callback wired → no discard button even on a legal anchor.
+    renderTail(resultMsg(), { isDiscardable: () => true })
+    expect(screen.queryByTitle('Discard this message and after')).toBeNull()
+  })
+
   it('provenance pills: local command and resume reason', () => {
     renderTail(resultMsg({ local_command: 'compact', resume_reason: 'restart' }))
     expect(screen.getByText('/compact')).toBeTruthy()

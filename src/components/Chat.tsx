@@ -127,7 +127,7 @@ import { resolveForkAnchor } from './message-list/fork-anchor'
 import { useAllContributions } from '../app-plugins/usePluginRegistry'
 import { usePluginCommands } from '../app-plugins/usePluginCommands'
 import { buildWhenContext, filterContributions } from '../app-plugins/when'
-import { IconSearch, IconFileText, IconFileCode, IconX, IconCopy, IconSettings, IconArrowUp, IconArrowDown, IconArrowDownToLine, IconMessageCircle, IconArrowLeft, IconTrash, IconGlobe, IconScissors, IconRotateCcw } from './icons/ToolIcons'
+import { IconSearch, IconFileText, IconFileCode, IconX, IconCopy, IconSettings, IconArrowUp, IconArrowDown, IconArrowDownToLine, IconMessageCircle, IconArrowLeft, IconTrash, IconGlobe, IconRotateCcw } from './icons/ToolIcons'
 import { useToast } from '../hooks/useToast'
 import { useT } from '../i18n/useT'
 import { Overlay } from './Overlay'
@@ -469,7 +469,7 @@ interface Props {
   }) => void
   /** Discard every message after a given assistant message (fork-from-
    *  anchor + panel swap). `deleteOriginal` also unlinks the source
-   *  transcript. Driven by the right-click "discard from here" menu item.
+   *  transcript. Driven by the turn-tail discard button.
    *  Returns a promise so the caller's confirm dialog can await it and
    *  close (or un-busy) on completion — on success the Chat unmounts (id
    *  swap) so the resolution is a no-op; on failure the dialog reopens. */
@@ -1339,16 +1339,16 @@ export const Chat = memo(function Chat({
   // Message-area right-click menu. `selection` is captured at open time —
   // clicking a menu item can collapse the live selection, so we snapshot it.
   // `targetId` is the uuid of the message row the user right-clicked (via
-  // `data-message-uuid`), used by the "discard from here" menu item.
+  // `data-message-uuid`), used by the rewind-files menu item.
   const [exportMenuPos, setExportMenuPos] = useState<
     { x: number; y: number; selection: string; targetId?: string } | null
   >(null)
-  // Prefetched "discard from here" cut points: the uuids of every
-  // successfully-completed turn's last assistant message, with a short
-  // preview of each. A right-clicked assistant message is a legal cut
-  // point iff its uuid is in this map. Fetched once when the panel opens a
-  // session that has completed turns (lastTurnAt set); right-click then
-  // checks locally with zero latency.
+  // Prefetched discard cut points: the uuids of every successfully-completed
+  // turn's last assistant message, with a short preview of each. A turn-tail
+  // row is a legal discard point iff its turn's last assistant uuid is in
+  // this map. Fetched once when the panel opens a session that has completed
+  // turns (lastTurnAt set), so the turn-tail button can check locally with
+  // zero latency.
   const [discardAnchors, setDiscardAnchors] = useState<Map<string, string>>(new Map())
   useEffect(() => {
     if (!session.lastTurnAt || !onDiscard) { setDiscardAnchors(new Map()); return }
@@ -2444,22 +2444,7 @@ export const Chat = memo(function Chat({
               icon: <IconArrowDownToLine size={14} />,
               onClick: () => scrollNavRef.current?.toBottom(),
             },
-            ...(onDiscard ? [{
-              label: tChat('menu.discard'),
-              icon: <IconScissors size={14} />,
-              danger: true,
-              // Legal cut point = the right-clicked message is an assistant
-              // message whose uuid is a recorded turn anchor (a success
-              // turn's last reply). Otherwise grey out with a hint.
-              disabled: !isDiscardableAnchor(exportMenuPos.targetId),
-              title: !isDiscardableAnchor(exportMenuPos.targetId)
-                ? tChat('menu.discardDisabled') : undefined,
-              onClick: () => {
-                if (exportMenuPos.targetId && isDiscardableAnchor(exportMenuPos.targetId)) {
-                  openDiscardConfirm(exportMenuPos.targetId)
-                }
-              },
-            } as ContextMenuItem, { label: '' } as ContextMenuItem] : []),
+            { label: '' },
             // File-snapshot rewind: restore worktree files to their state
             // at the right-clicked user message. Requires a recorded
             // snapshot anchor — the server re-guards phase on the real POST
@@ -2624,6 +2609,8 @@ export const Chat = memo(function Chat({
           onForkTurn={handleForkTurn}
           onRewindTurn={openRewindConfirm}
           isRewindable={isRewindableWithSnapshot}
+          onDiscardTurn={onDiscard ? openDiscardConfirm : undefined}
+          isDiscardable={isDiscardableAnchor}
           resolveForkAnchor={resolveTailForkAnchor}
           onPinnedUserMessageChange={handlePinnedUserMessageChange}
           onUserMessagesChange={handleUserMessagesChange}

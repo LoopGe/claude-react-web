@@ -252,8 +252,6 @@ export const zh = {
   'menu.prevUser': '滚动到上一条用户消息',
   'menu.nextUser': '滚动到下一条用户消息',
   'menu.scrollBottom': '滚动到底部',
-  'menu.discard': '丢弃此消息及之后的消息',
-  'menu.discardDisabled': '只能在已完成的回复之后丢弃',
   'menu.rewindFiles': '将文件回退到此消息',
   'menu.rewindNotUser': '只能回退到已发送的用户消息',
   'menu.rewindNoSnapshots': '本会话没有可用的文件快照',
