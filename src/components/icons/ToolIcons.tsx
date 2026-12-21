@@ -28,12 +28,16 @@
 //   Caller-supplied `style` still wins.
 // - `aria-hidden` by default; callers can override.
 //
-// Every glyph in this file is lucide-backed — there are no hand-drawn paths
-// left. Two exports carry a thin wrapper for non-path reasons:
+// Every glyph in this file is lucide-backed EXCEPT `IconLoader` (see below) —
+// do not redraw other paths by hand. Two exports carry a thin wrapper for
+// non-path reasons:
 //
-// - `IconLoader` — adds the always-on `icon-loader` class that the stylesheet
-//   spins by (`.tool-status-running .icon-loader`), merged with caller
-//   className.
+// - `IconLoader` — the ONE hand-drawn glyph left in the set (deliberately not
+//   lucide's `LoaderCircle`): a full-circle dim track plus a 90° highlight arc
+//   riding the same radius, so its silhouette is rotation-invariant and the
+//   rotating loader cannot pump or look off-center. It also carries the
+//   always-on `icon-loader` class the stylesheet spins by
+//   (`.tool-status-running .icon-loader`), merged with caller className.
 //
 // State-dependent glyphs (bell on/off, composer send⇄stop) are NOT single
 // components any more: call sites stack two lucide glyphs in one slot and
@@ -83,7 +87,6 @@ import {
   Info,
   Layers,
   ListTodo,
-  LoaderCircle,
   Lock,
   Maximize2,
   Menu,
@@ -160,7 +163,7 @@ function L(Lucide: LucideIcon) {
 // IconName → lucide name; renames: Trash→Trash2, AlertCircle→CircleAlert,
 // AlertTriangle→TriangleAlert, CheckCircle→CircleCheck, Terminal→SquareTerminal,
 // Shield (exclamation variant)→ShieldAlert, Sidebar→PanelLeft, Refresh→RefreshCw,
-// MessageQuestion→MessageCircleQuestion, Mask→VenetianMask, Loader→LoaderCircle,
+// MessageQuestion→MessageCircleQuestion, Mask→VenetianMask,
 // Checkbox→Square, CheckboxDot→SquareDot.
 
 export const IconSearch = L(Search)
@@ -175,13 +178,42 @@ export const IconListTodo = L(ListTodo)
 // `.tool-status-running .icon-loader` (utilities.css) spins THE LOADER by
 // class rather than "any svg inside a badge", so the class must survive the
 // lucide swap.
-const IconLoaderBase = L(LoaderCircle)
-export function IconLoader({ className, ...props }: IconProps) {
+//
+// IconLoader is the ONE glyph that stays hand-drawn instead of lucide-backed:
+// lucide's `LoaderCircle` is a single 288° gapped arc, so its ink centroid
+// orbits the box center by ~0.8px (at 12px) and its outline pumps between
+// 10.03 and 10.5px as the gap sweeps past the axes — the "sometimes
+// off-center" wobble. A full-circle dim track (outline cannot change under
+// rotation) plus a bright 90° highlight arc on the same radius and stroke
+// (adds no extent of its own) measures 0px outline drift at every angle.
+// Same construction as the CSS border-ring spinners. Do not "simplify" this
+// back to lucide's LoaderCircle.
+export function IconLoader({ size = 14, strokeWidth, style, className, ...rest }: IconProps) {
+  // Size-aware stroke, same equation as L()'s absoluteStrokeWidth: solve
+  // stroke × (size/24) = TARGET_STROKE_PX so 12px and 18px carry equal weight.
+  // A caller-supplied strokeWidth is forwarded verbatim (viewBox units),
+  // matching L()'s override semantics.
+  const resolvedStroke = strokeWidth ?? (TARGET_STROKE_PX * 24) / size
   return (
-    <IconLoaderBase
-      {...props}
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={resolvedStroke}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+      style={{ verticalAlign: '-0.125em', ...style }}
+      {...rest}
       className={className ? `icon-loader ${className}` : 'icon-loader'}
-    />
+    >
+      {/* Dim full-circle track: its outline cannot change under rotation. */}
+      <circle cx="12" cy="12" r="9" opacity={0.25} />
+      {/* Bright 90° highlight arc on the same radius/stroke as the track. */}
+      <path d="M21 12a9 9 0 0 0-9-9" />
+    </svg>
   )
 }
 export const IconCheck = L(Check)
