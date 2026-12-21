@@ -13,7 +13,7 @@ import type { AgentProvider, CreateSessionOptions, ProviderCapabilities, Provide
 import type { AgentMessage, AgentUserMessage } from './agent-message.js'
 import { createPushable } from './pushable.js'
 import { randomUUID } from 'node:crypto'
-import { liveSessionOf } from './__test-utils__/session.js'
+import { liveSessionOf, transcriptOf } from './__test-utils__/session.js'
 
 // ── fixture ─────────────────────────────────────────────────────────────
 // makeSteeringSession：注入 fake provider 的 SessionManager + 可控 handle。
@@ -257,9 +257,7 @@ describe('queue-first sends + explicit steer routing', () => {
     // ring 仍只有 first；第二条在 writer 的 queued-not-published 里等回合终结
     expect(s.runtime.transcript.history).toHaveLength(1)
     expect(s.runtime.dispatch.promptUuids?.map((e) => e.u)).toEqual([first.uuid, second.uuid])
-    const writer = (sm as unknown as {
-      writerFor(id: string): { queuedOps: ReadonlyArray<{ operationId: string }> }
-    }).writerFor(info.id)
+    const writer = transcriptOf(sm).writerFor(info.id)
     expect(writer.queuedOps.map((o) => o.operationId)).toEqual([second.uuid])
     await sm.shutdown()
   })
@@ -309,9 +307,7 @@ describe('queue-first sends + explicit steer routing', () => {
     expect(await sm.steerQueuedMessage(info.id, third.uuid!)).toBe(false)
     expect(handle.enqueueSupplement).not.toHaveBeenCalled()
     expect((third as { steeredAt?: number }).steeredAt).toBeUndefined()
-    const writer = (sm as unknown as {
-      writerFor(id: string): { queuedOps: ReadonlyArray<{ operationId: string }> }
-    }).writerFor(info.id)
+    const writer = transcriptOf(sm).writerFor(info.id)
     // Refused prompt restored at ITS position — the prompt ahead keeps order.
     expect(writer.queuedOps.map((o) => o.operationId)).toEqual([second.uuid, third.uuid])
     await sm.shutdown()
@@ -362,9 +358,7 @@ describe('queue-first sends + explicit steer routing', () => {
     expect(handle.enqueueUserMessage).toHaveBeenCalledTimes(1)
     expect((second as { steeredAt?: number }).steeredAt).toBeUndefined()
     expect(s_of(sm, info.id).runtime.dispatch.promptUuids?.map((e) => e.u)).toEqual([first_uuid(sm, info.id), second.uuid])
-    const writer = (sm as unknown as {
-      writerFor(id: string): { queuedOps: ReadonlyArray<{ operationId: string }> }
-    }).writerFor(info.id)
+    const writer = transcriptOf(sm).writerFor(info.id)
     expect(writer.queuedOps.map((o) => o.operationId)).toEqual([second.uuid])
     await sm.shutdown()
   })
@@ -402,9 +396,7 @@ describe('queue-first sends + explicit steer routing', () => {
     // prompt materializes at the turn terminal (recorded in the ledger).
     expect(handle.enqueueUserMessage).toHaveBeenCalledTimes(1)
     expect(s_of(sm, info.id).runtime.dispatch.promptUuids?.map((e) => e.u)).toContain((second as { uuid: string }).uuid)
-    const writer = (sm as unknown as {
-      writerFor(id: string): { queuedOps: ReadonlyArray<{ operationId: string }> }
-    }).writerFor(info.id)
+    const writer = transcriptOf(sm).writerFor(info.id)
     expect(writer.queuedOps.map((o) => o.operationId)).toEqual([second.uuid])
     await sm.shutdown()
   })

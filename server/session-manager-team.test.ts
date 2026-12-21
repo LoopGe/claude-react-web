@@ -34,7 +34,7 @@ import { buildSessionRouter } from './routes/sessions.js'
 import { createErrorHandler } from './errors.js'
 import { TeamError } from './team-service.js'
 import { parseTeamDeliveryBatch } from '../shared/team.js'
-import { liveSessionOf, liveSessionsOf } from './__test-utils__/session.js'
+import { liveSessionOf, liveSessionsOf, transcriptOf } from './__test-utils__/session.js'
 
 function routerApp(manager: SessionManager) {
   const app = buildSessionRouter(manager)
@@ -862,9 +862,7 @@ describe('SessionManager Agent Team lifecycle', () => {
     await sm.setTeamMode(lead.id, true)
     const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker', prompt: 'Start' })
     const steerSpy = vi.spyOn(sm, 'steerQueuedMessage')
-    const queuedOps = () => (sm as unknown as {
-      writerFor(id: string): { queuedOps: ReadonlyArray<{ operationId: string }> }
-    }).writerFor(memberId).queuedOps.length
+    const queuedOps = () => transcriptOf(sm).writerFor(memberId).queuedOps.length
     const before = queuedOps()
 
     const invalid = await app.request(`/sessions/${lead.id}/team/messages`, {
