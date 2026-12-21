@@ -435,7 +435,7 @@ export interface ProviderSessionHandle {
    *  /compact control action splice in place. Providers without an in-place
    *  compaction path omit it, which disables the manager's auto-compact
    *  trigger. */
-  compactInPlace?(summary: string, opts: { uuid: string; timestamp: string; summaryUuid?: string; trigger?: 'auto' | 'manual' }): Promise<void>
+  compactInPlace?(summary: string, opts: { uuid: string; timestamp: string; summaryUuid?: string; trigger?: 'auto' | 'manual'; recentText?: string }): Promise<void>
   /** Dispatch a host-driven lifecycle hook event (PreCompact / PostCompact)
    *  through the provider's OWN hook engine and return the merged decision.
    *  Only providers that own host-side hooks implement it (native); the claude

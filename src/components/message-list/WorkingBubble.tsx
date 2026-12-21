@@ -151,13 +151,14 @@ export interface WorkingBubbleProps {
    *  block ends / at turn end. */
   thinkingTokens?: number | null
   activePhase?: ActivePhase
-  /** True while the CLI is compacting the transcript mid-turn (SDK
-   *  `system/status` `status: 'compacting'`, mirrored from
-   *  `session.compacting`). Overrides the phase label with a "Recap…"
-   *  cue — the compaction produces no stream events, so without this the
-   *  bubble would sit on a stale phase while the context window is
-   *  compressed. Probe-verified to fire for MANUAL /compact pass-throughs
-   *  too, not just CLI auto-compact — hence the trigger-neutral label. */
+  /** True while the session is compacting the transcript (mirrored from
+   *  `session.compacting`). Covers the CLI's `system/status`
+   *  `status: 'compacting'` frames and every host-driven native compaction
+   *  path — mid-turn pressure/overflow recovery, idle auto-compact, and
+   *  manual `/compact` after its control turn settles. Overrides the phase
+   *  label with a "Recap…" cue (compaction produces no stream events, so
+   *  without this the bubble would sit on a stale phase while the context
+   *  window is compressed) and keeps an otherwise-idle bubble mounted. */
   recapping?: boolean
   /** Transient `api_retry` frame (rate-limit retry indicator) from the
    *  `mirror.apiRetry` slot, or null when no retry is in flight. While set
@@ -198,7 +199,11 @@ export const WorkingBubble = memo(function WorkingBubble({
   const active = _active ?? true
   const t = useT('transcript')
   const tStatus = useT('status')
-  const idle = !active && !waiting
+  // `recapping` is an active state of its own: an idle host-driven compaction
+  // (manual /compact or auto-compact, run after the turn settled) mounts the
+  // bubble with active=false, and the recap label must keep it non-idle so it
+  // does not collapse to null.
+  const idle = !active && !waiting && !recapping
   // A retry is in flight. Waiting outranks it (the parent turn ended — the
   // result frame already cleared the slot, so the two can't genuinely
   // co-occur). The retry state lives in the pill chip (right of the timer /
@@ -270,9 +275,11 @@ export const WorkingBubble = memo(function WorkingBubble({
           ? tStatus('working.aria.waiting')
           : idle
             ? tStatus('working.aria.idle')
-            : retrying
-              ? tStatus('working.aria.retrying')
-              : tStatus('working.aria.active')
+            : recapping
+              ? tStatus('working.aria.recapping')
+              : retrying
+                ? tStatus('working.aria.retrying')
+                : tStatus('working.aria.active')
       }
     >
       {/* A plugin statusIndicators override replaces the leading dot + label

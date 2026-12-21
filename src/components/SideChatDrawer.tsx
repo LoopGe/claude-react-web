@@ -175,6 +175,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
   const mountBubble = shouldMountWorkingBubble({
     turnActive: session.working,
     terminated: session.terminated,
+    compacting: session.compacting === true,
     taskCount: 0,
     hasTranscriptBackground: hasBackgroundSubagent,
     hasLiveSyncSubagent: false,
@@ -409,6 +410,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
                 sessionId={session.id}
                 active={session.working}
                 startedAt={session.workingSince}
+                recapping={session.compacting === true}
                 waiting={waiting}
               />
             </BottomCardMotion>

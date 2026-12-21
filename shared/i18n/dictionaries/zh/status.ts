@@ -108,6 +108,7 @@ export const zh = {
   'working.label': '工作中',
   'working.aria.waiting': '正在等待后台任务',
   'working.aria.idle': '后台任务运行中',
+  'working.aria.recapping': '助手正在压缩对话',
   'working.aria.retrying': '助手正在工作，重试中',
   'working.aria.active': '助手正在工作',
 

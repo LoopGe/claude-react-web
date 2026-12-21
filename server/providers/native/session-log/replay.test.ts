@@ -26,7 +26,18 @@ const toolResult = (seq: number, id: string, text = 'ok', isError = false, uuid 
   type: 'tool/result', seq, time: TIME, parentToolUseId: parent,
   data: { message: { role: 'tool', id: msgId(uuid), source: { kind: 'tool', callId: callId(id) }, toolCallId: callId(id), content: [{ type: 'text', text }], isError } },
 })
-const compact = (seq: number, text: string): NativeSessionEvent => ({ type: 'session/compact', seq, time: TIME, data: { text, context: 'CTX', uuid: `c${seq}`, timestamp: TS } })
+const compact = (seq: number, text: string, recent?: string): NativeSessionEvent => ({
+  type: 'session/compact',
+  seq,
+  time: TIME,
+  data: {
+    text,
+    context: 'CTX',
+    uuid: `c${seq}`,
+    timestamp: TS,
+    ...(recent ? { recent } : {}),
+  },
+})
 const supplement = (seq: number, text: string, uuid = `sp${seq}`): NativeSessionEvent => ({ type: 'session/supplement', seq, time: TIME, data: { uuid, text, timestamp: TS } })
 const skill = (seq: number, body: string, name = 'alpha'): NativeSessionEvent => ({ type: 'session/skill', seq, time: TIME, data: { name, body, timestamp: TS } })
 const turnEnd = (seq: number): NativeSessionEvent => ({ type: 'turn/end', seq, time: 0, data: { reason: 'completed' } })
@@ -240,6 +251,19 @@ describe('neutral replay', () => {
     expect((history[0] as { source?: unknown }).source).toEqual({ kind: 'compaction-checkpoint', part: 'context' })
     expect((history[1] as { source?: unknown }).source).toEqual({ kind: 'compaction-checkpoint', part: 'summary' })
     expect((history[2] as { source?: unknown }).source).toEqual({ kind: 'user' })
+  })
+
+  it('replays the retained recent-context block after the summary', async () => {
+    const recent = '<recent-context>\n[User]: kept question\n</recent-context>'
+    const events = [user(0, 'old'), compact(1, 'SUMMARY', recent), user(2, 'new')]
+    const history = historyFromEvents(events)
+    expect(history).toHaveLength(4)
+    expect((history[0] as { source?: unknown }).source).toEqual({ kind: 'compaction-checkpoint', part: 'context' })
+    expect((history[1] as { source?: unknown }).source).toEqual({ kind: 'compaction-checkpoint', part: 'summary' })
+    expect((history[2] as { source?: unknown }).source).toEqual({ kind: 'compaction-checkpoint', part: 'recent' })
+    expect((history[3] as { source?: unknown }).source).toEqual({ kind: 'user' })
+    const messages = (await wire(history)) as Array<{ content: Array<{ text?: string }> }>
+    expect(messages[2].content).toEqual([{ type: 'text', text: recent }])
   })
 
   it('re-tags a durable compact seed (isCompactSummary) as a checkpoint summary', () => {

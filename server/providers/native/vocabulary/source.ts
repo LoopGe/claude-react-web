@@ -6,6 +6,7 @@
 // provenance model, native-tailored.
 
 import type { ToolCallId } from './brand.js'
+import type { CompactionCheckpointPart } from '../../../../shared/context-usage.js'
 
 /** Provider identity carried by every model-sourced message. `replayState`
  *  is opaque to core — the adapter stores its own replay data here (a
@@ -27,6 +28,12 @@ export interface ToolMessageSource {
 
 export interface SystemPromptMessageSource {
   kind: 'system-prompt'
+}
+
+/** Session-opening context snapshot reconstructed from a `session/context`
+ *  event — model-visible provenance, not a human prompt. */
+export interface ContextMessageSource {
+  kind: 'context'
 }
 
 /** One instruction-file transition carried by an `agent-instructions`
@@ -152,7 +159,7 @@ export function isTeamNoticeSource(source: unknown): source is TeamNoticeSource 
  *  user source + isCompactSummary flag, and the wire adapter ignores source. */
 export interface CompactionCheckpointSource {
   kind: 'compaction-checkpoint'
-  part: 'context' | 'summary'
+  part: CompactionCheckpointPart
 }
 
 /** Narrow an arbitrary message source to the compaction checkpoint floor. */
@@ -171,6 +178,7 @@ export interface MessageSourceMap {
   model: ModelMessageSource
   tool: ToolMessageSource
   'system-prompt': SystemPromptMessageSource
+  context: ContextMessageSource
   'agent-instructions': AgentInstructionsMessageSource
   'skill-catalog': SkillCatalogSource
   'connector-context': ConnectorContextSource

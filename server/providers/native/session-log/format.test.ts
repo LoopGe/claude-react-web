@@ -555,6 +555,17 @@ describe('session log format v3 (neutral)', () => {
     expect(ev.data.summaryUuid).toBe('sum-1')
   })
 
+  it('parseEventLineV3 preserves session/compact recent and rejects malformed values', () => {
+    const base = { text: 'SUMMARY', context: 'CTX', uuid: 'c1', timestamp: '2026-11-09T00:00:00.000Z' }
+    const parse = (data: Record<string, unknown>) =>
+      parseEventLineV3({ type: 'session/compact', seq: 5, time: 0, data }, 5, 's1', '/log') as any
+    const kept = parse({ ...base, recent: '<recent-context>\n[User]: hi\n</recent-context>' })
+    expect(kept.data.recent).toBe('<recent-context>\n[User]: hi\n</recent-context>')
+    for (const bad of ['', 123, true, null, {}]) {
+      expectCorruptV3({ type: 'session/compact', seq: 5, time: 0, data: { ...base, recent: bad } }, 5)
+    }
+  })
+
   it('parseEventLineV3 session/compact without markers yields undefined fields (legacy)', () => {
     const raw = {
       type: 'session/compact', seq: 5, time: 0,
@@ -605,6 +616,16 @@ describe('session log format v3 (neutral)', () => {
     expect(eventRequiresV3(toolError)).toBe(true)
     const title: NativeSessionEvent = { type: 'session/title', seq: 0, time: 1000, data: { title: 'T' } }
     expect(eventRequiresV3(title)).toBe(true) // log-only title has no legacy projection
+    const compactRecent: NativeSessionEvent = {
+      type: 'session/compact', seq: 0, time: 0,
+      data: { text: 'S', context: 'C', recent: '<recent-context>x</recent-context>', uuid: 'c1', timestamp: 't' },
+    }
+    expect(eventRequiresV3(compactRecent)).toBe(true) // recent is v3-only
+    const compactPlain: NativeSessionEvent = {
+      type: 'session/compact', seq: 0, time: 0,
+      data: { text: 'S', context: 'C', uuid: 'c1', timestamp: 't' },
+    }
+    expect(eventRequiresV3(compactPlain)).toBe(false)
     const instructionMessage: NativeSessionEvent = {
       type: 'user/message', seq: 0, time: 0, parentToolUseId: null,
       data: {

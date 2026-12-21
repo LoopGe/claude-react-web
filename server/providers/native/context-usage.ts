@@ -11,6 +11,7 @@
 import {
   CONTEXT_RAW_MAX_STEPS,
   CONTEXT_RAW_TOP_ITEMS,
+  type CompactionCheckpointPart,
   type ContextBucket,
   type ContextBucketId,
   type ContextCache,
@@ -138,6 +139,12 @@ export function mediaMetaOf(block: ContentBlock): MediaMeta | null {
     return { bytes: block.attachment.size, mime: 'application/octet-stream' }
   }
   return null
+}
+
+function compactionLabels(part: CompactionCheckpointPart | undefined): { label: string; labelKey: string } {
+  if (part === 'context') return { label: 'Compaction context snapshot', labelKey: 'contextItem.compactionContext' }
+  if (part === 'recent') return { label: 'Compaction recent context', labelKey: 'contextItem.compactionRecent' }
+  return { label: 'Compaction summary', labelKey: 'contextItem.compactionSummary' }
 }
 
 export function instructionPathOf(section: string): string {
@@ -561,12 +568,7 @@ export function buildContextUsage(input: BuildContextUsageInput): ContextUsageBu
       for (let bi = 0; bi < blocks.length; bi++) {
         const block = blocks[bi]!
         if (block.type !== 'text') continue
-        const label = source.part === 'context'
-          ? 'Compaction context snapshot'
-          : 'Compaction summary'
-        const labelKey = source.part === 'context'
-          ? 'contextItem.compactionContext'
-          : 'contextItem.compactionSummary'
+        const { label, labelKey } = compactionLabels(source.part)
         const tokens = blockTokens(block) + (bi === 0 ? ROLE_OVERHEAD : 0)
         const ref: ContextRef = { kind: 'compaction', messageId, part: source.part }
         pushPending({
@@ -588,7 +590,7 @@ export function buildContextUsage(input: BuildContextUsageInput): ContextUsageBu
           title: label,
           chars: block.text.length,
           tokens,
-          meta: 'compaction-checkpoint',
+          meta: `compaction-${source.part}`,
           ref,
         })
       }
@@ -901,12 +903,7 @@ export function buildContextUsage(input: BuildContextUsageInput): ContextUsageBu
   for (const entry of activeEpochEntries(events)) {
     switch (entry.kind) {
       case 'compaction': {
-        const label = entry.part === 'context'
-          ? 'Compaction context snapshot'
-          : 'Compaction summary'
-        const labelKey = entry.part === 'context'
-          ? 'contextItem.compactionContext'
-          : 'contextItem.compactionSummary'
+        const { label, labelKey } = compactionLabels(entry.part)
         const tokens = estimateText(entry.text) + ROLE_OVERHEAD
         const ref: ContextRef = { kind: 'compaction', seq: entry.seq, part: entry.part }
         pushPending({

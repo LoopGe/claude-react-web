@@ -121,6 +121,7 @@ export const en = {
   'working.label': 'Working',
   'working.aria.waiting': 'Waiting for background tasks',
   'working.aria.idle': 'Background tasks running',
+  'working.aria.recapping': 'Assistant is compacting the conversation',
   'working.aria.retrying': 'Assistant is working, retrying',
   'working.aria.active': 'Assistant is working',
 

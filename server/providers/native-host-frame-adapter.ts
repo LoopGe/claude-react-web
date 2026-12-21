@@ -625,7 +625,7 @@ function projectHistoryMessage(msg: RequestMessage, sessionId: string): AgentMes
  *  them); subagent RESULTS remain as main-history tool_result messages. */
 export function projectCompactionInput(
   history: readonly RequestMessage[],
-  lastCompact: { text: string; context: string } | null,
+  lastCompact: { text: string; context: string; recent?: string } | null,
   sessionId: string,
 ): AgentMessage[] {
   const out: AgentMessage[] = []
@@ -633,8 +633,25 @@ export function projectCompactionInput(
     const floorText = lastCompact === null ? null : floorTextOf(msg)
     if (floorText !== null && floorText === lastCompact!.context) continue
     const projected = projectHistoryMessage(msg, sessionId)
+    // Carry the neutral source kind onto the SDK projection so the compact
+    // transcript/tail builders can drop reassembled instruction/context
+    // messages and recognise prior checkpoint parts.
+    const source: { kind?: string; part?: string } | undefined =
+      msg.role === 'user' ? (msg.source as { kind?: string; part?: string } | undefined) : undefined
+    if (source?.kind) {
+      const target = projected as unknown as { compactSourceKind?: string; compactSourcePart?: string }
+      target.compactSourceKind = source.kind
+      if (source.kind === 'compaction-checkpoint' && source.part) target.compactSourcePart = source.part
+    }
     if (floorText !== null && floorText === lastCompact!.text) {
       ;(projected as { isCompactSummary?: boolean }).isCompactSummary = true
+    }
+    if (
+      floorText !== null &&
+      lastCompact!.recent !== undefined &&
+      floorText === lastCompact!.recent
+    ) {
+      ;(projected as { isCompactRecent?: boolean }).isCompactRecent = true
     }
     out.push(projected)
   }

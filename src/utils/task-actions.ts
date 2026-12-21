@@ -110,6 +110,11 @@ export function shouldRunBackgroundShortcut(args: {
  *  pending/background subagent, or a still-running sync subagent during the
  *  SDK's auto-continuation window.
  *
+ *  `compacting` mounts the bubble for an idle host-driven compaction (the
+ *  native provider summarizes after the turn already settled — manual
+ *  `/compact` and auto-compact alike) so the WorkingBubble can show its
+ *  "Recap…" state instead of vanishing with the turn.
+ *
  *  Gated on `!terminated`: a dead session receives no completion signal, so
  *  the bubble would otherwise stay mounted forever.
  *
@@ -124,11 +129,12 @@ export function shouldRunBackgroundShortcut(args: {
 export function shouldMountWorkingBubble(args: {
   turnActive: boolean
   terminated: boolean
+  compacting: boolean
   taskCount: number
   hasTranscriptBackground: boolean
   hasLiveSyncSubagent: boolean
 }): boolean {
   return args.turnActive
     || (!args.terminated
-      && (args.taskCount > 0 || args.hasTranscriptBackground || args.hasLiveSyncSubagent))
+      && (args.compacting || args.taskCount > 0 || args.hasTranscriptBackground || args.hasLiveSyncSubagent))
 }

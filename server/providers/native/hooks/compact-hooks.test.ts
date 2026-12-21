@@ -249,6 +249,70 @@ describe('PreCompact host seam (manager, pre-summarization)', () => {
     expect(live.runtime.compaction.manualCompactRequest).toBeUndefined() // consumed at start
     expect(vi.mocked(summarizeForCompact).mock.calls[0][2]?.customInstructions).toBe('keep X')
   })
+
+  it('idle manual compact sets and broadcasts compacting while summarizing, clears it after', async () => {
+    const { id, live } = await createNativeSession()
+    live.services.handle.compactInPlace = vi.fn(async () => {})
+    const updates: Array<{ compacting?: boolean }> = []
+    const sub = sm.subscribeGlobal()
+    void (async () => {
+      for await (const event of sub.iterable) {
+        const update = event as { kind?: string; session?: { id: string; compacting?: boolean } }
+        if (update.kind === 'update' && update.session?.id === id) updates.push(update.session)
+      }
+    })()
+    let release!: (summary: string) => void
+    try {
+      vi.mocked(summarizeForCompact).mockImplementationOnce(
+        () => new Promise<string>((resolve) => { release = resolve }),
+      )
+      const pending = callManualCompact(live)
+      await vi.waitFor(() => expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(1))
+      expect(live.runtime.compaction.compacting).toBe(true)
+      expect(sm.get(id).compacting).toBe(true)
+      await vi.waitFor(() => expect(updates.some((session) => session.compacting === true)).toBe(true))
+      release('MANUAL SUMMARY')
+      await pending
+      expect(live.runtime.compaction.compacting).toBeUndefined()
+      expect(sm.get(id).compacting).toBeUndefined()
+      await vi.waitFor(() => expect(updates.some((session) => session.compacting === undefined)).toBe(true))
+    } finally {
+      release('MANUAL SUMMARY')
+      sub.unsubscribe()
+    }
+  })
+
+  it('idle auto compact sets and broadcasts compacting while summarizing, clears it after', async () => {
+    const { id, live } = await createNativeSession()
+    live.services.handle.compactInPlace = vi.fn(async () => {})
+    const updates: Array<{ compacting?: boolean }> = []
+    const sub = sm.subscribeGlobal()
+    void (async () => {
+      for await (const event of sub.iterable) {
+        const update = event as { kind?: string; session?: { id: string; compacting?: boolean } }
+        if (update.kind === 'update' && update.session?.id === id) updates.push(update.session)
+      }
+    })()
+    let release!: (summary: string) => void
+    try {
+      vi.mocked(summarizeForCompact).mockImplementationOnce(
+        () => new Promise<string>((resolve) => { release = resolve }),
+      )
+      const pending = callAutoCompact(live, OVER_THRESHOLD)
+      await vi.waitFor(() => expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(1))
+      expect(live.runtime.compaction.compacting).toBe(true)
+      expect(sm.get(id).compacting).toBe(true)
+      await vi.waitFor(() => expect(updates.some((session) => session.compacting === true)).toBe(true))
+      release('AUTO SUMMARY')
+      await pending
+      expect(live.runtime.compaction.compacting).toBeUndefined()
+      expect(sm.get(id).compacting).toBeUndefined()
+      await vi.waitFor(() => expect(updates.some((session) => session.compacting === undefined)).toBe(true))
+    } finally {
+      release('AUTO SUMMARY')
+      sub.unsubscribe()
+    }
+  })
 })
 
 describe('PostCompact + compact order (core compactInPlace)', () => {

@@ -45,7 +45,7 @@ export interface AuxLlmTarget {
 
 type AuxContent = string | unknown[]
 
-interface CallOptions {
+export interface CallOptions {
   model: string
   system: string
   /** Single-turn user message. Required unless `messages` is provided. */

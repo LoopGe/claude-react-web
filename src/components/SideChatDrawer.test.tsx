@@ -554,6 +554,16 @@ describe('SideChatDrawer (session-synchronizer migration)', () => {
     expect(container.querySelector('.working-bar')).toBeTruthy()
   })
 
+  it('mounts the WorkingBubble in Recap state while an idle compaction runs', async () => {
+    const session = makeSession({ working: false, compacting: true })
+    const props = makeProps({ session })
+    seedPage(session.id, [{ seq: 0, msg: userMsg('u-0', 'question') }])
+    const { container } = render(<SideChatDrawer {...props} />)
+    await act(() => sleep(80))
+    expect(container.querySelector('.working-bar')).toBeTruthy()
+    expect(container.querySelector('.working-bar-label')?.textContent).toContain('Recap')
+  })
+
   // ── Error rendering (store error → useSessionStreamError → error bar) ─
 
   it('renders the error bar from useSessionStreamError when the store has an error', async () => {

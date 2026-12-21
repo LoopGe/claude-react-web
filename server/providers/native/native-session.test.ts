@@ -1300,6 +1300,39 @@ describe('NativeSession', () => {
     }
   })
 
+  it('persists the retained recent-context block and splices it after the summary', async () => {
+    const dir = await tempDir('native-compact-recent-')
+    const provider = providerWithStreamer([], dir)
+    const session = provider.createSession({ id: 'compact-recent', cwd: dir })
+    try {
+      const compactable = coreOf(session) as unknown as {
+        compactInPlace(summary: string, opts: {
+          uuid: string; timestamp: string; summaryUuid?: string; recentText?: string
+        }): Promise<void>
+        getCompactionBoundary(): { text: string; context: string; recent?: string } | null
+      }
+      const recent = '<recent-context>\n[User]: kept question\n</recent-context>'
+      await compactable.compactInPlace('SUMMARY', {
+        uuid: 'c1',
+        timestamp: '2026-11-09T00:00:00.000Z',
+        summaryUuid: 'sum-1',
+        recentText: recent,
+      })
+      const core = coreOf(session) as unknown as {
+        history: Array<{ role: string; content: Array<{ type: string; text?: string }>; source?: { kind?: string; part?: string } }>
+      }
+      expect(core.history).toHaveLength(3)
+      expect(core.history.map((message) => message.source?.part)).toEqual(['context', 'summary', 'recent'])
+      expect(core.history[2]?.content[0]).toEqual({ type: 'text', text: recent })
+      expect(compactable.getCompactionBoundary()).toMatchObject({ text: 'SUMMARY', recent })
+      const snapshot = loadNativeSessionLogSync(dir, 'compact-recent')!
+      const persisted = (snapshot.neutralEvents ?? []).find((event) => event.type === 'session/compact')
+      expect(persisted?.type === 'session/compact' ? persisted.data.recent : undefined).toBe(recent)
+    } finally {
+      await session.destroy()
+    }
+  })
+
   it('prices a manual compact seed as a checkpoint and keeps it across resume', async () => {
     const dir = await tempDir('native-composition-seed-checkpoint-')
     const summary = 'HANDOFF '.repeat(100)

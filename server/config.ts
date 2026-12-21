@@ -112,6 +112,18 @@ interface ConfigFile {
    *  failed round) per turn. Non-negative safe integer; 0 disables overflow
    *  recovery. Default: 1. */
   nativeAutoCompactOverflowRetries?: number
+  /** Whole recent messages (tokens) kept verbatim beside a compact summary as
+   *  the `<recent-context>` checkpoint block. Non-negative safe integer; 0
+   *  disables the retained tail. Default: 15000. */
+  nativeAutoCompactKeepTokens?: number
+  /** Write a compact summary in the background when a session approaches the
+   *  auto-compact threshold, so the eventual compaction swaps it in without a
+   *  synchronous summary round-trip. Default: true. */
+  nativeAutoCompactBackground?: boolean
+  /** How far (tokens) before the auto-compact threshold background precompute
+   *  may start, capped at half the threshold. Non-negative safe integer; 0
+   *  disables background precompute. Default: 40000. */
+  nativeAutoCompactPrecomputeLeadTokens?: number
   /** Context window (tokens) the native provider assumes when a model has
    *  neither a `profile.modelContextWindows` override nor a successful
    *  endpoint discovery (`GET {baseUrl}/v1/models/{model}` → max_input_tokens).
@@ -312,6 +324,15 @@ export interface ServerConfig {
   /** Native context-overflow recovery retry cap — see
    *  ConfigFile.nativeAutoCompactOverflowRetries. Default: 1. */
   readonly nativeAutoCompactOverflowRetries: number
+  /** Kept verbatim recent-context budget — see
+   *  ConfigFile.nativeAutoCompactKeepTokens. Default: 15000. */
+  readonly nativeAutoCompactKeepTokens: number
+  /** Background precompute toggle — see
+   *  ConfigFile.nativeAutoCompactBackground. Default: true. */
+  readonly nativeAutoCompactBackground: boolean
+  /** Background precompute lead — see
+   *  ConfigFile.nativeAutoCompactPrecomputeLeadTokens. Default: 40000. */
+  readonly nativeAutoCompactPrecomputeLeadTokens: number
   /** Native fallback context window — see
    *  ConfigFile.nativeDefaultContextWindow. Default: 1000000. */
   readonly nativeDefaultContextWindow: number
@@ -446,6 +467,9 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   nativeAutoCompactRatio: 0.8,
   nativeAutoCompactHeadroomTokens: 65536,
   nativeAutoCompactOverflowRetries: 1,
+  nativeAutoCompactKeepTokens: 15_000,
+  nativeAutoCompactBackground: true,
+  nativeAutoCompactPrecomputeLeadTokens: 40_000,
   nativeDefaultContextWindow: 1_000_000,
   nativeDreamAfterMs: 86400000,
   nativeDreamSessionCount: 5,
@@ -809,6 +833,34 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
     ;(merged as { nativeAutoCompactOverflowRetries: number }).nativeAutoCompactOverflowRetries =
       file_.nativeAutoCompactOverflowRetries
     log.info(`nativeAutoCompactOverflowRetries: ${merged.nativeAutoCompactOverflowRetries}`)
+  }
+
+  // Kept recent-context budget: 0 disables the retained tail.
+  if (
+    typeof file_.nativeAutoCompactKeepTokens === 'number'
+    && Number.isSafeInteger(file_.nativeAutoCompactKeepTokens)
+    && file_.nativeAutoCompactKeepTokens >= 0
+  ) {
+    ;(merged as { nativeAutoCompactKeepTokens: number }).nativeAutoCompactKeepTokens =
+      file_.nativeAutoCompactKeepTokens
+    log.info(`nativeAutoCompactKeepTokens: ${merged.nativeAutoCompactKeepTokens}`)
+  }
+
+  if (typeof file_.nativeAutoCompactBackground === 'boolean') {
+    ;(merged as { nativeAutoCompactBackground: boolean }).nativeAutoCompactBackground =
+      file_.nativeAutoCompactBackground
+    log.info(`nativeAutoCompactBackground: ${merged.nativeAutoCompactBackground}`)
+  }
+
+  // Background precompute lead: 0 disables the background path.
+  if (
+    typeof file_.nativeAutoCompactPrecomputeLeadTokens === 'number'
+    && Number.isSafeInteger(file_.nativeAutoCompactPrecomputeLeadTokens)
+    && file_.nativeAutoCompactPrecomputeLeadTokens >= 0
+  ) {
+    ;(merged as { nativeAutoCompactPrecomputeLeadTokens: number }).nativeAutoCompactPrecomputeLeadTokens =
+      file_.nativeAutoCompactPrecomputeLeadTokens
+    log.info(`nativeAutoCompactPrecomputeLeadTokens: ${merged.nativeAutoCompactPrecomputeLeadTokens}`)
   }
 
   // Fallback context window: a positive safe integer only — anything else

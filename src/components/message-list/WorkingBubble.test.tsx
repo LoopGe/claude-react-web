@@ -164,6 +164,25 @@ describe('WorkingBubble api_retry label', () => {
   })
 })
 
+describe('WorkingBubble idle compaction (recapping)', () => {
+  it('stays mounted with the Recap label when the turn is not active', () => {
+    // An idle host-driven compaction (manual /compact or auto-compact after
+    // the turn settled) mounts the bubble with active=false; the recap state
+    // must not collapse into the null idle branch.
+    const { container } = render(<WorkingBubble active={false} recapping />)
+    const bar = container.querySelector('.working-bar')
+    expect(bar).toBeTruthy()
+    expect(container.querySelector('.working-bar-label')?.textContent).toContain('Recap')
+    expect(container.querySelector('.working-timer')).toBeTruthy()
+    expect(bar?.getAttribute('aria-label')).toContain('compacting')
+  })
+
+  it('still collapses to null when idle with no recap or subagents', () => {
+    const { container } = render(<WorkingBubble active={false} />)
+    expect(container.querySelector('.working-bar')).toBeNull()
+  })
+})
+
 describe('WorkingBubble api_retry pill spacing', () => {
   beforeEach(() => {
     vi.useFakeTimers()

@@ -136,6 +136,8 @@ export interface NativeCompactEvent {
   type: 'session/compact'
   text: string
   context: string
+  /** Model-visible `<recent-context>` block kept verbatim beside the summary. */
+  recent?: string
   uuid: string
   timestamp: string
 }
@@ -1116,6 +1118,7 @@ export function parseEventLineV3(
           timestamp: requireV3NonEmptyString(data, 'timestamp', type, sessionId, path),
           ...(data.retainHistory === true ? { retainHistory: true } : {}),
           ...(typeof data.summaryUuid === 'string' && data.summaryUuid !== '' ? { summaryUuid: data.summaryUuid } : {}),
+          ...(data.recent !== undefined ? { recent: requireV3NonEmptyString(data, 'recent', type, sessionId, path) } : {}),
         },
       } as NativeSessionEvent
     case 'session/supplement':
@@ -1194,6 +1197,7 @@ export function eventRequiresV3(event: NativeSessionEvent): boolean {
     case 'assistant/message': return event.data.stream.length > 0 || event.data.interrupted === true
     case 'tool/result': return event.data.error !== undefined || event.data.meta !== undefined
     case 'session/end-seed': return event.data.inherited === true
+    case 'session/compact': return event.data.recent !== undefined
     case 'session/title': return true
     default: return false
   }

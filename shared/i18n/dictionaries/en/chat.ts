@@ -714,6 +714,7 @@ export const en = {
   'contextItem.connectorContext': 'Connector runtime context',
   'contextItem.compactionContext': 'Compaction context snapshot',
   'contextItem.compactionSummary': 'Compaction summary',
+  'contextItem.compactionRecent': 'Compaction recent context',
   'contextItem.sessionContext': 'Session context',
   'contextItem.supplement': 'Supplement',
   'contextItem.encryptedThinking': 'Encrypted thinking',

@@ -178,7 +178,7 @@ export interface NativeSessionCore {
   readonly steeringActive?: boolean
 
   /** Neutral-typed control reads / switches. */
-  compactInPlace?(summary: string, opts: { uuid: string; timestamp: string; summaryUuid?: string; trigger?: 'auto' | 'manual' }): Promise<void>
+  compactInPlace?(summary: string, opts: { uuid: string; timestamp: string; summaryUuid?: string; trigger?: 'auto' | 'manual'; recentText?: string }): Promise<void>
   /** The single hook decision point (the trigger seams delegate here). The host
    *  adapter wraps it into the handle's two-argument dispatchHook, constructing
    *  the dispatch context internally (session abort signal; hasContext:false for
@@ -206,7 +206,7 @@ export interface NativeSessionCore {
    *  null when the log has no compact. The adapter matches these against the
    *  floor messages to mark the summary `isCompactSummary` and to drop the
    *  context snapshot from the summarizer input (it is not a human turn). */
-  getCompactionBoundary?(): { text: string; context: string } | null
+  getCompactionBoundary?(): { text: string; context: string; recent?: string } | null
   getContextUsage?(opts?: { detail?: 'summary' | 'full' }): Promise<unknown>
   getContextUsageRaw?(opts?: { includePrompt?: boolean }): Promise<unknown>
   getContextUsagePart?(ref: unknown): Promise<unknown>

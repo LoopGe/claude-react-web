@@ -417,6 +417,9 @@ describe('config', () => {
     expect(config.nativeAutoCompactRatio).toBe(0.8)
     expect(config.nativeAutoCompactHeadroomTokens).toBe(65536)
     expect(config.nativeAutoCompactOverflowRetries).toBe(1)
+    expect(config.nativeAutoCompactKeepTokens).toBe(15_000)
+    expect(config.nativeAutoCompactBackground).toBe(true)
+    expect(config.nativeAutoCompactPrecomputeLeadTokens).toBe(40_000)
     expect(config.nativeDefaultContextWindow).toBe(1_000_000)
   })
 
@@ -474,6 +477,37 @@ describe('config', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     await loadConfig(dir)
     expect(config.nativeAutoCompactOverflowRetries).toBe(1)
+  })
+
+  it('loadConfig applies compact keep/background/lead values including zeros', async () => {
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({
+      nativeAutoCompactKeepTokens: 0,
+      nativeAutoCompactBackground: false,
+      nativeAutoCompactPrecomputeLeadTokens: 0,
+    }))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await loadConfig(dir)
+    expect(config.nativeAutoCompactKeepTokens).toBe(0)
+    expect(config.nativeAutoCompactBackground).toBe(false)
+    expect(config.nativeAutoCompactPrecomputeLeadTokens).toBe(0)
+  })
+
+  it.each([
+    ['negative', -1],
+    ['fractional', 0.5],
+    ['null', null],
+    ['unsafe integer', Number.MAX_SAFE_INTEGER + 1],
+  ])('loadConfig keeps the default compact keep budget for an invalid nativeAutoCompactKeepTokens (%s)', async (_name, value) => {
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({
+      nativeAutoCompactKeepTokens: value,
+      nativeAutoCompactBackground: 'yes',
+      nativeAutoCompactPrecomputeLeadTokens: value,
+    }))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await loadConfig(dir)
+    expect(config.nativeAutoCompactKeepTokens).toBe(15_000)
+    expect(config.nativeAutoCompactBackground).toBe(true)
+    expect(config.nativeAutoCompactPrecomputeLeadTokens).toBe(40_000)
   })
 
   it('loadConfig accepts a positive-integer nativeDefaultContextWindow', async () => {

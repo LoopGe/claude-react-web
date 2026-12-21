@@ -675,6 +675,7 @@ export const zh = {
   'contextItem.connectorContext': '连接器运行时上下文',
   'contextItem.compactionContext': '压缩上下文快照',
   'contextItem.compactionSummary': '压缩摘要',
+  'contextItem.compactionRecent': '压缩保留上下文',
   'contextItem.sessionContext': '会话上下文',
   'contextItem.supplement': '补充指令',
   'contextItem.encryptedThinking': '加密思考',

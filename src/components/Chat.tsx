@@ -2239,6 +2239,7 @@ export const Chat = memo(function Chat({
   const mountWorkingBubble = shouldMountWorkingBubble({
     turnActive,
     terminated: session.terminated,
+    compacting: session.compacting === true,
     taskCount,
     hasTranscriptBackground: transcriptBackground,
     hasLiveSyncSubagent,

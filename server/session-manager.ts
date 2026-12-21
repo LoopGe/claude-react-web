@@ -6646,7 +6646,8 @@ export class SessionManager {
    *  live-history revision. Fail-open: every failure logs and returns false so
    *  the loop keeps its original error/flow. Serialized against idle compactions
    *  through autoCompacting/autoCompactOperations; shows the working bubble's
-   *  "Recap…" state via `s.compacting` while the host work runs. */
+   *  "Recap…" state via `s.runtime.compaction.compacting` while the host work
+   *  runs. */
   private async compactDuringTurn(
     id: string,
     req: {

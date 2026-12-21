@@ -614,11 +614,15 @@ export interface SessionTurnState {
 /** Compaction / handoff in-flight control state for one Session. */
 export interface SessionCompactionState {
   /** Runtime compaction state — true while compaction of the transcript is in
-   *  flight, so the WorkingBubble can show "Recap…" instead of a stale phase.
-   *  Set by the SDK's `system/status` (`status: 'compacting'`) and by the
-   *  manager during a native in-turn compaction (both with an update
-   *  broadcast); transient, not persisted. Cleared at turn end as a lifecycle
-   *  bound (compaction is a mid-turn phenomenon). */
+   *  flight, so the WorkingBubble can show "Recap…" instead of a stale phase
+   *  (and stay mounted while the session is otherwise idle). Set by the SDK's
+   *  `system/status` (`status: 'compacting'`) and by the manager for every
+   *  host-driven compaction path — `runInPlaceCompact` covers idle auto
+   *  (post-settle / pre-send), idle manual `/compact`, and mid-turn pressure /
+   *  overflow recovery; `compactDuringTurn` also holds it across its join
+   *  wait — always with an update broadcast; transient, not persisted. The
+   *  pump clears it at turn end as a lifecycle bound for the CLI-reported
+   *  flag. Background precompute never sets it. */
   compacting?: boolean
   /** True while the manager's native in-place auto-compact
    *  (maybeAutoCompact) is running for this session. Guards against a second

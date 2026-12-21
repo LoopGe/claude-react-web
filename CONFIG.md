@@ -439,6 +439,61 @@ Must be a non-negative safe integer; anything else is ignored and the default ap
 
 ---
 
+### `nativeAutoCompactKeepTokens`
+
+|         |          |
+| ------- | -------- |
+| Type    | `number` |
+| Default | `15000`  |
+
+Whole recent messages (estimated tokens) kept verbatim beside a compact summary as the `<recent-context>` checkpoint block persisted on the `session/compact` event and replayed into the model history after the summary. The compaction summarizes only the prefix before the kept tail. `0` disables the retained tail.
+
+```json
+{
+  "nativeAutoCompactKeepTokens": 15000
+}
+```
+
+Must be a non-negative safe integer; anything else is ignored and the default applies. Read live.
+
+---
+
+### `nativeAutoCompactBackground`
+
+|         |           |
+| ------- | --------- |
+| Type    | `boolean` |
+| Default | `true`    |
+
+Write a compact summary in the background once a session approaches the auto-compact threshold (turn settle or before an idle send), hold it, and swap it in when compaction actually runs — avoiding a synchronous summary round-trip. A summary that is never used still costs auxiliary tokens. `false` disables background precompute. Read live.
+
+```json
+{
+  "nativeAutoCompactBackground": true
+}
+```
+
+---
+
+### `nativeAutoCompactPrecomputeLeadTokens`
+
+|         |          |
+| ------- | -------- |
+| Type    | `number` |
+| Default | `40000`  |
+
+How far (tokens) before the auto-compact threshold the background precompute may start, capped at half the threshold. `0` disables background precompute.
+
+```json
+{
+  "nativeAutoCompactPrecomputeLeadTokens": 40000
+}
+```
+
+Must be a non-negative safe integer; anything else is ignored and the default applies. Read live.
+
+---
+
 ### `nativeDefaultContextWindow`
 
 |         |           |

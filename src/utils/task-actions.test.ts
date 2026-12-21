@@ -119,6 +119,7 @@ describe('shouldMountWorkingBubble', () => {
   const base = {
     turnActive: false,
     terminated: false,
+    compacting: false,
     taskCount: 0,
     hasTranscriptBackground: false,
     hasLiveSyncSubagent: false,
@@ -134,12 +135,16 @@ describe('shouldMountWorkingBubble', () => {
     expect(shouldMountWorkingBubble({ ...base, hasLiveSyncSubagent: true })).toBe(true)
   })
 
+  it('mounts while an idle host-driven compaction is running', () => {
+    expect(shouldMountWorkingBubble({ ...base, compacting: true })).toBe(true)
+  })
+
   it('does not mount when idle with nothing running', () => {
     expect(shouldMountWorkingBubble(base)).toBe(false)
   })
 
   it('never mounts on a terminated session while the only reason is leftover work', () => {
-    for (const live of ['taskCount', 'hasTranscriptBackground', 'hasLiveSyncSubagent'] as const) {
+    for (const live of ['compacting', 'taskCount', 'hasTranscriptBackground', 'hasLiveSyncSubagent'] as const) {
       const args = { ...base, terminated: true, [live]: live === 'taskCount' ? 5 : true }
       expect(shouldMountWorkingBubble(args)).toBe(false)
     }
@@ -184,7 +189,7 @@ describe('shouldMountWorkingBubble', () => {
               const waiting = computeWaiting({ turnActive, terminated, runningCount: indicatorCount, hasTranscriptBackground })
               if (!waiting) continue
               expect(
-                shouldMountWorkingBubble({ turnActive, terminated, taskCount, hasTranscriptBackground, hasLiveSyncSubagent }),
+                shouldMountWorkingBubble({ turnActive, terminated, compacting: false, taskCount, hasTranscriptBackground, hasLiveSyncSubagent }),
               ).toBe(true)
             }
           }
@@ -206,6 +211,7 @@ describe('shouldMountWorkingBubble', () => {
             shouldMountWorkingBubble({
               turnActive: working,
               terminated,
+              compacting: false,
               taskCount: 0,
               hasTranscriptBackground: hasBackgroundSubagent,
               hasLiveSyncSubagent: false,

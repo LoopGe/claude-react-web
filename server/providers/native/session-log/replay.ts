@@ -23,6 +23,7 @@
 
 import { randomUUID } from 'node:crypto'
 import type { RawLine } from '../../../../shared/transcript-format.js'
+import type { CompactionCheckpointPart } from '../../../../shared/context-usage.js'
 import { isRetainedThinkingBlock } from '../vocabulary/types.js'
 import type { TokenUsage } from '../vocabulary/types.js'
 import { isSidechainEvent } from '../vocabulary/session-event.js'
@@ -129,7 +130,7 @@ function userText(text: string, source: MessageSource = { kind: 'user' }): Reque
  *  Shared by `historyFromEvents` (message projection) and the context-usage
  *  accounting so both apply the same floor / skip / dedupe rules. */
 export type ActiveEpochEntry =
-  | { kind: 'compaction'; seq: number; part: 'context' | 'summary'; text: string }
+  | { kind: 'compaction'; seq: number; part: CompactionCheckpointPart; text: string }
   | { kind: 'context'; seq: number; text: string }
   | { kind: 'skill'; seq: number; name: string; text: string }
   | { kind: 'supplement'; seq: number; text: string }
@@ -152,6 +153,9 @@ export function activeEpochEntries(events: readonly NativeSessionEvent[]): Activ
     const compact = events[compactIndex] as Extract<NativeSessionEvent, { type: 'session/compact' }>
     entries.push({ kind: 'compaction', seq: compact.seq, part: 'context', text: compact.data.context })
     entries.push({ kind: 'compaction', seq: compact.seq, part: 'summary', text: compact.data.text })
+    if (compact.data.recent) {
+      entries.push({ kind: 'compaction', seq: compact.seq, part: 'recent', text: compact.data.recent })
+    }
     start = compactIndex + 1
   }
 
@@ -254,7 +258,7 @@ export function historyFromEvents(events: readonly NativeSessionEvent[]): Reques
         messages.push(userText(entry.text, { kind: 'compaction-checkpoint', part: entry.part }))
         break
       case 'context':
-        messages.push(userText(entry.text))
+        messages.push(userText(entry.text, { kind: 'context' }))
         break
       case 'skill':
         messages.push(userText(entry.text))

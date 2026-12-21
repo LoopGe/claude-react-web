@@ -118,8 +118,7 @@ and the AsyncLocalStorage armed context scopes the bypass to the host call.
 change: our compaction replaces the whole model history with one checkpoint, so
 a durable pruned copy has no post-compact effect; tail retention needs a
 `session/compact` schema addition and balanced selection, which is its own
-project. A summarizer-input pruning pass (in-memory copy only) remains an
-independent follow-up.
+project. The retained-tail part later shipped in [compact alignment](2026-12-21-compact-alignment-tail-template-precompute.md); durable tool-result pruning remains deferred.
 
 **Keep ratio 0.9 and no headroom.** Rejected: with per-request checks a single
 tool result can cross the real window between the threshold and the next
@@ -154,19 +153,21 @@ UI; manual compaction is not part of the starvation fix.
 
 ## Deferred
 
-- Retained-tail partial compaction (DSH `retainRatio`) — needs a
-  `session/compact` schema addition and balanced tool-pair selection.
-- Durable tool-result pruning (only meaningful with tail retention). A
-  summarizer-input text-tool prune was evaluated and rejected as a no-op: the
-  summarizer transcript (`extractHistory` + `buildTranscript`) skips
-  `tool_result` messages entirely, truncates user/assistant text to 500 chars,
-  and budgets the transcript to 12,000 chars, so oversized tool-result text
-  never reaches the summary request; only attachment hydration or a future
-  retained-tail design could make pruning meaningful.
+- Durable tool-result pruning (only meaningful with a retained tail, which now
+  exists — see [compact alignment](2026-12-21-compact-alignment-tail-template-precompute.md)).
+  The old rationale below is historical: the summarizer transcript now keeps
+  tool calls/results/errors under a 24k-token budget, so oversized tool-result
+  text does reach the summary request again and pruning is a live question.
 - Image offload on request errors (`IMAGE_OFFLOAD_REQUIRED`).
 
 ## Related
 
+- [Compact alignment](2026-12-21-compact-alignment-tail-template-precompute.md)
+  — structured checkpoint template, tool-aware transcript, retained recent tail
+  and background precompute layered onto this path.
+- [Idle compaction WorkingBubble visibility](../bug-fix/2026-12-21-idle-compaction-working-bubble-visibility.md)
+  — generalizes the `compacting` flag from this note's mid-turn path to idle
+  manual and auto compaction.
 - [Native pin-aware auto-compact window](2026-11-25-native-pin-aware-auto-compact.md)
   — pin plumbing and single-writer contract; the threshold formula is extended
   with headroom and its ratio default moved to 0.8.

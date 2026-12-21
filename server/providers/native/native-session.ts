@@ -44,6 +44,7 @@ import {
   CONTEXT_RAW_MAX_IMAGE_BYTES,
   CONTEXT_RAW_MAX_TEXT_CHARS,
   CONTEXT_RAW_TRUNCATED_MARK,
+  type CompactionCheckpointPart,
   type ContextPartImage,
   type ContextPartSection,
   type ContextPartText,
@@ -324,6 +325,11 @@ function prettyToolArguments(raw: string): string {
   } catch {
     return raw
   }
+}
+
+/** Raw-preview label for one compaction checkpoint part. */
+function compactionPartMeta(part: CompactionCheckpointPart | undefined): string {
+  return part === 'context' ? 'compaction-context' : part === 'recent' ? 'compaction-recent' : 'compaction-summary'
 }
 
 /** Preview metadata for one media block inside a message. */
@@ -4422,12 +4428,16 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
   /** The last compact boundary's neutral facts (summary text + context
    *  snapshot), or null when the log has none. Reverse scan mirrors replay's
    *  `lastCompactIndex` floor (ES2022 — no Array.findLastIndex). */
-  getCompactionBoundary(): { text: string; context: string } | null {
+  getCompactionBoundary(): { text: string; context: string; recent?: string } | null {
     const events = neutralEventsOf(this.log)
     for (let i = events.length - 1; i >= 0; i--) {
       const event = events[i]
       if (event.type === 'session/compact') {
-        return { text: event.data.text, context: event.data.context }
+        return {
+          text: event.data.text,
+          context: event.data.context,
+          ...(event.data.recent ? { recent: event.data.recent } : {}),
+        }
       }
     }
     return null
@@ -4456,7 +4466,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
    *  swapped history before the hook decision applies; the pending SessionStart
    *  model covers that race — the context/seed lands in a later turn exactly
    *  once, never lost and never duplicated. */
-  async compactInPlace(summary: string, opts: { uuid: string; timestamp: string; summaryUuid?: string; trigger?: 'auto' | 'manual' }): Promise<void> {
+  async compactInPlace(summary: string, opts: { uuid: string; timestamp: string; summaryUuid?: string; trigger?: 'auto' | 'manual'; recentText?: string }): Promise<void> {
     if (this._closed) throw new Error('session is closed')
     // Mid-turn compaction runs inside the loop's armed round-boundary context
     // (history quiescent, loop awaiting it); every other caller must be idle.
@@ -4478,6 +4488,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
         // frame agree (no duplicate card on restart).
         retainHistory: true,
         ...(opts.summaryUuid ? { summaryUuid: opts.summaryUuid } : {}),
+        ...(opts.recentText ? { recent: opts.recentText } : {}),
       },
     })
     await this.log.flush()
@@ -4495,6 +4506,12 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
         content: [{ type: 'text', text: summary }],
         source: { kind: 'compaction-checkpoint', part: 'summary' },
       }),
+      ...(opts.recentText
+        ? [createUserMessage({
+            content: [{ type: 'text', text: opts.recentText }],
+            source: { kind: 'compaction-checkpoint', part: 'recent' },
+          })]
+        : []),
     )
     this.historyRevision++
     // The old sample indexed the pre-splice history; drop it until the next
@@ -5536,7 +5553,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
               .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
               .map((block) => block.text)
               .join('\n')
-            return textResult(text, ref.part === 'context' ? 'compaction-context' : 'compaction-summary')
+            return textResult(text, compactionPartMeta(ref.part))
           }
         }
         if (typeof ref.seq === 'number') {
@@ -5546,8 +5563,12 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
           )
           if (event) {
             return textResult(
-              ref.part === 'context' ? event.data.context : event.data.text,
-              ref.part === 'context' ? 'compaction-context' : 'compaction-summary',
+              ref.part === 'context'
+                ? event.data.context
+                : ref.part === 'recent'
+                  ? (event.data.recent ?? '')
+                  : event.data.text,
+              compactionPartMeta(ref.part),
             )
           }
         }

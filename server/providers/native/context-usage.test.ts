@@ -81,11 +81,11 @@ const toolResult = (
   },
 })
 
-const compact = (seq: number, text: string, context = 'CTX'): NativeSessionEvent => ({
+const compact = (seq: number, text: string, context = 'CTX', recent?: string): NativeSessionEvent => ({
   type: 'session/compact',
   seq,
   time: TIME,
-  data: { text, context, uuid: `c${seq}`, timestamp: 't' },
+  data: { text, context, uuid: `c${seq}`, timestamp: 't', ...(recent ? { recent } : {}) },
 })
 
 const text = (value: string): ContentBlock => ({ type: 'text', text: value })
@@ -427,6 +427,28 @@ describe('context-usage accounting', () => {
     expect(chat.items.some((item) => item.label === 'new prompt')).toBe(true)
     expect(chat.items.some((item) => item.label.includes('old prompt'))).toBe(false)
     expect(rawParts[0]).toMatchObject({ slot: 'messages', category: 'compaction', role: 'user' })
+  })
+
+  it('prices the retained recent-context checkpoint block under the compaction bucket', () => {
+    const recent = '<recent-context>\n[User]: kept question\n</recent-context>'
+    const events: NativeSessionEvent[] = [
+      user(1, 'old prompt'),
+      compact(2, 'SUMMARY TEXT', 'CONTEXT SNAPSHOT', recent),
+      user(3, 'new prompt'),
+    ]
+    const { detail, rawParts } = build(events)
+    const compaction = bucket(detail.buckets, 'compaction')!
+    expect(compaction.items.map((item) => item.labelKey).toSorted()).toEqual([
+      'contextItem.compactionContext',
+      'contextItem.compactionRecent',
+      'contextItem.compactionSummary',
+    ])
+    expect(compaction.items.find((item) => item.labelKey === 'contextItem.compactionRecent')).toMatchObject({
+      label: 'Compaction recent context',
+      chars: recent.length,
+      ref: { kind: 'compaction', seq: 2, part: 'recent' },
+    })
+    expect(rawParts.find((part) => part.meta === 'compaction-recent')).toBeDefined()
   })
 
   it('tracks media metadata and attributes image blocks to the media bucket', () => {

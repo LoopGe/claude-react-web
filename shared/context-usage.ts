@@ -81,6 +81,10 @@ export function isContextRefKind(value: unknown): value is ContextRefKind {
   return typeof value === 'string' && (CONTEXT_REF_KINDS as readonly string[]).includes(value)
 }
 
+/** Compaction checkpoint floor parts persisted on `session/compact`: context
+ *  snapshot, structured summary, and the retained verbatim recent tail. */
+export type CompactionCheckpointPart = 'context' | 'summary' | 'recent'
+
 export interface ContextRef {
   kind: ContextRefKind
   /** Producer/source identifier (system parts, instruction source, tools name). */
@@ -95,7 +99,7 @@ export interface ContextRef {
    *  session/context, session/skill, session/supplement). */
   seq?: number
   /** Compaction checkpoint part. */
-  part?: 'context' | 'summary'
+  part?: CompactionCheckpointPart
 }
 
 export interface ContextItem {

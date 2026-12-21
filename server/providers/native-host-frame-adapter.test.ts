@@ -1581,7 +1581,7 @@ describe('wrapNativeCore — getCompactionInput authoritative model-history proj
     return [preUser, preAssistant, compact, postUser, postAssistant, agentResult, sideAssistant, sideResult]
   }
 
-  function makeCompactionCore(events: NativeSessionEvent[], boundary: { text: string; context: string } | null): NativeSessionCore {
+  function makeCompactionCore(events: NativeSessionEvent[], boundary: { text: string; context: string; recent?: string } | null): NativeSessionCore {
     const history = historyFromEvents(events)
     return {
       ...makeFakeCore().core,
@@ -1657,6 +1657,31 @@ describe('wrapNativeCore — getCompactionInput authoritative model-history proj
     expect(systemLines[0].text.length).toBeGreaterThan(500)
     expect(systemLines[0].text).toContain('SUMMARY')
     expect(lines.some((l) => l.role === 'User' && l.text.includes('Working directory'))).toBe(false)
+  })
+
+  it('tags compact source kinds and the retained recent-context floor message', () => {
+    const RECENT = '<recent-context>\n[User]: kept\n</recent-context>'
+    const events: NativeSessionEvent[] = [
+      ...compactionEvents().map((event) => event.type === 'session/compact'
+        ? { ...event, data: { ...event.data, recent: RECENT } }
+        : event),
+      { type: 'session/context', seq: 8, time: TIME, data: { text: 'CTX-SOURCE' } },
+    ]
+    const core = makeCompactionCore(events, { text: SUMMARY, context: CTX, recent: RECENT })
+    const handle = wrapNativeCore(core, {})
+    const input = handle.getCompactionInput!() as Array<Record<string, any>>
+
+    const summary = input.find((m) => m.isCompactSummary === true)!
+    expect(summary.compactSourceKind).toBe('compaction-checkpoint')
+    expect(summary.compactSourcePart).toBe('summary')
+    const recent = input.find((m) => m.isCompactRecent === true)!
+    expect(recent.compactSourceKind).toBe('compaction-checkpoint')
+    expect(recent.compactSourcePart).toBe('recent')
+    expect(recent.message.content).toEqual([{ type: 'text', text: RECENT }])
+    const postUser = input.find((m) => m.uuid === 'u-post')!
+    expect(postUser.compactSourceKind).toBe('user')
+    const context = input.find((m) => m.compactSourceKind === 'context')!
+    expect(context.message.content).toEqual([{ type: 'text', text: 'CTX-SOURCE' }])
   })
 
   it('projects every message plainly when the log has no compact boundary', () => {

@@ -1,42 +1,21 @@
 // Fixed-density heuristic token pricing for the native context composition.
-// The structural constants mirror DSH's token-meter estimator so the two
-// harnesses price identical content comparably; the CJK arm is the deliberate
-// divergence — chars/4 underprices Chinese ~4-6×, and Chinese is a core usage
-// scenario here. Image blocks carry a reference-only structural price: the
-// real request cost of an image is route-owned, not a fixed density.
+// The text estimator itself lives in `shared/token-estimate.ts` so the
+// provider-agnostic compact transcript budget shares the exact same CJK-aware
+// density. Image blocks carry a reference-only structural price: the real
+// request cost of an image is route-owned, not a fixed density.
 //
-// Neutral core module: imports only sibling vocabulary types.
+// Neutral core module: imports only a neutral shared module and sibling
+// vocabulary types.
 
 import type { ContentBlock } from './vocabulary/types.js'
+import { CHARS_PER_TOKEN, estimateText } from '../../../shared/token-estimate.js'
 
-/** Fixed text-density estimate for non-CJK characters. */
-export const CHARS_PER_TOKEN = 4
+export { CHARS_PER_TOKEN, estimateText }
+
 /** Per-block structural overhead for JSON framing and type tags. */
 export const BLOCK_OVERHEAD = 4
 /** Role-field framing overhead added to every priced message. */
 export const ROLE_OVERHEAD = 4
-
-/** Codepoint ranges priced at one token per character: CJK punctuation,
- *  kana, CJK Unified Ideographs (incl. Extension A and B), Hangul syllables,
- *  and fullwidth forms. */
-const CJK_RANGES: Array<[number, number]> = [
-  [0x3000, 0x303f], [0x3040, 0x30ff], [0x3400, 0x4dbf],
-  [0x4e00, 0x9fff], [0xac00, 0xd7af], [0xff00, 0xffef],
-  [0x20000, 0x2a6df],
-]
-
-function isCjk(cp: number): boolean {
-  return CJK_RANGES.some(([lo, hi]) => cp >= lo && cp <= hi)
-}
-
-/** Price text at the CJK-aware fixed density: 1 token per CJK codepoint,
- *  1/CHARS_PER_TOKEN per other character, ceiled. Iterates by codepoint so
- *  astral characters count once. */
-export function estimateText(text: string): number {
-  let units = 0
-  for (const ch of text) units += isCjk(ch.codePointAt(0)!) ? 1 : 1 / CHARS_PER_TOKEN
-  return Math.ceil(units)
-}
 
 /** Price content blocks with per-block structural overhead. Text/reasoning
  *  ride the CJK-aware density; tool-call names are ASCII API identifiers
