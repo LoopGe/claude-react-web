@@ -2,6 +2,7 @@
 // dev, REST + WebSocket on /api, static client on /.
 
 import { Hono } from 'hono'
+import type { Context, Next } from 'hono'
 import { cors } from 'hono/cors'
 import { bodyLimit } from 'hono/body-limit'
 import { serverDefaultCwd } from './default-cwd.js'
@@ -149,6 +150,23 @@ function resolveClientDir(override?: string): string | null {
   return null
 }
 
+/** Security headers for every response — light, non-breaking defaults. CSP
+ *  is deliberately omitted because inline scripts and eval are used by the
+ *  client bundle; adding it incorrectly would break the app. Exported for
+ *  its own test: preview documents (/api/preview/*) exist to be framed by
+ *  the app itself (grant-scoped origin, sandboxed iframe) — DENY would blank
+ *  them, so only they get SAMEORIGIN. */
+export async function securityHeadersMiddleware(c: Context, next: Next): Promise<void> {
+  await next()
+  c.res.headers.set('X-Content-Type-Options', 'nosniff')
+  c.res.headers.set(
+    'X-Frame-Options',
+    c.req.path.startsWith('/api/preview/') ? 'SAMEORIGIN' : 'DENY',
+  )
+  c.res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
+  c.res.headers.set('X-XSS-Protection', '1; mode=block')
+}
+
 export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: SessionManager } {
   const agentStore = opts.agentDefinitionStore ?? opts.presetStore
   const sessionManager =
@@ -208,13 +226,7 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
   // Security headers — light, non-breaking defaults. CSP is deliberately
   // omitted because inline scripts and eval are used by the client bundle;
   // adding it incorrectly would break the app.
-  app.use('*', async (c, next) => {
-    await next()
-    c.res.headers.set('X-Content-Type-Options', 'nosniff')
-    c.res.headers.set('X-Frame-Options', 'DENY')
-    c.res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
-    c.res.headers.set('X-XSS-Protection', '1; mode=block')
-  })
+  app.use('*', securityHeadersMiddleware)
 
   // Reject oversized request bodies early. This covers the *buffered* paths —
   // JSON message payloads (base64 images inflate ~1.33x) and the config/store

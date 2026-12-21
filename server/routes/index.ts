@@ -20,6 +20,7 @@ import { buildDialogRouter } from './dialog.js'
 import { buildClientDebugRouter } from './client-debug.js'
 import { buildUploadRouter } from './uploads.js'
 import { buildImageUploadRouter } from './image-uploads.js'
+import { buildPreviewGrantRouter } from './preview-grants.js'
 import { AttachmentObjectStore } from '../attachment-object-store.js'
 import { buildRecapRouter } from './recap.js'
 import { buildConfigRouter } from './config-routes.js'
@@ -173,6 +174,10 @@ export function buildApiRouter(
   app.route('/', buildSkillsRouter(sm))
   app.route('/', buildDiagnosticsRouter(sm))
   app.route('/', buildUploadRouter(sm, uploadStore))
+  // HTML file previews: a grant-scoped, directory-confined origin (CSP'd to
+  // its own path) so a previewed prototype's sibling css/js load naturally.
+  // No dependencies — grants are process-memory and the auth gate sits above.
+  app.route('/', buildPreviewGrantRouter())
   // Durable image references: upload + content routes, mounted beside the
   // file upload routes so the same request guard + web-access auth gate
   // covers them. Needs only the state dir (configDir) — image refs are

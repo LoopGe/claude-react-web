@@ -30,6 +30,16 @@ vi.mock('../../hooks/useToast', () => ({
   useToast: () => ({ error: vi.fn(), success: vi.fn(), info: vi.fn(), show: vi.fn(), dismiss: vi.fn() }),
 }))
 
+// HTML previews mint a preview-origin grant over the API; the grant route's
+// own behaviour is pinned server-side (preview-grants.test.ts). Here the
+// client just receives a served URL.
+vi.mock('../../hooks/useApi', () => ({
+  api: {
+    post: vi.fn(async () => ({ url: '/api/preview/g1/page.html' })),
+    get: vi.fn(),
+  },
+}))
+
 const PDF_TEXT = '%PDF-1.4\n%%EOF'
 const PDF_B64 = btoa(PDF_TEXT)
 const PDF_BYTES = new TextEncoder().encode(PDF_TEXT)
@@ -270,30 +280,47 @@ describe('FilePreviewBody HTML', () => {
   const SRC = '<!doctype html><html><head><style>h1{color:red}</style></head><body><h1>Hi</h1></body></html>'
 
   it.each(['/repo/page.html', '/repo/page.htm', '/repo/PAGE.HTML'])(
-    'renders %s as a sandboxed preview by default',
-    (path) => {
+    'renders %s as a grant-scoped preview origin by default',
+    async (path) => {
       renderBody(path, 'page.html', { available: true, contents: SRC })
-      const frame = document.body.querySelector('iframe.file-viewer-html-iframe') as HTMLIFrameElement
-      expect(frame).not.toBeNull()
+      // The iframe mounts once the grant resolves.
+      const frame = (await vi.waitFor(() => {
+        const el = document.body.querySelector('iframe.file-viewer-html-iframe')
+        expect(el).not.toBeNull()
+        return el
+      })) as HTMLIFrameElement
       expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
-      const srcdoc = frame.getAttribute('srcdoc') ?? ''
-      expect(srcdoc).toContain('<h1>Hi</h1>')
-      expect(srcdoc).toContain("default-src 'none'")
-      expect(srcdoc).toContain("connect-src 'none'")
+      expect(frame.getAttribute('src')).toBe('/api/preview/g1/page.html')
+      expect(frame.getAttribute('srcdoc')).toBeNull()
       expect(document.body.querySelector('.file-viewer-code')).toBeNull()
     },
   )
 
-  it('flips to source and back from the preview bar', () => {
+  it('keeps the srcdoc sandbox for upload-sourced HTML (no filesystem path)', () => {
+    renderBody('page.html', 'page.html', { available: true, contents: SRC })
+    const frame = document.body.querySelector('iframe.file-viewer-html-iframe') as HTMLIFrameElement
+    expect(frame).not.toBeNull()
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    const srcdoc = frame.getAttribute('srcdoc') ?? ''
+    expect(srcdoc).toContain('<h1>Hi</h1>')
+    expect(srcdoc).toContain("default-src 'none'")
+    expect(srcdoc).toContain("connect-src 'none'")
+  })
+
+  it('flips to source and back from the preview bar', async () => {
     renderBody('/repo/page.html', 'page.html', { available: true, contents: SRC })
-    expect(document.body.querySelector('iframe.file-viewer-html-iframe')).not.toBeNull()
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('iframe.file-viewer-html-iframe')).not.toBeNull()
+    })
 
     fireEvent.click(screen.getByRole('button', { name: /view source/i }))
     expect(document.body.querySelector('iframe.file-viewer-html-iframe')).toBeNull()
     expect(document.body.querySelector('.file-viewer-code')?.textContent).toContain('<h1>Hi</h1>')
 
     fireEvent.click(screen.getByRole('button', { name: /view preview/i }))
-    expect(document.body.querySelector('iframe.file-viewer-html-iframe')).not.toBeNull()
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('iframe.file-viewer-html-iframe')).not.toBeNull()
+    })
     expect(document.body.querySelector('.file-viewer-code')).toBeNull()
   })
 
@@ -310,12 +337,14 @@ describe('FilePreviewBody HTML', () => {
     expect(lines[1].className).toContain('code-line-target')
   })
 
-  it('a later line target forces source mode again', () => {
+  it('a later line target forces source mode again', async () => {
     const view = renderBody('/repo/page.html', 'page.html', {
       available: true,
       contents: '<p>one</p>\n<p>two</p>',
     })
-    expect(document.body.querySelector('iframe.file-viewer-html-iframe')).not.toBeNull()
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('iframe.file-viewer-html-iframe')).not.toBeNull()
+    })
     view.rerender(
       <ImageViewerProvider>
         <FilePreviewBody
@@ -361,9 +390,12 @@ describe('FilePreviewBody HTML', () => {
     expect(screen.getByRole('button', { name: /view source/i })).toBeTruthy()
   })
 
-  it('calls onReload from the preview bar', () => {
+  it('calls onReload from the preview bar', async () => {
     const onReload = vi.fn()
     renderBody('/repo/page.html', 'page.html', { available: true, contents: SRC }, { onReload })
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('iframe.file-viewer-html-iframe')).not.toBeNull()
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Reload preview' }))
     expect(onReload).toHaveBeenCalledTimes(1)
   })

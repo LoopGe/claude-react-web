@@ -19,6 +19,11 @@ system — all for a file that already has a path, a name and a place on disk.
 HTML preview is a **file preview mode**, not a message protocol and not an
 artifact store.
 
+> **Mechanism update (2026-12-21):** workspace-file previews now run on a
+> grant-scoped directory origin ([the preview-origin note](2026-12-21-html-preview-origin.md));
+> the srcdoc/DOMParser path described below survives for **upload-sourced
+> HTML only** (bare display names with no filesystem path to grant).
+
 - `FilePreviewBody` detects `.html` / `.htm` from the read `path` (never the
   display title) and branches to `HtmlFilePreview`.
 - `html-preview-document.ts` builds the frame document with `DOMParser`
@@ -27,6 +32,8 @@ artifact store.
   `<meta http-equiv="refresh">` and speculative-link hints, and appends a static
   host guard that cancels non-hash anchor clicks, middle-clicks and form submits.
   Any parse failure returns `null`; the UI falls back to source.
+  *(Now the upload-path renderer only; workspace files are served by the
+  preview origin instead.)*
 - `HtmlFilePreview` renders the document in an iframe with
   `sandbox="allow-scripts"` and `referrerPolicy="no-referrer"`. The preview bar
   offers `View source`, `Reload`, `Expand`, and `Open in system browser` — the
@@ -67,7 +74,8 @@ written to disk by the preview and never sent anywhere.
   would allow relative assets, but requires a confined static route, content-type
   handling, cookie/origin policy and a frame-ancestors exception. Deferred; v1
   stays self-contained and keeps `Open in system browser` as the full-fidelity
-  escape hatch.
+  escape hatch. *(Superseded 2026-12-21: shipped as the grant-scoped preview
+  origin — see [the preview-origin note](2026-12-21-html-preview-origin.md).)*
 - **An inline iframe in the chat transcript.** Rejected for this change: it puts
   an expensive frame inside every virtualized message row and re-opens the
   streaming/scroll questions `<mcwidget>` carries. The existing file card, file

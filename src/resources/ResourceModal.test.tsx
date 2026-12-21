@@ -103,12 +103,31 @@ function ShowRestoredHarness() {
   )
 }
 
+/** The HTML preview mints a preview-origin grant over the same api.post;
+ *  only the grant path resolves to a served URL (`about:blank` keeps
+ *  happy-dom from actually fetching it) — every other POST answers through
+ *  `launch`. */
+function grantAwarePost(launch: () => Promise<unknown>) {
+  return (path: string): Promise<unknown> =>
+    path === '/preview-grants' ? Promise.resolve({ url: 'about:blank' }) : launch()
+}
+
 function renderHarness(providers: ResourceProvider[], address = A) {
   return render(
     <ResourcePaneProvider providers={providers}>
       <Harness address={address} />
     </ResourcePaneProvider>,
   )
+}
+
+/** Wait for the HTML preview's grant to resolve, then return the LIVE
+ *  browser-action button: findByRole can resolve a node the grant's
+ *  ready-state subtree swap already replaced (a stale, detached element). */
+async function browserAction(): Promise<HTMLButtonElement> {
+  await vi.waitFor(() => {
+    expect(document.querySelector('iframe.file-viewer-html-iframe')).not.toBeNull()
+  })
+  return screen.getByRole('button', { name: 'Open in system browser' }) as HTMLButtonElement
 }
 
 function seedStoredTabs(tabs: unknown[]) {
@@ -120,7 +139,10 @@ function seedStoredTabs(tabs: unknown[]) {
 
 beforeEach(() => {
   apiPostMock.mockReset()
-  apiPostMock.mockResolvedValue({ ok: true })
+  // The HTML preview mints a preview-origin grant over the same api.post.
+  // `about:blank` keeps happy-dom from actually fetching the served URL;
+  // everything else answers `ok`.
+  apiPostMock.mockImplementation(grantAwarePost(async () => ({ ok: true })))
   apiGetMock.mockReset()
   __resetOpenInBrowserPendingForTest()
   // The preview body's Open with menu probes installed apps; the modal tests
@@ -492,7 +514,7 @@ describe('ResourceModal', () => {
     renderHarness([fileProvider()], HTML)
     fireEvent.click(screen.getByText('open-file'))
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Open in system browser' }))
+    fireEvent.click(await browserAction())
 
     await waitFor(() => {
       expect(apiPostMock).toHaveBeenCalledWith('/open-path', { path: '/repo/page.html', target: 'browser' })
@@ -535,15 +557,17 @@ describe('ResourceModal', () => {
 
   it('disables the browser action until the request settles', async () => {
     let resolvePost!: (value: { ok: boolean }) => void
-    apiPostMock.mockReturnValue(new Promise<{ ok: boolean }>((resolve) => { resolvePost = resolve }))
+    apiPostMock.mockImplementation(
+      grantAwarePost(() => new Promise<{ ok: boolean }>((resolve) => { resolvePost = resolve })),
+    )
     renderHarness([fileProvider()], HTML)
     fireEvent.click(screen.getByText('open-file'))
-    const button = await screen.findByRole('button', { name: 'Open in system browser' })
+    const button = await browserAction()
 
     fireEvent.click(button)
     expect((button as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(button)
-    expect(apiPostMock).toHaveBeenCalledTimes(1)
+    expect(apiPostMock.mock.calls.filter((call) => call[0] === '/open-path')).toHaveLength(1)
 
     resolvePost({ ok: true })
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false))
@@ -552,14 +576,16 @@ describe('ResourceModal', () => {
   it('does not block a different HTML tab while another launch is pending', async () => {
     const otherHtml = fileResource('s1', '/repo/other.html')
     let resolvePost!: (value: { ok: boolean }) => void
-    apiPostMock.mockReturnValue(new Promise<{ ok: boolean }>((resolve) => { resolvePost = resolve }))
+    apiPostMock.mockImplementation(
+      grantAwarePost(() => new Promise<{ ok: boolean }>((resolve) => { resolvePost = resolve })),
+    )
     render(
       <ResourcePaneProvider providers={[fileProvider()]}>
         <MultiHarness addresses={[HTML, otherHtml]} />
       </ResourcePaneProvider>,
     )
     fireEvent.click(screen.getByText('open-0'))
-    fireEvent.click(await screen.findByRole('button', { name: 'Open in system browser' }))
+    fireEvent.click(await browserAction())
 
     fireEvent.click(screen.getByText('open-1'))
     const otherButton = await screen.findByRole('button', { name: 'Open in system browser' })
@@ -573,32 +599,35 @@ describe('ResourceModal', () => {
 
   it('keeps an HTML launch pending after switching away and back', async () => {
     let resolvePost!: (value: { ok: boolean }) => void
-    apiPostMock.mockReturnValue(new Promise<{ ok: boolean }>((resolve) => { resolvePost = resolve }))
+    apiPostMock.mockImplementation(
+      grantAwarePost(() => new Promise<{ ok: boolean }>((resolve) => { resolvePost = resolve })),
+    )
     render(
       <ResourcePaneProvider providers={[fileProvider()]}>
         <MultiHarness addresses={[HTML, A]} />
       </ResourcePaneProvider>,
     )
     fireEvent.click(screen.getByText('open-0'))
-    fireEvent.click(await screen.findByRole('button', { name: 'Open in system browser' }))
+    fireEvent.click(await browserAction())
 
     fireEvent.click(screen.getByText('open-1'))
     await screen.findByRole('tab', { name: 'a.ts' })
     fireEvent.click(screen.getByText('open-0'))
-    const button = await screen.findByRole('button', { name: 'Open in system browser' })
+    const button = await browserAction()
 
     expect((button as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(button)
-    expect(apiPostMock).toHaveBeenCalledTimes(1)
+    expect(apiPostMock.mock.calls.filter((call) => call[0] === '/open-path')).toHaveLength(1)
     resolvePost({ ok: true })
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false))
   })
 
   it('reports a browser-open failure and allows retry', async () => {
-    apiPostMock.mockRejectedValue(new Error('file is missing'))
+    // Only the launch rejects; the grant mint still resolves.
+    apiPostMock.mockImplementation(grantAwarePost(() => Promise.reject(new Error('file is missing'))))
     renderHarness([fileProvider()], HTML)
     fireEvent.click(screen.getByText('open-file'))
-    const button = await screen.findByRole('button', { name: 'Open in system browser' })
+    const button = await browserAction()
 
     fireEvent.click(button)
 
