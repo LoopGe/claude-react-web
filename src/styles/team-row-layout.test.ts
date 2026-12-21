@@ -47,4 +47,18 @@ describe('team page row overflow guard', () => {
     const cursorRule = css.match(/\.side-list-row\.team-task-row,[\s\S]*?\{([^}]*)\}/)
     expect(cursorRule?.[1], 'team rows keep the default cursor').toMatch(/cursor\s*:\s*default/)
   })
+
+  it('team usage readouts wrap safely inside the narrow panel', () => {
+    const totals = standaloneRuleBodies(css, '.team-totals')
+    expect(totals.length, '.team-totals rule missing').toBeGreaterThan(0)
+    expect(totals.some((body) => /flex-wrap\s*:\s*wrap/.test(body))).toBe(true)
+    for (const selector of ['.team-totals-values', '.team-member-stats']) {
+      const bodies = standaloneRuleBodies(css, selector)
+      expect(bodies.length, `${selector} rule missing`).toBeGreaterThan(0)
+      expect(
+        bodies.some((body) => /min-width\s*:\s*0/.test(body) && /overflow-wrap\s*:\s*anywhere/.test(body)),
+        `${selector} must shrink and wrap`,
+      ).toBe(true)
+    }
+  })
 })

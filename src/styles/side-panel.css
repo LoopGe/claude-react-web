@@ -1104,6 +1104,39 @@ body.resizing-col .side-panel {
   min-width: 0;
 }
 
+/* Team usage summary row above the roster: label + compact totals, wraps
+   inside the narrow panel instead of overflowing the card. */
+.team-totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-1-5);
+  margin-bottom: var(--space-1-5);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+}
+
+.team-totals-title {
+  font-weight: var(--fw-semibold);
+  color: var(--fg);
+}
+
+.team-totals-values {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Per-member usage line under the two-line member row. */
+.team-member-stats {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 0 var(--space-1) var(--space-1);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+}
+
 .side-list-row.team-member-row {
   padding: 0;
   gap: var(--space-1);

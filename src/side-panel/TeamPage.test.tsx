@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { SessionInfo } from '../types'
 import type { TeamSnapshot } from '../../shared/team'
+import type { SessionStats } from '../../shared/session-stats'
 
 const mocks = vi.hoisted(() => {
   type Listener = (frame: unknown) => void
@@ -911,4 +912,193 @@ describe('TeamPage', () => {
     expect(rowCount()).toBe(2)
   })
 
+  function stats(
+    overrides: Partial<Omit<SessionStats, 'usage'>> & { usage?: Partial<SessionStats['usage']> } = {},
+  ): SessionStats {
+    const { usage, ...rest } = overrides
+    return {
+      turns: 0,
+      steps: 0,
+      llmMs: 0,
+      toolMs: 0,
+      ttftMs: 0,
+      ttftSteps: 0,
+      decodeMs: 0,
+      decodeTokens: 0,
+      ...rest,
+      usage: {
+        uncachedInputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        ...usage,
+      },
+    }
+  }
+
+  it('renders per-member usage and team totals from the session stats route', async () => {
+    const now = Date.now()
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      lastActivityAt: now - 5 * 60_000,
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      working: true,
+      workingSince: now - 125_000,
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const sleeper = session({
+      id: 'member-2',
+      title: 'sleeper',
+      running: false,
+      slept: true,
+      phase: 'dormant',
+      lastActivityAt: now - 2 * 60 * 60_000,
+      team: { rootId: 'lead-1', name: 'sleeper', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const ghost = session({
+      id: 'member-3',
+      title: 'ghost',
+      running: false,
+      terminated: true,
+      phase: 'terminated',
+      lastActivityAt: now - 3 * 60 * 60_000,
+      team: { rootId: 'lead-1', name: 'ghost', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const snapshot: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1 }
+    mocks.api.get.mockImplementation(async (url: string) => {
+      if (url === '/sessions/lead-1/team') return snapshot
+      if (url === '/sessions/lead-1/stats') {
+        return {
+          stats: stats({
+            turns: 2,
+            llmMs: 60_000,
+            toolMs: 30_000,
+            usage: { uncachedInputTokens: 1_000, cacheReadTokens: 2_000, cacheWriteTokens: 500, outputTokens: 500 },
+          }),
+        }
+      }
+      if (url === '/sessions/member-1/stats') {
+        return {
+          stats: stats({
+            turns: 3,
+            llmMs: 120_000,
+            toolMs: 20_000,
+            usage: { uncachedInputTokens: 2_000, cacheReadTokens: 3_000, outputTokens: 1_000 },
+          }),
+        }
+      }
+      if (url === '/sessions/member-2/stats') return { stats: null }
+      if (url === '/sessions/member-3/stats') throw new Error('not found')
+      return { pending: [] }
+    })
+    const { container } = renderPage(<TeamPage session={lead} sessions={[lead, worker, sleeper, ghost]} />)
+
+    // Worker: 3 turns, 6K billed tokens, 2m20s active (2m LLM + 20s tools), working ~2m5s.
+    // Elapsed working time is read from Date.now() at render, so allow the next
+    // whole second (integer-second rounding boundary) instead of pinning 2m5s.
+    expect(await screen.findByText(/^3 turns · 6K tok · active 2m20s · working 2m[56]s$/)).toBeTruthy()
+    // Lead: 2 turns, 4K billed tokens, 1m30s active, last active 5m ago.
+    expect(screen.getByText('2 turns · 4K tok · active 1m30s · last active 5m ago')).toBeTruthy()
+    // Dormant/terminated members without a readable log fall back to the muted
+    // placeholder: a null response and a rejected route both stay quiet.
+    expect(screen.getByText('No stats · last active 2h ago')).toBeTruthy()
+    expect(screen.getByText('No stats · last active 3h ago')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    // Totals include the lead + all members; unavailable stats are skipped.
+    const totals = screen.getByText('4 members · 5 turns · 10K tok · active 3m50s')
+    expect(totals.closest('.team-totals')?.getAttribute('title')).toBe('Tokens 10,000 · LLM 3m0s + tools 50s')
+    expect(container.querySelectorAll('.team-member-stats')).toHaveLength(4)
+  })
+
+  it('caches stats, coalesces activity refetches, prunes removed members, and refreshes on rev/focus', async () => {
+    const base = Date.now()
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      lastActivityAt: base - 10 * 60_000,
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      lastActivityAt: base - 3 * 60_000,
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const snapshot: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1 }
+    const calls = new Map<string, number>()
+    const hits = (url: string) => {
+      calls.set(url, (calls.get(url) ?? 0) + 1)
+      return calls.get(url) ?? 0
+    }
+    mocks.api.get.mockImplementation(async (url: string) => {
+      if (url === '/sessions/lead-1/team') return snapshot
+      if (url === '/sessions/lead-1/stats') {
+        hits(url)
+        return { stats: stats({ turns: 1, usage: { outputTokens: 100 } }) }
+      }
+      if (url === '/sessions/member-1/stats') {
+        hits(url)
+        return { stats: stats({ turns: 2, usage: { outputTokens: 200 } }) }
+      }
+      return { pending: [] }
+    })
+    const wrap = (ui: Parameters<typeof renderPage>[0]) => <ToastProvider>{ui}</ToastProvider>
+    const { rerender } = renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+    expect(await screen.findByText('1 turn · 100 tok · active 0s · last active 10m ago')).toBeTruthy()
+    expect(await screen.findByText('2 turns · 200 tok · active 0s · last active 3m ago')).toBeTruthy()
+    const hitsOf = (url: string) => calls.get(url) ?? 0
+    expect(hitsOf('/sessions/lead-1/stats')).toBe(1)
+    expect(hitsOf('/sessions/member-1/stats')).toBe(1)
+
+    // Three rapid activity updates collapse into one debounced refetch for the
+    // member that moved; the untouched lead is not refetched.
+    for (const bump of [base - 2 * 60_000, base - 60_000, base]) {
+      const moved = { ...worker, lastActivityAt: bump }
+      rerender(wrap(<TeamPage session={lead} sessions={[lead, moved]} />))
+    }
+    expect(hitsOf('/sessions/member-1/stats')).toBe(1)
+    await waitFor(() => expect(hitsOf('/sessions/member-1/stats')).toBe(2), { timeout: 2000 })
+    expect(hitsOf('/sessions/lead-1/stats')).toBe(1)
+    expect(await screen.findByText('2 turns · 200 tok · active 0s · last active now')).toBeTruthy()
+
+    // A Team snapshot revision change refreshes every roster member (debounced).
+    act(() => {
+      mocks.hub.emit({
+        kind: 'team-snapshot',
+        rootId: 'lead-1',
+        rev: 2,
+        enabled: true,
+        writeScopesMode: 'advisory',
+        tasks: [],
+        messages: [],
+      })
+    })
+    await waitFor(() => {
+      expect(hitsOf('/sessions/lead-1/stats')).toBe(2)
+      expect(hitsOf('/sessions/member-1/stats')).toBe(3)
+    }, { timeout: 2000 })
+
+    // Window focus triggers one debounced refresh of the visible roster.
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    await waitFor(() => {
+      expect(hitsOf('/sessions/lead-1/stats')).toBe(3)
+      expect(hitsOf('/sessions/member-1/stats')).toBe(4)
+    }, { timeout: 2000 })
+
+    // Removing a member drops its cached stats; re-adding fetches fresh.
+    const moved = { ...worker, lastActivityAt: base }
+    rerender(wrap(<TeamPage session={lead} sessions={[lead]} />))
+    expect(screen.queryByText('2 turns · 200 tok · active 0s · last active now')).toBeNull()
+    expect(screen.getByText('1 member · 1 turn · 100 tok · active 0s')).toBeTruthy()
+    rerender(wrap(<TeamPage session={lead} sessions={[lead, moved]} />))
+    await waitFor(() => expect(hitsOf('/sessions/member-1/stats')).toBe(5), { timeout: 2000 })
+    expect(await screen.findByText(/^2 turns · 200 tok · active 0s · last active /)).toBeTruthy()
+  })
 })

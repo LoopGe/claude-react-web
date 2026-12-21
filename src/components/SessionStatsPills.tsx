@@ -12,12 +12,12 @@ import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from 'rea
 import type { SessionStats } from '../../shared/session-stats'
 import { getSessionStore, useSessionField } from '../session-store/selectors'
 import { api } from '../hooks/useApi'
-import { useT, type TFunction } from '../i18n/useT'
+import { useT } from '../i18n/useT'
 import { AnchoredPopover } from './AnchoredPopover'
 import {
-  durationParts,
   formatCompactTokens,
   formatExactCount,
+  formatStatDuration,
   formatTps,
   sessionCacheHit,
   sessionTps,
@@ -42,12 +42,6 @@ function DatabaseIcon() {
       <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" />
     </svg>
   )
-}
-
-function formatStatDuration(ms: number, t: TFunction<'chat'>): string {
-  const parts = durationParts(ms)
-  if (parts.underMinute) return t('stats.durationSeconds', { seconds: parts.seconds })
-  return t('stats.durationMinutes', { minutes: parts.minutes, seconds: parts.seconds })
 }
 
 /** Label segments joined by the shared middot separator. */

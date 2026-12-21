@@ -21,11 +21,13 @@ import {
 } from '../../shared/team'
 import { useWsHub } from '../hooks/useWsHub'
 import { api } from '../hooks/useApi'
-import { useT, type TFunction } from '../i18n/useT'
+import { useLocale, useT, type TFunction } from '../i18n/useT'
 import { useToast } from '../hooks/useToast'
 import { statusClass, statusLabel } from '../utils/session-status'
 import { SideCard } from './SideCard'
 import { TeamApprovalsCard } from './TeamApprovalsCard'
+import { useTeamStats } from './useTeamStats'
+import { aggregateTeamStats, formatMemberStats, formatTeamTotals } from './team-stats'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import {
   preferTeamSnapshot,
@@ -332,6 +334,7 @@ function TaskDraftFields({
 
 export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) {
   const t = useT('chat')
+  const locale = useLocale()
   const tStatus = useT('status')
   const toast = useToast()
   const hub = useWsHub()
@@ -373,6 +376,21 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   const [renameError, setRenameError] = useState<string | null>(null)
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
   const taskMenuTriggerRef = useRef<HTMLButtonElement | null>(null)
+
+  const members = useMemo(
+    () =>
+      sessions
+        .filter((s) => s.team?.role === 'member' && s.team.rootId === rootId)
+        .sort((a, b) => (a.team?.name ?? '').localeCompare(b.team?.name ?? '')),
+    [sessions, rootId],
+  )
+  const lead = sessions.find((s) => s.id === rootId) ?? (session.id === rootId ? session : undefined)
+  const roster = useMemo(() => (lead ? [lead, ...members] : members), [lead, members])
+  // Per-member usage/activity from the existing per-session stats route; no new
+  // WS frames. The Team snapshot revision is a refetch signal (debounced).
+  const statsById = useTeamStats(roster, snapshot?.rev ?? null)
+  const teamTotals = useMemo(() => aggregateTeamStats(roster, statsById), [roster, statsById])
+  const totalsReadout = formatTeamTotals(teamTotals, t)
 
   useEffect(() => {
     let active = true
@@ -460,15 +478,6 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     }
   }
 
-  const members = useMemo(
-    () =>
-      sessions
-        .filter((s) => s.team?.role === 'member' && s.team.rootId === rootId)
-        .sort((a, b) => (a.team?.name ?? '').localeCompare(b.team?.name ?? '')),
-    [sessions, rootId],
-  )
-  const lead = sessions.find((s) => s.id === rootId) ?? (session.id === rootId ? session : undefined)
-  const roster = lead ? [lead, ...members] : members
   const messages = snapshot?.messages ?? []
   const canWrite = Boolean(snapshot?.enabled && !snapshot.failure)
   const taskList = snapshot?.tasks ?? []
@@ -1328,6 +1337,12 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
 
       <SideCard title={t('team.members')} aside={String(roster.length)} count>
         {memberError && <p className="side-card-empty team-error" role="alert">{memberError}</p>}
+        {roster.length > 0 && (
+          <div className="team-totals" title={totalsReadout.title}>
+            <span className="team-totals-title">{t('team.totalsTitle')}</span>
+            <span className="team-totals-values">{totalsReadout.text}</span>
+          </div>
+        )}
         {roster.length === 0 ? (
           <p className="side-card-empty">{t('team.noMembers')}</p>
         ) : (
@@ -1339,6 +1354,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
               const branch = s.worktree?.branch ?? s.activeWorktree?.branch
               const isMemberRow = s.team?.role === 'member'
               const busy = memberBusyId === s.id
+              const memberStats = formatMemberStats(s, statsById[s.id], t, locale)
               if (renamingId === s.id) {
                 return (
                   <li key={s.id} className="team-member-item">
@@ -1434,6 +1450,9 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                         ⋯
                       </button>
                     )}
+                  </div>
+                  <div className="team-member-stats" title={memberStats.title}>
+                    {memberStats.text}
                   </div>
                   {removeConfirmId === s.id && (
                     <div className="team-member-remove-confirm">

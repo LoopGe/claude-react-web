@@ -3,6 +3,7 @@
 // "never round a partial cache hit to 100%" rules are unit-testable.
 
 import type { SessionStats, SessionTokenUsage } from '../../shared/session-stats'
+import type { TFunction } from '../i18n/useT'
 
 /** Compact token count: 517 / 12.2K / 517K / 1.2M (integer under 1K, up to one
  *  decimal below 100 of a unit, whole above). */
@@ -70,6 +71,13 @@ export function sessionTps(stats: SessionStats): number | null {
 /** Cache-hit percentage over the whole session, or null without prompt input. */
 export function sessionCacheHit(stats: SessionStats): string | null {
   return cacheHitPercent(stats.usage.cacheReadTokens, billedInputTokens(stats.usage))
+}
+
+/** Compact, localized duration: "45s" / "2m20s" (via the shared stats keys). */
+export function formatStatDuration(ms: number, t: TFunction<'chat'>): string {
+  const parts = durationParts(ms)
+  if (parts.underMinute) return t('stats.durationSeconds', { seconds: parts.seconds })
+  return t('stats.durationMinutes', { minutes: parts.minutes, seconds: parts.seconds })
 }
 
 /** Split a millisecond span into the compact duration display parts. */
