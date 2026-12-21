@@ -5,6 +5,14 @@
 // ChatStream surface. The interface body is byte-for-byte the former
 // `useChatStream.ContextUsage`.
 import type { SkillFrontmatter } from '../types'
+import type {
+  ContextBucket,
+  ContextCache,
+  ContextMedia,
+  ContextReconcile,
+  ContextStep,
+  ContextWindowInfo,
+} from '../../shared/context-usage'
 
 export interface ContextUsage {
   totalTokens?: number
@@ -68,4 +76,17 @@ export interface ContextUsage {
     tokens: number
     kind: 'used' | 'free' | 'buffer' | 'deferred'
   }>
+  /** Structured breakdown (detailed native payload only; additive to the
+   *  legacy categories). Consumed by the Context side-panel page, the
+   *  ContextOrb popover and the Settings Context tab. */
+  window?: ContextWindowInfo
+  compacted?: boolean
+  compactionCount?: number
+  estimatedTotal?: number
+  buckets?: ContextBucket[]
+  steps?: ContextStep[]
+  cache?: ContextCache
+  media?: ContextMedia
+  reconcile?: ContextReconcile
+  unattributedTokens?: number
 }
