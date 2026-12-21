@@ -67,6 +67,12 @@ import { AuxUsageTracker } from './aux-usage.js'
 import type { UsageAuxCaller, UsageAuxReading } from '../shared/usage.js'
 import { mergeCompactInstructions, summarizeForCompact } from './compact-summary.js'
 import { buildCompactAttachmentContent } from './compact-attachments.js'
+import {
+  fingerprintCompactMessages,
+  selectCompactTail,
+  serializeRecentContext,
+} from './compact-text.js'
+import { estimateText } from '../shared/token-estimate.js'
 import type { SessionActivity, SessionPhase, SessionRecap, SessionTurnSnapshot } from './session-types.js'
 import {
   applyToolProfile,
@@ -996,6 +1002,45 @@ interface AutoCompactPressure {
   measuredTotalTokens?: number
 }
 
+/** A background summary of everything before `prefixKeys`, held until the
+ *  session actually compacts. `prefixKeys` fingerprints the summarized prefix
+ *  so a swap can prove the conversation still starts the same way. */
+interface PrecomputedCompactSummary {
+  readonly summary: string
+  readonly prefixKeys: readonly string[]
+  readonly createdAt: number
+}
+
+/** Threshold + MEASURED prompt tokens for one usage snapshot. Auto-compact and
+ *  background precompute must read the same numbers so precompute can never
+ *  start outside the band the gate compacts in. */
+function compactPressureNumbers(usage: AutoCompactPressure): { threshold: number; measured: number } {
+  return {
+    threshold: usage.autoCompactThreshold
+      ?? Math.floor(usage.maxTokens * defaultConfig.nativeAutoCompactRatio),
+    measured: usage.measuredTotalTokens ?? usage.totalTokens,
+  }
+}
+
+interface PrecomputeCompactOperation {
+  readonly controller: AbortController
+  readonly prefixKeys: readonly string[]
+  settled: boolean
+  /** Set by cancelPrecomputed (lifecycle teardown / instructions): an abort
+   *  that is NOT a cancellation is the background timeout and counts as a
+   *  failure. */
+  cancelled: boolean
+  promise: Promise<string | null>
+}
+
+/** Background summary timeout — longer than the aux default because the
+ *  richer transcript can take a while, and nothing is waiting on it. */
+const COMPACT_BACKGROUND_TIMEOUT_MS = 60_000
+/** Share of the compact threshold a precomputed summary's tail may occupy. */
+const PRECOMPUTED_TAIL_SHARE = 0.4
+/** Consecutive background failures after which no new summary starts. */
+const PRECOMPUTE_MAX_FAILURES = 2
+
 /** Narrow only the raw control response used for compaction. Unlike the UI
  *  snapshot parser, an old history larger than a newly selected model window
  *  is valid pressure and must not be rejected. */
@@ -1054,6 +1099,13 @@ export class SessionManager {
    *  actually ran), so a mid-turn join can trust a landed splice even when the
    *  splice completed before the join was requested. */
   private autoCompactOperations = new WeakMap<Session, { promise: Promise<void>; hasLanded: () => boolean }>()
+  /** Background compact summary held until the session actually compacts. */
+  private precomputedSummaries = new WeakMap<Session, PrecomputedCompactSummary>()
+  /** In-flight background compact summary, cancellable on lifecycle changes. */
+  private precomputeOperations = new WeakMap<Session, PrecomputeCompactOperation>()
+  /** Consecutive background summary failures; reset by a successful
+   *  precompute or a landed compact. */
+  private precomputeFailures = new WeakMap<Session, number>()
   /** Active deletes and process-wait failures. Completed ordinary and
    *  permanent deletes stay tombstoned so late async work cannot resurrect them. */
   private deletedSessionIds = new Set<string>()
@@ -3822,6 +3874,7 @@ export class SessionManager {
     const superseded = this.sessions.get(id)
     if (superseded && superseded.services.handle && superseded.services.handle !== handle) {
       log.warn(`[session ${id}] spawn superseding a live session — destroying prior handle`)
+      this.cancelPrecomputed(superseded)
       try {
         void this.destroyProviderHandle(superseded.services.handle, 'session superseded by new spawn').catch((err) => {
           log.warn(`[session ${id}] failed to destroy superseded handle:`, err)
@@ -4221,8 +4274,10 @@ export class SessionManager {
       // flight. Its raw snapshot is now stale even if the operation has already
       // settled, so join the latest handle and fetch pressure again.
       if (this.autoCompactOperations.get(s) !== operationBeforeUsage) continue
+      const pressure = autoCompactPressureFromRaw(raw)
       try {
-        await this.maybeAutoCompact(s, autoCompactPressureFromRaw(raw))
+        const landed = await this.maybeAutoCompact(s, pressure)
+        if (!landed) this.maybePrecomputeCompact(s, pressure)
       } catch (err) {
         log.warn(`[session ${s.meta.id}] auto-compact before send failed:`, err)
       }
@@ -5635,6 +5690,7 @@ export class SessionManager {
     }
 
     const s = this.requireRunnable(id)
+    this.cancelPrecomputed(s)
     if (s.runtime.turn.clearing) {
       if (opts?.deleteTranscript) {
         throw new HttpError(409, `session ${id} is already clearing; retry permanent clear after it finishes`)
@@ -6174,18 +6230,154 @@ export class SessionManager {
    *  from the provider's `session/compact` event if the manager frames never
    *  landed. Legacy compact-reset journals are still recovered at startup
    *  (`recoverResetJournal`) for sessions compacted under the old design. */
-  private async maybeAutoCompact(s: Session, pressure?: AutoCompactPressure | null): Promise<void> {
-    if (!defaultConfig.nativeAutoCompact) return
+  private async maybeAutoCompact(s: Session, pressure?: AutoCompactPressure | null): Promise<boolean> {
+    if (!defaultConfig.nativeAutoCompact) return false
     // Degraded fence (spec §10): a degraded holder accepts no durable append,
     // so compacting would append the provider marker + ring frames with no seq
     // rows. A degraded session compacts only after recovery lifts the fence.
-    if (this.transcriptStores.get(s.meta.id)?.degraded === true) return
+    if (this.transcriptStores.get(s.meta.id)?.degraded === true) return false
     const compactInPlace = s.services.handle.compactInPlace
-    if (!compactInPlace) return
-    if (this.phaseOf(s) !== 'idle') return
-    if (s.runtime.compaction.autoCompacting) return
+    if (!compactInPlace) return false
+    if (this.phaseOf(s) !== 'idle') return false
+    if (s.runtime.compaction.autoCompacting) return false
     s.runtime.compaction.autoCompacting = true
-    return this.trackAutoCompact(s, this.runAutoCompact(s, pressure, compactInPlace)).then(() => undefined)
+    return this.trackAutoCompact(s, this.runAutoCompact(s, pressure, compactInPlace))
+  }
+
+  /** Start a background summary when the session is within the precompute
+   *  lead of its auto-compact threshold. Held, never applied immediately: the
+   *  summary is swapped in only when compaction actually runs. Never awaits and
+   *  never throws; failures are counted and capped. */
+  private maybePrecomputeCompact(s: Session, pressure?: AutoCompactPressure | null): void {
+    if (!defaultConfig.nativeAutoCompact || !defaultConfig.nativeAutoCompactBackground) return
+    const leadConfig = defaultConfig.nativeAutoCompactPrecomputeLeadTokens
+    if (leadConfig <= 0) return
+    if (this.transcriptStores.get(s.meta.id)?.degraded === true) return
+    if (this.phaseOf(s) !== 'idle') return
+    if (s.runtime.compaction.autoCompacting || s.runtime.compaction.manualCompactRequest) return
+    if (this.sessions.get(s.meta.id) !== s) return
+    if ((this.precomputeFailures.get(s) ?? 0) >= PRECOMPUTE_MAX_FAILURES) return
+    if (this.precomputeOperations.has(s)) return
+    const usage = pressure ?? this.getCachedContextUsage(s.meta.id) ?? s.runtime.usage.lastContextUsage
+    if (!usage) return
+    const { threshold, measured } = compactPressureNumbers(usage)
+    if (threshold <= 0 || measured >= threshold) return
+    const lead = Math.min(leadConfig, Math.floor(threshold / 2))
+    if (lead <= 0 || measured < threshold - lead) return
+    const span = s.services.handle.getCompactionInput?.()
+    if (!span || span.length === 0) return
+    const existing = this.precomputedSummaries.get(s)
+    if (existing) {
+      const currentKeys = fingerprintCompactMessages(span)
+      if (this.prefixMatches(currentKeys, existing.prefixKeys)) return
+      this.precomputedSummaries.delete(s)
+    }
+    const split = selectCompactTail(span, defaultConfig.nativeAutoCompactKeepTokens)
+    const prefix = span.slice(0, split.tailStart)
+    if (prefix.length === 0) return
+    const prefixKeys = fingerprintCompactMessages(prefix)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), COMPACT_BACKGROUND_TIMEOUT_MS)
+    timer.unref?.()
+    const operation: PrecomputeCompactOperation = {
+      controller,
+      prefixKeys,
+      settled: false,
+      cancelled: false,
+      promise: Promise.resolve(null),
+    }
+    operation.promise = (async () => {
+      try {
+        const summary = await this.summarizeMergedForCompact(s, prefix, controller.signal)
+        if (!summary) {
+          if (!operation.cancelled) this.precomputeFailures.set(s, (this.precomputeFailures.get(s) ?? 0) + 1)
+          return null
+        }
+        if (controller.signal.aborted) {
+          // Timed out while the request was in flight: count it so a hanging
+          // summarizer cannot re-run on every settle forever.
+          if (!operation.cancelled) this.precomputeFailures.set(s, (this.precomputeFailures.get(s) ?? 0) + 1)
+          return null
+        }
+        if (this.sessions.get(s.meta.id) !== s || this.precomputeOperations.get(s) !== operation) return null
+        this.precomputedSummaries.set(s, { summary, prefixKeys, createdAt: Date.now() })
+        this.precomputeFailures.delete(s)
+        return summary
+      } catch (err) {
+        if (!operation.cancelled) {
+          this.precomputeFailures.set(s, (this.precomputeFailures.get(s) ?? 0) + 1)
+          log.warn(`[session ${s.meta.id}] background compact summary failed:`, err)
+        }
+        return null
+      } finally {
+        clearTimeout(timer)
+        operation.settled = true
+        if (this.precomputeOperations.get(s) === operation) this.precomputeOperations.delete(s)
+      }
+    })()
+    this.precomputeOperations.set(s, operation)
+  }
+
+  /** Abort and drop any background summary / in-flight precompute for `s`. */
+  private cancelPrecomputed(s: Session): void {
+    const op = this.precomputeOperations.get(s)
+    if (op) op.cancelled = true
+    op?.controller.abort()
+    this.precomputeOperations.delete(s)
+    this.precomputedSummaries.delete(s)
+  }
+
+  private prefixMatches(currentKeys: readonly string[], prefixKeys: readonly string[]): boolean {
+    if (prefixKeys.length === 0 || currentKeys.length < prefixKeys.length) return false
+    for (let i = 0; i < prefixKeys.length; i++) {
+      if (currentKeys[i] !== prefixKeys[i]) return false
+    }
+    return true
+  }
+
+  /** Use a valid held summary for this compaction, or undefined to summarize
+   *  synchronously. Awaits an in-flight summary whose prefix still matches. */
+  private async consumePrecomputedSummary(
+    s: Session,
+    opts: { span: SDKMessage[]; instructions?: string; budget: number },
+  ): Promise<{ summary: string; recentText?: string } | undefined> {
+    const op = this.precomputeOperations.get(s)
+    if (opts.instructions) {
+      if (op || this.precomputedSummaries.has(s)) this.cancelPrecomputed(s)
+      return undefined
+    }
+    const spanKeys = fingerprintCompactMessages(opts.span)
+    if (op && !op.settled) {
+      if (!this.prefixMatches(spanKeys, op.prefixKeys)) {
+        this.cancelPrecomputed(s)
+        return undefined
+      }
+      await op.promise
+    } else if (op) {
+      this.precomputeOperations.delete(s)
+    }
+    const held = this.precomputedSummaries.get(s)
+    if (!held) return undefined
+    this.precomputedSummaries.delete(s)
+    if (!this.prefixMatches(spanKeys, held.prefixKeys)) {
+      log.info(`[session ${s.meta.id}] background compact summary discarded: history changed`)
+      return undefined
+    }
+    const tail = opts.span.slice(held.prefixKeys.length)
+    const recentText = tail.length > 0 ? serializeRecentContext(tail) : undefined
+    if (recentText) {
+      if (opts.budget <= 0) {
+        log.info(`[session ${s.meta.id}] background compact summary discarded: compact budget unknown`)
+        return undefined
+      }
+      const tailLimit = Math.floor(opts.budget * PRECOMPUTED_TAIL_SHARE)
+      if (estimateText(recentText) > tailLimit) {
+        log.info(`[session ${s.meta.id}] background compact summary discarded: tail too long`)
+        return undefined
+      }
+    }
+    log.info(`[session ${s.meta.id}] using background compact summary (age ${Date.now() - held.createdAt}ms)`)
+    return { summary: held.summary, ...(recentText ? { recentText } : {}) }
   }
 
   /** Register a running auto-compact operation (idle auto, manual, or
@@ -6246,15 +6438,13 @@ export class SessionManager {
       ? this.getCachedContextUsage(s.meta.id) ?? s.runtime.usage.lastContextUsage
       : pressure
     if (!usage) return false
-    const threshold = usage.autoCompactThreshold
-      ?? Math.floor(usage.maxTokens * defaultConfig.nativeAutoCompactRatio)
+    const { threshold, measured } = compactPressureNumbers(usage)
     // Gate on the MEASURED prompt tokens, never the priced total: the fixed
     // sections an estimate must include (system prompt, tool schemas, memory)
     // are exactly what compaction cannot remove, so pricing them would make
     // an over-pinned session re-trigger forever — one summary round-trip per
     // turn, with nothing left to compact. Providers that report a priced
     // total say so via measuredTotalTokens.
-    const measured = usage.measuredTotalTokens ?? usage.totalTokens
     if (threshold <= 0 || measured < threshold) return false
     return this.runInPlaceCompact(s, compactInPlace, measured, 'auto', threshold)
   }
@@ -6289,13 +6479,34 @@ export class SessionManager {
     )).then(() => undefined)
   }
 
+  /** Set the live-only `compacting` flag and broadcast a session update on a
+   *  real change. The single writer for the host-driven compaction paths:
+   *  runInPlaceCompact (idle auto / idle manual / mid-turn) and
+   *  compactDuringTurn's join window. Broadcasts only when the session is
+   *  still in the live map (a session removed mid-compact has no listeners). */
+  private setCompacting(s: Session, value: boolean | undefined): void {
+    if (s.runtime.compaction.compacting === value) return
+    s.runtime.compaction.compacting = value
+    if (this.sessions.get(s.meta.id) === s) {
+      this.broadcastGlobal({ kind: 'update', session: this.info(s) })
+    }
+  }
+
   /** The shared in-place compaction tail (auto AND manual, idle OR mid-turn):
    *  summarize the authoritative model history (or the capped ring-slice
    *  fallback), re-check identity + guards after the LLM round-trip, then the
    *  provider compact + the appended client-facing frames. Returns true only
    *  when compaction actually landed (the mid-turn loop uses the result to
    *  decide whether to retry). Compact is an APPEND, not a universe reset —
-   *  see maybeAutoCompact's doc for the retain-history contract. */
+   *  see maybeAutoCompact's doc for the retain-history contract.
+   *
+   *  Sets `s.runtime.compaction.compacting` for the whole host work window
+   *  (and clears it in finally) unless the caller already owns the flag — the
+   *  mid-turn path sets it around its join wait so the WorkingBubble stays in
+   *  "Recap…" without a false→true flicker between joining and starting. The
+   *  idle paths (auto post-settle / pre-send, manual /compact) rely on this
+   *  tail so the WorkingBubble stays mounted while the summary is produced
+   *  after the turn already settled. Background precompute never sets it. */
   private async runInPlaceCompact(
     s: Session,
     compactInPlace: NonNullable<ProviderSessionHandle['compactInPlace']>,
@@ -6306,6 +6517,27 @@ export class SessionManager {
     opts?: { mode?: 'idle' | 'turn'; signal?: AbortSignal },
   ): Promise<boolean> {
     const turnMode = opts?.mode === 'turn'
+    const ownsCompacting = s.runtime.compaction.compacting !== true
+    if (ownsCompacting) this.setCompacting(s, true)
+    try {
+      return await this.runInPlaceCompactBody(
+        s, compactInPlace, preTokens, trigger, threshold, focusInstructions, turnMode, opts?.signal,
+      )
+    } finally {
+      if (ownsCompacting) this.setCompacting(s, undefined)
+    }
+  }
+
+  private async runInPlaceCompactBody(
+    s: Session,
+    compactInPlace: NonNullable<ProviderSessionHandle['compactInPlace']>,
+    preTokens: number,
+    trigger: 'auto' | 'manual',
+    threshold: number | undefined,
+    focusInstructions: string | undefined,
+    turnMode: boolean,
+    signal: AbortSignal | undefined,
+  ): Promise<boolean> {
     // PreCompact BEFORE summarization (RS §13.3): exit-0 stdout shapes the
     // summary (merged custom instructions); exit-2 / decision:block aborts
     // here, before the LLM round. Both triggers ride this shared tail — the
@@ -6336,16 +6568,37 @@ export class SessionManager {
     } else {
       span = s.services.handle.getCompactionInput?.() ?? this.ringSliceForCompact(s)
     }
-    const summary = await this.summarizeMergedForCompact(
-      s, span, opts?.signal, mergeCompactInstructions(focusInstructions, pre.instructions),
-    )
+    const mergedInstructions = mergeCompactInstructions(focusInstructions, pre.instructions)
+    // Manual compacts carry no threshold: measure against the cached MEASURED
+    // prompt tokens (never the priced total) for the tail-share check.
+    const cachedUsage = this.getCachedContextUsage(s.meta.id) ?? s.runtime.usage.lastContextUsage
+    const compactBudget = threshold ?? (cachedUsage ? compactPressureNumbers(cachedUsage).measured : preTokens)
+    const reused = await this.consumePrecomputedSummary(s, {
+      span,
+      instructions: mergedInstructions,
+      budget: compactBudget,
+    })
+    let summary: string
+    let recentText: string | undefined
+    if (reused) {
+      summary = reused.summary
+      recentText = reused.recentText
+    } else {
+      // Retain the newest whole messages within the keep budget as a verbatim
+      // `<recent-context>` tail; summarize only the prefix before it so the
+      // tail is not duplicated into the summary.
+      const split = selectCompactTail(span, defaultConfig.nativeAutoCompactKeepTokens)
+      const summaryInput = split.tailStart < span.length ? span.slice(0, split.tailStart) : span
+      recentText = split.recentText
+      summary = await this.summarizeMergedForCompact(s, summaryInput, signal, mergedInstructions)
+    }
     if (!summary) return false
     // A user turn (or a load/clear/delete) can win the summarization window.
     // Idle compacts re-check identity + idle phase; mid-turn compacts re-check
     // identity, the turn signal, and that the live history did not move.
     if (this.sessions.get(s.meta.id) !== s) return false
     if (turnMode) {
-      if (opts?.signal?.aborted) return false
+      if (signal?.aborted) return false
       if (s.services.handle.getCompactionInputRevision?.() !== revision) return false
     } else if (this.phaseOf(s) !== 'idle') return false
     const uuid = randomUUID()
@@ -6355,7 +6608,14 @@ export class SessionManager {
     // card instead of appending the disk summary as a second copy.
     const summaryUuid = randomUUID()
     const timestamp = new Date().toISOString()
-    await compactInPlace.call(s.services.handle, summary, { uuid, timestamp, summaryUuid, trigger })
+    await compactInPlace.call(s.services.handle, summary, {
+      uuid,
+      timestamp,
+      summaryUuid,
+      trigger,
+      ...(recentText ? { recentText } : {}),
+    })
+    this.precomputeFailures.delete(s)
     // Append, not reset: the provider swapped its model history and appended
     // its durable marker; the ring, seq space and app sidecars keep the
     // pre-compact conversation, and the boundary + summary append normally.
@@ -6408,10 +6668,7 @@ export class SessionManager {
     // guard (native implements both); fail closed otherwise.
     if (!s.services.handle.getCompactionInputRevision || !s.services.handle.getLiveCompactionInput) return false
     const wasCompacting = s.runtime.compaction.compacting === true
-    if (!wasCompacting) {
-      s.runtime.compaction.compacting = true
-      this.broadcastGlobal({ kind: 'update', session: this.info(s) })
-    }
+    if (!wasCompacting) this.setCompacting(s, true)
     try {
       // Join any in-flight idle compaction instead of racing its history
       // splice. If it landed while we waited, the splice itself is the success
@@ -6444,12 +6701,7 @@ export class SessionManager {
       })
       return await this.trackAutoCompact(s, operation)
     } finally {
-      if (!wasCompacting && s.runtime.compaction.compacting) {
-        s.runtime.compaction.compacting = undefined
-        if (this.sessions.get(s.meta.id) === s) {
-          this.broadcastGlobal({ kind: 'update', session: this.info(s) })
-        }
-      }
+      if (!wasCompacting) this.setCompacting(s, undefined)
     }
   }
 
@@ -6641,7 +6893,14 @@ export class SessionManager {
     )
   }
 
-  async setModel(id: string, model?: string): Promise<SessionInfo> {
+  /** Switch the session's model. `effort` is the optional reasoning level to
+   *  land WITH the switch (the picker's model+effort commit): it is validated
+   *  against the TARGET model's resolved levels BEFORE the provider is
+   *  touched, so a bad level leaves the session unchanged; `null` clears any
+   *  explicit level (the target model's default then applies); `undefined`
+   *  keeps the existing clear-on-switch rule (a route change drops the old
+   *  model's explicit effort). */
+  async setModel(id: string, model?: string, effort?: ReasoningEffortId | null): Promise<SessionInfo> {
     return this.opLock.run(id, async () => {
       const s = this.requireLive(id)
       // Resolve the control method OUTSIDE the retry: a provider without
@@ -6652,10 +6911,32 @@ export class SessionManager {
         'model switching',
         'supportsModelSwitch',
       )
+      if (effort !== undefined && effort !== null) {
+        if (!isValidEffortId(effort)) {
+          throw new HttpError(400, `invalid reasoning level id ${effort}`)
+        }
+        const target = resolveModelCapabilities(s.runtime.capabilities.spawnProfile, model ?? s.meta.model)
+        if (!target.reasoning.efforts.some(option => option.id === effort)) {
+          throw new HttpError(400, `model ${model ?? s.meta.model ?? '(default)'} does not offer reasoning level ${effort}`)
+        }
+      }
       await pickModel(model)
       this.patchMeta(s, { model })
       this.syncEffectiveSettings(s)
       this.applyModelDerivedState(s)
+      // Land the picked effort AFTER the switch: the provider's setModel has
+      // already dropped the old model's explicit level, and this replay
+      // records the picker's choice (null = back to the model default).
+      if (effort !== undefined) {
+        await this.requireHandleMethod<(settings: Record<string, unknown>) => Promise<void>>(
+          s,
+          'applyFlagSettings',
+          'effort level',
+          'supportsEffortLevel',
+        )({ effortLevel: effort })
+        this.patchMeta(s, { effortLevel: effort ?? undefined })
+        this.syncEffectiveSettings(s)
+      }
       return this.updateMeta(s, {})
     })
   }
@@ -9907,7 +10188,6 @@ export class SessionManager {
     let options: {
       attachmentContent: readonly unknown[]
       effectiveModel?: string
-      hasAttachments: boolean
       hasNativeMedia: boolean
     } | undefined
     const occurrences = s.services.handle.getAttachmentOccurrences?.()
@@ -9921,7 +10201,6 @@ export class SessionManager {
         options = {
           attachmentContent: projection.content,
           effectiveModel: s.services.handle.getEffectiveSettings?.().model ?? s.meta.model,
-          hasAttachments,
           hasNativeMedia: projection.hasNativeMedia,
         }
       }
@@ -12385,6 +12664,7 @@ export class SessionManager {
   async unload(id: string, opts: { terminated?: boolean; reason?: string; removeFromStore?: boolean; awaitDestroy?: boolean } = {}): Promise<void> {
     const s = this.sessions.get(id)
     if (!s) return
+    this.cancelPrecomputed(s)
     if (opts.terminated) {
       this.patchMeta(s, {
         terminated: true,
@@ -13426,7 +13706,9 @@ export class SessionManager {
               })
               return
             }
-            void this.maybeAutoCompact(s).catch((err) => {
+            void this.maybeAutoCompact(s).then((landed) => {
+              if (!landed) this.maybePrecomputeCompact(s)
+            }).catch((err) => {
               log.warn(`[session ${s.meta.id}] auto-compact failed:`, err)
             })
           })
@@ -14117,6 +14399,7 @@ export class SessionManager {
     if (this.isSessionDeleteTombstoned(session.meta.id)) {
       throw new HttpError(410, `session ${session.meta.id} was deleted and cannot be restarted`)
     }
+    this.cancelPrecomputed(session)
     // Recover any user turns queued but NOT yet consumed by the crashed CLI.
     // Without this, a message sent mid-turn that the SDK hadn't read yet is
     // silently lost on re-resume: the UI already painted the bubble (pushToSession

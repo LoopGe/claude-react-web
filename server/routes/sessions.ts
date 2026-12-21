@@ -1234,10 +1234,16 @@ export function buildSessionRouter(
     return c.json({ ok: true })
   })
 
-  // Change model
+  // Change model. Optional `effort` lands WITH the switch (opaque level id, or
+  // null to clear the explicit level): the model seat commits model+effort in
+  // one request so the pair never lands half-applied.
   app.post('/sessions/:id/model', async (c) => {
-    const body = await safeJson<{ model?: string }>(c.req)
-    const info = await sm.setModel(c.req.param('id'), body.model)
+    const body = await safeJson<{ model?: string; effort?: unknown }>(c.req)
+    const effort = body.effort
+    if (effort !== undefined && effort !== null && (typeof effort !== 'string' || !isValidEffortId(effort))) {
+      return c.json({ error: 'effort must be a valid reasoning level id or null' }, 400)
+    }
+    const info = await sm.setModel(c.req.param('id'), body.model, effort as string | null | undefined)
     return c.json({ session: info })
   })
 

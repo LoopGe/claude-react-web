@@ -3888,6 +3888,267 @@ describe('SessionManager', () => {
     })
   })
 
+  describe('compact recent-context tail and background precompute', () => {
+    const liveSession = (id: string): Session =>
+      (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)!
+    const callAutoCompact = (session: Session, pressure?: {
+      totalTokens: number; maxTokens: number; model: string
+      autoCompactThreshold?: number; measuredTotalTokens?: number
+    } | null) => (sm as unknown as {
+      maybeAutoCompact(session: Session, pressure?: unknown): Promise<boolean>
+    }).maybeAutoCompact(session, pressure)
+    const callPrecompute = (session: Session, pressure?: {
+      totalTokens: number; maxTokens: number; model: string
+      autoCompactThreshold?: number; measuredTotalTokens?: number
+    } | null) => (sm as unknown as {
+      maybePrecomputeCompact(session: Session, pressure?: unknown): void
+    }).maybePrecomputeCompact(session, pressure)
+    const precomputedMap = () =>
+      (sm as unknown as { precomputedSummaries: WeakMap<Session, unknown> }).precomputedSummaries
+    const opsMap = () =>
+      (sm as unknown as { precomputeOperations: WeakMap<Session, unknown> }).precomputeOperations
+    const user = (uuid: string, text: string) => ({
+      type: 'user', uuid, session_id: 's', parent_tool_use_id: null,
+      message: { role: 'user', content: [{ type: 'text', text }] },
+    })
+    const assistant = (uuid: string, text: string) => ({
+      type: 'assistant', uuid, session_id: 's', parent_tool_use_id: null,
+      message: { id: `m_${uuid}`, type: 'assistant', role: 'assistant', model: 'test-model', content: [{ type: 'text', text }] },
+    })
+    const span = () => [
+      user('u0', `OLDER ${'x'.repeat(200)}`),
+      user('u1', 'Latest question'),
+      assistant('a1', 'Latest answer'),
+    ]
+    const near = { totalTokens: 700, measuredTotalTokens: 700, maxTokens: 1000, model: 'test-model', autoCompactThreshold: 800 }
+    const over = { totalTokens: 900, measuredTotalTokens: 900, maxTokens: 1000, model: 'test-model', autoCompactThreshold: 800 }
+
+    const withConfig = async (overrides: Partial<typeof defaultConfig>, fn: () => Promise<void>) => {
+      const before = { ...defaultConfig }
+      try {
+        __setConfigForTest(overrides)
+        await fn()
+      } finally {
+        __setConfigForTest(before)
+      }
+    }
+
+    it('summarizes the prefix and passes the retained recent tail to compactInPlace', async () => {
+      await withConfig({
+        nativeAutoCompactKeepTokens: 20,
+        nativeAutoCompactBackground: false,
+      }, async () => {
+        const info = await sm.create({})
+        const live = liveSession(info.id)
+        live.services.handle.getCompactionInput = () => span() as never
+        const compactInPlace = vi.fn(async () => {})
+        live.services.handle.compactInPlace = compactInPlace
+
+        await callAutoCompact(live, over)
+
+        expect(summarizeForCompact).toHaveBeenCalledTimes(1)
+        const input = JSON.stringify(vi.mocked(summarizeForCompact).mock.calls[0][0])
+        expect(input).toContain('OLDER')
+        expect(input).not.toContain('Latest question')
+        expect(compactInPlace).toHaveBeenCalledWith('MOCK SUMMARY', expect.objectContaining({
+          trigger: 'auto',
+          recentText: expect.stringContaining('[User]: Latest question'),
+        }))
+        expect(compactInPlace).toHaveBeenCalledWith('MOCK SUMMARY', expect.objectContaining({
+          recentText: expect.stringContaining('[Assistant]: Latest answer'),
+        }))
+      })
+    })
+
+    it('precomputes near the threshold and swaps the held summary into compaction without a second call', async () => {
+      await withConfig({
+        nativeAutoCompactKeepTokens: 20,
+        nativeAutoCompactBackground: true,
+        nativeAutoCompactPrecomputeLeadTokens: 400,
+      }, async () => {
+        const info = await sm.create({})
+        const live = liveSession(info.id)
+        let current = span()
+        live.services.handle.getCompactionInput = () => current as never
+        const compactInPlace = vi.fn(async () => {})
+        live.services.handle.compactInPlace = compactInPlace
+        let release!: (summary: string) => void
+        vi.mocked(summarizeForCompact).mockImplementationOnce(
+          () => new Promise<string>((resolve) => { release = resolve }),
+        )
+
+        callPrecompute(live, near)
+        await vi.waitFor(() => expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(1))
+        const precomputeInput = JSON.stringify(vi.mocked(summarizeForCompact).mock.calls[0][0])
+        expect(precomputeInput).toContain('OLDER')
+        expect(precomputeInput).not.toContain('Latest question')
+        release('PRECOMPUTED SUMMARY')
+        await vi.waitFor(() => expect(precomputedMap().get(live)).toBeDefined())
+
+        current = [...current, user('u3', 'Third question')]
+        await callAutoCompact(live, over)
+
+        expect(summarizeForCompact).toHaveBeenCalledTimes(1)
+        expect(compactInPlace).toHaveBeenCalledWith('PRECOMPUTED SUMMARY', expect.objectContaining({
+          trigger: 'auto',
+          recentText: expect.stringContaining('Third question'),
+        }))
+      })
+    })
+
+    it('discards a precomputed summary when the retained tail exceeds 40% of the compact budget', async () => {
+      await withConfig({
+        nativeAutoCompactKeepTokens: 20,
+        nativeAutoCompactBackground: true,
+        nativeAutoCompactPrecomputeLeadTokens: 400,
+      }, async () => {
+        const info = await sm.create({})
+        const live = liveSession(info.id)
+        let current = span()
+        live.services.handle.getCompactionInput = () => current as never
+        const compactInPlace = vi.fn(async () => {})
+        live.services.handle.compactInPlace = compactInPlace
+        vi.mocked(summarizeForCompact).mockResolvedValueOnce('PRECOMPUTED SUMMARY')
+
+        callPrecompute(live, near)
+        await vi.waitFor(() => expect(precomputedMap().get(live)).toBeDefined())
+
+        current = [...current, user('u-huge', `HUGE ${'y'.repeat(4_000)}`)]
+        await callAutoCompact(live, over)
+
+        // 40% of the 800-token threshold is 320 tokens; the huge appended tail
+        // exceeds it, so the held summary is discarded and summarized afresh.
+        expect(summarizeForCompact).toHaveBeenCalledTimes(2)
+        expect(compactInPlace).toHaveBeenCalledWith('MOCK SUMMARY', expect.objectContaining({ trigger: 'auto' }))
+        expect(precomputedMap().get(live)).toBeUndefined()
+      })
+    })
+
+    it('cancels a held background precompute when the session unloads', async () => {
+      await withConfig({
+        nativeAutoCompactKeepTokens: 20,
+        nativeAutoCompactBackground: true,
+        nativeAutoCompactPrecomputeLeadTokens: 400,
+      }, async () => {
+        const info = await sm.create({})
+        const live = liveSession(info.id)
+        live.services.handle.getCompactionInput = () => span() as never
+        vi.mocked(summarizeForCompact).mockResolvedValueOnce('PRECOMPUTED SUMMARY')
+
+        callPrecompute(live, near)
+        await vi.waitFor(() => expect(precomputedMap().get(live)).toBeDefined())
+        await sm.unload(info.id)
+        expect(precomputedMap().get(live)).toBeUndefined()
+        expect(opsMap().get(live)).toBeUndefined()
+      })
+    })
+
+    it('discards a precomputed summary when the summarized prefix changes', async () => {
+      await withConfig({
+        nativeAutoCompactKeepTokens: 20,
+        nativeAutoCompactBackground: true,
+        nativeAutoCompactPrecomputeLeadTokens: 400,
+      }, async () => {
+        const info = await sm.create({})
+        const live = liveSession(info.id)
+        let current = span()
+        live.services.handle.getCompactionInput = () => current as never
+        const compactInPlace = vi.fn(async () => {})
+        live.services.handle.compactInPlace = compactInPlace
+        vi.mocked(summarizeForCompact).mockResolvedValueOnce('PRECOMPUTED SUMMARY')
+
+        callPrecompute(live, near)
+        await vi.waitFor(() => expect(precomputedMap().get(live)).toBeDefined())
+
+        current = [user('u0', `CHANGED ${'x'.repeat(200)}`), user('u1', 'Latest question'), assistant('a1', 'Latest answer')]
+        await callAutoCompact(live, over)
+
+        expect(summarizeForCompact).toHaveBeenCalledTimes(2)
+        expect(compactInPlace).toHaveBeenCalledWith('MOCK SUMMARY', expect.objectContaining({ trigger: 'auto' }))
+      })
+    })
+
+    it('does not reuse a precomputed summary when focus instructions are present', async () => {
+      await withConfig({
+        nativeAutoCompactKeepTokens: 20,
+        nativeAutoCompactBackground: true,
+        nativeAutoCompactPrecomputeLeadTokens: 400,
+      }, async () => {
+        const info = await sm.create({})
+        const live = liveSession(info.id)
+        live.services.handle.getCompactionInput = () => span() as never
+        const compactInPlace = vi.fn(async () => {})
+        live.services.handle.compactInPlace = compactInPlace
+        vi.mocked(summarizeForCompact).mockResolvedValueOnce('PRECOMPUTED SUMMARY')
+
+        callPrecompute(live, near)
+        await vi.waitFor(() => expect(precomputedMap().get(live)).toBeDefined())
+
+        const run = (sm as unknown as {
+          runInPlaceCompact(
+            session: Session, compact: typeof compactInPlace, preTokens: number,
+            trigger: 'auto' | 'manual', threshold?: number, focus?: string,
+            opts?: { mode?: 'idle' | 'turn' },
+          ): Promise<boolean>
+        }).runInPlaceCompact(live, compactInPlace, 900, 'manual', undefined, 'focus on the API')
+        await expect(run).resolves.toBe(true)
+        expect(summarizeForCompact).toHaveBeenCalledTimes(2)
+        expect(compactInPlace).toHaveBeenCalledWith('MOCK SUMMARY', expect.objectContaining({ trigger: 'manual' }))
+      })
+    })
+
+    it('does not start background precompute when disabled or outside the lead band', async () => {
+      await withConfig({
+        nativeAutoCompactKeepTokens: 20,
+        nativeAutoCompactBackground: false,
+      }, async () => {
+        const info = await sm.create({})
+        const live = liveSession(info.id)
+        live.services.handle.getCompactionInput = () => span() as never
+        callPrecompute(live, near)
+        await tick()
+        expect(summarizeForCompact).not.toHaveBeenCalled()
+      })
+      await withConfig({
+        nativeAutoCompactKeepTokens: 20,
+        nativeAutoCompactBackground: true,
+        nativeAutoCompactPrecomputeLeadTokens: 100,
+      }, async () => {
+        const info = await sm.create({})
+        const live = liveSession(info.id)
+        live.services.handle.getCompactionInput = () => span() as never
+        // 700 is more than the 100-token lead below the 800 threshold.
+        callPrecompute(live, { ...near, totalTokens: 650, measuredTotalTokens: 650 })
+        await tick()
+        expect(summarizeForCompact).toHaveBeenCalledTimes(0)
+      })
+    })
+
+    it('stops background precompute after two consecutive failures', async () => {
+      await withConfig({
+        nativeAutoCompactKeepTokens: 20,
+        nativeAutoCompactBackground: true,
+        nativeAutoCompactPrecomputeLeadTokens: 400,
+      }, async () => {
+        const info = await sm.create({})
+        const live = liveSession(info.id)
+        let current = span()
+        live.services.handle.getCompactionInput = () => current as never
+        vi.mocked(summarizeForCompact).mockRejectedValue(new Error('summary unavailable'))
+
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          callPrecompute(live, near)
+          await vi.waitFor(() => expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(attempt))
+          await vi.waitFor(() => expect(opsMap().get(live)).toBeUndefined())
+          current = [user('u0', `DIFFERENT ${attempt} ${'x'.repeat(200)}`), user('u1', 'Latest question'), assistant('a1', 'Latest answer')]
+        }
+        callPrecompute(live, near)
+        await tick()
+        expect(summarizeForCompact).toHaveBeenCalledTimes(2)
+      })
+    })
+  })
+
   describe('native auto-compact append semantics (retain-history)', () => {
     const liveSession = (id: string): Session =>
       (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)!
@@ -5832,6 +6093,32 @@ describe('SessionManager', () => {
     const switched = await sm.setModel(info.id, 'anthropic/claude-sonnet-4-20250514')
     expect(switched.effortLevel).toBeUndefined()
     expect(sm.get(info.id).effortOptions?.map(option => option.id)).toEqual(['low', 'medium', 'high', 'max'])
+  })
+
+  it('setModel() lands an explicit effort with the switch (validated against the target model)', async () => {
+    const info = await sm.create({ model: 'claude-opus-4-8' })
+    const switched = await sm.setModel(info.id, 'anthropic/claude-sonnet-4-20250514', 'low')
+    expect(mockHandles[0].setModel).toHaveBeenLastCalledWith('anthropic/claude-sonnet-4-20250514')
+    expect(mockHandles[0].applyFlagSettings).toHaveBeenLastCalledWith({ effortLevel: 'low' })
+    expect(switched.model).toBe('anthropic/claude-sonnet-4-20250514')
+    expect(switched.effortLevel).toBe('low')
+    expect(sm.get(info.id).effortLevel).toBe('low')
+  })
+
+  it('setModel() null clears the explicit effort and leaves the model default in charge', async () => {
+    const info = await sm.create({ model: 'claude-opus-4-8' })
+    await sm.setEffortLevel(info.id, 'xhigh')
+    const switched = await sm.setModel(info.id, 'claude-opus-4-8', null)
+    expect(mockHandles[0].applyFlagSettings).toHaveBeenLastCalledWith({ effortLevel: null })
+    expect(switched.effortLevel).toBeUndefined()
+  })
+
+  it('setModel() refuses an effort the target model does not offer before switching', async () => {
+    const info = await sm.create({ model: 'claude-opus-4-8' })
+    await expect(sm.setModel(info.id, 'anthropic/claude-sonnet-4-20250514', 'xhigh'))
+      .rejects.toThrow(/does not offer reasoning level xhigh/)
+    expect(mockHandles[0].setModel).not.toHaveBeenCalled()
+    expect(sm.get(info.id).model).toBe('claude-opus-4-8')
   })
 
   // --- authoritative auto-compact facts (the CLI's own threshold) ---------
