@@ -1,12 +1,14 @@
 // Desktop-host wizard navigation.
 //
 // Regression: goNext/goBack computed the neighbouring step as id±1, but the
-// desktop STEPS array omits id 6 (no Autostart step — the Electron host has
-// no TCP daemon to auto-start). Advancing past 'Updates' therefore landed on
-// step id 6, stepMeta(6) returned undefined, and the render crashed with
-// "TypeError: Cannot read properties of undefined (reading 'subtitle')" —
-// the error screen of the packaged desktop app, first seen right after the
-// CLI check started passing (the crash lives one step past it).
+// desktop STEPS array omits ids 5 and 6 (no Updates step — the desktop app
+// updates its own Electron bundle, not via npm — and no Autostart step — the
+// Electron host has no TCP daemon to auto-start). Advancing past
+// 'Notifications' therefore landed on an unrowed id, stepMeta() returned
+// undefined, and the render crashed with "TypeError: Cannot read properties
+// of undefined (reading 'subtitle')" — the error screen of the packaged
+// desktop app, first seen right after the CLI check started passing (the
+// crash lives one step past it).
 //
 // STEPS is a module-level const built from isDesktopHost(), so this file
 // installs the desktop bridge BEFORE re-importing the module (resetModules),
@@ -95,11 +97,11 @@ async function importDesktopSetupPage() {
 async function walkToFinish() {
   const token = await screen.findByPlaceholderText('sk-ant-...')
   fireEvent.change(token, { target: { value: 'sk-test' } })
-  // Desktop: 1→2→3→4→5→7 —— 5 次 Next（pre-fix the fifth renders step id 6 and throws）。
-  for (let i = 0; i < 5; i++) fireEvent.click(screen.getByText('Next'))
+  // Desktop: 1→2→3→4→7 —— 4 次 Next（省略了 id 5 Updates 与 id 6 Autostart）。
+  for (let i = 0; i < 4; i++) fireEvent.click(screen.getByText('Next'))
 }
 
-describe('SetupPage — desktop wizard (no Autostart step)', () => {
+describe('SetupPage — desktop wizard (no Updates / Autostart steps)', () => {
   // 头号路径：凭证经前置屏导入，再由用户按 Finish 收尾 ⇒ SetupPage 走既有收尾
   // 路径交接（onConfigured({ openNewSession: true })），用户不必重走一遍向导。
   // 导入本身不跳转（勾选只是选择、落盘要按 Import selected），所以这里
@@ -152,7 +154,7 @@ describe('SetupPage — desktop wizard (no Autostart step)', () => {
 
   // 前置屏只在源目录里**有**可导入的东西时出现（默认 mock 那种空源目录会让它
   // 自己让位），所以这条用例单独给它一份 exists: true + 一行凭证。
-  it('renders the web-import pre-screen first, and Skip reveals step 1 of 6', async () => {
+  it('renders the web-import pre-screen first, and Skip reveals step 1 of 5', async () => {
     vi.mocked(api.get).mockImplementation((url: string) =>
       url === '/config/web-import'
         ? Promise.resolve({
@@ -177,34 +179,48 @@ describe('SetupPage — desktop wizard (no Autostart step)', () => {
     expect(document.querySelector('.setup-progress')).toBeNull()
 
     fireEvent.click(screen.getByText('Skip'))
-    expect(await screen.findByText('Step 1 of 6')).toBeTruthy()
+    expect(await screen.findByText('Step 1 of 5')).toBeTruthy()
     expect(screen.getByText('Next')).toBeTruthy()
     // 同一个选择器在向导里必须抓得到（否则上面那句 toBeNull 只证明选择器写错了，
     // 证明不了进度点不存在）。
     expect(document.querySelector('.setup-progress')).not.toBeNull()
   })
 
-  it('advances Updates → Finish without crashing on the missing id 6', async () => {
+  it('advances Notifications → Finish without crashing on the missing id 5/6', async () => {
     const SetupPage = await importDesktopSetupPage()
     render(<SetupPage onConfigured={vi.fn(async () => {})} />)
 
     await walkToFinish()
 
     expect(await screen.findByText('Create New Session')).toBeTruthy()
-    // Ordinal comes from the array index: Finish is the 6th of 6 desktop
-    // steps — the old id+1 header would have printed "Step 7 of 6".
-    expect(screen.getByText('Step 6 of 6')).toBeTruthy()
+    // Ordinal comes from the array index: Finish is the 5th of 5 desktop
+    // steps — the old id+1 header would have printed "Step 7 of 5".
+    expect(screen.getByText('Step 5 of 5')).toBeTruthy()
   })
 
-  it('goes Back from Finish to Updates (the previous array entry), not to a missing step', async () => {
+  it('goes Back from Finish to Notifications (the previous array entry), not to a missing step', async () => {
     const SetupPage = await importDesktopSetupPage()
     render(<SetupPage onConfigured={vi.fn(async () => {})} />)
 
     await walkToFinish()
     fireEvent.click(screen.getByText('Back'))
 
-    expect(await screen.findByText(/Choose the npm registry/)).toBeTruthy()
-    expect(screen.getByText('Step 5 of 6')).toBeTruthy()
+    expect(await screen.findByText('Desktop Notifications')).toBeTruthy()
+    expect(screen.getByText('Step 4 of 5')).toBeTruthy()
+    // The web-only registry step must never surface on desktop.
+    expect(screen.queryByPlaceholderText('https://registry.npmjs.org')).toBeNull()
+  })
+
+  it('desktop finish POST omits updateCheckRegistry (the field belongs to the web host)', async () => {
+    vi.mocked(api.post).mockResolvedValue({ ok: true, configured: true })
+    const SetupPage = await importDesktopSetupPage()
+    render(<SetupPage onConfigured={vi.fn(async () => {})} />)
+
+    await walkToFinish()
+    fireEvent.click(await screen.findByText('Create New Session'))
+    await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalled())
+    const setupCall = vi.mocked(api.post).mock.calls.find(([url]) => url === '/config/setup')
+    expect(setupCall?.[1]).not.toHaveProperty('updateCheckRegistry')
   })
 
   it('STEPS ids ascend along the array on BOTH hosts — the invariant the remaining id comparisons rely on', async () => {
@@ -219,6 +235,8 @@ describe('SetupPage — desktop wizard (no Autostart step)', () => {
       for (let i = 1; i < STEPS.length; i++) {
         expect(STEPS[i].id, `${desktop ? 'desktop' : 'web'}: step #${i}`).toBeGreaterThan(STEPS[i - 1].id)
       }
+      expect(STEPS.map((s) => s.id), desktop ? 'desktop omits Updates + Autostart' : 'web keeps all steps')
+        .toEqual(desktop ? [1, 2, 3, 4, 7] : [1, 2, 3, 4, 5, 6, 7])
     }
   })
 })

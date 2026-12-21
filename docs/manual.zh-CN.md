@@ -41,7 +41,7 @@ npm i -g claude-react-web && claude-react-web
 
 服务默认监听 `http://127.0.0.1:3456` 并自动打开浏览器。
 
-**配好凭据**（第一次必须做）。凭据放在 `~/.claude-react-web/config.json` 的 `profiles` 里，也可以直接在浏览器里填：首次打开会出现向导 `SetupPage`（Web 宿主 7 步，桌面版 6 步）：
+**配好凭据**（第一次必须做）。凭据放在 `~/.claude-react-web/config.json` 的 `profiles` 里，也可以直接在浏览器里填：首次打开会出现向导 `SetupPage`（Web 宿主 7 步，桌面版 5 步）：
 
 | 步骤 | 内容 |
 | --- | --- |
@@ -49,7 +49,7 @@ npm i -g claude-react-web && claude-react-web
 | 2 Models | 维护 `Available Models` 列表、`Recap Model`、`Commit Message Model` |
 | 3 MCP | 从 Claude CLI 的全局配置里挑选并导入 MCP 服务器（向导会显示它实际读取的文件路径） |
 | 4 Notifications | 开启/关闭桌面通知 |
-| 5 Updates | 设置更新检查源 |
+| 5 Updates | 仅 Web 宿主：设置 npm 更新检查源（桌面版走应用包自动更新，没有这一步） |
 | 6 Autostart | 仅 Web 宿主：把服务注册成登录自启（桌面版没有这一步） |
 | 7 Finish | `Create New Session` 或 `Skip` |
 

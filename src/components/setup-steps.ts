@@ -15,7 +15,7 @@
 //
 // `subtitle` holds a dictionary key, not copy: the step table is a pure data
 // module with no locale, so it can only name the string. `short` stays English
-// because it is only ever composed into the dots' aria-label ("Step 3 of 6:
+// because it is only ever composed into the dots' aria-label ("Step 3 of 7:
 // MCP (current step)"), which a screen-reader test pins verbatim.
 
 import { isDesktopHost } from '../host-capabilities'
@@ -25,12 +25,15 @@ export const STEPS = [
   { id: 2, short: 'Models', subtitle: 'step.subtitle.2' },
   { id: 3, short: 'MCP', subtitle: 'step.subtitle.3' },
   { id: 4, short: 'Notifications', subtitle: 'step.subtitle.4' },
-  { id: 5, short: 'Updates', subtitle: 'step.subtitle.5' },
-  // Web host only — the desktop app has no TCP server to auto-start (Electron
-  // login items are a separate future feature).
+  // Web host only — the desktop app updates its own Electron bundle
+  // (electron-updater feed), not via the npm registry, and has no TCP server
+  // to auto-start (Electron login items are a separate future feature).
   ...(isDesktopHost()
     ? []
-    : [{ id: 6, short: 'Autostart', subtitle: 'step.subtitle.6' } as const]),
+    : [
+        { id: 5, short: 'Updates', subtitle: 'step.subtitle.5' } as const,
+        { id: 6, short: 'Autostart', subtitle: 'step.subtitle.6' } as const,
+      ]),
   { id: 7, short: 'Finish', subtitle: 'step.subtitle.7' },
 ] as const satisfies readonly { id: number; short: string; subtitle: StepSubtitle }[]
 
@@ -53,7 +56,7 @@ export type StepSubtitle =
   | 'step.subtitle.7'
 
 /** id→meta lookup by Map: ids no longer align with array positions now that
- *  a host-conditional step can be absent (desktop has no Autostart step). */
+ *  host-conditional steps can be absent (desktop has no Updates / Autostart). */
 const STEP_BY_ID = new Map<number, (typeof STEPS)[number]>(STEPS.map((s) => [s.id, s]))
 export const stepMeta = (id: Step) => STEP_BY_ID.get(id)!
 
@@ -62,10 +65,10 @@ export const stepMeta = (id: Step) => STEP_BY_ID.get(id)!
 export const stepIndex = (id: Step): number => STEPS.findIndex((s) => s.id === id)
 
 /** Array-order neighbours. Navigation MUST walk the STEPS array, never use
- *  id±1 arithmetic: the desktop host omits id 6 (no Autostart step), so
- *  id+1 from 'Updates' lands on an id with no meta and stepMeta() returns
- *  undefined — the "Cannot read properties of undefined (reading
- *  'subtitle')" crash of the packaged desktop wizard. */
+ *  id±1 arithmetic: the desktop host omits ids 5 and 6 (no Updates / Autostart
+ *  steps), so id+1 from 'Notifications' lands on an id with no meta and
+ *  stepMeta() returns undefined — the "Cannot read properties of undefined
+ *  (reading 'subtitle')" crash of the packaged desktop wizard. */
 export const nextStepId = (id: Step): Step | undefined => {
   const next = STEPS[stepIndex(id) + 1]
   return next ? next.id : undefined

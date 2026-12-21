@@ -476,8 +476,10 @@ export function SetupPage({ onConfigured }: Props) {
             // Always send the registry (even when empty) so an explicit
             // opt-out — the user clearing the prefilled value — persists
             // as updateCheckRegistry: '' rather than being silently
-            // dropped to the server default.
-            updateCheckRegistry: updateRegistry.trim(),
+            // dropped to the server default. Desktop has no Updates step
+            // (its updater uses the Electron app-bundle feed), so omitting
+            // the key leaves any existing value untouched there.
+            ...(isDesktopHost() ? {} : { updateCheckRegistry: updateRegistry.trim() }),
           })
           // Refuse to treat a write that left the server unconfigured as
           // success. `configured` mirrors GET /config, so a falsy value means
@@ -760,7 +762,7 @@ export function SetupPage({ onConfigured }: Props) {
                         if (error) setError(null)
                       }}
                       placeholder={protocolCopy.tokenPlaceholder}
-                      className="setup-input"
+                      className="input setup-input"
                       autoFocus
                       aria-required="true"
                       aria-invalid={error ? true : undefined}
@@ -808,7 +810,7 @@ export function SetupPage({ onConfigured }: Props) {
                       if (error) setError(null)
                     }}
                     placeholder={protocolCopy.apiUrl}
-                    className="setup-input"
+                    className="input setup-input"
                     aria-describedby="base-url-hint"
                     autoComplete="off"
                     autoCapitalize="off"
@@ -1086,7 +1088,7 @@ export function SetupPage({ onConfigured }: Props) {
               </div>
             )}
 
-            {step === 5 && (
+            {step === 5 && !isDesktopHost() && (
               <div className="setup-field">
                 <label className="setup-label" htmlFor="update-registry">
                   {t('updates.label')} <span className="setup-optional">{t('wizard.optional')}</span>
@@ -1107,7 +1109,7 @@ export function SetupPage({ onConfigured }: Props) {
                     if (updateProbe.info) setProbedRegistry(null)
                   }}
                   placeholder={NPM_REGISTRY_URL}
-                  className="setup-input"
+                  className="input setup-input"
                   aria-describedby="update-registry-hint"
                   autoComplete="off"
                   autoCapitalize="off"

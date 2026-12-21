@@ -41,7 +41,7 @@ npm i -g claude-react-web && claude-react-web
 
 The server listens on `http://127.0.0.1:3456` and opens your browser.
 
-**Set up credentials** (required the first time). They live in `profiles` inside `~/.claude-react-web/config.json`, but you can also fill them in the browser — first launch shows a setup wizard (`SetupPage`) — 7 steps on the web host, 6 in the desktop app:
+**Set up credentials** (required the first time). They live in `profiles` inside `~/.claude-react-web/config.json`, but you can also fill them in the browser — first launch shows a setup wizard (`SetupPage`) — 7 steps on the web host, 5 in the desktop app:
 
 | Step | What it does |
 | --- | --- |
@@ -49,7 +49,7 @@ The server listens on `http://127.0.0.1:3456` and opens your browser.
 | 2 Models | Maintains `Available Models`, `Recap Model`, `Commit Message Model` |
 | 3 MCP | Pick MCP servers to import from the Claude CLI's global config (the wizard names the exact file it read) |
 | 4 Notifications | Turn desktop notifications on/off |
-| 5 Updates | Set the update registry |
+| 5 Updates | Web host only: set the npm update registry (the desktop app updates via its app-bundle feed and has no such step) |
 | 6 Autostart | Web host only: register the server to start at login (the desktop app has no such step) |
 | 7 Finish | `Create New Session` or `Skip` |
 
