@@ -84,7 +84,7 @@ describe('computePlanStatus', () => {
       asstWithToolUse('ExitPlanMode', 'tu_1'),
       userToolResult(
         'tu_1',
-        'Plan review dismissed by user — they will reply directly. Plan mode remains active.',
+        'Plan review dismissed by user — they will reply directly.',
         true,
       ),
     ])

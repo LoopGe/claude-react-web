@@ -1009,7 +1009,7 @@ export class PermissionBroker {
     const feedback = decision.feedback?.trim()
     const message = decision.action === 'revise'
       ? `Plan revision requested: ${feedback || 'revise the plan and present it again.'}`
-      : 'Plan review dismissed by user — they will reply directly. Plan mode remains active.'
+      : 'Plan review dismissed by user — they will reply directly.'
     p.resolve({
       behavior: 'deny',
       message,

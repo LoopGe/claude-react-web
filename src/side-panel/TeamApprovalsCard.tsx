@@ -1,16 +1,18 @@
 // Agent Team approvals card: aggregates pending permission / question /
-// plan-review requests across teammates so the user can answer them from the
-// lead's Team page without hunting through every member session. Writes reuse
-// the per-session permission routes — the human answers, never the lead model.
+// plan-review requests across teammates so the user can answer all three
+// kinds inline from the lead's Team page without hunting through every member
+// session. Writes reuse the per-session permission / plan-review routes — the
+// human answers, never the lead model.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PermissionRequest, SessionInfo } from '../types'
 import { useWsHub } from '../hooks/useWsHub'
 import { api } from '../hooks/useApi'
-import { useT, type TFunction } from '../i18n/useT'
-import { useLocalizedText } from '../i18n/localizedText'
-import { permissionRequestLabel } from '../../shared/permission-request'
+import { useT } from '../i18n/useT'
 import { SideCard } from './SideCard'
+import { TeamApprovalRow, type PermissionDecisionBody } from './TeamApprovalRow'
+import type { PlanReviewAction } from '../components/PlanReviewDialog'
+import type { QuestionAnswer } from '../utils/question-draft'
 
 export interface TeamApprovalsCardProps {
   rootId: string
@@ -18,24 +20,19 @@ export interface TeamApprovalsCardProps {
   onSelectSession?: (id: string) => void
 }
 
-function approvalKindLabel(t: TFunction<'chat'>, kind: PermissionRequest['kind']): string {
-  switch (kind) {
-    case 'permission':
-      return t('team.approvalKind.permission')
-    case 'question':
-      return t('team.approvalKind.question')
-    case 'plan-review':
-      return t('team.approvalKind.planReview')
-  }
+function memberSessionPath(memberId: string, suffix: string): string {
+  return `/sessions/${encodeURIComponent(memberId)}/${suffix}`
 }
 
 export function TeamApprovalsCard({ rootId, sessions, onSelectSession }: TeamApprovalsCardProps) {
   const t = useT('chat')
-  const localize = useLocalizedText()
   const hub = useWsHub()
   const [byMember, setByMember] = useState<Record<string, PermissionRequest[]>>({})
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Synchronous guard so a rapid double-click cannot slip a second POST in
+  // before React commits the busy state.
+  const busyRef = useRef(false)
 
   const members = useMemo(
     () => sessions.filter((s) => s.team?.role === 'member' && s.team.rootId === rootId),
@@ -49,7 +46,7 @@ export function TeamApprovalsCard({ rootId, sessions, onSelectSession }: TeamApp
   const refreshMember = useCallback(async (memberId: string) => {
     try {
       const res = await api.get<{ pending?: PermissionRequest[] }>(
-        `/sessions/${encodeURIComponent(memberId)}/permissions`,
+        memberSessionPath(memberId, 'permissions'),
       )
       const list = Array.isArray(res?.pending) ? res.pending : []
       setByMember((prev) => ({ ...prev, [memberId]: list }))
@@ -147,31 +144,90 @@ export function TeamApprovalsCard({ rootId, sessions, onSelectSession }: TeamApp
     return out
   }, [members, byMember])
 
-  const decide = async (memberId: string, request: PermissionRequest, behavior: 'allow' | 'deny') => {
-    const key = `${memberId}:${request.id}`
-    if (busyKey !== null) return
-    setBusyKey(key)
+  const removeRequest = useCallback((memberId: string, requestId: string) => {
+    setByMember((prev) => {
+      const current = prev[memberId]
+      if (!current) return prev
+      const rest = current.filter((r) => r.id !== requestId)
+      if (rest.length > 0) return { ...prev, [memberId]: rest }
+      const copy = { ...prev }
+      delete copy[memberId]
+      return copy
+    })
+  }, [])
+
+  const runAction = async (
+    memberId: string,
+    request: PermissionRequest,
+    path: string,
+    body: unknown,
+  ) => {
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusyKey(`${memberId}:${request.id}`)
     setError(null)
     try {
-      await api.post(
-        `/sessions/${encodeURIComponent(memberId)}/permissions/${encodeURIComponent(request.id)}/decide`,
-        { behavior },
-      )
-      setByMember((prev) => {
-        const current = prev[memberId]
-        if (!current) return prev
-        const rest = current.filter((r) => r.id !== request.id)
-        if (rest.length > 0) return { ...prev, [memberId]: rest }
-        const copy = { ...prev }
-        delete copy[memberId]
-        return copy
-      })
+      await api.post(path, body)
+      removeRequest(memberId, request.id)
     } catch (err) {
       setError(t('team.approvalFailed', { error: err instanceof Error ? err.message : String(err) }))
       void refreshMember(memberId)
     } finally {
+      busyRef.current = false
       setBusyKey(null)
     }
+  }
+
+  const decidePermission = (
+    memberId: string,
+    request: PermissionRequest,
+    decision: PermissionDecisionBody,
+  ) => {
+    void runAction(
+      memberId,
+      request,
+      memberSessionPath(memberId, `permissions/${encodeURIComponent(request.id)}/decide`),
+      decision,
+    )
+  }
+
+  const answerQuestion = (
+    memberId: string,
+    request: PermissionRequest,
+    answers: QuestionAnswer[],
+  ) => {
+    void runAction(
+      memberId,
+      request,
+      memberSessionPath(memberId, `permissions/${encodeURIComponent(request.id)}/answer-question`),
+      { answers },
+    )
+  }
+
+  const clarifyQuestion = (memberId: string, request: PermissionRequest, feedback: string) => {
+    void runAction(
+      memberId,
+      request,
+      memberSessionPath(memberId, `permissions/${encodeURIComponent(request.id)}/clarify-question`),
+      { feedback },
+    )
+  }
+
+  const reviewPlan = (
+    memberId: string,
+    request: PermissionRequest,
+    action: PlanReviewAction,
+    feedback?: string,
+  ) => {
+    // Plan reviews settle through their own router; approve/dismiss carry no
+    // feedback, revise carries the (possibly empty) trimmed draft.
+    const body = action === 'revise' ? { action, feedback: feedback ?? '' } : { action }
+    void runAction(
+      memberId,
+      request,
+      memberSessionPath(memberId, `plan-reviews/${encodeURIComponent(request.id)}`),
+      body,
+    )
   }
 
   if (rows.length === 0 && !error) return null
@@ -180,50 +236,20 @@ export function TeamApprovalsCard({ rootId, sessions, onSelectSession }: TeamApp
     <SideCard title={t('team.approvals')} aside={String(rows.length)} count>
       {error && <p className="side-card-empty team-error" role="alert">{error}</p>}
       <ul className="side-list">
-        {rows.map(({ memberId, memberName, request }) => {
-          const label = permissionRequestLabel(request, localize)
-          const key = `${memberId}:${request.id}`
-          return (
-            <li key={key} className="side-list-row team-approval-row">
-              <div className="team-approval-main">
-                <span className="team-approval-member">{memberName}</span>
-                <span className="team-approval-label" title={label}>{label}</span>
-                <span className="team-approval-kind">{approvalKindLabel(t, request.kind)}</span>
-              </div>
-              <div className="team-approval-actions">
-                {request.kind === 'permission' && (
-                  <>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={busyKey !== null}
-                      onClick={() => void decide(memberId, request, 'allow')}
-                    >
-                      {t('team.approvalAllow')}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={busyKey !== null}
-                      onClick={() => void decide(memberId, request, 'deny')}
-                    >
-                      {t('team.approvalDeny')}
-                    </button>
-                  </>
-                )}
-                {onSelectSession && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => onSelectSession(memberId)}
-                  >
-                    {t('team.openMember', { name: memberName })}
-                  </button>
-                )}
-              </div>
-            </li>
-          )
-        })}
+        {rows.map(({ memberId, memberName, request }) => (
+          <TeamApprovalRow
+            key={`${memberId}:${request.id}`}
+            memberId={memberId}
+            memberName={memberName}
+            request={request}
+            disabled={busyKey !== null}
+            onDecide={decidePermission}
+            onAnswerQuestion={answerQuestion}
+            onClarifyQuestion={clarifyQuestion}
+            onReviewPlan={reviewPlan}
+            onSelectSession={onSelectSession}
+          />
+        ))}
       </ul>
     </SideCard>
   )

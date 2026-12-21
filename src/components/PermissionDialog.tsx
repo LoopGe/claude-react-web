@@ -19,6 +19,7 @@ import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
 import { useMergedRef } from '../utils/mergedRef'
 import { useT } from '../i18n/useT'
+import { hasAlwaysAllowSuggestion } from '../../shared/permission-request'
 import { Overlay } from './Overlay'
 import { HoverHint } from './HoverHint'
 import { IconLock } from './icons/ToolIcons'
@@ -55,10 +56,7 @@ export const PermissionDialog = memo(function PermissionDialog({ open = true, re
 
   // `suppressAlwaysAllowRule` means the SDK's suggested rule would grant more
   // than this ask's own action — never offer the persistent session-wide allow.
-  const hasSuggestions =
-    Array.isArray(request.suggestions) &&
-    request.suggestions.length > 0 &&
-    request.suppressAlwaysAllowRule !== true
+  const hasSuggestions = hasAlwaysAllowSuggestion(request)
   // `defaultToNo` — the ask must not be approvable by a single stray keystroke:
   // open on the decline option.
   const defaultToNo = request.defaultToNo === true

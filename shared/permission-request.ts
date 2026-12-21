@@ -82,6 +82,19 @@ export type PermissionRequestBase<S> =
       createdAt: number
     }
 
+/** True when a permission ask may offer a session-wide "always allow": it
+ *  carries a non-empty suggestion list and the SDK did not suppress the rule
+ *  (a suppressed rule would grant more than this ask's own action). Shared
+ *  by PermissionDialog and the Team approvals card so the offer cannot drift. */
+export function hasAlwaysAllowSuggestion<S>(request: PermissionRequestBase<S>): boolean {
+  return (
+    request.kind === 'permission' &&
+    Array.isArray(request.suggestions) &&
+    request.suggestions.length > 0 &&
+    request.suppressAlwaysAllowRule !== true
+  )
+}
+
 /** Human-facing short label for a pending approval / question / plan review.
  *  Shared by the server's lead notice and the client's approvals card so the
  *  two never drift; `localizeText` resolves plugin-localized approval titles. */

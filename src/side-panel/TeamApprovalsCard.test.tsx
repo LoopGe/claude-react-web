@@ -53,6 +53,40 @@ function permission(
   }
 }
 
+function question(
+  overrides: Partial<Extract<PermissionRequest, { kind: 'question' }>> = {},
+): PermissionRequest {
+  return {
+    kind: 'question',
+    id: 'q1',
+    toolName: 'AskUserQuestion',
+    questions: [
+      {
+        question: 'Which branch?',
+        header: 'Branch',
+        options: [{ label: 'main' }, { label: 'dev' }],
+      },
+    ],
+    toolUseID: 'tu-q1',
+    createdAt: 1,
+    ...overrides,
+  }
+}
+
+function planReview(
+  overrides: Partial<Extract<PermissionRequest, { kind: 'plan-review' }>> = {},
+): PermissionRequest {
+  return {
+    kind: 'plan-review',
+    id: 'pr1',
+    toolName: 'SubmitPlan',
+    plan: '# Refactor\n- simplify approval',
+    toolUseID: 'tu-pr1',
+    createdAt: 1,
+    ...overrides,
+  }
+}
+
 const lead = session({
   id: 'lead-1',
   title: 'Lead',
@@ -66,6 +100,11 @@ function worker(pendingPermissionCount = 0): SessionInfo {
     pendingPermissionCount,
     team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
   })
+}
+
+function renderWithPending(pending: PermissionRequest[]) {
+  mocks.api.get.mockResolvedValue({ pending })
+  return render(<TeamApprovalsCard rootId="lead-1" sessions={[lead, worker(1)]} />)
 }
 
 beforeEach(() => {
@@ -85,6 +124,7 @@ describe('TeamApprovalsCard', () => {
     expect(mocks.api.get).toHaveBeenCalledWith('/sessions/member-1/permissions')
     expect(screen.getByText('worker')).toBeTruthy()
     expect(screen.getByText('permission')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Allow for session' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
     await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
@@ -94,12 +134,62 @@ describe('TeamApprovalsCard', () => {
     await waitFor(() => expect(screen.queryByText('Run ls')).toBeNull())
   })
 
+  it('offers Allow for session with suggestions and persists it for the session', async () => {
+    render(<TeamApprovalsCard rootId="lead-1" sessions={[lead, worker(0)]} />)
+    act(() => {
+      mocks.hub.emit({
+        kind: 'global-permission-request',
+        sessionId: 'member-1',
+        request: permission({ suggestions: [{ type: 'addRules', rules: [] }] }),
+      })
+    })
+    const always = await screen.findByRole('button', { name: 'Allow for session' })
+    mocks.api.post.mockResolvedValue({ ok: true })
+
+    fireEvent.click(always)
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/member-1/permissions/p1/decide',
+      { behavior: 'allow', persistForSession: true },
+    ))
+    await waitFor(() => expect(screen.queryByText('Run ls')).toBeNull())
+  })
+
+  it('hides Allow for session when the suggestion rule is suppressed', async () => {
+    renderWithPending([
+      permission({
+        suggestions: [{ type: 'addRules', rules: [] }],
+        suppressAlwaysAllowRule: true,
+      }),
+    ])
+    expect(await screen.findByText('Run ls')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Allow for session' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Allow' })).toBeTruthy()
+  })
+
+  it('sends deny feedback when provided and plain deny when empty', async () => {
+    mocks.api.post.mockResolvedValue({ ok: true })
+    renderWithPending([permission()])
+    expect(await screen.findByText('Run ls')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add feedback' }))
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Tell the teammate what to do instead (optional)' }),
+      { target: { value: '  use the repo script  ' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/member-1/permissions/p1/decide',
+      { behavior: 'deny', message: 'use the repo script' },
+    ))
+    await waitFor(() => expect(screen.queryByText('Run ls')).toBeNull())
+  })
+
   it('upserts live global permission requests and opens questions in the member session', async () => {
     const onSelectSession = vi.fn()
     render(<TeamApprovalsCard rootId="lead-1" sessions={[lead, worker(0)]} onSelectSession={onSelectSession} />)
     expect(mocks.api.get).not.toHaveBeenCalled()
 
-    const question: PermissionRequest = {
+    const liveQuestion: PermissionRequest = {
       kind: 'question',
       id: 'q1',
       toolName: 'AskUserQuestion',
@@ -108,7 +198,7 @@ describe('TeamApprovalsCard', () => {
       createdAt: 1,
     }
     act(() => {
-      mocks.hub.emit({ kind: 'global-permission-request', sessionId: 'member-1', request: question })
+      mocks.hub.emit({ kind: 'global-permission-request', sessionId: 'member-1', request: liveQuestion })
     })
     expect(await screen.findByText('Branch')).toBeTruthy()
     expect(screen.getByText('question')).toBeTruthy()
@@ -144,5 +234,203 @@ describe('TeamApprovalsCard', () => {
     mocks.api.get.mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }))
     render(<TeamApprovalsCard rootId="lead-1" sessions={[lead, worker(1)]} />)
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Approval failed: boom')
+  })
+
+  it('answers a single-select question inline and removes the row on success', async () => {
+    mocks.api.post.mockResolvedValue({ ok: true })
+    renderWithPending([question()])
+    expect(await screen.findByText('Branch')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Answer' }))
+    expect(screen.getByText('Which branch?')).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: 'main' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send answers' }))
+
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/member-1/permissions/q1/answer-question',
+      { answers: ['main'] },
+    ))
+    await waitFor(() => expect(screen.queryByText('Which branch?')).toBeNull())
+  })
+
+  it('answers a multi-select question with an Other free-text entry', async () => {
+    mocks.api.post.mockResolvedValue({ ok: true })
+    renderWithPending([
+      question({
+        questions: [
+          {
+            question: 'Pick tools',
+            header: 'Tools',
+            multiSelect: true,
+            options: [{ label: 'lint' }, { label: 'test' }],
+          },
+        ],
+      }),
+    ])
+    expect(await screen.findByText('Tools')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Answer' }))
+    fireEvent.click(screen.getByRole('button', { name: 'lint' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Other' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Other (type your answer)' }), {
+      target: { value: 'typecheck' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send answers' }))
+
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/member-1/permissions/q1/answer-question',
+      { answers: [['lint', 'typecheck']] },
+    ))
+  })
+
+  it('skips all questions as null answers', async () => {
+    mocks.api.post.mockResolvedValue({ ok: true })
+    renderWithPending([question()])
+    expect(await screen.findByText('Branch')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Answer' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Skip all' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/member-1/permissions/q1/answer-question',
+      { answers: [null] },
+    ))
+    await waitFor(() => expect(screen.queryByText('Which branch?')).toBeNull())
+  })
+
+  it('sends clarification feedback instead of answers', async () => {
+    mocks.api.post.mockResolvedValue({ ok: true })
+    renderWithPending([question()])
+    expect(await screen.findByText('Branch')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Answer' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chat about this' }))
+    fireEvent.change(screen.getByLabelText('Ask a follow-up or provide context.'), {
+      target: { value: '  explain first  ' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send clarification' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/member-1/permissions/q1/clarify-question',
+      { feedback: 'explain first' },
+    ))
+    await waitFor(() => expect(screen.queryByText('Branch')).toBeNull())
+  })
+
+  it('shows the error and re-syncs when an inline question answer fails', async () => {
+    mocks.api.get.mockResolvedValue({ pending: [question()] })
+    mocks.api.post.mockRejectedValue(new Error('nope'))
+    render(<TeamApprovalsCard rootId="lead-1" sessions={[lead, worker(1)]} />)
+    expect(await screen.findByText('Branch')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Answer' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'main' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send answers' }))
+
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Approval failed: nope')
+    expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/member-1/permissions/q1/answer-question',
+      { answers: ['main'] },
+    )
+    await waitFor(() => expect(mocks.api.get.mock.calls.length).toBeGreaterThan(1))
+  })
+
+  it('keeps the Open-member fallback for plugin approvals without questions', async () => {
+    const onSelectSession = vi.fn()
+    render(<TeamApprovalsCard rootId="lead-1" sessions={[lead, worker(0)]} onSelectSession={onSelectSession} />)
+    const approval: PermissionRequest = {
+      kind: 'question',
+      id: 'a1',
+      toolName: 'plugin:dev.example/computer-use',
+      questions: [],
+      approval: {
+        title: { en: 'Allow computer use?' },
+        remember: true,
+      },
+      origin: 'plugin',
+      toolUseID: 'call-1',
+      createdAt: 1,
+    }
+    act(() => {
+      mocks.hub.emit({ kind: 'global-permission-request', sessionId: 'member-1', request: approval })
+    })
+    expect(await screen.findByText('Allow computer use?')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Answer' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open worker' }))
+    expect(onSelectSession).toHaveBeenCalledWith('member-1')
+  })
+
+  it('approves a plan review inline without feedback', async () => {
+    mocks.api.post.mockResolvedValue({ ok: true })
+    const { container } = renderWithPending([planReview()])
+    const approve = await screen.findByRole('button', { name: 'Approve plan' })
+    expect(container.querySelector('.team-approval-plan-body')?.textContent).toContain('simplify approval')
+
+    fireEvent.click(approve)
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/member-1/plan-reviews/pr1',
+      { action: 'approve' },
+    ))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Approve plan' })).toBeNull())
+  })
+
+  it('revises a plan review with trimmed feedback and allows empty feedback', async () => {
+    mocks.api.post.mockResolvedValue({ ok: true })
+    renderWithPending([planReview()])
+    const requestChanges = await screen.findByRole('button', { name: 'Request changes' })
+
+    fireEvent.click(requestChanges)
+    const feedback = screen.getByRole('textbox', { name: 'Plan feedback' })
+    fireEvent.change(feedback, { target: { value: '  add tests  ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send feedback' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/member-1/plan-reviews/pr1',
+      { action: 'revise', feedback: 'add tests' },
+    ))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Send feedback' })).toBeNull())
+  })
+
+  it('sends an empty feedback draft when revising without instructions and can return to review', async () => {
+    mocks.api.post.mockResolvedValue({ ok: true })
+    renderWithPending([planReview()])
+    const requestChanges = await screen.findByRole('button', { name: 'Request changes' })
+
+    fireEvent.click(requestChanges)
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.queryByRole('textbox', { name: 'Plan feedback' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Approve plan' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Request changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send feedback' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/member-1/plan-reviews/pr1',
+      { action: 'revise', feedback: '' },
+    ))
+  })
+
+  it('dismisses a plan review without feedback', async () => {
+    mocks.api.post.mockResolvedValue({ ok: true })
+    renderWithPending([planReview()])
+    const dismiss = await screen.findByRole('button', { name: 'Dismiss' })
+
+    fireEvent.click(dismiss)
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/member-1/plan-reviews/pr1',
+      { action: 'dismiss' },
+    ))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull())
+  })
+
+  it('shows the error and re-syncs when a plan review decision fails', async () => {
+    mocks.api.get.mockResolvedValue({ pending: [planReview()] })
+    mocks.api.post.mockRejectedValue(new Error('stale'))
+    render(<TeamApprovalsCard rootId="lead-1" sessions={[lead, worker(1)]} />)
+    const approve = await screen.findByRole('button', { name: 'Approve plan' })
+
+    fireEvent.click(approve)
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Approval failed: stale')
+    expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/member-1/plan-reviews/pr1',
+      { action: 'approve' },
+    )
+    await waitFor(() => expect(mocks.api.get.mock.calls.length).toBeGreaterThan(1))
   })
 })

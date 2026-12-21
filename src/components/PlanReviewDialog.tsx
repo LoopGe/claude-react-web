@@ -23,6 +23,18 @@ import { useT } from '../i18n/useT'
 export type PlanReviewRequest = Extract<PermissionRequest, { kind: 'plan-review' }>
 export type PlanReviewAction = 'approve' | 'revise' | 'dismiss'
 
+/** Plan markdown body, shared by the review dialog and the Team approvals
+ *  card's inline plan-review row. */
+export function PlanPreview({ plan }: { plan: string }) {
+  return (
+    <div className="perm-plan-content">
+      <div className="plan-card-body">
+        <Markdown text={plan} />
+      </div>
+    </div>
+  )
+}
+
 interface Props {
   open?: boolean
   request: PlanReviewRequest
@@ -109,11 +121,7 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
 
       <div className="modal-section" ref={sectionRefMerged}>
         <div className="modal-section-content" ref={sectionContentRef} role="presentation">
-          <div className="perm-plan-content">
-            <div className="plan-card-body">
-              <Markdown text={request.plan} />
-            </div>
-          </div>
+          <PlanPreview plan={request.plan} />
         </div>
       </div>
 
