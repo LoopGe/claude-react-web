@@ -396,6 +396,7 @@ export const en = {
   'panel.agents.skills': 'Skills',
   'panel.agents.model': 'Model',
   'panel.agents.effort': 'Effort',
+  'panel.agents.effortPlaceholder': 'Inherit (e.g. high, minimal, off)',
   'panel.agents.default': 'Default',
   'panel.agents.permissionMode': 'Permission mode',
   'panel.agents.permissionInherit': 'Default (inherit)',

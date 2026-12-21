@@ -644,8 +644,11 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
 
     // Advanced selects share the same chrome.
     fireEvent.click(screen.getByLabelText('Effort'))
-    expect(fieldItems().some((el) => el.textContent?.includes('xhigh'))).toBe(true)
-    fireEvent.click(fieldItems().find((el) => el.textContent?.includes('xhigh'))!)
+    // The default model (sonnet catalog entry) offers Low/Medium/High/Max —
+    // no xhigh — and the menu labels use display names.
+    expect(fieldItems().some((el) => el.textContent?.includes('XHigh'))).toBe(false)
+    expect(fieldItems().some((el) => el.textContent?.includes('Max'))).toBe(true)
+    fireEvent.click(fieldItems().find((el) => el.textContent?.includes('Max'))!)
 
     fireEvent.click(screen.getByLabelText('Thinking'))
     expect(fieldItems().some((el) => el.textContent?.includes('adaptive'))).toBe(true)
@@ -654,8 +657,42 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
     const form = await clickCreate(onSubmit)
     expect(form.preset).toBe('reviewer')
     expect(form.agent).toBeUndefined()
-    expect(form.effort).toBe('xhigh')
+    expect(form.effort).toBe('max')
     expect(form.thinking).toEqual({ type: 'adaptive' })
+  })
+
+  it('derives effort options from the selected model and resets effort when the model changes', async () => {
+    const onSubmit = vi.fn()
+    render(
+      <NewSessionDialog
+        {...baseProps}
+        defaults={{ cwd: '/tmp', model: 'model-a' }}
+        serverModels={['model-a', 'model-b']}
+        modelCapabilities={{
+          'model-a': { reasoningEfforts: { low: 'low', max: 'max' } },
+          'model-b': { reasoningEfforts: { high: 'high' } },
+        }}
+        onSubmit={onSubmit}
+      />,
+    )
+    await waitFor(() => expect(screen.getByLabelText('Effort')).toBeTruthy())
+    fireEvent.click(screen.getByLabelText('Effort'))
+    expect(fieldItems().map((el) => el.textContent)).toContain('(default)')
+    expect(fieldItems().some((el) => el.textContent?.includes('Max'))).toBe(true)
+    expect(fieldItems().some((el) => el.textContent?.includes('High'))).toBe(false)
+    fireEvent.click(fieldItems().find((el) => el.textContent?.includes('Max'))!)
+
+    fireEvent.click(screen.getByLabelText('Model'))
+    fireEvent.click(fieldItems().find((el) => el.textContent?.includes('model-b'))!)
+    await waitFor(() => expect((screen.getByLabelText('Effort') as HTMLElement).textContent).toContain('(default)'))
+    fireEvent.click(screen.getByLabelText('Effort'))
+    expect(fieldItems().some((el) => el.textContent?.includes('High'))).toBe(true)
+    expect(fieldItems().some((el) => el.textContent?.includes('Max'))).toBe(false)
+    fireEvent.click(fieldItems().find((el) => el.textContent?.includes('(default)'))!)
+
+    const form = await clickCreate(onSubmit)
+    expect(form.model).toBe('model-b')
+    expect(form.effort).toBeUndefined()
   })
 
   it('resets preset prefills when the preset is deselected', async () => {

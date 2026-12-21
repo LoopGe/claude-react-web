@@ -1183,8 +1183,8 @@ body.resizing-col .app-body {
 /* Levels above the default 'high' (xhigh / max) get the accent tint so a
    raised effort reads as a deliberate, active setting. low/medium/high stay
    muted — they're the everyday range. */
-.chat-panel-effort-badge.effort-xhigh,
-.chat-panel-effort-badge.effort-max {
+.chat-panel-effort-badge[data-effort-id="xhigh"],
+.chat-panel-effort-badge[data-effort-id="max"] {
   color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
 }

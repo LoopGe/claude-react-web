@@ -64,7 +64,7 @@ export const zh = {
   'chatPanel.modelFailed': '无法切换模型',
   'chatPanel.permissionModeFailed': '无法切换权限模式',
   'chatPanel.fastModeFailed': '无法切换快速模式',
-  'chatPanel.effortFailed': '无法切换推理强度',
+  'chatPanel.effortFailed': '无法切换推理等级',
   'chatPanel.agentFailed': '无法切换智能体',
   'chatPanel.thinkingFailed': '无法切换思考配置',
 

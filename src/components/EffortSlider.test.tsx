@@ -25,7 +25,7 @@ describe('EffortSlider portalling', () => {
       <EffortSlider
         anchor={{ x: 20, y: 400 }}
         placement="above"
-        levels={['low', 'high']}
+        levels={[{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }]}
         current="low"
         onSelect={() => {}}
         onClose={() => {}}
@@ -44,12 +44,30 @@ describe('EffortSlider portalling', () => {
     const { container } = render(
       <EffortSlider
         anchor={{ x: 20, y: 20 }}
-        levels={['low', 'high']}
+        levels={[{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }]}
         current="low"
         onSelect={() => {}}
         onClose={() => {}}
       />,
     )
     expectPortaledToBody(container, '.effort-slider')
+  })
+
+  it('renders display names and emits undefined for the Default stop', () => {
+    const onSelect = vi.fn()
+    render(
+      <EffortSlider
+        anchor={{ x: 20, y: 20 }}
+        levels={[{ label: 'Default' }, { id: 'high', label: 'High' }]}
+        current="high"
+        onSelect={onSelect}
+        onClose={() => {}}
+      />,
+    )
+    expect(document.querySelector('.effort-slider-value')?.textContent).toBe('High')
+    expect(document.querySelector('.effort-slider-tick')?.textContent).toBe('Default')
+    const ticks = document.querySelectorAll<HTMLButtonElement>('.effort-slider-tick')
+    ticks[0]?.click()
+    expect(onSelect).toHaveBeenLastCalledWith(undefined)
   })
 })

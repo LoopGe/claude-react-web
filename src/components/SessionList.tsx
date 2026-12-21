@@ -92,6 +92,8 @@ interface Props {
   /** Server-configured model list (from /api/config). Shown first in the
    *  new-session dialog's Model picker so the user always has a baseline. */
   serverModels?: string[]
+  /** Active profile's model capability declarations (reasoning levels for the dialog). */
+  modelCapabilities?: Record<string, import('../../shared/model-capability').ModelCapabilityDeclaration>
   /** Ids currently being resumed — item is disabled while the POST is in flight. */
   resumingIds?: Set<string>
   /** Map of sessionId → true when the session has a newer lastTurnAt than
@@ -213,6 +215,7 @@ export const SessionList = memo(function SessionList({
   focusedId,
   defaults,
   serverModels,
+  modelCapabilities,
   resumingIds,
   unread,
   deletingIds,
@@ -973,6 +976,7 @@ export const SessionList = memo(function SessionList({
           open={showDialog}
           defaults={defaults}
           serverModels={serverModels}
+          modelCapabilities={modelCapabilities}
           initialCwd={prefilledCwd}
           initialGroupId={newSessionInitialGroupId ?? activeGroupId ?? undefined}
           groups={groups}

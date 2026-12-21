@@ -7845,19 +7845,19 @@ describe('SessionManager', () => {
     expect(sm.get(info.id).effortDefault).toBe('high')
   })
 
-  it('effortLevels omits xhigh for a catalog sonnet route', async () => {
+  it('effortOptions omits xhigh for a catalog sonnet route', async () => {
     const info = await sm.create({ model: 'm-a' })
     await sm.setModel(info.id, 'anthropic/claude-sonnet-4-20250514')
     expect(sm.get(info.id).effortOptions?.map(option => option.id)).toEqual(['low', 'medium', 'high', 'max'])
   })
 
-  it('effortLevels is [] for a catalog haiku route (no effort support → chip hidden)', async () => {
+  it('effortOptions is [] for a catalog haiku route (no effort support → chip hidden)', async () => {
     const info = await sm.create({ model: 'm-a' })
     await sm.setModel(info.id, 'claude-haiku-3-5-20241022')
     expect(sm.get(info.id).effortOptions?.map(option => option.id)).toEqual([])
   })
 
-  it('effortLevels is [] for an undeclared route (fail-soft, chip hidden)', async () => {
+  it('effortOptions is [] for an undeclared route (fail-soft, chip hidden)', async () => {
     const info = await sm.create({ model: 'm-a' })
     await sm.setModel(info.id, 'xiaomi/mimo-v2.5-pro')
     expect(sm.get(info.id).effortOptions?.map(option => option.id)).toEqual([])

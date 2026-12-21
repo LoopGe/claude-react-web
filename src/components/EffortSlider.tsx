@@ -1,7 +1,7 @@
 // Discrete effort-level slider, anchored to the session's effort chip (above
-// the chip in the composer, below it for any header-hosted caller). Replaces
-// the plain dropdown menu with a
-// horizontal slider whose stops are the supported effort levels (low → max).
+// the chip in the composer, below it for any header-hosted caller). The stops
+// are the model-declared effort choices (a leading Default choice when the
+// model has no default), with display labels from the resolved metadata.
 //
 // Mirrors ContextMenu's popover mechanics: fixed positioning at an anchor
 // point, viewport clamp, outside-click + capture-phase Escape dismissal.
@@ -21,19 +21,26 @@ import { useOutsideMouseDown } from '../hooks/useOutsideMouseDown'
 import { markPortaledSurface } from '../theme'
 import type { EffortLevel } from '../types'
 
+/** One slider stop: a model-offered level, or the leading Default stop
+ *  (no explicit selection) when the model declares no default level. */
+export interface EffortChoice {
+  id?: EffortLevel
+  label: string
+}
+
 interface Props {
   /** Client-coordinate anchor (typically the chip's bottom-left). */
   anchor: { x: number; y: number }
   /** Place the slider below the anchor (default) or above it using the measured
    *  slider height. Composer-anchored sliders use 'above'. */
   placement?: 'above' | 'below'
-  /** Levels to offer, in order (low → max). At least one. */
-  levels: EffortLevel[]
-  /** Currently selected level. If not in `levels`, the slider clamps to 0. */
-  current: EffortLevel
+  /** Stops to offer, in order (Default first when present, then low → max). */
+  levels: readonly EffortChoice[]
+  /** Currently selected level; undefined selects the Default stop. */
+  current: EffortLevel | undefined
   disabled?: boolean
-  /** Called with the chosen level when the user moves the slider. */
-  onSelect: (level: EffortLevel) => void
+  /** Called with the chosen level (undefined = Default) when the user moves the slider. */
+  onSelect: (level: EffortLevel | undefined) => void
   onClose: () => void
 }
 
@@ -46,7 +53,8 @@ export function EffortSlider({ anchor, placement = 'below', levels, current, dis
   const { popover } = usePopoverMotion()
 
   const maxIndex = Math.max(0, levels.length - 1)
-  const index = Math.max(0, levels.indexOf(current))
+  const foundIndex = levels.findIndex(level => level.id === current)
+  const index = Math.max(0, foundIndex)
 
   // Continuous (无级) drag: while the user is dragging, `dragVal` holds the
   // raw float position so the thumb glides smoothly between stops. We do NOT
@@ -63,7 +71,7 @@ export function EffortSlider({ anchor, placement = 'below', levels, current, dis
   // Nearest stop to the live position — drives the value label + active tick
   // so the UI previews where a release would land.
   const previewIndex = clamp(Math.round(value), 0, maxIndex)
-  const previewLevel = levels[previewIndex] ?? current
+  const previewChoice = levels[previewIndex]
 
   // Measure after layout and nudge inward to stay in the viewport.
   useLayoutEffect(() => {
@@ -98,8 +106,8 @@ export function EffortSlider({ anchor, placement = 'below', levels, current, dis
 
   const selectIndex = (idx: number) => {
     const clamped = clamp(idx, 0, maxIndex)
-    const level = levels[clamped]
-    if (level && level !== current) onSelect(level)
+    const choice = levels[clamped]
+    if (choice && choice.id !== current) onSelect(choice.id)
   }
 
   // Release handler: ease the float position from where the user let go to
@@ -171,7 +179,7 @@ export function EffortSlider({ anchor, placement = 'below', levels, current, dis
     >
       <div className="effort-slider-head">
         <span className="effort-slider-title">{t('panel.effort.title')}</span>
-        <span className="effort-slider-value">{previewLevel}</span>
+        <span className="effort-slider-value">{previewChoice?.label ?? ''}</span>
       </div>
       <input
         className="effort-slider-range"
@@ -184,7 +192,7 @@ export function EffortSlider({ anchor, placement = 'below', levels, current, dis
         value={value}
         disabled={disabled}
         aria-label={t('panel.effort.levelAria')}
-        aria-valuetext={previewLevel}
+        aria-valuetext={previewChoice?.label ?? ''}
         onChange={(e) => {
           // Grabbing the thumb mid-snap cancels the in-flight animation so
           // the user's drag takes over cleanly.
@@ -222,7 +230,7 @@ export function EffortSlider({ anchor, placement = 'below', levels, current, dis
       <div className="effort-slider-ticks" aria-hidden>
         {levels.map((l, i) => (
           <button
-            key={l}
+            key={`${l.id ?? 'default'}-${i}`}
             type="button"
             className={`effort-slider-tick${i === previewIndex ? ' active' : ''}`}
             disabled={disabled}
@@ -232,7 +240,7 @@ export function EffortSlider({ anchor, placement = 'below', levels, current, dis
               selectIndex(i)
             }}
           >
-            {l}
+            {l.label}
           </button>
         ))}
       </div>

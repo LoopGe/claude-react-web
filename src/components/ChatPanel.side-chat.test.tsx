@@ -109,6 +109,8 @@ function makeSession(id: string, overrides: Partial<SessionInfo> = {}): SessionI
     messageCount: 0,
     permissionMode: 'default',
     model: 'test-model',
+    effortOptions: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }],
+    effortDefault: 'high',
     createdAt: Date.now(),
     lastActivityAt: Date.now(),
     ...overrides,

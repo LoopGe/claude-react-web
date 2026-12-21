@@ -3,7 +3,7 @@
 // MCP configs, …), but creating or tuning an agent should not require knowing
 // tool names, model ids, permission modes, or skill names by heart.
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import type {
   AgentPresetComposition,
   AgentPresetDocument,
@@ -45,7 +45,7 @@ interface CheckOption {
   hint?: string
 }
 
-const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+import { CANONICAL_EFFORT_IDS, reasoningEffortName } from '../../../shared/model-capability'
 
 export interface AgentPresetConfigProps {
   doc: AgentPresetDocument
@@ -240,6 +240,7 @@ export function AgentPresetConfig({
 }: AgentPresetConfigProps) {
   const t = useT('settingsPanel')
   const tCommon = useT('common')
+  const effortListId = useId()
   const locale = useLocale()
   const localized = useCallback(
     (value: LocalizedText | undefined) => resolveLocalizedText(value, locale) ?? '',
@@ -419,23 +420,26 @@ export function AgentPresetConfig({
               </button>
             </div>
           ) : (
-            <Select
-              value={doc.effort ?? ''}
-              disabled={readOnly}
-              aria-label={t('panel.agents.effort')}
-              onChange={(event) =>
-                onChange({
-                  effort: (event.target.value || undefined) as AgentPresetDocument['effort'],
-                })
-              }
-            >
-              <option value="">{t('panel.agents.inheritDefault')}</option>
-              {EFFORT_LEVELS.map((level) => (
-                <option key={level} value={level}>
-                  {level}
-                </option>
-              ))}
-            </Select>
+            <>
+              <Input
+                type="text"
+                list={effortListId}
+                value={doc.effort ?? ''}
+                disabled={readOnly}
+                aria-label={t('panel.agents.effort')}
+                placeholder={t('panel.agents.effortPlaceholder')}
+                onChange={(event) =>
+                  onChange({
+                    effort: event.target.value || undefined,
+                  })
+                }
+              />
+              <datalist id={effortListId}>
+                {CANONICAL_EFFORT_IDS.map((level) => (
+                  <option key={level} value={level}>{reasoningEffortName(level)}</option>
+                ))}
+              </datalist>
+            </>
           )}
         </SettingsRow>
         <SettingsRow title={t('panel.agents.permissionMode')} hint={permissionHint} stack>

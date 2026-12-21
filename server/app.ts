@@ -296,8 +296,9 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
   // Expose server defaults to the UI (used to prefill the "new session" form).
   // The fallback model string is sent through to the SDK unchanged when the
   // user doesn't override it; CLI `--model` and UI field both win over this.
-  apiRouter.get('/config', (c) =>
-    c.json({
+  apiRouter.get('/config', (c) => {
+    const activeProfile = serverConfig.profiles.find((p) => p.id === serverConfig.activeProfileId) ?? serverConfig.profiles[0]
+    return c.json({
       configured: !!serverConfig.authToken,
       // The effective default (native — the only provider), read live. The
       // create dialog preselects it; provider-less creates resolve it
@@ -310,6 +311,7 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
         model: opts.defaults?.model ?? serverConfig.defaultModel,
       },
       models: serverConfig.modelList,
+      ...(activeProfile?.modelCapabilities ? { modelCapabilities: { ...activeProfile.modelCapabilities } } : {}),
       maxGroupPanels: serverConfig.maxGroupPanels,
       maxUploadBytes: serverConfig.maxUploadBytes,
       maxPastedImageBytes: MAX_PASTED_IMAGE_BYTES,
@@ -324,8 +326,8 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
       animationSpeed: serverConfig.animationSpeed,
       activeProfileId: serverConfig.activeProfileId,
       activeProfileName: serverConfig.profiles.find((p) => p.id === serverConfig.activeProfileId)?.name ?? 'Default',
-    }),
-  )
+    })
+  })
 
   // Access info for the "open on phone" (QR) dialog. Mounted on the
   // authed apiRouter so only an already-signed-in client can read the

@@ -104,7 +104,6 @@ export const SESSION_INFO_SOURCE: Record<keyof SessionInfo, SessionInfoSource> =
   pluginErrors: 'live',
   effortOptions: 'live',
   effortDefault: 'live',
-  effortLevels: 'live',
   thinkingSupported: 'live',
   steeringSupported: 'live',
   running: 'live',
@@ -141,7 +140,6 @@ export interface SessionLiveOverlay {
   pluginErrors?: SessionInfo['pluginErrors']
   effortOptions?: SessionInfo['effortOptions']
   effortDefault?: SessionInfo['effortDefault']
-  effortLevels?: SessionInfo['effortLevels']
   thinkingSupported?: SessionInfo['thinkingSupported']
   steeringSupported?: SessionInfo['steeringSupported']
   running: boolean

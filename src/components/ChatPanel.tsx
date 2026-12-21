@@ -46,7 +46,7 @@ import { useModelOptions } from '../hooks/useModelOptions'
 import { AnimatePresence } from 'motion/react'
 import { ModelPicker } from './ModelPicker'
 import { AgentPicker } from './AgentPicker'
-import { EffortSlider } from './EffortSlider'
+import { EffortSlider, type EffortChoice } from './EffortSlider'
 import { basenameOf } from '../utils/paths'
 import { ProjectPopover } from './ProjectPopover'
 import { IconCheck, IconFolder, IconLoader, IconGauge, IconBrain, IconLayers, IconEyeOff, IconMask, IconGitBranch, IconGitFork, IconRefresh } from './icons/ToolIcons'
@@ -61,7 +61,6 @@ import {
 import type { EffortLevel, PermissionMode, SessionInfo, SlashCommand, ThinkingDisplay, ThinkingSetting } from '../types'
 import type { Skin } from '../utils/theme'
 import type { ClearSessionOptions, SettingsTabName } from '../local-commands'
-import { EFFORT_LEVELS, DEFAULT_EFFORT_LEVEL } from '../types'
 import type { MessageJumpTarget } from '../../shared/message-jump'
 import type { GlobalPrefs } from '../types/config'
 import { resolveSessionPrefs } from '../types/config'
@@ -790,19 +789,24 @@ export const ChatPanel = memo(function ChatPanel({
     )
   }, [session, onSessionUpdate, toast.error, tRuntime])
 
-  const commitEffortLevel = (level: EffortLevel) => {
+  const commitEffortLevel = (level: EffortLevel | undefined) => {
     // Don't close the popover here — the slider stays open so the user can
     // drag across stops; dismissal is via outside-click / Escape (owned by
-    // EffortSlider). Guard against a no-op commit when the level is unchanged.
-    if (level === (session.effortLevel ?? DEFAULT_EFFORT_LEVEL)) return
+    // EffortSlider). Guard against a no-op commit when the effective level is
+    // unchanged (undefined = Default, which also covers a model default).
+    const effective = explicitEffort ?? session.effortDefault
+    if (level === effective) return
     // Optimistically update the session so the (controlled) slider thumb
     // follows the drag instantly. commitWithRollback reconciles to the
     // server's response and rolls back to `before` if the POST fails.
-    onSessionUpdate({ ...session, effortLevel: level })
+    const optimistic: SessionInfo = { ...session }
+    if (level === undefined) delete optimistic.effortLevel
+    else optimistic.effortLevel = level
+    onSessionUpdate(optimistic)
     commitWithRollback(
       session,
       `/sessions/${session.id}/effort-level`,
-      { level },
+      { level: level ?? null },
       { effortLevel: session.effortLevel },
       tRuntime('chatPanel.effortFailed'),
       onSessionUpdate,
@@ -829,7 +833,6 @@ export const ChatPanel = memo(function ChatPanel({
     )
   }
 
-  const effortLevel = session.effortLevel ?? DEFAULT_EFFORT_LEVEL
   /** Current thinking display mode, or undefined when unset / thinking off. */
   const displayOf = (t: ThinkingSetting | undefined): ThinkingDisplay | undefined =>
     t && t.type !== 'disabled' ? t.display : undefined
@@ -896,13 +899,27 @@ export const ChatPanel = memo(function ChatPanel({
             value: Math.round((session.thinking.budgetTokens ?? 0) / 1024),
           })
   const THINKING_BUDGETS = [4096, 8192, 16384, 32768] as const
-  // Effort chip gating from the model's reported capability (three-state):
-  //   undefined → capability unknown → offer all 5 (fallback, chip visible)
-  //   []        → model doesn't support effort → hide chip
-  //   [subset]  → offer only the supported levels
-  const effortCaps = session.effortLevels
-  const effortVisible = effortCaps === undefined || effortCaps.length > 0
-  const effortChoices = effortCaps && effortCaps.length > 0 ? effortCaps : EFFORT_LEVELS
+  // Effort chip reads the model's resolved reasoning metadata. No options →
+  // hide the control (no global ladder fallback); a leading Default stop is
+  // shown only when the model declares no default level.
+  const effortOptions = session.effortOptions ?? []
+  const effortVisible = effortOptions.length > 0
+  const explicitEffort = session.effortLevel !== undefined
+    && effortOptions.some(option => option.id === session.effortLevel)
+    ? session.effortLevel
+    : undefined
+  const modelDefaultEffort = session.effortDefault !== undefined
+    && effortOptions.some(option => option.id === session.effortDefault)
+    ? session.effortDefault
+    : undefined
+  const effectiveEffort = explicitEffort ?? modelDefaultEffort
+  const effortLabel = effectiveEffort === undefined
+    ? t('panel.effort.default')
+    : effortOptions.find(option => option.id === effectiveEffort)?.name ?? effectiveEffort
+  const effortChoices: EffortChoice[] = [
+    ...(modelDefaultEffort === undefined ? [{ label: t('panel.effort.default') }] : []),
+    ...effortOptions.map(option => ({ id: option.id, label: option.name })),
+  ]
 
   const permMode = session.permissionMode ?? 'default'
   /** Track the previous mode for the badge's icon slide transition. Runs in a
@@ -918,7 +935,7 @@ export const ChatPanel = memo(function ChatPanel({
   // Fast mode chip.
   //  - Visibility is gated on TWO signals: the per-route eligibility flag the
   //    server resolves from the route's DECLARED capabilities
-  //    (fastModeSupported, same source as effortLevels/thinkingSupported), AND
+  //    (fastModeSupported, same source as effortOptions/thinkingSupported), AND
   //    the SDK reporting a runtime state (old CLIs omitted the field). The
   //    runtime state alone is NOT a support signal — the CLI reports
   //    fast_mode_state ('off' included) on every init/result regardless of
@@ -1015,25 +1032,24 @@ export const ChatPanel = memo(function ChatPanel({
           </button>
         </HoverHint>
       )}
-      {/* Effort-level control. Shown when the current model supports
-          effort (or its capability is unknown → fallback to offering all
-          5). Hidden only when the SDK explicitly reports no effort support
-          (effortLevels === []). The menu lists the supported subset, or all
-          5 when capability is unknown. Chip shows the active level,
-          defaulting to 'high'. */}
+      {/* Effort-level control. Shown when the current model declares at least
+          one reasoning level; the slider lists exactly those levels (plus a
+          Default stop when the model has no default). Chip shows the active
+          level name, or the localized Default when none applies. */}
       {effortVisible && (
         <HoverHint
-          label={t('panel.effort.hint', { level: effortLevel })}
+          label={t('panel.effort.hint', { level: effortLabel })}
           side="top"
         >
           <button
             type="button"
-            key={`effort-${effortLevel}`}
-            className={`btn btn-icon chat-panel-effort-badge effort-${effortLevel}${effortMenu ? ' effort-expanded' : ''}`}
+            key={`effort-${effectiveEffort ?? 'default'}`}
+            className={`btn btn-icon chat-panel-effort-badge${effortMenu ? ' effort-expanded' : ''}`}
+            data-effort-id={effectiveEffort}
             disabled={chipsDisabled}
             aria-haspopup="menu"
             aria-expanded={!!effortMenu}
-            aria-label={t('panel.effort.aria', { level: effortLevel })}
+            aria-label={t('panel.effort.aria', { level: effortLabel })}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
@@ -1042,7 +1058,7 @@ export const ChatPanel = memo(function ChatPanel({
             }}
           >
             <IconLayers size={14} aria-hidden />
-            <span className="chat-panel-effort-label"><span>{effortLevel}</span></span>
+            <span className="chat-panel-effort-label"><span>{effortLabel}</span></span>
           </button>
         </HoverHint>
       )}
@@ -1090,7 +1106,8 @@ export const ChatPanel = memo(function ChatPanel({
     chipsDisabled,
     commitFastMode,
     currentDisplay,
-    effortLevel,
+    effectiveEffort,
+    effortLabel,
     effortMenu,
     effortVisible,
     fastCooldown,
@@ -1476,7 +1493,7 @@ export const ChatPanel = memo(function ChatPanel({
               anchor={effortMenu}
               placement="above"
               levels={effortChoices}
-              current={effortLevel}
+              current={effectiveEffort}
               disabled={chipsDisabled}
               onSelect={(l) => commitEffortLevel(l)}
               onClose={() => setEffortMenu(null)}

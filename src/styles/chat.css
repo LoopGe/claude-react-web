@@ -1600,8 +1600,8 @@ button.chat-empty-env-chip:hover {
 [data-skin="glow"] .composer-session-controls .chat-panel-fast-badge.fast-on {
   box-shadow: none;
 }
-.composer-session-controls .chat-panel-effort-badge.effort-xhigh,
-.composer-session-controls .chat-panel-effort-badge.effort-max,
+.composer-session-controls .chat-panel-effort-badge[data-effort-id="xhigh"],
+.composer-session-controls .chat-panel-effort-badge[data-effort-id="max"],
 .composer-session-controls .chat-panel-persona-badge.persona-on {
   background-color: color-mix(in srgb, var(--accent) 14%, var(--bg-elev-2));
 }

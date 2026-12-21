@@ -17,7 +17,7 @@ import { useRecentCwds, useRecentModels } from '../../hooks/useRecentItems'
 import type { McpServerConfigMeta, NewSessionForm, PermissionMode, SessionGroup } from '../../types'
 import type { ResolvedPreset } from '../../../shared/agent-preset'
 import { parseTaskBudgetInput } from '../../../shared/session-info'
-import { EFFORT_LEVELS } from '../../types'
+import { resolveModelCapabilities, type ModelCapabilityDeclaration } from '../../../shared/model-capability'
 import { useExitPresence } from '../../hooks/useExitPresence'
 import { useT } from '../../i18n/useT'
 import { usePresets } from '../../hooks/usePresets'
@@ -116,6 +116,8 @@ export interface NewSessionDialogProps {
   /** Server-configured model list (from /api/config). Shown first in the
    *  Model FieldPicker menu so the user always has a baseline. */
   serverModels?: string[]
+  /** Active profile's model capability declarations (reasoning levels per model). */
+  modelCapabilities?: Record<string, ModelCapabilityDeclaration>
   /** Pre-select this group in the "Add to group" picker. The sidebar's
    *  `activeGroupId` is threaded through so opening the dialog while a
    *  group is active keeps the user's mental model: "this is the group I
@@ -130,7 +132,7 @@ export interface NewSessionDialogProps {
   firstPartyTools?: Record<string, { enabled: boolean }>
 }
 
-export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, onCancel, groups, serverModels, initialGroupId, maxGroupSize, firstPartyTools }: NewSessionDialogProps) {
+export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, onCancel, groups, serverModels, modelCapabilities, initialGroupId, maxGroupSize, firstPartyTools }: NewSessionDialogProps) {
   // Per-instance prefix for label↔control id linkage. useId keeps the
   // dialog's ids document-unique even if it ever mounts more than once.
   const uid = useId()
@@ -319,6 +321,11 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     if (def.model && latest.model === snapshot.model) {
       prefills.scalar.set('model', { before: snapshot.model, after: def.model })
       setModel(def.model)
+      // A model change resets effort unless the preset also pins one below.
+      if (def.effort == null && latest.effort === snapshot.effort && snapshot.effort !== '') {
+        prefills.scalar.set('effort', { before: snapshot.effort, after: '' })
+        setEffort('')
+      }
     }
     if (def.permissionMode && latest.permissionMode === snapshot.permissionMode) {
       const mode = canonicalModeForPreset(presetForMode(def.permissionMode))
@@ -399,6 +406,20 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   // The adapter owns the MRU / cap / normalize logic; see useRecentItems.
   const { recents: recentModels, rememberNow: rememberModel, forget: forgetModel } = useRecentModels()
 
+  // The selected model's resolved reasoning metadata drives the effort menu
+  // (model settings → reasoningEfforts/defaultEffort). Changing the model
+  // resets the effort to Default; an unoffered prefill renders as Default.
+  const effectiveModel = model || serverModels?.[0] || defaults.model || ''
+  const modelReasoning = resolveModelCapabilities({ modelCapabilities }, effectiveModel).reasoning
+  const effortValue = effort !== '' && modelReasoning.efforts.some((option) => option.id === effort) ? effort : ''
+  const effortLabel = effortValue === ''
+    ? ''
+    : modelReasoning.efforts.find((option) => option.id === effortValue)?.name ?? effortValue
+  const selectModel = useCallback((next: string): void => {
+    if (next !== model) setEffort('')
+    setModel(next)
+  }, [model])
+
   // Model menu rows: "Default" (clears the pin so the server default wins),
   // then server models, then recents (forgettable), then the current value
   // when it isn't in either list (agent prefill / drag-in).
@@ -412,7 +433,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       label: t('newSession.defaultModel'),
       sub: t('newSession.serverDefault'),
       selected: model === '',
-      onSelect: () => setModel(''),
+      onSelect: () => selectModel(''),
     })
     const seen = new Set<string>()
     const modelRows: FieldPickerOption[] = []
@@ -424,7 +445,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
         label: m,
         heading: t('newSession.modelsHeading'),
         selected: model === m,
-        onSelect: () => setModel(m),
+        onSelect: () => selectModel(m),
         ...extra,
       })
     }
@@ -441,7 +462,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     }
     if (modelRows.length > 0) rows.push(...modelRows)
     return rows
-  }, [serverModels, recentModels, model, forgetModel, t])
+  }, [serverModels, recentModels, model, forgetModel, t, selectModel])
 
   // Free-text model ids (proxy models the server list doesn't advertise) get
   // their own LAST row while typing — same contract as ModelPicker, so Enter
@@ -457,10 +478,10 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       label: t('newSession.useModel', { model: raw }),
       sub: t('newSession.custom'),
       onSelect: () => {
-        setModel(raw)
+        selectModel(raw)
       },
     }
-  }, [serverModels, recentModels, model, t])
+  }, [serverModels, recentModels, model, t, selectModel])
 
   // Derived, not raw state: a group deleted while the dialog is open must not
   // show as selected on the trigger yet still submit. Submit reads this too.
@@ -575,14 +596,14 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     {
       key: '',
       label: t('newSession.defaultOption'),
-      selected: effort === '',
+      selected: effortValue === '',
       onSelect: () => setEffort(''),
     },
-    ...EFFORT_LEVELS.map((e) => ({
-      key: e,
-      label: e,
-      selected: effort === e,
-      onSelect: () => setEffort(e),
+    ...modelReasoning.efforts.map((option) => ({
+      key: option.id,
+      label: option.name,
+      selected: effortValue === option.id,
+      onSelect: () => setEffort(option.id),
     })),
   ]
 
@@ -702,7 +723,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
       groupId: newGroupName.trim() ? undefined : activeGroup?.id,
       newGroupName: newGroupName.trim() || undefined,
       // Advanced options — only include when non-empty
-      effort: (effort || undefined) as NewSessionForm['effort'],
+      effort: (effortValue || undefined) as NewSessionForm['effort'],
       thinking,
       additionalDirectories: csv(additionalDirs),
       fallbackModel: fallbackModel.trim() || undefined,
@@ -1014,7 +1035,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
                     <label htmlFor={uid + '-effort'}>{t('newSession.effort')}</label>
                     <FieldPicker
                       id={uid + '-effort'}
-                      label={effort}
+                      label={effortLabel}
                       placeholder={t('newSession.defaultOption')}
                       menuLabel={t('newSession.effortMenu')}
                       searchable={false}

@@ -292,4 +292,40 @@ describe('GET /config — effective defaultProvider', () => {
       rmSync(stateDir, { recursive: true, force: true })
     }
   })
+
+  it('exposes the active profile model capabilities and omits the key when none are declared', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'crw-cfg-model-caps-'))
+    const prevProfiles = config.profiles
+    const prevActive = config.activeProfileId
+    const profile = (id: string, modelCapabilities?: Record<string, unknown>) => ({
+      id,
+      name: id.toUpperCase(),
+      authToken: 'sk-test',
+      baseUrl: 'https://gw.example',
+      modelList: [`${id}/model`],
+      recapModel: '',
+      ...(modelCapabilities ? { modelCapabilities } : {}),
+    })
+    try {
+      __setConfigForTest({
+        profiles: [
+          profile('a', { 'a/model': { reasoningEfforts: { minimal: 'minimal', max: 'ultra' }, defaultEffort: 'max' } }),
+          profile('b'),
+        ] as never,
+        activeProfileId: 'a',
+      })
+      const { app } = buildApp({ sessionStore: new SessionStore({ stateDir }) })
+      const first = (await (await app.request('/api/config')).json()) as { modelCapabilities?: unknown }
+      expect(first.modelCapabilities).toEqual({
+        'a/model': { reasoningEfforts: { minimal: 'minimal', max: 'ultra' }, defaultEffort: 'max' },
+      })
+
+      __setConfigForTest({ activeProfileId: 'b' })
+      const second = (await (await app.request('/api/config')).json()) as Record<string, unknown>
+      expect(second).not.toHaveProperty('modelCapabilities')
+    } finally {
+      __setConfigForTest({ profiles: prevProfiles, activeProfileId: prevActive })
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
 })

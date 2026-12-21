@@ -3,6 +3,7 @@
 // renders defensively.
 
 import type { SessionInfoBase, ThinkingSetting } from '../shared/session-info'
+import type { ReasoningEffortId } from '../shared/model-capability'
 import type { SupportedImageMediaType } from '../shared/image-media'
 import type { ImageAttachmentRef } from '../shared/image-attachment'
 import type { SessionHooksConfig } from '../shared/hooks'
@@ -31,12 +32,6 @@ export const PERMISSION_MODE_CYCLE: PermissionMode[] = [
 export type { ReasoningEffortId as EffortLevel } from '../shared/model-capability'
 export type { EffortOption } from '../shared/model-capability'
 export type { ThinkingDisplay, ThinkingSetting } from '../shared/session-info'
-import type { ReasoningEffortId } from '../shared/model-capability'
-
-/** @deprecated Global ladder fallback; callers move to per-model options. */
-export const EFFORT_LEVELS: ReasoningEffortId[] = ['low', 'medium', 'high', 'xhigh', 'max']
-/** @deprecated Model-declared defaults replace this constant. */
-export const DEFAULT_EFFORT_LEVEL: ReasoningEffortId = 'high'
 
 /** Field shape is defined once in shared/session-info.ts and instantiated
  *  here with the client's PermissionMode union. Server uses the SDK's

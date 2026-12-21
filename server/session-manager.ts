@@ -13023,8 +13023,6 @@ export class SessionManager {
       pluginErrors: s.runtime.capabilities.pluginErrors,
       effortOptions: s.runtime.capabilities.effortOptions,
       effortDefault: s.runtime.capabilities.effortDefault,
-      // Transitional view for callers still reading the old id list.
-      effortLevels: s.runtime.capabilities.effortOptions?.map(option => option.id),
       thinkingSupported: s.runtime.capabilities.thinkingSupported,
       steeringSupported:
         (s.services.handle as ProviderSessionHandle).steeringActive ??

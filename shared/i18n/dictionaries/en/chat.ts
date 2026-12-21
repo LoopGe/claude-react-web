@@ -234,6 +234,7 @@ export const en = {
     'Effort: {level} · controls reasoning depth & token spend · click to change',
   'panel.effort.aria': 'Effort: {level} · click to change',
   'panel.effort.title': 'Effort',
+  'panel.effort.default': 'Default',
   'panel.effort.selectAria': 'Select effort level',
   'panel.effort.levelAria': 'Effort level',
   'panel.persona.hint':

@@ -282,8 +282,6 @@ export interface SessionInfoBase<PM = string> {
   effortOptions?: EffortOption[]
   /** Model default level applied when no explicit level is stored. */
   effortDefault?: ReasoningEffortId
-  /** @deprecated Derived id list for callers not yet reading `effortOptions`. */
-  effortLevels?: ReasoningEffortId[]
   /** User intent: extended-thinking configuration for this session.
    *  Undefined means no explicit choice (SDK/model default). Persisted. */
   thinking?: ThinkingSetting

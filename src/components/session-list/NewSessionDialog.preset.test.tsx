@@ -26,6 +26,7 @@ const baseProps = {
   onCancel: vi.fn(),
   groups: [],
   serverModels: [],
+  modelCapabilities: { haiku: { reasoningEfforts: { low: 'low', high: 'high', max: 'max' } } },
   maxGroupSize: 10,
   // The preset's `composition.toolServers` is absolute; the dialog submits
   // only keys that diverge from these global defaults.

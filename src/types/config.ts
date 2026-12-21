@@ -208,6 +208,8 @@ export interface ConfigResponse extends Partial<GlobalPrefs> {
   defaultProvider?: string
   defaults: Defaults
   models?: string[]
+  /** Active profile's canonical model capability declarations (for model metadata). */
+  modelCapabilities?: Record<string, ModelCapabilityDeclaration>
   maxGroupPanels?: number
   maxUploadBytes?: number
   /** Internal cap on the total size of pasted images in one message (bytes).

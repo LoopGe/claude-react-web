@@ -3,6 +3,7 @@
 // overlay (inside ChatPanel) rather than a right drawer — see below.
 
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { ModelCapabilityDeclaration } from '../shared/model-capability'
 import { flushSync } from 'react-dom'
 import { SessionList } from './components/SessionList'
 import { SessionNavStrip, SessionNavTabGhost, SessionNavChipGhost } from './components/SessionNavStrip'
@@ -197,7 +198,7 @@ import { createDisplayPrefSaver } from './utils/display-pref-save'
  * frame because they read `frame.session` directly, not the state array — so
  * notifications and unread flags are unaffected.
  *
- * Arrays (betas, effortLevels, recap.toolsUsed) are compared by reference.
+ * Arrays (betas, effortOptions, recap.toolsUsed) are compared by reference.
  * The server constructs a fresh array only when the underlying value changes,
  * so a shared reference means the value is unchanged; when it does change the
  * new reference correctly triggers an update. */
@@ -387,6 +388,7 @@ export function App() {
   )
   const [defaults, setDefaults] = useState<Defaults>({})
   const [serverModels, setServerModels] = useState<string[]>([])
+  const [modelCapabilities, setModelCapabilities] = useState<Record<string, ModelCapabilityDeclaration>>({})
   /** Global UI-pref defaults (server-backed, config.json). Sessions without
    *  an explicit per-session override inherit these. Refreshed live whenever
    *  the global settings modal saves (handleGlobalSettingsSaved →
@@ -692,6 +694,7 @@ export function App() {
     // `?? []`: an omitted models field must clear, not leave the previous
     // profile's list next to a wiped sibling.
     setServerModels(r.models ?? [])
+    setModelCapabilities(r.modelCapabilities ?? {})
     if (r.maxUploadBytes != null) setMaxUploadBytes(r.maxUploadBytes)
     if (r.maxPastedImageBytes != null) setMaxPastedImageBytes(r.maxPastedImageBytes)
     const nextPrefs = globalPrefsFromConfig(r)
@@ -5486,6 +5489,7 @@ export function App() {
           focusedId={focusedId}
           defaults={defaults}
           serverModels={serverModels}
+          modelCapabilities={modelCapabilities}
           resumingIds={resuming}
           unread={unread}
           deletingIds={deletingSessionIds}

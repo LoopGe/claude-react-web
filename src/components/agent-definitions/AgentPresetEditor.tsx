@@ -16,6 +16,7 @@ import {
   type ResolvedPreset,
 } from '../../../shared/agent-preset'
 import type { AgentMcpServerSpec } from '../../../shared/agent-definitions'
+import { reasoningEffortName } from '../../../shared/model-capability'
 import { api } from '../../hooks/useApi'
 import { useModelOptions } from '../../hooks/useModelOptions'
 import { useT, type TFunction } from '../../i18n/useT'
@@ -555,8 +556,10 @@ function ResolvedPreview({ preset }: { preset: ResolvedPreset }) {
         <PreviewRow label={t('panel.agents.effort')}>
           {definition.effort === undefined ? (
             <span className="hint">{t('panel.agents.default')}</span>
-          ) : (
+          ) : typeof definition.effort === 'number' ? (
             String(definition.effort)
+          ) : (
+            reasoningEffortName(definition.effort)
           )}
         </PreviewRow>
         <PreviewRow label={t('panel.agents.permissionMode')}>
