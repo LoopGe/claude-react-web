@@ -131,7 +131,7 @@ describe('RichPromptInput quote chip — rendering and draft restore', () => {
     expect(joinTokens(serializeTokens(el))).toBe('[Quote #7]')
   })
 
-  it('displays the label when the host wires no quoteContentOf at all (side chat)', () => {
+  it('displays the label when the host wires no quoteContentOf at all', () => {
     const { container } = render(
       <RichPromptInput value={LABEL1} onChange={vi.fn()} ariaLabel="Q" />,
     )
@@ -247,7 +247,7 @@ describe('RichPromptInput insertQuoteAtCaret (select-to-quote insert)', () => {
     expect(el.querySelector(QUOTE_CHIP_SELECTOR)).toBeNull()
   })
 
-  it('is a no-op when the host wires no addQuote (side chat)', () => {
+  it('is a no-op when the host wires no addQuote', () => {
     const { el, handle, onChange } = mountQuote('draft', { withAddQuote: false })
     handle.insertQuoteAtCaret('q')
     expect(onChange).not.toHaveBeenCalled()

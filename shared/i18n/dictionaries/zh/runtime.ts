@@ -9,7 +9,6 @@ export const zh = {
   'app.presetFallback': '预设 “{name}” 已不可用，已按原会话配置创建',
   'app.loadMcpFailed': '无法加载 MCP 服务器：{message}',
   'app.forkSessionFailed': '无法分叉会话：{message}',
-  'app.createSideChatFailed': '无法创建副聊天：{message}',
   'app.deleteSessionFailed': '无法删除会话：{message}',
   'app.restartSessionFailed': '无法重启会话：{message}',
   'app.resumeSessionFailed': '无法恢复会话：{message}',

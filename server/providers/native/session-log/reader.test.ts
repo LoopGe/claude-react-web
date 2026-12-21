@@ -62,12 +62,6 @@ describe('native history reader', () => {
     const older = await readNativeHistoryPage(dir, 's1', transcriptPort, { before: page.startIndex, limit: 2 })
     expect((older.messages as Array<{ uuid: string }>).map((m) => m.uuid)).toEqual(['u1'])
   })
-  it('hides the inherited prefix after afterUuid', async () => {
-    await seedLog()
-    const page = await readNativeHistoryPage(dir, 's1', transcriptPort, { limit: 10, afterUuid: 'a1' })
-    expect((page.messages as Array<{ uuid: string }>).map((m) => m.uuid)).toEqual(['u2'])
-    expect(page.totalCount).toBe(1)
-  })
   it('returns entries with normalized timestamps and tool_result parents', async () => {
     await seedLog()
     const entries = await readNativeHistoryEntries(dir, 's1', transcriptPort)

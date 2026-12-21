@@ -176,7 +176,7 @@ export function attachOverlayScrollbar(
       // CSS right:0 — that only coincides with el when el is flush with the
       // parent's right padding edge. A scroller inset by the parent's padding
       // (the composer editor inside .composer-main) or sharing its parent with
-      // a right-side sibling (the side-chat input row's Send/Attach column)
+      // a right-side sibling
       // would float the thumb off the scroller, over the gutter or the buttons.
       // The padding-box right is er.left + clientLeft + clientWidth (left border
       // + padding-box width), the horizontal twin of the bottom-edge pin below.

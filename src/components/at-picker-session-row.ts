@@ -5,12 +5,10 @@ import type { AtPickerRow } from './at-picker-rows'
 
 type SessionRow = Extract<AtPickerRow, { kind: 'session' }>
 
-/** Drop the rows a mention must never offer. Side chats (`parentId` set) are an
- *  ephemeral fork of a parent that is already in the list, so their transcript
- *  is a strict subset of an existing candidate — pure noise. The session the
- *  composer belongs to is excluded too: a self-reference buys nothing. */
+/** Drop the rows a mention must never offer. The session the composer belongs
+ *  to is excluded: a self-reference buys nothing. */
 export function isOfferableSession(s: SessionInfo, currentId?: string): boolean {
-  return s.parentId === undefined && (currentId === undefined || s.id !== currentId)
+  return currentId === undefined || s.id !== currentId
 }
 
 /** One `@`-menu session candidate, or null when the session must not be

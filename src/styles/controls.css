@@ -72,8 +72,8 @@
   color: var(--accent-text);
   border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
 }
-/* The composer's and the side chat's send/interrupt controls are the
-   .btn-icon sites that also carry .btn-primary / .btn-danger-solid; plain
+/* The composer's send/interrupt controls are the .btn-icon sites that also
+   carry .btn-primary / .btn-danger-solid; plain
    .btn-danger on a .btn-icon is the secondary destructive ghost (the
    snippets delete row). .btn-icon is declared below those variants in this
    file, so its `background`/`border`/`color` shorthand wins at equal
@@ -100,7 +100,7 @@
 .btn-icon.btn-danger:hover:not(:disabled) {
   background-color: color-mix(in srgb, var(--danger) 12%, transparent);
 }
-/* The send/interrupt morph control (composer + side chat) in its INTERRUPT
+/* The composer's send/interrupt morph control in its INTERRUPT
    state: a solid danger fill mirroring the SEND state's solid accent fill, so
    the control keeps its weight across the morph instead of dropping to a
    ghost. The hover follows the base .btn-danger-solid pairing (deepen to

@@ -7,7 +7,7 @@
 // params and live contents are never persisted, only what the strip needs to
 // restore.
 
-import { parseResourceAddress } from '../../shared/resource-address'
+import { parsePageResource, parseResourceAddress } from '../../shared/resource-address'
 
 /** Everything a tab needs to exist. The display title is derived from the
  *  address (see `resourceTitle`) so it cannot drift. */
@@ -105,6 +105,7 @@ function coerceClosed(value: unknown): ClosedTab[] {
     const raw = entry as Record<string, unknown>
     if (typeof raw.kind !== 'string' || typeof raw.address !== 'string') continue
     if (!parseResourceAddress(raw.address)) continue
+    if (raw.address.startsWith('crw-resource://page/') && !parsePageResource(raw.address)) continue
     out.push({ kind: raw.kind, address: raw.address })
     if (out.length >= CLOSED_TAB_LIMIT) break
   }
@@ -126,6 +127,7 @@ function coerceState(value: unknown): ResourcePaneState | null {
       continue
     }
     if (!parseResourceAddress(tab.address)) continue
+    if (tab.address.startsWith('crw-resource://page/') && !parsePageResource(tab.address)) continue
     tabs.push({
       id: tab.id,
       kind: tab.kind,
@@ -212,6 +214,9 @@ export class ResourcePaneStore {
   open(sessionId: string, address: string, options: OpenOptions = {}): OpenResult {
     const parsed = parseResourceAddress(address)
     if (!parsed) return { status: 'none', reason: 'invalid-address' }
+    if (parsed.protocol === 'page' && !parsePageResource(address)) {
+      return { status: 'none', reason: 'unknown-kind' }
+    }
     // The kind IS the address protocol. A caller-supplied override could name a
     // viewer whose provider resolves a different protocol, leaving a tab that
     // can never load.

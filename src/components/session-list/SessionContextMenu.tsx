@@ -124,7 +124,6 @@ export function SessionContextMenu({
       label: t('menu.rename'),
       icon: <IconPencil size={14} />,
       onClick: () => onRename(session),
-      disabled: !!session.parentId,
     },
     ...(onTogglePin
       ? [{

@@ -60,8 +60,8 @@ export function selectAll(el: HTMLElement): void {
 }
 
 /**
- * Build the `onPasteText` callback shared by the main Composer and the
- * SideChatDrawer, so the two can't diverge on what a paste becomes — they once
+ * Build the `onPasteText` callback for the main Composer,
+ * so the paste policy stays in one place — it once
  * did (the drawer appended to the end instead of honouring the caret).
  *
  * It applies the paste-collapse policy and answers with the text to insert:

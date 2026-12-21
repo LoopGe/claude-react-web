@@ -228,7 +228,7 @@
      (git-panel + utilities), slider thumbs (layout)
    • orange — status dots: queued/processing dots, working/subagent dots,
      session nav dot, chat unread + session status dots (working/unread),
-     chat working dot, titlebar working tab dot, side-chat working dot
+     chat working dot, titlebar working tab dot
    • untouched — text/thin lines: links, focus rings, ::selection, … */
 [data-skin="brutalist"] .ctx-bar-fill {
   background: var(--bt-yellow);
@@ -286,8 +286,7 @@
 [data-skin="brutalist"] .session-status-dot.status-working,
 [data-skin="brutalist"] .session-status-dot.status-unread,
 [data-skin="brutalist"] .chat-panel-status.working,
-[data-skin="brutalist"] .chat-panel-working-dot,
-[data-skin="brutalist"] .side-chat-expand-tab-dot {
+[data-skin="brutalist"] .chat-panel-working-dot {
   background: var(--bt-orange);
 }
 /* The waiting state mutes those dots — re-assert it above the remap. */

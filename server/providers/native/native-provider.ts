@@ -552,17 +552,17 @@ export class NativeProvider implements AgentProvider {
 
   readHistoryPage(
     id: string,
-    opts: { before?: number; beforeUuid?: string; limit: number; afterUuid?: string },
+    opts: { before?: number; beforeUuid?: string; limit: number },
   ): Promise<HistoryPage> {
     return readNativeHistoryPage(this.stateDir, id, this.ports.transcript, opts)
   }
 
-  readHistoryEntries(id: string, opts: { afterUuid?: string }): Promise<HistoryEntry[]> {
-    return readNativeHistoryEntries(this.stateDir, id, this.ports.transcript, opts)
+  readHistoryEntries(id: string): Promise<HistoryEntry[]> {
+    return readNativeHistoryEntries(this.stateDir, id, this.ports.transcript)
   }
 
-  readHistoryForReconcile(id: string, opts: { afterUuid?: string }): Promise<HistoryReadResult> {
-    return readNativeHistorySnapshot(this.stateDir, id, this.ports.transcript, opts)
+  readHistoryForReconcile(id: string): Promise<HistoryReadResult> {
+    return readNativeHistorySnapshot(this.stateDir, id, this.ports.transcript)
   }
 
   hasTranscript(meta: SessionMeta): Promise<boolean> {

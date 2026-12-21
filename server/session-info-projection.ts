@@ -82,7 +82,6 @@ export const SESSION_INFO_SOURCE: Record<keyof SessionInfo, SessionInfoSource> =
   worktree: 'base',
   activeWorktree: 'base',
   additionalDirectories: 'base',
-  parentId: 'base',
   team: 'base',
   mcpServerNames: 'base',
   enabledPlugins: 'base',
@@ -239,7 +238,6 @@ function baseSessionInfo(
     // Known root for ranged file mentions (alongside cwd). Present on both
     // live and persisted shapes, so the dormant projection reports it too.
     additionalDirectories: meta.additionalDirectories,
-    parentId: meta.parentId,
     team: teamInfoOf(meta, ctx.teamModeEnabled),
     mcpServerNames: meta.mcpServerNames,
     enabledPlugins: meta.enabledPlugins,

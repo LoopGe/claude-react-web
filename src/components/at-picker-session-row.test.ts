@@ -27,16 +27,10 @@ describe('sessionAtRow — what the @ menu offers', () => {
     expect(atRow(s, 'self')).toBeNull()
   })
 
-  it('drops a side chat (its transcript is a subset of the parent row)', () => {
-    const s = makeSession({ parentId: 'parent-id' })
-    expect(atRow(s, 'self')).toBeNull()
-  })
-
-  it('offers everything but side chats when the composer has no id yet', () => {
+  it('offers every session when the composer has no id yet', () => {
     // `sessionId` is optional on the composer; an unknown self must not hide
     // every candidate.
     expect(atRow(makeSession({ id: 's1' }), undefined)).not.toBeNull()
-    expect(atRow(makeSession({ id: 's1', parentId: 'p' }), undefined)).toBeNull()
   })
 
   it('keeps an ordinary session and labels it with the title', () => {

@@ -198,10 +198,10 @@ describe('shouldMountWorkingBubble', () => {
     }
   })
 
-  it("mounts for the drawer's zeroed task leg exactly as its old hand-rolled gate did", () => {
-    // SideChatDrawer keeps its own inputs (no optimistic bridge, no activePhase
-    // leg, task leg zeroed) but must go through THIS predicate. Pinned against
-    // the expression it replaced so that equivalence can't silently rot:
+  it('mounts when the task leg is zeroed, matching a zero-task host gate', () => {
+    // A host with no task source (taskCount 0) still mounts through THIS
+    // predicate. Pinned against the expression it replaced so that equivalence
+    // can't silently rot:
     //   old gate = working || (!working && !terminated && hasBackgroundSubagent)
     for (const working of [false, true]) {
       for (const terminated of [false, true]) {

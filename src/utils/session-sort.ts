@@ -40,14 +40,14 @@ export function isTeamMemberSession(s: { team?: SessionInfo['team'] }): boolean 
 }
 
 /** Raw sidebar order before band sorting: sidebarOrder wins for ids it
- *  contains, remaining visible (non-side-chat, non-team-member) sessions
+ *  contains, remaining visible (non-team-member) sessions
  *  append in server order. Reorder handlers splice THIS order so
  *  dormant/pinned items keep their underlying slots when they wake or unpin. */
-export function mergeSidebarOrder<T extends Pick<SessionInfo, 'id' | 'parentId' | 'team'>>(
+export function mergeSidebarOrder<T extends Pick<SessionInfo, 'id' | 'team'>>(
   sessions: readonly T[],
   sidebarOrder: readonly string[],
 ): T[] {
-  const visible = sessions.filter((s) => !s.parentId && !isTeamMemberSession(s))
+  const visible = sessions.filter((s) => !isTeamMemberSession(s))
   const byId = new Map(visible.map((s) => [s.id, s]))
   const ordered: T[] = []
   const seen = new Set<string>()

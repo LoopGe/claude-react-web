@@ -423,10 +423,6 @@ export interface SessionInfoBase<PM = string> {
    *  not yet regenerated). Updated by the recapManager and pushed
    *  via WS frames. */
   recap?: SessionRecap
-  /** When present, this session is a Side Chat — a lightweight,
-   *  ephemeral fork of the parent session. The value is the parent's
-   *  session ID. Undefined for normal sessions. */
-  parentId?: string
   /** Agent Team binding: the lead session carries `role: 'lead'` with its own
    *  id as `rootId`; a teammate is a separate session with its own id and
    *  `role: 'member'` pointing at the lead. `enabled` mirrors the lead's Team

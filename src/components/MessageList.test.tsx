@@ -582,7 +582,7 @@ describe('MessageList', () => {
 
   it('renders a custom emptyStateContent when provided', () => {
     const { container } = render(
-      <MessageList items={[]}  emptyStateContent={<div data-testid="custom-empty">side chat hint</div>} />,
+      <MessageList items={[]}  emptyStateContent={<div data-testid="custom-empty">custom hint</div>} />,
     )
     expect(container.querySelector('[data-testid="custom-empty"]')).toBeTruthy()
     // Default empty state must NOT also render.
@@ -603,7 +603,7 @@ describe('MessageList', () => {
     const { container } = render(
       <MessageList
         items={[]}
-        emptyStateContent={<div data-testid="custom-empty">side chat hint</div>}
+        emptyStateContent={<div data-testid="custom-empty">custom hint</div>}
         emptyStateExtra={<div data-testid="env-extra">mcp chips</div>}
       />,
     )

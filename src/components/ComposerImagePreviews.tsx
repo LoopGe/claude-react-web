@@ -5,8 +5,7 @@ import { IconX } from './icons/ToolIcons'
 import type { PastedImage } from '../types'
 
 /**
- * The pasted/attached-image thumbnail strip shared by the main Composer and
- * the SideChatDrawer's composer (they previously rendered identical markup).
+ * The pasted/attached-image thumbnail strip used by the main Composer.
  * Call sites gate on non-empty; an empty list renders an empty strip.
  *
  * Clicking or keyboard-activating a thumbnail opens the app-wide Lightbox

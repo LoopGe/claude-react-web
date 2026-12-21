@@ -1561,7 +1561,7 @@ describe('SessionManager', () => {
     const realConfigDir = process.env.CLAUDE_CONFIG_DIR
     process.env.CLAUDE_CONFIG_DIR = dir
     const readPage = vi.spyOn(
-      sm as unknown as { readProviderHistoryPage: (provider: unknown, id: string, opts: { limit: number; afterUuid?: string }) => Promise<unknown> },
+      sm as unknown as { readProviderHistoryPage: (provider: unknown, id: string, opts: { limit: number }) => Promise<unknown> },
       'readProviderHistoryPage',
     )
     try {
@@ -2323,7 +2323,7 @@ describe('SessionManager', () => {
 
       // The on-disk transcript records the SHORT model id in assistant frames.
       readPage = vi.spyOn(
-        sm as unknown as { readProviderHistoryPage: (provider: unknown, id: string, opts: { limit: number; afterUuid?: string }) => Promise<unknown> },
+        sm as unknown as { readProviderHistoryPage: (provider: unknown, id: string, opts: { limit: number }) => Promise<unknown> },
         'readProviderHistoryPage',
       ).mockResolvedValue({
         messages: [{ type: 'assistant', message: { model: SHORT, content: 'hi' } }],
@@ -2571,26 +2571,6 @@ describe('SessionManager', () => {
     // Y is fresh: lastTurnAt MUST be undefined, and no recap synthesized.
     expect(sm.get(next.id).lastTurnAt).toBeUndefined()
     expect(sm.get(next.id).recap).toBeUndefined()
-  })
-
-  it('clear() on a Side Chat still produces a Side Chat Y (parentId inherited); X is removed', async () => {
-    // Side Chats can't be /clear'd from the UI (their composer bypasses
-    // local-command processing), so this path is defensive — but clear()
-    // still handles parentId sessions: Y inherits parentId + the Side Chat
-    // boundary prompt, and X is removed from the store just like a regular
-    // session (transcript kept for resume).
-    const parent = await sm.create({ cwd: TEST_CWD })
-    const side = await sm.createSideChat(parent.id)
-    expect(side.parentId).toBe(parent.id)
-
-    const next = await sm.clear(side.id)
-
-    // Y is a fresh session under a new id, still a Side Chat (parentId carried).
-    expect(next.id).not.toBe(side.id)
-    expect(next.parentId).toBe(parent.id)
-    // X is removed from the store (unified with regular sessions).
-    expect(store.get(side.id)).toBeUndefined()
-    expect(sm.list().find((s) => s.id === side.id)).toBeUndefined()
   })
 
   it('clear(id, { seedText }) seeds Y with a compact boundary + synthetic summary', async () => {
@@ -8627,93 +8607,6 @@ describe('SessionManager', () => {
     expect(store.get(info.id)?.terminatedReason).toBe('transcript_missing')
   })
 
-  describe('createSideChat (fork-boundary history filtering)', () => {
-    // The fork copies the parent's transcript verbatim into the Side Chat's
-    // on-disk jsonl, then appends the Side Chat's own messages. Without a
-    // boundary, loadOlder / resume-seed / search would page the inherited
-    // parent prefix back into the Side Chat UI. createSideChat captures the
-    // parent's newest renderable message uuid as `forkBoundaryUuid` and every
-    // history read passes it as `afterUuid` so only the Side Chat's own
-    // messages surface.
-    it('captures the parent tail uuid as forkBoundaryUuid and excludes the inherited prefix from getHistoryPage', async () => {
-      const parent = await sm.create({ cwd: TEST_CWD, title: 'parent' })
-      // Complete a turn so the parent has a transcript (hasSdkTranscript probe
-      // — mocked getSessionInfo returns truthy by default).
-      await sm.send(parent.id, 'hi')
-      mockHandles[0].emit({ type: 'result' })
-      await tick()
-
-      // Simulated on-disk transcripts. The parent's file holds its own two
-      // messages; the Side Chat's file (fork copy + own turns) holds all four.
-      const uParent = { uuid: 'u-parent' }
-      const aParent = { uuid: 'a-parent' }
-      const uSide = { uuid: 'u-side' }
-      const aSide = { uuid: 'a-side' }
-      const parentTranscript = [uParent, aParent]
-      const sideTranscript = [uParent, aParent, uSide, aSide]
-
-      const readPage = vi.spyOn(
-        sm as unknown as { readProviderHistoryPage: (provider: unknown, id: string, opts: { limit: number; afterUuid?: string }) => Promise<unknown> },
-        'readProviderHistoryPage',
-      ).mockImplementation(async (_provider: unknown, id: string, opts: { limit: number; afterUuid?: string }) => {
-        if (id === parent.id) {
-          // createSideChat asks for the parent's newest renderable message.
-          const tail = parentTranscript[parentTranscript.length - 1]
-          return { messages: [tail], totalCount: parentTranscript.length, startIndex: parentTranscript.length - 1, hasMore: false }
-        }
-        // Side Chat read. Without the boundary the full inherited prefix would
-        // surface; with afterUuid === 'a-parent' only the Side Chat's own
-        // messages (those strictly after the boundary) should remain.
-        if (opts.afterUuid === 'a-parent') {
-          return { messages: [uSide, aSide], totalCount: 2, startIndex: 0, hasMore: false }
-        }
-        return { messages: sideTranscript, totalCount: sideTranscript.length, startIndex: 0, hasMore: false }
-      })
-
-      const side = await sm.createSideChat(parent.id)
-      expect(side.parentId).toBe(parent.id)
-      // The boundary was captured from the parent's newest message.
-      expect(readPage).toHaveBeenCalledWith(expect.anything(), parent.id, { limit: 1 })
-      const liveSide = liveSessionMaybeOf(sm, side.id)
-      expect(liveSide?.meta.forkBoundaryUuid).toBe('a-parent')
-
-      // getHistoryPage must forward afterUuid so the inherited prefix stays
-      // out of the Side Chat UI.
-      const page = await sm.getHistoryPage(side.id, { limit: 200 })
-      expect((page.messages as Array<{ uuid?: string }>).map((m) => m.uuid)).toEqual(['u-side', 'a-side'])
-      expect(readPage).toHaveBeenCalledWith(expect.anything(), side.id, expect.objectContaining({ afterUuid: 'a-parent' }))
-
-      readPage.mockRestore()
-    })
-
-    it('persists forkBoundaryUuid so a dormant Side Chat still filters after resume', async () => {
-      const parent = await sm.create({ cwd: TEST_CWD, title: 'parent' })
-      await sm.send(parent.id, 'hi')
-      mockHandles[0].emit({ type: 'result' })
-      await tick()
-
-      const aParent = { uuid: 'a-parent' }
-      const uSide = { uuid: 'u-side' }
-      const aSide = { uuid: 'a-side' }
-      const readPage = vi.spyOn(
-        sm as unknown as { readProviderHistoryPage: (provider: unknown, id: string, opts: { limit: number; afterUuid?: string }) => Promise<unknown> },
-        'readProviderHistoryPage',
-      ).mockImplementation(async (_provider: unknown, id: string, opts: { limit: number; afterUuid?: string }) => {
-        if (id === parent.id) return { messages: [aParent], totalCount: 1, startIndex: 0, hasMore: false }
-        // Any read of the Side Chat (resume seed included) must carry the boundary.
-        if (opts.afterUuid === 'a-parent') return { messages: [uSide, aSide], totalCount: 2, startIndex: 0, hasMore: false }
-        return { messages: [aParent, uSide, aSide], totalCount: 3, startIndex: 0, hasMore: false }
-      })
-
-      const side = await sm.createSideChat(parent.id)
-      await sm.unload(side.id)
-      // Persisted meta carries the boundary across the dormancy boundary.
-      await store.flush()
-      expect(store.get(side.id)?.forkBoundaryUuid).toBe('a-parent')
-      readPage.mockRestore()
-    })
-  })
-
   it('migrates legacy SessionMeta.agent on resume and applies the supported persona', async () => {
     const id = 'legacy-agent-resume'
     await seedPreSelectionNativeLog(dir, id, TEST_CWD)
@@ -10219,7 +10112,7 @@ describe('SessionManager', () => {
     const ringOf = (id: string): RingMessage[] => liveSessionOf(sm, id).runtime.transcript.history as unknown as RingMessage[]
 
     const readPageSpy = () => vi.spyOn(
-      sm as unknown as { readProviderHistoryPage: (provider: unknown, id: string, opts: { limit: number; afterUuid?: string }) => Promise<unknown> },
+      sm as unknown as { readProviderHistoryPage: (provider: unknown, id: string, opts: { limit: number }) => Promise<unknown> },
       'readProviderHistoryPage',
     )
 
@@ -10366,54 +10259,6 @@ describe('SessionManager', () => {
       })
     })
 
-    it('side chat resume recovers refs for its own post-boundary image prompt', async () => {
-      const parent = await sm.create({ cwd: TEST_CWD, title: 'parent' })
-      const ref = await publishFixtureImage()
-      const handle = imageHandleText(ref, imagePathOf(ref))
-      mockHandles[0].emit({ type: 'result', subtype: 'success', uuid: 'R', session_id: parent.id })
-      await tick()
-      const readPage = readPageSpy()
-      try {
-        await withConfigDir(async () => {
-          writeJsonl(parent.id, [
-            userLine('V1', [{ type: 'text', text: handle }, b64Block]),
-            assistantLine('A1'),
-          ])
-          // createSideChat captures the parent tail uuid ('A1') via a limit-1
-          // page; the inherited parent prefix stays behind that boundary.
-          readPage.mockImplementation(async (_p: unknown, id: string, opts: { limit: number; afterUuid?: string }) => {
-            if (id === parent.id && opts.limit === 1) {
-              return { messages: [assistantLine('A1')], totalCount: 2, startIndex: 1, hasMore: false }
-            }
-            // The Side Chat's own resume seed: only post-boundary rows, whose
-            // image prompt still carries the SDK handle + base64 projection.
-            if (opts.afterUuid === 'A1') {
-              return { messages: [userLine('V2', [{ type: 'text', text: handle }, b64Block]), assistantLine('A2')], totalCount: 2, startIndex: 0, hasMore: false }
-            }
-            return { messages: [], totalCount: 0, startIndex: 0, hasMore: false }
-          })
-          const side = await sm.createSideChat(parent.id)
-          // The Side Chat's own log (fork copy of the parent prefix + its own
-          // post-boundary turn). Present so reconcile observes the target log
-          // (spec §11) rather than failing closed as source-lost.
-          writeJsonl(side.id, [
-            userLine('V1', [{ type: 'text', text: handle }, b64Block]),
-            assistantLine('A1'),
-            userLine('V2', [{ type: 'text', text: handle }, b64Block]),
-            assistantLine('A2'),
-          ])
-          await sm.unload(side.id)
-          await sm.resume(side.id)
-          const ringMsg = ringOf(side.id).find((m) => m.uuid === 'V2')!
-          expect(ringMsg.message.content).toEqual([refBlock(ref)])
-          expect(JSON.stringify(ringMsg)).not.toContain(PNG_1X1)
-          // The inherited parent prompt is NOT surfaced in the Side Chat ring.
-          expect(ringOf(side.id).some((m) => m.uuid === 'V1')).toBe(false)
-        })
-      } finally {
-        readPage.mockRestore()
-      }
-    })
   })
 
   describe('transcript seq store (Task 3 wiring)', () => {
@@ -11795,12 +11640,11 @@ describe('SessionManager', () => {
       await expect(sm.sendContent(info.id, [{ type: 'text', text: 'hi' }])).rejects.toMatchObject({ status: 409, message: REBUILD_REQUIRED })
     })
 
-    it('fork, discard and Side Chat pre-seed are refused with 409 REBUILD_REQUIRED', async () => {
+    it('fork and discard are refused with 409 REBUILD_REQUIRED', async () => {
       const info = await sm.create({ cwd: TEST_CWD })
       await arm(info.id)
       await expect(sm.fork(info.id)).rejects.toMatchObject({ status: 409, message: REBUILD_REQUIRED })
       await expect(sm.discard(info.id, 'not-an-anchor')).rejects.toMatchObject({ status: 409, message: REBUILD_REQUIRED })
-      await expect(sm.createSideChat(info.id)).rejects.toMatchObject({ status: 409, message: REBUILD_REQUIRED })
     })
 
     it('a second beginTranscriptRebuild while one is pending is refused (single-flight)', async () => {
@@ -12751,7 +12595,6 @@ describe('SessionManager', () => {
       // The sync flag gate would pass (holder absent); the durable gate refuses.
       await expect(sm.fork(info.id)).rejects.toMatchObject({ status: 409, message: REBUILD_REQUIRED })
       await expect(sm.discard(info.id, 'A1')).rejects.toMatchObject({ status: 409, message: REBUILD_REQUIRED })
-      await expect(sm.createSideChat(info.id)).rejects.toMatchObject({ status: 409, message: REBUILD_REQUIRED })
     })
 
     it('plugin mutation (togglePlugin) is refused while admission is pending', async () => {
@@ -13755,16 +13598,6 @@ describe('SessionManager', () => {
       await forkSeedStoreOf(sm).markTargetLogObserved(forkId)
       const win = await sm.getTranscriptWindow(forkId)
       expect(win.degraded).toBe(true)
-    })
-
-    it('I1: createSideChat marks spawnStarted before spawn (spec §11 covers Side Chat)', async () => {
-      const parent = await sm.create({ cwd: TEST_CWD })
-      await sm.send(parent.id, 'hi')
-      mockHandles[0].emit({ type: 'result' })
-      await tick()
-      const side = await sm.createSideChat(parent.id)
-      const seed = await forkSeedStoreOf(sm).load(side.id)
-      expect(seed?.spawnStarted).toBe(true)
     })
 
     it('I4: a real fork has spawnStarted:true durable (snapshot fallback is defensive-only)', async () => {
@@ -17979,8 +17812,6 @@ describe('file-reference guidance (spawn + resume wiring)', () => {
   let store: SessionStore
   let sm: SessionManager
 
-  const SIDE_CHAT_MARKER = 'You are in a side conversation, not the main thread.'
-
   beforeEach(async () => {
     mockHandles.length = 0
     mockGetSessionInfo.mockReset()
@@ -18067,14 +17898,6 @@ describe('file-reference guidance (spawn + resume wiring)', () => {
     expect(appendOf(last)).toContain(FILE_REFERENCE_GUIDANCE)
   })
 
-  it('createSideChat() composes the guidance WITH the side-conversation instructions', async () => {
-    const parent = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-    await sm.createSideChat(parent.id)
-    const append = appendOf(mockHandles[mockHandles.length - 1])
-    expect(append).toContain(SIDE_CHAT_MARKER)
-    expect(append).toContain(FILE_REFERENCE_GUIDANCE)
-  })
-
   it('buildResumeOpts (autoResume / crash-recovery / restart) carries the guidance', async () => {
     const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
     const internals = sm as unknown as {
@@ -18092,33 +17915,11 @@ describe('file-reference guidance (spawn + resume wiring)', () => {
     expect(appendOf(mockHandles[1])).toContain(FILE_REFERENCE_GUIDANCE)
   })
 
-  it('buildResumeOpts keeps the Side Chat instructions alongside the guidance', async () => {
-    const parent = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-    const side = await sm.createSideChat(parent.id)
-    const internals = sm as unknown as {
-      buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
-    }
-    const resumeOpts = await internals.buildResumeOpts(liveSessionOf(sm, side.id))
-    const append = (resumeOpts.systemPrompt as { append?: string })?.append ?? ''
-    expect(append).toContain(SIDE_CHAT_MARKER)
-    expect(append).toContain(FILE_REFERENCE_GUIDANCE)
-  })
-
   it('native create() renders the guidance into the API system prompt', async () => {
     const requests = captureNativeRequests(sm)
     const info = await sm.create({ provider: 'native', cwd: dir, model: 'test-model' })
     await sm.send(info.id, 'hello')
     await waitFor(() => requests.length === 1)
-    expect(requests[0].system).toContain(FILE_REFERENCE_GUIDANCE)
-  })
-
-  it('native Side Chat renders the instructions AND the guidance', async () => {
-    const requests = captureNativeRequests(sm)
-    const parent = await sm.create({ provider: 'native', cwd: dir, model: 'test-model' })
-    const side = await sm.createSideChat(parent.id)
-    await sm.send(side.id, 'hello')
-    await waitFor(() => requests.length === 1)
-    expect(requests[0].system).toContain(SIDE_CHAT_MARKER)
     expect(requests[0].system).toContain(FILE_REFERENCE_GUIDANCE)
   })
 

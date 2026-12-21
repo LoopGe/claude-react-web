@@ -7,8 +7,7 @@ import {
 } from '../utils/pastedText'
 
 /**
- * Paste policy for `[Pasted text #N]` references, shared by the main
- * composer and the side-chat drawer.
+ * Paste policy for `[Pasted text #N]` references, used by the main composer.
  *
  * The policy lives in `utils/pastedText.ts`; this hook owns the decision
  * of what to insert: verbatim text for short pastes, a reference (plus the

@@ -2,7 +2,7 @@
 //
 // A thin wrapper around the CONTROLLED `MessageList` that subscribes to the
 // session-owned transcript fields itself and forwards them as plain props,
-// so the main Chat / Side Chat panels read only the narrow fields this
+// so the main Chat panel reads only the narrow fields this
 // virtualized list needs — not the full session snapshot.
 //
 // What it owns (per the brief):
@@ -14,7 +14,7 @@
 //     streaming-content flush, a context-usage tick, a task-progress
 //     summary) does NOT re-render this wrapper or the controlled list.
 //   - Receives `loadingOlder` and `loadOlder` as INDEPENDENT props (not a
-//     paging object) from the caller (Chat / SideChatDrawer). The caller
+//     paging object) from the caller (Chat). The caller
 //     reads these off the `TranscriptPaging` returned by
 //     `useSessionSynchronizer` and passes them individually so an
 //     `olderError`-only change in the paging snapshot re-renders the
@@ -31,8 +31,7 @@
 //     callers continue to pass `items` / `planStatus` / etc. directly —
 //     those props are omitted from this wrapper's prop type, so the
 //     type system rejects a caller that mixes the two sources. Main Chat
-//     (Task 6) and SideChatDrawer (Task 7) both render through this
-//     wrapper.
+//     renders through this wrapper.
 //
 // Streaming isolation (the load-bearing invariant the
 // streaming-render-isolation test pins): LIVE_TURN_FLUSH mutates only
@@ -73,7 +72,7 @@ export interface SessionMessageListProps extends ForwardedMessageListProps {
    *  DraftTextBody leaf can subscribe to the store's draft fields. */
   sessionId: string
   /** True while a loadOlder() request is in flight. Forwarded to MessageList;
-   *  the caller (Chat / SideChatDrawer) reads this off the paging snapshot
+   *  the caller (Chat) reads this off the paging snapshot
    *  from `useSessionSynchronizer`. A primitive so the wrapper's memo
    *  compares by value, not by object identity. */
   loadingOlder: boolean

@@ -60,7 +60,7 @@ export function updateLiveTurnMirror(mirror: ServerMirror, message: SdkMessage):
   // wipe the main draft — exactly the discipline every other branch here keeps
   // (see the content_block_start gate on parent_tool_use_id). A replayed
   // SUBAGENT round therefore does not rewind its sidechain segments here: the
-  // replayed text appends to the cumulative side-chat buffer until the turn
+  // replayed text appends to the cumulative sidechain buffer until the turn
   // settles (liveTurn is nulled at `result`). Sidechain segments are a single
   // boolean-tagged bucket, not keyed per agent, so a scoped rewind would need
   // re-keying every sidechain consumer — a larger change deliberately left out.

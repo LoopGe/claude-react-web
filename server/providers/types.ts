@@ -166,8 +166,7 @@ export interface CreateSessionOptions {
   promptSuggestions?: boolean
   providerExtras?: Record<string, unknown>
   /** Extra text appended to the provider's own system prompt (the @-reference
-   *  guidance on every session, composed with the Side Chat developer
-   *  instructions on a side conversation). Introduced for the native provider,
+   *  guidance on every session). Introduced for the native provider,
    *  whose prompt is built in-process; the claude provider gets the same text
    *  via `providerExtras.sdkOptions.systemPrompt.append` and ignores this key. */
   systemPromptAppend?: string
@@ -581,13 +580,13 @@ export interface AgentProvider {
   runStructured?(req: StructuredRunRequest, signal?: AbortSignal): Promise<StructuredRunResult>
   getSessionInfo?(id: string, opts?: { dir?: string }): Promise<ResumableSession | undefined>
   listResumable?(opts?: ListResumableOptions): Promise<ResumableSession[]>
-  readHistoryPage?(id: string, opts: { before?: number; beforeUuid?: string; limit: number; afterUuid?: string }): Promise<HistoryPage>
-  readHistoryEntries?(id: string, opts: { afterUuid?: string }): Promise<HistoryEntry[]>
+  readHistoryPage?(id: string, opts: { before?: number; beforeUuid?: string; limit: number }): Promise<HistoryPage>
+  readHistoryEntries?(id: string): Promise<HistoryEntry[]>
   /** Ordered-reconcile history snapshot (spec §7.1): sourceOrdinal-bearing
-   *  entries plus an explicit read status (missing/boundary-not-found/tornTail).
+   *  entries plus an explicit read status (missing/tornTail).
    *  Unlike readHistoryEntries (tolerant search recall), mid-file corruption
    *  throws and IO errors are not swallowed into an empty history. */
-  readHistoryForReconcile?(id: string, opts: { afterUuid?: string }): Promise<HistoryReadResult>
+  readHistoryForReconcile?(id: string): Promise<HistoryReadResult>
   /** Durably close any turn a dead owning process left open, BEFORE the host
    *  reads the resume history seed / reconciles the transcript, so the
    *  history read seam can project the interrupted turn's terminal result.

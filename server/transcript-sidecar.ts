@@ -78,7 +78,7 @@ export interface TranscriptHolder {
   pendingRecovery?: PendingInputView
   /** Set while a rebuild-pending operation awaits its committed generation
    *  (spec §8.1): transcript-mutation admission is closed — send / scheduled
-   *  fire / fork / discard / Side Chat pre-seed answer 409 REBUILD_REQUIRED.
+   *  fire / fork / discard answer 409 REBUILD_REQUIRED.
    *  Distinct from `degraded` (the projection is intact, not broken) and from
    *  `rebuildBlocked` (a capability refusal of the rebuild itself). OWNED BY
    *  THE MANAGER: the writer's abortRebuild manages writer state only; the

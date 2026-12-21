@@ -113,18 +113,6 @@ export interface SessionMeta {
   /** Agent-entered worktree (EnterWorktree until ExitWorktree), last-known.
    *  Re-derived by the provider on resume. */
   activeWorktree?: ActiveWorktreeInfo
-  /** When present, this session is a Side Chat forked from the
-   *  indicated parent session. Undefined for normal sessions. */
-  parentId?: string
-  /** For a Side Chat (parentId set): the uuid of the parent's last
-   *  renderable message at fork time. The fork copies the parent's
-   *  transcript verbatim into this session's on-disk file, then appends
-   *  this session's own messages; this uuid is the boundary between them.
-   *  History reads (getHistoryPage / resume seed / search) pass it as
-   *  `afterUuid` so the inherited parent prefix is never surfaced in the
-   *  Side Chat UI (it's reference-only context for the model). Undefined
-   *  for non-Side-Chat sessions. */
-  forkBoundaryUuid?: string
   /** Names of MCP servers the session was spawned with. Survives
    *  restarts so the client can compute "available" without relying
    *  on the flaky mcp-status SDK control request. */
@@ -209,8 +197,6 @@ export const SESSION_META_KEYS = [
   'repoRoot',
   'worktree',
   'activeWorktree',
-  'parentId',
-  'forkBoundaryUuid',
   'mcpServerNames',
   'enabledPlugins',
   'showPinnedUserMessage',
@@ -265,6 +251,9 @@ export function parseSessionMeta(raw: unknown): SessionMeta | null {
   const r = raw as Record<string, unknown>
   const id = typeof r.id === 'string' ? r.id : null
   if (!id) return null
+  // Legacy Side Chat records were ephemeral forks; the feature is removed, so
+  // drop them instead of resurfacing them as ordinary sessions.
+  if (typeof r.parentId === 'string' || typeof r.forkBoundaryUuid === 'string') return null
   const createdAt = typeof r.createdAt === 'number' ? r.createdAt : Date.now()
   const lastActivityAt = typeof r.lastActivityAt === 'number' ? r.lastActivityAt : createdAt
   // Phase 4 remap: legacy provider-less metas and stored 'claude' metas
@@ -317,8 +306,6 @@ export function parseSessionMeta(raw: unknown): SessionMeta | null {
     repoRoot: typeof r.repoRoot === 'string' ? r.repoRoot : undefined,
     worktree: coerceWorktree(r.worktree),
     activeWorktree: coerceActiveWorktree(r.activeWorktree),
-    parentId: typeof r.parentId === 'string' ? r.parentId : undefined,
-    forkBoundaryUuid: typeof r.forkBoundaryUuid === 'string' ? r.forkBoundaryUuid : undefined,
     mcpServerNames: Array.isArray(r.mcpServerNames) && r.mcpServerNames.every((n: unknown) => typeof n === 'string')
       ? (r.mcpServerNames as string[])
       : undefined,
@@ -532,7 +519,6 @@ export interface SessionSpawnMetaInput {
  *  (`terminated: false`, `slept: false`, no error). */
 export function sessionMetaForSpawn(input: SessionSpawnMetaInput): SessionMetaLive {
   const { id, provider, now, opts, snapshot, existingMeta, prefs } = input
-  const record = opts as Record<string, unknown>
   return {
     id,
     provider,
@@ -564,8 +550,6 @@ export function sessionMetaForSpawn(input: SessionSpawnMetaInput): SessionMetaLi
     repoRoot: existingMeta?.repoRoot,
     worktree: existingMeta?.worktree ?? snapshot.worktree,
     activeWorktree: existingMeta?.activeWorktree,
-    parentId: record.parentId as string | undefined,
-    forkBoundaryUuid: record.forkBoundaryUuid as string | undefined,
     mcpServerNames: snapshot.mcpServerNames,
     enabledPlugins: snapshot.enabledPlugins,
     showPinnedUserMessage: prefs?.showPinnedUserMessage ?? existingMeta?.showPinnedUserMessage,
@@ -634,7 +618,7 @@ export function sessionMetaFromOptions(opts: Options, provider: string): Session
     // Options.settings.autoCompactWindow on every spawn; the applyFlagSettings
     // channel is inert for this key). Read from the `settings` map — the one
     // place every spawn path carries it (create body, baseSpawnOptions and
-    // the side-chat / resume builders fold it there). Normalised to a
+    // the resume builders fold it there). Normalised to a
     // positive finite token count (undefined = "auto").
     autoCompactWindow: (() => {
       const w = (opts as { settings?: { autoCompactWindow?: unknown } }).settings?.autoCompactWindow

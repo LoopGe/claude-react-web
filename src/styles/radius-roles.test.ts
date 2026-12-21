@@ -297,7 +297,7 @@ describe('message cards are four-equal', () => {
    *  the asymmetric holdouts; any corner longhand here fails. */
   it('no .msg rule sets a corner longhand; declared radii are the card tier', () => {
     // Descendant- and state-headed re-skins are exactly how these surfaces get
-    // overridden elsewhere (`.side-chat-drawer-footer .image-preview-card`), so
+    // overridden elsewhere, so
     // the corner ban is global on any head that addresses `.msg` itself.
     const cornered = rules
       .filter((r) => /(^|[^-\w])\.msg(?![\w-])/.test(r.sel))

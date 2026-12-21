@@ -9,7 +9,6 @@ import { SessionBody, errorCardState } from './SessionErrorCard'
 import { DirectoryPicker } from './DirectoryPicker'
 import { useRecentCwds } from '../hooks/useRecentItems'
 import type { ScrollNavigator } from './MessageList'
-import { SideChatDrawer } from './SideChatDrawer'
 import { ContextMenu } from './ContextMenu'
 import { TeamTitleBreadcrumb } from './TeamTitleBreadcrumb'
 import type { SessionDeleteHandler } from './session-delete-menu'
@@ -27,15 +26,11 @@ import { useActiveDrag } from '../dnd/active-drag'
 import { useGitStatus } from '../hooks/useGitStatus'
 import { PluginHeaderChipSlot } from '../app-plugins/PluginHeaderChipSlot'
 import { SidePanelDockContext } from '../side-panel/dock-context'
-import { ResourcePaneContext, useOptionalOpenResource } from '../resources/context'
-import { closeSidePage, usePageSlot } from '../side-panel/page-slots'
+import { useOptionalOpenResource } from '../resources/context'
 import { SidePanelToggle } from '../side-panel/SidePanelToggle'
 import type { GitSegment } from '../side-panel/GitPage'
-import { createPortal } from 'react-dom'
 import { pageResource, pluginPageResource } from '../../shared/resource-address'
 import { useIsSidePanelLocation } from '../side-panel/plugin-pages'
-import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
-import { usePermissionChannel } from '../hooks/usePermissionChannel'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { useDiagnostics } from '../hooks/useDiagnostics'
 import { useDelayedFlag } from '../hooks/useDelayedFlag'
@@ -64,7 +59,6 @@ import type { Skin } from '../utils/theme'
 import type { ClearSessionOptions, SettingsTabName } from '../local-commands'
 import type { MessageJumpTarget } from '../../shared/message-jump'
 import type { GlobalPrefs } from '../types/config'
-import { resolveSessionPrefs } from '../types/config'
 import type { ComposerSnippetsApi } from '../hooks/useComposerSnippets'
 
 /** How long a model switch may be in flight before the chip swaps its glyph
@@ -210,18 +204,6 @@ export interface ChatPanelProps {
   /** Open the in-app help dialog with the given slash commands. Triggered by
    *  the `/help` local command. */
   onShowHelp: (commands: SlashCommand[]) => void
-  /** Side Chat session. Undefined when no Side Chat is active for this
-   *  panel. Passed regardless of collapsed state so the stream hook
-   *  stays alive. */
-  sideChatSession?: SessionInfo
-  /** True when the Side Chat drawer is hidden but the session is alive. */
-  sideChatCollapsed?: boolean
-  /** Toggle between expanded drawer and collapsed badge. */
-  onToggleCollapseSideChat?: () => void
-  /** Close the Side Chat and delete the ephemeral session. */
-  onCloseSideChat?: () => void
-  /** Create a Side Chat from this session. */
-  onSideChat?: (sessionId: string) => void
   /** Nonce-stamped request to switch the settings tab (forwarded to <Chat> →
    *  SettingsPanel). Null when no request targets this panel. */
   settingsTabRequest?: { tab: SettingsTabName; nonce: number } | null
@@ -325,11 +307,6 @@ export const ChatPanel = memo(function ChatPanel({
   onOpenSettingsTab,
   onOpenAgentSettings,
   onShowHelp,
-  sideChatSession,
-  sideChatCollapsed,
-  onToggleCollapseSideChat,
-  onCloseSideChat,
-  onSideChat,
   settingsTabRequest,
   clearing,
   messageJumpTarget,
@@ -360,7 +337,6 @@ export const ChatPanel = memo(function ChatPanel({
   onSaveCurrentAsSnippet,
   skin,
 }: ChatPanelProps) {
-  const effectiveTranscriptDetail = resolveSessionPrefs(session, globalPrefs).transcriptDetail
   // Panel swap via drag is a multi-panel desktop affordance; mobile is
   // single-panel and touch can't drag, so disable the drag handle there
   // (the panel stays a drop target — harmless on touch).
@@ -379,12 +355,6 @@ export const ChatPanel = memo(function ChatPanel({
   const closePluginPanel = useCallback(() => setPluginPanel(null), [])
   const sidePanelDocked = useContext(SidePanelDockContext)
   const openResource = useOptionalOpenResource()
-  // Docked Side chat page: only the visible panel portals into the slot.
-  const sideChatSlot = usePageSlot('side-chat', sidePanelDocked && panelVisible !== false)
-  const resourcePane = useContext(ResourcePaneContext)
-  const closeDockedSideChat = useCallback(() => {
-    if (resourcePane) closeSidePage(resourcePane.store, session.id, 'side-chat')
-  }, [resourcePane, session.id])
   const isSidePanelLocation = useIsSidePanelLocation()
   const openPluginPanel = useCallback(
     (pluginId: string, panelId: string) => {
@@ -748,29 +718,6 @@ export const ChatPanel = memo(function ChatPanel({
   useEffect(() => {
     if (worktreeOpen && !activeWorktree) onCloseWorktree()
   }, [worktreeOpen, activeWorktree, onCloseWorktree])
-
-  // Side Chat synchronization + permission lifecycle — owned HERE (at the
-  // panel level) so the WS subscription stays alive across collapse/expand.
-  // The SideChatDrawer unmounts on collapse; if the synchronizer lived in the
-  // drawer, each expand would re-subscribe and re-fetch the tail. Instead
-  // ChatPanel calls useSessionSynchronizer with the effective side chat id
-  // and passes only the narrow `paging` (for OlderHistoryFloat) + the
-  // permission channel down to the drawer.
-  // useSessionSynchronizer is fully inert on an empty sessionId (no subscribe,
-  // no fetch, no store retain), so this is free when no side chat exists —
-  // matching the old useChatStream gating.
-  const effectiveSideChatId = sideChatSession?.id ?? ''
-  const sideChatPermissions = usePermissionChannel(effectiveSideChatId)
-  const sideChatPaging = useSessionSynchronizer(
-    effectiveSideChatId,
-    {
-      onRequest: sideChatPermissions.onRequest,
-      onResolved: sideChatPermissions.onResolved,
-      onCleared: sideChatPermissions.clearError,
-    },
-    sideChatSession?.running ?? false,
-    sideChatSession?.terminated ?? false,
-  )
 
   const commitModel = (next: string) => {
     const value = next.trim()
@@ -1742,10 +1689,6 @@ export const ChatPanel = memo(function ChatPanel({
             onAskConfirm={onDelete ? dialogs.askConfirm : undefined}
             groupLabel={groupLabel}
             onCloseGroupPanels={onCloseGroupPanels}
-            onSideChat={onSideChat}
-            sideChatCollapsed={sideChatCollapsed}
-            sideChatWorking={!!sideChatSession?.working}
-            onToggleCollapseSideChat={onToggleCollapseSideChat}
             skin={skin}
           />
         ) : (
@@ -1768,47 +1711,6 @@ export const ChatPanel = memo(function ChatPanel({
         )}
         </SessionBody>
       </div>
-      {sideChatSlot ? createPortal(
-        // Docked (wide viewport): the Side chat page of the side panel. The
-        // thread renders here whether or not it was "collapsed"; Hide leaves
-        // the page (the thread stays alive), Delete ends it.
-        sideChatSession && onCloseSideChat ? (
-          <SideChatDrawer
-            docked
-            session={sideChatSession}
-            parentSession={session}
-            transcriptDetail={effectiveTranscriptDetail}
-            paging={sideChatPaging}
-            permissions={sideChatPermissions}
-            onClose={() => {
-              onCloseSideChat()
-              closeDockedSideChat()
-            }}
-            onCollapse={closeDockedSideChat}
-          />
-        ) : (
-          <div className="side-chat-docked-empty">
-            <p>{t('sideChat.emptyTitle')}</p>
-            <p className="side-chat-docked-hint">{t('sideChat.ephemeralHint')}</p>
-            {onSideChat && !session.terminated && (
-              <button type="button" className="btn btn-primary" onClick={() => onSideChat(session.id)}>
-                {t('sideChat.title')}
-              </button>
-            )}
-          </div>
-        ),
-        sideChatSlot,
-      ) : sideChatSession && !sideChatCollapsed && onCloseSideChat && onToggleCollapseSideChat && (
-        <SideChatDrawer
-          session={sideChatSession}
-          parentSession={session}
-          transcriptDetail={effectiveTranscriptDetail}
-          paging={sideChatPaging}
-          permissions={sideChatPermissions}
-          onClose={onCloseSideChat}
-          onCollapse={onToggleCollapseSideChat}
-        />
-      )}
     </section>
   )
 })

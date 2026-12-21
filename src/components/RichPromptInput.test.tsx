@@ -21,7 +21,7 @@ describe('RichPromptInput', () => {
   // The editor scrolls its capped draft like every other scroll surface in the
   // app, so it carries the unified overlay scrollbar (self-built thumb, native
   // bar hidden) — not the legacy native fallback. Attaching here, inside the
-  // editor component, is what keeps every host (Composer, SideChatDrawer) on
+  // editor component, is what keeps every host on
   // the unified control without per-host wiring to forget.
   it('attaches the unified overlay scrollbar to the editor', () => {
     const { container } = render(

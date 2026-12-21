@@ -88,10 +88,6 @@ const OVERLAY_WIRED: Record<string, string | string[]> = {
   '.settings-panel-body': 'src/components/SettingsPanel.tsx',
   '.setup-page': 'src/components/SetupPage.tsx',
   '.side-body': 'src/side-panel/SidePanel.tsx',
-  '.side-chat-drawer-body': 'src/components/SideChatDrawer.tsx',
-  // The class is supplied by hosts (Composer, SideChatDrawer); the editor
-  // component attaches the hook to the element it renders.
-  '.side-chat-drawer-input': 'src/components/RichPromptInput.tsx',
   '.snippets-manager-list': 'src/components/SnippetsManagerDialog.tsx',
   '.structured-panel .structured-body': 'src/components/StructuredPanel.tsx',
   '.structured-panel .structured-json': 'src/components/StructuredPanel.tsx',

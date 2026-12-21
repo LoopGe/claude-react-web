@@ -1371,7 +1371,6 @@ button.tool-group-failed-jump:focus-visible {
   transition: none;
 }
 [data-motion="off"] .session-nav-slot.deleting > .session-nav-tab { transform: none; }
-[data-motion="off"] .side-chat-expand-tab-dot { animation: none; opacity: 1; }
 [data-motion="off"] .skeleton-row { background: var(--bg-elev-2); }
 /* Clearing/exit states use `both`/`forwards` fills; at 0.01ms they would
    retain their final frame instead of reverting to rest like `animation:
@@ -2903,10 +2902,8 @@ button.tool-group-failed-jump:focus-visible {
   }
 
   /* The image-preview remove × is a 24px corner badge — too small to hit
-     by touch. Lift it to the same 44px floor. The side-chat-drawer-footer
-     variant carries higher specificity, so list it explicitly. */
-  .image-preview-remove,
-  .side-chat-drawer-footer .image-preview-remove {
+     by touch. Lift it to the same 44px floor. */
+  .image-preview-remove {
     min-width: 44px;
     min-height: 44px;
   }

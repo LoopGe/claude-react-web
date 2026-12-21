@@ -20,7 +20,7 @@ describe('chat CSS reading inset fallback', () => {
   })
 })
 
-// Subagent transcripts render MessageList outside `.chat` / `.side-chat-drawer`:
+// Subagent transcripts render MessageList outside `.chat`:
 // SubagentTranscriptDialog portals an Overlay to <body> (root
 // `.subagent-transcript`), while the side panel's task/subagent resource pages
 // mount the transcript body directly (`.subagent-transcript-body`) and a

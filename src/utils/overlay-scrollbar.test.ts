@@ -476,16 +476,14 @@ describe('attachOverlayScrollbar', () => {
   // Cross-axis pin, vertical twin of the horizontal bottom-edge test below:
   // CSS right:0 alone pins the track to the PARENT's padding-box right edge,
   // which only coincides with the scroller when the scroller is flush right.
-  // The composer editor is not (composer-main has horizontal padding; the
-  // side-chat input row holds a Send/Attach button column to the right), so
+  // The composer editor is not (composer-main has horizontal padding), so
   // the track must be pinned to the SCROLLER's padding-box right edge.
   it('pins the vertical track to the scroller right edge, not the parent right (non-flush scroller)', () => {
     const parent = document.createElement('div')
     const el = document.createElement('div')
     const trailing = document.createElement('div')
     parent.appendChild(el)
-    // A right-side sibling makes the parent's right edge differ from el's —
-    // the side-chat-drawer-actions column beside the editor.
+    // A right-side sibling makes the parent's right edge differ from el's.
     parent.appendChild(trailing)
     parent.getBoundingClientRect = () => dragRect(0, 0, 300, 200)
     el.getBoundingClientRect = () => dragRect(0, 0, 200, 150)

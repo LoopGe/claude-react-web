@@ -39,7 +39,7 @@ describe('danger solid-button ink contrast', () => {
 
   it('.btn-danger-solid uses the --on-danger token, not a hardcoded ink', () => {
     // Every solid-danger block, including the .btn-icon compound the
-    // composer/side-chat interrupt rides — a guard that only reads the first
+    // composer interrupt rides — a guard that only reads the first
     // block lets a hardcoded ink slip into the later ones unnoticed.
     const css = readCss('controls.css')
     const rules = [...css.matchAll(/\.btn-danger-solid\s*\{[^}]*\}/g)].map((m) => m[0])

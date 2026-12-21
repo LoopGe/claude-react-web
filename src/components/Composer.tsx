@@ -516,8 +516,8 @@ export const Composer = memo(function Composer({
     return () => { cancelled = true }
   }, [atPickerOpen])
 
-  /** Session candidates: excluding the current one (self-reference buys nothing)
-   *  and side chats (a fork of a listed parent), filtered locally by title/cwd.
+  /** Session candidates: excluding the current one (self-reference buys
+   *  nothing), filtered locally by title/cwd.
    *  A quoted span or a trailing-slash drill is a FILE scope, so sessions stay
    *  out of both. The status dot/label comes from the sidebar's own fold (see
    *  sessionAtRow), so it can never disagree with the card. */

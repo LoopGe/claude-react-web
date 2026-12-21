@@ -4,12 +4,12 @@ import { useT } from '../i18n/useT'
 
 // Default empty state for a chat panel: shown when there are zero messages
 // and replay is ready. A minimal, theme-token-driven stack — line-art icon
-// tile, title, subtitle. Side Chat passes its own `emptyStateContent` and
-// never reaches this component.
+// tile, title, subtitle. Callers that pass a custom `emptyStateContent`
+// never reach this component.
 //
 // Easter egg: triple-clicking the icon (3 clicks within 800ms gaps) calls
 // `onUnlockEasterEgg`. Each click bounces the icon. The prop is optional so
-// callers that don't care (e.g. Side Chat via emptyStateContent) are unaffected.
+// callers that don't care (e.g. callers using emptyStateContent) are unaffected.
 //
 // The bounce is driven through the Web Animations API (`el.animate`), NOT a
 // toggled CSS class. The icon already runs a CSS `animation` (the

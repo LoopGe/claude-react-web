@@ -759,7 +759,6 @@ export function normalize(o: RawLine, sessionId: string, trim: boolean): unknown
  *  search so it can scan a transcript without resuming the SDK Query. */
 export async function readHistoryEntries(
   sessionId: string,
-  opts: { afterUuid?: string } = {},
 ): Promise<HistoryEntry[]> {
   const file = await findTranscriptFile(sessionId)
   if (!file) return []
@@ -772,7 +771,7 @@ export async function readHistoryEntries(
     return []
   }
 
-  return historyEntriesFromJsonl(raw, sessionId, opts)
+  return historyEntriesFromJsonl(raw, sessionId)
 }
 
 /** Backfill turn anchors from the on-disk transcript for sessions whose
@@ -933,43 +932,38 @@ export function paginateRenderable(
 export function paginateJsonl(
   raw: string,
   sessionId: string,
-  opts: { before?: number; beforeUuid?: string; limit: number; afterUuid?: string },
+  opts: { before?: number; beforeUuid?: string; limit: number },
 ): HistoryPage {
-  return paginateRenderable(parseRenderable(raw, opts), sessionId, opts)
+  return paginateRenderable(parseRenderable(raw), sessionId, opts)
 }
 
 export function historyEntriesFromJsonl(
   raw: string,
   sessionId: string,
-  opts: { afterUuid?: string } = {},
 ): HistoryEntry[] {
   // Tolerant scan (search recall): a corrupt/torn line is skipped, never thrown.
-  return scanRenderable(raw, sessionId, opts, false).entries
+  return scanRenderable(raw, sessionId, false).entries
 }
 
 interface ScanResult {
   entries: HistoryEntry[]
   tornTail: boolean
-  boundaryFound: boolean
 }
 
 /** Shared renderable scanner. `sourceOrdinal` is the RAW split index (before
- *  afterUuid/renderability filtering); `index` is the filtered renderable
- *  counter. strict=true (reconcile) throws on a mid-file corrupt line and
- *  reports a torn FINAL line via tornTail; strict=false (search) tolerates both.
+ *  renderability filtering); `index` is the filtered renderable counter.
+ *  strict=true (reconcile) throws on a mid-file corrupt line and reports a
+ *  torn FINAL line via tornTail; strict=false (search) tolerates both.
  *  No trim: both paths feed search/snippets or the manager's own trim step. */
 function scanRenderable(
   raw: string,
   sessionId: string,
-  opts: { afterUuid?: string },
   strict: boolean,
 ): ScanResult {
   const lines = raw.split('\n')
   let lastNonEmpty = -1
   for (let i = 0; i < lines.length; i++) if (lines[i].trim()) lastNonEmpty = i
   const entries: HistoryEntry[] = []
-  let pastBoundary = !opts.afterUuid
-  let boundaryFound = !opts.afterUuid
   let tornTail = false
   let index = 0
   for (let i = 0; i < lines.length; i++) {
@@ -986,18 +980,11 @@ function scanRenderable(
       if (strict) throw new Error(`corrupt transcript line ${i} (session ${sessionId})`)
       continue
     }
-    if (!pastBoundary) {
-      if (parsed.uuid === opts.afterUuid) {
-        pastBoundary = true
-        boundaryFound = true
-      }
-      continue
-    }
     if (isRenderable(parsed)) {
       entries.push({ index: index++, sourceOrdinal: i, message: normalize(parsed, sessionId, false) })
     }
   }
-  return { entries, tornTail, boundaryFound }
+  return { entries, tornTail }
 }
 
 /** Ordered-reconcile snapshot (spec §7.1): strict parse, explicit read status.
@@ -1005,10 +992,8 @@ function scanRenderable(
 export function historySnapshotFromJsonl(
   raw: string,
   sessionId: string,
-  opts: { afterUuid?: string } = {},
 ): HistoryReadResult {
-  const { entries, tornTail, boundaryFound } = scanRenderable(raw, sessionId, opts, true)
-  if (opts.afterUuid && !boundaryFound) return { status: 'boundary-not-found', entries: [] }
+  const { entries, tornTail } = scanRenderable(raw, sessionId, true)
   return tornTail ? { status: 'ok', entries, tornTail: true } : { status: 'ok', entries }
 }
 
@@ -1016,7 +1001,6 @@ export function historySnapshotFromJsonl(
  *  errors throw (never swallowed into an empty history). */
 export async function readHistorySnapshot(
   sessionId: string,
-  opts: { afterUuid?: string } = {},
 ): Promise<HistoryReadResult> {
   // Strict lookup: a permission/IO error during the scan must throw, not be
   // swallowed into `missing` (which would silently drop disk-only history).
@@ -1030,12 +1014,11 @@ export async function readHistorySnapshot(
     if (code === 'ENOENT') return { status: 'missing', entries: [] }
     throw err
   }
-  return historySnapshotFromJsonl(raw, sessionId, opts)
+  return historySnapshotFromJsonl(raw, sessionId)
 }
 
-export function parseRenderable(raw: string, opts: { afterUuid?: string }): RawLine[] {
+export function parseRenderable(raw: string): RawLine[] {
   const renderable: RawLine[] = []
-  let pastBoundary = !opts.afterUuid
   for (const line of raw.split('\n')) {
     if (!line) continue
     let parsed: RawLine
@@ -1043,10 +1026,6 @@ export function parseRenderable(raw: string, opts: { afterUuid?: string }): RawL
       parsed = JSON.parse(line) as RawLine
     } catch {
       continue // tolerate a torn final line / corrupt row
-    }
-    if (!pastBoundary) {
-      if (parsed.uuid === opts.afterUuid) pastBoundary = true
-      continue
     }
     if (isRenderable(parsed)) renderable.push(parsed)
   }

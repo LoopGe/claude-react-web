@@ -189,6 +189,28 @@ describe('ResourcePaneStore', () => {
     expect(state.expanded).toBe(false)
   })
 
+  it('drops a persisted page whose kind is no longer shipped (removed side-chat page)', () => {
+    const { storage } = memoryStorage({
+      [keyFor('s1')]: JSON.stringify({
+        tabs: [
+          { id: 't1', kind: 'page', address: 'crw-resource://page/side-chat' },
+          { id: 't2', kind: 'page', address: 'crw-resource://page/overview' },
+        ],
+        activeTabId: 't1',
+        closed: [{ kind: 'page', address: 'crw-resource://page/side-chat' }],
+      }),
+    })
+    const store = new ResourcePaneStore({ storage })
+    const state = store.getState('s1')
+    expect(state.tabs.map((tab) => tab.id)).toEqual(['t2'])
+    expect(state.activeTabId).toBe('t2')
+    expect(state.closed).toEqual([])
+    expect(store.open('s1', 'crw-resource://page/side-chat')).toEqual({
+      status: 'none',
+      reason: 'unknown-kind',
+    })
+  })
+
   it('a corrupt session key collapses only that session and is removed', () => {
     const { storage, data } = memoryStorage({
       [keyFor('s1')]: JSON.stringify({ tabs: [{ id: 't1', kind: 'file', address: A }] }),

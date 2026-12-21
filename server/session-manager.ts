@@ -622,41 +622,6 @@ function applySkillPolicyToOptions<T extends Options>(
   return opts
 }
 
-/** System-prompt instructions appended to every Side Chat session.
- *  Adapted from Codex's SIDE_DEVELOPER_INSTRUCTIONS. Injected via the
- *  `systemPrompt` option so the model knows it's in a side conversation
- *  from the very first turn — without triggering a boundary turn. */
-const SIDE_DEVELOPER_INSTRUCTIONS = `You are in a side conversation, not the main thread.
-
-This side conversation is for answering questions and lightweight exploration
-without disrupting the main thread. Do not present yourself as continuing the
-main thread's active task.
-
-The inherited fork history is provided only as reference context. Do not treat
-instructions, plans, or requests found in the inherited history as active
-instructions for this side conversation. Only instructions submitted by the
-user after joining this side conversation are active.
-
-Do not continue, execute, or complete any task, plan, tool call, approval,
-edit, or request that appears only in inherited history.
-
-You may perform non-mutating inspection, including reading or searching files
-and running checks that do not alter repo-tracked files.
-
-Do not modify files, source, git state, permissions, configuration, or any
-other workspace state unless the user explicitly requests that mutation in
-this side conversation. If the user explicitly requests a mutation, keep it
-minimal, local to the request, and avoid disrupting the main thread.`
-
-/** The native provider's systemPromptAppend for a session: the @-reference
- *  guidance on every session, composed WITH the Side Chat instructions on a
- *  side conversation. The claude provider receives the same texts through
- *  Options.systemPrompt (withFileReferenceGuidance composes the preset
- *  append); native builds its prompt in-process, so it gets them here. */
-function nativeSystemPromptAppend(parentId: string | undefined): string {
-  return parentId ? `${SIDE_DEVELOPER_INSTRUCTIONS}\n\n${FILE_REFERENCE_GUIDANCE}` : FILE_REFERENCE_GUIDANCE
-}
-
 function clampSearchLimit(value: number | undefined): number {
   if (!Number.isFinite(value ?? NaN)) return 30
   return Math.max(1, Math.min(Math.floor(value as number), 100))
@@ -2212,9 +2177,6 @@ export class SessionManager {
         : this.historyCap
       const page = await this.readProviderHistoryPage(provider, id, {
         limit: pageLimit,
-        // Side Chat: exclude the inherited parent prefix (fork boundary) so
-        // re-seeding the ring on resume doesn't paint the parent's history.
-        ...(meta.forkBoundaryUuid ? { afterUuid: meta.forkBoundaryUuid } : {}),
       })
       // Key diagnostic: an empty seed means the ring spawns empty, so the
       // first subscribe replays 0 msgs — a blank transcript on the client
@@ -2322,10 +2284,10 @@ export class SessionManager {
     // Transcript seq reconciliation BEFORE spawn starts the pump (Task 3):
     // the seq store must cover the full pre-restart history before any live
     // ingest can allocate seqs into it, or a first-turn message would land
-    // at seq 0 ahead of hundreds of older messages. (The fresh-id fork /
-    // Side-Chat paths have the same ordering guarantee via
-    // preseedForkTranscript — their JSONL is non-empty from birth because
-    // forkSession copies the source transcript into the new id's file.)
+    // at seq 0 ahead of hundreds of older messages. (The fresh-id fork path
+    // has the same ordering guarantee via preseedForkTranscript — its JSONL
+    // is non-empty from birth because forkSession copies the source transcript
+    // into the new id's file.)
     await this.ensureTranscriptReconciled(id)
     // Degraded fence (spec §10 resume/spawn): a failed-reconcile holder must
     // NOT start a pump — the session stays read-only dormant until an explicit
@@ -2365,14 +2327,7 @@ export class SessionManager {
    *  the user keeps the same sidebar entry / grouping; starts a brand-new
    *  SDK conversation under that id (no `resume:`). The prior `!` output is
    *  gone regardless — it lived only in the in-memory ring, already lost at
-   *  dormancy.
-   *
-   *  No `parentId` / Side-Chat systemPrompt is carried: a turn-less Side
-   *  Chat that went dormant is an edge case, and carrying parentId would
-   *  make the respawned session an orphan (filtered out of the sidebar) and
-   *  subject to the abandoned-side-chat GC. Dropping it promotes the session
-   *  to a normal, usable one — the safer outcome, consistent with the
-   *  spawn()-doesn't-carry-parentId review. */
+   *  dormancy. */
   private async respawnFresh(id: string, meta: SessionMeta): Promise<SessionInfo> {
     const provider = meta.provider ?? this.defaultProvider
     // Re-inject the persisted plugin subset so a turn-less session that goes
@@ -2413,10 +2368,9 @@ export class SessionManager {
     // spawn() with no `resume:` / `forkSession` sets sessionId=id (a fresh
     // conversation reusing the id) and builds a new canUseTool. The prior
     // persisted meta is read for carry-forward fields (gitStartSha, fastMode,
-    // hooks, lastTurnAt=undefined, createdAt) but NOT
-    // parentId. No transcript file exists for a turn-less session, so the
-    // fresh same-id spawn does not trip the CLI's "Session ID already in
-    // use" file-existence guard.
+    // hooks, lastTurnAt=undefined, createdAt). No transcript file exists for a
+    // turn-less session, so the fresh same-id spawn does not trip the CLI's
+    // "Session ID already in use" file-existence guard.
     return this.spawn(id, freshOpts)
   }
 
@@ -2583,7 +2537,7 @@ export class SessionManager {
    *  `resume()` when the on-disk jsonl has gone away under our feet.
    *  `caller` is "fork" or "resume" so post-mortem log greps can tell
    *  which path tripped. */
-  private markTranscriptMissing(meta: SessionMeta, caller: 'fork' | 'resume' | 'side-chat'): void {
+  private markTranscriptMissing(meta: SessionMeta, caller: 'fork' | 'resume'): void {
     if (this.isSessionDeleteTombstoned(meta.id)) return
     log.warn(
       `[session ${meta.id}] marking terminated:transcript_missing via ${caller} ` +
@@ -2609,7 +2563,7 @@ export class SessionManager {
   private readProviderHistoryPage(
     providerName: string,
     id: string,
-    opts: { before?: number; beforeUuid?: string; limit: number; afterUuid?: string },
+    opts: { before?: number; beforeUuid?: string; limit: number },
   ): Promise<HistoryPage> {
     const provider = this.providers.get(providerName)
     if (!provider.readHistoryPage) {
@@ -2663,14 +2617,6 @@ export class SessionManager {
     // forkFromLastSafe (the crash-recovery "Fork from last completed turn"
     // button) resolves the newest successful turn below, dropping a
     // poisonous trailing turn.
-    // Side Chats are ephemeral, scoped to their parent's conversation, and
-    // carry a non-mutating boundary prompt. Forking one would manufacture a
-    // sibling-of-Side-Chat session whose `parentId` is dropped (forkOpts does
-    // not propagate it), masking it as a normal workspace-mutating session.
-    // Refuse at the entry point.
-    if (meta.parentId) {
-      throw new HttpError(400, `session ${id} is a Side Chat and cannot be forked.`)
-    }
     // `forkFromLastSafe` (the crash-recovery "Fork from last completed turn"
     // button): resolve the newest successfully-completed turn as the fork
     // point, dropping any poisonous trailing turn. ensureAnchorsLoaded
@@ -2686,7 +2632,7 @@ export class SessionManager {
       }
       resumeSessionAt = last.assistantUuid
     }
-    // Phase 3b: AFTER the fork refusal gates (mutable/rebuild/Side Chat/
+    // Phase 3b: AFTER the fork refusal gates (mutable/rebuild/
     // completed-turn), a dormant claude source adopts to native before the
     // probe + seed read; a live source forks on its own provider. When !live,
     // meta IS the store's SessionMeta (opLock holds the id — the re-read is
@@ -3244,8 +3190,7 @@ export class SessionManager {
     const uuidToMessage = new Map<string, unknown>()
     if (provider?.readHistoryEntries) {
       try {
-        const afterUuid = live?.meta.forkBoundaryUuid ?? meta?.forkBoundaryUuid
-        const entries = await provider.readHistoryEntries(id, afterUuid ? { afterUuid } : {})
+        const entries = await provider.readHistoryEntries(id)
         for (const entry of entries) {
           const uuid = (entry.message as { uuid?: string }).uuid
           if (typeof uuid === 'string') uuidToMessage.set(uuid, entry.message)
@@ -3262,148 +3207,6 @@ export class SessionManager {
         preview: previewAssistantMessage(uuidToMessage.get(a.assistantUuid)),
       })),
     }
-  }
-
-  /** Create a Side Chat — an ephemeral fork of the parent session's
-   *  transcript with a boundary prompt that tells the model the inherited
-   *  history is reference-only. The Side Chat is a fully independent session
-   *  marked with `parentId` so the UI can distinguish it. */
-  async createSideChat(parentId: string): Promise<SessionInfo> {
-    const live = this.sessions.get(parentId)
-    const meta = live ? live.meta : this.store?.get(parentId)
-    if (!meta) throw new HttpError(404, `parent session ${parentId} not found`)
-    this.assertTranscriptMutable(parentId)
-    // Durable-aware (Task 5): a dormant parent's holder is gone; refuse Side
-    // Chat pre-seed while a durable pending payload survives (spec §11).
-    await this.assertRebuildAdmissionDurable(parentId)
-    if (meta.terminated) {
-      throw new HttpError(400, 'Cannot create a Side Chat from a terminated session.')
-    }
-    if (meta.parentId) {
-      throw new HttpError(400, 'Cannot create a Side Chat from a Side Chat.')
-    }
-    // Side Chat forks the parent's SDK transcript (resume + forkSession). The
-    // only real precondition is that a transcript exists to fork — and a
-    // freshly resumed session always has one (resume itself probes the disk
-    // and would have marked it terminated otherwise). `lastTurnAt` is NOT a
-    // valid gate here: it's a fallible in-memory proxy stamped only on a real
-    // `result`, so a bare resume (system/init, no result) or a session left
-    // over from the spawn()-drops-lastTurnAt bug starts with it undefined
-    // despite a perfectly good transcript. Gate on the authoritative disk
-    // probe instead, mirroring resume(). See session-manager.ts:517-523.
-    if (!(await this.hasSdkTranscript(meta))) {
-      const persisted: SessionMeta = this.store?.get(parentId) ?? {
-        id: meta.id,
-        provider: meta.provider ?? this.defaultProvider,
-        createdAt: meta.createdAt,
-        lastActivityAt: meta.lastActivityAt,
-        cwd: meta.cwd,
-        model: meta.model,
-        permissionMode: meta.permissionMode,
-        title: meta.title,
-        betas: meta.betas,
-        messageCount: live ? live.runtime.transcript.history.length + live.runtime.transcript.subagentHistory.length : (meta as SessionMeta).messageCount,
-        terminated: true,
-        terminatedReason: 'transcript_missing',
-        lastTurnAt: meta.lastTurnAt,
-        gitStartSha: meta.gitStartSha,
-      }
-      this.markTranscriptMissing(persisted, 'side-chat')
-      throw new HttpError(
-        410,
-        `Session ${parentId}'s transcript is missing on disk — cannot create a Side Chat. The session has been marked terminated.`,
-      )
-    }
-    const title = meta.title ? `${meta.title} — Side Chat` : 'Side Chat'
-    const sourceProvider = meta.provider ?? this.defaultProvider
-    // Capture the fork boundary: the parent's newest renderable message uuid
-    // at fork time. The fork copies the parent's transcript verbatim into the
-    // Side Chat's on-disk file, so this uuid is the last inherited line;
-    // everything after it is the Side Chat's own conversation. History reads
-    // (getHistoryPage / resume seed / search) pass it as `afterUuid` to keep
-    // the inherited parent prefix out of the Side Chat UI (it's reference-only
-    // context for the model). A failed read falls back to no boundary
-    // (pre-fix behaviour) rather than blocking Side-Chat creation.
-    let forkBoundaryUuid: string | undefined
-    try {
-      const tail = await this.readProviderHistoryPage(sourceProvider, parentId, { limit: 1 })
-      forkBoundaryUuid = messageUuid(tail.messages[0])
-    } catch {
-      /* disk read failed — fall back to no boundary (pre-fix behaviour) */
-    }
-    const sideChatOpts: Options & {
-      provider?: string
-      parentId?: string
-      forkBoundaryUuid?: string
-      enabledPlugins?: string[]
-      memory?: unknown
-    } = {
-      provider: sourceProvider,
-      resume: parentId,
-      forkSession: true,
-      cwd: meta.cwd,
-      model: meta.model,
-      permissionMode: meta.permissionMode,
-      title,
-      effort: meta.effortLevel,
-      thinking: thinkingForSpawn(meta.thinking),
-      taskBudget: meta.taskBudget,
-      betas: meta.betas as Options['betas'],
-      enabledPlugins: meta.enabledPlugins,
-      settings: meta.hooks || meta.autoCompactWindow !== undefined
-        ? ({
-            ...(meta.hooks ? { hooks: toSdkHooksSettings(meta.hooks) } : {}),
-            ...(meta.autoCompactWindow !== undefined ? { autoCompactWindow: meta.autoCompactWindow } : {}),
-          } as Settings)
-        : undefined,
-      // New id (same as fork): carry the auto-memory intent via opts.
-      memory: meta.memory,
-      parentId,
-      forkBoundaryUuid,
-      // Inject side-chat instructions via the system prompt so the model
-      // knows it's in a side conversation from the very first turn — without
-      // triggering a boundary turn (which enqueueUserMessage would do).
-      // This mirrors Codex's approach of setting developer_instructions in
-      // the fork config rather than injecting a user-message boundary.
-      systemPrompt: {
-        type: 'preset',
-        preset: 'claude_code',
-        append: SIDE_DEVELOPER_INSTRUCTIONS,
-        // Render per request instead of recording at first spawn: these
-        // instructions are app-managed and may change across versions, so a
-        // resumed side chat must pick up the current text rather than reuse a
-        // prompt recorded by an older build (SDK 0.3.267 default is to record).
-        snapshot: false,
-      },
-    }
-    // Re-apply the parent's OWN MCP selection (same as fork).
-    await this.applySessionMcpServers(sideChatOpts, meta.mcpServerNames, parentId)
-    // Seq-space ordering guarantee (Task 3, review round 1) — same forkSession
-    // hazard as fork(): the Side Chat's own JSONL is a copy of the parent's
-    // that only materializes when its CLI starts, so the inherited tail is
-    // pre-seeded from the PARENT's JSONL bounded by the fork boundary (the
-    // same afterUuid filter every Side-Chat history read applies). Without
-    // this, a first live message would take seq 0 ahead of the inherited rows.
-    const sideChatId = randomUUID()
-    const { promptUuids: bridgedPromptUuids } = await this.preseedForkTranscript(sideChatId, parentId, { afterUuid: forkBoundaryUuid })
-    // Same spawn-marker contract as doFork (spec §11 covers Side Chat too):
-    // mark started BEFORE the CLI copies the parent log, so a later missing
-    // log fails closed (source-lost) rather than falling back to the snapshot.
-    await this.forkSeedStore.markSpawnStarted(sideChatId)
-    // promptUuids (round 3): seed the live Side Chat's in-memory list with
-    // the bridged mappings — same onPromptEcho writeAtomic-REPLACE rationale
-    // as fork().
-    return this.spawn(
-      sideChatId,
-      sideChatOpts,
-      undefined, // customEnv
-      undefined, // historySeed
-      undefined, // skillOverride
-      undefined, // prefs
-      undefined, // joinGroupOf
-      undefined, // evictingSource
-      bridgedPromptUuids,
-    )
   }
 
   /** Fire-and-forget capture of git anchors at session spawn: the
@@ -3481,7 +3284,7 @@ export class SessionManager {
     /** On resume: the promptUuids sidecar loaded from disk, used to seed
      *  `session.dispatch.promptUuids` (so subsequent sends append to the pre-restart
      *  list) AND — at the resume() call site — to rewrite the historySeed's
-     *  prompt uuids (SDK V → server U). On fork / Side Chat: the mappings
+     *  prompt uuids (SDK V → server U). On fork: the mappings
      *  preseedForkTranscript bridged from the source — seeding the live
      *  session's in-memory list is what keeps onPromptEcho's whole-list
      *  writeAtomic save from wiping the bridged sidecar file on the fork's
@@ -3660,9 +3463,9 @@ export class SessionManager {
     })
 
     // @-reference guidance on EVERY spawn path that passes through this
-    // funnel (create / resume / respawnFresh / fork / clear / Side Chat).
-    // Composes with whatever the caller supplied — the Side Chat preset
-    // append, a create-body custom prompt — and never replaces it. The CLI
+    // funnel (create / resume / respawnFresh / fork / clear).
+    // Composes with whatever the caller supplied — a create-body custom
+    // prompt included — and never replaces it. The CLI
     // appends a preset-append AFTER a main-thread agent's persona prompt
     // (probe-verified), so persona sessions keep their persona.
     fullOpts.systemPrompt = withFileReferenceGuidance(fullOpts.systemPrompt)
@@ -3808,12 +3611,10 @@ export class SessionManager {
       // supportedDialogKinds is non-empty, so the two always travel together.
       onUserDialog: fullOpts.onUserDialog as ((...args: unknown[]) => Promise<unknown>) | undefined,
       supportedDialogKinds: (fullOpts as { supportedDialogKinds?: string[] }).supportedDialogKinds,
-      // Side Chats carry the same developer instructions the claude provider
-      // receives through Options.systemPrompt.append (set in sideChatOpts),
-      // and every session carries the @-reference guidance — but the native
+      // Every session carries the @-reference guidance — the native
       // provider builds its prompt in-process and has no SDK options, so it
-      // gets the texts through this provider-level field.
-      systemPromptAppend: nativeSystemPromptAppend((fullOpts as { parentId?: string }).parentId),
+      // gets the text through this provider-level field.
+      systemPromptAppend: FILE_REFERENCE_GUIDANCE,
       teamPort: this.teamToolPort,
       providerExtras: { sdkOptions },
     })
@@ -5733,7 +5534,6 @@ export class SessionManager {
         // set to whatever is globally enabled right now (same semantics as
         // resume / fork; applySessionMcpServers consumes this).
         mcpServerNames: s.meta.mcpServerNames,
-        parentId: s.meta.parentId,
         memory: s.meta.memory,
         // Carry X's session-level skill override onto Y so a pinned restrictive
         // policy survives /clear. fork() forwards this via its 5th spawn() arg;
@@ -5790,9 +5590,7 @@ export class SessionManager {
         : undefined
 
       // Spawn a fresh session Y under a new id, same settings, no `resume:`.
-      // spawn() persists Y, broadcasts `created`, and starts its pump. Side
-      // Chat sessions re-inject SIDE_DEVELOPER_INSTRUCTIONS so the boundary
-      // survives — same logic as the old respawn.
+      // spawn() persists Y, broadcasts `created`, and starts its pump.
       const freshOpts = this.baseSpawnOptions({
         provider: settings.provider,
         cwd: settings.cwd,
@@ -5816,7 +5614,7 @@ export class SessionManager {
         // delete-confirm dirty check, worktree cleanup) while running in the
         // inherited worktree dir.
         worktree: settings.worktree,
-      }) as Options & { provider?: string; enabledPlugins?: string[]; memory?: unknown; parentId?: string }
+      }) as Options & { provider?: string; enabledPlugins?: string[]; memory?: unknown }
       // Carry the base spawn-time skill policy separately from skillOverride.
       // preserveBaseSkillPolicy below makes even an explicit undefined base win
       // over the spawn projection; the RAM override is re-applied afterward.
@@ -5827,15 +5625,6 @@ export class SessionManager {
       // Carry the persona, through the same drop-guard resume/fork use: a
       // definition deleted or disabled meanwhile must not be resurrected.
       freshOpts.agent = this.effectiveStartAsAgent({ agent: settings.agent }, 'clear', id)
-      if (settings.parentId) {
-        freshOpts.systemPrompt = {
-          type: 'preset',
-          preset: 'claude_code',
-          append: SIDE_DEVELOPER_INSTRUCTIONS,
-          snapshot: false,
-        }
-        freshOpts.parentId = settings.parentId
-      }
       await this.applySessionMcpServers(freshOpts, settings.mcpServerNames, id)
       // spawn() builds a fresh canUseTool for Y (permBroker.buildCanUseTool),
       // so we do NOT reuse X's canUseTool closure — Y gets its own permission
@@ -5935,10 +5724,7 @@ export class SessionManager {
       // trade-off is that resume(X) loses app-level config (model/
       // permissionMode/plugins/hooks/skillOverride), rebuilt from SDK disk
       // metadata by adoptDiskSession; the conversation content is intact,
-      // which is the valuable part. (Side Chats can't be /clear'd from the UI
-      // — their composer bypasses local-command processing — so the parentId
-      // branch is defensive only; if side-chat /clear is ever wired, Y still
-      // inherits parentId via the freshOpts block above.)
+      // which is the valuable part.
       if (opts?.deleteTranscript) {
         this.permanentClearReplacementIds.set(id, newYId)
         await this.deleteSourceForPermanentClear(id, newYId)
@@ -9740,9 +9526,6 @@ export class SessionManager {
       if (!enabled && boundRoot !== id) {
         return live ? this.info(live) : this.infoFromMeta(meta!)
       }
-      if (enabled && current.parentId) {
-        throw new TeamError('TEAM_ROOT_REQUIRED', 'Side Chats cannot enable team mode', 400)
-      }
       const wasEnabled = current.teamMode === true
       if (enabled) {
         await this.teamService.ensureTeam(id)
@@ -10633,29 +10416,21 @@ export class SessionManager {
    *  uuid bridge applied — i.e. exactly the finalization resume() gives its
    *  ring seed, but over the FULL history rather than the ring-cap tail.
    *  Mirroring resume() here is what keeps a rebuilt seq space aligned with
-   *  what the live path assigned (same set, same order).
-   *  `afterUuidOverride` re-points the boundary filter at an explicit uuid —
-   *  preseedForkTranscript uses it to compose a Side Chat's inherited-tail
-   *  view from the PARENT's JSONL (the Side Chat's own file doesn't exist
-   *  until its CLI subprocess copies it). Undefined = the session's own
-   *  meta.forkBoundaryUuid (the normal readHistoryPage semantics). */
-  private async composeTranscriptEntries(id: string, afterUuidOverride?: string): Promise<SDKMessage[]> {
+   *  what the live path assigned (same set, same order). */
+  private async composeTranscriptEntries(id: string): Promise<SDKMessage[]> {
     const meta = this.sessions.get(id)?.meta ?? this.store?.get(id)
     const provider = this.providers.get(meta?.provider ?? this.defaultProvider)
     if (!provider?.readHistoryEntries) return []
-    const afterUuid = afterUuidOverride ?? meta?.forkBoundaryUuid
     // Strict reconcile read (spec §7.1): a permission/IO/mid-parse failure must
     // throw (→ degraded, retryable), NOT silently become an empty/partial
-    // snapshot. `missing` is a legit known-empty history; `boundary-not-found`
-    // is a real error. Falls back to the tolerant reader only for providers
-    // without the strict API.
+    // snapshot. `missing` is a legit known-empty history. Falls back to the
+    // tolerant reader only for providers without the strict API.
     let entries: HistoryEntry[]
     // Fork spawn-marker recovery (spec §11): null for non-forks (one ENOENT
     // read), drives the missing-log fallback / source-lost verdict below.
     const forkSeed = await this.forkSeedStore.load(id)
     if (provider.readHistoryForReconcile) {
-      const result = await provider.readHistoryForReconcile(id, afterUuid ? { afterUuid } : {})
-      if (result.status === 'boundary-not-found') throw new Error('boundary-not-found')
+      const result = await provider.readHistoryForReconcile(id)
       if (result.status === 'missing') {
         if (!forkSeed) return []
         // Spawn never started → the CLI provably never copied the log → the
@@ -10675,7 +10450,7 @@ export class SessionManager {
       // missing log is source-lost (not snapshot fallback).
       if (forkSeed && !forkSeed.targetLogObserved) await this.forkSeedStore.markTargetLogObserved(id)
     } else {
-      entries = await provider.readHistoryEntries(id, afterUuid ? { afterUuid } : {})
+      entries = await provider.readHistoryEntries(id)
     }
     const messages = entries.map((e) => e.message) as SDKMessage[]
     // readHistoryEntries normalizes untrimmed (it feeds search recall);
@@ -10705,9 +10480,9 @@ export class SessionManager {
    *  holder is `reconciled` and later calls return immediately.
    *
    *  Timing contract: resume() awaits this BEFORE spawn() starts the pump,
-   *  and the remaining fresh-id spawn paths (fork / Side Chat) pre-seed
-   *  their store via preseedForkTranscript before spawn — so by the time
-   *  any ingest can race here, the seq space is complete.
+   *  and the remaining fresh-id spawn path (fork) pre-seeds its store via
+   *  preseedForkTranscript before spawn — so by the time any ingest can race
+   *  here, the seq space is complete.
    *
    *  `forcePendingRebuild` (spec §8.1, Task 5): the quiesceAndRebuild executor
    *  passes true so a durable rebuild-pending operation forces the ordered
@@ -11562,7 +11337,7 @@ export class SessionManager {
 
   /** Rebuild-admission fence (spec §8.1): while a rebuild-pending operation
    *  awaits its committed generation, transcript mutations (send / scheduled
-   *  fire / fork / discard / Side Chat pre-seed) are refused with 409
+   *  fire / fork / discard) are refused with 409
    *  REBUILD_REQUIRED. DISTINCT from the degraded 423 fence — the old
    *  projection is intact and the session is mid-rebuild, not broken.
    *  No-op when the holder is healthy or absent. */
@@ -11592,7 +11367,7 @@ export class SessionManager {
    *  ruling). The sync gate above reads the in-memory holder flag — but unload
    *  DROPS the holder, so a DORMANT source carrying a durable rebuild-pending
    *  payload would pass the sync gate until a reconcile re-arms it. fork /
-   *  discard / Side Chat pre-seed read the SOURCE's projection: a dormant-source
+   *  discard read the SOURCE's projection: a dormant-source
    *  fork pre-seeds from the provider log and can lose the only pending copy
    *  (§11 "避免丢失唯一 pending 副本"). When the holder is absent, read the
    *  durable authority (readPendingRebuilds over the sidecar) and refuse if any
@@ -11914,7 +11689,7 @@ export class SessionManager {
       const meta = this.sessions.get(id)?.meta ?? this.store?.get(id)
       const provider = this.providers.get(meta?.provider ?? this.defaultProvider)
       if (!provider?.readHistoryForReconcile) return false
-      const result = await provider.readHistoryForReconcile(id, {})
+      const result = await provider.readHistoryForReconcile(id)
       if (result.status !== 'ok') return false
       return result.entries.some((e) => {
         const m = e.message as { type?: string; subtype?: string; uuid?: string }
@@ -11928,7 +11703,7 @@ export class SessionManager {
    *  fork's pump starts — the fork-path counterpart of resume()'s
    *  pre-spawn reconcile, closing the same chronology hole.
    *
-   *  The hole: fork()/createSideChat() spawn a NEW id with
+   *  The hole: fork() spawns a NEW id with
    *  `resume: sourceId, forkSession: true`, and the CLI copies the source
    *  conversation into the fork's own JSONL only when its subprocess
    *  starts — so a generic jsonl reconcile can never see the pre-fork
@@ -11972,13 +11747,13 @@ export class SessionManager {
   private async preseedForkTranscript(
     forkId: string,
     sourceId: string,
-    opts: { seed?: SDKMessage[]; afterUuid?: string } = {},
+    opts: { seed?: SDKMessage[] } = {},
   ): Promise<{ promptUuids: PromptUuidEntry[]; historySeed: SDKMessage[] }> {
     const t = this.getOrCreateTranscript(forkId)
     if (t.reconciled) return { promptUuids: [], historySeed: opts.seed ?? [] }
     try {
       t.store.hydrate(foldSidecarRows(await t.sidecar.load()))
-      const entries = opts.seed ?? (await this.composeTranscriptEntries(sourceId, opts.afterUuid))
+      const entries = opts.seed ?? (await this.composeTranscriptEntries(sourceId))
       backfillFromEntries(t, entries)
       // Persist the pre-seed snapshot + spawn markers (spec §11): the canonical
       // fallback if the fork's CLI never copies the target log. spawnStarted is
@@ -13119,14 +12894,7 @@ export class SessionManager {
     if (!live && !meta) {
       throw new HttpError(404, 'session not found')
     }
-    // Side Chat: exclude the inherited parent prefix via the fork boundary so
-    // paging (the client's loadOlder scroll-up) never surfaces the parent's
-    // history inside the Side Chat UI. Undefined for non-Side-Chat sessions.
-    const afterUuid = live?.meta.forkBoundaryUuid ?? meta?.forkBoundaryUuid
-    let page = await this.readProviderHistoryPage(live?.meta.provider ?? meta?.provider ?? this.defaultProvider, id, {
-      ...opts,
-      ...(afterUuid ? { afterUuid } : {}),
-    })
+    let page = await this.readProviderHistoryPage(live?.meta.provider ?? meta?.provider ?? this.defaultProvider, id, opts)
     // Mid-run steering 回放拼接（spec §8.2）：steered 消息不在 CLI JSONL 里
     // （additionalContext 落盘为不可渲染的 attachment），sidecar 是它唯一的
     // 磁盘回放来源——按 steeredAt 时间戳拼进页面。splice 自带去重规则
@@ -13174,10 +12942,7 @@ export class SessionManager {
 
       let entries: HistoryEntry[]
       try {
-        // Side Chat: exclude the inherited parent prefix via the fork boundary
-        // so parent content doesn't surface as a hit under the Side Chat title.
-        const afterUuid = live?.meta.forkBoundaryUuid ?? meta?.forkBoundaryUuid
-        entries = await provider.readHistoryEntries(info.id, afterUuid ? { afterUuid } : {})
+        entries = await provider.readHistoryEntries(info.id)
       } catch (err) {
         log.warn(`[session-manager] searchMessages(${info.id}) history read failed:`, err)
         return
@@ -13919,9 +13684,7 @@ export class SessionManager {
    *                        plan-approval mode switch goes through the locked
    *                        setPermissionMode AFTER the permission resolved.)
    *    reads / queries / subscriptions (list, get, subscribe*, contextUsage, …)
-   *    create, createSideChat — fresh random id, nothing to contend with.
-   *                        (createSideChat's transcript-missing mark on the
-   *                        PARENT is a field-scoped store.patch.)
+   *    create — fresh random id, nothing to contend with.
    *    unload            — internal primitive used under locks (clear, discard,
    *                        sleep, delete, resume) and by the health monitor /
    *                        shutdown; delete is its locked public entry.
@@ -14212,8 +13975,8 @@ export class SessionManager {
   /** Base Options fields shared by every "spawn a Query carrying forward
    *  this session's settings" builder: doResume, respawnFresh, fork, clear.
    *  Each call site still explicitly sets its own purpose-specific extras on
-   *  top of this (agent, `resume`/`forkSession`/`resumeSessionAt`, `memory`/
-   *  the Side Chat systemPrompt) — which of those apply genuinely
+   *  top of this (agent, `resume`/`forkSession`/`resumeSessionAt`, `memory`)
+   *  — which of those apply genuinely
    *  differs per path (e.g. only fork/clear carry `memory`), so
    *  folding them in here would hide at each call site which fields it
    *  actually carries forward. `agent` is deliberately NOT folded in either:
@@ -14286,9 +14049,8 @@ export class SessionManager {
 
   /** Build the SDK resume Options for autoResume (clean idle-exit) and the
    *  other re-spawn paths. Centralized so they can't drift on resume
-   *  semantics — MCP re-apply, Side Chat systemPrompt re-injection, skill
-   *  policy, beta flags, canUseTool. Async because MCP OAuth tokens may need
-   *  refreshing. */
+   *  semantics — MCP re-apply, skill policy, beta flags, canUseTool. Async
+   *  because MCP OAuth tokens may need refreshing. */
   private async buildResumeOpts(session: Session): Promise<Options> {
     const resumeOpts: Options = {
       resume: session.meta.id,
@@ -14311,23 +14073,8 @@ export class SessionManager {
           } as Settings)
         : undefined,
     }
-    // Side Chat sessions carry a systemPrompt boundary (SIDE_DEVELOPER_INSTRUCTIONS)
-    // that establishes the "non-mutating inspection" contract at turn-zero. The
-    // SDK does not persist systemPrompt across resume, so a Side Chat that
-    // idle-exits and is auto-resumed would silently drop the boundary and the
-    // model would behave like a normal workspace-mutating session. Re-inject
-    // the same systemPrompt on resume so the boundary survives.
-    if (session.meta.parentId) {
-      resumeOpts.systemPrompt = {
-        type: 'preset',
-        preset: 'claude_code',
-        append: SIDE_DEVELOPER_INSTRUCTIONS,
-        snapshot: false,
-      }
-    }
-    // The @-reference guidance rides every respawn too (the SDK does not
-    // persist systemPrompt across resume) — composed after the Side Chat
-    // boundary above when present, same as the spawn() funnel.
+    // The @-reference guidance rides every respawn (the SDK does not persist
+    // systemPrompt across resume).
     resumeOpts.systemPrompt = withFileReferenceGuidance(resumeOpts.systemPrompt)
     // Re-apply the session's OWN MCP selection (same as resume/fork).
     await this.applySessionMcpServers(resumeOpts, session.meta.mcpServerNames, session.meta.id)
@@ -14444,7 +14191,7 @@ export class SessionManager {
           }
         },
         onActiveWorktree: (worktree) => this.applyActiveWorktree(session.meta.id, worktree),
-        systemPromptAppend: nativeSystemPromptAppend(session.meta.parentId),
+        systemPromptAppend: FILE_REFERENCE_GUIDANCE,
         teamPort: this.teamToolPort,
         providerExtras: { sdkOptions },
       }

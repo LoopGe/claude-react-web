@@ -174,9 +174,8 @@ export interface WorkingBubbleProps {
    *  this with that subagent's toolUseId — the host (Chat) opens the overlay
    *  pointed at that subagent. */
   onOpenSubagent?: (toolUseId: string) => void
-  /** Whether a turn is currently running in this panel. Defaults to true
-   *  (callers that only mount the bubble around live work — SideChatDrawer —
-   *  never hit the idle state). When false AND not waiting, the bubble is
+  /** Whether a turn is currently running in this panel. Defaults to true.
+   *  When false AND not waiting, the bubble is
    *  "idle": the turn ended, and with the tasks entry in the composer the
    *  bubble has nothing to show unless subagents are still listed — it
    *  renders null rather than an empty bar shell. */
@@ -357,7 +356,7 @@ export type LiveWorkingBubbleProps = Omit<WorkingBubbleProps, 'activePhase' | 't
  *  `activePhase` and (opt-in) `thinkingTokens` — instead of receiving them
  *  from the panel. Those fields change many times per turn (a phase per
  *  content block, a thinking estimate per delta), and taking them as props
- *  meant the whole host (Chat, or ChatPanel for the side chat) re-rendered
+ *  meant the whole host (Chat) re-rendered
  *  for each one. Here only this leaf and the memoized bubble do.
  *
  *  Parity with the old prop-fed path:

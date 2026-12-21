@@ -7,8 +7,6 @@
 //   - restart + resume: a SECOND SessionManager over the same stateDir restores
 //     the persisted turn into the history page and into search;
 //   - fork: a new id whose native log is seeded from the source's turn;
-//   - side chat: the child's history PAGE hides the inherited parent prefix
-//     while its own native log still carries it as model context;
 //   - delete({ deleteTranscript }) removes the native log;
 //   - /clear spawns a fresh id with its own log and leaves the source log.
 
@@ -55,8 +53,6 @@ const PROMPT = 'persisted-prompt-marker'
 const REPLY = 'persisted-reply-marker'
 const SECOND_PROMPT = 'second-prompt-marker'
 const SECOND_REPLY = 'second-reply-marker'
-const CHILD_PROMPT = 'child-prompt-marker'
-const CHILD_REPLY = 'child-reply-marker'
 
 /** A text turn with a scriptable prompt-token level: the auto-compact trigger
  *  compares provider-reported usage against the pin-derived threshold, so a
@@ -303,45 +299,6 @@ describe('native provider persistence through SessionManager', () => {
     expect(JSON.stringify(liveSession(sm, child.id).runtime.transcript.history)).not.toContain(SECOND_REPLY)
   }, 20000)
 
-  it('side chat hides the inherited parent prefix from its history page but keeps it in its log', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'sm-native-side-'))
-    dirs.push(dir)
-
-    const { provider, sm } = await makeFixture(dir)
-    const parentId = await createAndSend(sm, dir)
-    sessionIds.push({ sm, id: parentId })
-    await waitForPersistedTurn(provider, parentId)
-
-    const child = await sm.createSideChat(parentId)
-    sessionIds.push({ sm, id: child.id })
-    expect(child.id).not.toBe(parentId)
-    expect(await hasNativeSessionLog(dir, child.id)).toBe(true)
-
-    // UI-facing page: the inherited prefix is reference-only model context.
-    // A page read before the child's first turn is empty, so the exclusion
-    // assertions below would be vacuous. Run one child turn first — then the
-    // page has positive content of its own to prove the boundary filters the
-    // parent prefix rather than everything.
-    armStream(provider, CHILD_REPLY)
-    await sendTurn(sm, child.id, CHILD_PROMPT)
-    // sendTurn only waits for the `result` frame; the assistant frame is
-    // flushed fire-and-forget and the awaited turn/end flush lands after
-    // runTurn emits it. Gate on the durable child turn before reading.
-    await waitForPersistedTurn(provider, child.id, CHILD_REPLY)
-
-    const page = await sm.getHistoryPage(child.id, { limit: 10 })
-    expect(pageText(page)).toContain(CHILD_PROMPT)
-    expect(pageText(page)).toContain(CHILD_REPLY)
-    expect(pageText(page)).not.toContain(PROMPT)
-    expect(pageText(page)).not.toContain(REPLY)
-
-    // The child's own native log still carries the inherited conversation.
-    const entries = await provider.readHistoryEntries(child.id, {})
-    expect(JSON.stringify(entries)).toContain(PROMPT)
-    expect(JSON.stringify(entries)).toContain(REPLY)
-    expect(JSON.stringify(entries)).toContain(CHILD_REPLY)
-  }, 20000)
-
   it('delete with deleteTranscript removes the native log', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'sm-native-delete-'))
     dirs.push(dir)
@@ -551,7 +508,7 @@ describe('native provider persistence through SessionManager', () => {
 
     // Every read surface synthesizes exactly ONE boundary + ONE summary, with
     // the same identities — no duplicate card appended by disk replay.
-    const snapshot = await second.provider.readHistoryForReconcile(info.id, {})
+    const snapshot = await second.provider.readHistoryForReconcile(info.id)
     expect(snapshot.status).toBe('ok')
     const snapMsgs = snapshot.entries.map((e) => e.message as Record<string, unknown>)
     expect(snapMsgs.filter(isBoundaryFrame)).toHaveLength(1)
@@ -611,12 +568,12 @@ describe('native provider persistence through SessionManager', () => {
     expect((pageMsgs.find(isBoundaryFrame) as { uuid: string }).uuid).toBe(uuid)
     expect((pageMsgs.find(isSummaryFrame) as { uuid: string }).uuid).toBe(summaryUuid)
 
-    const entries = await second.provider.readHistoryEntries(id, {})
+    const entries = await second.provider.readHistoryEntries(id)
     const entryMsgs = entries.map((e) => e.message as Record<string, unknown>)
     expect(entryMsgs.filter(isBoundaryFrame)).toHaveLength(1)
     expect(entryMsgs.filter(isSummaryFrame)).toHaveLength(1)
 
-    const snapshot = await second.provider.readHistoryForReconcile(id, {})
+    const snapshot = await second.provider.readHistoryForReconcile(id)
     expect(snapshot.status).toBe('ok')
     const snapMsgs = snapshot.entries.map((e) => e.message as Record<string, unknown>)
     expect(snapMsgs.filter(isBoundaryFrame)).toHaveLength(1)

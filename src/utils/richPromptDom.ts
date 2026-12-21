@@ -369,7 +369,7 @@ function appendQuoteMark(doc: Document, parent: Element, className: string): voi
  * Build the composer's atomic quote chip: a `contenteditable=false` span whose
  * `data-quote-ref` is the side-map id (the serialization is the `[Quote #N]`
  * label) and whose visible text is the DECODED excerpt resolved from the map.
- * With no resolvable content (a host without a quote map, e.g. the side chat)
+ * With no resolvable content (a host without a quote map)
  * the chip displays the label itself — still atomic, still round-tripping.
  * The whole-chip removal button swaps the quote mark for a × on hover (CSS).
  * The full decoded text rides a native `title`: the bridge is React-free (it

@@ -377,14 +377,14 @@ export class FakeTestProvider implements AgentProvider {
     return out
   }
 
-  readHistoryPage(id: string, opts: { before?: number; beforeUuid?: string; limit: number; afterUuid?: string }): Promise<HistoryPage> {
+  readHistoryPage(id: string, opts: { before?: number; beforeUuid?: string; limit: number }): Promise<HistoryPage> {
     return jsonlPageCache.readPage(id, opts)
   }
-  readHistoryEntries(id: string, opts: { afterUuid?: string }): Promise<HistoryEntry[]> {
-    return readHistoryEntries(id, opts)
+  readHistoryEntries(id: string): Promise<HistoryEntry[]> {
+    return readHistoryEntries(id)
   }
-  readHistoryForReconcile(id: string, opts: { afterUuid?: string }): Promise<HistoryReadResult> {
-    return readHistorySnapshot(id, opts)
+  readHistoryForReconcile(id: string): Promise<HistoryReadResult> {
+    return readHistorySnapshot(id)
   }
   async hasTranscript(meta: SessionMeta): Promise<boolean> {
     const info = await fakeSdkMocks.getSessionInfo(meta.id)

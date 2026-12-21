@@ -76,7 +76,7 @@ interface Props {
    *  paste un-undoable. */
   onPasteText?: (raw: string, after: string) => string | null
   /** Store a formatted blockquote run in the quote side map and return its id.
-   *  Required for `insertQuoteAtCaret`; hosts without it (side chat) never
+   *  Required for `insertQuoteAtCaret`; hosts without it never
    *  register a quote insert. */
   addQuote?: (content: string) => number
   /** Resolve a quote id to its stored blockquote run, for the chip's excerpt
@@ -150,8 +150,7 @@ export function RichPromptInput({
   const ref = editorRef ?? localRef
   // A draft past max-height scrolls like every other scroll surface in the
   // app, so the editor carries the unified overlay scrollbar. Attaching HERE,
-  // inside the editor component, keeps every host (Composer, SideChatDrawer)
-  // on the same control with no per-host wiring to forget. respectHiddenOverflow
+  // inside the editor component, keeps every host on the same control with no per-host wiring to forget. respectHiddenOverflow
   // opts into native-faithful gating: syncEditorHeight keeps overflow:hidden
   // while the height tween grows the box, and the thumb must not flash
   // mid-tween (dialog bodies' height-tween clipping keeps the default).

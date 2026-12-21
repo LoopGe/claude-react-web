@@ -1,6 +1,5 @@
 // Shared AnimatePresence child for the transcript's bottom-overlay cards
-// (TodoChecklist / MonitorBar / the WorkingBubble — via Chat and
-// SideChatDrawer). Owns the motion.div that runs the mount rise-in and the
+// (TodoChecklist / MonitorBar / the WorkingBubble via Chat). Owns the motion.div that runs the mount rise-in and the
 // staggered exit (see useBottomCardMotion), plus the EXIT-ONLY overflow clip.
 //
 // The clip must NOT apply at rest: the wrapper hugs its card exactly (top edge

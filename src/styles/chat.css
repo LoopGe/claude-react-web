@@ -2,11 +2,7 @@
 /* Reading-area container contract — every element that hosts a chat reading
    column declares these three variables. Must live at this level (NOT :root)
    because --chat-reading-inset's formula uses 100%, which resolves to the
-   container's own width. .side-chat-drawer is a sibling of .chat-panel-body
-   (NOT inside .chat — see ChatPanel.tsx), so without its own copy, every
-   `padding: Xpx var(--chat-reading-inset)` shorthand inside the drawer would
-   hit IACVT and collapse to padding:0 — losing vertical padding too, not just
-   the horizontal inset.
+   container's own width.
 
    Adding a host: add its selector to the two `--chat-reading-inset` lists
    below (the base formula here and the round() enhancement after :root), and
@@ -17,8 +13,8 @@
    Subagent transcripts are such hosts: SubagentTranscriptDialog renders
    MessageList through an Overlay PORTALED to <body> (root
    .subagent-transcript), and the resource pane's task/subagent pages render
-   it through .subagent-transcript-body — both outside .chat and
-   .side-chat-drawer. .resource-agent-conversation is the sync-agent mirror
+   it through .subagent-transcript-body — both outside .chat.
+   .resource-agent-conversation is the sync-agent mirror
    host in the same pane. Missing --chat-reading-max-width is what truncated
    the thinking preview with no "…": `.msg.assistant`'s
    `max-width: min(var(--chat-reading-max-width), 100%)` went IACVT → `none`,
@@ -28,15 +24,13 @@
    the pane edge — the preview never overflowed its own box, so its ellipsis
    never fired. */
 .chat,
-.side-chat-drawer,
 .subagent-transcript,
 .subagent-transcript-body,
 .resource-agent-conversation {
   --chat-reading-max-width: 900px;
   --chat-reading-inset: max(var(--chat-reading-min-inset), calc((100% - var(--chat-reading-max-width)) / 2));
 }
-.chat,
-.side-chat-drawer {
+.chat {
   --chat-reading-min-inset: 12px;
 }
 .subagent-transcript,
@@ -78,7 +72,6 @@
 }
 @supports (width: round(1px, 1px)) {
   .chat,
-  .side-chat-drawer,
   .subagent-transcript,
   .subagent-transcript-body,
   .resource-agent-conversation {
@@ -773,11 +766,9 @@ button.chat-empty-env-chip:hover {
   border-color: var(--fg-muted);
 }
 
-/* Two-line empty state used by Side Chat (and any caller passing custom
-   emptyStateContent in this shape). Title carries primary weight, hint
-   sits a step smaller and more muted, explaining a property of the
-   surrounding container — e.g. "ephemeral, closing deletes the
-   conversation" for Side Chat. */
+/* Two-line empty state used by custom transcript hosts (subagent / workflow
+   overlays, any caller passing custom emptyStateContent in this shape). Title
+   carries primary weight, hint sits a step smaller and more muted. */
 .chat-messages-empty-side {
   display: flex;
   flex-direction: column;
@@ -801,9 +792,9 @@ button.chat-empty-env-chip:hover {
    space, no permanent idle hint. The wrapper is always mounted (stable
    aria-live region); visibility flips via .is-visible so the fade/slide
    transition runs both ways.
-   Positioning is MOUNT-SCOPED (see .chat-top-stack and
-   .side-chat-drawer-stage rules) — the component itself stays neutral so
-   each site decides anchor + z-index, mirroring how the overlay stacks do.
+   Positioning is MOUNT-SCOPED (see .chat-top-stack) — the component itself
+   stays neutral so each site decides anchor + z-index, mirroring how the
+   overlay stacks do.
    The wrapper stays pointer-events:none even when visible; only the pill
    re-enables (its empty flanks must click/wheel through to the transcript). */
 .chat-older-float {
@@ -831,16 +822,6 @@ button.chat-empty-env-chip:hover {
   position: static;
   align-self: center;
   flex: 0 0 auto;
-}
-/* Side drawer: absolutely anchored inside .side-chat-drawer-stage (the
-   positioned wrapper in SideChatDrawer.tsx) — the body below it scrolls, so
-   the pill must not anchor to anything that scrolls with the content. */
-.side-chat-drawer-stage .chat-older-float {
-  position: absolute;
-  top: var(--space-2);
-  left: 0;
-  right: 0;
-  z-index: 2;
 }
 /* Frosted pill shell — same vocabulary as .pinned-user-message (overlays.css):
    theme vars only, so light/dark follow the theme with no extra rules. */
@@ -4588,201 +4569,6 @@ button.msg-mention-chip:hover {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-
-/* ─── Side Chat Drawer ─────────────────────────────────────────────── */
-.side-chat-drawer {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(50%, 640px);
-  min-width: 320px;
-  z-index: var(--z-panel-overlay);
-  background: var(--bg);
-  border-left: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  box-shadow: var(--drawer-shadow);
-  animation: drawer-in var(--motion-duration-base) var(--motion-ease-enter) both;
-}
-.side-chat-drawer.exiting {
-  animation: drawer-out var(--motion-duration-fast) var(--motion-ease-exit) both;
-  pointer-events: none;
-}
-.side-chat-drawer.collapsing {
-  animation: drawer-out var(--motion-duration-base) var(--motion-ease-exit) both;
-  pointer-events: none;
-}
-.side-chat-drawer-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-.side-chat-drawer-back {
-  font-family: var(--mono);
-}
-.side-chat-drawer-parent-title {
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.side-chat-drawer-title {
-  flex: 1;
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-medium);
-  color: var(--fg-muted);
-}
-.side-chat-drawer-stage {
-  /* Positioned ancestor for the older-history float; wraps the scrolling
-     body so the pill stays pinned while messages scroll beneath it. */
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-.side-chat-drawer-body {
-  flex: 1;
-  overflow-y: auto;
-  overflow-x: hidden;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-.side-chat-drawer-permission {
-  flex-shrink: 0;
-  border-top: 1px solid var(--border);
-}
-.side-chat-drawer-footer {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-  padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--border);
-  flex-shrink: 0;
-}
-.side-chat-drawer-footer .image-previews {
-  display: flex;
-  gap: var(--space-1-5);
-  flex-wrap: wrap;
-  padding-bottom: var(--space-0-5);
-}
-.side-chat-drawer-footer .image-preview-card {
-  position: relative;
-  width: 56px;
-  height: 56px;
-  /* radius rides the base .image-preview-card (card tier) */
-  overflow: hidden;
-  border: 1px solid var(--border);
-  flex-shrink: 0;
-}
-.side-chat-drawer-footer .image-preview-card img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  /* cursor comes from the base .image-preview-card img rule */
-}
-.side-chat-drawer-footer .image-preview-remove {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  min-width: var(--size-24px);
-  min-height: var(--size-24px);
-  border-radius: var(--radius-circle);
-  background: color-mix(in srgb, var(--bg) 76%, transparent);
-  color: var(--fg);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  border: none;
-  padding: 0;
-  line-height: 1;
-}
-.side-chat-drawer-footer .image-preview-remove:hover {
-  background: color-mix(in srgb, var(--bg) 92%, transparent);
-}
-.side-chat-image-error {
-  font-size: var(--fs-xs);
-  color: var(--msg-error-fg);
-}
-/* Stack attach + send vertically in the Side Chat drawer. The main
-   composer moved to a horizontal bottom bar inside a floating card; the
-   drawer footer keeps its own compact vertical stack (narrow column). */
-.side-chat-drawer-actions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-  flex-shrink: 0;
-}
-/* Stretch (not flex-end) so the action column and textarea share one
-   height — the textarea grows to match the stacked buttons, just like
-   the main composer row. */
-.side-chat-drawer-input-row {
-  display: flex;
-  align-items: stretch;
-  gap: var(--space-2);
-}
-.side-chat-drawer-input {
-  flex: 1;
-  resize: none;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elev);
-  color: var(--fg);
-  font: inherit;
-  font-size: var(--fs-sm);
-  padding: var(--space-2) var(--space-2-5);
-  outline: none;
-  min-height: 40px;
-  max-height: 180px;
-  /* The editor is now a contenteditable, not a textarea. Literal `\n` in
-     text nodes needs `pre-wrap` to render as line breaks (the serializer
-     never materialises <br>), and content past max-height must scroll
-     instead of spilling into the footer — the old textarea did both
-     natively. */
-  white-space: pre-wrap;
-  word-break: break-word;
-  overflow-wrap: anywhere;
-  overflow-y: auto;
-  cursor: text;
-  transition:
-    height var(--motion-duration-fast) var(--motion-ease-standard),
-    border-color var(--motion-duration-fast) var(--motion-ease-standard),
-    box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
-}
-.side-chat-drawer-input:focus {
-  /* 3px outer ring instead of just a 1px border colour shift — the
-     border change alone is easy to miss for low-vision / colourblind
-     users (WCAG 2.4.7 focus-visible). box-shadow draws outside the
-     element box so no layout impact. */
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
-}
-@media (prefers-reduced-motion: reduce) {
-  .side-chat-drawer,
-  .side-chat-drawer.exiting,
-  .side-chat-drawer.collapsing {
-    animation: none;
-  }
-  /* Same rule as the main composer: the focus chrome may still fade, the
-     typing tween may not. */
-  .side-chat-drawer-input {
-    transition:
-      border-color var(--motion-duration-fast) var(--motion-ease-standard),
-      box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
-  }
-}
-@media (max-width: 640px) {
-  .side-chat-drawer {
-    width: 100%;
-    min-width: 0;
-  }
 }
 
 /* Rich composer: a contenteditable that renders `[Pasted text #N]` as chips.

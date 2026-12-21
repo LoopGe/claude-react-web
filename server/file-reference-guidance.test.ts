@@ -42,8 +42,8 @@ describe('withFileReferenceGuidance', () => {
     })
   })
 
-  it('appends after an existing preset append (Side Chat instructions compose)', () => {
-    const existing = 'You are in a side conversation, not the main thread.'
+  it('appends after an existing preset append', () => {
+    const existing = 'You are a custom preset.'
     const out = withFileReferenceGuidance({
       type: 'preset',
       preset: 'claude_code',
@@ -106,8 +106,7 @@ describe('withFileReferenceGuidance', () => {
 
   it('renders fresh on every request (snapshot: false) so guidance updates survive resume', () => {
     // The SDK records a snapshot:true prompt at first request and replays it
-    // verbatim on resume — an app-managed append must opt out, exactly like
-    // the Side Chat instructions do.
+    // verbatim on resume — an app-managed append must opt out.
     const shapes: SystemPrompt[] = [
       undefined,
       'CUSTOM',

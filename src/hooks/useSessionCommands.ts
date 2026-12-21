@@ -3,7 +3,7 @@
 // returns its shared `SessionCommands` instance.
 //
 // Memoization is keyed by the SessionStore instance (a WeakMap), so every
-// caller for a given session — the Chat and SideChatDrawer components today
+// caller for a given session — the Chat component today
 // — shares ONE factory result. The entry is
 // GC'd when the store leaves the registry (session deleted), so the cache
 // never outlives the store it serves.

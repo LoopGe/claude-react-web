@@ -56,14 +56,14 @@ spill 定位符的第二条 user 消息），复杂度同终端，不是"加个�
 - **系统提示**：`server/file-reference-guidance.ts` 的 `FILE_REFERENCE_GUIDANCE`
   （改编自 DSH FILE_REFERENCE_PROMPT）+ `withFileReferenceGuidance` 组合器。
   claude 在 `spawn()` **和** `buildResumeOpts()`（resume/respawn 唯一 opts 入口）
-  都设 preset-append；native 走 `nativeSystemPromptAppend` →
-  `systemPromptAppend`（spawn + respawnInPlace 两处）。preset-append 与
+  都设 preset-append；native 走 `systemPromptAppend`（spawn + respawnInPlace
+  两处）。preset-append 与
   `Options.agent` persona **合成而非覆盖**——CLI 0.3.311 源码（`Trr` 组合器两条
   分支都追加 appendSystemPrompt）+ live 差分探针证实；resume 重注入亦经 live
   探针证实（persona + guidance 引文在 resume 后都在，引文从未进入对话历史，
   排除回声污染；无 guidance 对照组报 GUIDANCE-ABSENT）。统一 `snapshot:false`：
   引导是 app 管理文本，跨版本会变，录制的 prompt 会在 resume 时原样重放、丢掉
-  新引导（同 Side Chat 的理由）。
+  新引导。
 - **点击预览**：`src/utils/mention-resource.ts` 的 `openMentionResource` →
   `fileResource(sessionId, absPath)` → ResourceModal（live-only read-file；
   散文 mention/已删路径/dormant 会话显示既有 read-failed 帧）。composer chip
@@ -128,7 +128,7 @@ spill 定位符的第二条 user 消息），复杂度同终端，不是"加个�
   `server/file-search.test.ts`（git/walk/排序/围栏/不可列目录 + dormant 真实
   manager 路由）、
   `file-reference-guidance.test.ts` + `session-manager.test.ts` 接线（spawn /
-  resume / fork / clear / side-chat / native 双通道；spawn/respawn 各钉单次
+  resume / fork / clear / native 双通道；spawn/respawn 各钉单次
   出现计数，toContain 抓不到重复注入）、
   `file-blocks` / `mention-resource` / `MessageView.mention` / `exportConversation`。
 - 浏览器 E2E：`tests/browser/file-reference.spec.ts`（app-config fixture harness，

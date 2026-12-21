@@ -304,13 +304,12 @@ interface Props {
   onUserMessagesChange?: (msgs: { id: string; text: string; index: number; uuid: string | null }[]) => void
   /** Override the empty-state content shown when there are no messages and
    *  replay is ready. Defaults to a generic "Type a message below to start
-   *  the conversation." prompt. Side Chat overrides this to communicate the
-   *  ephemeral nature of the drawer. */
+   *  the conversation." prompt. Callers such as SubagentOverlay override it. */
   emptyStateContent?: ReactNode
   /** Extra node injected into the DEFAULT empty state (rendered inside
    *  ChatEmptyState below the subtitle) — the environment section showing
    *  the session's spawned-with MCP servers / plugins. Ignored when
-   *  `emptyStateContent` overrides the default (Side Chat, SubagentOverlay),
+   *  `emptyStateContent` overrides the default (e.g. SubagentOverlay),
    *  and the easter-egg game branch never sees it. Callers must pass a
    *  referentially stable node — an inline element fails this component's
    *  memo() shallow compare on every parent render. */
@@ -342,7 +341,7 @@ interface Props {
   onPinnedUserMessageChange?: (info: { id: string; text: string } | null) => void
   /** Force-stop the current in-flight `!`/`!!` command. Wired to the "stop"
    *  button on a pending bash card. Undefined when no abort surface is
-   *  available (e.g. Side Chat drawer renders its own MessageList without it). */
+   *  available. */
   onAbortBash?: () => void
   /** Turn-tail actions (turn-tail spec). Copy the turn's last assistant text,
    *  fork from a safe anchor, rewind files to the turn's head user message,
@@ -365,7 +364,7 @@ interface Props {
    *  Provided to nested tool cards via the BackgroundTool context so running
    *  Bash cards / synchronous subagent cards can offer a "background this"
    *  button keyed on their own tool_use id. Undefined where backgrounding
-   *  isn't wired (Side Chat drawer, WorkflowOverlay, transcript exports —
+   *  isn't wired (WorkflowOverlay, transcript exports —
    *  only the main Chat and SubagentOverlay message lists provide it), and
    *  whenever no turn is active (Chat gates it on its turn-active signal so
    *  a card stuck on 'running' can't offer a dead action). */
@@ -1756,8 +1755,8 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       // WorkflowOverlay drill-ins) render a slice of the same already-paged
       // window and must not re-trigger paging on their own. The discriminators
       // are the subview markers themselves (`parentToolUseIdFilter` /
-      // `subagent`), NOT `sessionId`: the main transcript and the Side Chat
-      // drawer both pass a sessionId AND a working `loadOlder`.
+      // `subagent`), NOT `sessionId`: the main transcript also passes a
+      // sessionId AND a working `loadOlder`.
       if (
         parentToolUseIdFilter == null &&
         !subagent &&
@@ -2358,7 +2357,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
         />
         {/* The empty-state block, gated on "nothing rendered" AND — for the
             DEFAULT "Start a conversation" stack — "no transcript data".
-            `emptyStateContent` (Side Chat / SubagentOverlay) still shows on
+            `emptyStateContent` (e.g. SubagentOverlay) still shows on
             "nothing rendered" alone: a custom empty state is a legitimate
             answer to "this view has no rows", whereas the new-chat stack is
             only for a transcript with no items at all. Without the

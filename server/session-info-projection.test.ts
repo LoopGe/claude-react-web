@@ -64,8 +64,6 @@ function fullMeta(overrides: Partial<SessionMeta> = {}): SessionMeta {
     repoRoot: '/repo',
     worktree: undefined,
     activeWorktree: undefined,
-    parentId: undefined,
-    forkBoundaryUuid: undefined,
     mcpServerNames: ['alpha'],
     enabledPlugins: ['plug@market'],
     showPinnedUserMessage: true,
@@ -117,8 +115,8 @@ describe('SessionInfo projection', () => {
   it('classifies every SessionInfo key and keeps base fields identical live vs dormant', () => {
     const declared: Record<SessionInfoSource, number> = { base: 0, live: 0 }
     for (const source of Object.values(SESSION_INFO_SOURCE)) declared[source]++
-    expect(declared.base + declared.live).toBe(69)
-    expect(Object.keys(SESSION_INFO_SOURCE)).toHaveLength(69)
+    expect(declared.base + declared.live).toBe(68)
+    expect(Object.keys(SESSION_INFO_SOURCE)).toHaveLength(68)
 
     const ctx = makeContext()
     const meta = fullMeta()

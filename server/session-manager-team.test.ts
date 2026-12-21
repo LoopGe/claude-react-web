@@ -197,7 +197,7 @@ describe('SessionManager Agent Team lifecycle', () => {
     }
   })
 
-  it('treats disabling a non-team session as an idempotent no-op and rejects members/side chats', async () => {
+  it('treats disabling a non-team session as an idempotent no-op and rejects members', async () => {
     const plain = await sm.create({ cwd: dir, model: 'test-model' })
     const same = await sm.setTeamMode(plain.id, false)
     expect(same.team).toBeUndefined()
@@ -206,11 +206,6 @@ describe('SessionManager Agent Team lifecycle', () => {
     await sm.setTeamMode(plain.id, true)
     const member = await sm.spawnTeamMember(plain.id, { name: 'worker' })
     await expect(sm.setTeamMode(member.sessionId, true)).rejects.toMatchObject({
-      status: 400, code: 'TEAM_ROOT_REQUIRED',
-    })
-
-    const side = await sm.createSideChat(plain.id)
-    await expect(sm.setTeamMode(side.id, true)).rejects.toMatchObject({
       status: 400, code: 'TEAM_ROOT_REQUIRED',
     })
   })

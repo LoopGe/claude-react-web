@@ -368,7 +368,7 @@ describe('quote chips — display ≠ serialization bridge', () => {
   })
 
   it('displays the label itself when no content resolves (still atomic, still round-tripping)', () => {
-    // A host without a quote map (e.g. the side chat) passes no resolver.
+    // A host without a quote map passes no resolver.
     host.appendChild(renderTokens(document, [{ kind: 'quote', id: 1, label: '[Quote #1]' }]))
     const chip = host.querySelector(QUOTE_CHIP_SELECTOR)!
     expect(chip.querySelector('.quote-chip-text')!.textContent).toBe('[Quote #1]')

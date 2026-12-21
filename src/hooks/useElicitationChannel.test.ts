@@ -69,9 +69,8 @@ describe('useElicitationChannel', () => {
     expect(result.current.pending).toEqual([])
   })
 
-  it('does not fetch when sessionId is empty (e.g. no side chat)', async () => {
-    // Mirrors usePermissionChannel: the side-chat slot subscribes with ''
-    // when no session exists; the snapshot effect must short-circuit so we
+  it('does not fetch when sessionId is empty', async () => {
+    // The snapshot effect must short-circuit so we
     // don't fire `/sessions//elicitations` (404) on every panel mount.
     renderHook(() => useElicitationChannel(''))
 

@@ -16,8 +16,8 @@ export type OutgoingContentBlock =
 export type OutgoingMessageBody = { text: string } | { content: OutgoingContentBlock[] }
 
 /** Build the request body for an outgoing message. The single builder for
- *  the send path, the scheduled-send body, and the side-chat drawer — the
- *  three previously hand-kept-in-sync copies (the "KEEP IN SYNC" comment is
+ *  the send path and the scheduled-send body — the
+ *  two previously hand-kept-in-sync copies (the "KEEP IN SYNC" comment is
  *  now enforced by construction). Multimodal bodies include the text block
  *  only when the text has non-whitespace content. */
 export function buildOutgoingBody(

@@ -762,11 +762,7 @@ body.resizing-col .app-body {
   min-height: 0;
   background: var(--bg);
   overflow: hidden;
-  /* Establish the containing block for this panel's SideChatDrawer
-     (position:absolute; right:0). Without this, the drawer's containing
-     block is .main-body (the only positioned ancestor), so `right:0`
-     anchored to the whole panel area and every Side Chat slid in from
-     the far-right edge regardless of which panel opened it. */
+  /* Establish the containing block for absolutely-positioned panel overlays. */
   position: relative;
   /* Re-declare the user-bubble vars here so their color-mix() formulas
      re-evaluate against this panel's --accent. When a session sets a
@@ -1662,63 +1658,6 @@ body.resizing-col .app-body {
   }
 }
 
-/* Side Chat collapsed tab — vertical strip on the right edge of the
-   panel, vertically centred. Click to re-expand the drawer. */
-.side-chat-expand-tab {
-  position: absolute;
-  top: 50%;
-  right: 0;
-  transform: translateY(-50%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--size-20px);
-  height: 64px;
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-right: none;
-  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
-  color: var(--fg-muted);
-  cursor: pointer;
-  transition: background var(--motion-duration-fast) var(--motion-ease-standard),
-              color var(--motion-duration-fast) var(--motion-ease-standard);
-  z-index: 5;
-}
-.side-chat-expand-tab:hover {
-  background: var(--bg-elev-2);
-  color: var(--fg);
-}
-.side-chat-expand-tab:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-/* Working indicator dot — small pulsing accent dot pinned to the
-   tab's top-right corner. Active only while the collapsed Side Chat
-   is processing a turn, so users can spot background activity
-   without re-expanding. The tab is already position:absolute, so this
-   dot has it as its containing block and cannot displace anything. */
-.side-chat-expand-tab-dot {
-  position: absolute;
-  top: 4px;
-  right: 2px;
-  width: var(--size-6px);
-  height: var(--size-6px);
-  border-radius: var(--radius-circle);
-  background: var(--accent);
-  box-shadow: 0 0 0 2px var(--bg-elev);
-  animation: side-chat-expand-tab-pulse 1.6s var(--motion-ease-standard) infinite;
-}
-.side-chat-expand-tab.working {
-  color: var(--accent-text);
-}
-@keyframes side-chat-expand-tab-pulse {
-  0%, 100% { opacity: 0.6; transform: scale(1); }
-  50%      { opacity: 1;   transform: scale(1.25); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .side-chat-expand-tab-dot { animation: none; opacity: 1; }
-}
-
 /* Row 2 pieces: project chip (avatar + project name only — the parent path
    and full cwd live in the popover, per the header-chip design) on the left,
    and the git chip right-aligned opposite it (see the margin-left rule near
@@ -2250,7 +2189,7 @@ body.resizing-col .app-body {
 /* Error / status strip.
    Default stays a full-bleed bar for any host that wants global chrome
    (the App-level reconnect banner used this; connection status is now a
-   toast). Inside a chat reading column (panel errors, Side Chat) it becomes a
+   toast). Inside a chat reading column (panel errors) it becomes a
    floating card matching WorkingBubble / composer so the bottom stack shares
    one language. Empty state stays sr-only via .error-bar-empty and is
    excluded from the card treatment so the 1×1 live region never paints. */
@@ -2261,8 +2200,7 @@ body.resizing-col .app-body {
   color: var(--msg-error-fg);
   font-size: var(--fs-base);
 }
-.chat .error-bar:not(.error-bar-empty),
-.side-chat-drawer .error-bar:not(.error-bar-empty) {
+.chat .error-bar:not(.error-bar-empty) {
   margin: var(--space-2) var(--chat-reading-inset);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--msg-error-border);

@@ -24,8 +24,8 @@ export function BackgroundToolProvider({
 }
 
 /** Read the background-this-tool-call action for the owning session, or
- *  undefined when no provider is in scope (transcript exports, tests, the
- *  Side Chat drawer — places where backgrounding isn't wired). */
+ *  undefined when no provider is in scope (transcript exports, tests —
+ *  places where backgrounding isn't wired). */
 export function useBackgroundTool(): ((toolUseId: string) => void) | undefined {
   return useContext(Ctx)
 }

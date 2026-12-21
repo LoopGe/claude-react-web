@@ -192,8 +192,8 @@ export function useMentionStatValue(sessionId: string | undefined): MentionStatV
     // Deliberately addSessionListener WITHOUT hub.subscribe: server-side
     // git-snapshot fan-out rides the per-connection channel that the panel
     // hosting this MessageList already holds (useChatStream / the
-    // session-synchronizer — ChatPanel.side-chat.test pins that the
-    // synchronizer OWNS the subscribe count, so a redundant ref-count bump
+    // session-synchronizer — the synchronizer OWNS the subscribe count, so a
+    // redundant ref-count bump
     // from here would violate it). The session listener map is independent of
     // the channel's existence, so an already-subscribed session delivers
     // frames here directly.

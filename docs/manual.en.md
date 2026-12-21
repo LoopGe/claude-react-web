@@ -107,7 +107,7 @@ The second header row now only hosts plugin-contributed chips. The Git workbench
 
 `Ctrl+K` opens the palette, which searches three things at once: **Commands**, **Sessions**, and **Messages** (message search kicks in at 2+ characters).
 
-Overlays can be stacked over the panel area: session settings, Git panel, Tasks, worktree changes, the resume picker, input history, and the Side Chat drawer. Click the backdrop or press `Esc` to dismiss.
+Overlays can be stacked over the panel area: session settings, Git panel, Tasks, worktree changes, the resume picker, and input history. Click the backdrop or press `Esc` to dismiss.
 
 ---
 
@@ -186,7 +186,6 @@ Right-click anywhere in the message area (with text selected you also get `Copy`
 | `Discard this message and after` | **Truncates** the conversation here (optionally `Also delete the original conversation (irreversible)`) |
 | `Rewind files to this message` | **Restores files** to their state at that message (dry-run diff preview first) |
 | `Export as Markdown` / `Export as JSON` | Exports the whole session |
-| `Side Chat` | Opens a side drawer to chat without polluting the main thread |
 | `Settings` | Opens this session's settings panel |
 | `Close panel` / `Remove from "group"` / `Close all panels in "group"` | Closes panels |
 | `Delete session` | Deletes the session (with confirmation) |

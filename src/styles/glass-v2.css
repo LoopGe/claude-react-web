@@ -1023,20 +1023,6 @@
   box-shadow: var(--v2-control-shadow);
 }
 
-/* The side-chat drawer is a paper panel; its editor is the control, so it
-   takes the recessed field recipe instead of the panel's own surface. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-chat-drawer-input {
-  background-color: var(--v2-field-fill);
-  border-color: var(--v2-glass-border);
-  box-shadow: var(--v2-field-inset);
-}
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-chat-drawer-input:focus {
-  border-color: color-mix(in srgb, var(--accent) 52%, var(--v2-glass-border));
-  box-shadow:
-    var(--v2-field-inset),
-    0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
-}
-
 /* Every text-entry control (the shared .input/.textarea/.select family)
    takes the same recessed well as the search fields, wherever it sits:
    dialogs, panels, the git bench, plugins, standalone pages. */

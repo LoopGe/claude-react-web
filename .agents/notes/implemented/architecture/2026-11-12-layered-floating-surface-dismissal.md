@@ -33,7 +33,7 @@ Policy dismissal carries `layer`, `replacement`, or `layout` as a reason so clos
 
 New shared primitives inherit dismissal, nesting, hover admission, and menu replacement by supplying lifecycle metadata rather than implementing local exceptions. Same-tier popovers and dialogs deliberately remain able to coexist, so the policy is not a general modal manager. Sibling-owned workflows must provide explicit `parentId` metadata when React context alone cannot express the relationship.
 
-The migration touched all transient primitive families and made their dismissal reasons and exit phases explicit. Legacy CSS hints now accept HoverPopover's 200/150 ms timing. Primitive string hints use `aria-description` before the visual dwell and hand off to `aria-describedby` only while the tooltip is mounted; rich hover content is never duplicated into a hidden pre-dwell tree. SideChat policy dismissal collapses rather than deletes its session. These constraints are the cost of keeping one registry without changing business-owned open state or visual stacking.
+The migration touched all transient primitive families and made their dismissal reasons and exit phases explicit. Legacy CSS hints now accept HoverPopover's 200/150 ms timing. Primitive string hints use `aria-description` before the visual dwell and hand off to `aria-describedby` only while the tooltip is mounted; rich hover content is never duplicated into a hidden pre-dwell tree. These constraints are the cost of keeping one registry without changing business-owned open state or visual stacking.
 
 ## Verification
 

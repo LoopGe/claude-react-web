@@ -82,9 +82,8 @@ describe('usePermissionChannel', () => {
     expect(result.current.pending).toEqual([])
   })
 
-  it('does not fetch when sessionId is empty (e.g. no side chat)', async () => {
-    // ChatPanel subscribes the side-chat slot with `sideChatSession?.id ?? ''`
-    // when no side chat exists. The snapshot effect must short-circuit so we
+  it('does not fetch when sessionId is empty', async () => {
+    // The snapshot effect must short-circuit so we
     // don't fire `/sessions//permissions` (404) on every panel mount.
     renderHook(() => usePermissionChannel(''))
 

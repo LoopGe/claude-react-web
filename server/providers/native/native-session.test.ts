@@ -6772,7 +6772,7 @@ describe('NativeSession', () => {
     await session.destroy() // flush + close before reading the file
     const meta = { id: 'p1', cwd: dir } as never
     expect(await provider.hasTranscript(meta)).toBe(true)
-    const entries = await provider.readHistoryEntries!('p1', {})
+    const entries = await provider.readHistoryEntries!('p1')
     expect(entries.length).toBeGreaterThan(0)
     expect((await provider.readHistoryPage!('p1', { limit: 10 })).totalCount).toBe(entries.length)
     expect(await provider.deleteTranscript!('p1')).toBe(true)
@@ -6790,7 +6790,7 @@ describe('NativeSession', () => {
     const raw = await readFile(path, 'utf8')
     await writeFile(path, raw.replace('"v":3', '"v":99'))
     expect(await provider.hasTranscript({ id: 'p2', cwd: dir } as never)).toBe(true)
-    await expect(provider.readHistoryEntries!('p2', {})).rejects.toThrow(/unsupported|version/i)
+    await expect(provider.readHistoryEntries!('p2')).rejects.toThrow(/unsupported|version/i)
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
 
@@ -6932,7 +6932,7 @@ describe('NativeSession', () => {
     await compactable.compactInPlace('SUMMARY', { uuid: 'c1', timestamp: '2026-11-09T00:00:00.000Z', summaryUuid: 'sum-1' })
     await session.destroy()
 
-    const res = await provider.readHistoryForReconcile!('snap', {})
+    const res = await provider.readHistoryForReconcile!('snap')
     expect(res.status).toBe('ok')
     const boundary = res.entries.find((e) => (e.message as { subtype?: string }).subtype === 'compact_boundary')
     const summary = res.entries.find((e) => (e.message as { isCompactSummary?: boolean }).isCompactSummary === true)
@@ -6947,7 +6947,7 @@ describe('NativeSession', () => {
     // compactInPlace writes a RETAIN compact, whose boundary + summary pair
     // renders in every read path — so the public entries projection carries
     // the boundary too (the summary-only public shape is the legacy floor's).
-    const publicEntries = await provider.readHistoryEntries!('snap', {})
+    const publicEntries = await provider.readHistoryEntries!('snap')
     expect(publicEntries.some((e) => (e.message as { subtype?: string }).subtype === 'compact_boundary')).toBe(true)
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })

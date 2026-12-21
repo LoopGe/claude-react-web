@@ -356,7 +356,7 @@ function SidePanelTabs({
           onClick: () => openPage(p),
         })
       }
-      // The browser joins the search/side-chat/terminal group without being a
+      // The browser joins the search/terminal group without being a
       // page kind (it is a multi-instance resource protocol).
       if ((group as readonly SidePanelPage[]).includes('terminal')) {
         items.push({

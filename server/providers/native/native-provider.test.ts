@@ -403,7 +403,7 @@ describe('NativeProvider core + adapter composition (T14)', () => {
     expect(JSON.stringify(page.messages)).toContain('history-prompt')
     expect(JSON.stringify(page.messages)).toContain('history-reply')
 
-    const entries = await provider.readHistoryEntries('history', {})
+    const entries = await provider.readHistoryEntries('history')
     expect(entries.length).toBeGreaterThan(0)
     for (const entry of entries) {
       expect(entry.index).toEqual(expect.any(Number))
@@ -411,7 +411,7 @@ describe('NativeProvider core + adapter composition (T14)', () => {
       expect((entry.message as Frame).message?.role).toEqual((entry.message as Frame).type)
     }
 
-    const reconcile = await provider.readHistoryForReconcile('history', {})
+    const reconcile = await provider.readHistoryForReconcile('history')
     expect(reconcile.status).toBe('ok')
     expect(reconcile.entries.length).toBeGreaterThan(0)
     expect(JSON.stringify(reconcile.entries)).toContain('history-reply')

@@ -810,12 +810,6 @@ export function buildSessionRouter(
     return c.json({ session: info }, 201)
   })
 
-  // Create a Side Chat — ephemeral fork with boundary prompt.
-  app.post('/sessions/:id/side-chat', async (c) => {
-    const info = await sm.createSideChat(c.req.param('id'))
-    return c.json({ session: info }, 201)
-  })
-
   // List the legal "discard from here" cut points — each
   // successfully-completed turn's last assistant message with a preview.
   // Drives the client's right-click menu legality check (prefetched when a

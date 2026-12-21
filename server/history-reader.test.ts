@@ -483,20 +483,6 @@ describe('paginateJsonl — pagination', () => {
     expect((page.messages as Array<{ uuid: string }>).map((m) => m.uuid)).toEqual(['a3', 'u4'])
   })
 
-  it('drops rows before a raw afterUuid boundary', () => {
-    const withClear = jsonl([
-      { type: 'user', uuid: 'u0', message: { role: 'user', content: 'before' } },
-      { type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [] } },
-      { type: 'system', subtype: 'init', uuid: 'clear-init' },
-      { type: 'user', uuid: 'u2', message: { role: 'user', content: 'after' } },
-      { type: 'assistant', uuid: 'a3', message: { role: 'assistant', content: [] } },
-    ])
-    const page = paginateJsonl(withClear, SID, { limit: 10, afterUuid: 'clear-init' })
-    expect(page.totalCount).toBe(2)
-    expect(page.hasMore).toBe(false)
-    expect((page.messages as Array<{ uuid: string }>).map((m) => m.uuid)).toEqual(['u2', 'a3'])
-  })
-
   it('clamps limit and handles empty transcript', () => {
     expect(paginateJsonl('', SID, { limit: 100 })).toEqual({
       messages: [],
@@ -508,16 +494,14 @@ describe('paginateJsonl — pagination', () => {
 })
 
 describe('historyEntriesFromJsonl', () => {
-  it('returns chronological renderable entries with indexes after clear boundary', async () => {
+  it('returns chronological renderable entries with indexes', async () => {
     const { historyEntriesFromJsonl } = await import('./history-reader.js')
     const raw = jsonl([
-      { type: 'user', uuid: 'before', message: { role: 'user', content: 'before' } },
-      { type: 'system', subtype: 'init', uuid: 'clear-init' },
       { type: 'user', uuid: 'u1', message: { role: 'user', content: 'find me' } },
       { type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [{ type: 'text', text: 'reply' }] } },
     ])
 
-    const entries = historyEntriesFromJsonl(raw, SID, { afterUuid: 'clear-init' })
+    const entries = historyEntriesFromJsonl(raw, SID)
     expect(entries.map((entry) => entry.index)).toEqual([0, 1])
     expect(entries.map((entry) => (entry.message as { uuid: string }).uuid)).toEqual(['u1', 'a1'])
   })
@@ -526,14 +510,13 @@ describe('historyEntriesFromJsonl', () => {
 describe('ordered reconcile history snapshot (spec §4/§5.3/§7.1)', () => {
   it('sourceOrdinal is the RAW line index, not the filtered index', () => {
     const raw = jsonl([
-      { type: 'user', uuid: 'before', message: { role: 'user', content: 'before' } },
       { type: 'system', subtype: 'init', uuid: 'clear-init' },
       { type: 'user', uuid: 'u1', message: { role: 'user', content: 'find me' } },
       { type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [{ type: 'text', text: 'reply' }] } },
     ])
-    const entries = historyEntriesFromJsonl(raw, SID, { afterUuid: 'clear-init' })
+    const entries = historyEntriesFromJsonl(raw, SID)
     expect(entries.map((e) => e.index)).toEqual([0, 1])
-    expect(entries.map((e) => e.sourceOrdinal)).toEqual([2, 3])
+    expect(entries.map((e) => e.sourceOrdinal)).toEqual([1, 2])
   })
 
   it('normalize carries top-level local_command_output.content', () => {
@@ -583,24 +566,10 @@ describe('ordered reconcile history snapshot (spec §4/§5.3/§7.1)', () => {
     expect(out.memories).toEqual(memories)
   })
 
-  it('snapshot: present afterUuid with no suffix → ok empty', () => {
-    const raw = jsonl([{ type: 'user', uuid: 'b', message: { role: 'user', content: 'x' } }])
-    const res = historySnapshotFromJsonl(raw, SID, { afterUuid: 'b' })
-    expect(res.status).toBe('ok')
-    expect(res.entries).toEqual([])
-  })
-
-  it('snapshot: absent afterUuid → boundary-not-found', () => {
-    const raw = jsonl([{ type: 'user', uuid: 'b', message: { role: 'user', content: 'x' } }])
-    const res = historySnapshotFromJsonl(raw, SID, { afterUuid: 'missing' })
-    expect(res.status).toBe('boundary-not-found')
-    expect(res.entries).toEqual([])
-  })
-
   it('snapshot: torn final half-line → ok + tornTail with verified prefix', () => {
     const good = JSON.stringify({ type: 'user', uuid: 'u1', message: { role: 'user', content: 'hi' } })
     const raw = good + '\n' + '{"type":"assistant","uuid":"a1","mess'
-    const res = historySnapshotFromJsonl(raw, SID, {})
+    const res = historySnapshotFromJsonl(raw, SID)
     expect(res.status).toBe('ok')
     expect(res.tornTail).toBe(true)
     expect(res.entries.map((e) => (e.message as { uuid: string }).uuid)).toEqual(['u1'])
@@ -608,11 +577,11 @@ describe('ordered reconcile history snapshot (spec §4/§5.3/§7.1)', () => {
 
   it('snapshot: mid-file corrupt line throws', () => {
     const raw = '{"type":"user","uuid":"u1","message":{"role":"user","content":"hi"}}\n' + '{bad json\n' + JSON.stringify({ type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [] } }) + '\n'
-    expect(() => historySnapshotFromJsonl(raw, SID, {})).toThrow()
+    expect(() => historySnapshotFromJsonl(raw, SID)).toThrow()
   })
 
   it('snapshot: file missing → missing', async () => {
-    const res = await readHistorySnapshot('nonexistent-session-xyz-000', {})
+    const res = await readHistorySnapshot('nonexistent-session-xyz-000')
     expect(res.status).toBe('missing')
     expect(res.entries).toEqual([])
   })

@@ -20,9 +20,9 @@ export interface HistoryPage {
 }
 
 export interface HistoryEntry {
-  /** Renderable-message index in chronological order after clear-boundary filtering. */
+  /** Renderable-message index in chronological order. */
   index: number
-  /** 0-based RAW log line / native event ordinal BEFORE afterUuid/renderability
+  /** 0-based RAW log line / native event ordinal BEFORE renderability
    *  filtering (spec §4). Stable identity for UUID-less provider rows; filtering
    *  must never renumber it. */
   sourceOrdinal: number
@@ -30,11 +30,10 @@ export interface HistoryEntry {
 }
 
 /** Ordered-reconcile history read (spec §7.1). `missing` is only ENOENT/no
- *  transcript; permission/IO/mid-parse errors throw. `boundary-not-found` means
- *  an explicit afterUuid was absent. `tornTail` marks a crash-torn final line
- *  whose verified prefix is returned. */
+ *  transcript; permission/IO/mid-parse errors throw. `tornTail` marks a
+ *  crash-torn final line whose verified prefix is returned. */
 export interface HistoryReadResult {
-  status: 'ok' | 'missing' | 'boundary-not-found'
+  status: 'ok' | 'missing'
   entries: HistoryEntry[]
   tornTail?: boolean
 }

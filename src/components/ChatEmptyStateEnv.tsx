@@ -62,7 +62,7 @@ interface ChatEmptyStateEnvProps {
    *  session spawned with. Undefined = all enabled; [] = none. */
   enabledPlugins?: string[]
   /** Owning session id — enables the quick-action menu on MCP chips.
-   *  Undefined → display-only chips (Side Chat / overlays without a live
+   *  Undefined → display-only chips (overlays without a live
    *  session scope). */
   sessionId?: string
   /** Whether the session's Query is running. Quick actions require a live

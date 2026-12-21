@@ -107,7 +107,7 @@ npm i -g claude-react-web && claude-react-web
 
 `Ctrl+K` 打开命令面板，一次性搜索三类东西：**Commands**（命令）、**Sessions**（会话）、**Messages**（消息全文，输入 ≥2 个字符才开始搜）。
 
-面板区还可以叠加若干**覆盖层**：会话设置、Git 面板、Tasks、Worktree 改动、Resume 选择器、输入历史、Side Chat 抽屉。点背景或按 `Esc` 关闭。
+面板区还可以叠加若干**覆盖层**：会话设置、Git 面板、Tasks、Worktree 改动、Resume 选择器、输入历史。点背景或按 `Esc` 关闭。
 
 ---
 
@@ -186,7 +186,6 @@ npm i -g claude-react-web && claude-react-web
 | `Discard this message and after` | **丢弃**这条及之后的对话（可选 `Also delete the original conversation (irreversible)`） |
 | `Rewind files to this message` | **回退文件**到这条消息时的状态（先给 dry-run 差异预览） |
 | `Export as Markdown` / `Export as JSON` | 导出整个会话 |
-| `Side Chat` | 开侧边小窗聊，不污染主对话 |
 | `Settings` | 打开该会话的设置面板 |
 | `Close panel` / `Remove from "分组"` / `Close all panels in "分组"` | 关面板 |
 | `Delete session` | 删除会话（会二次确认） |

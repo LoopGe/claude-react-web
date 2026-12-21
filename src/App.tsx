@@ -333,19 +333,6 @@ export function App() {
   const deletingIdsRef = useRef<SessionDeleteQueue>(new SessionDeleteQueue())
   /** Ordered list of open session ids (oldest first). Length <= maxOpen. */
   const [openIds, setOpenIds] = useState<string[]>([])
-  /** Side Chat drawer state. Only one Side Chat can be open at a time.
-   *  Stores the full SessionInfo from the POST response so the drawer
-   *  can mount immediately without waiting for the WS session-created
-   *  frame to update the sessions array. `collapsed` tracks whether
-   *  the drawer is hidden (session stays alive). */
-  const [sideChat, setSideChat] = useState<{
-    parentId: string
-    session: SessionInfo
-    collapsed: boolean
-  } | null>(null)
-  const sideChatRef = useRef(sideChat)
-  // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync; async close/create callbacks read this ref so they don't capture a stale `sideChat` (useEffect would lag by one render)
-  sideChatRef.current = sideChat
   /** Panels currently playing their exit animation. Each entry holds a
    *  snapshot of the SessionInfo at the moment the panel was removed so
    *  the closing ChatPanel can finish rendering + fading out. */
@@ -1150,31 +1137,6 @@ export function App() {
           // Prune lastSeenTurn entries whose sessions are gone — keeps
           // the persisted map from growing unbounded across restarts.
           setLastSeenTurn((prev) => pruneLastSeen(prev, ids))
-          // Clean up orphaned Side Chat sessions. A Side Chat is abandoned when
-          //   (a) its parent is gone from the snapshot — left behind by a
-          //       crashed tab or a closed parent;     OR
-          //   (b) the parent is present but the side chat has zero live
-          //       subscribers AND is not the one this tab currently owns.
-          //       This catches: page refresh while a drawer was open
-          //       (sideChat state is in-memory only), and tabs that had a
-          //       side chat open and then closed cleanly without the DELETE
-          //       firing (e.g. tab close before animation completed).
-          // The `subscribers === 0` gate prevents a second tab from killing
-          // another tab's *active* side chat — when tab A still has the
-          // drawer (or a collapsed-but-mounted ChatPanel) subscribed, the
-          // server reports subscribers >= 1 in the snapshot and tab B
-          // leaves it alone. Server-side idle GC eventually reaps anything
-          // still abandoned beyond idleMs.
-          const ownSideId = sideChatRef.current?.session.id ?? null
-          for (const s of frame.sessions) {
-            if (!s.parentId) continue
-            if (s.id === ownSideId) continue
-            const parentMissing = !ids.has(s.parentId)
-            const abandoned = parentMissing || s.subscribers === 0
-            if (!abandoned) continue
-            void api.delete(`/sessions/${s.id}`).catch(() => {})
-            sessionStoreRegistry.delete(s.id)
-          }
           // NOTE: sidebarOrder is deliberately NOT pruned here. A single
           // snapshot is not an authoritative "these are the only sessions
           // that exist" list — a transient/incomplete snapshot (server
@@ -1258,12 +1220,6 @@ export function App() {
           if (frame.session.pendingPermissionCount === 0) {
             dismissPermissionToast(frame.session.id)
           }
-          // Keep the side chat's SessionInfo in sync so the collapsed badge
-          // reflects live working/messageCount changes.
-          setSideChat((prev) => {
-            if (!prev || prev.session.id !== frame.session.id) return prev
-            return { ...prev, session: frame.session }
-          })
           break
         }
         case 'session-created': {
@@ -1552,22 +1508,6 @@ export function App() {
     [setLastSeenTurn],
   )
 
-  /** Tear down the Side Chat hosted on `parentId` (if any): drop the drawer
-   *  state, DELETE the ephemeral session, purge its transcript cache. Mirrors
-   *  the block that used to live inline in `closeSession`; extracted so
-   *  `handleClear`'s swap path can reuse it (it doesn't go through
-   *  closeSession, and the guarded `session-removed(X)` skips the side-chat
-   *  teardown at App.tsx:814-823 — so without this, /clear on a panel hosting
-   *  a side chat leaked the ephemeral session). */
-  const cleanupSideChat = useCallback((parentId: string) => {
-    if (sideChatRef.current?.parentId === parentId) {
-      const sideId = sideChatRef.current.session.id
-      setSideChat(null)
-      void api.delete(`/sessions/${sideId}`).catch(() => {})
-      sessionStoreRegistry.delete(sideId)
-    }
-  }, [])
-
   /** Atomic local X→Y session swap. In one batched state update, replaces
    *  `oldId` with `newId`/`newSession` everywhere a session id is tracked:
    *  sessions (remove old, upsert new at old's position), openIds, focusedId,
@@ -1701,7 +1641,7 @@ export function App() {
   /** Full teardown for a session that's been removed server-side: drop it from
    *  sessions/openIds/focusedId/lastSeenTurn/sidebarOrder/groups, prune the
    *  notification edge-detector + callback registries, clear pending-delete
-   *  state, and clean up a hosted side chat. Shared by the `session-removed`
+   *  state. Shared by the `session-removed`
    *  WS handler (cross-tab + local deletes) and `handleClear`'s error path
    *  (server processed the clear but the POST response was lost — X is dead
    *  and must be fully evicted, not just dropped from the panel). */
@@ -1777,28 +1717,14 @@ export function App() {
       setSidebarOrder((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : prev))
       // Drop the removed session's resource-tab layout (persisted key + state).
       resourcePaneStore.removeSession(id)
-      // Side chat: parent removed (cleanupSideChat) OR the side-chat session
-      // itself was removed (inline — cleanupSideChat only covers the parent).
-      cleanupSideChat(id)
-      if (sideChatRef.current?.session.id === id) {
-        const sideId = sideChatRef.current.session.id
-        setSideChat(null)
-        void api.delete(`/sessions/${sideId}`).catch(() => {})
-        sessionStoreRegistry.delete(sideId)
-      }
     },
-    [cleanupSideChat, groups, pendingGroupInheritance, pruneSession, resourcePaneStore, setGroups, setLastSeenTurn, setSidebarOrder, scrollNavRegistry],
+    [groups, pendingGroupInheritance, pruneSession, resourcePaneStore, setGroups, setLastSeenTurn, setSidebarOrder, scrollNavRegistry],
   )
   // eslint-disable-next-line react-hooks/refs -- intentional render-time ref sync (same forward-ref pattern as handleSelectRef): the WS session-removed handler (in an effect above) calls teardownRemovedSession via this ref.
   teardownRemovedSessionRef.current = teardownRemovedSession
 
   const closeSession = useCallback(
     (id: string) => {
-      // If the closed panel hosts a Side Chat, clean up the ephemeral session.
-      // The drawer's animation-driven close path also DELETEs, but we may
-      // never reach it here (the drawer unmounts as soon as its parent panel
-      // closes, skipping the animation). Fire-and-forget guarantees cleanup.
-      cleanupSideChat(id)
       // Closing the view never changes group membership: in the
       // single-session view a group holds more sessions than are shown, so
       // "close" hides this one and leaves it in its group (performDelete
@@ -1821,7 +1747,7 @@ export function App() {
         return next
       })
     },
-    [cleanupSideChat],
+    [],
   )
 
   /** Deactivate a group: close every open panel that belongs to it WITHOUT
@@ -2302,57 +2228,6 @@ export function App() {
     [setLastSeenTurn, toast, tRuntime],
   )
 
-  /** Close the Side Chat drawer and delete the ephemeral session.
-   *  Accepts an optional sessionId to target a specific session (used by
-   *  the drawer's unmount cleanup). Falls back to the current sideChat ref. */
-  const handleCloseSideChat = useCallback(async (sessionId?: string) => {
-    const id = sessionId ?? sideChatRef.current?.session.id
-    if (!id) return
-    // Only clear sideChat state if it still points to this session.
-    if (sideChatRef.current?.session.id === id) setSideChat(null)
-    try { await api.delete(`/sessions/${id}`) } catch { /* */ }
-    sessionStoreRegistry.delete(id)
-  }, [])
-
-  /** Toggle the Side Chat drawer between expanded and collapsed.
-   *  Collapse hides the drawer but keeps the session alive on the server. */
-  const handleToggleCollapseSideChat = useCallback(() => {
-    setSideChat((prev) => {
-      if (!prev) return null
-      return { ...prev, collapsed: !prev.collapsed }
-    })
-  }, [])
-
-  /** Create a Side Chat — ephemeral fork rendered as a drawer overlay. */
-  const sideChatCreating = useRef(false)
-  const handleSideChat = useCallback(
-    async (id: string) => {
-      if (sideChatCreating.current) return
-      sideChatCreating.current = true
-      try {
-        // Close any existing Side Chat before creating a new one.
-        // Set sideChat(null) FIRST so the old drawer's unmount cleanup
-        // sees sideChatRef.current === null and skips the delete (we
-        // handle it ourselves below).
-        if (sideChatRef.current) {
-          const oldId = sideChatRef.current.session.id
-          setSideChat(null)
-          try { await api.delete(`/sessions/${oldId}`) } catch { /* */ }
-          sessionStoreRegistry.delete(oldId)
-        }
-        const res = await api.post<{ session: SessionInfo }>(`/sessions/${id}/side-chat`, {})
-        setSideChat({ parentId: id, session: res.session, collapsed: false })
-        // Wide viewports: the thread lives on the side panel's Side chat page.
-        if (sidePanelDocked) resourcePaneStore.open(id, pageResource('side-chat'))
-      } catch (e) {
-        toast.error(tRuntime('app.createSideChatFailed', { message: (e as Error).message }))
-      } finally {
-        sideChatCreating.current = false
-      }
-    },
-    [toast, tRuntime, sidePanelDocked, resourcePaneStore],
-  )
-
   /** Create a brand-new empty session that reuses the source session's
    *  basic config (cwd, model, permissionMode) without carrying over any
    *  conversation history. Think "fork the settings, not the transcript". */
@@ -2480,7 +2355,7 @@ export function App() {
         await swapSession(id, res.session.id, res.session)
         swapped = true
         // Delete the old session server-side. performDelete→closeSession cleans
-        // up side-chat/registry; its openIds/groups/sessions filters are
+        // up registry; its openIds/groups/sessions filters are
         // no-ops (swapSession already moved X→Y), and the WS session-removed(X)
         // teardown is likewise a no-op for the swapped state.
         await performDelete(id)
@@ -3512,19 +3387,7 @@ export function App() {
         // (react-hooks/refs — no ref reads during render): focusedId is
         // baked in and rebuilt on focus change via the useMemo deps below,
         // and the stable registry instance is read live inside the handlers.
-        // Null-suppressed while the focused panel's side-chat drawer is
-        // expanded: the drawer covers the parent transcript and its own
-        // MessageList never registers a navigator, but clicking inside it
-        // focuses the PARENT panel (ChatPanel's mousedown capture) — without
-        // the suppression the shortcut would scroll the hidden transcript
-        // behind the drawer. A collapsed drawer reveals the parent again.
-        ...scrollNavShortcuts(
-          scrollNavRegistry,
-          sideChat != null && !sideChat.collapsed && sideChat.parentId === focusedId
-            ? null
-            : focusedId,
-          tNav,
-        ),
+        ...scrollNavShortcuts(scrollNavRegistry, focusedId, tNav),
         // Ctrl+` toggles the focused panel's terminal overlay. Platform-fixed
         // ctrl (Cmd+` is macOS window cycling); allowInInput covers the xterm
         // textarea. Routing + true-modal suppression live in the tested
@@ -3609,7 +3472,7 @@ export function App() {
       // [handleCloseSettings, handleCloseWorktree]), so the omission only
       // affects eslint's static analysis, not runtime behaviour.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      [groups.length, handleActivateGroup, closeSession, toggleShortcutHelp, handleCloseSettings, handleCloseWorktree, toggleSidebarCollapsed, focusedId, focusedTaskControlSupported, scrollNavRegistry, sideChat, focusedTerminalSupported, effectiveTerminalOpenFor, terminalModalOpen, handleOpenTerminal, closeTerminal, notifyTerminalUnsupported, resourcePaneStore, tNav],
+      [groups.length, handleActivateGroup, closeSession, toggleShortcutHelp, handleCloseSettings, handleCloseWorktree, toggleSidebarCollapsed, focusedId, focusedTaskControlSupported, scrollNavRegistry, focusedTerminalSupported, effectiveTerminalOpenFor, terminalModalOpen, handleOpenTerminal, closeTerminal, notifyTerminalUnsupported, resourcePaneStore, tNav],
     )
   useKeyboardShortcuts(shortcuts)
 
@@ -3619,7 +3482,7 @@ export function App() {
    *  order reorder handlers edit — band sorting is display-only, so dormant
    *  items keep their underlying slots. */
   const sidebarBaseOrder = useMemo(
-    // mergeSidebarOrder hides side chats AND team members (they live under
+    // mergeSidebarOrder hides team members (they live under
     // their lead in the Team page); `sessions` itself keeps members so the
     // Team page can join their live status and open them on demand.
     () => mergeSidebarOrder(sessions, sidebarOrder),
@@ -4817,9 +4680,6 @@ export function App() {
           panelOpen: openIdsRef.current.includes(id),
         })
         if (completion === 'swap') {
-          // X hosted a Side Chat? Tear it down (the guarded session-removed
-          // skips this; without it the ephemeral session would leak).
-          cleanupSideChat(id)
           // Atomic X→Y in one batch. Y mounts fresh and plays .entering
           // (not suppressed — the wipe + empty-panel-fade-in is the clear).
           await swapSession(id, newId, res.session)
@@ -4863,7 +4723,7 @@ export function App() {
         if (clearingServerRemovedRef.current.has(id)) {
           // Server processed the clear (session-removed(X) arrived) but the
           // POST response carrying Y was lost. X is dead — full teardown
-          // (groups/sidebarOrder/lastSeenTurn/registries/side-chat, not just
+          // (groups/sidebarOrder/lastSeenTurn/registries, not just
           // the panel slot). Y (created server-side) is in the sidebar.
           teardownRemovedSession(id)
         } else {
@@ -4917,7 +4777,7 @@ export function App() {
         }
       }
     },
-    [toast, cleanupSideChat, swapSession, teardownRemovedSession, pruneSession, setGroups, setSidebarOrder, tRuntime],
+    [toast, swapSession, teardownRemovedSession, pruneSession, setGroups, setSidebarOrder, tRuntime],
   )
 
   const handleClear = useCallback((id: string, opts?: ClearSessionOptions) => resetSession(id, 'clear', opts), [resetSession])
@@ -4956,7 +4816,6 @@ export function App() {
         )
         const newId = res.session.id
         if (newId !== id) {
-          cleanupSideChat(id)
           await swapSession(id, newId, res.session)
           // X is gone (replaced by Y) — same draft-image purge as /clear's
           // swap: the guarded session-removed skipped the teardown.
@@ -4998,7 +4857,7 @@ export function App() {
         })
       }
     },
-    [toast, cleanupSideChat, swapSession, teardownRemovedSession, pruneSession, tRuntime],
+    [toast, swapSession, teardownRemovedSession, pruneSession, tRuntime],
   )
 
   const refreshConfigResponse = useCallback(async () => {
@@ -5697,13 +5556,6 @@ export function App() {
                       onDiscard={handleDiscard}
                       onOpenSettingsTab={openSettingsTab}
                       onShowHelp={showHelpWithCommands}
-                      sideChatSession={sideChat?.parentId === s.id ? sideChat.session : undefined}
-                      sideChatCollapsed={sideChat?.parentId === s.id ? sideChat.collapsed : undefined}
-                      onToggleCollapseSideChat={
-                        sideChat?.parentId === s.id ? handleToggleCollapseSideChat : undefined
-                      }
-                      onCloseSideChat={sideChat?.parentId === s.id ? handleCloseSideChat : undefined}
-                      onSideChat={handleSideChat}
                       settingsTabRequest={
                         // Outer sessionId filter stays intentionally: downstream props ignore the extra field via structural subtyping, but nulling here scopes the request to its own panel.
                         settingsTabRequest?.sessionId === s.id

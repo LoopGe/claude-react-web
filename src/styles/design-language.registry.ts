@@ -101,7 +101,6 @@ export const TEXT_INPUTS = [
   'question-other-input',
   'elicit-input',
   'perm-feedback-input',
-  'side-chat-drawer-input',
   'schedule-custom input',
   'palette-search-field',
   'model-picker-search',

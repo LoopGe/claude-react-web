@@ -12,7 +12,7 @@
 // The factory deliberately does NOT own the transcript wipe (the /clear path
 // is a direct `CLEAR_TRANSCRIPT` dispatch, owned by the reducer) —
 // `SessionCommands` is the 5-action optimistic-delivery surface the React
-// layer (useSessionCommands) shares with Chat / SideChatDrawer.
+// layer (useSessionCommands) shares with Chat.
 import type { SdkMessage } from '../types'
 import type { OutgoingContentBlock } from '../utils/message-body'
 import { randomId } from '../utils/uuid'

@@ -56,8 +56,6 @@ function fullMeta(): SessionMeta {
     repoRoot: REPO,
     worktree: { mainRepoPath: REPO, branch: 'wt/kb', baseSha: 'abc123', path: '/wt/kb' },
     activeWorktree: { name: 'agent-wt', path: '/wt/agent', branch: null },
-    parentId: 'parent-1',
-    forkBoundaryUuid: 'uuid-boundary',
     mcpServerNames: ['alpha'],
     enabledPlugins: ['plug@market'],
     showPinnedUserMessage: false,
@@ -77,6 +75,11 @@ function fullMeta(): SessionMeta {
 }
 
 describe('session-meta contract', () => {
+  it('drops legacy Side Chat records instead of resurfacing them', () => {
+    expect(parseSessionMeta({ id: 'side-1', parentId: 'main-1' })).toBeNull()
+    expect(parseSessionMeta({ id: 'side-2', forkBoundaryUuid: 'u-1' })).toBeNull()
+  })
+
   it('lists every SessionMeta key in SESSION_META_KEYS', () => {
     // Type-level guard: resolves to true only while the key list covers the
     // interface. A new field on SessionMeta without a list entry surfaces here
@@ -233,8 +236,6 @@ describe('session-meta contract', () => {
       cwd: REPO,
       model: 'claude-sonnet-4-5',
       permissionMode: 'plan',
-      parentId: 'parent-1',
-      forkBoundaryUuid: 'boundary-1',
       teamRootId: 'lead-1',
       teamName: 'lead',
       teamParentId: 'lead-1',
@@ -274,8 +275,6 @@ describe('session-meta contract', () => {
       transcriptDetail: 'classic',
       appToolsGit: false,
       firstPartyTools: { 'git-tools': null },
-      parentId: 'parent-1',
-      forkBoundaryUuid: 'boundary-1',
       teamRootId: 'lead-1',
       teamName: 'lead',
       teamParentId: 'lead-1',

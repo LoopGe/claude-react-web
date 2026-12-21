@@ -11,7 +11,6 @@ export const en = {
   'app.presetFallback': 'Preset "{name}" is no longer available; created from the session\'s own snapshot.',
   'app.loadMcpFailed': "Couldn't load MCP servers: {message}",
   'app.forkSessionFailed': "Couldn't fork session: {message}",
-  'app.createSideChatFailed': "Couldn't create Side Chat: {message}",
   'app.deleteSessionFailed': "Couldn't delete session: {message}",
   'app.restartSessionFailed': "Couldn't restart session: {message}",
   'app.resumeSessionFailed': "Couldn't resume session: {message}",

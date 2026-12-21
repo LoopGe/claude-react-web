@@ -85,7 +85,7 @@ export function isAbsolutePath(p: string): boolean {
  *    reads consistently (`C:\proj\src\foo.ts`, not `C:\proj\src/foo.ts`).
  *    This is safe because a relative path on a given session belongs to that
  *    session's OS.
- *  - When cwd is missing (e.g. a Side Chat drawer without cwd), the raw
+ *  - When cwd is missing, the raw
  *    path is returned unchanged — we can't fabricate a parent we don't know,
  *    and the displayed path is what the user sees anyway.
  *

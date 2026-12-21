@@ -64,7 +64,7 @@ type CacheEntry = {
 }
 
 export type JsonlPageCache = {
-  readPage(sessionId: string, opts: { before?: number; beforeUuid?: string; afterUuid?: string; limit: number }): Promise<HistoryPage>
+  readPage(sessionId: string, opts: { before?: number; beforeUuid?: string; limit: number }): Promise<HistoryPage>
   /** Drop the cache entry and any inflight parse for `sessionId`.
    *  Limitation: an inflight parse may re-insert its entry after invalidate
    *  completes. The /clear flow orders deleteTranscriptFile before invalidate,
@@ -79,7 +79,7 @@ export type JsonlPageCache = {
 function parseCompleteLines(chunk: string): { lines: ReturnType<typeof parseRenderable>; consumedChars: number } {
   const lastNl = chunk.lastIndexOf('\n')
   if (lastNl < 0) return { lines: [], consumedChars: 0 }
-  return { lines: parseRenderable(chunk.slice(0, lastNl + 1), {}), consumedChars: lastNl + 1 }
+  return { lines: parseRenderable(chunk.slice(0, lastNl + 1)), consumedChars: lastNl + 1 }
 }
 
 export function createJsonlPageCache(deps: JsonlDeps, maxSessions = 4): JsonlPageCache {
@@ -221,29 +221,8 @@ export function createJsonlPageCache(deps: JsonlDeps, maxSessions = 4): JsonlPag
       }
       if (!entry) return EMPTY_PAGE
 
-      // afterUuid: Side Chat fork boundary. Restrict to the suffix STRICTLY
-      // AFTER the boundary uuid (matching parseRenderable's semantics). If
-      // the boundary uuid is not found, return the empty page — parseRenderable
-      // with an unmatched afterUuid yields zero rows (its pastBoundary flag
-      // never flips). NOTE: indexOf searches only renderable lines (the cache
-      // stores renderable-only messages). If the boundary uuid belongs to a
-      // non-renderable system message, this returns empty while parseRenderable
-      // would find it. In practice Side Chat boundaries are always renderable
-      // (the fork point is an assistant or user message).
-      let lines = entry.lines
-      let uuids = entry.uuids
-      if (opts.afterUuid) {
-        const idx = uuids.indexOf(opts.afterUuid)
-        if (idx < 0) return EMPTY_PAGE
-        lines = lines.slice(idx + 1)
-        uuids = uuids.slice(idx + 1)
-      }
-
-      // Invariant: getHistoryPage passes the SAME afterUuid on every call for
-      // a Side Chat session, so restriction is applied identically on each
-      // page request. startIndex is therefore an index within the restricted
-      // view on every response, and `before` values chain correctly across
-      // successive pages within the same session.
+      const lines = entry.lines
+      const uuids = entry.uuids
       const { start, end } = sliceWindow(lines.length, {
         before: opts.before,
         beforeUuid: opts.beforeUuid,

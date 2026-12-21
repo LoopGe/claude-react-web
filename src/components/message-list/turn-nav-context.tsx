@@ -6,7 +6,7 @@
 // threading five more props through SessionMessageList, and only the minimap
 // consumes it — jump progress never re-renders the row list.
 //
-// Provided only around the MAIN transcript. Side chat, subagent drawers and
+// Provided only around the MAIN transcript. Subagent drawers and
 // search previews render no provider, so they cannot grow a rail even by
 // accident.
 

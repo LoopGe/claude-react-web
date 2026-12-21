@@ -23,8 +23,7 @@ export function SessionCwdProvider({
   return createElement(Ctx.Provider, { value }, children)
 }
 
-/** Read the owning session's cwd, or undefined when no session is in scope
- *  (e.g. Side Chat drawer without a cwd). */
+/** Read the owning session's cwd, or undefined when no session is in scope. */
 export function useSessionCwd(): string | undefined {
   return useContext(Ctx)
 }

@@ -1,7 +1,7 @@
 // server/providers/native/session-log/reader.ts
 //
 // History read surface over the native session log. Mirrors history-reader's
-// two read paths so search, paging, and side-chat boundaries work unchanged:
+// two read paths so search and paging work unchanged:
 //
 //   - entries: every renderable line as { index, message }, untrimmed (search
 //     reads content for snippets and must not lose recall);
@@ -16,10 +16,7 @@
 //      an inline boundary + summary pair at their seq position;
 //   2. `repairRenderableLines`' synthetic tool_result lines for a turn a crash
 //      cut short, so an interrupted session renders (and pages) as complete
-//      without rewriting the log;
-//   3. the side-chat `afterUuid` boundary with parseRenderable's exact
-//      semantics: skip the boundary line and everything before it; if the
-//      boundary is absent, drop everything.
+//      without rewriting the log.
 //
 // The legacy compact floor is persistent state on disk, not an in-ring detail:
 // a resumed, forked, or reopened session must see only post-compact content
@@ -224,31 +221,14 @@ async function loadProjectedLines(stateDir: string, id: string): Promise<RawLine
   )
 }
 
-/** Mirror history-reader.parseRenderable's afterUuid filter: nothing is
- *  included until the boundary uuid has been seen (and skipped). */
-function filterAfterUuid(lines: readonly RawLine[], afterUuid?: string): RawLine[] {
-  if (!afterUuid) return [...lines]
-  const out: RawLine[] = []
-  let past = false
-  for (const line of lines) {
-    if (!past) {
-      if (line.uuid === afterUuid) past = true
-      continue
-    }
-    out.push(line)
-  }
-  return out
-}
-
 export async function readNativeHistoryEntries(
   stateDir: string,
   id: string,
   transcriptPort: NativeTranscriptPort,
-  opts: { afterUuid?: string } = {},
 ): Promise<HistoryEntry[]> {
   const lines = await loadProjectedLines(stateDir, id)
   if (!lines) return []
-  const stream = filterAfterUuid(withRepair(lines), opts.afterUuid).map(publicNativeHistoryLine)
+  const stream = withRepair(lines).map(publicNativeHistoryLine)
   // This path feeds searchMessages and the transcript seq backfill, both of
   // which must see only top-level turns. Entries keep their FULL-STREAM index
   // — the same index `readNativeHistoryPage` assigns — so a hit's
@@ -274,11 +254,11 @@ export async function readNativeHistoryPage(
   stateDir: string,
   id: string,
   transcriptPort: NativeTranscriptPort,
-  opts: { before?: number; beforeUuid?: string; limit: number; afterUuid?: string },
+  opts: { before?: number; beforeUuid?: string; limit: number },
 ): Promise<HistoryPage> {
   const lines = await loadProjectedLines(stateDir, id)
   if (!lines) return emptyPage()
-  const stream = filterAfterUuid(withRepair(lines), opts.afterUuid).map(publicNativeHistoryLine)
+  const stream = withRepair(lines).map(publicNativeHistoryLine)
   return transcriptPort.paginateRenderable(stream, id, opts)
 }
 
@@ -330,16 +310,12 @@ export async function readNativeHistorySnapshot(
   stateDir: string,
   id: string,
   transcriptPort: NativeTranscriptPort,
-  opts: { afterUuid?: string } = {},
 ): Promise<HistoryReadResult> {
   const loaded = await nativeHistoryCache.load(stateDir, id)
   if (!loaded) return { status: 'missing', entries: [] }
   const verdict = await loadCompactVerdict(stateDir, id, loaded.size, loaded.mtimeMs)
   const repaired = withRepair(projectCompactAware(loaded.lines, verdict, true))
-  if (opts.afterUuid && !repaired.some((line) => line.uuid === opts.afterUuid)) {
-    return { status: 'boundary-not-found', entries: [] }
-  }
-  const stream = filterAfterUuid(repaired, opts.afterUuid).map(publicNativeHistoryLine)
+  const stream = repaired.map(publicNativeHistoryLine)
   const entries: HistoryEntry[] = []
   for (const [index, line] of stream.entries()) {
     if (isSidechainEvent(line)) continue

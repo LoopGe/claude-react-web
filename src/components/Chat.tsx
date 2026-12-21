@@ -127,7 +127,7 @@ import { resolveForkAnchor } from './message-list/fork-anchor'
 import { useAllContributions } from '../app-plugins/usePluginRegistry'
 import { usePluginCommands } from '../app-plugins/usePluginCommands'
 import { buildWhenContext, filterContributions } from '../app-plugins/when'
-import { IconSearch, IconFileText, IconFileCode, IconX, IconCopy, IconSettings, IconArrowUp, IconArrowDown, IconArrowDownToLine, IconMessageCircle, IconArrowLeft, IconTrash, IconGlobe, IconRotateCcw } from './icons/ToolIcons'
+import { IconSearch, IconFileText, IconFileCode, IconX, IconCopy, IconSettings, IconArrowUp, IconArrowDown, IconArrowDownToLine, IconTrash, IconGlobe, IconRotateCcw } from './icons/ToolIcons'
 import { useToast } from '../hooks/useToast'
 import { useT } from '../i18n/useT'
 import { Overlay } from './Overlay'
@@ -487,16 +487,6 @@ interface Props {
    *  message-area context menu can offer a "Settings" item now that the
    *  header gear button is gone. */
   onOpenSettingsPanel?: (sessionId: string) => void
-  /** Create a Side Chat from this session. */
-  onSideChat?: (sessionId: string) => void
-  /** Side Chat collapsed state — for rendering the expand tab. */
-  sideChatCollapsed?: boolean
-  /** Whether the (collapsed) Side Chat is currently processing a turn.
-   *  Drives a small pulsing dot on the expand tab so users can spot
-   *  background activity without re-expanding. */
-  sideChatWorking?: boolean
-  /** Toggle Side Chat expanded/collapsed. */
-  onToggleCollapseSideChat?: () => void
   /** Active skin, forwarded to <TodoChecklist> so its pending / in-progress
    *  markers can switch to square checkboxes under the High-Contrast skin. */
   skin?: Skin
@@ -538,8 +528,8 @@ export const Chat = memo(function Chat({
   recapOpen, onCloseRecap,
   onSessionUpdate, onRequestResumeForPanel, resumeOpen, onResumeIntoPanel, onCloseResume, onOpenSettingsTab, onShowHelp, onClearSession, onHandoffSession, onCancelHandoff, handoffing, settingsTabRequest, messageJumpTarget, searchOpen, onOpenSearch, onCloseSearch, terminalOpen, onCloseTerminal, onOpenTerminal, focused, panelVisible, showEpoch, composerFocusSignal: externalComposerFocusSignal, composerControls, composerShelf, globalPrefs, onRegisterInterrupt, onRegisterRecap, onRegisterBackground, onRegisterTurnActive, onRegisterScrollNav, onInterruptFired, historyOpen, onCloseHistory,
   onResume, onForkFromLastCompleted, onForkFromAnchor,
-  snippets, onOpenSnippetsManager, onSaveCurrentAsSnippet, onClosePanel, onDelete, onAskConfirm, onDiscard, groupLabel, onCloseGroupPanels, onOpenSettingsPanel, onSideChat,
-  sideChatCollapsed, sideChatWorking, onToggleCollapseSideChat, skin,
+  snippets, onOpenSnippetsManager, onSaveCurrentAsSnippet, onClosePanel, onDelete, onAskConfirm, onDiscard, groupLabel, onCloseGroupPanels, onOpenSettingsPanel,
+  skin,
 }: Props) {
   // Lazy init reads the persisted draft for THIS session from sessionStorage.
   // The parent remounts Chat on session switch (<Chat key={session.id}>), so
@@ -2486,15 +2476,6 @@ export const Chat = memo(function Chat({
               },
             },
             { label: '' },
-            ...(onSideChat && session.messageCount > 0 && !session.parentId
-              ? [
-                  {
-                    label: tChat('menu.sideChat'),
-                    icon: <IconMessageCircle size={14} />,
-                    onClick: () => onSideChat(session.id),
-                  },
-                ]
-              : []),
             ...(onOpenSettingsPanel
               ? [
                   {
@@ -3421,31 +3402,6 @@ export const Chat = memo(function Chat({
           </SkillProvider>
           </WorkflowProvider>
         </SubagentProvider>
-      )}
-      {/* Side Chat collapsed tab — vertical strip on the right edge,
-          vertically centred. Click to re-expand the drawer. Shows a
-          pulsing accent dot while the collapsed side chat is processing
-          a turn so background activity is discoverable without
-          re-expanding. */}
-      {sideChatCollapsed && onToggleCollapseSideChat && (
-        <button
-          type="button"
-          className={`side-chat-expand-tab${sideChatWorking ? ' working' : ''}`}
-          aria-label={
-            sideChatWorking
-              ? tChat('panel.expandSideChatWorking')
-              : tChat('panel.expandSideChat')
-          }
-          title={
-            sideChatWorking
-              ? tChat('panel.sideChatWorkingTitle')
-              : tChat('panel.expandSideChatTitle')
-          }
-          onClick={onToggleCollapseSideChat}
-        >
-          <IconArrowLeft size={14} />
-          {sideChatWorking && <span className="side-chat-expand-tab-dot" aria-hidden />}
-        </button>
       )}
       {/* Per-session resource preview (portal modal). Always mounted so the
           host can collapse a latched `expanded` when this panel is hidden

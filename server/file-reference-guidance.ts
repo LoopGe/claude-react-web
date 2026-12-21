@@ -30,16 +30,14 @@ When the user's message contains an @path token (such as @src/app.ts or
 /** Append FILE_REFERENCE_GUIDANCE to any `Options.systemPrompt` shape,
  *  preserving everything the caller supplied:
  *  - absent → the claude_code preset-append shape;
- *  - preset → guidance appended after the existing `append` (this is how the
- *    Side Chat instructions compose with it);
+ *  - preset → guidance appended after the existing `append`;
  *  - string / string[] / custom → the caller's prompt kept verbatim as the
  *    prefix, guidance appended after it (normalized to the custom shape).
  *
  *  Every result carries `snapshot: false`: the guidance is app-managed text
  *  that may change across versions, and a recorded (snapshot:true) prompt is
- *  replayed verbatim on resume — the same rationale as the Side Chat
- *  instructions' preset. The caller's prompt CONTENT is never altered, only
- *  the recording semantics. */
+ *  replayed verbatim on resume. The caller's prompt CONTENT is never altered,
+ *  only the recording semantics. */
 export function withFileReferenceGuidance(systemPrompt: Options['systemPrompt']): Options['systemPrompt'] {
   if (systemPrompt === undefined) {
     return { type: 'preset', preset: 'claude_code', append: FILE_REFERENCE_GUIDANCE, snapshot: false }

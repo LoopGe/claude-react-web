@@ -196,7 +196,7 @@ describe('CommandPalette idle layout', () => {
   const sessions = [
     { id: 's1', title: 'Older chat', lastActivityAt: 1_000, createdAt: 1_000 },
     { id: 's2', title: 'Newest chat', lastActivityAt: 2_000, createdAt: 2_000 },
-    { id: 's3', title: 'Side chat', lastActivityAt: 3_000, createdAt: 3_000, parentId: 's1' },
+    { id: 's3', title: 'Third chat', lastActivityAt: 3_000, createdAt: 3_000 },
   ] as unknown as SessionInfo[]
 
   function renderPalette(shortcuts: Shortcut[]) {
@@ -217,12 +217,11 @@ describe('CommandPalette idle layout', () => {
       (el) => el.textContent,
     )
 
-  it('shows quick actions then recency-sorted conversations (side chats included)', async () => {
+  it('shows quick actions then recency-sorted conversations', async () => {
     renderPalette([primaryShortcut('Quick action', 'mod+1'), shortcut('Deep command', 'mod+2')])
     await waitFor(() => expect(rowLabels()).toHaveLength(4))
-    // Side chats stay listable (the pre-refactor palette listed every
-    // session); recency wins regardless of kind.
-    expect(rowLabels()).toEqual(['Quick action', 'Side chat', 'Newest chat', 'Older chat'])
+    // Recency wins regardless of kind.
+    expect(rowLabels()).toEqual(['Quick action', 'Third chat', 'Newest chat', 'Older chat'])
     expect(
       Array.from(document.querySelectorAll('.palette-section-label')).map((el) => el.textContent),
     ).toEqual(['Quick actions', 'Recent conversations'])
@@ -246,7 +245,7 @@ describe('CommandPalette idle layout', () => {
     renderPalette([primaryShortcut('Quick action', 'mod+1')])
     await waitFor(() => expect(rowLabels()).toHaveLength(4))
     fireEvent.change(document.querySelector('.palette-input')!, { target: { value: 's3' } })
-    await waitFor(() => expect(rowLabels()).toEqual(['Side chat']))
+    await waitFor(() => expect(rowLabels()).toEqual(['Third chat']))
   })
 
   it('the Commands chip reveals the full command list', async () => {

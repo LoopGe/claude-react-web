@@ -399,8 +399,8 @@ export interface LiveTurnState {
    *  and this flag is redundant-but-consistent. */
   thinkingDone: boolean
   /** Flushed streamed text, coalesced into origin-tagged segments and joined
-   *  by the store into `streamingContent` (the Side Chat's auto-scroll growth
-   *  signal). Main-thread segments are pruned when their finalized assistant
+   *  by the store into `streamingContent`. Main-thread segments are pruned
+   *  when their finalized assistant
    *  message lands — see pruneFinalizedLiveTurnText — so this stays bounded
    *  to in-flight text. */
   flushedText: LiveTurnSegment[]
@@ -847,8 +847,7 @@ export interface SessionSnapshot {
    *  filtered items/messages pair; only these two consumers read the full
    *  merge, so the render/export split forks at a single point. */
   fullMessages: SdkMessage[]
-  /** Joined in-flight streamed text (main + sidechain). Sole consumer: the
-   *  Side Chat's SideChatAutoScroll, which uses its growth as a scroll signal.
+  /** Joined in-flight streamed text (main + sidechain).
    *  The main transcript's live text renders through `draft` instead. */
   streamingContent: string | null
   /** The in-place draft (growing inline card) and its row-identity state.

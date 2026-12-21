@@ -57,10 +57,9 @@ describe('session-sort', () => {
     expect(sortSessionsForSidebar(woke).map((s) => s.id)).toEqual(['a', 'b', 'd', 'c'])
   })
 
-  it('mergeSidebarOrder honours the saved order and hides side chats', () => {
+  it('mergeSidebarOrder honours the saved order', () => {
     const list = [
       session('a'),
-      session('side', { parentId: 'a' }),
       session('b'),
       session('c'),
     ]
