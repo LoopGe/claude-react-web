@@ -115,7 +115,7 @@ describe('session-meta contract', () => {
       createdAt: 10,
       lastActivityAt: 'not-a-number',
       betas: [1, 'ok'],
-      effortLevel: 'extreme',
+      effortLevel: 'bad id',
       taskBudget: { total: -1 },
       autoCompactWindow: -4,
       hooks: 'nope',
