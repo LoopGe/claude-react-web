@@ -128,6 +128,18 @@ describe('modelOptionsStore', () => {
     expect(peekModelOptions()).toEqual(snap)
   })
 
+  it('carries the profile declarations with the snapshot for per-model reasoning levels', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      models: ['c1'],
+      modelCapabilities: { c1: { reasoningEfforts: { low: 'low', high: 'high' }, defaultEffort: 'high' } },
+    })
+    const snap = await fetchModelOptions()
+    expect(snap.modelCapabilities?.c1).toEqual({
+      reasoningEfforts: { low: 'low', high: 'high' },
+      defaultEffort: 'high',
+    })
+  })
+
   it('loads a pinned profile from /profiles and caches it separately', async () => {
     vi.mocked(api.get).mockResolvedValue({
       profiles: [{ id: 'p1', modelList: ['px1'], modelGroups: [] }],

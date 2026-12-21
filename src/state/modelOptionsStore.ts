@@ -27,6 +27,7 @@
 
 import { api } from '../hooks/useApi'
 import type { ConfigResponse } from '../types/config'
+import type { ModelCapabilityDeclaration } from '../../shared/model-capability'
 import { onProfilesChanged } from '../utils/profiles-events'
 
 export interface ModelOption {
@@ -37,6 +38,10 @@ export interface ModelOption {
 export interface ModelOptionsSnapshot {
   models: ModelOption[]
   defaultModel?: string
+  /** The profile's declared per-model capabilities (exact-id keyed), so the
+   *  picker can resolve each row's reasoning levels client-side through the
+   *  shared resolver — the same authority the New Session dialog reads. */
+  modelCapabilities?: Record<string, ModelCapabilityDeclaration>
 }
 
 const EMPTY_SNAPSHOT: ModelOptionsSnapshot = { models: [] }
@@ -97,6 +102,7 @@ function entryFor(key: string): Entry<ModelOptionsSnapshot> {
 
 function snapshotFromModelList(
   modelList: string[] | undefined,
+  modelCapabilities?: Record<string, ModelCapabilityDeclaration>,
 ): ModelOptionsSnapshot {
   const ids = modelList ?? []
   const seen = new Set<string>()
@@ -109,7 +115,11 @@ function snapshotFromModelList(
   }
   // The server's default is the first configured model — the same value
   // create() pins (config.defaultModel === modelList[0]).
-  return { models, defaultModel: ids[0] }
+  return {
+    models,
+    defaultModel: ids[0],
+    ...(modelCapabilities && Object.keys(modelCapabilities).length > 0 ? { modelCapabilities } : {}),
+  }
 }
 
 /** Last successfully-fetched raw /config body, if any. */
@@ -174,7 +184,7 @@ export function fetchConfig(opts?: { force?: boolean }): Promise<ConfigResponse>
       // one) must not revert the value the client already persisted.
       configEntry.data = { ...r, ...localConfigPatch }
       const active = entryFor('')
-      active.data = snapshotFromModelList(r.models)
+      active.data = snapshotFromModelList(r.models, r.modelCapabilities)
       notify()
       return r
     })
@@ -224,7 +234,7 @@ export async function fetchModelOptions(
   const p = (async (): Promise<ModelOptionsSnapshot> => {
     try {
       const r = await api.get<{
-        profiles?: { id: string; modelList?: string[] }[]
+        profiles?: { id: string; modelList?: string[]; modelCapabilities?: Record<string, ModelCapabilityDeclaration> }[]
       }>('/profiles')
       if (gen !== generation) {
         // Stale: don't return the pre-invalidate body (and don't let
@@ -233,7 +243,7 @@ export async function fetchModelOptions(
       }
       const profile = r.profiles?.find((x) => x.id === key)
       if (profile) {
-        entry.data = snapshotFromModelList(profile.modelList)
+        entry.data = snapshotFromModelList(profile.modelList, profile.modelCapabilities)
         notify()
         return entry.data
       }

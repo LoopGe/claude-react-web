@@ -42,6 +42,8 @@ import {
 
 export type { ModelOption } from '../state/modelOptionsStore'
 
+import type { ModelCapabilityDeclaration } from '../../shared/model-capability'
+
 export interface ModelOptions {
   /** The user's configured modelList (config.modelList), in order. */
   models: ModelOption[]
@@ -52,6 +54,10 @@ export interface ModelOptions {
    *  model. Used by the picker to mark the default as selected for a
    *  session whose model is still empty. Undefined until /config resolves. */
   defaultModel?: string
+  /** The profile's declared per-model capabilities (exact-id keyed) — the
+   *  picker resolves each model's reasoning levels from this through the
+   *  shared resolver. */
+  modelCapabilities?: Record<string, ModelCapabilityDeclaration>
 }
 
 export function useModelOptions(_sessionId: string, enabled: boolean, profileId?: string): ModelOptions {
@@ -115,5 +121,5 @@ export function useModelOptions(_sessionId: string, enabled: boolean, profileId?
   // The adapter owns normalization, cap enforcement, and same-tab sync.
   const { recents } = useRecentModels()
 
-  return { models, recents, defaultModel }
+  return { models, recents, defaultModel, modelCapabilities: snap?.modelCapabilities }
 }
