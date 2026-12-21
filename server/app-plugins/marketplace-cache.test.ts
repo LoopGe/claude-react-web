@@ -108,4 +108,50 @@ describe('marketplace shared cache and per-host checkout', () => {
     expect(pinned.sha).toBe(first)
     expect(readFileSync(join(pinned.dir, 'plugin', 'marker.txt'), 'utf8')).toBe('one')
   })
+
+  it('materializes a freshly refreshed tip when the cache branch ref is stale', { timeout: 60_000 }, async () => {
+    stateDir = mkdtempSync(join(tmpdir(), 'mp-cache-stale'))
+    sourceDir = mkdtempSync(join(tmpdir(), 'mp-source-stale'))
+    initRepo(sourceDir)
+    writeMarket(sourceDir, 'one')
+    git(sourceDir, ['add', '.'])
+    git(sourceDir, ['commit', '-qm', 'one'])
+
+    // The shared bare cache was cloned shallowly at commit one. A later
+    // commit lands upstream; refresh fetches it into refs/crw/<sha> but the
+    // cache's branch ref stays at the old tip.
+    const cache = marketCacheDir(stateDir, source as Extract<AppPluginMarketplaceSource, { type: 'https' }>)
+    mkdirSync(join(cache, '..'), { recursive: true })
+    git(sourceDir, ['clone', '-q', '--bare', '--depth', '1', '--single-branch', '--', sourceDir, cache])
+    writeMarket(sourceDir, 'two')
+    git(sourceDir, ['add', '.'])
+    git(sourceDir, ['commit', '-qm', 'two'])
+    const two = git(sourceDir, ['rev-parse', 'HEAD'])
+    const branchRef = git(cache, ['symbolic-ref', 'HEAD'])
+    const staleTip = git(cache, ['rev-parse', branchRef])
+    expect(staleTip).not.toBe(two)
+
+    const refreshed = await ensureMarketplaceCheckout({
+      stateDir,
+      host: 'web',
+      id: 'acme',
+      source,
+      fetch: true,
+    })
+    expect(refreshed.sha).toBe(two)
+    expect(readFileSync(join(refreshed.dir, 'plugin', 'marker.txt'), 'utf8')).toBe('two')
+    expect(git(cache, ['rev-parse', `refs/crw/${two}`])).toBe(two)
+    expect(git(cache, ['rev-parse', branchRef])).toBe(two)
+
+    // The refresh advanced the cache HEAD ref too: a later fetch:false
+    // materialization on another host must not revert to the stale tip.
+    const desktop = await ensureMarketplaceCheckout({
+      stateDir,
+      host: 'desktop',
+      id: 'acme',
+      source,
+    })
+    expect(desktop.sha).toBe(two)
+    expect(readFileSync(join(desktop.dir, 'plugin', 'marker.txt'), 'utf8')).toBe('two')
+  })
 })

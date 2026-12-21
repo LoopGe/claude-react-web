@@ -206,6 +206,11 @@ function assertSha(sha: string): string {
   return sha
 }
 
+/** Bare-cache ref pinning one fetched commit so a local clone can fetch it. */
+function crwRef(sha: string): string {
+  return `refs/crw/${sha}`
+}
+
 /** Fetch the current tip of `ref` (or the remote HEAD) into a bare cache and
  *  return its commit. Creates a ref so a per-host local clone can check it
  *  out by SHA. */
@@ -214,7 +219,10 @@ export async function gitFetchBareHead(dir: string, ref?: string): Promise<strin
   await runGitOutside(['-C', dir, 'fetch', '--depth', '1', 'origin', refArg], undefined, PULL_TIMEOUT_MS)
   const sha = (await runGitOutside(['-C', dir, 'rev-parse', 'FETCH_HEAD'], undefined, PULL_TIMEOUT_MS)).trim()
   assertSha(sha)
-  await runGitOutside(['-C', dir, 'update-ref', `refs/crw/${sha}`, sha], undefined, PULL_TIMEOUT_MS)
+  await runGitOutside(['-C', dir, 'update-ref', crwRef(sha), sha], undefined, PULL_TIMEOUT_MS)
+  // Keep the cache's HEAD branch current too: a later fetch:false
+  // materialization reads rev-parse HEAD and must see the refreshed tip.
+  await runGitOutside(['-C', dir, 'update-ref', 'HEAD', sha], undefined, PULL_TIMEOUT_MS)
   return sha
 }
 
@@ -234,7 +242,7 @@ export async function gitFetchBareCommit(dir: string, commit: string, ref?: stri
   } catch {
     throw new HttpError(400, `commit ${sha} is not available in the marketplace cache`)
   }
-  await runGitOutside(['-C', dir, 'update-ref', `refs/crw/${sha}`, sha], undefined, PULL_TIMEOUT_MS)
+  await runGitOutside(['-C', dir, 'update-ref', crwRef(sha), sha], undefined, PULL_TIMEOUT_MS)
 }
 
 /** True when a commit object is present in a local/bare repository. */
@@ -253,6 +261,20 @@ export async function gitHasCommit(dir: string, commit: string): Promise<boolean
 export async function gitLocalCloneCheckout(bareDir: string, dest: string, commit: string): Promise<void> {
   const sha = assertSha(commit)
   await runGitOutside(['clone', '--no-checkout', '--', bareDir, dest], undefined, CLONE_TIMEOUT_MS)
+  // Fetched commits are pinned under refs/crw/<sha> in the bare cache, which a
+  // local clone does not transfer (it clones refs/heads/* only), so the clone
+  // can miss the objects of a freshly refreshed or pinned commit. Fetch that
+  // ref before checking it out; commits already reachable from the cloned
+  // branch have no refs/crw entry and need no extra fetch.
+  const ref = crwRef(sha)
+  const pinned = (await runGitOutside(
+    ['-C', bareDir, 'for-each-ref', '--format=%(objectname)', ref],
+    undefined,
+    PULL_TIMEOUT_MS,
+  )).trim()
+  if (pinned.length > 0) {
+    await runGitOutside(['-C', dest, 'fetch', '--depth', '1', 'origin', ref], undefined, PULL_TIMEOUT_MS)
+  }
   await runGitOutside(['-C', dest, 'checkout', '--force', sha], undefined, CLONE_TIMEOUT_MS)
 }
 
