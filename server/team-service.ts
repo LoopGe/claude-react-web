@@ -7,6 +7,7 @@
 // narrow TeamHost port, so the service can be unit-tested with a fake host
 // and SessionManager stays provider-agnostic.
 
+import { randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { createAsyncSubscription, type AsyncSubscription } from './async-subscription.js'
@@ -24,6 +25,7 @@ import {
   normalizeTeamWriteScopesMode,
   isValidTeamMemberName,
   normalizeTeamWriteScopePattern,
+  selectTeamDeliveryBatch,
   teamWriteScopeMatches,
   TEAM_LEAD_NAME,
   TEAM_MAX_MEMBERS,
@@ -36,6 +38,7 @@ import {
   TEAM_TASK_WRITE_SCOPES_MAX,
   TEAM_TASK_WRITE_SCOPE_MAX_LEN,
   type TeamAgent,
+  type TeamDeliveryBatchItem,
   type TeamErrorCode,
   type TeamIsolationMode,
   type TeamMemberSpawnInput,
@@ -72,6 +75,10 @@ export interface TeamHostSessionState {
   slept?: boolean
   terminated: boolean
   phase: SessionPhase
+  /** True while an assistant turn or queued user input occupies this session
+   *  (the narrow busy signal for team-delivery buffering; unlike `phase`, it
+   *  ignores pending permissions, background subagents and terminals). */
+  turnInFlight?: boolean
   pendingPermissionCount?: number
   lastTurnSummary?: string
   /** True when another host/process currently holds this session's live
@@ -130,6 +137,22 @@ interface TeamActor {
 
 type StoredMessageInput = Omit<TeamMessage, 'seq'>
 
+/** One queued team delivery held while its target has a turn or queued input
+ *  in flight. `text` is the raw message body (kind message) or the full
+ *  model-facing notice text (kind notice); `recordSeq` points at the TeamStore
+ *  record written when the message was accepted. */
+interface PendingTeamDelivery extends TeamDeliveryBatchItem {
+  rootId: string
+  targetId: string
+  targetName: string
+  recordSeq: number
+  createdAt: number
+}
+
+type TeamFlushResult =
+  | { status: 'empty' | 'busy' | 'delivered' }
+  | { status: 'failed'; error: string }
+
 export interface TeamServiceOptions {
   store: TeamStore
   host: TeamHost
@@ -182,6 +205,21 @@ export class TeamService {
   private readonly pollMs: number
   private readonly subs = new Map<string, Set<AsyncSubscription<TeamSnapshot>>>()
   private readonly memberOps = new Map<string, Promise<unknown>>()
+  /** Per-target serialization for team delivery decisions and flushes. Lock
+   *  order: deliveryOps -> SessionManager opLock (never the reverse). Cleanup
+   *  paths (discardPendingForSession) mutate the inbox synchronously without
+   *  taking deliveryOps so they cannot deadlock with opLock holders. */
+  private readonly deliveryOps = new Map<string, Promise<unknown>>()
+  private readonly pendingDeliveries = new Map<string, PendingTeamDelivery[]>()
+  /** Bumped whenever a target's inbox is discarded; in-flight delivery work
+   *  checks it before pushing/marking so a stale op cannot resurrect items. */
+  private readonly deliveryEpochs = new Map<string, number>()
+  /** Bumped when a whole root is removed (removeTeam); buffered appends check
+   *  it so an in-flight delivery for a removed team cannot resurrect. */
+  private readonly rootEpochs = new Map<string, number>()
+  /** Member sessions that already sent a team message to the lead during the
+   *  current turn, mapped to their rootId (for root-scoped cleanup). */
+  private readonly memberReportedToLead = new Map<string, string>()
   /** Last observed writeScopesMode per root, so the synchronous tool/policy
    *  context can render an accurate mode without blocking on disk. Refreshed
    *  by every store read/mutation and `primeTeam`. */
@@ -392,6 +430,14 @@ export class TeamService {
       for (const sub of subs) sub.end()
     }
     this.subs.clear()
+    if (this.pendingDeliveries.size > 0) {
+      const count = [...this.pendingDeliveries.values()].reduce((sum, items) => sum + items.length, 0)
+      log.warn(`[team] dispose dropped ${count} queued delivery item(s) from ${this.pendingDeliveries.size} inbox(es)`)
+    }
+    this.pendingDeliveries.clear()
+    // Keep deliveryEpochs/rootEpochs monotonic: an in-flight buffered append
+    // must still fail its epoch check after dispose rather than resurrecting.
+    this.memberReportedToLead.clear()
   }
 
   private dropSub(rootId: string, set: Set<AsyncSubscription<TeamSnapshot>>, sub: AsyncSubscription<TeamSnapshot>): void {
@@ -454,6 +500,7 @@ export class TeamService {
   /** Drop the team store and end every live snapshot subscription (root
    *  deletion cascade). */
   async removeTeam(rootId: string): Promise<void> {
+    this.dropPendingForRoot(rootId, 'team removed')
     const subs = this.subs.get(rootId)
     if (subs) {
       this.subs.delete(rootId)
@@ -798,44 +845,28 @@ export class TeamService {
     return structuredClone(record)
   }
 
-  private async deliverAndRecord(
+  private crossHostError(targetName: string): string {
+    return `target session for "${targetName}" is live in another host instance (web or desktop); cross-host team delivery is not supported`
+  }
+
+  private async deliverDirect(input: TeamDeliveryRequest): Promise<TeamDeliveryResult> {
+    try {
+      return await this.host.deliverMessage(input)
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) }
+    }
+  }
+
+  private async recordDeliveryOutcome(
     rootId: string,
     input: {
-      targetId: string
       targetName: string
-      text: string
       messageText: string
       kind: TeamMessageKind
       from: string
-      steer?: boolean
     },
+    delivery: TeamDeliveryResult,
   ): Promise<{ record: TeamMessage; ok: boolean; error?: string }> {
-    // Refuse before any side effect when the store is unreadable/corrupt: a
-    // message must not be injected into a session and then fail to be logged.
-    await this.readRecord(rootId)
-    // Cross-host ownership guardrail (both directions: lead→member and
-    // member→lead notices). A target whose live handle belongs to another
-    // host must not be resumed here; record the explicit failure instead.
-    // Real cross-host forwarding is deferred to the RPC channel.
-    const targetState = this.host.sessionState(input.targetId)
-    let delivery: TeamDeliveryResult
-    if (targetState?.hostedElsewhere) {
-      delivery = {
-        ok: false,
-        error: `target session for "${input.targetName}" is live in another host instance (web or desktop); cross-host team delivery is not supported`,
-      }
-    } else {
-      try {
-        delivery = await this.host.deliverMessage({
-          sessionId: input.targetId,
-          text: input.text,
-          origin: { kind: input.kind === 'notice' ? 'team-notice' : 'team-message', from: input.from },
-          ...(input.steer === true ? { steer: true } : {}),
-        })
-      } catch (err) {
-        delivery = { ok: false, error: errorMessage(err) }
-      }
-    }
     const record = await this.appendStoredMessage(rootId, {
       kind: input.kind,
       from: input.from,
@@ -851,6 +882,186 @@ export class TeamService {
       ok: delivery.ok,
       ...(delivery.error !== undefined ? { error: delivery.error } : {}),
     }
+  }
+
+  /** Flip queued records to delivered:false + error. Matching is by seq and
+   *  tolerant of a record already evicted by the 500-message log cap; store
+   *  errors are logged instead of thrown so a flush cannot stick the lock. */
+  private async markPendingFailed(items: readonly PendingTeamDelivery[], error: string): Promise<void> {
+    const byRoot = new Map<string, number[]>()
+    for (const item of items) {
+      const seqs = byRoot.get(item.rootId) ?? []
+      seqs.push(item.recordSeq)
+      byRoot.set(item.rootId, seqs)
+    }
+    for (const [rootId, seqs] of byRoot) {
+      const wanted = new Set(seqs)
+      try {
+        await this.mutateRecord(rootId, (draft) => {
+          for (const message of draft.messages) {
+            if (!wanted.has(message.seq)) continue
+            message.delivered = false
+            message.error = error
+          }
+        })
+        await this.broadcastSnapshot(rootId)
+      } catch (err) {
+        log.warn(`[team ${rootId}] marking queued delivery failed: ${errorMessage(err)}`)
+      }
+    }
+  }
+
+  private async flushPendingLocked(targetId: string): Promise<TeamFlushResult> {
+    const pending = this.pendingDeliveries.get(targetId)
+    if (!pending || pending.length === 0) return { status: 'empty' }
+    const failAll = async (reason: string): Promise<TeamFlushResult> => {
+      this.pendingDeliveries.delete(targetId)
+      await this.markPendingFailed(pending, reason)
+      return { status: 'failed', error: reason }
+    }
+    const state = this.host.sessionState(targetId)
+    if (!state || state.terminated || state.slept || !state.running) {
+      return failAll('target session is unavailable')
+    }
+    if (state.turnInFlight === true) return { status: 'busy' }
+    const epoch = this.deliveryEpochs.get(targetId) ?? 0
+    const token = randomBytes(4).toString('hex')
+    const selected = selectTeamDeliveryBatch(pending, token)
+    const count = selected.items.length
+    // Detach the selected prefix before awaiting delivery so a concurrent
+    // discard() only handles what is still queued and new arrivals wait for
+    // the next idle boundary.
+    const batch = pending.slice(0, count)
+    const rest = pending.slice(count)
+    if (rest.length > 0) this.pendingDeliveries.set(targetId, rest)
+    else this.pendingDeliveries.delete(targetId)
+    const first = batch[0]!
+    const origin: TeamMessageOrigin = {
+      kind: first.kind === 'notice' ? 'team-notice' : 'team-message',
+      from: first.from,
+    }
+    const delivery = await this.deliverDirect({
+      sessionId: targetId,
+      text: selected.text,
+      origin,
+    })
+    if (delivery.ok) return { status: 'delivered' }
+    const error = delivery.error ?? 'delivery failed'
+    // A failed flush cannot wait for another settle: fail the batch and
+    // whatever is still queued for this target in one store update (unless a
+    // discard already took the remainder).
+    const toFail = [...batch]
+    if ((this.deliveryEpochs.get(targetId) ?? 0) === epoch) {
+      const remaining = this.pendingDeliveries.get(targetId)
+      if (remaining && remaining.length > 0) {
+        this.pendingDeliveries.delete(targetId)
+        toFail.push(...remaining)
+      }
+    }
+    await this.markPendingFailed(toFail, error)
+    return { status: 'failed', error }
+  }
+
+  private flushPendingDeliveries(targetId: string): Promise<TeamFlushResult> {
+    return runKeyed(this.deliveryOps, targetId, () => this.flushPendingLocked(targetId))
+  }
+
+  private async deliverAndRecord(
+    rootId: string,
+    input: {
+      targetId: string
+      targetName: string
+      text: string
+      messageText: string
+      kind: TeamMessageKind
+      from: string
+      steer?: boolean
+    },
+  ): Promise<{ record: TeamMessage; ok: boolean; error?: string }> {
+    // Refuse before any side effect when the store is unreadable/corrupt: a
+    // message must not be injected into a session and then fail to be logged.
+    await this.readRecord(rootId)
+    // Per-target serialization covers the buffer-vs-direct decision and any
+    // flush it triggers; an idle target can never observe two concurrent
+    // direct deliveries that each start a turn.
+    return runKeyed(this.deliveryOps, input.targetId, async () => {
+      const targetState = this.host.sessionState(input.targetId)
+      // Cross-host ownership guardrail (both directions: lead→member and
+      // member→lead notices). A target whose live handle belongs to another
+      // host must not be resumed here; record the explicit failure instead.
+      // Real cross-host forwarding is deferred to the RPC channel.
+      if (targetState?.hostedElsewhere) {
+        return this.recordDeliveryOutcome(rootId, input, {
+          ok: false,
+          error: this.crossHostError(input.targetName),
+        })
+      }
+      const origin: TeamMessageOrigin = {
+        kind: input.kind === 'notice' ? 'team-notice' : 'team-message',
+        from: input.from,
+      }
+      const pending = this.pendingDeliveries.get(input.targetId)
+      const shouldBuffer = input.steer !== true
+        && (targetState?.turnInFlight === true || (pending !== undefined && pending.length > 0))
+      if (!shouldBuffer) {
+        const delivery = await this.deliverDirect({
+          sessionId: input.targetId,
+          text: input.text,
+          origin,
+          ...(input.steer === true ? { steer: true } : {}),
+        })
+        return this.recordDeliveryOutcome(rootId, input, delivery)
+      }
+      // Busy target: record the message as accepted (`delivered: true`) and
+      // hold it in the inbox for the next idle-boundary batch.
+      const epoch = this.deliveryEpochs.get(input.targetId) ?? 0
+      const rootEpoch = this.rootEpochs.get(rootId) ?? 0
+      const record = await this.appendStoredMessage(rootId, {
+        kind: input.kind,
+        from: input.from,
+        to: input.targetName,
+        text: input.messageText,
+        createdAt: Date.now(),
+        delivered: true,
+      })
+      await this.broadcastSnapshot(rootId)
+      const item: PendingTeamDelivery = {
+        rootId,
+        targetId: input.targetId,
+        targetName: input.targetName,
+        kind: input.kind,
+        from: input.from,
+        text: input.messageText,
+        recordSeq: record.seq,
+        createdAt: record.createdAt,
+      }
+      const failBuffered = async (error: string) => {
+        await this.markPendingFailed([item], error)
+        return { record: { ...record, delivered: false, error }, ok: false, error }
+      }
+      // A discard() / removeTeam() may have run while the record was being
+      // appended.
+      if ((this.deliveryEpochs.get(input.targetId) ?? 0) !== epoch
+        || (this.rootEpochs.get(rootId) ?? 0) !== rootEpoch) {
+        return failBuffered('target session is unavailable')
+      }
+      const nowState = this.host.sessionState(input.targetId)
+      if (!nowState || nowState.terminated || nowState.slept || !nowState.running) {
+        return failBuffered('target session is unavailable')
+      }
+      const queued = this.pendingDeliveries.get(input.targetId) ?? []
+      queued.push(item)
+      this.pendingDeliveries.set(input.targetId, queued)
+      if (nowState.turnInFlight !== true) {
+        // Target went idle while the record was appended; flush immediately
+        // and propagate a failed flush to the caller.
+        const flushed = await this.flushPendingLocked(input.targetId)
+        if (flushed.status === 'failed') {
+          return { record: { ...record, delivered: false, error: flushed.error }, ok: false, error: flushed.error }
+        }
+      }
+      return { record, ok: true }
+    })
   }
 
   /** Send a team message to another member (or the lead). The message is
@@ -880,6 +1091,11 @@ export class TeamService {
         409,
       )
     }
+    if (actor.role === 'member' && target.name === TEAM_LEAD_NAME) {
+      // The lead already received this turn's report; suppress the duplicate
+      // completion notice when the turn settles.
+      this.memberReportedToLead.set(actor.sessionId, actor.rootId)
+    }
     return result.record
   }
 
@@ -897,23 +1113,93 @@ export class TeamService {
     return { rootId, name }
   }
 
-  /** Called by the host when a member's turn settles. Injects a completion
-   *  notice into the lead when Team mode is still enabled. Failures are
-   *  recorded in the team message log; the host logs thrown store errors. */
-  async onTurnSettled(sessionId: string): Promise<void> {
+  /** Called by the host when a session's assistant turn settles. Delivers the
+   *  member completion notice for the settled turn (using the summary captured
+   *  at settle time, before any queued batch can start a new turn), then
+   *  flushes queued team deliveries for the session on the idle boundary.
+   *  A member that already sent a team message to the lead in this turn gets
+   *  no duplicate notice. */
+  async onTurnSettled(sessionId: string, settled?: { summary?: string }): Promise<void> {
     const state = this.host.sessionState(sessionId)
-    if (!state || state.phase !== 'idle') return
-    const target = this.memberNoticeTarget(sessionId)
-    if (!target) return
-    const text = formatTeamNoticeText(target.name, state.lastTurnSummary)
-    await this.deliverAndRecord(target.rootId, {
-      targetId: target.rootId,
-      targetName: TEAM_LEAD_NAME,
-      text,
-      messageText: text,
-      kind: 'notice',
-      from: target.name,
-    })
+    if (!state) return
+    const reported = this.memberReportedToLead.delete(sessionId)
+    if (state.terminated || state.slept) {
+      await this.discardPendingForSession(
+        sessionId,
+        state.terminated ? 'target session is terminated' : 'target session is asleep',
+      )
+      return
+    }
+    try {
+      if (state.turnInFlight !== true && !reported) {
+        const target = this.memberNoticeTarget(sessionId)
+        if (target) {
+          const summary = settled?.summary ?? state.lastTurnSummary
+          const text = formatTeamNoticeText(target.name, summary)
+          await this.deliverAndRecord(target.rootId, {
+            targetId: target.rootId,
+            targetName: TEAM_LEAD_NAME,
+            text,
+            messageText: text,
+            kind: 'notice',
+            from: target.name,
+          })
+        }
+      }
+    } catch (err) {
+      log.warn(`[team] completion notice for ${sessionId} failed: ${errorMessage(err)}`)
+    } finally {
+      if (state.turnInFlight !== true) {
+        try {
+          await this.flushPendingDeliveries(sessionId)
+        } catch (err) {
+          log.warn(`[team] flushing queued deliveries for ${sessionId} failed: ${errorMessage(err)}`)
+        }
+      }
+    }
+  }
+
+  /** Called by the host when a session becomes idle without a settled turn
+   *  (e.g. interrupt cleanup). Clears any per-turn report flag and flushes
+   *  queued team deliveries for the session; never sends a completion notice. */
+  async onSessionIdle(sessionId: string): Promise<void> {
+    const state = this.host.sessionState(sessionId)
+    if (!state) return
+    this.memberReportedToLead.delete(sessionId)
+    if (state.terminated || state.slept || state.turnInFlight === true) return
+    try {
+      await this.flushPendingDeliveries(sessionId)
+    } catch (err) {
+      log.warn(`[team] flushing queued deliveries for ${sessionId} failed: ${errorMessage(err)}`)
+    }
+  }
+
+  /** Fail and drop queued team deliveries for a session (delete / sleep /
+   *  unload / pump exit). Deliberately does NOT take deliveryOps: callers may
+   *  hold the session opLock, so the inbox is mutated synchronously (epoch
+   *  bump + delete) before any awaited store write. */
+  async discardPendingForSession(sessionId: string, reason: string): Promise<void> {
+    this.deliveryEpochs.set(sessionId, (this.deliveryEpochs.get(sessionId) ?? 0) + 1)
+    this.memberReportedToLead.delete(sessionId)
+    const pending = this.pendingDeliveries.get(sessionId)
+    if (!pending || pending.length === 0) return
+    this.pendingDeliveries.delete(sessionId)
+    await this.markPendingFailed(pending, reason)
+  }
+
+  private dropPendingForRoot(rootId: string, reason: string): void {
+    this.rootEpochs.set(rootId, (this.rootEpochs.get(rootId) ?? 0) + 1)
+    for (const [targetId, items] of [...this.pendingDeliveries]) {
+      const kept = items.filter((item) => item.rootId !== rootId)
+      if (kept.length === items.length) continue
+      this.deliveryEpochs.set(targetId, (this.deliveryEpochs.get(targetId) ?? 0) + 1)
+      if (kept.length > 0) this.pendingDeliveries.set(targetId, kept)
+      else this.pendingDeliveries.delete(targetId)
+      log.warn(`[team ${rootId}] dropped ${items.length - kept.length} queued team delivery item(s): ${reason}`)
+    }
+    for (const [sessionId, root] of [...this.memberReportedToLead]) {
+      if (root === rootId) this.memberReportedToLead.delete(sessionId)
+    }
   }
 
   /** Called by the host when a member's first pending approval of a wait burst

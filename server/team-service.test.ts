@@ -20,6 +20,7 @@ import {
   formatTeamApprovalNoticeText,
   formatTeamMessageText,
   formatTeamNoticeText,
+  parseTeamDeliveryBatch,
   type TeamErrorCode,
 } from '../shared/team.js'
 
@@ -31,6 +32,7 @@ class FakeTeamHost implements TeamHost {
   readonly renamed: Array<{ sessionId: string; name: string }> = []
   nextId = 1
   deliveryResult: TeamDeliveryResult = { ok: true }
+  markBusyOnDeliver = false
 
   addSession(state: TeamHostSessionState): void {
     this.sessions.set(state.id, { ...state })
@@ -81,6 +83,10 @@ class FakeTeamHost implements TeamHost {
 
   async deliverMessage(input: TeamDeliveryRequest): Promise<TeamDeliveryResult> {
     this.deliveries.push(input)
+    if (this.markBusyOnDeliver && this.deliveryResult.ok) {
+      const state = this.sessions.get(input.sessionId)
+      if (state) state.turnInFlight = true
+    }
     return this.deliveryResult
   }
 }
@@ -616,11 +622,11 @@ describe('TeamService', () => {
       await service.onTurnSettled(LEAD)
       expect(host.deliveries).toHaveLength(0)
 
-      host.sessions.get(WORKER)!.phase = 'working'
+      host.sessions.get(WORKER)!.turnInFlight = true
       await service.onTurnSettled(WORKER)
       expect(host.deliveries).toHaveLength(0)
 
-      host.sessions.get(WORKER)!.phase = 'idle'
+      host.sessions.get(WORKER)!.turnInFlight = false
       host.sessions.get(LEAD)!.teamMode = false
       await service.onTurnSettled(WORKER)
       expect(host.deliveries).toHaveLength(0)
@@ -783,4 +789,331 @@ describe('TeamService', () => {
     })
     await expectCode(lockedService.createTask(LEAD, { subject: 'x' }), 'TEAM_STORE_BUSY', 409)
   })
+  describe('queued team delivery coalescing and dedupe', () => {
+    it('buffers messages for a busy target and delivers one coalesced turn on settle', async () => {
+      host.sessions.get(WORKER)!.turnInFlight = true
+      await service.sendMessage(LEAD, { to: 'worker', text: 'first' })
+      await service.sendMessage(LEAD, { to: 'worker', text: 'second' })
+      expect(host.deliveries).toHaveLength(0)
+      const queuedSnapshot = await service.snapshotForSession(LEAD)
+      expect(queuedSnapshot.messages.slice(-2)).toMatchObject([
+        { kind: 'message', from: 'lead', to: 'worker', text: 'first', delivered: true },
+        { kind: 'message', from: 'lead', to: 'worker', text: 'second', delivered: true },
+      ])
+
+      host.sessions.get(WORKER)!.turnInFlight = false
+      host.sessions.get(WORKER)!.lastTurnSummary = 'ack'
+      await service.onTurnSettled(WORKER)
+      expect(host.deliveries.map((d) => d.sessionId)).toEqual([LEAD, WORKER])
+      const batch = host.deliveries.find((d) => d.sessionId === WORKER)!
+      expect(batch.origin).toEqual({ kind: 'team-message', from: 'lead' })
+      expect(batch.steer).toBeUndefined()
+      expect(parseTeamDeliveryBatch(batch.text)).toEqual([
+        { kind: 'message', from: 'lead', body: 'first' },
+        { kind: 'message', from: 'lead', body: 'second' },
+      ])
+    })
+
+    it('flushes queued deliveries on a non-settle idle transition without a notice', async () => {
+      host.sessions.get(WORKER)!.turnInFlight = true
+      await service.sendMessage(LEAD, { to: 'worker', text: 'queued' })
+      expect(host.deliveries).toHaveLength(0)
+      host.sessions.get(WORKER)!.turnInFlight = false
+      await service.onSessionIdle(WORKER)
+      expect(host.deliveries).toHaveLength(1)
+      expect(host.deliveries[0]).toMatchObject({
+        sessionId: WORKER,
+        text: formatTeamMessageText('lead', 'queued'),
+      })
+      expect(host.deliveries[0]!.origin).toEqual({ kind: 'team-message', from: 'lead' })
+      await service.onSessionIdle(WORKER)
+      expect(host.deliveries).toHaveLength(1)
+    })
+
+    it('bypasses the inbox for steer:true deliveries', async () => {
+      host.sessions.get(WORKER)!.turnInFlight = true
+      await service.sendMessage(LEAD, { to: 'worker', text: 'now', steer: true })
+      expect(host.deliveries).toHaveLength(1)
+      expect(host.deliveries[0]).toMatchObject({
+        sessionId: WORKER,
+        steer: true,
+        text: formatTeamMessageText('lead', 'now'),
+      })
+    })
+
+    it('batches queued notices to a busy lead and flushes them on lead settle', async () => {
+      host.sessions.get(LEAD)!.turnInFlight = true
+      host.sessions.get(WORKER)!.lastTurnSummary = 'A done'
+      host.sessions.get(WORKER2)!.lastTurnSummary = 'B done'
+      await service.onTurnSettled(WORKER)
+      await service.onTurnSettled(WORKER2)
+      expect(host.deliveries).toHaveLength(0)
+      host.sessions.get(LEAD)!.turnInFlight = false
+      await service.onTurnSettled(LEAD)
+      expect(host.deliveries).toHaveLength(1)
+      const batch = host.deliveries[0]!
+      expect(batch.sessionId).toBe(LEAD)
+      expect(batch.origin).toEqual({ kind: 'team-notice', from: 'worker' })
+      expect(parseTeamDeliveryBatch(batch.text)).toEqual([
+        { kind: 'notice', from: 'worker', body: 'teammate "worker" finished a turn.\nA done' },
+        { kind: 'notice', from: 'worker2', body: 'teammate "worker2" finished a turn.\nB done' },
+      ])
+    })
+
+    it('suppresses the completion notice when the member already messaged the lead this turn', async () => {
+      host.sessions.get(WORKER)!.lastTurnSummary = 'Finished the audit'
+      await service.sendMessage(WORKER, { to: 'lead', text: 'all done' })
+      await service.onTurnSettled(WORKER)
+      expect(host.deliveries).toEqual([{
+        sessionId: LEAD,
+        text: formatTeamMessageText('worker', 'all done'),
+        origin: { kind: 'team-message', from: 'worker' },
+      }])
+      let snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.messages.some((m) => m.kind === 'notice')).toBe(false)
+
+      host.sessions.get(WORKER)!.lastTurnSummary = 'More work'
+      await service.onTurnSettled(WORKER)
+      expect(host.deliveries).toHaveLength(2)
+      snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.messages.at(-1)).toMatchObject({ kind: 'notice', from: 'worker', delivered: true })
+    })
+
+    it('still notifies when the member report failed to deliver', async () => {
+      host.sessions.get(WORKER)!.lastTurnSummary = 'Fixed'
+      host.deliveryResult = { ok: false, error: 'offline' }
+      await expectCode(service.sendMessage(WORKER, { to: 'lead', text: 'report' }), 'TEAM_TARGET_UNAVAILABLE', 409)
+      host.deliveryResult = { ok: true }
+      await service.onTurnSettled(WORKER)
+      expect(host.deliveries).toHaveLength(2)
+      expect(host.deliveries[0]).toMatchObject({
+        sessionId: LEAD,
+        text: formatTeamMessageText('worker', 'report'),
+      })
+      expect(host.deliveries[1]).toMatchObject({
+        sessionId: LEAD,
+        text: formatTeamNoticeText('worker', 'Fixed'),
+      })
+    })
+
+    it('clears the report flag on a non-settle idle transition', async () => {
+      await service.sendMessage(WORKER, { to: 'lead', text: 'report' })
+      await service.onSessionIdle(WORKER)
+      host.sessions.get(WORKER)!.lastTurnSummary = 'After interrupt'
+      await service.onTurnSettled(WORKER)
+      expect(host.deliveries.map((d) => d.sessionId)).toEqual([LEAD, LEAD])
+      expect(host.deliveries[1]).toMatchObject({
+        text: formatTeamNoticeText('worker', 'After interrupt'),
+      })
+    })
+
+    it('uses the settle-time summary passed by the host', async () => {
+      host.sessions.get(WORKER)!.lastTurnSummary = 'stale summary'
+      await service.onTurnSettled(WORKER, { summary: 'captured at settle' })
+      expect(host.deliveries[0]).toMatchObject({
+        text: formatTeamNoticeText('worker', 'captured at settle'),
+      })
+    })
+
+    it('marks queued records failed and drops the inbox when the flush fails', async () => {
+      host.sessions.get(WORKER)!.turnInFlight = true
+      await service.sendMessage(LEAD, { to: 'worker', text: 'one' })
+      await service.sendMessage(LEAD, { to: 'worker', text: 'two' })
+      host.sessions.get(WORKER)!.turnInFlight = false
+      host.deliveryResult = { ok: false, error: 'offline' }
+      await service.onSessionIdle(WORKER)
+      expect(host.deliveries).toHaveLength(1)
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.messages.slice(-2)).toMatchObject([
+        { text: 'one', delivered: false, error: 'offline' },
+        { text: 'two', delivered: false, error: 'offline' },
+      ])
+      host.deliveryResult = { ok: true }
+      await service.onSessionIdle(WORKER)
+      expect(host.deliveries).toHaveLength(1)
+    })
+
+    it('discardPendingForSession fails pending records and clears the inbox', async () => {
+      host.sessions.get(WORKER)!.turnInFlight = true
+      await service.sendMessage(LEAD, { to: 'worker', text: 'queued' })
+      await service.discardPendingForSession(WORKER, 'target session is asleep')
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.messages.at(-1)).toMatchObject({
+        text: 'queued',
+        delivered: false,
+        error: 'target session is asleep',
+      })
+      host.sessions.get(WORKER)!.turnInFlight = false
+      await service.onSessionIdle(WORKER)
+      expect(host.deliveries).toHaveLength(0)
+    })
+
+    it('splits batches at the item cap and flushes the remainder on the next idle boundary', async () => {
+      host.sessions.get(WORKER)!.turnInFlight = true
+      for (let i = 0; i < 22; i += 1) {
+        await service.sendMessage(LEAD, { to: 'worker', text: `m${i}` })
+      }
+      expect(host.deliveries).toHaveLength(0)
+      host.sessions.get(WORKER)!.turnInFlight = false
+      await service.onSessionIdle(WORKER)
+      expect(host.deliveries).toHaveLength(1)
+      const firstBlocks = parseTeamDeliveryBatch(host.deliveries[0]!.text)!
+      expect(firstBlocks).toHaveLength(20)
+      expect(firstBlocks[0]).toEqual({ kind: 'message', from: 'lead', body: 'm0' })
+      expect(firstBlocks[19]).toEqual({ kind: 'message', from: 'lead', body: 'm19' })
+      await service.onSessionIdle(WORKER)
+      expect(host.deliveries).toHaveLength(2)
+      const secondBlocks = parseTeamDeliveryBatch(host.deliveries[1]!.text)!
+      expect(secondBlocks.map((b) => b.body)).toEqual(['m20', 'm21'])
+    })
+
+    it('serializes concurrent deliveries to one target so only one starts a turn', async () => {
+      host.markBusyOnDeliver = true
+      await Promise.all([
+        service.sendMessage(LEAD, { to: 'worker', text: 'a' }),
+        service.sendMessage(LEAD, { to: 'worker', text: 'b' }),
+      ])
+      expect(host.deliveries).toHaveLength(1)
+      host.sessions.get(WORKER)!.turnInFlight = false
+      await service.onSessionIdle(WORKER)
+      expect(host.deliveries).toHaveLength(2)
+      const texts = host.deliveries.map((d) => d.text)
+      expect(new Set(texts)).toEqual(new Set([
+        formatTeamMessageText('lead', 'a'),
+        formatTeamMessageText('lead', 'b'),
+      ]))
+    })
+
+    it('drops pending deliveries when the team is removed', async () => {
+      host.sessions.get(WORKER)!.turnInFlight = true
+      await service.sendMessage(LEAD, { to: 'worker', text: 'queued' })
+      await service.removeTeam(ROOT)
+      host.sessions.get(WORKER)!.turnInFlight = false
+      await service.onSessionIdle(WORKER)
+      expect(host.deliveries).toHaveLength(0)
+    })
+
+    it('reports failure when the immediate post-buffer flush fails', async () => {
+      const workerState = host.sessions.get(WORKER)!
+      workerState.turnInFlight = true
+      let reads = 0
+      const original = host.sessionState.bind(host)
+      vi.spyOn(host, 'sessionState').mockImplementation((id) => {
+        const state = original(id)
+        if (id === WORKER && state) {
+          reads += 1
+          // First read (buffer decision) is busy; later reads simulate the
+          // target going idle during the record append (inline flush).
+          if (reads >= 2) state.turnInFlight = false
+        }
+        return state
+      })
+      host.deliveryResult = { ok: false, error: 'offline' }
+      await expectCode(service.sendMessage(LEAD, { to: 'worker', text: 'one' }), 'TEAM_TARGET_UNAVAILABLE', 409)
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.messages.at(-1)).toMatchObject({ text: 'one', delivered: false, error: 'offline' })
+      expect(host.deliveries).toHaveLength(1)
+      vi.restoreAllMocks()
+    })
+
+    it('suppresses the notice even when the member report is buffered for a busy lead', async () => {
+      host.sessions.get(LEAD)!.turnInFlight = true
+      host.sessions.get(WORKER)!.lastTurnSummary = 'done'
+      await service.sendMessage(WORKER, { to: 'lead', text: 'report' })
+      await service.onTurnSettled(WORKER)
+      expect(host.deliveries).toHaveLength(0)
+      expect((await service.snapshotForSession(LEAD)).messages.map((m) => m.kind)).toEqual(['message'])
+      host.sessions.get(LEAD)!.turnInFlight = false
+      await service.onTurnSettled(LEAD)
+      expect(host.deliveries).toHaveLength(1)
+      expect(host.deliveries[0]).toMatchObject({
+        sessionId: LEAD,
+        text: formatTeamMessageText('worker', 'report'),
+      })
+    })
+
+    it('discards queued deliveries when a target terminates before settle', async () => {
+      host.sessions.get(WORKER)!.turnInFlight = true
+      await service.sendMessage(LEAD, { to: 'worker', text: 'queued' })
+      host.sessions.get(WORKER)!.terminated = true
+      host.sessions.get(WORKER)!.running = false
+      await service.onTurnSettled(WORKER)
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.messages.at(-1)).toMatchObject({
+        text: 'queued',
+        delivered: false,
+        error: 'target session is terminated',
+      })
+      expect(host.deliveries).toHaveLength(0)
+    })
+
+    it('fails pending deliveries when the target is no longer running', async () => {
+      host.sessions.get(WORKER)!.turnInFlight = true
+      await service.sendMessage(LEAD, { to: 'worker', text: 'queued' })
+      host.sessions.get(WORKER)!.turnInFlight = false
+      host.sessions.get(WORKER)!.running = false
+      await service.onSessionIdle(WORKER)
+      expect(host.deliveries).toHaveLength(0)
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.messages.at(-1)).toMatchObject({
+        delivered: false,
+        error: 'target session is unavailable',
+      })
+    })
+
+    it('falls back to the host summary when settled carries no summary', async () => {
+      host.sessions.get(WORKER)!.lastTurnSummary = 'from state'
+      await service.onTurnSettled(WORKER, {})
+      expect(host.deliveries[0]).toMatchObject({
+        text: formatTeamNoticeText('worker', 'from state'),
+      })
+    })
+
+    it('fails the remainder too when a capped batch flush fails', async () => {
+      host.sessions.get(WORKER)!.turnInFlight = true
+      for (let i = 0; i < 21; i += 1) {
+        await service.sendMessage(LEAD, { to: 'worker', text: `f${i}` })
+      }
+      host.sessions.get(WORKER)!.turnInFlight = false
+      host.deliveryResult = { ok: false, error: 'offline' }
+      await service.onSessionIdle(WORKER)
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.messages.slice(-21).every((m) => m.delivered === false && m.error === 'offline')).toBe(true)
+      host.deliveryResult = { ok: true }
+      await service.onSessionIdle(WORKER)
+      expect(host.deliveries).toHaveLength(1)
+    })
+
+    it('does not resurrect a buffered delivery after the root is removed mid-append', async () => {
+      host.sessions.get(WORKER)!.turnInFlight = true
+      const internals = service as unknown as { dropPendingForRoot: (rootId: string, reason: string) => void }
+      const originalMutate = store.mutate.bind(store)
+      let bumped = false
+      vi.spyOn(store, 'mutate').mockImplementation(async (rootId, mutator) => {
+        if (!bumped) {
+          bumped = true
+          internals.dropPendingForRoot(ROOT, 'test removal')
+        }
+        return originalMutate(rootId, mutator)
+      })
+      await expectCode(service.sendMessage(LEAD, { to: 'worker', text: 'queued' }), 'TEAM_TARGET_UNAVAILABLE', 409)
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.messages.at(-1)).toMatchObject({
+        text: 'queued',
+        delivered: false,
+        error: 'target session is unavailable',
+      })
+      vi.restoreAllMocks()
+    })
+
+    it('dispose clears pending inboxes without delivering', async () => {
+      host.sessions.get(WORKER)!.turnInFlight = true
+      await service.sendMessage(LEAD, { to: 'worker', text: 'queued' })
+      expect(() => service.dispose()).not.toThrow()
+      host.sessions.get(WORKER)!.turnInFlight = false
+      await service.onSessionIdle(WORKER)
+      expect(host.deliveries).toHaveLength(0)
+    })
+  })
+
 })
