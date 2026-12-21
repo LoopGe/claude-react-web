@@ -125,6 +125,8 @@ export const zh = {
   'newSession.advanced': '高级选项',
   'newSession.effort': '推理等级',
   'newSession.effortMenu': '推理等级档位',
+  'newSession.effortDefault': '默认',
+  'newSession.back': '返回',
   'newSession.thinking': '思考',
   'newSession.thinkingMenu': '思考模式',
   'newSession.thinkingBudget': '思考预算（令牌）',

@@ -796,6 +796,17 @@
   border-bottom: 1px solid var(--border);
   color: var(--fg-muted);
 }
+.model-picker-nav {
+  padding: var(--space-1);
+  border-bottom: 1px solid var(--border);
+}
+.model-picker-back .model-picker-item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+}
 .model-picker-input {
   flex: 1;
   min-width: 0;

@@ -106,4 +106,70 @@ describe('ModelPicker', () => {
 
     expect(props.onSelect).toHaveBeenCalledWith('m1')
   })
+
+  it('opens a two-level model seat with Model and Effort panes when effort metadata is present', () => {
+    const onSelectEffort = vi.fn()
+    const onClose = vi.fn()
+    const props = makeProps({
+      current: 'm1',
+      onClose,
+      effort: {
+        options: [{ id: 'low', name: 'Low' }, { id: 'light', name: 'Light' }, { id: 'max', name: 'Max' }],
+        defaultEffort: 'light',
+        current: 'light',
+        onSelect: onSelectEffort,
+      },
+    })
+    const { unmount } = render(<ModelPicker {...props} />)
+    const rootItems = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.model-picker-item'))
+    expect(rootItems()).toHaveLength(2)
+    expect(rootItems()[0]!.textContent).toContain('Model')
+    expect(rootItems()[1]!.textContent).toContain('Effort')
+
+    // Effort pane: offered choices use display names, no Default row because
+    // the model declares a default, and the current choice is checked.
+    fireEvent.click(rootItems()[1]!)
+    const effortOptions = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+    expect(effortOptions.map(el => el.textContent)).toEqual(['Low', 'Light', 'Max'])
+    expect(effortOptions[1]!.getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(effortOptions[2]!)
+    expect(onSelectEffort).toHaveBeenCalledWith('max')
+    expect(onClose).toHaveBeenCalledOnce()
+    unmount()
+
+    // The Model row drills into the existing searchable model list.
+    render(<ModelPicker {...props} />)
+    fireEvent.click(rootItems()[0]!)
+    expect(document.querySelector('.model-picker-input')).not.toBeNull()
+    const modelRow = Array.from(document.querySelectorAll<HTMLButtonElement>('.model-picker-item'))
+      .find(el => el.textContent?.includes('m2'))
+    fireEvent.click(modelRow!)
+    expect(props.onSelect).toHaveBeenCalledWith('m2')
+  })
+
+  it('shows a Default row only when the model has no default effort', () => {
+    const onSelectEffort = vi.fn()
+    const onClose = vi.fn()
+    render(
+      <ModelPicker
+        {...makeProps({
+          current: 'm1',
+          onClose,
+          effort: {
+            options: [{ id: 'off', name: 'Off' }, { id: 'minimal', name: 'Minimal' }],
+            current: undefined,
+            onSelect: onSelectEffort,
+          },
+        })}
+      />,
+    )
+    const rootItems = Array.from(document.querySelectorAll<HTMLButtonElement>('.model-picker-item'))
+    fireEvent.click(rootItems[1]!)
+    const options = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+    expect(options.map(el => el.textContent)).toEqual(['Default', 'Off', 'Minimal'])
+    expect(options[0]!.getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(options[0]!)
+    expect(onSelectEffort).toHaveBeenCalledWith(undefined)
+    expect(onClose).toHaveBeenCalledOnce()
+  })
 })

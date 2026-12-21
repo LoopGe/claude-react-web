@@ -12,7 +12,7 @@
 // option, an extra "use <term> (custom)" row lets the user commit an
 // arbitrary id — important for proxy models the SDK doesn't advertise.
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, useIsPresent } from 'motion/react'
 import type { ModelOptions } from '../hooks/useModelOptions'
@@ -25,9 +25,18 @@ import { PANEL_SELECTOR, markPortaledSurface } from '../theme'
 import { useMergedRef } from '../utils/mergedRef'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
 import { usePopoverMotion } from '../utils/transitions'
-import { IconCheck } from './icons/ToolIcons'
+import { IconCheck, IconChevronLeft, IconChevronRight } from './icons/ToolIcons'
 import { SearchField } from './SearchField'
 import { useT } from '../i18n/useT'
+import type { EffortOption, ReasoningEffortId } from '../../shared/model-capability'
+
+/** Per-session reasoning metadata rendered as the model seat's Effort pane. */
+export interface ModelPickerEffort {
+  options: readonly EffortOption[]
+  defaultEffort?: ReasoningEffortId
+  current?: ReasoningEffortId
+  onSelect: (level: ReasoningEffortId | undefined) => void
+}
 
 interface Props {
   /** Client-coordinate anchor (typically the chip's top-left for 'above',
@@ -46,6 +55,10 @@ interface Props {
    *  effective default and marked selected. */
   current: string | undefined
   options: ModelOptions
+  /** Optional model-declared reasoning metadata. When present the root view
+   *  offers Model / Effort rows (DSH model seat) and the Effort pane lists the
+   *  current model's choices; without it the picker opens straight to models. */
+  effort?: ModelPickerEffort
   disabled?: boolean
   /** Called with the chosen concrete model id. */
   onSelect: (model: string) => void
@@ -65,19 +78,33 @@ interface Row {
   select: () => void
 }
 
-export function ModelPicker({ anchor, placement = 'below', current, options, disabled, onSelect, onClose }: Props) {
+export function ModelPicker({ anchor, placement = 'below', current, options, effort, disabled, onSelect, onClose }: Props) {
   const t = useT('nav')
   const ref = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const rootFirstRef = useRef<HTMLButtonElement>(null)
+  const effortFirstRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const listContentRef = useRef<HTMLDivElement>(null)
   const setListOs = useOverlayScrollbar({ autoHide: 'leave' })
   const listRefMerged = useMergedRef(listRef, setListOs)
   const [query, setQuery] = useState('')
   const [pos, setPos] = useState<{ x: number; y: number }>(anchor)
+  const hasEffort = effort !== undefined && effort.options.length > 0
+  const [view, setView] = useState<'root' | 'models' | 'effort'>(hasEffort ? 'root' : 'models')
   // Under reduced motion, snap (duration:0) instead of fading — see
   // useMotionTransition.
   const { popover } = usePopoverMotion()
+
+  const modelCurrent = current ?? options.defaultModel ?? options.models[0]?.id
+  const modelCurrentLabel = modelCurrent
+    ? options.models.find(model => model.id === modelCurrent)?.displayName ?? modelCurrent
+    : t('newSession.defaultModel')
+  const effortCurrentLabel = effort === undefined
+    ? ''
+    : effort.current === undefined
+      ? t('newSession.effortDefault')
+      : effort.options.find(option => option.id === effort.current)?.name ?? effort.current
 
   // Build the flat, grouped, filtered row list.
   const rows: Row[] = useMemo(() => {
@@ -175,7 +202,7 @@ export function ModelPicker({ anchor, placement = 'below', current, options, dis
     // The picker is a <body> child, so it sits outside the panel it belongs
     // to — stamp the owner off the clicked chip's panel.
     markPortaledSurface(el, anchor.source?.closest(PANEL_SELECTOR) ?? null)
-  }, [anchor.x, anchor.y, anchor.source, placement, rows.length])
+  }, [anchor.x, anchor.y, anchor.source, placement, rows.length, view])
 
   // The list grows/shrinks as the query filters; tween its height instead of
   // jumping. The measure caps at the card ceiling (pin-independent) so a short
@@ -194,7 +221,7 @@ export function ModelPicker({ anchor, placement = 'below', current, options, dis
     if (!list || !content || !card) return null
     return measureCappedContentHeight(list, content, card)
   }, [])
-  useAutoHeightTransition(listRef, `${query}|${rows.length}`, {
+  useAutoHeightTransition(listRef, `${view}|${query}|${rows.length}`, {
     measureTargetHeight: measureListHeight,
     observe: listContentRef,
   })
@@ -217,10 +244,26 @@ export function ModelPicker({ anchor, placement = 'below', current, options, dis
     onEscape: onClose,
   })
 
-  // Autofocus the search box on open.
+  // Focus the control that owns the active pane: search in Models, the first
+  // row in Root, and the first choice in Effort. Switching panes unmounts the
+  // previously focused button, so this re-anchors focus inside the dialog.
   useLayoutEffect(() => {
-    inputRef.current?.focus()
-  }, [])
+    if (view === 'models') inputRef.current?.focus()
+    else if (view === 'root') rootFirstRef.current?.focus()
+    else effortFirstRef.current?.focus()
+  }, [view])
+
+  // Root and Effort panes are button lists without a search field; arrow keys
+  // move focus among their buttons (Enter/Space then activate natively).
+  const handleNavKeys = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])'))
+    if (buttons.length === 0) return
+    event.preventDefault()
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+    const delta = event.key === 'ArrowDown' ? 1 : -1
+    buttons[(index + delta + buttons.length) % buttons.length]?.focus()
+  }
 
   // Outside-click dismissal (Escape is owned by the shared stack above).
   // No trigger: this picker's chip only opens it (see ChatPanel), so a press
@@ -243,52 +286,170 @@ export function ModelPicker({ anchor, placement = 'below', current, options, dis
       animate={popover.animate}
       exit={popover.exit}
       onMouseDown={(e) => e.stopPropagation()}
-      onKeyDown={handleKeyDown}
+      onKeyDown={view === 'models' ? handleKeyDown : handleNavKeys}
     >
-      <SearchField
-        value={query}
-        onChange={(value) => {
-          setQuery(value)
-          reset()
-        }}
-        placeholder={t('newSession.searchModelsPlaceholder')}
-        ariaLabel={t('newSession.searchModels')}
-        wrapperClassName="model-picker-search"
-        inputClassName="model-picker-input"
-        inputRef={inputRef}
-        iconSize={14}
-        showClear={false}
-        disabled={disabled}
-        ariaAutocomplete="list"
-      />
-      <div className="model-picker-list" ref={listRefMerged} role="listbox">
-        <div className="model-picker-list-content" ref={listContentRef} role="presentation">
-          {rows.length === 0 && <div className="model-picker-empty">{t('palette.noMatches')}</div>}
-          {rows.map((row, i) => (
-            <div key={row.key}>
-              {row.heading !== undefined && (
-                <div className="model-picker-heading">{row.heading}</div>
-              )}
+      {view === 'root' && effort && (
+        <div className="model-picker-list" role="menu" aria-label={t('newSession.selectModel')}>
+          <button
+            ref={rootFirstRef}
+            type="button"
+            role="menuitem"
+            className="model-picker-item"
+            disabled={disabled}
+            onClick={() => {
+              setQuery('')
+              reset()
+              setView('models')
+            }}
+          >
+            <span className="model-picker-item-text">
+              <span className="model-picker-item-label">{t('newSession.model')}</span>
+              <span className="model-picker-item-sub">{modelCurrentLabel}</span>
+            </span>
+            <IconChevronRight size={14} aria-hidden />
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="model-picker-item"
+            disabled={disabled}
+            onClick={() => setView('effort')}
+          >
+            <span className="model-picker-item-text">
+              <span className="model-picker-item-label">{t('newSession.effort')}</span>
+              <span className="model-picker-item-sub">{effortCurrentLabel}</span>
+            </span>
+            <IconChevronRight size={14} aria-hidden />
+          </button>
+        </div>
+      )}
+      {view === 'models' && (
+        <>
+          {hasEffort && (
+            <div className="model-picker-nav">
               <button
                 type="button"
-                data-row={i}
-                className={`model-picker-item${i === activeIndex ? ' selected' : ''}${row.active ? ' active' : ''}`}
-                role="option"
-                aria-selected={i === activeIndex}
+                className="model-picker-item model-picker-back"
                 disabled={disabled}
-                onMouseEnter={() => hover(i)}
-                onClick={() => row.select()}
+                onClick={() => setView('root')}
               >
                 <span className="model-picker-item-text">
-                  <span className="model-picker-item-label">{row.label}</span>
-                  {row.sub && <span className="model-picker-item-sub">{row.sub}</span>}
+                  <span className="model-picker-item-label">
+                    <IconChevronLeft size={12} aria-hidden /> {t('newSession.back')}
+                  </span>
                 </span>
-                {row.active && <IconCheck size={14} aria-hidden />}
               </button>
             </div>
-          ))}
-        </div>
-      </div>
+          )}
+          <SearchField
+            value={query}
+            onChange={(value) => {
+              setQuery(value)
+              reset()
+            }}
+            placeholder={t('newSession.searchModelsPlaceholder')}
+            ariaLabel={t('newSession.searchModels')}
+            wrapperClassName="model-picker-search"
+            inputClassName="model-picker-input"
+            inputRef={inputRef}
+            iconSize={14}
+            showClear={false}
+            disabled={disabled}
+            ariaAutocomplete="list"
+          />
+          <div className="model-picker-list" ref={listRefMerged} role="listbox">
+            <div className="model-picker-list-content" ref={listContentRef} role="presentation">
+              {rows.length === 0 && <div className="model-picker-empty">{t('palette.noMatches')}</div>}
+              {rows.map((row, i) => (
+                <div key={row.key}>
+                  {row.heading !== undefined && (
+                    <div className="model-picker-heading">{row.heading}</div>
+                  )}
+                  <button
+                    type="button"
+                    data-row={i}
+                    className={`model-picker-item${i === activeIndex ? ' selected' : ''}${row.active ? ' active' : ''}`}
+                    role="option"
+                    aria-selected={i === activeIndex}
+                    disabled={disabled}
+                    onMouseEnter={() => hover(i)}
+                    onClick={() => row.select()}
+                  >
+                    <span className="model-picker-item-text">
+                      <span className="model-picker-item-label">{row.label}</span>
+                      {row.sub && <span className="model-picker-item-sub">{row.sub}</span>}
+                    </span>
+                    {row.active && <IconCheck size={14} aria-hidden />}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+      {view === 'effort' && effort && (
+        <>
+          <div className="model-picker-nav">
+            <button
+              type="button"
+              className="model-picker-item model-picker-back"
+              disabled={disabled}
+              onClick={() => setView('root')}
+            >
+              <span className="model-picker-item-text">
+                <span className="model-picker-item-label">
+                  <IconChevronLeft size={12} aria-hidden /> {t('newSession.back')}
+                </span>
+              </span>
+            </button>
+          </div>
+          <div className="model-picker-list" role="listbox" aria-label={t('newSession.effortMenu')}>
+            {effort.defaultEffort === undefined && (
+              <button
+                ref={effortFirstRef}
+                type="button"
+                role="option"
+                aria-selected={effort.current === undefined}
+                className={`model-picker-item${effort.current === undefined ? ' active' : ''}`}
+                disabled={disabled}
+                onClick={() => {
+                  effort.onSelect(undefined)
+                  onClose()
+                }}
+              >
+                <span className="model-picker-item-text">
+                  <span className="model-picker-item-label">{t('newSession.effortDefault')}</span>
+                </span>
+                {effort.current === undefined && <IconCheck size={14} aria-hidden />}
+              </button>
+            )}
+            {effort.options.map((option, index) => {
+              const active = effort.current === option.id
+              const first = index === 0 && effort.defaultEffort !== undefined
+              return (
+                <button
+                  key={option.id}
+                  ref={first ? effortFirstRef : undefined}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  className={`model-picker-item${active ? ' active' : ''}`}
+                  disabled={disabled}
+                  onClick={() => {
+                    effort.onSelect(option.id)
+                    onClose()
+                  }}
+                >
+                  <span className="model-picker-item-text">
+                    <span className="model-picker-item-label">{option.name}</span>
+                  </span>
+                  {active && <IconCheck size={14} aria-hidden />}
+                </button>
+              )
+            })}
+          </div>
+        </>
+      )}
     </motion.div>,
     // Portal to <body>: `anchor` arrives in VIEWPORT coordinates and the clamp
     // above compares them against the window, so a panel carrying

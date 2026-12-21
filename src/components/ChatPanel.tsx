@@ -790,10 +790,10 @@ export const ChatPanel = memo(function ChatPanel({
   }, [session, onSessionUpdate, toast.error, tRuntime])
 
   const commitEffortLevel = (level: EffortLevel | undefined) => {
-    // Don't close the popover here — the slider stays open so the user can
-    // drag across stops; dismissal is via outside-click / Escape (owned by
-    // EffortSlider). Guard against a no-op commit when the effective level is
-    // unchanged (undefined = Default, which also covers a model default).
+    // The shortcut slider stays open so the user can drag across stops
+    // (dismissal is outside-click / Escape owned by EffortSlider); the model
+    // seat's Effort pane closes itself after choosing. Guard against a no-op
+    // commit when the effective level is unchanged (undefined = Default).
     const effective = explicitEffort ?? session.effortDefault
     if (level === effective) return
     // Optimistically update the session so the (controlled) slider thumb
@@ -1302,12 +1302,15 @@ export const ChatPanel = memo(function ChatPanel({
           }}
         >
           {modelSwitching && <IconLoader size={12} className="glyph-spin" aria-hidden />}
-          <span className="chat-panel-model-badge-value">{shortenModel(session.model, tStatus)}</span>
+          <span className="chat-panel-model-badge-value">
+            {shortenModel(session.model, tStatus)}
+            {effortVisible && <span className="chat-panel-model-badge-effort"> · {effortLabel}</span>}
+          </span>
         </button>
       </HoverHint>
     </>
     )
-  }, [activeWorktree, activeWorktreeBranch, chipsDisabled, gitStatus.data, modelMenu, modelSwitchLabel, modelSwitching, onOpenWorktree, openResource, personaMenu, projectOpen, refreshAgentDefs, session, sidePanelDocked, t, tGit, tNav, tStatus])
+  }, [activeWorktree, activeWorktreeBranch, chipsDisabled, effortLabel, effortVisible, gitStatus.data, modelMenu, modelSwitchLabel, modelSwitching, onOpenWorktree, openResource, personaMenu, projectOpen, refreshAgentDefs, session, sidePanelDocked, t, tGit, tNav, tStatus])
 
   return (
     <section
@@ -1571,6 +1574,12 @@ export const ChatPanel = memo(function ChatPanel({
               placement="above"
               current={session.model}
               options={modelOptions}
+              effort={effortVisible ? {
+                options: effortOptions,
+                defaultEffort: modelDefaultEffort,
+                current: effectiveEffort,
+                onSelect: (level) => commitEffortLevel(level),
+              } : undefined}
               // Same in-flight signal as the chip's own `disabled` (not the
               // delayed spinner one): keeping the two in step is what stops the
               // chip from opening a picker whose every row is already disabled.

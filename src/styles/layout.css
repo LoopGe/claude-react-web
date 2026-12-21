@@ -1527,6 +1527,10 @@ body.resizing-col .app-body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.chat-panel-model-badge-effort {
+  color: var(--fg-muted);
+  font-weight: var(--fw-regular);
+}
 .chat-panel-model-badge:disabled .chat-panel-model-badge-value {
   color: var(--fg-muted);
 }

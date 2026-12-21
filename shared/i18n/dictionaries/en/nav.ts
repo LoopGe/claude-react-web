@@ -130,6 +130,8 @@ export const en = {
   'newSession.advanced': 'Advanced options',
   'newSession.effort': 'Effort',
   'newSession.effortMenu': 'Effort levels',
+  'newSession.effortDefault': 'Default',
+  'newSession.back': 'Back',
   'newSession.thinking': 'Thinking',
   'newSession.thinkingMenu': 'Thinking modes',
   'newSession.thinkingBudget': 'Thinking budget (tokens)',
