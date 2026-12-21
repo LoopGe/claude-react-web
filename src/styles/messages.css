@@ -297,6 +297,21 @@
   word-wrap: break-word;
 }
 
+/* Coalesced Team delivery batch: one labelled block per queued message or
+   notice, separated by a hairline so the batch reads as a list inside the
+   single synthetic card. */
+.team-batch-block + .team-batch-block {
+  margin-top: var(--space-2-5);
+  padding-top: var(--space-2-5);
+  border-top: 1px solid var(--border);
+}
+.team-batch-block-label {
+  margin-bottom: var(--space-1);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--fg-muted);
+}
+
 /* Monitor event batch card (MonitorEventView) — a ToolCard-anatomy member
    (header/badge/copy come from .tool-card; folds into the launching
    Monitor's ToolGroupCard). Only the body is bespoke: verbatim stdout in a

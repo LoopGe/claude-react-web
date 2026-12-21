@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { extractPlainText, extractMessagePlainText, extractToolUseDiffText } from '../extract'
+import { extractPlainText, extractMessagePlainText, extractMessageSearchSegments, extractToolUseDiffText } from '../extract'
 import { fileHandleText } from '../../../shared/upload-handle'
 import { imageHandleText } from '../../../shared/image-handle'
+import { formatTeamDeliveryBatch, formatTeamNoticeText } from '../../../shared/team'
 import type { SdkMessage } from '../../types'
 
 const FILE_HANDLE = fileHandleText({ id: 'u1', name: 'report.pdf', size: 42 }, '/private/report.pdf')
@@ -241,5 +242,42 @@ describe('extractMessagePlainText tool_use integration', () => {
       ] },
     } as unknown as SdkMessage
     expect(extractMessagePlainText(msg)).toBe(null)
+  })
+})
+
+describe('coalesced Team delivery search text', () => {
+  const raw = formatTeamDeliveryBatch([
+    { kind: 'message', from: 'lead', text: 'first **bold**' },
+    { kind: 'notice', from: 'worker', text: formatTeamNoticeText('worker', 'done') },
+  ], 'ab12cd34')
+  const msg = {
+    type: 'user',
+    origin: { kind: 'team-message', from: 'lead' },
+    message: { content: raw },
+  } as unknown as SdkMessage
+
+  it('indexes each visible block without the envelope framing', () => {
+    expect(extractMessagePlainText(msg)).toBe(
+      'Team message from lead:\nfirst bold\n\nTeam notice: teammate "worker" finished a turn.\ndone',
+    )
+  })
+
+  it('emits one search segment per block', () => {
+    expect(extractMessageSearchSegments(msg)).toEqual([
+      { type: 'text', text: 'Team message from lead:\nfirst bold' },
+      { type: 'text', text: 'Team notice: teammate "worker" finished a turn.\ndone' },
+    ])
+  })
+
+  it('leaves single-item team deliveries on the legacy one-segment path', () => {
+    const single = {
+      type: 'user',
+      origin: { kind: 'team-message', from: 'lead' },
+      message: { content: 'Team message from lead:\nhello' },
+    } as unknown as SdkMessage
+    expect(extractMessagePlainText(single)).toBe('Team message from lead:\nhello')
+    expect(extractMessageSearchSegments(single)).toEqual([
+      { type: 'text', text: 'Team message from lead:\nhello' },
+    ])
   })
 })

@@ -18,7 +18,13 @@ import { toolResultTextRuns } from '../../../shared/tool-result-text.js'
 import { countMatches, extractPlainText, extractMessagePlainText, extractToolUseDiffText } from '../../search'
 import { getBlocks, isHumanUserMessage, userMessageOriginKind } from '../../session-store/normalize'
 import { parseMonitorEventBatch, teamMessageOrigin } from '../../../shared/user-frames.js'
-import { splitTeamMessagePrefix, splitTeamNoticePrefix } from '../../../shared/team.js'
+import {
+  formatTeamDeliveryBlockText,
+  parseTeamDeliveryBatch,
+  splitTeamMessagePrefix,
+  splitTeamNoticePrefix,
+  teamDeliveryBlockPrefix,
+} from '../../../shared/team.js'
 import { BlockView, ToolResultBlock } from './blocks'
 import { ToolCard, ToolTile } from '../ToolCard'
 import { IconMessageCircle } from '../icons/ToolIcons'
@@ -527,15 +533,63 @@ export const MessageView = memo(function MessageView({
       const teamOrigin = teamMessageOrigin(msg)
       if (teamOrigin) {
         const raw = userContent ?? ''
+        const teamLabel = (kind: 'message' | 'notice', from: string): string =>
+          kind === 'message' ? t('msg.teamMessageFrom', { from }) : t('msg.teamNoticeFrom', { from })
+        // Coalesced team deliveries carry several message/notice blocks in one
+        // user turn; render one labelled block per item instead of the raw
+        // envelope. Malformed envelopes fall through to the single card.
+        const batch = parseTeamDeliveryBatch(raw)
+        if (batch) {
+          const query = searchQuery?.trim()
+          let remaining = activeMatchInItem != null && activeMatchInItem >= 0 ? activeMatchInItem : -1
+          const activeMatchIdxByBlock = batch.map((block) => {
+            if (remaining < 0 || !query) return undefined
+            const total = countMatches(extractPlainText(formatTeamDeliveryBlockText(block)), query)
+            if (remaining >= total) {
+              remaining -= total
+              return undefined
+            }
+            // Matches in the sender prefix are indexed (the label shows the
+            // sender but is not markdown), so pass only the body-local ordinal
+            // to Markdown.
+            const local = remaining - countMatches(extractPlainText(teamDeliveryBlockPrefix(block)), query)
+            remaining = -1
+            const bodyMatches = countMatches(extractPlainText(block.body), query)
+            return local >= 0 && local < bodyMatches ? local : undefined
+          })
+          return (
+            <ToolCard
+              icon={<ToolTile tone="neutral"><IconMessageCircle /></ToolTile>}
+              title={t('msg.teamBatchTitle', { count: batch.length })}
+              hideStatus
+              className="tool-card-synthetic"
+            >
+              <div className="synthetic-message-body team-batch-body">
+                {batch.map((block, index) => (
+                  <div key={index} className="team-batch-block">
+                    <div className="team-batch-block-label">
+                      {teamLabel(block.kind, block.from)}
+                    </div>
+                    {block.body && (
+                      <Markdown
+                        text={block.body}
+                        searchQuery={searchQuery}
+                        activeMatchIdx={activeMatchIdxByBlock[index]}
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </ToolCard>
+          )
+        }
         const split = teamOrigin.kind === 'team-message'
           ? splitTeamMessagePrefix(teamOrigin.from, raw)
           : splitTeamNoticePrefix(raw)
         const active = activeMatchInItem != null && split.prefix
           ? Math.max(0, activeMatchInItem - (userQuery ? countMatches(extractPlainText(split.prefix), userQuery) : 0))
           : activeMatchInItem
-        const label = teamOrigin.kind === 'team-message'
-          ? t('msg.teamMessageFrom', { from: teamOrigin.from })
-          : t('msg.teamNoticeFrom', { from: teamOrigin.from })
+        const label = teamLabel(teamOrigin.kind === 'team-message' ? 'message' : 'notice', teamOrigin.from)
         return (
           <ToolCard
             icon={<ToolTile tone="neutral"><IconMessageCircle /></ToolTile>}

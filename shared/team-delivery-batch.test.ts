@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   formatTeamApprovalNoticeText,
   formatTeamDeliveryBatch,
+  formatTeamDeliveryBlockText,
   formatTeamMessageText,
   formatTeamNoticeText,
   parseTeamDeliveryBatch,
@@ -44,6 +45,13 @@ describe('team delivery batch helpers', () => {
       { kind: 'message', from: 'lead', body: 'second' },
       { kind: 'notice', from: 'worker', body: 'teammate "worker" finished a turn.\nfinished the audit' },
     ])
+    expect(formatTeamDeliveryBlockText({ kind: 'message', from: 'lead', body: 'first\nline two' }))
+      .toBe(formatTeamMessageText('lead', 'first\nline two'))
+    expect(formatTeamDeliveryBlockText({
+      kind: 'notice',
+      from: 'worker',
+      body: 'teammate "worker" finished a turn.\nfinished the audit',
+    })).toBe(formatTeamNoticeText('worker', 'finished the audit'))
   })
 
   it('rejects invalid tokens and malformed envelopes', () => {
@@ -67,6 +75,8 @@ describe('team delivery batch helpers', () => {
     expect(parseTeamDeliveryBatch(good.replace('(2 queued messages)', '(02 queued messages)'))).toBeNull()
     // Truncated batch and non-batch text.
     expect(parseTeamDeliveryBatch(good.slice(0, good.lastIndexOf('\n\n---')))).toBeNull()
+    // Extra same-token delimiter after the last declared block.
+    expect(parseTeamDeliveryBatch(good + `\n\n--- [3/2] ${TOKEN} ---\nTeam message from lead:\nextra`)).toBeNull()
     expect(parseTeamDeliveryBatch('')).toBeNull()
     expect(parseTeamDeliveryBatch('Team message from lead:\nhello')).toBeNull()
     // Unknown block framing.

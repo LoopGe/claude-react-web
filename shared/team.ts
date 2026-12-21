@@ -26,6 +26,9 @@ export const TEAM_MESSAGE_TEXT_MAX = 16_384
 export const TEAM_TASK_WRITE_SCOPES_MAX = 32
 export const TEAM_TASK_WRITE_SCOPE_MAX_LEN = 500
 export const TEAM_NOTICE_SUMMARY_MAX = 500
+/** Model-facing prefix shared by every team notice text and its display split
+ *  and batch-wrapped rendering. */
+const TEAM_NOTICE_PREFIX = 'Team notice: '
 /** Upper bounds for one coalesced team-delivery batch (queued while the
  *  target was busy, delivered as one user turn on the next idle boundary). */
 export const TEAM_BATCH_MAX_ITEMS = 20
@@ -291,11 +294,11 @@ export function formatTeamMessageText(from: string, text: string): string {
 
 export function formatTeamNoticeText(memberName: string, summary?: string): string {
   const trimmed = summary?.trim()
-  if (!trimmed) return `Team notice: teammate "${memberName}" finished a turn.`
+  if (!trimmed) return `${TEAM_NOTICE_PREFIX}teammate "${memberName}" finished a turn.`
   const clipped = trimmed.length > TEAM_NOTICE_SUMMARY_MAX
     ? `${trimmed.slice(0, TEAM_NOTICE_SUMMARY_MAX - 3).trimEnd()}...`
     : trimmed
-  return `Team notice: teammate "${memberName}" finished a turn.\n${clipped}`
+  return `${TEAM_NOTICE_PREFIX}teammate "${memberName}" finished a turn.\n${clipped}`
 }
 
 /** Model-facing notice injected into the lead when a teammate begins waiting
@@ -304,7 +307,7 @@ export function formatTeamNoticeText(memberName: string, summary?: string): stri
 export function formatTeamApprovalNoticeText(memberName: string, requestLabel: string): string {
   const raw = requestLabel.trim() || 'a pending request'
   const label = raw.length > 120 ? `${raw.slice(0, 117)}...` : raw
-  return `Team notice: teammate "${memberName}" is waiting for the user to approve: ${label}. The teammate stays blocked until the user responds from the Team page; you cannot approve it.`
+  return `${TEAM_NOTICE_PREFIX}teammate "${memberName}" is waiting for the user to approve: ${label}. The teammate stays blocked until the user responds from the Team page; you cannot approve it.`
 }
 
 /** A queued team delivery held in the TeamService inbox while its target is
@@ -356,9 +359,8 @@ export function formatTeamDeliveryBatch(items: readonly TeamDeliveryBatchItem[],
 function parseTeamDeliveryBatchBlock(content: string): TeamDeliveryBatchBlock | null {
   const message = TEAM_BATCH_MESSAGE_BLOCK_RE.exec(content)
   if (message) return { kind: 'message', from: message[1]!, body: message[2]! }
-  const noticePrefix = 'Team notice: '
-  if (content.startsWith(noticePrefix)) {
-    const rest = content.slice(noticePrefix.length)
+  if (content.startsWith(TEAM_NOTICE_PREFIX)) {
+    const rest = content.slice(TEAM_NOTICE_PREFIX.length)
     const from = TEAM_NOTICE_BLOCK_FROM_RE.exec(rest)
     if (!from) return null
     return { kind: 'notice', from: from[1]!, body: rest }
@@ -390,11 +392,32 @@ export function parseTeamDeliveryBatch(raw: string): TeamDeliveryBatchBlock[] | 
       contentEnd = nextDelimPos
       pos = nextDelimPos + 2
     }
-    const block = parseTeamDeliveryBatchBlock(raw.slice(contentStart, contentEnd))
+    const blockContent = raw.slice(contentStart, contentEnd)
+    if (index === count) {
+      // An extra same-token delimiter after the last declared block means the
+      // envelope was malformed (the last body would otherwise swallow it).
+      if (new RegExp(`--- \\[\\d+/\\d+\\] ${token} ---`).test(blockContent)) return null
+    }
+    const block = parseTeamDeliveryBatchBlock(blockContent)
     if (!block) return null
     blocks.push(block)
   }
   return blocks
+}
+
+/** Sender/notice prefix of one parsed batch block — the model-facing text the
+ *  card shows as its label (not as markdown). */
+export function teamDeliveryBlockPrefix(block: TeamDeliveryBatchBlock): string {
+  return block.kind === 'message' ? formatTeamMessageText(block.from, '') : TEAM_NOTICE_PREFIX
+}
+
+/** Model-facing legacy single-delivery text for one parsed batch block (its
+ *  sender prefix restored). Shared by search extraction and the transcript
+ *  renderer so the indexed text and the rendered block count the same matches. */
+export function formatTeamDeliveryBlockText(block: TeamDeliveryBatchBlock): string {
+  return block.kind === 'message'
+    ? formatTeamMessageText(block.from, block.body)
+    : `${TEAM_NOTICE_PREFIX}${block.body}`
 }
 
 /** Pick the longest batch prefix within the item/character caps. A single
@@ -434,6 +457,6 @@ export function splitTeamMessagePrefix(from: string, text: string): { prefix: st
 /** Split the leading `Team notice: ` label off for display (the transcript
  *  card header already names the notice). */
 export function splitTeamNoticePrefix(text: string): { prefix: string; body: string } {
-  const prefix = 'Team notice: '
+  const prefix = TEAM_NOTICE_PREFIX
   return text.startsWith(prefix) ? { prefix, body: text.slice(prefix.length) } : { prefix: '', body: text }
 }

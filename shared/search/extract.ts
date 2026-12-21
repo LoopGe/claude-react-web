@@ -43,7 +43,8 @@ import { stripHandles } from '../attachment-handle.js'
 import { isFileBlock } from '../attachments.js'
 import { splitFileHandleText, type MessageSearchSegment } from './segments.js'
 import { toolResultTextRuns } from '../tool-result-text.js'
-import { parseMonitorEventBatch, monitorEventSearchText } from '../user-frames.js'
+import { parseMonitorEventBatch, monitorEventSearchText, teamMessageOrigin } from '../user-frames.js'
+import { formatTeamDeliveryBlockText, parseTeamDeliveryBatch, type TeamDeliveryBatchBlock } from '../team.js'
 
 interface SearchableMessage {
   type?: string
@@ -51,6 +52,7 @@ interface SearchableMessage {
   error?: unknown
   message?: unknown
   parent_tool_use_id?: string | null
+  origin?: unknown
 }
 
 interface SearchableBlock {
@@ -193,9 +195,44 @@ export function extractToolUseDiffText(input: unknown, name: unknown): string {
  *  Multiple contributing blocks in the same message are joined
  *  with a double newline so cross-block phrase matches don't fire
  *  (and so paragraph separation reads naturally to the user). */
+/** Raw text of a team-delivery user frame when its content is a plain string
+ *  or a text-block array (the shapes TeamService delivers). */
+function rawTeamText(content: unknown, blocks: SearchableBlock[] | null): string | null {
+  if (typeof content === 'string') return content
+  if (blocks && blocks.length > 0 && blocks.every((b) => b.type === 'text' && typeof b.text === 'string')) {
+    return blocks.map((b) => b.text as string).join('')
+  }
+  return null
+}
+
+/** Parsed blocks of a coalesced Team delivery, or null for a single-item or
+ *  non-team user frame. Envelope header and per-batch delimiters are framing,
+ *  not rendered text, so they are dropped from search/plain views; each block
+ *  contributes its visible legacy single-delivery text instead. */
+function teamDeliveryBatchBlocks(
+  msg: SearchableMessage,
+  content: unknown,
+  blocks: SearchableBlock[] | null,
+): TeamDeliveryBatchBlock[] | null {
+  if (msg.type !== 'user' || teamMessageOrigin(msg) == null) return null
+  const raw = rawTeamText(content, blocks)
+  if (raw == null) return null
+  return parseTeamDeliveryBatch(raw)
+}
+
+function teamDeliveryBatchText(blocks: readonly TeamDeliveryBatchBlock[]): string {
+  return blocks
+    .map((block) => extractPlainText(formatTeamDeliveryBlockText(block)))
+    .filter(Boolean)
+    .join('\n\n')
+}
+
 export function extractMessagePlainText(msg: SearchableMessage): string | null {
   const message = msg.message
   const content = message && typeof message === 'object' ? (message as { content?: unknown }).content : undefined
+  const blocks = Array.isArray(content) ? content as SearchableBlock[] : null
+  const teamBatch = teamDeliveryBatchBlocks(msg, content, blocks)
+  if (teamBatch) return teamDeliveryBatchText(teamBatch) || null
   if (typeof content === 'string') {
     const text = extractPlainText(stripHandles(content))
     return text || null
@@ -258,6 +295,16 @@ export function extractMessageSearchSegments(msg: SearchableMessage): MessageSea
   const message = msg.message
   const content = message && typeof message === 'object' ? (message as { content?: unknown }).content : undefined
   const blocks = Array.isArray(content) ? content as SearchableBlock[] : null
+  // Coalesced Team delivery: index each visible block as its own segment with
+  // the envelope framing stripped (the renderer shows the same per-block text).
+  const teamBatch = teamDeliveryBatchBlocks(msg, content, blocks)
+  if (teamBatch) {
+    for (const block of teamBatch) {
+      const text = extractPlainText(formatTeamDeliveryBlockText(block))
+      if (text) out.push({ type: 'text', text })
+    }
+    return out
+  }
   const isRealUser = msg.type === 'user' && msg.parent_tool_use_id == null &&
     !(blocks?.some((block) => block.type === 'tool_result') ?? false)
   const pushUserText = (raw: string): void => {
