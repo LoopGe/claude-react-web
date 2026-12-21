@@ -11269,8 +11269,9 @@ describe('SessionManager', () => {
       const r = await sm.retryTranscriptReconcile(info.id)
       expect(r.degraded).toBe(false)
       expect(r.generation).toBeGreaterThan(0)
-      // Quiesce: the in-flight turn was aborted with cancelQueued semantics.
-      expect(h.interrupt).toHaveBeenCalledWith({ cancelQueued: true })
+      // Quiesce: the in-flight turn was aborted with cancelQueued semantics,
+      // and the rebuild quiesce suppresses the TeamService idle flush.
+      expect(h.interrupt).toHaveBeenCalledWith({ cancelQueued: true, skipTeamIdleFlush: true })
       // Auto-resume: a fresh provider handle was spawned.
       expect(mockHandles.length).toBe(handlesBefore + 1)
       expect(sm.get(info.id).running).toBe(true)
