@@ -24,13 +24,17 @@
 import { randomUUID } from 'node:crypto'
 import type { RawLine } from '../../../../shared/transcript-format.js'
 import { isRetainedThinkingBlock } from '../vocabulary/types.js'
+import type { TokenUsage } from '../vocabulary/types.js'
 import { isSidechainEvent } from '../vocabulary/session-event.js'
 import type { NativeSessionEvent, SessionEvent } from '../vocabulary/session-event.js'
 import {
   createToolResultMessage,
   createUserMessage,
   freezeMessage,
+  type AssistantMessage,
   type RequestMessage,
+  type ToolResultMessage,
+  type UserMessage,
 } from '../vocabulary/message.js'
 import { brandString } from '../vocabulary/brand.js'
 import type { MessageSource } from '../vocabulary/source.js'
@@ -121,6 +125,90 @@ function userText(text: string, source: MessageSource = { kind: 'user' }): Reque
   return createUserMessage({ content: [{ type: 'text', text }], source })
 }
 
+/** One entry of the active (post-compact) main-thread epoch, in wire order.
+ *  Shared by `historyFromEvents` (message projection) and the context-usage
+ *  accounting so both apply the same floor / skip / dedupe rules. */
+export type ActiveEpochEntry =
+  | { kind: 'compaction'; seq: number; part: 'context' | 'summary'; text: string }
+  | { kind: 'context'; seq: number; text: string }
+  | { kind: 'skill'; seq: number; name: string; text: string }
+  | { kind: 'supplement'; seq: number; text: string }
+  | { kind: 'user'; seq: number; message: UserMessage }
+  | { kind: 'assistant'; seq: number; message: AssistantMessage; usage?: TokenUsage }
+  | { kind: 'tool'; seq: number; message: ToolResultMessage }
+
+/**
+ * Fold the durable neutral event stream into the ordered active-epoch entries
+ * that make up the model history (see `historyFromEvents` for the rules). This
+ * is the single event-level projection: replay and context accounting both
+ * consume it so the compact floor, sidechain skip, local-command skip,
+ * supplement dedupe and skill-body insertion cannot drift.
+ */
+export function activeEpochEntries(events: readonly NativeSessionEvent[]): ActiveEpochEntry[] {
+  const entries: ActiveEpochEntry[] = []
+  const compactIndex = lastCompactIndex(events)
+  let start = 0
+  if (compactIndex !== -1) {
+    const compact = events[compactIndex] as Extract<NativeSessionEvent, { type: 'session/compact' }>
+    entries.push({ kind: 'compaction', seq: compact.seq, part: 'context', text: compact.data.context })
+    entries.push({ kind: 'compaction', seq: compact.seq, part: 'summary', text: compact.data.text })
+    start = compactIndex + 1
+  }
+
+  // A supplement appended by a round whose flush then failed (or whose turn
+  // was interrupted mid-flush) is persisted by the turn/end flush even though
+  // the model never saw it; the requeued plain prompt carries the same uuid as
+  // a main-thread user event. Drop the duplicate supplement.
+  const userUuids = new Set<string>()
+  for (let i = start; i < events.length; i++) {
+    const event = events[i]
+    if (event.type === 'user/message' && !isSidechainEvent(event)) userUuids.add(event.data.id)
+  }
+
+  for (let i = start; i < events.length; i++) {
+    const event = events[i]
+    switch (event.type) {
+      case 'session/context':
+        entries.push({ kind: 'context', seq: event.seq, text: event.data.text })
+        break
+      case 'assistant/message':
+        if (isSidechainEvent(event)) break
+        entries.push({ kind: 'assistant', seq: event.seq, message: event.data.message, usage: event.data.usage })
+        break
+      case 'user/message': {
+        if (isSidechainEvent(event)) break
+        // A local control action (the /compact control turn) is not a model
+        // prompt: excluded from model history and accounting.
+        if (event.data.isLocalCommand) break
+        const message: UserMessage = {
+          role: 'user',
+          id: event.data.id,
+          content: event.data.content,
+          source: event.data.isCompactSummary === true
+            ? { kind: 'compaction-checkpoint', part: 'summary' }
+            : event.data.source,
+        }
+        entries.push({ kind: 'user', seq: event.seq, message })
+        break
+      }
+      case 'tool/result':
+        if (isSidechainEvent(event)) break
+        entries.push({ kind: 'tool', seq: event.seq, message: event.data.message })
+        break
+      case 'session/skill':
+        entries.push({ kind: 'skill', seq: event.seq, name: event.data.name, text: event.data.body })
+        break
+      case 'session/supplement':
+        if (userUuids.has(event.data.uuid)) break
+        entries.push({ kind: 'supplement', seq: event.seq, text: event.data.text })
+        break
+      default:
+        break
+    }
+  }
+  return entries
+}
+
 /**
  * Rebuild the NEUTRAL model history (`RequestMessage[]`) from a persisted
  * neutral event stream. The wire adapter projects this to the API request.
@@ -148,7 +236,8 @@ function userText(text: string, source: MessageSource = { kind: 'user' }): Reque
  * - a `session/skill` event is the canonical instruction body captured for the
  *   raw user invocation immediately before it. Replay inserts that stored body
  *   verbatim as a genuine user text message; it never consults the current
- *   skill catalog.
+ *   skill catalog. (Context accounting attributes the `skill` entry to Skills
+ *   from the event kind before this message projection.)
  * - a `session/supplement` event is a user message carrying the ALREADY
  *   WRAPPED guidance, inserted at its log position. If the same uuid also
  *   appears as a main-thread user/message event (the requeue after a failed
@@ -159,81 +248,34 @@ function userText(text: string, source: MessageSource = { kind: 'user' }): Reque
  */
 export function historyFromEvents(events: readonly NativeSessionEvent[]): RequestMessage[] {
   const messages: RequestMessage[] = []
-
-  const compactIndex = lastCompactIndex(events)
-  let start = 0
-  if (compactIndex !== -1) {
-    const compact = events[compactIndex] as Extract<NativeSessionEvent, { type: 'session/compact' }>
-    messages.push(userText(compact.data.context, { kind: 'compaction-checkpoint', part: 'context' }))
-    messages.push(userText(compact.data.text, { kind: 'compaction-checkpoint', part: 'summary' }))
-    start = compactIndex + 1
-  }
-
-  // A supplement appended by a round whose flush then failed (or whose turn
-  // was interrupted mid-flush) is still persisted by the turn/end flush, even
-  // though the model never saw it. The manager requeues that message as an
-  // ordinary prompt, which persists a user/message event with the SAME uuid
-  // later. Replaying both would duplicate the guidance, so a supplement whose
-  // uuid also appears as a main-thread user event in this window is dropped
-  // and the plain prompt wins. A delivered supplement (no same-uuid user
-  // event) still replays as-is.
-  const userUuids = new Set<string>()
-  for (let i = start; i < events.length; i++) {
-    const event = events[i]
-    if (event.type === 'user/message' && !isSidechainEvent(event)) userUuids.add(event.data.id)
-  }
-
-  for (let i = start; i < events.length; i++) {
-    const event = events[i]
-    switch (event.type) {
-      case 'session/context':
-        messages.push(userText(event.data.text))
+  for (const entry of activeEpochEntries(events)) {
+    switch (entry.kind) {
+      case 'compaction':
+        messages.push(userText(entry.text, { kind: 'compaction-checkpoint', part: entry.part }))
         break
-      case 'assistant/message':
-        if (isSidechainEvent(event)) break
+      case 'context':
+        messages.push(userText(entry.text))
+        break
+      case 'skill':
+        messages.push(userText(entry.text))
+        break
+      case 'supplement':
+        messages.push(userText(entry.text))
+        break
+      case 'user':
+        messages.push(freezeMessage({ ...entry.message }))
+        break
+      case 'assistant':
         messages.push(freezeMessage({
-          ...event.data.message,
-          content: event.data.message.content.filter(isRetainedThinkingBlock),
+          ...entry.message,
+          content: entry.message.content.filter(isRetainedThinkingBlock),
         }))
         break
-      case 'user/message':
-        if (isSidechainEvent(event)) break
-        // A local control action (the /compact control turn) is not a model
-        // prompt: excluding it here keeps model history and getCompactionHistory
-        // (the same function) free of a dangling control invocation, matching
-        // the live control branch which never pushes it. The render face
-        // (projectNativeEventToSdkLine) still shows the turn.
-        if (event.data.isLocalCommand) break
-        // The event-level isCompactSummary marker is durable metadata, not a
-        // model-message field; the clean UserMessage carries role/id/content/
-        // source only. A compact seed is re-tagged with the checkpoint source
-        // so the context breakdown prices it as its own row, not as a normal
-        // user turn inside Messages.
-        messages.push(freezeMessage({
-          role: 'user',
-          id: event.data.id,
-          content: event.data.content,
-          source: event.data.isCompactSummary === true
-            ? { kind: 'compaction-checkpoint', part: 'summary' }
-            : event.data.source,
-        }))
-        break
-      case 'tool/result':
-        if (isSidechainEvent(event)) break
-        messages.push(freezeMessage(event.data.message))
-        break
-      case 'session/skill':
-        messages.push(userText(event.data.body))
-        break
-      case 'session/supplement':
-        if (userUuids.has(event.data.uuid)) break
-        messages.push(userText(event.data.text))
-        break
-      default:
+      case 'tool':
+        messages.push(freezeMessage(entry.message))
         break
     }
   }
-
   return messages
 }
 

@@ -136,6 +136,14 @@ export interface TeamNoticeSource {
   from: string
 }
 
+export function isTeamMessageSource(source: unknown): source is TeamMessageSource {
+  return source !== null && typeof source === 'object' && (source as { kind?: unknown }).kind === 'team-message'
+}
+
+export function isTeamNoticeSource(source: unknown): source is TeamNoticeSource {
+  return source !== null && typeof source === 'object' && (source as { kind?: unknown }).kind === 'team-notice'
+}
+
 /** Compaction checkpoint floor: the synthetic messages that replace the
  *  pre-compact conversation. In-place compact tags both the captured context
  *  snapshot ('context') and the summary ('summary'); manual compact seeds tag
