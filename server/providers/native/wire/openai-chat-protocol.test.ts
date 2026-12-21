@@ -20,7 +20,7 @@ import {
 import { apiHttpError } from '../../../retry.js'
 import type { PreparedWireRequest, WireRuntime } from './protocol.js'
 
-const CAPS: ModelCapabilities = Object.freeze({ thinking: false, reasoning: { efforts: [] }, effort: [] as const, fastMode: false, source: 'default' })
+const CAPS: ModelCapabilities = Object.freeze({ thinking: false, reasoning: { efforts: [] }, fastMode: false, source: 'default' })
 const SIGNAL = new AbortController().signal
 
 function tool(name: string, schema: Record<string, unknown>): ToolDef {
@@ -229,7 +229,7 @@ describe('prepareOpenAIRequest', () => {
 
 describe('buildOpenAIBody', () => {
   it('builds the Chat Completions body with stream usage, tools, schema format and effort', () => {
-    const withEffort: ModelCapabilities = { thinking: false, reasoning: { efforts: [] }, effort: ['low', 'xhigh'], fastMode: false, source: 'declared' }
+    const withEffort: ModelCapabilities = { thinking: false, reasoning: { efforts: [{ id: 'low', name: 'Low', wire: 'low' }, { id: 'xhigh', name: 'XHigh', wire: 'xhigh' }] }, fastMode: false, source: 'declared' }
     const body = buildOpenAIBody(
       prepared({
         tools: [{ type: 'function', function: { name: 'Bash' } }],
@@ -247,8 +247,19 @@ describe('buildOpenAIBody', () => {
       max_tokens: 777,
       tools: [{ type: 'function', function: { name: 'Bash' } }],
       response_format: { type: 'json_schema', json_schema: { name: 'response', schema: { type: 'object' } } },
-      reasoning_effort: 'high',
+      reasoning_effort: 'xhigh',
     })
+  })
+
+  it('sends declared wire values and materializes the model default', () => {
+    const custom: ModelCapabilities = {
+      thinking: false,
+      reasoning: { efforts: [{ id: 'max', name: 'Max', wire: 'ultra' }], defaultEffort: 'max' },
+      fastMode: false,
+      source: 'declared',
+    }
+    expect(buildOpenAIBody(prepared({ capabilities: custom }), runtime())).toMatchObject({ reasoning_effort: 'ultra' })
+    expect(buildOpenAIBody(prepared({ capabilities: custom }), runtime({ effort: 'max' }))).toMatchObject({ reasoning_effort: 'ultra' })
   })
 
   it('uses the per-request maxTokens over the runtime cap and omits undeclared effort', () => {

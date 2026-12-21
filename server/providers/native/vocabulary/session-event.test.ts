@@ -386,8 +386,8 @@ describe('PF3 relocation identity', () => {
     expectTypeOf<NeutralStoredAgentDefinition>().toEqualTypeOf<HostStoredAgentDefinition>()
   })
 
-  it('the effort union matches the runtime NATIVE_AGENT_EFFORT_LEVELS values', () => {
-    expectTypeOf<NonNullable<NativeAgentProfile['effort']>>().toEqualTypeOf<'low' | 'medium' | 'high' | 'xhigh' | 'max'>()
+  it('agent profile effort is an opaque string id', () => {
+    expectTypeOf<NonNullable<NativeAgentProfile['effort']>>().toEqualTypeOf<string>()
   })
 
   it('NativeTurnEndReason matches the v1/v2 union', () => {

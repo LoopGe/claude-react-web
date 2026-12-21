@@ -7115,10 +7115,10 @@ describe('NativeSession', () => {
       await nextRequest('second', 2)
       expect(wire(1).output_config).toEqual({ effort: 'max' })
 
-      // null clears back to the model default (the field is omitted).
+      // null clears back to the model default (catalog Opus defaults to high).
       await session.applyFlagSettings?.({ effortLevel: null })
       await nextRequest('third', 3)
-      expect(wire(2)).not.toHaveProperty('output_config')
+      expect(wire(2).output_config).toEqual({ effort: 'high' })
 
       await session.applyFlagSettings?.({ fastMode: false })
       await nextRequest('fourth', 4)
@@ -7130,7 +7130,7 @@ describe('NativeSession', () => {
 
       // Unsupported keys and invalid values still fail loudly.
       await expect(session.applyFlagSettings?.({ plugins: {} })).rejects.toThrow(/plugins/)
-      await expect(session.applyFlagSettings?.({ effortLevel: 'ultra' })).rejects.toThrow(/effort level/)
+      await expect(session.applyFlagSettings?.({ effortLevel: 'bad id' })).rejects.toThrow(/effort level/)
       // fastMode is boolean-or-null: a coercible non-boolean is a loud failure,
       // not a silent `=== true` conversion.
       await expect(session.applyFlagSettings?.({ fastMode: 'false' })).rejects.toThrow(/fast mode/)
@@ -8122,7 +8122,15 @@ describe('NativeSession', () => {
         })) { void ev }
         expect(requests).toHaveLength(1)
         expect(requests[0].capabilities).toMatchObject({
-          thinking: true, effort: ['low', 'high'], fastMode: false, source: 'declared',
+          thinking: true,
+          reasoning: {
+            efforts: [
+              { id: 'low', name: 'Low', wire: 'low' },
+              { id: 'high', name: 'High', wire: 'high' },
+            ],
+          },
+          fastMode: false,
+          source: 'declared',
         })
       } finally {
         await session.destroy()

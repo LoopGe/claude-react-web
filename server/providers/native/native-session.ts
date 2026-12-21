@@ -38,7 +38,7 @@ import {
   type SandboxEscalationGrant,
 } from '../../../shared/sandbox-escalation.js'
 import type { TaskOutputStore } from '../../task-output-store.js'
-import { resolveModelCapabilities, type ModelCapabilities } from '../../../shared/model-capability.js'
+import { isValidEffortId, resolveModelCapabilities, type ModelCapabilities } from '../../../shared/model-capability.js'
 import { isImageRefBlock } from '../../../shared/image-attachment.js'
 import { AUTOCOMPACT_MAX_OUTPUT_FLOOR } from '../../../shared/auto-compact.js'
 import { isContextWindowExceededError } from '../../../shared/context-overflow.js'
@@ -72,7 +72,7 @@ import { reconcileSkillCatalog } from './skill-catalog.js'
 import { reconcileConnectorContext } from './connector-context.js'
 import { isAgentInstructionsSource, isCompactionCheckpointSource, isConnectorContextSource, isSkillCatalogSource, type MessageSource } from './vocabulary/source.js'
 import { readNativeEnvironment, type NativeEnvironmentFacts } from './prompt/environment.js'
-import { EFFORT_LEVELS, type EffortLevel } from './anthropic-stream.js'
+import type { EffortLevel } from './anthropic-stream.js'
 import { wireProtocolFor } from './wire/protocols.js'
 import type { NativeStreamRequest, WireRuntime, WireStreamSeam } from './wire/protocol.js'
 import type { CanonicalEvent } from './canonical.js'
@@ -4843,7 +4843,11 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
 
   async setModel(model?: string): Promise<void> {
     if (!model) return
-    await this.updateAgentBase({ model })
+    // A route change discards the previous model's explicit effort (DSH
+    // semantics); the new model's declared default applies. An agent-profile
+    // effort still wins through applyEffectiveProfile.
+    const changed = model !== this.baseModel
+    await this.updateAgentBase(changed ? { model, effortLevel: undefined } : { model })
   }
 
   /** Re-point the launch directory of a LIVE session. Between turns only: a
@@ -5465,7 +5469,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
   async supportedModels(): Promise<unknown> {
     return this.advertisedModels().map((value) => {
       const capabilities = this.capabilitiesFor(value)
-      const levels = [...capabilities.effort]
+      const levels = capabilities.reasoning.efforts.map(effort => effort.id)
       return {
         value,
         displayName: value,
@@ -5973,8 +5977,8 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     if (level !== undefined) {
       if (level === null) {
         nextEffort = undefined
-      } else if (typeof level === 'string' && (EFFORT_LEVELS as readonly string[]).includes(level)) {
-        nextEffort = level as EffortLevel
+      } else if (typeof level === 'string' && isValidEffortId(level)) {
+        nextEffort = level
       } else {
         throw new Error(`native provider does not support effort level: ${String(level)}`)
       }

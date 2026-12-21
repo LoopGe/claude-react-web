@@ -102,6 +102,8 @@ export const SESSION_INFO_SOURCE: Record<keyof SessionInfo, SessionInfoSource> =
   fastModeSupported: 'live',
   compacting: 'live',
   pluginErrors: 'live',
+  effortOptions: 'live',
+  effortDefault: 'live',
   effortLevels: 'live',
   thinkingSupported: 'live',
   steeringSupported: 'live',
@@ -137,6 +139,8 @@ export interface SessionLiveOverlay {
   sandbox?: SessionInfo['sandbox']
   compacting?: SessionInfo['compacting']
   pluginErrors?: SessionInfo['pluginErrors']
+  effortOptions?: SessionInfo['effortOptions']
+  effortDefault?: SessionInfo['effortDefault']
   effortLevels?: SessionInfo['effortLevels']
   thinkingSupported?: SessionInfo['thinkingSupported']
   steeringSupported?: SessionInfo['steeringSupported']

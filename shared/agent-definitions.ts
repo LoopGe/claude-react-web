@@ -123,7 +123,7 @@ export interface StoredAgentDefinition {
   background?: boolean
   omitClaudeMd?: boolean
   memory?: 'user' | 'project' | 'local'
-  effort?: ('low' | 'medium' | 'high' | 'xhigh' | 'max') | number
+  effort?: string | number
   permissionMode?: SdkAgentPermissionMode
   observer?: string
   observerMessage?: string

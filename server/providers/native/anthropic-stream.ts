@@ -1,5 +1,5 @@
 import { createLogger } from '../../log.js'
-import { EFFORT_LEVEL_VALUES, type EffortLevel as ModelEffortLevel, type ModelCapabilities } from '../../../shared/model-capability.js'
+import { resolveEffortWire, type ModelCapabilities, type ReasoningEffortId } from '../../../shared/model-capability.js'
 import type { ThinkingDisplay, ThinkingSetting } from '../../../shared/session-info.js'
 import { parseSseStream, type SseEvent } from './sse.js'
 import type { CanonicalEvent } from './canonical.js'
@@ -23,17 +23,8 @@ const log = createLogger('native-stream')
  *  the live control can distinguish "keep" from "reset". */
 export type RequestThinking = ThinkingSetting
 
-/** The API's reasoning-effort ladder (same union as the SDK's EffortLevel). */
-export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
-
-/** Runtime membership list for the union above — the live-control path
- *  validates against it so an invalid level fails loudly instead of being
- *  silently omitted from the request. The canonical ladder is now a subset of
- *  the opaque model-declared level ids; keep only the session-control values
- *  here until live effort control moves to `capabilities.reasoning`. */
-export const EFFORT_LEVELS: readonly EffortLevel[] = EFFORT_LEVEL_VALUES.filter(
-  (level): level is EffortLevel => level === 'low' || level === 'medium' || level === 'high' || level === 'xhigh' || level === 'max',
-)
+/** Opaque reasoning-effort id carried by a request. */
+export type EffortLevel = ReasoningEffortId
 
 /** The beta gate fast mode rides on. */
 export const FAST_MODE_BETA = 'fast-mode-2026-02-01'
@@ -63,7 +54,7 @@ export interface StreamRequest {
   thinkingDisplay?: ThinkingDisplay
   /** Reasoning effort. Model-gated at build time: a level the model does not
    *  support is OMITTED, never sent (the API answers 400 for it). */
-  effort?: ModelEffortLevel
+  effort?: EffortLevel
   /** Fast-mode intent. Model-gated at build time, like `effort`: the
    *  `speed` field AND the beta header are omitted together. */
   fastMode?: boolean
@@ -165,11 +156,14 @@ export function buildRequestBody(req: StreamRequest): Record<string, unknown> {
     body.thinking = thinkingBody(req.thinking, req.maxTokens, req.thinkingDisplay)
   }
 
-  // Effort is likewise declared per route. An unsupported level is omitted
-  // rather than sent as a 400, so pinning 'xhigh' survives a switch to a route
-  // that only offers 'max'.
-  if (req.effort !== undefined && req.capabilities.effort.includes(req.effort)) {
-    body.output_config = { effort: req.effort }
+  // Effort comes from the route's declared reasoning metadata: the requested
+  // level's wire value, else the model default's wire value, else nothing.
+  const effortWire = resolveEffortWire(req.capabilities.reasoning, req.effort)
+  if (req.effort !== undefined && !req.capabilities.reasoning.efforts.some(e => e.id === req.effort)) {
+    log.warn(`effort ${req.effort} is not offered by model ${req.model}; falling back to ${req.capabilities.reasoning.defaultEffort ?? 'no effort'}`)
+  }
+  if (effortWire !== undefined) {
+    body.output_config = { effort: effortWire }
   }
 
   // Structured output shares output_config with effort (the API's single

@@ -153,14 +153,14 @@ describe('session create body validation (narrowCreateBody)', () => {
     }
   })
 
-  it('rejects an unsupported effortLevel and accepts the 5-value surface', async () => {
+  it('rejects a malformed effortLevel and accepts opaque valid ids', async () => {
     const bad = makeApp()
-    const res = await post(bad.app, { effortLevel: 'ultra' })
+    const res = await post(bad.app, { effortLevel: 'bad id' })
     expect(res.status).toBe(400)
-    expect(await res.json()).toEqual({ error: 'effortLevel must be one of low, medium, high, xhigh, max' })
+    expect(await res.json()).toEqual({ error: 'effortLevel must be a valid reasoning level id' })
     expect(bad.sm.create).not.toHaveBeenCalled()
 
-    for (const level of ['low', 'medium', 'high', 'xhigh', 'max']) {
+    for (const level of ['low', 'minimal', 'off', 'turbo']) {
       const ok = makeApp()
       const r = await post(ok.app, { effortLevel: level })
       expect(r.status).toBe(201)

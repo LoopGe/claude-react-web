@@ -11,10 +11,8 @@
 import type { StoredAgentDefinition } from '../../../../shared/agent-definitions.js'
 import type { SessionToolProfile } from '../../../../shared/tool-profile.js'
 
-/** Named reasoning-effort levels a native agent profile may carry. The
- *  runtime validation list (NATIVE_AGENT_EFFORT_LEVELS in ../agent-profile.ts)
- *  is compile-time lockstepped to this union in both directions. */
-export type NativeAgentEffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+/** Opaque reasoning-effort id a native agent profile may carry. */
+export type NativeAgentEffortLevel = string
 
 export interface NativeAgentProfile {
   name: string | null

@@ -8,10 +8,14 @@ import type { ModelCapabilities } from '../../../shared/model-capability.js'
 const caps = (over: Partial<ModelCapabilities> = {}): ModelCapabilities => ({
   thinking: false,
   reasoning: { efforts: [] },
-  effort: [],
   fastMode: false,
   source: 'default',
   ...over,
+})
+
+const levels = (ids: readonly ('low' | 'medium' | 'high' | 'xhigh' | 'max')[], defaultEffort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max') => ({
+  efforts: ids.map(id => ({ id, name: id[0]!.toUpperCase() + id.slice(1), wire: id })),
+  ...(defaultEffort === undefined ? {} : { defaultEffort }),
 })
 
 const baseReq: StreamRequest = {
@@ -334,22 +338,22 @@ describe('buildRequestBody effort and fast mode', () => {
       speed?: unknown
     }
 
-  it('emits output_config.effort for a level the route declared', () => {
-    const opus = caps({ effort: ['low', 'medium', 'high', 'xhigh', 'max'] })
+  it('emits the declared wire value for an offered level', () => {
+    const opus = caps({ reasoning: { ...levels(['low', 'medium', 'high', 'xhigh', 'max'], 'high'), efforts: [{ id: 'low', name: 'Low', wire: 'low' }, { id: 'high', name: 'High', wire: 'high' }, { id: 'xhigh', name: 'XHigh', wire: 'xhigh' }, { id: 'max', name: 'Max', wire: 'ultra' }] } })
     expect(wire({ effort: 'high', capabilities: opus }).output_config).toEqual({ effort: 'high' })
-    expect(wire({ effort: 'xhigh', capabilities: opus }).output_config).toEqual({ effort: 'xhigh' })
+    expect(wire({ effort: 'max', capabilities: opus }).output_config).toEqual({ effort: 'ultra' })
   })
 
-  it('omits effort when the route did not declare the level', () => {
-    // A sonnet-style ladder: xhigh is not on it.
-    const sonnet = caps({ effort: ['low', 'medium', 'high', 'max'] })
-    expect(wire({ effort: 'xhigh', capabilities: sonnet })).not.toHaveProperty('output_config')
+  it('materializes the model default and falls back to it for an unoffered request', () => {
+    const sonnet = caps({ reasoning: levels(['low', 'medium', 'high', 'max'], 'high') })
+    expect(wire({ capabilities: sonnet }).output_config).toEqual({ effort: 'high' })
+    expect(wire({ effort: 'xhigh', capabilities: sonnet }).output_config).toEqual({ effort: 'high' })
     // No effort support at all (undeclared route): every level is omitted.
     expect(wire({ effort: 'high', capabilities: caps() })).not.toHaveProperty('output_config')
   })
 
   it('omits both fields when no intent is configured', () => {
-    const body = wire({ capabilities: caps({ effort: ['high'], fastMode: true }) })
+    const body = wire({ capabilities: caps({ reasoning: levels(['high']), fastMode: true }) })
     expect(body).not.toHaveProperty('output_config')
     expect(body).not.toHaveProperty('speed')
   })

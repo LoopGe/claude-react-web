@@ -8,6 +8,7 @@ import {
 } from '../shared/agent-definitions.js'
 import type { SdkAgentPermissionMode, StoredAgentDefinition } from '../shared/agent-definitions.js'
 import { validateSessionHooksConfig } from '../shared/hooks.js'
+import { isValidEffortId } from '../shared/model-capability.js'
 import { JsonFileStore, DEFAULT_DIR_NAME } from './json-file-store.js'
 import type { JsonFileStoreOptions } from './json-file-store.js'
 import { createLogger } from './log.js'
@@ -128,7 +129,6 @@ export function normalizeAgentName(
 const STRING_OPTIONAL: readonly string[] = ['model', 'initialPrompt', 'observer', 'observerMessage', 'criticalSystemReminder_EXPERIMENTAL']
 const STRING_ARRAY_OPTIONAL: readonly string[] = ['tools', 'disallowedTools', 'mcpServers', 'skills']
 const MEMORY_VALUES = ['user', 'project', 'local']
-const EFFORT_VALUES = ['low', 'medium', 'high', 'xhigh', 'max']
 
 /** App bookkeeping keys that ride alongside AGENT_FIELDS on a stored def. */
 const BOOKKEEPING_FIELDS = ['name', 'enabled', 'createdAt', 'updatedAt', 'hooks'] as const
@@ -179,8 +179,8 @@ export function coerceStoredAgentDefinition(raw: unknown): StoredAgentDefinition
     const ok =
       typeof effort === 'number'
         ? Number.isFinite(effort)
-        : typeof effort === 'string' && EFFORT_VALUES.includes(effort)
-    if (!ok) strip('effort', `must be a finite number or one of ${EFFORT_VALUES.join(', ')}`)
+        : typeof effort === 'string' && isValidEffortId(effort)
+    if (!ok) strip('effort', 'must be a finite number or a valid reasoning level id')
   }
   const pm = out.permissionMode
   if (pm !== undefined && !isSdkAgentPermissionMode(pm)) {

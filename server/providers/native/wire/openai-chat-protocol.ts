@@ -11,6 +11,8 @@
 // OpenAI chunk objects themselves would be invisible to the live draft UI.
 
 import { openAIChatEndpoint } from '../../../../shared/openai-chat.js'
+import { resolveEffortWire } from '../../../../shared/model-capability.js'
+import { createLogger } from '../../../log.js'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, isContextWindowExceededResponse } from '../../../../shared/context-overflow.js'
 import {
   isNativeFileBlock,
@@ -35,6 +37,8 @@ import {
   createRetryPolicy,
   streamDropReason,
 } from '../../../retry.js'
+
+const log = createLogger('native-openai-chat')
 
 type OpenAIContentPart =
   | { type: 'text'; text: string }
@@ -257,7 +261,7 @@ export async function prepareOpenAIRequest(
 
 /** Build the Chat Completions request body. `thinking` / `fastMode` have no
  *  Chat Completions wire equivalent and are ignored; a DECLARED effort level
- *  maps to `reasoning_effort` (clamped to OpenAI's low/medium/high ladder). */
+ *  sends its declared API value as `reasoning_effort`. */
 export function buildOpenAIBody(prepared: PreparedWireRequest, runtime: WireRuntime): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: prepared.model,
@@ -273,10 +277,11 @@ export function buildOpenAIBody(prepared: PreparedWireRequest, runtime: WireRunt
       json_schema: { name: 'response', schema: prepared.outputFormat.schema },
     }
   }
-  const effort = runtime.effort
-  if (effort !== undefined && prepared.capabilities.effort.includes(effort)) {
-    body.reasoning_effort = effort === 'low' || effort === 'medium' ? effort : 'high'
+  const effort = resolveEffortWire(prepared.capabilities.reasoning, runtime.effort)
+  if (runtime.effort !== undefined && !prepared.capabilities.reasoning.efforts.some(e => e.id === runtime.effort)) {
+    log.warn(`effort ${runtime.effort} is not offered by model ${prepared.model}; falling back to ${prepared.capabilities.reasoning.defaultEffort ?? 'no effort'}`)
   }
+  if (effort !== undefined) body.reasoning_effort = effort
   return body
 }
 

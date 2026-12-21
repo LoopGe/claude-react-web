@@ -75,9 +75,10 @@ export type AgentDefinition = {
      */
     memory?: 'user' | 'project' | 'local';
     /**
-     * Reasoning effort level for this agent. Either a named level or an integer
+     * Reasoning effort level for this agent. Either an opaque model-declared
+     * level id or an integer budget.
      */
-    effort?: ('low' | 'medium' | 'high' | 'xhigh' | 'max') | number;
+    effort?: string | number;
     /**
      * Permission mode controlling how tool executions are handled
      */
@@ -300,10 +301,12 @@ export type DirectoryAddedHookInput = BaseHookInput & {
 
 /**
  * Effort level for controlling how much thinking/reasoning Claude applies.
+ * App-owned opaque id: each model route declares its offered ids (the canonical
+ * Anthropic ladder is only the shipped catalog's seed).
  *
  * @see https://platform.claude.com/docs/en/build-with-claude/effort
  */
-export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type EffortLevel = string;
 
 /**
  * Hook input for the Elicitation event. Fired when an MCP server requests user input. Hooks can auto-respond (accept/decline) instead of showing the dialog.

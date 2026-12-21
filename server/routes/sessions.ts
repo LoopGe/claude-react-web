@@ -17,6 +17,7 @@ import type { SdkAgentPermissionMode } from '../../shared/permission-modes.js'
 import { formatHooksValidationErrors, toSdkHooksSettings, validateSessionHooksConfig } from '../../shared/hooks.js'
 import { coerceThinkingSetting } from '../../shared/session-info.js'
 import { coerceTaskBudget } from '../persistence.js'
+import { isValidEffortId } from '../../shared/model-capability.js'
 import { coerceToolProfile } from '../../shared/tool-profile.js'
 import { isBlockedEnvVar } from '../session-env.js'
 import { createLogger } from '../log.js'
@@ -169,12 +170,6 @@ function validateEnv(value: unknown): string | null {
   return null
 }
 
-/** Effort levels accepted by POST /sessions and POST /sessions/:id/effort-level.
- *  The SDK forwards these through applyFlagSettings; unsupported levels are
- *  silently downgraded, so the route keeps the same 5-value surface the
- *  in-app effort picker exposes. */
-const EFFORT_LEVELS = new Set(['low', 'medium', 'high', 'xhigh', 'max'])
-
 /** Every POST /sessions body field that may reach `sm.create` — i.e. every
  *  field the app's own client sends (NewSessionForm / NewSessionDialog,
  *  the restart flow in App.tsx, new-like-this), or that the route itself
@@ -288,12 +283,12 @@ function narrowCreateBody(body: Record<string, unknown>): { ok: true; value: Rec
     return { ok: false, error: 'maxTurns must be a finite number' }
   }
   const effort = rest.effortLevel
-  if (effort !== undefined && (typeof effort !== 'string' || !EFFORT_LEVELS.has(effort))) {
-    return { ok: false, error: 'effortLevel must be one of low, medium, high, xhigh, max' }
+  if (effort !== undefined && (typeof effort !== 'string' || !isValidEffortId(effort))) {
+    return { ok: false, error: 'effortLevel must be a valid reasoning level id' }
   }
-  // `effort` (SDK Options.effort) is only type-checked, not enum-checked: the
-  // New Session dialog prefills it from an agent definition, whose effort may
-  // legitimately be a numeric level (sent as its string form).
+  // `effortLevel` is shape-checked here; the manager validates the id against
+  // the created session's resolved model. `effort` (Options.effort) is the
+  // create-time alias and is validated the same way by the manager.
   if (rest.effort !== undefined && rest.effort !== null && typeof rest.effort !== 'string') {
     return { ok: false, error: 'effort must be a string' }
   }
@@ -1328,13 +1323,13 @@ export function buildSessionRouter(
     return c.json({ session: info })
   })
 
-  // Set reasoning effort level (low/medium/high/xhigh/max). Forwarded to the
-  // SDK via applyFlagSettings; unsupported levels are silently downgraded.
+  // Set reasoning effort level (an opaque model-declared id) or null to clear
+  // the explicit choice. The manager validates the id against the model.
   app.post('/sessions/:id/effort-level', async (c) => {
-    const body = await safeJson<{ level?: string }>(c.req)
+    const body = await safeJson<{ level?: unknown }>(c.req)
     const level = body.level
-    if (level !== 'low' && level !== 'medium' && level !== 'high' && level !== 'xhigh' && level !== 'max') {
-      return c.json({ error: 'level must be one of low, medium, high, xhigh, max' }, 400)
+    if (level !== null && (typeof level !== 'string' || !isValidEffortId(level))) {
+      return c.json({ error: 'level must be a valid reasoning level id or null' }, 400)
     }
     const info = await sm.setEffortLevel(c.req.param('id'), level)
     return c.json({ session: info })

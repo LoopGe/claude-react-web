@@ -9,6 +9,7 @@ import { isSdkAgentPermissionMode } from './agent-definitions.js'
 import type { SdkAgentPermissionMode } from './permission-modes.js'
 import type { SessionHooksConfig } from './hooks.js'
 import { validateSessionHooksConfig } from './hooks.js'
+import { isValidEffortId } from './model-capability.js'
 
 export const AGENT_PRESET_VERSION = 1
 
@@ -48,7 +49,7 @@ export interface AgentPresetDocument {
   background?: boolean
   omitClaudeMd?: boolean
   memory?: 'user' | 'project' | 'local'
-  effort?: ('low' | 'medium' | 'high' | 'xhigh' | 'max') | number
+  effort?: string | number
   permissionMode?: SdkAgentPermissionMode
   observer?: string
   observerMessage?: string
@@ -110,7 +111,6 @@ const TOP_LEVEL_KEY_SET = new Set<string>(TOP_LEVEL_KEYS)
 const COMPOSITION_KEY_SET = new Set<string>(COMPOSITION_KEYS)
 
 const MEMORY_VALUES = ['user', 'project', 'local'] as const
-const EFFORT_VALUES = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -246,12 +246,10 @@ function readOptionalEffort(
   const value = raw.effort
   if (value === undefined) return undefined
   if (typeof value === 'number' && Number.isFinite(value)) return value
-  if (typeof value === 'string' && (EFFORT_VALUES as readonly string[]).includes(value)) {
-    return value as (typeof EFFORT_VALUES)[number]
-  }
+  if (typeof value === 'string' && isValidEffortId(value)) return value
   diagnostics.push({
     path: 'effort',
-    message: `must be a finite number or one of ${EFFORT_VALUES.join(', ')}`,
+    message: 'must be a finite number or a valid reasoning level id',
     severity: 'error',
   })
   return undefined

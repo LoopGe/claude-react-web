@@ -23,7 +23,6 @@ describe('resolveModelCapabilities', () => {
     expect(caps.thinking).toBe(true)
     expect(caps.fastMode).toBe(true)
     expect(caps.reasoning).toEqual({ efforts: OPUS_EFFORTS, defaultEffort: 'high' })
-    expect(caps.effort).toEqual(ALL)
     expect(caps.source).toBe('catalog')
   })
 
@@ -36,7 +35,7 @@ describe('resolveModelCapabilities', () => {
 
   it('falls back to the fail-soft default for an unknown route', () => {
     const caps = resolveModelCapabilities(undefined, 'tongyi/qwen4-max')
-    expect(caps).toEqual({ thinking: false, reasoning: { efforts: [] }, effort: [], fastMode: false, source: 'default' })
+    expect(caps).toEqual({ thinking: false, reasoning: { efforts: [] }, fastMode: false, source: 'default' })
     expect(caps.reasoning).toEqual(DEFAULT_MODEL_CAPABILITIES.reasoning)
   })
 
@@ -67,7 +66,6 @@ describe('resolveModelCapabilities', () => {
     )
     expect(caps.thinking).toBe(false)
     expect(caps.reasoning).toEqual({ efforts: [] })
-    expect(caps.effort).toEqual([])
     expect(caps.fastMode).toBe(true)
   })
 
@@ -173,9 +171,7 @@ describe('resolveModelCapabilities', () => {
 
   it('returns frozen arrays that cannot poison the shared catalog/default', () => {
     const first = resolveModelCapabilities(undefined, 'claude-opus-4-8')
-    expect(Object.isFrozen(first.effort)).toBe(true)
     expect(Object.isFrozen(first.reasoning.efforts)).toBe(true)
-    expect(DEFAULT_MODEL_CAPABILITIES.effort).toEqual([])
     expect(DEFAULT_MODEL_CAPABILITIES.reasoning.efforts).toEqual([])
   })
 })

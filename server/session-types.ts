@@ -2,7 +2,8 @@
 // This file contains all public/internal interfaces and types.
 
 import type { SdkAgentPermissionMode } from '../shared/permission-modes.js'
-import type { CanUseTool, EffortLevel, ElicitationResult, FastModeState, OnElicitation, OnUserDialog, PermissionMode, PermissionResult, PermissionUpdate, SDKMessage, SDKUserMessage, UserDialogResult } from '../shared/sdk-shapes/index.js'
+import type { EffortOption, ReasoningEffortId } from '../shared/model-capability.js'
+import type { CanUseTool, ElicitationResult, FastModeState, OnElicitation, OnUserDialog, PermissionMode, PermissionResult, PermissionUpdate, SDKMessage, SDKUserMessage, UserDialogResult } from '../shared/sdk-shapes/index.js'
 import type { Pushable } from './pushable.js'
 import type { ProviderProfile } from './config.js'
 import type { MemoryRoots } from './memory-permission.js'
@@ -499,7 +500,7 @@ export interface SessionCapabilityState {
    *  default, `shared/model-capability.ts`), the same fact the wire gate reads.
    *  Three-state like thinkingSupported:
    *  undefined = no model set yet → UI shows the chip; false = hide it.
-   *  Recomputed at spawn and on every model switch, like effortLevels. */
+   *  Recomputed at spawn and on every model switch, like effortOptions. */
   fastModeSupported?: boolean
   /** Plugin load failures reported by the CLI on `system/init` (SDK 0.3.295
    *  `plugin_errors`). Latest-wins per init frame — the key is omitted when
@@ -508,15 +509,11 @@ export interface SessionCapabilityState {
    *  the next init frame repopulates. See PluginLoadError in
    *  shared/session-info.ts for the shape. */
   pluginErrors?: PluginLoadError[]
-  /** Effort levels the CURRENT model supports, fetched from the SDK
-   *  (supportedModels) at spawn / model-change. Three-state:
-   *   - undefined: capability unknown (not fetched yet, model not matched,
-   *     or proxy didn't report it) → UI falls back to offering all 5.
-   *   - []        : model explicitly does NOT support effort → UI hides chip.
-   *   - [levels]  : the supported subset → UI offers only these.
-   *  Not persisted — re-fetched on every spawn (capability tracks the
-   *  model + SDK version, not the conversation). */
-  effortLevels?: EffortLevel[]
+  /** Reasoning levels the CURRENT model offers, with display names, and its
+   *  default level. Resolved from the spawn profile's declaration/catalog at
+   *  spawn / model-change; not persisted. Empty hides the effort control. */
+  effortOptions?: EffortOption[]
+  effortDefault?: ReasoningEffortId
   /** Whether the CURRENT route supports extended thinking at all — resolved
    *  from its declared capabilities (`shared/model-capability.ts`), NOT guessed
    *  from the id and NOT taken from the old SDK report. Three-state:

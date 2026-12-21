@@ -7,7 +7,8 @@
 // wrapper / `writeStore` call so the spawn-path comments that name it still
 // point at a method.
 
-import type { EffortLevel, Options, PermissionMode } from '../shared/sdk-shapes/index.js'
+import type { Options, PermissionMode } from '../shared/sdk-shapes/index.js'
+import { isValidEffortId, type ReasoningEffortId } from '../shared/model-capability.js'
 import type { SdkAgentPermissionMode } from '../shared/permission-modes.js'
 import { normalizeAdditionalDirectories } from './additional-directories.js'
 import { validateSessionHooksConfig, type SessionHooksConfig } from '../shared/hooks.js'
@@ -56,9 +57,9 @@ export interface SessionMeta {
    *  Re-applied to the SDK via applyFlagSettings on every re-spawn. The
    *  whole object is undefined when no memory key has been pinned. */
   memory?: SessionMemorySettings
-  /** User intent: reasoning effort level. Re-applied to the SDK on
-   *  re-spawn (resume / restart / fork). */
-  effortLevel?: EffortLevel
+  /** User intent: reasoning effort level (an opaque model-declared id).
+   *  Re-applied to the SDK on re-spawn (resume / restart / fork). */
+  effortLevel?: ReasoningEffortId
   /** User intent: extended-thinking configuration (SDK ThinkingConfig
    *  shape). Re-applied to the SDK on re-spawn (resume / restart / fork). */
   thinking?: ThinkingSetting
@@ -299,11 +300,7 @@ export function parseSessionMeta(raw: unknown): SessionMeta | null {
     ),
     fastMode: typeof r.fastMode === 'boolean' ? r.fastMode : undefined,
     memory: coerceMemory(r.memory),
-    effortLevel:
-      r.effortLevel === 'low' || r.effortLevel === 'medium' || r.effortLevel === 'high' ||
-      r.effortLevel === 'xhigh' || r.effortLevel === 'max'
-        ? r.effortLevel
-        : undefined,
+    effortLevel: isValidEffortId(r.effortLevel) ? r.effortLevel : undefined,
     thinking: coerceThinkingSetting(r.thinking),
     taskBudget: coerceTaskBudget(r.taskBudget),
     autoCompactWindow:

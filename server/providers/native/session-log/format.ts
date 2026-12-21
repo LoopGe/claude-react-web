@@ -9,7 +9,7 @@ import { NativeSessionStorageError } from './errors.js'
 import type { StoredAgentDefinition } from '../../../agent-definition-store.js'
 import { AGENT_FIELDS, isSdkAgentPermissionMode } from '../../../../shared/agent-definitions.js'
 import type { SessionToolProfile } from '../../../../shared/tool-profile.js'
-import { NATIVE_AGENT_EFFORT_LEVELS } from '../agent-profile.js'
+import { isValidEffortId } from '../../../../shared/model-capability.js'
 import type { NativeAgentBase, NativeAgentProfile, NativeAgentSelectionEvent } from '../agent-profile.js'
 import type { NativeFileAttachment, NativeFileBlock } from '../../attachment-types.js'
 import type {
@@ -528,8 +528,7 @@ function parseAgentDefinitionSnapshot(
   if (raw.effort !== undefined) {
     const valid = typeof raw.effort === 'number'
       ? Number.isFinite(raw.effort)
-      : typeof raw.effort === 'string' &&
-        (NATIVE_AGENT_EFFORT_LEVELS as readonly string[]).includes(raw.effort)
+      : typeof raw.effort === 'string' && isValidEffortId(raw.effort)
     if (!valid) corrupt(sessionId, path, 'session/agent event definition.effort is invalid')
   }
   if (raw.permissionMode !== undefined && !isSdkAgentPermissionMode(raw.permissionMode)) {
@@ -586,7 +585,7 @@ function parseDescriptorProfile(
     profile.maxTurns = raw.maxTurns
   }
   if (raw.effort !== undefined) {
-    if (typeof raw.effort !== 'string' || !(NATIVE_AGENT_EFFORT_LEVELS as readonly string[]).includes(raw.effort)) {
+    if (typeof raw.effort !== 'string' || !isValidEffortId(raw.effort)) {
       corrupt(sessionId, path, 'subagent/descriptor event profile.effort is invalid')
     }
     profile.effort = raw.effort as NativeAgentProfile['effort']

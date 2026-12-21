@@ -265,7 +265,7 @@ describe('plugin agent coerce pipeline (real loader)', () => {
       tools: 'Read, Grep',
       model: 'sonnet',
       maxTurns: 'abc',
-      effort: 'ultra',
+      effort: 'bad id',
       bogusField: 'x',
     }, 'You are a reviewer.')
     const contributions = await listClaudePluginContributions({ getEnabledPluginEntries: () => [entry] })

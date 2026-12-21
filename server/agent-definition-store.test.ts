@@ -71,9 +71,10 @@ describe('AgentDefinitionStore', () => {
     const badMemory = coerceStoredAgentDefinition(baseDef({ memory: 'bad' }))
     expect(badMemory).not.toBeNull()
     expect(badMemory).not.toHaveProperty('memory')
-    const badEffort = coerceStoredAgentDefinition(baseDef({ effort: 'ultra' }))
+    const badEffort = coerceStoredAgentDefinition(baseDef({ effort: 'bad id' }))
     expect(badEffort).not.toBeNull()
     expect(badEffort).not.toHaveProperty('effort')
+    expect(coerceStoredAgentDefinition(baseDef({ effort: 'minimal' }))).toMatchObject({ effort: 'minimal' })
     // non-finite maxTurns
     for (const mt of [Number.NaN, Infinity]) {
       const def = coerceStoredAgentDefinition(baseDef({ maxTurns: mt }))

@@ -11,6 +11,7 @@ import type { SessionSkillOverride } from './skills.js'
 import type { TranscriptDetailMode } from './transcript-detail.js'
 import type { SandboxStatus } from './sandbox.js'
 import type { SessionTeamInfo } from './team.js'
+import type { EffortOption, ReasoningEffortId } from './model-capability.js'
 import { GIT_TOOLS_SERVER_NAME, migrateLegacyGitToolsKey } from './first-party.js'
 
 /** Coarse-grained session lifecycle. The server is the single source of
@@ -271,13 +272,18 @@ export interface SessionInfoBase<PM = string> {
    *  on every init frame; the server keeps the latest frame's value
    *  (absent key → empty) so a respawn self-heals. */
   pluginErrors?: PluginLoadError[]
-  /** User intent: reasoning effort level. Undefined means no explicit
-   *  level was set (the SDK default is 'high'). Persisted. */
-  effortLevel?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
-  /** Effort levels the current model supports (SDK capability). Three-state:
-   *  undefined = unknown → UI offers all 5; [] = unsupported → UI hides the
-   *  chip; [subset] = UI offers only these. Not persisted. */
-  effortLevels?: ('low' | 'medium' | 'high' | 'xhigh' | 'max')[]
+  /** User intent: reasoning effort level (an opaque model-declared id).
+   *  Undefined means no explicit level was chosen; the model's resolved
+   *  `effortDefault` applies when one exists. Persisted. */
+  effortLevel?: ReasoningEffortId
+  /** Reasoning levels the current model offers, with display names. Empty or
+   *  absent hides the effort control. Derived from the spawn profile's
+   *  declaration/catalog; not persisted. */
+  effortOptions?: EffortOption[]
+  /** Model default level applied when no explicit level is stored. */
+  effortDefault?: ReasoningEffortId
+  /** @deprecated Derived id list for callers not yet reading `effortOptions`. */
+  effortLevels?: ReasoningEffortId[]
   /** User intent: extended-thinking configuration for this session.
    *  Undefined means no explicit choice (SDK/model default). Persisted. */
   thinking?: ThinkingSetting
@@ -285,7 +291,7 @@ export interface SessionInfoBase<PM = string> {
    *  Pure spawn-time key — a change reaches the subprocess only on the next
    *  spawn (resume / fork / respawn), never mid-run. Persisted. */
   taskBudget?: { total: number }  /** Whether the current model supports thinking at all (keyword-classified
-   *  from the model id, like effortLevels — the SDK's report is untrustworthy
+   *  from the model id, like effortOptions — the SDK's report is untrustworthy
    *  on gateway deployments). undefined = unknown → UI shows the chip;
    *  false = hide it. Not persisted. */
   thinkingSupported?: boolean

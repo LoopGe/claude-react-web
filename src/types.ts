@@ -26,22 +26,17 @@ export const PERMISSION_MODE_CYCLE: PermissionMode[] = [
   'bypassPermissions',
 ]
 
-/** Reasoning effort level — controls how many tokens the model spends.
- *  The SDK default is 'high' (equivalent to omitting the parameter).
- *  Defined in shared/model-info.ts so both server and client use the same
- *  type; re-exported here for backward-compatible client imports. */
-export type { EffortLevel } from '../shared/model-info'
+/** Reasoning effort level — opaque model-declared id. Re-exported here for
+ *  backward-compatible client imports. */
+export type { ReasoningEffortId as EffortLevel } from '../shared/model-capability'
+export type { EffortOption } from '../shared/model-capability'
 export type { ThinkingDisplay, ThinkingSetting } from '../shared/session-info'
-import type { EffortLevel } from '../shared/model-info'
+import type { ReasoningEffortId } from '../shared/model-capability'
 
-/** User-selectable effort levels, ordered low→max. Shown in the effort
- *  chip dropdown. All five are always offered: unsupported levels for the
- *  current model are silently downgraded by the SDK, so there's no harm in
- *  listing them (and no per-model gating needed). */
-export const EFFORT_LEVELS: EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max']
-
-/** SDK default effort when none is explicitly set. */
-export const DEFAULT_EFFORT_LEVEL: EffortLevel = 'high'
+/** @deprecated Global ladder fallback; callers move to per-model options. */
+export const EFFORT_LEVELS: ReasoningEffortId[] = ['low', 'medium', 'high', 'xhigh', 'max']
+/** @deprecated Model-declared defaults replace this constant. */
+export const DEFAULT_EFFORT_LEVEL: ReasoningEffortId = 'high'
 
 /** Field shape is defined once in shared/session-info.ts and instantiated
  *  here with the client's PermissionMode union. Server uses the SDK's
@@ -124,7 +119,7 @@ export interface NewSessionForm {
    *  only — the model is made aware of its remaining budget so it can pace
    *  tool use and wrap up before the limit. */
   taskBudget?: { total: number }
-  effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+  effort?: ReasoningEffortId
   tools?: string[]
   /** Names of global MCP servers to enable for this session. */
   enabledMcpServers?: string[]

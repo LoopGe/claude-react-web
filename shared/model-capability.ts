@@ -72,9 +72,6 @@ export interface ModelCapabilities {
   thinking: boolean
   /** Resolved reasoning metadata (offered levels, wire values, default). */
   reasoning: ModelReasoning
-  /** @deprecated Derived level ids for callers that have not moved to
-   *  `reasoning` yet; removed once every caller reads the metadata object. */
-  effort: readonly ReasoningEffortId[]
   fastMode: boolean
   /** Which tier answered: a profile declaration, the shipped catalog, or the
    *  route default. Diagnostic only — callers must never branch on it. */
@@ -92,10 +89,6 @@ const EMPTY_REASONING: ModelReasoning = Object.freeze({
 export const DEFAULT_MODEL_CAPABILITIES: Readonly<ModelCapabilities> = Object.freeze({
   thinking: false,
   reasoning: EMPTY_REASONING,
-  // Frozen, not a bare literal: Object.freeze is SHALLOW, and the resolver
-  // returns this very object for every undeclared route — a mutable-cast push
-  // would otherwise poison every later default resolution.
-  effort: Object.freeze([]) as readonly ReasoningEffortId[],
   fastMode: false,
   source: 'default',
 })
@@ -372,8 +365,6 @@ export function resolveModelCapabilities(
   return {
     thinking: declared?.thinking ?? known?.thinking ?? false,
     reasoning,
-    // Transitional derived view for callers that still read `effort`.
-    effort: Object.freeze(reasoning.efforts.map(effort => effort.id)),
     fastMode: declared?.fastMode ?? known?.fastMode ?? false,
     source: declared ? 'declared' : 'catalog',
   }

@@ -13,7 +13,7 @@
 // stuck-session detector fires. A periodic tick checks for stuck sessions
 // (mid-turn silence exceeding workingStuckMs).
 
-import type { EffortLevel, Options, SDKCompactBoundaryMessage, SDKMessage, SDKUserMessage, Settings } from '../shared/sdk-shapes/index.js'
+import type { Options, SDKCompactBoundaryMessage, SDKMessage, SDKUserMessage, Settings } from '../shared/sdk-shapes/index.js'
 import type { AuxLlmTarget } from './anthropic-api.js'
 import { sameCwd, canonicalCwd } from './cwd-equality.js'
 import { normalizeAdditionalDirectories } from './additional-directories.js'
@@ -144,7 +144,13 @@ import { HttpError, controlHttpError, type ControlWrapOpts } from './errors.js'
 import { resolveHostText } from '../shared/app-plugins/localized-text.js'
 import { permissionRequestLabel } from '../shared/permission-request.js'
 import { filterClientEnv } from './session-env.js'
-import { resolveModelCapabilities, sameCapabilities } from '../shared/model-capability.js'
+import {
+  isValidEffortId,
+  resolveModelCapabilities,
+  sameCapabilities,
+  type EffortOption,
+  type ReasoningEffortId,
+} from '../shared/model-capability.js'
 import { profileProtocol, type ProviderProfile } from '../shared/profile.js'
 import type { ModelInfo } from '../shared/model-info.js'
 import { sameActiveWorktreeInfo, type ActiveWorktreeInfo, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
@@ -940,7 +946,7 @@ type SdkModelInfo = {
   description: string
   supportsFastMode: boolean
   supportsEffort: boolean
-  supportedEffortLevels: ('low' | 'medium' | 'high' | 'xhigh' | 'max')[]
+  supportedEffortLevels: ReasoningEffortId[]
 }
 
 type ForkOpts = {
@@ -1797,6 +1803,21 @@ export class SessionManager {
       // permissionMode forward, and the broker still falls back to `default`
       // for legacy sessions whose meta has none — do not change that.
       permissionMode: opts.permissionMode ?? DEFAULT_NEW_SESSION_PERMISSION_MODE,
+    }
+    // A start-as agent can override the model and effort for the effective
+    // session; validate the pair the provider will actually run, not just the
+    // base request options.
+    const startAsAgent = typeof withDefault.agent === 'string' ? this.agentStore?.get(withDefault.agent) : undefined
+    const effectiveModel = startAsAgent?.model ?? withDefault.model
+    const effectiveEffort = typeof startAsAgent?.effort === 'string' ? startAsAgent.effort : withDefault.effort
+    if (effectiveEffort !== undefined) {
+      if (typeof effectiveEffort !== 'string' || !isValidEffortId(effectiveEffort)) {
+        throw new HttpError(400, 'effort must be a valid reasoning level id')
+      }
+      const offered = resolveModelCapabilities(profile, effectiveModel).reasoning.efforts
+      if (!offered.some(effort => effort.id === effectiveEffort)) {
+        throw new HttpError(400, `model ${String(effectiveModel ?? '(default)')} does not offer reasoning level ${effectiveEffort}`)
+      }
     }
     // Create-time per-first-party-server override (app-level `firstPartyTools`
     // body field — NOT an SDK Options key; the provider whitelists what
@@ -6626,12 +6647,13 @@ export class SessionManager {
    *  `auxTargetFor`: mirror the PROCESS, not the pin). */
   private applyCapabilityProjection(s: Session): void {
     const capabilities = resolveModelCapabilities(s.runtime.capabilities.spawnProfile, s.meta.model)
-    // A mutable copy: SessionInfo's array is rewritten in place on switch and
-    // must never alias the shared catalog/default array.
-    // capabilities.effort is the deprecated opaque-id derived list; the
-    // SessionInfo/Session effort surface is still the canonical ladder until
-    // live effort control migrates to capabilities.reasoning.
-    s.runtime.capabilities.effortLevels = [...capabilities.effort] as typeof s.runtime.capabilities.effortLevels
+    // Fresh arrays: SessionInfo's list is rewritten in place on switch and must
+    // never alias the shared catalog/default array.
+    s.runtime.capabilities.effortOptions = capabilities.reasoning.efforts.map(({ id, name }): EffortOption => ({ id, name }))
+    s.runtime.capabilities.effortDefault = capabilities.reasoning.defaultEffort
+    if (s.meta.effortLevel !== undefined && !capabilities.reasoning.efforts.some(effort => effort.id === s.meta.effortLevel)) {
+      this.patchMeta(s, { effortLevel: undefined })
+    }
     s.runtime.capabilities.thinkingSupported = capabilities.thinking
     s.runtime.capabilities.fastModeSupported = capabilities.fastMode
   }
@@ -7262,11 +7284,13 @@ export class SessionManager {
     action: string,
     mutate: SessionMetaPatch | ((s: Session) => SessionMetaPatch | void),
     capability?: keyof ProviderCapabilities,
+    validate?: (s: Session) => void,
   ): Promise<SessionInfo> {
     // The op lock is taken HERE (not in each caller): this helper is the sole
     // persist path of every setter that delegates to it — see opLock.
     return this.opLock.run(id, async () => {
       const s = this.requireLive(id)
+      validate?.(s)
       await this.requireHandleMethod<(settings: Record<string, unknown>) => Promise<void>>(
         s,
         'applyFlagSettings',
@@ -7444,19 +7468,28 @@ export class SessionManager {
     return this.setFirstPartyTool(id, APP_TOOLS_SERVER_NAME, enabled)
   }
 
-  /** Set the reasoning effort level. Forwards to the SDK via
+  /** Set the reasoning effort level for the current model, or null to clear
+   *  the explicit choice back to the model default. Validated against the
+   *  model's resolved reasoning levels; forwards to the provider through
    *  applyFlagSettings({ effortLevel }) and records it locally so it survives
-   *  resume/restart (re-applied on respawn). Unsupported levels for the
-   *  current model are silently downgraded by the SDK — no error. The
-   *  Settings.effortLevel typedef omits 'max', so we cast through to keep all
-   *  5 levels (the API and supportedEffortLevels both list 'max'). */
-  async setEffortLevel(id: string, level: EffortLevel): Promise<SessionInfo> {
+   *  resume/restart. */
+  async setEffortLevel(id: string, level: ReasoningEffortId | null): Promise<SessionInfo> {
     return this.applyFlagSettingAndPersist(
       id,
-      { effortLevel: level as 'low' | 'medium' | 'high' | 'xhigh' },
+      { effortLevel: level ?? null },
       'effort level',
-      { effortLevel: level },
+      { effortLevel: level ?? undefined },
       'supportsEffortLevel',
+      (s) => {
+        if (level === null) return
+        if (!isValidEffortId(level)) {
+          throw new HttpError(400, `invalid reasoning level id ${level}`)
+        }
+        const caps = resolveModelCapabilities(s.runtime.capabilities.spawnProfile, s.meta.model)
+        if (!caps.reasoning.efforts.some(effort => effort.id === level)) {
+          throw new HttpError(400, `model ${s.meta.model ?? '(default)'} does not offer reasoning level ${level}`)
+        }
+      },
     )
   }
 
@@ -12988,7 +13021,10 @@ export class SessionManager {
       sandbox: s.services.handle.getSandboxStatus?.(),
       compacting: s.runtime.compaction.compacting,
       pluginErrors: s.runtime.capabilities.pluginErrors,
-      effortLevels: s.runtime.capabilities.effortLevels,
+      effortOptions: s.runtime.capabilities.effortOptions,
+      effortDefault: s.runtime.capabilities.effortDefault,
+      // Transitional view for callers still reading the old id list.
+      effortLevels: s.runtime.capabilities.effortOptions?.map(option => option.id),
       thinkingSupported: s.runtime.capabilities.thinkingSupported,
       steeringSupported:
         (s.services.handle as ProviderSessionHandle).steeringActive ??
@@ -13731,7 +13767,7 @@ export class SessionManager {
     model?: string
     permissionMode?: SdkAgentPermissionMode
     title?: string
-    effortLevel?: EffortLevel
+    effortLevel?: ReasoningEffortId
     thinking?: ThinkingSetting
     taskBudget?: { total: number }
     autoCompactWindow?: number

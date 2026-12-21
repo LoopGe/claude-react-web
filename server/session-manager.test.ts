@@ -5753,7 +5753,7 @@ describe('SessionManager', () => {
   })
 
   it('setEffortLevel() records the level and forwards applyFlagSettings({ effortLevel })', async () => {
-    const info = await sm.create({})
+    const info = await sm.create({ model: 'claude-opus-4-8' })
     expect(info.effortLevel).toBeUndefined()
     const updated = await sm.setEffortLevel(info.id, 'low')
     expect(mockHandles[0].applyFlagSettings).toHaveBeenCalledWith({ effortLevel: 'low' })
@@ -5762,17 +5762,76 @@ describe('SessionManager', () => {
   })
 
   it("setEffortLevel() forwards 'max' (Settings typedef omits it, but the API accepts it)", async () => {
-    const info = await sm.create({})
+    const info = await sm.create({ model: 'claude-opus-4-8' })
     const updated = await sm.setEffortLevel(info.id, 'max')
     expect(mockHandles[0].applyFlagSettings).toHaveBeenLastCalledWith({ effortLevel: 'max' })
     expect(updated.effortLevel).toBe('max')
   })
 
   it('setEffortLevel() persists the level so it survives resume', async () => {
-    const info = await sm.create({})
+    const info = await sm.create({ model: 'claude-opus-4-8' })
     await sm.setEffortLevel(info.id, 'xhigh')
     await store.flush()
     expect(store.get(info.id)?.effortLevel).toBe('xhigh')
+  })
+
+  it('setEffortLevel() refuses a level the model does not offer and null clears the choice', async () => {
+    const info = await sm.create({ model: 'anthropic/claude-sonnet-4-20250514' })
+    await expect(sm.setEffortLevel(info.id, 'xhigh')).rejects.toThrow(/does not offer reasoning level xhigh/)
+    const set = await sm.setEffortLevel(info.id, 'high')
+    expect(set.effortLevel).toBe('high')
+    const cleared = await sm.setEffortLevel(info.id, null)
+    expect(mockHandles[0].applyFlagSettings).toHaveBeenLastCalledWith({ effortLevel: null })
+    expect(cleared.effortLevel).toBeUndefined()
+  })
+
+  it('create() refuses an effort the model does not offer', async () => {
+    await expect(sm.create({ model: 'anthropic/claude-sonnet-4-20250514', effort: 'xhigh' }))
+      .rejects.toThrow(/does not offer reasoning level xhigh/)
+  })
+
+  it('setEffortLevel accepts an opaque model-declared id and projects its metadata', async () => {
+    const before = {
+      profiles: defaultConfig.profiles,
+      activeProfileId: defaultConfig.activeProfileId,
+    }
+    try {
+      __setConfigForTest({
+        profiles: [{
+          id: 'A', name: 'A', authToken: 'sk-A', baseUrl: 'https://gw-A',
+          modelList: ['gw/model-x'],
+          modelCapabilities: {
+            'gw/model-x': {
+              reasoningEfforts: { off: null, minimal: 'minimal', max: 'ultra' },
+              defaultEffort: 'minimal',
+            },
+          },
+          recapModel: '',
+        }],
+        activeProfileId: 'A',
+      })
+      const info = await sm.create({ model: 'gw/model-x' })
+      expect(sm.get(info.id).effortOptions).toEqual([
+        { id: 'off', name: 'Off' },
+        { id: 'minimal', name: 'Minimal' },
+        { id: 'max', name: 'Max' },
+      ])
+      expect(sm.get(info.id).effortDefault).toBe('minimal')
+      const set = await sm.setEffortLevel(info.id, 'minimal')
+      expect(mockHandles[0].applyFlagSettings).toHaveBeenLastCalledWith({ effortLevel: 'minimal' })
+      expect(set.effortLevel).toBe('minimal')
+      await expect(sm.setEffortLevel(info.id, 'high')).rejects.toThrow(/does not offer reasoning level high/)
+    } finally {
+      __setConfigForTest({ ...before })
+    }
+  })
+
+  it('clears a stored explicit effort when a model switch no longer offers it', async () => {
+    const info = await sm.create({ model: 'claude-opus-4-8' })
+    await sm.setEffortLevel(info.id, 'xhigh')
+    const switched = await sm.setModel(info.id, 'anthropic/claude-sonnet-4-20250514')
+    expect(switched.effortLevel).toBeUndefined()
+    expect(sm.get(info.id).effortOptions?.map(option => option.id)).toEqual(['low', 'medium', 'high', 'max'])
   })
 
   // --- authoritative auto-compact facts (the CLI's own threshold) ---------
@@ -7773,34 +7832,41 @@ describe('SessionManager', () => {
   // fail-soft default. Nothing is classified from the model id any more, so a
   // gateway-prefixed Claude id is a route nobody declared and stays fail-soft.
 
-  it('effortLevels is the 5-level ladder for a catalog opus route', async () => {
+  it('effortOptions carries names and the model default for a catalog opus route', async () => {
     const info = await sm.create({ model: 'm-a' })
     await sm.setModel(info.id, 'claude-opus-4-8')
-    expect(sm.get(info.id).effortLevels).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(sm.get(info.id).effortOptions).toEqual([
+      { id: 'low', name: 'Low' },
+      { id: 'medium', name: 'Medium' },
+      { id: 'high', name: 'High' },
+      { id: 'xhigh', name: 'XHigh' },
+      { id: 'max', name: 'Max' },
+    ])
+    expect(sm.get(info.id).effortDefault).toBe('high')
   })
 
   it('effortLevels omits xhigh for a catalog sonnet route', async () => {
     const info = await sm.create({ model: 'm-a' })
     await sm.setModel(info.id, 'anthropic/claude-sonnet-4-20250514')
-    expect(sm.get(info.id).effortLevels).toEqual(['low', 'medium', 'high', 'max'])
+    expect(sm.get(info.id).effortOptions?.map(option => option.id)).toEqual(['low', 'medium', 'high', 'max'])
   })
 
   it('effortLevels is [] for a catalog haiku route (no effort support → chip hidden)', async () => {
     const info = await sm.create({ model: 'm-a' })
     await sm.setModel(info.id, 'claude-haiku-3-5-20241022')
-    expect(sm.get(info.id).effortLevels).toEqual([])
+    expect(sm.get(info.id).effortOptions?.map(option => option.id)).toEqual([])
   })
 
   it('effortLevels is [] for an undeclared route (fail-soft, chip hidden)', async () => {
     const info = await sm.create({ model: 'm-a' })
     await sm.setModel(info.id, 'xiaomi/mimo-v2.5-pro')
-    expect(sm.get(info.id).effortLevels).toEqual([])
+    expect(sm.get(info.id).effortOptions?.map(option => option.id)).toEqual([])
   })
 
   it('a prefixed id is a different route — only an exact-id declaration reaches it', async () => {
     const info = await sm.create({ model: 'm-a' })
     await sm.setModel(info.id, 'ppio/pa/claude-opus-4-8')
-    expect(sm.get(info.id).effortLevels).toEqual([])
+    expect(sm.get(info.id).effortOptions?.map(option => option.id)).toEqual([])
     expect(sm.get(info.id).thinkingSupported).toBe(false)
   })
 
@@ -7820,13 +7886,13 @@ describe('SessionManager', () => {
         activeProfileId: 'A',
       })
       const info = await sm.create({ model: 'xiaomi/mimo-v2.5-pro' })
-      expect(sm.get(info.id).effortLevels).toEqual(['low', 'medium', 'high'])
+      expect(sm.get(info.id).effortOptions?.map(option => option.id)).toEqual(['low', 'medium', 'high'])
       expect(sm.get(info.id).thinkingSupported).toBe(true)
       expect(sm.get(info.id).fastModeSupported).toBe(false)
       // The declaration is per route: switching to the catalog opus route
       // re-projects from the catalog, not from the previous model's levels.
       await sm.setModel(info.id, 'claude-opus-4-8')
-      expect(sm.get(info.id).effortLevels).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+      expect(sm.get(info.id).effortOptions?.map(option => option.id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
       expect(sm.get(info.id).fastModeSupported).toBe(true)
     } finally {
       __setConfigForTest({ ...before })
@@ -7866,7 +7932,7 @@ describe('SessionManager', () => {
       // resolves the spawn profile object, exactly like the wire gate, so a
       // re-projection here would advertise levels the request will not send.
       const changedA = { ...profileA, modelCapabilities: { 'vendor/a': { thinking: false, effort: ['max'] as const } } }
-      expect(sm.get(onA.id).effortLevels).toEqual(['low', 'medium', 'high'])
+      expect(sm.get(onA.id).effortOptions?.map(option => option.id)).toEqual(['low', 'medium', 'high'])
       expect(sm.get(onA.id).thinkingSupported).toBe(true)
       // ...but it IS behind, which is the only thing the card reports.
       expect(sm.pendingSessionsOnProfile('A', changedA as never)).toEqual([onA.id])
@@ -8475,11 +8541,11 @@ describe('SessionManager', () => {
   })
 
   it('materializes Auto for a native session with no explicit permission intent and keeps it across base controls', async () => {
-    const info = await sm.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })
+    const info = await sm.create({ provider: 'native', cwd: TEST_CWD, model: 'claude-opus-4-8' })
 
     expect(info.permissionMode).toBe('auto')
     expect(store.get(info.id)?.permissionMode).toBe('auto')
-    expect((await sm.setModel(info.id, 'next-model')).permissionMode).toBe('auto')
+    expect((await sm.setModel(info.id, 'claude-opus-5')).permissionMode).toBe('auto')
     expect((await sm.setEffortLevel(info.id, 'high')).permissionMode).toBe('auto')
     expect(store.get(info.id)?.permissionMode).toBe('auto')
   })
@@ -8489,7 +8555,7 @@ describe('SessionManager', () => {
       name: 'reviewer',
       description: 'Reviews code',
       prompt: 'REVIEW-PROMPT',
-      model: 'persona-model',
+      model: 'claude-opus-5',
       permissionMode: 'bypassPermissions',
       effort: 'xhigh',
       enabled: true,
@@ -8503,20 +8569,20 @@ describe('SessionManager', () => {
     const info = await sm.create({
       provider: 'native',
       cwd: TEST_CWD,
-      model: 'base-model',
+      model: 'claude-opus-4-8',
       agent: 'reviewer',
       permissionMode: 'default',
       effort: 'low',
     })
 
     expect(info).toMatchObject({
-      model: 'persona-model',
+      model: 'claude-opus-5',
       permissionMode: 'bypassPermissions',
       effortLevel: 'xhigh',
       agent: 'reviewer',
     })
     expect(store.get(info.id)).toMatchObject({
-      model: 'persona-model',
+      model: 'claude-opus-5',
       permissionMode: 'bypassPermissions',
       effortLevel: 'xhigh',
       agent: 'reviewer',
@@ -8542,7 +8608,7 @@ describe('SessionManager', () => {
       name: 'reviewer',
       description: 'Reviews code',
       prompt: 'REVIEW-PROMPT',
-      model: 'persona-model',
+      model: 'claude-opus-5',
       permissionMode: 'bypassPermissions',
       effort: 'xhigh',
       enabled: true,
@@ -8556,17 +8622,17 @@ describe('SessionManager', () => {
     const created = await sm.create({
       provider: 'native',
       cwd: TEST_CWD,
-      model: 'base-model',
+      model: 'claude-opus-4-8',
       agent: 'reviewer',
       permissionMode: 'default',
       effort: 'low',
     })
 
-    expect((await sm.setModel(created.id, 'base-next')).model).toBe('persona-model')
+    expect((await sm.setModel(created.id, 'claude-opus-4-8')).model).toBe('claude-opus-5')
     expect((await sm.setPermissionMode(created.id, 'acceptEdits')).permissionMode).toBe('bypassPermissions')
     expect((await sm.setEffortLevel(created.id, 'medium')).effortLevel).toBe('xhigh')
     expect(store.get(created.id)).toMatchObject({
-      model: 'persona-model',
+      model: 'claude-opus-5',
       permissionMode: 'bypassPermissions',
       effortLevel: 'xhigh',
       agent: 'reviewer',
@@ -8587,13 +8653,13 @@ describe('SessionManager', () => {
 
     const cleared = await sm.setAgent(created.id, null)
     expect(cleared).toMatchObject({
-      model: 'base-next',
+      model: 'claude-opus-4-8',
       permissionMode: 'acceptEdits',
       effortLevel: 'medium',
     })
     expect(cleared.agent).toBeUndefined()
     expect(store.get(created.id)).toMatchObject({
-      model: 'base-next',
+      model: 'claude-opus-4-8',
       permissionMode: 'acceptEdits',
       effortLevel: 'medium',
     })
@@ -15704,13 +15770,13 @@ describe('setMcpServers (dynamic, on a live session)', () => {
           expect(deferred.profileId).toBe('B')
           expect(deferred.model).toBe('vendor/model-B')
           expect(deferred.thinkingSupported).toBe(false)
-          expect(deferred.effortLevels).toEqual([])
+          expect(deferred.effortOptions?.map(option => option.id)).toEqual([])
 
           // The respawn re-stamps the spawn profile, so chip and wire converge
           // on B together — never one before the other.
           const restarted = await sm.restart(id)
           expect(restarted.thinkingSupported).toBe(true)
-          expect(restarted.effortLevels).toEqual(['low', 'high'])
+          expect(restarted.effortOptions?.map(option => option.id)).toEqual(['low', 'high'])
         } finally {
           __setConfigForTest({ ...before })
         }
