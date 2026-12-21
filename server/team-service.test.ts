@@ -907,6 +907,25 @@ describe('TeamService', () => {
       })
     })
 
+    it('is a no-op for onSessionIdle while the session is still busy', async () => {
+      await service.sendMessage(WORKER, { to: 'lead', text: 'report' })
+      host.sessions.get(WORKER)!.turnInFlight = true
+      await service.sendMessage(LEAD, { to: 'worker', text: 'queued' })
+      expect(host.deliveries).toHaveLength(1) // only the report to the lead
+
+      await service.onSessionIdle(WORKER)
+      expect(host.deliveries).toHaveLength(1)
+      host.sessions.get(WORKER)!.turnInFlight = false
+      host.sessions.get(WORKER)!.lastTurnSummary = 'Finished'
+      await service.onTurnSettled(WORKER)
+      // The report flag survived the busy idle hook, so the notice stays
+      // suppressed; the queued lead→worker message still flushes.
+      expect(host.deliveries.find((d) => d.text.startsWith('Team notice:'))).toBeUndefined()
+      expect(host.deliveries.some(
+        (d) => d.sessionId === WORKER && d.text === formatTeamMessageText('lead', 'queued'),
+      )).toBe(true)
+    })
+
     it('uses the settle-time summary passed by the host', async () => {
       host.sessions.get(WORKER)!.lastTurnSummary = 'stale summary'
       await service.onTurnSettled(WORKER, { summary: 'captured at settle' })
@@ -1113,6 +1132,30 @@ describe('TeamService', () => {
       host.sessions.get(WORKER)!.turnInFlight = false
       await service.onSessionIdle(WORKER)
       expect(host.deliveries).toHaveLength(0)
+    })
+
+    it('does not resurrect a buffered delivery appended during dispose', async () => {
+      host.sessions.get(WORKER)!.turnInFlight = true
+      let disposed = false
+      const originalMutate = store.mutate.bind(store)
+      vi.spyOn(store, 'mutate').mockImplementation(async (rootId, mutator) => {
+        if (!disposed) {
+          disposed = true
+          service.dispose()
+        }
+        return originalMutate(rootId, mutator)
+      })
+      await expectCode(service.sendMessage(LEAD, { to: 'worker', text: 'queued' }), 'TEAM_TARGET_UNAVAILABLE', 409)
+      host.sessions.get(WORKER)!.turnInFlight = false
+      await service.onSessionIdle(WORKER)
+      expect(host.deliveries).toHaveLength(0)
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.messages.at(-1)).toMatchObject({
+        text: 'queued',
+        delivered: false,
+        error: 'target session is unavailable',
+      })
+      vi.restoreAllMocks()
     })
   })
 

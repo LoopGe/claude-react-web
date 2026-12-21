@@ -33,6 +33,7 @@ import { McpConfigStore } from './mcp-config.js'
 import { buildSessionRouter } from './routes/sessions.js'
 import { createErrorHandler } from './errors.js'
 import { TeamError } from './team-service.js'
+import { parseTeamDeliveryBatch } from '../shared/team.js'
 
 function routerApp(manager: SessionManager) {
   const app = buildSessionRouter(manager)
@@ -52,6 +53,29 @@ const waitFor = async (cond: () => boolean | Promise<boolean>, timeoutMs = 2_000
 
 function historyText(sm: SessionManager, id: string): string {
   return (sm.getHistory(id) ?? []).map((m) => JSON.stringify(m)).join('\n')
+}
+
+interface TeamHistoryFrame {
+  content: string
+  origin: { kind?: string; from?: string }
+}
+
+function teamFrames(sm: SessionManager, id: string): TeamHistoryFrame[] {
+  const out: TeamHistoryFrame[] = []
+  for (const m of sm.getHistory(id) ?? []) {
+    const frame = m as {
+      type?: string
+      message?: { content?: unknown }
+      origin?: { kind?: string; from?: string }
+    }
+    if (frame.type !== 'user' || !frame.origin) continue
+    const content = frame.message?.content
+    out.push({
+      content: typeof content === 'string' ? content : JSON.stringify(content ?? ''),
+      origin: frame.origin,
+    })
+  }
+  return out
 }
 
 const GIT_ENV = {
@@ -244,7 +268,7 @@ describe('SessionManager Agent Team lifecycle', () => {
     expect(sm.get(sessionId).team?.enabled).toBe(true)
   })
 
-  it('delivers member messages to the lead and injects a completion notice after a settled member turn', async () => {
+  it('delivers member messages to the lead and suppresses the duplicate completion notice', async () => {
     const lead = await sm.create({ cwd: dir, model: 'test-model' })
     await sm.setTeamMode(lead.id, true)
     const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker', prompt: 'Start' })
@@ -255,7 +279,26 @@ describe('SessionManager Agent Team lifecycle', () => {
       (m) => (m as { origin?: { kind?: string } }).origin?.kind === 'team-message',
     )).toMatchObject({ origin: { kind: 'team-message', from: 'worker' } })
 
-    // Settle the member's turn with a successful, non-empty result.
+    // Settle the member's turn: it already reported to the lead this turn, so
+    // no duplicate completion notice is injected.
+    mockHandles[1].emit({
+      type: 'result', subtype: 'success', uuid: 'res-member', session_id: memberId,
+      num_turns: 1, result: 'member finished task', is_error: false,
+      usage: { input_tokens: 1, iterations: [] }, modelUsage: {},
+    })
+    expect(await waitFor(() => sm.get(memberId).phase === 'idle')).toBe(true)
+    await new Promise((r) => setTimeout(r, 120))
+    const snapshot = await sm.getTeamSnapshot(lead.id)
+    // Initial task + progress report, no completion notice.
+    expect(snapshot.messages.map((m) => m.kind)).toEqual(['message', 'message'])
+    expect(historyText(sm, lead.id)).not.toContain('Team notice:')
+  })
+
+  it('injects a completion notice after a settled member turn without a report', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker', prompt: 'Start' })
+
     mockHandles[1].emit({
       type: 'result', subtype: 'success', uuid: 'res-member', session_id: memberId,
       num_turns: 1, result: 'member finished task', is_error: false,
@@ -265,17 +308,131 @@ describe('SessionManager Agent Team lifecycle', () => {
       const snap = await sm.getTeamSnapshot(lead.id)
       return snap.messages.some((m) => m.kind === 'notice' && m.from === 'worker' && m.delivered === true)
     })).toBe(true)
-    // The lead was busy with the member's message, so the notice queued. Its
-    // turn settling materializes the queued prompt into the lead transcript.
+    expect(historyText(sm, lead.id)).toContain('member finished task')
+    expect((sm.getHistory(lead.id) ?? []).find(
+      (m) => (m as { origin?: { kind?: string } }).origin?.kind === 'team-notice',
+    )).toMatchObject({ origin: { kind: 'team-notice', from: 'worker' } })
+  })
+
+  it('buffers team messages for a busy teammate and delivers one coalesced batch on settle', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker', prompt: 'Start' })
+
+    await sm.teamSendMessage(lead.id, { to: 'worker', text: 'first follow-up' })
+    await sm.teamSendMessage(lead.id, { to: 'worker', text: 'second follow-up' })
+    // The worker is still running its initial turn: both messages are held.
+    expect(historyText(sm, memberId)).not.toContain('first follow-up')
+    expect(historyText(sm, memberId)).not.toContain('second follow-up')
+    const queued = await sm.getTeamSnapshot(lead.id)
+    expect(queued.messages.slice(-2).map((m) => [m.text, m.delivered])).toEqual([
+      ['first follow-up', true],
+      ['second follow-up', true],
+    ])
+
+    mockHandles[1].emit({
+      type: 'result', subtype: 'success', uuid: 'res-member', session_id: memberId,
+      num_turns: 1, result: 'done', is_error: false,
+      usage: { input_tokens: 1, iterations: [] }, modelUsage: {},
+    })
+    expect(await waitFor(() => teamFrames(sm, memberId).some(
+      (f) => f.content.startsWith('Team batch (2 queued messages)'),
+    ))).toBe(true)
+    const batch = teamFrames(sm, memberId).find(
+      (f) => f.content.startsWith('Team batch (2 queued messages)'),
+    )!
+    expect(batch.origin).toEqual({ kind: 'team-message', from: 'lead' })
+    expect(parseTeamDeliveryBatch(batch.content)).toEqual([
+      { kind: 'message', from: 'lead', body: 'first follow-up' },
+      { kind: 'message', from: 'lead', body: 'second follow-up' },
+    ])
+  })
+
+  it('batches completion notices to a busy lead and flushes them on lead settle', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    await sm.send(lead.id, 'lead request')
+    await sm.spawnTeamMember(lead.id, { name: 'worker-a', prompt: 'Start A' })
+    await sm.spawnTeamMember(lead.id, { name: 'worker-b', prompt: 'Start B' })
+    expect(mockHandles).toHaveLength(3)
+
+    mockHandles[1].emit({
+      type: 'result', subtype: 'success', uuid: 'res-a', session_id: mockHandles[1].options.sessionId as string,
+      num_turns: 1, result: 'A done', is_error: false,
+      usage: { input_tokens: 1, iterations: [] }, modelUsage: {},
+    })
+    mockHandles[2].emit({
+      type: 'result', subtype: 'success', uuid: 'res-b', session_id: mockHandles[2].options.sessionId as string,
+      num_turns: 1, result: 'B done', is_error: false,
+      usage: { input_tokens: 1, iterations: [] }, modelUsage: {},
+    })
+    // Lead is mid-turn, so both notices queue instead of starting new turns.
+    expect(await waitFor(async () => {
+      const snap = await sm.getTeamSnapshot(lead.id)
+      return snap.messages.filter((m) => m.kind === 'notice').length === 2
+    })).toBe(true)
+    expect(teamFrames(sm, lead.id).some((f) => f.content.includes('Team notice:'))).toBe(false)
+
     mockHandles[0].emit({
       type: 'result', subtype: 'success', uuid: 'res-lead', session_id: lead.id,
       num_turns: 1, result: 'lead reply', is_error: false,
       usage: { input_tokens: 1, iterations: [] }, modelUsage: {},
     })
-    expect(await waitFor(() => historyText(sm, lead.id).includes('Team notice: teammate \\"worker\\" finished a turn.'))).toBe(true)
-    expect((sm.getHistory(lead.id) ?? []).find(
-      (m) => (m as { origin?: { kind?: string } }).origin?.kind === 'team-notice',
-    )).toMatchObject({ origin: { kind: 'team-notice', from: 'worker' } })
+    expect(await waitFor(() => teamFrames(sm, lead.id).some(
+      (f) => f.content.startsWith('Team batch (2 queued messages)'),
+    ))).toBe(true)
+    const batch = teamFrames(sm, lead.id).find(
+      (f) => f.content.startsWith('Team batch (2 queued messages)'),
+    )!
+    expect(batch.origin).toEqual({ kind: 'team-notice', from: 'worker-a' })
+    expect(parseTeamDeliveryBatch(batch.content)).toEqual([
+      { kind: 'notice', from: 'worker-a', body: 'teammate "worker-a" finished a turn.\nA done' },
+      { kind: 'notice', from: 'worker-b', body: 'teammate "worker-b" finished a turn.\nB done' },
+    ])
+  })
+
+  it('fails queued deliveries when the target session unloads before they flush', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker', prompt: 'Start' })
+
+    await sm.teamSendMessage(lead.id, { to: 'worker', text: 'queued for later' })
+    expect(historyText(sm, memberId)).not.toContain('queued for later')
+    await sm.unload(memberId)
+    expect(await waitFor(async () => {
+      const snap = await sm.getTeamSnapshot(lead.id)
+      const rec = snap.messages.find((m) => m.text === 'queued for later')
+      return rec?.delivered === false && rec.error === 'target session is unavailable'
+    })).toBe(true)
+
+    // A terminated unload reports the terminated reason instead.
+    const { sessionId: secondId } = await sm.spawnTeamMember(lead.id, { name: 'worker-2', prompt: 'Start 2' })
+    await sm.teamSendMessage(lead.id, { to: 'worker-2', text: 'queued for terminated' })
+    await sm.unload(secondId, { terminated: true })
+    expect(await waitFor(async () => {
+      const snap = await sm.getTeamSnapshot(lead.id)
+      const rec = snap.messages.find((m) => m.text === 'queued for terminated')
+      return rec?.delivered === false && rec.error === 'target session is terminated'
+    })).toBe(true)
+  })
+
+  it('flushes queued deliveries after a non-settle result leaves the target idle', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker', prompt: 'Start' })
+
+    await sm.teamSendMessage(lead.id, { to: 'worker', text: 'flush on idle' })
+    expect(historyText(sm, memberId)).not.toContain('flush on idle')
+    // Empty bookend result: not a settled turn (no completion notice), but it
+    // clears pendingTurns and must flush the queued delivery.
+    mockHandles[1].emit({
+      type: 'result', subtype: 'success', uuid: 'res-empty', session_id: memberId,
+      num_turns: 0, result: '', is_error: false,
+      usage: { input_tokens: 0, iterations: [] }, modelUsage: {},
+    })
+    expect(await waitFor(() => historyText(sm, memberId).includes('Team message from lead:\\nflush on idle'))).toBe(true)
+    const snap = await sm.getTeamSnapshot(lead.id)
+    expect(snap.messages.some((m) => m.kind === 'notice')).toBe(false)
   })
 
   it('notifies the lead once when a teammate waits for approval and stays quiet for a second request', async () => {

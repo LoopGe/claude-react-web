@@ -4747,8 +4747,13 @@ export class SessionManager {
    *  The union is removed from the replay ring and broadcast as
    *  `messages-withdrawn` so live tabs evict the bubbles they already
    *  painted. Returns the number of user-visible messages withdrawn (0 for a
-   *  plain interrupt). */
-  async interrupt(id: string, opts?: { cancelQueued?: boolean }): Promise<number> {
+   *  plain interrupt).
+   *
+   *  `opts.skipTeamIdleFlush` (internal) suppresses the TeamService idle hook
+   *  when the caller is about to unload the session (rebuild quiesce): the
+   *  flush would start a queued team delivery into a handle about to be
+   *  destroyed. */
+  async interrupt(id: string, opts?: { cancelQueued?: boolean; skipTeamIdleFlush?: boolean }): Promise<number> {
     const s = this.requireLive(id)
     this.cancelPendingSend(id, 'interrupt')
     // A pending manual /compact request is user intent the Stop cancels: drop
@@ -4956,6 +4961,10 @@ export class SessionManager {
         )
         s.runtime.turn.pendingTurns = 0
         s.runtime.turn.workingSince = undefined
+        // The interrupt ended a dead working state without a settled turn;
+        // let TeamService flush anything queued for this now-idle session,
+        // unless the caller is quiescing for a rebuild (about to unload).
+        if (opts?.skipTeamIdleFlush !== true) this.notifyTeamSessionIdle(id)
         // No explicit broadcastGlobal here: the persist(s) on the success
         // path below emits the session-update with this fresh idle state —
         // broadcasting here too would send every global subscriber two
@@ -9057,6 +9066,13 @@ export class SessionManager {
         slept: live.meta.slept,
         terminated: live.meta.terminated,
         phase: this.phaseOf(live),
+        // Narrow busy signal for team-delivery buffering: an assistant turn
+        // or queued user input occupies the session. Unlike `phase`, pending
+        // permissions, background subagents and terminals do not count.
+        turnInFlight:
+          live.runtime.turn.pendingTurns > 0 ||
+          live.runtime.turn.turnActive === true ||
+          live.services.handle.queueDepth > 0,
         pendingPermissionCount: this.permBroker.pendingCount(live),
         lastTurnSummary: live.runtime.turn.lastTurnSummary,
         ...(live.meta.cwd !== undefined ? { baseCwd: live.meta.cwd } : {}),
@@ -9086,6 +9102,15 @@ export class SessionManager {
       ...(worktreeBranch !== undefined ? { worktreeBranch } : {}),
       ...(worktreePath !== undefined ? { worktreePath } : {}),
     }
+  }
+
+  /** Fire-and-forget TeamService idle-boundary hook: flushes queued team
+   *  deliveries for a session that became idle without a settled turn (e.g.
+   *  interrupt cleanup or an empty background bookend). */
+  private notifyTeamSessionIdle(id: string): void {
+    void this.teamService.onSessionIdle(id).catch((err) => {
+      log.warn(`[session ${id}] team idle delivery flush failed: ${(err as Error).message ?? err}`)
+    })
   }
 
   /** Read-only cross-host ownership probe via the provider's session writer
@@ -10729,13 +10754,13 @@ export class SessionManager {
         // step 2). A failed interrupt control op must not strand the rebuild —
         // the destroy below quiesces regardless.
         try {
-          await this.interrupt(id)
+          await this.interrupt(id, { skipTeamIdleFlush: true })
         } catch (err) {
           log.warn(`[session ${id}] rebuild quiesce interrupt failed: ${(err as Error).message ?? err}`)
         }
       } else {
         try {
-          await this.interrupt(id, { cancelQueued: true })
+          await this.interrupt(id, { cancelQueued: true, skipTeamIdleFlush: true })
         } catch (err) {
           log.warn(`[session ${id}] retry quiesce interrupt failed: ${(err as Error).message ?? err}`)
         }
@@ -12226,6 +12251,22 @@ export class SessionManager {
       })
     }
     s.runtime.turn.running = false
+    // Queued team deliveries for this session cannot survive the teardown:
+    // fail them now (the inbox mutation is synchronous) so they don't linger
+    // in the Team log as delivered. Pick the most specific reason the caller
+    // stamped before unloading (sleep sets slept, delete sets terminated). A
+    // transient termination (transcript rebuild) is reported as unavailable —
+    // the session is coming back, not permanently gone.
+    const teamDiscardReason = opts.terminated
+      ? isTransientTerminatedReason(s.meta.terminatedReason)
+        ? 'target session is unavailable'
+        : 'target session is terminated'
+      : s.meta.slept
+        ? 'target session is asleep'
+        : 'target session is unavailable'
+    void this.teamService.discardPendingForSession(id, teamDiscardReason).catch((err) => {
+      log.warn(`[session ${id}] discarding queued team deliveries failed: ${(err as Error).message ?? err}`)
+    })
     // Abort any in-flight `!`/`!!` exec so its child process doesn't outlive
     // the session. execInSession's finally still clears execAbort, but this
     // fires the SIGKILL promptly rather than letting the orphan run to its
@@ -13242,16 +13283,25 @@ export class SessionManager {
           // dep returns, so quiesceEligible must read the settled state. A
           // background bookend (settlesTurn=false) is not a turn end.
           if (settlesTurn) {
+            // Capture the summary now: a queued next turn can overwrite the
+            // session's lastTurnSummary before this macrotask runs.
+            const settledSummary = s.runtime.turn.lastTurnSummary
             setImmediate(() => this.schedulePendingRebuilds(s.meta.id))
             // Teammate turn settled: TeamService injects a completion notice
             // into the lead (no-op for leads / non-team sessions). Deferred so
             // phaseOf sees the pump's post-result idle state (and a member
-            // with more queued turns stays 'working' and reports later).
+            // with more queued turns stays 'working' and reports later). The
+            // idle boundary also flushes queued team deliveries as one batch.
             setImmediate(() => {
-              void this.teamService.onTurnSettled(s.meta.id).catch((err) => {
+              void this.teamService.onTurnSettled(s.meta.id, { summary: settledSummary }).catch((err) => {
                 log.warn(`[session ${s.meta.id}] team turn-settled notice failed: ${(err as Error).message ?? err}`)
               })
             })
+          } else {
+            // A non-settle result (e.g. an empty background bookend) can
+            // still leave the session idle with no settled turn; let
+            // TeamService flush anything queued for it.
+            setImmediate(() => this.notifyTeamSessionIdle(s.meta.id))
           }
           return materialized
         },
@@ -13664,6 +13714,11 @@ export class SessionManager {
     session.runtime.turn.pendingTurns = 0
     session.runtime.turn.workingSince = undefined
     session.runtime.turn.turnActive = false
+    // The provider is gone; queued team deliveries for this session can no
+    // longer be flushed on an idle boundary.
+    void this.teamService.discardPendingForSession(session.meta.id, 'target session is terminated').catch((err) => {
+      log.warn(`[session ${session.meta.id}] discarding queued team deliveries failed: ${(err as Error).message ?? err}`)
+    })
     this.abandonPumpExit(session, true)
   }
 

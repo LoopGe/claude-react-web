@@ -226,6 +226,9 @@ export class TeamService {
   private readonly writeScopesModes = new Map<string, TeamWriteScopesMode>()
   private pollTimer: ReturnType<typeof setInterval> | null = null
   private pollRunning = false
+  /** Set by dispose(); an in-flight buffered append checks it so it cannot
+   *  resurrect an inbox after the service was torn down. */
+  private disposed = false
 
   constructor(opts: TeamServiceOptions) {
     this.store = opts.store
@@ -435,8 +438,10 @@ export class TeamService {
       log.warn(`[team] dispose dropped ${count} queued delivery item(s) from ${this.pendingDeliveries.size} inbox(es)`)
     }
     this.pendingDeliveries.clear()
-    // Keep deliveryEpochs/rootEpochs monotonic: an in-flight buffered append
-    // must still fail its epoch check after dispose rather than resurrecting.
+    // Keep the epochs monotonic and mark the service disposed: an in-flight
+    // buffered append must still fail its epoch/disposed check after dispose
+    // rather than resurrecting an inbox.
+    this.disposed = true
     this.memberReportedToLead.clear()
   }
 
@@ -1039,9 +1044,10 @@ export class TeamService {
         await this.markPendingFailed([item], error)
         return { record: { ...record, delivered: false, error }, ok: false, error }
       }
-      // A discard() / removeTeam() may have run while the record was being
-      // appended.
-      if ((this.deliveryEpochs.get(input.targetId) ?? 0) !== epoch
+      // A discard() / removeTeam() / dispose() may have run while the record
+      // was being appended.
+      if (this.disposed
+        || (this.deliveryEpochs.get(input.targetId) ?? 0) !== epoch
         || (this.rootEpochs.get(rootId) ?? 0) !== rootEpoch) {
         return failBuffered('target session is unavailable')
       }
@@ -1149,24 +1155,28 @@ export class TeamService {
     } catch (err) {
       log.warn(`[team] completion notice for ${sessionId} failed: ${errorMessage(err)}`)
     } finally {
-      if (state.turnInFlight !== true) {
-        try {
-          await this.flushPendingDeliveries(sessionId)
-        } catch (err) {
-          log.warn(`[team] flushing queued deliveries for ${sessionId} failed: ${errorMessage(err)}`)
-        }
-      }
+      // flushPendingLocked re-reads the host state and returns 'busy' when
+      // another turn took the session, so no stale entry-state guard is needed.
+      await this.flushPendingQuietly(sessionId)
     }
   }
 
   /** Called by the host when a session becomes idle without a settled turn
-   *  (e.g. interrupt cleanup). Clears any per-turn report flag and flushes
-   *  queued team deliveries for the session; never sends a completion notice. */
+   *  (e.g. interrupt cleanup). Flushes queued team deliveries for the idle
+   *  session and clears any per-turn report flag; never sends a completion
+   *  notice. A call while the session is still busy is a no-op so the flag
+   *  survives for the turn that is actually settled. */
   async onSessionIdle(sessionId: string): Promise<void> {
     const state = this.host.sessionState(sessionId)
     if (!state) return
-    this.memberReportedToLead.delete(sessionId)
     if (state.terminated || state.slept || state.turnInFlight === true) return
+    this.memberReportedToLead.delete(sessionId)
+    await this.flushPendingQuietly(sessionId)
+  }
+
+  /** Flush one target's queued deliveries, logging failures instead of
+   *  throwing (settle and idle hooks are fire-and-forget). */
+  private async flushPendingQuietly(sessionId: string): Promise<void> {
     try {
       await this.flushPendingDeliveries(sessionId)
     } catch (err) {
