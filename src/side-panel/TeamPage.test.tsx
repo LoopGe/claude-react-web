@@ -397,6 +397,71 @@ describe('TeamPage', () => {
     expect(await screen.findByText('Please start')).toBeTruthy()
   })
 
+  it('sends steer:true when the steer toggle is checked and resets it after success', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1 }
+    const msg = {
+      seq: 1, kind: 'message' as const, from: 'lead', to: 'worker', text: 'Please start', createdAt: 1, delivered: true,
+    }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.post.mockResolvedValue({ message: msg, team: { ...initial, rev: 2, messages: [msg] } })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    const steerToggle = await screen.findByRole('checkbox', { name: 'Steer into current turn' }) as HTMLInputElement
+    expect(steerToggle.checked).toBe(false)
+    expect(screen.getByText('Inject into a busy teammate’s current turn; normal send queues until the teammate is idle.')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Send to'), { target: { value: 'worker' } })
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Please start' } })
+    fireEvent.click(steerToggle)
+    expect(steerToggle.checked).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/messages',
+      { to: 'worker', text: 'Please start', steer: true },
+    ))
+    await waitFor(() => expect(steerToggle.checked).toBe(false))
+    expect(await screen.findByText('Please start')).toBeTruthy()
+  })
+
+  it('keeps the steer toggle checked when the send fails so a retry keeps steering', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1 }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.post.mockRejectedValue(new Error('network down'))
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    const steerToggle = await screen.findByRole('checkbox', { name: 'Steer into current turn' }) as HTMLInputElement
+    fireEvent.change(screen.getByLabelText('Send to'), { target: { value: 'worker' } })
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Please steer' } })
+    fireEvent.click(steerToggle)
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/messages',
+      { to: 'worker', text: 'Please steer', steer: true },
+    ))
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy())
+    expect(steerToggle.checked).toBe(true)
+    expect((screen.getByLabelText('Message') as HTMLInputElement).value).toBe('Please steer')
+  })
+
   it('shows a localized stale-revision error and refreshes the snapshot', async () => {
     const lead = session({
       id: 'lead-1',

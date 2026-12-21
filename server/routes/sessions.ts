@@ -1652,7 +1652,14 @@ export function buildSessionRouter(
     if (typeof body.text !== 'string') {
       return c.json({ error: 'text must be a string', code: 'TEAM_MESSAGE_INVALID' }, 400)
     }
-    const message = await sm.sendTeamMessageAsUser(id, { to: body.to, text: body.text })
+    if (body.steer !== undefined && typeof body.steer !== 'boolean') {
+      return c.json({ error: 'steer must be a boolean', code: 'TEAM_MESSAGE_INVALID' }, 400)
+    }
+    const message = await sm.sendTeamMessageAsUser(id, {
+      to: body.to,
+      text: body.text,
+      ...(body.steer === true ? { steer: true } : {}),
+    })
     return c.json({ message, team: await sm.getTeamSnapshot(id) })
   })
 

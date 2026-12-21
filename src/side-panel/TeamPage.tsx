@@ -367,6 +367,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   const [messageBusy, setMessageBusy] = useState(false)
   const [messageTarget, setMessageTarget] = useState('')
   const [messageText, setMessageText] = useState('')
+  const [messageSteer, setMessageSteer] = useState(false)
   const [memberMenu, setMemberMenu] = useState<{ sessionId: string; x: number; y: number } | null>(null)
   const [removeConfirmId, setRemoveConfirmId] = useState<string | null>(null)
   const [memberBusyId, setMemberBusyId] = useState<string | null>(null)
@@ -799,10 +800,11 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     try {
       const res = await api.post<{ message: TeamMessage; team: TeamSnapshot }>(
         `/sessions/${encodeURIComponent(session.id)}/team/messages`,
-        { to, text },
+        messageSteer ? { to, text, steer: true } : { to, text },
       )
       mergeTeam(res.team)
       setMessageText('')
+      setMessageSteer(false)
     } catch (err) {
       setMessageError(writeErrorMessage(t, err))
     } finally {
@@ -1712,6 +1714,15 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                 {t('team.sendMessage')}
               </button>
             </div>
+            <label className="team-check-row">
+              <Checkbox
+                checked={messageSteer}
+                disabled={messageBusy}
+                onChange={(e) => setMessageSteer(e.target.checked)}
+              />
+              <span>{t('team.messageSteer')}</span>
+            </label>
+            <p className="side-card-empty">{t('team.messageSteerHint')}</p>
           </div>
         )}
       </SideCard>

@@ -857,6 +857,54 @@ describe('SessionManager Agent Team lifecycle', () => {
     expect(await disabled.json()).toMatchObject({ code: 'TEAM_DISABLED' })
   })
 
+  it('validates and forwards the optional team message steer flag', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker', prompt: 'Start' })
+    const steerSpy = vi.spyOn(sm, 'steerQueuedMessage')
+    const queuedOps = () => (sm as unknown as {
+      writerFor(id: string): { queuedOps: ReadonlyArray<{ operationId: string }> }
+    }).writerFor(memberId).queuedOps.length
+    const before = queuedOps()
+
+    const invalid = await app.request(`/sessions/${lead.id}/team/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ to: 'worker', text: 'bad flag', steer: 'yes' }),
+    })
+    expect(invalid.status).toBe(400)
+    expect(await invalid.json()).toMatchObject({ code: 'TEAM_MESSAGE_INVALID' })
+    expect(queuedOps()).toBe(before)
+
+    // The worker is mid-turn: a plain send (or explicit steer:false) stays in
+    // the team inbox and never reaches the member's prompt queue.
+    for (const body of [
+      { to: 'worker', text: 'queued follow-up' },
+      { to: 'worker', text: 'explicit non-steer', steer: false },
+    ]) {
+      const res = await app.request(`/sessions/${lead.id}/team/messages`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      expect(res.status).toBe(200)
+    }
+    expect(steerSpy).not.toHaveBeenCalled()
+    expect(queuedOps()).toBe(before)
+    expect(historyText(sm, memberId)).not.toContain('queued follow-up')
+
+    // steer:true bypasses the inbox and enters the mid-turn steer path.
+    const steered = await app.request(`/sessions/${lead.id}/team/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ to: 'worker', text: 'steer follow-up', steer: true }),
+    })
+    expect(steered.status).toBe(200)
+    expect(steerSpy).toHaveBeenCalledTimes(1)
+    expect(queuedOps()).toBe(before + 1)
+  })
+
   it('renames a teammate through the team member route and migrates task owners', async () => {
     const app = routerApp(sm)
     const lead = await sm.create({ cwd: dir, model: 'test-model' })

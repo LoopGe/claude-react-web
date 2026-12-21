@@ -9579,7 +9579,7 @@ export class SessionManager {
     return this.teamService.updateTask(this.teamRootOfSession(id), input)
   }
 
-  async sendTeamMessageAsUser(id: string, input: { to: string; text: string }): Promise<TeamMessage> {
+  async sendTeamMessageAsUser(id: string, input: { to: string; text: string; steer?: boolean }): Promise<TeamMessage> {
     return this.teamService.sendMessage(this.teamRootOfSession(id), input)
   }
 

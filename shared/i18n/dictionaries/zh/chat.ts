@@ -463,6 +463,8 @@ export const zh = {
   'team.sendMessage': '发送',
   'team.messageTarget': '发送给',
   'team.messageInput': '消息',
+  'team.messageSteer': '插入当前回合',
+  'team.messageSteerHint': '立即插入忙碌队友的当前回合；普通发送会排队，等队友空闲后投递。',
   'team.error.staleRevision': '任务已被其他操作修改，本次修改未生效；任务板已刷新。',
   'team.error.taskBlocked': '该任务被未完成的依赖阻塞。',
   'team.error.taskHasDependents': '仍有其他任务依赖该任务，请先移除依赖。',

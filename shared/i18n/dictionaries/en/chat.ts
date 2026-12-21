@@ -500,6 +500,8 @@ export const en = {
   'team.sendMessage': 'Send',
   'team.messageTarget': 'Send to',
   'team.messageInput': 'Message',
+  'team.messageSteer': 'Steer into current turn',
+  'team.messageSteerHint': 'Inject into a busy teammate’s current turn; normal send queues until the teammate is idle.',
   'team.error.staleRevision': 'This task changed elsewhere. Your change was not applied; the board was refreshed.',
   'team.error.taskBlocked': 'This task is blocked by incomplete dependencies.',
   'team.error.taskHasDependents': 'Other tasks depend on this one; remove those dependencies first.',
