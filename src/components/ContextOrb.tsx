@@ -6,10 +6,12 @@
 // fills, matching the old ContextBar's urgency colours.
 //
 // Hover (with a short dwell so a pass-through toward Send doesn't flash the
-// panel) / click-to-pin / keyboard focus opens a popover that hosts the
-// ContextBar (display-only) plus the composition breakdown. This file is only
-// the trigger + chrome. Level math is shared via contextUsageStats so the ring
-// tint can never drift from the panel.
+// panel) / keyboard focus opens a popover that hosts the ContextBar
+// (display-only) plus the composition breakdown. Clicking the ring opens the
+// side-panel Context tab instead (when a resource-pane host exists; without
+// one it falls back to pinning the popover). This file is only the trigger +
+// chrome. Level math is shared via contextUsageStats so the ring tint can
+// never drift from the panel.
 //
 // The popover portals to <body> with position:fixed, exactly like
 // ModelPicker: AnimatePresence's direct child is a KEYED COMPONENT whose
@@ -28,7 +30,6 @@ import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import type { ContextUsage } from '../types/context-usage'
 import { pageResource } from '../../shared/resource-address'
 import { ResourcePaneContext } from '../resources/context'
-import { SidePanelToggleContext } from '../side-panel/dock-context'
 import { ContextBar } from './ContextBar'
 import { ContextComposition } from './ContextComposition'
 import { useT } from '../i18n/useT'
@@ -91,7 +92,6 @@ function OrbPopover({
 }) {
   const t = useT('chat')
   const pane = useContext(ResourcePaneContext)
-  const sidePanelToggle = useContext(SidePanelToggleContext)
   const { popover: popMotion } = usePopoverMotion()
   // The orb's panel is deliberately BOTTOM/RIGHT anchored (the ::after arrow
   // points down at the orb, and the async breakdown grows upward), so it does
@@ -186,8 +186,7 @@ function OrbPopover({
               className="ctx-orb-pop-link"
               onClick={() => {
                 onClose()
-                if (sidePanelToggle && !sidePanelToggle.open) sidePanelToggle.toggle()
-                pane.store.open(sessionId, pageResource('context'))
+                pane.openResource(sessionId, pageResource('context'))
               }}
             >
               {t('contextOrb.viewUsage')}
@@ -208,6 +207,7 @@ export const ContextOrb = memo(function ContextOrb({
   disabled = false,
 }: Props) {
   const t = useT('chat')
+  const pane = useContext(ResourcePaneContext)
   const wrapRef = useRef<HTMLSpanElement>(null)
   // The portaled panel's ref is OWNED here: the button's blur dismissal must
   // check containment against the panel too (focus can move into it).
@@ -313,10 +313,18 @@ export const ContextOrb = memo(function ContextOrb({
         }
         title={title}
         aria-label={aria}
-        aria-expanded={show}
-        aria-haspopup="dialog"
+        aria-expanded={pane ? undefined : show}
+        aria-haspopup={pane ? undefined : 'dialog'}
         disabled={disabled && !hasData}
         onClick={() => {
+          if (pane) {
+            close()
+            // open() raises the pane store's reveal flag: the dock opens the
+            // side panel and focuses the Context page.
+            pane.openResource(sessionId, pageResource('context'))
+            return
+          }
+          // No resource-pane host (standalone/test): keep the popover toggle.
           cancelOpen()
           const next = !pinned
           setPinned(next)

@@ -4,6 +4,8 @@ import { ContextOrb } from './ContextOrb'
 import { ContextMenu } from './ContextMenu'
 import { __clearDetailedContextUsageCache } from '../hooks/useDetailedContextUsage'
 import type { ContextUsage } from '../types/context-usage'
+import { ResourcePaneContext } from '../resources/context'
+import { pageResource } from '../../shared/resource-address'
 
 vi.mock('../hooks/useApi', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
@@ -53,8 +55,9 @@ const detailedUsage = {
   ],
 }
 
-/** Click the orb to pin the popover open (the deterministic open trigger —
- *  hover has a 160ms dwell timer, click is immediate). */
+/** Click the orb to pin the popover open. In the test tree there is no
+ *  ResourcePaneContext host, so the click falls back to the pin toggle (the
+ *  deterministic open trigger — hover has a 160ms dwell timer). */
 function openPopover(props?: Partial<Parameters<typeof ContextOrb>[0]>) {
   const utils = render(<ContextOrb usage={usage} sessionId="s1" {...props} />)
   const orb = utils.container.querySelector('.ctx-orb')
@@ -264,5 +267,17 @@ describe('ContextOrb', () => {
       vi.useRealTimers()
     }
     await waitFor(() => expect(document.body.querySelector('.ctx-orb-pop')).toBeNull())
+  })
+
+  it('clicking the orb opens the side-panel Context tab', () => {
+    const openResource = vi.fn()
+    const { container } = render(
+      <ResourcePaneContext.Provider value={{ store: {} as never, registry: {} as never, openResource }}>
+        <ContextOrb usage={usage} sessionId="s-nav" />
+      </ResourcePaneContext.Provider>,
+    )
+    fireEvent.click(container.querySelector('.ctx-orb')!)
+    expect(openResource).toHaveBeenCalledWith('s-nav', pageResource('context'))
+    expect(document.body.querySelector('.ctx-orb-pop')).toBeNull()
   })
 })
