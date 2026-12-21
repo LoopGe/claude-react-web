@@ -21,6 +21,7 @@ import {
   formatTeamMessageText,
   formatTeamNoticeText,
   isTeamIsolationMode,
+  isTeamMemberUpdateAction,
   isTeamWriteScopesMode,
   normalizeTeamWriteScopesMode,
   isValidTeamMemberName,
@@ -42,6 +43,8 @@ import {
   type TeamErrorCode,
   type TeamIsolationMode,
   type TeamMemberSpawnInput,
+  type TeamMemberUpdateAction,
+  type TeamMemberUpdateInput,
   type TeamMessage,
   type TeamMessageKind,
   type TeamMessageOrigin,
@@ -124,6 +127,15 @@ export interface TeamHost {
    *  session title while it still equals the old name), broadcasting the
    *  session update. */
   renameMember(input: { sessionId: string; name: string }): Promise<void>
+  /** Lead-initiated stop: abort the member's current turn WITHOUT letting the
+   *  idle-boundary team-delivery flush start a new turn (queued inbox items
+   *  stay pending; no completion notice is sent for the aborted turn). */
+  interruptMember(sessionId: string): Promise<void>
+  /** Lead-initiated sleep: unload an idle live member to dormant. */
+  sleepMember(sessionId: string): Promise<void>
+  /** Lead-initiated wake: resume a dormant/slept member without starting a
+   *  turn. A live member is a host no-op. */
+  resumeMember(sessionId: string): Promise<void>
   deliverMessage(input: TeamDeliveryRequest): Promise<TeamDeliveryResult>
 }
 
@@ -655,40 +667,82 @@ export class TeamService {
     return { name: member.name, sessionId: member.id }
   }
 
+  /** Validate a lifecycle target name: teammates only, never the lead (which
+   *  includes the lead caller itself). */
+  private normalizeMemberTargetName(raw: unknown): string {
+    const name = typeof raw === 'string' ? raw.trim() : ''
+    if (!name) throw new TeamError('TEAM_MEMBER_NOT_FOUND', 'member name is required', 400)
+    if (name === TEAM_LEAD_NAME) {
+      throw new TeamError('TEAM_NAME_INVALID', 'member must name a teammate in this team, not the lead', 400)
+    }
+    return name
+  }
+
+  /** Resolve a teammate binding by name in this root's roster AND verify its
+   *  session state still carries the same binding (never the lead, never a
+   *  session from another team). */
+  private requireTeamMember(rootId: string, name: string): TeamMemberBinding {
+    const member = this.host.listMembers(rootId).find((m) => m.name === name)
+    if (!member) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member "${name}" not found`, 404)
+    const state = this.host.sessionState(member.id)
+    if (!state || state.id === rootId || state.teamRootId !== rootId || state.teamName !== name) {
+      throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member "${name}" not found`, 404)
+    }
+    return member
+  }
+
+  private memberAgent(name: string, sessionId: string, state: TeamHostSessionState, role: TeamRole): TeamAgent {
+    return {
+      name,
+      sessionId,
+      role,
+      phase: state.phase,
+      live: state.running,
+      ...(state.pendingPermissionCount !== undefined ? { pendingPermissionCount: state.pendingPermissionCount } : {}),
+      ...(state.lastTurnSummary !== undefined ? { lastTurnSummary: state.lastTurnSummary } : {}),
+      ...(state.worktreeBranch ? { branch: state.worktreeBranch } : {}),
+      ...(state.worktreePath ? { worktree: state.worktreePath } : {}),
+    }
+  }
+
+  /** Map a host lifecycle error into a model-visible TeamError: TeamError
+   *  codes pass through, HttpError conflicts map to TEAM_MEMBER_NOT_IDLE
+   *  (sleep on a busy member) or TEAM_TARGET_UNAVAILABLE with context. */
+  private async runMemberHostOp(
+    fn: () => Promise<void>,
+    action: TeamMemberUpdateAction,
+    name: string,
+  ): Promise<void> {
+    try {
+      await fn()
+    } catch (err) {
+      if (err instanceof TeamError) throw err
+      if (err instanceof HttpError) {
+        if (action === 'sleep' && err.status === 409) {
+          throw new TeamError(
+            'TEAM_MEMBER_NOT_IDLE',
+            `teammate "${name}" is not idle — wait for its current work to finish, or stop its current turn first`,
+            409,
+          )
+        }
+        throw new TeamError('TEAM_TARGET_UNAVAILABLE', `teammate "${name}" ${action} failed: ${err.message}`, 409)
+      }
+      throw err
+    }
+  }
+
   // ── agents / spawning ────────────────────────────────────────────
 
   async listAgents(callerId: string): Promise<TeamAgent[]> {
     const actor = this.requireEnabledActor(callerId)
     const out: TeamAgent[] = []
     const root = this.host.sessionState(actor.rootId)
-    if (root) {
-      out.push({
-        name: TEAM_LEAD_NAME,
-        sessionId: actor.rootId,
-        role: 'lead',
-        phase: root.phase,
-        live: root.running,
-        ...(root.pendingPermissionCount !== undefined ? { pendingPermissionCount: root.pendingPermissionCount } : {}),
-        ...(root.lastTurnSummary !== undefined ? { lastTurnSummary: root.lastTurnSummary } : {}),
-        ...(root.worktreeBranch ? { branch: root.worktreeBranch } : {}),
-        ...(root.worktreePath ? { worktree: root.worktreePath } : {}),
-      })
-    }
+    if (root) out.push(this.memberAgent(TEAM_LEAD_NAME, actor.rootId, root, 'lead'))
     const members = [...this.host.listMembers(actor.rootId)].sort((a, b) => a.name.localeCompare(b.name))
     for (const member of members) {
       const state = this.host.sessionState(member.id)
       if (!state) continue
-      out.push({
-        name: member.name,
-        sessionId: member.id,
-        role: 'member',
-        phase: state.phase,
-        live: state.running,
-        ...(state.pendingPermissionCount !== undefined ? { pendingPermissionCount: state.pendingPermissionCount } : {}),
-        ...(state.lastTurnSummary !== undefined ? { lastTurnSummary: state.lastTurnSummary } : {}),
-        ...(state.worktreeBranch ? { branch: state.worktreeBranch } : {}),
-        ...(state.worktreePath ? { worktree: state.worktreePath } : {}),
-      })
+      out.push(this.memberAgent(member.name, member.id, state, 'member'))
     }
     return out
   }
@@ -824,6 +878,115 @@ export class TeamService {
       if (ownersChanged) await this.broadcastSnapshot(actor.rootId)
     })
     return { sessionId: id, name }
+  }
+
+  /** Lead-only: stop, sleep or wake one teammate. Every action re-resolves the
+   *  member inside the root's exclusive section so a concurrent delete or
+   *  rename cannot land a control action on the wrong session.
+   *
+   *  - `stop` interrupts a member's current turn (an assistant turn or queued
+   *    input) through the host. A member that is "working" only because of a
+   *    background subagent, an embedded terminal or a pending approval has no
+   *    turn to stop and is an idempotent no-op. The host suppresses the
+   *    TeamService idle-boundary flush for that stop, so queued team
+   *    deliveries stay pending instead of starting a new turn. An idle or
+   *    dormant member is an idempotent no-op.
+   *  - `sleep` unloads an idle live member to dormant. A member whose phase is
+   *    working (including background/terminal work) is refused with
+   *    TEAM_MEMBER_NOT_IDLE; an already-dormant member is a no-op.
+   *  - `wake` resumes a dormant/slept member without starting a turn; an
+   *    already-live member is an idempotent no-op.
+   *
+   *  A terminated member or one hosted in another host instance cannot be
+   *  controlled (TEAM_TARGET_UNAVAILABLE). */
+  async updateMember(callerId: string, input: TeamMemberUpdateInput): Promise<TeamAgent> {
+    const actor = this.requireEnabledActor(callerId)
+    this.requireLead(actor)
+    const action = input.action
+    if (!isTeamMemberUpdateAction(action)) {
+      throw new TeamError('TEAM_MEMBER_ACTION_INVALID', 'action must be one of stop, sleep, wake', 400)
+    }
+    const name = this.normalizeMemberTargetName(input.member)
+    return this.runExclusive(actor.rootId, async () => {
+      if (!this.host.isTeamEnabled(actor.rootId)) {
+        throw new TeamError('TEAM_DISABLED', 'team mode is not enabled', 409)
+      }
+      const member = this.requireTeamMember(actor.rootId, name)
+      const state = this.host.sessionState(member.id)
+      if (!state) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member "${name}" not found`, 404)
+      if (state.terminated) {
+        throw new TeamError('TEAM_TARGET_UNAVAILABLE', `teammate "${name}" is terminated`, 409)
+      }
+      if (state.hostedElsewhere) {
+        throw new TeamError(
+          'TEAM_TARGET_UNAVAILABLE',
+          `teammate "${name}" is live in another host instance (web or desktop); cross-host team control is not supported`,
+          409,
+        )
+      }
+      const live = state.running && state.slept !== true
+      const turnInFlight = state.turnInFlight === true
+      // Sleep must not drop background work (subagent/terminal/pending
+      // approval), so it uses the wider phase-based busy signal. Stop only
+      // aborts an assistant turn or queued input: a member that is "working"
+      // only because of a background subagent or embedded terminal has no turn
+      // to stop and is an idempotent no-op.
+      const busy = state.phase === 'working' || turnInFlight
+      switch (action) {
+        case 'stop': {
+          if (live && turnInFlight) await this.runMemberHostOp(() => this.host.interruptMember(member.id), action, name)
+          break
+        }
+        case 'sleep': {
+          if (live) {
+            if (busy) {
+              throw new TeamError(
+                'TEAM_MEMBER_NOT_IDLE',
+                `teammate "${name}" is not idle — wait for its current work to finish, or stop its current turn first`,
+                409,
+              )
+            }
+            await this.runMemberHostOp(() => this.host.sleepMember(member.id), action, name)
+          }
+          break
+        }
+        case 'wake': {
+          if (!live) {
+            await this.runMemberHostOp(() => this.host.resumeMember(member.id), action, name)
+          }
+          break
+        }
+      }
+      const after = this.host.sessionState(member.id)
+      if (!after) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member "${name}" not found`, 404)
+      return this.memberAgent(name, member.id, after, 'member')
+    })
+  }
+
+  /** Lead-only, destructive: remove a teammate. The binding is re-validated
+   *  inside the root's exclusive section, then the member session is deleted
+   *  through the host. The host's delete cascade releases the member's open
+   *  tasks back to the unowned pending pool (`handleMemberRemoved`) and
+   *  discards pending team deliveries on unload; a member delete never
+   *  re-enters `runExclusive`, so holding the section cannot deadlock. Message
+   *  history stays. */
+  async removeMember(callerId: string, rawMember: string): Promise<{ sessionId: string; name: string }> {
+    const actor = this.requireEnabledActor(callerId)
+    this.requireLead(actor)
+    const name = this.normalizeMemberTargetName(rawMember)
+    return this.runExclusive(actor.rootId, async () => {
+      if (!this.host.isTeamEnabled(actor.rootId)) {
+        throw new TeamError('TEAM_DISABLED', 'team mode is not enabled', 409)
+      }
+      const member = this.requireTeamMember(actor.rootId, name)
+      try {
+        await this.host.deleteMember(member.id)
+      } catch (err) {
+        if (err instanceof TeamError) throw err
+        throw new TeamError('TEAM_TARGET_UNAVAILABLE', `failed to remove teammate "${name}": ${errorMessage(err)}`, 409)
+      }
+      return { sessionId: member.id, name }
+    })
   }
 
   private async appendStoredMessage(rootId: string, input: StoredMessageInput): Promise<TeamMessage> {
@@ -1124,8 +1287,17 @@ export class TeamService {
    *  at settle time, before any queued batch can start a new turn), then
    *  flushes queued team deliveries for the session on the idle boundary.
    *  A member that already sent a team message to the lead in this turn gets
-   *  no duplicate notice. */
-  async onTurnSettled(sessionId: string, settled?: { summary?: string }): Promise<void> {
+   *  no duplicate notice.
+   *
+   *  `opts.skipDelivery` marks a settle that ended because the lead stopped
+   *  the member: no completion notice is sent and queued team deliveries stay
+   *  pending (they deliver on a later genuine idle boundary or new message)
+   *  instead of immediately starting a new turn. */
+  async onTurnSettled(
+    sessionId: string,
+    settled?: { summary?: string },
+    opts?: { skipDelivery?: boolean },
+  ): Promise<void> {
     const state = this.host.sessionState(sessionId)
     if (!state) return
     const reported = this.memberReportedToLead.delete(sessionId)
@@ -1136,6 +1308,7 @@ export class TeamService {
       )
       return
     }
+    if (opts?.skipDelivery === true) return
     try {
       if (state.turnInFlight !== true && !reported) {
         const target = this.memberNoticeTarget(sessionId)

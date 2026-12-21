@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { rmRf } from './__test-utils__/index.js'
+import { HttpError } from './errors.js'
 import { TeamStore } from './team-store.js'
 import {
   TeamError,
@@ -30,6 +31,15 @@ class FakeTeamHost implements TeamHost {
   readonly created: Array<{ rootId: string; name: string; isolation?: string; sessionId: string }> = []
   readonly deleted: string[] = []
   readonly renamed: Array<{ sessionId: string; name: string }> = []
+  readonly interrupted: string[] = []
+  readonly slept: string[] = []
+  readonly resumed: string[] = []
+  /** Set by the host when a lead stop suppressed the idle-boundary flush. */
+  readonly stopSuppressed: string[] = []
+  deleteHook?: (sessionId: string) => Promise<void>
+  interruptError?: Error
+  sleepError?: Error
+  resumeError?: Error
   nextId = 1
   deliveryResult: TeamDeliveryResult = { ok: true }
   markBusyOnDeliver = false
@@ -70,15 +80,52 @@ class FakeTeamHost implements TeamHost {
     return { sessionId }
   }
 
-  async deleteMember(sessionId: string): Promise<void> {
-    this.deleted.push(sessionId)
-    this.sessions.delete(sessionId)
+  async interruptMember(sessionId: string): Promise<void> {
+    if (this.interruptError) throw this.interruptError
+    this.interrupted.push(sessionId)
+    const state = this.sessions.get(sessionId)
+    if (state && (state.phase === 'working' || state.turnInFlight === true)) {
+      state.phase = 'idle'
+      state.turnInFlight = false
+      // Mirrors the SessionManager contract: the lead stop suppresses the
+      // TeamService idle-boundary flush (no inbox flush, no new turn).
+      this.stopSuppressed.push(sessionId)
+    }
+  }
+
+  async sleepMember(sessionId: string): Promise<void> {
+    if (this.sleepError) throw this.sleepError
+    this.slept.push(sessionId)
+    const state = this.sessions.get(sessionId)
+    if (state) {
+      state.running = false
+      state.slept = true
+      state.phase = 'dormant'
+      state.turnInFlight = false
+    }
+  }
+
+  async resumeMember(sessionId: string): Promise<void> {
+    if (this.resumeError) throw this.resumeError
+    this.resumed.push(sessionId)
+    const state = this.sessions.get(sessionId)
+    if (state) {
+      state.running = true
+      state.slept = false
+      state.phase = 'idle'
+    }
   }
 
   async renameMember(input: { sessionId: string; name: string }): Promise<void> {
     this.renamed.push({ ...input })
     const state = this.sessions.get(input.sessionId)
     if (state) this.sessions.set(input.sessionId, { ...state, teamName: input.name })
+  }
+
+  async deleteMember(sessionId: string): Promise<void> {
+    this.deleted.push(sessionId)
+    this.sessions.delete(sessionId)
+    if (this.deleteHook) await this.deleteHook(sessionId)
   }
 
   async deliverMessage(input: TeamDeliveryRequest): Promise<TeamDeliveryResult> {
@@ -776,6 +823,272 @@ describe('TeamService', () => {
       expect(host.renamed).toEqual([])
       host.sessions.get(LEAD)!.teamMode = false
       await expectCode(service.renameMember(LEAD, WORKER, 'renamed'), 'TEAM_DISABLED')
+    })
+  })
+
+  describe('member lifecycle tools', () => {
+    it('stops a busy member via the host interrupt and returns its updated state', async () => {
+      const worker = host.sessions.get(WORKER)!
+      worker.phase = 'working'
+      worker.turnInFlight = true
+      const agent = await service.updateMember(LEAD, { member: 'worker', action: 'stop' })
+      expect(host.interrupted).toEqual([WORKER])
+      expect(host.stopSuppressed).toEqual([WORKER])
+      expect(agent).toMatchObject({ name: 'worker', sessionId: WORKER, role: 'member', phase: 'idle', live: true })
+    })
+
+    it('treats stop on an idle or dormant member as an idempotent no-op', async () => {
+      const idle = await service.updateMember(LEAD, { member: 'worker', action: 'stop' })
+      expect(idle).toMatchObject({ name: 'worker', phase: 'idle' })
+      const worker = host.sessions.get(WORKER)!
+      worker.running = false
+      worker.phase = 'dormant'
+      const dormant = await service.updateMember(LEAD, { member: 'worker', action: 'stop' })
+      expect(dormant).toMatchObject({ name: 'worker', phase: 'dormant', live: false })
+      expect(host.interrupted).toEqual([])
+    })
+
+    it('treats stop as a no-op when phase is working but no turn is in flight (background subagent/terminal/approval)', async () => {
+      const worker = host.sessions.get(WORKER)!
+      worker.phase = 'working'
+      worker.turnInFlight = false
+      const agent = await service.updateMember(LEAD, { member: 'worker', action: 'stop' })
+      // No assistant turn or queued input to abort: the host interrupt is not
+      // called and the working state is left untouched.
+      expect(host.interrupted).toEqual([])
+      expect(agent).toMatchObject({ name: 'worker', phase: 'working', live: true })
+      // Sleep still refuses the wider phase-based busy state.
+      await expectCode(
+        service.updateMember(LEAD, { member: 'worker', action: 'sleep' }),
+        'TEAM_MEMBER_NOT_IDLE',
+        409,
+      )
+      expect(host.slept).toEqual([])
+    })
+
+    it('keeps queued deliveries pending across a stopped turn and flushes them on a later genuine boundary', async () => {
+      const worker = host.sessions.get(WORKER)!
+      worker.phase = 'working'
+      worker.turnInFlight = true
+      await service.sendMessage(LEAD, { to: 'worker', text: 'queued while busy' })
+      expect(host.deliveries).toEqual([])
+
+      await service.updateMember(LEAD, { member: 'worker', action: 'stop' })
+      // Host settle for the stopped turn passes skipDelivery: no completion
+      // notice and no inbox flush, so no new turn starts.
+      worker.turnInFlight = false
+      worker.lastTurnSummary = 'interrupted by user'
+      await service.onTurnSettled(WORKER, { summary: 'interrupted by user' }, { skipDelivery: true })
+      expect(host.deliveries).toEqual([])
+      expect(host.stopSuppressed).toEqual([WORKER])
+
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.messages.at(-1)).toMatchObject({ text: 'queued while busy', delivered: true })
+      expect(snapshot.messages.some((m) => m.kind === 'notice')).toBe(false)
+
+      // A later genuine idle boundary flushes the retained pending inbox.
+      await service.onSessionIdle(WORKER)
+      expect(host.deliveries).toHaveLength(1)
+      expect(host.deliveries[0]).toMatchObject({
+        sessionId: WORKER,
+        text: formatTeamMessageText('lead', 'queued while busy'),
+      })
+      expect((await service.snapshotForSession(LEAD)).messages.some((m) => m.kind === 'notice')).toBe(false)
+      expect(worker.phase).toBe('idle')
+    })
+
+    it('clears the per-turn report flag even when a stopped settle skips delivery', async () => {
+      await service.sendMessage(WORKER, { to: 'lead', text: 'progress' })
+      host.deliveries.length = 0
+      await service.onTurnSettled(WORKER, { summary: 'stopped' }, { skipDelivery: true })
+      expect(host.deliveries).toEqual([])
+      host.sessions.get(WORKER)!.lastTurnSummary = 'real finish'
+      await service.onTurnSettled(WORKER)
+      expect(host.deliveries[0]).toMatchObject({
+        sessionId: LEAD,
+        text: formatTeamNoticeText('worker', 'real finish'),
+      })
+    })
+
+    it('sleeps an idle member via the host and refuses a working member with TEAM_MEMBER_NOT_IDLE', async () => {
+      const agent = await service.updateMember(LEAD, { member: 'worker', action: 'sleep' })
+      expect(host.slept).toEqual([WORKER])
+      expect(agent).toMatchObject({ name: 'worker', phase: 'dormant', live: false })
+      // Sleeping an already-dormant member is an idempotent no-op.
+      await service.updateMember(LEAD, { member: 'worker', action: 'sleep' })
+      expect(host.slept).toEqual([WORKER])
+
+      const worker2 = host.sessions.get(WORKER2)!
+      worker2.phase = 'working'
+      worker2.turnInFlight = true
+      const err = await expectCode(
+        service.updateMember(LEAD, { member: 'worker2', action: 'sleep' }),
+        'TEAM_MEMBER_NOT_IDLE',
+        409,
+      )
+      expect(err.message).toContain('teammate "worker2" is not idle')
+      expect(host.slept).toEqual([WORKER])
+    })
+
+    it('wakes a dormant/slept member without starting a turn and treats a live member as a no-op', async () => {
+      const worker = host.sessions.get(WORKER)!
+      worker.running = false
+      worker.slept = true
+      worker.phase = 'dormant'
+      const woken = await service.updateMember(LEAD, { member: 'worker', action: 'wake' })
+      expect(host.resumed).toEqual([WORKER])
+      expect(woken).toMatchObject({ name: 'worker', phase: 'idle', live: true })
+      // Waking never sends a message or starts a turn.
+      expect(host.deliveries).toEqual([])
+
+      const live = await service.updateMember(LEAD, { member: 'worker', action: 'wake' })
+      expect(live).toMatchObject({ name: 'worker', phase: 'idle', live: true })
+      expect(host.resumed).toEqual([WORKER])
+    })
+
+    it('refuses to control a member hosted in another host or a terminated member', async () => {
+      const worker = host.sessions.get(WORKER)!
+      worker.running = false
+      worker.phase = 'dormant'
+      worker.hostedElsewhere = true
+      for (const action of ['stop', 'sleep', 'wake'] as const) {
+        const hosted = await expectCode(
+          service.updateMember(LEAD, { member: 'worker', action }),
+          'TEAM_TARGET_UNAVAILABLE',
+          409,
+        )
+        expect(hosted.message).toContain('another host')
+      }
+      expect(host.resumed).toEqual([])
+      expect(host.slept).toEqual([])
+      expect(host.interrupted).toEqual([]) // hosted check runs before the live/dormant branching
+
+      worker.hostedElsewhere = false
+      worker.terminated = true
+      worker.phase = 'terminated'
+      for (const action of ['stop', 'sleep', 'wake'] as const) {
+        await expectCode(
+          service.updateMember(LEAD, { member: 'worker', action }),
+          'TEAM_TARGET_UNAVAILABLE',
+          409,
+        )
+      }
+    })
+
+    it('validates actor, action, target name, membership and team mode', async () => {
+      await expectCode(service.updateMember(WORKER, { member: 'worker2', action: 'stop' }), 'TEAM_LEAD_REQUIRED', 403)
+      await expectCode(service.removeMember(WORKER, 'worker2'), 'TEAM_LEAD_REQUIRED', 403)
+      await expectCode(
+        service.updateMember(LEAD, { member: 'worker', action: 'explode' as never }),
+        'TEAM_MEMBER_ACTION_INVALID',
+        400,
+      )
+      await expectCode(service.updateMember(LEAD, { member: '', action: 'stop' }), 'TEAM_MEMBER_NOT_FOUND', 400)
+      await expectCode(service.updateMember(LEAD, { member: 'lead', action: 'stop' }), 'TEAM_NAME_INVALID', 400)
+      await expectCode(service.removeMember(LEAD, 'lead'), 'TEAM_NAME_INVALID', 400)
+      await expectCode(service.updateMember(LEAD, { member: 'ghost', action: 'stop' }), 'TEAM_MEMBER_NOT_FOUND', 404)
+      await expectCode(service.removeMember(LEAD, 'ghost'), 'TEAM_MEMBER_NOT_FOUND', 404)
+      host.addSession({ id: 'stranger', teamRootId: 'other-root', teamName: 'stranger', running: true, terminated: false, phase: 'idle' })
+      await expectCode(service.updateMember(LEAD, { member: 'stranger', action: 'stop' }), 'TEAM_MEMBER_NOT_FOUND', 404)
+      await expectCode(service.removeMember(LEAD, 'stranger'), 'TEAM_MEMBER_NOT_FOUND', 404)
+      host.sessions.get(LEAD)!.teamMode = false
+      await expectCode(service.updateMember(LEAD, { member: 'worker', action: 'stop' }), 'TEAM_DISABLED')
+      await expectCode(service.removeMember(LEAD, 'worker'), 'TEAM_DISABLED')
+      expect(host.interrupted).toEqual([])
+      expect(host.slept).toEqual([])
+      expect(host.deleted).toEqual([])
+    })
+
+    it('maps host HttpError failures to meaningful TeamError codes', async () => {
+      const worker = host.sessions.get(WORKER)!
+      host.sleepError = new HttpError(409, 'session worker-session is working — wait for the turn to finish before sleeping')
+      const sleepErr = await expectCode(
+        service.updateMember(LEAD, { member: 'worker', action: 'sleep' }),
+        'TEAM_MEMBER_NOT_IDLE',
+        409,
+      )
+      expect(sleepErr.message).toContain('teammate "worker" is not idle')
+      host.sleepError = undefined
+
+      host.resumeError = new HttpError(410, 'session worker-session has ended and cannot be resumed')
+      worker.running = false
+      worker.phase = 'dormant'
+      const wakeErr = await expectCode(
+        service.updateMember(LEAD, { member: 'worker', action: 'wake' }),
+        'TEAM_TARGET_UNAVAILABLE',
+        409,
+      )
+      expect(wakeErr.message).toContain('has ended and cannot be resumed')
+      host.resumeError = undefined
+
+      host.interruptError = new HttpError(409, 'interrupt rejected')
+      worker.running = true
+      worker.phase = 'working'
+      worker.turnInFlight = true
+      const stopErr = await expectCode(
+        service.updateMember(LEAD, { member: 'worker', action: 'stop' }),
+        'TEAM_TARGET_UNAVAILABLE',
+        409,
+      )
+      expect(stopErr.message).toContain('interrupt rejected')
+      host.interruptError = undefined
+    })
+
+    it('revalidates the member inside the exclusive section against concurrent removal or rename', async () => {
+      const gate = service.runExclusive(ROOT, async () => {
+        // Simulate a concurrent member delete that wins the lock first.
+        host.sessions.delete(WORKER)
+      })
+      const stop = service.updateMember(LEAD, { member: 'worker', action: 'stop' })
+      await gate
+      await expectCode(stop, 'TEAM_MEMBER_NOT_FOUND', 404)
+      expect(host.interrupted).toEqual([])
+
+      const renameGate = service.runExclusive(ROOT, async () => {
+        const state = host.sessions.get(WORKER2)!
+        state.teamName = 'renamed'
+      })
+      const stopped = service.updateMember(LEAD, { member: 'worker2', action: 'stop' })
+      await renameGate
+      await expectCode(stopped, 'TEAM_MEMBER_NOT_FOUND', 404)
+      const renamed = await service.updateMember(LEAD, { member: 'renamed', action: 'sleep' })
+      expect(renamed).toMatchObject({ name: 'renamed', phase: 'dormant' })
+    })
+
+    it('removeMember deletes the member via the host and releases its open tasks without deadlock', async () => {
+      await service.sendMessage(LEAD, { to: 'worker', text: 'history stays' })
+      const open = await service.createTask(LEAD, { subject: 'open', owner: 'worker' })
+      const done = await service.createTask(LEAD, { subject: 'done', owner: 'worker' })
+      await service.updateTask(LEAD, { taskId: done.id, action: 'complete' })
+      // The real host's delete cascade calls TeamService.handleMemberRemoved
+      // after deleting the session; it must not re-enter runExclusive.
+      host.deleteHook = async () => {
+        await service.handleMemberRemoved(ROOT, 'worker')
+      }
+      const result = await Promise.race([
+        service.removeMember(LEAD, 'worker'),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('removeMember deadlocked')), 1_000)),
+      ])
+      expect(result).toEqual({ sessionId: WORKER, name: 'worker' })
+      expect(host.deleted).toEqual([WORKER])
+      expect(host.sessions.has(WORKER)).toBe(false)
+      const tasks = await service.listTasks(LEAD)
+      expect(tasks.find((t) => t.id === open.id)).toMatchObject({ status: 'pending', owner: undefined })
+      expect(tasks.find((t) => t.id === open.id)?.revision).toBe(open.revision + 1)
+      expect(tasks.find((t) => t.id === done.id)).toMatchObject({ status: 'completed', owner: 'worker' })
+      // Message history stays and the removed member is gone from the roster.
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.messages.map((m) => m.text)).toContain('history stays')
+      await expectCode(service.removeMember(LEAD, 'worker'), 'TEAM_MEMBER_NOT_FOUND', 404)
+    })
+
+    it('maps a host delete failure to TEAM_TARGET_UNAVAILABLE', async () => {
+      host.deleteHook = async () => {
+        throw new HttpError(409, 'session busy')
+      }
+      const err = await expectCode(service.removeMember(LEAD, 'worker'), 'TEAM_TARGET_UNAVAILABLE', 409)
+      expect(err.message).toContain('failed to remove teammate "worker"')
+      expect(err.message).toContain('session busy')
     })
   })
 

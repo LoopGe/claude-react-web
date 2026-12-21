@@ -187,6 +187,7 @@ import {
   TEAM_LEAD_NAME,
   type TeamAgent,
   type TeamMemberSpawnInput,
+  type TeamMemberUpdateInput,
   type TeamMessage,
   type TeamMessageOrigin,
   type TeamIsolationMode,
@@ -1216,6 +1217,14 @@ export class SessionManager {
   /** Provider-neutral Team port passed into every provider spawn: the native
    *  core's team_* tools and dynamic policy call back into TeamService here. */
   private readonly teamToolPort: TeamToolPort
+  /** Members whose current turn was stopped by a lead-initiated
+   *  `team_member_update` action. Consumed at the first turn-settle boundary
+   *  so the stopping interrupt does not let TeamService's idle-boundary flush
+   *  start a new turn from the member's queued inbox (and does not send a
+   *  completion notice for the aborted turn). Releasing it at the dead-working
+   *  heal branch keeps a stop on a session with no result frame from
+   *  swallowing a later genuine settle. */
+  private readonly teamStopSuppressed = new Set<string>()
   /** Owns skill-policy + tool-profile management (reload, per-session
    *  override pin/clear, dynamic flag-layer re-application, global-policy
    *  fan-out). See session-manager-skills.ts for the full list. */
@@ -1335,6 +1344,9 @@ export class SessionManager {
         createMember: ({ rootId, name, isolation }) => this.spawnTeamMemberSession(rootId, name, isolation),
         deleteMember: (sessionId) => this.delete(sessionId),
         renameMember: ({ sessionId, name }) => this.renameTeamMemberSession(sessionId, name),
+        interruptMember: (sessionId) => this.interruptTeamMemberSession(sessionId),
+        sleepMember: (sessionId) => this.sleepTeamMemberSession(sessionId),
+        resumeMember: (sessionId) => this.resumeTeamMemberSession(sessionId),
         deliverMessage: (input) => this.deliverTeamMessage(input),
       },
     })
@@ -1346,6 +1358,8 @@ export class SessionManager {
     this.teamToolPort = {
       context: (sessionId) => this.teamToolContext(sessionId),
       spawnMember: (sessionId, input) => teamToolCall(() => this.teamService.spawnMember(sessionId, input)),
+      updateMember: (sessionId, input) => teamToolCall(() => this.teamService.updateMember(sessionId, input)),
+      removeMember: (sessionId, member) => teamToolCall(() => this.teamService.removeMember(sessionId, member)),
       listAgents: (sessionId) => teamToolCall(() => this.teamService.listAgents(sessionId)),
       sendMessage: (sessionId, input) => teamToolCall(() => this.teamService.sendMessage(sessionId, input)),
       createTask: (sessionId, input) => teamToolCall(() => this.teamService.createTask(sessionId, input)),
@@ -4963,8 +4977,12 @@ export class SessionManager {
         s.runtime.turn.workingSince = undefined
         // The interrupt ended a dead working state without a settled turn;
         // let TeamService flush anything queued for this now-idle session,
-        // unless the caller is quiescing for a rebuild (about to unload).
+        // unless the caller is quiescing for a rebuild (about to unload) or
+        // stopped the member on purpose (no settle boundary will arrive, so
+        // consume the stop suppression here instead of leaving it to swallow
+        // a later genuine settle).
         if (opts?.skipTeamIdleFlush !== true) this.notifyTeamSessionIdle(id)
+        else this.consumeTeamStopSuppression(id)
         // No explicit broadcastGlobal here: the persist(s) on the success
         // path below emits the session-update with this fresh idle state —
         // broadcasting here too would send every global subscriber two
@@ -9113,6 +9131,15 @@ export class SessionManager {
     })
   }
 
+  /** Consume a pending lead-stop suppression token for `id`. Returns true when
+   *  the boundary that is ending the member's turn belongs to a lead-initiated
+   *  stop and must not flush the member's queued team inbox. */
+  private consumeTeamStopSuppression(id: string): boolean {
+    if (!this.teamStopSuppressed.has(id)) return false
+    this.teamStopSuppressed.delete(id)
+    return true
+  }
+
   /** Read-only cross-host ownership probe via the provider's session writer
    *  lease. */
   private sessionHeldElsewhere(id: string, providerName?: string): boolean {
@@ -9167,6 +9194,90 @@ export class SessionManager {
       if (!nextMeta) throw new HttpError(404, `session ${sessionId} not found`)
       this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(nextMeta) })
     })
+  }
+
+  /** Lead-initiated stop (`team_member_update` action "stop"): interrupt the
+   *  member's current turn WITHOUT letting the idle-boundary team-delivery
+   *  flush start a new turn. The suppression token is consumed by the pump's
+   *  settle hook (result path) or by interrupt's dead-working heal branch; if
+   *  neither ran and the member is already idle afterwards, it is dropped so
+   *  it cannot swallow a later genuine settle. An idle or dormant member is a
+   *  no-op. */
+  private async interruptTeamMemberSession(sessionId: string): Promise<void> {
+    const state = this.teamSessionState(sessionId)
+    if (!state) throw new TeamError('TEAM_SESSION_NOT_FOUND', `session ${sessionId} not found`, 404)
+    if (state.terminated) throw new TeamError('TEAM_TARGET_UNAVAILABLE', 'teammate session is terminated', 409)
+    const live = state.running && state.slept !== true && this.sessions.has(sessionId)
+    if (!live) return
+    // Stop only aborts an assistant turn or queued input; a member that is
+    // "working" only because of a background subagent / embedded terminal /
+    // pending approval has no turn to abort (and must not arm a suppression
+    // token that could later swallow a genuine settle).
+    if (state.turnInFlight !== true) return
+    this.teamStopSuppressed.add(sessionId)
+    try {
+      await this.interrupt(sessionId, { skipTeamIdleFlush: true })
+    } catch (err) {
+      this.teamStopSuppressed.delete(sessionId)
+      throw err
+    }
+    const after = this.teamSessionState(sessionId)
+    if (!after || after.terminated || after.turnInFlight !== true) {
+      // No boundary is left to suppress (the heal branch already consumed the
+      // token, or no turn remained in flight).
+      this.teamStopSuppressed.delete(sessionId)
+    }
+  }
+
+  /** Lead-initiated sleep (`team_member_update` action "sleep"): unload an idle
+   *  live member to dormant. A working member maps to TEAM_MEMBER_NOT_IDLE; an
+   *  already-dormant member is a no-op. Unload discards the member's pending
+   *  team deliveries with "target session is asleep" (existing wiring). */
+  private async sleepTeamMemberSession(sessionId: string): Promise<void> {
+    const state = this.teamSessionState(sessionId)
+    if (!state) throw new TeamError('TEAM_SESSION_NOT_FOUND', `session ${sessionId} not found`, 404)
+    if (state.terminated) throw new TeamError('TEAM_TARGET_UNAVAILABLE', 'teammate session is terminated', 409)
+    if (!state.running || state.slept === true || !this.sessions.has(sessionId)) return
+    try {
+      await this.sleep(sessionId)
+    } catch (err) {
+      if (err instanceof HttpError) {
+        if (err.status === 409) {
+          throw new TeamError(
+            'TEAM_MEMBER_NOT_IDLE',
+            `teammate "${state.teamName ?? sessionId}" is not idle — wait for its current work to finish, or stop its current turn first`,
+            409,
+          )
+        }
+        if (err.status === 404) return // raced with an unload: already dormant
+        throw new TeamError('TEAM_TARGET_UNAVAILABLE', `teammate sleep failed: ${err.message}`, 409)
+      }
+      throw err
+    }
+  }
+
+  /** Lead-initiated wake (`team_member_update` action "wake"): resume a
+   *  dormant/slept member without starting a turn. A live member is a no-op. */
+  private async resumeTeamMemberSession(sessionId: string): Promise<void> {
+    const state = this.teamSessionState(sessionId)
+    if (!state) throw new TeamError('TEAM_SESSION_NOT_FOUND', `session ${sessionId} not found`, 404)
+    if (state.terminated) throw new TeamError('TEAM_TARGET_UNAVAILABLE', 'teammate session is terminated', 409)
+    if (state.hostedElsewhere) {
+      throw new TeamError(
+        'TEAM_TARGET_UNAVAILABLE',
+        'teammate session is live in another host instance (web or desktop); cross-host team control is not supported',
+        409,
+      )
+    }
+    if (state.running && state.slept !== true && this.sessions.has(sessionId)) return
+    try {
+      await this.resume(sessionId)
+    } catch (err) {
+      if (err instanceof HttpError) {
+        throw new TeamError('TEAM_TARGET_UNAVAILABLE', `teammate wake failed: ${err.message}`, 409)
+      }
+      throw err
+    }
   }
 
   private async spawnTeamMemberSession(
@@ -9427,6 +9538,14 @@ export class SessionManager {
 
   async teamSendMessage(callerId: string, input: { to: string; text: string; steer?: boolean }): Promise<TeamMessage> {
     return this.teamService.sendMessage(callerId, input)
+  }
+
+  async teamUpdateMember(callerId: string, input: TeamMemberUpdateInput): Promise<TeamAgent> {
+    return this.teamService.updateMember(callerId, input)
+  }
+
+  async teamRemoveMember(callerId: string, member: string): Promise<{ sessionId: string; name: string }> {
+    return this.teamService.removeMember(callerId, member)
   }
 
   async teamCreateTask(callerId: string, input: TeamTaskCreateInput): Promise<TeamTask> {
@@ -12251,6 +12370,10 @@ export class SessionManager {
       })
     }
     s.runtime.turn.running = false
+    // A lead stop suppression only applies to the live turn it interrupted; a
+    // teardown (sleep/delete/rebuild) has its own pending-delivery discard, so
+    // no later genuine settle can be swallowed by a leftover token.
+    this.teamStopSuppressed.delete(id)
     // Queued team deliveries for this session cannot survive the teardown:
     // fail them now (the inbox mutation is synchronous) so they don't linger
     // in the Team log as delivered. Pick the most specific reason the caller
@@ -13233,6 +13356,14 @@ export class SessionManager {
         subagentHistoryCap: this.subagentHistoryCap,
         pendingPermissionCount: (s) => this.permBroker.pendingCount(s),
         onTurnSettling: (s, settlesTurn) => {
+          // Lead-initiated stop: consume the suppression token synchronously
+          // with the result so neither the settle notice/flush nor the
+          // non-settle idle flush runs for the aborted turn. A non-settle
+          // result while a stop is pending (e.g. a background bookend before
+          // the aborted result) is skipped without consuming the token.
+          const stopSuppressed = settlesTurn
+            ? this.consumeTeamStopSuppression(s.meta.id)
+            : this.teamStopSuppressed.has(s.meta.id)
           this.drainAndRequeueSteered(s, settlesTurn)
           // T7b Task 2 (D3): materialize queued-not-published root prompts at a
           // REAL turn terminal. Each op gets seq + ring + broadcast
@@ -13292,16 +13423,35 @@ export class SessionManager {
             // phaseOf sees the pump's post-result idle state (and a member
             // with more queued turns stays 'working' and reports later). The
             // idle boundary also flushes queued team deliveries as one batch.
+            // A lead-initiated stop passes skipDelivery so the aborted turn
+            // sends no notice and leaves queued deliveries pending.
             setImmediate(() => {
-              void this.teamService.onTurnSettled(s.meta.id, { summary: settledSummary }).catch((err) => {
+              void this.teamService.onTurnSettled(
+                s.meta.id,
+                { summary: settledSummary },
+                stopSuppressed ? { skipDelivery: true } : undefined,
+              ).catch((err) => {
                 log.warn(`[session ${s.meta.id}] team turn-settled notice failed: ${(err as Error).message ?? err}`)
               })
             })
           } else {
             // A non-settle result (e.g. an empty background bookend) can
             // still leave the session idle with no settled turn; let
-            // TeamService flush anything queued for it.
-            setImmediate(() => this.notifyTeamSessionIdle(s.meta.id))
+            // TeamService flush anything queued for it. A lead-initiated stop
+            // never flushes here: keep the suppression token while a turn is
+            // still in flight (the real settle must stay suppressed), and drop
+            // it once the non-settle result leaves the member idle/terminated
+            // so it cannot swallow a later genuine settle.
+            setImmediate(() => {
+              if (stopSuppressed) {
+                const after = this.teamSessionState(s.meta.id)
+                if (!after || after.terminated || after.turnInFlight !== true) {
+                  this.teamStopSuppressed.delete(s.meta.id)
+                }
+                return
+              }
+              this.notifyTeamSessionIdle(s.meta.id)
+            })
           }
           return materialized
         },

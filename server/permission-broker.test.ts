@@ -541,7 +541,7 @@ describe('PermissionBroker', () => {
       const session = makeFakeSession({ permissionMode: 'auto' })
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       for (const toolName of [
-        'team_spawn', 'team_list_agents', 'team_send_message',
+        'team_spawn', 'team_member_update', 'team_list_agents', 'team_send_message',
         'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
       ]) {
         const result = await canUseTool(toolName, {}, ctx())
@@ -549,6 +549,29 @@ describe('PermissionBroker', () => {
       }
       expect(broker.pendingOf(session).size).toBe(0)
       expect(mockClassify).not.toHaveBeenCalled()
+    })
+
+    it('does not auto-allow team_remove_member in auto or default mode', async () => {
+      // Destructive member removal must pass through the normal permission
+      // gate: the classifier in auto mode, a user dialog in default mode.
+      const { classifyToolAction } = await import('./auto-classifier.js')
+      const mockClassify = vi.mocked(classifyToolAction)
+      mockClassify.mockClear()
+
+      const autoSession = makeFakeSession({ permissionMode: 'auto' })
+      const autoCanUseTool = broker.buildCanUseTool(autoSession, vi.fn())
+      const autoResult = await autoCanUseTool('team_remove_member', { member: 'worker' }, ctx())
+      expect(mockClassify).toHaveBeenCalledWith(expect.objectContaining({
+        toolName: 'team_remove_member',
+      }))
+      expect(autoResult).toMatchObject({ behavior: 'allow' })
+      expect(broker.pendingOf(autoSession).size).toBe(0)
+
+      const defaultSession = makeFakeSession({ permissionMode: 'default' })
+      const defaultCanUseTool = broker.buildCanUseTool(defaultSession, vi.fn())
+      void defaultCanUseTool('team_remove_member', { member: 'worker' }, ctx('tu-remove'))
+      expect(broker.pendingOf(defaultSession).size).toBe(1)
+      expect(Array.from(broker.pendingOf(defaultSession).values())[0].toolName).toBe('team_remove_member')
     })
 
     it('auto auto-allows the LS tool without consulting the classifier', async () => {

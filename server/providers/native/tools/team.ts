@@ -1,15 +1,18 @@
 // Agent Team tools + dynamic Team policy (neutral core side).
 //
-// The seven team_* tools are session-local control tools: they never touch
+// The nine team_* tools are session-local control tools: they never touch
 // files or the network and delegate every action through the host's
 // TeamToolPort. NativeSession mounts them on the MAIN thread only while the
-// live Team mode is enabled (team_spawn for the lead only) and strips them
-// from nested Agent/Task runs. The matching policy is rendered per turn so a
-// Team mode toggle lands on the next turn without a respawn.
+// live Team mode is enabled (the lead-only tools — team_spawn,
+// team_member_update, team_remove_member — are hidden from members) and
+// strips them from nested Agent/Task runs. The matching policy is rendered
+// per turn so a Team mode toggle lands on the next turn without a respawn.
 
 import {
   formatTaskAssignmentText,
+  isTeamMemberUpdateAction,
   TEAM_LEAD_NAME,
+  TEAM_MEMBER_UPDATE_ACTIONS,
   TEAM_TASK_STATUSES,
   TEAM_TASK_UPDATE_ACTIONS,
   type TeamErrorCode,
@@ -26,6 +29,8 @@ import { ToolInputError, type ToolDef, type ToolOutcome } from './types.js'
 
 export const TEAM_TOOL_NAMES: ReadonlySet<string> = new Set([
   'team_spawn',
+  'team_member_update',
+  'team_remove_member',
   'team_list_agents',
   'team_send_message',
   'team_task_create',
@@ -34,7 +39,17 @@ export const TEAM_TOOL_NAMES: ReadonlySet<string> = new Set([
   'team_task_update',
 ])
 
+/** Team tools mounted for the lead only; NativeSession filters these out for
+ *  teammate sessions (members cannot spawn or manage members). */
+export const TEAM_LEAD_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'team_spawn',
+  'team_member_update',
+  'team_remove_member',
+])
+
 export const TEAM_SPAWN_GUIDANCE = 'Spawn a named standalone teammate session that works asynchronously and can be messaged later.'
+export const TEAM_MEMBER_UPDATE_GUIDANCE = 'Lead-only: stop a teammate\'s current turn, sleep an idle teammate, or wake a dormant/slept teammate without starting a turn.'
+export const TEAM_REMOVE_MEMBER_GUIDANCE = 'Lead-only, destructive: permanently remove a teammate and delete its session; its open team tasks return to the unowned pending pool. Use only when the user agrees or the teammate is done.'
 export const TEAM_LIST_AGENTS_GUIDANCE = 'List the team lead and teammates with their roles, session ids and live status.'
 export const TEAM_SEND_MESSAGE_GUIDANCE = 'Send a team message to the lead or a teammate; a busy target queues it unless steer is requested.'
 export const TEAM_TASK_CREATE_GUIDANCE = 'Create a shared team task with an owner, dependencies and write scopes. Assigning a teammate notifies and wakes them by default (pass notify:false to skip).'
@@ -142,6 +157,67 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
       return invoke(async () => {
         const spawned = await port.spawnMember(sessionId, request)
         return { sessionId: spawned.sessionId, name: spawned.name }
+      })
+    },
+  }
+
+  const teamMemberUpdate: ToolDef<Record<string, unknown>> = {
+    name: 'team_member_update',
+    description:
+      'Manage a teammate\'s lifecycle. Only the lead can call this. action "stop" interrupts the teammate\'s current assistant turn or queued input; a teammate with no turn in flight (idle, dormant, or only running background work such as a subagent, terminal or pending approval) is a no-op. Queued team messages stay pending for a later idle boundary instead of starting a new turn, and no completion notice is sent for the aborted turn. action "sleep" unloads an idle teammate to dormant to release its resources; a teammate in the working phase (including background work) is refused — wait for its work to finish, or stop its current turn first. action "wake" resumes a dormant or slept teammate without starting a turn (an already-live teammate is a no-op). Returns the member\'s state after the action.',
+    guidance: TEAM_MEMBER_UPDATE_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    schema: {
+      type: 'object',
+      properties: {
+        member: {
+          type: 'string',
+          description: 'Teammate name as shown by team_list_agents; cannot be "lead".',
+        },
+        action: {
+          type: 'string',
+          enum: [...TEAM_MEMBER_UPDATE_ACTIONS],
+          description: 'Lifecycle action to apply: "stop" (interrupt current turn), "sleep" (idle only) or "wake" (resume dormant/slept).',
+        },
+      },
+      required: ['member', 'action'],
+      additionalProperties: false,
+    },
+    async run(input) {
+      const member = asString(input.member, 'member')
+      const action = asString(input.action, 'action')
+      if (!isTeamMemberUpdateAction(action)) {
+        throw new ToolInputError(`action must be one of ${TEAM_MEMBER_UPDATE_ACTIONS.join(', ')}`)
+      }
+      return invoke(async () => {
+        const updated = await port.updateMember(sessionId, { member, action })
+        return { member: updated }
+      })
+    },
+  }
+
+  const teamRemoveMember: ToolDef<Record<string, unknown>> = {
+    name: 'team_remove_member',
+    description:
+      'Permanently remove a teammate from the team. Destructive: the teammate\'s session is deleted (its session entry, handle and context are gone), any pending or in-progress team tasks it owns are released back to the unowned pending pool (completed/cancelled history keeps the owner name), and its pending queued team deliveries are discarded; the team message log stays. Use this only when the user agrees the teammate should be removed or the teammate is done. Requires user permission unless permissions are bypassed. Only the lead can call this.',
+    guidance: TEAM_REMOVE_MEMBER_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    schema: {
+      type: 'object',
+      properties: {
+        member: {
+          type: 'string',
+          description: 'Teammate name as shown by team_list_agents; cannot be "lead".',
+        },
+      },
+      required: ['member'],
+      additionalProperties: false,
+    },
+    async run(input) {
+      const member = asString(input.member, 'member')
+      return invoke(async () => {
+        const removed = await port.removeMember(sessionId, member)
+        return { removed: true, member: removed }
       })
     },
   }
@@ -372,6 +448,8 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
 
   return [
     teamSpawn,
+    teamMemberUpdate,
+    teamRemoveMember,
     teamListAgents,
     teamSendMessage,
     teamTaskCreate,
@@ -417,9 +495,11 @@ export function renderTeamPolicy(ctx: TeamToolContext): string {
         '- You alone can call `team_spawn` to create teammates. Each teammate is a durable independent session with its own transcript, context and history — it is not a one-shot nested subagent.',
         '- Spawn a teammate when work can proceed independently or should continue across later messages. Use `Agent`/`Task` for a one-shot nested subtask that only returns a final report.',
         '- Give every spawned teammate a complete, self-contained initial task; teammates cannot see your conversation. Follow up with `team_send_message`.',
+        '- You alone can manage teammates with `team_member_update`: `stop` interrupts a teammate\'s current turn or queued input (queued team messages stay pending for a later idle boundary instead of starting a new turn; no turn in flight — idle, dormant, or only background work — is a no-op), `sleep` unloads an idle teammate to release its resources (refused while working — wait for its work to finish, or stop its current turn first), and `wake` restores a dormant/slept teammate without starting a turn. An idle/dormant stop or sleep and a live wake are no-ops.',
+        '- `team_remove_member` permanently deletes a teammate and its session and releases its open tasks to the unowned pending pool. It is destructive and requires user permission unless permissions are bypassed, so use it only when the user agrees or the teammate is done.',
       ]
     : [
-        `- You were spawned by the lead as a durable teammate session named "${ctx.name}". You cannot spawn more teammates; report blockers or ask for a split via \`team_send_message\` to "lead".`,
+        `- You were spawned by the lead as a durable teammate session named "${ctx.name}". You cannot spawn more teammates and you cannot manage members (stop, sleep, wake, remove) — only the lead can; report blockers or ask for a split via \`team_send_message\` to "lead".`,
         '- Work on tasks from the shared team task board: claim a task before editing, keep its status current, and complete it when done.',
       ]
   return [

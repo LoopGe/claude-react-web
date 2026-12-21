@@ -231,6 +231,21 @@ export interface TeamMemberSpawnInput {
   isolation?: TeamIsolationMode
 }
 
+/** Lead-side member lifecycle actions: stop the current turn, sleep an idle
+ *  member to dormant, or wake a dormant/slept member without starting a turn. */
+export const TEAM_MEMBER_UPDATE_ACTIONS = ['stop', 'sleep', 'wake'] as const
+export type TeamMemberUpdateAction = (typeof TEAM_MEMBER_UPDATE_ACTIONS)[number]
+
+export function isTeamMemberUpdateAction(value: unknown): value is TeamMemberUpdateAction {
+  return typeof value === 'string' && (TEAM_MEMBER_UPDATE_ACTIONS as readonly string[]).includes(value)
+}
+
+export interface TeamMemberUpdateInput {
+  /** Teammate name as shown by team_list_agents (never `lead`). */
+  member: string
+  action: TeamMemberUpdateAction
+}
+
 export const TEAM_ISOLATION_MODES = ['shared', 'worktree'] as const
 export type TeamIsolationMode = (typeof TEAM_ISOLATION_MODES)[number]
 
@@ -260,6 +275,8 @@ export type TeamErrorCode =
   | 'TEAM_NAME_TAKEN'
   | 'TEAM_MEMBER_LIMIT'
   | 'TEAM_MEMBER_NOT_FOUND'
+  | 'TEAM_MEMBER_NOT_IDLE'
+  | 'TEAM_MEMBER_ACTION_INVALID'
   | 'TEAM_SESSION_NOT_FOUND'
   | 'TEAM_TARGET_UNAVAILABLE'
   | 'TEAM_TASK_NOT_FOUND'

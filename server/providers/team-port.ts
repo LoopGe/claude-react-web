@@ -7,6 +7,7 @@ import type {
   TeamAgent,
   TeamErrorCode,
   TeamMemberSpawnInput,
+  TeamMemberUpdateInput,
   TeamMessage,
   TeamRole,
   TeamTask,
@@ -49,6 +50,12 @@ export interface TeamToolPort {
    *  Team mode toggle lands on the next turn without a respawn. */
   context(sessionId: string): TeamToolContext | null
   spawnMember(sessionId: string, input: TeamMemberSpawnInput): Promise<{ sessionId: string; name: string }>
+  /** Lead-only member lifecycle: stop the current turn, sleep an idle member,
+   *  or wake a dormant/slept member. Returns the member's fresh team state. */
+  updateMember(sessionId: string, input: TeamMemberUpdateInput): Promise<TeamAgent>
+  /** Lead-only, destructive: remove a teammate and delete its session (its
+   *  open tasks are released back to the unowned pending pool). */
+  removeMember(sessionId: string, member: string): Promise<{ sessionId: string; name: string }>
   listAgents(sessionId: string): Promise<TeamAgent[]>
   sendMessage(
     sessionId: string,

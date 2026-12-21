@@ -518,6 +518,220 @@ describe('SessionManager Agent Team lifecycle', () => {
     ])
   })
 
+  it('stops a busy teammate without letting the queued team inbox start a new turn', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker', prompt: 'Start' })
+    await sm.teamSendMessage(lead.id, { to: 'worker', text: 'queued while busy' })
+    // The initial task is still in flight: the follow-up is held in the inbox.
+    expect(teamFrames(sm, memberId).map((f) => f.content)).toEqual(['Team message from lead:\nStart'])
+
+    const stopped = await sm.teamUpdateMember(lead.id, { member: 'worker', action: 'stop' })
+    expect(stopped).toMatchObject({ name: 'worker', sessionId: memberId, role: 'member' })
+    expect(mockHandles[1].interrupt).toHaveBeenCalledWith({ skipTeamIdleFlush: true })
+    // Idle/dormant start state is asserted by the member still showing working
+    // until its aborted turn's result settles below (the fake interrupt does
+    // not synthesize a result frame).
+
+    // The interrupted turn's result settles the member: no completion notice,
+    // no inbox flush, and no new turn starts for the queued message.
+    mockHandles[1].emit({
+      type: 'result', subtype: 'error_during_execution', uuid: 'res-stop', session_id: memberId,
+      num_turns: 1, result: 'interrupted by user', is_error: true,
+      usage: { input_tokens: 1, iterations: [] }, modelUsage: {},
+    })
+    expect(await waitFor(() => sm.get(memberId).phase === 'idle')).toBe(true)
+    await new Promise((r) => setTimeout(r, 150))
+    expect(teamFrames(sm, memberId).map((f) => f.content)).toEqual(['Team message from lead:\nStart'])
+    const mid = await sm.getTeamSnapshot(lead.id)
+    expect(mid.messages.some((m) => m.kind === 'notice')).toBe(false)
+    expect(mid.messages.at(-1)).toMatchObject({ text: 'queued while busy', delivered: true })
+
+    // A later message flushes the retained inbox together with itself.
+    await sm.teamSendMessage(lead.id, { to: 'worker', text: 'later follow-up' })
+    expect(await waitFor(() => teamFrames(sm, memberId).some(
+      (f) => f.content.startsWith('Team batch (2 queued messages)'),
+    ))).toBe(true)
+    const batch = teamFrames(sm, memberId).find(
+      (f) => f.content.startsWith('Team batch (2 queued messages)'),
+    )!
+    expect(parseTeamDeliveryBatch(batch.content)).toEqual([
+      { kind: 'message', from: 'lead', body: 'queued while busy' },
+      { kind: 'message', from: 'lead', body: 'later follow-up' },
+    ])
+    expect(mockHandles[1].interrupt).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats stop as a no-op when a member is working only because of a pending approval', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const approval = sm.requestPluginApproval(memberId, { title: 'Install helper' }, { pluginId: 'test-plugin' })
+    expect(await waitFor(() => sm.get(memberId).phase === 'working')).toBe(true)
+
+    // Phase is working (pending approval) but no turn is in flight: stop is a
+    // no-op, calls no host interrupt, and arms no suppression token.
+    const stopped = await sm.teamUpdateMember(lead.id, { member: 'worker', action: 'stop' })
+    expect(stopped).toMatchObject({ name: 'worker', phase: 'working', live: true })
+    expect(mockHandles[1].interrupt).not.toHaveBeenCalled()
+
+    // A later genuine settle still notifies the lead (no leaked token).
+    await sm.send(memberId, 'do real work')
+    mockHandles[1].emit({
+      type: 'result', subtype: 'success', uuid: 'res-real', session_id: memberId,
+      num_turns: 1, result: 'approval-safe work done', is_error: false,
+      usage: { input_tokens: 1, iterations: [] }, modelUsage: {},
+    })
+    // The approval notice already made the lead busy in this fake fixture, so
+    // the completion notice batches to the lead instead of entering its
+    // history; assert on the recorded (delivered) team notice.
+    expect(await waitFor(async () => {
+      const snap = await sm.getTeamSnapshot(lead.id)
+      return snap.messages.some((m) => m.kind === 'notice' && m.text.includes('approval-safe work done') && m.delivered === true)
+    })).toBe(true)
+    void approval.catch(() => {})
+  })
+
+  it('keeps a lead stop suppressed when a non-settle bookend lands while a turn is still in flight', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker', prompt: 'Start' })
+    await sm.teamSendMessage(lead.id, { to: 'worker', text: 'queued while busy' })
+    // Two raw provider-input prompts: the fake's result emit drains one,
+    // leaving the other in the provider input queue (queueDepth > 0) so the
+    // session still has work in flight after the non-settle bookend.
+    const live = (sm as unknown as {
+      sessions: Map<string, { services: { handle: { enqueueUserMessage: (m: unknown) => void } } }>
+    }).sessions.get(memberId)!
+    for (const n of [1, 2]) {
+      live.services.handle.enqueueUserMessage({
+        type: 'user',
+        message: { role: 'user', content: `queued provider prompt ${n}` },
+        parent_tool_use_id: null,
+        uuid: `queued-prompt-${n}`,
+        session_id: memberId,
+      })
+    }
+
+    await sm.teamUpdateMember(lead.id, { member: 'worker', action: 'stop' })
+    mockHandles[1].emit({
+      type: 'result', subtype: 'success', uuid: 'res-bookend', session_id: memberId,
+      num_turns: 0, result: '', is_error: false,
+      usage: { input_tokens: 0, iterations: [] }, modelUsage: {},
+    })
+    await new Promise((r) => setTimeout(r, 100))
+    expect(sm.get(memberId).phase).toBe('working')
+    expect(teamFrames(sm, memberId).some((f) => f.content.includes('queued while busy'))).toBe(false)
+
+    // The real aborted turn settles: the token is still armed, so the notice
+    // is suppressed and the team inbox stays pending.
+    mockHandles[1].emit({
+      type: 'result', subtype: 'error_during_execution', uuid: 'res-stop', session_id: memberId,
+      num_turns: 1, result: 'interrupted by user', is_error: true,
+      usage: { input_tokens: 1, iterations: [] }, modelUsage: {},
+    })
+    await new Promise((r) => setTimeout(r, 150))
+    expect(teamFrames(sm, memberId).some((f) => f.content.includes('queued while busy'))).toBe(false)
+    const snap = await sm.getTeamSnapshot(lead.id)
+    expect(snap.messages.some((m) => m.kind === 'notice')).toBe(false)
+    expect(snap.messages.at(-1)).toMatchObject({ text: 'queued while busy', delivered: true })
+    expect(mockHandles[1].interrupt).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops the stop suppression when a non-settle result leaves the member idle, so a later genuine settle is not swallowed', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker', prompt: 'Start' })
+    await sm.teamSendMessage(lead.id, { to: 'worker', text: 'queued while busy' })
+    await sm.teamUpdateMember(lead.id, { member: 'worker', action: 'stop' })
+
+    // Non-settle final empty result with no queued work left: the member goes
+    // idle, the token is dropped, and the team inbox is still not flushed.
+    mockHandles[1].emit({
+      type: 'result', subtype: 'success', uuid: 'res-final-empty', session_id: memberId,
+      num_turns: 0, result: '', is_error: false,
+      usage: { input_tokens: 0, iterations: [] }, modelUsage: {},
+    })
+    expect(await waitFor(() => sm.get(memberId).phase === 'idle')).toBe(true)
+    await new Promise((r) => setTimeout(r, 120))
+    expect(teamFrames(sm, memberId).map((f) => f.content)).toEqual(['Team message from lead:\nStart'])
+    expect((await sm.getTeamSnapshot(lead.id)).messages.some((m) => m.kind === 'notice')).toBe(false)
+
+    // A later genuine turn settles: its notice is delivered AND the retained
+    // team inbox flushes on that genuine idle boundary.
+    await sm.send(memberId, 'real work')
+    mockHandles[1].emit({
+      type: 'result', subtype: 'success', uuid: 'res-real', session_id: memberId,
+      num_turns: 1, result: 'real done', is_error: false,
+      usage: { input_tokens: 1, iterations: [] }, modelUsage: {},
+    })
+    expect(await waitFor(async () => {
+      const snap = await sm.getTeamSnapshot(lead.id)
+      return snap.messages.some((m) => m.kind === 'notice' && m.from === 'worker')
+    })).toBe(true)
+    expect(historyText(sm, lead.id)).toContain('real done')
+    expect(await waitFor(() => historyText(sm, memberId).includes('Team message from lead:\\nqueued while busy'))).toBe(true)
+  })
+
+  it('sleeps an idle teammate, refuses a busy one, and wakes it without starting a turn', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const idle = await sm.spawnTeamMember(lead.id, { name: 'idle-one' })
+    const slept = await sm.teamUpdateMember(lead.id, { member: 'idle-one', action: 'sleep' })
+    expect(slept).toMatchObject({ name: 'idle-one', phase: 'dormant', live: false })
+    expect(sm.get(idle.sessionId).phase).toBe('dormant')
+    expect(store.get(idle.sessionId)?.slept).toBe(true)
+
+    const busy = await sm.spawnTeamMember(lead.id, { name: 'busy-one', prompt: 'Work' })
+    await expect(sm.teamUpdateMember(lead.id, { member: 'busy-one', action: 'sleep' }))
+      .rejects.toMatchObject({ code: 'TEAM_MEMBER_NOT_IDLE', status: 409 })
+    expect(sm.get(busy.sessionId).phase).toBe('working')
+
+    // Waking a slept member spawns a fresh handle without starting a turn.
+    const handlesBefore = mockHandles.length
+    const woken = await sm.teamUpdateMember(lead.id, { member: 'idle-one', action: 'wake' })
+    expect(mockHandles.length).toBe(handlesBefore + 1)
+    expect(woken).toMatchObject({ name: 'idle-one', live: true })
+    expect(sm.get(idle.sessionId).phase).toBe('idle')
+    expect(store.get(idle.sessionId)?.slept).toBe(false)
+    await new Promise((r) => setTimeout(r, 100))
+    expect(mockHandles.at(-1)!.consumed).toEqual([])
+    expect(teamFrames(sm, idle.sessionId)).toEqual([])
+
+    // Waking an already-live member is a no-op.
+    await sm.teamUpdateMember(lead.id, { member: 'idle-one', action: 'wake' })
+    expect(mockHandles.length).toBe(handlesBefore + 1)
+    expect(sm.get(idle.sessionId).phase).toBe('idle')
+  })
+
+  it('removes a teammate session through the lead tool and releases its tasks', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'worker', prompt: 'Start' })
+    await sm.teamSendMessage(lead.id, { to: 'worker', text: 'queued for removed member' })
+    const task = await sm.teamCreateTask(lead.id, { subject: 'owned', owner: 'worker' })
+    await sm.teamUpdateTask(sessionId, { taskId: task.id, action: 'claim' })
+
+    const removed = await sm.teamRemoveMember(lead.id, 'worker')
+    expect(removed).toEqual({ sessionId, name: 'worker' })
+    expect(sm.list().some((s) => s.id === sessionId)).toBe(false)
+    expect(store.get(sessionId)).toBeUndefined()
+    const after = await sm.getTeamSnapshot(lead.id)
+    expect(after.tasks).toEqual([
+      expect.objectContaining({ id: task.id, status: 'pending', owner: undefined }),
+    ])
+    // Pending deliveries are discarded by the unload/delete cascade.
+    expect(await waitFor(async () => {
+      const snap = await sm.getTeamSnapshot(lead.id)
+      const rec = snap.messages.find((m) => m.text === 'queued for removed member')
+      return rec?.delivered === false && rec?.error === 'target session is terminated'
+    })).toBe(true)
+    // Member tools stay lead-only and the removed name is gone from the roster.
+    const { sessionId: secondId } = await sm.spawnTeamMember(lead.id, { name: 'second' })
+    await expect(sm.teamRemoveMember(secondId, 'worker')).rejects.toMatchObject({ code: 'TEAM_LEAD_REQUIRED' })
+    await expect(sm.teamRemoveMember(lead.id, 'worker')).rejects.toMatchObject({ code: 'TEAM_MEMBER_NOT_FOUND' })
+  })
+
   it('deleting the lead cascades teammates and removes the team store', async () => {
     const lead = await sm.create({ cwd: dir, model: 'test-model' })
     await sm.setTeamMode(lead.id, true)

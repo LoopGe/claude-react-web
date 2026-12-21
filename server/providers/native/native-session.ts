@@ -103,7 +103,7 @@ import {
   type NativeMcpElicitationResult,
 } from './mcp/elicitation.js'
 import { ToolInputError, type ToolDef } from './tools/types.js'
-import { createTeamTools, renderTeamPolicy } from './tools/team.js'
+import { createTeamTools, renderTeamPolicy, TEAM_LEAD_ONLY_TOOL_NAMES } from './tools/team.js'
 import { TeamToolError, type TeamToolPort } from '../team-port.js'
 import { createAgentTool, type AgentToolDeps } from './subagent.js'
 import { EXPLORE_AGENT_DESCRIPTION, EXPLORE_AGENT_NAME } from './explore.js'
@@ -3214,11 +3214,12 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       disallowedTools: baseToolProfile?.disallowedTools,
     }, this.mcpToolServers)
     // Team tools mount on the MAIN thread only while the live Team mode is
-    // enabled; team_spawn is lead-only. Read live on every rebuild so a Team
+    // enabled; spawn and member management (team_member_update,
+    // team_remove_member) are lead-only. Read live on every rebuild so a Team
     // mode toggle lands on the next turn without a respawn.
     const teamCtx = this.teamContext()
     const teamTools = teamCtx?.enabled
-      ? this.teamTools.filter((tool) => teamCtx.role === 'lead' || tool.name !== 'team_spawn')
+      ? this.teamTools.filter((tool) => teamCtx.role === 'lead' || !TEAM_LEAD_ONLY_TOOL_NAMES.has(tool.name))
       : []
     // The main turn keeps its existing field-wise base/persona merge. Each
     // field wins independently; a persona [] is an explicit empty allowlist.

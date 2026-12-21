@@ -49,9 +49,10 @@ function toolUseTurn(id: string, name: string, input: Record<string, unknown>): 
 }
 
 const TEAM_TOOL_NAMES = [
-  'team_spawn', 'team_list_agents', 'team_send_message',
+  'team_spawn', 'team_member_update', 'team_remove_member', 'team_list_agents', 'team_send_message',
   'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
 ]
+const TEAM_LEAD_ONLY_TOOL_NAMES = ['team_spawn', 'team_member_update', 'team_remove_member']
 
 const managers: SessionManager[] = []
 const dirs: string[] = []
@@ -149,7 +150,7 @@ describe('native Agent Team e2e', () => {
     expect(withoutTeam.system).not.toContain('# Agent Team')
   })
 
-  it('gives a teammate every team tool except team_spawn, with a teammate policy and nested stripping', async () => {
+  it('gives a teammate every team tool except the lead-only ones, with a teammate policy and nested stripping', async () => {
     const fx = await makeFixture()
     const lead = await fx.sm.create({ cwd: fx.dir, model: 'test-model', provider: 'native', title: 'team lead', promptSuggestions: false })
     await fx.sm.setTeamMode(lead.id, true)
@@ -162,10 +163,15 @@ describe('native Agent Team e2e', () => {
     await vi.waitFor(() => expect(fx.requests.some((r) => r.system.includes('You are teammate "worker"'))).toBe(true))
     const req = fx.requests.find((r) => r.system.includes('You are teammate "worker"'))!
     const names = toolNames(req)
-    expect(names).toEqual(expect.arrayContaining(TEAM_TOOL_NAMES.filter((n) => n !== 'team_spawn')))
-    expect(names).not.toContain('team_spawn')
+    expect(names).toEqual(expect.arrayContaining(
+      TEAM_TOOL_NAMES.filter((n) => !TEAM_LEAD_ONLY_TOOL_NAMES.includes(n)),
+    ))
+    for (const leadOnly of TEAM_LEAD_ONLY_TOOL_NAMES) expect(names).not.toContain(leadOnly)
     expect(req.system).toContain('# Agent Team')
     expect(req.system).toContain('You are teammate "worker"')
+    expect(req.system).toContain('cannot manage members')
+    expect(req.system).not.toContain('team_member_update')
+    expect(req.system).not.toContain('team_remove_member')
     await vi.waitFor(() => expect(fx.sm.get(sessionId).phase).toBe('idle'))
 
     // Nested Agent/Task runs and the subagent prompt never see Team surfaces.

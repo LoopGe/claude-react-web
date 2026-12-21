@@ -215,7 +215,10 @@ const SAFE_AUTO_TOOLS: ReadonlySet<string> = new Set([
   // Agent Team session-local control tools (native): they only coordinate
   // team stores and sessions — no filesystem or network access. Safe in auto
   // mode, like the Task* family; they never open a permission dialog.
-  'team_spawn', 'team_list_agents', 'team_send_message',
+  // team_remove_member is deliberately NOT here: it permanently deletes a
+  // teammate session, so it goes through the normal classifier gate in auto
+  // mode and prompts the user in default mode.
+  'team_spawn', 'team_member_update', 'team_list_agents', 'team_send_message',
   'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
   // User interaction (intercepted above but guard just in case)
   'AskUserQuestion',

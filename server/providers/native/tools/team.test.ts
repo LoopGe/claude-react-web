@@ -2,11 +2,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { TeamToolError, type TeamToolContext, type TeamToolPort } from '../../team-port.js'
 import { ToolInputError } from './types.js'
 import {
+  TEAM_LEAD_ONLY_TOOL_NAMES,
   TEAM_TOOL_NAMES,
   createTeamTools,
   renderTeamPolicy,
 } from './team.js'
-import type { TeamMessage, TeamTask } from '../../../../shared/team.js'
+import type { TeamAgent, TeamMessage, TeamTask } from '../../../../shared/team.js'
 
 const CTX = { cwd: process.cwd(), signal: new AbortController().signal }
 
@@ -21,9 +22,14 @@ function fakePort(overrides: Partial<TeamToolPort> = {}) {
   const message: TeamMessage = {
     seq: 1, kind: 'message', from: 'lead', to: 'worker', text: 'hi', createdAt: 1, delivered: true,
   }
+  const member: TeamAgent = {
+    name: 'worker', sessionId: 'member-1', role: 'member', phase: 'idle', live: true,
+  }
   const port: TeamToolPort = {
     context: vi.fn(() => null),
     spawnMember: vi.fn(async () => ({ sessionId: 'member-1', name: 'worker' })),
+    updateMember: vi.fn(async () => member),
+    removeMember: vi.fn(async () => ({ sessionId: 'member-1', name: 'worker' })),
     listAgents: vi.fn(async () => [{
       name: 'lead', sessionId: 'lead-1', role: 'lead' as const, phase: 'idle' as const, live: true,
     }]),
@@ -45,14 +51,17 @@ function toolOf(port: TeamToolPort, name: string) {
 }
 
 describe('createTeamTools', () => {
-  it('exposes the seven team tools with stable schemas', () => {
+  it('exposes the nine team tools with stable schemas', () => {
     const port = fakePort()
     const tools = createTeamTools(port, 'lead-1')
     expect(tools.map((t) => t.name)).toEqual([
-      'team_spawn', 'team_list_agents', 'team_send_message',
+      'team_spawn', 'team_member_update', 'team_remove_member', 'team_list_agents', 'team_send_message',
       'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
     ])
     expect(new Set(tools.map((t) => t.name))).toEqual(new Set(TEAM_TOOL_NAMES))
+    expect(new Set(TEAM_LEAD_ONLY_TOOL_NAMES)).toEqual(
+      new Set(['team_spawn', 'team_member_update', 'team_remove_member']),
+    )
     const readOnlyNames = new Set(['team_list_agents', 'team_task_list', 'team_task_get'])
     for (const tool of tools) {
       expect(tool.description.length).toBeGreaterThan(20)
@@ -64,6 +73,15 @@ describe('createTeamTools', () => {
     expect(toolOf(port, 'team_task_update').schema).toMatchObject({
       required: ['taskId', 'action'],
     })
+    expect(toolOf(port, 'team_member_update').schema).toMatchObject({
+      required: ['member', 'action'],
+      properties: { action: { enum: ['stop', 'sleep', 'wake'] } },
+    })
+    expect(toolOf(port, 'team_remove_member').schema).toMatchObject({
+      required: ['member'],
+    })
+    expect(toolOf(port, 'team_remove_member').description).toContain('Destructive')
+    expect(toolOf(port, 'team_remove_member').description).toContain('permission')
   })
 
   it('team_spawn forwards name/prompt and returns compact JSON', async () => {
@@ -195,6 +213,47 @@ describe('createTeamTools', () => {
     })
   })
 
+  it('team_member_update forwards member/action and returns the updated member', async () => {
+    const port = fakePort()
+    for (const action of ['stop', 'sleep', 'wake'] as const) {
+      const out = await toolOf(port, 'team_member_update').run({ member: 'worker', action }, CTX)
+      expect(port.updateMember).toHaveBeenLastCalledWith('lead-1', { member: 'worker', action })
+      expect(out.isError).toBeUndefined()
+      expect(JSON.parse(out.text)).toEqual({
+        member: { name: 'worker', sessionId: 'member-1', role: 'member', phase: 'idle', live: true },
+      })
+    }
+  })
+
+  it('team_remove_member forwards the member and returns a compact removal result', async () => {
+    const port = fakePort()
+    const out = await toolOf(port, 'team_remove_member').run({ member: 'worker' }, CTX)
+    expect(port.removeMember).toHaveBeenCalledWith('lead-1', 'worker')
+    expect(out.isError).toBeUndefined()
+    expect(JSON.parse(out.text)).toEqual({ removed: true, member: { sessionId: 'member-1', name: 'worker' } })
+  })
+
+  it('maps lifecycle TeamToolError codes to compact JSON with isError', async () => {
+    const port = fakePort({
+      updateMember: vi.fn(async () => {
+        throw new TeamToolError('TEAM_MEMBER_NOT_IDLE', 'teammate "worker" is not idle')
+      }),
+      removeMember: vi.fn(async () => {
+        throw new TeamToolError('TEAM_LEAD_REQUIRED', 'only the lead can perform this action')
+      }),
+    })
+    const sleepOut = await toolOf(port, 'team_member_update').run({ member: 'worker', action: 'sleep' }, CTX)
+    expect(sleepOut.isError).toBe(true)
+    expect(JSON.parse(sleepOut.text)).toEqual({
+      error: { code: 'TEAM_MEMBER_NOT_IDLE', message: 'teammate "worker" is not idle' },
+    })
+    const removeOut = await toolOf(port, 'team_remove_member').run({ member: 'worker' }, CTX)
+    expect(removeOut.isError).toBe(true)
+    expect(JSON.parse(removeOut.text)).toEqual({
+      error: { code: 'TEAM_LEAD_REQUIRED', message: 'only the lead can perform this action' },
+    })
+  })
+
   it('rejects malformed tool input with ToolInputError', async () => {
     const port = fakePort()
     await expect(toolOf(port, 'team_spawn').run({ name: 42 }, CTX)).rejects.toBeInstanceOf(ToolInputError)
@@ -205,6 +264,16 @@ describe('createTeamTools', () => {
     await expect(toolOf(port, 'team_task_create').run({ subject: 'x', notify: 'yes' }, CTX))
       .rejects.toBeInstanceOf(ToolInputError)
     await expect(toolOf(port, 'team_task_update').run({ taskId: 'task-1', action: 'reassign', notify: 1 }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(toolOf(port, 'team_member_update').run({ member: 42, action: 'stop' }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(toolOf(port, 'team_member_update').run({ member: 'worker', action: 'explode' }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(toolOf(port, 'team_member_update').run({ member: 'worker' }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(toolOf(port, 'team_remove_member').run({ member: 42 }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(toolOf(port, 'team_remove_member').run({}, CTX))
       .rejects.toBeInstanceOf(ToolInputError)
   })
 })
@@ -225,11 +294,21 @@ describe('renderTeamPolicy', () => {
     expect(leadText).toContain('You are the team lead')
     expect(leadText).toContain('team_spawn')
     expect(leadText).toContain('writeScopes')
+    expect(leadText).toContain('team_member_update')
+    expect(leadText).toContain('`stop` interrupts')
+    expect(leadText).toContain('`sleep` unloads an idle teammate')
+    expect(leadText).toContain('`wake` restores a dormant/slept teammate without starting a turn')
+    expect(leadText).toContain('team_remove_member')
+    expect(leadText).toContain('destructive')
+    expect(leadText).toContain('user permission')
 
     const memberText = renderTeamPolicy(member)
     expect(memberText).toContain('You are teammate "worker"')
     expect(memberText).toContain('You cannot spawn more teammates')
+    expect(memberText).toContain('cannot manage members')
     expect(memberText).toContain('shared team task board')
+    expect(memberText).not.toContain('team_member_update')
+    expect(memberText).not.toContain('team_remove_member')
   })
 
   it('states the coordination invariants: advisory scopes, no wake on task changes, no team ops in nested runs', () => {
