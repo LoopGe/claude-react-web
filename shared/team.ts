@@ -26,6 +26,10 @@ export const TEAM_MESSAGE_TEXT_MAX = 16_384
 export const TEAM_TASK_WRITE_SCOPES_MAX = 32
 export const TEAM_TASK_WRITE_SCOPE_MAX_LEN = 500
 export const TEAM_NOTICE_SUMMARY_MAX = 500
+/** Upper bounds for one coalesced team-delivery batch (queued while the
+ *  target was busy, delivered as one user turn on the next idle boundary). */
+export const TEAM_BATCH_MAX_ITEMS = 20
+export const TEAM_BATCH_MAX_CHARS = 12_000
 
 /** How `writeScopes` on the shared task board are treated. `advisory`
  *  (default, and the meaning of an absent field on older stores) renders the
@@ -301,6 +305,115 @@ export function formatTeamApprovalNoticeText(memberName: string, requestLabel: s
   const raw = requestLabel.trim() || 'a pending request'
   const label = raw.length > 120 ? `${raw.slice(0, 117)}...` : raw
   return `Team notice: teammate "${memberName}" is waiting for the user to approve: ${label}. The teammate stays blocked until the user responds from the Team page; you cannot approve it.`
+}
+
+/** A queued team delivery held in the TeamService inbox while its target is
+ *  busy, then coalesced with its siblings into one user turn. `text` is the
+ *  raw message body for kind `message`, and the full model-facing notice text
+ *  for kind `notice`. */
+export interface TeamDeliveryBatchItem {
+  kind: TeamMessageKind
+  from: string
+  text: string
+}
+
+/** One parsed block of a coalesced batch delivery (transcript rendering). */
+export interface TeamDeliveryBatchBlock {
+  kind: TeamMessageKind
+  from: string
+  /** Message body with its `Team message from <from>:` prefix stripped, or
+   *  the notice text with its leading `Team notice: ` label stripped. */
+  body: string
+}
+
+const TEAM_BATCH_TOKEN_RE = /^[0-9a-f]{8}$/
+const TEAM_BATCH_HEADER_RE = /^Team batch \(([1-9]\d*) queued messages\) \[id:([0-9a-f]{8})\]:\n/
+const TEAM_BATCH_MESSAGE_BLOCK_RE = /^Team message from ([^\n:]+):\n([\s\S]*)$/
+const TEAM_NOTICE_BLOCK_FROM_RE = /^teammate "([^"]+)"/
+
+function singleTeamDeliveryText(item: TeamDeliveryBatchItem): string {
+  return item.kind === 'message' ? formatTeamMessageText(item.from, item.text) : item.text
+}
+
+/** Model-facing text for one queued delivery (exact legacy format), or for a
+ *  batch wrapped in a self-describing envelope. The caller-supplied `token`
+ *  must be freshly random per multi-item batch (never reused or derived from
+ *  visible state) so body text cannot predict the per-block delimiter; a
+ *  single item keeps the legacy format so rendering/provenance is unchanged. */
+export function formatTeamDeliveryBatch(items: readonly TeamDeliveryBatchItem[], token: string): string {
+  if (items.length === 0) return ''
+  if (!TEAM_BATCH_TOKEN_RE.test(token)) throw new RangeError('team batch token must be 8 lowercase hex chars')
+  if (items.length > TEAM_BATCH_MAX_ITEMS) {
+    throw new RangeError(`team delivery batch supports at most ${TEAM_BATCH_MAX_ITEMS} items`)
+  }
+  if (items.length === 1) return singleTeamDeliveryText(items[0]!)
+  const blocks = items.map((item, index) =>
+    `--- [${index + 1}/${items.length}] ${token} ---\n${singleTeamDeliveryText(item)}`,
+  )
+  return `Team batch (${items.length} queued messages) [id:${token}]:\n${blocks.join('\n\n')}`
+}
+
+function parseTeamDeliveryBatchBlock(content: string): TeamDeliveryBatchBlock | null {
+  const message = TEAM_BATCH_MESSAGE_BLOCK_RE.exec(content)
+  if (message) return { kind: 'message', from: message[1]!, body: message[2]! }
+  const noticePrefix = 'Team notice: '
+  if (content.startsWith(noticePrefix)) {
+    const rest = content.slice(noticePrefix.length)
+    const from = TEAM_NOTICE_BLOCK_FROM_RE.exec(rest)
+    if (!from) return null
+    return { kind: 'notice', from: from[1]!, body: rest }
+  }
+  return null
+}
+
+/** Split a batch envelope back into blocks. Returns null for single-item
+ *  deliveries or any malformed envelope (the renderer falls back to raw
+ *  text); block boundaries are validated against the header's count and the
+ *  per-batch token so bodies cannot spoof or truncate blocks. */
+export function parseTeamDeliveryBatch(raw: string): TeamDeliveryBatchBlock[] | null {
+  const header = TEAM_BATCH_HEADER_RE.exec(raw)
+  if (!header) return null
+  const count = Number(header[1])
+  const token = header[2]!
+  if (!Number.isSafeInteger(count) || count < 2 || count > TEAM_BATCH_MAX_ITEMS) return null
+  const blocks: TeamDeliveryBatchBlock[] = []
+  let pos = header[0].length
+  for (let index = 1; index <= count; index += 1) {
+    const delim = `--- [${index}/${count}] ${token} ---\n`
+    if (!raw.startsWith(delim, pos)) return null
+    const contentStart = pos + delim.length
+    let contentEnd = raw.length
+    if (index < count) {
+      const nextDelim = `--- [${index + 1}/${count}] ${token} ---\n`
+      const nextDelimPos = raw.indexOf(`\n\n${nextDelim}`, contentStart)
+      if (nextDelimPos < 0) return null
+      contentEnd = nextDelimPos
+      pos = nextDelimPos + 2
+    }
+    const block = parseTeamDeliveryBatchBlock(raw.slice(contentStart, contentEnd))
+    if (!block) return null
+    blocks.push(block)
+  }
+  return blocks
+}
+
+/** Pick the longest batch prefix within the item/character caps. A single
+ *  oversized first item is still returned alone (the transport has to carry
+ *  it somewhere). */
+export function selectTeamDeliveryBatch(
+  items: readonly TeamDeliveryBatchItem[],
+  token: string,
+): { items: TeamDeliveryBatchItem[]; text: string } {
+  if (items.length === 0) return { items: [], text: '' }
+  if (!TEAM_BATCH_TOKEN_RE.test(token)) throw new RangeError('team batch token must be 8 lowercase hex chars')
+  let take = Math.min(items.length, TEAM_BATCH_MAX_ITEMS)
+  while (take >= 1) {
+    const slice = items.slice(0, take)
+    const text = formatTeamDeliveryBatch(slice, token)
+    if (take === 1 || text.length <= TEAM_BATCH_MAX_CHARS) return { items: slice, text }
+    take -= 1
+  }
+  return { items: [], text: '' }
 }
 
 /** Machine-readable origin of a team-delivered user turn, carried on the
