@@ -21,6 +21,7 @@
 // assets and the licence/readme are installed:
 //
 //   crw-plugin.json, package.json, LICENSE*, README*   (top level)
+//   *.svg, *.png, *.webp, *.gif                        (top-level icons)
 //   dist/**, assets/**                                  (build output)
 //
 // Everything else is skipped — including any directory named `node_modules` or
@@ -102,6 +103,9 @@ export function isStoredPath(rel: string): boolean {
   if (rel.split('/').some((seg) => seg === '..' || seg === '.' || seg === '')) return false
   if (rel === 'crw-plugin.json' || rel === 'package.json') return true
   if (/^(LICENSE|README)(\.\w+)?$/.test(rel)) return true
+  // Top-level plugin artwork (e.g. `icon.svg`) referenced by manifest
+  // contributions; nested artwork belongs under `assets/`.
+  if (/^[^/]+\.(svg|png|webp|gif)$/i.test(rel)) return true
   return rel.startsWith('dist/') || rel.startsWith('assets/')
 }
 

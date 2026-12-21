@@ -18,6 +18,7 @@ function buildSource(root: string, id = 'com.example.demo'): string {
   writeFileSync(join(dir, 'package.json'), '{"name":"demo"}')
   writeFileSync(join(dir, 'README.md'), '# demo')
   writeFileSync(join(dir, 'LICENSE'), 'MIT')
+  writeFileSync(join(dir, 'icon.svg'), '<svg/>')
   writeFileSync(join(dir, 'NOTES.txt'), 'not shipped')
   writeFileSync(join(dir, 'dist', 'service.mjs'), 'export const activate = () => {}\n')
   writeFileSync(join(dir, 'dist', 'chunks', 'a.mjs'), 'export const a = 1\n')
@@ -53,6 +54,7 @@ describe('plugin store', () => {
       'dist/chunks/a.mjs',
       'dist/service.mjs',
       'dist/service.mjs.map',
+      'icon.svg',
       'package.json',
     ])
     expect(existsSync(join(staged.dir, 'src'))).toBe(false)
@@ -192,6 +194,11 @@ describe('plugin store — name + path predicates', () => {
     expect(isStoredPath('assets/a/b.png')).toBe(true)
     expect(isStoredPath('LICENSE')).toBe(true)
     expect(isStoredPath('README.md')).toBe(true)
+    expect(isStoredPath('icon.svg')).toBe(true)
+    expect(isStoredPath('photo.PNG')).toBe(true)
+    expect(isStoredPath('images/logo.svg')).toBe(false)
+    expect(isStoredPath('notes.svg')).toBe(true)
+    expect(isStoredPath('icon.txt')).toBe(false)
     expect(isStoredPath('src/service.ts')).toBe(false)
     expect(isStoredPath('dist/../src/service.ts')).toBe(false)
     expect(isStoredPath('node_modules/x/index.js')).toBe(false)

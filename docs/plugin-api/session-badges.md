@@ -31,6 +31,10 @@ with no plugin client bundle required.
 The contribution is server-only: a manifest declaring `sessionBadges` does
 not need `runtime.client`.
 
+Root-level image files (`icon.svg`, `*.png`/`*.webp`/`*.gif`) and
+everything under `assets/` are copied into the installed plugin store; nested
+artwork elsewhere is not installed.
+
 ## Runtime API
 
 ```ts
