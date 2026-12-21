@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, fireEvent, waitFor, cleanup, act, screen } from '@testing-library/react'
 import { AppPluginMarketplaceSection } from './AppPluginMarketplaceSection'
+import { LocaleContext } from '../i18n/useT'
 import type { AppPluginMarketplaceInfo, AppPluginMarketplaceUpdateStatus } from '../../shared/app-plugins/marketplace.js'
 
 vi.mock('../hooks/useApi', () => ({
@@ -659,6 +660,45 @@ describe('AppPluginMarketplaceSection Discover cards', () => {
     expect(card).toBeDefined()
     expect(card?.querySelector('.app-plugins-desc')).not.toBeNull()
     expect(card?.querySelectorAll('.status-badge').length).toBeGreaterThan(0)
+  })
+
+  it('renders the localized display name and description from the catalog response', async () => {
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+      if (url === '/app-plugins/marketplaces') {
+        return Promise.resolve({ marketplaces: [mkMp('mp1', 'https')] })
+      }
+      if (url === '/app-plugins/marketplaces/mp1/plugins') {
+        return Promise.resolve({
+          plugins: [{
+            name: 'computer-use',
+            dir: 'computer-use',
+            displayName: { en: 'Computer Use', zh: '电脑操作' },
+            description: { en: 'English description', zh: '中文描述' },
+            version: '0.4.0',
+            installed: false,
+          }],
+        })
+      }
+      return Promise.resolve({ plugins: [] })
+    })
+    ;(api.post as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => {
+      if (url === '/app-plugins/marketplaces/check-updates') return { ok: true, updates: [] }
+      return {}
+    })
+    const { container } = render(
+      <LocaleContext.Provider value="zh">
+        <AppPluginMarketplaceSection />
+      </LocaleContext.Provider>,
+    )
+    await waitFor(() => expect(rowOf(container, 'MP mp1')).toBeDefined())
+    fireEvent.click(rowOf(container, 'MP mp1')!.querySelector('.app-plugins-row-toggle')!)
+
+    await waitFor(() =>
+      expect(container.querySelector('.app-plugins-mp-plugins .app-plugins-name')?.textContent).toBe('电脑操作'),
+    )
+    expect(container.querySelector('.app-plugins-mp-plugins .app-plugins-desc')?.textContent).toBe('中文描述')
+    // The install button's accessible name follows the localized display name.
+    expect(screen.getByRole('button', { name: /电脑操作/ })).toBeTruthy()
   })
 
   it('surfaces an install failure inside the open marketplace row', async () => {

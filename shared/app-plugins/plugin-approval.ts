@@ -57,12 +57,9 @@ export interface PluginDialogsService {
 }
 
 function boundedText(value: unknown, maxChars: number): LocalizedText | null {
+  // isLocalizedText rejects maps with any non-string value, so every entry
+  // localizedTextStrings sees is a string.
   if (!isLocalizedText(value)) return null
-  // A malformed locale map must be rejected here: resolveLocalizedText calls
-  // string methods on every entry, so a non-string value would throw in render.
-  if (typeof value === 'object') {
-    if (Object.values(value).some((entry) => entry !== undefined && typeof entry !== 'string')) return null
-  }
   if (localizedTextStrings(value).some((text) => text.length > maxChars)) return null
   return value
 }

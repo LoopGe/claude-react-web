@@ -30,6 +30,7 @@ import type {
 } from '../../shared/app-plugins/marketplace.js'
 import { StatusBadge } from './StatusBadge'
 import { useT } from '../i18n/useT'
+import { useLocalizedText } from '../i18n/localizedText'
 import { MarketplaceUpdateButton } from './MarketplaceUpdateButton'
 import { ConfirmDialog } from './ConfirmDialog'
 import { CHECK_UPDATES_TIMEOUT_MS, MARKETPLACE_PULL_TIMEOUT_MS } from '../marketplace-update'
@@ -37,6 +38,7 @@ import { subscribeSettingsChanged } from '../utils/settings-sync'
 
 export function AppPluginMarketplaceSection() {
   const t = useT('pluginCenter')
+  const localized = useLocalizedText()
   const [marketplaces, setMarketplaces] = useState<AppPluginMarketplaceInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [addUrl, setAddUrl] = useState('')
@@ -278,7 +280,7 @@ export function AppPluginMarketplaceSection() {
     setBulkResult(null)
     const refreshErrors: string[] = []
     const installErrors: string[] = []
-    const installs: { mpId: string; name: string }[] = []
+    const installs: { mpId: string; name: string; label: string }[] = []
     let permissionRequired = 0
     try {
       // Phase 1 — sync every https marketplace. This makes the new catalog
@@ -301,7 +303,7 @@ export function AppPluginMarketplaceSection() {
           )
           for (const p of res.plugins ?? []) {
             if (p.installed && p.version && p.installedVersion && p.installedVersion !== p.version) {
-              installs.push({ mpId: m.id, name: p.name })
+              installs.push({ mpId: m.id, name: p.name, label: localized(p.displayName) ?? p.name })
             }
           }
         } catch {
@@ -333,7 +335,7 @@ export function AppPluginMarketplaceSection() {
         const it = installs[i]
         setBulkProgress(
           t('appMp.updatingItem', {
-            name: it.name,
+            name: it.label,
             index: i + 1,
             total: installs.length,
           }),
@@ -344,7 +346,7 @@ export function AppPluginMarketplaceSection() {
           )
           if (res.result?.permissionRequired) permissionRequired++
         } catch (e) {
-          installErrors.push(`${it.name}: ${(e as Error).message}`)
+          installErrors.push(`${it.label}: ${(e as Error).message}`)
         }
       }
       const parts: string[] = []
@@ -577,6 +579,7 @@ function MarketplaceRow(props: {
   busy: boolean
 }) {
   const t = useT('pluginCenter')
+  const localized = useLocalizedText()
   const { mp, expanded } = props
   const [plugins, setPlugins] = useState<AppPluginMarketplacePlugin[] | null>(null)
   const [installing, setInstalling] = useState<string | null>(null)
@@ -699,6 +702,8 @@ function MarketplaceRow(props: {
               // update is available; otherwise the installed plugin is current.
               const updateAvailable =
                 installed && p.version !== undefined && p.installedVersion !== undefined && p.installedVersion !== p.version
+              const name = localized(p.displayName) ?? p.name
+              const description = localized(p.description)
               return (
                 <li key={p.name} className="app-plugins-row">
                   <div className="app-plugins-card">
@@ -706,7 +711,7 @@ function MarketplaceRow(props: {
                     <div className="app-plugins-card-main">
                       <div className="app-plugins-row-head">
                         <div className="app-plugins-row-toggle">
-                          <span className="app-plugins-name">{p.name}</span>
+                          <span className="app-plugins-name">{name}</span>
                           {p.version && (
                             <StatusBadge tone="muted">
                               {t('appMp.version', { version: p.version })}
@@ -724,7 +729,7 @@ function MarketplaceRow(props: {
                         </div>
                       </div>
 
-                      {p.description && <p className="app-plugins-desc">{p.description}</p>}
+                      {description && <p className="app-plugins-desc">{description}</p>}
 
                       <div className="app-plugins-meta">
                         <span><code>{p.dir}</code></span>
@@ -746,7 +751,7 @@ function MarketplaceRow(props: {
                           className="btn"
                           disabled={installing === p.name || pluginActionsBlocked}
                           onClick={() => install(p.name)}
-                          aria-label={t('appMp.updateAria', { name: p.name })}
+                          aria-label={t('appMp.updateAria', { name })}
                         >
                           {t('appMp.update')}
                         </button>
@@ -756,7 +761,7 @@ function MarketplaceRow(props: {
                           className="btn btn-primary"
                           disabled={installing === p.name || pluginActionsBlocked}
                           onClick={() => install(p.name)}
-                          aria-label={t('appMp.installAria', { name: p.name })}
+                          aria-label={t('appMp.installAria', { name })}
                         >
                           {installing === p.name
                             ? t('appMp.installing')

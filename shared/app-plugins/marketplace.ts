@@ -10,17 +10,25 @@ import type { LocalizedText } from './localized-text.js'
 
 /** One plugin entry discovered in a marketplace clone. `dir` is relative to
  *  the clone root (validated for containment — no `..` / absolute). The
- *  name/description/version are hints from the catalog; the source of truth
- *  is each plugin's own `crw-plugin.json` (re-validated at install).
+ *  catalog's `name` is the stable key used by install routes and installed
+ *  matching — never localized. Each plugin's own `crw-plugin.json` is the
+ *  source of truth for display metadata: the parser enriches
+ *  `displayName`/`description`/`version` (and connector metadata) from it, so
+ *  the marketplace card shows the same localized text as the installed card,
+ *  falling back to the catalog's string hints when the manifest is unreadable.
  *
  *  `installed` / `installedVersion` are NOT part of the persisted catalog —
  *  they are annotated by `GET /:id/plugins` so the UI can show an already-
  *  installed plugin as "Installed" (or "Update" on a newer catalog version)
  *  instead of a bare Install button. */
 export interface AppPluginMarketplacePlugin {
+  /** Stable catalog key (install route segment + installed matching). */
   name: string
   dir: string
-  description?: string
+  /** Localized display name from the plugin's manifest (`name`); render sites
+   *  fall back to `name` when the manifest could not be read. */
+  displayName?: LocalizedText
+  description?: LocalizedText
   version?: string
   /** Static connector metadata read from the plugin's manifest
    *  (`contributes.connector`), so the Connectors pane can list uninstalled

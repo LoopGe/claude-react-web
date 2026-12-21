@@ -31,6 +31,12 @@ describe('isLocalizedText', () => {
     expect(isLocalizedText(['a'])).toBe(false)
     expect(isLocalizedTextMap(['a'])).toBe(false)
   })
+
+  it('rejects a map carrying any non-string value', () => {
+    expect(isLocalizedText({ en: 'Run', zh: 42 })).toBe(false)
+    expect(isLocalizedText({ en: 'Run', zh: null })).toBe(false)
+    expect(isLocalizedText({ en: 'Run', zh: undefined })).toBe(true)
+  })
 })
 
 describe('localizedTextStrings', () => {
@@ -78,5 +84,12 @@ describe('resolveLocalizedText', () => {
   it('returns undefined for undefined input or a map with no usable value', () => {
     expect(resolveLocalizedText(undefined, 'en')).toBeUndefined()
     expect(resolveLocalizedText({ en: '   ' }, 'en')).toBeUndefined()
+  })
+
+  it('ignores non-string map values instead of throwing', () => {
+    const value = { en: 'Run', zh: 42 } as unknown as { en: string; zh: string }
+    expect(resolveLocalizedText(value, 'zh')).toBe('Run')
+    const onlyBad = { zh: 42 } as unknown as { zh: string }
+    expect(resolveLocalizedText(onlyBad, 'zh')).toBeUndefined()
   })
 })

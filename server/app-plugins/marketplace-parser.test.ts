@@ -8,6 +8,7 @@ import {
   detectAppPluginMarketplaceSubdir,
   pluginDirInClone,
 } from './marketplace-parser.js'
+import { resolveLocalizedText } from '../../shared/app-plugins/localized-text.js'
 
 // The real marketplace dir shipped in the repo (plugins/).
 const PLUGINS_DIR = resolvePath(__dirname, '..', '..', 'plugins')
@@ -33,6 +34,74 @@ describe('parseAppPluginMarketplace', () => {
     expect(res.name).toBe('Test Market')
     expect(res.plugins).toHaveLength(1)
     expect(res.plugins[0]).toMatchObject({ name: 'translator', dir: 'translator' })
+  })
+
+  it('enriches display name/description/version from the plugin manifest (localized)', async () => {
+    mkdirSync(join(root, 'computer-use'), { recursive: true })
+    writeFileSync(join(root, 'computer-use', 'crw-plugin.json'), JSON.stringify({
+      manifestVersion: 2, id: 'computer-use.claude-react-web',
+      name: { en: 'Computer Use', zh: '电脑操作' },
+      description: { en: 'Observe Windows windows.', zh: '观察 Windows 窗口。' },
+      version: '2.3.0',
+      engines: { claudeReactWeb: '^0.8.0', pluginApi: '^2.5.0', node: '>=20' },
+      runtime: { service: 'dist/service.mjs' }, permissions: [],
+    }))
+    writeFileSync(join(root, 'app-plugins-marketplace.json'), JSON.stringify({
+      name: 'Test Market',
+      appPlugins: [{ name: 'computer-use', dir: 'computer-use', description: 'catalog english', version: '0.1.0' }],
+    }))
+    const res = await parseAppPluginMarketplace(root)
+    expect(res.plugins).toHaveLength(1)
+    const p = res.plugins[0]!
+    // Catalog key stays the stable (non-localized) install/match key.
+    expect(p.name).toBe('computer-use')
+    expect(p.displayName).toEqual({ en: 'Computer Use', zh: '电脑操作' })
+    // The manifest wins over the catalog's string hint.
+    expect(p.description).toEqual({ en: 'Observe Windows windows.', zh: '观察 Windows 窗口。' })
+    expect(p.version).toBe('2.3.0')
+  })
+
+  it('keeps catalog display hints when the manifest is missing or omits them', async () => {
+    writeFileSync(join(root, 'app-plugins-marketplace.json'), JSON.stringify({
+      appPlugins: [{ name: 'ghost', dir: 'ghost', description: { en: 'Ghost', zh: '幽灵' }, version: '1.2.3' }],
+    }))
+    const res = await parseAppPluginMarketplace(root)
+    expect(res.plugins).toHaveLength(1)
+    expect(res.plugins[0]).toMatchObject({
+      name: 'ghost',
+      description: { en: 'Ghost', zh: '幽灵' },
+      version: '1.2.3',
+    })
+    expect(res.plugins[0]?.displayName).toBeUndefined()
+  })
+
+  it('keeps catalog description/version when the manifest omits or invalidates them', async () => {
+    mkdirSync(join(root, 'bare'), { recursive: true })
+    writeFileSync(join(root, 'bare', 'crw-plugin.json'), JSON.stringify({
+      id: 'com.example.bare',
+      description: 42,
+      version: '',
+    }))
+    writeFileSync(join(root, 'app-plugins-marketplace.json'), JSON.stringify({
+      appPlugins: [{ name: 'bare', dir: 'bare', description: { en: 'Catalog', zh: '目录' }, version: '9.9.9' }],
+    }))
+    const res = await parseAppPluginMarketplace(root)
+    expect(res.plugins).toHaveLength(1)
+    expect(res.plugins[0]).toMatchObject({
+      name: 'bare',
+      description: { en: 'Catalog', zh: '目录' },
+      version: '9.9.9',
+    })
+    expect(res.plugins[0]?.displayName).toBeUndefined()
+  })
+
+  it('accepts a localized description in the catalog JSON', async () => {
+    writePlugin(join(root, 'alpha'), 'com.example.alpha')
+    writeFileSync(join(root, 'app-plugins-marketplace.json'), JSON.stringify({
+      appPlugins: [{ name: 'alpha', dir: 'alpha', description: { en: 'Alpha', zh: '阿尔法' } }],
+    }))
+    const res = await parseAppPluginMarketplace(root)
+    expect(res.plugins[0]?.description).toEqual({ en: 'Alpha', zh: '阿尔法' })
   })
 
   it('keeps a valid connector icon path and drops an escaping one', async () => {
@@ -71,6 +140,23 @@ describe('parseAppPluginMarketplace', () => {
     mkdirSync(join(root, 'not-a-plugin'), { recursive: true }) // no manifest → skipped
     const res = await parseAppPluginMarketplace(root)
     expect(res.plugins.map((p) => p.name).sort()).toEqual(['com.example.alpha', 'com.example.beta'])
+  })
+
+  it('auto-scan exposes the manifest localized name and description', async () => {
+    mkdirSync(join(root, 'cu'), { recursive: true })
+    writeFileSync(join(root, 'cu', 'crw-plugin.json'), JSON.stringify({
+      manifestVersion: 2, id: 'com.example.cu',
+      name: { en: 'CU', zh: '电脑控制' },
+      description: { en: 'Observe.', zh: '观察。' },
+      version: '1.0.0',
+      engines: { claudeReactWeb: '^0.8.0', pluginApi: '^2.5.0', node: '>=20' },
+      runtime: { service: 'dist/service.mjs' }, permissions: [],
+    }))
+    const res = await parseAppPluginMarketplace(root)
+    const p = res.plugins.find((e) => e.name === 'com.example.cu')
+    expect(p, 'entry keyed by manifest id').toBeDefined()
+    expect(p?.displayName).toEqual({ en: 'CU', zh: '电脑控制' })
+    expect(p?.description).toEqual({ en: 'Observe.', zh: '观察。' })
   })
 
   it('drops entries with a non-contained dir (.. / absolute)', async () => {
@@ -143,6 +229,15 @@ describe('parseAppPluginMarketplace — real plugins/ dir', () => {
     const translator = res.plugins.find((p) => p.name === 'translator')
     expect(translator).toBeDefined()
     expect(translator?.dir).toBe('translator')
+  })
+
+  it('enriches the bundled computer-use entry with localized manifest copy', async () => {
+    const res = await parseAppPluginMarketplace(PLUGINS_DIR)
+    const computerUse = res.plugins.find((p) => p.name === 'computer-use')
+    expect(computerUse, 'catalog entry keyed by the catalog name').toBeDefined()
+    expect(resolveLocalizedText(computerUse?.displayName, 'zh')).toBe('电脑操作')
+    expect(resolveLocalizedText(computerUse?.description, 'zh')).toContain('Windows')
+    expect(resolveLocalizedText(computerUse?.description, 'en')).toContain('Observe and operate')
   })
 })
 

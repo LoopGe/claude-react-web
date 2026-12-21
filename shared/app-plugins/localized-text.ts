@@ -24,17 +24,28 @@ export type LocalizedText = string | LocalizedTextMap
 
 const BASE_FALLBACK_TAG = 'en'
 
+/** A string that is non-empty after trimming — the unit every LocalizedText
+ *  map entry must be to be rendered. */
+function isUsableText(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== ''
+}
+
 export function isLocalizedTextMap(value: unknown): value is LocalizedTextMap {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
-/** True for either accepted form. Strings must be non-empty after trimming —
- *  the validator applies the same predicate to both shapes. */
+/** True for either accepted form. Strings must be non-empty after trimming, and
+ *  a map must hold only string values (at least one non-empty) — the validator
+ *  applies the same predicate to both shapes. */
 export function isLocalizedText(value: unknown): value is LocalizedText {
-  if (typeof value === 'string') return value.trim() !== ''
+  if (typeof value === 'string') return isUsableText(value)
   if (!isLocalizedTextMap(value)) return false
-  const entries = Object.entries(value).filter(([, v]) => typeof v === 'string')
-  return entries.length > 0 && entries.some(([, v]) => (v as string).trim() !== '')
+  const entries = Object.entries(value)
+  return (
+    entries.length > 0 &&
+    entries.every(([, v]) => v === undefined || typeof v === 'string') &&
+    entries.some(([, v]) => isUsableText(v))
+  )
 }
 
 /** Every string a field carries — one for the plain form, one per language for
@@ -44,7 +55,7 @@ export function isLocalizedText(value: unknown): value is LocalizedText {
 export function localizedTextStrings(value: LocalizedText | undefined): string[] {
   if (value === undefined) return []
   if (typeof value === 'string') return [value]
-  return Object.values(value).filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+  return Object.values(value).filter(isUsableText)
 }
 
 /** Pick the best entry for `locale`, then `en`, then the first non-empty value.
@@ -62,7 +73,9 @@ export function resolveLocalizedText(
 ): string | undefined {
   if (value === undefined) return undefined
   if (typeof value === 'string') return value
-  const tags = Object.keys(value).filter((tag) => (value[tag] ?? '').trim() !== '')
+  // Untrusted JSON can carry non-string map values; ignore them here rather
+  // than letting `.trim()` throw during render.
+  const tags = Object.keys(value).filter((tag) => isUsableText(value[tag]))
   if (tags.length === 0) return undefined
   const language = locale.split('-')[0].toLowerCase()
   const exact = tags.find((tag) => tag.toLowerCase() === locale.toLowerCase())

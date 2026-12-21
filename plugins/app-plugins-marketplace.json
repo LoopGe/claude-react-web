@@ -4,79 +4,66 @@
     {
       "name": "translator",
       "dir": "translator",
-      "description": "Select text in a message, right-click → Translate (LLM translation into a configurable target language).",
       "version": "2.0.0"
     },
     {
       "name": "system-stats",
       "dir": "system-stats",
-      "description": "Live CPU/GPU/memory/disk usage in the bottom-left corner.",
       "version": "0.2.0"
     },
     {
       "name": "quota-monitor",
       "dir": "quota-monitor",
-      "description": "Queries API subscription quota for Volcengine Ark, Zhipu, Kimi, MiniMax, ZenMux, OpenCode Go and generic relays, shown in the bottom-left widget.",
       "version": "0.2.0"
     },
     {
       "name": "git-tools",
       "dir": "git-tools",
-      "description": "Git operations bound to the session working directory, exposed to the agent as mcp__git-tools__* tools.",
       "version": "1.0.0"
     },
     {
       "name": "claude-plugins",
       "dir": "claude-plugins",
-      "description": "Claude compatibility: git-repo plugin marketplaces, importing existing Claude CLI sessions as native sessions, and reading Claude CLI memory files (CLAUDE.md chain and the read-only project auto-memory store).",
       "version": "1.1.0"
     },
     {
       "name": "linear",
       "dir": "linear",
-      "description": "Connect Linear's hosted MCP server through the host OAuth flow.",
       "version": "0.1.0"
     },
     {
       "name": "notion",
       "dir": "notion",
-      "description": "Connect Notion's hosted MCP server through the host OAuth flow.",
       "version": "0.1.0"
     },
     {
       "name": "tencent-docs",
       "dir": "tencent-docs",
-      "description": "Connect Tencent Docs' hosted MCP server through the host OAuth flow.",
       "version": "0.1.0"
     },
     {
       "name": "wecom",
       "dir": "wecom",
-      "description": "Connect the official WeCom CLI (wecom-cli) with its guides and scan-to-authorize account flow.",
       "version": "0.1.0"
     },
     {
       "name": "feishu",
       "dir": "feishu",
-      "description": "Connect the official Lark/Feishu CLI (lark-cli) with app linking and sign-in from the plugin page.",
       "version": "0.1.0"
     },
     {
       "name": "dingtalk",
       "dir": "dingtalk",
-      "description": "Connect the official DingTalk CLI (dws) with its guides and sign-in from the plugin page.",
       "version": "0.1.0"
     },
     {
       "name": "tencent-meeting",
       "dir": "tencent-meeting",
-      "description": "Connect the official Tencent Meeting CLI (tmeet) with its pinned guide and sign-in from the plugin page.",
       "version": "0.1.0"
     },
     {
       "name": "computer-use",
       "dir": "computer-use",
-      "description": "Observe and operate Windows desktop windows through a native helper with per-application approval and packaged-app identity matching.",
       "version": "0.4.0"
     }
   ]

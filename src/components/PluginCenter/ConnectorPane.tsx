@@ -47,6 +47,12 @@ export function ConnectorPane({
 }) {
   const t = useT('pluginCenter')
   const localized = useLocalizedText()
+  // One fallback chain shared by sorting, install errors and the row render:
+  // connector title → manifest display name → stable catalog key.
+  const catalogName = (plugin: AppPluginMarketplacePlugin): string =>
+    localized(plugin.connector?.title) ?? localized(plugin.displayName) ?? plugin.name
+  const catalogDescription = (plugin: AppPluginMarketplacePlugin): string | undefined =>
+    localized(plugin.connector?.description) ?? localized(plugin.description)
   const { getByPlugin } = useConnectorAccounts()
   const [catalog, setCatalog] = useState<CatalogEntry[]>([])
   const [loading, setLoading] = useState(true)
@@ -86,15 +92,11 @@ export function ConnectorPane({
   const installed = [...plugins]
     .filter((plugin) => plugin.contributions.connector !== undefined)
     .sort((a, b) => (localized(a.name) ?? a.id).localeCompare(localized(b.name) ?? b.id))
-  const installable = [...catalog].sort((a, b) => {
-    const an = localized(a.plugin.connector?.title) ?? a.plugin.name
-    const bn = localized(b.plugin.connector?.title) ?? b.plugin.name
-    return an.localeCompare(bn)
-  })
+  const installable = [...catalog].sort((a, b) => catalogName(a.plugin).localeCompare(catalogName(b.plugin)))
 
   const install = async (entry: CatalogEntry) => {
     const key = `${entry.marketplaceId}:${entry.plugin.name}`
-    const name = localized(entry.plugin.connector?.title) ?? localized(entry.plugin.name) ?? entry.plugin.name
+    const name = catalogName(entry.plugin)
     setInstalling(key)
     setError(null)
     try {
@@ -180,8 +182,8 @@ export function ConnectorPane({
             })}
             {installable.map((entry) => {
               const key = `${entry.marketplaceId}:${entry.plugin.name}`
-              const name = localized(entry.plugin.connector?.title) ?? localized(entry.plugin.name) ?? entry.plugin.name
-              const description = localized(entry.plugin.connector?.description) ?? entry.plugin.description
+              const name = catalogName(entry.plugin)
+              const description = catalogDescription(entry.plugin)
               const isInstalling = installing === key
               return (
                 <li key={key} className="app-plugins-row">

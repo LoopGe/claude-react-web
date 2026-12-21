@@ -7,6 +7,7 @@ const apiMock = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('../../hooks/useApi', () => ({ api: apiMock }))
 
 import { ConnectorAccountsContext, type ConnectorAccountsApi } from '../../app-plugins/connector-accounts'
+import { LocaleContext } from '../../i18n/useT'
 import { ConnectorPane } from './ConnectorPane'
 
 function connectorPlugin(overrides: Partial<AppPluginClientInfo> = {}): AppPluginClientInfo {
@@ -56,7 +57,10 @@ const account: ConnectorAccountClientEntry = {
   updatedAt: 1,
 }
 
-function renderPane(props: Partial<Parameters<typeof ConnectorPane>[0]> = {}) {
+function renderPane(
+  props: Partial<Parameters<typeof ConnectorPane>[0]> = {},
+  locale?: 'en' | 'zh',
+) {
   const accountsApi: ConnectorAccountsApi = {
     accounts: { [account.key]: account },
     getByPlugin: (pluginId) => (pluginId === account.pluginId ? account : undefined),
@@ -66,7 +70,7 @@ function renderPane(props: Partial<Parameters<typeof ConnectorPane>[0]> = {}) {
   }
   const onOpen = vi.fn()
   const onToggleEnabled = vi.fn()
-  render(
+  const pane = (
     <ConnectorAccountsContext.Provider value={accountsApi}>
       <ConnectorPane
         plugins={[connectorPlugin()]}
@@ -75,8 +79,9 @@ function renderPane(props: Partial<Parameters<typeof ConnectorPane>[0]> = {}) {
         onToggleEnabled={onToggleEnabled}
         {...props}
       />
-    </ConnectorAccountsContext.Provider>,
+    </ConnectorAccountsContext.Provider>
   )
+  render(locale ? <LocaleContext.Provider value={locale}>{pane}</LocaleContext.Provider> : pane)
   return { onOpen, onToggleEnabled }
 }
 
@@ -113,6 +118,30 @@ describe('ConnectorPane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Linear' }))
     expect(onOpen).toHaveBeenCalledWith('com.acme.linear')
+  })
+
+  it('localizes an uninstalled catalog row from displayName/description when connector metadata omits them', async () => {
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === '/app-plugins/marketplaces') {
+        return { marketplaces: [{ id: 'builtin', displayName: 'Builtin' }] }
+      }
+      if (url === '/app-plugins/marketplaces/builtin/plugins') {
+        return {
+          plugins: [{
+            name: 'k',
+            dir: 'k',
+            installed: false,
+            displayName: { en: 'Key', zh: '键' },
+            description: { en: 'Desc', zh: '描述' },
+            connector: { kind: 'mcp' },
+          }],
+        }
+      }
+      return {}
+    })
+    renderPane({}, 'zh')
+    await waitFor(() => expect(screen.getByText('键')).toBeTruthy())
+    expect(screen.getByText('描述')).toBeTruthy()
   })
 
   it('installs and enables a catalog connector, then opens its plugin page', async () => {

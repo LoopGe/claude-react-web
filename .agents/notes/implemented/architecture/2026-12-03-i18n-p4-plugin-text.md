@@ -43,6 +43,16 @@ re-renders immediately, without a reload or a host round-trip. Sorting follows
 the resolved label too (`PluginCenterInstalledPane`), and the resume dialog's
 search filters on the resolved importer label rather than the raw map.
 
+**Marketplace catalog entries travel the same way.** A marketplace catalog's
+own `name`/`description`/`version` are only fallbacks: `name` stays the stable
+install/match key and is never localized, while the parser enriches
+`AppPluginMarketplacePlugin.displayName` (the manifest's `name`), `description`,
+`version` and `contributes.connector` from each plugin's own `crw-plugin.json`,
+so the Discover card shows the same localized text as the installed card before
+install (catalog text is resolved client-side like every other manifest field).
+The bundled `plugins/app-plugins-marketplace.json` therefore carries no
+descriptions; a cached remote catalog picks the enrichment up on its next pull.
+
 **Host-internal text resolves to `en`, explicitly.** `resolveHostText()` is used
 where a map cannot survive: the plugin-mention group heading and its
 `plugin <name>` detail (model context), and the first-party tool-server
@@ -87,6 +97,9 @@ name, description, command, menu and all three config properties.
 - Any new user-visible manifest field must be typed `LocalizedText` and read
   through `useLocalizedText()` — otherwise the type error points at the render
   site, which is the intended guardrail (this task surfaced 15 such sites).
+  `AppPluginMarketplacePlugin.displayName`/`description` extend the same rule
+  to the marketplace catalog, which is fed from manifests rather than authored
+  separately.
 - Host-resolved text is canonical English until that context is rebuilt; the
   mention heading and tool-server descriptions do not follow a live switch
   mid-turn. Accepted, and written down rather than silently assumed.
@@ -94,6 +107,9 @@ name, description, command, menu and all three config properties.
   the full resolution chain) and `manifest-validator.localized.test.ts` (a
   fully localized manifest validates and keeps the map verbatim; blank maps,
   non-string values and malformed config labels are rejected as warnings). The
-  existing validator suites were not modified.
+  existing validator suites were not modified. `marketplace-parser.test.ts`
+  pins the catalog-side enrichment (manifest wins; catalog hints survive an
+  absent, silent or malformed manifest) and the shipped `computer-use` entry's
+  localized copy.
 - Still open in P4: `README.zh-CN.md` pairing — the research report recommends
   accepting drift, and this task did not overturn that.

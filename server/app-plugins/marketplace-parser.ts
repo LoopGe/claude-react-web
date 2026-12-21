@@ -69,46 +69,97 @@ export async function parseAppPluginMarketplace(repoRoot: string, subdir?: strin
     seen.add(e.name)
     return true
   })
-  const plugins = await Promise.all(unique.map((entry) => enrichConnectorMeta(root, entry)))
+  const plugins = fromManifest
+    ? await Promise.all(unique.map((entry) => enrichFromManifest(root, entry)))
+    : unique // autoScan entries are already enriched from their manifest
 
   return { name, plugins }
 }
 
-/** Read `contributes.connector` from the plugin's manifest for the catalog
- *  (so uninstalled connectors render in the Connectors pane). Best-effort: a
- *  missing or unreadable manifest leaves the entry unchanged. */
-async function enrichConnectorMeta(
+/** Shape the plugin manifest fields the catalog reads. Everything is optional
+ *  and read as `unknown` — the clone is untrusted content, and full validation
+ *  happens at install. */
+interface RawManifestMeta {
+  id?: unknown
+  name?: unknown
+  description?: unknown
+  version?: unknown
+  contributes?: { connector?: unknown } | null
+}
+
+/** Read and parse a plugin manifest for catalog metadata. Returns undefined
+ *  when it is missing, unreadable or not a JSON object — the entry then keeps
+ *  whatever the catalog declared. `label` is only used in the warning. */
+async function readManifestMeta(
   root: string,
-  plugin: AppPluginMarketplacePlugin,
-): Promise<AppPluginMarketplacePlugin> {
+  dir: string,
+  label: string,
+): Promise<RawManifestMeta | undefined> {
   try {
-    const raw = await fs.readFile(join(root, plugin.dir, MANIFEST_FILE), 'utf8')
-    const manifest = JSON.parse(raw) as { contributes?: { connector?: unknown } }
-    const c = manifest?.contributes?.connector
-    if (!c || typeof c !== 'object' || Array.isArray(c)) return plugin
-    const conn = c as Record<string, unknown>
-    if (conn.kind !== 'mcp' && conn.kind !== 'cli') return plugin
-    const icon =
-      typeof conn.icon === 'string' &&
-      validateRelativePath(conn.icon, { isWindows: process.platform === 'win32' }) === null
-        ? conn.icon
-        : undefined
-    return {
-      ...plugin,
-      connector: {
-        kind: conn.kind,
-        ...(isLocalizedText(conn.title) ? { title: conn.title } : {}),
-        ...(isLocalizedText(conn.description) ? { description: conn.description } : {}),
-        ...(icon !== undefined ? { icon } : {}),
-      },
-    }
+    const raw = await fs.readFile(join(root, dir, MANIFEST_FILE), 'utf8')
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    return parsed as RawManifestMeta
   } catch (err) {
     const e = err as NodeJS.ErrnoException
     if (e.code !== 'ENOENT') {
-      log.warn(`catalog connector metadata for '${plugin.name}' unreadable: ${(err as Error).message}`)
+      log.warn(`catalog metadata for '${label}' unreadable: ${(err as Error).message}`)
     }
-    return plugin
+    return undefined
   }
+}
+
+/** Parse `contributes.connector` from a manifest into the catalog's connector
+ *  metadata. Returns undefined for a missing or malformed declaration. */
+function parseConnectorMeta(raw: unknown): AppPluginMarketplacePlugin['connector'] | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const conn = raw as Record<string, unknown>
+  if (conn.kind !== 'mcp' && conn.kind !== 'cli') return undefined
+  const icon =
+    typeof conn.icon === 'string' &&
+    validateRelativePath(conn.icon, { isWindows: process.platform === 'win32' }) === null
+      ? conn.icon
+      : undefined
+  return {
+    kind: conn.kind,
+    ...(isLocalizedText(conn.title) ? { title: conn.title } : {}),
+    ...(isLocalizedText(conn.description) ? { description: conn.description } : {}),
+    ...(icon !== undefined ? { icon } : {}),
+  }
+}
+
+/** Apply a manifest's display metadata to a catalog entry. The manifest is the
+ *  source of truth for what the user reads — localized display name,
+ *  description, version and connector — so the marketplace card renders the
+ *  same text (in the active locale) as the installed card. Fields the manifest
+ *  omits (or declares malformed) leave the catalog entry's hints untouched. */
+function applyManifestMeta(
+  plugin: AppPluginMarketplacePlugin,
+  manifest: RawManifestMeta,
+): AppPluginMarketplacePlugin {
+  const displayName = isLocalizedText(manifest.name) ? manifest.name : undefined
+  const description = isLocalizedText(manifest.description) ? manifest.description : plugin.description
+  const version =
+    typeof manifest.version === 'string' && manifest.version ? manifest.version : plugin.version
+  const connector = parseConnectorMeta(manifest.contributes?.connector)
+  return {
+    ...plugin,
+    ...(displayName !== undefined ? { displayName } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(version !== undefined ? { version } : {}),
+    ...(connector !== undefined ? { connector } : {}),
+  }
+}
+
+/** Enrich a catalog entry from the plugin's own `crw-plugin.json`.
+ *  Best-effort: a missing or unreadable manifest leaves the catalog hints
+ *  unchanged. */
+async function enrichFromManifest(
+  root: string,
+  plugin: AppPluginMarketplacePlugin,
+): Promise<AppPluginMarketplacePlugin> {
+  const manifest = await readManifestMeta(root, plugin.dir, plugin.name)
+  return manifest ? applyManifestMeta(plugin, manifest) : plugin
 }
 
 /** Coerce a raw `appPlugins` array into validated plugin entries. Entries
@@ -128,7 +179,7 @@ function coerceEntries(raw: unknown[]): AppPluginMarketplacePlugin[] {
     out.push({
       name: e.name,
       dir: e.dir,
-      description: typeof e.description === 'string' ? e.description : undefined,
+      description: isLocalizedText(e.description) ? e.description : undefined,
       version: typeof e.version === 'string' ? e.version : undefined,
     })
   }
@@ -136,8 +187,9 @@ function coerceEntries(raw: unknown[]): AppPluginMarketplacePlugin[] {
 }
 
 /** Auto-scan: list immediate subdirectories of `repoRoot` that contain a
- *  `crw-plugin.json`. Reads just the manifest's id/name/description/version
- *  for the catalog; full validation happens at install. */
+ *  `crw-plugin.json`. Each entry is keyed by the manifest id and already
+ *  carries the manifest's display metadata; full validation happens at
+ *  install. */
 async function autoScan(repoRoot: string): Promise<AppPluginMarketplacePlugin[]> {
   let names: string[]
   try {
@@ -149,25 +201,13 @@ async function autoScan(repoRoot: string): Promise<AppPluginMarketplacePlugin[]>
   const out: AppPluginMarketplacePlugin[] = []
   await Promise.all(
     names.map(async (nm) => {
-      const sub = join(repoRoot, nm)
-      const stat = await fs.stat(sub).catch(() => null)
+      const stat = await fs.stat(join(repoRoot, nm)).catch(() => null)
       if (!stat || !stat.isDirectory()) return
-      const manifestPath = join(sub, MANIFEST_FILE)
-      if (!(await pathExists(manifestPath))) return
-      // Read id/name/description/version for the catalog. A parse failure
-      // here is non-fatal — the entry is just skipped (install re-validates).
-      try {
-        const raw = await fs.readFile(manifestPath, 'utf8')
-        const m = JSON.parse(raw) as { id?: string; name?: string; description?: string; version?: string }
-        out.push({
-          name: m.id ?? nm,
-          dir: nm,
-          description: typeof m.description === 'string' ? m.description : undefined,
-          version: typeof m.version === 'string' ? m.version : undefined,
-        })
-      } catch (err) {
-        log.warn(`auto-scan: skipping ${nm} (unparseable ${MANIFEST_FILE}): ${(err as Error).message}`)
-      }
+      // A missing or unparseable manifest skips the dir (install re-validates).
+      const manifest = await readManifestMeta(repoRoot, nm, nm)
+      if (!manifest) return
+      const name = typeof manifest.id === 'string' && manifest.id ? manifest.id : nm
+      out.push(applyManifestMeta({ name, dir: nm }, manifest))
     }),
   )
   return out
@@ -251,8 +291,7 @@ async function parseContentPreferred(repoRoot: string, subdir?: string): Promise
   if (manifest.plugins.length > 0) return { manifest }
   const scanned = await autoScan(root)
   if (scanned.length > 0) {
-    const plugins = await Promise.all(scanned.map((entry) => enrichConnectorMeta(root, entry)))
-    return { manifest: { name: manifest.name, plugins } }
+    return { manifest: { name: manifest.name, plugins: scanned } }
   }
   return { manifest, malformed }
 }
