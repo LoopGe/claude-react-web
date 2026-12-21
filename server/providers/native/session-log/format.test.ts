@@ -151,7 +151,7 @@ describe('session log format', () => {
       { ...valid, profile: { ...profile, maxTurns: 0 } },
       { ...valid, profile: { ...profile, maxTurns: -1 } },
       { ...valid, profile: { ...profile, maxTurns: 1.5 } },
-      { ...valid, profile: { ...profile, effort: 'ultra' } },
+      { ...valid, profile: { ...profile, effort: 'has space' } },
       { ...valid, profile: { ...profile, injected: true } },
       { ...valid, injected: true },
     ]
@@ -242,7 +242,7 @@ describe('session log format', () => {
       { ...valid, definition: null },
       { ...valid, definition: { ...agentDefinition, name: 'other' } },
       { ...valid, definition: { ...agentDefinition, memory: 'invalid' } },
-      { ...valid, definition: { ...agentDefinition, effort: 'ultra' } },
+      { ...valid, definition: { ...agentDefinition, effort: 'has space' } },
       { ...valid, definition: { ...agentDefinition, permissionMode: 'disabled' } },
       { ...valid, definition: { ...agentDefinition, maxTurns: '5' } },
       { ...valid, definition: { ...agentDefinition, injected: 'do not strip me' } },
