@@ -9210,8 +9210,8 @@ export class SessionManager {
     const live = state.running && state.slept !== true && this.sessions.has(sessionId)
     if (!live) return
     // Stop only aborts an assistant turn or queued input; a member that is
-    // "working" only because of a background subagent / embedded terminal /
-    // pending approval has no turn to abort (and must not arm a suppression
+    // "working" only because of a background subagent or embedded terminal has
+    // no turn to abort (and must not arm a suppression
     // token that could later swallow a genuine settle).
     if (state.turnInFlight !== true) return
     this.teamStopSuppressed.add(sessionId)
@@ -9245,7 +9245,7 @@ export class SessionManager {
         if (err.status === 409) {
           throw new TeamError(
             'TEAM_MEMBER_NOT_IDLE',
-            `teammate "${state.teamName ?? sessionId}" is not idle — wait for its current work to finish, or stop its current turn first`,
+            `teammate "${state.teamName ?? sessionId}" is not idle — wait for its work to finish, or stop an in-flight turn first`,
             409,
           )
         }

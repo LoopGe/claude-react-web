@@ -721,7 +721,7 @@ export class TeamService {
         if (action === 'sleep' && err.status === 409) {
           throw new TeamError(
             'TEAM_MEMBER_NOT_IDLE',
-            `teammate "${name}" is not idle — wait for its current work to finish, or stop its current turn first`,
+            `teammate "${name}" is not idle — wait for its work to finish, or stop an in-flight turn first`,
             409,
           )
         }
@@ -886,7 +886,7 @@ export class TeamService {
    *
    *  - `stop` interrupts a member's current turn (an assistant turn or queued
    *    input) through the host. A member that is "working" only because of a
-   *    background subagent, an embedded terminal or a pending approval has no
+   *    background subagent or an embedded terminal has no
    *    turn to stop and is an idempotent no-op. The host suppresses the
    *    TeamService idle-boundary flush for that stop, so queued team
    *    deliveries stay pending instead of starting a new turn. An idle or
@@ -942,7 +942,7 @@ export class TeamService {
             if (busy) {
               throw new TeamError(
                 'TEAM_MEMBER_NOT_IDLE',
-                `teammate "${name}" is not idle — wait for its current work to finish, or stop its current turn first`,
+                `teammate "${name}" is not idle — wait for its work to finish, or stop an in-flight turn first`,
                 409,
               )
             }
