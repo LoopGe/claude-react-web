@@ -36,6 +36,7 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { CHECK_UPDATES_TIMEOUT_MS, MARKETPLACE_PULL_TIMEOUT_MS } from '../marketplace-update'
 import { subscribeSettingsChanged } from '../utils/settings-sync'
 import { PluginAssetIcon } from './PluginCenter/PluginIcon'
+import { PluginErrorNotice } from './PluginCenter/PluginErrorNotice'
 import { marketplacePluginIconSrc } from './PluginCenter/plugin-icon-url'
 
 export function AppPluginMarketplaceSection() {
@@ -426,7 +427,11 @@ export function AppPluginMarketplaceSection() {
         {t('appMp.subdirHint')}
       </p>
 
-      {error && <div className="modal-error">{error}</div>}
+      {error && (
+        <PluginErrorNotice onDismiss={() => setError(null)}>
+          {error}
+        </PluginErrorNotice>
+      )}
 
       {httpsCount > 0 && (
         <div className="app-plugins-update-all u-flex u-items-center u-gap-2">
@@ -680,14 +685,14 @@ function MarketplaceRow(props: {
           {expanded && (
             <div className="app-plugins-mp-expanded">
               {pluginsError && (
-                <div className="modal-error" role="alert">
+                <PluginErrorNotice onDismiss={() => setPluginsError(null)}>
                   {t('appMp.readPluginsFailed', { message: pluginsError })}
-                </div>
+                </PluginErrorNotice>
               )}
               {installError && (
-                <div className="modal-error" role="alert">
+                <PluginErrorNotice onDismiss={() => setInstallError(null)}>
                   {t('appMp.installFailed', { message: installError })}
-                </div>
+                </PluginErrorNotice>
               )}
               <ul className="app-plugins-list app-plugins-mp-plugins">
             {plugins === null && (

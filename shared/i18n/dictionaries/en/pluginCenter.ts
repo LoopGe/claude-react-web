@@ -56,6 +56,7 @@ export const en = {
   'page.removeCheckbox': "Also delete this plugin's stored data",
   'page.statusHostWeb': 'Status shown is from the Web host',
   'page.statusHostDesktop': 'Status shown is from the Desktop host',
+  'notice.errorTitle': 'Something went wrong',
 
   'card.disable': 'Disable {name}',
   'card.enable': 'Enable {name}',

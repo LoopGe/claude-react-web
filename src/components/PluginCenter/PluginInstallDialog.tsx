@@ -17,6 +17,7 @@ import { useT } from '../../i18n/useT'
 import type { PluginManifest } from '../../../shared/app-plugins/manifest.js'
 import type { NormalisedPermission } from '../../../shared/app-plugins/permissions.js'
 import { Checkbox } from '../ui/FormControls'
+import { PluginErrorNotice } from './PluginErrorNotice'
 
 /** Mirrors the server's inspect response (server/app-plugins). */
 interface Inspection {
@@ -211,7 +212,14 @@ export function PluginInstallDialog({ open, onClose, onInstalled }: {
           </button>
         </div>
 
-        {error && <div className="modal-error">{error}</div>}
+        {error && (
+          <PluginErrorNotice
+            title={t('notice.errorTitle')}
+            onDismiss={() => setError(null)}
+          >
+            {error}
+          </PluginErrorNotice>
+        )}
 
         {inspection && (
           <div className="settings-card" data-testid="plugin-inspection">

@@ -14,6 +14,7 @@ import { HoverHint } from '../HoverHint'
 import { McpToolsList } from '../McpToolsList'
 import { IconCheck, IconTerminal, IconX } from '../icons/ToolIcons'
 import { FileInput } from '../ui/FormControls'
+import { PluginErrorNotice } from './PluginErrorNotice'
 
 // McpInstaller is a heavy modal-within-modal; import/export are on-demand
 // dialogs. Lazy-load all three so selecting the pane does not carry their
@@ -105,7 +106,14 @@ export function McpServersPane() {
   return (
     <>
       <div className="settings-stack">
-        {error && <div className="modal-error">{error}</div>}
+        {error && (
+          <PluginErrorNotice
+            title={t('notice.errorTitle')}
+            onDismiss={() => setError(null)}
+          >
+            {error}
+          </PluginErrorNotice>
+        )}
         <div className="settings-tab-head">
           <span className="settings-note settings-mcp-count">
             {t.plural('mcp.count', servers.length, { count: servers.length })}

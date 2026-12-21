@@ -322,6 +322,89 @@
 }
 .app-plugins-diag > div > svg { flex: none; }
 
+/* ── Inline error notice ────────────────────────────────────────── */
+/* Shared by the Plugin Center panes, plugin detail sections and the
+   Add-plugin dialog. Unlike the legacy full-bleed `.modal-error` strip,
+   it reads as a contained notice: danger-tinted paper, a small icon chip,
+   a wrapping message and optional trailing retry / dismiss controls. The
+   tint mixes --danger opaquely with the card ground so --danger-text keeps
+   its AA contrast on every theme and skin. */
+/* The page-level content wrapper is a plain flex column with no gap, unlike
+   `.settings-stack` / `.settings-group-body`; keep the notice clear of the
+   pane that follows it. */
+.global-settings-body-content > .plugin-error-notice {
+  margin-bottom: var(--space-3);
+}
+.plugin-error-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2-5);
+  padding: var(--space-2) var(--space-2-5) var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--border));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--danger) 7%, var(--bg-elev));
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.plugin-error-notice-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--size-24px);
+  height: var(--size-24px);
+  margin-top: 1px;
+  border-radius: var(--radius-circle);
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
+}
+.plugin-error-notice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plugin-error-notice-title {
+  font-weight: var(--fw-semibold);
+}
+.plugin-error-notice-message {
+  color: var(--danger-text);
+}
+.plugin-error-notice-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+.plugin-error-notice-actions .btn-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--size-26px);
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.plugin-error-notice-dismiss {
+  color: var(--danger-text);
+}
+.plugin-error-notice-dismiss:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  color: var(--danger-text);
+}
+@media (max-width: 720px) {
+  .plugin-error-notice {
+    flex-wrap: wrap;
+  }
+  .plugin-error-notice-actions {
+    margin-left: calc(var(--size-24px) + var(--space-2-5));
+  }
+}
+
 /* ── Plugin detail ───────────────────────────────────────────────── */
 
 .plugin-detail {

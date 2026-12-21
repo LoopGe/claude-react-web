@@ -18,6 +18,7 @@ import { ConnectorAccountSection } from './ConnectorAccountSection'
 import { usePluginTranslateServices } from '../../app-plugins/usePluginPanelServices'
 import { Checkbox } from '../ui/FormControls'
 import { PluginAssetIcon } from './PluginIcon'
+import { PluginErrorNotice } from './PluginErrorNotice'
 import { installedPluginIconSrc } from './plugin-icon-url'
 
 export function PluginDetail({
@@ -316,7 +317,14 @@ function PermissionsSection({ plugin }: { plugin: AppPluginClientInfo }) {
       title={t('detail.permissions')}
       description={t('detail.permissionsDesc')}
     >
-      {error && <div className="modal-error">{error}</div>}
+      {error && (
+        <PluginErrorNotice
+          title={t('notice.errorTitle')}
+          onDismiss={() => setError(null)}
+        >
+          {error}
+        </PluginErrorNotice>
+      )}
       <ul className="plugin-detail-permissions">
         {declared.map((permission) => (
           <li key={permission.permission}>
@@ -397,7 +405,14 @@ function ConfigurationEditor({ plugin, modelList }: { plugin: AppPluginClientInf
   if (loading) return <p className="app-plugins-empty">{t('detail.loading')}</p>
   return (
     <div className="app-plugins-config">
-      {error && <div className="modal-error">{error}</div>}
+      {error && (
+        <PluginErrorNotice
+          title={t('notice.errorTitle')}
+          onDismiss={() => setError(null)}
+        >
+          {error}
+        </PluginErrorNotice>
+      )}
       <ul>
         {properties.map((property) => (
           <li key={property.key}>

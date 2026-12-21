@@ -8,6 +8,7 @@ import { HOST_TOOL_PLUGIN_ID } from '../../../shared/first-party.js'
 import { useT } from '../../i18n/useT'
 import type { ToolServerDiagnostic, ToolServersState } from './tool-server-diagnostics'
 import { ToolServerList, type ToolServerDefaults } from './ToolServerRow'
+import { PluginErrorNotice } from './PluginErrorNotice'
 
 export function ToolServersLoading() {
   const t = useT('pluginCenter')
@@ -23,14 +24,9 @@ export function ToolServersError({
 }) {
   const t = useT('pluginCenter')
   return (
-    <div className="modal-error" role="alert">
+    <PluginErrorNotice onRetry={onRetry} retryLabel={t('toolServers.retry')}>
       {t('toolServers.readFailed', { message })}
-      {onRetry && (
-        <button className="btn btn-sm" type="button" onClick={onRetry}>
-          {t('toolServers.retry')}
-        </button>
-      )}
-    </div>
+    </PluginErrorNotice>
   )
 }
 

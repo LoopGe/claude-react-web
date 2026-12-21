@@ -21,6 +21,7 @@ import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-st
 import { PluginCenterInstalledPane } from './PluginCenterInstalledPane'
 import { PluginDetail } from './PluginDetail'
 import { PluginInstallDialog } from './PluginInstallDialog'
+import { PluginErrorNotice } from './PluginErrorNotice'
 import { McpServersPane } from './McpServersPane'
 import { ToolServersPane } from './ToolServersPane'
 import { ConnectorPane } from './ConnectorPane'
@@ -328,7 +329,14 @@ export function PluginCenterPage({ onConfigChanged }: {
           tabIndex={-1}
           data-animate={contentAnimationKey}
         >
-          {error && <div className="modal-error">{error}</div>}
+          {error && (
+            <PluginErrorNotice
+              title={t('notice.errorTitle')}
+              onDismiss={() => setError(null)}
+            >
+              {error}
+            </PluginErrorNotice>
+          )}
 
           {pane === 'installed' && selectedPlugin
             ? (

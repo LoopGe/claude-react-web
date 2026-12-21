@@ -15,6 +15,7 @@ import { StatusBadge } from '../StatusBadge'
 import { Switch } from '../Switch'
 import { connectorPhaseLabel, connectorPhaseTone } from './connector-account-shared'
 import { PluginAssetIcon } from './PluginIcon'
+import { PluginErrorNotice } from './PluginErrorNotice'
 import {
   firstPluginIconSrc,
   installedAssetBase,
@@ -118,7 +119,11 @@ export function ConnectorPane({
           <span className="settings-group-desc">{t('connectors.desc')}</span>
         </div>
         <div className="settings-group-body">
-          {error && <div className="modal-error">{error}</div>}
+          {error && (
+            <PluginErrorNotice onDismiss={() => setError(null)}>
+              {error}
+            </PluginErrorNotice>
+          )}
           <ul className="app-plugins-list app-plugins-installed-list">
             {loading && (
               <li className="app-plugins-empty">{t('connectors.loading')}</li>

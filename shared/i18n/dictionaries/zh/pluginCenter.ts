@@ -53,6 +53,7 @@ export const zh = {
   'page.removeCheckbox': '同时删除此插件存储的数据',
   'page.statusHostWeb': '当前显示 Web 宿主的状态',
   'page.statusHostDesktop': '当前显示桌面宿主的状态',
+  'notice.errorTitle': '操作未能完成',
 
   'card.disable': '停用 {name}',
   'card.enable': '启用 {name}',
