@@ -26,6 +26,7 @@ import { projectNeutralEventToLegacy } from './session-log/format.js'
 import type { NativeLogEvent } from './session-log/format.js'
 import type { NativeSessionEvent } from './vocabulary/session-event.js'
 import { BUILTIN_COMMANDS } from './commands.js'
+import { __setConfigForTest, config as serverConfig } from '../../config.js'
 
 /** The builtin slash rows every native catalog answer now carries ahead of
  *  the skill rows (the G3 slash surface). */
@@ -90,6 +91,8 @@ const dirs: string[] = []
 let previousConfigDir: string | undefined
 let previousHome: string | undefined
 let previousProfile: string | undefined
+let previousProfiles: typeof serverConfig.profiles | undefined
+let previousActiveProfileId: typeof serverConfig.activeProfileId
 
 beforeEach(async () => {
   const configDir = await mkdtemp(join(tmpdir(), 'sm-native-agent-profile-config-'))
@@ -104,6 +107,31 @@ beforeEach(async () => {
   previousProfile = process.env.USERPROFILE
   process.env.HOME = homeDir
   process.env.USERPROFILE = homeDir
+  previousProfiles = serverConfig.profiles
+  previousActiveProfileId = serverConfig.activeProfileId
+  const levels = {
+    reasoningEfforts: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
+    defaultEffort: 'high',
+  } as const
+  __setConfigForTest({
+    profiles: [{
+      id: 'default',
+      name: 'Default',
+      authToken: 'test-token',
+      baseUrl: 'https://api.anthropic.com',
+      modelList: ['base-model', 'persona-model', 'reviewer-model', 'legacy-base-model'],
+      modelCapabilities: {
+        'base-model': levels,
+        'persona-model': levels,
+        'reviewer-model': levels,
+        'legacy-base-model': levels,
+        'logged-model': levels,
+        'unsupported-model': levels,
+      },
+      recapModel: '',
+    }],
+    activeProfileId: 'default',
+  })
 })
 
 afterEach(async () => {
@@ -119,6 +147,9 @@ afterEach(async () => {
   else process.env.HOME = previousHome
   if (previousProfile === undefined) delete process.env.USERPROFILE
   else process.env.USERPROFILE = previousProfile
+  if (previousProfiles !== undefined) {
+    __setConfigForTest({ profiles: previousProfiles, activeProfileId: previousActiveProfileId })
+  }
   await new Promise((resolve) => setTimeout(resolve, 80))
   for (const dir of dirs) {
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })

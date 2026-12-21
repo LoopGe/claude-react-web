@@ -618,9 +618,10 @@ describe('LLM-executor production wiring (real streamFor, stubbed fetch)', () =>
         additionalProperties: false,
       },
     })
-    // The main turn is untouched: session thinking, no schema leak.
+    // The main turn is untouched: session thinking, no schema leak; the
+    // catalog model's declared default effort is materialized.
     expect(mainBody.thinking).toEqual({ type: 'adaptive' })
-    expect(mainBody.output_config).toBeUndefined()
+    expect(mainBody.output_config).toEqual({ effort: 'high' })
   })
 
   it('an agent hook round runs thinking-disabled with the verdict tool and settles ok:true through the engine', async () => {
@@ -634,8 +635,9 @@ describe('LLM-executor production wiring (real streamFor, stubbed fetch)', () =>
     expect(systemTextOf(agentBody)).toContain('You are evaluating a UserPromptSubmit hook in Claude Code')
     expect(agentBody.thinking).toEqual({ type: 'disabled' })
     expect(agentBody.tools.some((t) => t.name === 'StructuredOutput')).toBe(true)
-    // The agent verdict rides the tool call — no json_schema constraint.
-    expect(agentBody.output_config).toBeUndefined()
+    // The agent verdict rides the tool call — no json_schema constraint; the
+    // model default effort is still materialized.
+    expect(agentBody.output_config).toEqual({ effort: 'high' })
     expect(mainBody.thinking).toEqual({ type: 'adaptive' })
     const result = frames.find((f) => f.type === 'result') as { is_error?: boolean }
     expect(result.is_error).not.toBe(true)
@@ -685,8 +687,9 @@ describe('LLM-executor production wiring (real streamFor, stubbed fetch)', () =>
     expect(bodies).toHaveLength(2)
     const [hookBody, mainBody] = bodies
     expect(hookBody.thinking).toEqual({ type: 'disabled' })
-    // The json_schema format rides, but NO effort alongside it.
-    expect(hookBody.output_config?.effort).toBeUndefined()
+    // The session effort is stripped; the hook model's own default applies
+    // alongside the json_schema format.
+    expect(hookBody.output_config?.effort).toBe('high')
     expect(hookBody.output_config?.format).toBeDefined()
     expect(hookBody.speed).toBeUndefined()
     // The main turn is untouched: pinned effort + fast mode both present.
