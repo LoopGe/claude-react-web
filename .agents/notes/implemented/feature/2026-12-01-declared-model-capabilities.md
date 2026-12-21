@@ -99,3 +99,6 @@ mirror the PROCESS, not the pin.
   (`server/effort-capability.ts`, deleted).
 - [Phase 5 plan](../../../../docs/superpowers/plans/2026-12-01-phase5-declared-model-capabilities.md)
   — the staged plan this record answers.
+- [Per-model reasoning levels in model settings](2026-12-18-reasoning-effort-model-settings.md)
+  — supersedes the fixed `effort` array with opaque `reasoningEfforts` + `defaultEffort`;
+  legacy `effort` arrays still normalize on load.

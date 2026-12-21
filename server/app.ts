@@ -311,6 +311,9 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
         model: opts.defaults?.model ?? serverConfig.defaultModel,
       },
       models: serverConfig.modelList,
+      // The create dialog resolves per-model reasoning levels client-side with
+      // the shared resolver; the wire only carries the active profile's
+      // declarations (key omitted when nothing is declared).
       ...(activeProfile?.modelCapabilities ? { modelCapabilities: { ...activeProfile.modelCapabilities } } : {}),
       maxGroupPanels: serverConfig.maxGroupPanels,
       maxUploadBytes: serverConfig.maxUploadBytes,
@@ -325,7 +328,7 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
       fontSize: serverConfig.fontSize,
       animationSpeed: serverConfig.animationSpeed,
       activeProfileId: serverConfig.activeProfileId,
-      activeProfileName: serverConfig.profiles.find((p) => p.id === serverConfig.activeProfileId)?.name ?? 'Default',
+      activeProfileName: activeProfile?.name ?? 'Default',
     })
   })
 

@@ -267,7 +267,7 @@ describe('AgentPresetEditor', () => {
     expect(screen.getByText('pdf')).toBeTruthy()
     expect(screen.getByText('docs')).toBeTruthy()
     expect(screen.getByText('claude-sonnet-4')).toBeTruthy()
-    expect(screen.getByText('high')).toBeTruthy()
+    expect(screen.getByText('High')).toBeTruthy()
     expect(screen.getByText('acceptEdits')).toBeTruthy()
     expect(screen.getByText(/shadows built-in/)).toBeTruthy()
     expect(mockGet).toHaveBeenCalledWith('/presets/reviewer/resolved')

@@ -208,7 +208,7 @@ export const zh = {
   'panel.effort.title': '推理等级',
   'panel.effort.default': '默认',
   'panel.effort.selectAria': '选择推理等级',
-  'panel.effort.levelAria': '推理等级级别',
+  'panel.effort.levelAria': '推理等级',
   'panel.persona.hint': '角色：{name} · 其提示词、模型与工具限制驱动主线程 · 点击更改',
   'panel.persona.noneHint': '角色：默认 · 不套用自定义智能体，使用内置提示词和全部工具 · 点击选择',
   'panel.persona.aria': '角色：{name} · 点击更改',

@@ -5,8 +5,8 @@
 // ./neutrality.test.ts covers this directory). Relocated from
 // ../agent-profile.ts (which imports the host agent-definition store) per the
 // vocabulary purity ruling; that module re-exports these types for
-// compatibility and keeps its runtime (NATIVE_AGENT_EFFORT_LEVELS, profile
-// helpers). The effort union is pinned against that runtime const there.
+// compatibility and keeps its runtime (profile helpers). Effort ids are opaque
+// strings validated by the shared `isValidEffortId` rule.
 
 import type { StoredAgentDefinition } from '../../../../shared/agent-definitions.js'
 import type { SessionToolProfile } from '../../../../shared/tool-profile.js'

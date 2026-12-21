@@ -109,3 +109,5 @@ instead of only the row.
   — the resolution rules and the spawn-snapshot invariant this editor exposes.
 - [Phase 6 plan](../../../../docs/superpowers/plans/2026-12-01-phase6-model-capability-editor.md)
   — the staged plan, including the DSH comparison.
+- [Per-model reasoning levels in model settings](2026-12-18-reasoning-effort-model-settings.md)
+  — replaces the five effort chips with the opaque reasoning-levels editor.
