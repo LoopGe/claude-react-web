@@ -3,7 +3,8 @@
 // exact-origin CORS reflection, and the JSON Content-Type requirement.
 
 import { describe, expect, it } from 'vitest'
-import { buildApp } from './app.js'
+import { Hono } from 'hono'
+import { buildApp, securityHeadersMiddleware } from './app.js'
 import { lanIPv4Addresses } from './net.js'
 
 const BIND = { host: '127.0.0.1', port: 3499 }
@@ -211,5 +212,25 @@ describe('buildApp with no bind (desktop crw:// in-process path)', () => {
       body: JSON.stringify({ model: 'x' }),
     }))
     expect(res.status).toBe(404)
+  })
+})
+
+describe('security headers middleware', () => {
+  // The preview documents are framed by the app itself (grant-scoped
+  // origin, sandboxed iframe); everything else keeps DENY.
+  const bare = new Hono()
+  bare.use('*', securityHeadersMiddleware)
+  bare.get('/api/preview/g/d.html', (c) => c.text('<html></html>'))
+  bare.get('/api/health', (c) => c.text('ok'))
+
+  it('preview documents get SAMEORIGIN; every other path keeps DENY', async () => {
+    const preview = await bare.request('/api/preview/g/d.html')
+    expect(preview.headers.get('x-frame-options')).toBe('SAMEORIGIN')
+    const other = await bare.request('/api/health')
+    expect(other.headers.get('x-frame-options')).toBe('DENY')
+    for (const res of [preview, other]) {
+      expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+      expect(res.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin')
+    }
   })
 })
