@@ -189,8 +189,18 @@ also aligns the property name with the bucket it now lives in.
 - `server/session-health.ts`, `server/session-broadcaster.ts`,
   `server/subagent-watcher.ts`, brokers: runtime field access through
   `session.runtime.*` / `session.services.*`.
-- `server/__test-utils__/session.ts`: shared test spawn profile and fresh
-  runtime helper (`makeSessionRuntime`) matching the production shape.
+- `server/session-services.ts`: single owner of `SessionServices` wiring —
+  resolves supplied vs broker-built interaction callbacks at spawn, writes them
+  onto `services` and the spawn options, reapplies stored callbacks to resume /
+  in-place respawn options (including the dialog-kind pair), and binds/replaces
+  the provider handle.
+- `server/__test-utils__/session.ts`: shared test spawn profile, fresh runtime
+  helper (`makeSessionRuntime`), standalone `makeTestSession` fixtures, and the
+  one `SessionManager` live-map escape hatch (`liveSessionOf` /
+  `liveSessionMaybeOf` / `liveSessionsOf`) so manager and native e2e tests do
+  not duplicate private-session cast shapes.
+- `server/session-services.test.ts`: spawn callback resolution/precedence,
+  stored-interaction replay, dialog-kind pairing, handle binding.
 
 ## Consequences
 

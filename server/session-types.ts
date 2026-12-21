@@ -873,9 +873,17 @@ export function createSessionRuntime(capabilities: SessionCapabilityState): Sess
   }
 }
 
+export type SessionServiceInteractions = Pick<
+  SessionServices,
+  'canUseTool' | 'onElicitation' | 'onUserDialog'
+>
+
 /** Wrap a provider handle into SessionServices (callbacks optional). */
-export function createSessionServices(handle: ProviderSessionHandle): SessionServices {
-  return { handle }
+export function createSessionServices(
+  handle: ProviderSessionHandle,
+  interactions: SessionServiceInteractions = {},
+): SessionServices {
+  return { handle, ...interactions }
 }
 
 /** Compile-time guard for the Phase 2 boundary: every persisted SessionMeta

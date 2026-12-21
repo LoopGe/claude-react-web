@@ -140,7 +140,6 @@ import {
   type DebugSessionDetail,
   type TaskOutputStreamResult,
   createSessionRuntime,
-  createSessionServices,
   endAllSubscribers,
 } from './session-types.js'
 import { ContributionRegistry } from './session-contributions/registry.js'
@@ -168,6 +167,12 @@ import { coerceReadFileOutput, type FileReadResult } from '../shared/read-file.j
 import { APP_TOOLS_SERVER_NAME } from './sdk-tools/app-tools.js'
 import { migrateLegacyGitToolsKey } from '../shared/first-party.js'
 import { PermissionBroker, type BrokerCanUseTool } from './permission-broker.js'
+import {
+  applyStoredSessionInteractions,
+  bindSessionHandle,
+  createPendingSessionServices,
+  wireSpawnSessionInteractions,
+} from './session-services.js'
 import {
   normalizeApprovalRequest,
   type PluginApprovalResult,
@@ -245,7 +250,7 @@ import { deleteTranscriptFile, deleteTranscriptFiles, findTranscriptFile, isSafe
 import { jsonlPageCache } from './jsonl-cache.js'
 import { readTurnAnchorsFromDisk } from './history-reader.js'
 import { createDefaultProviders } from './providers/default-providers.js'
-import type { AgentProvider, ProviderCapabilities, ProviderCompactSeed, ProviderInterruptReceipt, ProviderSessionHandle, SupplementOutcome } from './providers/types.js'
+import type { AgentProvider, CreateSessionOptions, ProviderCapabilities, ProviderCompactSeed, ProviderInterruptReceipt, ProviderSessionHandle, SupplementOutcome } from './providers/types.js'
 import { resolveMemoryRoots } from './providers/native-host-auto-memory.js'
 import { TranscriptImporterRegistry } from './transcript-importers/registry.js'
 import { publishTranscriptLog } from './transcript-importers/publish.js'
@@ -276,7 +281,6 @@ import {
   type SessionSkillOverride,
   type SkillRecord,
 } from '../shared/skills.js'
-import { SUPPORTED_DIALOG_KINDS } from '../shared/user-dialog.js'
 import { ONE_M_CONTEXT_BETA } from '../shared/context-steps.js'
 import { raceWithFallback, withTimeout } from './with-timeout.js'
 import type { TaskOutputRead } from '../shared/task-output.js'
@@ -3636,7 +3640,7 @@ export class SessionManager {
     const session: Session = {
       meta,
       runtime,
-      services: createSessionServices(undefined as unknown as ProviderSessionHandle),
+      services: createPendingSessionServices(),
     }
 
     // Resolve the native auto-memory containment roots before the broker
@@ -3644,65 +3648,16 @@ export class SessionManager {
     // every spawn path through this funnel — create / resume / fork / clear.
     this.refreshMemoryRoots(session)
 
-    if (!fullOpts.canUseTool) {
-      const broker = this.permBroker.buildCanUseTool(
-        session,
-        (s, snapshot) => this.notifyGlobalPermissionRequest(s, snapshot),
-        (s) => this.notifyPermissionPendingChanged(s),
-      )
-      // The snapshot barrier rides the same callback: it runs before the
-      // broker resolves, so the first tool of a turn cannot outrun the
-      // turn-start snapshot or its own before-copy.
-      const canUseTool = this.withSnapshotCapture(session, broker)
-      session.services.canUseTool = canUseTool
-      fullOpts.canUseTool = canUseTool
-    } else {
-      session.services.canUseTool = fullOpts.canUseTool as Session['services']['canUseTool']
-    }
-
-    // Elicitation (MCP OAuth auth / server-initiated forms). Mirrors the
-    // canUseTool wiring above. No global-broadcast consumer for now —
-    // elicitation is inherently interactive; the dialog appears in the
-    // session's Chat panel via the per-session channel + REST snapshot.
-    // Pending-changed rebroadcast is kept so SessionInfo updates ride the
-    // same fan-out if we later surface a pending-elicitation badge.
-    if (!fullOpts.onElicitation) {
-      const onElicitation = this.elicitBroker.buildOnElicitation(
-        session,
-        undefined,
-        (s) => {
-          if (!this.sessions.has(s.meta.id)) return
-          this.broadcastGlobal({ kind: 'update', session: this.info(s) })
-        },
-      )
-      session.services.onElicitation = onElicitation
-      fullOpts.onElicitation = onElicitation
-    } else {
-      session.services.onElicitation = fullOpts.onElicitation as Session['services']['onElicitation']
-    }
-
-    // User dialogs (blocking CLI prompts, e.g. refusal fallback). Mirrors the
-    // elicitation wiring above, plus the atomic pair: `supportedDialogKinds`
-    // is handed to the SDK ALONGSIDE the callback (non-empty kinds without a
-    // callback make the SDK spawn throw; a callback without kinds is dead
-    // code because the CLI fails closed).
-    if (!fullOpts.onUserDialog) {
-      const onUserDialog = this.dialogBroker.buildOnUserDialog(
-        session,
-        undefined,
-        (s) => {
-          if (!this.sessions.has(s.meta.id)) return
-          this.broadcastGlobal({ kind: 'update', session: this.info(s) })
-        },
-      )
-      session.services.onUserDialog = onUserDialog
-      fullOpts.onUserDialog = onUserDialog
-      ;(fullOpts as { supportedDialogKinds?: string[] }).supportedDialogKinds = [
-        ...SUPPORTED_DIALOG_KINDS,
-      ]
-    } else {
-      session.services.onUserDialog = fullOpts.onUserDialog as Session['services']['onUserDialog']
-    }
+    wireSpawnSessionInteractions(session, fullOpts, {
+      permBroker: this.permBroker,
+      elicitBroker: this.elicitBroker,
+      dialogBroker: this.dialogBroker,
+      wrapCanUseTool: (s, canUseTool) => this.withSnapshotCapture(s, canUseTool),
+      onPermissionRequest: (s, snapshot) => this.notifyGlobalPermissionRequest(s, snapshot),
+      onPermissionPendingChanged: (s) => this.notifyPermissionPendingChanged(s),
+      onElicitationPendingChanged: (s) => this.notifySessionPendingChanged(s),
+      onDialogPendingChanged: (s) => this.notifySessionPendingChanged(s),
+    })
 
     // @-reference guidance on EVERY spawn path that passes through this
     // funnel (create / resume / respawnFresh / fork / clear / Side Chat).
@@ -3862,7 +3817,7 @@ export class SessionManager {
       teamPort: this.teamToolPort,
       providerExtras: { sdkOptions },
     })
-    session.services.handle = handle
+    bindSessionHandle(session, handle)
     this.syncEffectiveSettings(session)
 
     // Same-id replacement (resume()/respawnFresh() spawn with an existing
@@ -9234,9 +9189,13 @@ export class SessionManager {
    *  SessionInfo so the sidebar's pendingPermissionCount badge updates. Skip
    *  if the session was unloaded mid-flight — info(s) would still work but the
    *  broadcast would race the `removed`. */
-  private notifyPermissionPendingChanged(s: Session): void {
+  private notifySessionPendingChanged(s: Session): void {
     if (!this.sessions.has(s.meta.id)) return
     this.broadcastGlobal({ kind: 'update', session: this.info(s) })
+  }
+
+  private notifyPermissionPendingChanged(s: Session): void {
+    this.notifySessionPendingChanged(s)
   }
 
   /** Subscription for permission-channel events. */
@@ -14372,16 +14331,7 @@ export class SessionManager {
     resumeOpts.systemPrompt = withFileReferenceGuidance(resumeOpts.systemPrompt)
     // Re-apply the session's OWN MCP selection (same as resume/fork).
     await this.applySessionMcpServers(resumeOpts, session.meta.mcpServerNames, session.meta.id)
-    if (session.services.canUseTool) resumeOpts.canUseTool = session.services.canUseTool
-    // Re-apply the elicitation callback too — without it the resumed Query
-    // auto-declines every MCP elicitation (OAuth auth prompts included).
-    if (session.services.onElicitation) resumeOpts.onElicitation = session.services.onElicitation
-    // Same for the user-dialog callback + kinds: both keys travel together,
-    // otherwise the resumed Query loses the refusal-fallback dialog.
-    if (session.services.onUserDialog) {
-      resumeOpts.onUserDialog = session.services.onUserDialog
-      resumeOpts.supportedDialogKinds = [...SUPPORTED_DIALOG_KINDS]
-    }
+    applyStoredSessionInteractions(session, resumeOpts)
     return resumeOpts
   }
 
@@ -14438,69 +14388,68 @@ export class SessionManager {
     // The profile this respawn actually spawns under — stamped onto
     // spawnProfile below so auxTargetFor mirrors the NEW subprocess.
     const spawnProfile = effectiveProfileFor(session.meta.profileId)
-    try { session.services.handle = provider.createSession({
-      id: session.meta.id,
-      provider: session.meta.provider,
-      profile: spawnProfile,
-      cwd: session.meta.cwd,
-      model: session.meta.model,
-      // Carry the start-as agent forward only while its def still exists and
-      // is enabled (same drop-guard as create/resume/fork); otherwise the
-      // respawn drops it (logged) to a normal session. Options.agents is
-      // freshly re-injected at each respawn, so passing a stale/deleted name
-      // would otherwise set Options.agent to an absent entry.
-      agent: this.effectiveStartAsAgent({ agent: session.meta.agent }, 'respawn', session.meta.id),
-      permissionMode: session.meta.permissionMode,
-      title: session.meta.title,
-      betas: session.meta.betas,
-      effortLevel: session.meta.effortLevel,
-      thinking: session.meta.thinking,
-      taskBudget: session.meta.taskBudget,
-      fastMode: session.meta.fastMode,
-      memory: session.meta.memory,
-      cliDebug: this.resolveCliDebug(session),
-      enabledPlugins: session.meta.enabledPlugins,
-      includeHookEvents: true,
-      inProcessHookForward: (_sid, event) => this.recordHookRun(session.meta.id, event),
-      inProcessTaskSnapshot: (_sid, tasks) => {
-        void this.reconcileTasksFromStopHook(session.meta.id, tasks).catch((err) => {
-          log.warn(`[session ${session.meta.id}] Stop-hook task reconcile failed:`, err)
-        })
-      },
-      inProcessSubagentStop: (_sid, info) => this.settleBackgroundSubagentFromHook(session.meta.id, info),
-      forwardSubagentText: this.forwardSubagentText,
-      resume: session.meta.id,
-      onUserMessageConsumed: (msg) => this.onInputConsumed(session.meta.id, msg),
-      onUserMessagePersistence: (msg) => {
-        if (typeof msg.uuid === 'string') this.releaseAttachmentLeasesForUuid(session.meta.id, msg.uuid)
-      },
-      onSupplementDelivered: (uuid, outcome) => this.onSupplementDelivered(session.meta.id, uuid, outcome),
-      canUseTool: session.services.canUseTool as ((...args: unknown[]) => Promise<unknown>) | undefined,
-      // Same /compact request binding as the spawn funnel: an in-place respawn
-      // must re-bind it or a recovered native session loses the control action.
-      requestCompact: async (instructions) => {
-        const s = this.sessions.get(session.meta.id)
-        if (s) s.runtime.compaction.manualCompactRequest = { instructions }
-      },
-      // Same mid-turn compaction binding as the spawn funnel: an in-place
-      // respawn must re-bind it or a recovered native session loses in-turn
-      // pressure compaction and overflow recovery.
-      compactDuringTurn: (req) => this.compactDuringTurn(session.meta.id, req),
-      onPluginErrors: (errors) => {
-        const s = this.sessions.get(session.meta.id)
-        if (s && !pluginErrorsEqual(s.runtime.capabilities.pluginErrors, errors)) {
-          s.runtime.capabilities.pluginErrors = errors.length > 0 ? errors : undefined
-          this.broadcastGlobal({ kind: 'update', session: this.info(s) })
-        }
-      },
-      onActiveWorktree: (worktree) => this.applyActiveWorktree(session.meta.id, worktree),
-      onElicitation: session.services.onElicitation as ((...args: unknown[]) => Promise<unknown>) | undefined,
-      onUserDialog: session.services.onUserDialog as ((...args: unknown[]) => Promise<unknown>) | undefined,
-      supportedDialogKinds: session.services.onUserDialog ? [...SUPPORTED_DIALOG_KINDS] : undefined,
-      systemPromptAppend: nativeSystemPromptAppend(session.meta.parentId),
-      teamPort: this.teamToolPort,
-      providerExtras: { sdkOptions },
-    })
+    try {
+      const createOptions: CreateSessionOptions = {
+        id: session.meta.id,
+        provider: session.meta.provider,
+        profile: spawnProfile,
+        cwd: session.meta.cwd,
+        model: session.meta.model,
+        // Carry the start-as agent forward only while its def still exists and
+        // is enabled (same drop-guard as create/resume/fork); otherwise the
+        // respawn drops it (logged) to a normal session. Options.agents is
+        // freshly re-injected at each respawn, so passing a stale/deleted name
+        // would otherwise set Options.agent to an absent entry.
+        agent: this.effectiveStartAsAgent({ agent: session.meta.agent }, 'respawn', session.meta.id),
+        permissionMode: session.meta.permissionMode,
+        title: session.meta.title,
+        betas: session.meta.betas,
+        effortLevel: session.meta.effortLevel,
+        thinking: session.meta.thinking,
+        taskBudget: session.meta.taskBudget,
+        fastMode: session.meta.fastMode,
+        memory: session.meta.memory,
+        cliDebug: this.resolveCliDebug(session),
+        enabledPlugins: session.meta.enabledPlugins,
+        includeHookEvents: true,
+        inProcessHookForward: (_sid, event) => this.recordHookRun(session.meta.id, event),
+        inProcessTaskSnapshot: (_sid, tasks) => {
+          void this.reconcileTasksFromStopHook(session.meta.id, tasks).catch((err) => {
+            log.warn(`[session ${session.meta.id}] Stop-hook task reconcile failed:`, err)
+          })
+        },
+        inProcessSubagentStop: (_sid, info) => this.settleBackgroundSubagentFromHook(session.meta.id, info),
+        forwardSubagentText: this.forwardSubagentText,
+        resume: session.meta.id,
+        onUserMessageConsumed: (msg) => this.onInputConsumed(session.meta.id, msg),
+        onUserMessagePersistence: (msg) => {
+          if (typeof msg.uuid === 'string') this.releaseAttachmentLeasesForUuid(session.meta.id, msg.uuid)
+        },
+        onSupplementDelivered: (uuid, outcome) => this.onSupplementDelivered(session.meta.id, uuid, outcome),
+        // Same /compact request binding as the spawn funnel: an in-place respawn
+        // must re-bind it or a recovered native session loses the control action.
+        requestCompact: async (instructions) => {
+          const s = this.sessions.get(session.meta.id)
+          if (s) s.runtime.compaction.manualCompactRequest = { instructions }
+        },
+        // Same mid-turn compaction binding as the spawn funnel: an in-place
+        // respawn must re-bind it or a recovered native session loses in-turn
+        // pressure compaction and overflow recovery.
+        compactDuringTurn: (req) => this.compactDuringTurn(session.meta.id, req),
+        onPluginErrors: (errors) => {
+          const s = this.sessions.get(session.meta.id)
+          if (s && !pluginErrorsEqual(s.runtime.capabilities.pluginErrors, errors)) {
+            s.runtime.capabilities.pluginErrors = errors.length > 0 ? errors : undefined
+            this.broadcastGlobal({ kind: 'update', session: this.info(s) })
+          }
+        },
+        onActiveWorktree: (worktree) => this.applyActiveWorktree(session.meta.id, worktree),
+        systemPromptAppend: nativeSystemPromptAppend(session.meta.parentId),
+        teamPort: this.teamToolPort,
+        providerExtras: { sdkOptions },
+      }
+      applyStoredSessionInteractions(session, createOptions)
+      bindSessionHandle(session, provider.createSession(createOptions))
     } catch (err) {
       // The old queue is already drained. If no replacement can accept it,
       // terminate its lease ownership instead of stranding it in this local.
