@@ -1,11 +1,7 @@
 {
   "authToken": "sk-ant-...",
   "baseUrl": "https://api.anthropic.com",
-  "modelList": [
-    "anthropic/claude-sonnet-4-20250514",
-    "claude-opus-4-20250514",
-    "claude-haiku-3-5-20241022"
-  ],
+  "modelList": [],
   "maxUploadBytes": 26214400,
   "historyCap": 500,
   "subagentHistoryCap": 300,

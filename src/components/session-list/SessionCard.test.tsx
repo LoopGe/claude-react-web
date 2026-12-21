@@ -15,7 +15,7 @@ function makeSession(overrides: Partial<SessionInfo> = {}): SessionInfo {
     working: false,
     terminated: false,
     error: null,
-    model: 'claude-sonnet-4-20250514',
+    model: 'claude-sonnet-5',
     permissionMode: 'default',
     messageCount: 5,
     subscribers: 1,
@@ -115,7 +115,7 @@ describe('SessionCard single-line layout', () => {
       expect(hover?.style.left).toBe('306px')
       expect(hover?.style.top).toBe('100px')
       expect(hover?.textContent).toContain('/home/user/project')
-      expect(hover?.textContent).toContain('sonnet-4')
+      expect(hover?.textContent).toContain('sonnet-5')
       expect(hover?.textContent).toContain('5 msgs')
       expect(hover?.textContent).toContain('1 viewer')
       // Each meta value plus permission mode is a pill (model · messages ·

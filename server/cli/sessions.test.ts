@@ -25,7 +25,7 @@ describe('sessions group', () => {
       lastActivityAt: now,
       messageCount: 1,
       cwd: '/tmp',
-      model: 'claude-haiku-3-5-20241022',
+      model: 'claude-haiku-4-5',
       terminated: false,
     })
     await store.flush()

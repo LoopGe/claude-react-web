@@ -38,7 +38,7 @@ describe('summarizeForCompact', () => {
   // resolved by SessionManager.auxTargetFor (its own tests cover the
   // resolution rules; here we assert it is what reaches the request).
   const TARGET = {
-    model: 'anthropic/claude-sonnet-4-20250514',
+    model: 'claude-sonnet-5',
     baseUrl: 'https://gw-session',
     authToken: 'sk-session',
   }

@@ -143,7 +143,7 @@ describe('/config/web-import', () => {
     writeFileSync(join(configDir, 'config.json'), JSON.stringify({
       profiles: [{
         id: 'default', name: 'Default', authToken: '', baseUrl: 'https://api.anthropic.com',
-        modelList: ['anthropic/claude-sonnet-4-20250514'], recapModel: '',
+        modelList: ['claude-sonnet-5'], recapModel: '',
       }],
       activeProfileId: 'default',
     }))
@@ -169,6 +169,6 @@ describe('/config/web-import', () => {
     }
     expect(written.profiles[0].protocol).toBe('openai-chat')
     expect(written.profiles[0].baseUrl).toBe('https://api.openai.com/v1')
-    expect(written.profiles[0].modelList).toEqual(['gpt-4o', 'gpt-4o-mini'])
+    expect(written.profiles[0].modelList).toEqual([])
   })
 })

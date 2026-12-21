@@ -77,7 +77,6 @@ describe('SetupPage — the save contract', () => {
     // The wizard's own payload must reach the server intact.
     expect(api.post).toHaveBeenCalledWith('/config/setup', expect.objectContaining({
       authToken: 'sk-test',
-      modelList: expect.any(Array),
     }))
   })
 
@@ -206,14 +205,14 @@ describe('SetupPage — protocol sync', () => {
     expect((screen.getByLabelText(/Base URL/) as HTMLInputElement).placeholder).toBe('https://api.openai.com/v1')
     expect(next.disabled).toBe(true)
 
-    // An explicit key advances; Step 2 shows the OpenAI scaffold models.
+    // An explicit key advances; Step 2 starts with an empty scaffold list.
     fireEvent.change(openaiToken, { target: { value: 'sk-test' } })
     expect(next.disabled).toBe(false)
     fireEvent.click(next)
-    expect(modelNames()).toEqual(['gpt-4o', 'gpt-4o-mini'])
+    expect(modelNames()).toEqual([])
   })
 
-  it('submits the chosen protocol with the OpenAI scaffold models', async () => {
+  it('submits the chosen protocol without a model list when the scaffold is empty', async () => {
     vi.mocked(api.post).mockResolvedValue({ ok: true, configured: true })
     vi.mocked(api.get).mockImplementation((url: string) => {
       if (url === '/profiles') return Promise.resolve({ profiles: [], activeProfileId: 'default' })
@@ -231,8 +230,9 @@ describe('SetupPage — protocol sync', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/config/setup', expect.objectContaining({
       protocol: 'openai-chat',
       authToken: 'sk-openai',
-      modelList: ['gpt-4o', 'gpt-4o-mini'],
     })))
+    const call = vi.mocked(api.post).mock.calls.find(([url]) => url === '/config/setup')
+    expect((call?.[1] as { modelList?: unknown } | undefined)?.modelList).toBeUndefined()
   })
 
   it('starts on the active profile protocol and prefills an openai-chat profile endpoint/models', async () => {
@@ -268,11 +268,7 @@ describe('SetupPage — protocol sync', () => {
       expect((screen.getByLabelText(/Base URL/) as HTMLInputElement).value).toBe('')
     })
     fireEvent.click(screen.getByText('Next'))
-    expect(modelNames()).toEqual([
-      'anthropic/claude-sonnet-4-20250514',
-      'claude-opus-4-20250514',
-      'claude-haiku-3-5-20241022',
-    ])
+    expect(modelNames()).toEqual([])
   })
 
   it('prefills an Anthropic active profile endpoint/models and submits them', async () => {

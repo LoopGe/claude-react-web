@@ -21,7 +21,7 @@ vi.stubGlobal('matchMedia', () => ({
 
 const baseProps = {
   open: true,
-  defaults: { cwd: '/tmp', model: 'claude-sonnet-4-20250514' },
+  defaults: { cwd: '/tmp', model: 'claude-sonnet-5' },
   onSubmit: vi.fn(),
   onCancel: vi.fn(),
   groups: [],
@@ -286,7 +286,7 @@ describe('NewSessionDialog preset prefill', () => {
     const form = onSubmit.mock.calls[0][0] as NewSessionForm
     expect(form.preset).toBeUndefined()
     // Nothing from the failed preset leaked; the global defaults still win.
-    expect(form.model).toBe('claude-sonnet-4-20250514')
+    expect(form.model).toBe('claude-sonnet-5')
     expect(form.enabledMcpServers).toEqual(['github', 'sentry'])
     expect(form.enabledPlugins).toBeUndefined()
     expect(form.firstPartyTools).toBeUndefined()

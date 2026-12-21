@@ -65,7 +65,7 @@ function makeSession(overrides: Partial<SessionInfo> = {}): SessionInfo {
     working: false,
     terminated: false,
     error: null,
-    model: 'claude-sonnet-4-20250514',
+    model: 'claude-sonnet-5',
     permissionMode: 'default',
     messageCount: 5,
     subscribers: 1,

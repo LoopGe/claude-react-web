@@ -39,7 +39,7 @@ const session = {
   working: false,
   terminated: false,
   error: undefined,
-  model: 'claude-sonnet-4-20250514',
+  model: 'claude-sonnet-5',
   permissionMode: 'default',
   messageCount: 5,
   subscribers: 1,

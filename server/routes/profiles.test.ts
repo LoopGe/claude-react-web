@@ -456,11 +456,7 @@ describe('profiles router: POST /profiles template', () => {
       const created = onDisk.profiles.find((p) => p.name === 'Fresh')
       // Built-in defaults — NOT the active profile's gateway/model set.
       expect(created?.baseUrl).toBe('https://api.anthropic.com')
-      expect(created?.modelList).toEqual([
-        'anthropic/claude-sonnet-4-20250514',
-        'claude-opus-4-20250514',
-        'claude-haiku-3-5-20241022',
-      ])
+      expect(created?.modelList).toEqual([])
       expect(created?.recapModel).toBe('')
       expect(created?.authToken).toBe('')
     } finally {
@@ -1059,7 +1055,7 @@ describe('profiles router: protocol field', () => {
     await fs.rm(dir, { recursive: true, force: true })
   })
 
-  it('creates an openai-chat profile with the OpenAI endpoint/model defaults', async () => {
+  it('creates an openai-chat profile with the OpenAI endpoint default and an empty model list', async () => {
     const { promises: fs } = await import('node:fs')
     const { join } = await import('node:path')
     const { tmpdir } = await import('node:os')
@@ -1085,7 +1081,7 @@ describe('profiles router: protocol field', () => {
     }
     expect(createdJson.profile.protocol).toBe('openai-chat')
     expect(createdJson.profile.baseUrl).toBe('https://api.openai.com/v1')
-    expect(createdJson.profile.modelList).toEqual(['gpt-4o', 'gpt-4o-mini'])
+    expect(createdJson.profile.modelList).toEqual([])
 
     await fs.rm(dir, { recursive: true, force: true })
   })

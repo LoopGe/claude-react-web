@@ -35,7 +35,7 @@ vi.stubGlobal('matchMedia', () => ({
 //   defaults (required), onSubmit, onCancel, groups, maxGroupSize
 const baseProps = {
   open: true,
-  defaults: { cwd: '/tmp', model: 'claude-sonnet-4-20250514' },
+  defaults: { cwd: '/tmp', model: 'claude-sonnet-5' },
   onSubmit: vi.fn(),
   onCancel: vi.fn(),
   groups: [],
@@ -267,7 +267,7 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
   it('renders Model as a field picker showing the current model', () => {
     render(<NewSessionDialog {...baseProps} />)
     expect(modelTrigger().className).toContain('field-picker-trigger')
-    expect(modelTrigger().textContent).toContain('claude-sonnet-4-20250514')
+    expect(modelTrigger().textContent).toContain('claude-sonnet-5')
   })
 
   it('lists server models in the Model menu and selects one into the form', async () => {
@@ -276,22 +276,22 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
       <NewSessionDialog
         {...baseProps}
         onSubmit={onSubmit}
-        serverModels={['claude-sonnet-4-20250514', 'claude-opus-4-20250514']}
+        serverModels={['claude-sonnet-5', 'claude-opus-5']}
       />,
     )
     fireEvent.click(modelTrigger())
     const labels = fieldItems().map((el) => el.textContent)
-    expect(labels.some((t) => t?.includes('claude-opus-4-20250514'))).toBe(true)
+    expect(labels.some((t) => t?.includes('claude-opus-5'))).toBe(true)
 
-    const opus = fieldItems().find((el) => el.textContent?.includes('claude-opus-4-20250514'))!
+    const opus = fieldItems().find((el) => el.textContent?.includes('claude-opus-5'))!
     fireEvent.click(opus)
     const form = await clickCreate(onSubmit)
-    expect(form.model).toBe('claude-opus-4-20250514')
+    expect(form.model).toBe('claude-opus-5')
   })
 
   it('offers a custom "Use …" row for an unknown model id', async () => {
     const onSubmit = vi.fn()
-    render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} serverModels={['claude-sonnet-4-20250514']} />)
+    render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} serverModels={['claude-sonnet-5']} />)
     fireEvent.click(modelTrigger())
     const search = screen.getByRole('textbox', { name: 'Search models' })
     fireEvent.change(search, { target: { value: 'my-proxy-model' } })
@@ -308,18 +308,18 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
       <NewSessionDialog
         {...baseProps}
         onSubmit={onSubmit}
-        serverModels={['claude-opus-4-20250514', 'claude-sonnet-4-20250514']}
+        serverModels={['claude-opus-5', 'claude-sonnet-5']}
       />,
     )
     fireEvent.click(modelTrigger())
     const search = screen.getByRole('textbox', { name: 'Search models' })
     fireEvent.change(search, { target: { value: 'opus' } })
     // Real match first, custom "Use …" last — ModelPicker's order.
-    expect(fieldItems()[0].textContent).toContain('claude-opus-4-20250514')
+    expect(fieldItems()[0].textContent).toContain('claude-opus-5')
     expect(fieldItems()[fieldItems().length - 1].textContent).toContain('Use')
     fireEvent.keyDown(search, { key: 'Enter' })
     const form = await clickCreate(onSubmit)
-    expect(form.model).toBe('claude-opus-4-20250514')
+    expect(form.model).toBe('claude-opus-5')
   })
 
   it('can clear the model back to the server default', async () => {
@@ -328,7 +328,7 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
       <NewSessionDialog
         {...baseProps}
         onSubmit={onSubmit}
-        serverModels={['claude-sonnet-4-20250514', 'claude-opus-4-20250514']}
+        serverModels={['claude-sonnet-5', 'claude-opus-5']}
       />,
     )
     fireEvent.click(modelTrigger())
@@ -341,7 +341,7 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
   it('keeps model recents in the menu (not a chips row) and can forget them', async () => {
     window.localStorage.setItem(
       'claude-react-web:recent-models',
-      JSON.stringify(['recent-model-a', 'claude-sonnet-4-20250514']),
+      JSON.stringify(['recent-model-a', 'claude-sonnet-5']),
     )
     const onSubmit = vi.fn()
     render(<NewSessionDialog {...baseProps} onSubmit={onSubmit} />)
@@ -573,14 +573,14 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
       <NewSessionDialog
         {...baseProps}
         onSubmit={onSubmit}
-        serverModels={['claude-sonnet-4-20250514', 'claude-opus-4-20250514']}
+        serverModels={['claude-sonnet-5', 'claude-opus-5']}
       />,
     )
     fireEvent.click(modelTrigger())
     expect(document.querySelector('.field-picker-heading')?.textContent).not.toBe('Model Groups')
-    fireEvent.click(fieldItems().find((el) => el.textContent?.includes('claude-opus-4-20250514'))!)
+    fireEvent.click(fieldItems().find((el) => el.textContent?.includes('claude-opus-5'))!)
     const form = await clickCreate(onSubmit)
-    expect(form.model).toBe('claude-opus-4-20250514')
+    expect(form.model).toBe('claude-opus-5')
   })
 
   const presetSummaries = [
@@ -728,7 +728,7 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
       <NewSessionDialog
         {...baseProps}
         onSubmit={onSubmit}
-        serverModels={['haiku', 'claude-opus-4-20250514']}
+        serverModels={['haiku', 'claude-opus-5']}
       />,
     )
     await choosePreset('reviewer')
@@ -739,7 +739,7 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
     fireEvent.click(modelTrigger())
     fireEvent.click(
       fieldItems().find(
-        (el) => el.querySelector('.field-picker-item-name')?.textContent === 'claude-opus-4-20250514',
+        (el) => el.querySelector('.field-picker-item-name')?.textContent === 'claude-opus-5',
       )!,
     )
     // …then deselects the preset: the manual pick must survive.
@@ -751,7 +751,7 @@ describe('NewSessionDialog field pickers (model / permission mode / group)', () 
     )
 
     const form = await clickCreate(onSubmit)
-    expect(form.model).toBe('claude-opus-4-20250514')
+    expect(form.model).toBe('claude-opus-5')
     expect(form.preset).toBeUndefined()
   })
 })

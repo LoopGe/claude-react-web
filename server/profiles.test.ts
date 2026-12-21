@@ -19,7 +19,7 @@ vi.mock('./log.js', () => ({
 const FALLBACK: ProviderProfile = {
   id: 'default', name: 'Default', authToken: '',
   baseUrl: 'https://api.anthropic.com',
-  modelList: ['anthropic/claude-sonnet-4-20250514'],
+  modelList: ['claude-sonnet-5'],
   // Deliberately NOT '' even though the real DEFAULT_PROFILE is: the test
   // below asserts that a missing field is filled FROM this fallback, which
   // '' vs '' cannot distinguish. The shipped value is locked separately by
@@ -524,7 +524,7 @@ describe('profile protocol coercion', () => {
 
   it('falls back to the protocol scaffold list when modelList is missing or blank', () => {
     const [openai] = coerceProfileEntries([profile({ protocol: 'openai-chat', modelList: [] })], FALLBACK)
-    expect(openai.profile.modelList).toEqual(['gpt-4o', 'gpt-4o-mini'])
+    expect(openai.profile.modelList).toEqual([])
     expect(openai.profile.baseUrl).toBe('https://api.openai.com/v1')
     const [anthropic] = coerceProfileEntries([profile({ modelList: [] })], FALLBACK)
     expect(anthropic.profile.modelList).toEqual([...FALLBACK.modelList])

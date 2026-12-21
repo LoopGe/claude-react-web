@@ -433,7 +433,7 @@ import { parseArgs } from './parser.js'
 function seedConfig(dir: string, authToken: string): void {
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'config.json'), JSON.stringify({
-    profiles: [{ id: 'default', name: 'Default', authToken, baseUrl: 'https://api.anthropic.com', modelList: ['claude-haiku-3-5-20241022'] }],
+    profiles: [{ id: 'default', name: 'Default', authToken, baseUrl: 'https://api.anthropic.com', modelList: ['claude-haiku-4-5'] }],
     activeProfileId: 'default',
   }), 'utf8')
 }
@@ -1600,7 +1600,7 @@ describe('sessions group', () => {
   it('lists and deletes persisted sessions', async () => {
     const store = new SessionStore({ stateDir: dir })
     await store.load()
-    store.upsert({ id: 's1', title: 'hello', provider: 'claude', createdAt: Date.now(), lastActivityAt: Date.now(), messageCount: 1, cwd: '/tmp', model: 'claude-haiku-3-5-20241022' })
+    store.upsert({ id: 's1', title: 'hello', provider: 'claude', createdAt: Date.now(), lastActivityAt: Date.now(), messageCount: 1, cwd: '/tmp', model: 'claude-haiku-4-5' })
     await store.flush()
 
     const out = await sub('list').run(ctx, parseArgs([]))

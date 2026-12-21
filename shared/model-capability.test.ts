@@ -344,16 +344,16 @@ describe('sameCapabilities', () => {
 })
 
 describe('SHIPPED_MODEL_CAPABILITIES', () => {
-  it('covers the routes this app ships as defaults', () => {
+  it('covers the shipped Claude routes', () => {
     for (const model of [
-      'anthropic/claude-sonnet-4-20250514',
-      'claude-opus-4-20250514',
-      'claude-haiku-3-5-20241022',
+      'claude-sonnet-5',
+      'claude-opus-5',
+      'claude-haiku-4-5',
     ]) {
       expect(SHIPPED_MODEL_CAPABILITIES[model]).toBeDefined()
     }
-    // The default route keeps the 4-level sonnet ladder.
-    expect(Object.keys(SHIPPED_MODEL_CAPABILITIES['anthropic/claude-sonnet-4-20250514']?.reasoningEfforts ?? {}))
+    // The shipped sonnet route keeps the 4-level sonnet ladder.
+    expect(Object.keys(SHIPPED_MODEL_CAPABILITIES['claude-sonnet-5']?.reasoningEfforts ?? {}))
       .toEqual(SONNET)
   })
 

@@ -449,7 +449,7 @@ export interface ServerConfig {
  *  value in memory. */
 const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   modelList: Object.freeze([...DEFAULT_ANTHROPIC_MODELS]),
-  defaultModel: DEFAULT_ANTHROPIC_MODELS[0]!,
+  defaultModel: DEFAULT_ANTHROPIC_MODELS[0] ?? '',
   // Deliberately EMPTY: empty = "use the session's own model". A hardcoded
   // default (previously 'claude-haiku-4-5-20251001') is a model id that a
   // third-party gateway may not serve at all, and the failure surfaces as a

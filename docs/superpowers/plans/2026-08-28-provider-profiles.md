@@ -57,7 +57,7 @@ import {
 const FALLBACK: ProviderProfile = {
   id: 'default', name: 'Default', authToken: '',
   baseUrl: 'https://api.anthropic.com',
-  modelList: ['anthropic/claude-sonnet-4-20250514'],
+  modelList: ['claude-sonnet-5'],
   modelGroups: [], recapModel: 'claude-haiku-4-5-20251001',
   commitMessageModel: 'claude-haiku-4-5-20251001',
 }
@@ -745,7 +745,7 @@ import type { ProviderProfile } from './config.js'
 //  function and this test is the seam that keeps its signature honest.)
 
 describe('resolveConfiguredModel with a profile modelList', () => {
-  const list = ['anthropic/claude-sonnet-4-20250514', 'deepseek/deepseek-v4-pro']
+  const list = ['claude-sonnet-5', 'deepseek/deepseek-v4-pro']
   it('resolves a bare short name against the given list', () => {
     expect(resolveConfiguredModel('deepseek-v4-pro', list)).toBe('deepseek/deepseek-v4-pro')
   })
@@ -753,7 +753,7 @@ describe('resolveConfiguredModel with a profile modelList', () => {
     expect(resolveConfiguredModel('myprovider/gpt-5.6', list)).toBe('myprovider/gpt-5.6')
   })
   it('falls back to the default (active-profile) list when omitted', () => {
-    expect(resolveConfiguredModel('claude-sonnet-4-20250514')).toBe('anthropic/claude-sonnet-4-20250514')
+    expect(resolveConfiguredModel('claude-sonnet-5')).toBe('claude-sonnet-5')
   })
 })
 

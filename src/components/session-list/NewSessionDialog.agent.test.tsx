@@ -21,7 +21,7 @@ vi.stubGlobal('matchMedia', () => ({
 
 const baseProps = {
   open: true,
-  defaults: { cwd: '/tmp', model: 'claude-sonnet-4-20250514' },
+  defaults: { cwd: '/tmp', model: 'claude-sonnet-5' },
   onSubmit: vi.fn(),
   onCancel: vi.fn(),
   groups: [],

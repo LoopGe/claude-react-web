@@ -23,8 +23,8 @@ describe('config', () => {
     // 128K output cap — the CLI's own default (64K) truncates long single
     // responses ("response exceeded the 64000 output token maximum").
     expect(config.maxOutputTokens).toBe(128000)
-    expect(config.modelList.length).toBeGreaterThan(0)
-    expect(config.defaultModel).toBeTruthy()
+    expect(config.modelList).toEqual([])
+    expect(config.defaultModel).toBe('')
     // The per-task models default to UNSET, which means "use the session's
     // own model" — not a hardcoded model id, which would be unroutable on a
     // third-party gateway (see the recap/classifier call sites).
@@ -304,8 +304,8 @@ describe('config', () => {
 
     writeFileSync(join(dir, 'config.json'), JSON.stringify({ modelList: [] }))
     await loadConfig(dir)
-    // Defaults — match the hardcoded list in config.ts:DEFAULTS.
-    expect(config.modelList.length).toBeGreaterThan(0)
+    // Defaults — the shipped model list is empty.
+    expect(config.modelList).toEqual([])
     expect(config.modelList).not.toEqual(['custom-a', 'custom-b'])
   })
 

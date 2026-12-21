@@ -790,7 +790,7 @@ describe('POST /api/config/web-import — credentials', () => {
     // 桌面版自己的 config.json：一个脚手架留下的空 profile（真实场景）。
     mkdirSync(stateDir, { recursive: true })
     writeFileSync(join(stateDir, 'config.json'), JSON.stringify({
-      profiles: [{ id: 'default', name: 'Default', authToken: '', baseUrl: 'https://api.anthropic.com', modelList: ['claude-haiku-3-5-20241022'], recapModel: 'keep-me' }],
+      profiles: [{ id: 'default', name: 'Default', authToken: '', baseUrl: 'https://api.anthropic.com', modelList: ['claude-haiku-4-5'], recapModel: 'keep-me' }],
       activeProfileId: 'default',
     }), 'utf8')
     await loadConfig(stateDir)

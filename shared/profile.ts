@@ -23,14 +23,11 @@ export function profileProtocol(profile: { protocol?: ProviderProtocol }): Provi
 
 /** Default model ids per wire protocol — the single source for the server
  *  defaults (server/config.ts DEFAULTS.modelList) and the setup wizard's
- *  scaffold list. OpenAI ids are a starting point the user can edit. */
-export const DEFAULT_ANTHROPIC_MODELS: readonly string[] = Object.freeze([
-  'anthropic/claude-sonnet-4-20250514',
-  'claude-opus-4-20250514',
-  'claude-haiku-3-5-20241022',
-])
+ *  scaffold list. Both protocols start EMPTY: no hardcoded model id can be
+ *  assumed routable on every endpoint. */
+export const DEFAULT_ANTHROPIC_MODELS: readonly string[] = Object.freeze([])
 
-export const DEFAULT_OPENAI_MODELS: readonly string[] = Object.freeze(['gpt-4o', 'gpt-4o-mini'])
+export const DEFAULT_OPENAI_MODELS: readonly string[] = Object.freeze([])
 
 /** The scaffold model list for a profile speaking `protocol`. `fallback` is
  *  the Anthropic-side list to use when the caller has one (e.g. a template

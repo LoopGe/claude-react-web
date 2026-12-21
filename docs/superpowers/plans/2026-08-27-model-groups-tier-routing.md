@@ -57,7 +57,7 @@ describe('modelGroups config', () => {
       join(dir, 'config.json'),
       JSON.stringify({
         modelGroups: [
-          { id: 'g_flagship', name: 'Flagship', opus: 'anthropic/claude-opus-4-20250514', main: 'opus' },
+          { id: 'g_flagship', name: 'Flagship', opus: 'anthropic/claude-opus-5', main: 'opus' },
           // malformed: missing name → dropped; missing all slots → dropped; bad main → dropped
           { id: 'g_bad1', opus: 'op' },
           { id: 'g_bad2', name: 'NoSlots' },
@@ -260,10 +260,10 @@ describe('resolveGroup', () => {
 
 describe('isOpaqueModel', () => {
   it('recognizes keyword classes and flags opaque gateway ids', () => {
-    expect(isOpaqueModel('claude-opus-4-20250514')).toBe(false)
-    expect(isOpaqueModel('claude-sonnet-4-20250514')).toBe(false)
-    expect(isOpaqueModel('claude-haiku-3-5-20241022')).toBe(false)
-    expect(isOpaqueModel('anthropic/claude-opus-4-20250514')).toBe(false)
+    expect(isOpaqueModel('claude-opus-5')).toBe(false)
+    expect(isOpaqueModel('claude-sonnet-5')).toBe(false)
+    expect(isOpaqueModel('claude-haiku-4-5')).toBe(false)
+    expect(isOpaqueModel('anthropic/claude-opus-5')).toBe(false)
     expect(isOpaqueModel('gateway-xyz-9')).toBe(true)
     expect(isOpaqueModel('deepseek/deepseek-v4-flash')).toBe(true)
   })
@@ -281,8 +281,8 @@ describe('capabilitiesForTier', () => {
   })
 
   it('skips recognizable ids (let the CLI detect)', () => {
-    expect(capabilitiesForTier('opus', 'claude-opus-4-20250514')).toEqual([])
-    expect(capabilitiesForTier('sonnet', 'claude-sonnet-4-20250514')).toEqual([])
+    expect(capabilitiesForTier('opus', 'claude-opus-5')).toEqual([])
+    expect(capabilitiesForTier('sonnet', 'claude-sonnet-5')).toEqual([])
   })
 })
 
@@ -295,11 +295,11 @@ describe('fallbackAliasesFor', () => {
 })
 
 describe('resolveConfiguredModelId', () => {
-  const list = ['anthropic/claude-opus-4-20250514', 'claude-haiku-3-5-20241022']
+  const list = ['anthropic/claude-opus-5', 'claude-haiku-4-5']
 
   it('resolves bare short names and passes prefixed ids through unchanged', () => {
-    expect(resolveConfiguredModelId('claude-opus-4-20250514', list)).toBe('anthropic/claude-opus-4-20250514')
-    expect(resolveConfiguredModelId('anthropic/claude-opus-4-20250514', list)).toBe('anthropic/claude-opus-4-20250514')
+    expect(resolveConfiguredModelId('claude-opus-5', list)).toBe('anthropic/claude-opus-5')
+    expect(resolveConfiguredModelId('anthropic/claude-opus-5', list)).toBe('anthropic/claude-opus-5')
     expect(resolveConfiguredModelId('no-such-model', list)).toBe('no-such-model')
     expect(resolveConfiguredModelId(undefined, list)).toBeUndefined()
   })
@@ -448,9 +448,9 @@ Then append a new describe block after the existing env tests (after line 325):
 describe('model groups (group sessions)', () => {
   const GROUP = {
     id: 'g_flagship', name: 'Flagship',
-    opus: 'anthropic/claude-opus-4-20250514',
-    sonnet: 'anthropic/claude-sonnet-4-20250514',
-    haiku: 'claude-haiku-3-5-20241022',
+    opus: 'anthropic/claude-opus-5',
+    sonnet: 'claude-sonnet-5',
+    haiku: 'claude-haiku-4-5',
     main: 'opus',
   }
 
@@ -462,13 +462,13 @@ describe('model groups (group sessions)', () => {
     __setConfigForTest({ modelGroups: [GROUP] })
     const info = sm.create({ cwd: '/tmp', modelGroupId: 'g_flagship' })
     const env = mockHandles[0].options.env as Record<string, string>
-    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('anthropic/claude-opus-4-20250514')
-    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('anthropic/claude-sonnet-4-20250514')
-    expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('claude-haiku-3-5-20241022')
-    expect(env.ANTHROPIC_SMALL_FAST_MODEL).toBe('claude-haiku-3-5-20241022')
-    expect(info.model).toBe('anthropic/claude-opus-4-20250514')
+    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('anthropic/claude-opus-5')
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('claude-sonnet-5')
+    expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('claude-haiku-4-5')
+    expect(env.ANTHROPIC_SMALL_FAST_MODEL).toBe('claude-haiku-4-5')
+    expect(info.model).toBe('anthropic/claude-opus-5')
     expect(info.modelGroupId).toBe('g_flagship')
-    expect(mockHandles[0].options.model).toBe('anthropic/claude-opus-4-20250514')
+    expect(mockHandles[0].options.model).toBe('anthropic/claude-opus-5')
   })
 
   it('applies the fallback degradation chain on spawn for a group session', () => {
@@ -479,14 +479,14 @@ describe('model groups (group sessions)', () => {
 
   it('empty slots fall back to the main model', () => {
     __setConfigForTest({
-      modelGroups: [{ id: 'g_sonnet_only', name: 'Sonnet Only', sonnet: 'anthropic/claude-sonnet-4-20250514', main: 'sonnet' }],
+      modelGroups: [{ id: 'g_sonnet_only', name: 'Sonnet Only', sonnet: 'claude-sonnet-5', main: 'sonnet' }],
     })
     sm.create({ cwd: '/tmp', modelGroupId: 'g_sonnet_only' })
     const env = mockHandles[0].options.env as Record<string, string>
-    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('anthropic/claude-sonnet-4-20250514')
-    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('anthropic/claude-sonnet-4-20250514')
-    expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('anthropic/claude-sonnet-4-20250514')
-    expect(env.ANTHROPIC_SMALL_FAST_MODEL).toBe('anthropic/claude-sonnet-4-20250514')
+    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('claude-sonnet-5')
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('claude-sonnet-5')
+    expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('claude-sonnet-5')
+    expect(env.ANTHROPIC_SMALL_FAST_MODEL).toBe('claude-sonnet-5')
   })
 
   it('single-model sessions still collapse all four aliases to the model', () => {
@@ -672,9 +672,9 @@ Extend the Task 3 `describe('model groups (group sessions)')` block in `server/s
     __setConfigForTest({ modelGroups: [GROUP] })
     const info = sm.create({ cwd: '/tmp', model: 'gw/start' })
     const updated = await sm.setModelGroup(info.id, 'g_flagship')
-    expect(updated.model).toBe('anthropic/claude-opus-4-20250514')
+    expect(updated.model).toBe('anthropic/claude-opus-5')
     expect(updated.modelGroupId).toBe('g_flagship')
-    expect(mockHandles[0].setModel).toHaveBeenCalledWith('anthropic/claude-opus-4-20250514')
+    expect(mockHandles[0].setModel).toHaveBeenCalledWith('anthropic/claude-opus-5')
     expect(mockHandles[0].applyFlagSettings).toHaveBeenCalledWith({ fallbackModel: ['sonnet', 'haiku'] })
     expect(store.get(info.id)?.modelGroupId).toBe('g_flagship')
   })
@@ -703,11 +703,11 @@ Extend the Task 3 `describe('model groups (group sessions)')` block in `server/s
     const resumed = await sm.resume(id)
     expect(resumed.modelGroupId).toBeUndefined()
     // The persisted resolved main is kept; the provider collapses to it.
-    expect(resumed.model).toBe('anthropic/claude-opus-4-20250514')
+    expect(resumed.model).toBe('anthropic/claude-opus-5')
     const last = mockHandles[mockHandles.length - 1].options.env as Record<string, string>
-    expect(last.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('anthropic/claude-opus-4-20250514')
-    expect(last.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('anthropic/claude-opus-4-20250514')
-    expect(last.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('anthropic/claude-opus-4-20250514')
+    expect(last.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('anthropic/claude-opus-5')
+    expect(last.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('anthropic/claude-opus-5')
+    expect(last.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('anthropic/claude-opus-5')
   })
 
   it('respawn re-applies the persisted group', async () => {
@@ -716,8 +716,8 @@ Extend the Task 3 `describe('model groups (group sessions)')` block in `server/s
     const resumed = await sm.resume(info.id)
     expect(resumed.modelGroupId).toBe('g_flagship')
     const last = mockHandles[mockHandles.length - 1].options.env as Record<string, string>
-    expect(last.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('anthropic/claude-opus-4-20250514')
-    expect(last.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('claude-haiku-3-5-20241022')
+    expect(last.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('anthropic/claude-opus-5')
+    expect(last.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('claude-haiku-4-5')
   })
 ```
 
@@ -1656,12 +1656,12 @@ const prompt = 'Use the Task tool to ask a subagent for the single word "ready".
 const options = {
   cwd: process.cwd(),
   permissionMode: 'bypassPermissions',
-  model: 'claude-sonnet-4-20250514',
+  model: 'claude-sonnet-5',
   agents: {
     task: {
       description: 'PROBE: does a partial built-in-name definition merge?',
       prompt: 'You are a probe subagent. Reply with the single word "ready" and nothing else.',
-      model: 'claude-haiku-3-5-20241022',
+      model: 'claude-haiku-4-5',
     },
   },
 }
@@ -1676,7 +1676,7 @@ console.log(JSON.stringify(result, null, 2))
 Run: `ANTHROPIC_AUTH_TOKEN=<token> node scripts/probe-subagent-agents.mjs`
 Record which model the Task subagent actually used (look for the subagent's `model` in the tool_result, or an `agent` message with a model name). Two outcomes:
 
-- **Merges** (the subagent ran on `claude-haiku-3-5-20241022` and the definition's prompt was honored) → proceed to Step 3.
+- **Merges** (the subagent ran on `claude-haiku-4-5` and the definition's prompt was honored) → proceed to Step 3.
 - **Replaces/fails** (the Task tool errors with "agent definition requires prompt/description" or the subagent ignores the partial definition) → the explicit layer degrades to "new custom agents only"; document the degradation in the spec's error table (edit `docs/superpowers/specs/2026-08-27-model-groups-tier-routing-design.md` §5) and STOP the task here (skip Steps 3–4, do Step 5 with the documentation-only change).
 
 - [ ] **Step 3 (conditional): Implement `subagentTiers`**

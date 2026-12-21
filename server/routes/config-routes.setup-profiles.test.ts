@@ -30,7 +30,7 @@ function profile(id: string, name: string, authToken: string) {
   return {
     id, name, authToken,
     baseUrl: 'https://api.anthropic.com',
-    modelList: ['anthropic/claude-sonnet-4-20250514'],
+    modelList: ['claude-sonnet-5'],
     recapModel: '',
   }
 }
@@ -378,13 +378,13 @@ describe('POST /config/setup targets the profile the app reads', () => {
       writeFileSync(join(dir, 'config.json'), JSON.stringify(twoProfiles(true)))
       await loadConfig(dir)
 
-      const res = await setup(sm, dir, { modelList: ['anthropic/claude-sonnet-4-20250514'] })
+      const res = await setup(sm, dir, { modelList: ['claude-sonnet-5'] })
       expect(res.status).toBe(200)
       expect(await res.json()).toMatchObject({ ok: true, configured: true })
 
       const written = readConfig(dir)
       expect(written.profiles[1].authToken).toBe('sk-second') // untouched
-      expect(written.profiles[1].modelList).toEqual(['anthropic/claude-sonnet-4-20250514'])
+      expect(written.profiles[1].modelList).toEqual(['claude-sonnet-5'])
     } finally {
       rmRf(dir)
     }
@@ -552,8 +552,8 @@ describe('POST /config/setup — write hygiene', () => {
       const res = await setup(sm, dir, { authToken: 'sk-brand-new', modelList: ['', '   '] })
       expect(res.status).toBe(200)
 
-      expect(readConfig(dir).profiles[0].modelList).toEqual(['anthropic/claude-sonnet-4-20250514'])
-      expect(config.modelList).toEqual(['anthropic/claude-sonnet-4-20250514'])
+      expect(readConfig(dir).profiles[0].modelList).toEqual(['claude-sonnet-5'])
+      expect(config.modelList).toEqual(['claude-sonnet-5'])
     } finally {
       rmRf(dir)
     }
@@ -575,13 +575,8 @@ describe('POST /config/setup — write hygiene', () => {
       expect(res.status).toBe(200)
       expect(await res.json()).toMatchObject({ ok: true, configured: true })
 
-      // The whole DEFAULT_PROFILE list, not the all-blank legacy value and not
-      // an empty one.
-      const defaults = [
-        'anthropic/claude-sonnet-4-20250514',
-        'claude-opus-4-20250514',
-        'claude-haiku-3-5-20241022',
-      ]
+      // The default work list is empty (no hardcoded model ids).
+      const defaults: string[] = []
       expect(readConfig(dir).profiles[0].modelList).toEqual(defaults)
       expect(config.modelList).toEqual(defaults)
     } finally {
@@ -591,7 +586,7 @@ describe('POST /config/setup — write hygiene', () => {
 })
 
 describe('POST /config/setup — wire protocol', () => {
-  it('writes the chosen protocol and swaps the Anthropic scaffold list for the OpenAI one', async () => {
+  it('writes the chosen protocol (both scaffold model lists are empty)', async () => {
     const dir = tempDir('setup-protocol-openai')
     try {
       const cfg = twoProfiles(false)
@@ -603,7 +598,7 @@ describe('POST /config/setup — wire protocol', () => {
       expect(res.status).toBe(200)
       const written = readConfig(dir)
       expect(written.profiles[0].protocol).toBe('openai-chat')
-      expect(written.profiles[0].modelList).toEqual(['gpt-4o', 'gpt-4o-mini'])
+      expect(written.profiles[0].modelList).toEqual([])
     } finally {
       rmRf(dir)
     }
@@ -617,7 +612,7 @@ describe('POST /config/setup — wire protocol', () => {
 
       const res = await setup(sm, dir, { protocol: 'openai-chat', authToken: 'sk-openai' })
       expect(res.status).toBe(200)
-      expect(readConfig(dir).profiles[0].modelList).toEqual(['anthropic/claude-sonnet-4-20250514'])
+      expect(readConfig(dir).profiles[0].modelList).toEqual(['claude-sonnet-5'])
     } finally {
       rmRf(dir)
     }

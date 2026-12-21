@@ -2308,36 +2308,42 @@ describe('SessionManager', () => {
     //   3. The SHORT id is persisted as X's model and cloned into the NEXT
     //      /clear's fresh session → "API Error: 400 Unsupported model".
     // Resume must resolve the SHORT id back to the configured FULL id.
-    const FULL = 'anthropic/claude-sonnet-4-20250514'
-    const SHORT = 'claude-sonnet-4-20250514'
+    const FULL = 'anthropic/claude-opus-5'
+    const SHORT = 'claude-opus-5'
+    const beforeModels = defaultConfig.modelList
+    __setConfigForTest({ modelList: [FULL] })
+    let readPage: { mockRestore: () => void } | undefined
+    try {
+      const info = await sm.create({ cwd: TEST_CWD, model: FULL })
+      await sm.send(info.id, 'hi')
+      mockHandles[0].emit({ type: 'result', session_id: info.id })
+      await tick()
+      await sm.clear(info.id)
+      expect(store.get(info.id)).toBeUndefined() // X left the store
 
-    const info = await sm.create({ cwd: TEST_CWD, model: FULL })
-    await sm.send(info.id, 'hi')
-    mockHandles[0].emit({ type: 'result', session_id: info.id })
-    await tick()
-    await sm.clear(info.id)
-    expect(store.get(info.id)).toBeUndefined() // X left the store
+      // The on-disk transcript records the SHORT model id in assistant frames.
+      readPage = vi.spyOn(
+        sm as unknown as { readProviderHistoryPage: (provider: unknown, id: string, opts: { limit: number; afterUuid?: string }) => Promise<unknown> },
+        'readProviderHistoryPage',
+      ).mockResolvedValue({
+        messages: [{ type: 'assistant', message: { model: SHORT, content: 'hi' } }],
+        totalCount: 1,
+        startIndex: 0,
+        hasMore: false,
+      })
 
-    // The on-disk transcript records the SHORT model id in assistant frames.
-    const readPage = vi.spyOn(
-      sm as unknown as { readProviderHistoryPage: (provider: unknown, id: string, opts: { limit: number; afterUuid?: string }) => Promise<unknown> },
-      'readProviderHistoryPage',
-    ).mockResolvedValue({
-      messages: [{ type: 'assistant', message: { model: SHORT, content: 'hi' } }],
-      totalCount: 1,
-      startIndex: 0,
-      hasMore: false,
-    })
+      const resumed = await sm.resume(info.id, { allowAdopt: true })
 
-    const resumed = await sm.resume(info.id, { allowAdopt: true })
-    readPage.mockRestore()
-
-    expect(resumed.id).toBe(info.id)
-    // The resumed Query must be spawned with the FULL configured id, not the
-    // SHORT transcript id the gateway rejects.
-    expect(mockHandles[mockHandles.length - 1].options.model).toBe(FULL)
-    // Persisted meta must carry the FULL id so the next /clear inherits it.
-    expect(store.get(info.id)?.model).toBe(FULL)
+      expect(resumed.id).toBe(info.id)
+      // The resumed Query must be spawned with the FULL configured id, not the
+      // SHORT transcript id the gateway rejects.
+      expect(mockHandles[mockHandles.length - 1].options.model).toBe(FULL)
+      // Persisted meta must carry the FULL id so the next /clear inherits it.
+      expect(store.get(info.id)?.model).toBe(FULL)
+    } finally {
+      readPage?.mockRestore()
+      __setConfigForTest({ modelList: beforeModels })
+    }
   })
 
   it('resume() caps a non-native seed page at historyCap — the subagent budget is native-only', async () => {
@@ -2384,19 +2390,24 @@ describe('SessionManager', () => {
     // A session whose persisted meta already carries the SHORT id (e.g. the
     // corrupted 7142f1c8 entry) must be healed to the FULL id on resume — the
     // fix must not only stop NEW corruption, it must repair existing entries.
-    const FULL = 'anthropic/claude-sonnet-4-20250514'
-    const SHORT = 'claude-sonnet-4-20250514'
+    const FULL = 'anthropic/claude-opus-5'
+    const SHORT = 'claude-opus-5'
+    const beforeModels = defaultConfig.modelList
+    __setConfigForTest({ modelList: [FULL] })
+    try {
+      const info = await sm.create({ cwd: TEST_CWD, model: SHORT })
+      await sm.send(info.id, 'hi')
+      mockHandles[0].emit({ type: 'result', session_id: info.id })
+      await tick()
+      await sm.unload(info.id)
+      expect(store.get(info.id)?.model).toBe(SHORT) // corrupted, persisted as-is
 
-    const info = await sm.create({ cwd: TEST_CWD, model: SHORT })
-    await sm.send(info.id, 'hi')
-    mockHandles[0].emit({ type: 'result', session_id: info.id })
-    await tick()
-    await sm.unload(info.id)
-    expect(store.get(info.id)?.model).toBe(SHORT) // corrupted, persisted as-is
-
-    await sm.resume(info.id)
-    expect(mockHandles[mockHandles.length - 1].options.model).toBe(FULL)
-    expect(store.get(info.id)?.model).toBe(FULL)
+      await sm.resume(info.id)
+      expect(mockHandles[mockHandles.length - 1].options.model).toBe(FULL)
+      expect(store.get(info.id)?.model).toBe(FULL)
+    } finally {
+      __setConfigForTest({ modelList: beforeModels })
+    }
   })
 
   it('clear() does not broadcast session-cleared (Y has no pre-clear content to hide)', async () => {
@@ -6017,7 +6028,7 @@ describe('SessionManager', () => {
   })
 
   it('setEffortLevel() refuses a level the model does not offer and null clears the choice', async () => {
-    const info = await sm.create({ model: 'anthropic/claude-sonnet-4-20250514' })
+    const info = await sm.create({ model: 'claude-sonnet-5' })
     await expect(sm.setEffortLevel(info.id, 'xhigh')).rejects.toThrow(/does not offer reasoning level xhigh/)
     const set = await sm.setEffortLevel(info.id, 'high')
     expect(set.effortLevel).toBe('high')
@@ -6027,7 +6038,7 @@ describe('SessionManager', () => {
   })
 
   it('create() refuses an effort the model does not offer', async () => {
-    await expect(sm.create({ model: 'anthropic/claude-sonnet-4-20250514', effort: 'xhigh' }))
+    await expect(sm.create({ model: 'claude-sonnet-5', effort: 'xhigh' }))
       .rejects.toThrow(/does not offer reasoning level xhigh/)
   })
 
@@ -6070,17 +6081,17 @@ describe('SessionManager', () => {
   it('clears a stored explicit effort when a model switch no longer offers it', async () => {
     const info = await sm.create({ model: 'claude-opus-4-8' })
     await sm.setEffortLevel(info.id, 'xhigh')
-    const switched = await sm.setModel(info.id, 'anthropic/claude-sonnet-4-20250514')
+    const switched = await sm.setModel(info.id, 'claude-sonnet-5')
     expect(switched.effortLevel).toBeUndefined()
     expect(sm.get(info.id).effortOptions?.map(option => option.id)).toEqual(['low', 'medium', 'high', 'max'])
   })
 
   it('setModel() lands an explicit effort with the switch (validated against the target model)', async () => {
     const info = await sm.create({ model: 'claude-opus-4-8' })
-    const switched = await sm.setModel(info.id, 'anthropic/claude-sonnet-4-20250514', 'low')
-    expect(mockHandles[0].setModel).toHaveBeenLastCalledWith('anthropic/claude-sonnet-4-20250514')
+    const switched = await sm.setModel(info.id, 'claude-sonnet-5', 'low')
+    expect(mockHandles[0].setModel).toHaveBeenLastCalledWith('claude-sonnet-5')
     expect(mockHandles[0].applyFlagSettings).toHaveBeenLastCalledWith({ effortLevel: 'low' })
-    expect(switched.model).toBe('anthropic/claude-sonnet-4-20250514')
+    expect(switched.model).toBe('claude-sonnet-5')
     expect(switched.effortLevel).toBe('low')
     expect(sm.get(info.id).effortLevel).toBe('low')
   })
@@ -6095,7 +6106,7 @@ describe('SessionManager', () => {
 
   it('setModel() refuses an effort the target model does not offer before switching', async () => {
     const info = await sm.create({ model: 'claude-opus-4-8' })
-    await expect(sm.setModel(info.id, 'anthropic/claude-sonnet-4-20250514', 'xhigh'))
+    await expect(sm.setModel(info.id, 'claude-sonnet-5', 'xhigh'))
       .rejects.toThrow(/does not offer reasoning level xhigh/)
     expect(mockHandles[0].setModel).not.toHaveBeenCalled()
     expect(sm.get(info.id).model).toBe('claude-opus-4-8')
@@ -8109,13 +8120,13 @@ describe('SessionManager', () => {
 
   it('effortOptions omits xhigh for a catalog sonnet route', async () => {
     const info = await sm.create({ model: 'm-a' })
-    await sm.setModel(info.id, 'anthropic/claude-sonnet-4-20250514')
+    await sm.setModel(info.id, 'claude-sonnet-5')
     expect(sm.get(info.id).effortOptions?.map(option => option.id)).toEqual(['low', 'medium', 'high', 'max'])
   })
 
   it('effortOptions is [] for a catalog haiku route (no effort support → chip hidden)', async () => {
     const info = await sm.create({ model: 'm-a' })
-    await sm.setModel(info.id, 'claude-haiku-3-5-20241022')
+    await sm.setModel(info.id, 'claude-haiku-4-5')
     expect(sm.get(info.id).effortOptions?.map(option => option.id)).toEqual([])
   })
 
@@ -16975,7 +16986,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
 })
 
 describe('resolveConfiguredModel with a profile modelList', () => {
-  const list = ['anthropic/claude-sonnet-4-20250514', 'deepseek/deepseek-v4-pro']
+  const list = ['claude-sonnet-5', 'deepseek/deepseek-v4-pro']
   it('resolves a bare short name against the given list', () => {
     expect(resolveConfiguredModel('deepseek-v4-pro', list)).toBe('deepseek/deepseek-v4-pro')
   })
@@ -16983,10 +16994,8 @@ describe('resolveConfiguredModel with a profile modelList', () => {
     expect(resolveConfiguredModel('myprovider/gpt-5.6', list)).toBe('myprovider/gpt-5.6')
   })
   it('falls back to the default (active-profile) list when omitted', () => {
-    // Default list: 'anthropic/claude-sonnet-4-20250514' is the first entry.
-    // 'claude-opus-4-20250514' is a bare name in the default list that
-    // resolves to itself (exact match).
-    expect(resolveConfiguredModel('claude-opus-4-20250514')).toBe('claude-opus-4-20250514')
+    // The shipped default list is empty, so a bare id falls through unchanged.
+    expect(resolveConfiguredModel('claude-opus-5')).toBe('claude-opus-5')
   })
 })
 

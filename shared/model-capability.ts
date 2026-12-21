@@ -153,19 +153,15 @@ export const SHIPPED_MODEL_CAPABILITIES: Readonly<Record<string, ModelCapability
   'anthropic/claude-opus-5': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high', fastMode: true }),
   'anthropic/claude-opus-4-8': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high', fastMode: true }),
   // Other Opus ids: thinking + effort, no fast mode.
-  'claude-opus-4-20250514': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high' }),
   'claude-opus-4-1': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high' }),
   'claude-opus-4-5': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high' }),
   'claude-opus-4-6': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high' }),
   'claude-opus-4-7': entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: 'high' }),
   // Sonnet family: thinking + 4 effort levels (no xhigh).
-  'anthropic/claude-sonnet-4-20250514': entry({ thinking: true, reasoningEfforts: SONNET_EFFORTS, defaultEffort: 'high' }),
-  'claude-sonnet-4-20250514': entry({ thinking: true, reasoningEfforts: SONNET_EFFORTS, defaultEffort: 'high' }),
   'claude-sonnet-4-5': entry({ thinking: true, reasoningEfforts: SONNET_EFFORTS, defaultEffort: 'high' }),
   'claude-sonnet-4-6': entry({ thinking: true, reasoningEfforts: SONNET_EFFORTS, defaultEffort: 'high' }),
   'claude-sonnet-5': entry({ thinking: true, reasoningEfforts: SONNET_EFFORTS, defaultEffort: 'high' }),
   // Haiku: the ids this app lists are the non-thinking variants.
-  'claude-haiku-3-5-20241022': entry({ thinking: false, reasoningEfforts: false }),
   'claude-haiku-3-5': entry({ thinking: false, reasoningEfforts: false }),
   'claude-haiku-4-5': entry({ thinking: false, reasoningEfforts: false }),
   'claude-haiku-4-7': entry({ thinking: false, reasoningEfforts: false }),

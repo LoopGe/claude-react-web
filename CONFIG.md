@@ -19,13 +19,13 @@ The file is optional — if missing or malformed, built-in defaults are used sil
 |         |                                                                                                 |
 | ------- | ----------------------------------------------------------------------------------------------- |
 | Type    | `string[]`                                                                                      |
-| Default | `["anthropic/claude-sonnet-4-20250514", "claude-opus-4-20250514", "claude-haiku-3-5-20241022"]` |
+| Default | `[]`                                                                                            |
 
 Available models for new sessions, shown as a dropdown in the UI. The **first entry** becomes the default model for new sessions.
 
 ```json
 {
-  "modelList": ["anthropic/claude-sonnet-4-20250514", "claude-opus-4-20250514", "claude-haiku-3-5-20241022"]
+  "modelList": []
 }
 ```
 

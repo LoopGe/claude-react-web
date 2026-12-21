@@ -216,7 +216,7 @@ Persistence: `SessionMeta` gains `modelGroupId`; on respawn / resume / fork the 
 
 **`server/model-groups.test.ts`** (pure resolver)
 - `resolveGroup`: main defaults to opus; empty slots fall back to main; bare names resolve via `resolveConfiguredModel`; `main='sonnet'` picks the sonnet slot.
-- `isOpaqueModel`: `claude-opus-4-20250514` → false; `gateway-xyz-9` → true.
+- `isOpaqueModel`: `claude-opus-5` → false; `gateway-xyz-9` → true.
 - `capabilitiesForTier`: recognizable id → no declaration; opaque id → slot-class tokens; haiku → `[]`.
 
 **Provider env construction** (`claude-provider` tests)

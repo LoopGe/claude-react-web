@@ -13,7 +13,7 @@ function makeSession(overrides: Partial<SessionInfo> = {}): SessionInfo {
     working: false,
     terminated: false,
     error: null,
-    model: 'claude-sonnet-4-20250514',
+    model: 'claude-sonnet-5',
     permissionMode: 'default',
     messageCount: 5,
     subscribers: 1,
@@ -324,7 +324,7 @@ describe('SessionNavStrip', () => {
       const pop = document.querySelector('.hover-pop')
       expect(pop?.textContent).toContain('Dormant')
       expect(pop?.textContent).toContain('/home/user/project')
-      expect(pop?.textContent).toContain('sonnet-4 · 5 msgs · 1 viewer')
+      expect(pop?.textContent).toContain('sonnet-5 · 5 msgs · 1 viewer')
       // The tab itself no longer carries the native title.
       expect(alpha.getAttribute('title')).toBeNull()
     } finally {
