@@ -23,7 +23,7 @@ import { useWsHub } from '../hooks/useWsHub'
 import { api } from '../hooks/useApi'
 import { useLocale, useT, type TFunction } from '../i18n/useT'
 import { useToast } from '../hooks/useToast'
-import { statusClass, statusLabel } from '../utils/session-status'
+import { statusLabel, teamMemberDotModifier } from '../utils/session-status'
 import { SideCard } from './SideCard'
 import { TeamApprovalsCard } from './TeamApprovalsCard'
 import { useTeamStats } from './useTeamStats'
@@ -85,12 +85,6 @@ function teamTaskDotModifier(status: TeamTaskStatus): string {
     case 'cancelled':
       return 'ended'
   }
-}
-
-/** Session status class → dot modifier; terminated renders as `ended`. */
-function teamMemberDotModifier(s: SessionInfo): string {
-  const cls = statusClass(s)
-  return cls === 'terminated' ? 'ended' : cls
 }
 
 function formatTeamMessageTime(createdAt: number): string {

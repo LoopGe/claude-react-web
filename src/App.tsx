@@ -5655,6 +5655,7 @@ export function App() {
                       }
                       onDelete={handleDelete}
                       onSessionUpdate={updateSession}
+                      onSelectSession={handleSelectFromSidebar}
                       settingsOpen={settingsOpenFor === s.id}
                       messageJumpTarget={messageJumpTarget?.sessionId === s.id ? messageJumpTarget : null}
                       onOpenSettings={handleOpenSettings}

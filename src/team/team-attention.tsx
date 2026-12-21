@@ -38,6 +38,7 @@ export interface TeamAttentionSummary {
 }
 
 const FROZEN_EMPTY_LIVE: string[] = Object.freeze([]) as unknown as string[]
+const FROZEN_EMPTY_ROSTER: SessionInfo[] = Object.freeze([]) as unknown as SessionInfo[]
 
 export const EMPTY_TEAM_ATTENTION: TeamAttentionSummary = Object.freeze({
   unread: 0,
@@ -134,12 +135,20 @@ function sameSummary(a: TeamAttentionSummary, b: TeamAttentionSummary): boolean 
   )
 }
 
+/** The roster snapshot is stable while its `SessionInfo` references are
+ *  unchanged, so a header/team subscriber only re-renders when a member row
+ *  actually changed. */
+function sameRoster(a: SessionInfo[], b: SessionInfo[]): boolean {
+  return a.length === b.length && a.every((session, index) => session === b[index])
+}
+
 class TeamAttentionStore {
   private sessions: SessionInfo[] = []
   private snapshots = new Map<string, TeamSnapshot>()
   private readSeqs: Record<string, number> = loadReadSeqs()
   private listeners = new Set<() => void>()
   private cache = new Map<string, TeamAttentionSummary>()
+  private rosters = new Map<string, SessionInfo[]>()
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -179,15 +188,35 @@ class TeamAttentionStore {
     }
   }
 
+  /** Lead first, then members sorted by their team display name. */
+  private computeRoster(rootId: string): SessionInfo[] {
+    let lead: SessionInfo | undefined
+    const members: SessionInfo[] = []
+    for (const session of this.sessions) {
+      const team = session.team
+      if (!team || team.rootId !== rootId) continue
+      if (team.role === 'lead') lead = session
+      else if (team.role === 'member') members.push(session)
+    }
+    members.sort((a, b) => teamMemberDisplayName(a).localeCompare(teamMemberDisplayName(b)))
+    const roster = lead ? [lead, ...members] : members
+    return roster.length === 0 ? FROZEN_EMPTY_ROSTER : roster
+  }
+
   private recompute(): void {
     const roots = new Set(teamRootIds(this.sessions))
     const nextCache = new Map<string, TeamAttentionSummary>()
+    const nextRosters = new Map<string, SessionInfo[]>()
     for (const rootId of roots) {
       const summary = this.computeSummary(rootId)
       const prev = this.cache.get(rootId)
       nextCache.set(rootId, prev && sameSummary(prev, summary) ? prev : summary)
+      const roster = this.computeRoster(rootId)
+      const prevRoster = this.rosters.get(rootId)
+      nextRosters.set(rootId, prevRoster && sameRoster(prevRoster, roster) ? prevRoster : roster)
     }
     this.cache = nextCache
+    this.rosters = nextRosters
     this.notify()
   }
 
@@ -240,6 +269,14 @@ class TeamAttentionStore {
     if (hit) return hit
     const computed = this.computeSummary(rootId)
     this.cache.set(rootId, computed)
+    return computed
+  }
+
+  getRoster = (rootId: string): SessionInfo[] => {
+    const hit = this.rosters.get(rootId)
+    if (hit) return hit
+    const computed = this.computeRoster(rootId)
+    this.rosters.set(rootId, computed)
     return computed
   }
 
@@ -311,6 +348,16 @@ export function useTeamAttention(rootId: string | null | undefined): TeamAttenti
   const store = useContext(TeamAttentionContext)
   const subscribe = useMemo(() => (store ? store.subscribe : noopSubscribe), [store])
   const getSnapshot = () => (store && rootId ? store.getSummary(rootId) : EMPTY_TEAM_ATTENTION)
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
+/** Per-root team roster: the lead first, then members sorted by team name.
+ *  Stable array identity while the roster's `SessionInfo` references are
+ *  unchanged. Returns a frozen empty array outside a provider. */
+export function useTeamRoster(rootId: string | null | undefined): SessionInfo[] {
+  const store = useContext(TeamAttentionContext)
+  const subscribe = useMemo(() => (store ? store.subscribe : noopSubscribe), [store])
+  const getSnapshot = () => (store && rootId ? store.getRoster(rootId) : FROZEN_EMPTY_ROSTER)
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 

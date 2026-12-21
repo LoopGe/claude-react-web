@@ -33,6 +33,7 @@ import {
   TeamAttentionProvider,
   useOptionalTeamAttentionStore,
   useTeamAttention,
+  useTeamRoster,
 } from './team-attention'
 
 function session(overrides: Partial<SessionInfo> & { id: string }): SessionInfo {
@@ -283,5 +284,70 @@ describe('TeamAttentionProvider', () => {
       </TeamAttentionProvider>,
     )
     expect(localStorage.getItem(TEAM_LAST_READ_SEQ_KEY)).toBeNull()
+  })
+})
+
+function RosterProbe({ rootId, onRoster }: { rootId: string; onRoster?: (ids: string[], ref: readonly { id: string }[]) => void }) {
+  const roster = useTeamRoster(rootId)
+  const ids = roster.map((s) => s.id)
+  onRoster?.(ids, roster as readonly { id: string }[])
+  return <span data-testid="roster">{ids.join(',')}</span>
+}
+
+describe('useTeamRoster', () => {
+  function member(id: string, name: string): SessionInfo {
+    return session({
+      id,
+      title: name,
+      team: { rootId: 'lead-1', name, parentId: 'lead-1', role: 'member', enabled: true },
+    })
+  }
+
+  it('orders the lead first, then members sorted by team name, ignoring plain sessions', () => {
+    const lead = leadSession()
+    const plain = session({ id: 'plain-1', title: 'Plain' })
+    const workerB = member('member-b', 'worker-b')
+    const workerA = member('member-a', 'worker-a')
+    render(
+      <TeamAttentionProvider sessions={[lead, plain, workerB, workerA]}>
+        <RosterProbe rootId="lead-1" />
+      </TeamAttentionProvider>,
+    )
+    expect(screen.getByTestId('roster').textContent).toBe('lead-1,member-a,member-b')
+  })
+
+  it('keeps the same roster reference when only unrelated sessions change, and replaces it when a member updates', () => {
+    const lead = leadSession()
+    const plain = session({ id: 'plain-1', title: 'Plain' })
+    const worker = member('member-1', 'worker')
+    let last: readonly { id: string }[] = []
+    const probe = (onRoster: (ids: string[], ref: readonly { id: string }[]) => void) => (
+      <RosterProbe rootId="lead-1" onRoster={onRoster} />
+    )
+    const { rerender } = render(
+      <TeamAttentionProvider sessions={[lead, plain, worker]}>{probe((_, ref) => { last = ref })}</TeamAttentionProvider>,
+    )
+    expect(screen.getByTestId('roster').textContent).toBe('lead-1,member-1')
+    const firstRef = last
+
+    // Unrelated session update (new object for plain): member objects unchanged → stable roster.
+    const plainNext = { ...plain, title: 'Plain renamed' }
+    rerender(
+      <TeamAttentionProvider sessions={[lead, plainNext, worker]}>{probe((_, ref) => { last = ref })}</TeamAttentionProvider>,
+    )
+    expect(last).toBe(firstRef)
+
+    // Member object replaced (working state change) → new roster array.
+    const workerNext = { ...worker, working: true }
+    rerender(
+      <TeamAttentionProvider sessions={[lead, plainNext, workerNext]}>{probe((_, ref) => { last = ref })}</TeamAttentionProvider>,
+    )
+    expect(last).not.toBe(firstRef)
+    expect(last[1]).toBe(workerNext)
+  })
+
+  it('returns an empty roster outside the provider', () => {
+    render(<RosterProbe rootId="lead-1" />)
+    expect(screen.getByTestId('roster').textContent).toBe('')
   })
 })

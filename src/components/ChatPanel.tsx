@@ -11,6 +11,7 @@ import { useRecentCwds } from '../hooks/useRecentItems'
 import type { ScrollNavigator } from './MessageList'
 import { SideChatDrawer } from './SideChatDrawer'
 import { ContextMenu } from './ContextMenu'
+import { TeamTitleBreadcrumb } from './TeamTitleBreadcrumb'
 import type { SessionDeleteHandler } from './session-delete-menu'
 import { DialogHosts } from './DialogHosts'
 import { HoverHint } from './HoverHint'
@@ -156,6 +157,9 @@ export interface ChatPanelProps {
    *  sidebar's Delete. */
   onDelete?: SessionDeleteHandler
   onSessionUpdate: (s: SessionInfo) => void
+  /** Switch the visible panel to another team session (the header breadcrumb
+   *  menu; Team sessions only). App passes handleSelectFromSidebar. */
+  onSelectSession?: (sessionId: string) => void
   /** Panel-swap and sidebar-card-accept drops are resolved by the App-level
    *  DndContext's onDragEnd (the panel here only provides the draggable
    *  header handle and the droppable surface). */
@@ -306,6 +310,7 @@ export const ChatPanel = memo(function ChatPanel({
   onCloseGroupPanels,
   onDelete,
   onSessionUpdate,
+  onSelectSession,
   onRequestResumeForPanel,
   resumeOpen,
   onResumeIntoPanel,
@@ -591,11 +596,16 @@ export const ChatPanel = memo(function ChatPanel({
   useEffect(() => {
     setTitleEditing(false)
   }, [session.id])
+  // Inline title rename/regenerate target THIS session's title. On a member
+  // view the breadcrumb root is the LEAD's title (a back-to-lead link), so
+  // both title affordances stay lead-view (and non-team) only.
+  const canRenameTitle = !session.team || session.team.role === 'lead'
   const startTitleEdit = useCallback(() => {
+    if (!canRenameTitle) return
     skipTitleCommitRef.current = false
     titleDraftRef.current = session.title ?? ''
     setTitleEditing(true)
-  }, [session.title])
+  }, [canRenameTitle, session.title])
   const commitTitleEdit = useCallback(() => {
     setTitleEditing(false)
     if (skipTitleCommitRef.current) {
@@ -667,6 +677,32 @@ export const ChatPanel = memo(function ChatPanel({
         toast.error(t('panel.titleRegen.failed'))
       })
   }, [canRegenerateTitle, session.id, session.title, toast, t])
+
+  // Hover-only title regenerate button, shared by the plain title group and
+  // the team breadcrumb's titleActions slot.
+  const titleRegenButton = canRegenerateTitle ? (
+    <HoverHint label={t('panel.titleRegen.hint')} side="bottom" align="end">
+      <button
+        type="button"
+        className={`btn btn-icon-sm chat-panel-title-regen${regeneratingTitle ? ' regenerating' : ''}`}
+        aria-label={t('panel.titleRegen.aria')}
+        aria-busy={regeneratingTitle}
+        disabled={regeneratingTitle}
+        // The header is the drag handle; a press here is a click.
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation()
+          regenerateTitle()
+        }}
+      >
+        <IconRefresh
+          size={14}
+          className={regeneratingTitle ? 'glyph-spin' : undefined}
+          aria-hidden
+        />
+      </button>
+    </HoverHint>
+  ) : null
 
   // Agent-driven worktree isolation state. The provider owns it and reports it
   // on SessionInfo.activeWorktree (persisted as last-known; EnterWorktree /
@@ -1407,6 +1443,18 @@ export const ChatPanel = memo(function ChatPanel({
               onDoubleClick={(e) => e.stopPropagation()}
             />
           </span>
+        ) : session.team ? (
+          <TeamTitleBreadcrumb
+            session={session}
+            onSelectSession={onSelectSession}
+            onOpenTeamPage={
+              sidePanelDocked && openResource
+                ? () => openResource(session.id, pageResource('team'))
+                : undefined
+            }
+            onRenameLead={startTitleEdit}
+            titleActions={canRenameTitle ? titleRegenButton : null}
+          />
         ) : (
           <span className="chat-panel-title-group">
             <HoverHint
@@ -1429,29 +1477,7 @@ export const ChatPanel = memo(function ChatPanel({
                 {sessionTitleOrFallback(session)}
               </span>
             </HoverHint>
-            {canRegenerateTitle && (
-              <HoverHint label={t('panel.titleRegen.hint')} side="bottom" align="end">
-                <button
-                  type="button"
-                  className={`btn btn-icon-sm chat-panel-title-regen${regeneratingTitle ? ' regenerating' : ''}`}
-                  aria-label={t('panel.titleRegen.aria')}
-                  aria-busy={regeneratingTitle}
-                  disabled={regeneratingTitle}
-                  // The header is the drag handle; a press here is a click.
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    regenerateTitle()
-                  }}
-                >
-                  <IconRefresh
-                    size={14}
-                    className={regeneratingTitle ? 'glyph-spin' : undefined}
-                    aria-hidden
-                  />
-                </button>
-              </HoverHint>
-            )}
+            {titleRegenButton}
           </span>
         )}
         {/* Wide viewports: show / hide the side panel, at the row's right end. */}

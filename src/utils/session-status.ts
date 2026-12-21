@@ -127,6 +127,12 @@ export function sessionHoverModel(
   }
 }
 
+/** Session status class → `.session-status-dot` modifier; terminated renders as `ended`. */
+export function teamMemberDotModifier(s: SessionInfo): string {
+  const cls = statusClass(s)
+  return cls === 'terminated' ? 'ended' : cls
+}
+
 /** Trim namespace prefixes and long version tails so a model name fits
  *  in a tight header chip. "claude-sonnet-4-5-20251101" → "sonnet-4-5";
  *  "xiaomi/mimo-v2.5-pro" → "mimo-v2.5-pro". Undefined → "default". */

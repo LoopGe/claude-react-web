@@ -396,6 +396,8 @@ export const zh = {
   'team.storeFailure': '团队存储错误：{message}',
   'team.viewingAsMember': '当前以队友“{name}”身份查看。',
   'team.backToLead': '返回 lead',
+  'team.switchMember': '切换团队成员：{name}',
+  'team.openTeamPage': '打开团队页',
   'team.members': '成员',
   'team.tasks': '任务',
   'team.messages': '消息',

@@ -433,6 +433,8 @@ export const en = {
   'team.storeFailure': 'Team store error: {message}',
   'team.viewingAsMember': 'Viewing as teammate “{name}”.',
   'team.backToLead': 'Back to lead',
+  'team.switchMember': 'Switch team member: {name}',
+  'team.openTeamPage': 'Open team page',
   'team.members': 'Members',
   'team.tasks': 'Tasks',
   'team.messages': 'Messages',

@@ -88,6 +88,14 @@ Team 消息与通知通过普通 `sm.send` 投递（走目标 session 的权限/
 - **逐条 steer 开关（A4）**：Team 页消息 composer 增加默认关闭的 steer 复选框（发送成功后复位，失败保留勾选以便重试）；`POST /sessions/:id/team/messages` 校验可选 boolean `steer`（非法值 400 `TEAM_MESSAGE_INVALID`），仅 `steer: true` 时透传到 `SessionManager.sendTeamMessageAsUser` → `TeamService.sendMessage`。默认排队语义不变。
 - **未纳入 Phase A（后续阶段）**：`team_report` 结构化汇报、Team hooks（`TeammateIdle` / 任务板 hooks 只读或阻断）、fork 上下文派生、`wait` 原语与空闲 auto-claim（opt-in）、`team_spawn` 的 model/effort/agent 组合、嵌套团队（depth > 1）、worktree 成员改动摘要/一键合并、团队级费用汇总。
 
+### Header 标题面包屑（2026-12-21）
+
+- ChatPanel header 对 Team 会话把居中标题改为面包屑 `lead 标题 / 成员 ▾`（`TeamTitleBreadcrumb`）：主标题是 lead 会话标题（成员视图下是可点的「返回 lead」链接），后缀显示当前成员（lead = `IconUsers`；成员 = 状态点 + 团队名 + 该成员待审批徽标）并打开成员切换菜单。
+- roster 不新增 provider：`TeamAttentionProvider` 已拿到全部 `sessions`，`TeamAttentionStore` 顺手缓存按 root 的 roster（lead 优先 + 成员按 `teamMemberDisplayName` 排序，`SessionInfo` 引用不变时保持同一数组引用），新增 `useTeamRoster(rootId)` 供面包屑订阅；ChatPanel 仍只在 `session.team` 存在时渲染该组件，不破坏 memo。
+- 切换复用 `handleSelectFromSidebar`（替换当前单面板；非 slept 的 dormant 自动 resume，slept 打开到休眠空态）；菜单复用 portalled `ContextMenu`（行 = 状态点/lead 图标 + 名字 + `待审批 · lead · 状态 · 分支` 描述 + 当前 ✓；`onOpenTeamPage` 仅在侧栏 docked 时追加分隔符 +「打开团队页」行）。没有成员（lead-only）或非团队会话回退普通标题，不出现孤立 `/`。
+- 重命名只在 lead 视图生效：`startTitleEdit` 对成员视图直接返回；regen 按钮抽为 `titleActions` 由普通标题与面包屑共用（成员视图不显示）。
+- 样式：`.team-breadcrumb-root`（可缩略 ellipsis）/ `.team-breadcrumb-sep` / `.team-breadcrumb-member`（`flex:none; max-width:156px`）/ `.team-breadcrumb-name`，全 token、无新注册表面；`teamMemberDotModifier` 从 TeamPage 提升到 `src/utils/session-status.ts`。
+
 ## Alternatives considered
 
 - **单日志内 Team（上一版提案）**：队友只是同一 log 的命名侧链 agent。改动较小，但队友不能作为独立 session 被打开/继续/恢复，消息、权限与休眠语义都受限；既然产品目标是独立 teammate session，此方案被否决。
@@ -128,6 +136,7 @@ Team 消息与通知通过普通 `sm.send` 投递（走目标 session 的权限/
 - `server/session-manager-team.test.ts`（34）：Team mode 开关与持久化重载、损坏 TeamStore 处理、普通/member/Side Chat 规则、独立队友创建与初始任务投递、worktree 隔离（从 lead 当前 HEAD、lead 自有 worktree 分支前进、spawn 失败清理目录/注册保留分支）、member enabled 投影、消息与完成通知（报告去重、忙目标合批、notice 合批、非 settle 空闲 flush、unload 丢弃原因）、审批通知去重、`/clear` 拒绝、fork 清空绑定、unload/resume 保留绑定、删除成员/root 级联、Task/Message/Settings 写路由、跨 host 占用目标拒绝且不本地 resume、shutdown 停轮询并结束订阅、REST/HTTP 错误映射。
 - `server/providers/native/tools/write-scope-guard.test.ts`：Write/Edit/NotebookEdit 都在最终 target 上调用 `assertWriteAllowed`，拒绝时不落盘；sandboxEscalation（allowOutsideRoots）仍执行守卫。
 - `shared/team-write-scope.test.ts`：writeScopes 规范化/拒绝规则、`*`/`**`/`?` 语义、Windows 大小写选项、非法存储 scope 不抛错。
+- 标题面包屑（2026-12-21）：`team-attention.test.tsx` 增加 `useTeamRoster`（lead 优先排序、无关 session 更新保持数组引用、provider 外空数组）；新增 `TeamTitleBreadcrumb.test.tsx`（lead/成员视图、菜单切换/打开团队页/回退、换 session 关菜单）；`ChatPanel.title-rename.test.tsx`（成员视图禁止重命名、lead 视图编辑 lead 标题）；`ChatPanel.team-breadcrumb.test.tsx`（onSelectSession 接线、非团队普通标题）；新增 `styles/team-header-breadcrumb.test.ts`（截断/不收缩守卫）。
 - Phase A（2026-12-21）：`server/team-service.test.ts` 增加 `updateMember` / `removeMember` 生命周期用例（stop 抑制、sleep busy 拒绝、wake、跨 host/terminated、runExclusive 重校验、remove 释放任务与无死锁、HttpError 映射）；`server/session-manager-team.test.ts` 增加 lead stop 不 flush inbox（含非 settle bookend 与 approval-only 场景）、sleep/wake、remove 释放任务、steer 路由校验/透传、审批卡内联与 Team 页观测/steer 开关客户端用例；`server/providers/native/tools/team.test.ts` / `e2e-team.test.ts` / `permission-broker.test.ts` 断言 9 工具、lead-only 过滤、`team_member_update` 自动放行与 `team_remove_member` 走权限门；新增 `src/side-panel/team-stats.test.ts`（pending vs unavailable）；`TeamApprovalsCard.test.tsx` 覆盖内联三类请求。
 - `server/providers/native/tools/team.test.ts`：9 个工具 schema/参数转发（含 `team_spawn isolation`）/compact JSON/只读工具 `readOnlyHint`、`TeamToolError` 错误映射、输入校验、lead/member policy 文案不变量（advisory/enforced、worktree 隔离、Bash/MCP 边界、嵌套 run 不挂 Team）。
 - `server/providers/native/e2e-team.test.ts`（4）：Team mode 开启/关闭工具与 policy 挂载、`team_task_create` 落库并进入下一轮模型请求、member 工具与 policy 范围、`nestedTools`/`subagentSystem` 无 Team 痕迹、工具白名单不影响 Team 工具；enforced 模式下队友 Write 被守卫拒绝/允许路径成功，嵌套 Agent 内的 Write 继承同一守卫被拒。

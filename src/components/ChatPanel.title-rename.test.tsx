@@ -12,6 +12,7 @@ vi.mock('../hooks/useWsHub', () => {
     addListener: () => () => {},
     addSessionListener: () => () => {},
     subscribe: () => () => {},
+    subscribeTeam: () => () => {},
     setLastMessageUuid: vi.fn(),
     isReplayBurstOpen: () => false,
     send: vi.fn(),
@@ -36,6 +37,7 @@ vi.mock('./Chat', () => ({ Chat: () => <div data-testid="chat-stub" /> }))
 
 import { ChatPanel } from './ChatPanel'
 import { ToastProvider } from './ToastProvider'
+import { TeamAttentionProvider } from '../team/team-attention'
 import { sessionStoreRegistry } from '../session-store/registry'
 import { DEFAULT_GLOBAL_PREFS } from '../types/config'
 import type { SessionInfo } from '../types'
@@ -168,5 +170,56 @@ describe('ChatPanel double-click title rename', () => {
     const editor = openTitleEditor(container, 'rename-me')
     fireEvent.blur(editor)
     expect(patchSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('ChatPanel team breadcrumb rename gating', () => {
+  function teamSessions() {
+    const lead = makeSession('lead-1', {
+      title: 'Lead plan',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = makeSession('worker-1', {
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    return { lead, worker }
+  }
+
+  function renderTeamPanel(session: SessionInfo, sessions: SessionInfo[]) {
+    const onSessionUpdate = vi.fn()
+    const view = render(
+      <ToastProvider>
+        <TeamAttentionProvider sessions={sessions}>
+          <ChatPanel {...basePanelProps} session={session} onSessionUpdate={onSessionUpdate} />
+        </TeamAttentionProvider>
+      </ToastProvider>,
+    )
+    return { ...view, onSessionUpdate }
+  }
+
+  it('does not open the title editor when double-clicking the root on a member view', () => {
+    const { lead, worker } = teamSessions()
+    const { container } = renderTeamPanel(worker, [lead, worker])
+    const root = container.querySelector('.team-breadcrumb-root')
+    expect(root, 'breadcrumb root rendered').toBeTruthy()
+    fireEvent.doubleClick(root!)
+    expect(container.querySelector('.chat-panel-title-input')).toBeNull()
+    expect(patchSpy).not.toHaveBeenCalled()
+  })
+
+  it('edits the lead title from the breadcrumb root on the lead view', async () => {
+    const { lead, worker } = teamSessions()
+    const { container } = renderTeamPanel(lead, [lead, worker])
+    const root = container.querySelector('.team-breadcrumb-root')
+    expect(root, 'breadcrumb root rendered').toBeTruthy()
+    fireEvent.doubleClick(root!)
+    const editor = container.querySelector<HTMLElement>('.chat-panel-title-input')
+    expect(editor, 'breadcrumb root became editable').toBeTruthy()
+    editor!.textContent = 'Renamed lead plan'
+    fireEvent.keyDown(editor!, { key: 'Enter' })
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith('/sessions/lead-1', { title: 'Renamed lead plan' })
+    })
   })
 })

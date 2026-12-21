@@ -892,6 +892,79 @@ body.resizing-col .app-body {
   min-width: 0;
   flex-shrink: 1;
 }
+/* Team title breadcrumb (`lead title / member ▾`, TeamTitleBreadcrumb): the
+   root shares the title's type and truncates; the member suffix is the
+   switcher trigger and never shrinks (max-width caps the name). */
+.team-breadcrumb-root {
+  display: inline-block;
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  margin: 0 -4px;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  color: var(--fg);
+  line-height: 1.4;
+  text-align: left;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-breadcrumb-root.is-link { cursor: pointer; }
+.team-breadcrumb-root.is-link:hover { background: var(--bg-elev); }
+.team-breadcrumb-root.is-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.team-breadcrumb-sep {
+  flex: none;
+  color: var(--fg-muted);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-regular);
+  user-select: none;
+}
+.team-breadcrumb-member {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  max-width: 156px;
+  height: 26px;
+  padding: 0 6px 0 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  line-height: 1;
+  cursor: pointer;
+}
+.team-breadcrumb-member:hover,
+.team-breadcrumb-member[aria-expanded="true"] {
+  background: var(--bg-elev);
+  border-color: var(--border);
+}
+.team-breadcrumb-member:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.team-breadcrumb-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.team-breadcrumb-icon,
+.team-breadcrumb-chevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--fg-muted);
+}
+/* The shared `.session-status-dot` palette has no green "live" class (the
+   Team roster scopes it under .team-member-status); the breadcrumb's suffix
+   and menu rows opt in under their own marker class. */
+.team-breadcrumb-dot.status-live { background: var(--ok); }
+@media (max-width: 768px) {
+  .team-breadcrumb-root { max-width: 130px; }
+  .team-breadcrumb-member { max-width: 112px; }
+}
 /* Hover-only regenerate control. Absolutely positioned just outside the
    title's right edge, so showing it never shifts the centered title. It
    stays in the tab order while transparent — keyboard focus reveals it via
