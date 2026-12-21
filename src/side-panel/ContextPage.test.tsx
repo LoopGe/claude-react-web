@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { SessionInfo } from '../types'
 import type { ContextUsage } from '../types/context-usage'
+import type { ContextRawInfo } from '../../shared/context-usage'
 
 const mock = vi.hoisted(() => ({
   lite: null as ContextUsage | null,
@@ -9,6 +10,7 @@ const mock = vi.hoisted(() => ({
   loading: false,
   error: false,
   retry: vi.fn(),
+  raw: null as ContextRawInfo | null,
 }))
 
 vi.mock('../session-store/selectors', () => ({
@@ -20,6 +22,20 @@ vi.mock('../hooks/useDetailedContextUsage', () => ({
     loading: mock.loading,
     error: mock.error,
     retry: mock.retry,
+  }),
+}))
+vi.mock('../hooks/useContextRaw', () => ({
+  useContextRawIndex: () => ({
+    raw: mock.raw,
+    loading: false,
+    error: false,
+    retry: vi.fn(),
+  }),
+  useContextRawPart: () => ({
+    part: { ok: true, meta: 'text', text: 'hello from part', chars: 15 },
+    loading: false,
+    error: false,
+    retry: vi.fn(),
   }),
 }))
 
@@ -46,35 +62,138 @@ const liteUsage: ContextUsage = {
 }
 
 const detailedUsage: ContextUsage = {
-  categories: [
-    { name: 'System prompt', tokens: 4_000, kind: 'used' },
-    { name: 'System tools', tokens: 6_000, kind: 'used' },
-    { name: 'MCP tools', tokens: 1_000, kind: 'used' },
-    { name: 'MCP server instructions', tokens: 200, kind: 'used' },
-    { name: 'Skills', tokens: 400, kind: 'used' },
-    { name: 'Memory Files', tokens: 1_200, kind: 'used' },
-    { name: 'Memory', tokens: 200, kind: 'used' },
-    { name: 'Messages', tokens: 27_000, kind: 'used' },
-    { name: 'Zero row', tokens: 0, kind: 'used' },
-    { name: 'Autocompact buffer', tokens: 40_000, kind: 'buffer' },
-    { name: 'Free space', tokens: 120_000, kind: 'free' },
-  ],
-  skills: {
-    includedSkills: 2,
-    totalSkills: 2,
-    tokenCount: 400,
-    skillFrontmatter: [
-      { name: 'small', source: 'userSettings', tokens: 120 },
-      { name: 'big', source: 'plugin', pluginName: 'demo', tokens: 280 },
-    ],
+  window: {
+    measured: 40_000,
+    limit: 200_000,
+    compactionTrigger: 160_000,
+    reserve: 40_000,
+    lastOutput: 200,
+    lastReasoning: 100,
+    model: 'test-model',
   },
-  mcpTools: [
-    { name: 'search', serverName: 'Exa', tokens: 700, isLoaded: true },
-    { name: 'fetch', serverName: 'exa', tokens: 300, isLoaded: true },
+  compacted: false,
+  compactionCount: 0,
+  estimatedTotal: 40_000,
+  reconcile: { kind: 'under', residualPct: 0 },
+  unattributedTokens: 0,
+  media: { count: 0, bytes: 0, dims: [] },
+  cache: {
+    last: { input: 6_000, cacheRead: 30_000, cacheWrite: 4_000 },
+    session: { input: 12_000, cacheRead: 60_000, cacheWrite: 8_000 },
+    misses: 0,
+  },
+  steps: [
+    {
+      seq: 2,
+      messageId: 'a2',
+      model: 'test-model',
+      prompt: 40_000,
+      input: 6_000,
+      output: 200,
+      reasoning: 100,
+      cacheRead: 30_000,
+      cacheWrite: 4_000,
+      delta: 40_000,
+      primary: 'chat',
+      label: 'hello',
+    },
   ],
-  memoryFiles: [
-    { path: '/repo/AGENTS.md', type: 'Project', tokens: 900 },
-    { path: '/home/me/.claude/CLAUDE.md', type: 'User', tokens: 300 },
+  buckets: [
+    {
+      id: 'chat',
+      tokens: 27_000,
+      estimatedTokens: 27_000,
+      count: 1,
+      items: [
+        { id: 'user:1', label: 'Hello', tokens: 27_000, chars: 5, ref: { kind: 'part', messageId: 'u1', blockIndex: 0 } },
+      ],
+    },
+    {
+      id: 'baseline',
+      tokens: 4_000,
+      estimatedTokens: 4_000,
+      count: 1,
+      items: [
+        { id: 'sys:base', label: 'Base harness prompt', labelKey: 'contextItem.basePrompt', tokens: 4_000, chars: 100, ref: { kind: 'system', source: 'core/system', index: 0 } },
+      ],
+    },
+    {
+      id: 'tool_catalog',
+      tokens: 6_000,
+      estimatedTokens: 6_000,
+      count: 1,
+      items: [
+        { id: 'tool:Read', label: 'Read', tokens: 6_000, chars: 300, ref: { kind: 'tools', name: 'Read' } },
+      ],
+    },
+    {
+      id: 'skills',
+      tokens: 2_400,
+      estimatedTokens: 2_400,
+      count: 1,
+      items: [
+        { id: 'skill:1', label: 'demo', hint: 'catalog', tokens: 2_400, chars: 100, ref: { kind: 'part', messageId: 's1', blockIndex: 0 } },
+      ],
+    },
+    {
+      id: 'files',
+      tokens: 600,
+      estimatedTokens: 600,
+      count: 2,
+      inTok: 200,
+      outTok: 400,
+      items: [
+        { id: 'tool:c1', label: 'src/a.ts', hint: 'Read', tokens: 600, chars: 20, inTok: 200, outTok: 400, ref: { kind: 'tool', messageId: 'a3', blockIndex: 0, toolCallId: 'c1', toolName: 'Read' } },
+      ],
+    },
+  ],
+}
+
+const rawInfo: ContextRawInfo = {
+  sessionId: 's1',
+  throughSeq: 3,
+  source: 'live',
+  model: 'test-model',
+  measuredPrompt: 40_000,
+  parts: [
+    {
+      index: 0,
+      slot: 'system',
+      wire: 'system[0]',
+      role: 'system',
+      category: 'baseline',
+      title: 'Base harness prompt',
+      chars: 100,
+      tokens: 4_000,
+      offsetTokens: 0,
+      text: 'BASE PROMPT',
+      ref: { kind: 'system', source: 'core/system', index: 0 },
+    },
+    {
+      index: 1,
+      slot: 'messages',
+      wire: 'messages[0]',
+      role: 'user',
+      category: 'chat',
+      title: 'Hello',
+      chars: 5,
+      tokens: 27_000,
+      offsetTokens: 4_000,
+      ref: { kind: 'part', messageId: 'u1', blockIndex: 0 },
+    },
+    {
+      index: 2,
+      slot: 'messages',
+      wire: 'messages[2]',
+      role: 'assistant',
+      category: 'files',
+      title: 'src/a.ts',
+      chars: 20,
+      tokens: 600,
+      offsetTokens: 31_000,
+      meta: 'Read',
+      ref: { kind: 'tool', messageId: 'a3', blockIndex: 0, toolCallId: 'c1', toolName: 'Read' },
+    },
   ],
 }
 
@@ -83,11 +202,13 @@ beforeEach(() => {
   mock.detailed = detailedUsage
   mock.loading = false
   mock.error = false
+  mock.raw = rawInfo
   mock.retry.mockClear()
+  sessionStorage.clear()
 })
 
 describe('ContextPage', () => {
-  it('renders the window summary, grouped breakdown and share-of-used percentages', () => {
+  it('renders the window header, rail, map, temporal strip and grouped ledger', () => {
     const { container } = render(<ContextPage session={liveSession} />)
 
     expect(screen.getByText('Context window')).toBeTruthy()
@@ -95,77 +216,56 @@ describe('ContextPage', () => {
     expect(screen.getByText('40k / 200k')).toBeTruthy()
     expect(screen.getByText('Auto-compacts at 160k')).toBeTruthy()
     expect(screen.getByText('Reserve 40k · Free 120k')).toBeTruthy()
-    expect(screen.getByText('Session')).toBeTruthy()
-    expect(screen.getByText('Config & rules')).toBeTruthy()
-    expect(screen.getByText('Messages')).toBeTruthy()
-    expect(screen.getByText('Tool catalog')).toBeTruthy()
-    expect(screen.getByText('68%')).toBeTruthy()
-    expect(screen.getByText('15%')).toBeTruthy()
-    expect(screen.queryByText('Zero row')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Cache hit 75%' })).toBeTruthy()
     expect(screen.getByText('test-model')).toBeTruthy()
 
-    // One segment per non-zero used row plus buffer and free.
-    expect(container.querySelectorAll('.ctx-page-seg')).toHaveLength(10)
+    // Rail has one segment per non-zero bucket plus buffer and free.
+    expect(container.querySelectorAll('.ctx-rail .ctx-page-seg').length).toBeGreaterThanOrEqual(5)
+
+    // Proportional map tiles carry their bucket labels.
+    expect(screen.getByRole('button', { name: /Messages · 27k/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /System prompt · 4\.0k/ })).toBeTruthy()
+
+    // Temporal card starts in Added mode.
+    expect(screen.getByText('Added over time')).toBeTruthy()
+
+    // Ledger groups + rows.
+    expect(screen.getByText('Session')).toBeTruthy()
+    expect(screen.getByText('Config & rules')).toBeTruthy()
+    expect(screen.getAllByText('Files').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Tool catalog').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Skills').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('System prompt').length).toBeGreaterThan(0)
   })
 
-  it('renders the compaction checkpoint row under Session', () => {
-    mock.lite = {
-      totalTokens: 10_000,
-      maxTokens: 100_000,
-      rawMaxTokens: 100_000,
-      percentage: 10,
-      model: 'test-model',
-    }
-    mock.detailed = {
-      categories: [
-        { name: 'System prompt', tokens: 1_000, kind: 'used' },
-        { name: 'Compaction checkpoint', tokens: 5_000, kind: 'used' },
-        { name: 'Messages', tokens: 4_000, kind: 'used' },
-      ],
-    }
+  it('expands ledger items and opens the raw inspector on an item', () => {
     render(<ContextPage session={liveSession} />)
+    const filesRow = screen.getByText('Files').closest('button')!
+    fireEvent.click(filesRow)
+    expect(screen.getByText('src/a.ts')).toBeTruthy()
+    expect(screen.getByText('33% in')).toBeTruthy()
 
-    const sessionGroup = screen.getByText('Session').closest('.ctx-page-group') as HTMLElement
-    const configGroup = screen.getByText('Config & rules').closest('.ctx-page-group') as HTMLElement
-    expect(sessionGroup.textContent).toContain('Compaction checkpoint')
-    expect(sessionGroup.textContent).toContain('Messages')
-    expect(sessionGroup.textContent).toContain('50%')
-    expect(configGroup.textContent).toContain('System prompt')
-    expect(configGroup.textContent).not.toContain('Compaction checkpoint')
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect src/a.ts' }))
+    expect(screen.getByText('Raw context')).toBeTruthy()
+    expect(screen.getByText(/messages\[2\]/)).toBeTruthy()
+    expect(screen.getByText('hello from part')).toBeTruthy()
   })
 
-  it('expands drill-down rows for skills, MCP servers and memory files', () => {
+  it('toggles the cache time mode from the header cache button', () => {
     render(<ContextPage session={liveSession} />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Show details for Skills' }))
-    expect(screen.getByText('big')).toBeTruthy()
-    expect(screen.getByText('small')).toBeTruthy()
-    expect(screen.getByText('demo')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Hide details for Skills' }).getAttribute('aria-expanded')).toBe('true')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Show details for MCP tools' }))
-    expect(screen.getByText('Exa')).toBeTruthy()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Show details for Memory files' }))
-    expect(screen.getByText('AGENTS.md')).toBeTruthy()
-    expect(screen.getByText('CLAUDE.md')).toBeTruthy()
-    expect(screen.getByText('Project')).toBeTruthy()
-
-    // Collapsing hides the children again.
-    fireEvent.click(screen.getByRole('button', { name: 'Hide details for Skills' }))
-    expect(screen.queryByText('big')).toBeNull()
+    const cacheBtn = screen.getByRole('button', { name: 'Cache hit 75%' })
+    fireEvent.click(cacheBtn)
+    expect(screen.getByText('Cache hit rate')).toBeTruthy()
+    fireEvent.click(cacheBtn)
+    expect(screen.getByText('Added over time')).toBeTruthy()
   })
 
-  it('toggles the raw JSON view', () => {
-    const { container } = render(<ContextPage session={liveSession} />)
-    const toggle = screen.getByRole('button', { name: 'Raw' })
-    expect(toggle.getAttribute('aria-pressed')).toBe('false')
-    expect(container.querySelector('.ctx-page-raw')).toBeNull()
-
-    fireEvent.click(toggle)
-    expect(toggle.getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByText('Raw context usage')).toBeTruthy()
-    expect(container.querySelector('.ctx-page-raw')?.textContent).toContain('"totalTokens": 40000')
+  it('suppresses the map and shows a warning on estimate mismatch', () => {
+    mock.detailed = { ...detailedUsage, reconcile: { kind: 'mismatch', overPct: 30 } }
+    render(<ContextPage session={liveSession} />)
+    expect(screen.getByText(/Estimates exceed the model total by 30%/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Messages · 27k/ })).toBeNull()
+    expect(screen.getByText('Added over time')).toBeTruthy()
   })
 
   it('refreshes the detailed breakdown through the retry hook', () => {
@@ -174,29 +274,25 @@ describe('ContextPage', () => {
     expect(mock.retry).toHaveBeenCalledTimes(1)
   })
 
-  it('shows the refresh-failed hint with a retry link when detailed rows are already present', () => {
+  it('shows refresh/load failure hints with retry links', () => {
     mock.error = true
-    render(<ContextPage session={liveSession} />)
+    const { rerender } = render(<ContextPage session={liveSession} />)
     expect(screen.getByText(/Couldn't refresh the breakdown/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(mock.retry).toHaveBeenCalledTimes(1)
-  })
 
-  it('shows the load-failed hint when no detailed rows exist', () => {
     mock.detailed = null
-    mock.error = true
-    render(<ContextPage session={liveSession} />)
+    rerender(<ContextPage session={liveSession} />)
     expect(screen.getByText(/Couldn't load the breakdown/)).toBeTruthy()
   })
 
-  it('lets a dormant session render the lite summary with the resume hint', () => {
+  it('lets a dormant session render the lite summary with disabled actions and a resume hint', () => {
     const dormant = { ...liveSession, running: false, phase: 'dormant' } as SessionInfo
     mock.detailed = null
     render(<ContextPage session={dormant} />)
     expect(screen.getByText('20%')).toBeTruthy()
-    expect(
-      (screen.getByRole('button', { name: 'Refresh context breakdown' }) as HTMLButtonElement).disabled,
-    ).toBe(true)
+    expect((screen.getByRole('button', { name: 'Refresh context breakdown' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Raw' }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getAllByText('Resume the session to load the context breakdown.').length).toBeGreaterThan(0)
   })
 

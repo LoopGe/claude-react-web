@@ -859,16 +859,6 @@ export const en = {
   'stats.dialog.noTiming': 'No timing data recorded for this session',
   'stats.durationSeconds': '{seconds}s',
   'stats.durationMinutes': '{minutes}m{seconds}s',
-  'contextPage.rawTitle': 'Raw context usage',
-  'contextPage.category.messages': 'Messages',
-  'contextPage.category.checkpoint': 'Compaction checkpoint',
-  'contextPage.category.system': 'System prompt',
-  'contextPage.category.tools': 'Tool catalog',
-  'contextPage.category.mcpTools': 'MCP tools',
-  'contextPage.category.mcpInstructions': 'MCP instructions',
-  'contextPage.category.skills': 'Skills',
-  'contextPage.category.memoryFiles': 'Memory files',
-  'contextPage.category.memory': 'Auto memory',
 } as const
 
 export type ChatKey = keyof typeof en
