@@ -3870,8 +3870,7 @@ describe('SessionManager', () => {
   })
 
   describe('compact recent-context tail and background precompute', () => {
-    const liveSession = (id: string): Session =>
-      (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)!
+    const liveSession = (id: string): Session => liveSessionOf(sm, id)
     const callAutoCompact = (session: Session, pressure?: {
       totalTokens: number; maxTokens: number; model: string
       autoCompactThreshold?: number; measuredTotalTokens?: number
