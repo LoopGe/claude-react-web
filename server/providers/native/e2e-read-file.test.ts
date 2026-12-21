@@ -12,6 +12,7 @@ import { NativeProvider } from './native-provider.js'
 import { makeNativePorts } from '../native-host-adapters.js'
 import { nativeSessionLogPath } from './session-log/paths.js'
 import type { CanonicalEvent } from './canonical.js'
+import { liveSessionOf } from '../../__test-utils__/session.js'
 
 vi.mock('../../compact-summary.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../compact-summary.js')>()),
@@ -173,13 +174,7 @@ function toolResult(frames: Frame[], toolUseId: string): Frame {
 }
 
 function liveHandle(sm: SessionManager, id: string) {
-  return (sm as unknown as {
-    sessions: Map<string, { runtime: { usage: { lastContextUsage?: unknown }; transcript: { history: Frame[] } }; services: { handle: {
-        compactInPlace(summary: string, opts: { uuid: string; timestamp: string }): Promise<void>
-        readFile?: unknown
-        seedReadState?: unknown
-      } } }>
-  }).sessions.get(id)!
+  return liveSessionOf(sm, id)
 }
 
 describe('native readFile and read-state through SessionManager', () => {
@@ -254,7 +249,7 @@ describe('native readFile and read-state through SessionManager', () => {
     const fx = await makeFixture()
     const id = await createSession(fx)
     await fx.sm.readFile(id, 'a.txt')
-    await liveHandle(fx.sm, id).services.handle.compactInPlace('IN-PLACE SUMMARY', {
+    await liveHandle(fx.sm, id).services.handle.compactInPlace!('IN-PLACE SUMMARY', {
       uuid: 'compact-in-place', timestamp: new Date().toISOString(),
     })
     fx.scripts.push(editTurn('edit-after-in-place', 'before', 'after'), textTurn('edited'))

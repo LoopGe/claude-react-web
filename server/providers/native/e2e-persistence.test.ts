@@ -30,6 +30,8 @@ import { projectNeutralEventToLegacy } from './session-log/format.js'
 import type { NativeLogEvent } from './session-log/format.js'
 import type { NativeSessionEvent } from './vocabulary/session-event.js'
 import type { CanonicalEvent } from './canonical.js'
+import type { Session } from '../../session-types.js'
+import { liveSessionOf, liveSessionMaybeOf } from '../../__test-utils__/session.js'
 
 // T6 read-side shrink: a v3 log exposes no live legacy read view. Reconstruct
 // the legacy shape from the canonical neutral baseline via the pinned compat
@@ -174,9 +176,8 @@ function titleEventsOf(dir: string, id: string): string[] {
 }
 
 /** Narrow read of the manager's live session map (private by design). */
-function liveSession(sm: SessionManager, id: string): { runtime: { transcript: { history: Array<Record<string, unknown>> } } } {
-  return (sm as unknown as { sessions: Map<string, { runtime: { transcript: { history: Array<Record<string, unknown>> } } }> })
-    .sessions.get(id)!
+function liveSession(sm: SessionManager, id: string): Session {
+  return liveSessionOf(sm, id)
 }
 
 function hasCompactBoundary(history: Array<Record<string, unknown>>): boolean {
@@ -225,9 +226,7 @@ describe('native provider persistence through SessionManager', () => {
     // The dormant readers above only prove the disk log parses. The resumed
     // live handle's model history is what the next turn actually sends — it
     // must have been rebuilt from the persisted events by `historyFromEvents`.
-    const live = (second.sm as unknown as {
-      sessions: Map<string, { services: { handle: { history: unknown[] } } }>
-    }).sessions.get(id)
+    const live = liveSessionMaybeOf(second.sm, id)
     expect(live).toBeDefined()
     const modelHistory = JSON.stringify((nativeCoreOf(live!.services.handle as unknown as ProviderSessionHandle) as unknown as { history: unknown[] }).history)
     expect(modelHistory).toContain(PROMPT)
@@ -244,9 +243,7 @@ describe('native provider persistence through SessionManager', () => {
     // A second turn (idle direct hand-off) exercises the same pairing path.
     await sendTurn(sm, id)
 
-    const live = (sm as unknown as {
-      sessions: Map<string, { runtime: { dispatch: { promptUuids?: Array<{ u: string; v?: string }> }; turn: { turnActive?: boolean } } }>
-    }).sessions.get(id)!
+    const live = liveSessionOf(sm, id)
     // The native provider never emits a top-level user echo, so without
     // pairing-at-consumption every sent prompt would remain unpaired forever
     // and the array would grow without bound.
@@ -440,7 +437,7 @@ describe('native provider persistence through SessionManager', () => {
     await (sm as unknown as { maybeAutoCompact(x: unknown): Promise<void> })
       .maybeAutoCompact(s as unknown)
     expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(1)
-    expect(s.runtime.transcript.history.filter((m) => m.subtype === 'compact_boundary')).toHaveLength(1)
+    expect(s.runtime.transcript.history.filter((m) => (m as { subtype?: string }).subtype === 'compact_boundary')).toHaveLength(1)
   }, 20000)
 
   it('restart + resume retains the transcript above the compact marker while the model floors at it', async () => {
@@ -498,9 +495,7 @@ describe('native provider persistence through SessionManager', () => {
     // sends. `historyFromEvents` floors it at the last `session/compact` event
     // (context + summary) regardless of the retain marker — the visible
     // transcript above does not re-enter the model's context (D3).
-    const live = (second.sm as unknown as {
-      sessions: Map<string, { services: { handle: { history: unknown[] } } }>
-    }).sessions.get(info.id)
+    const live = liveSessionMaybeOf(second.sm, info.id)
     expect(live).toBeDefined()
     const modelHistory = JSON.stringify((nativeCoreOf(live!.services.handle as unknown as ProviderSessionHandle) as unknown as { history: unknown[] }).history)
     expect(modelHistory).toContain('MOCK SUMMARY')
@@ -595,9 +590,7 @@ describe('native provider persistence through SessionManager', () => {
     // Simulate the crash window: the provider's durable marker lands, but the
     // manager never appends its boundary + summary frames (no ring rows, no seq
     // rows). Driving compactInPlace directly reproduces exactly that state.
-    const live = (first.sm as unknown as {
-      sessions: Map<string, { services: { handle: ProviderSessionHandle } }>
-    }).sessions.get(id)!
+    const live = liveSessionOf(first.sm, id)
     const uuid = randomUUID()
     const summaryUuid = randomUUID()
     const timestamp = new Date().toISOString()

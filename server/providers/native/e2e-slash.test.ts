@@ -25,13 +25,13 @@ import { ProviderRegistry } from '../registry.js'
 import { NativeProvider } from './native-provider.js'
 import { makeNativePorts } from '../native-host-adapters.js'
 import { nativeCoreOf } from '../native-host-frame-adapter.js'
-import type { ProviderSessionHandle } from '../types.js'
 import type { CanonicalEvent } from './canonical.js'
 import { BUILTIN_COMMANDS } from './commands.js'
 import { loadNativeSessionLogSync } from './session-log/log.js'
 import { neutralEventsOf } from './session-log/neutral-read.js'
 import { historyFromEvents } from './session-log/replay.js'
 import type { NativeSessionEvent } from './vocabulary/session-event.js'
+import { liveSessionOf, liveSessionMaybeOf, liveSessionsOf } from '../../__test-utils__/session.js'
 
 // The /compact integration tests drive the manager's REAL in-place compaction
 // flow; only the auxiliary summarizer LLM round-trip is faked (the same mock
@@ -246,7 +246,7 @@ async function sendAndWait(
 
 /** The manager's ring entry (the UI-facing copy) for one typed prompt. */
 function ringUserFrame(fx: Fixture, id: string, content: string): Frame | undefined {
-  const s = (fx.sm as unknown as { sessions: Map<string, { runtime: { transcript: { history: Frame[] } } }> }).sessions.get(id)!
+  const s = liveSessionOf(fx.sm, id)
   return s.runtime.transcript.history.find((f) => f.type === 'user' && f.message?.content === content)
 }
 
@@ -371,7 +371,7 @@ describe('native slash surface end to end through SessionManager', () => {
 
     // Compaction pairing treats a command expansion exactly like a skill one.
     const core = nativeCoreOf(
-      (fx.sm as unknown as { sessions: Map<string, { services: { handle: ProviderSessionHandle } }> }).sessions.get(id)!.services.handle,
+      liveSessionOf(fx.sm, id).services.handle,
     ) as unknown as { getSkillCompactionEntries(): Array<{ afterUserUuid: string; body: string }> }
     const raw = rawUserEvents(stateDir, id)
     expect(core.getSkillCompactionEntries()).toEqual([
@@ -576,9 +576,7 @@ describe('native slash surface end to end through SessionManager', () => {
     const resumed = await second.sm.resume(id)
     expect(resumed.id).toBe(id)
     sessionIds.push({ sm: second.sm, id })
-    const live = (second.sm as unknown as {
-      sessions: Map<string, { services: { handle: ProviderSessionHandle } }>
-    }).sessions.get(id)
+    const live = liveSessionMaybeOf(second.sm, id)
     const modelHistory = (nativeCoreOf(live!.services.handle) as unknown as {
       history: Array<{ role: string; content: unknown }>
     }).history
@@ -799,12 +797,12 @@ describe('native /compact control action', () => {
     // SAME session id — no handoff replacement. Compact is an APPEND
     // (retain-history design): the ring keeps the pre-compact conversation
     // and the manual divider + summary append AFTER it, in that order.
-    const live = (fx.sm as unknown as { sessions: Map<string, { runtime: { transcript: { history: Frame[] } } }> }).sessions
+    const live = liveSessionsOf(fx.sm)
     expect(live.has(id)).toBe(true)
     const ring = live.get(id)!.runtime.transcript.history
     const helloIdx = ring.findIndex((f) => f.type === 'user' && f.message?.content === 'hello')
     const boundaryIdx = ring.findIndex((f) => f.type === 'system' && f.subtype === 'compact_boundary')
-    const summaryIdx = ring.findIndex((f) => f.type === 'user' && f.isCompactSummary === true && f.message?.content === 'MOCK SUMMARY')
+    const summaryIdx = ring.findIndex((f) => f.type === 'user' && (f as { isCompactSummary?: boolean }).isCompactSummary === true && f.message?.content === 'MOCK SUMMARY')
     expect(helloIdx).toBeGreaterThanOrEqual(0)
     expect(boundaryIdx).toBeGreaterThan(helloIdx)
     expect(summaryIdx).toBeGreaterThan(boundaryIdx)

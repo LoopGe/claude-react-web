@@ -7,7 +7,7 @@ import { SessionStore } from './persistence.js'
 import { ProviderRegistry } from './providers/registry.js'
 import { NativeSessionLog } from './providers/native/session-log/log.js'
 import type { Session } from './session-types.js'
-import { makeSessionRuntime } from './__test-utils__/session.js'
+import { makeSessionRuntime, liveSessionsOf } from './__test-utils__/session.js'
 import type { SessionStats } from '../shared/session-stats.js'
 
 const STATS: SessionStats = {
@@ -29,7 +29,7 @@ afterEach(async () => {
   for (const { sm, session } of managers.splice(0)) {
     // Drop the injected fake session before shutdown so teardown does not try
     // to destroy its minimal handle (which only carries getSessionStats).
-    ;(sm as unknown as { sessions: Map<string, Session> }).sessions.delete(session.meta.id)
+    ;liveSessionsOf(sm).delete(session.meta.id)
     await sm.shutdown()
   }
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -63,7 +63,7 @@ async function setup(handle: { getSessionStats?: () => Promise<unknown> } | null
     services: { handle: handle ?? {} },
   } as unknown as Session
   managers.push({ sm, session })
-  ;(sm as unknown as { sessions: Map<string, Session> }).sessions.set('s-live', session)
+  ;liveSessionsOf(sm).set('s-live', session)
   return { sm, session, push, dir }
 }
 

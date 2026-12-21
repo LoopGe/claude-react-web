@@ -34,6 +34,7 @@ import { buildSessionRouter } from './routes/sessions.js'
 import { createErrorHandler } from './errors.js'
 import { TeamError } from './team-service.js'
 import { parseTeamDeliveryBatch } from '../shared/team.js'
+import { liveSessionOf, liveSessionsOf } from './__test-utils__/session.js'
 
 function routerApp(manager: SessionManager) {
   const app = buildSessionRouter(manager)
@@ -600,9 +601,7 @@ describe('SessionManager Agent Team lifecycle', () => {
     // Two raw provider-input prompts: the fake's result emit drains one,
     // leaving the other in the provider input queue (queueDepth > 0) so the
     // session still has work in flight after the non-settle bookend.
-    const live = (sm as unknown as {
-      sessions: Map<string, { services: { handle: { enqueueUserMessage: (m: unknown) => void } } }>
-    }).sessions.get(memberId)!
+    const live = liveSessionOf(sm, memberId)
     for (const n of [1, 2]) {
       live.services.handle.enqueueUserMessage({
         type: 'user',
@@ -610,7 +609,7 @@ describe('SessionManager Agent Team lifecycle', () => {
         parent_tool_use_id: null,
         uuid: `queued-prompt-${n}`,
         session_id: memberId,
-      })
+      } as unknown as Parameters<typeof live.services.handle.enqueueUserMessage>[0])
     }
 
     await sm.teamUpdateMember(lead.id, { member: 'worker', action: 'stop' })
@@ -1011,7 +1010,7 @@ describe('SessionManager Agent Team lifecycle', () => {
     expect(snap.messages.at(-1)).toMatchObject({ from: 'lead', to: 'worker', delivered: false })
     expect(snap.messages.at(-1)?.error).toContain('another host instance')
     // The held session was never resumed locally.
-    const live = (sm as unknown as { sessions: Map<string, unknown> }).sessions
+    const live = liveSessionsOf(sm)
     expect(live.has(sessionId)).toBe(false)
     // Approval operations also refuse explicitly instead of a misleading 404.
     expect(() => sm.listPending(sessionId)).toThrow(/another host instance/)

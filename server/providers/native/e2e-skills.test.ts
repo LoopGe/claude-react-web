@@ -25,6 +25,7 @@ import { nativeCoreOf } from '../native-host-frame-adapter.js'
 import type { ProviderSessionHandle } from '../types.js'
 import type { CanonicalEvent } from './canonical.js'
 import { BUILTIN_COMMANDS } from './commands.js'
+import { liveSessionOf, liveSessionMaybeOf } from '../../__test-utils__/session.js'
 
 type Frame = Record<string, any>
 
@@ -291,7 +292,7 @@ async function sendAndWait(
 
 /** The manager's ring entry (the UI-facing copy) for one typed prompt. */
 function ringUserFrame(fx: Fixture, id: string, content: string): Frame | undefined {
-  const s = (fx.sm as unknown as { sessions: Map<string, { runtime: { transcript: { history: Frame[] } } }> }).sessions.get(id)!
+  const s = liveSessionOf(fx.sm, id)
   return s.runtime.transcript.history.find((f) => f.type === 'user' && f.message?.content === content)
 }
 
@@ -452,9 +453,7 @@ describe('native skills end to end through SessionManager', () => {
     // The resumed live handle's model history is rebuilt from the log and is
     // what the next turn sends: it carries the ORIGINAL slash prompt and the
     // captured canonical instruction as separate user messages.
-    const live = (second.sm as unknown as {
-      sessions: Map<string, { services: { handle: { history: unknown[] } } }>
-    }).sessions.get(id)
+    const live = liveSessionMaybeOf(second.sm, id)
     expect(live).toBeDefined()
     const modelHistory = (nativeCoreOf(live!.services.handle as unknown as ProviderSessionHandle) as unknown as { history: unknown[] }).history as Array<{ role: string; content: unknown }>
     expect(modelHistory).toHaveLength(5)

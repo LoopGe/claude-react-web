@@ -14,16 +14,16 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { TaskRecordUi } from '../../../shared/tasks.js'
 import type { SessionHooksConfig } from '../../../shared/hooks.js'
 import { isTaskNotificationUserMessage, parseTaskNotificationInjection } from '../../../shared/user-frames.js'
 import { SessionStore } from '../../persistence.js'
 import { SessionManager } from '../../session-manager.js'
 import { ProviderRegistry } from '../registry.js'
-import type { ProviderSessionHandle } from '../types.js'
 import type { CanonicalEvent } from './canonical.js'
 import { NativeProvider } from './native-provider.js'
 import { makeNativePorts } from '../native-host-adapters.js'
+import type { Session } from '../../session-types.js'
+import { liveSessionOf } from '../../__test-utils__/session.js'
 
 type Frame = Record<string, any>
 
@@ -34,11 +34,6 @@ type StreamRequest = {
 }
 
 type StreamHandler = (req: StreamRequest, round: number) => CanonicalEvent[] | Promise<CanonicalEvent[]>
-
-type LiveSession = {
-  services: { handle: ProviderSessionHandle }
-  runtime: { tasks: { tasks: Map<string, TaskRecordUi> } }
-}
 
 type Fixture = {
   provider: NativeProvider
@@ -113,8 +108,8 @@ async function createSession(fx: Fixture, cwd: string, title: string, hooks?: Se
   return info.id
 }
 
-function liveSession(sm: SessionManager, id: string): LiveSession {
-  return (sm as unknown as { sessions: Map<string, LiveSession> }).sessions.get(id)!
+function liveSession(sm: SessionManager, id: string): Session {
+  return liveSessionOf(sm, id)
 }
 
 function collectFrames(sm: SessionManager, id: string): { frames: Frame[]; unsubscribe(): void } {

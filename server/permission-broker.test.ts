@@ -32,8 +32,9 @@ toolServerRegistry.register({
   ],
   createContext: () => ({}) as unknown as PluginToolContext,
 })
-import { createSessionRuntime, type Session, type SessionCapabilityState, type PendingPermission } from './session-types.js'
+import { type Session, type SessionCapabilityState, type PendingPermission } from './session-types.js'
 import { SESSION_META_KEYS, type SessionMeta, type SessionMetaLive } from './session-meta.js'
+import { makeTestSession } from './__test-utils__/session.js'
 import { __setConfigForTest } from './config.js'
 
 // The auto-mode classifier is stubbed so a test can assert which model the
@@ -51,71 +52,17 @@ type FakeSessionOverrides = Partial<SessionMeta> & {
   capabilities?: Partial<SessionCapabilityState>
 }
 
-const fakeSpawnProfile = { id: 'default', name: 'default', authToken: '', baseUrl: '', modelList: [], recapModel: '' }
-
 function makeFakeSession(overrides: FakeSessionOverrides = {}): Session {
-  const ac = new AbortController()
-  const messages = {
-    [Symbol.asyncIterator]() {
-      return {
-        next() { return Promise.resolve({ value: undefined as never, done: true }) },
-        return() { return Promise.resolve({ value: undefined as never, done: true }) },
-      }
-    },
-  }
   const { meta: metaOverrides, capabilities: capabilityOverrides, ...rest } = overrides
-  const meta: SessionMetaLive = {
-    id: 'test-session',
-    provider: 'test',
-    createdAt: Date.now(),
-    lastActivityAt: Date.now(),
-    messageCount: 0,
-    terminated: false,
-  }
+  const meta: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(rest)) {
-    if ((SESSION_META_KEYS as readonly string[]).includes(key)) {
-      ;(meta as unknown as Record<string, unknown>)[key] = value
-    }
+    if ((SESSION_META_KEYS as readonly string[]).includes(key)) meta[key] = value
   }
   if (metaOverrides) Object.assign(meta, metaOverrides)
-  const runtime = createSessionRuntime({
-    spawnProfile: fakeSpawnProfile,
-    ...capabilityOverrides,
+  return makeTestSession({
+    meta: meta as Partial<SessionMetaLive>,
+    capabilities: capabilityOverrides,
   })
-  runtime.turn.running = true
-  return {
-    meta,
-    runtime,
-    services: {
-      handle: {
-        provider: 'test',
-        messages,
-        enqueueUserMessage: vi.fn(),
-        sendControlMessage: vi.fn(),
-        clearQueuedInput: vi.fn(() => 0),
-        queueDepth: 0,
-        closed: false,
-        abortSignal: ac.signal,
-        processExited: Promise.resolve(),
-        abort: vi.fn(() => ac.abort()),
-        destroy: vi.fn(),
-        interrupt: vi.fn(async () => {}),
-        setModel: vi.fn(async () => {}),
-        setPermissionMode: vi.fn(async () => {}),
-        applyFlagSettings: vi.fn(async () => {}),
-        supportedModels: vi.fn(async () => []),
-        supportedCommands: vi.fn(async () => []),
-        supportedAgents: vi.fn(async () => []),
-        mcpServerStatus: vi.fn(async () => ({})),
-        reconnectMcpServer: vi.fn(async () => {}),
-        toggleMcpServer: vi.fn(async () => {}),
-        setMcpServers: vi.fn(async () => ({})),
-        reloadPlugins: vi.fn(async () => ({})),
-        getContextUsage: vi.fn(async () => ({})),
-        reloadSkills: vi.fn(async () => ({})),
-      } as unknown as Session['services']['handle'],
-    },
-  }
 }
 
 type ToolPermissionPending = Extract<PendingPermission, { kind: 'permission' }>

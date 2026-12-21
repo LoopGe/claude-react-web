@@ -11,16 +11,16 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { TaskRecordUi } from '../../../shared/tasks.js'
 import { isTaskNotificationUserMessage } from '../../../shared/user-frames.js'
 import { SessionStore } from '../../persistence.js'
 import { SessionManager } from '../../session-manager.js'
 import { buildApiRouter } from '../../routes/index.js'
 import { ProviderRegistry } from '../registry.js'
-import type { ProviderSessionHandle } from '../types.js'
 import type { CanonicalEvent } from './canonical.js'
 import { NativeProvider } from './native-provider.js'
 import { makeNativePorts } from '../native-host-adapters.js'
+import type { Session } from '../../session-types.js'
+import { liveSessionOf } from '../../__test-utils__/session.js'
 
 type Frame = Record<string, any>
 
@@ -31,14 +31,6 @@ type StreamRequest = {
 }
 
 type StreamHandler = (req: StreamRequest, round: number) => CanonicalEvent[] | Promise<CanonicalEvent[]>
-
-type LiveSession = {
-  services: { handle: ProviderSessionHandle }
-  runtime: {
-    tasks: { tasks: Map<string, TaskRecordUi> }
-    transcript: { subagentHistory: Frame[] }
-  }
-}
 
 type Fixture = {
   provider: NativeProvider
@@ -112,8 +104,8 @@ async function createSession(fx: Fixture, cwd: string, title: string): Promise<s
   return info.id
 }
 
-function liveSession(sm: SessionManager, id: string): LiveSession {
-  return (sm as unknown as { sessions: Map<string, LiveSession> }).sessions.get(id)!
+function liveSession(sm: SessionManager, id: string): Session {
+  return liveSessionOf(sm, id)
 }
 
 function collectFrames(sm: SessionManager, id: string): { frames: Frame[]; unsubscribe(): void } {
@@ -301,11 +293,11 @@ describe('native background task acceptance through direct provider handles', ()
       const notifications = taskNotifications(frames, 'agent-detach')
       expect(notifications[0].result).toBe('REAL-AGENT-REPORT')
       expect(notifications[0].result).not.toContain('running in the background')
-      const sidechain = frames.filter((frame) => frame.parent_tool_use_id != null)
+      const sidechain = frames.filter((frame) => (frame as Frame).parent_tool_use_id != null)
       expect(sidechain.length).toBeGreaterThan(0)
-      expect(sidechain.every((frame) => frame.parent_tool_use_id === 'agent-detach')).toBe(true)
+      expect(sidechain.every((frame) => (frame as Frame).parent_tool_use_id === 'agent-detach')).toBe(true)
       expect(liveSession(fx.sm, id).runtime.transcript.subagentHistory.every(
-        (frame) => frame.parent_tool_use_id === 'agent-detach',
+        (frame) => (frame as Frame).parent_tool_use_id === 'agent-detach',
       )).toBe(true)
       expect(toolResultBlocks(frames, 'agent-detach')).toHaveLength(1)
       expectNotificationInjection(fx, frames)

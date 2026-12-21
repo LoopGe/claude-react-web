@@ -31,9 +31,10 @@ import { makeNativePorts } from '../native-host-adapters.js'
 import { nativeCoreOf } from '../native-host-frame-adapter.js'
 import type { ProviderSessionHandle } from '../types.js'
 import type { CanonicalEvent } from './canonical.js'
-import type { TaskRecordUi } from '../../../shared/tasks.js'
 import { isTaskNotificationUserMessage } from '../../../shared/user-frames.js'
 import { PROGRESS_INTERVAL_MS } from './subagent-progress.js'
+import type { Session } from '../../session-types.js'
+import { liveSessionOf } from '../../__test-utils__/session.js'
 
 const AGENT_ID = 'agent-1'
 const PENDING_TOOL_ID = 'read-after-agent'
@@ -117,22 +118,9 @@ function isNestedRequest(req: StreamReq): boolean {
 
 type Frame = Record<string, any>
 
-interface LiveSession {
-  runtime: {
-    transcript: { history: Frame[]; subagentHistory: Frame[] }
-    tasks: { tasks: Map<string, TaskRecordUi> }
-  }
-  services: {
-    handle: {
-      history: unknown[]
-      backgroundTasks?(toolUseId?: string): Promise<boolean>
-    }
-  }
-}
-
 /** Narrow read of the manager's live session map (private by design). */
-function liveSession(sm: SessionManager, id: string): LiveSession {
-  return (sm as unknown as { sessions: Map<string, LiveSession> }).sessions.get(id)!
+function liveSession(sm: SessionManager, id: string): Session {
+  return liveSessionOf(sm, id)
 }
 
 /** T10: the model history lives on the neutral core, reached through the
@@ -243,11 +231,11 @@ describe('native subagents end to end through SessionManager', () => {
     // 2. Sidechain frames carry the Agent tool_use id and live in the
     //    subagent ring; the main ring holds only main-thread frames.
     const live = liveSession(first.sm, info.id)
-    expect(live.runtime.transcript.history.every((f) => f.parent_tool_use_id == null)).toBe(true)
+    expect(live.runtime.transcript.history.every((f) => (f as Frame).parent_tool_use_id == null)).toBe(true)
     expect(JSON.stringify(live.runtime.transcript.history)).toContain(PROMPT)
     expect(JSON.stringify(live.runtime.transcript.history)).not.toContain(NESTED_TOOL_PREFIX)
     expect(live.runtime.transcript.subagentHistory).toHaveLength(SIDECHAIN_FRAMES)
-    expect(live.runtime.transcript.subagentHistory.every((f) => f.parent_tool_use_id === AGENT_ID)).toBe(true)
+    expect(live.runtime.transcript.subagentHistory.every((f) => (f as Frame).parent_tool_use_id === AGENT_ID)).toBe(true)
     expect(live.runtime.transcript.subagentHistory.some((f) => f.type === 'assistant')).toBe(true)
     expect(live.runtime.transcript.subagentHistory.some((f) => f.type === 'user')).toBe(true)
     expect(JSON.stringify(live.runtime.transcript.subagentHistory)).toContain(NESTED_REPORT)
@@ -330,13 +318,13 @@ describe('native subagents end to end through SessionManager', () => {
     expect(JSON.stringify(resumedLive.runtime.transcript.history)).toContain(PROMPT)
     expect(JSON.stringify(resumedLive.runtime.transcript.history)).not.toContain(NESTED_TOOL_PREFIX)
     const resumedAgentResult = resumedLive.runtime.transcript.history.find(
-      (f) => f.type === 'user' && f.parent_tool_use_id == null
-        && f.message?.content?.[0]?.tool_use_id === AGENT_ID,
+      (f) => f.type === 'user' && (f as Frame).parent_tool_use_id == null
+        && (f as Frame).message?.content?.[0]?.tool_use_id === AGENT_ID,
     )
     expect(resumedAgentResult).toBeDefined()
     expect(JSON.stringify(resumedAgentResult)).toContain(NESTED_REPORT)
     expect(resumedLive.runtime.transcript.subagentHistory).toHaveLength(SIDECHAIN_FRAMES)
-    expect(resumedLive.runtime.transcript.subagentHistory.every((f) => f.parent_tool_use_id === AGENT_ID)).toBe(true)
+    expect(resumedLive.runtime.transcript.subagentHistory.every((f) => (f as Frame).parent_tool_use_id === AGENT_ID)).toBe(true)
     expect(JSON.stringify(resumedLive.runtime.transcript.subagentHistory)).toContain(NESTED_REPORT)
   }, 30000)
 })

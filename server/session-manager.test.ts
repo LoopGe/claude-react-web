@@ -12,6 +12,7 @@ import * as nodeFs from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
+import { liveSessionOf, liveSessionsOf, liveSessionMaybeOf } from './__test-utils__/session.js'
 import { SUBSCRIBER_QUEUE_CAP } from './async-subscription.js'
 import { encodeCwd, subagentTranscriptPath } from './subagent-watcher.js'
 import { hasNativeSessionLog } from './providers/native/session-log/log.js'
@@ -993,8 +994,8 @@ describe('SessionManager', () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'gw/main' })
       // A pre-migration session could still carry a group tag; aux must not
       // route to the group's haiku slot anymore.
-      const live = (sm as unknown as { sessions: Map<string, { modelGroupId?: string }> }).sessions.get(info.id)!
-      live.modelGroupId = 'g1'
+      const live = liveSessionOf(sm, info.id)
+      ;(live as Session & { modelGroupId?: string }).modelGroupId = 'g1'
       expect(sm.auxTargetFor(info.id, 'recap')).toMatchObject({ model: 'gw/main' })
       expect(sm.auxTargetFor(info.id, 'pluginAi')).toMatchObject({ model: 'gw/main' })
     })
@@ -1634,9 +1635,7 @@ describe('SessionManager', () => {
       })
       await tick()
       await tick()
-      const liveTasks = (sm as unknown as {
-        sessions: Map<string, Session>
-      }).sessions.get(info.id)!.runtime.tasks.tasks
+      const liveTasks = liveSessionOf(sm, info.id).runtime.tasks.tasks
       await waitFor(() => liveTasks.get('agent-seed')?.status === 'completed')
 
       const snapshot = sm.subscribeTasks(info.id)!.snapshot
@@ -1653,18 +1652,17 @@ describe('SessionManager', () => {
   it('autoResume bails (no respawn) if the session is unloaded while buildResumeOpts is pending', async () => {
     const info = await sm.create({})
     const internals = sm as unknown as {
-      sessions: Map<string, unknown>
       autoResume: (session: unknown) => Promise<boolean>
       buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
     }
-    const session = internals.sessions.get(info.id)!
+    const session = liveSessionOf(sm, info.id)
     // Establish the autoResume precondition (a completed turn).
     ;(session as { meta: { lastTurnAt?: number } }).meta.lastTurnAt = Date.now()
     let releaseResumeOpts!: (opts: Record<string, unknown>) => void
     internals.buildResumeOpts = vi.fn((): Promise<Record<string, unknown>> => new Promise((resolve) => {
       releaseResumeOpts = resolve
     }))
-    ;(session as { exiting: boolean }).exiting = true
+    ;(session as unknown as { exiting: boolean }).exiting = true
 
     const resuming = internals.autoResume(session)
     // A concurrent unload() (Delete / shutdown) removes the session from the
@@ -1680,10 +1678,7 @@ describe('SessionManager', () => {
 
   it('rejects a user turn when the provider input is already closed', async () => {
     const info = await sm.create({})
-    const internals = sm as unknown as {
-      sessions: Map<string, Session>
-    }
-    internals.sessions.get(info.id)!.services.handle.destroy('test-closed-input')
+    liveSessionOf(sm, info.id).services.handle.destroy('test-closed-input')
 
     await expect(sm.send(info.id, 'must-not-be-acknowledged')).rejects.toThrow(/not ready for input/i)
     expect(sm.getHistory(info.id)).toHaveLength(0)
@@ -1699,7 +1694,7 @@ describe('SessionManager', () => {
     await sm.send(info.id, 'third')
     expect(sm.get(info.id).working).toBe(true)
     const pendingOf = () =>
-      (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!.runtime.turn.pendingTurns
+      liveSessionOf(sm, info.id).runtime.turn.pendingTurns
     // The invariant under test: back-to-back sends never inflate pendingTurns
     // past 1 (which would stick the UI in "working" forever once the SDK merged
     // queued messages into fewer turns). T7b: 'second'/'third' are queued-not-
@@ -1782,9 +1777,7 @@ describe('SessionManager', () => {
     // A subscriber attached to a live session is ended by session teardown
     // (endAllSubscribers): onEnd runs once, the map clears, and a dormant
     // session id returns null.
-    const session = (sm as unknown as {
-      sessions: Map<string, Session>
-    }).sessions.get(info.id)!
+    const session = liveSessionOf(sm, info.id)
     const late: unknown[] = []
     const lateEnded = vi.fn()
     sm.subscribePluginFrames(info.id, (frame) => late.push(frame), lateEnded)
@@ -1797,14 +1790,7 @@ describe('SessionManager', () => {
   })
 
   describe('two-ring history split (main vs subagent)', () => {
-    const sessionOf = (manager: SessionManager, id: string) => {
-      const internals = manager as unknown as {
-        sessions: Map<string, Session>
-      }
-      const s = internals.sessions.get(id)
-      if (!s) throw new Error(`session ${id} not live`)
-      return s
-    }
+    const sessionOf = (manager: SessionManager, id: string) => liveSessionOf(manager, id)
     const uuids = (frames: Array<{ uuid?: string }>) => frames.map((m) => m.uuid)
 
     it('routes frames by parent_tool_use_id into separate rings', async () => {
@@ -1903,12 +1889,8 @@ describe('SessionManager', () => {
 
   describe('user dialogs (onUserDialog / supportedDialogKinds)', () => {
     const sessionOf = (manager: SessionManager, id: string): Session => {
-      const internals = manager as unknown as {
-        sessions: Map<string, Session>
-      }
-      const s = internals.sessions.get(id)
-      if (!s) throw new Error(`session ${id} not live`)
-      return s
+      if (!liveSessionMaybeOf(manager, id)) throw new Error(`session ${id} not live`)
+      return liveSessionOf(manager, id)
     }
     const pendingDialogs = (s: Session) =>
       (sm as unknown as {
@@ -2041,7 +2023,7 @@ describe('SessionManager', () => {
 
   it('rejects a permanent clear while an ordinary clear is already in flight', async () => {
     const info = await sm.create({})
-    const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const live = liveSessionOf(sm, info.id)
     live.runtime.turn.clearing = true
     try {
       await expect(sm.clear(info.id, { deleteTranscript: true })).rejects.toMatchObject({ status: 409 })
@@ -2293,7 +2275,6 @@ describe('SessionManager', () => {
     process.env.CLAUDE_CONFIG_DIR = dir
     const smPrivate = sm as unknown as {
       pendingTitleWrites: Map<string, Promise<void>>
-      sessions: Map<string, Session>
     }
     const titleFailure = Promise.reject(new Error('title write failed'))
     void titleFailure.catch(() => {})
@@ -2303,7 +2284,7 @@ describe('SessionManager', () => {
       await expect(sm.clear(info.id, { deleteTranscript: true })).rejects.toThrow('title write failed')
       const replacement = mockHandles[1].options.sessionId as string
       smPrivate.pendingTitleWrites.delete(info.id)
-      smPrivate.sessions.get(replacement)!.meta.terminated = true
+      liveSessionOf(sm, replacement).meta.terminated = true
 
       await expect(sm.clear(info.id, { deleteTranscript: true })).rejects.toThrow(/ended|terminated/i)
       expect(existsSync(mainPath)).toBe(true)
@@ -2552,7 +2533,7 @@ describe('SessionManager', () => {
     await expect(sm.clear(info.id)).rejects.toThrow('spawn boom')
     spawnSpy.mockRestore()
     // X is still live, still runnable, no longer mid-clear.
-    const x = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const x = liveSessionOf(sm, info.id)
     expect(x.meta.id).toBe(info.id)
     expect(x.runtime.turn.clearing).toBeFalsy()
     // No fresh session was registered.
@@ -2937,7 +2918,7 @@ describe('SessionManager', () => {
     mockHandles[0].emit({ type: 'result', uuid: 'turn-result', session_id: info.id })
     await tick()
 
-    const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const live = liveSessionOf(sm, info.id)
     live.services.handle.getSkillCompactionEntries = () => [
       { afterUserUuid: rawUuid, body: 'DURABLE SKILL BODY' },
       { afterUserUuid: 'not-in-the-compaction-window', body: 'ORPHAN BODY' },
@@ -3000,7 +2981,7 @@ describe('SessionManager', () => {
     mockHandles[0].emit({ type: 'result', uuid: 'auto-turn-result', session_id: info.id })
     await tick()
 
-    const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const live = liveSessionOf(sm, info.id)
     live.services.handle.getSkillCompactionEntries = () => [{ afterUserUuid: rawUuid, body: 'AUTO SKILL BODY' }]
     const compactInPlace = vi.fn(async () => {})
     live.services.handle.compactInPlace = compactInPlace
@@ -3067,7 +3048,7 @@ describe('SessionManager', () => {
 
   describe('native auto-compact pressure and pre-dispatch checks', () => {
     const liveSession = (id: string): Session =>
-      (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)!
+      liveSessionOf(sm, id)
     const callAutoCompact = (
       session: Session,
       pressure?: {
@@ -4151,7 +4132,7 @@ describe('SessionManager', () => {
 
   describe('native auto-compact append semantics (retain-history)', () => {
     const liveSession = (id: string): Session =>
-      (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)!
+      liveSessionOf(sm, id)
     const callAutoCompact = (
       session: Session,
       pressure?: {
@@ -4562,7 +4543,7 @@ describe('SessionManager', () => {
 
   it.each(['missing', 'digest', 'utf8'] as const)('compact preserves X when selected attachment hydration fails: %s', async (failure) => {
     const info = await sm.create({})
-    const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const live = liveSessionOf(sm, info.id)
     live.services.handle.getAttachmentOccurrences = () => [{
       messageUuid: 'u1', blockPath: [0],
       attachment: { id: failure } as never,
@@ -4579,7 +4560,7 @@ describe('SessionManager', () => {
 
   it('does not turn a blank attachment summary into a plain clear', async () => {
     const info = await sm.create({})
-    const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const live = liveSessionOf(sm, info.id)
     live.services.handle.getAttachmentOccurrences = () => [{
       messageUuid: 'u1', blockPath: [0], attachment: { id: 'notes' } as never,
     }]
@@ -4597,7 +4578,7 @@ describe('SessionManager', () => {
 
   it('defers Y publication until its durable catalog+summary seed completes', async () => {
     const info = await sm.create({ model: 'effective-model' })
-    const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const live = liveSessionOf(sm, info.id)
     const catalog = [{ id: 'catalog-entry', name: 'notes.txt' }] as never[]
     live.services.handle.getAttachmentCatalog = vi.fn(() => catalog)
     live.services.handle.getAttachmentOccurrences = () => [{
@@ -4645,7 +4626,7 @@ describe('SessionManager', () => {
   it('destroys an unpublished Y and preserves X when the durable seed flush fails', async () => {
     const info = await sm.create({})
     const historyBefore = sm.getHistory(info.id)
-    const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const live = liveSessionOf(sm, info.id)
     live.services.handle.getAttachmentCatalog = vi.fn(() => [{ id: 'catalog-entry' }] as never[])
     const seedMock = vi.fn(async () => { throw new Error('seed flush failed') })
     const proto = ClaudeSessionHandle.prototype as unknown as Record<string, unknown>
@@ -4678,7 +4659,7 @@ describe('SessionManager', () => {
   it('keeps Y hidden when both durable seeding and Y.destroy fail', async () => {
     const info = await sm.create({})
     const historyBefore = sm.getHistory(info.id)
-    const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const live = liveSessionOf(sm, info.id)
     live.services.handle.getAttachmentCatalog = vi.fn(() => [{ id: 'catalog-entry' }] as never[])
     const seedMock = vi.fn(async () => { throw new Error('seed flush failed') })
     const proto = ClaudeSessionHandle.prototype as unknown as Record<string, unknown>
@@ -4696,7 +4677,7 @@ describe('SessionManager', () => {
     try {
       await expect(sm.compact(info.id, { handoff: true })).rejects.toThrow('seed flush failed')
       ghostId = mockHandles[1].options.sessionId as string
-      const sessions = (sm as unknown as { sessions: Map<string, Session> }).sessions
+      const sessions = liveSessionsOf(sm)
       // Destruction rejected before unload could remove Y: this is the exact
       // state in which dropping suppression would expose a live ghost.
       expect(sessions.has(ghostId)).toBe(true)
@@ -4729,7 +4710,7 @@ describe('SessionManager', () => {
 
   it('auto-compact hydrates attachments without copying a duplicate catalog', async () => {
     const info = await sm.create({})
-    const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const live = liveSessionOf(sm, info.id)
     live.services.handle.getAttachmentOccurrences = () => [{
       messageUuid: 'u1', blockPath: [0], attachment: { id: 'notes' } as never,
     }]
@@ -6130,9 +6111,7 @@ describe('SessionManager', () => {
 
   /** Reach the live Session to seed / inspect the cached usage + facts. */
   const usageStateOf = (id: string) =>
-    (sm as unknown as {
-      sessions: Map<string, Session>
-    }).sessions.get(id)!
+    liveSessionOf(sm, id)
 
   const seedSnapshot = (id: string) => {
     usageStateOf(id).runtime.usage.lastContextUsage = {
@@ -7121,8 +7100,7 @@ describe('SessionManager', () => {
     const switchCwd = vi.fn(async () => {})
     // The fake handle has no cwd switch (like a CLI-backed provider); grant
     // one on the live handle the manager holds.
-    const liveHandle = (sm as unknown as { sessions: Map<string, Session> })
-      .sessions.get(info.id)!.services.handle
+    const liveHandle = liveSessionOf(sm, info.id).services.handle
     liveHandle.setWorkingDirectory = switchCwd
     const updated = await sm.setCwd(info.id, next)
     expect(switchCwd).toHaveBeenCalledWith(next)
@@ -7140,8 +7118,7 @@ describe('SessionManager', () => {
     const info = await sm.create({ cwd: dir, model: 'm1' })
     const extra = join(dir, 'extra-root')
     const setRoots = vi.fn(async (_dirs: readonly string[]) => {})
-    const liveHandle = (sm as unknown as { sessions: Map<string, Session> })
-      .sessions.get(info.id)!.services.handle
+    const liveHandle = liveSessionOf(sm, info.id).services.handle
     liveHandle.setAdditionalDirectories = setRoots
     // Relative entries resolve against the session cwd; duplicates collapse.
     const updated = await sm.setAdditionalDirectories(info.id, ['extra-root', extra])
@@ -7397,8 +7374,7 @@ describe('SessionManager', () => {
     expect(store.get(info.id)?.additionalDirectories, 'persisted meta').toEqual([resolve('/opt/shared')])
     // The LIVE Session (not the wire SessionInfo) carries the same list — the
     // permission broker reads it for acceptEdits / auto in-scope decisions.
-    const live = (sm as unknown as { sessions: Map<string, Session> })
-      .sessions.get(info.id)!
+    const live = liveSessionOf(sm, info.id)
     expect(live.meta.additionalDirectories, 'live session').toEqual([resolve('/opt/shared')])
   })
 
@@ -8057,7 +8033,7 @@ describe('SessionManager', () => {
     // memoryRoots is internal broker state on the live Session, not a wire
     // field — read the live session map, not the SessionInfo projection.
     function liveRoots(id: string): Session['runtime']['capabilities']['memoryRoots'] {
-      return (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)?.runtime.capabilities.memoryRoots
+      return liveSessionMaybeOf(sm, id)?.runtime.capabilities.memoryRoots
     }
 
     it('native spawn resolves the default roots; claude leaves them undefined', async () => {
@@ -8272,8 +8248,7 @@ describe('SessionManager', () => {
     const info = await sm.create({ cwd: TEST_CWD })
     // A turn in flight: `restart()` would return early without respawning, so
     // counting it as applied would be a claim nothing backs up.
-    const live = (sm as unknown as { sessions: Map<string, Session> })
-      .sessions.get(info.id)!
+    const live = liveSessionOf(sm, info.id)
     live.runtime.turn.pendingTurns = 1
     try {
       const res = await sm.restartSessions([info.id, 'gone'])
@@ -8689,7 +8664,7 @@ describe('SessionManager', () => {
       expect(side.parentId).toBe(parent.id)
       // The boundary was captured from the parent's newest message.
       expect(readPage).toHaveBeenCalledWith(expect.anything(), parent.id, { limit: 1 })
-      const liveSide = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(side.id)
+      const liveSide = liveSessionMaybeOf(sm, side.id)
       expect(liveSide?.meta.forkBoundaryUuid).toBe('a-parent')
 
       // getHistoryPage must forward afterUuid so the inherited prefix stays
@@ -8874,7 +8849,7 @@ describe('SessionManager', () => {
       effortLevel: 'xhigh',
       agent: 'reviewer',
     })
-    const session = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const session = liveSessionOf(sm, info.id)
     const canUseTool = session.services.canUseTool as (
       tool: string,
       input: unknown,
@@ -8925,7 +8900,7 @@ describe('SessionManager', () => {
       agent: 'reviewer',
     })
 
-    const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(created.id)!
+    const live = liveSessionOf(sm, created.id)
     const canUseTool = live.services.canUseTool as (
       tool: string,
       input: unknown,
@@ -9023,7 +8998,7 @@ describe('SessionManager', () => {
     const info = await sm.create({
       provider: 'native', cwd: TEST_CWD, agent: 'reviewer', permissionMode: initial,
     })
-    const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const live = liveSessionOf(sm, info.id)
     const log = (nativeCoreOf(live.services.handle) as unknown as { log: NativeSessionLog }).log
     const original = (log as unknown as { appendDurable?: unknown }).appendDurable
     ;(log as unknown as { appendDurable?: unknown }).appendDurable = async () => {
@@ -9074,7 +9049,7 @@ describe('SessionManager', () => {
     const info = await sm.create({
       provider: 'native', cwd: TEST_CWD, agent: 'reviewer', permissionMode: 'default',
     })
-    const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const live = liveSessionOf(sm, info.id)
     const log = (nativeCoreOf(live.services.handle) as unknown as { log: NativeSessionLog }).log
     const original = log.appendDurable.bind(log)
     log.appendDurable = async () => { throw new Error('base permission write failed') }
@@ -9782,12 +9757,7 @@ describe('SessionManager', () => {
   })
 
   describe('local `!` working-state reset', () => {
-    const turnStateOf = (sid: string): Session['runtime']['turn'] => {
-      const smAny = sm as unknown as {
-        sessions: Map<string, Session>
-      }
-      return smAny.sessions.get(sid)!.runtime.turn
-    }
+    const turnStateOf = (sid: string): Session['runtime']['turn'] => liveSessionOf(sm, sid).runtime.turn
 
     it('resets to idle when no turn was pending (the local path triggers no SDK turn, so no result will ever arrive)', async () => {
       const info = await sm.create({ cwd: dir, model: 'm1' })
@@ -9924,8 +9894,7 @@ describe('SessionManager', () => {
       // Seed the pump-cached snapshot with the aggregate-bug signature
       // (995,023 cached while the CLI's own accounting says 155,641 — a 6.4×
       // divergence; normal lens jitter is well under 1.5×).
-      ;(sm as unknown as { sessions: Map<string, Session> })
-        .sessions.get(info.id)!.runtime.usage.lastContextUsage = {
+      ;liveSessionOf(sm, info.id).runtime.usage.lastContextUsage = {
         totalTokens: 995023,
         maxTokens: 1000000,
         rawMaxTokens: 1000000,
@@ -9950,8 +9919,7 @@ describe('SessionManager', () => {
       expect(detail.contextUsageMismatch).toBe(true)
 
       // Matching readings (normal lens jitter) do not flag.
-      ;(sm as unknown as { sessions: Map<string, Session> })
-        .sessions.get(info.id)!.runtime.usage.lastContextUsage = {
+      ;liveSessionOf(sm, info.id).runtime.usage.lastContextUsage = {
         totalTokens: 155641,
         maxTokens: 1000000,
         rawMaxTokens: 1000000,
@@ -9973,8 +9941,7 @@ describe('SessionManager', () => {
       // A DEGRADED cached snapshot is the pump's self-declared estimate for a
       // corrupt turn — it never accuses the lens of lying, however far the
       // numbers drift.
-      ;(sm as unknown as { sessions: Map<string, Session> })
-        .sessions.get(info.id)!.runtime.usage.lastContextUsage = {
+      ;liveSessionOf(sm, info.id).runtime.usage.lastContextUsage = {
         totalTokens: 50000,
         maxTokens: 1000000,
         rawMaxTokens: 1000000,
@@ -10026,9 +9993,7 @@ describe('SessionManager', () => {
       imageObjectPathOf(attachmentRoot(dir), ref.id.slice('sha256:'.length))
 
     type RingMessage = { type: string; uuid?: string; message: { content: unknown } }
-    const ringOf = (id: string): RingMessage[] => (sm as unknown as {
-      sessions: Map<string, Session>
-    }).sessions.get(id)!.runtime.transcript.history as unknown as RingMessage[]
+    const ringOf = (id: string): RingMessage[] => liveSessionOf(sm, id).runtime.transcript.history as unknown as RingMessage[]
 
     type InputRow = { state?: string; operationId?: string; payload?: { uuid?: string; message?: { content?: unknown } }; msg?: { uuid?: string; message?: { content?: unknown } } }
     const sidecarRows = (id: string) => new TranscriptSidecar(dir, id).load() as Promise<InputRow[]>
@@ -10241,9 +10206,7 @@ describe('SessionManager', () => {
       imageObjectPathOf(attachmentRoot(dir), ref.id.slice('sha256:'.length))
 
     type RingMessage = { type: string; uuid?: string; message: { content: unknown } }
-    const ringOf = (id: string): RingMessage[] => (sm as unknown as {
-      sessions: Map<string, Session>
-    }).sessions.get(id)!.runtime.transcript.history as unknown as RingMessage[]
+    const ringOf = (id: string): RingMessage[] => liveSessionOf(sm, id).runtime.transcript.history as unknown as RingMessage[]
 
     const readPageSpy = () => vi.spyOn(
       sm as unknown as { readProviderHistoryPage: (provider: unknown, id: string, opts: { limit: number; afterUuid?: string }) => Promise<unknown> },
@@ -10887,7 +10850,7 @@ describe('SessionManager', () => {
         message: { role: 'user', content: '<local-command-stdout>Compacted </local-command-stdout>' },
       })
       await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)
-      const s = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+      const s = liveSessionOf(sm, info.id)
       expect(s.runtime.turn.turnActive).toBe(false)
       expect(s.runtime.turn.pendingTurns).toBe(0)
 
@@ -11908,7 +11871,7 @@ describe('SessionManager', () => {
       // Drive the native in-place auto-compact (same harness as the
       // auto-compact suites): compact is an APPEND — it seq-assigns its marker
       // frames onto the same space and never resolves the pending rebuild.
-      const live = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+      const live = liveSessionOf(sm, info.id)
       live.services.handle.compactInPlace = vi.fn(async () => {})
       live.runtime.usage.lastContextUsage = {
         totalTokens: 90, maxTokens: 100, rawMaxTokens: 100, percentage: 90, model: 'test-model',
@@ -12027,7 +11990,7 @@ describe('SessionManager', () => {
     const rebuildPendingRows = async (id: string) =>
       (await new TranscriptSidecar(dir, id).load()).filter((r) => r.kind === 'rebuild-pending')
     const liveHistory = (id: string) =>
-      (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)!.runtime.transcript.history
+      liveSessionOf(sm, id).runtime.transcript.history
 
     it('(a) a live result belonging mid-history persists rebuild-pending, closes admission, and is NOT head-appended or broadcast', async () => {
       const info = await sm.create({ cwd: TEST_CWD })
@@ -12271,7 +12234,7 @@ describe('SessionManager', () => {
     })
 
     const live = (id: string): Session =>
-      (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)!
+      liveSessionOf(sm, id)
     const emitAssistant = (uuid: string, text: string) => {
       mockHandles[0].emit({
         type: 'assistant', uuid, parent_tool_use_id: null,
@@ -12600,7 +12563,7 @@ describe('SessionManager', () => {
     })
 
     const live = (id: string): Session =>
-      (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)!
+      liveSessionOf(sm, id)
     const emitAssistant = (uuid: string, text: string) => {
       mockHandles[0].emit({
         type: 'assistant', uuid, parent_tool_use_id: null,
@@ -12812,7 +12775,7 @@ describe('SessionManager', () => {
     })
 
     const live = (id: string): Session =>
-      (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)!
+      liveSessionOf(sm, id)
     const internals = () => sm as unknown as {
       writerFor(id: string): { drainToPending(ops: unknown[]): Promise<void>; queuedCount: number }
       ensureTranscriptReconciled(id: string, opts?: { forcePendingRebuild?: boolean }): Promise<{ store: { generation: number } }>
@@ -13188,7 +13151,7 @@ describe('SessionManager', () => {
     })
 
     const live = (id: string): Session =>
-      (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)!
+      liveSessionOf(sm, id)
     const internals = () => sm as unknown as {
       setRebuildAdmissionPending(id: string, on: boolean): void
       canAutoFire(id: string): boolean
@@ -13416,7 +13379,7 @@ describe('SessionManager', () => {
     })
 
     const live = (id: string): Session =>
-      (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)!
+      liveSessionOf(sm, id)
     const emitAssistant = (uuid: string, text: string) => {
       mockHandles[0].emit({
         type: 'assistant', uuid, parent_tool_use_id: null,
@@ -13579,7 +13542,7 @@ describe('SessionManager', () => {
     })
 
     const live = (id: string): Session =>
-      (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)!
+      liveSessionOf(sm, id)
     const internals = () => sm as unknown as {
       drainInputQueue(s: Session): Promise<Array<{ operationId: string; dispatchOrdinal: number; payload: unknown }>>
       setRebuildAdmissionPending(id: string, on: boolean): void
@@ -13863,14 +13826,7 @@ describe('SessionManager', () => {
       return frames
     }
 
-    const sessionOf = (id: string): Session => {
-      const internals = sm as unknown as {
-        sessions: Map<string, Session>
-      }
-      const s = internals.sessions.get(id)
-      if (!s) throw new Error('session not live')
-      return s
-    }
+    const sessionOf = (id: string): Session => liveSessionOf(sm, id)
     const pendingDialogs = (s: Session) =>
       (sm as unknown as {
         dialogBroker: { pendingOf(session: Session): Map<string, unknown> }
@@ -14399,7 +14355,7 @@ describe('SessionManager', () => {
   describe('TaskResultStore wiring', () => {
     it('pages live terminal results without falling back to stale sidecar records', async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-      const session = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+      const session = liveSessionOf(sm, info.id)
       session.runtime.tasks.tasks.set('t1', {
         taskId: 't1', description: 'done', status: 'completed', result: 'ab😀cd', runId: 'run-a', updatedAt: 10,
       })
@@ -14426,9 +14382,7 @@ describe('SessionManager', () => {
 
     it('falls back to the sidecar when a session unloads during hydration', async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-      const sessions = (sm as unknown as {
-        sessions: Map<string, Session>
-      }).sessions
+      const sessions = liveSessionsOf(sm)
       const session = sessions.get(info.id)!
       let finishHydration!: () => void
       session.runtime.tasks.hydration = new Promise<void>((resolve) => { finishHydration = resolve })
@@ -14471,8 +14425,8 @@ describe('SessionManager', () => {
       //    then call the private hydrate with the KNOWN id + its live session
       //    object, and assert the record lands.
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-      const s1 = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
-      ;(sm as unknown as { sessions: Map<string, unknown> }).sessions.set('sess-known', s1)
+      const s1 = liveSessionOf(sm, info.id)
+      ;liveSessionsOf(sm).set('sess-known', s1)
       ;(sm as unknown as { hydrateTasks: (id: string, s: unknown) => void }).hydrateTasks('sess-known', s1)
       await vi.waitFor(() => {
         expect(s1.runtime.tasks.tasks.get('t1')?.result).toBe('FROM-DISK')
@@ -14631,15 +14585,11 @@ describe('SessionManager', () => {
           '<status>completed</status><result>FROM-PARENT</result></task-notification>' }] },
       })
       await tick()
-      const parent = (sm as unknown as {
-        sessions: Map<string, Session>
-      }).sessions.get(source.id)!
+      const parent = liveSessionOf(sm, source.id)
       expect(parent.runtime.tasks.tasks.get('ft1')?.result).toBe('FROM-PARENT')
 
       const forked = await sm.fork(source.id)
-      const child = (sm as unknown as {
-        sessions: Map<string, Session>
-      }).sessions.get(forked.id)!
+      const child = liveSessionOf(sm, forked.id)
       await vi.waitFor(() => {
         expect(child.runtime.tasks.tasks.get('ft1')?.result).toBe('FROM-PARENT')
       }, { timeout: 15_000 })
@@ -14654,9 +14604,7 @@ describe('SessionManager', () => {
       // the cleanup-tail persist the load finds nothing (or the stale
       // 'running' row) and this fails.
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-      const s1 = (sm as unknown as {
-        sessions: Map<string, Session>
-      }).sessions.get(info.id)!
+      const s1 = liveSessionOf(sm, info.id)
       s1.runtime.tasks.tasks.set('tc', { taskId: 'tc', toolUseId: 'tuc', description: 'bg', status: 'running', updatedAt: 1 })
 
       mockHandles.at(-1)!.finish()
@@ -14695,9 +14643,7 @@ describe('SessionManager', () => {
 
     it("pages a live run's spool and guards task/run identity", async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-      const live = (sm as unknown as {
-        sessions: Map<string, Session>
-      }).sessions.get(info.id)!
+      const live = liveSessionOf(sm, info.id)
       live.runtime.tasks.tasks.set('t1', {
         taskId: 't1', description: 'bg shell', taskType: 'local_bash', status: 'completed',
         isBackgrounded: true, runId: 'run-a', exitCode: 2, updatedAt: 10,
@@ -14724,9 +14670,7 @@ describe('SessionManager', () => {
 
     it('names why a task-output subscription is refused', async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-      const live = (sm as unknown as {
-        sessions: Map<string, Session>
-      }).sessions.get(info.id)!
+      const live = liveSessionOf(sm, info.id)
       // Handle without the byte lane (a provider that cannot stream).
       expect(sm.subscribeTaskOutput(info.id, 't1')).toEqual({ kind: 'unavailable', reason: 'unsupported' })
       // Lane present, but the in-memory run record is gone (a restart).
@@ -14740,9 +14684,7 @@ describe('SessionManager', () => {
 
     it('answers available:false for a run that never spooled', async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-      const live = (sm as unknown as {
-        sessions: Map<string, Session>
-      }).sessions.get(info.id)!
+      const live = liveSessionOf(sm, info.id)
       live.runtime.tasks.tasks.set('fg', { taskId: 'fg', description: 'foreground', status: 'completed', updatedAt: 1 })
       await expect(sm.readTaskOutput(info.id, 'fg')).resolves.toEqual({
         available: false, taskId: 'fg', reason: 'none',
@@ -14769,9 +14711,7 @@ describe('SessionManager', () => {
 
     it('sweeps a run directory the session no longer knows on first spool touch', async () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-      const live = (sm as unknown as {
-        sessions: Map<string, Session>
-      }).sessions.get(info.id)!
+      const live = liveSessionOf(sm, info.id)
       live.runtime.tasks.tasks.set('t1', { taskId: 't1', description: 'bg', status: 'completed', updatedAt: 1 })
       await seedRun(sm, info.id, 't1', ['kept\n'])
       await seedRun(sm, info.id, 'orphan', ['gone\n'])
@@ -15002,11 +14942,10 @@ describe('MCP re-spawn semantics', () => {
     mockHandles[0].emit({ type: 'result', session_id: info.id })
     await tick()
     const internals = sm as unknown as {
-      sessions: Map<string, unknown>
       buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
       respawnInPlace: (session: unknown, opts: Record<string, unknown>, reason: string) => Promise<void>
     }
-    const session = internals.sessions.get(info.id)!
+    const session = liveSessionOf(sm, info.id)
     const resumeOpts = await internals.buildResumeOpts(session)
     // Precondition: the stamp is present on the resume opts when they leave
     // buildResumeOpts (snapshotMeta is NOT called on this path, so the stamp
@@ -15040,11 +14979,10 @@ describe('MCP re-spawn semantics', () => {
     mockHandles[0].emit({ type: 'result', session_id: info.id })
     await tick()
     const internals = sm as unknown as {
-      sessions: Map<string, unknown>
       buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
       respawnInPlace: (session: unknown, opts: Record<string, unknown>, reason: string) => Promise<void>
     }
-    const session = internals.sessions.get(info.id)!
+    const session = liveSessionOf(sm, info.id)
     const resumeOpts = await internals.buildResumeOpts(session)
     await internals.respawnInPlace(session, resumeOpts as Record<string, unknown>, 'test')
     const opts = mockHandles[1].options as { disallowedTools?: string[] }
@@ -15108,7 +15046,7 @@ describe('provider control-op error wrapping', () => {
 
   it('setMcpServers rejects a stale response after an in-place handle replacement', async () => {
     const info = await sm.create({ cwd: TEST_CWD })
-    const session = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const session = liveSessionOf(sm, info.id)
     const originalHandle = session.services.handle
     let releaseSdk!: () => void
     const sdkGate = new Promise<void>((resolve) => { releaseSdk = resolve })
@@ -15312,9 +15250,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     const info = await sm.create({ cwd: TEST_CWD })
     const terminated: Error[] = []
     const cleanup = sm.subscribeLiveSubagentFrames(info.id, () => {}, (error) => terminated.push(error))
-    const session = (sm as unknown as {
-      sessions: Map<string, Session>
-    }).sessions.get(info.id)!
+    const session = liveSessionOf(sm, info.id)
     const subscriber = [...session.runtime.channels.subscribers.values()][0]
     const frame = {
       type: 'assistant',
@@ -15473,7 +15409,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
   it('omits git-tools from live setMcpServers when the session override disables it', async () => {
     const info = await sm.create({ cwd: TEST_CWD })
     // Simulate a per-session override turning git-tools off (setAppTools path).
-    const session = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const session = liveSessionOf(sm, info.id)
     session.meta.appToolsGit = false
     await sm.setMcpServers(info.id, { x: { type: 'stdio', command: 'node' } })
     expect(mockHandles[0].setMcpServers).toHaveBeenCalledWith({ x: { type: 'stdio', command: 'node' } })
@@ -15502,7 +15438,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
 
   it('firstPartyEnabled honors an unmigrated apptools session override', async () => {
     const info = await sm.create({ cwd: TEST_CWD })
-    const session = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const session = liveSessionOf(sm, info.id)
     session.meta.firstPartyTools = { apptools: false }
     const mcp = (sm as unknown as { mcp: { firstPartyEnabled(s: unknown, name: string): boolean } }).mcp
     expect(mcp.firstPartyEnabled(session, 'git-tools')).toBe(false)
@@ -15553,13 +15489,13 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     const info = await sm.create({ cwd: TEST_CWD })
     mockHandles[0].setMcpServers.mockRejectedValueOnce(new Error('sdk down'))
     await expect(sm.setFirstPartyTool(info.id, 'git-tools', false)).rejects.toThrow('sdk down')
-    const session = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const session = liveSessionOf(sm, info.id)
     expect(session.meta.firstPartyTools?.['git-tools']).toBeUndefined()
   })
 
   it('setFirstPartyTool on a non-running session only persists (no SDK call)', async () => {
     const info = await sm.create({ cwd: TEST_CWD })
-    const session = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const session = liveSessionOf(sm, info.id)
     session.runtime.turn.running = false
     mockHandles[0].setMcpServers.mockClear()
     const next = await sm.setFirstPartyTool(info.id, 'git-tools', true)
@@ -15605,7 +15541,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     expect(live.firstPartyRevision).toEqual(expect.any(String))
     expect(live.firstPartyRevision).not.toBe(initial)
 
-    const session = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!
+    const session = liveSessionOf(sm, info.id)
     session.runtime.turn.running = false
     const dormant = await sm.setFirstPartyTool(info.id, 'git-tools', false)
     expect(dormant.firstPartyRevision).not.toBe(live.firstPartyRevision)
@@ -15665,9 +15601,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
 
   it('restores a legacy appToolsGit-only override after a failed toggle', async () => {
     const info = await sm.create({ cwd: TEST_CWD })
-    const session = (sm as unknown as {
-      sessions: Map<string, Session>
-    }).sessions.get(info.id)!
+    const session = liveSessionOf(sm, info.id)
     session.meta.firstPartyTools = undefined
     session.meta.appToolsGit = false
     mockHandles[0].setMcpServers.mockRejectedValueOnce(new Error('SDK update failed'))
@@ -15684,9 +15618,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     }))
     const pending = sm.setFirstPartyTool(info.id, 'git-tools', true)
     const assertion = expect(pending).rejects.toThrow('old handle failed')
-    const session = (sm as unknown as {
-      sessions: Map<string, Session>
-    }).sessions.get(info.id)!
+    const session = liveSessionOf(sm, info.id)
     const oldHandle = session.services.handle
     session.services.handle = {} as Session['services']['handle']
     session.runtime.capabilities.firstPartyRevision = 'new-handle-revision'
@@ -16077,10 +16009,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     /** Read the live replay ring directly — getHistoryPage serves the DISK
      *  transcript, which these mock sessions never write, so the ring (what
      *  a fresh subscriber replays) is the observable for removal. */
-    const ringOf = (sid: string): Array<{ uuid?: string }> => {
-      const smAny = sm as unknown as { sessions: Map<string, Session> }
-      return smAny.sessions.get(sid)!.runtime.transcript.history
-    }
+    const ringOf = (sid: string): Array<{ uuid?: string }> => liveSessionOf(sm, sid).runtime.transcript.history
 
     /** Session with one in-flight turn (no result emitted) and `n` user
      *  messages queued behind it in the host input Pushable. Returns the
@@ -16251,10 +16180,8 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     })
 
     /** Read the in-memory promptUuids sidecar via the manager's internals. */
-    const promptUuidsOf = (sid: string): Array<{ u: string; v?: string; c?: number }> => {
-      const smAny = sm as unknown as { sessions: Map<string, Session> }
-      return smAny.sessions.get(sid)!.runtime.dispatch.promptUuids ?? []
-    }
+    const promptUuidsOf = (sid: string): Array<{ u: string; v?: string; c?: number }> =>
+      liveSessionOf(sm, sid).runtime.dispatch.promptUuids ?? []
 
     it('drops the withdrawn turns from the promptUuids ledger (dead work must not read as queued)', async () => {
       const { info, queuedUuids } = await setupQueued(2)
@@ -16279,12 +16206,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
       // shouldQuery:false, its own uuid, but NO promptUuids entry: it never
       // went through dispatchUserMessage). Destroying it would silently
       // lose the compact hand-off.
-      const handleOf = (sid: string) => {
-        const smAny = sm as unknown as {
-          sessions: Map<string, Session>
-        }
-        return smAny.sessions.get(sid)!.services.handle
-      }
+      const handleOf = (sid: string) => liveSessionOf(sm, sid).services.handle
       handleOf(info.id).sendControlMessage({
         type: 'user',
         message: { role: 'user', content: 'compact hand-off summary' },
@@ -16358,12 +16280,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
     })
 
     /** Read live turn-tracking fields off the manager's internal session. */
-    const turnStateOf = (sid: string): Session['runtime']['turn'] => {
-      const smAny = sm as unknown as {
-        sessions: Map<string, Session>
-      }
-      return smAny.sessions.get(sid)!.runtime.turn
-    }
+    const turnStateOf = (sid: string): Session['runtime']['turn'] => liveSessionOf(sm, sid).runtime.turn
 
     it('withdraws the unconsumed queued turn but leaves the consumed in-flight turn owed its result', async () => {
       // Consumption contract: the spawn-drained seed WAS taken by the SDK, so
@@ -16422,7 +16339,7 @@ describe('setMcpServers (dynamic, on a live session)', () => {
       // Settle the seed's in-flight state directly: consumption arming is
       // covered by the onInputConsumed tests; this test owns the heal gate.
       s.turnActive = true
-      const ledger = (sm as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)!.runtime.dispatch.promptUuids!
+      const ledger = liveSessionOf(sm, info.id).runtime.dispatch.promptUuids!
       ledger[0] = { ...ledger[0]!, v: ledger[0]!.u }
       expect(s.pendingTurns).toBe(1)
 
@@ -17100,7 +17017,7 @@ describe('cliDebug persistence', () => {
     expect(store.get(info.id)?.cliDebug).toBeUndefined()
     // Directly mutate the live session's cliDebug to simulate what the
     // PUT route (Task 5) will do, then trigger a persist.
-    const session = (smLocal as unknown as { sessions: Map<string, Session> }).sessions.get(info.id)
+    const session = liveSessionMaybeOf(smLocal, info.id)
     expect(session).toBeDefined()
     session!.meta.cliDebug = true
     ;(smLocal as unknown as { writeStore(s: Session): void }).writeStore(session!)
@@ -17389,10 +17306,9 @@ describe('clear() worktree inheritance (legacy path-less meta)', () => {
     const xWt = store.get(info.id)!.worktree!
     const legacyWt = { mainRepoPath: xWt.mainRepoPath, branch: xWt.branch, baseSha: xWt.baseSha }
     const internals = sm as unknown as {
-      sessions: Map<string, Session>
       sweepOrphansTick: () => void
     }
-    internals.sessions.get(info.id)!.meta.worktree = legacyWt
+    liveSessionOf(sm, info.id).meta.worktree = legacyWt
     store.upsert({ ...store.get(info.id)!, worktree: legacyWt })
     const back = new Date(Date.now() - 11 * 60_000)
     await nodeFs.utimes(wtPath, back, back)
@@ -18154,11 +18070,10 @@ describe('file-reference guidance (spawn + resume wiring)', () => {
   it('buildResumeOpts (autoResume / crash-recovery / restart) carries the guidance', async () => {
     const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
     const internals = sm as unknown as {
-      sessions: Map<string, unknown>
       buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
       respawnInPlace: (session: unknown, opts: Record<string, unknown>, reason: string) => Promise<void>
     }
-    const session = internals.sessions.get(info.id)!
+    const session = liveSessionOf(sm, info.id)
     const resumeOpts = await internals.buildResumeOpts(session)
     const sp = resumeOpts.systemPrompt as { type?: string; append?: string }
     expect(sp?.type).toBe('preset')
@@ -18173,10 +18088,9 @@ describe('file-reference guidance (spawn + resume wiring)', () => {
     const parent = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
     const side = await sm.createSideChat(parent.id)
     const internals = sm as unknown as {
-      sessions: Map<string, unknown>
       buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
     }
-    const resumeOpts = await internals.buildResumeOpts(internals.sessions.get(side.id)!)
+    const resumeOpts = await internals.buildResumeOpts(liveSessionOf(sm, side.id))
     const append = (resumeOpts.systemPrompt as { append?: string })?.append ?? ''
     expect(append).toContain(SIDE_CHAT_MARKER)
     expect(append).toContain(FILE_REFERENCE_GUIDANCE)
@@ -18205,10 +18119,7 @@ describe('file-reference guidance (spawn + resume wiring)', () => {
     const info = await sm.create({ provider: 'native', cwd: dir, model: 'test-model' })
     await sm.send(info.id, 'first')
     await waitFor(() => requests.length === 1)
-    const internals = sm as unknown as {
-      sessions: Map<string, Session>
-    }
-    const session = internals.sessions.get(info.id)!
+    const session = liveSessionOf(sm, info.id)
     const oldHandle = session.services.handle
     // End the pump cleanly: cleanupPump → autoResume → buildResumeOpts →
     // respawnInPlace is the production recovery entry point (a direct

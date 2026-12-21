@@ -27,6 +27,7 @@ import type { NativeLogEvent } from './session-log/format.js'
 import type { NativeSessionEvent } from './vocabulary/session-event.js'
 import { BUILTIN_COMMANDS } from './commands.js'
 import { __setConfigForTest, config as serverConfig } from '../../config.js'
+import { liveSessionOf } from '../../__test-utils__/session.js'
 
 /** The builtin slash rows every native catalog answer now carries ahead of
  *  the skill rows (the G3 slash surface). */
@@ -305,8 +306,7 @@ function toolResultBlock(frames: Frame[], toolUseId: string): Record<string, any
 }
 
 function liveHistory(sm: SessionManager, id: string): Frame[] {
-  return (sm as unknown as { sessions: Map<string, { runtime: { transcript: { history: Frame[] } } }> })
-    .sessions.get(id)!.runtime.transcript.history
+  return liveSessionOf(sm, id).runtime.transcript.history
 }
 
 async function waitForTurnEnds(stateDir: string, id: string, count: number): Promise<void> {

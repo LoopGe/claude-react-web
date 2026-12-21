@@ -13,6 +13,7 @@ import type { AgentProvider, CreateSessionOptions, ProviderCapabilities, Provide
 import type { AgentMessage, AgentUserMessage } from './agent-message.js'
 import { createPushable } from './pushable.js'
 import { randomUUID } from 'node:crypto'
+import { liveSessionOf } from './__test-utils__/session.js'
 
 // ── fixture ─────────────────────────────────────────────────────────────
 // makeSteeringSession：注入 fake provider 的 SessionManager + 可控 handle。
@@ -144,8 +145,8 @@ async function makeSteeringSession() {
   registry.register(provider)
   const sm = new SessionManager({ store, providers: registry })
   const info = await sm.create({ cwd: undefined, model: 'test-model', provider: 'fake' })
-  const s = (sm as unknown as { sessions: Map<string, { meta: { id: string }; runtime: { dispatch: { steeredInFlight: Map<string, AgentUserMessage>; promptUuids?: Array<{ u: string; v?: string; c?: number }> }; turn: { pendingTurns: number; turnActive?: boolean }; transcript: { history: AgentUserMessage[] } }; services: { handle: FakeHandle } }> }).sessions.get(info.id)!
-  return { sm, s, handle: s.services.handle, info, dir, provider }
+  const s = liveSessionOf(sm, info.id)
+  return { sm, s, handle: s.services.handle as unknown as FakeHandle, info, dir, provider }
 }
 
 async function makeSyncConsumeSession() {
@@ -156,8 +157,8 @@ async function makeSyncConsumeSession() {
   registry.register(new SynchronousConsumeProvider())
   const sm = new SessionManager({ store, providers: registry })
   const info = await sm.create({ cwd: undefined, model: 'test-model', provider: 'fake-sync' })
-  const s = (sm as unknown as { sessions: Map<string, { meta: { id: string }; runtime: { dispatch: { steeredInFlight: Map<string, AgentUserMessage>; promptUuids?: Array<{ u: string; v?: string }> }; turn: { pendingTurns: number; turnActive?: boolean }; transcript: { history: AgentUserMessage[] } }; services: { handle: SynchronousConsumeHandle } }> }).sessions.get(info.id)!
-  return { sm, s, handle: s.services.handle, info, dir }
+  const s = liveSessionOf(sm, info.id)
+  return { sm, s, handle: s.services.handle as unknown as SynchronousConsumeHandle, info, dir }
 }
 
 let dirs: string[] = []
@@ -411,7 +412,7 @@ describe('queue-first sends + explicit steer routing', () => {
 
 // 测试内省 helper（私有 map 访问集中在两处，用后即弃）
 function s_of(sm: SessionManager, id: string) {
-  return (sm as unknown as { sessions: Map<string, { runtime: { dispatch: { promptUuids?: Array<{ u: string }> } } }> }).sessions.get(id)!
+  return liveSessionOf(sm, id)
 }
 function first_uuid(sm: SessionManager, id: string) {
   return s_of(sm, id).runtime.dispatch.promptUuids![0]!.u

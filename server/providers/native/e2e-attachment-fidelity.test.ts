@@ -28,6 +28,8 @@ import { NativeSessionLog, loadNativeSessionLogSync } from './session-log/log.js
 import { projectNeutralEventToLegacy } from './session-log/format.js'
 import type { NativeLogEvent } from './session-log/format.js'
 import type { NativeSessionEvent } from './vocabulary/session-event.js'
+import type { Session } from '../../session-types.js'
+import { liveSessionOf } from '../../__test-utils__/session.js'
 
 // T6 read-side shrink: a v3 log exposes no live legacy read view. Reconstruct
 // the legacy shape from the canonical neutral baseline via the pinned compat
@@ -274,21 +276,8 @@ function fileBlock(entry: UploadEntry): FileBlock {
   }
 }
 
-function liveSession(
-  sm: SessionManager,
-  id: string,
-): {
-  runtime: { transcript: { history: Frame[] } }
-  services: { handle: { history: ModelMessage[]; log: NativeSessionLog } }
-} {
-  return (
-    sm as unknown as {
-      sessions: Map<
-        string,
-        { runtime: { transcript: { history: Frame[] } }; services: { handle: { history: ModelMessage[]; log: NativeSessionLog } } }
-      >
-    }
-  ).sessions.get(id)!
+function liveSession(sm: SessionManager, id: string): Session {
+  return liveSessionOf(sm, id)
 }
 
 async function writeSkill(cwd: string, name: string, body: string): Promise<void> {
@@ -558,7 +547,7 @@ describe('native attachment fidelity end to end', () => {
     await vi.waitFor(
       () => {
         expect(
-          liveSession(resumed.sm, fork.id).runtime.transcript.history.some((frame) => frame.subtype === 'compact_boundary'),
+          liveSession(resumed.sm, fork.id).runtime.transcript.history.some((frame) => (frame as { subtype?: string }).subtype === 'compact_boundary'),
         ).toBe(true)
       },
       { timeout: 10000 },

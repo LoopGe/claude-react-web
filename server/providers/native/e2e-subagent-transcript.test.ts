@@ -16,7 +16,7 @@ import { buildApiRouter } from '../../routes/index.js'
 import { SessionManager } from '../../session-manager.js'
 import type { WsServerFrame } from '../../ws-protocol.js'
 import { ProviderRegistry } from '../registry.js'
-import type { ProviderSessionHandle } from '../types.js'
+import type { Session } from '../../session-types.js'
 import type { CanonicalEvent } from './canonical.js'
 import { NativeProvider } from './native-provider.js'
 import { makeNativePorts } from '../native-host-adapters.js'
@@ -37,6 +37,7 @@ function legacyEventsOf(snapshot: { header: { id: string }; events: NativeLogEve
 }
 import { nativeCoreOf } from '../native-host-frame-adapter.js'
 import { NativeSubagentTranscriptSource } from '../native-subagent-transcript-source.js'
+import { liveSessionOf } from '../../__test-utils__/session.js'
 
 type Frame = Record<string, any>
 type CreateOptions = Parameters<SessionManager['create']>[0]
@@ -206,9 +207,8 @@ async function sendAndWait(
   }, { timeout: 5000 })
 }
 
-function liveSession(sm: SessionManager, id: string): { services: { handle: ProviderSessionHandle } } {
-  return (sm as unknown as { sessions: Map<string, { services: { handle: ProviderSessionHandle } }> })
-    .sessions.get(id)!
+function liveSession(sm: SessionManager, id: string): Session {
+  return liveSessionOf(sm, id)
 }
 
 function isNestedRequest(req: StreamRequest): boolean {

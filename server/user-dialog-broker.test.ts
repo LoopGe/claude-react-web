@@ -1,48 +1,17 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, beforeEach } from 'vitest'
 import { DialogBroker } from './user-dialog-broker.js'
 import { type Session } from './session-types.js'
-import { makeSessionRuntime } from './__test-utils__/session.js'
+import { makeTestSession } from './__test-utils__/session.js'
 import { HttpError } from './errors.js'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────
 
 function makeFakeSession(overrides: Partial<Session> = {}): Session {
-  const messages = {
-    [Symbol.asyncIterator]() {
-      return {
-        next() { return Promise.resolve({ value: undefined as never, done: true }) },
-        return() { return Promise.resolve({ value: undefined as never, done: true }) },
-      }
-    },
-  }
-  return {
-    meta: {
-      id: 'test-session',
-      provider: 'test',
-      createdAt: Date.now(),
-      lastActivityAt: Date.now(),
-      messageCount: 0,
-      terminated: false,
-    },
-    runtime: makeSessionRuntime(),
-    services: {
-      handle: {
-        provider: 'test',
-        messages,
-        enqueueUserMessage: vi.fn(),
-        sendControlMessage: vi.fn(),
-        clearQueuedInput: vi.fn(() => 0),
-        queueDepth: 0,
-        closed: false,
-        abortSignal: new AbortController().signal,
-        processExited: Promise.resolve(),
-        abort: vi.fn(),
-        destroy: vi.fn(),
-        reloadSkills: vi.fn(async () => ({})),
-      } as unknown as Session['services']['handle'],
-    },
-    ...overrides,
-  } as unknown as Session
+  return makeTestSession({
+    meta: overrides.meta,
+    runtime: overrides.runtime,
+    services: overrides.services,
+  })
 }
 
 /** Park one user dialog via the broker's real buildOnUserDialog path.

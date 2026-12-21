@@ -30,6 +30,8 @@ import { FAST_MODE_BETA } from './anthropic-stream.js'
 import { formatSupplementInstruction } from '../steering-format.js'
 import type { CanonicalEvent } from './canonical.js'
 import type { PreparedWireRequest } from './wire/protocol.js'
+import type { Session } from '../../session-types.js'
+import { liveSessionOf } from '../../__test-utils__/session.js'
 
 type Frame = Record<string, any>
 
@@ -110,21 +112,8 @@ async function waitForResults(frames: Frame[], count: number): Promise<void> {
 
 /** Narrow read of the manager's live session map (private by design), the
  *  same escape hatch the sibling e2e tests use. */
-function liveSession(sm: SessionManager, id: string): {
-  runtime: {
-    transcript: { history: Array<Record<string, unknown>> }
-    dispatch: {
-      promptUuids?: Array<{ u: string; v?: string }>
-      steeredInFlight: Map<string, unknown>
-    }
-  }
-} {
-  return (sm as unknown as {
-    sessions: Map<string, { runtime: { dispatch: {
-        promptUuids?: Array<{ u: string; v?: string }>
-        steeredInFlight: Map<string, unknown>
-      }; transcript: { history: Array<Record<string, unknown>> } } }>
-  }).sessions.get(id)!
+function liveSession(sm: SessionManager, id: string): Session {
+  return liveSessionOf(sm, id)
 }
 
 // ── wire harness (real streamer, stubbed fetch) ─────────────────────────

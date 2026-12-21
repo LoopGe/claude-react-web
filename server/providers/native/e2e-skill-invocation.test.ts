@@ -22,6 +22,7 @@ import { projectNeutralEventToLegacy } from './session-log/format.js'
 import type { NativeLogEvent } from './session-log/format.js'
 import type { NativeSessionEvent } from './vocabulary/session-event.js'
 import { BUILTIN_COMMANDS } from './commands.js'
+import { liveSessionOf } from '../../__test-utils__/session.js'
 
 /** The builtin slash rows every native catalog answer now carries ahead of
  *  the skill rows (the G3 slash surface). */
@@ -318,9 +319,7 @@ function skillEvents(events: readonly NativeLogEvent[]): Extract<NativeLogEvent,
 }
 
 function liveHandle(sm: SessionManager, id: string): { history: ModelMessage[]; log: NativeSessionLog } {
-  const handle = (sm as unknown as {
-    sessions: Map<string, { services: { handle: unknown } }>
-  }).sessions.get(id)!.services.handle
+  const handle = liveSessionOf(sm, id).services.handle
   // T10: history/log live on the neutral core, reached through the wrapped handle.
   return nativeCoreOf(handle as Parameters<typeof nativeCoreOf>[0]) as unknown as { history: ModelMessage[]; log: NativeSessionLog }
 }
@@ -799,9 +798,7 @@ describe('native mention skill injection (phase 7.4)', () => {
       userMessage(beta),
     ])
     // Both bodies anchor to the SAME prompt, so compaction keeps them together.
-    const handle = (fx.sm as unknown as {
-      sessions: Map<string, { services: { handle: { getSkillCompactionEntries?: () => readonly { afterUserUuid: string; body: string }[] } } }>
-    }).sessions.get(id)!.services.handle
+    const handle = liveSessionOf(fx.sm, id).services.handle
     const entries = handle.getSkillCompactionEntries?.()
     expect(entries).toHaveLength(2)
     expect(entries![0]).toEqual({ afterUserUuid: expect.any(String), body: alpha })

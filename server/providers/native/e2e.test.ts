@@ -21,6 +21,7 @@ import { MemoryStoreRegistry } from '../../memory-stores/registry.js'
 import { projectSlug } from '../../../shared/project-slug.js'
 import type { NativeAuxLlmPort } from './ports.js'
 import type { CanonicalEvent } from './canonical.js'
+import { liveSessionOf } from '../../__test-utils__/session.js'
 
 function memoryStoresFor(configDir: string): MemoryStoreRegistry {
   const registry = new MemoryStoreRegistry()
@@ -101,7 +102,7 @@ describe('native provider through SessionManager', () => {
     // (initAtMs stamp); init frames never enter the transcript ring — the
     // manager drops durable system frames outside BROADCAST_SYSTEM_SUBTYPES,
     // exactly as it does for claude sessions.
-    const s = (sm as unknown as { sessions: Map<string, { runtime: { transcript: { history: Frame[] }; misc: { initAtMs?: number } } }> }).sessions.get(info.id)!
+    const s = liveSessionOf(sm, info.id)
     expect(s.runtime.misc.initAtMs).toEqual(expect.any(Number))
 
     // The prompt itself produces NO user frame (the manager broadcasts it);

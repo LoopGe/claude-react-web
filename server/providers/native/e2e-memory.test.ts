@@ -30,7 +30,7 @@ import { nativeSessionLogPath } from './session-log/paths.js'
 import { neutralEventsOf } from './session-log/neutral-read.js'
 import type { NativeAuxLlmPort } from './ports.js'
 import type { CanonicalEvent } from './canonical.js'
-import type { ProviderSessionHandle } from '../types.js'
+import { liveSessionOf } from '../../__test-utils__/session.js'
 
 const TEST_PROFILE = {
   id: 'memory-e2e',
@@ -251,7 +251,7 @@ async function sendTurn(fx: Fixture, id: string, frames: Frame[], text = 'run th
 }
 
 function coreOf(sm: SessionManager, id: string): Core {
-  const handle = (sm as unknown as { sessions: Map<string, { services: { handle: ProviderSessionHandle } }> }).sessions.get(id)!.services.handle
+  const handle = liveSessionOf(sm, id).services.handle
   return nativeCoreOf(handle) as unknown as Core
 }
 

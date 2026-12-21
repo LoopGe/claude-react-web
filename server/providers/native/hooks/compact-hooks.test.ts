@@ -46,6 +46,7 @@ import type { ResetJournal } from '../../../reset-journal.js'
 import type { NativeSession } from '../native-session.js'
 import type { HookDecision, HookEvent } from './types.js'
 import type { HookDispatchContext } from './engine.js'
+import { liveSessionOf } from '../../../__test-utils__/session.js'
 
 const tempDirs: string[] = []
 
@@ -93,7 +94,7 @@ afterEach(async () => {
 })
 
 const liveSession = (id: string): Session =>
-  (sm as unknown as { sessions: Map<string, Session> }).sessions.get(id)!
+  liveSessionOf(sm, id)
 
 const journalFor = (id: string): ResetJournal =>
   (sm as unknown as { journalFor(id: string): ResetJournal }).journalFor(id)

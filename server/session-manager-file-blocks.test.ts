@@ -26,6 +26,7 @@ import { buildUploadRouter } from './routes/uploads.js'
 import { NativeSessionLog, loadNativeSessionLogSync } from './providers/native/session-log/log.js'
 import { projectNeutralEventToLegacy } from './providers/native/session-log/format.js'
 import type { NativeSessionEvent } from './providers/native/vocabulary/session-event.js'
+import { liveSessionOf } from './__test-utils__/session.js'
 
 // T6 read-side shrink: a v3 log exposes no live legacy read view. Reconstruct
 // the legacy shape from the canonical neutral baseline via the pinned compat
@@ -247,12 +248,7 @@ function fileBlock(entry: UploadEntry): FileBlock {
 }
 
 function liveSession(sm: SessionManager, id: string) {
-  return (sm as unknown as {
-    sessions: Map<string, { runtime: { dispatch: {
-        promptUuids?: Array<{ u: string; v?: string }>
-        pendingSnapshotAnchors?: string[]
-      }; transcript: { history: AnyAgentUserMessage[] } } }>
-  }).sessions.get(id)!
+  return liveSessionOf(sm, id)
 }
 
 function blockNextRead(bytes: Buffer) {
@@ -310,7 +306,7 @@ describe('SessionManager attachment dispatch serialization', () => {
         digest: fx.entry.digest,
         path: fx.entry.path,
       })
-      const publicContent = liveSession(fx.sm, fx.sessionId).runtime.transcript.history[0]!.message.content as FileBlock[]
+      const publicContent = (liveSession(fx.sm, fx.sessionId).runtime.transcript.history as AnyAgentUserMessage[])[0]!.message.content as FileBlock[]
       const publicFile = publicContent.find((block) => block.type === 'file')!
       expect(publicFile.attachment.digest).toBe(fx.entry.digest)
       expect(publicFile.attachment).not.toHaveProperty('path')
@@ -479,9 +475,7 @@ describe('SessionManager attachment dispatch serialization', () => {
         uploadedAt: 2, sessionTitle: '', sessionId: info.id,
       }
       fx.store.record([{ ...fx.entry, sessionId: info.id }, pdfEntry])
-      const nativeSession = coreOf((sm as unknown as {
-        sessions: Map<string, { services: { handle: ProviderSessionHandle } }>
-      }).sessions.get(info.id)!.services.handle) as unknown as {
+      const nativeSession = coreOf(liveSessionOf(sm, info.id).services.handle) as unknown as {
         log: NativeSessionLog
         pumping: boolean
       }
@@ -699,9 +693,7 @@ describe('SessionManager attachment dispatch serialization', () => {
     try {
       const info = await sm.create({ provider: 'native', cwd: fx.stateDir })
       fx.store.record([{ ...fx.entry, sessionId: info.id }])
-      const nativeSession = (sm as unknown as {
-        sessions: Map<string, { services: { handle: ProviderSessionHandle } }>
-      }).sessions.get(info.id)!.services.handle
+      const nativeSession = liveSessionOf(sm, info.id).services.handle
       const internals = coreOf(nativeSession) as unknown as {
         log: NativeSessionLog
         tasks: { destroy(): Promise<void> }
