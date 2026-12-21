@@ -501,11 +501,26 @@ describe('native model-window compaction', () => {
       const usage = (await sm.contextUsage(info.id)) as {
         totalTokens: number
         categories: Array<{ name: string; tokens: number; kind: string }>
+        window?: { measured: number; limit: number }
+        buckets?: Array<{ id: string; tokens: number }>
+        steps?: Array<{ prompt: number; delta: number }>
+        reconcile?: { kind: string }
+        cache?: { last: { input: number }; session: { input: number }; misses: number }
+        unattributedTokens?: number
       }
       expect(usage.totalTokens).toBe(100_000)
       const used = usage.categories.filter((c) => c.kind === 'used')
       expect(used.reduce((s, c) => s + c.tokens, 0)).toBe(100_000)
       expect(used.some((c) => c.name === 'Messages')).toBe(true)
+      // The structured breakdown rides alongside the legacy rows.
+      expect(usage.window?.measured).toBe(100_000)
+      expect(usage.window?.limit).toBe(200_000)
+      expect(usage.steps).toHaveLength(1)
+      expect(usage.steps?.[0]?.prompt).toBe(100_000)
+      expect(usage.buckets?.map((b) => b.id)).toEqual(expect.arrayContaining(['baseline', 'tool_catalog', 'chat']))
+      expect(usage.reconcile?.kind).toBe('under')
+      expect(usage.unattributedTokens).toBe(100_000 - usage.buckets!.reduce((s, b) => s + b.tokens, 0))
+      expect(usage.cache?.last.input).toBe(100_000)
     } finally {
       sub.unsubscribe()
     }

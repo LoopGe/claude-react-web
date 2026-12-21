@@ -208,6 +208,8 @@ export interface NativeSessionCore {
    *  context snapshot from the summarizer input (it is not a human turn). */
   getCompactionBoundary?(): { text: string; context: string } | null
   getContextUsage?(opts?: { detail?: 'summary' | 'full' }): Promise<unknown>
+  getContextUsageRaw?(opts?: { includePrompt?: boolean }): Promise<unknown>
+  getContextUsagePart?(ref: unknown): Promise<unknown>
   /** Synchronous settled-context facts for the host adapter's result-frame
    *  enrichment (turn-tail spec). Null until a window resolution has settled
    *  for the CURRENT model — the adapter reads this in the delivery path and

@@ -8020,6 +8020,28 @@ export class SessionManager {
     return { ...(raw as Record<string, unknown>), autoCompactEnabled: rawEnabled }
   }
 
+  /** Wire-order raw context index for the Context tab's Raw inspector. */
+  async contextUsageRaw(id: string, opts?: { includePrompt?: boolean }) {
+    const s = this.requireLive(id)
+    const fn = this.requireHandleMethod<(opts?: { includePrompt?: boolean }) => Promise<unknown>>(
+      s,
+      'getContextUsageRaw',
+      'raw context index',
+    )
+    return this.timeSdkControl(id, 'getContextUsageRaw', () => fn(opts))
+  }
+
+  /** Resolve one raw context reference to its bounded text/previews. */
+  async contextUsagePart(id: string, ref: unknown) {
+    const s = this.requireLive(id)
+    const fn = this.requireHandleMethod<(ref: unknown) => Promise<unknown>>(
+      s,
+      'getContextUsagePart',
+      'raw context part',
+    )
+    return this.timeSdkControl(id, 'getContextUsagePart', () => fn(ref))
+  }
+
   /** Fire-and-forget getContextUsage() that REPLACES the pump-derived
    *  context snapshot with the CLI's OWN accounting, fired by the pump after
    *  every non-empty result whose derivation failed (see

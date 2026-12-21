@@ -373,6 +373,10 @@ export interface ProviderSessionHandle {
    *  token-count API calls — used by the fire-and-forget auto-compact probe.
    *  The REST breakdown endpoint calls it with no args (`'full'`). */
   getContextUsage?(opts?: { detail?: 'summary' | 'full' }): Promise<unknown>
+  /** Wire-order raw context index for the Context tab's Raw inspector. */
+  getContextUsageRaw?(opts?: { includePrompt?: boolean }): Promise<unknown>
+  /** Resolve one raw context reference to its bounded text/previews. */
+  getContextUsagePart?(ref: unknown): Promise<unknown>
   /** The provider's realpath-validated auto-memory roots (native auto-memory;
    *  null until the spawn/settings seed settles). The permission broker's
    *  memory-root exemption engages ONLY when this is non-null, so a directory

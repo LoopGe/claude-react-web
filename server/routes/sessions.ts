@@ -34,6 +34,7 @@ import { imagePayloadOfMessage } from '../../shared/user-frames.js'
 import { metrics } from '../metrics.js'
 import { TASK_RESULT_PAGE_MAX_CHARS } from '../../shared/tasks.js'
 import { splitMentionContext } from '../../shared/session-mention.js'
+import { isContextRefKind } from '../../shared/context-usage.js'
 import { isImageRefBlock } from '../../shared/image-attachment.js'
 import { AUTO_TITLE_MAX_IMAGES } from '../../shared/auto-title.js'
 import { createOutgoingMentions } from '../outgoing-message.js'
@@ -1454,6 +1455,31 @@ export function buildSessionRouter(
   app.get('/sessions/:id/context-usage', async (c) => {
     const usage = await sm.contextUsage(c.req.param('id'))
     return c.json({ usage })
+  })
+
+  // Wire-order raw context index (Raw inspector). `includePrompt=1|true` adds
+  // the system/tool prompt bodies; message bodies are fetched per part.
+  app.get('/sessions/:id/context-usage/raw', async (c) => {
+    const includePrompt = c.req.query('includePrompt') === '1' || c.req.query('includePrompt') === 'true'
+    const raw = await sm.contextUsageRaw(c.req.param('id'), { includePrompt })
+    return c.json({ raw })
+  })
+
+  // One raw context reference's bounded text / tool sections / media previews.
+  app.get('/sessions/:id/context-usage/raw/part', async (c) => {
+    const encoded = c.req.query('ref')
+    if (!encoded) return c.json({ error: 'ref is required' }, 400)
+    let ref: unknown
+    try {
+      ref = JSON.parse(encoded) as unknown
+    } catch {
+      return c.json({ error: 'ref must be JSON' }, 400)
+    }
+    if (typeof ref !== 'object' || ref === null || !isContextRefKind((ref as { kind?: unknown }).kind)) {
+      return c.json({ error: 'invalid ref' }, 400)
+    }
+    const part = await sm.contextUsagePart(c.req.param('id'), ref)
+    return c.json({ part })
   })
 
   // Set per-session auto-memory options (enable / directory / auto-dream).

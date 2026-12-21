@@ -1078,6 +1078,8 @@ export function wrapNativeCore(
     handle.getCompactionInputRevision = () => core.getHistoryRevision!()
   }
   if (core.getContextUsage) handle.getContextUsage = (opts) => core.getContextUsage!(opts)
+  if (core.getContextUsageRaw) handle.getContextUsageRaw = (opts) => core.getContextUsageRaw!(opts)
+  if (core.getContextUsagePart) handle.getContextUsagePart = (ref) => core.getContextUsagePart!(ref)
   if (core.autoMemoryRoots !== undefined) handle.getAutoMemoryRoots = () => core.autoMemoryRoots ?? null
   if (core.getMemoryStore) handle.getMemoryStore = () => core.getMemoryStore!()
   if (core.readMemoryFileAudit) {

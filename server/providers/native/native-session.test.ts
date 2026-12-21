@@ -1032,6 +1032,124 @@ describe('NativeSession', () => {
     await session.destroy()
   })
 
+  it('getContextUsage exposes the structured breakdown and raw/part endpoints', async () => {
+    const dir = await tempDir('native-context-raw-')
+    const provider = providerWithStreamer([toolTurn('t1'), textTurn('done')], dir)
+    const session = provider.createSession({
+      id: 'ctx-raw',
+      cwd: process.cwd(),
+      canUseTool: async () => ({ behavior: 'allow', updatedInput: { file_path: 'package.json' } }),
+    })
+    const frames: Frame[] = []
+    void (async () => {
+      for await (const f of session.messages) frames.push(f as Frame)
+    })()
+    try {
+      session.enqueueUserMessage(userMsg('read it') as never)
+      await vi.waitFor(() => {
+        expect(frames.some((f) => f.type === 'result')).toBe(true)
+      })
+      const usage = (await session.getContextUsage?.()) as {
+        steps?: Array<{ prompt: number }>
+        window?: { measured: number }
+        buckets?: Array<{ id: string; items: Array<{ label: string; hint?: string; ref?: unknown }> }>
+      }
+      expect(usage.steps).toHaveLength(2)
+      expect(usage.window?.measured).toBeGreaterThan(0)
+      const files = usage.buckets?.find((entry) => entry.id === 'files')
+      expect(files?.items[0]).toMatchObject({ hint: 'Read' })
+      expect(files?.items[0]?.label).toContain('package.json')
+
+      const raw = (await session.getContextUsageRaw?.({ includePrompt: true })) as {
+        measuredPrompt: number
+        source: string
+        parts: Array<{ role: string; category: string; text?: string; ref?: unknown; meta?: string }>
+      }
+      expect(raw.source).toBe('live')
+      expect(raw.measuredPrompt).toBeGreaterThan(0)
+      expect(raw.parts.some((part) => part.role === 'system' && typeof part.text === 'string' && part.text.length > 0)).toBe(true)
+      expect(raw.parts.some((part) => part.role === 'tools' && typeof part.text === 'string')).toBe(true)
+      const userPart = raw.parts.find((part) => part.category === 'chat' && part.role === 'user')
+      expect(userPart?.text).toBeUndefined()
+      const partRes = (await session.getContextUsagePart?.(userPart?.ref)) as { ok: boolean; text?: string }
+      expect(partRes.ok).toBe(true)
+      expect(partRes.text).toContain('read it')
+
+      const rawWithoutPrompt = (await session.getContextUsageRaw?.()) as {
+        parts: Array<{ text?: string }>
+      }
+      expect(rawWithoutPrompt.parts.every((part) => part.text === undefined)).toBe(true)
+
+      const toolRes = (await session.getContextUsagePart?.({
+        kind: 'tool',
+        toolCallId: 't1',
+        toolName: 'Read',
+      })) as { ok: boolean; sections?: Array<{ kind: string; text: string }> }
+      expect(toolRes.ok).toBe(true)
+      expect(toolRes.sections?.map((section) => section.kind)).toEqual(expect.arrayContaining(['input', 'output']))
+      expect(toolRes.sections?.find((section) => section.kind === 'input')?.text).toContain('package.json')
+      expect((toolRes.sections?.find((section) => section.kind === 'output')?.text ?? '').length).toBeGreaterThan(0)
+
+      const invalid = (await session.getContextUsagePart?.({ kind: 'nope' })) as { ok: boolean }
+      expect(invalid.ok).toBe(false)
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('resolves assistant block refs against the retained model-history block list', async () => {
+    const dir = await tempDir('native-context-blockindex-')
+    const timestamp = '2026-11-09T00:00:00.000Z'
+    const seed = NativeSessionLog.open({ stateDir: dir, id: 'ctx-block', cwd: dir, resume: false })
+    seed.append({ type: 'user', uuid: 'u1', session_id: 'ctx-block', parent_tool_use_id: null, timestamp, message: { role: 'user', content: [{ type: 'text', text: 'hi' }] } })
+    seed.append({
+      type: 'assistant',
+      uuid: 'a1',
+      session_id: 'ctx-block',
+      parent_tool_use_id: null,
+      timestamp,
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'redacted_thinking', data: '' },
+          { type: 'text', text: 'VISIBLE ANSWER' },
+        ],
+        usage: { input_tokens: 100, output_tokens: 5 },
+      },
+    })
+    seed.append({ type: 'user', uuid: 'u2', session_id: 'ctx-block', parent_tool_use_id: null, timestamp, message: { role: 'user', content: [{ type: 'text', text: 'again' }] } })
+    seed.append({
+      type: 'assistant',
+      uuid: 'a2',
+      session_id: 'ctx-block',
+      parent_tool_use_id: null,
+      timestamp,
+      message: {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'ok' }],
+        usage: { input_tokens: 200, output_tokens: 5 },
+      },
+    })
+    await seed.flush()
+    await seed.close()
+
+    const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
+    const resumed = provider.createSession({ id: 'ctx-block', cwd: dir, resume: 'ctx-block', model: 'test-model' })
+    try {
+      const usage = (await resumed.getContextUsage?.()) as {
+        buckets?: Array<{ id: string; items: Array<{ label: string; ref?: { kind: string; messageId?: string; blockIndex?: number } }> }>
+      }
+      const chat = usage.buckets?.find((entry) => entry.id === 'chat')
+      const answer = chat?.items.find((item) => item.label.includes('VISIBLE ANSWER'))
+      expect(answer?.ref).toMatchObject({ kind: 'part', blockIndex: 0 })
+      const part = (await resumed.getContextUsagePart?.(answer?.ref)) as { ok: boolean; text?: string }
+      expect(part.ok).toBe(true)
+      expect(part.text).toContain('VISIBLE ANSWER')
+    } finally {
+      await resumed.destroy()
+    }
+  })
+
   it('categories sum to the real totalTokens with a realistic usage sample', async () => {
     const dir = await tempDir('native-composition-')
     const provider = providerWithStreamer([pricedTurn('ok', 100_000)], dir)

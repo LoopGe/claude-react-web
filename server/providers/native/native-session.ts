@@ -39,7 +39,17 @@ import {
 } from '../../../shared/sandbox-escalation.js'
 import type { TaskOutputStore } from '../../task-output-store.js'
 import { isValidEffortId, resolveModelCapabilities, type ModelCapabilities } from '../../../shared/model-capability.js'
-import { isImageRefBlock } from '../../../shared/image-attachment.js'
+import { digestOfImageRef, isImageRefBlock } from '../../../shared/image-attachment.js'
+import {
+  CONTEXT_RAW_MAX_IMAGE_BYTES,
+  CONTEXT_RAW_MAX_TEXT_CHARS,
+  CONTEXT_RAW_TRUNCATED_MARK,
+  type ContextPartImage,
+  type ContextPartSection,
+  type ContextPartText,
+  type ContextRawInfo,
+  type ContextRef,
+} from '../../../shared/context-usage.js'
 import { AUTOCOMPACT_MAX_OUTPUT_FLOOR } from '../../../shared/auto-compact.js'
 import { isContextWindowExceededError } from '../../../shared/context-overflow.js'
 import { DEFAULT_OUTPUT_CAP, resolveOutputCap, type OutputCapResolution } from '../../../shared/model-output.js'
@@ -60,13 +70,23 @@ import { runTurn, updatedInputRefusal, type LoopDeps, type NativeLoopFrame, type
 import { estimateText, estimateMessage, estimateToolSchema, ROLE_OVERHEAD } from './estimate.js'
 import { createUserMessage, freezeMessage, type RequestMessage, type ToolResultMessage } from './vocabulary/message.js'
 import { brandString } from './vocabulary/brand.js'
-import { finishReasonOf, parseToolInput, type ContentBlock, type TokenUsage, type Usage } from './vocabulary/types.js'
+import { finishReasonOf, isRetainedThinkingBlock, parseToolInput, type ContentBlock, type TokenUsage, type Usage } from './vocabulary/types.js'
 import type { AssistantStreamRecord, NativeSessionEvent, SessionEvent } from './vocabulary/session-event.js'
 import type { OperationalFrame, NativeCoreFrame, AssistantFrame } from './vocabulary/live-frame.js'
 import type { RawStreamEvent } from './vocabulary/stream.js'
 import type { MemoryCandidate, NativeHostPorts } from './ports.js'
 import type { SessionContributionSnapshot } from '../../../shared/session-contributions/types.js'
 import { joinPromptParts, renderAutoMemorySection, renderEnvironment } from './prompt/overlay.js'
+import {
+  buildContextUsage,
+  instructionPathOf,
+  mediaMetaOf,
+  promptTokensOf,
+  splitInstructionSections,
+  type ContextFixedPart,
+  type ContextToolDefInput,
+  type ContextUsageBuild,
+} from './context-usage.js'
 import { NativeInstructionController } from './instructions.js'
 import { reconcileSkillCatalog } from './skill-catalog.js'
 import { reconcileConnectorContext } from './connector-context.js'
@@ -285,10 +305,100 @@ function sdkUsageOf(usage: TokenUsage): Usage {
   }
 }
 
-/** Prompt tokens of one API round: input plus both cache buckets (the output
- *  is not part of the next request's window). */
-function promptTokensOfUsage(usage: TokenUsage): number {
-  return usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+/** Cap one raw text payload at the inspector's limit, keeping a marker. */
+function truncateRawText(value: string): { text: string; chars: number; truncated: boolean } {
+  const chars = value.length
+  if (chars <= CONTEXT_RAW_MAX_TEXT_CHARS) return { text: value, chars, truncated: false }
+  return {
+    text: value.slice(0, CONTEXT_RAW_MAX_TEXT_CHARS) + CONTEXT_RAW_TRUNCATED_MARK,
+    chars,
+    truncated: true,
+  }
+}
+
+/** Pretty-print raw tool arguments; invalid JSON is returned verbatim. */
+function prettyToolArguments(raw: string): string {
+  if (raw.trim() === '') return ''
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2)
+  } catch {
+    return raw
+  }
+}
+
+/** Preview metadata for one media block inside a message. */
+function contextPartImageOf(block: ContentBlock): ContextPartImage | null {
+  const meta = mediaMetaOf(block)
+  if (!meta) return null
+  if (block.type === 'image') {
+    if ('attachment' in block) {
+      const digest = digestOfImageRef(block.attachment.id)
+      return {
+        mime: meta.mime,
+        bytes: meta.bytes,
+        width: meta.width,
+        height: meta.height,
+        ...(digest ? { url: `/api/attachments/images/${digest}` } : {}),
+      }
+    }
+    const omitted = meta.bytes > CONTEXT_RAW_MAX_IMAGE_BYTES
+    const data = block.source?.data ?? ''
+    return {
+      mime: meta.mime,
+      bytes: meta.bytes,
+      ...(omitted ? { omitted: true } : { dataUrl: `data:${meta.mime};base64,${data}` }),
+    }
+  }
+  if (block.type !== 'file') return null
+  return {
+    name: block.attachment.name,
+    mime: meta.mime,
+    bytes: meta.bytes,
+    nonImage: true,
+  }
+}
+
+/** Input/Output/Error sections for one tool call paired with its result. */
+function toolPartSections(
+  call: Extract<ContentBlock, { type: 'tool-call' }> | undefined,
+  result: ToolResultMessage | undefined,
+  resultError: { name: string; code: string; reason?: string } | undefined,
+): { sections: ContextPartSection[]; images: ContextPartImage[]; truncated: boolean; chars: number; text: string } {
+  const images: ContextPartImage[] = []
+  let output = ''
+  let error = ''
+  if (result) {
+    const texts: string[] = []
+    for (const block of result.content) {
+      if (block.type === 'text') texts.push(block.text)
+      else {
+        const preview = contextPartImageOf(block)
+        if (preview) images.push(preview)
+      }
+    }
+    if (result.isError) error = texts.join('\n')
+    else output = texts.join('\n')
+    if (resultError && error === '') error = JSON.stringify(resultError, null, 2)
+  }
+  const input = call ? prettyToolArguments(call.arguments) : ''
+  const raw: Array<{ kind: ContextPartSection['kind']; label: string; value: string }> = [
+    { kind: 'input', label: 'Input', value: input },
+    { kind: 'output', label: 'Output', value: output },
+    ...(error !== '' ? [{ kind: 'error' as const, label: 'Error', value: error }] : []),
+  ]
+  let truncated = false
+  const sections: ContextPartSection[] = raw.map((section) => {
+    const capped = truncateRawText(section.value)
+    truncated = truncated || capped.truncated
+    return {
+      kind: section.kind,
+      label: section.label,
+      text: capped.text,
+      tokens: estimateText(section.value),
+    }
+  })
+  const text = sections.map((section) => `── ${section.label.toUpperCase()} ──\n${section.text}`).join('\n\n')
+  return { sections, images, truncated, chars: input.length + output.length + error.length, text }
 }
 
 /** Shared auxiliary reading → the neutral TokenUsage the host tracker takes. */
@@ -2842,7 +2952,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       // Captured BEFORE the loop appends this assistant message to history, so
       // `history.length` is exactly the prompt length the usage describes.
       this.lastPromptSample = {
-        tokens: promptTokensOfUsage(frame.usage),
+        tokens: promptTokensOf(frame.usage),
         historyLength: this.history.length,
       }
     }
@@ -3773,18 +3883,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
           // prepare refreshes the instruction chain so edits land on the next
           // turn and populates the repository fact for `# Environment`.
           await this.instructions.prepare(this.history)
-          const turnSystem = joinPromptParts(
-            joinPromptParts(
-              turnProfile?.instruction
-                ? `${this.baseSystem}\n\n${turnProfile.instruction}`
-                : this.baseSystem,
-              this.teamPolicySection(),
-              this.autoMemorySection(),
-              this.environmentSection(),
-              this.sandboxSection(),
-            ),
-            this.mcpInstructionsSection(),
-          )
+          const turnSystem = this.turnSystemParts(turnProfile).text
           const res = await runTurn(
             {
               stream: (req) => {
@@ -4934,6 +5033,105 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
         : { type: 'enabled', budgetTokens: tokens }
   }
 
+  /** Structured per-turn system prompt: the exact request text plus the
+   *  labelled parts that produced it. The request builder, fixed-section
+   *  pricing and the context-usage breakdown all read this one projection so
+   *  what is sent, what is charged and what is displayed cannot drift. */
+  private turnSystemParts(profile: NativeAgentProfile | null = this.currentProfile): {
+    text: string
+    parts: ContextFixedPart[]
+  } {
+    const persona = profile?.instruction ?? ''
+    const baseText = persona ? `${this.baseSystem}\n\n${persona}` : this.baseSystem
+    const teamPolicy = this.teamPolicySection()
+    const autoMemory = this.autoMemorySection()
+    const environment = this.environmentSection()
+    const sandbox = this.sandboxSection()
+    const mcpInstructions = this.mcpInstructionsSection()
+    const text = joinPromptParts(
+      joinPromptParts(baseText, teamPolicy, autoMemory, environment, sandbox),
+      mcpInstructions,
+    )
+    const all: ContextFixedPart[] = [
+      {
+        id: 'base',
+        label: 'Base harness prompt',
+        labelKey: 'contextItem.basePrompt',
+        source: 'core/system',
+        bucket: 'baseline',
+        text: this.baseSystem,
+      },
+      ...(persona !== ''
+        ? [{
+            id: 'agent',
+            label: 'Agent prompt',
+            labelKey: 'contextItem.agentPrompt',
+            source: 'agent/profile',
+            bucket: 'baseline' as const,
+            text: persona,
+          }]
+        : []),
+      { id: 'team', label: 'Team policy', labelKey: 'contextItem.teamPolicy', source: 'core/team', bucket: 'baseline', text: teamPolicy },
+      { id: 'memory', label: 'Auto memory', labelKey: 'contextItem.autoMemory', source: 'core/memory', bucket: 'memory', text: autoMemory },
+      { id: 'environment', label: 'Environment', labelKey: 'contextItem.environment', source: 'core/environment', bucket: 'baseline', text: environment },
+      { id: 'sandbox', label: 'Sandbox', labelKey: 'contextItem.sandbox', source: 'core/sandbox', bucket: 'baseline', text: sandbox },
+      { id: 'mcp', label: 'MCP server instructions', labelKey: 'contextItem.mcpInstructions', source: 'core/mcp-guidance', bucket: 'mcp_instructions', text: mcpInstructions },
+    ]
+    return { text, parts: all.filter((part) => part.text !== '') }
+  }
+
+  /** Build the structured breakdown + wire-order raw index for the current
+   *  active epoch. Memoized on the observable inputs that can change it. */
+  private contextUsageBuild(
+    contextWindow: number,
+    compactionTrigger: number,
+    model: string,
+  ): ContextUsageBuild {
+    const events = neutralEventsOf(this.log)
+    const lastSeq = events.length > 0 ? events[events.length - 1]!.seq : -1
+    const profileKey = this.currentProfile?.name ?? ''
+    const mcpCount = this.mcpToolServers.size
+    const system = this.turnSystemParts(this.currentProfile)
+    const toolSig = this.tools
+      .map((tool) => {
+        const mcp = this.mcpToolServers.get(tool.name)
+        return `${tool.name}:${tool.description.length}:${JSON.stringify(tool.schema).length}:${mcp?.name ?? ''}`
+      })
+      .join(',')
+    const key = `${lastSeq}:${events.length}:${this.history.length}:${this.historyRevision}:${model}:${contextWindow}:${compactionTrigger}:${profileKey}:${mcpCount}:${toolSig}:${system.text}`
+    if (this.contextUsageCache?.key === key) return this.contextUsageCache.value
+    const tools: ContextToolDefInput[] = this.tools.map((tool) => {
+      const mcp = this.mcpToolServers.get(tool.name)
+      return {
+        name: tool.name,
+        description: tool.description,
+        schema: tool.schema,
+        mcp: mcp !== undefined,
+        ...(mcp ? { server: mcp.name } : {}),
+      }
+    })
+    const value = buildContextUsage({
+      events,
+      systemParts: system.parts,
+      tools,
+      mcpToolNames: new Set(this.mcpToolServers.keys()),
+      window: {
+        limit: contextWindow,
+        ...(compactionTrigger > 0
+          ? {
+              compactionTrigger,
+              reserve: Math.max(0, contextWindow - compactionTrigger),
+            }
+          : {}),
+        model,
+      },
+    })
+    this.contextUsageCache = { key, value }
+    return value
+  }
+
+  private contextUsageCache: { key: string; value: ContextUsageBuild } | null = null
+
   /** Price the next request's fixed sections, plus its raw history. ONE
    *  pricing routine behind both the lite `totalTokens` and the breakdown
    *  rows, so the bar and the table can never disagree by construction. The
@@ -4955,7 +5153,6 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     autoMemoryTokens: number
     mcpPrices: Map<string, number>
   } {
-    const persona = this.currentProfile?.instruction
     // Instruction files, the skill catalog and the compaction checkpoint floor
     // ride history as sourced user messages, so their tokens are part of
     // historyTokens; each keeps its own breakdown row carved out of the
@@ -4963,18 +5160,20 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     const memoryTokens = this.instructionHistoryTokens()
     const skillTokens = this.skillCatalogHistoryTokens()
     const checkpointTokens = this.compactionCheckpointTokens()
-    // The auto-memory section prices the same session-level snapshot the
-    // per-turn overlay renders (its own category, distinct from the
-    // instruction chain).
-    const autoMemorySection = this.autoMemorySection()
-    const envSection = this.environmentSection()
-    const system = joinPromptParts(persona ? `${this.baseSystem}\n\n${persona}` : this.baseSystem, envSection)
-    const systemTokens = estimateText(system) + ROLE_OVERHEAD
+    // The system prompt sections come from the shared turnSystemParts
+    // projection so the request, this price and the breakdown can never drift.
+    const systemParts = this.turnSystemParts(this.currentProfile).parts
+    const partText = (id: string) => systemParts.find((part) => part.id === id)?.text ?? ''
+    const baselineText = joinPromptParts(
+      ...systemParts.filter((part) => part.bucket === 'baseline').map((part) => part.text),
+    )
+    const systemTokens = baselineText ? estimateText(baselineText) + ROLE_OVERHEAD : 0
     // The per-turn MCP instructions section is part of the request prompt but
     // not of the spawn-time base, so it needs its own row (the CLI prices the
     // same section as `MCP server instructions`).
-    const mcpInstructions = this.mcpInstructionsSection()
+    const mcpInstructions = partText('mcp')
     const mcpInstructionsTokens = mcpInstructions ? estimateText(mcpInstructions) + ROLE_OVERHEAD : 0
+    const autoMemorySection = partText('memory')
     const autoMemoryTokens = autoMemorySection ? estimateText(autoMemorySection) + ROLE_OVERHEAD : 0
     const builtinTools = this.tools.filter((t) => !this.mcpToolServers.has(t.name))
     const mcpTools = this.tools.filter((t) => this.mcpToolServers.has(t.name))
@@ -5179,6 +5378,10 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       // priced, and a price must never buy a summary round-trip.
       const measuredTotalTokens = measured
       const autoCompactThreshold = this.autoCompactThresholdFor(effectiveWindow, outputCap.cap)
+      const includeBreakdown = opts?.detail !== 'summary' && priced !== null
+      const structured = includeBreakdown
+        ? this.contextUsageBuild(contextWindow, autoCompactThreshold, model).detail
+        : null
       return {
         totalTokens,
         measuredTotalTokens,
@@ -5190,10 +5393,303 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
         // The manager's reconcile/seed probes pass { detail: 'summary' } and
         // read only the lite fields + auto-compact facts; skip the breakdown
         // so a probe never pays for a composition nobody reads.
-        ...(opts?.detail === 'summary' || priced === null
-          ? {}
-          : this.contextComposition(totalTokens, contextWindow, autoCompactThreshold, priced)),
+        ...(includeBreakdown ? this.contextComposition(totalTokens, contextWindow, autoCompactThreshold, priced!) : {}),
+        ...(structured ?? {}),
       }
+    }
+  }
+
+  /** Wire-order raw context index for the current active epoch. Message parts
+   *  carry metadata only; `includePrompt` adds the system/tool texts (prompt
+   *  bodies are otherwise fetched per item through getContextUsagePart). */
+  async getContextUsageRaw(opts?: { includePrompt?: boolean }): Promise<unknown> {
+    for (;;) {
+      const generation = this.modelGeneration
+      const model = this.model
+      const contextWindow = this.opts.modelContext
+        ? (await this.opts.modelContext.resolve(this.routeForModel(model))).contextWindow
+        : this.opts.ports.config.nativeDefaultContextWindow
+      if (generation !== this.modelGeneration) continue
+      this.settledWindow = { model, contextWindow }
+      const effectiveWindow = this.effectiveAutoCompactWindow(contextWindow)
+      const outputCap = this.currentOutputCap()
+      const threshold = this.autoCompactThresholdFor(effectiveWindow, outputCap.cap)
+      const build = this.contextUsageBuild(contextWindow, threshold, model)
+      const events = neutralEventsOf(this.log)
+      const throughSeq = events.length > 0 ? events[events.length - 1]!.seq : 0
+      const includePrompt = opts?.includePrompt === true
+      const parts = includePrompt
+        ? build.rawParts.map((part) => (part.text !== undefined
+            ? { ...part, text: truncateRawText(part.text).text }
+            : part))
+        : build.rawParts.map(({ text: _text, ...rest }) => rest)
+      const info: ContextRawInfo = {
+        sessionId: this.opts.id,
+        throughSeq,
+        source: build.detail.steps.length > 0 ? 'live' : 'estimated',
+        ...(build.detail.window.model ? { model: build.detail.window.model } : {}),
+        measuredPrompt: build.detail.window.measured,
+        parts,
+      }
+      return info
+    }
+  }
+
+  /** Resolve one ContextRef to its raw text: a prompt section, a tool schema,
+   *  a message block, a paired tool Input/Output/Error view, a compaction
+   *  checkpoint or one of the epoch's synthetic entries. Live-only, read-only,
+   *  bounded (120k chars / 4MB inline images). */
+  async getContextUsagePart(rawRef: unknown): Promise<unknown> {
+    const ref = rawRef as ContextRef | null
+    const notFound = (error = 'Preview unavailable for this item.'): ContextPartText => ({ ok: false, error })
+    if (!ref || typeof ref !== 'object' || typeof ref.kind !== 'string') return notFound('Invalid context reference.')
+    const events = neutralEventsOf(this.log)
+    const textResult = (value: string, meta?: string, extra: Partial<ContextPartText> = {}): ContextPartText => {
+      const capped = truncateRawText(value)
+      return {
+        ok: true,
+        ...(meta ? { meta } : {}),
+        text: capped.text,
+        chars: capped.chars,
+        truncated: capped.truncated,
+        ...extra,
+      }
+    }
+    const findMessageEvent = (messageId: string): NativeSessionEvent | undefined =>
+      events.find((event) => {
+        if (event.type === 'assistant/message') return event.data.message.id === messageId
+        if (event.type === 'user/message') return event.data.id === messageId
+        if (event.type === 'tool/result') return event.data.message.id === messageId
+        return false
+      })
+    const findToolCall = (toolCallId: string): {
+      block: Extract<ContentBlock, { type: 'tool-call' }>
+      messageId: string
+    } | null => {
+      for (const event of events) {
+        if (event.type !== 'assistant/message') continue
+        for (const block of event.data.message.content) {
+          if (block.type === 'tool-call' && block.id === toolCallId) {
+            return { block, messageId: event.data.message.id }
+          }
+        }
+      }
+      return null
+    }
+    const findToolResult = (toolCallId: string) =>
+      events.find(
+        (event): event is Extract<NativeSessionEvent, { type: 'tool/result' }> =>
+          event.type === 'tool/result' && event.data.message.toolCallId === toolCallId,
+      )
+    const renderBlock = (block: ContentBlock | undefined): ContextPartText => {
+      if (!block) return notFound()
+      if (block.type === 'text') return textResult(block.text, 'text')
+      if (block.type === 'reasoning') {
+        const encrypted = block.redacted === true || block.text === ''
+        return {
+          ok: true,
+          meta: encrypted ? 'encrypted-thinking' : 'thinking',
+          text: encrypted ? '' : block.text,
+          chars: block.text.length,
+        }
+      }
+      if (block.type === 'tool-call') {
+        const result = findToolResult(block.id)
+        const built = toolPartSections(block, result?.data.message, result?.data.error)
+        return {
+          ok: true,
+          meta: block.name,
+          sections: built.sections,
+          images: built.images,
+          text: built.text,
+          chars: built.chars,
+          truncated: built.truncated,
+        }
+      }
+      if (block.type === 'image' || block.type === 'file') {
+        const preview = contextPartImageOf(block)
+        return preview ? { ok: true, meta: preview.mime, text: '', chars: 0, images: [preview] } : notFound()
+      }
+      return textResult(JSON.stringify(block, null, 2), block.type)
+    }
+
+    switch (ref.kind) {
+      case 'system': {
+        const parts = this.turnSystemParts(this.currentProfile).parts
+        const part = (ref.source ? parts.find((entry) => entry.source === ref.source) : undefined)
+          ?? (typeof ref.index === 'number' ? parts[ref.index] : undefined)
+        return part ? textResult(part.text, part.source) : notFound()
+      }
+      case 'tools': {
+        const defs = ref.name ? this.tools.filter((tool) => tool.name === ref.name) : this.tools
+        if (defs.length === 0) return notFound('Tool definitions are only available while the session is live.')
+        const text = defs
+          .map((tool) => JSON.stringify({ name: tool.name, description: tool.description, input_schema: tool.schema }, null, 2))
+          .join('\n\n')
+        return textResult(text, ref.name ?? 'tools')
+      }
+      case 'compaction': {
+        if (ref.messageId) {
+          const event = findMessageEvent(ref.messageId)
+          if (event && event.type === 'user/message') {
+            const text = event.data.content
+              .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
+              .map((block) => block.text)
+              .join('\n')
+            return textResult(text, ref.part === 'context' ? 'compaction-context' : 'compaction-summary')
+          }
+        }
+        if (typeof ref.seq === 'number') {
+          const event = events.find(
+            (entry): entry is Extract<NativeSessionEvent, { type: 'session/compact' }> =>
+              entry.seq === ref.seq && entry.type === 'session/compact',
+          )
+          if (event) {
+            return textResult(
+              ref.part === 'context' ? event.data.context : event.data.text,
+              ref.part === 'context' ? 'compaction-context' : 'compaction-summary',
+            )
+          }
+        }
+        return notFound()
+      }
+      case 'context': {
+        const event = events.find(
+          (entry): entry is Extract<NativeSessionEvent, { type: 'session/context' }> =>
+            entry.seq === ref.seq && entry.type === 'session/context',
+        )
+        return event ? textResult(event.data.text, 'session-context') : notFound()
+      }
+      case 'skill': {
+        const event = events.find(
+          (entry): entry is Extract<NativeSessionEvent, { type: 'session/skill' }> =>
+            entry.seq === ref.seq && entry.type === 'session/skill',
+        )
+        return event ? textResult(event.data.body, 'skill-invocation') : notFound()
+      }
+      case 'supplement': {
+        const event = events.find(
+          (entry): entry is Extract<NativeSessionEvent, { type: 'session/supplement' }> =>
+            entry.seq === ref.seq && entry.type === 'session/supplement',
+        )
+        return event ? textResult(event.data.text, 'supplement') : notFound()
+      }
+      case 'instruction': {
+        if (!ref.messageId) return notFound()
+        const event = findMessageEvent(ref.messageId)
+        if (!event || event.type !== 'user/message') return notFound()
+        const text = event.data.content
+          .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
+          .map((block) => block.text)
+          .join('\n\n')
+        if (!ref.name) return textResult(text, 'agent-instructions')
+        const sections = splitInstructionSections(text)
+        if (ref.name === 'Workspace instructions') {
+          const intro = sections.find((section) => instructionPathOf(section) === '')
+          return textResult(intro ?? text, 'agent-instructions')
+        }
+        const exact = sections.find((section) => instructionPathOf(section) === ref.name)
+        if (exact) return textResult(exact, 'agent-instructions')
+        const fuzzy = sections.filter((section) => {
+          const path = instructionPathOf(section)
+          return path !== '' && path.includes(ref.name!)
+        })
+        return textResult(fuzzy.length === 1 ? fuzzy[0]! : text, 'agent-instructions')
+      }
+      case 'message': {
+        if (!ref.messageId) return notFound()
+        const event = findMessageEvent(ref.messageId)
+        if (!event) return notFound()
+        if (event.type === 'user/message') {
+          const text = event.data.content
+            .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
+            .map((block) => block.text)
+            .join('\n\n')
+          return textResult(text, event.data.source.kind)
+        }
+        if (event.type === 'assistant/message') {
+          const text = event.data.message.content
+            .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
+            .map((block) => block.text)
+            .join('\n\n')
+          return textResult(text, 'assistant-message')
+        }
+        if (event.type !== 'tool/result') return notFound()
+        const text = event.data.message.content
+          .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
+          .map((block) => block.text)
+          .join('\n\n')
+        return textResult(text, 'tool-result')
+      }
+      case 'tool': {
+        const callInfo = ref.toolCallId
+          ? findToolCall(ref.toolCallId)
+          : ref.messageId && typeof ref.blockIndex === 'number'
+            ? (() => {
+                const event = findMessageEvent(ref.messageId!)
+                if (!event || event.type !== 'assistant/message') return null
+                const block = event.data.message.content.filter(isRetainedThinkingBlock)[ref.blockIndex!]
+                return block && block.type === 'tool-call' ? { block, messageId: event.data.message.id } : null
+              })()
+            : null
+        const toolCallId = ref.toolCallId ?? callInfo?.block.id
+        if (!toolCallId) return notFound()
+        const result = findToolResult(toolCallId)
+        if (!callInfo && !result) return notFound()
+        const built = toolPartSections(callInfo?.block, result?.data.message, result?.data.error)
+        return {
+          ok: true,
+          meta: ref.toolName ?? callInfo?.block.name ?? 'Tool',
+          sections: built.sections,
+          images: built.images,
+          text: built.text,
+          chars: built.chars,
+          truncated: built.truncated,
+        }
+      }
+      case 'part': {
+        if (!ref.messageId) return notFound()
+        const event = findMessageEvent(ref.messageId)
+        if (!event) return notFound()
+        if (event.type === 'user/message') {
+          const source = event.data.source
+          if (isSkillCatalogSource(source) && ref.name) {
+            const block = event.data.content[0]
+            if (block && block.type === 'text') {
+              const line = block.text.split('\n').find((candidate) => candidate.includes(ref.name!))
+              if (line) return textResult(line, 'skill-catalog')
+            }
+          }
+          if (isConnectorContextSource(source) && ref.name) {
+            const section = source.sections.find((entry) => entry.name === ref.name)
+            if (section) return textResult(section.text, 'connector-context')
+          }
+          const block = typeof ref.blockIndex === 'number'
+            ? event.data.content[ref.blockIndex]
+            : event.data.content.find((entry) => entry.type === 'text') ?? event.data.content[0]
+          return renderBlock(block)
+        }
+        if (event.type === 'assistant/message') {
+          // ContextRef.blockIndex indexes the retained model-history view (the
+          // same filter the breakdown and replay use), not raw event content.
+          const blocks = event.data.message.content.filter(isRetainedThinkingBlock)
+          if (ref.toolCallId && (typeof ref.blockIndex !== 'number' || blocks[ref.blockIndex]?.type !== 'tool-call')) {
+            const callInfo = findToolCall(ref.toolCallId)
+            if (callInfo) return renderBlock(callInfo.block)
+          }
+          const block = typeof ref.blockIndex === 'number'
+            ? blocks[ref.blockIndex]
+            : blocks[0]
+          return renderBlock(block)
+        }
+        if (event.type !== 'tool/result') return notFound()
+        const block = typeof ref.blockIndex === 'number'
+          ? event.data.message.content[ref.blockIndex]
+          : event.data.message.content[0]
+        return renderBlock(block)
+      }
+      default:
+        return notFound()
     }
   }
 
