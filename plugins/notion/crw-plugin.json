@@ -7,6 +7,7 @@
     "en": "Connect Notion's hosted MCP server through the host OAuth flow so the assistant can search, read, and edit the pages and databases you authorize.",
     "zh": "通过宿主 OAuth 流程连接 Notion 托管的 MCP 服务器，让助手搜索、读取和编辑你授权的页面与数据库。"
   },
+  "icon": "icon.svg",
   "version": "0.1.0",
   "publisher": "claude-react-web",
   "license": "MIT",

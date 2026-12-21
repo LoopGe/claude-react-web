@@ -4,6 +4,7 @@
   "id": "git-tools.claude-react-web",
   "name": "Git Tools",
   "description": "Git operations bound to the session working directory, exposed to the agent as mcp__git-tools__* tools.",
+  "icon": "icon.svg",
   "version": "1.0.0",
   "publisher": "claude-react-web",
   "license": "MIT",

@@ -3,7 +3,11 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { PluginCenterPage } from './PluginCenterPage'
 import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 
-const mockRegistry = vi.hoisted(() => ({ plugins: [] as AppPluginClientInfo[], refresh: vi.fn() }))
+const mockRegistry = vi.hoisted(() => ({
+  plugins: [] as AppPluginClientInfo[],
+  refresh: vi.fn(),
+  get: (id: string) => mockRegistry.plugins.find((p) => p.id === id),
+}))
 
 vi.mock('../../app-plugins/usePluginRegistry', () => ({ usePluginRegistry: () => mockRegistry }))
 vi.mock('../AppPluginMarketplaceSection', () => ({ AppPluginMarketplaceSection: () => null }))

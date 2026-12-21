@@ -662,6 +662,31 @@ describe('AppPluginMarketplaceSection Discover cards', () => {
     expect(card?.querySelectorAll('.status-badge').length).toBeGreaterThan(0)
   })
 
+  it('renders a catalog plugin icon from the marketplace assets route', async () => {
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+      if (url === '/app-plugins/marketplaces') {
+        return Promise.resolve({ marketplaces: [mkMp('mp1', 'https')] })
+      }
+      if (url === '/app-plugins/marketplaces/mp1/plugins') {
+        return Promise.resolve({
+          plugins: [{ name: 'plugA', dir: 'plugA', version: '2.0', icon: 'icon.svg', installed: false }],
+        })
+      }
+      return Promise.resolve({ plugins: [] })
+    })
+    const { container } = render(<AppPluginMarketplaceSection />)
+    await waitFor(() => expect(rowOf(container, 'MP mp1')).toBeDefined())
+    fireEvent.click(rowOf(container, 'MP mp1')!.querySelector('.app-plugins-row-toggle')!)
+    await waitFor(() => {
+      const img = container.querySelector<HTMLImageElement>(
+        '.app-plugins-mp-plugins img.app-plugins-card-icon-img',
+      )
+      expect(img?.getAttribute('src')).toBe(
+        '/api/app-plugins/marketplaces/mp1/plugins/plugA/assets/icon.svg',
+      )
+    })
+  })
+
   it('renders the localized display name and description from the catalog response', async () => {
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
       if (url === '/app-plugins/marketplaces') {

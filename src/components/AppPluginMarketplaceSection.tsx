@@ -35,6 +35,8 @@ import { MarketplaceUpdateButton } from './MarketplaceUpdateButton'
 import { ConfirmDialog } from './ConfirmDialog'
 import { CHECK_UPDATES_TIMEOUT_MS, MARKETPLACE_PULL_TIMEOUT_MS } from '../marketplace-update'
 import { subscribeSettingsChanged } from '../utils/settings-sync'
+import { PluginAssetIcon } from './PluginCenter/PluginIcon'
+import { marketplacePluginIconSrc } from './PluginCenter/plugin-icon-url'
 
 export function AppPluginMarketplaceSection() {
   const t = useT('pluginCenter')
@@ -707,7 +709,12 @@ function MarketplaceRow(props: {
               return (
                 <li key={p.name} className="app-plugins-row">
                   <div className="app-plugins-card">
-                    <span className="app-plugins-card-icon" aria-hidden="true"><IconLayers size={20} /></span>
+                    <span className="app-plugins-card-icon" aria-hidden="true">
+                      <PluginAssetIcon
+                        src={marketplacePluginIconSrc(mp.id, p.name, p.icon)}
+                        fallback={<IconLayers size={20} />}
+                      />
+                    </span>
                     <div className="app-plugins-card-main">
                       <div className="app-plugins-row-head">
                         <div className="app-plugins-row-toggle">

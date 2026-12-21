@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="quota-monitor-icon-bg" x1="4" y1="2" x2="32" y2="34" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F08A24"/>
+      <stop offset="1" stop-color="#CF6508"/>
+    </linearGradient>
+  </defs>
+  <rect width="36" height="36" rx="8" fill="url(#quota-monitor-icon-bg)"/>
+  <path d="M8.5 24.5a9.5 9.5 0 1 1 19 0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M18 24.5l4.4-6.8" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+  <circle cx="18" cy="24.5" r="2.2" fill="#fff"/>
+  <path d="M11.3 20.3l1.4.8M18 15.2v1.6M24.7 20.3l-1.4.8" stroke="#fff" stroke-width="1.8" stroke-linecap="round" opacity=".8"/>
+</svg>

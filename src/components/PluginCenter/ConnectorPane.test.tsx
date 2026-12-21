@@ -173,6 +173,12 @@ describe('ConnectorPane', () => {
     expect(img?.getAttribute('src')).toBe('/api/app-plugins/com.acme.linear/assets/icon.svg')
   })
 
+  it('falls back to the manifest icon when the connector declares none', () => {
+    renderPane({ plugins: [connectorPlugin({ icon: 'icon.svg' })] })
+    const img = document.querySelector<HTMLImageElement>('img.app-plugins-card-icon-img')
+    expect(img?.getAttribute('src')).toBe('/api/app-plugins/com.acme.linear/assets/icon.svg')
+  })
+
   it('shows an uninstalled catalog connector icon from its marketplace assets route', async () => {
     renderPane()
     await waitFor(() => expect(screen.getByText('Catalog Notion')).toBeTruthy())

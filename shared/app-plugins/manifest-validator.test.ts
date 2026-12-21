@@ -154,6 +154,15 @@ describe('validateManifest — structural errors', () => {
     expect(r.errors.join()).toMatch(/at least one of service \/ client/)
   })
 
+  it('accepts a top-level plugin icon path and rejects an escaping one', () => {
+    expect(validateManifest({ ...base, icon: 'icon.svg' }, opts).errors).toEqual([])
+    expect(validateManifest({ ...base, icon: 'assets/icon.png' }, opts).errors).toEqual([])
+    const bad = validateManifest({ ...base, icon: '../escape.svg' }, opts)
+    expect(bad.ok).toBe(false)
+    expect(bad.errors.join(' ')).toContain('icon:')
+    expect(validateManifest({ ...base, icon: 42 as unknown as string }, opts).errors.join(' ')).toContain('icon:')
+  })
+
   it('rejects bad id', () => {
     const r = validateManifest({ ...base, id: 'Bad Id' }, opts)
     expect(r.ok).toBe(false)

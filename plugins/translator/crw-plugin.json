@@ -7,6 +7,7 @@
     "en": "Select text in a message, right-click → Translate. Uses the host's LLM (ai.request) to translate into a configurable target language and shows the result in a popover. Caches translations per target language.",
     "zh": "在消息中选中文本，右键选择“翻译”。通过宿主的 LLM（ai.request）翻译成设定的目标语言，并在浮层里显示结果。按目标语言缓存译文。"
   },
+  "icon": "icon.svg",
   "version": "2.0.0",
   "publisher": "claude-react-web",
   "license": "MIT",

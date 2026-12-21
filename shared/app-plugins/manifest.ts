@@ -55,6 +55,9 @@ export interface PluginManifest {
   id: string
   name: LocalizedText
   description?: LocalizedText
+  /** Optional relative asset path for the plugin's own icon (cards, detail,
+   *  catalog), served through the plugin asset route. */
+  icon?: string
   version: string
   publisher?: string
   license?: string

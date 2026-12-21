@@ -7,6 +7,7 @@
     "en": "Connect the official Tencent Meeting CLI (tmeet) with its pinned guide and account flow so the assistant can work with meetings, recordings, minutes, and reports.",
     "zh": "接入官方腾讯会议 CLI（tmeet）及其固定版本指南，在对话中使用会议、录制、纪要与会议报告等功能。"
   },
+  "icon": "icon.svg",
   "version": "0.1.0",
   "publisher": "claude-react-web",
   "license": "MIT",

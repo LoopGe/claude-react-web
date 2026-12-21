@@ -17,6 +17,8 @@ import { usePluginPanelMount, settingsPagePanelKey } from '../../app-plugins/pan
 import { ConnectorAccountSection } from './ConnectorAccountSection'
 import { usePluginTranslateServices } from '../../app-plugins/usePluginPanelServices'
 import { Checkbox } from '../ui/FormControls'
+import { PluginAssetIcon } from './PluginIcon'
+import { installedPluginIconSrc } from './plugin-icon-url'
 
 export function PluginDetail({
   plugin,
@@ -71,7 +73,9 @@ export function PluginDetail({
       </nav>
 
       <header className={`plugin-detail-head${!plugin.compatible ? ' app-plugins-row-error' : ''}`}>
-        <span className="app-plugins-card-icon" aria-hidden="true"><IconLayers size={20} /></span>
+        <span className="app-plugins-card-icon" aria-hidden="true">
+          <PluginAssetIcon src={installedPluginIconSrc(plugin)} fallback={<IconLayers size={20} />} />
+        </span>
         <div className="plugin-detail-head-main">
           <div className="plugin-detail-title-row">
             <h3>{name}</h3>

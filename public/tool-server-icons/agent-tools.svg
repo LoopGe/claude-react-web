@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="ts-agent-bg" x1="4" y1="2" x2="32" y2="34" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6366F1"/>
+      <stop offset="1" stop-color="#4338CA"/>
+    </linearGradient>
+  </defs>
+  <rect width="36" height="36" rx="8" fill="url(#ts-agent-bg)"/>
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M18 9.5V6.8" stroke-width="2.2"/>
+    <circle cx="18" cy="6.2" r="1.5" fill="#fff" stroke="none"/>
+    <rect x="8" y="10" width="20" height="16" rx="4" stroke-width="2.2"/>
+    <circle cx="13.8" cy="17" r="1.5" fill="#fff" stroke="none"/>
+    <circle cx="22.2" cy="17" r="1.5" fill="#fff" stroke="none"/>
+    <path d="M14.2 21.6h7.6" stroke-width="2.2"/>
+  </g>
+</svg>

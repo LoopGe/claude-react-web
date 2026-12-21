@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="git-tools-icon-bg" x1="4" y1="2" x2="32" y2="34" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F0643A"/>
+      <stop offset="1" stop-color="#D43E16"/>
+    </linearGradient>
+  </defs>
+  <rect width="36" height="36" rx="8" fill="url(#git-tools-icon-bg)"/>
+  <g fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="10" r="2.6"/>
+    <circle cx="12" cy="26" r="2.6"/>
+    <circle cx="24" cy="14" r="2.6"/>
+    <path d="M12 12.6v10.8"/>
+    <path d="M12 18.6c0-2.7 2.4-4.6 5.4-4.6h4"/>
+  </g>
+</svg>

@@ -5,6 +5,7 @@ import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-st
 const mockRegistry = vi.hoisted(() => ({
   plugins: [] as AppPluginClientInfo[],
   refresh: vi.fn(),
+  get: (id: string) => mockRegistry.plugins.find((p) => p.id === id),
 }))
 vi.mock('../../app-plugins/usePluginRegistry', () => ({
   usePluginRegistry: () => mockRegistry,

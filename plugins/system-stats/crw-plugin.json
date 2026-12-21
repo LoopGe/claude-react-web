@@ -3,6 +3,7 @@
   "id": "system-stats.claude-react-web",
   "name": "System Stats",
   "description": "Live CPU/GPU/memory/disk usage in the bottom-left corner",
+  "icon": "icon.svg",
   "version": "0.2.0",
   "publisher": "claude-react-web",
   "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.0.0", "node": ">=20" },

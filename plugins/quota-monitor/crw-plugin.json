@@ -3,6 +3,7 @@
   "id": "quota-monitor.claude-react-web",
   "name": "Quota Monitor",
   "description": "Queries API subscription quota / balance for Volcengine Ark, Zhipu, Kimi, MiniMax, ZenMux, OpenCode Go and generic relays, shown in the bottom-left widget.",
+  "icon": "icon.svg",
   "version": "0.2.0",
   "publisher": "claude-react-web",
   "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.0.0", "node": ">=20" },

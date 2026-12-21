@@ -1570,6 +1570,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
       id: record.id,
       name: m?.name ?? record.id,
       description: m?.description,
+      ...(m?.icon !== undefined ? { icon: m.icon } : {}),
       host: this.store.host,
       desiredVersion,
       pendingUpdate: desiredVersion !== undefined && desiredVersion !== record.installedVersion,

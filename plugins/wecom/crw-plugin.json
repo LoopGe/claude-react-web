@@ -7,6 +7,7 @@
     "en": "Connect the official WeCom CLI (wecom-cli) with its guides and scan-to-authorize account flow so the assistant can work with WeCom contacts, messages, calendar, meetings, to-dos, mail, drive, and documents.",
     "zh": "接入官方企业微信 CLI（wecom-cli）及其指南，通过扫码授权后在对话中使用企业微信的通讯录、消息、日程、会议、待办、邮件、微盘与文档。"
   },
+  "icon": "icon.svg",
   "version": "0.1.0",
   "publisher": "claude-react-web",
   "license": "MIT",

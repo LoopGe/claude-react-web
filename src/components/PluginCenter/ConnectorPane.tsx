@@ -14,24 +14,16 @@ import { IconGlobe } from '../icons/ToolIcons'
 import { StatusBadge } from '../StatusBadge'
 import { Switch } from '../Switch'
 import { connectorPhaseLabel, connectorPhaseTone } from './connector-account-shared'
+import { PluginAssetIcon } from './PluginIcon'
+import {
+  firstPluginIconSrc,
+  installedAssetBase,
+  marketplaceAssetBase,
+} from './plugin-icon-url'
 
 interface CatalogEntry {
   marketplaceId: string
   plugin: AppPluginMarketplacePlugin
-}
-
-function ConnectorIcon({ icon, base }: { icon?: string; base: string }) {
-  const [failedIcon, setFailedIcon] = useState<string | null>(null)
-  if (!icon || failedIcon === icon) return <IconGlobe size={20} />
-  const path = icon.split('/').map(encodeURIComponent).join('/')
-  return (
-    <img
-      className="app-plugins-card-icon-img"
-      src={`${base}/${path}`}
-      alt=""
-      onError={() => setFailedIcon(icon)}
-    />
-  )
 }
 
 export function ConnectorPane({
@@ -143,9 +135,9 @@ export function ConnectorPane({
                 <li key={plugin.id} className="app-plugins-row" data-plugin-id={plugin.id}>
                   <div className="app-plugins-card">
                     <span className="app-plugins-card-icon" aria-hidden="true">
-                      <ConnectorIcon
-                        icon={connector.icon}
-                        base={`/api/app-plugins/${encodeURIComponent(plugin.id)}/assets`}
+                      <PluginAssetIcon
+                        src={firstPluginIconSrc(installedAssetBase(plugin.id), connector.icon, plugin.icon)}
+                        fallback={<IconGlobe size={20} />}
                       />
                     </span>
                     <div className="app-plugins-card-main">
@@ -189,9 +181,13 @@ export function ConnectorPane({
                 <li key={key} className="app-plugins-row">
                   <div className="app-plugins-card">
                     <span className="app-plugins-card-icon" aria-hidden="true">
-                      <ConnectorIcon
-                        icon={entry.plugin.connector?.icon}
-                        base={`/api/app-plugins/marketplaces/${encodeURIComponent(entry.marketplaceId)}/plugins/${encodeURIComponent(entry.plugin.name)}/assets`}
+                      <PluginAssetIcon
+                        src={firstPluginIconSrc(
+                          marketplaceAssetBase(entry.marketplaceId, entry.plugin.name),
+                          entry.plugin.connector?.icon,
+                          entry.plugin.icon,
+                        )}
+                        fallback={<IconGlobe size={20} />}
                       />
                     </span>
                     <div className="app-plugins-card-main">

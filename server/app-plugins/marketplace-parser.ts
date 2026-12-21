@@ -83,6 +83,7 @@ interface RawManifestMeta {
   id?: unknown
   name?: unknown
   description?: unknown
+  icon?: unknown
   version?: unknown
   contributes?: { connector?: unknown } | null
 }
@@ -109,17 +110,22 @@ async function readManifestMeta(
   }
 }
 
+/** Validate a manifest icon path for the catalog; a missing, non-string or
+ *  escaping value yields undefined. */
+function validIconPath(raw: unknown): string | undefined {
+  return typeof raw === 'string' &&
+    validateRelativePath(raw, { isWindows: process.platform === 'win32' }) === null
+    ? raw
+    : undefined
+}
+
 /** Parse `contributes.connector` from a manifest into the catalog's connector
  *  metadata. Returns undefined for a missing or malformed declaration. */
 function parseConnectorMeta(raw: unknown): AppPluginMarketplacePlugin['connector'] | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const conn = raw as Record<string, unknown>
   if (conn.kind !== 'mcp' && conn.kind !== 'cli') return undefined
-  const icon =
-    typeof conn.icon === 'string' &&
-    validateRelativePath(conn.icon, { isWindows: process.platform === 'win32' }) === null
-      ? conn.icon
-      : undefined
+  const icon = validIconPath(conn.icon)
   return {
     kind: conn.kind,
     ...(isLocalizedText(conn.title) ? { title: conn.title } : {}),
@@ -141,11 +147,13 @@ function applyManifestMeta(
   const description = isLocalizedText(manifest.description) ? manifest.description : plugin.description
   const version =
     typeof manifest.version === 'string' && manifest.version ? manifest.version : plugin.version
+  const icon = validIconPath(manifest.icon)
   const connector = parseConnectorMeta(manifest.contributes?.connector)
   return {
     ...plugin,
     ...(displayName !== undefined ? { displayName } : {}),
     ...(description !== undefined ? { description } : {}),
+    ...(icon !== undefined ? { icon } : {}),
     ...(version !== undefined ? { version } : {}),
     ...(connector !== undefined ? { connector } : {}),
   }

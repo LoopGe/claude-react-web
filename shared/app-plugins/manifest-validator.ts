@@ -124,6 +124,11 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
     errors.push('version must be a semver string (e.g. 1.0.0)')
   }
 
+  if (m.icon !== undefined) {
+    const iconErr = validateIconPath(m.icon, isWin)
+    if (iconErr) errors.push(`icon: ${iconErr}`)
+  }
+
   // engines
   const eng = m.engines
   if (!eng || typeof eng !== 'object') {
@@ -304,9 +309,7 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
         errors.push('contributes.connector.description must be a string or language map')
       }
       if (conn.icon !== undefined) {
-        const iconErr = typeof conn.icon !== 'string'
-          ? 'icon must be a string'
-          : validateRelativePath(conn.icon, { isWindows: isWin })
+        const iconErr = validateIconPath(conn.icon, isWin)
         if (iconErr) errors.push(`contributes.connector.icon: ${iconErr}`)
       }
     }
@@ -392,6 +395,14 @@ interface ContributionResolution {
   contributionSources: PluginContributionSourceContribution[]
   connector?: PluginConnectorContribution
   diagnostics: string[]
+}
+
+/** Shared validation for manifest icon paths (top-level `icon`, connector
+ *  icon, session-badge icon): a string relative to the plugin dir. */
+function validateIconPath(value: unknown, isWin: boolean): string | null {
+  return typeof value !== 'string'
+    ? 'icon must be a string'
+    : validateRelativePath(value, { isWindows: isWin })
 }
 
 /** Local id used by v2 points (`git`) — slug-shaped, no separator tricks. */
@@ -653,9 +664,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     }
     if (!checkLabel(badge.title, `sessionBadge '${badge.id}' title is required`)) continue
     if (badge.icon !== undefined) {
-      const iconErr = typeof badge.icon === 'string'
-        ? validateRelativePath(badge.icon, { isWindows: isWin })
-        : 'icon must be a string'
+      const iconErr = validateIconPath(badge.icon, isWin)
       if (iconErr) {
         diagnostics.push(`sessionBadge '${badge.id}' icon: ${iconErr}`)
         continue

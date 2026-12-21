@@ -12,6 +12,8 @@ import { RowMenu } from '../RowMenu'
 import { sourceLabel } from './plugin-labels'
 import { useConnectorAccounts } from '../../app-plugins/connector-accounts'
 import { connectorPhaseLabel, connectorPhaseTone } from './connector-account-shared'
+import { PluginAssetIcon } from './PluginIcon'
+import { installedPluginIconSrc } from './plugin-icon-url'
 
 export function PluginCard({
   plugin,
@@ -100,7 +102,9 @@ export function PluginCard({
       data-plugin-id={plugin.id}
     >
       <div className="app-plugins-card app-plugins-card--menu-track">
-        <span className="app-plugins-card-icon" aria-hidden="true"><IconLayers size={20} /></span>
+        <span className="app-plugins-card-icon" aria-hidden="true">
+          <PluginAssetIcon src={installedPluginIconSrc(plugin)} fallback={<IconLayers size={20} />} />
+        </span>
         <div className="app-plugins-card-main">
           <div className="app-plugins-row-head">
             {status.runtime.hint

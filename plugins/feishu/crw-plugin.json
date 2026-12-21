@@ -7,6 +7,7 @@
     "en": "Connect the official Lark/Feishu CLI (lark-cli) and its guides with app linking and sign-in from the plugin page, so the assistant can work with Feishu documents, messages, calendar, meetings, tasks, and more.",
     "zh": "接入官方飞书 CLI（lark-cli）及其指南，在插件页关联飞书应用并登录账号，在对话中使用飞书文档、消息、日历、会议、任务等功能。"
   },
+  "icon": "icon.svg",
   "version": "0.1.0",
   "publisher": "claude-react-web",
   "license": "MIT",

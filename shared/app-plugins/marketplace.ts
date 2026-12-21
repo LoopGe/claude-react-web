@@ -29,6 +29,9 @@ export interface AppPluginMarketplacePlugin {
    *  fall back to `name` when the manifest could not be read. */
   displayName?: LocalizedText
   description?: LocalizedText
+  /** Optional relative asset path from the plugin's manifest (`icon`), served
+   *  by the marketplace catalog asset route. */
+  icon?: string
   version?: string
   /** Static connector metadata read from the plugin's manifest
    *  (`contributes.connector`), so the Connectors pane can list uninstalled

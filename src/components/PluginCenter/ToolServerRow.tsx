@@ -8,6 +8,9 @@ import { useLocalizedText } from '../../i18n/localizedText'
 import { useT } from '../../i18n/useT'
 import type { ToolServerDiagnostic } from './tool-server-diagnostics'
 import { toolServerFqn } from './tool-server-diagnostics'
+import { usePluginRegistry } from '../../app-plugins/usePluginRegistry'
+import { PluginAssetIcon } from './PluginIcon'
+import { toolServerIconSrc } from './plugin-icon-url'
 
 /** The global-default enable map read from `/config` (`firstPartyTools`). A
  *  server absent from the map falls back to its registry `defaultEnabled`;
@@ -60,13 +63,17 @@ export function ToolServerRow({
 }) {
   const tStatus = useT('status')
   const text = useLocalizedText()
+  const registry = usePluginRegistry()
   const title = text(server.title) ?? server.id
   const description = text(server.description)
   const enabled = defaultEnabled ?? server.defaultEnabled
+  const iconSrc = toolServerIconSrc(registry.get(server.pluginId), server)
   return (
     <li className="app-plugins-row">
       <div className="app-plugins-card app-tool-server-card">
-        <span className="app-plugins-card-icon" aria-hidden="true"><IconWorkflow size={20} /></span>
+        <span className="app-plugins-card-icon" aria-hidden="true">
+          <PluginAssetIcon src={iconSrc} fallback={<IconWorkflow size={20} />} />
+        </span>
         <div className="app-plugins-card-main">
           <div className="app-plugins-row-head">
             <div className="app-plugins-row-toggle">

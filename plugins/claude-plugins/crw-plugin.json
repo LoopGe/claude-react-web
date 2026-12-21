@@ -7,6 +7,7 @@
     "en": "Claude compatibility: git-repo plugin marketplaces (skills/commands/agents/hooks/MCP plus marketplace tools), importing existing Claude CLI sessions as native sessions, and reading Claude CLI memory files (the CLAUDE.md chain and the read-only project auto-memory store). Each capability has its own switch in the plugin settings. Reuses the legacy marketplaces.json and clone caches; uninstalling this plugin removes Claude compatibility from the host.",
     "zh": "Claude 兼容：git 仓库插件市场（skills/commands/agents/hooks/MCP 与市场工具）、导入已有 Claude CLI 会话为本机会话，以及读取 Claude CLI 记忆文件（CLAUDE.md 链与只读的项目自动记忆存储）。三项能力可在插件设置中分别开关。复用既有的 marketplaces.json 与克隆缓存；卸载本插件即移除宿主的 Claude 兼容能力。"
   },
+  "icon": "icon.svg",
   "version": "1.1.0",
   "publisher": "claude-react-web",
   "license": "MIT",

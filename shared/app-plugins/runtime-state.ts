@@ -163,6 +163,9 @@ export interface AppPluginClientInfo {
    *  language, and a desktop window can switch it while the host runs. */
   name: LocalizedText
   description?: LocalizedText
+  /** Optional relative asset path for the plugin's own icon, served through
+   *  the plugin asset route. */
+  icon?: string
   version: string
   publisher?: string
   license?: string

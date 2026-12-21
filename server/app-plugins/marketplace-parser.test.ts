@@ -120,6 +120,21 @@ describe('parseAppPluginMarketplace', () => {
     expect(byName.get('com.example.bad')?.connector?.icon).toBeUndefined()
   })
 
+  it('keeps a valid plugin icon path and drops an escaping one', async () => {
+    for (const [dir, icon] of [['good', 'icon.svg'], ['bad', '../../escape.svg']] as const) {
+      mkdirSync(join(root, dir), { recursive: true })
+      writeFileSync(join(root, dir, 'crw-plugin.json'), JSON.stringify({
+        manifestVersion: 2, id: `com.example.${dir}`, name: dir, version: '1.0.0', icon,
+        engines: { claudeReactWeb: '^0.8.0', pluginApi: '^2.5.0', node: '>=20' },
+        runtime: { service: 'dist/service.mjs' }, permissions: [],
+      }))
+    }
+    const res = await parseAppPluginMarketplace(root)
+    const byName = new Map(res.plugins.map((p) => [p.name, p]))
+    expect(byName.get('com.example.good')?.icon).toBe('icon.svg')
+    expect(byName.get('com.example.bad')?.icon).toBeUndefined()
+  })
+
   it('enriches connector metadata when falling back from a malformed catalog', async () => {
     writeFileSync(join(root, 'app-plugins-marketplace.json'), '{ not json')
     mkdirSync(join(root, 'good'), { recursive: true })

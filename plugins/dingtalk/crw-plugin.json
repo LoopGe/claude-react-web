@@ -7,6 +7,7 @@
     "en": "Connect the official DingTalk CLI (dws) and its guides with sign-in from the plugin page, so the assistant can work with calendar, to-dos, docs, AI tables, group chats, contacts, and more.",
     "zh": "接入官方钉钉 CLI（dws）及其技能指南，在插件页登录后在对话中使用日程、待办、文档、AI 表格、群聊、通讯录等功能。"
   },
+  "icon": "icon.svg",
   "version": "0.1.0",
   "publisher": "claude-react-web",
   "license": "MIT",
