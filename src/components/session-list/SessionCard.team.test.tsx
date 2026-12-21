@@ -124,4 +124,88 @@ describe('SessionCard team attention line', () => {
     )
     expect(container.querySelector('.session-item-team-status')).toBeNull()
   })
+
+  function member(id: string, name: string, working: boolean): SessionInfo {
+    return makeSession({
+      id,
+      title: name,
+      working,
+      team: { rootId: 'lead-1', name, parentId: 'lead-1', role: 'member', enabled: true },
+    })
+  }
+
+  it('splits running vs in-turn counts in the live chip and flags the working chip', () => {
+    const runner = member('m-1', 'runner', true)
+    const idlers = [member('m-2', 'idler-a', false), member('m-3', 'idler-b', false), member('m-4', 'idler-c', false)]
+    const { container } = render(
+      <TeamAttentionProvider sessions={[lead, runner, ...idlers]}>
+        <SessionCard {...cardProps(lead)} />
+      </TeamAttentionProvider>,
+    )
+    const chip = container.querySelector('.team-chip-live') as HTMLElement
+    expect(chip).toBeTruthy()
+    expect(chip.className).toContain('team-chip-working')
+    expect(chip.textContent).toBe('4 teammates running · 1 working')
+  })
+
+  it('names the single working member and keeps the plain label when nobody is in a turn', () => {
+    const runner = member('m-1', 'runner', true)
+    const first = render(
+      <TeamAttentionProvider sessions={[lead, runner]}>
+        <SessionCard {...cardProps(lead)} />
+      </TeamAttentionProvider>,
+    )
+    const workingChip = first.container.querySelector('.team-chip-live') as HTMLElement
+    expect(workingChip.className).toContain('team-chip-working')
+    expect(workingChip.textContent).toBe('runner working')
+    first.unmount()
+
+    const idlerA = member('m-2', 'idler-a', false)
+    const idlerB = member('m-3', 'idler-b', false)
+    const idle = render(
+      <TeamAttentionProvider sessions={[lead, idlerA, idlerB]}>
+        <SessionCard {...cardProps(lead)} />
+      </TeamAttentionProvider>,
+    )
+    const idleChip = idle.container.querySelector('.team-chip-live') as HTMLElement
+    expect(idleChip.className).not.toContain('team-chip-working')
+    expect(idleChip.textContent).toBe('2 teammates running')
+  })
+
+  it('counts every in-turn member when all live teammates are working', () => {
+    const a = member('m-1', 'worker-a', true)
+    const b = member('m-2', 'worker-b', true)
+    const { container } = render(
+      <TeamAttentionProvider sessions={[lead, a, b]}>
+        <SessionCard {...cardProps(lead)} />
+      </TeamAttentionProvider>,
+    )
+    const chip = container.querySelector('.team-chip-live') as HTMLElement
+    expect(chip.className).toContain('team-chip-working')
+    expect(chip.textContent).toBe('2 teammates running · 2 working')
+  })
+
+  it('remounts the live chip when its counts change (pop replay) and keeps it on unrelated updates', () => {
+    const idle = member('m-1', 'worker', false)
+    const working = member('m-1', 'worker', true)
+    const plain = makeSession({ id: 'plain-1', title: 'Plain' })
+    const view = (sessions: SessionInfo[]) => (
+      <TeamAttentionProvider sessions={sessions}>
+        <SessionCard {...cardProps(lead)} />
+      </TeamAttentionProvider>
+    )
+    const { container, rerender } = render(view([lead, plain, idle]))
+    const first = container.querySelector('.team-chip-live') as HTMLElement
+    expect(first.className).not.toContain('team-chip-working')
+
+    // Working count 0 → 1 changes the key: a fresh element replays the pop.
+    rerender(view([lead, plain, working]))
+    const second = container.querySelector('.team-chip-live') as HTMLElement
+    expect(second).not.toBe(first)
+    expect(second.className).toContain('team-chip-working')
+
+    // An unrelated session update leaves the counts (and key) alone: same node.
+    rerender(view([lead, { ...plain, title: 'Plain renamed' }, working]))
+    expect(container.querySelector('.team-chip-live')).toBe(second)
+  })
 })

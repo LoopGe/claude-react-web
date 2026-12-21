@@ -1328,6 +1328,27 @@
   color: var(--ok-text);
   border-color: color-mix(in srgb, var(--ok) 35%, var(--border));
   background: color-mix(in srgb, var(--ok) 10%, transparent);
+  /* The live chip is keyed by its counts, so a mount (first teammate, or a
+     run/working count change) replays the shared chip-enter pop. */
+  animation: chip-enter var(--motion-duration-fast) var(--motion-ease-enter);
+}
+/* A live chip with teammates actually inside a turn: a pulsing accent dot
+   leads the label (the shared working-indicator pulse keyframe). */
+.team-chip-live.team-chip-working::before {
+  content: '';
+  flex: none;
+  width: var(--size-6px);
+  height: var(--size-6px);
+  margin-right: var(--space-1);
+  border-radius: var(--radius-circle);
+  background: var(--accent);
+  animation: session-working-pulse 1.8s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .team-chip-live,
+  .team-chip-live.team-chip-working::before {
+    animation: none;
+  }
 }
 
 .team-chip-approvals {

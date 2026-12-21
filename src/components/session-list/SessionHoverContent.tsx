@@ -27,6 +27,7 @@ export function SessionHoverContent({
   const pending = session.pendingPermissionCount ?? 0
   const teamRootId = leadTeamRootId(session)
   const teamAttention = useTeamAttention(teamRootId)
+  const working = teamAttention.workingMembers.length
   const showTeamLine = teamRootId !== null && teamAttention.memberCount > 0
   return (
     <div className="hover-pop-stack">
@@ -58,9 +59,10 @@ export function SessionHoverContent({
       )}
       {showTeamLine && (
         <div className="hover-pop-team">
-          {tChat('team.attention.hover', {
+          {tChat(working > 0 ? 'team.attention.hoverWorking' : 'team.attention.hover', {
             members: teamAttention.memberCount,
             running: teamAttention.liveMembers.length,
+            working,
             approvals: teamAttention.pendingApprovals,
             unread: teamAttention.unread,
           })}

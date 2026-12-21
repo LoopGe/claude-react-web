@@ -351,3 +351,78 @@ describe('useTeamRoster', () => {
     expect(screen.getByTestId('roster').textContent).toBe('')
   })
 })
+
+function WorkingProbe({ rootId, onSummary }: { rootId: string; onSummary?: (s: { liveMembers: string[]; workingMembers: string[] }) => void }) {
+  const summary = useTeamAttention(rootId)
+  onSummary?.(summary)
+  return (
+    <span data-testid="working">
+      {`${summary.liveMembers.join(',')}|${summary.workingMembers.join(',')}`}
+    </span>
+  )
+}
+
+describe('TeamAttentionSummary.workingMembers', () => {
+  function member(id: string, name: string, overrides: Partial<SessionInfo> = {}): SessionInfo {
+    return session({
+      id,
+      title: name,
+      team: { rootId: 'lead-1', name, parentId: 'lead-1', role: 'member', enabled: true },
+      ...overrides,
+    })
+  }
+
+  it('lists only live members with a turn in flight (Working), sorted', () => {
+    const lead = leadSession()
+    const runner = member('m-1', 'runner', { working: true })
+    const idler = member('m-2', 'idler', { working: false })
+    const sleeper = member('m-3', 'sleeper', { running: false, working: true })
+    const ended = member('m-4', 'ended', { working: true, terminated: true })
+    render(
+      <TeamAttentionProvider sessions={[lead, runner, idler, sleeper, ended]}>
+        <WorkingProbe rootId="lead-1" />
+      </TeamAttentionProvider>,
+    )
+    expect(screen.getByTestId('working').textContent).toBe('idler,runner|runner')
+  })
+
+  it('updates when a member starts or ends a turn, and keeps summary identity for unrelated updates', () => {
+    const lead = leadSession()
+    const plain = session({ id: 'plain-1', title: 'Plain' })
+    const worker = member('m-1', 'worker', { working: false })
+    let last: { liveMembers: string[]; workingMembers: string[]; unread: number; pendingApprovals: number; total: number; memberCount: number; lastReadSeq: number } | null = null
+    const probe = (
+      <TeamAttentionProvider sessions={[lead, plain, worker]}>
+        <WorkingProbe rootId="lead-1" onSummary={(s) => { last = s as never }} />
+      </TeamAttentionProvider>
+    )
+    const { rerender } = render(probe)
+    expect(screen.getByTestId('working').textContent).toBe('worker|')
+    const firstRef = last
+
+    // Unrelated session object changes keep the cached summary identity.
+    rerender(
+      <TeamAttentionProvider sessions={[lead, { ...plain, title: 'Plain renamed' }, worker]}>
+        <WorkingProbe rootId="lead-1" onSummary={(s) => { last = s as never }} />
+      </TeamAttentionProvider>,
+    )
+    expect(last).toBe(firstRef)
+
+    // The member enters a turn → workingMembers updates (and the summary object changes).
+    rerender(
+      <TeamAttentionProvider sessions={[lead, plain, { ...worker, working: true }]}>
+        <WorkingProbe rootId="lead-1" onSummary={(s) => { last = s as never }} />
+      </TeamAttentionProvider>,
+    )
+    expect(screen.getByTestId('working').textContent).toBe('worker|worker')
+    expect(last).not.toBe(firstRef)
+
+    // The member's turn ends → workingMembers empties again.
+    rerender(
+      <TeamAttentionProvider sessions={[lead, plain, { ...worker, working: false }]}>
+        <WorkingProbe rootId="lead-1" onSummary={(s) => { last = s as never }} />
+      </TeamAttentionProvider>,
+    )
+    expect(screen.getByTestId('working').textContent).toBe('worker|')
+  })
+})

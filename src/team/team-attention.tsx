@@ -32,6 +32,8 @@ export interface TeamAttentionSummary {
   total: number
   /** Names of live (running, non-terminated) teammates, sorted. */
   liveMembers: string[]
+  /** Live teammates with a turn in flight (`SessionInfo.working`), sorted. */
+  workingMembers: string[]
   memberCount: number
   /** Browser-local read watermark (highest read message seq for this root). */
   lastReadSeq: number
@@ -45,6 +47,7 @@ export const EMPTY_TEAM_ATTENTION: TeamAttentionSummary = Object.freeze({
   pendingApprovals: 0,
   total: 0,
   liveMembers: FROZEN_EMPTY_LIVE,
+  workingMembers: FROZEN_EMPTY_LIVE,
   memberCount: 0,
   lastReadSeq: 0,
 })
@@ -131,6 +134,8 @@ function sameSummary(a: TeamAttentionSummary, b: TeamAttentionSummary): boolean 
     a.memberCount === b.memberCount &&
     a.liveMembers.length === b.liveMembers.length &&
     a.liveMembers.every((name, index) => name === b.liveMembers[index]) &&
+    a.workingMembers.length === b.workingMembers.length &&
+    a.workingMembers.every((name, index) => name === b.workingMembers[index]) &&
     a.lastReadSeq === b.lastReadSeq
   )
 }
@@ -165,11 +170,17 @@ class TeamAttentionStore {
     const members = this.sessions.filter((session) => session.team?.role === 'member' && session.team.rootId === rootId)
     let pendingApprovals = 0
     const liveMembers: string[] = []
+    const workingMembers: string[] = []
     for (const member of members) {
       pendingApprovals += member.pendingPermissionCount ?? 0
-      if (member.running && !member.terminated) liveMembers.push(teamMemberDisplayName(member))
+      if (member.running && !member.terminated) {
+        const name = teamMemberDisplayName(member)
+        liveMembers.push(name)
+        if (member.working) workingMembers.push(name)
+      }
     }
     liveMembers.sort()
+    workingMembers.sort()
     const snapshot = this.snapshots.get(rootId)
     const readSeq = this.readSeqs[rootId] ?? 0
     let unread = 0
@@ -183,6 +194,7 @@ class TeamAttentionStore {
       pendingApprovals,
       total: unread + pendingApprovals,
       liveMembers,
+      workingMembers,
       memberCount: members.length,
       lastReadSeq: readSeq,
     }

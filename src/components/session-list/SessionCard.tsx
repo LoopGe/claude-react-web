@@ -158,13 +158,22 @@ export const SessionCard = memo(function SessionCard({
   const teamAttention = useTeamAttention(teamRootId)
   const teamChips: Array<{ key: string; className: string; label: string }> = []
   if (teamRootId) {
-    if (teamAttention.liveMembers.length > 0) {
+    const live = teamAttention.liveMembers.length
+    const working = teamAttention.workingMembers.length
+    if (live > 0) {
+      // In-turn teammates are called out inside the live chip; its key carries
+      // the counts so a change replays the chip-enter pop and the pulsing dot
+      // appears only while someone is actually inside a turn.
       teamChips.push({
-        key: 'live',
-        className: 'session-team-chip team-chip-live',
-        label: teamAttention.liveMembers.length === 1
-          ? tChat('team.attention.memberRunning', { name: teamAttention.liveMembers[0] })
-          : tChat('team.attention.membersRunning', { count: teamAttention.liveMembers.length }),
+        key: `live-${live}-${working}`,
+        className: `session-team-chip team-chip-live${working > 0 ? ' team-chip-working' : ''}`,
+        label: live === 1
+          ? working > 0
+            ? tChat('team.attention.memberWorking', { name: teamAttention.liveMembers[0] })
+            : tChat('team.attention.memberRunning', { name: teamAttention.liveMembers[0] })
+          : working > 0
+            ? tChat('team.attention.membersRunningWorking', { running: live, working })
+            : tChat('team.attention.membersRunning', { count: live }),
       })
     }
     if (teamAttention.pendingApprovals > 0) {
