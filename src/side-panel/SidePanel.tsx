@@ -22,6 +22,7 @@ import { IconChevronDown, IconDownload, IconGlobe, IconPin, IconPinOff, IconPlus
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { OverviewPage } from './OverviewPage'
 import { ContextPage } from './ContextPage'
+import { ContextTabRing } from './context/ContextTabRing'
 import { FilesPage } from './FilesPage'
 import { TeamPage } from './TeamPage'
 import { BrowserBody } from './browser/BrowserBody'
@@ -494,6 +495,7 @@ function SidePanelTabs({
                 onClick={() => store.focus(session.id, tab.id)}
               >
                 {glyph}
+                {tabPage === 'context' && <ContextTabRing sessionId={session.id} />}
                 {!pinned && <span className="side-tab-text">{label}</span>}
                 {tabPage === 'tasks' && <RunningBadge sessionId={session.id} className="side-tab-badge" />}
                 {tabPage === 'team' && (

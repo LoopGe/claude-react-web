@@ -2071,6 +2071,23 @@ button.stats-pill[aria-expanded='true'] {
 .ctx-orb-pop-comp .ctx-kind-share {
   flex: none;
 }
+.ctx-orb-pop-link {
+  display: block;
+  width: 100%;
+  margin-top: var(--space-1-5);
+  padding: var(--space-1) var(--space-1-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-orb-pop-link:hover {
+  background: var(--v2-control-hover-fill);
+}
 /* Spin the loader glyph during the brief optimistic-send window (before the
    server flips `working` true and the button swaps to Interrupt). Animation
    comes from the shared loading-indicator group in utilities.css (load-bearing

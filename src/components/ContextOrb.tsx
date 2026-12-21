@@ -21,11 +21,14 @@
 // the WorkingBubble's rows. And it is bottom-anchored so the async-loaded
 // breakdown grows UPWARD, away from the composer.
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import type { ContextUsage } from '../types/context-usage'
+import { pageResource } from '../../shared/resource-address'
+import { ResourcePaneContext } from '../resources/context'
+import { SidePanelToggleContext } from '../side-panel/dock-context'
 import { ContextBar } from './ContextBar'
 import { ContextComposition } from './ContextComposition'
 import { useT } from '../i18n/useT'
@@ -87,6 +90,8 @@ function OrbPopover({
   onPointerLeave: () => void
 }) {
   const t = useT('chat')
+  const pane = useContext(ResourcePaneContext)
+  const sidePanelToggle = useContext(SidePanelToggleContext)
   const { popover: popMotion } = usePopoverMotion()
   // The orb's panel is deliberately BOTTOM/RIGHT anchored (the ::after arrow
   // points down at the orb, and the async breakdown grows upward), so it does
@@ -175,6 +180,19 @@ function OrbPopover({
           <AnimatedCollapse open animateResize unmountOnExit={false}>
             <ContextComposition usage={mergedUsage} loading={loading} error={error} onRetry={retry} />
           </AnimatedCollapse>
+          {pane && (
+            <button
+              type="button"
+              className="ctx-orb-pop-link"
+              onClick={() => {
+                onClose()
+                if (sidePanelToggle && !sidePanelToggle.open) sidePanelToggle.toggle()
+                pane.store.open(sessionId, pageResource('context'))
+              }}
+            >
+              {t('contextOrb.viewUsage')}
+            </button>
+          )}
         </div>
       )}
     </motion.div>,

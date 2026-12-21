@@ -15,6 +15,7 @@
 import { memo } from 'react'
 import type { ContextUsage } from '../types/context-usage'
 import { contextWindowTokens } from '../utils/context-usage'
+import { bucketLabel, buildContextView } from '../utils/context-view'
 import { formatTokens } from '../utils/format'
 import { useT } from '../i18n/useT'
 
@@ -104,9 +105,11 @@ export const ContextComposition = memo(function ContextComposition({
   onRetry?: () => void
 }) {
   const t = useT('settingsPanel')
+  const tc = useT('chat')
   // Share-of-window math: same window preference as ContextBar — one
   // owner (contextWindowTokens), no drift between the bar and this table.
   const windowTokens = contextWindowTokens(usage)
+  const view = buildContextView(usage)
   const categories = usage?.categories ?? []
   // The no-categories fallback rows. ASYMMETRY between the two fields:
   // mcpTools' array form renders in the per-server section instead (this
@@ -122,8 +125,47 @@ export const ContextComposition = memo(function ContextComposition({
       : usage.memoryFiles.tokenCount
     : undefined
 
-  const rows: CompositionRow[] =
-    categories.length > 0
+  const structuredRows: CompositionRow[] = view.hasStructured
+    ? [
+        ...view.buckets.map((bucket) => ({
+          key: `bucket:${bucket.id}`,
+          name: bucketLabel(tc, bucket.id),
+          kind: 'used',
+          tokens: bucket.tokens,
+        })),
+        ...(view.unattributed
+          ? [{ key: 'unattributed', name: tc('contextPage.bucket.unattributed'), kind: 'used', tokens: view.unattributed.tokens }]
+          : []),
+        ...(view.bufferTokens > 0
+          ? [{
+              key: 'buffer',
+              name: t('panel.context.legend.buffer'),
+              kind: 'buffer',
+              tokens: view.bufferTokens,
+            }]
+          : []),
+        ...(view.freeTokens > 0
+          ? [{
+              key: 'free',
+              name: t('panel.context.legend.free'),
+              kind: 'free',
+              tokens: view.freeTokens,
+            }]
+          : []),
+        ...(view.deferred.length > 0
+          ? view.deferred.map((row, index) => ({ key: `deferred:${row.name}:${index}`, name: row.name, kind: 'deferred', tokens: row.tokens }))
+          : categories.filter((c) => c.kind === 'deferred').map((c, i) => ({
+              key: `deferred:${c.name}:${i}`,
+              name: c.name,
+              kind: c.kind,
+              tokens: c.tokens,
+            }))),
+      ]
+    : []
+
+  const rows: CompositionRow[] = view.hasStructured
+    ? structuredRows
+    : categories.length > 0
       ? categories.map((c, i) => ({
           key: `${c.kind}:${c.name}:${i}`,
           name: c.name,
@@ -181,10 +223,10 @@ export const ContextComposition = memo(function ContextComposition({
               four-entry glossary would advertise kinds the payload never
               emitted (e.g. a buffer row the SDK omitted). Ordered by the
               canonical kind order, not payload order. */}
-          {categories.length > 0 && (
+          {rows.some((r) => r.kind != null) && (
             <div className="ctx-kind-legend">
               {Object.keys(KIND_LEGEND)
-                .filter((kind) => categories.some((c) => c.kind === kind))
+                .filter((kind) => rows.some((r) => r.kind === kind))
                 .map((kind) => (
                   <span key={kind} className="ctx-kind-legend-item">
                     <span className={`ctx-kind-badge ctx-kind-${kind}`}>{kind}</span>
