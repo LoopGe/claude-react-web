@@ -328,4 +328,46 @@ describe('GET /config — effective defaultProvider', () => {
       rmSync(stateDir, { recursive: true, force: true })
     }
   })
+
+  it('reports hasAnyConfiguredProfile when the active profile is tokenless but another has a token', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'crw-cfg-any-profile-'))
+    const prevProfiles = config.profiles
+    const prevActive = config.activeProfileId
+    const prevToken = config.authToken
+    const profile = (id: string, authToken: string) => ({
+      id,
+      name: id,
+      authToken,
+      baseUrl: 'https://api.anthropic.com',
+      modelList: ['m'],
+      recapModel: '',
+    })
+    try {
+      __setConfigForTest({
+        profiles: [profile('empty', ''), profile('keyed', 'sk-key')] as never,
+        activeProfileId: 'empty',
+        authToken: '',
+      })
+      const { app } = buildApp({ sessionStore: new SessionStore({ stateDir }) })
+      const tokenlessActive = (await (await app.request('/api/config')).json()) as {
+        configured?: boolean
+        hasAnyConfiguredProfile?: boolean
+      }
+      // Active profile is still `configured:false` (the setup-write contract),
+      // but the union flag keeps the setup gate open.
+      expect(tokenlessActive.configured).toBe(false)
+      expect(tokenlessActive.hasAnyConfiguredProfile).toBe(true)
+
+      __setConfigForTest({ profiles: [profile('empty', ''), profile('empty2', '')] as never })
+      const allTokenless = (await (await app.request('/api/config')).json()) as {
+        configured?: boolean
+        hasAnyConfiguredProfile?: boolean
+      }
+      expect(allTokenless.configured).toBe(false)
+      expect(allTokenless.hasAnyConfiguredProfile).toBe(false)
+    } finally {
+      __setConfigForTest({ profiles: prevProfiles, activeProfileId: prevActive, authToken: prevToken })
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
 })

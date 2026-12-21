@@ -312,6 +312,11 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
     const activeProfile = serverConfig.profiles.find((p) => p.id === serverConfig.activeProfileId) ?? serverConfig.profiles[0]
     return c.json({
       configured: !!serverConfig.authToken,
+      // `configured` is active-profile-scoped for the setup write contract;
+      // the client's first-run gate also needs to know whether ANY profile
+      // still holds a token, so switching to a tokenless profile does not
+      // bounce an already-configured app back into the setup wizard.
+      hasAnyConfiguredProfile: serverConfig.profiles.some((p) => !!p.authToken),
       // The effective default (native — the only provider), read live. The
       // create dialog preselects it; provider-less creates resolve it
       // server-side through SessionManager's own effective default.

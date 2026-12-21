@@ -202,6 +202,11 @@ export interface Defaults {
  *  map — GET /config folds it in at load. */
 export interface ConfigResponse extends Partial<GlobalPrefs> {
   configured?: boolean
+  /** True when at least one profile carries an auth token (`configured`
+   *  itself reflects the ACTIVE profile only). Keeps the client's setup gate
+   *  from re-entering the first-run wizard when the user switches to a
+   *  tokenless profile while another profile is still configured. */
+  hasAnyConfiguredProfile?: boolean
   /** Effective default provider for new sessions — auth-aware server default
    *  (`native` when an API token is configured, else `claude`), read live.
    *  Absent on a legacy server; consumers fall back to `claude`. */

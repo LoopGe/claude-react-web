@@ -688,8 +688,13 @@ export function App() {
   /** Apply a /config body to App state. Single copy — the mount fetch,
    *  refreshConfigResponse and the store subscription all go through here. */
   const applyConfigResponse = useCallback((r: ConfigResponse) => {
-    setIsConfigured(r.configured !== false)
-    if (r.configured === false) return
+    // `configured` is active-profile-scoped; the first-run gate is a union
+    // across profiles. Switching to (or booting on) a tokenless profile while
+    // another profile still holds a token keeps the app shell — activating an
+    // empty profile must not bounce into the setup wizard.
+    const needsSetup = r.configured === false && r.hasAnyConfiguredProfile !== true
+    setIsConfigured(!needsSetup)
+    if (needsSetup) return
     setDefaults(r.defaults)
     // `?? []`: an omitted models field must clear, not leave the previous
     // profile's list next to a wiped sibling.

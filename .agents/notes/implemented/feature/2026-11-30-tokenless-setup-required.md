@@ -114,10 +114,12 @@ scheduled payloads survive the credential gap. What this knowingly leaves:
 - **SetupPage is a gate, not a dismissible modal** (the DSH shape differs):
   CRW reuses its established unconfigured surface rather than a parallel
   modal. Reads remain on disk; configuring restores the session.
-- The credential fact mirrors `GET /config` configured / the default flip
-  (active-profile authToken via `effectiveProfileFor`); a profile-only
-  configuration without an active token is treated as unconfigured, exactly
-  as the app gate already does.
+- The credential fact mirrors `GET /config` configured (active-profile
+  authToken via `effectiveProfileFor`); the app's first-run gate also reads
+  `hasAnyConfiguredProfile` so a tokenless active profile does not re-enter
+  SetupPage while another profile still carries a token (profile switches stay
+  in the app shell). Only when NO profile has a token is SetupPage the gate;
+  tokenless turns still surface the setup-required banner.
 
 Known limitations (follow-ups, not silent gaps):
 

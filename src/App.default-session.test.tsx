@@ -118,6 +118,7 @@ import { PluginRegistryProvider } from './app-plugins/PluginRegistryProvider'
 import { ToastProvider } from './components/ToastProvider'
 import { ToastHost } from './components/ToastHost'
 import { ResourcePaneProvider } from './resources/ResourcePaneProvider'
+import { emitProfilesChanged } from './utils/profiles-events'
 
 function config(configured: boolean, cwd = '/fresh/default', model = 'fresh-model'): ConfigResponse {
   return {
@@ -271,6 +272,41 @@ describe('default session creation after setup', () => {
     expect(screen.queryByRole('button', { name: 'Finish setup' })).toBeNull()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByTestId('chat-panel')).toBeNull()
+  })
+})
+
+describe('setup gate when switching to a tokenless profile', () => {
+  it('keeps the app shell and applies the tokenless profile defaults', async () => {
+    h.config = config(true)
+    h.refreshedConfig = h.config
+    renderApp()
+    emitSnapshot([])
+    await waitFor(() => expect(document.querySelector('.brand-search')).not.toBeNull())
+
+    h.refreshedConfig = {
+      ...config(false, '/tokenless/cwd', 'tokenless-model'),
+      hasAnyConfiguredProfile: true,
+    }
+    await act(async () => {
+      emitProfilesChanged()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(screen.queryByRole('button', { name: 'Finish setup' })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: 'New' }))
+    fireEvent.click(await screen.findByText('New Session (Default)'))
+    await waitFor(() => expect(h.create).toHaveBeenCalledOnce())
+    expect(h.create).toHaveBeenCalledWith(expect.objectContaining({
+      cwd: '/tokenless/cwd',
+      model: 'tokenless-model',
+    }))
+  })
+
+  it('still gates on setup when no profile has a credential', async () => {
+    h.config = { ...config(false), hasAnyConfiguredProfile: false }
+    h.refreshedConfig = h.config
+    renderApp()
+    expect(await screen.findByRole('button', { name: 'Finish setup' })).toBeTruthy()
   })
 })
 
