@@ -6,6 +6,7 @@ function messageOf(error) {
 // plugins/computer-use/src/client.ts
 var STYLE = `
 .cua-root { display:flex; flex-direction:column; gap:10px; height:100%; padding:10px; color:var(--fg); font-size:var(--fs-sm); overflow:auto; }
+.cua-root [hidden] { display:none !important; }
 .cua-header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .cua-title { font-weight:600; }
 .cua-safety { color:var(--fg-muted); font-size:var(--fs-xs); border:1px solid var(--border); border-radius:var(--radius-sm); padding:6px 8px; background:var(--bg-elev); }

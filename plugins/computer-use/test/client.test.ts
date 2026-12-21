@@ -293,6 +293,11 @@ describe('computer-use panel client', () => {
     )
     await vi.waitFor(() => expect(stopped.container.textContent).toContain('not started'))
     expect(stopped.container.querySelector('.cua-preview-box')?.hasAttribute('hidden')).toBe(true)
+    // `hidden` must win over the box’s author `display:flex`, or the empty
+    // `<img alt>` shows a broken-image placeholder next to "No screenshot yet."
+    const style = stopped.container.querySelector('style')?.textContent ?? ''
+    expect(style).toContain('.cua-root [hidden] { display:none !important; }')
+    expect(stopped.container.querySelector('.cua-preview')?.hasAttribute('src')).toBe(false)
 
     const locked = setup(
       baseStatus({
