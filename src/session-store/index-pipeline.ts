@@ -22,8 +22,9 @@
  *
  *  `rebuildIndexesFromMessages` is the hydrate entry point: folds a batch of
  *  cached messages through `updateIndexesMirror`, re-applies client-side
- *  dismissals, then drains parked results. It must NOT touch items/messages/
- *  liveTurn — those are the transcript layer's responsibility.
+ *  dismissals, then drains parked results and reconciles sidechain live
+ *  scopes with the rebuilt lifecycle records. It must NOT touch items/messages
+ *  or the main live state — those are the transcript layer's responsibility.
  *
  *  `pruneIndexesToLive` is the unified index-map pruning extracted from the
  *  reducer's trimFront and evictMessages. Both callers compute the `live`
@@ -45,6 +46,7 @@ import {
 import { getQuestionToolUseIds } from '../utils/question-answers'
 import { updateToolIndexMirror } from './tool-index'
 import { updateSidechainIndexMirror, reapplyDismissed } from './sidechain-index'
+import { reconcileLiveScopes } from './live-turn'
 
 // ── updateIndexesMirror ─────────────────────────────────────────────────────
 // Composed fold: tool-index → sidechain-index → parking. Extracted from the
@@ -159,6 +161,9 @@ export function rebuildIndexesFromMessages(
   // batch boundary lets a sidechain's child frames merge into the record
   // BEFORE its result settles it, so the drill-in detail isn't lost.
   next = withMirror(next, drainPendingResults(next.mirror))
+  // The rebuilt batch can flip a sidechain owner's lifecycle (or re-seed a
+  // dismissal); synchronize live scopes with the rebuilt records.
+  next = withMirror(next, reconcileLiveScopes(next.mirror))
   return next
 }
 

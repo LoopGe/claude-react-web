@@ -10,7 +10,7 @@ import { useMemo } from 'react'
 import { McpAppsProvider } from '../hooks/useMcpApps'
 import { useSubagentTranscriptStore, subagentStoreId } from '../hooks/useSubagentTranscriptStore'
 import { useSessionField } from '../session-store/selectors'
-import type { ActiveSubagent } from '../session-store/types'
+import { agentLiveScope, type ActiveSubagent } from '../session-store/types'
 import type { TaskRecordUi } from '../types'
 import { isTerminalTaskStatus } from '../../shared/tasks'
 import { MessageList } from './MessageList'
@@ -215,6 +215,12 @@ export function SubagentTranscriptBody({
           <MessageList
             items={displayItems}
             sessionId={sessionId}
+            // Live draft state belongs to the PARENT session store's
+            // `agent:<toolUseId>` scope (the scratch store only carries the
+            // durable disk rows). The view reads only that scope, so the main
+            // scope's draft/thinking can never leak in here.
+            liveStoreId={sessionId}
+            liveScope={turnKey ? agentLiveScope(turnKey) : undefined}
             cwd={cwd}
             replayReady={replayReady}
             working={turnState === 'running'}

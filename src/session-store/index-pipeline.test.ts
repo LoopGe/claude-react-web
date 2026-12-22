@@ -21,6 +21,8 @@ import {
   pruneIndexesToLive,
 } from './index-pipeline'
 import { dismissSubagent } from './sidechain-index'
+import { flushLiveTurn, reconcileLiveScopes, updateLiveTurnMirror } from './live-turn'
+import { MAIN_LIVE_SCOPE, agentLiveScope } from './types'
 import {
   createInitialServerMirror,
   createInitialSessionState,
@@ -100,6 +102,7 @@ const freshState = (): SessionState => createInitialSessionState('s1')
 // updateIndexesMirror: tool-before-sidechain owner-known behavior
 // ---------------------------------------------------------------------------
 
+const main = (m: ReturnType<typeof createInitialServerMirror>) => m.liveScopes.get(MAIN_LIVE_SCOPE) ?? null
 describe('updateIndexesMirror: tool-before-sidechain owner-known behavior', () => {
   it('does NOT park a sidechain-owned result when the sidechain map owns the id', () => {
     // Seed an Agent tool_use, then its tool_result lands in-order. The tool
@@ -190,14 +193,14 @@ describe('drainPendingResults', () => {
     expect(m.pendingResults.size).toBe(1)
     const itemsBefore = m.items
     const messagesBefore = m.messages
-    const liveTurnBefore = m.liveTurn
+    const liveTurnBefore = main(m)?.liveTurn
     const drained = drainPendingResults(m)
     // The drain re-applies parked results through the index branches. It may
     // or may not settle them (no tool_use seeded yet), but it must NOT touch
     // the transcript / liveTurn fields.
     expect(drained.items).toBe(itemsBefore)
     expect(drained.messages).toBe(messagesBefore)
-    expect(drained.liveTurn).toBe(liveTurnBefore)
+    expect(main(drained)?.liveTurn).toBe(liveTurnBefore)
   })
 
   it('drains a parked result exactly once when its owner arrives', () => {
@@ -466,5 +469,62 @@ describe('rebuildIndexesFromMessages', () => {
     expect(rebuilt.mirror.pendingResults.size).toBe(0)
     // The dismissed id survived on intent.
     expect(rebuilt.intent.dismissedSubagents.has('tu_dis')).toBe(true)
+  })
+
+  it('reconciles sidechain live scopes against the rebuilt lifecycle records', () => {
+    const f = freshState()
+    let mirror = updateLiveTurnMirror(f.mirror, {
+      type: 'stream_event',
+      uuid: 'se-old',
+      parent_tool_use_id: 'tu-old',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'partial' } },
+    } as unknown as SdkMessage)
+    mirror = flushLiveTurn(mirror)
+    mirror = {
+      ...mirror,
+      activeSubagents: new Map([['tu-old', {
+        toolUseId: 'tu-old', label: 'old', status: 'done' as const, toolCount: 0,
+      }]]),
+    }
+    const rebuilt = rebuildIndexesFromMessages({
+      sessionId: 's1',
+      mirror: { ...f.mirror, ...mirror },
+      intent: f.intent,
+    }, [])
+    const scope = rebuilt.mirror.liveScopes.get(agentLiveScope('tu-old'))
+    expect(scope?.closed).toBe(true)
+    expect(scope?.draft).toBeNull()
+    expect(scope?.frozenDrafts).toEqual([
+      { kind: 'text', key: 'agent:tu-old:draft:1', text: 'partial', placement: 'tail' },
+    ])
+  })
+
+  it('does not reopen a closed sidechain scope when page-back re-seeds its owner record', () => {
+    const f = freshState()
+    let mirror = updateLiveTurnMirror(f.mirror, {
+      type: 'stream_event',
+      uuid: 'se-old',
+      parent_tool_use_id: 'tu-old',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'partial' } },
+    } as unknown as SdkMessage)
+    mirror = flushLiveTurn(mirror)
+    // Settled and then its record pruned out of the live window.
+    const closed = reconcileLiveScopes({
+      ...mirror,
+      activeSubagents: new Map([['tu-old', {
+        toolUseId: 'tu-old', label: 'old', status: 'done' as const, toolCount: 0,
+      }]]),
+    })
+    const agentToolUse = assistant([toolUse('Agent', 'tu-old', { description: 'old work' })], 'a-old')
+    const rebuilt = rebuildIndexesFromMessages({
+      sessionId: 's1',
+      mirror: { ...f.mirror, ...closed, activeSubagents: new Map() },
+      intent: f.intent,
+    }, [agentToolUse])
+    expect(rebuilt.mirror.activeSubagents.get('tu-old')?.status).toBe('running')
+    const scope = rebuilt.mirror.liveScopes.get(agentLiveScope('tu-old'))
+    expect(scope?.closed).toBe(true)
+    expect(scope?.draft).toBeNull()
+    expect(scope?.frozenDrafts).toHaveLength(1)
   })
 })

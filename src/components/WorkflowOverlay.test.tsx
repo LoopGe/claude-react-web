@@ -35,7 +35,7 @@ afterEach(() => {
 
 describe('WorkflowOverlay phase tree', () => {
   it('uses the project overlay scrollbar, not the native one', () => {
-    const { container } = render(<WorkflowOverlay record={record()} items={[]} onClose={vi.fn()} />)
+    const { container } = render(<WorkflowOverlay sessionId="s" record={record()} items={[]} onClose={vi.fn()} />)
     const tree = container.querySelector('.workflow-phase-tree') as HTMLElement
     expect(tree.hasAttribute('data-os-native-hidden')).toBe(true)
     expect(tree.parentElement?.querySelector('.os-track-vertical')).not.toBeNull()
@@ -49,7 +49,7 @@ describe('WorkflowOverlay escape stack', () => {
     // MessageList's `items.length` gate can never fire for this nested view —
     // the overlay has to supply its own empty copy or the right column falls
     // through to the new-chat stack (or, with that gate, to blank).
-    render(<WorkflowOverlay record={record()} items={[]} onClose={vi.fn()} />)
+    render(<WorkflowOverlay sessionId="s" record={record()} items={[]} onClose={vi.fn()} />)
     const el = messageListProps.last?.emptyStateContent as React.ReactElement | undefined
     expect(el).toBeTruthy()
     const { container } = render(el!)
@@ -58,7 +58,7 @@ describe('WorkflowOverlay escape stack', () => {
   })
 
   it('registers in the escape stack while mounted and unregisters on unmount', () => {
-    const { unmount } = render(<WorkflowOverlay record={record()} items={[]} onClose={vi.fn()} />)
+    const { unmount } = render(<WorkflowOverlay sessionId="s" record={record()} items={[]} onClose={vi.fn()} />)
     expect(getEscapeStackCount()).toBe(1)
     unmount()
     expect(getEscapeStackCount()).toBe(0)
@@ -66,7 +66,7 @@ describe('WorkflowOverlay escape stack', () => {
 
   it('Esc closes the workflow when no child is focused', () => {
     const onClose = vi.fn()
-    render(<WorkflowOverlay record={record()} items={[]} onClose={onClose} />)
+    render(<WorkflowOverlay sessionId="s" record={record()} items={[]} onClose={onClose} />)
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
   })
@@ -78,7 +78,7 @@ describe('WorkflowOverlay escape stack', () => {
         { toolUseId: 'child-1', label: 'Child', toolName: 'agent', phase: null, status: 'running', toolCount: 0 },
       ],
     })
-    render(<WorkflowOverlay record={rec} items={[]} onClose={onClose} />)
+    render(<WorkflowOverlay sessionId="s" record={rec} items={[]} onClose={onClose} />)
 
     // Drill into the child (the phase-tree row toggles focus).
     fireEvent.click(screen.getByRole('button', { name: /Child/ }))
@@ -94,7 +94,7 @@ describe('WorkflowOverlay escape stack', () => {
 
   it('swallows Esc during the exit window (isExiting) without acting', () => {
     const onClose = vi.fn()
-    render(<WorkflowOverlay record={record()} items={[]} onClose={onClose} isExiting />)
+    render(<WorkflowOverlay sessionId="s" record={record()} items={[]} onClose={onClose} isExiting />)
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(onClose).not.toHaveBeenCalled()
   })
@@ -102,7 +102,7 @@ describe('WorkflowOverlay escape stack', () => {
   it('does not fall through to bubble-phase listeners (App interrupt chain)', () => {
     const onBubble = vi.fn()
     window.addEventListener('keydown', onBubble)
-    render(<WorkflowOverlay record={record()} items={[]} onClose={vi.fn()} />)
+    render(<WorkflowOverlay sessionId="s" record={record()} items={[]} onClose={vi.fn()} />)
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(onBubble).not.toHaveBeenCalled()
     window.removeEventListener('keydown', onBubble)
@@ -115,7 +115,7 @@ describe('WorkflowOverlay escape stack', () => {
         { toolUseId: 'child-1', label: 'Child', toolName: 'agent', phase: null, status: 'interrupted', toolCount: 0 },
       ],
     })
-    render(<WorkflowOverlay record={rec} items={[]} transcriptDetail="standard" onClose={vi.fn()} />)
+    render(<WorkflowOverlay sessionId="s" record={rec} items={[]} transcriptDetail="standard" onClose={vi.fn()} />)
     expect(messageListProps.last?.transcriptDetail).toBe('standard')
     expect(messageListProps.last?.workRunTurnKey).toBe('wf-1')
     expect(messageListProps.last?.workRunTurnState).toBe('done')
@@ -123,5 +123,20 @@ describe('WorkflowOverlay escape stack', () => {
     fireEvent.click(screen.getByRole('button', { name: /Child/ }))
     expect(messageListProps.last?.workRunTurnKey).toBe('child-1')
     expect(messageListProps.last?.workRunTurnState).toBe('failed')
+  })
+
+  it('reads the focused frame\'s agent live scope from the owning session store', () => {
+    const rec = record({
+      childAgents: [
+        { toolUseId: 'child-1', label: 'Child', toolName: 'agent', phase: null, status: 'running', toolCount: 0 },
+      ],
+    })
+    render(<WorkflowOverlay sessionId="sess" record={rec} items={[]} onClose={vi.fn()} />)
+    expect(messageListProps.last?.liveStoreId).toBe('sess')
+    expect(messageListProps.last?.liveScope).toBe('agent:wf-1')
+
+    fireEvent.click(screen.getByRole('button', { name: /Child/ }))
+    expect(messageListProps.last?.liveStoreId).toBe('sess')
+    expect(messageListProps.last?.liveScope).toBe('agent:child-1')
   })
 })

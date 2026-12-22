@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Hono } from 'hono'
 import { SessionManager } from './session-manager.js'
+import { transcriptOf } from './__test-utils__/session.js'
+import type { TranscriptHolder } from './transcript-sidecar.js'
 import { TranscriptStore } from './transcript-store.js'
 import { buildSessionRouter } from './routes/sessions.js'
 import { HttpError, createErrorHandler } from './errors.js'
@@ -27,7 +29,7 @@ function makeManager(store: TranscriptStore, degraded = false) {
     reconciled: true,
     degraded,
   }
-  ;(sm as unknown as { transcriptStores: Map<string, unknown> }).transcriptStores.set('s1', holder)
+  transcriptOf(sm).transcriptStores.set('s1', holder as unknown as TranscriptHolder)
   return sm
 }
 

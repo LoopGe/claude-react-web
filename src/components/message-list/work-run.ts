@@ -32,8 +32,7 @@ import type { TranscriptRow } from './transcript-rows'
 
 export type WorkRunState = 'running' | 'done' | 'failed' | 'stopped'
 
-/** How a completed turn's work run opens. The settle hold is owned by the
- *  caller; this pass only decides the default from policy. */
+/** How a completed turn's work run opens. */
 export type WorkRunMode = 'collapsed' | 'auto' | 'open' | 'flat'
 
 export interface WorkRunPresentation {
@@ -42,8 +41,6 @@ export interface WorkRunPresentation {
   intermediateReplies: 'visible' | 'fold'
   /** Rows kept visible under a running run's header. */
   liveTailRows: number
-  /** Caller-owned grace before an `auto` run folds after completion. */
-  settleHoldMs?: number
 }
 
 /** A drill-in surface (subagent / workflow conversation) has no main-thread
@@ -108,26 +105,13 @@ export interface WorkRun {
   startedAt?: number
 }
 
-/** Metadata for the owner (MessageList) to schedule holds and anchors. */
-export interface WorkRunMeta {
-  id: string
-  state: WorkRunState
-  headRowId: string
-  firstItemIndex: number
-  lastItemIndex: number
-  open: boolean
-  memberIds: string[]
-}
-
 export interface FoldTurnWorkOptions {
   presentation: WorkRunPresentation
   /** Explicit user overrides. Absent = follow the policy; true = keep open;
-   *  false = keep closed even when the policy would open it. Search remains a
-   *  hard override above both. */
+   *  false = keep the full member list closed even when the policy would open
+   *  it (a running run still shows its live tail). Search remains a hard
+   *  override above both. */
   workRunOverrides: ReadonlyMap<string, boolean>
-  /** Runs the owner is deliberately holding open during the post-completion
-   *  grace. Explicit user closes still win over this. */
-  heldWorkRuns?: ReadonlySet<string>
   working: boolean
   /** Active search target: its run is forced open before seek resolution. */
   searchActiveMsgIdx?: number
@@ -142,7 +126,6 @@ export interface FoldTurnWorkOptions {
 
 export interface FoldTurnWorkResult {
   rows: TranscriptRow[]
-  workRuns: WorkRunMeta[]
   /** items[] index → run id, populated even while collapsed. */
   workRunByItemIndex: Map<number, string>
   /** rendered row id → run id, used by generic reveal paths. */
@@ -382,14 +365,13 @@ export function foldTurnWorkRows(
     // the whole Virtuoso data array.
     return {
       rows: rows as TranscriptRow[],
-      workRuns: [],
       workRunByItemIndex: new Map(),
       workRunByRowId: new Map(),
     }
   }
 
   const out: TranscriptRow[] = []
-  const workRuns: WorkRunMeta[] = []
+  const workRunIds = new Set<string>()
   const workRunByItemIndex = new Map<number, string>()
   const workRunByRowId = new Map<string, string>()
   let syntheticIndex = 0
@@ -406,9 +388,10 @@ export function foldTurnWorkRows(
 
     const first = segment[0]!
     let runId = makeWorkRunId(context.turnKey, lastVisibleId)
-    if (workRuns.some(run => run.id === runId)) {
+    if (workRunIds.has(runId)) {
       runId = `${runId}:${first.id}`
     }
+    workRunIds.add(runId)
 
     const members = segment.flatMap(rowMessages)
     const memberIds = segment.flatMap(rowIds)
@@ -422,13 +405,13 @@ export function foldTurnWorkRows(
     const searchOpen = options.searchActiveMsgIdx !== undefined
       && memberItemIndices.includes(options.searchActiveMsgIdx)
     const override = options.workRunOverrides.get(runId)
-    const held = options.heldWorkRuns?.has(runId) ?? false
     // Search is a hard override: navigating to a match must reveal it even if
     // the user closed this run. Otherwise an explicit user choice beats the
-    // policy; absent that, a completion hold or the policy decides.
-    const open = searchOpen
-      || (override ?? (held || presentation.workRun === 'open'))
-    const liveTail = state === 'running' && !open && override !== false
+    // policy.
+    const open = searchOpen || (override ?? presentation.workRun === 'open')
+    // A running run's collapsed body is its live-tail preview, so an explicit
+    // close cannot hide the tail (it only keeps the full member list closed).
+    const liveTail = state === 'running' && !open
       ? Math.min(Math.max(0, presentation.liveTailRows), segment.length)
       : 0
     const hiddenCount = segment.length - (open ? segment.length : liveTail)
@@ -459,16 +442,6 @@ export function foldTurnWorkRows(
     // AnimatedCollapse body (ToolGroupCard's height animation). Keeping them
     // out of the Virtuoso data is what gives the body a single box to tween.
     out.push(header)
-
-    workRuns.push({
-      id: runId,
-      state,
-      headRowId: first.id,
-      firstItemIndex: memberItemIndices[0] ?? -1,
-      lastItemIndex: memberItemIndices[memberItemIndices.length - 1] ?? -1,
-      open,
-      memberIds,
-    })
 
     for (const index of memberItemIndices) {
       if (index >= 0) workRunByItemIndex.set(index, runId)
@@ -582,7 +555,7 @@ export function foldTurnWorkRows(
 
   if (options.singleTurn) {
     emitRegion(rows, { turnKey: options.singleTurn.key, state: options.singleTurn.state })
-    return { rows: out, workRuns, workRunByItemIndex, workRunByRowId }
+    return { rows: out, workRunByItemIndex, workRunByRowId }
   }
 
   let turnStart = 0
@@ -594,5 +567,5 @@ export function foldTurnWorkRows(
   }
   if (turnStart < rows.length) emitOpenTurn(rows.slice(turnStart))
 
-  return { rows: out, workRuns, workRunByItemIndex, workRunByRowId }
+  return { rows: out, workRunByItemIndex, workRunByRowId }
 }

@@ -14,12 +14,15 @@ function degradedProjection(msg: SdkMessage): SdkMessage {
     message: { ...(msg as { message: object }).message, content: nextContent },
   } as SdkMessage
 }
-import { createInitialSessionState, type SessionState, type ServerMirror } from './types'
+import { createInitialSessionState, MAIN_LIVE_SCOPE, agentLiveScope, type SessionState, type ServerMirror } from './types'
+import { createLiveScopeState } from './live-turn'
 import { isTrimBoundary } from './normalize'
 import type { PermissionRequest, SdkMessage, TaskRecordUi } from '../types'
 import { fileHandleText } from '../../shared/upload-handle'
 
 const hasId = (ids: ReadonlyMap<string, unknown>, id: string) => ids.has(id)
+const main = (m: ServerMirror) => m.liveScopes.get(MAIN_LIVE_SCOPE) ?? createLiveScopeState()
+const sub = (m: ServerMirror) => m.liveScopes.get(agentLiveScope('toolu_sub_1')) ?? createLiveScopeState()
 const isEmpty = (ids: ReadonlyMap<string, unknown>) => ids.size === 0
 
 /** Mirror of SessionStore.buildSnapshot's render-time merge: optimistic
@@ -504,7 +507,7 @@ describe('reducer: subagent records survive turn end (result frame)', () => {
     expect(after?.status).toBe('interrupted')
     expect(after?.endedAt).toBeGreaterThan(0)
     // Same live-only concerns the result branch clears: the SDK is finished.
-    expect(state.mirror.liveTurn).toBeNull()
+    expect(main(state.mirror).liveTurn).toBeNull()
   })
 
   it('clears the transient apiRetry slot at SESSION_TERMINATED', () => {
@@ -3998,7 +4001,7 @@ describe('reducer: REPLAY_REPLACE on top of a cache', () => {
     // has no `result` cannot mean the turn ended — keep the accumulated text.
     const state = seedWithLiveTurn([userMsg('u1', 'hi'), asstMsg('a1', 'hello')])
     const after = replay(state, [userMsg('u1-disk', 'hi'), asstMsg('a1', 'hello')])
-    expect(after.mirror.liveTurn?.flushedText).toEqual([{ text: 'partial', sidechain: false }])
+    expect(main(after.mirror).liveTurn?.flushedText).toEqual([{ text: 'partial' }])
   })
 
   it('still clears liveTurn when the replay newer slice carries a result (turn ended)', () => {
@@ -4008,7 +4011,7 @@ describe('reducer: REPLAY_REPLACE on top of a cache', () => {
       asstMsg('a1', 'hello'),
       resultMsg('r1'),
     ])
-    expect(after.mirror.liveTurn).toBeNull()
+    expect(main(after.mirror).liveTurn).toBeNull()
   })
 
   it('does NOT clear a current liveTurn on a result in the OLDER (prepended) slice', () => {
@@ -4022,7 +4025,7 @@ describe('reducer: REPLAY_REPLACE on top of a cache', () => {
       asstMsg('a2', 'two'),
       asstMsg('a3', 'three'),
     ])
-    expect(after.mirror.liveTurn?.flushedText).toEqual([{ text: 'partial', sidechain: false }])
+    expect(main(after.mirror).liveTurn?.flushedText).toEqual([{ text: 'partial' }])
   })
 })
 
@@ -5093,26 +5096,20 @@ describe('live turn segmented accumulator', () => {
     state = reduceSessionState(state, { type: 'MESSAGE', message: streamEventMsg('se-3', 'world') })
     state = reduceSessionState(state, { type: 'LIVE_TURN_FLUSH' })
     // 段保序:显示顺序与 delta 到达顺序一致
-    expect(state.mirror.liveTurn?.flushedText).toEqual([
-      { text: 'hello ', sidechain: false },
-      { text: 'child ', sidechain: true },
-      { text: 'world', sidechain: false },
-    ])
+    expect(main(state.mirror).liveTurn?.flushedText).toEqual([{ text: 'hello world' }])
+    expect(sub(state.mirror).liveTurn?.flushedText).toEqual([{ text: 'child ' }])
     // 相邻同源段合并:段数跟随主/子代理交替次数,不随 flush 次数或 delta 数增长
     state = reduceSessionState(state, { type: 'MESSAGE', message: streamEventMsg('se-4', ' more') })
     state = reduceSessionState(state, { type: 'LIVE_TURN_FLUSH' })
-    expect(state.mirror.liveTurn?.flushedText).toEqual([
-      { text: 'hello ', sidechain: false },
-      { text: 'child ', sidechain: true },
-      { text: 'world more', sidechain: false },
-    ])
+    expect(main(state.mirror).liveTurn?.flushedText).toEqual([{ text: 'hello world more' }])
+    expect(sub(state.mirror).liveTurn?.flushedText).toEqual([{ text: 'child ' }])
   })
 
   it('unflushed chunks keep their origin tag until the flush moves them', () => {
     let state = createInitialSessionState('s')
     state = reduceSessionState(state, { type: 'MESSAGE', message: sidechainStreamEventMsg('se-1', 'child') })
-    expect(state.mirror.liveTurn?.textChunks).toEqual([{ text: 'child', sidechain: true }])
-    expect(state.mirror.liveTurn?.flushedText).toEqual([])
+    expect(sub(state.mirror).liveTurn?.textChunks).toEqual([{ text: 'child' }])
+    expect(main(state.mirror).liveTurn).toBeNull()
   })
 })
 
@@ -5146,8 +5143,9 @@ describe('live turn finalized-text pruning', () => {
     // ≤80ms flush 窗口内的未定稿尾巴:主线程 delta,尚未 flush
     state = reduceSessionState(state, { type: 'MESSAGE', message: streamEventMsg('se-4', ' tail') })
     state = reduceSessionState(state, { type: 'MESSAGE', message: asstMsg('a1', 'hello world tail') })
-    expect(state.mirror.liveTurn?.flushedText).toEqual([{ text: 'child ', sidechain: true }])
-    expect(state.mirror.liveTurn?.textChunks).toEqual([])
+    expect(main(state.mirror).liveTurn?.flushedText).toEqual([])
+    expect(sub(state.mirror).liveTurn?.flushedText).toEqual([{ text: 'child ' }])
+    expect(main(state.mirror).liveTurn?.textChunks).toEqual([])
   })
 
   it('keeps liveTurn itself alive (phase source) — only text segments are pruned', () => {
@@ -5155,9 +5153,10 @@ describe('live turn finalized-text pruning', () => {
     state = reduceSessionState(state, { type: 'MESSAGE', message: blockStartMsg('se-0', 'text') })
     state = streamMixedTurn(state)
     state = reduceSessionState(state, { type: 'MESSAGE', message: asstMsg('a1', 'hello world') })
-    expect(state.mirror.liveTurn).not.toBeNull()
-    expect(state.mirror.liveTurn?.phase).toBe('writing')
-    expect(state.mirror.liveTurn?.flushedText).toEqual([{ text: 'child ', sidechain: true }])
+    expect(main(state.mirror).liveTurn).not.toBeNull()
+    expect(main(state.mirror).liveTurn?.phase).toBe('writing')
+    expect(main(state.mirror).liveTurn?.flushedText).toEqual([])
+    expect(sub(state.mirror).liveTurn?.flushedText).toEqual([{ text: 'child ' }])
   })
 
   it('classifies a redacted_thinking block start as the thinking phase', () => {
@@ -5173,7 +5172,7 @@ describe('live turn finalized-text pruning', () => {
         event: { type: 'content_block_start', index: 0, content_block: { type: 'redacted_thinking', data: '' } },
       } as unknown as SdkMessage,
     })
-    expect(state.mirror.liveTurn?.phase).toBe('thinking')
+    expect(main(state.mirror).liveTurn?.phase).toBe('thinking')
   })
 
   it('a flush after pruning cannot resurrect the pruned text', () => {
@@ -5181,26 +5180,25 @@ describe('live turn finalized-text pruning', () => {
     state = streamMixedTurn(state)
     state = reduceSessionState(state, { type: 'MESSAGE', message: asstMsg('a1', 'hello world') })
     state = reduceSessionState(state, { type: 'LIVE_TURN_FLUSH' })
-    expect(state.mirror.liveTurn?.flushedText).toEqual([{ text: 'child ', sidechain: true }])
+    expect(main(state.mirror).liveTurn?.flushedText).toEqual([])
+    expect(sub(state.mirror).liveTurn?.flushedText).toEqual([{ text: 'child ' }])
   })
 
   it('a tool-use-only main-thread assistant (no text of its own) still prunes — serial-response invariant covers all prior text', () => {
     let state = createInitialSessionState('s')
     state = streamMixedTurn(state)
     state = reduceSessionState(state, { type: 'MESSAGE', message: toolUseOnlyMsg('a1', 'tu_1') })
-    expect(state.mirror.liveTurn?.flushedText).toEqual([{ text: 'child ', sidechain: true }])
+    expect(main(state.mirror).liveTurn?.flushedText).toEqual([])
+    expect(sub(state.mirror).liveTurn?.flushedText).toEqual([{ text: 'child ' }])
   })
 
-  it('a sidechain assistant finalize does NOT prune', () => {
+  it('a sidechain assistant finalize prunes only its own scope, never the main scope', () => {
     let state = createInitialSessionState('s')
     state = streamMixedTurn(state)
     const sideAsst = { ...asstMsg('a-side', 'sub output'), parent_tool_use_id: 'toolu_sub_1' } as unknown as SdkMessage
     state = reduceSessionState(state, { type: 'MESSAGE', message: sideAsst })
-    expect(state.mirror.liveTurn?.flushedText).toEqual([
-      { text: 'hello ', sidechain: false },
-      { text: 'child ', sidechain: true },
-      { text: 'world', sidechain: false },
-    ])
+    expect(main(state.mirror).liveTurn?.flushedText).toEqual([{ text: 'hello world' }])
+    expect(sub(state.mirror).liveTurn?.flushedText).toEqual([])
   })
 
   it('result still nulls the whole liveTurn after pruning', () => {
@@ -5209,7 +5207,10 @@ describe('live turn finalized-text pruning', () => {
     state = reduceSessionState(state, { type: 'MESSAGE', message: asstMsg('a1', 'hello world') })
     state = reduceSessionState(state, { type: 'MESSAGE', message: sidechainStreamEventMsg('se-9', 'child still streaming') })
     state = reduceSessionState(state, { type: 'MESSAGE', message: resultMsg('r1') })
-    expect(state.mirror.liveTurn).toBeNull()
+    expect(main(state.mirror).liveTurn).toBeNull()
+    // The sidechain scope is unknown to activeSubagents and therefore treated
+    // as still active — a main result must not clear it.
+    expect(sub(state.mirror).liveTurn).not.toBeNull()
   })
 
   it('prunes via the replay path too: a newer-slice finalized assistant drops its streamed text', () => {
@@ -5217,8 +5218,8 @@ describe('live turn finalized-text pruning', () => {
     // 重连回放里出现的定稿 assistant 同样触发裁剪 —— 行为与实时路径一致。
     const state = seedWithLiveTurn([userMsg('u1', 'hi')], 'hello world')
     const after = replay(state, [userMsg('u1-disk', 'hi'), asstMsg('a1', 'hello world')])
-    expect(after.mirror.liveTurn).not.toBeNull()
-    expect(after.mirror.liveTurn?.flushedText).toEqual([])
+    expect(main(after.mirror).liveTurn).not.toBeNull()
+    expect(main(after.mirror).liveTurn?.flushedText).toEqual([])
   })
 })
 
@@ -5630,7 +5631,7 @@ describe('in-place draft lifecycle (draft / supersede / interrupt-freeze)', () =
     // Sidechain text belongs to subagents, never to the main-thread card.
     state = reduceSessionState(state, { type: 'MESSAGE', message: sidechainStreamEventMsg('se4', 'sub text') })
     state = reduceSessionState(state, { type: 'LIVE_TURN_FLUSH' })
-    expect(state.mirror.draft).toEqual({ key: 'draft:1', text: 'hello world' })
+    expect(main(state.mirror).draft).toEqual({ key: 'draft:1', text: 'hello world' })
   })
 
   it('MESSAGE finalize supersedes the draft: alias uuid to draft key, draft cleared', () => {
@@ -5638,8 +5639,8 @@ describe('in-place draft lifecycle (draft / supersede / interrupt-freeze)', () =
     state = reduceSessionState(state, { type: 'MESSAGE', message: streamEventMsg('se1', 'partial') })
     state = reduceSessionState(state, { type: 'LIVE_TURN_FLUSH' })
     state = reduceSessionState(state, { type: 'MESSAGE', message: asstMsg('a-final', 'partial') })
-    expect(state.mirror.draft).toBeNull()
-    expect(state.mirror.draftRowKeys).toEqual({ 'a-final': 'draft:1' })
+    expect(main(state.mirror).draft).toBeNull()
+    expect(main(state.mirror).draftRowKeys).toEqual({ 'a-final': 'draft:1' })
   })
 
   it('result with a live draft freezes it as an interrupted partial and clears the draft', () => {
@@ -5647,8 +5648,8 @@ describe('in-place draft lifecycle (draft / supersede / interrupt-freeze)', () =
     state = reduceSessionState(state, { type: 'MESSAGE', message: streamEventMsg('se1', 'half') })
     state = reduceSessionState(state, { type: 'LIVE_TURN_FLUSH' })
     state = reduceSessionState(state, { type: 'MESSAGE', message: resultMsg('r1') })
-    expect(state.mirror.draft).toBeNull()
-    expect(state.mirror.frozenDrafts).toEqual([{ kind: 'text', key: 'draft:1', text: 'half', anchorUuid: 'r1' }])
+    expect(main(state.mirror).draft).toBeNull()
+    expect(main(state.mirror).frozenDrafts).toEqual([{ kind: 'text', key: 'draft:1', text: 'half', anchorUuid: 'r1' }])
   })
 
   it('result after a supersede freezes nothing', () => {
@@ -5657,7 +5658,7 @@ describe('in-place draft lifecycle (draft / supersede / interrupt-freeze)', () =
     state = reduceSessionState(state, { type: 'LIVE_TURN_FLUSH' })
     state = reduceSessionState(state, { type: 'MESSAGE', message: asstMsg('a-final', 'full') })
     state = reduceSessionState(state, { type: 'MESSAGE', message: resultMsg('r1') })
-    expect(state.mirror.frozenDrafts).toEqual([])
+    expect(main(state.mirror).frozenDrafts).toEqual([])
   })
 
   it('REPLAY_REPLACE preserves draft state across a benign reconnect (like liveTurn)', () => {
@@ -5665,8 +5666,8 @@ describe('in-place draft lifecycle (draft / supersede / interrupt-freeze)', () =
     state = reduceSessionState(state, { type: 'MESSAGE', message: streamEventMsg('se1', 'half') })
     state = reduceSessionState(state, { type: 'LIVE_TURN_FLUSH' })
     state = replay(state, [])
-    expect(state.mirror.draft).toEqual({ key: 'draft:1', text: 'half' })
-    expect(state.mirror.draftSeq).toBe(1)
+    expect(main(state.mirror).draft).toEqual({ key: 'draft:1', text: 'half' })
+    expect(main(state.mirror).draftSeq).toBe(1)
   })
 
   it('a replayed result freezes a preserved draft (reconnect that missed the interrupt)', () => {
@@ -5674,8 +5675,8 @@ describe('in-place draft lifecycle (draft / supersede / interrupt-freeze)', () =
     state = reduceSessionState(state, { type: 'MESSAGE', message: streamEventMsg('se1', 'half') })
     state = reduceSessionState(state, { type: 'LIVE_TURN_FLUSH' })
     state = replay(state, [resultMsg('r-replay')])
-    expect(state.mirror.draft).toBeNull()
-    expect(state.mirror.frozenDrafts).toEqual([{ kind: 'text', key: 'draft:1', text: 'half', anchorUuid: 'r-replay' }])
+    expect(main(state.mirror).draft).toBeNull()
+    expect(main(state.mirror).frozenDrafts).toEqual([{ kind: 'text', key: 'draft:1', text: 'half', anchorUuid: 'r-replay' }])
   })
 })
 

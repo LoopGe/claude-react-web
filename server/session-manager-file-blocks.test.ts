@@ -26,7 +26,7 @@ import { buildUploadRouter } from './routes/uploads.js'
 import { NativeSessionLog, loadNativeSessionLogSync } from './providers/native/session-log/log.js'
 import { projectNeutralEventToLegacy } from './providers/native/session-log/format.js'
 import type { NativeSessionEvent } from './providers/native/vocabulary/session-event.js'
-import { liveSessionOf } from './__test-utils__/session.js'
+import { liveSessionOf, transcriptOf } from './__test-utils__/session.js'
 
 // T6 read-side shrink: a v3 log exposes no live legacy read view. Reconstruct
 // the legacy shape from the canonical neutral baseline via the pinned compat
@@ -658,9 +658,7 @@ describe('SessionManager attachment dispatch serialization', () => {
       await started
       await sm.sendContent(info.id, [fileBlock(fx.entry)])
       expect(fx.store.attachmentReferences.hasReference(fx.entry.id)).toBe(true)
-      const writer = (sm as unknown as {
-        transcriptWriters: Map<string, { commitWithdrawnStates: (ops: readonly unknown[]) => Promise<void> }>
-      }).transcriptWriters.get(info.id)!
+      const writer = transcriptOf(sm).transcriptWriters.get(info.id)!
       vi.spyOn(writer, 'commitWithdrawnStates').mockRejectedValueOnce(new Error('disk full'))
       await sm.interrupt(info.id, { cancelQueued: true })
       // The durable withdrawn state never landed, so a later resume still

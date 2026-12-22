@@ -45,6 +45,7 @@ import { useExitRetention } from '../hooks/useExitRetention'
 import { NAV_ITEM_ID_ATTR } from '../utils/flip'
 import { motionSuppressed } from '../utils/reduced-motion'
 import { PinnedGlyph } from './PinnedGlyph'
+import { SessionWorkingSpinner } from './SessionStatusDot'
 
 interface Props {
   sections: SidebarSection[]
@@ -176,27 +177,33 @@ export function stripDndPlan(sections: SidebarSection[]): StripDndPlan {
   return { chipItems, sections: out }
 }
 
-/** Shared tab status dots — the live tab and its drag ghost render the
- *  identical block so the two can't drift apart. Precedence: working pulse >
- *  unread badge > exceptional status dot (dormant/ended/waiting/err, the
+/** Shared tab status markers — the live tab and its drag ghost render the
+ *  identical block so the two can't drift apart. Precedence: working spinner
+ *  > unread badge > exceptional status dot (dormant/ended/waiting/err, the
  *  sidebar's `.session-status-dot.status-*` palette); a plain live session
- *  carries no dot at all. The single source of truth across surfaces is the
- *  pure tabDotStatus() fold — each surface computes it locally (the strip
+ *  carries no marker at all. The single source of truth across surfaces is
+ *  the pure tabDotStatus() fold — each surface computes it locally (the strip
  *  folds once per tab and feeds both this block and the tab's className).
- *  A dot that loses its signal is held one exit window (useExitRetention,
+ *  A marker that loses its signal is held one exit window (useExitRetention,
  *  `.exiting`) so it can fade out instead of being cut — a status change to
- *  a DIFFERENT dot is a swap: the spans are keyed by kind so the old one
+ *  a DIFFERENT marker is a swap: the spans are keyed by kind so the old one
  *  unmounts and the new one's mount pop plays (a reused node would neither
- *  restart session-nav-dot-in nor fade the dropped breath). */
+ *  restart session-nav-dot-in nor fade the dropped pulse). */
 function NavTabDots({ status, unread }: { status: TabDotStatus | null; unread?: boolean }) {
-  // Working wins over unread: a running turn is the stronger, live
-  // signal, and two adjacent 6px dots would read as one blob.
+  // Working wins over unread: a running turn is the stronger, live signal,
+  // and two adjacent markers would read as one blob.
   const dot =
     status === 'working' ? 'working' : unread ? 'unread' : status ? `status:${status}` : null
   const { shown, exiting } = useExitRetention(dot)
   if (shown === null) return null
   const cls = exiting ? ' exiting' : ''
-  if (shown === 'working') return <span key="working" className={`session-nav-dot${cls}`} aria-hidden />
+  if (shown === 'working') {
+    return (
+      <span key="working" className={`session-nav-dot${cls}`} aria-hidden>
+        <SessionWorkingSpinner />
+      </span>
+    )
+  }
   if (shown === 'unread') return <span key="unread" className={`session-nav-unread${cls}`} aria-hidden />
   return <span key={shown} className={`session-status-dot status-${shown.slice('status:'.length)}${cls}`} aria-hidden />
 }
@@ -220,8 +227,8 @@ function SessionNavTab({
   focusKey: string | null
   unread: boolean
   /** Resume in flight (App's transient `resuming` set) — folds the tab to
-   *  'working' so a session the user just woke up pulses instead of sitting
-   *  dormant-dimmed for the spawn's duration. */
+   *  'working' so a session the user just woke up shows the working wash and
+   *  spinner instead of sitting dormant-dimmed for the spawn's duration. */
   resuming: boolean
   /** Local delete-exit (App's `deletingIds`) — collapses the slot while the
    *  server DELETE is in flight, same contract as the sidebar card's
@@ -239,8 +246,8 @@ function SessionNavTab({
   const tabRef = useRef<HTMLButtonElement>(null)
   // ONE fold per tab render: the working class, the dormant dim, the dot and
   // the tooltip all read this status. A resume-in-flight folds to 'working' —
-  // the session is waking up, so it must pulse and shed the dormant dim
-  // instead of reading as dead for the seconds the spawn takes. Crash
+  // the session is waking up, so it must read as working and shed the dormant
+  // dim instead of reading as dead for the seconds the spawn takes. Crash
   // recovery folds to 'working' through statusClass's documented rule.
   const status = resuming ? 'working' : tabDotStatus(session)
   // The working wash outlives its status by one exit window so it can fade

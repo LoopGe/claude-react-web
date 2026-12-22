@@ -56,7 +56,19 @@ mod+alt+b、mod+alt+t、mod+k、ctrl+`）→ preventDefault → IPC 推 combo �
 键盘子系统；清单有跨侧同步测试锚定到注册处。
 
 **入口**：`+` 菜单浏览器项（每次新 tab）+ `mod+alt+n`（`src/app/browser-shortcut.ts`，
-mod+alt+b 已被面板切换占用）+ palette 动作。
+mod+alt+b 已被面板切换占用）+ palette 动作 + 聊天里的 http(s) 外链普通点击。
+
+**聊天外链**：消息列表的 `ResourceLinkProvider` 开启 `openExternalLinksInBrowser`，
+`MarkdownLink` 在侧栏 dock 已挂载（宽视口）且 `parseBrowserAddress` 接受该 http(s) URL 时，
+把普通点击（无修饰键）用 `newBrowserTabAddress(sessionId)` + `{ params: { url } }` 开成
+侧栏 browser tab（复用恢复卡规则里的显式 open-tab 即刻加载路径）；外链浏览器上下文独立于
+文件链接的 `baseDir`，所以没有 cwd 的会话也能打开。文件预览里的 Markdown 不开启该选项；
+窄视口（dock 未挂载）、带凭据/应用自身源链接、无上下文渲染仍是普通 `_blank`。
+Ctrl/Cmd/Shift/Alt 与中键点击保留 `target="_blank"`：Web 端走浏览器新标签页，桌面端由
+主窗口的 `setWindowOpenHandler` → `shell.openExternal` 交给系统浏览器
+（`desktop/window-controls.ts` 的 `attachExternalLinkPolicy` 同时挡掉主窗口的
+`will-navigate`，不再生成原生 `BrowserWindow`；主窗口与 guest 共用
+`desktop/browser-url.ts` 的 http(s)+无凭据策略）。
 
 ## Alternatives considered
 
@@ -84,10 +96,13 @@ mod+alt+b 已被面板切换占用）+ palette 动作。
 - **切 Session 页面不保活**：恢复卡兜底，不做跨 Session 的 iframe/webview 池。
 - **桌面 `<webview>` 是弃用 API**：迁移债集中在 `mount()` 一处。
 - **不做**：模型侧 browser-use（另一套系统）、下载管理（桌面一律拒）、DevTools
-  内嵌、书签、多窗口、聊天链接默认进侧边栏（可选设置项未做，链接行为不变）。
+  内嵌、书签、多窗口、聊天外链的独立设置项（默认普通点击进内置浏览器，修饰键走系统
+  浏览器）。
 - **弹窗转 tab 仅桌面**：Web iframe 的 allow-popups 沙箱逸出保留 opener（浏览器平台
   行为），不假装能拦。
 - **验证**：`desktop/browser-guests.test.ts`（lease/隔离策略全分支，mock electron）、
-  `webview-frame.test.ts`（假桥 + 假元素驱动全生命周期）、`BrowserBody.test.tsx`
-  （chrome 交互 + 载体选择）、SidePanel 集成测试（保活/恢复卡/标题芯片）；DSH 参考
+  `desktop/window-controls.test.ts`（主窗口外链策略与 IPC）、`desktop/browser-url.test.ts`
+  （主窗口与 guest 共用的外链 URL 策略）、`webview-frame.test.ts`（假桥 + 假元素驱动全生命周期）、`BrowserBody.test.tsx`
+  （chrome 交互 + 载体选择）、`Markdown.links.test.tsx`（聊天外链普通/修饰键/中键/无上下文）、
+  SidePanel 集成测试（保活/恢复卡/标题芯片）；DSH 参考
   语义的每一处偏离（无 host block、迟到标题刷新、dispose 等待）都在上述测试里固定。

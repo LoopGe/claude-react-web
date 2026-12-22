@@ -1,8 +1,8 @@
 // The one owner of "a mousedown outside this surface dismisses it".
 //
-// Eight components had hand-rolled copies of this listener (ContextMenu,
-// CommandPicker, AppearancePanel, AccentPicker, PinnedUserMessage, ModelPicker,
-// EffortSlider, SubagentSwarm) in two different button policies, reconciled
+// Seven components had hand-rolled copies of this listener (ContextMenu,
+// CommandPicker, AppearancePanel, AccentPicker, PinnedUserMessage,
+// SubagentSwarm) in two different button policies, reconciled
 // only in prose comments that cross-referenced each other. This is that policy
 // in one place, beside the floating-surface registry — the same consolidation
 // this repo already made for Escape.

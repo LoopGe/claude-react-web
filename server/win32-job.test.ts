@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import {
   captureBirthTime,
+  createWin32Job,
   killTreeWin32,
   processIdentity,
 } from './win32-job.js'
@@ -139,4 +140,40 @@ describe.runIf(process.platform === 'win32')('win32-job primitives', () => {
     expectAlive(child.pid!)
     expectAlive(grandchildPid)
   }, 15_000)
+
+  it('Win32Job: assign + terminate kills the child and a grandchild born after assignment', async () => {
+    const job = createWin32Job()
+    expect(job).not.toBeNull()
+    const child = spawnTreeChild()
+    expect(job!.assign(child.pid!)).toBe(true)
+    const grandchildPid = await releaseGrandchild(child)
+    cleanupPids.push(grandchildPid)
+
+    expectAlive(child.pid!)
+    expectAlive(grandchildPid)
+    job!.terminate()
+    await expectGone(child.pid!)
+    await expectGone(grandchildPid)
+    job!.close()
+  }, 15_000)
+
+  it('Win32Job: closing the handle kills remaining members (kill-on-close)', async () => {
+    const job = createWin32Job()
+    expect(job).not.toBeNull()
+    const child = spawnTreeChild()
+    expect(job!.assign(child.pid!)).toBe(true)
+    const grandchildPid = await releaseGrandchild(child)
+    cleanupPids.push(grandchildPid)
+
+    job!.close()
+    await expectGone(child.pid!)
+    await expectGone(grandchildPid)
+  }, 15_000)
+
+  it('Win32Job: assign rejects an invalid pid without throwing', () => {
+    const job = createWin32Job()
+    expect(job).not.toBeNull()
+    expect(job!.assign(0x7fffffff)).toBe(false)
+    job!.close()
+  })
 })

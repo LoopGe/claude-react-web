@@ -89,6 +89,32 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   store entry). Lifecycle fields (`terminated`, `terminatedReason`, `error`,
   `lastTurnAt`, `lastActivityAt`) stay on the same mutable meta as the single
   source; no runtime mirror exists.
+- **Transcript state and flows live in `SessionTranscriptCoordinator`.** The
+  per-session transcript seq stores, outline cache, reset journals, writers,
+  reconcilers, rebuild admission/defer/waiting sets, seq association WeakMap and
+  pending evictions moved from `SessionManager` to `server/session-transcript.ts`.
+  The coordinator owns ingest/reconcile/window/outline/eviction, fork pre-seed,
+  reset-journal recovery, and rebuild admission/scheduling plus queued status
+  frames. It receives dependencies (`historyCap`, state-dir/provider/store
+  accessors) and a `SessionTranscriptHost` callback seam
+  (`getSession`/`getMeta`/`hasSession`/tombstone, subscriber capability,
+  message-status push, quiesce eligibility/blockers, known-session check,
+  post-publish lifecycle hook, upload-reference sync, auto-scheduler handoff,
+  and `runQuiesceAndRebuild`) instead of importing `SessionManager`. The manager
+  keeps its existing public transcript methods as a facade, and keeps lifecycle
+  orchestration (`quiesceAndRebuild`, input drain/replay, pending recovery,
+  delete/tombstone helpers, subscription hub). Narrow accessors
+  (`pendingRecoveryOf`/`replacePendingRecovery`, `sidecarOf`, `isDegradedSync`,
+  `imagePayloadOf`, `resetForRebuild`, `quiesceForUnload`,
+  `cachedTranscriptSeqOfUuid`, `writerFor`, `dropTranscriptWriter`) let the
+  manager adapt without reaching into coordinator maps. The shared pure
+  transcript helpers (`mergeResultFrames`, `backfillSubagentCompletions`,
+  `sidecarImageContentByUuid`, `projectSeedImageRefs`) moved into the same
+  module and are re-exported from `session-manager.ts` for existing imports.
+  `quiesceForUnload` returns a promise only when a drain/close actually awaits,
+  preserving unload's synchronous fast path for idle/fire-and-forget callers.
+  No wire frame, sidecar/reset-journal/fork-seed/prompt-uuid disk format, or
+  `SessionRuntime` shape changed.
 - **Persisted writes go through one gateway.** `patchSessionMeta` /
   `touchSessionMeta` / `checkpointSessionMeta` in `session-meta.ts` are the
   only direct meta mutators; `SessionMetaPatch` excludes immutable identity
@@ -182,7 +208,14 @@ also aligns the property name with the bucket it now lives in.
   `pendingOf` (plus `PermissionBroker.pendingCount`).
 - `server/session-manager.ts`: spawn runtime construction via
   `createSessionRuntime` / `createSessionServices`, `patchMeta` / `touchMeta` /
-  `updateMeta` gateways, pending-count injection, info overlay assembly.
+  `updateMeta` gateways, pending-count injection, info overlay assembly,
+  transcript facade delegation, and host callback wiring for the coordinator.
+- `server/session-transcript.ts` / `server/session-transcript.test.ts`:
+  `SessionTranscriptCoordinator` owning transcript maps/caches and
+  ingest/reconcile/eviction/reset-journal/rebuild flows; unit tests cover seq
+  assignment/accessors, recovery view sync, queued status frames, eviction
+  broadcast, synchronous idle unload, single-flight retry, durable admission
+  reads, and armed-rebuild fencing/abort.
 - `server/session-manager-mcp.ts`, `server/session-manager-skills.ts`,
   `server/session-pump.ts`: meta writes through the pure helpers; pump uses
   injected `pendingPermissionCount` and `session.runtime.tasks`.
@@ -195,10 +228,11 @@ also aligns the property name with the bucket it now lives in.
   in-place respawn options (including the dialog-kind pair), and binds/replaces
   the provider handle.
 - `server/__test-utils__/session.ts`: shared test spawn profile, fresh runtime
-  helper (`makeSessionRuntime`), standalone `makeTestSession` fixtures, and the
-  one `SessionManager` live-map escape hatch (`liveSessionOf` /
-  `liveSessionMaybeOf` / `liveSessionsOf`) so manager and native e2e tests do
-  not duplicate private-session cast shapes.
+  helper (`makeSessionRuntime`), standalone `makeTestSession` fixtures, the one
+  `SessionManager` live-map escape hatch (`liveSessionOf` /
+  `liveSessionMaybeOf` / `liveSessionsOf`), and the `transcriptOf` test view for
+  the private coordinator state/methods the manager facade delegates to, so
+  manager and native e2e tests do not duplicate private-session cast shapes.
 - `server/session-services.test.ts`: spawn callback resolution/precedence,
   stored-interaction replay, dialog-kind pairing, handle binding.
 
@@ -237,6 +271,11 @@ Given up / known edges:
   one; the buckets keep ownership boundaries clear, but new runtime fields must
   be added to the matching domain interface and fixture factory (`createSessionRuntime`) in
   lockstep with call sites.
+- Transcript state is reached through `SessionManager`'s facade or
+  `SessionTranscriptCoordinator` accessors; new transcript code belongs in the
+  coordinator with explicit host callbacks rather than growing the manager or
+  importing it back. Tests that need private coordinator state use
+  `transcriptOf(sm)` from `server/__test-utils__/session.ts`.
 
 ## Testing
 
@@ -250,6 +289,9 @@ Given up / known edges:
   assignments outside `session-meta.ts`.
 - Broker, pump, manager, MCP, skills, steering, file-block, watcher, broadcast,
   health, e2e and fixture suites updated for `Session.meta`, `Session.runtime`
-  domains and `Session.services`; `npm run typecheck`, `npm run lint`,
+  domains and `Session.services`; `server/session-transcript.test.ts` covers the
+  extracted coordinator and `server/session-manager.test.ts` /
+  `compact-hooks.test.ts` / `session-outline.test.ts` use `transcriptOf` for
+  private transcript access. `npm run typecheck`, `npm run lint`,
   `npm run verify:agent-notes` and `npm run build` pass, and the affected server
   suites (including all native e2e suites) pass.

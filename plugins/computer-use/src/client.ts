@@ -33,10 +33,6 @@ const STYLE = `
 .cua-row-path { color:var(--fg-muted); font-size:var(--fs-xs); overflow-wrap:anywhere; }
 .cua-badge { border:1px solid var(--border); border-radius:var(--radius-pill); padding:1px 7px; font-size:var(--fs-xs); color:var(--fg-muted); white-space:nowrap; }
 .cua-badge[data-always=true] { color:var(--ok-text); border-color:var(--ok); }
-.cua-settings-toolbar { display:flex; align-items:center; justify-content:flex-end; gap:8px; }
-.cua-settings-section { display:flex; flex-direction:column; gap:4px; }
-.cua-settings-hint { color:var(--fg-muted); font-size:var(--fs-xs); }
-.cua-audit-time { color:var(--fg-muted); font-size:var(--fs-xs); white-space:nowrap; }
 .cua-preview-box { display:flex; flex-direction:column; gap:6px; }
 .cua-preview { display:block; width:100%; height:auto; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-elev); }
 .cua-caption { color:var(--fg-muted); font-size:var(--fs-xs); }
@@ -327,13 +323,54 @@ async function callCommand(
   return JSON.parse(text)
 }
 
+// Host settings-page kit (docs/plugin-api/client-ui.md "Settings page UI kit"):
+// the host renders the page's own section (manifest title + description); these
+// helpers emit the kit's group / row chrome so the page matches host Settings.
+function settingsSection(title: string, hint?: string): HTMLElement {
+  const section = h('section', 'settings-group')
+  const head = h('div', 'settings-group-head')
+  head.append(h('h4', undefined, title))
+  if (hint) head.append(h('span', 'settings-group-desc', hint))
+  section.append(head)
+  return section
+}
+
+function settingsRow(title: string, hint?: string, control?: HTMLElement): HTMLElement {
+  const row = h('div', 'settings-row')
+  const text = h('div', 'settings-row-text')
+  text.append(h('span', 'settings-row-title', title))
+  if (hint) text.append(h('span', 'settings-row-hint', hint))
+  row.append(text)
+  if (control) {
+    const controlBox = h('div', 'settings-row-control')
+    controlBox.append(control)
+    row.append(controlBox)
+  }
+  return row
+}
+
+function settingsEmptyRow(text: string): HTMLElement {
+  const row = h('div', 'settings-row cua-empty')
+  row.append(h('span', 'settings-row-hint', text))
+  return row
+}
+
+/** Swap a group's data rows while keeping its head. */
+function replaceRows(section: HTMLElement, rows: HTMLElement[]): void {
+  for (const child of Array.from(section.children)) {
+    if (child.classList.contains('settings-row')) child.remove()
+  }
+  section.append(...rows)
+}
+
 function auditRow(entry: AuditEntry, t: Translate): HTMLElement {
-  const row = h('div', 'cua-row cua-audit-row')
-  const main = h('div', 'cua-row-main')
-  main.append(h('div', 'cua-row-name', `${auditLabel(entry.action, t)} · ${entry.appName}`))
-  if (entry.executablePath) main.append(h('div', 'cua-row-path', entry.executablePath))
-  const time = h('span', 'cua-audit-time', formatTime(entry.ts))
-  row.append(main, time)
+  const time = h('span', 'settings-row-hint cua-audit-time', formatTime(entry.ts))
+  const row = settingsRow(
+    `${auditLabel(entry.action, t)} · ${entry.appName}`,
+    entry.executablePath || undefined,
+    time,
+  )
+  row.classList.add('cua-audit-row')
   if (entry.sessionId) row.title = entry.sessionId
   return row
 }
@@ -343,65 +380,42 @@ function appActionRow(
   buttonLabel: string,
   onAction: () => void,
 ): HTMLElement {
-  const row = h('div', 'cua-row cua-settings-row')
-  const main = h('div', 'cua-row-main')
-  main.append(h('div', 'cua-row-name', app.name))
-  if (app.executablePath) main.append(h('div', 'cua-row-path', app.executablePath))
-  const button = actionButton(buttonLabel, onAction)
-  row.append(main, button)
+  const row = settingsRow(app.name, app.executablePath || undefined, actionButton(buttonLabel, onAction))
+  row.classList.add('cua-settings-row')
   return row
 }
 
 function mountSettingsPage(host: PluginClientHostApi, container: HTMLElement, ctx: PluginPanelContext): () => void {
   const t = makeT(ctx.services)
 
-  const root = h('div', 'cua-root cua-settings')
-  root.append(styleNode())
+  const root = h('div', 'settings-stack cua-settings')
 
-  const toolbar = h('div', 'cua-settings-toolbar')
+  const toolbar = h('div', 'plugin-settings-toolbar')
   const refreshButton = actionButton(t('cua.refresh', 'Refresh'), () => void refresh())
   refreshButton.classList.add('cua-refresh')
   toolbar.append(refreshButton)
 
-  const statusLine = h('div', 'cua-status')
+  const statusLine = h('div', 'plugin-settings-status cua-status')
+  statusLine.setAttribute('role', 'status')
   const warningLine = h(
     'div',
-    'cua-safety cua-settings-warning',
+    'plugin-settings-status u-warn-text cua-settings-warning',
     t('cua.settings.unavailable', 'Permission storage is unavailable; changes last only for this running process.'),
   )
   warningLine.hidden = true
 
-  const allowedList = h('div', 'cua-list')
-  const allowedEmpty = h('div', 'cua-empty', t('cua.settings.alwaysAllowedEmpty', 'No applications are always allowed.'))
-  allowedEmpty.hidden = true
-  const allowedSection = h('div', 'cua-settings-section')
-  allowedSection.append(
-    h('div', 'cua-section-title', t('cua.settings.alwaysAllowed', 'Always allowed')),
-    h('div', 'cua-settings-hint', t('cua.settings.alwaysAllowedHint', 'Revoking an always grant does not interrupt sessions that already have access.')),
-    allowedList,
-    allowedEmpty,
+  const allowedSection = settingsSection(
+    t('cua.settings.alwaysAllowed', 'Always allowed'),
+    t('cua.settings.alwaysAllowedHint', 'Revoking an always grant does not interrupt sessions that already have access.'),
   )
-
-  const blockedList = h('div', 'cua-list')
-  const blockedEmpty = h('div', 'cua-empty', t('cua.settings.alwaysDeniedEmpty', 'No applications are always denied.'))
-  blockedEmpty.hidden = true
-  const blockedSection = h('div', 'cua-settings-section')
-  blockedSection.append(
-    h('div', 'cua-section-title', t('cua.settings.alwaysDenied', 'Always denied')),
-    h('div', 'cua-settings-hint', t('cua.settings.alwaysDeniedHint', 'Asking again clears the block without granting access.')),
-    blockedList,
-    blockedEmpty,
+  allowedSection.classList.add('cua-settings-section')
+  const blockedSection = settingsSection(
+    t('cua.settings.alwaysDenied', 'Always denied'),
+    t('cua.settings.alwaysDeniedHint', 'Asking again clears the block without granting access.'),
   )
-
-  const recentList = h('div', 'cua-list')
-  const recentEmpty = h('div', 'cua-empty', t('cua.settings.recentEmpty', 'No decisions recorded yet.'))
-  recentEmpty.hidden = true
-  const recentSection = h('div', 'cua-settings-section')
-  recentSection.append(
-    h('div', 'cua-section-title', t('cua.settings.recent', 'Recent decisions')),
-    recentList,
-    recentEmpty,
-  )
+  blockedSection.classList.add('cua-settings-section')
+  const recentSection = settingsSection(t('cua.settings.recent', 'Recent decisions'))
+  recentSection.classList.add('cua-settings-section')
 
   root.append(toolbar, statusLine, warningLine, allowedSection, blockedSection, recentSection)
   container.append(root)
@@ -413,30 +427,39 @@ function mountSettingsPage(host: PluginClientHostApi, container: HTMLElement, ct
   function render(state: PermissionStateView): void {
     warningLine.hidden = state.persistent !== false
 
-    allowedList.replaceChildren()
-    allowedEmpty.hidden = state.allowedApps.length > 0
-    for (const app of state.allowedApps) {
-      allowedList.append(appActionRow(
-        app,
-        t('cua.auth.revoke', 'Revoke'),
-        () => void runAction('revoke-always', app, 'cua.settings.revokedAlways', 'Revoked always-allow for {name}.'),
-      ))
-    }
+    replaceRows(
+      allowedSection,
+      state.allowedApps.length === 0
+        ? [settingsEmptyRow(t('cua.settings.alwaysAllowedEmpty', 'No applications are always allowed.'))]
+        : state.allowedApps.map((app) =>
+            appActionRow(
+              app,
+              t('cua.auth.revoke', 'Revoke'),
+              () => void runAction('revoke-always', app, 'cua.settings.revokedAlways', 'Revoked always-allow for {name}.'),
+            ),
+          ),
+    )
 
-    blockedList.replaceChildren()
-    blockedEmpty.hidden = state.blockedApps.length > 0
-    for (const app of state.blockedApps) {
-      blockedList.append(appActionRow(
-        app,
-        t('cua.settings.askAgain', 'Ask again'),
-        () => void runAction('clear-denied', app, 'cua.settings.clearedDenied', 'Cleared the persistent denial for {name}.'),
-      ))
-    }
+    replaceRows(
+      blockedSection,
+      state.blockedApps.length === 0
+        ? [settingsEmptyRow(t('cua.settings.alwaysDeniedEmpty', 'No applications are always denied.'))]
+        : state.blockedApps.map((app) =>
+            appActionRow(
+              app,
+              t('cua.settings.askAgain', 'Ask again'),
+              () => void runAction('clear-denied', app, 'cua.settings.clearedDenied', 'Cleared the persistent denial for {name}.'),
+            ),
+          ),
+    )
 
-    recentList.replaceChildren()
     const entries = [...state.audit].reverse()
-    recentEmpty.hidden = entries.length > 0
-    for (const entry of entries) recentList.append(auditRow(entry, t))
+    replaceRows(
+      recentSection,
+      entries.length === 0
+        ? [settingsEmptyRow(t('cua.settings.recentEmpty', 'No decisions recorded yet.'))]
+        : entries.map((entry) => auditRow(entry, t)),
+    )
   }
 
   async function refresh(): Promise<boolean> {

@@ -4,6 +4,10 @@ import { createSessionRuntime, type Session } from '../session-types.js'
 import type { SessionMetaLive } from '../session-meta.js'
 import type { SessionManager } from '../session-manager.js'
 import type { ProviderSessionHandle } from '../providers/types.js'
+import type { SDKMessage } from '../../shared/sdk-shapes/index.js'
+import type { TranscriptHolder } from '../transcript-sidecar.js'
+import type { TranscriptWriter } from '../transcript-writer.js'
+import type { ResetJournal } from '../reset-journal.js'
 
 /** Placeholder spawn profile for tests that never read the profile facts. */
 export const TEST_SPAWN_PROFILE = {
@@ -98,4 +102,25 @@ export function liveSessionOf(sm: SessionManager, id: string): Session {
 /** Optional lookup for tests that assert absence. */
 export function liveSessionMaybeOf(sm: SessionManager, id: string): Session | undefined {
   return liveSessionsOf(sm).get(id)
+}
+
+/** Test-side view of the private transcript coordinator behind the manager facade. */
+export interface TranscriptCoordinatorTestView {
+  transcriptStores: Map<string, TranscriptHolder>
+  transcriptWriters: Map<string, TranscriptWriter>
+  resetJournals: Map<string, ResetJournal>
+  rebuildDeferred: Set<string>
+  getOrCreateTranscript(id: string): TranscriptHolder
+  occurrenceCtx(msg: unknown): { appOperationId: string }
+  journalFor(id: string): ResetJournal
+  ensureTranscriptReconciled(id: string, opts?: { forcePendingRebuild?: boolean }): Promise<TranscriptHolder>
+  writerFor(id: string): TranscriptWriter
+  recordTranscriptFor(sessionId: string, msg: SDKMessage): void
+  setRebuildAdmissionPending(id: string, on: boolean): void
+  canAutoFire(id: string): boolean
+}
+
+/** Narrow access to SessionManager's transcript coordinator (tests only). */
+export function transcriptOf(sm: SessionManager): TranscriptCoordinatorTestView {
+  return (sm as unknown as { transcript: TranscriptCoordinatorTestView }).transcript
 }

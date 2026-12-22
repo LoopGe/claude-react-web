@@ -13,7 +13,9 @@ export function isWaiting(s: SessionInfo): boolean {
 /** Distill a session's liveness/health into a single CSS class used by
  *  the header status dot. Kept separate from the label so colours and
  *  wording can evolve independently. */
-export function statusClass(s: SessionInfo): string {
+export type SessionStatusClass = 'terminated' | 'dormant' | 'working' | 'waiting' | 'err' | 'live'
+
+export function statusClass(s: SessionInfo): SessionStatusClass {
   if (s.terminated) return 'terminated'
   // A dormant session (!running && !terminated) stays 'dormant' even when it
   // carries a stale error (e.g. a spawn_failed whose workspace is now fixed) —
@@ -61,13 +63,19 @@ export function statusLabel(s: SessionInfo, t: TFunction<'status'>): string {
 }
 
 /** The status states a compact header tab (nav strip / titlebar tabs) can
- *  carry as a trailing dot. 'working' is included so the fold is TOTAL — an
- *  actively-working session must pulse on a tab instead of falling through
- *  every branch and rendering unmarked.
- *  A plain live/idle session still yields null: dot-free reads as "normal",
- *  keeping the pulse and the unread badge as the only attention signals in
- *  the healthy case. */
+ *  carry as a trailing marker. 'working' is included so the fold is TOTAL — an
+ *  actively-working session must show the working marker on a tab instead of
+ *  falling through every branch and rendering unmarked.
+ *  A plain live/idle session still yields null: marker-free reads as "normal",
+ *  keeping the working spinner and the unread badge as the only attention
+ *  signals in the healthy case. */
 export type TabDotStatus = 'working' | 'dormant' | 'ended' | 'waiting' | 'err'
+
+/** The full `.session-status-dot.status-*` modifier vocabulary rendered by the
+ *  shared status marker, including the sidebar-only `unread` badge and the
+ *  team surfaces' `live` state. Every producer and the SessionStatusDot prop
+ *  share this union so a typo cannot silently degrade to the base muted dot. */
+export type SessionDotStatus = TabDotStatus | 'unread' | 'live'
 
 /** Which status a header tab should surface, or null for none. Distilled
  *  through statusClass() — the shared pure fold behind the sidebar's status
@@ -128,7 +136,7 @@ export function sessionHoverModel(
 }
 
 /** Session status class → `.session-status-dot` modifier; terminated renders as `ended`. */
-export function teamMemberDotModifier(s: SessionInfo): string {
+export function teamMemberDotModifier(s: SessionInfo): SessionDotStatus {
   const cls = statusClass(s)
   return cls === 'terminated' ? 'ended' : cls
 }

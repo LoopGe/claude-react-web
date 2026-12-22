@@ -15,7 +15,7 @@
 // There is NO HTTP server and NO WebSocket: the renderer talks to the host
 // only through the preload bridge.
 
-import { app, BrowserWindow, crashReporter, dialog, ipcMain, MessageChannelMain, powerMonitor, protocol } from 'electron'
+import { app, BrowserWindow, crashReporter, dialog, ipcMain, MessageChannelMain, nativeTheme, powerMonitor, protocol } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -29,7 +29,7 @@ import { pickLastUsedCwd } from '../server/default-cwd.js'
 import { SessionConnection } from '../server/frame-bridge.js'
 import { PortFrameSink } from './frame-sink-ipc.js'
 import { installAppMenu, nativeMenuLocale } from './menu.js'
-import { attachMaximizeMirror, wireWindowControls } from './window-controls.js'
+import { attachExternalLinkPolicy, attachMaximizeMirror, wireWindowControls } from './window-controls.js'
 import { DESKTOP_BROWSER_ACQUIRE_CHANNEL, DESKTOP_BROWSER_RELEASE_CHANNEL, DESKTOP_MENU_LOCALE_CHANNEL, DESKTOP_UPDATE_ACTION_CHANNEL, DESKTOP_UPDATE_GET_STATE_CHANNEL, DESKTOP_UPDATE_STATE_CHANNEL, TITLEBAR_HEIGHT_PX, type DesktopUpdateState } from '../shared/desktop-bridge.js'
 import { setupAutoUpdate, type DesktopUpdateController } from './updater.js'
 import { prepareDesktopStateDir } from './state.js'
@@ -90,6 +90,9 @@ let menuLocale = nativeMenuLocale()
 /** The app's only window. Held at module scope so tray/second-instance
  *  activation can reveal it without relying on a boot-scope closure. */
 let mainWindow: BrowserWindow | null = null
+/** The main window waiting for its first-paint reveal; showPrimaryWindow must
+ *  not show it early (that would bring back the pre-theme window frame). */
+let mainWindowPendingReveal: BrowserWindow | null = null
 /** Side-panel browser webview guests; leases die with their owner window. */
 const browserGuests = new DesktopBrowserGuests()
 /** Windows tray; present for the whole run once created. */
@@ -218,6 +221,8 @@ function showPrimaryWindow(): void {
   if (quitting) return
   const win = mainWindow
   if (win && !win.isDestroyed()) {
+    // Still waiting for its first paint: ready-to-show owns the reveal.
+    if (win === mainWindowPendingReveal) return
     if (win.isMinimized()) win.restore()
     win.show()
     win.focus()
@@ -289,12 +294,21 @@ function consumeSkipQuitConfirmation(): boolean {
 }
 
 function buildWindow(): BrowserWindow {
+  // The renderer resolves its own stored/system theme in index.html before
+  // first paint. The OS window's own background and caption glyphs can only
+  // follow the OS scheme; resolve them once here so the frame does not start
+  // dark on a light system (the renderer re-syncs caption colours on mount).
+  const osDark = nativeTheme.shouldUseDarkColors
   const win = new BrowserWindow({
     width: 1280,
     height: 860,
     minWidth: 720,
     minHeight: 480,
-    backgroundColor: '#1a1d24',
+    // Reveal on ready-to-show instead of spawning visible: the window would
+    // otherwise paint its backgroundColor (one fixed theme) before the page
+    // paints the theme actually selected by the user's stored preference.
+    show: false,
+    backgroundColor: osDark ? '#0f1115' : '#ffffff',
     // Custom titlebar: hide the OS chrome and let the renderer draw the drag
     // strip. macOS keeps traffic lights (hidden titleBarStyle); Windows gets
     // the system caption buttons as an overlay on top of our header row.
@@ -318,7 +332,7 @@ function buildWindow(): BrowserWindow {
             // renderer re-syncs symbolColor on theme change via
             // crw:titlebar-theme.
             color: '#00000000',
-            symbolColor: '#e6e8eb',
+            symbolColor: osDark ? '#e6e8eb' : '#1a1d24',
             height: TITLEBAR_HEIGHT_PX,
           },
         }
@@ -334,8 +348,34 @@ function buildWindow(): BrowserWindow {
     },
   })
   mainWindow = win
+  mainWindowPendingReveal = win
   attachMaximizeMirror(win)
+  attachExternalLinkPolicy(win)
   browserGuests.bind(win)
+  let revealed = false
+  function reveal(): void {
+    if (revealed || win.isDestroyed() || quitting) return
+    revealed = true
+    if (mainWindowPendingReveal === win) mainWindowPendingReveal = null
+    win.webContents.removeListener('did-fail-load', onDidFailLoad)
+    win.show()
+  }
+  // A failed main-frame load never reaches ready-to-show; reveal anyway so the
+  // failure is visible instead of leaving an invisible app. Subframe failures
+  // and aborted navigations (ERR_ABORTED, -3) are not load failures; keep
+  // listening until one qualifies (a `once` listener would be consumed by the
+  // first subframe event).
+  function onDidFailLoad(
+    _event: unknown,
+    errorCode: number,
+    _description: string,
+    _url: string,
+    isMainFrame: boolean,
+  ): void {
+    if (isMainFrame && errorCode !== -3) reveal()
+  }
+  win.once('ready-to-show', reveal)
+  win.webContents.on('did-fail-load', onDidFailLoad)
   // Closing hides: the renderer, the in-process server context, sessions and
   // their pumps keep running. Only a real quit / OS shutdown lets the close
   // through. On Windows the first hidden close is explained once.
@@ -357,6 +397,7 @@ function buildWindow(): BrowserWindow {
   win.on('closed', () => {
     note('window-closed', `main window closed (quitting=${quitting}, sessionEnding=${sessionEnding})`)
     if (mainWindow === win) mainWindow = null
+    if (mainWindowPendingReveal === win) mainWindowPendingReveal = null
   })
   if (process.platform === 'win32') {
     // Definitive OS session end (shutdown/restart/log-off): do not intercept.
@@ -373,7 +414,10 @@ function buildWindow(): BrowserWindow {
     win.on('focus', () => { sessionEnding = false })
     win.on('show', () => { sessionEnding = false })
   }
-  void win.loadURL('crw://app/index.html')
+  void win.loadURL('crw://app/index.html').catch((err: unknown) => {
+    log.warn('main window failed to load:', (err as Error).message)
+    reveal()
+  })
   return win
 }
 

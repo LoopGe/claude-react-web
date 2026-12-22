@@ -602,9 +602,10 @@
   margin: var(--space-1) var(--space-0-5);
 }
 
-/* ── Model picker — searchable dropdown anchored under the header chip ──
-   Combines the slash/command-palette listbox pattern with ctx-menu's
-   fixed anchoring. Reuses theme variables only (no hardcoded colours). */
+/* ── Searchable picker dropdown — anchored under the composer shelf ──
+   The shared fixed-anchored popover shell for AgentPicker and the composer
+   model seat (search field, list, rows), portalled to <body>. Reuses theme
+   variables only (no hardcoded colours). */
 .model-picker {
   position: fixed;
   display: flex;
@@ -619,6 +620,41 @@
   z-index: var(--z-overlay);
   overflow: hidden;
   transform-origin: top left;
+}
+/* The composer model seat: a little wider for the model id + effort readout,
+   and overflow visible so the lit row's effort flyout can hang past the card
+   edge (the list keeps its own scrollport). */
+.model-picker-seat {
+  width: 360px;
+  overflow: visible;
+}
+/* The flyout hangs off the card's edge, level with the lit row. Its top is
+   set inline from the row's offset; the side flips left/right (and slides
+   inward over the card) when neither side of the viewport has room. */
+.model-picker-flyout {
+  position: absolute;
+  right: auto;
+  min-width: 176px;
+  max-width: 240px;
+  max-height: 60vh;
+  transform-origin: top left;
+}
+.model-picker-flyout[data-side="right"] { left: calc(100% + 6px); }
+.model-picker-flyout[data-side="left"] { right: calc(100% + 6px); }
+/* Neither side of the picker has room: slide the flyout inward over the card. */
+.model-picker-flyout[data-side="over"] { right: var(--space-2); left: auto; }
+/* The lit model's identity + context window under the effort options. */
+.model-picker-flyout-sep {
+  height: 1px;
+  background: var(--border);
+  margin: var(--space-1) var(--space-1);
+}
+.model-picker-flyout-details {
+  padding: var(--space-0-5) var(--space-2) var(--space-1-5);
+  font-size: var(--fs-2xs);
+  color: var(--fg-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 /* Agent picker reuses the model picker's shell/list primitives; only its
    width and the description typography differ. */
@@ -644,7 +680,7 @@
 }
 .agent-picker-empty-action:hover { color: var(--accent); }
 /* Entrance/exit motion driven by motion.div (initial/animate/exit) in
-   ModelPicker.tsx — no data-state rules needed. */
+   AgentPicker.tsx — no data-state rules needed. */
 
 /* ── Appearance panel (skin + mode + accent) ── */
 .appearance-panel {
@@ -796,17 +832,6 @@
   border-bottom: 1px solid var(--border);
   color: var(--fg-muted);
 }
-.model-picker-nav {
-  padding: var(--space-1);
-  border-bottom: 1px solid var(--border);
-}
-.model-picker-back .model-picker-item-label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--fg-muted);
-  font-size: var(--fs-xs);
-}
 .model-picker-input {
   flex: 1;
   min-width: 0;
@@ -867,6 +892,30 @@
 .model-picker-item:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+/* The lit row's effort readout (the level it would run with) and the
+   disclosure chevron pointing at the flyout. Only the lit row renders it. */
+.model-picker-item-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  flex: none;
+  color: var(--accent-text);
+}
+.model-picker-item-effort {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  max-width: 140px;
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+}
+.model-picker-item-effort > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .model-picker-item-text {
   display: flex;
@@ -1416,8 +1465,8 @@
 }
 .session-item-id { font-family: var(--mono); font-size: var(--fs-sm); color: var(--fg-muted); }
 .session-status-dot {
-  /* Same 6px dot as the header tabs: one size wherever a session status is
-     rendered. */
+  /* 6px dot wherever a passive session status is rendered; working swaps to
+     the 12px loading slot below. */
   width: 6px;
   height: 6px;
   border-radius: var(--radius-circle);
@@ -1428,14 +1477,21 @@
   transition: background var(--motion-duration-moderate) var(--motion-ease-standard),
               box-shadow var(--motion-duration-moderate) var(--motion-ease-standard);
 }
-/* working = actively processing → accent, breathing at the header tabs'
-   1.8s status-pulse rhythm (no scale; the pulse is opacity-only everywhere). */
+/* working = actively processing → the shared 12px IconLoader spinner (the
+   same loading glyph as the composer/settings, spun by the shared `.glyph-spin`
+   class) in a 12px slot, replacing the old 6px accent breathing dot. The
+   accent ink rides `color` (the SVG's currentColor). */
 .session-status-dot.status-working {
-  background: var(--accent);
-  animation: status-pulse 1.8s ease-in-out infinite;
+  width: var(--size-12px);
+  height: var(--size-12px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: var(--accent);
 }
 /* waiting = parent turn done but a background (async) subagent is still
-   running → amber. Not the full working pulse — the main turn has ended and
+   running → amber. Not the working spinner — the main turn has ended and
    the user can still type — but distinctly not the green "live"/idle dot. */
 .session-status-dot.status-waiting { background: var(--warn); }
 /* err → danger */
@@ -1453,7 +1509,6 @@
   background: var(--accent-bright);
 }
 @media (prefers-reduced-motion: reduce) {
-  .session-status-dot.status-working { animation: none; }
   .session-status-dot { transition: none; }
 }
 

@@ -1,5 +1,6 @@
 // plugins/computer-use/src/service.ts
 import { existsSync as existsSync2 } from "node:fs";
+import { sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // packages/plugin-api/src/index.ts
@@ -2670,8 +2671,17 @@ function buildComputerUseTools(z, defineTool, service) {
 // plugins/computer-use/src/service.ts
 var PLUGIN_ID = "computer-use.claude-react-web";
 var TOOL_SERVER_ID = "computer-use";
+function redirectAsarPath(filePath, separator = sep) {
+  const marker = `${separator}app.asar${separator}`;
+  const index = filePath.lastIndexOf(marker);
+  if (index < 0) return filePath;
+  return `${filePath.slice(0, index)}${separator}app.asar.unpacked${separator}${filePath.slice(index + marker.length)}`;
+}
+function resolveHelperExecutablePath(moduleUrl) {
+  return redirectAsarPath(fileURLToPath(new URL("../dist/win-x64/CuaHelper.exe", moduleUrl)));
+}
 function helperExecutablePath() {
-  return fileURLToPath(new URL("../dist/win-x64/CuaHelper.exe", import.meta.url));
+  return resolveHelperExecutablePath(import.meta.url);
 }
 function clampConfig(value, min, max, fallback) {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
@@ -2703,5 +2713,7 @@ export {
   PLUGIN_ID,
   TOOL_SERVER_ID,
   service_default as default,
-  helperExecutablePath
+  helperExecutablePath,
+  redirectAsarPath,
+  resolveHelperExecutablePath
 };

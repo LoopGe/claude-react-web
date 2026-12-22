@@ -337,6 +337,7 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
       // the shared resolver; the wire only carries the active profile's
       // declarations (key omitted when nothing is declared).
       ...(activeProfile?.modelCapabilities ? { modelCapabilities: { ...activeProfile.modelCapabilities } } : {}),
+      ...(activeProfile?.modelContextWindows ? { modelContextWindows: { ...activeProfile.modelContextWindows } } : {}),
       maxGroupPanels: serverConfig.maxGroupPanels,
       maxUploadBytes: serverConfig.maxUploadBytes,
       maxPastedImageBytes: MAX_PASTED_IMAGE_BYTES,

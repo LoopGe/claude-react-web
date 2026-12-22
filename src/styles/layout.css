@@ -430,25 +430,20 @@ body.resizing-col .app-body {
   flex-shrink: 0;
   color: var(--accent-text);
 }
-/* Working pulse (accent) vs unread (bright accent): trailing dots after the
-   label, mirroring the titlebar tab rhythm. */
+/* Working spinner (accent) vs unread (bright accent): trailing markers after
+   the label, mirroring the titlebar tab rhythm. */
 .session-nav-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-circle);
-  background: var(--accent);
+  /* The shared 12px IconLoader spinner (`.glyph-spin` supplies its canonical
+     800ms rotation) in a 12px slot, replacing the old 6px breathing dot. The
+     mount pop stays on the slot so the marker still eases in. */
+  width: var(--size-12px);
+  height: var(--size-12px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  /* Same 1.8s period as the whole-tab wash (accent-wash-pulse), and
-     phase-locked to it: both animations start on the same frame (both begin
-     when .working lands), and the keyframes are inverted so the dot is
-     BRIGHTEST when the wash peaks and dims as it recedes — one shared breath
-     instead of two competing pulses. The mount pop rides alongside as the
-     FIRST animation: it owns transform (scale) only in practice — the pulse,
-     listed later, wins the contested opacity — so the dot can pop in without
-     fighting the breath. */
-  animation:
-    session-nav-dot-in var(--motion-duration-fast) var(--motion-ease-enter) backwards,
-    status-pulse 1.8s ease-in-out infinite;
+  color: var(--accent);
+  animation: session-nav-dot-in var(--motion-duration-fast) var(--motion-ease-enter) backwards;
 }
 /* Whole-tab breathing for the working state, mirroring the chat WorkingBubble
    (working-bubble-pulse in chat.css) and the titlebar tab's
@@ -462,9 +457,9 @@ body.resizing-col .app-body {
    .session-nav-tab:hover and the active tab's accent-wash plate). An inset
    shadow sits between background and content, so it composes with both
    automatically. The huge spread just floods the tab's own border box;
-   nothing paints outside it, so nothing can be clipped. The 6px dot breathes
-   in phase with this wash (see .session-nav-dot) so the two read as one
-   breath. */
+   nothing paints outside it, so nothing can be clipped. The trailing spinner
+   (see .session-nav-dot) marks the same state at its own 800ms spin cadence
+   — the wash breathes independently now that its phase-locked dot is gone. */
 .session-nav-tab.working {
   animation: accent-wash-pulse 1.8s ease-in-out infinite;
 }
@@ -493,10 +488,9 @@ body.resizing-col .app-body {
 .session-nav-unread.exiting {
   animation: session-nav-dot-out var(--motion-duration-fast) var(--motion-ease-exit) forwards;
 }
-/* Dot pop / fade — shared by the unread badge and the status dots (the
-   working dot layers it under its breath instead). `backwards` on the pop,
-   `forwards` on the fade: the end states ARE the natural/unmounted states,
-   so nothing is held past the window. */
+/* Dot/marker pop / fade — shared by the unread badge and the status dots.
+   `backwards` on the pop, `forwards` on the fade: the end states ARE the
+   natural/unmounted states, so nothing is held past the window. */
 @keyframes session-nav-dot-in {
   from {
     opacity: 0;
@@ -507,9 +501,6 @@ body.resizing-col .app-body {
     transform: scale(1);
   }
 }
-/* The fade starts from full — a working dot cut near the breath's trough
-   brightens briefly before it goes (CSS can't key off the in-flight pulse
-   value), same accepted tradeoff as the wash fade. */
 @keyframes session-nav-dot-out {
   from {
     opacity: 1;
@@ -521,15 +512,16 @@ body.resizing-col .app-body {
   }
 }
 .session-nav-dot.exiting {
-  /* The breath cedes to the fade — this rule's two-class specificity beats
+  /* The exit cedes to the fade — this rule's two-class specificity beats
      the single-class .session-nav-dot animation list wholesale. */
   animation: session-nav-dot-out var(--motion-duration-fast) var(--motion-ease-exit) forwards;
 }
-/* Exceptional status dots (working/dormant/ended/waiting/err) reuse the
-   sidebar's .session-status-dot palette AND its 6px geometry, so one session
-   status reads at one size and one pulse across the sidebar card, the nav
-   strip (this file's home), and the desktop titlebar. The dormant ring is the
-   visible "slept" state on every surface. */
+/* Exceptional status dots (dormant/ended/waiting/err) reuse the sidebar's
+   .session-status-dot palette AND its 6px geometry, so one passive session
+   status reads at one size across the sidebar card, the nav strip (this
+   file's home), and the desktop titlebar. The dormant ring is the visible
+   "slept" state on every surface; the working state lives on `.session-nav-dot`
+   above. */
 /* Status dots pop in / fade out like the unread badge (strip surface only —
    the titlebar tabs keep their own motion scope). */
 .session-nav-tab .session-status-dot {
@@ -1228,81 +1220,8 @@ body.resizing-col .app-body {
   cursor: not-allowed;
   opacity: 0.45;
 }
-/* Effort-level badge — same pill shape as the mode badge. Neutral/muted by
-   default; tinted with --accent when set above the default 'high' so the
-   chip quietly signals a non-default reasoning depth. */
-.chat-panel-effort-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0;
-  padding: var(--space-0-5) var(--space-2);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-  color: var(--fg-muted);
-  background: transparent;
-  border: none;
-  border-radius: var(--radius-xs);
-  flex-shrink: 0;
-  user-select: none;
-  line-height: 1.35;
-  cursor: pointer;
-  text-transform: lowercase;
-  transition: background var(--motion-duration-fast) var(--motion-ease-standard), color var(--motion-duration-base) var(--motion-ease-standard), transform var(--motion-duration-fast) var(--motion-ease-standard);
-}
-/* Levels above the default 'high' (xhigh / max) get the accent tint so a
-   raised effort reads as a deliberate, active setting. low/medium/high stay
-   muted — they're the everyday range. */
-.chat-panel-effort-badge[data-effort-id="xhigh"],
-.chat-panel-effort-badge[data-effort-id="max"] {
-  color: var(--accent-text);
-  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
-}
-.chat-panel-effort-badge:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
-}
-.chat-panel-effort-badge:active:not(:disabled) { transform: translateY(0) scale(var(--motion-scale-press)); }
-.chat-panel-effort-badge:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-.chat-panel-effort-badge:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-/* Effort-level label — collapses to icon-only like the mode/fast labels,
-   expanding on hover, keyboard focus, or while the effort menu is open,
-   then 3s after the pointer leaves. Same 0fr->1fr grid width animation. */
-.chat-panel-effort-label {
-  display: grid;
-  grid-template-columns: 0fr;
-  opacity: 0;
-  padding-left: 0;
-  transition:
-    grid-template-columns var(--motion-duration-base) var(--motion-ease-standard) 3s,
-    opacity var(--motion-duration-base) var(--motion-ease-standard) 3s,
-    padding-left var(--motion-duration-base) var(--motion-ease-standard) 3s;
-}
-.chat-panel-effort-label > span {
-  overflow: hidden;
-  white-space: nowrap;
-  min-width: 0;
-}
-.chat-panel-effort-badge:hover .chat-panel-effort-label,
-.chat-panel-effort-badge:focus-within .chat-panel-effort-label,
-.chat-panel-effort-badge.effort-expanded .chat-panel-effort-label {
-  grid-template-columns: 1fr;
-  opacity: 1;
-  padding-left: var(--space-1);
-  transition-delay: 0s;
-}
-@media (prefers-reduced-motion: reduce) {
-  .chat-panel-effort-label {
-    transition: none;
-  }
-}
-
 /* Persona badge — the custom agent driving the main thread. Same pill
-   language as the effort badge: muted when no persona is set (a quiet,
+   language as the fast badge: muted when no persona is set (a quiet,
    opt-in control) and accent-tinted when one is active, since running the
    main conversation as a custom agent changes its prompt, model and tools
    and should be visible at a glance. */
@@ -1339,7 +1258,7 @@ body.resizing-col .app-body {
   cursor: not-allowed;
   opacity: 0.45;
 }
-/* Persona label — same 0fr->1fr collapse as the mode/fast/effort labels.
+/* Persona label — same 0fr->1fr collapse as the mode/fast labels.
    Unlike those, the text is a USER-CHOSEN agent name, so the expanded width
    is capped and ellipsised: a long definition name must not push the orb /
    send actions out of the composer toolbar. */
@@ -1374,7 +1293,7 @@ body.resizing-col .app-body {
   }
 }
 
-/* Thinking badge — same pill language as the effort badge. Muted while on
+/* Thinking badge — same pill language as the fast badge. Muted while on
    auto (the default), dimmed further when explicitly disabled, accent-tinted
    when a token budget is pinned. */
 .chat-panel-thinking-badge {
@@ -1410,7 +1329,7 @@ body.resizing-col .app-body {
   cursor: not-allowed;
   opacity: 0.45;
 }
-/* Thinking label — same collapse as the mode/fast/effort labels: icon-only
+/* Thinking label — same collapse as the mode/fast labels: icon-only
    by default, expands on hover, keyboard focus, or while the thinking menu
    is open, then 3s after the pointer leaves. */
 .chat-panel-thinking-label {
@@ -1441,103 +1360,6 @@ body.resizing-col .app-body {
     transition: none;
   }
 }
-
-/* Effort-level slider popover — anchored under the effort chip. Reuses the
-   .ctx-menu surface language (elevated bg, border, shadow, pop-in). */
-.effort-slider {
-  position: fixed;
-  width: 240px;
-  padding: var(--space-3) var(--space-3-5) var(--space-2-5);
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--card-shadow);
-  z-index: var(--z-overlay);
-  user-select: none;
-  transform-origin: top left;
-}
-/* Entrance/exit motion driven by motion.div (initial/animate/exit) in
-   EffortSlider.tsx — no data-state rules needed. */
-.effort-slider-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: var(--space-2);
-}
-.effort-slider-title {
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-  color: var(--fg-muted);
-}
-.effort-slider-value {
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-  font-family: var(--mono);
-  color: var(--accent-text);
-  text-transform: lowercase;
-}
-/* Native range, themed via accent. Track + thumb restyled for both webkit
-   and firefox so the discrete stops read consistently across browsers. */
-.effort-slider-range {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
-  height: var(--size-4px);
-  border-radius: var(--radius-2xs);
-  background: var(--bg-elev-2);
-  outline: none;
-  cursor: pointer;
-}
-.effort-slider-range:disabled { cursor: not-allowed; opacity: 0.45; }
-.effort-slider-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: var(--size-14px);
-  height: var(--size-14px);
-  border-radius: var(--radius-circle);
-  background: var(--accent);
-  border: 2px solid var(--bg-elev);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent),
-              var(--handle-shadow);
-  cursor: pointer;
-}
-.effort-slider-range::-moz-range-thumb {
-  width: var(--size-14px);
-  height: var(--size-14px);
-  border-radius: var(--radius-circle);
-  background: var(--accent);
-  border: 2px solid var(--bg-elev);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent),
-              var(--handle-shadow);
-  cursor: pointer;
-}
-.effort-slider-range:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent);
-}
-/* Tick labels — clickable named stops under the track. */
-.effort-slider-ticks {
-  display: flex;
-  justify-content: space-between;
-  margin-top: var(--space-2);
-  gap: var(--space-0-5);
-}
-.effort-slider-tick {
-  flex: 1;
-  padding: var(--space-0-5) 0;
-  font-size: var(--fs-2xs);
-  font-family: var(--mono);
-  color: var(--fg-muted);
-  background: transparent;
-  border: none;
-  border-radius: var(--radius-3xs);
-  cursor: pointer;
-  text-transform: lowercase;
-  text-align: center;
-  transition: color var(--motion-duration-fast) var(--motion-ease-standard), background var(--motion-duration-fast) var(--motion-ease-standard);
-}
-.effort-slider-tick:hover:not(:disabled) { background: var(--bg-elev-2); }
-.effort-slider-tick.active { color: var(--accent-text); font-weight: var(--fw-semibold); }
-.effort-slider-tick:disabled { cursor: not-allowed; }
 
 /* Meta-strip badges — model + git. Both are neutral pills sharing the
    mode badge's shape (rounded, mono, icon + value, hover/focus/disabled
@@ -2263,13 +2085,10 @@ body.resizing-col .app-body {
      attribute stamped by whoever performs the portal (see PORTAL_MARKER in
      src/theme.ts). Deliberately a marker rather than a roster of class names: a
      surface gets the compensation by portalling, not by being listed here.
-     The two surfaces that portal on their own — .effort-slider,
-     .appearance-panel — used to predate the marker and keep opaque fills under
-     a wallpaper today; they now stamp it too (EffortSlider / AppearancePanel
-     each call `markPortaledSurface`). Note that
-     .effort-slider is NOT a glass surface: its own fill is `var(--bg-elev)`, so
-     stamping the marker makes the whole slider — panel, track, thumb outline —
-     follow the Content slider. .appearance-panel DOES paint from
+     The surface that portals on its own — .appearance-panel — used to predate
+     the marker and keep opaque fills under a wallpaper today; it now stamps
+     it too (AppearancePanel calls `markPortaledSurface`). .appearance-panel
+     DOES paint from
      --glass-surface-bg, so only its inherited interior (swatch/skin rows,
      inputs) follows; that is the same fixed-frost contract every floating
      glass surface has.

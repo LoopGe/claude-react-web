@@ -131,16 +131,30 @@ export interface ModelCapabilities {
 
 ### 5. Client surfaces
 
-- Composer effort chip/slider reads `effortOptions`/`effortDefault`, shows
-  display names, shows the localized Default stop only when no model default
-  exists, posts `{ level: null }` for Default, and uses `data-effort-id` rather
-  than id-derived CSS classes for canonical emphasis.
-- The model seat (`ModelPicker`) is a two-level DSH-style menu: root `Model` /
-  `Effort` rows; Model drills into the existing searchable list; Effort lists
-  the current model's resolved levels with a Default row only when
-  `defaultEffort` is undefined. The trigger shows `model · effort`; selecting an
-  effort commits through the existing endpoint and closes. The standalone
-  effort chip remains as a shortcut using the same session metadata.
+- The model seat's effort flyout is the only effort picker; the standalone
+  composer effort chip (with its ContextMenu, CSS, and copy keys) was removed.
+  The model badge appends the effective level's display name as a readout.
+  Default is always listed first in the flyout (no explicit level — the
+  model's default applies, even when the model declares a default); choosing
+  it posts `{ level: null }`. `Ctrl/⌘+T` cycles the session's level through
+  Default + the model's levels and commits immediately; inside the model
+  picker it stages the lit model's pick instead. The standalone slider
+  (`EffortSlider`) was removed earlier.
+- The model seat (`ModelPicker`) is a dropdown anchored above the composer
+  model chip (the same portalled popover shell as `AgentPicker`): one flat,
+  searchable model list (recents, models, the custom-id row), with the lit
+  row showing the level it would run with and a flyout beside the card
+  listing Default + that model's levels (plus the lit model's declared
+  context window). Picking a level commits model + effort together through
+  `POST /sessions/:id/model` (same model → only the effort changes through
+  the effort endpoint); picking a row commits the model with its staged level
+  when one was stepped, else no explicit level (the model's default applies).
+  `←/→` and `Ctrl/⌘+T` step the lit model's level (staged until Enter/click),
+  `↑/↓` move the highlight, `Enter` confirms, `Esc` closes. A disabled picker
+  (session no longer running) is inert but still dismissable via Escape/outside
+  press. The flyout flips left/right and slides inward over the card when
+  neither side has room; `.model-picker-seat` widens the card and keeps
+  `overflow: visible` for the flyout while the list keeps its own scrollport.
 - `NewSessionDialog` derives effort choices from the selected model and resets
   effort to Default on a model change (including preset-driven model changes);
   agent preset/editor effort accepts opaque ids with canonical suggestions and
@@ -157,8 +171,16 @@ export interface ModelCapabilities {
   transitional fields were removed once all surfaces read the metadata object;
   only the legacy config `effort` array remains as a read alias.
 - **Keep the separate effort chip as the only UI and defer the model seat.**
-  Rejected: the approved design requires the DSH-style two-level model seat;
-  the standalone chip is kept as a shortcut rather than the sole entry.
+  Rejected: the approved design requires the model seat in the picker (now a
+  flat list + effort flyout). The chip was first kept as a shortcut, then
+  removed once the model seat carried the full effort pick — one entry point
+  instead of two.
+- **Make the model seat a centered modal (opencode's picker).** Tried and
+  rejected: the flat list + effort flyout, atomic model+effort commit and
+  context-window readout do not need a scrim dialog. The modal replaced the
+  composer-anchored dropdown with a centered `<Overlay variant="modal">` and
+  added `portalOwnerId` plumbing to the shared overlay just for it; the
+  anchored popover carries the same features without the modal chrome.
 - **Do not materialize `defaultEffort`.** Rejected: DSH resolves defaults before
   dispatch so the request reflects declared intent; the shipped Claude catalog
   declares `high` to preserve the Anthropic default. Profiles can opt out with
@@ -179,10 +201,10 @@ export interface ModelCapabilities {
   Add Off, and a default override; the JSON door and PUT refuse the same invalid
   shapes with the shared issue vocabulary. Legacy configs still load and
   re-save canonically.
-- Composer/model seat/New Session show exactly the selected model's levels;
-  Default appears only when the model has no default; unsupported choices are
-  rejected at entries (400), while stale stored values are cleared rather than
-  aliased.
+- Composer/model seat/New Session show exactly the selected model's levels and
+  always list Default alongside them (no explicit level — the model's default
+  applies); unsupported choices are rejected at entries (400), while stale
+  stored values are cleared rather than aliased.
 - Anthropic requests for catalog Opus/Sonnet now carry an explicit
   `output_config.effort: 'high'` when no level was chosen; OpenAI-compatible
   gateways receive declared wire values without clamping. `CONFIG.md`

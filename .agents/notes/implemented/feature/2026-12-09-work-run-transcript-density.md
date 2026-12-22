@@ -16,13 +16,13 @@ Visible boundaries cut a work run and are never folded: human user messages and 
 
 A native combined assistant message (reasoning + text + tool_use in one SDK frame) is projected by `splitMixedAssistantMessage` into maximal reasoning / content / tool runs. The reasoning run is process, the content run is a visible boundary, and the tool run is fold-eligible — so a reply stays visible while its own thinking joins the surrounding work run (the DSH "one node, two rows" shape). The store, log, and wire message stays combined; only the row projection splits. A lone reasoning row still folds (the header hides one thinking line); lone tool/monitor rows keep the single-row guard. The latest/final assistant prose is a visible boundary, not the end of the fold: work after it (a trailing tool call or background launch) folds into its own run, so a running turn never leaks raw process rows below its latest reply.
 
-The owner (`MessageList`) handles the lifecycle around the pure pass: live tail while running, post-completion hold timer, viewport anchor capture/restore, the user override map (expand/collapse wins over policy, search force-open wins over both), and background-live detection so a result frame does not fold a run whose tool/subagent is still working.
+The owner (`MessageList`) handles the lifecycle around the pure pass: live tail while running, the user override map (expand/collapse wins over policy, search force-open wins over both), and background-live detection so a result frame does not fold a run whose tool/subagent is still working.
 
 ## Presets
 
 `TranscriptDetailMode` (`shared/transcript-detail.ts`) maps to one `TranscriptPresentation` object that Work Run, `ToolGroupCard`, and `ThinkingBody` all read:
 
-- **standard** — the default: completed work holds briefly (1.2s) then folds; intermediate replies stay visible; reasoning preview on. Work Run is the single fold layer, so tool calls stay flat inside it (`toolGroups.grouping: 'flat'`, no nested ToolGroupCard).
+- **standard** — the default: completed work folds immediately (running work shows the live tail); intermediate replies stay visible; reasoning preview on. Work Run is the single fold layer, so tool calls stay flat inside it (`toolGroups.grouping: 'flat'`, no nested ToolGroupCard).
 - **classic** — the pre-Work-Run layout: no Work Run at all, but L1 tool groups still fold with the shipped auto-settle behavior (`grouping: 'grouped'`).
 
 The mode is a global config value with a per-session override (session Settings → Appearance, including reset-to-inherit). Exactly two modes ship: Standard (Work Run on, flat tools) and Classic (Work Run off, tool groups on). The presentation engine still supports the intermediate-reply fold switch for explicit presentation overrides/tests; no shipped preset uses it.
@@ -58,6 +58,8 @@ Flat tool rows are real rows in the Work Run pass: `summarizeWorkRun` counts too
 ## Consequences
 
 - Work Run headers are synthetic negative `itemIndex` rows (`-1_000_000 - n`), outside the existing leading/trailing sentinel ranges. They carry `ref`, `members`, `memberIds`, `memberItemIndices`, and `memberRows`; row ids, not item indices, remain the identity for anchors and reveal.
+- No post-completion settle hold: a finished or interrupted run folds immediately. A timed hold would have to reuse `open` (the only non-running visible body state is the whole segment), so it would reveal every member and then collapse — a flash on interruption.
+- A running run's collapsed body is its live-tail preview; the header toggle expands/collapses the full member list. An explicit close cannot hide the live tail while the run is active.
 - Open runs render their members inside the header's `AnimatedCollapse` body (ToolGroupCard's model); they are not individually virtualized. A historical collapsed run is header-only — the body mounts on first open — so a long transcript pays nothing until a run is opened.
 - The final/latest assistant prose is pushed visible and the fold continues after it: trailing work gets its own Work Run instead of raw rows.
 - The single-row guard is reasoning-aware: a segment of one reasoning row becomes a Work Run; a segment of one tool group or monitor event stays verbatim.
@@ -70,7 +72,7 @@ Flat tool rows are real rows in the Work Run pass: `summarizeWorkRun` counts too
 ## Testing
 
 - `src/components/message-list/work-run.test.ts` — pure fold classification, id stability, overrides/search/live-tail, the intermediate-reply fold override, the reasoning/reply split, work after the final/latest prose, single-turn drill-in folding + status mapping, and `loadOlder` anchor regressions over folded rows.
-- `src/components/MessageList.test.tsx` — rendered headers, toggle/search reveal, completion hold, background-live, the reply-fold override, the mixed-message reasoning fold, flat tool rows under standard, single-turn drill-in rendering, and a `firstItemIndex` prepend integration test.
+- `src/components/MessageList.test.tsx` — rendered headers, toggle/search reveal, immediate collapse on completion, background-live, the reply-fold override, the mixed-message reasoning fold, flat tool rows under standard, single-turn drill-in rendering, and a `firstItemIndex` prepend integration test.
 - `src/components/SubagentOverlay.test.tsx` / `WorkflowOverlay.test.tsx` — `transcriptDetail` and single-turn Work Run state forwarding.
 - `src/components/message-list/transcript-presentation.test.ts` — the preset matrix, including `classic`.
 - `src/components/message-list/message-split.test.ts` — reasoning / content / tool run splitting and redacted-thinking placement.

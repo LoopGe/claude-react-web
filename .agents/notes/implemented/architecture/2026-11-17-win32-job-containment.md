@@ -170,8 +170,9 @@ retired handle whose survivors exit naturally does not leak until host exit.
   the helper **refuses the kill and `log.error`s loudly** rather than
   force-killing an unverified PID; a mismatch (recycled PID) refuses with a
   `log.warn`. With identity verified, `taskkill /PID <pid> /T /F` with
-  `windowsHide`, fixed argv, never through a shell. Single writer: the native
-  Bash tool and `server/exec.ts` `onAbort` both kill through it.
+  `windowsHide`, fixed argv, never through a shell. Direct callers today:
+  `server/exec.ts` `onAbort` and `server/terminal.ts` teardown; shell tools go
+  through `spawnTracked` (see Shell-tool containment below).
 - **Dependency & bundle** — `koffi` 3.1.1 in `optionalDependencies`. koffi 3.1.1
   distributes its prebuilt binaries via platform-specific optional packages
   (`@koromix/koffi-<platform>`, e.g. `@koromix/koffi-win32-x64`); the actual
@@ -198,6 +199,58 @@ retired handle whose survivors exit naturally does not leak until host exit.
   `server/process-monitor.test.ts`, plus the `session-health`, native `bash` and
   `exec` suites) ride the existing `windows-platform` job's file list in
   `.github/workflows/ci.yml`; POSIX suites stay untouched.
+
+### Shell-tool containment (2026-12-22)
+
+The native-only removal (`d836a538`) deleted the SDK subprocess seam and
+`server/process-monitor.ts`, so the `createJobForProcess` / `activeCount` /
+`Win32JobError` surface above is historical. What survived in
+`server/win32-job.ts` is the creation-time identity primitives, the guarded
+`killTreeWin32` fallback, and (new) `createWin32Job()`.
+
+That left every shell-like spawn on the fallback: `killTree` on win32 ran
+`taskkill /PID <spawned-bash-pid> /T /F`. A 2026-12-22 session exposed its
+failure mode: a backgrounded `npx vite --port 5174 --strictPort` timed out
+after 120 s and delivered its `<task-notification>` (the model was told), but
+the Git Bash → npx → cmd → vite chain's Windows ParentProcessId path ran
+through an already-dead intermediate process, so `taskkill /T` reached only
+the outer bash and vite kept listening. `killTreeWin32` also ignored
+taskkill's exit status. Separately, a foreground command that detached
+children with a shell `&` / `( … & )` returned normally and left them running
+with no task record, no notification, and no kill.
+
+`server/process-tree.ts` (`spawnTracked`) now gives every shell-like spawn one
+OS container and a strict settle contract:
+
+- **Windows** — a Job Object per spawn; `AssignProcessToJobObject` runs
+  synchronously in the spawn tick (kill-on-close armed). `TerminateJobObject`
+  is the kill; job membership is independent of the PPID chain, closing the
+  dead-intermediate gap. If koffi is absent or create/assign fails (e.g. an
+  outer job refusing members), the spawn falls back to captured birth time +
+  guarded `killTreeWin32` (which now logs a non-zero taskkill status). On that
+  degraded fallback path strict cleanup after a *normal* exit cannot run (the
+  guarded taskkill needs a live root whose creation time can be verified, and
+  the root is already gone); timeout/abort still kill while the root lives.
+  The ms-scale assignment race is the same one the 11-17 decision accepted.
+- **POSIX** — `detached: true` makes the child its own process-group leader;
+  the kill signals `-pid`, and a process-exit hook kills any group still
+  registered (opencode's `cross-spawn-spawner` discipline).
+- **Strict settle** — when the direct child exits normally, remaining tree
+  members are terminated too, so a shell-`&` leftover cannot become an
+  untracked orphan. Output pipes get a 1 s drain window
+  (`DRAIN_AFTER_EXIT_MS`, opencode's CaptureDeadline equivalent) before the
+  read ends are destroyed, so a survivor holding inherited stdio cannot hang
+  the call. Callers that intentionally let detached work survive (the
+  user-typed `!` runner) are not migrated yet; they would need a deliberate
+  opt-out policy rather than the default.
+- **Call sites migrated**: `tools/bash.ts`, `tools/powershell.ts`,
+  `tools/monitor.ts`, `hooks/command-executor.ts`,
+  `connector-cli/process-runner.ts`. `tools/process-output.ts` keeps only the
+  bounded accumulator; the connector CLI runner dropped its own post-exit drain
+  timer because `spawnTracked` now owns it. Bash/PowerShell tool copy now says
+  shell-`&` leftovers are killed and `run_in_background` is the way to run
+  servers. `server/exec.ts` (`!` mode) and `server/terminal.ts` (node-pty)
+  still call `killTreeWin32` directly; their migration is a follow-up.
 
 ## Alternatives considered
 
@@ -240,6 +293,16 @@ retired handle whose survivors exit naturally does not leak until host exit.
   as a non-goal: POSIX pgid already covers the foreground tree, and the `setsid`
   escape it cannot reach is precisely the intentional-survivor semantic this
   design preserves.
+- **Keep `taskkill /T` for shell tools.** Rejected: the 2026-12-22 repro
+  proves it loses the real command tree whenever an intermediate shell
+  launcher exits; Job membership is the container the fallback never had.
+- **opencode-style disarm on success (`exit 0` keeps detached survivors).**
+  Rejected: the `(npx vite … &)` leak was an exit-0 foreground command, so
+  that policy would leave it exactly where it was. Strict leftover cleanup
+  was chosen; `run_in_background` is the supported long-running path.
+- **Suspended create via koffi `CreateProcessW` for Node spawns.** Deferred:
+  a full stdio/handle rewrite for a millisecond window; spawn-tick assignment
+  matches the 11-17 containment posture.
 - **Status quo.** Rejected: the 2026-11-17 incident proved accumulation is
   unbounded and eventually takes the machine down with it.
 
@@ -293,9 +356,11 @@ Costs and remaining boundaries, adopted knowingly:
   is the backstop, not a replacement. A graceful CLI exit that leaves foreground
   children is retired (trusted), matching the POSIX residual; only killed or
   crashed exits terminate survivors.
-- **Scope residual.** `server/exec.ts` and the native Bash tool tree-kill on
-  abort, but their host-hard-kill residual stays open — Jobs cover the claude
-  provider's CLI subprocess only.
+- **Scope residual.** Shell tools (`Bash`, `PowerShell`, `Monitor`, command
+  hooks, connector CLI) now own a Job per spawn, so their timeout/abort/normal
+  exit trees die and host hard-kill reaps them via kill-on-close.
+  `server/exec.ts` (`!` mode) and `server/terminal.ts` (node-pty) still use
+  the guarded `killTreeWin32`; their host-hard-kill residual stays open.
 
 ## Testing
 
@@ -311,6 +376,14 @@ terminates survivors; a crash terminates survivors and surfaces `onExit`;
 `reapRetiredJobs` closes an empty retired Job. The POSIX suites are unchanged
 and green. Full `npm run verify` (typechecks ×4, lint, `verify:agent-notes`,
 full vitest suite, build) and `npm run build:desktop` exit 0.
+
+Shell-tool containment (2026-12-22) is pinned by `server/win32-job.test.ts`
+(`Win32Job` assign/terminate and kill-on-close with a grandchild born after
+assignment), the Bash win32 regressions in
+`server/providers/native/tools/bash.test.ts` (timeout of
+`npx vite --port <free> --strictPort` must free the port; a detached
+`(node sleeper &)` must be gone after a normal exit), and the POSIX
+process-group tests in `server/process-tree.test.ts`.
 
 Manual hard-kill acceptance (2026-11-17, PASS): an isolated worktree server
 (pid 29632, port 3460, temp state-dir) hard-killed via `Stop-Process -Force`

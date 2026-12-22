@@ -19,7 +19,8 @@
 
 import { memo, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatedDetails } from '../AnimatedCollapse'
-import { useOptionalSessionField } from '../../session-store/selectors'
+import { useLiveScopeField } from '../../session-store/selectors'
+import type { LiveScope } from '../../session-store/types'
 import { useStickToBottom, syncScrollState } from '../../hooks/useStickToBottom'
 import { DraftBlocks } from './draft-body'
 import { thinkingPreviewText } from './thinking-preview'
@@ -30,23 +31,28 @@ import { useTranscriptPresentation } from './transcript-presentation'
  *  behavior, not just a prop-shape rule: a frozen row stays in the transcript
  *  while LATER turns stream. */
 export type ThinkingBodyProps =
-  /** LIVE streaming row: subscribes to the store's thinkingDraft. */
-  | { sessionId: string }
+  /** LIVE streaming row: subscribes to the explicit live scope's thinkingDraft. */
+  | { storeId: string; scope: LiveScope }
   /** SETTLED row: finalized frame / disk history, static text. */
   | { text: string }
   /** FROZEN interrupted half-card: static partial text, starts collapsed. */
   | { frozenText: string }
 
 export const ThinkingBody = memo(function ThinkingBody(props: ThinkingBodyProps) {
-  const sessionId = 'sessionId' in props ? props.sessionId : undefined
+  const storeId = 'storeId' in props ? props.storeId : undefined
+  const scope = 'scope' in props ? props.scope : undefined
   const settledText = 'text' in props ? props.text : undefined
   const frozenText = 'frozenText' in props ? props.frozenText : undefined
   // Frozen precedence is real, not a prop-shape guard: a frozen row stays in
   // the transcript while LATER turns stream, and it must never churn on (or
   // read) that turn's live draft. Its store subscription is inert.
   const frozen = frozenText != null
-  const live = !frozen && sessionId != null
-  const thinkingDraft = useOptionalSessionField(live ? sessionId : undefined, 'thinkingDraft')
+  const live = !frozen && storeId != null && scope != null
+  const thinkingDraft = useLiveScopeField(
+    live ? storeId : undefined,
+    live ? scope : undefined,
+    'thinkingDraft',
+  )
   const text = frozenText ?? (live ? (thinkingDraft?.text ?? '') : (settledText ?? ''))
   // Settled and frozen are always "done"; only a live draft tracks the store.
   const done = !live || (thinkingDraft?.done ?? false)

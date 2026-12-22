@@ -30,7 +30,6 @@ export const FLOATING_SURFACES = [
   // popovers adopted with V2
   'schedule-picker',
   'project-pop',
-  'effort-slider',
   'subagent-swarm-pop',
   'ctx-orb-pop',
   'monitor-detail-pop',

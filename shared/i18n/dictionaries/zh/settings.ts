@@ -301,7 +301,7 @@ export const zh = {
     '适用于每个会话的默认值。置顶标题与摘要两行可按会话覆盖（会话设置 → 外观）；流式预览仅是全局个人偏好。转录间距、消息文字密度、字号与动画速度现已移到顶栏的主题菜单。',
   'global.display.transcriptDetail': '转录详情',
   'global.display.transcriptDetailHint':
-    '标准：短暂保持后折叠工作过程；经典：保留引入工作段之前的布局（工具组仍折叠，不生成工作段）。每个会话可在自己的设置 → 外观中覆盖。',
+    '标准：工作完成后立即折叠；经典：保留引入工作段之前的布局（工具组仍折叠，不生成工作段）。每个会话可在自己的设置 → 外观中覆盖。',
   'transcriptDetail.standard': '标准',
   'transcriptDetail.classic': '经典',
 

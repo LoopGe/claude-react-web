@@ -9,13 +9,7 @@ import { MessageList } from './MessageList'
 import { McpAppsProvider } from '../hooks/useMcpApps'
 import { workRunStateForStatus } from './message-list/work-run'
 import type { TranscriptDetailMode } from '../../shared/transcript-detail'
-import type {
-  ActiveSubagent,
-  PlanStatus,
-  ToolResultEntry,
-  ToolStatus,
-  TranscriptItem,
-} from '../session-store/types'
+import { agentLiveScope, type ActiveSubagent, type PlanStatus, type ToolResultEntry, type ToolStatus, type TranscriptItem } from '../session-store/types'
 import type { QuestionAnswerEntry } from '../utils/question-answers'
 import { useT } from '../i18n/useT'
 
@@ -62,6 +56,8 @@ export function SubagentConversationBody({
       <MessageList
         items={items}
         sessionId={sessionId}
+        liveStoreId={sessionId}
+        liveScope={agentLiveScope(currentId)}
         cwd={cwd}
         parentToolUseIdFilter={currentId}
         subagent={current}

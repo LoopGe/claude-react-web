@@ -4,9 +4,9 @@
 
 import type { ResourceTab } from '../../resources/tab-store'
 import type { SessionInfo } from '../../types'
-import { browserResource } from '../../../shared/resource-address'
 import { useResourcePaneStore } from '../../resources/context'
 import { desktopBrowserSurface } from '../../host-capabilities'
+import { newBrowserTabAddress } from './browser-tab'
 import { IframeBrowserBody } from './IframeBrowserBody'
 import { WebviewBrowserBody } from './WebviewBrowserBody'
 
@@ -23,7 +23,7 @@ export function BrowserBody({ tab, session, initialUrl }: BrowserBodyProps) {
   // A guest popup becomes another browser tab in this session, never a
   // native window. Navigation params carry the approved URL (not persisted).
   const onOpenLink = (url: string) => {
-    store.open(session.id, browserResource(session.id, crypto.randomUUID()), {
+    store.open(session.id, newBrowserTabAddress(session.id), {
       params: { url },
     })
   }

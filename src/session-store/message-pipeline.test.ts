@@ -13,8 +13,9 @@
 //   9. supersede draft
 //   10. cleanup pendingConsumedMessages
 //   11. result branch: freeze draft, sweep turn, clear liveTurn, clear sending placeholders
-//   12. trimFront
-//   13. refusal-fallback / supersedes eviction
+//   12. reconcile sidechain live scopes with owner records
+//   13. trimFront
+//   14. refusal-fallback / supersedes eviction
 //
 // The tests cover each step's observable outcome AND specific orderings where
 // order matters (e.g. FIFO placeholder → effectiveConsumedAt propagation,
@@ -27,14 +28,20 @@ import { reduceSessionState } from './reducer'
 import { applyMessageConsumed, ackUserMessage } from './user-message-lifecycle'
 import {
   createInitialSessionState,
+  MAIN_LIVE_SCOPE,
+  agentLiveScope,
+  type ServerMirror,
   type SessionState,
   type TranscriptItem,
 } from './types'
 import { MEMORY_ITEM_CAP } from './transcript-log'
-import { flushLiveTurn } from './live-turn'
+import { createLiveScopeState, flushLiveTurn } from './live-turn'
 import type { SdkMessage } from '../types'
 
 // ── Message builders ────────────────────────────────────────────────────────
+
+const main = (m: ServerMirror) => m.liveScopes.get(MAIN_LIVE_SCOPE) ?? createLiveScopeState()
+const sub = (m: ServerMirror) => m.liveScopes.get(agentLiveScope('tu_sub')) ?? createLiveScopeState()
 
 function userMsg(uuid: string, text: string, receivedAt = 2_000): SdkMessage {
   return {
@@ -361,11 +368,11 @@ describe('applyMessage step 4: live-turn update (stream_event routes to liveTurn
     state = applyMessage(state, streamEventMsg('se-1', 'hello '))
     expect(state.mirror.items.some((it) => it.id === 'se-1')).toBe(false)
     // liveTurn accumulator holds the delta as an unflushed textChunk segment.
-    expect(state.mirror.liveTurn).not.toBeNull()
-    expect(state.mirror.liveTurn?.textChunks.some((s) => s.text.includes('hello'))).toBe(true)
+    expect(main(state.mirror).liveTurn).not.toBeNull()
+    expect(main(state.mirror).liveTurn?.textChunks.some((s) => s.text.includes('hello'))).toBe(true)
   })
 
-  it('does NOT route a sidechain stream_event to the main-thread liveTurn', () => {
+  it('routes a sidechain stream_event to that agent\'s scope, never the main liveTurn', () => {
     let state = freshState()
     state = applyMessage(state, {
       type: 'stream_event',
@@ -373,9 +380,8 @@ describe('applyMessage step 4: live-turn update (stream_event routes to liveTurn
       parent_tool_use_id: 'tu_sub',
       event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'sub' } },
     } as unknown as SdkMessage)
-    // Sidechain deltas land in the liveTurn but tagged sidechain:true — the
-    // main-thread segment filter excludes them.
-    expect(state.mirror.liveTurn?.textChunks.some((s) => !s.sidechain && s.text.includes('sub'))).toBe(false)
+    expect(main(state.mirror).liveTurn).toBeNull()
+    expect(sub(state.mirror).liveTurn?.textChunks).toEqual([{ text: 'sub' }])
   })
 })
 
@@ -440,11 +446,11 @@ describe('applyMessage step 8: prune finalized live-turn text', () => {
     state = applyMessage(state, streamEventMsg('se-1', 'partial'))
     // Flush to move textChunks → flushedText (the in-place draft also folds).
     state = { ...state, mirror: flushLiveTurn(state.mirror) }
-    expect(state.mirror.liveTurn?.flushedText.some((s) => s.text.includes('partial'))).toBe(true)
+    expect(main(state.mirror).liveTurn?.flushedText.some((s) => s.text.includes('partial'))).toBe(true)
     state = applyMessage(state, asstMsg('a-final', 'partial'))
     // The finalized text is in items; main-thread flushedText is pruned.
     expect(ids(state)).toContain('a-final')
-    expect(state.mirror.liveTurn?.flushedText.some((s) => !s.sidechain)).toBe(false)
+    expect(main(state.mirror).liveTurn?.flushedText).toEqual([])
   })
 })
 
@@ -456,17 +462,17 @@ describe('applyMessage step 9: supersede draft on finalized assistant', () => {
     // Seed a draft via a stream_event + flush.
     state = applyMessage(state, streamEventMsg('se-1', 'partial'))
     state = { ...state, mirror: flushLiveTurn(state.mirror) }
-    expect(state.mirror.draft).not.toBeNull()
+    expect(main(state.mirror).draft).not.toBeNull()
     state = applyMessage(state, asstMsg('a-final', 'partial'))
-    expect(state.mirror.draft).toBeNull()
-    expect(state.mirror.draftRowKeys['a-final']).toBeDefined()
+    expect(main(state.mirror).draft).toBeNull()
+    expect(main(state.mirror).draftRowKeys['a-final']).toBeDefined()
   })
 
   it('does NOT supersede for a sidechain assistant (parent_tool_use_id set)', () => {
     let state = freshState()
     state = applyMessage(state, streamEventMsg('se-1', 'partial'))
     state = { ...state, mirror: flushLiveTurn(state.mirror) }
-    const before = state.mirror.draft
+    const before = main(state.mirror).draft
     state = applyMessage(state, {
       type: 'assistant',
       uuid: 'a-sub',
@@ -474,7 +480,7 @@ describe('applyMessage step 9: supersede draft on finalized assistant', () => {
       message: { role: 'assistant', content: [{ type: 'text', text: 'sub' }] },
     } as unknown as SdkMessage)
     // Draft untouched — sidechain finalize doesn't supersede the main draft.
-    expect(state.mirror.draft).toBe(before)
+    expect(main(state.mirror).draft).toBe(before)
   })
 })
 
@@ -501,7 +507,7 @@ describe('applyMessage step 11: result branch (freeze draft, sweep, clear liveTu
       placeholderItem('optimistic:1', 'unanswered'),
     ])
     state = applyMessage(state, resultMsg('r-end'))
-    expect(state.mirror.liveTurn).toBeNull()
+    expect(main(state.mirror).liveTurn).toBeNull()
     // clearSendingPlaceholders ran in the result branch.
     expect(state.intent.pendingPlaceholders.size).toBe(0)
   })
@@ -510,10 +516,10 @@ describe('applyMessage step 11: result branch (freeze draft, sweep, clear liveTu
     let state = freshState()
     state = applyMessage(state, streamEventMsg('se-1', 'half'))
     state = { ...state, mirror: flushLiveTurn(state.mirror) }
-    expect(state.mirror.draft).not.toBeNull()
+    expect(main(state.mirror).draft).not.toBeNull()
     state = applyMessage(state, resultMsg('r-end'))
-    expect(state.mirror.draft).toBeNull()
-    expect(state.mirror.frozenDrafts).toHaveLength(1)
+    expect(main(state.mirror).draft).toBeNull()
+    expect(main(state.mirror).frozenDrafts).toHaveLength(1)
   })
 
   it('sweeps a stranded running subagent to interrupted at the result frame', () => {
@@ -633,10 +639,10 @@ describe('applyMessage: thinking-bearing frame supersedes the thinking row', () 
     let state = freshState()
     state = applyMessage(state, thinkingStreamMsg('se-1', 'ponder'))
     state = { ...state, mirror: flushLiveTurn(state.mirror) }
-    expect(state.mirror.thinkingDraft).not.toBeNull()
+    expect(main(state.mirror).thinkingDraft).not.toBeNull()
     state = applyMessage(state, thinkingAsstMsg('a-think', 'ponder'))
-    expect(state.mirror.thinkingDraft).toBeNull()
-    expect(state.mirror.draftRowKeys['a-think']).toBe('thinking:1')
+    expect(main(state.mirror).thinkingDraft).toBeNull()
+    expect(main(state.mirror).draftRowKeys['a-think']).toBe('thinking:1')
   })
 
   it('does NOT take over the text draft (regression fix: content-typed supersede)', () => {
@@ -644,25 +650,25 @@ describe('applyMessage: thinking-bearing frame supersedes the thinking row', () 
     state = applyMessage(state, thinkingStreamMsg('se-1', 'ponder'))
     state = applyMessage(state, streamEventMsg('se-2', 'text'))
     state = { ...state, mirror: flushLiveTurn(state.mirror) }
-    const draftBefore = state.mirror.draft
+    const draftBefore = main(state.mirror).draft
     state = applyMessage(state, thinkingAsstMsg('a-think', 'ponder'))
-    expect(state.mirror.draft).toBe(draftBefore)
-    expect(state.mirror.draftRowKeys['a-think']).toBe('thinking:1')
-    expect(state.mirror.thinkingDraft).toBeNull()
+    expect(main(state.mirror).draft).toBe(draftBefore)
+    expect(main(state.mirror).draftRowKeys['a-think']).toBe('thinking:1')
+    expect(main(state.mirror).thinkingDraft).toBeNull()
   })
 
   it('pure tool_use / empty-shell assistant frame supersedes nothing', () => {
     let state = freshState()
     state = applyMessage(state, streamEventMsg('se-1', 'text'))
     state = { ...state, mirror: flushLiveTurn(state.mirror) }
-    const draftBefore = state.mirror.draft
+    const draftBefore = main(state.mirror).draft
     state = applyMessage(state, toolUseMsg('a-tool', 'tu_1'))
-    expect(state.mirror.draft).toBe(draftBefore)
+    expect(main(state.mirror).draft).toBe(draftBefore)
     state = applyMessage(state, {
       type: 'assistant', uuid: 'a-empty', parent_tool_use_id: null,
       message: { role: 'assistant', content: [] },
     } as unknown as SdkMessage)
-    expect(state.mirror.draft).toBe(draftBefore)
+    expect(main(state.mirror).draft).toBe(draftBefore)
   })
 
   it('merged thinking+text frame aliases the text key and clears both drafts', () => {
@@ -674,9 +680,9 @@ describe('applyMessage: thinking-bearing frame supersedes the thinking row', () 
       type: 'assistant', uuid: 'a-merged', parent_tool_use_id: null,
       message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'ponder', signature: 's' }, { type: 'text', text: 'text' }] },
     } as unknown as SdkMessage)
-    expect(state.mirror.thinkingDraft).toBeNull()
-    expect(state.mirror.draft).toBeNull()
-    expect(state.mirror.draftRowKeys['a-merged']).toBe('draft:1')
+    expect(main(state.mirror).thinkingDraft).toBeNull()
+    expect(main(state.mirror).draft).toBeNull()
+    expect(main(state.mirror).draftRowKeys['a-merged']).toBe('draft:1')
   })
 })
 
@@ -687,9 +693,9 @@ describe('applyMessage: result freezes only the text draft, anchored to the resu
     state = applyMessage(state, streamEventMsg('se-2', 'half'))
     state = { ...state, mirror: flushLiveTurn(state.mirror) }
     state = applyMessage(state, resultMsg('r-end'))
-    expect(state.mirror.thinkingDraft).toBeNull()
-    expect(state.mirror.draft).toBeNull()
-    expect(state.mirror.frozenDrafts).toEqual([
+    expect(main(state.mirror).thinkingDraft).toBeNull()
+    expect(main(state.mirror).draft).toBeNull()
+    expect(main(state.mirror).frozenDrafts).toEqual([
       { kind: 'text', key: 'draft:1', text: 'half', anchorUuid: 'r-end' },
     ])
   })
@@ -699,17 +705,241 @@ describe('applyMessage: result freezes only the text draft, anchored to the resu
     state = applyMessage(state, thinkingStreamMsg('se-1', 'ponder'))
     state = { ...state, mirror: flushLiveTurn(state.mirror) }
     state = applyMessage(state, resultMsg('r-end'))
-    expect(state.mirror.thinkingDraft).toBeNull()
-    expect(state.mirror.frozenDrafts).toEqual([])
+    expect(main(state.mirror).thinkingDraft).toBeNull()
+    expect(main(state.mirror).frozenDrafts).toEqual([])
   })
 
-  it('SESSION_TERMINATED does not freeze thinkingDraft (draft symmetry — sweep only)', () => {
+  it('SESSION_TERMINATED clears every live scope (no live thinking row survives)', () => {
     let state = freshState()
     state = applyMessage(state, thinkingStreamMsg('se-1', 'ponder'))
     state = { ...state, mirror: flushLiveTurn(state.mirror) }
-    const thinkingBefore = state.mirror.thinkingDraft
+    expect(main(state.mirror).thinkingDraft).not.toBeNull()
     state = reduceSessionState(state, { type: 'SESSION_TERMINATED' })
-    expect(state.mirror.thinkingDraft).toBe(thinkingBefore)
-    expect(state.mirror.frozenDrafts).toHaveLength(0)
+    expect(state.mirror.liveScopes.size).toBe(0)
+    expect(main(state.mirror).thinkingDraft).toBeNull()
+    expect(main(state.mirror).frozenDrafts).toHaveLength(0)
+  })
+})
+
+describe('applyMessage: scoped live state around result boundaries', () => {
+  it('result preserves an active background agent scope; TASKS_SNAPSHOT completion settles it', () => {
+    let state = freshState()
+    state = applyMessage(state, {
+      type: 'stream_event',
+      uuid: 'se-bg',
+      parent_tool_use_id: 'tu-bg',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'bg work' } },
+    } as unknown as SdkMessage)
+    state = { ...state, mirror: flushLiveTurn(state.mirror) }
+    state = {
+      ...state,
+      mirror: {
+        ...state.mirror,
+        activeSubagents: new Map([['tu-bg', {
+          toolUseId: 'tu-bg', label: 'bg agent', status: 'background' as const, toolCount: 0,
+        }]]),
+      },
+    }
+    state = reduceSessionState(state, { type: 'MESSAGE', message: resultMsg('r-end') })
+    expect(main(state.mirror).liveTurn).toBeNull()
+    const bgScope = () => state.mirror.liveScopes.get(agentLiveScope('tu-bg'))
+    expect(bgScope()?.liveTurn).not.toBeNull()
+    // The parent turn end swept background -> pending; the agent scope stays live.
+    expect(bgScope()?.draft?.text).toBe('bg work')
+
+    state = reduceSessionState(state, {
+      type: 'TASKS_SNAPSHOT',
+      tasks: [{
+        taskId: 'tu-bg', toolUseId: 'tu-bg', description: 'bg agent', status: 'completed',
+        isBackgrounded: true, updatedAt: 2,
+      }] as never,
+    })
+    expect(bgScope()?.liveTurn).toBeNull()
+    expect(bgScope()?.draft).toBeNull()
+    expect(bgScope()?.frozenDrafts).toEqual([
+      { kind: 'text', key: 'agent:tu-bg:draft:1', text: 'bg work', placement: 'tail' },
+    ])
+  })
+
+  it('DISMISS_SUBAGENT closes the scope once; late deltas are dropped and a finalized frame salvages the tail', () => {
+    let state = freshState()
+    state = {
+      ...state,
+      mirror: {
+        ...state.mirror,
+        activeSubagents: new Map([['tu-dis', {
+          toolUseId: 'tu-dis', label: 'agent', status: 'background' as const, toolCount: 0,
+        }]]),
+      },
+    }
+    state = applyMessage(state, {
+      type: 'stream_event',
+      uuid: 'se-dis',
+      parent_tool_use_id: 'tu-dis',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'partial' } },
+    } as unknown as SdkMessage)
+    state = { ...state, mirror: flushLiveTurn(state.mirror) }
+    state = reduceSessionState(state, { type: 'DISMISS_SUBAGENT', toolUseId: 'tu-dis' })
+    const scope = () => state.mirror.liveScopes.get(agentLiveScope('tu-dis'))
+    expect(scope()?.liveTurn).toBeNull()
+    expect(scope()?.frozenDrafts).toEqual([
+      { kind: 'text', key: 'agent:tu-dis:draft:1', text: 'partial', placement: 'tail' },
+    ])
+
+    // The dismissed async subagent keeps streaming; late deltas are dropped.
+    state = applyMessage(state, {
+      type: 'stream_event',
+      uuid: 'se-dis-late',
+      parent_tool_use_id: 'tu-dis',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: ' late' } },
+    } as unknown as SdkMessage)
+    expect(scope()?.liveTurn).toBeNull()
+    expect(scope()?.frozenDrafts).toHaveLength(1)
+
+    // Its finalized assistant frame salvages the tail half-card in place.
+    state = applyMessage(state, {
+      type: 'assistant',
+      uuid: 'a-dis-final',
+      parent_tool_use_id: 'tu-dis',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'partial late' }] },
+    } as unknown as SdkMessage)
+    expect(scope()?.frozenDrafts).toEqual([])
+    expect(scope()?.draftRowKeys['a-dis-final']).toBe('agent:tu-dis:draft:1')
+  })
+
+  it('settles a terminal sidechain scope before trimFront prunes its owner record', () => {
+    let state = freshState()
+    state = applyMessage(state, {
+      type: 'stream_event',
+      uuid: 'se-old',
+      parent_tool_use_id: 'tu-old',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'old partial' } },
+    } as unknown as SdkMessage)
+    state = { ...state, mirror: flushLiveTurn(state.mirror) }
+    state = {
+      ...state,
+      mirror: {
+        ...state.mirror,
+        activeSubagents: new Map([['tu-old', {
+          toolUseId: 'tu-old', label: 'old', status: 'running' as const, toolCount: 0,
+        }]]),
+      },
+    }
+    // Pad to the exact trim threshold (CAP + 256) while the owner is running.
+    let i = 0
+    while (state.mirror.items.length < MEMORY_ITEM_CAP + 256) {
+      state = applyMessage(state, asstMsg(`pad-${i}`, `n${i}`, i + 1))
+      i++
+    }
+    expect(state.mirror.items.length).toBe(MEMORY_ITEM_CAP + 256)
+    const oldScope = () => state.mirror.liveScopes.get(agentLiveScope('tu-old'))
+    expect(oldScope()?.liveTurn).not.toBeNull()
+
+    // The owner settles; its tool_use is not in the retained items, so the
+    // trim in this same call drops the record. Settling BEFORE the trim must
+    // still see the terminal record (post-trim it would read as unknown).
+    const record = state.mirror.activeSubagents.get('tu-old')!
+    state = {
+      ...state,
+      mirror: {
+        ...state.mirror,
+        activeSubagents: new Map([['tu-old', { ...record, status: 'done' as const }]]),
+      },
+    }
+    state = applyMessage(state, asstMsg('pad-next', 'next', i + 1))
+    expect(state.mirror.items.length).toBeLessThanOrEqual(MEMORY_ITEM_CAP + 256)
+    expect(state.mirror.activeSubagents.has('tu-old')).toBe(false)
+    expect(oldScope()?.closed).toBe(true)
+    expect(oldScope()?.liveTurn).toBeNull()
+    expect(oldScope()?.frozenDrafts).toEqual([
+      { kind: 'text', key: 'agent:tu-old:draft:1', text: 'old partial', placement: 'tail' },
+    ])
+  })
+
+  it('TASKS_SNAPSHOT rescue reopens a prematurely closed async scope and continues its draft', () => {
+    let state = freshState()
+    state = {
+      ...state,
+      mirror: {
+        ...state.mirror,
+        activeSubagents: new Map([['tu-bg', {
+          toolUseId: 'tu-bg', label: 'bg', status: 'running' as const, toolCount: 0,
+        }]]),
+      },
+    }
+    state = applyMessage(state, {
+      type: 'stream_event',
+      uuid: 'se-bg',
+      parent_tool_use_id: 'tu-bg',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'partial' } },
+    } as unknown as SdkMessage)
+    state = { ...state, mirror: flushLiveTurn(state.mirror) }
+    // A turn-end sweep mis-settled the async agent to `interrupted`.
+    state = {
+      ...state,
+      mirror: {
+        ...state.mirror,
+        activeSubagents: new Map([['tu-bg', {
+          toolUseId: 'tu-bg', label: 'bg', status: 'interrupted' as const, toolCount: 0,
+        }]]),
+      },
+    }
+    state = applyMessage(state, asstMsg('pad', 'x'))
+    const bgScope = () => state.mirror.liveScopes.get(agentLiveScope('tu-bg'))
+    expect(bgScope()?.closed).toBe(true)
+    expect(bgScope()?.frozenDrafts).toHaveLength(1)
+
+    // TASKS_SNAPSHOT rescues interrupted → background: reopen the scope and
+    // restore the tail as the live draft (no duplicate frozen card).
+    state = reduceSessionState(state, {
+      type: 'TASKS_SNAPSHOT',
+      tasks: [{
+        taskId: 'tu-bg', toolUseId: 'tu-bg', description: 'bg', status: 'running',
+        isBackgrounded: true, updatedAt: 2,
+      }] as never,
+    })
+    expect(state.mirror.activeSubagents.get('tu-bg')?.status).toBe('background')
+    expect(bgScope()?.closed).toBe(false)
+    expect(bgScope()?.frozenDrafts).toEqual([])
+    expect(bgScope()?.draft).toEqual({ key: 'agent:tu-bg:draft:1', text: 'partial' })
+
+    // Late deltas append to the restored draft again.
+    state = applyMessage(state, {
+      type: 'stream_event',
+      uuid: 'se-bg-more',
+      parent_tool_use_id: 'tu-bg',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: ' more' } },
+    } as unknown as SdkMessage)
+    state = { ...state, mirror: flushLiveTurn(state.mirror) }
+    expect(bgScope()?.draft?.text).toBe('partial more')
+
+    // The finalized frame supersedes the restored draft without a duplicate tail.
+    state = applyMessage(state, {
+      type: 'assistant',
+      uuid: 'a-bg-final',
+      parent_tool_use_id: 'tu-bg',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'partial more' }] },
+    } as unknown as SdkMessage)
+    expect(bgScope()?.draft).toBeNull()
+    expect(bgScope()?.frozenDrafts).toEqual([])
+    expect(bgScope()?.draftRowKeys['a-bg-final']).toBe('agent:tu-bg:draft:1')
+  })
+
+  it('hard eviction of an owner record also drops its sidechain live scope', () => {
+    let state = freshState()
+    state = applyMessage(state, toolUseMsg('a-agent', 'tu-evict', 'Agent'))
+    expect(state.mirror.activeSubagents.has('tu-evict')).toBe(true)
+    state = applyMessage(state, {
+      type: 'stream_event',
+      uuid: 'se-evict',
+      parent_tool_use_id: 'tu-evict',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'partial' } },
+    } as unknown as SdkMessage)
+    state = { ...state, mirror: flushLiveTurn(state.mirror) }
+    expect(state.mirror.liveScopes.has(agentLiveScope('tu-evict'))).toBe(true)
+
+    state = reduceSessionState(state, { type: 'EVICT_MESSAGES', uuids: ['a-agent'] })
+    expect(state.mirror.activeSubagents.has('tu-evict')).toBe(false)
+    expect(state.mirror.liveScopes.has(agentLiveScope('tu-evict'))).toBe(false)
   })
 })

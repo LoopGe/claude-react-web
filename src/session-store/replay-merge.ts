@@ -45,6 +45,7 @@ import { applyMessage } from './message-pipeline'
 import { prependMessages } from './transcript-log'
 import { reapplyDismissed } from './sidechain-index'
 import { sweepAtTurnEnd } from './turn-status'
+import { reconcileLiveScopes } from './live-turn'
 import { applyPermissionRequest } from './tool-index'
 
 /** Deduplicate a REPLAY_REPLACE payload by uuid. A single server-built burst
@@ -187,16 +188,13 @@ export function replayReplace(
     // ONLY in `liveTurn` — stream_event deltas never enter the history ring
     // (the replay cannot carry them), so nulling liveTurn here made the
     // in-progress draft vanish even though the turn was still running server-side.
-    // A `result` in the replay's NEWER slice is the one reliable "the turn
-    // ended" signal: it always sits chronologically after the cache (a
-    // liveTurn can only belong to a turn started after the cache's last item),
-    // and applyMessage also nulls liveTurn on it below. A result in the
+    // A `result` in the replay's NEWER slice lands through applyMessage below
+    // and clears the main scope's live state there. A result in the
     // OLDER/prepended slice predates the cache window and must NOT clear a
-    // still-current liveTurn.
-    const turnEnded = newer.some((m) => m.type === 'result')
+    // still-current live state. Sidechain scopes stay scoped to their own
+    // records and are settled below once the replay rebuilds the indexes.
     let state: SessionState = withMirror(prevState, {
       ...prevMirror,
-      liveTurn: turnEnded ? null : prevMirror.liveTurn,
       replayReady: true,
     })
     for (const permission of permissions) {
@@ -232,8 +230,10 @@ export function replayReplace(
     // fresh-state path below.
     // Re-apply client-side dismissals: the merge rebuilds activeSubagents from
     // the replay payload, which has no record of the dismiss. Same rationale as
-    // the fresh-state path below. Idempotent.
-    return reapplyDismissed(state)
+    // the fresh-state path below. Idempotent. A dismissal is terminal, so any
+    // scope it strands settles here too.
+    const dismissed = reapplyDismissed(state)
+    return withMirror(dismissed, reconcileLiveScopes(dismissed.mirror))
   }
   // Fresh state path: the prior mirror has no items (cold start, or the cache
   // was empty before the replay). Start from `prevMirror` rather than a brand-
@@ -277,7 +277,7 @@ export function replayReplace(
   // reintroduce stale placeholders and lose the dismissal pruning.
   return {
     sessionId: prevState.sessionId,
-    mirror: { ...sweptMirror, replayReady: true },
+    mirror: { ...reconcileLiveScopes(sweptMirror), replayReady: true },
     intent: working.intent,
   }
 }

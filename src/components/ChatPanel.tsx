@@ -42,10 +42,12 @@ import { useModelOptions } from '../hooks/useModelOptions'
 import { AnimatePresence } from 'motion/react'
 import { ModelPicker } from './ModelPicker'
 import { AgentPicker } from './AgentPicker'
-import { EffortSlider, type EffortChoice } from './EffortSlider'
+import { resolveModelCapabilities } from '../../shared/model-capability'
+import { cycleEffortLevel, isEffortCycleShortcut } from '../utils/effort-cycle'
+import { getEscapeStackCount } from '../hooks/floating-surface-registry'
 import { basenameOf } from '../utils/paths'
 import { ProjectPopover } from './ProjectPopover'
-import { IconCheck, IconFolder, IconLoader, IconGauge, IconBrain, IconLayers, IconEyeOff, IconMask, IconGitBranch, IconGitFork, IconRefresh } from './icons/ToolIcons'
+import { IconCheck, IconFolder, IconLoader, IconGauge, IconBrain, IconEyeOff, IconMask, IconGitBranch, IconGitFork, IconRefresh } from './icons/ToolIcons'
 import { useAgentDefinitions } from '../hooks/useAgentDefinitions'
 import { PermissionModeIcon, permissionModeLabel } from './permission-mode-display'
 import {
@@ -473,7 +475,7 @@ export const ChatPanel = memo(function ChatPanel({
   const recapOpen =
     !!session.recap &&
     (recapDismissedAt === null || session.recap.generatedAt !== recapDismissedAt)
-  /** Anchor for the model picker dropdown. Non-null = picker visible. `source`
+  /** Anchor for the model seat's dropdown. Non-null = picker visible. `source`
    *  is the chip itself, which the portalled picker needs to stamp this
    *  panel as the surface's owner (see `markPortaledSurface`); required so
    *  no caller can drop the ownership stamp by accident. */
@@ -489,8 +491,6 @@ export const ChatPanel = memo(function ChatPanel({
    *  over dark-theme styling; the native control's dropdown surface
    *  can't be restyled across browsers. */
   const [permMenu, setPermMenu] = useState<{ x: number; y: number } | null>(null)
-  /** Anchor for the effort-level menu. Non-null = menu visible. */
-  const [effortMenu, setEffortMenu] = useState<{ x: number; y: number } | null>(null)
   const [thinkingMenu, setThinkingMenu] = useState<{ x: number; y: number } | null>(null)
   /** Anchor for the persona (main-thread agent) menu. Non-null = visible. */
   const [personaMenu, setPersonaMenu] = useState<{ x: number; y: number; source: Element | null } | null>(null)
@@ -513,6 +513,16 @@ export const ChatPanel = memo(function ChatPanel({
   // localStorage as a fallback so the list isn't empty during the brief
   // fetch window.
   const modelOptions = useModelOptions(session.id, !!modelMenu && !!session.running, session.profileId)
+  /** Resolve any model's reasoning metadata against the profile declarations
+   *  (catalog fallback) — shared by the picker rows and the optimistic switch
+   *  projection so the two cannot disagree. */
+  const resolveModelReasoning = useCallback(
+    (model: string) => resolveModelCapabilities(
+      { modelCapabilities: modelOptions.modelCapabilities },
+      model,
+    ).reasoning,
+    [modelOptions.modelCapabilities],
+  )
   // Custom agent definitions, for the persona chip's menu. Fetched once on
   // mount (a small list) and re-fetched when the menu opens, so a definition
   // added or toggled elsewhere in the app shows up without a remount.
@@ -719,29 +729,6 @@ export const ChatPanel = memo(function ChatPanel({
     if (worktreeOpen && !activeWorktree) onCloseWorktree()
   }, [worktreeOpen, activeWorktree, onCloseWorktree])
 
-  const commitModel = (next: string) => {
-    const value = next.trim()
-    setModelMenu(null)
-    if (value === (session.model ?? '')) return
-    // One switch at a time. The chip's `disabled` covers the visible case, but
-    // this guard is the authoritative stop: a second pick that arrived in the
-    // same tick would still pass a stale `disabled`, and a switch started from
-    // SettingsPanel's model select is invisible to this component entirely.
-    // Without it the overlap issues a second POST and then clears the shared
-    // label when IT settles, dropping the indicator while the first is still
-    // in flight.
-    if (modelSwitchLabel !== null) return
-    setModelSwitchLabel(shortenModel(value, tStatus))
-    void commitWithRollback(
-      session,
-      `/sessions/${session.id}/model`,
-      { model: value || undefined },
-      { model: session.model },
-      tRuntime('chatPanel.modelFailed'),
-      onSessionUpdate,
-      toast.error,
-    ).finally(() => setModelSwitchLabel(null))
-  }
 
   const commitPermissionMode = (preset: PermissionPresetId) => {
     // Compare by projection: opening a legacy session on acceptEdits and
@@ -772,16 +759,16 @@ export const ChatPanel = memo(function ChatPanel({
     )
   }, [session, onSessionUpdate, toast.error, tRuntime])
 
+  /** Commit an explicit (or cleared) reasoning level through /effort-level.
+   *  The model seat routes a same-model pick here; a different model commits
+   *  the pair atomically via commitModelEffort instead. */
   const commitEffortLevel = (level: EffortLevel | undefined) => {
-    // The shortcut slider stays open so the user can drag across stops
-    // (dismissal is outside-click / Escape owned by EffortSlider); the model
-    // seat's Effort pane closes itself after choosing. Guard against a no-op
-    // commit when the effective level is unchanged (undefined = Default).
-    const effective = explicitEffort ?? session.effortDefault
-    if (level === effective) return
-    // Optimistically update the session so the (controlled) slider thumb
-    // follows the drag instantly. commitWithRollback reconciles to the
-    // server's response and rolls back to `before` if the POST fails.
+    // Guard against a no-op commit when the explicit level is unchanged
+    // (undefined = Default / no explicit level).
+    if (level === session.effortLevel) return
+    // Optimistically update the session so the model badge's effort readout
+    // follows instantly. commitWithRollback reconciles to the server's
+    // response and rolls back to `before` if the POST fails.
     const optimistic: SessionInfo = { ...session }
     if (level === undefined) delete optimistic.effortLevel
     else optimistic.effortLevel = level
@@ -795,6 +782,42 @@ export const ChatPanel = memo(function ChatPanel({
       onSessionUpdate,
       toast.error,
     )
+  }
+
+  /** The model seat's commit: one pick carries the model AND the reasoning
+   *  level it should run with (undefined = no explicit level — the model's
+   *  default applies). Same model → only the effort changes (the existing
+   *  endpoint); a different model → a single /model POST with the effort so
+   *  the pair lands atomically (the server validates the level against the
+   *  target model before switching). */
+  const commitModelEffort = (nextModel: string, effort: EffortLevel | undefined) => {
+    setModelMenu(null)
+    if (chipsDisabled || modelSwitchLabel !== null) return
+    const value = nextModel.trim()
+    if (value === (session.model ?? '')) {
+      commitEffortLevel(effort)
+      return
+    }
+    setModelSwitchLabel(shortenModel(value, tStatus))
+    const optimistic: SessionInfo = { ...session, model: value }
+    if (effort === undefined) delete optimistic.effortLevel
+    else optimistic.effortLevel = effort
+    // Project the target model's reasoning metadata so the badge does not show
+    // the previous model's level during the switch (the server response
+    // replaces it with the authoritative projection).
+    const target = resolveModelReasoning(value)
+    optimistic.effortOptions = target.efforts.map(({ id, name }) => ({ id, name }))
+    optimistic.effortDefault = target.defaultEffort
+    onSessionUpdate(optimistic)
+    void commitWithRollback(
+      session,
+      `/sessions/${session.id}/model`,
+      { model: value, effort: effort ?? null },
+      { model: session.model, effortLevel: session.effortLevel },
+      tRuntime('chatPanel.modelFailed'),
+      onSessionUpdate,
+      toast.error,
+    ).finally(() => setModelSwitchLabel(null))
   }
   /** Switch the MAIN-THREAD agent (persona) — its system prompt, model and
    *  tool restrictions. `null` clears it back to a plain session.
@@ -882,9 +905,10 @@ export const ChatPanel = memo(function ChatPanel({
             value: Math.round((session.thinking.budgetTokens ?? 0) / 1024),
           })
   const THINKING_BUDGETS = [4096, 8192, 16384, 32768] as const
-  // Effort chip reads the model's resolved reasoning metadata. No options →
-  // hide the control (no global ladder fallback); a leading Default stop is
-  // shown only when the model declares no default level.
+  // Reasoning levels come from the model's resolved reasoning metadata (no
+  // global ladder fallback). The model seat's effort flyout is the only
+  // picker; the model badge appends the effective level's display name so the
+  // shelf still reads at a glance.
   const effortOptions = session.effortOptions ?? []
   const effortVisible = effortOptions.length > 0
   const explicitEffort = session.effortLevel !== undefined
@@ -899,10 +923,38 @@ export const ChatPanel = memo(function ChatPanel({
   const effortLabel = effectiveEffort === undefined
     ? t('panel.effort.default')
     : effortOptions.find(option => option.id === effectiveEffort)?.name ?? effectiveEffort
-  const effortChoices: EffortChoice[] = [
-    ...(modelDefaultEffort === undefined ? [{ label: t('panel.effort.default') }] : []),
-    ...effortOptions.map(option => ({ id: option.id, label: option.name })),
-  ]
+  // The model picker's per-model reasoning resolver: the same shared resolver
+  // the New Session dialog uses, over the profile's declarations (catalog
+  // fallback). Memoized so ModelPicker's resolver callbacks stay stable.
+  const pickerEffort = useMemo(() => ({
+    current: explicitEffort,
+    resolve: resolveModelReasoning,
+  }), [explicitEffort, resolveModelReasoning])
+  // Ctrl/⌘+T cycles the session's effort through Default + the model's levels
+  // (same order as the model seat's effort flyout) and commits immediately.
+  // The model picker owns Ctrl+T while open (it stages the lit model's pick),
+  // and only the focused panel reacts in a multi-panel layout.
+  const cycleSessionEffort = () => {
+    const ids = effortOptions.map((option) => option.id)
+    commitEffortLevel(cycleEffortLevel(explicitEffort, ids, 1))
+  }
+  const cycleEffortRef = useRef(cycleSessionEffort)
+  useLayoutEffect(() => {
+    cycleEffortRef.current = cycleSessionEffort
+  })
+  useEffect(() => {
+    if (!focused || modelMenu) return
+    const onKey = (e: KeyboardEvent) => {
+      if (!isEffortCycleShortcut(e)) return
+      // Don't steal Ctrl+T while a dialog/menu/popover sits above the panel.
+      if (getEscapeStackCount() > 0) return
+      if (chipsDisabled || modelSwitchLabel !== null || !effortVisible) return
+      e.preventDefault()
+      cycleEffortRef.current()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [focused, modelMenu, chipsDisabled, modelSwitchLabel, effortVisible])
 
   const permMode = session.permissionMode ?? 'default'
   /** Track the previous mode for the badge's icon slide transition. Runs in a
@@ -1015,36 +1067,6 @@ export const ChatPanel = memo(function ChatPanel({
           </button>
         </HoverHint>
       )}
-      {/* Effort-level control. Shown when the current model declares at least
-          one reasoning level; the slider lists exactly those levels (plus a
-          Default stop when the model has no default). Chip shows the active
-          level name, or the localized Default when none applies. */}
-      {effortVisible && (
-        <HoverHint
-          label={t('panel.effort.hint', { level: effortLabel })}
-          side="top"
-        >
-          <button
-            type="button"
-            key={`effort-${effectiveEffort ?? 'default'}`}
-            className={`btn btn-icon chat-panel-effort-badge${effortMenu ? ' effort-expanded' : ''}`}
-            data-effort-id={effectiveEffort}
-            disabled={chipsDisabled}
-            aria-haspopup="menu"
-            aria-expanded={!!effortMenu}
-            aria-label={t('panel.effort.aria', { level: effortLabel })}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation()
-              const rect = (e.currentTarget as HTMLButtonElement).getBoundingClientRect()
-              setEffortMenu({ x: rect.left, y: rect.top - 4 })
-            }}
-          >
-            <IconLayers size={14} aria-hidden />
-            <span className="chat-panel-effort-label"><span>{effortLabel}</span></span>
-          </button>
-        </HoverHint>
-      )}
       {/* Extended-thinking control. Shown unless the model is known to not
           support thinking (thinkingSupported === false → chip hidden);
           undefined capability fails open. Menu offers Auto (model decides),
@@ -1089,10 +1111,6 @@ export const ChatPanel = memo(function ChatPanel({
     chipsDisabled,
     commitFastMode,
     currentDisplay,
-    effectiveEffort,
-    effortLabel,
-    effortMenu,
-    effortVisible,
     fastCooldown,
     fastOn,
     fastState,
@@ -1260,7 +1278,7 @@ export const ChatPanel = memo(function ChatPanel({
           // picker's own `disabled` reads: two different signals would let the
           // chip open a picker whose every row is already disabled.
           disabled={chipsDisabled || modelSwitchLabel !== null}
-          aria-haspopup="listbox"
+          aria-haspopup="dialog"
           aria-expanded={!!modelMenu}
           aria-busy={modelSwitching}
           aria-label={
@@ -1274,10 +1292,7 @@ export const ChatPanel = memo(function ChatPanel({
           onClick={(e) => {
             e.stopPropagation()
             // Open only. Closing is handled by the picker's own
-            // outside-click / Escape listeners (matching the perm-mode
-            // menu). A toggle here can't work: the picker's window
-            // mousedown listener fires before this click and has
-            // already closed it, so toggling would just reopen.
+            // outside-click / Escape listeners (matching the persona picker).
             const rect = (e.currentTarget as HTMLButtonElement).getBoundingClientRect()
             // `source` lets the portalled picker find this panel's theme
             // vars (it is no longer a DOM descendant of the panel).
@@ -1463,20 +1478,6 @@ export const ChatPanel = memo(function ChatPanel({
           )}
         </AnimatePresence>
         <AnimatePresence>
-          {effortMenu && (
-            <EffortSlider
-              key="effort"
-              anchor={effortMenu}
-              placement="above"
-              levels={effortChoices}
-              current={effectiveEffort}
-              disabled={chipsDisabled}
-              onSelect={(l) => commitEffortLevel(l)}
-              onClose={() => setEffortMenu(null)}
-            />
-          )}
-        </AnimatePresence>
-        <AnimatePresence>
           {thinkingMenu && (
             <ContextMenu
               key="thinking"
@@ -1547,17 +1548,13 @@ export const ChatPanel = memo(function ChatPanel({
               placement="above"
               current={session.model}
               options={modelOptions}
-              effort={effortVisible ? {
-                options: effortOptions,
-                defaultEffort: modelDefaultEffort,
-                current: effectiveEffort,
-                onSelect: (level) => commitEffortLevel(level),
-              } : undefined}
+              effort={pickerEffort}
+              contextWindows={modelOptions.modelContextWindows}
               // Same in-flight signal as the chip's own `disabled` (not the
               // delayed spinner one): keeping the two in step is what stops the
               // chip from opening a picker whose every row is already disabled.
               disabled={chipsDisabled || modelSwitchLabel !== null}
-              onSelect={(model) => commitModel(model)}
+              onSelect={(model, level) => commitModelEffort(model, level)}
               onClose={() => setModelMenu(null)}
             />
           )}

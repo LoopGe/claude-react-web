@@ -238,6 +238,25 @@ describe('ContextPage', () => {
     expect(screen.getAllByText('System prompt').length).toBeGreaterThan(0)
   })
 
+  it('keeps Added-chart bars inside the plot when the first prompt dwarfs the deltas', () => {
+    const baseStep = detailedUsage.steps![0]!
+    mock.detailed = {
+      ...detailedUsage,
+      steps: [
+        { ...baseStep, seq: 1, prompt: 88_000, delta: 88_000 },
+        { ...baseStep, seq: 2, prompt: 99_000, delta: 11_000 },
+        { ...baseStep, seq: 3, prompt: 100_000, delta: 1_000 },
+        { ...baseStep, seq: 4, prompt: 100_500, delta: 500 },
+      ],
+    }
+    const { container } = render(<ContextPage session={liveSession} />)
+    const bars = [...container.querySelectorAll<HTMLElement>('.ctx-temporal-bar:not(.empty)')]
+    expect(bars.length).toBe(4)
+    for (const bar of bars) {
+      expect(parseInt(bar.style.height, 10)).toBeLessThanOrEqual(40)
+    }
+  })
+
   it('expands ledger items and opens the raw inspector on an item', () => {
     render(<ContextPage session={liveSession} />)
     const filesRow = screen.getByText('Files').closest('button')!

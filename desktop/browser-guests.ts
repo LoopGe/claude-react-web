@@ -18,6 +18,7 @@ import {
   type DesktopBrowserReservation,
 } from '../shared/desktop-bridge.js'
 import { createLogger } from '../server/log.js'
+import { externalHttpUrl } from './browser-url.js'
 
 const log = createLogger('desktop')
 
@@ -208,9 +209,7 @@ export class DesktopBrowserGuests {
   }
 
   private allowedNavigation(value: string): boolean {
-    if (!URL.canParse(value)) return false
-    const url = new URL(value)
-    return ['http:', 'https:'].includes(url.protocol) && url.username === '' && url.password === ''
+    return externalHttpUrl(value) !== null
   }
 }
 

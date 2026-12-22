@@ -317,7 +317,7 @@ export const en = {
     "Defaults for every session. The pinned header and recap rows are overridable per session (session Settings → Appearance); streaming preview is a global-only personal preference. Transcript spacing, message text density, font size and animation speed now live in the header's Theme menu.",
   'global.display.transcriptDetail': 'Transcript detail',
   'global.display.transcriptDetailHint':
-    'Standard folds completed work after a brief hold; Classic keeps the pre-Work-Run layout (tool groups fold, no Work Run). Sessions can override this in their own Settings → Appearance.',
+    'Standard folds completed work as soon as it finishes; Classic keeps the pre-Work-Run layout (tool groups fold, no Work Run). Sessions can override this in their own Settings → Appearance.',
   'transcriptDetail.standard': 'Standard',
   'transcriptDetail.classic': 'Classic',
 

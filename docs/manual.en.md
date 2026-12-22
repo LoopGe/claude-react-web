@@ -92,14 +92,13 @@ A row of chips sits in each panel header, left to right:
 | Session title | Regenerate the title | Tooltip `Click title to regenerate · <cwd>` |
 | Permission mode | Open the mode menu | Shows the three presets: Always ask / Ask when needed / Allow everything |
 | `fast` | Toggle fast mode | `Fast mode: on/off · Opus-only · faster output, premium pricing · click to toggle` |
-| Effort | Open `EffortSlider` | Reasoning depth vs. spend (`low`→`max`) |
 | Persona | Pick a custom agent | `Persona: <name> · its prompt, model and tool limits drive the main thread · click to change` |
 | Thinking | Thinking budget menu | `auto` / `off` / `4k`/`8k`/`16k`/`32k tokens` + `reasoning: default/summarized/hidden` |
-| Model | Open `ModelPicker` | Switch models (applies to the next assistant turn) |
+| Model | Open `ModelPicker` | Switch models and pick the reasoning level (applies to the next assistant turn); `Ctrl+T` cycles levels |
 
 The second header row now only hosts plugin-contributed chips. The Git workbench opens from the side panel's `+` menu on wide viewports; the Git and worktree header chips were removed, so narrow viewports have no Git UI and Worktree status no longer appears in the header.
 
-> `Thinking` and `Effort` only appear on models that support them. The model used for these screenshots (`mimo-v2.5-pro`) supports neither, so those two chips are absent in the images — that's expected, not a missing feature.
+> `Thinking` only appears on models that support it. Reasoning levels are picked inside `ModelPicker` (the lit row's effort flyout); the model chip appends the active level. The model used for these screenshots (`mimo-v2.5-pro`) supports neither, so those controls are absent in the images — that's expected, not a missing feature.
 
 ### 1.3 Command palette and overlays
 

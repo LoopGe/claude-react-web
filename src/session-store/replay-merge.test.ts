@@ -9,10 +9,11 @@ import {
   splitReplayAgainstCache,
 } from './replay-merge'
 import { applyMessage } from './message-pipeline'
-import { flushLiveTurn } from './live-turn'
-import { createInitialSessionState, type SessionState } from './types'
+import { createLiveScopeState, flushLiveTurn } from './live-turn'
+import { createInitialSessionState, MAIN_LIVE_SCOPE, type ServerMirror, type SessionState } from './types'
 import type { PermissionRequest, SdkMessage } from '../types'
 
+const main = (m: ServerMirror) => m.liveScopes.get(MAIN_LIVE_SCOPE) ?? createLiveScopeState()
 // ─── message builders ──────────────────────────────────────────────────────
 // Mirrors the shapes used in reducer.test.ts so the two suites stay comparable.
 
@@ -582,10 +583,10 @@ describe('replay-merge: liveTurn across a cache merge', () => {
     // delegates to (message-pipeline.applyMessage + live-turn.flushLiveTurn).
     state = applyMessage(state, streamMsg)
     state = { ...state, mirror: flushLiveTurn(state.mirror) }
-    expect(state.mirror.liveTurn?.flushedText).toEqual([{ text: 'partial', sidechain: false }])
+    expect(main(state.mirror).liveTurn?.flushedText).toEqual([{ text: 'partial' }])
 
     const out = replayReplace(state, [userMsg('u1-disk', 'hi'), asstMsg('a1', 'hello')], [])
-    expect(out.mirror.liveTurn?.flushedText).toEqual([{ text: 'partial', sidechain: false }])
+    expect(main(out.mirror).liveTurn?.flushedText).toEqual([{ text: 'partial' }])
   })
 
   it('clears liveTurn when the replay newer slice carries a result', () => {
@@ -603,7 +604,7 @@ describe('replay-merge: liveTurn across a cache merge', () => {
       asstMsg('a1', 'hello'),
       resultMsg('r1'),
     ], [])
-    expect(out.mirror.liveTurn).toBeNull()
+    expect(main(out.mirror).liveTurn).toBeNull()
   })
 })
 
@@ -619,10 +620,10 @@ describe('replay-merge: thinkingDraft across a cache merge', () => {
     } as unknown as SdkMessage
     state = applyMessage(state, thinkMsg)
     state = { ...state, mirror: flushLiveTurn(state.mirror) }
-    const ref = state.mirror.thinkingDraft
+    const ref = main(state.mirror).thinkingDraft
     expect(ref).toEqual({ key: 'thinking:1', text: 'pondering', done: false })
 
     const out = replayReplace(state, [userMsg('u1-disk', 'hi'), asstMsg('a1', 'hello')], [])
-    expect(out.mirror.thinkingDraft).toBe(ref)
+    expect(main(out.mirror).thinkingDraft).toBe(ref)
   })
 })

@@ -13,6 +13,7 @@ import type { FloatingDismissReason } from '../hooks/floating-surface-registry'
 import { useT } from '../i18n/useT'
 import { HoverHint } from './HoverHint'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
+import { SessionStatusDot } from './SessionStatusDot'
 import { IconChevronDown, IconChevronUp, IconSidebar, IconUsers } from './icons/ToolIcons'
 import { sessionTitleOrFallback } from '../utils/session-title'
 import { statusLabel, teamMemberDotModifier } from '../utils/session-status'
@@ -129,7 +130,7 @@ function TeamBreadcrumbBody({
       icon: isLead ? (
         <IconUsers size={14} />
       ) : (
-        <span className={`session-status-dot team-breadcrumb-dot status-${teamMemberDotModifier(m)}`} />
+        <SessionStatusDot status={teamMemberDotModifier(m)} className="team-breadcrumb-dot" />
       ),
       label: teamMemberDisplayName(m),
       description: parts.join(' · '),
@@ -205,7 +206,7 @@ function TeamBreadcrumbBody({
         {isLeadView ? (
           <IconUsers size={14} className="team-breadcrumb-icon" />
         ) : (
-          <span className={`session-status-dot team-breadcrumb-dot status-${dot}`} aria-hidden="true" />
+          <SessionStatusDot status={dot} className="team-breadcrumb-dot" aria-hidden="true" />
         )}
         <span className="team-breadcrumb-name">{displayName}</span>
         {pending > 0 && (

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import type { SdkMessage } from '../types'
 import type { TranscriptItem } from '../session-store/types'
+import { MAIN_LIVE_SCOPE, agentLiveScope } from '../session-store/types'
 import { shouldHideByDefault } from '../session-store/normalize'
 // Shared controllable ResizeObserver stub (see src/test/resize-observer-stub.ts
 // — a behavioral fix to the stub must land in ONE place, which is why this file
@@ -491,7 +492,7 @@ describe('MessageList', () => {
         message: { role: 'user', content: 'waiting' },
       } as unknown as SdkMessage,
     })
-    const { container } = render(<MessageList items={[]} sessionId={sid} />)
+    const { container } = render(<MessageList items={[]} sessionId={sid} dockQueued />)
     expect(container.querySelector('.chat-messages-empty')).toBeNull()
     expect(container.textContent).not.toContain('Start a conversation')
     void sessionStoreRegistry.clear()
@@ -6323,10 +6324,14 @@ describe('in-place draft rows (store-backed)', () => {
         message: { role: 'assistant', content: [{ type: 'text', text }] },
       } as unknown as SdkMessage,
     })
+  const mainScope = (snap = getSessionStore(SID).getSnapshot()) => snap.liveScopes.get(MAIN_LIVE_SCOPE)
   const list = (replayReady?: boolean) => (
     <MessageList
       items={getSessionStore(SID).getSnapshot().items}
       sessionId={SID}
+      liveStoreId={SID}
+      liveScope={MAIN_LIVE_SCOPE}
+      dockQueued
       replayReady={replayReady}
     />
   )
@@ -6419,7 +6424,7 @@ describe('in-place draft rows (store-backed)', () => {
     // The live thinking row is the only copy: it is dropped at turn end, not
     // frozen into a client-side half-card (model/backend never see that text).
     expect(container.querySelector('[data-message-id="thinking:1"]')).toBeNull()
-    expect(getSessionStore(SID).getSnapshot().frozenDrafts).toEqual([])
+    expect(mainScope()?.frozenDrafts).toEqual([])
   })
 
   it('anchors a frozen text half-card before the result footer, not at the transcript tail', () => {
@@ -6552,7 +6557,7 @@ describe('in-place draft rows (store-backed)', () => {
       } as unknown as SdkMessage,
     })
     flush()
-    expect(getSessionStore(SID).getSnapshot().draft).toBeNull()
+    expect(mainScope()?.draft ?? null).toBeNull()
     const { container } = renderList()
     expect(container.querySelector('[data-message-id^="draft:"]')).toBeNull()
   })
@@ -6865,12 +6870,11 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     })
   })
 
-  it('holds a completed auto run briefly, then collapses it', async () => {
-    const autoHold = {
+  it('collapses a completed auto run immediately', () => {
+    const auto = {
       workRun: 'auto' as const,
       intermediateReplies: 'visible' as const,
       liveTailRows: 3,
-      settleHoldMs: 60,
     }
     const runningItems = toItems([
       makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
@@ -6892,29 +6896,104 @@ describe('MessageList — Work Run reveal (step 3)', () => {
       <MessageList
         items={runningItems}
         working
-        workRunPresentation={autoHold}
+        workRunPresentation={auto}
       />,
     )
     const run = () => container.querySelector('[data-work-run-id="work:u1:start"]')
     expect(run()?.getAttribute('data-work-run-open')).toBe('false')
-    // The live-tail body is visible even though the run is not policy-open;
-    // the chevron/aria must reflect the body, not the logical open flag.
+    // The live-tail preview is visible while the header stays collapsed; the
+    // toggle expands the full member list.
     expect(run()?.getAttribute('data-work-run-body-open')).toBe('true')
-    expect(container.querySelector('[data-testid="work-run-toggle"]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('[data-testid="work-run-toggle"]')?.getAttribute('aria-expanded')).toBe('false')
 
     rerender(
       <MessageList
         items={workRunItems()}
         working={false}
-        workRunPresentation={autoHold}
+        workRunPresentation={auto}
       />,
     )
-    expect(run()?.getAttribute('data-work-run-open')).toBe('true')
-
-    await waitFor(() => {
-      expect(run()?.getAttribute('data-work-run-open')).toBe('false')
-    }, { timeout: 1000 })
+    expect(run()?.getAttribute('data-work-run-open')).toBe('false')
     expect(container.querySelector('[data-testid="work-run-toggle"]')?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('collapses an interrupted auto run immediately', () => {
+    const auto = {
+      workRun: 'auto' as const,
+      intermediateReplies: 'visible' as const,
+      liveTailRows: 3,
+    }
+    const items = toItems([
+      makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
+      makeMsg('assistant', {
+        uuid: 't1',
+        message: { content: [{ type: 'thinking', thinking: 'hmm', signature: 's' }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'r1',
+        message: { content: [{ type: 'tool_use', id: 'r1-tu', name: 'Read', input: {} }] },
+      }),
+      makeMsg('result', {
+        uuid: 'res1',
+        subtype: 'error_during_execution',
+        is_error: true,
+        terminal_reason: 'aborted_streaming',
+        num_turns: 1,
+        result: 'interrupted by user',
+        duration_ms: 1000,
+      }),
+    ] as SdkMessage[])
+
+    const { container } = render(
+      <MessageList items={items} workRunPresentation={auto} />,
+    )
+    const run = () => container.querySelector('[data-work-run-id="work:u1:start"]')
+    expect(run()?.getAttribute('data-work-run-state')).toBe('stopped')
+    expect(run()?.getAttribute('data-work-run-open')).toBe('false')
+    expect(run()?.getAttribute('data-work-run-body-open')).toBe('false')
+    expect(container.querySelector('[data-testid="work-run-toggle"]')?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('returns a running run to its live tail after expand then collapse', () => {
+    const items = toItems([
+      makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
+      makeMsg('assistant', {
+        uuid: 't1',
+        message: { content: [{ type: 'thinking', thinking: 'hmm', signature: 's' }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'r1',
+        message: { content: [{ type: 'tool_use', id: 'r1-tu', name: 'Read', input: {} }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'r2',
+        message: { content: [{ type: 'tool_use', id: 'r2-tu', name: 'Read', input: {} }] },
+      }),
+    ] as SdkMessage[])
+
+    const { container } = render(
+      <MessageList items={items} working transcriptDetail="standard" />,
+    )
+    const run = () => container.querySelector('[data-work-run-id="work:u1:start"]')
+    const toggle = () => container.querySelector('[data-testid="work-run-toggle"]') as HTMLElement
+    // Collapsed running state: header + latest live-tail row only.
+    expect(run()?.getAttribute('data-work-run-open')).toBe('false')
+    expect(run()?.getAttribute('data-work-run-body-open')).toBe('true')
+    expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
+    expect(container.querySelector('[data-message-id="item-3"]')).toBeTruthy()
+
+    fireEvent.click(toggle())
+    expect(run()?.getAttribute('data-work-run-open')).toBe('true')
+    expect(toggle().getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('[data-message-id="item-1"]')).toBeTruthy()
+
+    fireEvent.click(toggle())
+    expect(run()?.getAttribute('data-work-run-open')).toBe('false')
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    // Collapsing returns to the live-tail preview, not a closed body.
+    expect(run()?.getAttribute('data-work-run-body-open')).toBe('true')
+    expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
+    expect(container.querySelector('[data-message-id="item-3"]')).toBeTruthy()
   })
 
   it('keeps a completed run live while a background tool is still running', () => {
@@ -6922,7 +7001,6 @@ describe('MessageList — Work Run reveal (step 3)', () => {
       workRun: 'collapsed' as const,
       intermediateReplies: 'visible' as const,
       liveTailRows: 3,
-      settleHoldMs: 0,
     }
     const { container, rerender } = render(
       <MessageList
@@ -7095,7 +7173,6 @@ describe('MessageList — Work Run reveal (step 3)', () => {
       workRun: 'collapsed' as const,
       intermediateReplies: 'fold' as const,
       liveTailRows: 3,
-      settleHoldMs: 0,
     }
     const items = toItems([
       makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
@@ -7148,7 +7225,6 @@ describe('MessageList — Work Run reveal (step 3)', () => {
       workRun: 'collapsed' as const,
       intermediateReplies: 'visible' as const,
       liveTailRows: 3,
-      settleHoldMs: 0,
     }
     const index = new Map<string, ActiveSubagent>([
       ['r1-tu', subagentRecord('r1-tu', { status: 'background' })],
@@ -7224,5 +7300,86 @@ describe('MessageList — folded Work Run + loadOlder anchor', () => {
       />,
     )
     expect(virtuosoMockState.lastFirstItemIndex).toBe(96)
+  })
+})
+
+describe('scoped live transcript rendering', () => {
+  const PARENT = 'scoped-parent'
+  const AGENT = 'tu-agent'
+
+  afterEach(async () => {
+    await sessionStoreRegistry.clear()
+  })
+
+  const stream = (uuid: string, parent: string | null, event: Record<string, unknown>) => {
+    getSessionStore(PARENT).dispatch({
+      type: 'MESSAGE',
+      message: { type: 'stream_event', uuid, parent_tool_use_id: parent, event } as unknown as SdkMessage,
+    })
+  }
+  const flush = () => getSessionStore(PARENT).dispatch({ type: 'LIVE_TURN_FLUSH' })
+
+  it('keeps the main scope draft out of an agent-scoped view and renders the agent scope draft', () => {
+    // Main scope is mid-thinking + mid-text.
+    stream('m-start', null, { type: 'content_block_start', index: 0, content_block: { type: 'thinking' } })
+    stream('m-think', null, { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'main thought' } })
+    stream('m-text', null, { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'main live' } })
+    flush()
+
+    const agentView = () => (
+      <MessageList
+        items={[]}
+        sessionId={PARENT}
+        liveStoreId={PARENT}
+        liveScope={agentLiveScope(AGENT)}
+        emptyStateContent={<div className="scope-empty">no agent output</div>}
+      />
+    )
+    const view = render(agentView())
+    expect(view.container.querySelector('[data-message-id="draft:1"]')).toBeNull()
+    expect(view.container.querySelector('[data-message-id="thinking:1"]')).toBeNull()
+    expect(view.container.querySelector('.scope-empty')).toBeTruthy()
+
+    // The agent's own scope streams: only its draft appears in this view.
+    stream('a-text', AGENT, { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'agent live' } })
+    flush()
+    view.rerender(agentView())
+    const agentRow = view.container.querySelector(`[data-message-id="${agentLiveScope(AGENT)}:draft:1"]`)
+    expect(agentRow).toBeTruthy()
+    expect(view.container.textContent).toContain('agent live')
+    expect(view.container.textContent).not.toContain('main live')
+    expect(view.container.textContent).not.toContain('main thought')
+  })
+
+  it('does not inherit the parent session queue to suppress an agent view empty state', () => {
+    getSessionStore(PARENT).dispatch({
+      type: 'MESSAGE_QUEUED',
+      uuid: 'q-agent',
+      message: {
+        type: 'user', uuid: 'q-agent', parent_tool_use_id: null, receivedAt: 100,
+        message: { role: 'user', content: 'waiting' },
+      } as unknown as SdkMessage,
+    })
+    const agentView = render(
+      <MessageList
+        items={[]}
+        sessionId={PARENT}
+        liveStoreId={PARENT}
+        liveScope={agentLiveScope(AGENT)}
+        emptyStateContent={<div className="scope-empty">no agent output</div>}
+      />,
+    )
+    expect(agentView.container.querySelector('.scope-empty')).toBeTruthy()
+
+    const mainView = render(
+      <MessageList
+        items={[]}
+        sessionId={PARENT}
+        liveStoreId={PARENT}
+        liveScope={MAIN_LIVE_SCOPE}
+        dockQueued
+      />,
+    )
+    expect(mainView.container.querySelector('.chat-messages-empty')).toBeNull()
   })
 })

@@ -135,6 +135,7 @@ export const en = {
   'newSession.effort': 'Effort',
   'newSession.effortMenu': 'Effort levels',
   'newSession.effortDefault': 'Default',
+  'newSession.contextWindow': 'Context window: {size}',
   'newSession.back': 'Back',
   'newSession.thinking': 'Thinking',
   'newSession.thinkingMenu': 'Thinking modes',

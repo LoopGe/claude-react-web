@@ -19,12 +19,10 @@
 //
 // The spawn port is a neutral abstraction (Node child_process / ws behind one
 // interface) so unit tests drive a stub with controlled stdout chunks / frames.
-import { spawn } from 'node:child_process'
 import { WebSocket } from 'ws'
 import { createLogger } from '../../../log.js'
-import { captureBirthTime } from '../../../win32-job.js'
 import type { TaskNotificationFacts } from '../task-manager.js'
-import { killTree } from './process-output.js'
+import { spawnTracked } from '../../../process-tree.js'
 import { resolveBashShell } from './shell.js'
 import { ToolInputError, type ToolDef, type ToolOutcome } from './types.js'
 import { sandboxUnavailableText } from '../sandbox-types.js'
@@ -348,29 +346,32 @@ export function createMonitorTool(deps: MonitorToolDeps): ToolDef<MonitorInput> 
 }
 
 /** The real Node spawn port: Git Bash / /bin/bash for commands (the Bash tool's
- *  resolution), the `ws` client for sockets. Kill reuses the Bash tree-kill
- *  discipline (win32 PID-reuse fence + process-group kill). */
+ *  resolution), the `ws` client for sockets. Tree containment/kill reuses the
+ *  shared process-tree discipline (Windows Job Object / POSIX process group). */
 export function createNodeMonitorSpawn(): MonitorSpawnPort {
   return (target, events) => {
     if (target.kind === 'command') {
       const argv = target.confined?.argv ?? [resolveBashShell(), '-c', target.command]
-      const child = spawn(argv[0], argv.slice(1), {
+      const tracked = spawnTracked(argv[0], argv.slice(1), {
         cwd: target.cwd,
         env: target.confined?.env ?? process.env,
         stdio: ['ignore', 'pipe', 'ignore'],
         windowsHide: true,
       })
-      const birthTime = process.platform === 'win32' && child.pid !== undefined
-        ? captureBirthTime(child.pid)
-        : null
+      const child = tracked.child
       child.stdout.setEncoding('utf8')
       child.stdout.on('data', (chunk: string) => events.onEvent(chunk))
-      child.on('error', (err) => events.onEnd({ code: null, error: err.message }))
-      child.on('close', (code) => events.onEnd({ code }))
+      child.on('error', (err) => {
+        tracked.dispose()
+        events.onEnd({ code: null, error: err.message })
+      })
+      child.on('close', (code) => {
+        tracked.dispose()
+        events.onEnd({ code })
+      })
       return {
         kill() {
-          killTree(child, birthTime)
-          child.stdout.destroy()
+          tracked.dispose()
         },
       }
     }

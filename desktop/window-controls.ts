@@ -20,6 +20,7 @@ import {
   type TitlebarThemePayload,
 } from '../shared/desktop-bridge.js'
 import { createLogger } from '../server/log.js'
+import { externalHttpUrl } from './browser-url.js'
 
 const log = createLogger('desktop')
 
@@ -118,6 +119,32 @@ function isTitlebarTheme(value: unknown): value is TitlebarThemePayload {
   )
 }
 
+/** Normalize an external http(s) URL for the OS browser. Credential-bearing
+ *  URLs and every non-network scheme are refused (same policy the side-panel
+ *  browser guest uses). */
+function openExternalUrl(raw: string): void {
+  const url = externalHttpUrl(raw)
+  if (url !== null) void shell.openExternal(url)
+}
+
+/** Keep the application window from spawning raw child BrowserWindows:
+ *  `target="_blank"` / `window.open` / a same-window navigation outside the
+ *  app origin all go to the OS browser instead, and anything that is not an
+ *  http(s) URL is simply denied. */
+export function attachExternalLinkPolicy(win: BrowserWindow): void {
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    openExternalUrl(url)
+    return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (event, url) => {
+    // The initial `crw://app/` load goes through loadURL (not will-navigate),
+    // but keep the app origin explicitly allowed for in-app navigations.
+    if (url.startsWith('crw://app/')) return
+    event.preventDefault()
+    openExternalUrl(url)
+  })
+}
+
 /**
  * Register window-control IPC. Safe to call once after app ready.
  * Also mirrors maximize/unmaximize onto each window's webContents so the
@@ -175,14 +202,7 @@ export function wireWindowControls(onQuit: () => void): void {
   // window.open(url) on a frameless Electron window spawns a raw BrowserWindow.
   ipcMain.on(DESKTOP_OPEN_EXTERNAL_CHANNEL, (_evt, url: unknown) => {
     if (typeof url !== 'string') return
-    let parsed: URL
-    try {
-      parsed = new URL(url)
-    } catch {
-      return
-    }
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return
-    void shell.openExternal(parsed.toString())
+    openExternalUrl(url)
   })
 }
 

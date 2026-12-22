@@ -192,7 +192,7 @@ describe('SessionNavStrip', () => {
     expect(screen.getByRole('button', { name: '前端' }).getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('renders the working dot only for working sessions', () => {
+  it('renders the working spinner only for working sessions', () => {
     const sections: SidebarSection[] = [
       {
         kind: 'ungrouped',
@@ -201,17 +201,19 @@ describe('SessionNavStrip', () => {
     ]
     const { container } = renderStrip(sections)
     expect(container.querySelectorAll('.session-nav-dot')).toHaveLength(1)
+    expect(container.querySelector('.session-nav-dot .icon-loader.glyph-spin')).toBeTruthy()
   })
 
-  it('pulses a working session on the tab and its dot', () => {
-    // The whole-tab pulse and the dot must both fire, matching the sidebar
-    // card (statusClass folds an active turn into 'working').
+  it('marks a working session on the tab with the wash and trailing spinner', () => {
+    // The whole-tab wash and the 12px spinner must both fire, matching the
+    // sidebar card (statusClass folds an active turn into 'working').
     const sections: SidebarSection[] = [
       { kind: 'ungrouped', sessions: [makeSession({ id: 's1', working: true })] },
     ]
     const { container } = renderStrip(sections)
     expect(container.querySelector<HTMLElement>('.session-nav-tab')!.classList.contains('working')).toBe(true)
     expect(container.querySelectorAll('.session-nav-dot')).toHaveLength(1)
+    expect(container.querySelector('.session-nav-dot .icon-loader.glyph-spin')).toBeTruthy()
   })
 
   it('renders the unread dot per the unread map', () => {

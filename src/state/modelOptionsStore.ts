@@ -42,6 +42,9 @@ export interface ModelOptionsSnapshot {
    *  picker can resolve each row's reasoning levels client-side through the
    *  shared resolver — the same authority the New Session dialog reads. */
   modelCapabilities?: Record<string, ModelCapabilityDeclaration>
+  /** The profile's per-model context-window overrides (exact-id keyed); the
+   *  picker's effort flyout shows the lit model's declared window. */
+  modelContextWindows?: Record<string, number>
 }
 
 const EMPTY_SNAPSHOT: ModelOptionsSnapshot = { models: [] }
@@ -103,6 +106,7 @@ function entryFor(key: string): Entry<ModelOptionsSnapshot> {
 function snapshotFromModelList(
   modelList: string[] | undefined,
   modelCapabilities?: Record<string, ModelCapabilityDeclaration>,
+  modelContextWindows?: Record<string, number>,
 ): ModelOptionsSnapshot {
   const ids = modelList ?? []
   const seen = new Set<string>()
@@ -119,6 +123,7 @@ function snapshotFromModelList(
     models,
     defaultModel: ids[0],
     ...(modelCapabilities && Object.keys(modelCapabilities).length > 0 ? { modelCapabilities } : {}),
+    ...(modelContextWindows && Object.keys(modelContextWindows).length > 0 ? { modelContextWindows } : {}),
   }
 }
 
@@ -184,7 +189,7 @@ export function fetchConfig(opts?: { force?: boolean }): Promise<ConfigResponse>
       // one) must not revert the value the client already persisted.
       configEntry.data = { ...r, ...localConfigPatch }
       const active = entryFor('')
-      active.data = snapshotFromModelList(r.models, r.modelCapabilities)
+      active.data = snapshotFromModelList(r.models, r.modelCapabilities, r.modelContextWindows)
       notify()
       return r
     })
@@ -234,7 +239,12 @@ export async function fetchModelOptions(
   const p = (async (): Promise<ModelOptionsSnapshot> => {
     try {
       const r = await api.get<{
-        profiles?: { id: string; modelList?: string[]; modelCapabilities?: Record<string, ModelCapabilityDeclaration> }[]
+        profiles?: {
+          id: string
+          modelList?: string[]
+          modelCapabilities?: Record<string, ModelCapabilityDeclaration>
+          modelContextWindows?: Record<string, number>
+        }[]
       }>('/profiles')
       if (gen !== generation) {
         // Stale: don't return the pre-invalidate body (and don't let
@@ -243,7 +253,7 @@ export async function fetchModelOptions(
       }
       const profile = r.profiles?.find((x) => x.id === key)
       if (profile) {
-        entry.data = snapshotFromModelList(profile.modelList, profile.modelCapabilities)
+        entry.data = snapshotFromModelList(profile.modelList, profile.modelCapabilities, profile.modelContextWindows)
         notify()
         return entry.data
       }

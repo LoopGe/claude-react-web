@@ -1245,6 +1245,19 @@ describe('buildDraftRows', () => {
 })
 
 describe('mergeFrozenDraftRows', () => {
+  it('appends tail-placed sidechain half-cards after the rows and still skips legacy unanchored entries', () => {
+    const items = [user('u1', 'prompt'), assistant('a1', 'work')]
+    const rows = buildTranscriptRows({ items, isResultConsumed: never }).rows
+    const merged = mergeFrozenDraftRows(
+      rows,
+      [
+        { kind: 'text', key: 'legacy-draft', text: 'legacy' },
+        { kind: 'text', key: 'agent:x:draft:1', text: 'sidechain half', placement: 'tail' },
+      ],
+      items,
+    )
+    expect(merged.map((r) => r.id)).toEqual(['u1', 'a1', 'agent:x:draft:1'])
+  })
   function resultItem(id: string): TranscriptItem {
     return {
       id,

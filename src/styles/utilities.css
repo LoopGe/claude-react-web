@@ -1369,7 +1369,6 @@ button.tool-group-failed-jump:focus-visible {
 [data-motion="off"] .subagent-child-dot-pulse,
 [data-motion="off"] .chat-panel-git-badge,
 [data-motion="off"] .session-item-perm-badge,
-[data-motion="off"] .session-status-dot.status-working,
 [data-motion="off"] .working-bar,
 [data-motion="off"] .working-bar-label,
 [data-motion="off"] .subagent-swarm,
@@ -4183,7 +4182,7 @@ select.input {
   line-height: 0;
   transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
-.work-run-card[data-work-run-body-open="true"] .work-run-chevron {
+.work-run-card[data-work-run-open="true"] .work-run-chevron {
   transform: rotate(90deg);
 }
 .work-run-dot {

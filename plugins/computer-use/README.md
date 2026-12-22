@@ -13,7 +13,7 @@ A bundled CRW App Plugin (manifest v2) that lets an assistant list Windows deskt
 - `src/tools.ts` — model-facing `cua_*` tools and text formatting.
 - `src/rpc.ts` — client-safe session RPC (`status`, `sessionApps`, `revokeSession`) for the panel; `src/admin.ts` — global `permissions`, `revoke-always`, and `clear-denied` commands for the settings page; `src/client.ts` — panel and settings-page UI.
 - `dist/service.mjs`, `dist/client.mjs` — prebuilt bundles (`node build.mjs`).
-- Tests — `test/helper-client.test.ts`, `app-identity.test.ts`, `app-permissions.test.ts`, `tools.test.ts`, `admin.test.ts`, `client.test.ts`, `manifest.test.ts`, `native-helper.test.ts`, opt-in `interactive.test.ts`.
+- Tests — `test/helper-client.test.ts`, `app-identity.test.ts`, `app-permissions.test.ts`, `tools.test.ts`, `admin.test.ts`, `client.test.ts`, `manifest.test.ts`, `service-paths.test.ts`, `native-helper.test.ts`, opt-in `interactive.test.ts`.
 
 ## Model tools
 
@@ -60,7 +60,7 @@ Plugin Center → Computer Use → Permissions loads the shared permission state
 - The recent decision audit ring, newest first, with application name, action, path, session id tooltip, and timestamp.
 - A warning banner when storage is unavailable and decisions have degraded to memory-only state.
 
-The host passes the shared `pluginPanels` translation service to settings-page mounts, so this surface follows the app locale.
+The host passes the shared `pluginPanels` translation service to settings-page mounts, so this surface follows the app locale. The page body is built with the host's public settings UI kit (`settings-stack`, `settings-group` / `settings-group-head` / `settings-row`, `plugin-settings-toolbar`, `plugin-settings-status` — see `docs/plugin-api/client-ui.md`), so it matches the rest of Plugin Center; the host renders the manifest page title and description.
 
 ## Native helper contract
 

@@ -7,6 +7,7 @@ import { MessageView } from './MessageView'
 import type { SdkMessage } from '../../types'
 import { compileMarkdown } from '../../utils/markdown-cache'
 import { getSessionStore } from '../../session-store/selectors'
+import { MAIN_LIVE_SCOPE } from '../../session-store/types'
 import { sessionStoreRegistry } from '../../session-store/registry'
 
 describe('DraftBlocks', () => {
@@ -68,7 +69,7 @@ describe('DraftTextBody', () => {
     let commits = 0
     render(
       <Profiler id="frozen" onRender={() => { commits++ }}>
-        <DraftTextBody sessionId={SID} frozenText="frozen text" />
+        <DraftTextBody storeId={SID} scope={MAIN_LIVE_SCOPE} frozenText="frozen text" />
       </Profiler>,
     )
     const base = commits

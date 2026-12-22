@@ -16,17 +16,30 @@ export interface ResourceLinkContextValue {
   openResource: (sessionId: string, address: string, options?: OpenOptions) => void
 }
 
+/** Side-panel browser-tab target for external http(s) links. Kept separate
+ *  from ResourceLinkContext so the transcript can opt in and a missing cwd
+ *  (no baseDir) never blocks external links. */
+export interface BrowserTabLinkContextValue {
+  sessionId: string
+  openResource: (sessionId: string, address: string, options?: OpenOptions) => void
+}
+
 const ResourceLinkContext = createContext<ResourceLinkContextValue | null>(null)
+const BrowserTabLinkContext = createContext<BrowserTabLinkContextValue | null>(null)
 
 export function ResourceLinkProvider({
   sessionId,
   baseDir,
   baseFile,
+  openExternalLinksInBrowser = false,
   children,
 }: {
   sessionId?: string | null
   baseDir?: string | null
   baseFile?: string
+  /** Opt in to plain-click http(s) links opening side-panel browser tabs
+   *  (the transcript). Off by default: file previews keep new-tab behavior. */
+  openExternalLinksInBrowser?: boolean
   children: ReactNode
 }) {
   // Optional opener: hosts rendered outside the App resource provider (tests,
@@ -39,9 +52,24 @@ export function ResourceLinkProvider({
         : null,
     [openResource, sessionId, baseDir, baseFile],
   )
-  return createElement(ResourceLinkContext.Provider, { value }, children)
+  const browserValue = useMemo<BrowserTabLinkContextValue | null>(
+    () =>
+      openResource && sessionId && openExternalLinksInBrowser
+        ? { sessionId, openResource }
+        : null,
+    [openResource, sessionId, openExternalLinksInBrowser],
+  )
+  return createElement(
+    BrowserTabLinkContext.Provider,
+    { value: browserValue },
+    createElement(ResourceLinkContext.Provider, { value }, children),
+  )
 }
 
 export function useResourceLinkContext(): ResourceLinkContextValue | null {
   return useContext(ResourceLinkContext)
+}
+
+export function useBrowserTabLinkContext(): BrowserTabLinkContextValue | null {
+  return useContext(BrowserTabLinkContext)
 }

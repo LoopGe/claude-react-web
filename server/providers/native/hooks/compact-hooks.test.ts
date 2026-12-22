@@ -42,11 +42,10 @@ import { ProviderRegistry } from '../../registry.js'
 import { nativeCoreOf } from '../../native-host-frame-adapter.js'
 import { summarizeForCompact } from '../../../compact-summary.js'
 import type { Session } from '../../../session-types.js'
-import type { ResetJournal } from '../../../reset-journal.js'
 import type { NativeSession } from '../native-session.js'
 import type { HookDecision, HookEvent } from './types.js'
 import type { HookDispatchContext } from './engine.js'
-import { liveSessionOf } from '../../../__test-utils__/session.js'
+import { liveSessionOf, transcriptOf } from '../../../__test-utils__/session.js'
 
 const tempDirs: string[] = []
 
@@ -96,8 +95,7 @@ afterEach(async () => {
 const liveSession = (id: string): Session =>
   liveSessionOf(sm, id)
 
-const journalFor = (id: string): ResetJournal =>
-  (sm as unknown as { journalFor(id: string): ResetJournal }).journalFor(id)
+const journalFor = (id: string) => transcriptOf(sm).journalFor(id)
 
 interface Pressure {
   totalTokens: number

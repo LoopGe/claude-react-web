@@ -16,6 +16,7 @@ import type { WsServerFrame } from '../ws-types'
 import { SessionSynchronizer } from './session-synchronizer'
 import type { SessionSyncHandlers, SessionSyncHub } from './session-synchronizer'
 import { runtimeT } from '../test-utils/i18n'
+import { MAIN_LIVE_SCOPE } from '../session-store/types'
 
 type SyncOptions = Omit<ConstructorParameters<typeof SessionSynchronizer>[0], 't'>
 const newSync = (options: SyncOptions) => new SessionSynchronizer({ ...options, t: runtimeT })
@@ -777,8 +778,8 @@ describe('SessionSynchronizer protocol', () => {
 
     await vi.waitFor(() => expect(store.getSnapshot().messages).toHaveLength(1))
     expect(store.getSnapshot().contextUsage).not.toBeNull()
-    expect(store.getState().mirror.liveTurn).not.toBeNull()
-    expect(store.getState().mirror.liveTurn?.dirty).toBe(true)
+    expect(store.getState().mirror.liveScopes.get(MAIN_LIVE_SCOPE)?.liveTurn).not.toBeNull()
+    expect(store.getState().mirror.liveScopes.get(MAIN_LIVE_SCOPE)?.liveTurn?.dirty).toBe(true)
 
     store.dispatch({ type: 'CLEAR_TRANSCRIPT' })
 
@@ -789,7 +790,7 @@ describe('SessionSynchronizer protocol', () => {
     // The live turn is gone, so the armed flushTimer's later LIVE_TURN_FLUSH
     // is a no-op (the reducer guards on `!liveTurn` and returns state
     // unchanged) — no stale content is resurrected.
-    expect(store.getState().mirror.liveTurn).toBeNull()
+    expect(store.getState().mirror.liveScopes.get(MAIN_LIVE_SCOPE)?.liveTurn ?? null).toBeNull()
     const beforeFlush = store.getSnapshot()
     store.dispatch({ type: 'LIVE_TURN_FLUSH' })
     expect(store.getSnapshot()).toBe(beforeFlush)

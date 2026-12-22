@@ -1242,8 +1242,12 @@
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
-/* Status dots glow in their own colour. */
-[data-skin="glow"] .session-status-dot.status-working { box-shadow: var(--dot-glow) color-mix(in srgb, var(--accent) 85%, transparent); }
+/* Status dots glow in their own colour; the working status is now a spinner,
+   so its ring gets the halo via drop-shadow instead of a box-shadow on the
+   transparent 12px slot. */
+[data-skin="glow"] .session-status-dot.status-working .icon-loader {
+  filter: drop-shadow(var(--dot-glow) color-mix(in srgb, var(--accent) 85%, transparent));
+}
 [data-skin="glow"] .session-status-dot.status-waiting { box-shadow: var(--dot-glow) color-mix(in srgb, var(--warn) 80%, transparent); }
 [data-skin="glow"] .session-status-dot.status-err { box-shadow: var(--dot-glow) color-mix(in srgb, var(--danger) 80%, transparent); }
 
@@ -1734,15 +1738,6 @@ button { cursor: pointer; }
   }
   50% {
     opacity: 0.3;
-  }
-}
-@keyframes status-pulse {
-  0%,
-  100% {
-    opacity: 0.35;
-  }
-  50% {
-    opacity: 1;
   }
 }
 @keyframes opacity-pulse-40 {

@@ -1,10 +1,8 @@
 // server/providers/native/tools/process-output.ts
-// Shared bounded-output + process-tree-kill primitives for shell-spawning
-// native code (the Bash tool and the hook command executor). Extracted from
-// bash.ts so both consumers share one accumulator and one kill discipline.
-import type { ChildProcess } from 'node:child_process'
+// Shared bounded-output accumulator for shell-spawning native code (the Bash
+// / PowerShell tools and the hook command executor). Process-tree containment
+// and teardown live in server/process-tree.ts.
 import { decodeShellBytes } from '../../../shell-encoding.js'
-import { killTreeWin32 } from '../../../win32-job.js'
 
 export const HEAD_CHARS = 25_000
 export const TAIL_CHARS = 5_000
@@ -17,18 +15,6 @@ export const TRUNCATION_MARK = '...[truncated]...'
 // capToolText() still sees a full head window; the same holds for the tail.
 export const HEAD_BYTES = HEAD_CHARS * 4
 export const TAIL_BYTES = TAIL_CHARS * 4
-
-/** Kill the command AND its children. On Windows the spawned Git Bash is a
- *  launcher whose real shell and command run as descendants, so killing the
- *  direct child leaves `sleep 2; ...` running and the promise parked on the
- *  open stdio pipes until the command finishes on its own. */
-export function killTree(child: ChildProcess, birthTime: string | null): void {
-  if (process.platform === 'win32' && child.pid !== undefined) {
-    killTreeWin32(child.pid, birthTime)
-    return
-  }
-  child.kill('SIGKILL')
-}
 
 /** Bounded head+tail byte buffer: keeps the first HEAD_BYTES and the last
  *  TAIL_BYTES, discarding the middle, so a `yes`-style flood cannot grow the

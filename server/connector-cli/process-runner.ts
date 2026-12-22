@@ -3,12 +3,10 @@
 // is the uniform runner that enforces timeouts, output caps, line streaming
 // for authorization links, and process-tree teardown.
 
-import { spawn } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import { existsSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
-import { captureBirthTime } from '../win32-job.js'
-import { killTree } from '../providers/native/tools/process-output.js'
+import { spawnTracked } from '../process-tree.js'
 import { createLogger } from '../log.js'
 import type { CliCommandResult } from '../../shared/app-plugins/connector.js'
 
@@ -18,8 +16,6 @@ export const CLI_STDIO_CAP_BYTES = 1024 * 1024
 export const CLI_STDERR_TAIL_BYTES = 4 * 1024
 export const CLI_DEFAULT_TIMEOUT_MS = 30_000
 export const CLI_AWAITS_USER_TIMEOUT_MS = 10 * 60_000
-/** After the child exits, keep draining inherited pipes for at most this long. */
-const DRAIN_AFTER_EXIT_MS = 2_000
 const MAX_LINE_CHARS = 64 * 1024
 
 export interface ManagedCommandOptions {
@@ -114,24 +110,22 @@ export function runManagedCommand(opts: ManagedCommandOptions): Promise<CliComma
       ? CLI_AWAITS_USER_TIMEOUT_MS
       : Math.min(CLI_AWAITS_USER_TIMEOUT_MS, Math.max(1, opts.timeoutMs ?? CLI_DEFAULT_TIMEOUT_MS))
 
-    let child: ReturnType<typeof spawn>
+    const start = () => spawnTracked(opts.executable, [...(opts.args ?? [])], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+    let tracked: ReturnType<typeof start>
     try {
-      child = spawn(opts.executable, [...(opts.args ?? [])], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-      })
+      tracked = start()
     } catch (err) {
       reject(err instanceof Error ? err : new Error(String(err)))
       return
     }
-    const birthTime = process.platform === 'win32' && child.pid !== undefined
-      ? captureBirthTime(child.pid)
-      : null
+    const child = tracked.child
 
     let settled = false
     let exitCode: number | null = null
     let exitSeen = false
-    let drainTimer: ReturnType<typeof setTimeout> | null = null
     let timeoutTimer: ReturnType<typeof setTimeout> | null = null
     const stdoutChunks: Buffer[] = []
     let stdoutBytes = 0
@@ -146,18 +140,15 @@ export function runManagedCommand(opts: ManagedCommandOptions): Promise<CliComma
 
     const cleanup = (): void => {
       if (timeoutTimer) clearTimeout(timeoutTimer)
-      if (drainTimer) clearTimeout(drainTimer)
       timeoutTimer = null
-      drainTimer = null
       opts.signal.removeEventListener('abort', onAbort)
+      tracked.dispose()
     }
     const fail = (err: Error): void => {
       if (settled) return
       settled = true
+      tracked.kill()
       cleanup()
-      try { killTree(child, birthTime) } catch { /* already gone */ }
-      try { child.stdout?.destroy() } catch { /* best effort */ }
-      try { child.stderr?.destroy() } catch { /* best effort */ }
       reject(err)
     }
     const finish = (): void => {
@@ -181,7 +172,7 @@ export function runManagedCommand(opts: ManagedCommandOptions): Promise<CliComma
     }, timeoutMs)
     timeoutTimer.unref?.()
 
-    child.stdout?.on('data', (chunk: Buffer) => {
+    child.stdout.on('data', (chunk: Buffer) => {
       if (settled) return
       stdoutBytes += chunk.length
       if (stdoutBytes > CLI_STDIO_CAP_BYTES) {
@@ -191,7 +182,7 @@ export function runManagedCommand(opts: ManagedCommandOptions): Promise<CliComma
       stdoutChunks.push(chunk)
       stdoutLines.push(stdoutDecoder.write(chunk))
     })
-    child.stderr?.on('data', (chunk: Buffer) => {
+    child.stderr.on('data', (chunk: Buffer) => {
       if (settled) return
       const merged = stderrTail.length === 0 ? chunk : Buffer.concat([stderrTail, chunk])
       stderrTail = Buffer.from(tailUtf8(merged, CLI_STDERR_TAIL_BYTES))
@@ -201,11 +192,9 @@ export function runManagedCommand(opts: ManagedCommandOptions): Promise<CliComma
     child.on('exit', (code) => {
       exitCode = code
       exitSeen = true
-      // The process has exited; inherited pipes may still be open. Give them a
-      // short drain window, then finish with what we captured.
-      drainTimer = setTimeout(finish, DRAIN_AFTER_EXIT_MS)
-      drainTimer.unref?.()
     })
+    // spawnTracked kills leftover descendants on exit and destroys a survivor's
+    // inherited pipes after its drain deadline, so close always follows exit.
     child.on('close', (code) => {
       if (!exitSeen) exitCode = code
       finish()

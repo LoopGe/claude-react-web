@@ -238,8 +238,6 @@ export interface TranscriptScrollApi {
   /** Restore an arbitrary pixel target through the same token-controlled
    *  owner used by follow and seek. Follow intent is unchanged. */
   restoreScroll: (target: number) => void
-  /** Reveal a virtualized row, then hold its row-relative offset. */
-  restoreScrollToIndex: (index: number, offset: number, fallbackTarget: number) => void
   /**
    * Offset-space index of the top-most VISIBLE row, or null when it can't be
    * measured (no scroller yet, or nothing rendered). Callers that receive a
@@ -1426,10 +1424,6 @@ export function useTranscriptScroll({
     dispatch({ type: 'RESTORE_REQUESTED', target })
   }, [dispatch])
 
-  const restoreScrollToIndex = useCallback((index: number, offset: number, fallbackTarget: number) => {
-    dispatch({ type: 'RESTORE_REQUESTED', target: fallbackTarget, reveal: { index, offset } })
-  }, [dispatch])
-
   return {
     following,
     scrollerRefCb,
@@ -1439,7 +1433,6 @@ export function useTranscriptScroll({
     snapToBottom,
     seekToIndex,
     restoreScroll,
-    restoreScrollToIndex,
     getVisibleTopIndex,
   }
 }

@@ -12,7 +12,7 @@ import * as nodeFs from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
-import { liveSessionOf, liveSessionsOf, liveSessionMaybeOf } from './__test-utils__/session.js'
+import { liveSessionOf, liveSessionsOf, liveSessionMaybeOf, transcriptOf } from './__test-utils__/session.js'
 import { SUBSCRIBER_QUEUE_CAP } from './async-subscription.js'
 import { encodeCwd, subagentTranscriptPath } from './subagent-watcher.js'
 import { hasNativeSessionLog } from './providers/native/session-log/log.js'
@@ -256,7 +256,6 @@ import { ScheduledSendManager } from './scheduled-send-manager.js'
 import { REBUILD_REQUIRED } from '../shared/ws-protocol.js'
 import { AppPluginStore } from './app-plugins/app-plugin-store.js'
 import { AppPluginManager } from './app-plugins/app-plugin-manager.js'
-import { ResetJournal } from './reset-journal.js'
 import { isTerminalTaskStatus, type TaskRecordUi } from '../shared/tasks.js'
 import { NativeProvider } from './providers/native/native-provider.js'
 import { NativeSessionLog, loadNativeSessionLogSync } from './providers/native/session-log/log.js'
@@ -2914,10 +2913,7 @@ describe('SessionManager', () => {
       { afterUserUuid: rawUuid, body: 'DURABLE SKILL BODY' },
       { afterUserUuid: 'not-in-the-compaction-window', body: 'ORPHAN BODY' },
     ]
-    const transcriptSpy = vi.spyOn(
-      sm as unknown as { recordTranscriptFor: (sessionId: string, message: SDKMessage) => void },
-      'recordTranscriptFor',
-    )
+    const transcriptSpy = vi.spyOn(transcriptOf(sm), 'recordTranscriptFor')
     transcriptSpy.mockClear()
     const subscriber = sm.subscribe(info.id)
     const broadcasts: SDKMessage[] = []
@@ -2980,10 +2976,7 @@ describe('SessionManager', () => {
       totalTokens: 90, maxTokens: 100, rawMaxTokens: 100, percentage: 90, model: 'test-model',
     }
 
-    const transcriptSpy = vi.spyOn(
-      sm as unknown as { recordTranscriptFor: (sessionId: string, message: SDKMessage) => void },
-      'recordTranscriptFor',
-    )
+    const transcriptSpy = vi.spyOn(transcriptOf(sm), 'recordTranscriptFor')
     transcriptSpy.mockClear()
     const subscriber = sm.subscribe(info.id)
     const broadcasts: SDKMessage[] = []
@@ -3086,8 +3079,7 @@ describe('SessionManager', () => {
       const live = liveSession(info.id)
       live.services.handle.compactInPlace = vi.fn(async () => {})
       live.runtime.usage.lastContextUsage = cachedUsage({ autoCompactThreshold: 100 })
-      ;(sm as unknown as { transcriptStores: Map<string, { degraded: boolean }> })
-        .transcriptStores.get(info.id)!.degraded = true
+      transcriptOf(sm).transcriptStores.get(info.id)!.degraded = true
       // Pressure that WOULD fire (90/100 over a 50 threshold) — the degraded
       // fence must block the in-place compact (which deletes sidecars).
       await callAutoCompact(live, { totalTokens: 90, maxTokens: 100, model: 'test-model', autoCompactThreshold: 50 })
@@ -3122,7 +3114,7 @@ describe('SessionManager', () => {
       // Generation unchanged; no journal prepared — compact is an append, not
       // a reset producer (legacy compact-reset journals are recovery-only).
       expect(sm.transcriptHead(info.id)!.generation).toBe(prevGen)
-      const journal = (sm as unknown as { journalFor(id: string): ResetJournal }).journalFor(info.id)
+      const journal = transcriptOf(sm).journalFor(info.id)
       await journal.ready
       expect(journal.latest).toBeNull()
       expect(journal.clearEpoch).toBe(0)
@@ -3159,7 +3151,7 @@ describe('SessionManager', () => {
         expect(await waitFor(() => sm.transcriptHead(info.id)?.headSeq === 1)).toBe(true)
         // Journal COMMITTED at gen 1 but the sidecar has NO reset batch (the
         // batch write failed after the journal commit persisted).
-        const journal = (sm as unknown as { journalFor(id: string): ResetJournal }).journalFor(info.id)
+        const journal = transcriptOf(sm).journalFor(info.id)
         await journal.prepare({ generation: 1, reason: 'compact', seedBoundaryUuid: 'b' })
         await journal.commit(1)
         const jsonlPath = join(dir, 'projects', encodeCwd(TEST_CWD), `${info.id}.jsonl`)
@@ -3195,7 +3187,7 @@ describe('SessionManager', () => {
         const info = await sm.create({ cwd: TEST_CWD })
         mockHandles.at(-1)!.emit({ type: 'assistant', uuid: 'OLD', parent_tool_use_id: null, message: { id: 'mOLD', role: 'assistant', content: [{ type: 'text', text: 'kept' }] } })
         expect(await waitFor(() => sm.transcriptHead(info.id)?.headSeq === 1)).toBe(true)
-        const journal = (sm as unknown as { journalFor(id: string): ResetJournal }).journalFor(info.id)
+        const journal = transcriptOf(sm).journalFor(info.id)
         await journal.prepare({ generation: 1, reason: 'compact', seedBoundaryUuid: 'b' })
         // Provider did NOT compact: no boundary 'b' in the log.
         const jsonlPath = join(dir, 'projects', encodeCwd(TEST_CWD), `${info.id}.jsonl`)
@@ -3210,7 +3202,7 @@ describe('SessionManager', () => {
           const win = await sm2.getTranscriptWindow(info.id)
           expect(win.generation).toBe(0)
           expect(win.messages.map((m) => (m.msg as { uuid?: string }).uuid)).toContain('OLD')
-          const j2 = (sm2 as unknown as { journalFor(id: string): ResetJournal }).journalFor(info.id)
+          const j2 = transcriptOf(sm2).journalFor(info.id)
           await j2.ready
           expect(j2.latest).toBeNull()
         } finally {
@@ -3302,7 +3294,7 @@ describe('SessionManager', () => {
         expect(await waitFor(() => sm.transcriptHead(info.id)?.headSeq === 1)).toBe(true)
         // Simulate the crash window: journal PREPARED (gen 1), provider log
         // compacted (boundary 'b' present), but NO reset batch in the sidecar.
-        const journal = (sm as unknown as { journalFor(id: string): ResetJournal }).journalFor(info.id)
+        const journal = transcriptOf(sm).journalFor(info.id)
         await journal.prepare({ generation: 1, reason: 'compact', seedBoundaryUuid: 'b' })
         const jsonlPath = join(dir, 'projects', encodeCwd(TEST_CWD), `${info.id}.jsonl`)
         mkdirSync(dirname(jsonlPath), { recursive: true })
@@ -3322,7 +3314,7 @@ describe('SessionManager', () => {
           const uuids = win.messages.map((m) => (m.msg as { uuid?: string }).uuid)
           expect(uuids).not.toContain('OLD') // pre-compact content not republished
           expect(uuids).toContain('b')
-          const j2 = (sm2 as unknown as { journalFor(id: string): ResetJournal }).journalFor(info.id)
+          const j2 = transcriptOf(sm2).journalFor(info.id)
           await j2.ready
           expect(j2.latest?.state).toBe('committed')
         } finally {
@@ -5244,15 +5236,12 @@ describe('SessionManager', () => {
     let releaseResume!: () => void
     const gate = new Promise<void>((resolve) => { releaseResume = resolve })
     let resumeReachedFinalStep = false
-    const smPrivate = sm as unknown as {
-      deleteLockMaxWaitMs: number
-      ensureTranscriptReconciled: (id: string) => Promise<void>
-    }
+    const smPrivate = sm as unknown as { deleteLockMaxWaitMs: number }
     smPrivate.deleteLockMaxWaitMs = 0
-    const resumeSpy = vi.spyOn(smPrivate, 'ensureTranscriptReconciled').mockImplementation(() => {
+    const resumeSpy = vi.spyOn(transcriptOf(sm), 'ensureTranscriptReconciled').mockImplementation((() => {
       resumeReachedFinalStep = true
       return gate
-    })
+    }) as never)
     try {
       const resume = sm.resume(info.id)
       await waitFor(() => resumeReachedFinalStep)
@@ -10768,7 +10757,7 @@ describe('SessionManager', () => {
           const win = await sm2.getTranscriptWindow(info.id)
           const uuids = win.messages.map((m) => (m.msg as { uuid?: string }).uuid)
           expect(uuids).toEqual(['u0', 'a0', 'a1']) // rebuilt from the provider log
-          const holder = (sm2 as unknown as { transcriptStores: Map<string, { degraded: boolean }> }).transcriptStores.get(info.id)!
+          const holder = transcriptOf(sm2).transcriptStores.get(info.id)!
           expect(holder.degraded).toBe(false)
         } finally {
           await sm2.shutdown()
@@ -10825,7 +10814,7 @@ describe('SessionManager', () => {
           const win = await sm2.getTranscriptWindow(info.id)
           const uuids = win.messages.map((m) => (m.msg as { uuid?: string }).uuid)
           expect(uuids).toEqual(['base', 'u0', 'a0', 'a1'])
-          const holder = (sm2 as unknown as { transcriptStores: Map<string, { degraded: boolean }> }).transcriptStores.get(info.id)!
+          const holder = transcriptOf(sm2).transcriptStores.get(info.id)!
           expect(holder.degraded).toBe(false)
         } finally {
           await sm2.shutdown()
@@ -11988,7 +11977,7 @@ describe('SessionManager', () => {
       mockHandles[0].emit({ type: 'result', subtype: 'success', uuid: 'r1', num_turns: 1, result: 'first turn answer' })
       expect(await waitFor(async () => (await rebuildPendingRows(info.id)).length === 1)).toBe(true)
 
-      const internals = sm as unknown as { occurrenceCtx(m: unknown): { appOperationId: string } }
+      const internals = transcriptOf(sm)
       // Source the op from the DURABLE authority (as crash recovery reconstructs
       // it) — stable once the recovery batch commits, unlike the in-memory writer
       // list which lags the fsync by a microtask.
@@ -12290,7 +12279,7 @@ describe('SessionManager', () => {
       await (sm as unknown as { maybeAutoCompact(x: Session): Promise<void> }).maybeAutoCompact(s)
       expect(sm.transcriptHead(info.id)?.generation).toBe(0)
       expect(readPendingRebuilds(await new TranscriptSidecar(dir, info.id).load())).toHaveLength(1)
-      const writer = (sm as unknown as { transcriptWriters: Map<string, { pendingRebuilds: unknown[] }> }).transcriptWriters.get(info.id)!
+      const writer = transcriptOf(sm).transcriptWriters.get(info.id)!
       expect(writer.pendingRebuilds.length).toBe(1)
       sm.schedulePendingRebuilds(info.id)        // the pending op is still live → fire
       expect(await waitFor(() => exec.mock.calls.some((c) => c[0] === info.id))).toBe(true)
@@ -12591,7 +12580,7 @@ describe('SessionManager', () => {
       ])
       await arm(info.id)
       await sm.unload(info.id) // dormant: holder + writer dropped; durable pending survives
-      expect((sm as unknown as { transcriptStores: Map<string, unknown> }).transcriptStores.has(info.id)).toBe(false)
+      expect(transcriptOf(sm).transcriptStores.has(info.id)).toBe(false)
       // The sync flag gate would pass (holder absent); the durable gate refuses.
       await expect(sm.fork(info.id)).rejects.toMatchObject({ status: 409, message: REBUILD_REQUIRED })
       await expect(sm.discard(info.id, 'A1')).rejects.toMatchObject({ status: 409, message: REBUILD_REQUIRED })
@@ -12630,8 +12619,6 @@ describe('SessionManager', () => {
     const live = (id: string): Session =>
       liveSessionOf(sm, id)
     const internals = () => sm as unknown as {
-      writerFor(id: string): { drainToPending(ops: unknown[]): Promise<void>; queuedCount: number }
-      ensureTranscriptReconciled(id: string, opts?: { forcePendingRebuild?: boolean }): Promise<{ store: { generation: number } }>
       replayDrained(id: string): Promise<void>
       drainInputQueue(s: Session): Promise<Array<{ operationId: string; dispatchOrdinal: number; kind?: string; payload: unknown }>>
       recoveredProviderPayload(id: string, payload: unknown): Promise<unknown>
@@ -12696,7 +12683,7 @@ describe('SessionManager', () => {
     it('#1a: Retry-after-degraded replays the prior auto attempt’s preserved rows (durable bucket, not fresh drain)', async () => {
       const { info } = await seedTurn()
       // A prior auto attempt preserved these inputs durably (drain committed).
-      await internals().writerFor(info.id).drainToPending([
+      await transcriptOf(sm).writerFor(info.id).drainToPending([
         { operationId: 'c1', dispatchOrdinal: 1, kind: 'control', payload: controlPayload('c1') },
         { operationId: 'u1', dispatchOrdinal: 2, kind: 'user', payload: userPayload('u1') },
       ])
@@ -12726,7 +12713,7 @@ describe('SessionManager', () => {
 
     it('#1b: crash between drain commit and replay — restart resume replays the durable bucket', async () => {
       const { info } = await seedTurn()
-      await internals().writerFor(info.id).drainToPending([
+      await transcriptOf(sm).writerFor(info.id).drainToPending([
         { operationId: 'c1', dispatchOrdinal: 1, kind: 'control', payload: controlPayload('c1') },
         { operationId: 'u1', dispatchOrdinal: 2, kind: 'user', payload: userPayload('u1') },
       ])
@@ -12743,7 +12730,7 @@ describe('SessionManager', () => {
 
     it('#4+#2: attachment re-resolution failure strands the tail (no public dispatch); prefix advanced; re-replay never double-dispatches', async () => {
       const { info } = await seedTurn()
-      await internals().writerFor(info.id).drainToPending([
+      await transcriptOf(sm).writerFor(info.id).drainToPending([
         { operationId: 'c1', dispatchOrdinal: 1, kind: 'control', payload: controlPayload('c1') },
         { operationId: 'uA', dispatchOrdinal: 2, kind: 'user', payload: userPayload('uA') },
         { operationId: 'uB', dispatchOrdinal: 3, kind: 'user', payload: filePayload('uB') },
@@ -12804,7 +12791,7 @@ describe('SessionManager', () => {
         drainSpy.mockRestore()
       }
       // All three homes restored; session still live (quiesce aborted).
-      expect(internals().writerFor(info.id).queuedCount).toBe(1)
+      expect(transcriptOf(sm).writerFor(info.id).queuedCount).toBe(1)
       expect(s.services.handle.queueDepth).toBeGreaterThanOrEqual(depthBefore)
       expect(s.runtime.dispatch.steeredInFlight.has(supp)).toBe(true)
       expect(sm.get(info.id).running).toBe(true)
@@ -12852,8 +12839,8 @@ describe('SessionManager', () => {
       await arm(info.id)
       // Start a passive reconcile (registers an in-flight promise), then request a
       // forced one synchronously — it must NOT consume the passive append-only result.
-      const passive = internals().ensureTranscriptReconciled(info.id)
-      const forced = await internals().ensureTranscriptReconciled(info.id, { forcePendingRebuild: true })
+      const passive = transcriptOf(sm).ensureTranscriptReconciled(info.id)
+      const forced = await transcriptOf(sm).ensureTranscriptReconciled(info.id, { forcePendingRebuild: true })
       await passive
       expect(forced.store.generation).toBeGreaterThan(0)
       expect(readPendingRebuilds(await sidecarRows(info.id))).toEqual([])
@@ -12876,7 +12863,7 @@ describe('SessionManager', () => {
     it('RF5 (final review #3): a second drain keeps a replayed entry’s ORIGINAL ordinal + PUBLIC payload; a new send sorts AFTER it', async () => {
       const { info } = await seedTurn()
       const publicPayload = filePayload('u1')
-      await internals().writerFor(info.id).drainToPending([
+      await transcriptOf(sm).writerFor(info.id).drainToPending([
         { operationId: 'c1', dispatchOrdinal: 1, kind: 'control', payload: controlPayload('c1') },
         { operationId: 'u1', dispatchOrdinal: 5, kind: 'user', payload: publicPayload },
       ])
@@ -12915,7 +12902,7 @@ describe('SessionManager', () => {
 
     it('final review #3: a replayed control seed re-registers its ledger entry (kind control, original ordinal, public payload)', async () => {
       const { info } = await seedTurn()
-      await internals().writerFor(info.id).drainToPending([
+      await transcriptOf(sm).writerFor(info.id).drainToPending([
         { operationId: 'cA', dispatchOrdinal: 1, kind: 'control', payload: controlPayload('cA') },
         { operationId: 'cB', dispatchOrdinal: 2, kind: 'control', payload: controlPayload('cB') },
       ])
@@ -12931,7 +12918,7 @@ describe('SessionManager', () => {
 
     it('#10 edge: control-only drain replays via sendControlMessage', async () => {
       const { info } = await seedTurn()
-      await internals().writerFor(info.id).drainToPending([
+      await transcriptOf(sm).writerFor(info.id).drainToPending([
         { operationId: 'c1', dispatchOrdinal: 1, kind: 'control', payload: controlPayload('c1') },
       ])
       await sm.unload(info.id)
@@ -12942,7 +12929,7 @@ describe('SessionManager', () => {
 
     it('#10 edge: supplement-only drain replays as a normal user turn', async () => {
       const { info } = await seedTurn()
-      await internals().writerFor(info.id).drainToPending([
+      await transcriptOf(sm).writerFor(info.id).drainToPending([
         { operationId: 's1', dispatchOrdinal: 1, kind: 'supplement', payload: userPayload('s1', 'pivot') },
       ])
       await sm.unload(info.id)
@@ -12962,7 +12949,7 @@ describe('SessionManager', () => {
 
     it('#10 edge: capability refusal mid-drain restores + replays the preserved rows', async () => {
       const { info } = await seedTurn()
-      await internals().writerFor(info.id).drainToPending([
+      await transcriptOf(sm).writerFor(info.id).drainToPending([
         { operationId: 'c1', dispatchOrdinal: 1, kind: 'control', payload: controlPayload('c1') },
         { operationId: 'u1', dispatchOrdinal: 2, kind: 'user', payload: userPayload('u1') },
       ])
@@ -13005,11 +12992,6 @@ describe('SessionManager', () => {
 
     const live = (id: string): Session =>
       liveSessionOf(sm, id)
-    const internals = () => sm as unknown as {
-      setRebuildAdmissionPending(id: string, on: boolean): void
-      canAutoFire(id: string): boolean
-      rebuildDeferred: Set<string>
-    }
     const pendingOp = (operationId: string, uuid: string): PendingOperation => ({
       operationId,
       entry: {
@@ -13116,8 +13098,8 @@ describe('SessionManager', () => {
       await tick()
       expect(waitingFrames(frames).at(-1)).toMatchObject({ blockers: [] })
       // Auto-scheduling paused: even with the flag re-armed, canAutoFire respects the defer.
-      internals().setRebuildAdmissionPending(info.id, true)
-      expect(internals().canAutoFire(info.id)).toBe(false)
+      transcriptOf(sm).setRebuildAdmissionPending(info.id, true)
+      expect(transcriptOf(sm).canAutoFire(info.id)).toBe(false)
       sm.schedulePendingRebuilds(info.id)
       await tick()
       expect(exec).not.toHaveBeenCalled()
@@ -13128,7 +13110,7 @@ describe('SessionManager', () => {
       const info = await sm.create({ cwd: TEST_CWD })
       const res = await sm.deferRebuild(info.id)
       expect(res).toMatchObject({ deferred: false, pendingOperationCount: 0 })
-      expect(internals().rebuildDeferred.has(info.id)).toBe(false)
+      expect(transcriptOf(sm).rebuildDeferred.has(info.id)).toBe(false)
     })
 
     it('the defer pause survives the holder lifecycle: resume re-arm keeps admission OPEN and does not auto-fire', async () => {
@@ -13153,10 +13135,10 @@ describe('SessionManager', () => {
       const exec = stubExecutor()
       await arm(info.id)
       await sm.deferRebuild(info.id)
-      expect(internals().rebuildDeferred.has(info.id)).toBe(true)
+      expect(transcriptOf(sm).rebuildDeferred.has(info.id)).toBe(true)
       // A fresh anomaly arms a new pending op and clears the defer pause.
       await arm(info.id, 'op-2', 'R2')
-      expect(internals().rebuildDeferred.has(info.id)).toBe(false)
+      expect(transcriptOf(sm).rebuildDeferred.has(info.id)).toBe(false)
       sm.schedulePendingRebuilds(info.id)
       expect(await waitFor(() => exec.mock.calls.some((c) => c[0] === info.id))).toBe(true)
     })
@@ -13165,10 +13147,10 @@ describe('SessionManager', () => {
       const info = await sm.create({ cwd: TEST_CWD })
       await arm(info.id)
       await sm.deferRebuild(info.id)
-      expect(internals().rebuildDeferred.has(info.id)).toBe(true)
+      expect(transcriptOf(sm).rebuildDeferred.has(info.id)).toBe(true)
       const exec = stubExecutor()
       await sm.retryTranscriptReconcile(info.id)
-      expect(internals().rebuildDeferred.has(info.id)).toBe(false)
+      expect(transcriptOf(sm).rebuildDeferred.has(info.id)).toBe(false)
       expect(exec).toHaveBeenCalledTimes(1)
     })
 
@@ -13288,7 +13270,7 @@ describe('SessionManager', () => {
       })
       // A preserved control input in the durable drained bucket (a prior drain):
       // the auto rebuild's resume must replay it (the resume-replay leg).
-      const writer = (sm as unknown as { writerFor(id: string): { drainToPending(ops: unknown[]): Promise<void> } }).writerFor(info.id)
+      const writer = transcriptOf(sm).writerFor(info.id)
       await writer.drainToPending([{ operationId: 'seed-1', dispatchOrdinal: 1, kind: 'control', payload: controlPayload('seed-1') }])
 
       // The REAL turn-1 result arrives late — its turn terminal (after A1) precedes
@@ -13328,7 +13310,7 @@ describe('SessionManager', () => {
       // new generation via the attached handshake after resume (Task 5 ruling #1).
       // The envelope-before-new-frames FIFO itself is pinned by the in-place
       // publication tests (spec §8.3). Here we verify the rebase generation record.
-      const holder = (sm as unknown as { transcriptStores: Map<string, { generationHistory?: Array<{ generation: number; reason: string }> }> }).transcriptStores.get(info.id)!
+      const holder = transcriptOf(sm).transcriptStores.get(info.id)!
       expect(holder.generationHistory).toEqual(expect.arrayContaining([expect.objectContaining({ generation: win.generation, reason: 'ordered-rebuild' })]))
       // The preserved control input replayed on resume: its durable state advanced
       // past drained-to-pending to enqueue-attempted (replayDrained's advance).
@@ -13398,9 +13380,6 @@ describe('SessionManager', () => {
       liveSessionOf(sm, id)
     const internals = () => sm as unknown as {
       drainInputQueue(s: Session): Promise<Array<{ operationId: string; dispatchOrdinal: number; payload: unknown }>>
-      setRebuildAdmissionPending(id: string, on: boolean): void
-      rebuildDeferred: Set<string>
-      transcriptStores: Map<string, { generationHistory?: Array<{ generation: number; reason: string }> }>
     }
     const asst = (uuid: string, text: string) =>
       JSON.stringify({ type: 'assistant', uuid, message: { id: `m${uuid}`, role: 'assistant', content: [{ type: 'text', text }] } })
@@ -13466,7 +13445,7 @@ describe('SessionManager', () => {
         const res = await execPromises[0]
         expect(res.degraded).toBe(false)
         // Exactly ONE ordered-rebuild generation batch — no parallel executor.
-        const holder = internals().transcriptStores.get(info.id)!
+        const holder = transcriptOf(sm).transcriptStores.get(info.id)!
         expect(holder.generationHistory?.filter((g) => g.reason === 'ordered-rebuild')).toHaveLength(1)
       } finally {
         release()
@@ -13520,7 +13499,7 @@ describe('SessionManager', () => {
       expect(await waitFor(() => exec.mock.calls.length === 1)).toBe(true)
       // A pause the in-flight run would ignore is refused, not silently accepted.
       await expect(sm.deferRebuild(info.id)).rejects.toMatchObject({ status: 409, message: REBUILD_REQUIRED })
-      expect(internals().rebuildDeferred.has(info.id)).toBe(false)
+      expect(transcriptOf(sm).rebuildDeferred.has(info.id)).toBe(false)
       resolveExec({ generation: 1, headSeq: 0, degraded: false })
       await tick() // let the run's finally release the shared guard
       const res = await sm.deferRebuild(info.id)
@@ -13552,7 +13531,7 @@ describe('SessionManager', () => {
       // Wait for the scheduler's async leg (durable reads) to reach the executor.
       expect(await waitFor(() => exec.mock.calls.length === 1)).toBe(true)
       // Teardown shape: the holder flag is gone mid-run, but the run guard holds.
-      internals().setRebuildAdmissionPending(info.id, false)
+      transcriptOf(sm).setRebuildAdmissionPending(info.id, false)
       expect(sm.isRebuildPending(info.id)).toBe(true)
       resolveExec({ generation: 1, headSeq: 0, degraded: false })
       await tick()
@@ -13755,13 +13734,10 @@ describe('SessionManager', () => {
      *  latch engages, so the batch is bound to the sidecar teardown closes. */
     async function latchedFinalCommit() {
       const info = await sm.create({ cwd: TEST_CWD })
-      const internals = sm as unknown as {
-        getOrCreateTranscript(id: string): { sidecar: TranscriptSidecar }
-        transcriptStores: Map<string, { sidecar: TranscriptSidecar }>
-      }
+      const transcript = transcriptOf(sm)
       // Install the latch BEFORE send so it intercepts the dispatch-state
       // commits (send yields, letting them run to completion otherwise).
-      const sidecar = internals.getOrCreateTranscript(info.id).sidecar
+      const sidecar = transcript.getOrCreateTranscript(info.id).sidecar
       const orig = sidecar.appendBatch.bind(sidecar)
       let calls = 0
       let release!: () => void
@@ -13781,7 +13757,7 @@ describe('SessionManager', () => {
       })
       mockHandles[0].emit({ type: 'result', subtype: 'success', uuid: 'r1', session_id: info.id })
       expect(await waitFor(() => sm.get(info.id).lastTurnAt !== undefined)).toBe(true)
-      return { info, sidecar, internals, release: () => release() }
+      return { info, sidecar, internals: transcript, release: () => release() }
     }
 
     it('a pending dispatch-state commit survives teardown instead of hitting the closed guard', async () => {
@@ -13813,12 +13789,9 @@ describe('SessionManager', () => {
     })
 
     it('a pending writer commit does not re-create the sidecar and truncate the landed v1 suffix', async () => {
-      const internals = sm as unknown as {
-        getOrCreateTranscript(id: string): { sidecar: TranscriptSidecar }
-        transcriptWriters: Map<string, { deps: { appendBatch: (rows: object[], commit: object) => Promise<void> } }>
-      }
+      const transcript = transcriptOf(sm)
       const info = await sm.create({ cwd: TEST_CWD })
-      internals.getOrCreateTranscript(info.id)
+      transcript.getOrCreateTranscript(info.id)
       const seqRows = async () => {
         const rows = await new TranscriptSidecar(dir, info.id).load()
         return rows.filter((r) => typeof (r as { seq?: unknown }).seq === 'number').map((r) => (r as { seq: number }).seq)
@@ -13833,7 +13806,9 @@ describe('SessionManager', () => {
       // Latch turn 2's FIRST writer commit in the appendBatch DEP, before holder()
       // resolution — the race window where the commit callback runs after the
       // holder would otherwise be dropped.
-      const writer = internals.transcriptWriters.get(info.id)!
+      const writer = transcript.transcriptWriters.get(info.id) as unknown as {
+        deps: { appendBatch: (rows: object[], commit: object) => Promise<void> }
+      }
       const origDep = writer.deps.appendBatch
       let calls = 0
       let release!: () => void
@@ -13865,13 +13840,9 @@ describe('SessionManager', () => {
     })
 
     it('a dispatch task issuing a commit mid-drain does not re-create the sidecar after the holder drop', async () => {
-      const internals = sm as unknown as {
-        getOrCreateTranscript(id: string): { sidecar: TranscriptSidecar }
-        transcriptStores: Map<string, { sidecar: TranscriptSidecar }>
-        transcriptWriters: Map<string, { deps: { appendBatch: (rows: object[], commit: object) => Promise<void> } }>
-      }
+      const transcript = transcriptOf(sm)
       const info = await sm.create({ cwd: TEST_CWD })
-      internals.getOrCreateTranscript(info.id)
+      transcript.getOrCreateTranscript(info.id)
       const seqRows = async () => {
         const rows = await new TranscriptSidecar(dir, info.id).load()
         return rows.filter((r) => typeof (r as { seq?: unknown }).seq === 'number').map((r) => (r as { seq: number }).seq)
@@ -13886,7 +13857,9 @@ describe('SessionManager', () => {
       // recordDispatchAttempt continuation parks awaiting it, so the SECOND input
       // commit is NOT yet chained onto writerQueue — it is issued DURING the
       // teardown drain, after a writer-only drain has snapshotted the tail.
-      const writer = internals.transcriptWriters.get(info.id)!
+      const writer = transcript.transcriptWriters.get(info.id) as unknown as {
+        deps: { appendBatch: (rows: object[], commit: object) => Promise<void> }
+      }
       const origDep = writer.deps.appendBatch
       let calls = 0
       let release!: () => void
@@ -13918,7 +13891,7 @@ describe('SessionManager', () => {
       // getOrCreateTranscript (whose sidecar's recoverTail truncates the landed v1
       // suffix). Quiescing BOTH chains runs the dispatch-chained commit against the
       // live holder, so no re-creation occurs and the full seq set survives.
-      expect(internals.transcriptStores.has(info.id)).toBe(false)
+      expect(transcript.transcriptStores.has(info.id)).toBe(false)
       expect(await seqRows()).toEqual(beforeSeqs)
     })
   })

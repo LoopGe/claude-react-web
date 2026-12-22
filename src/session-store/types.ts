@@ -367,30 +367,71 @@ export type ActivePhase =
   | { type: 'tool_use'; name: string }
   | null
 
-/** One coalesced run of streamed text in the live turn, tagged by origin.
- *  `sidechain: true` marks subagent stream text (parent_tool_use_id set) —
- *  it never lands in the main transcript (MessageList filters on
- *  parent_tool_use_id), so finalize-time pruning must never remove it. */
+/** One coalesced run of streamed text in a live scope. */
 export interface LiveTurnSegment {
   text: string
-  sidechain: boolean
+}
+
+/** The main transcript's live scope id. Sidechain (subagent / workflow /
+ *  forked-skill) scopes are namespaced `agent:<tool_use_id>` so a tool id can
+ *  never collide with the main scope. */
+export const MAIN_LIVE_SCOPE = 'main'
+export type LiveScope = typeof MAIN_LIVE_SCOPE | `agent:${string}`
+
+export function agentLiveScope(toolUseId: string): LiveScope {
+  return `agent:${toolUseId}`
+}
+
+/** Per-scope live-turn state: the streaming accumulator plus the in-place
+ *  draft/thinking row identity owned by that thread. Every transcript view
+ *  reads exactly one scope; scopes never bleed into one another. */
+export interface LiveScopeState {
+  liveTurn: LiveTurnState | null
+  /** In-place draft (the growing inline streaming card) for this scope. */
+  draft: DraftState | null
+  /** Frozen interrupted half-cards owned by this scope. */
+  frozenDrafts: readonly FrozenDraft[]
+  /** message uuid → the draft key its row was born with (this scope). */
+  draftRowKeys: Readonly<Record<string, string>>
+  /** Last draft key sequence used in this scope. */
+  draftSeq: number
+  /** In-place streaming thinking row for this scope. */
+  thinkingDraft: ThinkingDraftState | null
+  /** Last thinking key sequence used in this scope. */
+  thinkingSeq: number
+  /** Closed sidechain scope: its owner reached a terminal/dismissed status, so
+   *  late stream_event frames are ignored (a dismissed async subagent keeps
+   *  streaming) and its tail half-card can be salvaged by a finalized
+   *  assistant frame. Main is never closed. */
+  closed: boolean
+}
+
+/** Row-layer snapshot projection of one live scope. Text objects (`draft`,
+ *  `thinkingDraft`) stay flush-rate churn owned by their body leaves; row
+ *  layers subscribe to the stable `*Key` projections and identity-stable
+ *  row maps. */
+export interface LiveScopeSnapshot {
+  draft: DraftState | null
+  draftKey: string | null
+  frozenDrafts: readonly FrozenDraft[]
+  draftRowKeys: Readonly<Record<string, string>>
+  thinkingDraft: ThinkingDraftState | null
+  thinkingDraftKey: string | null
 }
 
 export interface LiveTurnState {
   turnId: string
   phase: ActivePhase
-  /** Unflushed stream-event text deltas, in arrival order, origin-tagged
-   *  (see LiveTurnSegment). Drained into `flushedText` by LIVE_TURN_FLUSH. */
+  /** Unflushed stream-event text deltas, in arrival order. Drained into
+   *  `flushedText` by LIVE_TURN_FLUSH. */
   textChunks: LiveTurnSegment[]
-  /** Unflushed stream-event THINKING deltas, origin-tagged like textChunks.
-   *  Drained into `mirror.thinkingDraft` by LIVE_TURN_FLUSH (main-thread
-   *  only; sidechain chunks are dropped). Never feeds flushedText.
+  /** Unflushed stream-event THINKING deltas. Drained into this scope's
+   *  `thinkingDraft` by LIVE_TURN_FLUSH. Never feeds flushedText.
    *  See 2026-11-23-streaming-thinking-design.md §5.3. */
   thinkingChunks: LiveTurnSegment[]
-  /** Block index of the main-thread thinking block currently streaming
-   *  (set at its content_block_start, cleared at the matching
-   *  content_block_stop — which also flips thinkingDraft.done). Null when
-   *  no thinking block is in flight. */
+  /** Block index of the thinking block currently streaming (set at its
+   *  content_block_start, cleared at the matching content_block_stop — which
+   *  also flips thinkingDraft.done). Null when no thinking block is in flight. */
   thinkingBlockIndex: number | null
   /** The current thinking block's stop has arrived. Carries the done signal
    *  to the flush when the stop lands BEFORE the first thinkingDraft fold
@@ -398,11 +439,10 @@ export interface LiveTurnState {
    *  When thinkingDraft already exists at stop, its done flips immediately
    *  and this flag is redundant-but-consistent. */
   thinkingDone: boolean
-  /** Flushed streamed text, coalesced into origin-tagged segments and joined
-   *  by the store into `streamingContent`. Main-thread segments are pruned
-   *  when their finalized assistant
-   *  message lands — see pruneFinalizedLiveTurnText — so this stays bounded
-   *  to in-flight text. */
+  /** Flushed streamed text, coalesced into segments and joined by the store
+   *  into `streamingContent`. Pruned when this scope's finalized assistant
+   *  message lands — see pruneFinalizedLiveTurnText — so this stays bounded to
+   *  in-flight text. */
   flushedText: LiveTurnSegment[]
   outputTokens?: number
   startedAt: number
@@ -434,7 +474,10 @@ export interface ServerMirror {
   items: TranscriptItem[]
   messages: SdkMessage[]
   eventCount: number
-  liveTurn: LiveTurnState | null
+  /** Live streaming state partitioned by thread scope. A view reads only its
+   *  own scope (`main` or `agent:<tool_use_id>`); sidechain stream events never
+   *  touch the main scope. */
+  liveScopes: ReadonlyMap<LiveScope, LiveScopeState>
   contextUsage: ContextUsage | null
   /** Whole-log session statistics pushed from the server (`session-stats`
    *  frames) or hydrated from `GET /sessions/:id/stats`. Null until the
@@ -504,35 +547,6 @@ export interface ServerMirror {
    *  consumed signal before the user-message broadcast. Cache it here and
    *  apply it when the row appears instead of leaving the bubble queued. */
   pendingConsumedMessages: ReadonlyMap<string, number>
-  /** In-place draft (the growing inline streaming card): the in-flight
-   *  response's main-thread text since its first delta, keyed `draft:<n>`
-   *  (see draftSeq) for row-identity continuity. Folds at LIVE_TURN_FLUSH
-   *  (same cadence as liveTurn.flushedText); cleared on finalize (the
-   *  message supersedes the row) or at turn end (the draft freezes).
-   *  Survives benign REPLAY_REPLACE like liveTurn — reload builds a fresh
-   *  store, which is what "drafts are never persisted" means. */
-  draft: DraftState | null
-  /** Frozen interrupted half-cards (the "no roll back" ruling): drafts still
-   *  live at the turn's result because no finalized message salvaged them.
-   *  One ordered list (text + thinking interleaved by interrupt time).
-   *  Session-memory only — a fresh store starts empty. */
-  frozenDrafts: readonly FrozenDraft[]
-  /** message uuid → the draft key its row was born with. The settled row
-   *  keeps the draft key so the hand-off updates in place (no remount).
-   *  Append-only per session; a fresh store re-keys rows by uuid. */
-  draftRowKeys: Readonly<Record<string, string>>
-  /** Last draft key sequence used (drives `draft:<n>` keys). */
-  draftSeq: number
-  /** In-place streaming thinking row (parallel to `draft`, independent key
-   *  namespace `thinking:<n>`): the in-flight response's main-thread thinking
-   *  text since its first thinking_delta. Folds at LIVE_TURN_FLUSH; `done`
-   *  flips at the thinking block's content_block_stop (the row folds closed);
-   *  cleared on the thinking-bearing finalized frame (supersede) or frozen at
-   *  turn end. Survives benign REPLAY_REPLACE like draft. See
-   *  2026-11-23-streaming-thinking-design.md §5.3. */
-  thinkingDraft: ThinkingDraftState | null
-  /** Last thinking key sequence used (drives `thinking:<n>` keys). */
-  thinkingSeq: number
   pidToToolUseId: Map<string, string>
   planStatus: Map<string, PlanStatus>
   /** Plan body text extracted from ExitPlanMode tool_result output.
@@ -847,24 +861,13 @@ export interface SessionSnapshot {
    *  filtered items/messages pair; only these two consumers read the full
    *  merge, so the render/export split forks at a single point. */
   fullMessages: SdkMessage[]
-  /** Joined in-flight streamed text (main + sidechain).
-   *  The main transcript's live text renders through `draft` instead. */
+  /** Joined in-flight streamed text of the MAIN scope. The main transcript's
+   *  live text renders through the main scope's draft. */
   streamingContent: string | null
-  /** The in-place draft (growing inline card) and its row-identity state.
-   *  `draft` changes identity once per flush — the draft body leaf
-   *  subscribes to it; `draftRowKeys` is consulted by computeItemKey. */
-  draft: DraftState | null
-  /** Stable-string projection of `draft.key` for row-layer subscribers: the
-   *  draft object's identity changes every flush (its text grows), so the row
-   *  layer must key its presence off this string, not off `draft`. */
-  draftKey: string | null
-  frozenDrafts: readonly FrozenDraft[]
-  draftRowKeys: Readonly<Record<string, string>>
-  /** In-place streaming thinking row (parallel to draft/draftKey). The row
-   *  layer subscribes to the STABLE thinkingDraftKey projection; the body
-   *  leaf owns the thinkingDraft object's flush-rate churn. */
-  thinkingDraft: ThinkingDraftState | null
-  thinkingDraftKey: string | null
+  /** Per-scope live projections. Each entry is identity-stable until that
+   *  scope actually changes; views subscribe to one scope's fields. */
+  liveScopes: ReadonlyMap<LiveScope, LiveScopeSnapshot>
+  /** Main-scope active phase (WorkingBubble). */
   activePhase: ActivePhase
   contextUsage: ContextUsage | null
   sessionStats: SessionStats | null
@@ -950,7 +953,7 @@ export function createInitialServerMirror(): ServerMirror {
     items: [],
     messages: [],
     eventCount: 0,
-    liveTurn: null,
+    liveScopes: new Map(),
     contextUsage: null,
     sessionStats: null,
     promptSuggestion: null,
@@ -964,12 +967,6 @@ export function createInitialServerMirror(): ServerMirror {
     outlinePending: [],
     outlineEvicted: [],
     pendingConsumedMessages: new Map<string, number>(),
-    draft: null,
-    frozenDrafts: [],
-    draftRowKeys: {},
-    draftSeq: 0,
-    thinkingDraft: null,
-    thinkingSeq: 0,
     pidToToolUseId: new Map(),
     planStatus: new Map(),
     planContent: new Map(),

@@ -51,20 +51,22 @@ the bubble:
 - `pruneFinalizedLiveTurnText` runs unconditionally and is load-bearing for
   the draft: without it the next flush folds an already-finalized tail into a
   fresh draft, duplicating settled text.
-- `liveTurn.flushedText` / the `streamingContent` snapshot field stay: their
-  sole remaining reader is the Side Chat's `SideChatAutoScroll`, which uses
-  the joined text's growth as a scroll signal. Rewiring that signal was out
-  of scope — a behavior change, not a deletion.
+- The main scope's `liveTurn.flushedText` / the `streamingContent` snapshot
+  field stay: their sole remaining reader is the Side Chat's
+  `SideChatAutoScroll`, which uses the joined text's growth as a scroll
+  signal. Rewiring that signal was out of scope — a behavior change, not a
+  deletion. Live streaming state is now partitioned per thread scope; see
+  [Per-scope live streaming state for sidechain threads](../architecture/2026-12-22-per-scope-live-streaming-state.md).
 - `splitStreamBlocks` / `useStreamingReveal` / the `.streaming-cursor` and
   `.stream-reveal` CSS are shared with the draft body and stay.
 
 The prop-fed fallback (a transcript without `sessionId` resolved to overlay)
-dies with the bubble — it had no production callers. The root-only draft gate
-survives: filter-based drill-ins (`SubagentOverlay` / `WorkflowOverlay`,
-`parentToolUseIdFilter` set) never append the session's draft. The
-disk-transcript dialog (`SubagentTranscriptBody`) mounts without a parent
-filter and subscribes to the parent store's draft — a pre-existing inline-mode
-behavior this removal preserves unchanged, not a surface the gate covers.
+dies with the bubble — it had no production callers. The original root-only
+draft gate has since been replaced by explicit per-scope live-state props
+(`liveStoreId` + `liveScope`): filter-based drill-ins (`SubagentOverlay` /
+`WorkflowOverlay`) and the disk-transcript dialog (`SubagentTranscriptBody`)
+read their own `agent:<toolUseId>` scope and never see the main draft — see
+[Per-scope live streaming state for sidechain threads](../architecture/2026-12-22-per-scope-live-streaming-state.md).
 
 ## Related
 

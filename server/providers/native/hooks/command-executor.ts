@@ -3,14 +3,13 @@
 // stdin, capture stdout/stderr/exit under a bounded accumulator, enforce the
 // timeout / abort signal by killing the process tree, then hand the raw capture
 // to the output contract (parseHookOutput + applyOnFailure). Shares the spawn /
-// kill / bounded-output discipline of tools/bash.ts via tools/process-output.ts;
-// the difference is stdin 'pipe' (bash uses 'ignore') so the event JSON can be
-// written.
-import { spawn } from 'node:child_process'
+// kill / bounded-output discipline of tools/bash.ts via process-tree.ts and
+// tools/process-output.ts; the difference is stdin 'pipe' (bash uses 'ignore')
+// so the event JSON can be written.
 import { createLogger } from '../../../log.js'
-import { captureBirthTime } from '../../../win32-job.js'
 import { capToolText } from '../tools/bash.js'
-import { CappedOutput, killTree } from '../tools/process-output.js'
+import { CappedOutput } from '../tools/process-output.js'
+import { spawnTracked } from '../../../process-tree.js'
 import type { CommandHookConfig, HookShell } from '../../../../shared/hooks.js'
 import { parseHookOutput, applyOnFailure, type HookExecResult } from './output.js'
 import { resolveHookShell } from './shell.js'
@@ -118,17 +117,13 @@ export async function runCommandHook(
     : ['-c', hook.command]
 
   return new Promise((resolvePromise) => {
-    const child = spawn(shell.path, args, {
+    const tracked = spawnTracked(shell.path, args, {
       cwd: ctx.cwd,
       env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })
-    // Spawn-time creation identity: the win32 tree kill refuses a PID whose live
-    // creation time no longer matches (PID reuse fence).
-    const birthTime = process.platform === 'win32' && child.pid !== undefined
-      ? captureBirthTime(child.pid)
-      : null
+    const child = tracked.child
     const stdout = new CappedOutput()
     const stderr = new CappedOutput()
     let settled = false
@@ -137,14 +132,11 @@ export async function runCommandHook(
       settled = true
       clearTimeout(timer)
       ctx.signal.removeEventListener('abort', onAbort)
+      tracked.dispose()
       resolvePromise(applyOnFailure(hook, result))
     }
     const kill = () => {
-      killTree(child, birthTime)
-      // The killed tree's stdio pipes can outlive the processes by seconds; our
-      // read ends must not keep the call (or the event loop) waiting.
-      child.stdout?.destroy()
-      child.stderr?.destroy()
+      tracked.kill()
     }
     const onAbort = () => {
       kill()

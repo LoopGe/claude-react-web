@@ -386,6 +386,16 @@ describe('computer-use panel client', () => {
     expect(auditRows[1]?.textContent).toContain('Allowed for session · Editor')
     expect(auditRows[1]?.getAttribute('title')).toBe('s1')
     expect(container.querySelector('.cua-settings-warning')?.hasAttribute('hidden')).toBe(true)
+
+    // Host settings kit classes: group cards with head + rows, right-aligned toolbar.
+    const sections = container.querySelectorAll('.settings-group.cua-settings-section')
+    expect(sections).toHaveLength(3)
+    const allowed = sections[0] as HTMLElement
+    expect(allowed.querySelector('.settings-group-head h4')?.textContent).toBe('Always allowed')
+    expect(allowed.querySelector('.settings-row .settings-row-title')?.textContent).toBe('Editor')
+    expect(allowed.querySelector('.settings-row .settings-row-hint')?.textContent).toBe('C:\\Apps\\Editor.exe')
+    expect(allowed.querySelector('.settings-row-control button')?.textContent).toBe('Revoke')
+    expect(container.querySelector('.plugin-settings-toolbar .btn.btn-sm')?.textContent).toBe('Refresh')
   })
 
   it('revokes always-allow and clears a persistent denial from the settings page', async () => {
@@ -462,12 +472,15 @@ describe('computer-use panel client', () => {
         return loaded
       },
     })
-    const empties = () => Array.from(container.querySelectorAll<HTMLElement>('.cua-settings .cua-empty'))
-    expect(empties().every((node) => node.hidden)).toBe(true)
+    const empties = () => Array.from(container.querySelectorAll<HTMLElement>('.cua-empty'))
+    expect(empties()).toHaveLength(0)
 
     resolveLoad(loaded)
     await vi.waitFor(() => expect(container.textContent).toContain('Editor'))
-    expect(empties().map((node) => node.hidden)).toEqual([true, false, false])
+    expect(empties().map((node) => node.textContent)).toEqual([
+      'No applications are always denied.',
+      'No decisions recorded yet.',
+    ])
   })
 
   it('clears a settings load error after a successful retry and keeps it when a post-action refresh fails', async () => {
@@ -482,9 +495,7 @@ describe('computer-use panel client', () => {
       },
     })
     await vi.waitFor(() => expect(container.textContent).toContain('Could not load permissions: store offline'))
-    expect(
-      Array.from(container.querySelectorAll<HTMLElement>('.cua-settings .cua-empty')).every((node) => node.hidden),
-    ).toBe(true)
+    expect(container.querySelectorAll('.cua-settings .cua-empty')).toHaveLength(0)
     mode = 'ready'
     container.querySelector<HTMLButtonElement>('.cua-settings .cua-refresh')?.click()
     await vi.waitFor(() => expect(container.textContent).toContain('Editor'))

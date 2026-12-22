@@ -1,15 +1,18 @@
 /** Pure lifecycle helpers for the in-place draft (the growing message card
- *  that renders the live turn). The reducer owns the mirror fields; these
+ *  that renders the live turn). The reducer owns the live-scope fields; these
  *  functions compute the next values so the transitions are unit-testable
  *  without a store. See docs/superpowers/specs/2026-10-28-inplace-streaming-card-design.md §5.2/§5.6/§5.7. */
 
-/** The in-flight response's draft: a stable row key plus the main-thread text
+import type { LiveScope } from './types'
+import { MAIN_LIVE_SCOPE } from './types'
+
+/** One live scope's in-flight response draft: a stable row key plus the text
  *  accumulated so far. */
 export type DraftState = { key: string; text: string }
 
 /** The in-flight response's streaming thinking row: a stable row key
  *  (`thinking:<n>`, independent of the draft sequence), the accumulated
- *  main-thread thinking text, and `done` — set when the thinking block's
+ *  thinking text for one live scope, and `done` — set when the thinking block's
  *  content_block_stop arrives (the row folds closed at that point, before
  *  the finalized frame takes over). See
  *  docs/superpowers/specs/2026-11-23-streaming-thinking-design.md §5.3. */
@@ -28,6 +31,12 @@ export type FrozenDraft =
      *  half-card at that turn instead of appending it to the live tail.
      *  Optional for legacy entries frozen before this anchor existed. */
     anchorUuid?: string
+    /** Where the row belongs when `anchorUuid` cannot place it. Main-scope
+     *  interrupted halves anchor to their `result` frame; a sidechain scope
+     *  has no result frame, so its residual text is frozen with `'tail'`
+     *  (appended after the scope's rows). Legacy entries omit it and are
+     *  skipped unless anchored. */
+    placement?: 'tail'
   }
   | {
     kind: 'thinking'
@@ -39,19 +48,32 @@ export type FrozenDraft =
     anchorUuid?: string
   }
 
-/** Append main-thread draft text. Starts a draft with key `draft:<seq>` when
- *  none is live; extends only the text otherwise. */
-export function appendDraftText(draft: DraftState | null, seq: number, text: string): DraftState {
-  if (draft) return { key: draft.key, text: draft.text + text }
-  return { key: `draft:${seq}`, text }
+function scopedDraftKey(scope: LiveScope, kind: 'draft' | 'thinking', seq: number): string {
+  return scope === MAIN_LIVE_SCOPE ? `${kind}:${seq}` : `${scope}:${kind}:${seq}`
 }
 
-/** Append main-thread thinking text. Starts a thinking draft with key
- *  `thinking:<seq>` (done=false) when none is live; extends only the text
- *  otherwise, preserving key and done. */
-export function appendDraftThinking(draft: ThinkingDraftState | null, seq: number, text: string): ThinkingDraftState {
+/** Append draft text for one live scope. Main-scope keys stay `draft:<seq>`;
+ *  sidechain scopes use `<scope>:draft:<seq>` so keys never collide. */
+export function appendDraftText(
+  draft: DraftState | null,
+  seq: number,
+  text: string,
+  scope: LiveScope = MAIN_LIVE_SCOPE,
+): DraftState {
+  if (draft) return { key: draft.key, text: draft.text + text }
+  return { key: scopedDraftKey(scope, 'draft', seq), text }
+}
+
+/** Append thinking text for one live scope. Main-scope keys stay
+ *  `thinking:<seq>`; sidechain scopes use `<scope>:thinking:<seq>`. */
+export function appendDraftThinking(
+  draft: ThinkingDraftState | null,
+  seq: number,
+  text: string,
+  scope: LiveScope = MAIN_LIVE_SCOPE,
+): ThinkingDraftState {
   if (draft) return { ...draft, text: draft.text + text }
-  return { key: `thinking:${seq}`, text, done: false }
+  return { key: scopedDraftKey(scope, 'thinking', seq), text, done: false }
 }
 
 /** A finalized message takes over the draft row: the message uuid is aliased

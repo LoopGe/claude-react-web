@@ -206,24 +206,25 @@ function ComponentsSection({ plugin }: { plugin: AppPluginClientInfo }) {
 }
 
 function SettingsPagesSection({ plugin }: { plugin: AppPluginClientInfo }) {
-  const t = useT('pluginCenter')
   const text = useLocalizedText()
   const pages = plugin.contributions.settingsPages
   if (pages.length === 0) return null
+  // Each declared page is its own host settings-group: the manifest title and
+  // description become the group head (same chrome as the host-rendered
+  // sections on this page) and the plugin draws only the page content inside
+  // the body, styled with the public settings kit (docs/plugin-api/client-ui.md).
   return (
-    <Section title={t('detail.settingsPages')} description={t('detail.settingsPagesDesc')}>
-      <div className="settings-stack">
-        {pages.map((page) => (
-          <div key={page.id} className="plugin-settings-page">
-            <h5>{text(page.title)}</h5>
-            {page.description !== undefined && (
-              <span className="settings-group-desc">{text(page.description)}</span>
-            )}
-            <SettingsPageMount pluginId={plugin.id} pageId={page.id} />
-          </div>
-        ))}
-      </div>
-    </Section>
+    <>
+      {pages.map((page) => (
+        <Section
+          key={page.id}
+          title={text(page.title) ?? page.id}
+          description={page.description !== undefined ? text(page.description) : undefined}
+        >
+          <SettingsPageMount pluginId={plugin.id} pageId={page.id} />
+        </Section>
+      ))}
+    </>
   )
 }
 

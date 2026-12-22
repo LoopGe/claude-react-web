@@ -96,7 +96,6 @@ export function ContextTemporal({
               {added.bins.map((bin, index) => {
                 const isFocus = bin.buckets.some((id) => matches(id, focus))
                 const dim = focus != null && !isFocus
-                const height = bin.tokens > 0 ? Math.max(3, Math.round((bin.tokens / added.peak) * 40)) : 1
                 const label = `#${bin.start + 1}–${bin.end} · ${shortTokens(bin.tokens)}`
                 if (bin.tokens <= 0) {
                   return <span key={index} className="ctx-temporal-bar empty" title={label} />
@@ -107,7 +106,7 @@ export function ContextTemporal({
                     type="button"
                     className={`ctx-temporal-bar${isFocus ? ' ctx-focus' : ''}${dim ? ' ctx-dim' : ''}`}
                     data-ctx-tone={bin.primary}
-                    style={{ height }}
+                    style={{ height: bin.height }}
                     title={label}
                     aria-label={label}
                     onMouseEnter={() => onHover(bin.primary)}

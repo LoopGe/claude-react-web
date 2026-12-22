@@ -91,8 +91,10 @@ bold, code blocks), not monospace text.
   per thinking row); `bodyShown` latches on first visibility so the exit fold
   and later re-expands keep the compiled content instead of blanking mid-animation.
 - The `ThinkingBody` props are a discriminated union (live/settled/frozen).
-  Frozen takes precedence over `sessionId` when both appear: frozen rows
-  persist beside LATER live drafts and must never subscribe to or read them.
+  Frozen takes precedence over the live `(storeId, scope)` pair when both
+  appear: frozen rows persist beside LATER live drafts and must never subscribe
+  to or read them. Thinking drafts now live per thread scope; see
+  [Per-scope live streaming state for sidechain threads](../architecture/2026-12-22-per-scope-live-streaming-state.md).
 - Tests: `thinking-body.test.tsx` (three modes, markdown rendering, hand-off
   same-instance pin, pixel parity), `useStickToBottom.test.tsx`
   (follow/pause/resume, bottom tolerance), the MessageList hand-off test now
@@ -106,3 +108,5 @@ bold, code blocks), not monospace text.
 - Spec: `docs/superpowers/specs/2026-11-23-streaming-thinking-design.md` §5.4/§5.5.
 - [Inline streaming render is the default](2026-11-05-inline-streaming-default.md) —
   the text-draft mechanism this thinking row runs parallel to.
+- [Per-scope live streaming state for sidechain threads](../architecture/2026-12-22-per-scope-live-streaming-state.md) —
+  the thinking/draft rules carried per thread scope.
