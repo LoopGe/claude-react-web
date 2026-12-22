@@ -2,7 +2,7 @@
 // the client maps it to a presentation policy (see
 // src/components/message-list/transcript-presentation.tsx).
 //
-// Standard — fold completed work after a short hold; intermediate replies and
+// Standard — fold completed work immediately; intermediate replies and
 //            the final answer stay visible.
 // Classic  — the pre-Work-Run layout: no Work Run grouping; tool groups still fold.
 

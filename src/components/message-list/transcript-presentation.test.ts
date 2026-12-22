@@ -12,7 +12,6 @@ describe('transcriptPresentationFor', () => {
     const policy = transcriptPresentationFor('standard')
     expect(policy.workRun.workRun).toBe('auto')
     expect(policy.workRun.liveTailRows).toBe(1)
-    expect(policy.workRun.settleHoldMs).toBe(1200)
     expect(policy.toolGroups).toEqual({ grouping: 'flat', settled: 'auto', settleHoldMs: 2200 })
     expect(policy.thinking).toEqual({ settled: 'collapsed', preview: true })
   })

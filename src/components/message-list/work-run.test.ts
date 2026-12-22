@@ -157,7 +157,7 @@ describe('foldTurnWorkRows: completed turn', () => {
       'f1',
       'res1',
     ])
-    expect(folded.workRuns).toHaveLength(2)
+    expect(folded.rows.filter(r => r.workRun)).toHaveLength(2)
     expect(folded.rows[1]!.workRun?.summary).toMatchObject({
       rows: 2,
       toolCalls: 2,
@@ -187,7 +187,10 @@ describe('foldTurnWorkRows: completed turn', () => {
       workRunOverrides: new Map(),
       working: false,
     })
-    expect(folded.workRuns[0]!.state).toBe('stopped')
+    const run = folded.rows.find(r => r.workRun)!.workRun!
+    expect(run.state).toBe('stopped')
+    expect(run.open).toBe(false)
+    expect(run.liveTail).toBe(0)
   })
 
   it('folds intermediate replies into one run when compact asks for it', () => {
@@ -214,7 +217,7 @@ describe('foldTurnWorkRows: completed turn', () => {
       workRunOverrides: new Map(),
       working: false,
     })
-    const runId = initial.workRuns[0]!.id
+    const runId = initial.rows.find(r => r.workRun)!.workRun!.id
 
     const expanded = foldTurnWorkRows(rows(longTurn()), {
       presentation: visibleStandard,
@@ -234,7 +237,7 @@ describe('foldTurnWorkRows: completed turn', () => {
       workRunOverrides: new Map(),
       working: false,
     })
-    const run = initial.workRuns[0]!
+    const run = initial.rows.find(r => r.workRun)!.workRun!
     const targetIndex = initial.rows[1]!.workRun!.memberItemIndices[0]!
 
     const forced = foldTurnWorkRows(rows(longTurn()), {
@@ -256,7 +259,7 @@ describe('foldTurnWorkRows: completed turn', () => {
       workRunOverrides: new Map(),
       working: false,
     })
-    const runId = opened.workRuns[0]!.id
+    const runId = opened.rows.find(r => r.workRun)!.workRun!.id
     expect(opened.rows[1]!.workRun?.open).toBe(true)
 
     const closed = foldTurnWorkRows(rows(longTurn()), {
@@ -273,7 +276,7 @@ describe('foldTurnWorkRows: completed turn', () => {
       workRunOverrides: new Map(),
       working: false,
     })
-    const runId = base.workRuns[0]!.id
+    const runId = base.rows.find(r => r.workRun)!.workRun!.id
     const target = base.rows[1]!.workRun!.memberItemIndices[0]!
 
     const forced = foldTurnWorkRows(rows(longTurn()), {
@@ -329,8 +332,10 @@ describe('foldTurnWorkRows: running turn', () => {
       working: false,
     })
 
-    expect(running.workRuns[0]!.id).toBe('work:u1:start')
-    expect(completed.workRuns[0]!.id).toBe(running.workRuns[0]!.id)
+    expect(running.rows.find(r => r.workRun)!.workRun!.id).toBe('work:u1:start')
+    expect(completed.rows.find(r => r.workRun)!.workRun!.id).toBe(
+      running.rows.find(r => r.workRun)!.workRun!.id,
+    )
   })
 
   it('splits a running turn at a steer and keeps the steer visible', () => {
@@ -360,7 +365,7 @@ describe('foldTurnWorkRows: running turn', () => {
       working: false,
     })
 
-    expect(folded.workRuns).toHaveLength(0)
+    expect(folded.rows.filter(r => r.workRun)).toHaveLength(0)
     expect(folded.rows).toHaveLength(5)
   })
 
@@ -376,7 +381,7 @@ describe('foldTurnWorkRows: running turn', () => {
       isLiveWorkRow: row => row.id === 'b1',
     })
 
-    expect(folded.workRuns[0]!.state).toBe('running')
+    expect(folded.rows.find(r => r.workRun)!.workRun!.state).toBe('running')
     expect(folded.rows[1]!.workRun?.state).toBe('running')
   })
 })
@@ -467,7 +472,6 @@ describe('foldTurnWorkRows: single turn (drill-ins)', () => {
     workRun: 'auto',
     intermediateReplies: 'visible',
     liveTailRows: 5,
-    settleHoldMs: 1200,
   }
 
   function drillInRows(): TranscriptRow[] {
@@ -494,7 +498,7 @@ describe('foldTurnWorkRows: single turn (drill-ins)', () => {
       working: false,
       singleTurn: { key: 'sub-1', state: 'done' },
     })
-    expect(folded.workRuns.map((r) => [r.id, r.state])).toEqual([
+    expect(folded.rows.flatMap((r) => r.workRun ? [[r.workRun.id, r.workRun.state]] : [])).toEqual([
       ['work:sub-1:prompt', 'done'],
       ['work:sub-1:m1', 'done'],
     ])
@@ -516,7 +520,7 @@ describe('foldTurnWorkRows: single turn (drill-ins)', () => {
       singleTurn: { key: 'sub-1', state: 'running' },
     })
     const head = folded.rows.find((r) => r.workRun)!
-    expect(folded.workRuns[0]?.state).toBe('running')
+    expect(folded.rows.find(r => r.workRun)?.workRun?.state).toBe('running')
     expect(head.workRun?.open).toBe(false)
     expect(head.workRun?.liveTail).toBe(3)
   })
@@ -529,7 +533,7 @@ describe('foldTurnWorkRows: single turn (drill-ins)', () => {
       working: false,
       singleTurn: { key: 'sub-1', state: 'done' },
     })
-    expect(folded.workRuns).toEqual([])
+    expect(folded.rows.filter(r => r.workRun)).toEqual([])
     expect(ids(folded.rows)).toEqual(['prompt', 'r1'])
   })
 
@@ -541,7 +545,7 @@ describe('foldTurnWorkRows: single turn (drill-ins)', () => {
       isLiveWorkRow: () => true,
       singleTurn: { key: 'sub-1', state: 'failed' },
     })
-    expect(folded.workRuns.every((r) => r.state === 'failed')).toBe(true)
+    expect(folded.rows.filter(r => r.workRun).every(r => r.workRun!.state === 'failed')).toBe(true)
   })
 
   it('maps subagent lifecycle status onto Work Run states', () => {
@@ -567,7 +571,7 @@ describe('foldTurnWorkRows: no-op modes', () => {
 
     expect(ids(folded.rows)).toEqual(ids(source))
     expect(folded.rows).toBe(source)
-    expect(folded.workRuns).toHaveLength(0)
+    expect(folded.rows.filter(r => r.workRun)).toHaveLength(0)
   })
 
   it('returns the rows unchanged in flat mode', () => {
@@ -580,7 +584,7 @@ describe('foldTurnWorkRows: no-op modes', () => {
 
     expect(ids(folded.rows)).toEqual(ids(source))
     expect(folded.rows).toBe(source)
-    expect(folded.workRuns).toHaveLength(0)
+    expect(folded.rows.filter(r => r.workRun)).toHaveLength(0)
   })
 })
 
@@ -671,16 +675,15 @@ describe('foldTurnWorkRows: index maps', () => {
       workRunOverrides: new Map(),
       working: false,
     })
-    const first = folded.workRuns[0]!
     const header = folded.rows[1]!.workRun!
 
-    expect(new Set(first.memberIds)).toEqual(new Set(['t1', 'r1', 'r2']))
+    expect(new Set(header.memberIds)).toEqual(new Set(['t1', 'r1', 'r2']))
     expect(header.members).toHaveLength(3)
     for (const index of header.memberItemIndices) {
-      expect(folded.workRunByItemIndex.get(index)).toBe(first.id)
+      expect(folded.workRunByItemIndex.get(index)).toBe(header.id)
     }
-    for (const id of first.memberIds) {
-      expect(folded.workRunByRowId.get(id)).toBe(first.id)
+    for (const id of header.memberIds) {
+      expect(folded.workRunByRowId.get(id)).toBe(header.id)
     }
   })
 
@@ -917,7 +920,7 @@ describe('foldTurnWorkRows: reasoning split from the reply', () => {
     })
 
     expect(ids(folded.rows)).toEqual(['u1', 'r1', 'f1', 'res1'])
-    expect(folded.workRuns).toHaveLength(0)
+    expect(folded.rows.filter(r => r.workRun)).toHaveLength(0)
   })
 })
 

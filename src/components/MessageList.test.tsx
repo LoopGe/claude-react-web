@@ -6865,12 +6865,11 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     })
   })
 
-  it('holds a completed auto run briefly, then collapses it', async () => {
-    const autoHold = {
+  it('collapses a completed auto run immediately', () => {
+    const auto = {
       workRun: 'auto' as const,
       intermediateReplies: 'visible' as const,
       liveTailRows: 3,
-      settleHoldMs: 60,
     }
     const runningItems = toItems([
       makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
@@ -6892,7 +6891,7 @@ describe('MessageList — Work Run reveal (step 3)', () => {
       <MessageList
         items={runningItems}
         working
-        workRunPresentation={autoHold}
+        workRunPresentation={auto}
       />,
     )
     const run = () => container.querySelector('[data-work-run-id="work:u1:start"]')
@@ -6906,14 +6905,47 @@ describe('MessageList — Work Run reveal (step 3)', () => {
       <MessageList
         items={workRunItems()}
         working={false}
-        workRunPresentation={autoHold}
+        workRunPresentation={auto}
       />,
     )
-    expect(run()?.getAttribute('data-work-run-open')).toBe('true')
+    expect(run()?.getAttribute('data-work-run-open')).toBe('false')
+    expect(container.querySelector('[data-testid="work-run-toggle"]')?.getAttribute('aria-expanded')).toBe('false')
+  })
 
-    await waitFor(() => {
-      expect(run()?.getAttribute('data-work-run-open')).toBe('false')
-    }, { timeout: 1000 })
+  it('collapses an interrupted auto run immediately', () => {
+    const auto = {
+      workRun: 'auto' as const,
+      intermediateReplies: 'visible' as const,
+      liveTailRows: 3,
+    }
+    const items = toItems([
+      makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
+      makeMsg('assistant', {
+        uuid: 't1',
+        message: { content: [{ type: 'thinking', thinking: 'hmm', signature: 's' }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'r1',
+        message: { content: [{ type: 'tool_use', id: 'r1-tu', name: 'Read', input: {} }] },
+      }),
+      makeMsg('result', {
+        uuid: 'res1',
+        subtype: 'error_during_execution',
+        is_error: true,
+        terminal_reason: 'aborted_streaming',
+        num_turns: 1,
+        result: 'interrupted by user',
+        duration_ms: 1000,
+      }),
+    ] as SdkMessage[])
+
+    const { container } = render(
+      <MessageList items={items} workRunPresentation={auto} />,
+    )
+    const run = () => container.querySelector('[data-work-run-id="work:u1:start"]')
+    expect(run()?.getAttribute('data-work-run-state')).toBe('stopped')
+    expect(run()?.getAttribute('data-work-run-open')).toBe('false')
+    expect(run()?.getAttribute('data-work-run-body-open')).toBe('false')
     expect(container.querySelector('[data-testid="work-run-toggle"]')?.getAttribute('aria-expanded')).toBe('false')
   })
 
@@ -6922,7 +6954,6 @@ describe('MessageList — Work Run reveal (step 3)', () => {
       workRun: 'collapsed' as const,
       intermediateReplies: 'visible' as const,
       liveTailRows: 3,
-      settleHoldMs: 0,
     }
     const { container, rerender } = render(
       <MessageList
@@ -7095,7 +7126,6 @@ describe('MessageList — Work Run reveal (step 3)', () => {
       workRun: 'collapsed' as const,
       intermediateReplies: 'fold' as const,
       liveTailRows: 3,
-      settleHoldMs: 0,
     }
     const items = toItems([
       makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
@@ -7148,7 +7178,6 @@ describe('MessageList — Work Run reveal (step 3)', () => {
       workRun: 'collapsed' as const,
       intermediateReplies: 'visible' as const,
       liveTailRows: 3,
-      settleHoldMs: 0,
     }
     const index = new Map<string, ActiveSubagent>([
       ['r1-tu', subagentRecord('r1-tu', { status: 'background' })],
