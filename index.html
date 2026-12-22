@@ -6,6 +6,40 @@
          devices so env(safe-area-inset-*) resolves to real values; without it
          iOS reports 0 and all the safe-area padding below would be inert. -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- First-paint theme bootstrap. Must run synchronously before the
+         stylesheets and the app bundle: CSS defaults to the dark :root tokens
+         and useTheme only applies the stored/system preference after React
+         mounts, so without this a light (or system-light) user sees a dark
+         frame before the app turns light. Keys and accepted values mirror
+         src/utils/theme.ts (pinned by src/utils/theme-bootstrap.test.ts). -->
+    <script>
+      (function () {
+        var mode = 'system'
+        try {
+          var stored = window.localStorage.getItem('claude-react-web:theme')
+          if (stored === 'light' || stored === 'dark' || stored === 'system') mode = stored
+        } catch {}
+        var resolved =
+          mode === 'system'
+            ? window.matchMedia('(prefers-color-scheme: light)').matches
+              ? 'light'
+              : 'dark'
+            : mode
+        document.documentElement.setAttribute('data-theme', resolved)
+        // Desktop host: paint the Windows caption overlay with the resolved
+        // theme's glyph colour before first paint too (it otherwise starts on
+        // the OS-scheme guess until App re-syncs crw:titlebar-theme). The
+        // values mirror --fg in tokens.css and TITLEBAR_HEIGHT_PX.
+        var bridge = window.__CRW_DESKTOP__
+        if (bridge && typeof bridge.setTitlebarTheme === 'function') {
+          bridge.setTitlebarTheme({
+            color: '#00000000',
+            symbolColor: resolved === 'light' ? '#1a1d24' : '#e6e8eb',
+            height: 43,
+          })
+        }
+      })()
+    </script>
     <!-- Generated from desktop/build/icon.svg by `npm run build:icons` (pinned by
          desktop/icons.test.ts). SVG wins in Firefox; Chromium/WebKit take the PNG. -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
