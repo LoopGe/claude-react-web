@@ -44,6 +44,22 @@ describe('context temporal series', () => {
     expect(bins.leftText).toBe('#1 · 1.0k')
     expect(bins.rightText).toBe('#4 · 2.1k')
     expect(bins.bins[0]?.buckets).toContain('chat')
+    // Bar heights are clamped to the 40px plot height: the first bin's initial
+    // prompt (excluded from peak) would otherwise grow far past the chart.
+    expect(bins.bins.map((bin) => bin.height)).toEqual([40, 27, 7, 40])
+  })
+
+  it('clamps a first-bin prompt that dwarfs the delta peak', () => {
+    const hugeStart: ContextStep[] = [
+      step(1, 88_000, 88_000),
+      step(2, 99_000, 11_000),
+      step(3, 100_000, 1_000),
+      step(4, 100_500, 500),
+    ]
+    const bins = buildAddedBins(hugeStart, 4)
+    expect(bins.peak).toBe(11_000)
+    expect(bins.bins[0]?.height).toBe(40)
+    expect(bins.bins.every((bin) => bin.height <= 40)).toBe(true)
   })
 
   it('limits the number of columns to the step count', () => {
