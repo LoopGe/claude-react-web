@@ -22,9 +22,10 @@ import type {
   LiveScopeState,
   LiveTurnSegment,
   ServerMirror,
+  SubagentStatus,
 } from './types'
 import { MAIN_LIVE_SCOPE, agentLiveScope } from './types'
-import { appendDraftText, appendDraftThinking, supersedeDraft } from './draft-state'
+import { appendDraftText, appendDraftThinking, supersedeDraft, type FrozenDraft } from './draft-state'
 
 export function createLiveScopeState(): LiveScopeState {
   return {
@@ -46,8 +47,8 @@ export function liveScopeOf(message: Pick<SdkMessage, 'parent_tool_use_id'>): Li
     : MAIN_LIVE_SCOPE
 }
 
-export function liveScopeToolUseId(scope: LiveScope): string | null {
-  return scope === MAIN_LIVE_SCOPE ? null : scope.slice('agent:'.length)
+function sidechainToolUseId(scope: LiveScope): string {
+  return scope.slice('agent:'.length)
 }
 
 function replaceLiveScope(mirror: ServerMirror, scope: LiveScope, next: LiveScopeState): ServerMirror {
@@ -67,11 +68,11 @@ export function updateLiveTurnMirror(mirror: ServerMirror, message: SdkMessage):
   const current = mirror.liveScopes.get(scope)
   // A settled sidechain scope is closed: its owner's terminal/dismissed record
   // means late stream frames must not reopen a live draft (a dismissed async
-  // subagent keeps streaming). A first frame for an already-terminal owner
-  // never opens a scope either; unknown owners stay conservatively live.
+  // subagent keeps streaming). A frame for an already-terminal owner never
+  // opens or extends a scope either; unknown owners stay conservatively live.
   if (scope !== MAIN_LIVE_SCOPE) {
     if (current?.closed) return mirror
-    if (!current && !isLiveScopeActive(mirror, scope)) return mirror
+    if (liveScopeOwnerStatus(mirror, scope) === 'terminal') return mirror
   }
   const previous = current ?? createLiveScopeState()
   let liveTurn = previous.liveTurn
@@ -267,19 +268,11 @@ export function supersedeFinalizedDrafts(
     // half-card; a finalized assistant frame arriving after the owner's
     // terminal/dismissed status salvages that text, so drop the tail card and
     // alias the frame to its key (no duplicate partial row).
-    let tailIndex = -1
-    for (let i = next.frozenDrafts.length - 1; i >= 0; i--) {
-      const frozen = next.frozenDrafts[i]!
-      if (frozen.kind === 'text' && frozen.placement === 'tail') {
-        tailIndex = i
-        break
-      }
-    }
-    const frozen = tailIndex >= 0 ? next.frozenDrafts[tailIndex] : undefined
-    if (frozen?.kind === 'text') {
+    const { frozen, frozenDrafts } = takeTailFrozenText(next)
+    if (frozen) {
       next = {
         ...next,
-        frozenDrafts: next.frozenDrafts.filter((_, i) => i !== tailIndex),
+        frozenDrafts,
         draftRowKeys: { ...next.draftRowKeys, [messageUuid]: frozen.key },
       }
     }
@@ -303,17 +296,12 @@ export function flushLiveTurn(mirror: ServerMirror): ServerMirror {
       let draft = state.draft
       let draftSeq = state.draftSeq
       if (liveTurn.textChunks.length > 0) {
-        flushed = liveTurn.flushedText.slice()
-        for (const chunk of liveTurn.textChunks) {
-          const tail = flushed[flushed.length - 1]
-          if (tail) {
-            flushed[flushed.length - 1] = { text: tail.text + chunk.text }
-          } else {
-            flushed.push({ text: chunk.text })
-          }
-        }
         const text = liveTurn.textChunks.map((c) => c.text).join('')
         if (text) {
+          flushed = liveTurn.flushedText.slice()
+          const tail = flushed[flushed.length - 1]
+          if (tail) flushed[flushed.length - 1] = { text: tail.text + text }
+          else flushed.push({ text })
           draftSeq = draft ? draftSeq : draftSeq + 1
           draft = appendDraftText(draft, draftSeq, text, scope)
         }
@@ -352,6 +340,56 @@ export function flushLiveTurn(mirror: ServerMirror): ServerMirror {
   return { ...mirror, liveScopes }
 }
 
+type FrozenText = Extract<FrozenDraft, { kind: 'text' }>
+type FrozenTextPlacement =
+  | { anchorUuid: NonNullable<FrozenText['anchorUuid']> }
+  | { placement: NonNullable<FrozenText['placement']> }
+
+/** Remove the last tail-placed text half-card from a scope, returning it with
+ *  the remaining frozen list (original list ref when none matched). */
+function takeTailFrozenText(state: LiveScopeState): {
+  frozen?: FrozenText
+  frozenDrafts: readonly FrozenDraft[]
+} {
+  for (let i = state.frozenDrafts.length - 1; i >= 0; i--) {
+    const frozen = state.frozenDrafts[i]!
+    if (frozen.kind === 'text' && frozen.placement === 'tail') {
+      return {
+        frozen,
+        frozenDrafts: state.frozenDrafts.filter((_, idx) => idx !== i),
+      }
+    }
+  }
+  return { frozenDrafts: state.frozenDrafts }
+}
+
+/** Freeze a scope's residual text (flushed draft + unflushed chunks) as one
+ *  text half-card. Returns the original refs when there is no non-blank text. */
+function freezeResidualText(
+  state: LiveScopeState,
+  scope: LiveScope,
+  placement: FrozenTextPlacement,
+): Pick<LiveScopeState, 'frozenDrafts' | 'draftSeq'> {
+  const unflushed = state.liveTurn?.textChunks.map((c) => c.text).join('') ?? ''
+  const residual = (state.draft?.text ?? '') + unflushed
+  if (residual.trim() === '') {
+    return { frozenDrafts: state.frozenDrafts, draftSeq: state.draftSeq }
+  }
+  let draftSeq = state.draftSeq
+  let key = state.draft?.key
+  if (!key) {
+    draftSeq += 1
+    key = appendDraftText(null, draftSeq, '', scope).key
+  }
+  return {
+    draftSeq,
+    frozenDrafts: [
+      ...state.frozenDrafts,
+      { kind: 'text', key, text: residual, ...placement },
+    ],
+  }
+}
+
 /** Freeze a scope's residual text draft into a tail-anchored interrupted
  *  half-card and clear its live state. Sidechain scopes have no `result`
  *  frame to anchor to, so the frozen row is appended after the scope's rows.
@@ -360,67 +398,129 @@ export function flushLiveTurn(mirror: ServerMirror): ServerMirror {
 export function settleLiveScope(mirror: ServerMirror, scope: LiveScope): ServerMirror {
   if (scope === MAIN_LIVE_SCOPE) return mirror
   const state = mirror.liveScopes.get(scope)
-  if (!state) return mirror
-  if (state.liveTurn === null && state.draft === null && state.thinkingDraft === null) return mirror
-  const unflushed = state.liveTurn?.textChunks.map((c) => c.text).join('') ?? ''
-  const residual = (state.draft?.text ?? '') + unflushed
-  let frozenDrafts = state.frozenDrafts
-  let draftSeq = state.draftSeq
-  if (residual.trim() !== '') {
-    let key = state.draft?.key
-    if (!key) {
-      draftSeq += 1
-      key = appendDraftText(null, draftSeq, '', scope).key
-    }
-    frozenDrafts = [
-      ...frozenDrafts,
-      { kind: 'text', key, text: residual, placement: 'tail' },
-    ]
-  }
+  if (!state || state.closed) return mirror
+  const frozen = freezeResidualText(state, scope, { placement: 'tail' })
   return replaceLiveScope(mirror, scope, {
     ...state,
     liveTurn: null,
     draft: null,
     thinkingDraft: null,
-    frozenDrafts,
-    draftSeq,
+    ...frozen,
     closed: true,
   })
 }
 
-function isLiveSidechainStatus(status: string): boolean {
+function isLiveSidechainStatus(status: SubagentStatus): boolean {
   return status === 'running' || status === 'background' || status === 'pending'
 }
 
-/** Whether a sidechain scope still has in-flight work. Unknown owners are
- *  conservatively treated as active so a live scope is never dropped on a
- *  missing record. */
-export function isLiveScopeActive(mirror: ServerMirror, scope: LiveScope): boolean {
-  if (scope === MAIN_LIVE_SCOPE) return true
-  const toolUseId = liveScopeToolUseId(scope)
-  if (toolUseId === null) return true
-  const subagent = mirror.activeSubagents.get(toolUseId)
-  if (subagent) return isLiveSidechainStatus(subagent.status)
-  for (const workflow of mirror.activeWorkflows.values()) {
-    if (workflow.toolUseId === toolUseId) return isLiveSidechainStatus(workflow.status)
-    const child = workflow.childAgents.find((c) => c.toolUseId === toolUseId)
-    if (child) return isLiveSidechainStatus(child.status)
-  }
-  const skill = mirror.activeSkills.get(toolUseId)
-  if (skill) return isLiveSidechainStatus(skill.status)
-  return true
+function ownerStatusFrom(status: SubagentStatus): LiveOwnerStatus {
+  return isLiveSidechainStatus(status) ? 'active' : 'terminal'
 }
 
-/** Settle every sidechain scope whose owning record is terminal. Idempotent
- *  and identity-stable when nothing needed settling. */
-export function settleTerminalLiveScopes(mirror: ServerMirror): ServerMirror {
+type LiveOwnerStatus = 'active' | 'terminal' | 'unknown'
+
+/** Whether a sidechain scope's owning lifecycle record is in flight. Unknown
+ *  owners are left untouched by reconciliation (never settled, never reopened);
+ *  a frame for an unindexed owner can still open a scope conservatively. */
+function liveScopeOwnerStatus(mirror: ServerMirror, scope: LiveScope): LiveOwnerStatus {
+  if (scope === MAIN_LIVE_SCOPE) return 'active'
+  const toolUseId = sidechainToolUseId(scope)
+  const subagent = mirror.activeSubagents.get(toolUseId)
+  if (subagent) return ownerStatusFrom(subagent.status)
+  for (const workflow of mirror.activeWorkflows.values()) {
+    if (workflow.toolUseId === toolUseId) return ownerStatusFrom(workflow.status)
+    const child = workflow.childAgents.find((c) => c.toolUseId === toolUseId)
+    if (child) return ownerStatusFrom(child.status)
+  }
+  const skill = mirror.activeSkills.get(toolUseId)
+  if (skill) return ownerStatusFrom(skill.status)
+  return 'unknown'
+}
+
+/** Reopen a closed scope whose owner became active again (a turn-end sweep can
+ *  mis-settle an async agent to `interrupted`; TASKS_SNAPSHOT then rescues it
+ *  to `background`). Fold the tail half-card back into the live draft so later
+ *  deltas continue ONE row and a finalized assistant supersedes it instead of
+ *  leaving a duplicate frozen tail beside a new draft. */
+function reopenLiveScope(mirror: ServerMirror, scope: LiveScope): ServerMirror {
+  const state = mirror.liveScopes.get(scope)
+  if (!state || !state.closed) return mirror
+  const { frozen, frozenDrafts } = takeTailFrozenText(state)
+  const next: LiveScopeState = {
+    ...state,
+    closed: false,
+    ...(frozen
+      ? { draft: { key: frozen.key, text: frozen.text }, frozenDrafts }
+      : {}),
+  }
+  return replaceLiveScope(mirror, scope, next)
+}
+
+/** Synchronize sidechain live scopes with their owning lifecycle records:
+ *  settle terminal/dismissed scopes (freezing residual text). Unknown and
+ *  active owners are left as-is; reopening a closed scope is explicit through
+ *  `reopenLiveScopes` (TASKS_SNAPSHOT rescue only) so a historical record
+ *  re-seeded by page-back cannot reopen a settled scope. Idempotent and
+ *  identity-stable when nothing changes. */
+export function reconcileLiveScopes(mirror: ServerMirror): ServerMirror {
   let next = mirror
   for (const scope of mirror.liveScopes.keys()) {
     if (scope === MAIN_LIVE_SCOPE) continue
-    if (isLiveScopeActive(next, scope)) continue
-    next = settleLiveScope(next, scope)
+    if (liveScopeOwnerStatus(next, scope) === 'terminal') {
+      next = settleLiveScope(next, scope)
+    }
   }
   return next
+}
+
+/** Owner ids whose existing record transitioned terminal → active in an update
+ *  (TASKS_SNAPSHOT's rescue of a falsely settled async agent). */
+export function rescuedLiveOwnerIds(
+  before: ServerMirror['activeSubagents'],
+  after: ServerMirror['activeSubagents'],
+): ReadonlySet<string> {
+  const rescued = new Set<string>()
+  for (const [id, record] of after) {
+    const prev = before.get(id)
+    if (prev && isLiveSidechainStatus(record.status) && !isLiveSidechainStatus(prev.status)) {
+      rescued.add(id)
+    }
+  }
+  return rescued
+}
+
+/** Reopen closed scopes for the given rescued owner ids. Only an explicit
+ *  record transition may reopen; a page-back re-seed cannot. */
+export function reopenLiveScopes(
+  mirror: ServerMirror,
+  ownerIds: ReadonlySet<string>,
+): ServerMirror {
+  if (ownerIds.size === 0) return mirror
+  let next = mirror
+  for (const id of ownerIds) {
+    const scope = agentLiveScope(id)
+    const state = next.liveScopes.get(scope)
+    if (state?.closed) next = reopenLiveScope(next, scope)
+  }
+  return next
+}
+
+/** Drop sidechain live scopes whose owning records were hard-evicted
+ *  (retracted messages). The main scope is untouched. */
+export function dropLiveScopesForOwners(
+  mirror: ServerMirror,
+  ownerIds: ReadonlySet<string>,
+): ServerMirror {
+  if (ownerIds.size === 0 || mirror.liveScopes.size === 0) return mirror
+  let liveScopes: Map<LiveScope, LiveScopeState> | null = null
+  for (const scope of mirror.liveScopes.keys()) {
+    if (scope === MAIN_LIVE_SCOPE) continue
+    if (!ownerIds.has(sidechainToolUseId(scope))) continue
+    if (liveScopes === null) liveScopes = new Map(mirror.liveScopes)
+    liveScopes.delete(scope)
+  }
+  return liveScopes === null ? mirror : { ...mirror, liveScopes }
 }
 
 /** Main-scope turn end (`result` frame): freeze a still-live text draft (plus
@@ -430,22 +530,10 @@ export function settleTerminalLiveScopes(mirror: ServerMirror): ServerMirror {
 export function finishMainTurnForResult(mirror: ServerMirror, resultUuid: string): ServerMirror {
   const state = mirror.liveScopes.get(MAIN_LIVE_SCOPE)
   if (!state) return mirror
-  const unflushed = state.liveTurn?.textChunks.map((c) => c.text).join('') ?? ''
-  const residual = (state.draft?.text ?? '') + unflushed
-  let frozenDrafts = state.frozenDrafts
-  let draftSeq = state.draftSeq
-  if (residual.trim() !== '') {
-    let key = state.draft?.key
-    if (!key) {
-      draftSeq += 1
-      key = appendDraftText(null, draftSeq, '', MAIN_LIVE_SCOPE).key
-    }
-    frozenDrafts = [...frozenDrafts, { kind: 'text', key, text: residual, anchorUuid: resultUuid }]
-  }
+  const frozen = freezeResidualText(state, MAIN_LIVE_SCOPE, { anchorUuid: resultUuid })
   const next: LiveScopeState = {
     ...state,
-    frozenDrafts,
-    draftSeq,
+    ...frozen,
     draft: null,
     thinkingDraft: null,
     liveTurn: null,

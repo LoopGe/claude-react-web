@@ -9,7 +9,9 @@ import { bumpGeneration, emptyWindow } from './seq-window'
 import {
   clearAllLiveScopes,
   flushLiveTurn,
-  settleTerminalLiveScopes,
+  reconcileLiveScopes,
+  reopenLiveScopes,
+  rescuedLiveOwnerIds,
 } from './live-turn'
 import {
   applyTasksSnapshot,
@@ -182,7 +184,9 @@ export function reduceSessionState(state: SessionState, action: SessionAction): 
       // isAsync authority — see applyTasksSnapshot for the full rationale.
       const mirror = applyTasksSnapshot(state.mirror, action.tasks)
       if (mirror === state.mirror) return state
-      return withMirror(state, settleTerminalLiveScopes(mirror))
+      const reconciled = reconcileLiveScopes(mirror)
+      const rescued = rescuedLiveOwnerIds(state.mirror.activeSubagents, mirror.activeSubagents)
+      return withMirror(state, reopenLiveScopes(reconciled, rescued))
     }
     case 'MESSAGE_CONSUMED':
       return applyMessageConsumed(state, action.uuid, action.consumedAt)
@@ -209,7 +213,7 @@ export function reduceSessionState(state: SessionState, action: SessionAction): 
       // No-op for already-settled records.
       const dismissed = dismissSubagent(state, action.toolUseId)
       if (dismissed === state) return state
-      return withMirror(dismissed, settleTerminalLiveScopes(dismissed.mirror))
+      return withMirror(dismissed, reconcileLiveScopes(dismissed.mirror))
     }
     case 'CLEAR_TRANSCRIPT': {
       // Same full wipe as RESET, but the post-/clear session is live and

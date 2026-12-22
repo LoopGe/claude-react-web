@@ -72,6 +72,7 @@ import {
   pruneIndexesToLive,
   rebuildIndexesFromMessages,
 } from './index-pipeline'
+import { dropLiveScopesForOwners } from './live-turn'
 
 // MEMORY_ITEM_CAP — the in-memory transcript bound. Re-exported by the
 // reducer so existing importers (`active-worktree.test.ts`) keep resolving.
@@ -368,10 +369,15 @@ export function evictMessages(state: SessionState, uuids: string[]): SessionStat
   // frames that owned them no longer exist (unlike trimFront's soft sidechain
   // prune, which preserves in-flight records).
   const pruned = pruneIndexesToLive(mirror, live, retained, { hardSidechain: true })
+  // Drop live scopes owned by the evicted messages' tool_use starts (Agent /
+  // Workflow / Skill, nested child launches included); the retained in-flight
+  // scopes may reference an owner whose tool_use was merely front-trimmed.
+  const evictedItems = mirror.items.filter((it) => uuidSet.has(it.id))
+  const withLive = dropLiveScopesForOwners(pruned, collectLiveToolUseIds(evictedItems))
   return {
     sessionId: state.sessionId,
     mirror: {
-      ...pruned,
+      ...withLive,
       items,
       messages,
       window,

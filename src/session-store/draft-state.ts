@@ -3,6 +3,9 @@
  *  functions compute the next values so the transitions are unit-testable
  *  without a store. See docs/superpowers/specs/2026-10-28-inplace-streaming-card-design.md §5.2/§5.6/§5.7. */
 
+import type { LiveScope } from './types'
+import { MAIN_LIVE_SCOPE } from './types'
+
 /** One live scope's in-flight response draft: a stable row key plus the text
  *  accumulated so far. */
 export type DraftState = { key: string; text: string }
@@ -33,7 +36,7 @@ export type FrozenDraft =
      *  has no result frame, so its residual text is frozen with `'tail'`
      *  (appended after the scope's rows). Legacy entries omit it and are
      *  skipped unless anchored. */
-    placement?: 'anchor' | 'tail'
+    placement?: 'tail'
   }
   | {
     kind: 'thinking'
@@ -45,16 +48,20 @@ export type FrozenDraft =
     anchorUuid?: string
   }
 
+function scopedDraftKey(scope: LiveScope, kind: 'draft' | 'thinking', seq: number): string {
+  return scope === MAIN_LIVE_SCOPE ? `${kind}:${seq}` : `${scope}:${kind}:${seq}`
+}
+
 /** Append draft text for one live scope. Main-scope keys stay `draft:<seq>`;
  *  sidechain scopes use `<scope>:draft:<seq>` so keys never collide. */
 export function appendDraftText(
   draft: DraftState | null,
   seq: number,
   text: string,
-  scope = 'main',
+  scope: LiveScope = MAIN_LIVE_SCOPE,
 ): DraftState {
   if (draft) return { key: draft.key, text: draft.text + text }
-  return { key: scope === 'main' ? `draft:${seq}` : `${scope}:draft:${seq}`, text }
+  return { key: scopedDraftKey(scope, 'draft', seq), text }
 }
 
 /** Append thinking text for one live scope. Main-scope keys stay
@@ -63,10 +70,10 @@ export function appendDraftThinking(
   draft: ThinkingDraftState | null,
   seq: number,
   text: string,
-  scope = 'main',
+  scope: LiveScope = MAIN_LIVE_SCOPE,
 ): ThinkingDraftState {
   if (draft) return { ...draft, text: draft.text + text }
-  return { key: scope === 'main' ? `thinking:${seq}` : `${scope}:thinking:${seq}`, text, done: false }
+  return { key: scopedDraftKey(scope, 'thinking', seq), text, done: false }
 }
 
 /** A finalized message takes over the draft row: the message uuid is aliased

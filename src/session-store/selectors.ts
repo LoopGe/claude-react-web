@@ -133,20 +133,19 @@ export function useOptionalSessionField<K extends keyof SessionSnapshot>(
  *  scope). */
 export function useLiveScopeField<K extends keyof LiveScopeSnapshot>(
   storeId: string | undefined,
-  scope: LiveScope | string | null | undefined,
+  scope: LiveScope | null | undefined,
   field: K,
 ): LiveScopeSnapshot[K] | null {
   const store = storeId ? sessionStoreRegistry.getOrCreate(storeId) : null
-  const scoped = scope as LiveScope | null | undefined
   const subscribe = useCallback(
     (listener: () => void) => (store ? store.subscribe(listener) : () => {}),
     [store],
   )
   const getSnapshot = useCallback((): LiveScopeSnapshot[K] | null => {
-    if (!store || !scoped) return null
-    const entry = store.getSnapshot().liveScopes.get(scoped)
+    if (!store || !scope) return null
+    const entry = store.getSnapshot().liveScopes.get(scope)
     return entry ? entry[field] : null
-  }, [store, scoped, field])
+  }, [store, scope, field])
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 

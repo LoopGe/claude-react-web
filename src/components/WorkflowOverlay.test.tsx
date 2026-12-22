@@ -124,4 +124,19 @@ describe('WorkflowOverlay escape stack', () => {
     expect(messageListProps.last?.workRunTurnKey).toBe('child-1')
     expect(messageListProps.last?.workRunTurnState).toBe('failed')
   })
+
+  it('reads the focused frame\'s agent live scope from the owning session store', () => {
+    const rec = record({
+      childAgents: [
+        { toolUseId: 'child-1', label: 'Child', toolName: 'agent', phase: null, status: 'running', toolCount: 0 },
+      ],
+    })
+    render(<WorkflowOverlay sessionId="sess" record={rec} items={[]} onClose={vi.fn()} />)
+    expect(messageListProps.last?.liveStoreId).toBe('sess')
+    expect(messageListProps.last?.liveScope).toBe('agent:wf-1')
+
+    fireEvent.click(screen.getByRole('button', { name: /Child/ }))
+    expect(messageListProps.last?.liveStoreId).toBe('sess')
+    expect(messageListProps.last?.liveScope).toBe('agent:child-1')
+  })
 })

@@ -46,9 +46,16 @@ draft for the thread they were displaying.
   late `stream_event` frames (a dismissed async subagent keeps streaming), and
   a finalized assistant frame salvages the unanchored tail half-card by
   dropping it and aliasing the frame uuid to the draft key. Background/pending
-  owners stay live across the main turn's `result`; `TASKS_SNAPSHOT`,
-  `DISMISS_SUBAGENT`, `applyMessage` and replay rebuilds run
-  `settleTerminalLiveScopes`. `SESSION_TERMINATED` drops all scopes.
+  owners stay live across the main turn's `result`. `reconcileLiveScopes`
+  settles terminal/dismissed owners; unknown owners are never settled.
+  Reopening a closed scope is explicit: when TASKS_SNAPSHOT rescues an existing
+  record from terminal to active, `rescuedLiveOwnerIds` + `reopenLiveScopes`
+  fold the frozen tail back into the live draft so continuation stays one row.
+  `TASKS_SNAPSHOT`, `DISMISS_SUBAGENT`, `applyMessage` (before `trimFront`,
+  since the trim drops settled records whose owner left the window), replay
+  rebuilds and `rebuildIndexesFromMessages` run reconciliation.
+  `SESSION_TERMINATED` drops all scopes; hard eviction (`evictMessages`) drops
+  the scopes of owner records it prunes.
 - `SessionSnapshot.liveScopes` projects each scope to a `LiveScopeSnapshot`
   memoized by `LiveScopeState` identity, so an unrelated dispatch or another
   scope's flush keeps the entry reference-stable for row-layer subscribers.
@@ -77,10 +84,15 @@ late frames could reopen/duplicate rows.
   their projected entry identity.
 - Each sidechain tool-use scope persists for the session lifetime (its
   `frozenDrafts` and `draftRowKeys` are session-memory rows/aliases, like the
-  main scope's); settled scopes are closed and inert rather than deleted.
-- Unknown sidechain owners are conservatively treated as active until a status
-  record settles them, so a frame for an unindexed owner is never dropped
-  prematurely.
+  main scope's); settled scopes are closed and inert rather than deleted,
+  except hard-evicted owner records (retracted messages), whose scopes are
+  dropped with them.
+- Unknown sidechain owners are left untouched by reconciliation (never settled,
+  never reopened) and may still open a scope from a stream frame, so a frame
+  for an unindexed owner is never dropped prematurely. Reopening is restricted
+  to owners whose existing record transitioned terminal → active in a
+  TASKS_SNAPSHOT rescue; a historical record re-seeded by page-back cannot
+  reopen a settled scope.
 - Streaming sidechain text no longer feeds the Side Chat's
   `streamingContent` scroll signal; that signal is now explicitly main-scope
   only.

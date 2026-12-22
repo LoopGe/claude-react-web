@@ -19,8 +19,9 @@
  *    10. cleanup pendingConsumedMessages
  *    11. result branch: freeze draft, sweep turn, clear liveTurn,
  *         clearAbandonedPlaceholders
- *    12. trimFront
- *    13. refusal-fallback / supersedes eviction
+ *    12. reconcile sidechain live scopes with owner records
+ *    13. trimFront
+ *    14. refusal-fallback / supersedes eviction
  *
  *  Tool/plan/question updates (step 6, via index-pipeline.updateIndexesMirror)
  *  run BEFORE sidechain updates so pendingResults' `resultOwnerKnown` sees a
@@ -49,7 +50,7 @@ import {
 import {
   finishMainTurnForResult,
   pruneFinalizedLiveTurnText,
-  settleTerminalLiveScopes,
+  reconcileLiveScopes,
   supersedeFinalizedDrafts,
   updateLiveTurnMirror,
 } from './live-turn'
@@ -256,12 +257,11 @@ export function applyMessage(state: SessionState, message: SdkMessage): SessionS
     // superseded the draft already (the MESSAGE above), so this fires exactly
     // when nothing salvaged it. Thinking is deliberately NOT frozen.
     const finished = finishMainTurnForResult(working.mirror, messageUuid ?? '')
-    // Turn-end sweep via the shared helper; settle terminal sidechain scopes
-    // (background/pending agents stay live across the parent turn's end).
-    const swept = settleTerminalLiveScopes(sweepAtTurnEnd(finished))
+    // Turn-end sweep via the shared helper; terminal sidechain scopes settle
+    // in the reconcile pass below (background/pending agents stay live).
     working = {
       sessionId: working.sessionId,
-      mirror: swept,
+      mirror: sweepAtTurnEnd(finished),
       // Drop abandoned placeholders (raw pre-ack optimistic, acked-consumed) but
       // KEEP server-confirmed queued ones: a queued-not-published prompt is
       // materialized AFTER the result frame is broadcast (the pump's fan-out
@@ -271,6 +271,13 @@ export function applyMessage(state: SessionState, message: SdkMessage): SessionS
       intent: clearAbandonedPlaceholders(working.intent),
     }
   }
+
+  // Synchronize sidechain live scopes with their owning records BEFORE
+  // trimFront. trimFront drops settled sidechain records whose owner tool_use
+  // fell out of the retained window; a missing record reads as an unknown
+  // owner, so reconciling after the trim would miss the terminal transition
+  // and leave that scope live forever. Idempotent and identity-stable.
+  working = withMirror(working, reconcileLiveScopes(working.mirror))
 
   // Bound in-memory growth. No-op until the transcript exceeds CAP + SLACK,
   // so the common append path stays allocation-free.
@@ -291,11 +298,6 @@ export function applyMessage(state: SessionState, message: SdkMessage): SessionS
   if (evictUuids.length > 0) {
     working = evictMessages(working, evictUuids)
   }
-
-  // Any sidechain scope whose owning record just settled (tool_result,
-  // task_notification, TASKS_SNAPSHOT enrichment) freezes its residual text
-  // and drops its live accumulator here. Idempotent and identity-stable.
-  working = withMirror(working, settleTerminalLiveScopes(working.mirror))
 
   return working
 }

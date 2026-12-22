@@ -45,7 +45,7 @@ import { applyMessage } from './message-pipeline'
 import { prependMessages } from './transcript-log'
 import { reapplyDismissed } from './sidechain-index'
 import { sweepAtTurnEnd } from './turn-status'
-import { settleTerminalLiveScopes } from './live-turn'
+import { reconcileLiveScopes } from './live-turn'
 import { applyPermissionRequest } from './tool-index'
 
 /** Deduplicate a REPLAY_REPLACE payload by uuid. A single server-built burst
@@ -233,7 +233,7 @@ export function replayReplace(
     // the fresh-state path below. Idempotent. A dismissal is terminal, so any
     // scope it strands settles here too.
     const dismissed = reapplyDismissed(state)
-    return withMirror(dismissed, settleTerminalLiveScopes(dismissed.mirror))
+    return withMirror(dismissed, reconcileLiveScopes(dismissed.mirror))
   }
   // Fresh state path: the prior mirror has no items (cold start, or the cache
   // was empty before the replay). Start from `prevMirror` rather than a brand-
@@ -277,7 +277,7 @@ export function replayReplace(
   // reintroduce stale placeholders and lose the dismissal pruning.
   return {
     sessionId: prevState.sessionId,
-    mirror: { ...settleTerminalLiveScopes(sweptMirror), replayReady: true },
+    mirror: { ...reconcileLiveScopes(sweptMirror), replayReady: true },
     intent: working.intent,
   }
 }

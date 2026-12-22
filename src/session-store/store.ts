@@ -1,4 +1,4 @@
-import { createInitialSessionState, type ServerMirror, type SessionAction, type SessionSnapshot, type SessionState, type LiveScope, type LiveScopeSnapshot, type LiveScopeState, type TranscriptItem, type ClientIntent } from './types'
+import { createInitialSessionState, MAIN_LIVE_SCOPE, type ServerMirror, type SessionAction, type SessionSnapshot, type SessionState, type LiveScope, type LiveScopeSnapshot, type LiveScopeState, type TranscriptItem, type ClientIntent } from './types'
 import { reduceSessionState } from './reducer'
 import { consumesSubagentRootResult } from './sidechain-index'
 import { mergePlaceholdersChronologically } from './placeholder-placement'
@@ -762,7 +762,7 @@ if (typeof window !== 'undefined') {
       let i = 0
       for (const store of stores) {
         const state = store.getState()
-        const liveTurn = state.mirror.liveScopes.get('main')?.liveTurn ?? null
+        const liveTurn = state.mirror.liveScopes.get(MAIN_LIVE_SCOPE)?.liveTurn ?? null
         const now = Date.now()
         const elapsed = liveTurn?.startedAt ? ((now - liveTurn.startedAt) / 1000).toFixed(2) : 'N/A'
         console.log(`Session ${sessionId} (store ${i++}):`, {

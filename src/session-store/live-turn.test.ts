@@ -4,7 +4,9 @@ import {
   flushLiveTurn,
   pruneFinalizedLiveTurnText,
   settleLiveScope,
-  settleTerminalLiveScopes,
+  reconcileLiveScopes,
+  reopenLiveScopes,
+  rescuedLiveOwnerIds,
   supersedeFinalizedDrafts,
   updateLiveTurnMirror,
   createLiveScopeState,
@@ -687,7 +689,7 @@ describe('scoped live state (per-thread ownership)', () => {
     expect(settleLiveScope(settled, agentLiveScope('toolu_sub_1'))).toBe(settled)
   })
 
-  it('settleTerminalLiveScopes settles terminal owners and preserves running/background/pending', () => {
+  it('reconcileLiveScopes settles terminal owners and preserves running/background/pending', () => {
     const record = (toolUseId: string, status: ActiveSubagent['status']): ActiveSubagent => ({
       toolUseId, label: toolUseId, status, toolCount: 0,
     })
@@ -705,7 +707,7 @@ describe('scoped live state (per-thread ownership)', () => {
         ['pending-agent', record('pending-agent', 'pending')],
       ]),
     }
-    const out = settleTerminalLiveScopes(m)
+    const out = reconcileLiveScopes(m)
     expect(out.liveScopes.get(agentLiveScope('done-agent'))?.liveTurn).toBeNull()
     expect(out.liveScopes.get(agentLiveScope('done-agent'))?.frozenDrafts).toHaveLength(1)
     expect(out.liveScopes.get(agentLiveScope('bg-agent'))?.liveTurn).not.toBeNull()
@@ -719,7 +721,7 @@ describe('scoped live state (per-thread ownership)', () => {
     let m = updateLiveTurnMirror(fresh(), sidechainStreamEventMsg('se-sub', 'partial'))
     m = flushLiveTurn(m)
     m = { ...m, activeSubagents: new Map([['toolu_sub_1', dismissed]]) }
-    const settled = settleTerminalLiveScopes(m)
+    const settled = reconcileLiveScopes(m)
     const scope = agentLiveScope('toolu_sub_1')
     expect(settled.liveScopes.get(scope)?.frozenDrafts).toHaveLength(1)
     expect(settled.liveScopes.get(scope)?.closed).toBe(true)
@@ -727,7 +729,7 @@ describe('scoped live state (per-thread ownership)', () => {
     // the scope or freeze one half-card per delta.
     const after = updateLiveTurnMirror(settled, sidechainStreamEventMsg('se-late', 'late'))
     expect(after).toBe(settled)
-    expect(settleTerminalLiveScopes(after)).toBe(after)
+    expect(reconcileLiveScopes(after)).toBe(after)
     expect(after.liveScopes.get(scope)?.frozenDrafts).toHaveLength(1)
   })
 
@@ -741,6 +743,16 @@ describe('scoped live state (per-thread ownership)', () => {
     expect(out.liveScopes.size).toBe(0)
   })
 
+  it('ignores a late stream frame for an open scope whose owner is terminal', () => {
+    const done: ActiveSubagent = {
+      toolUseId: 'toolu_sub_1', label: 'sub', status: 'done', toolCount: 0,
+    }
+    let m = updateLiveTurnMirror(fresh(), sidechainStreamEventMsg('se-sub', 'partial'))
+    m = flushLiveTurn(m)
+    m = { ...m, activeSubagents: new Map([['toolu_sub_1', done]]) }
+    expect(updateLiveTurnMirror(m, sidechainStreamEventMsg('se-late', 'late'))).toBe(m)
+  })
+
   it('a finalized assistant frame salvages a settled scope tail half-card', () => {
     let m = updateLiveTurnMirror(fresh(), sidechainStreamEventMsg('se-sub', 'partial'))
     m = flushLiveTurn(m)
@@ -750,5 +762,65 @@ describe('scoped live state (per-thread ownership)', () => {
     const scope = out.liveScopes.get(agentLiveScope('toolu_sub_1'))
     expect(scope?.frozenDrafts).toEqual([])
     expect(scope?.draftRowKeys).toEqual({ 'a-tail': 'agent:toolu_sub_1:draft:1' })
+  })
+
+  it('reopens a closed scope whose owner became active again, folding the tail back into one live draft', () => {
+    const scope = agentLiveScope('toolu_sub_1')
+    const interrupted: ActiveSubagent = {
+      toolUseId: 'toolu_sub_1', label: 'sub', status: 'interrupted', toolCount: 0,
+    }
+    let m = updateLiveTurnMirror(fresh(), sidechainStreamEventMsg('se-sub', 'partial'))
+    m = flushLiveTurn(m)
+    m = { ...m, activeSubagents: new Map([['toolu_sub_1', interrupted]]) }
+    const closed = reconcileLiveScopes(m)
+    expect(closed.liveScopes.get(scope)?.closed).toBe(true)
+    expect(closed.liveScopes.get(scope)?.frozenDrafts).toHaveLength(1)
+
+    // TASKS_SNAPSHOT rescue (interrupted → background): the scope reopens and
+    // the frozen tail becomes the live draft again — not a duplicate row.
+    const rescued: ActiveSubagent = {
+      toolUseId: 'toolu_sub_1', label: 'sub', status: 'background', toolCount: 0,
+    }
+    const rescuedMap = new Map([['toolu_sub_1', rescued]])
+    const withRescued = { ...closed, activeSubagents: rescuedMap }
+    // Generic reconciliation never reopens; only the explicit terminal→active
+    // transition ids do (a page-back re-seed cannot reopen a settled scope).
+    expect(reconcileLiveScopes(withRescued)).toBe(withRescued)
+    expect(rescuedLiveOwnerIds(new Map(), rescuedMap).size).toBe(0)
+    const rescuedIds = rescuedLiveOwnerIds(new Map([['toolu_sub_1', interrupted]]), rescuedMap)
+    expect(rescuedIds).toEqual(new Set(['toolu_sub_1']))
+    const reopened = reopenLiveScopes(withRescued, rescuedIds)
+    expect(reopened.liveScopes.get(scope)?.closed).toBe(false)
+    expect(reopened.liveScopes.get(scope)?.frozenDrafts).toEqual([])
+    expect(reopened.liveScopes.get(scope)?.draft).toEqual({
+      key: 'agent:toolu_sub_1:draft:1',
+      text: 'partial',
+    })
+
+    // Subsequent deltas continue the same draft, and the finalized frame
+    // supersedes it without leaving a frozen duplicate behind.
+    let continued = updateLiveTurnMirror(reopened, sidechainStreamEventMsg('se-more', ' more'))
+    continued = flushLiveTurn(continued)
+    expect(continued.liveScopes.get(scope)?.draft?.text).toBe('partial more')
+    const finalized = supersedeFinalizedDrafts(
+      continued,
+      sidechainAsstMsg('a-final', 'partial more'),
+      'a-final',
+    )
+    expect(finalized.liveScopes.get(scope)?.draft).toBeNull()
+    expect(finalized.liveScopes.get(scope)?.frozenDrafts).toEqual([])
+    expect(finalized.liveScopes.get(scope)?.draftRowKeys['a-final']).toBe('agent:toolu_sub_1:draft:1')
+  })
+
+  it('never reopens a closed scope for an unknown (missing) owner after record pruning', () => {
+    const scope = agentLiveScope('toolu_sub_1')
+    let m = updateLiveTurnMirror(fresh(), sidechainStreamEventMsg('se-sub', 'partial'))
+    m = flushLiveTurn(m)
+    const settled = settleLiveScope(m, scope)
+    // Record gone (e.g. pruned after trimFront): unknown owner must stay closed.
+    const pruned = { ...settled, activeSubagents: new Map() }
+    const after = reconcileLiveScopes(pruned)
+    expect(after).toBe(pruned)
+    expect(after.liveScopes.get(scope)?.closed).toBe(true)
   })
 })

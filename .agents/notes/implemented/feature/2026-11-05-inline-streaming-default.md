@@ -44,15 +44,17 @@ that persisted value would silently undo a stored preference, so it is left
 alone; the split is inherent to "save the whole slice", not to this flip.
 
 Tests that pin overlay behavior now pass `streamingMode="overlay"` explicitly
-instead of relying on the constant. Two structural rules keep the new default
-honest: a prop-fed transcript (no `sessionId`) resolves to overlay, because the
-inline draft card needs a session store to grow; and the draft rows are gated
-to the root transcript, because the session's draft belongs to the main thread
-and must not appear in a subagent/workflow drill-in.
+instead of relying on the constant. A prop-fed transcript (no `sessionId`) used
+to resolve to overlay because the inline draft card needed a session store to
+grow; that fallback is gone with overlay. Live draft ownership has since moved
+from a root-only gate to explicit per-scope live state (`liveStoreId` +
+`liveScope`); see
+[Per-scope live streaming state for sidechain threads](../architecture/2026-12-22-per-scope-live-streaming-state.md).
 
 ## Related
 
 [Inline is the only streaming render mode](../simplification/2026-11-20-inline-only-streaming.md)
 supersedes this decision: the setting and the overlay path are removed, so
 inline is no longer a default among options but the only mode. The root-only
-draft gate above survives; the prop-fed overlay fallback does not.
+draft gate has since been replaced by explicit per-scope live state; the
+prop-fed overlay fallback does not survive.

@@ -13,8 +13,9 @@
 //   9. supersede draft
 //   10. cleanup pendingConsumedMessages
 //   11. result branch: freeze draft, sweep turn, clear liveTurn, clear sending placeholders
-//   12. trimFront
-//   13. refusal-fallback / supersedes eviction
+//   12. reconcile sidechain live scopes with owner records
+//   13. trimFront
+//   14. refusal-fallback / supersedes eviction
 //
 // The tests cover each step's observable outcome AND specific orderings where
 // order matters (e.g. FIFO placeholder → effectiveConsumedAt propagation,
@@ -804,5 +805,141 @@ describe('applyMessage: scoped live state around result boundaries', () => {
     } as unknown as SdkMessage)
     expect(scope()?.frozenDrafts).toEqual([])
     expect(scope()?.draftRowKeys['a-dis-final']).toBe('agent:tu-dis:draft:1')
+  })
+
+  it('settles a terminal sidechain scope before trimFront prunes its owner record', () => {
+    let state = freshState()
+    state = applyMessage(state, {
+      type: 'stream_event',
+      uuid: 'se-old',
+      parent_tool_use_id: 'tu-old',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'old partial' } },
+    } as unknown as SdkMessage)
+    state = { ...state, mirror: flushLiveTurn(state.mirror) }
+    state = {
+      ...state,
+      mirror: {
+        ...state.mirror,
+        activeSubagents: new Map([['tu-old', {
+          toolUseId: 'tu-old', label: 'old', status: 'running' as const, toolCount: 0,
+        }]]),
+      },
+    }
+    // Pad to the exact trim threshold (CAP + 256) while the owner is running.
+    let i = 0
+    while (state.mirror.items.length < MEMORY_ITEM_CAP + 256) {
+      state = applyMessage(state, asstMsg(`pad-${i}`, `n${i}`, i + 1))
+      i++
+    }
+    expect(state.mirror.items.length).toBe(MEMORY_ITEM_CAP + 256)
+    const oldScope = () => state.mirror.liveScopes.get(agentLiveScope('tu-old'))
+    expect(oldScope()?.liveTurn).not.toBeNull()
+
+    // The owner settles; its tool_use is not in the retained items, so the
+    // trim in this same call drops the record. Settling BEFORE the trim must
+    // still see the terminal record (post-trim it would read as unknown).
+    const record = state.mirror.activeSubagents.get('tu-old')!
+    state = {
+      ...state,
+      mirror: {
+        ...state.mirror,
+        activeSubagents: new Map([['tu-old', { ...record, status: 'done' as const }]]),
+      },
+    }
+    state = applyMessage(state, asstMsg('pad-next', 'next', i + 1))
+    expect(state.mirror.items.length).toBeLessThanOrEqual(MEMORY_ITEM_CAP + 256)
+    expect(state.mirror.activeSubagents.has('tu-old')).toBe(false)
+    expect(oldScope()?.closed).toBe(true)
+    expect(oldScope()?.liveTurn).toBeNull()
+    expect(oldScope()?.frozenDrafts).toEqual([
+      { kind: 'text', key: 'agent:tu-old:draft:1', text: 'old partial', placement: 'tail' },
+    ])
+  })
+
+  it('TASKS_SNAPSHOT rescue reopens a prematurely closed async scope and continues its draft', () => {
+    let state = freshState()
+    state = {
+      ...state,
+      mirror: {
+        ...state.mirror,
+        activeSubagents: new Map([['tu-bg', {
+          toolUseId: 'tu-bg', label: 'bg', status: 'running' as const, toolCount: 0,
+        }]]),
+      },
+    }
+    state = applyMessage(state, {
+      type: 'stream_event',
+      uuid: 'se-bg',
+      parent_tool_use_id: 'tu-bg',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'partial' } },
+    } as unknown as SdkMessage)
+    state = { ...state, mirror: flushLiveTurn(state.mirror) }
+    // A turn-end sweep mis-settled the async agent to `interrupted`.
+    state = {
+      ...state,
+      mirror: {
+        ...state.mirror,
+        activeSubagents: new Map([['tu-bg', {
+          toolUseId: 'tu-bg', label: 'bg', status: 'interrupted' as const, toolCount: 0,
+        }]]),
+      },
+    }
+    state = applyMessage(state, asstMsg('pad', 'x'))
+    const bgScope = () => state.mirror.liveScopes.get(agentLiveScope('tu-bg'))
+    expect(bgScope()?.closed).toBe(true)
+    expect(bgScope()?.frozenDrafts).toHaveLength(1)
+
+    // TASKS_SNAPSHOT rescues interrupted → background: reopen the scope and
+    // restore the tail as the live draft (no duplicate frozen card).
+    state = reduceSessionState(state, {
+      type: 'TASKS_SNAPSHOT',
+      tasks: [{
+        taskId: 'tu-bg', toolUseId: 'tu-bg', description: 'bg', status: 'running',
+        isBackgrounded: true, updatedAt: 2,
+      }] as never,
+    })
+    expect(state.mirror.activeSubagents.get('tu-bg')?.status).toBe('background')
+    expect(bgScope()?.closed).toBe(false)
+    expect(bgScope()?.frozenDrafts).toEqual([])
+    expect(bgScope()?.draft).toEqual({ key: 'agent:tu-bg:draft:1', text: 'partial' })
+
+    // Late deltas append to the restored draft again.
+    state = applyMessage(state, {
+      type: 'stream_event',
+      uuid: 'se-bg-more',
+      parent_tool_use_id: 'tu-bg',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: ' more' } },
+    } as unknown as SdkMessage)
+    state = { ...state, mirror: flushLiveTurn(state.mirror) }
+    expect(bgScope()?.draft?.text).toBe('partial more')
+
+    // The finalized frame supersedes the restored draft without a duplicate tail.
+    state = applyMessage(state, {
+      type: 'assistant',
+      uuid: 'a-bg-final',
+      parent_tool_use_id: 'tu-bg',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'partial more' }] },
+    } as unknown as SdkMessage)
+    expect(bgScope()?.draft).toBeNull()
+    expect(bgScope()?.frozenDrafts).toEqual([])
+    expect(bgScope()?.draftRowKeys['a-bg-final']).toBe('agent:tu-bg:draft:1')
+  })
+
+  it('hard eviction of an owner record also drops its sidechain live scope', () => {
+    let state = freshState()
+    state = applyMessage(state, toolUseMsg('a-agent', 'tu-evict', 'Agent'))
+    expect(state.mirror.activeSubagents.has('tu-evict')).toBe(true)
+    state = applyMessage(state, {
+      type: 'stream_event',
+      uuid: 'se-evict',
+      parent_tool_use_id: 'tu-evict',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'partial' } },
+    } as unknown as SdkMessage)
+    state = { ...state, mirror: flushLiveTurn(state.mirror) }
+    expect(state.mirror.liveScopes.has(agentLiveScope('tu-evict'))).toBe(true)
+
+    state = reduceSessionState(state, { type: 'EVICT_MESSAGES', uuids: ['a-agent'] })
+    expect(state.mirror.activeSubagents.has('tu-evict')).toBe(false)
+    expect(state.mirror.liveScopes.has(agentLiveScope('tu-evict'))).toBe(false)
   })
 })
