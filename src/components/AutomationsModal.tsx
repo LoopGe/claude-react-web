@@ -4,7 +4,7 @@
 // session composed from a saved spawn snapshot; runs are unattended and the
 // form explains the auto-deny policy.
 
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { SessionInfo } from '../types'
 import { useT } from '../i18n/useT'
@@ -31,7 +31,9 @@ import {
 import {
   automationPromptTargetEqual,
   sessionSpawnSnapshotFromSession,
+  type AutomationExecutionStatus,
   type AutomationPromptTarget,
+  type AutomationRunRecord,
   type AutomationTrigger,
   type AutomationUpdateInput,
   type AutomationView,
@@ -46,10 +48,13 @@ interface Props {
   sessions: AutomationSessionOption[]
   /** Prefills the target session when creating from a session context menu. */
   initialSessionId?: string | null
+  /** Opens a recorded run's session (and optionally jumps to its message). */
+  onOpenSession?: (sessionId: string, messageUuid?: string) => void
 }
 
 type TriggerKind = 'at' | 'every' | 'cron'
 type TargetKind = 'session' | 'new-session'
+type HistoryFilter = 'all' | 'problems' | 'denied'
 
 interface FormState {
   name: string
@@ -141,7 +146,7 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-export function AutomationsModal({ open = true, onClose, sessions, initialSessionId }: Props) {
+export function AutomationsModal({ open = true, onClose, sessions, initialSessionId, onOpenSession }: Props) {
   const t = useT('automations')
   const tCommon = useT('common')
   const api = useAutomations(open)
@@ -151,6 +156,13 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
   const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [historyId, setHistoryId] = useState<string | null>(null)
+  const [historyRuns, setHistoryRuns] = useState<AutomationRunRecord[]>([])
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all')
+  const [historyRefresh, setHistoryRefresh] = useState(0)
+  const historySeqRef = useRef(0)
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const setBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
   const bodyRefMerged = useMergedRef(bodyRef, setBodyOs)
@@ -159,6 +171,59 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
     () => (editingId ? api.automations.find((a) => a.id === editingId) ?? null : null),
     [api.automations, editingId],
   )
+
+  const listRuns = api.listRuns
+
+  const runUpdateKey =
+    historyId && api.runUpdate && api.runUpdate.automationId === historyId
+      ? `${api.runUpdate.run}:${api.runUpdate.now}`
+      : ''
+
+  useEffect(() => {
+    if (!historyId) return
+    let active = true
+    const seq = ++historySeqRef.current
+    listRuns(historyId, { limit: 20 })
+      .then((runs) => {
+        if (active && seq === historySeqRef.current) {
+          setHistoryRuns(runs)
+          setHistoryError(null)
+        }
+      })
+      .catch((err: unknown) => {
+        if (active && seq === historySeqRef.current) setHistoryError(errorMessage(err))
+      })
+      .finally(() => {
+        if (active && seq === historySeqRef.current) setHistoryLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [historyId, listRuns, runUpdateKey, historyRefresh])
+
+  const toggleHistory = (id: string) => {
+    if (historyId === id) {
+      setHistoryId(null)
+      return
+    }
+    setHistoryFilter('all')
+    setHistoryRuns([])
+    setHistoryError(null)
+    setHistoryLoading(true)
+    setHistoryId(id)
+  }
+
+  const filteredHistoryRuns = useMemo(() => {
+    if (historyFilter === 'all') return historyRuns
+    if (historyFilter === 'denied') return historyRuns.filter((r) => r.denialCount > 0)
+    return historyRuns.filter(
+      (r) =>
+        r.outcome === 'failed' ||
+        r.execution === 'failed' ||
+        r.execution === 'interrupted' ||
+        r.execution === 'unknown',
+    )
+  }, [historyRuns, historyFilter])
 
   const openCreate = useCallback(() => {
     const preferred =
@@ -394,6 +459,243 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
       agent: comp.agent ?? comp.preset ?? t('form.default'),
     })
   })()
+
+  const executionLabel = (status: AutomationExecutionStatus): string => {
+    switch (status) {
+      case 'not-started':
+        return t('exec.not-started')
+      case 'dispatched':
+        return t('exec.dispatched')
+      case 'running':
+        return t('exec.running')
+      case 'completed':
+        return t('exec.completed')
+      case 'failed':
+        return t('exec.failed')
+      case 'interrupted':
+        return t('exec.interrupted')
+      case 'unknown':
+        return t('exec.unknown')
+    }
+  }
+
+  const renderHistory = (record: AutomationView) => {
+    if (historyId !== record.id) return null
+    return (
+      <div
+        className="automations-history"
+        role="region"
+        aria-label={`${t('history.title')} — ${record.name}`}
+      >
+        <div className="automations-history-header">
+          <span className="automations-history-title">{t('history.title')}</span>
+          <div className="automations-history-filters" role="group" aria-label={t('history.filter')}>
+            {(['all', 'problems', 'denied'] as const).map((filter) => (
+              <button
+                key={filter}
+                type="button"
+                className={`btn automations-filter-btn${historyFilter === filter ? ' active' : ''}`}
+                aria-pressed={historyFilter === filter}
+                onClick={() => setHistoryFilter(filter)}
+              >
+                {filter === 'all'
+                  ? t('history.filter.all')
+                  : filter === 'problems'
+                    ? t('history.filter.problems')
+                    : t('history.filter.denied')}
+              </button>
+            ))}
+          </div>
+          <span className="automations-toolbar-spacer" />
+          <HoverHint label={t('history.refresh')} side="top">
+            <button
+              type="button"
+              className="btn btn-icon"
+              aria-label={t('history.refresh')}
+              onClick={() => {
+                setHistoryError(null)
+                setHistoryLoading(true)
+                setHistoryRefresh((v) => v + 1)
+              }}
+            >
+              <IconRefresh size={14} />
+            </button>
+          </HoverHint>
+        </div>
+        {historyError && (
+          <div className="automations-error" role="alert">
+            {t('history.error', { error: historyError })}
+          </div>
+        )}
+        {historyLoading && historyRuns.length === 0 ? (
+          <div className="automations-hint">{t('history.loading')}</div>
+        ) : historyRuns.length === 0 ? (
+          historyError ? null : <div className="automations-hint">{t('history.empty')}</div>
+        ) : filteredHistoryRuns.length === 0 ? (
+          <div className="automations-hint">{t('history.emptyFiltered')}</div>
+        ) : (
+          <div className="automations-history-list">
+            {filteredHistoryRuns.map((entry) => {
+              const sessionId =
+                entry.sessionId ??
+                (record.action.target.kind === 'session' ? record.action.target.sessionId : undefined)
+              const canRetry =
+                record.status === 'active' &&
+                record.running !== true &&
+                (entry.outcome === 'failed' ||
+                  entry.execution === 'failed' ||
+                  entry.execution === 'interrupted' ||
+                  entry.execution === 'unknown')
+              return (
+                <div
+                  key={`${entry.run}:${entry.startedAt}`}
+                  className="automations-history-entry"
+                  data-execution={entry.execution}
+                >
+                  <div className="automations-history-entry-head">
+                    <span className="automations-history-run">
+                      {t('history.runLabel', { run: entry.run })}
+                    </span>
+                    {entry.attemptCount > 1 && (
+                      <span className="automations-hint">
+                        {t('history.attempt', { count: entry.attemptCount })}
+                      </span>
+                    )}
+                    <span className="automations-hint">
+                      {entry.trigger === 'manual'
+                        ? t('history.trigger.manual')
+                        : t('history.trigger.scheduled')}
+                    </span>
+                    <span className={`automations-badge automations-exec-${entry.execution}`}>
+                      {executionLabel(entry.execution)}
+                    </span>
+                    {entry.outcome && (
+                      <span className={`automations-badge automations-outcome-${entry.outcome}`}>
+                        {t('history.delivery', { outcome: outcomeLabel(entry.outcome) })}
+                      </span>
+                    )}
+                    {entry.denialCount > 0 && (
+                      <span className="automations-badge automations-badge-denied">
+                        {t('history.denials', { count: entry.denialCount })}
+                      </span>
+                    )}
+                    <span className="automations-toolbar-spacer" />
+                    {canRetry && (
+                      <button
+                        type="button"
+                        className="btn automations-history-action"
+                        aria-label={t('history.retry')}
+                        onClick={() => void api.run(record.id).catch(() => {})}
+                      >
+                        {t('history.retry')}
+                      </button>
+                    )}
+                  </div>
+                  <div className="automations-history-entry-meta">
+                    <span>
+                      {t('history.started', { time: new Date(entry.startedAt).toLocaleString() })}
+                    </span>
+                    {entry.finishedAt !== undefined && (
+                      <span>
+                        {t('history.finished', { time: new Date(entry.finishedAt).toLocaleString() })}
+                      </span>
+                    )}
+                    {sessionId && (
+                      <span className="automations-history-session">
+                        {onOpenSession ? (
+                          <button
+                            type="button"
+                            className="automations-link"
+                            onClick={() => onOpenSession(sessionId)}
+                          >
+                            {t('history.openSession')}
+                          </button>
+                        ) : (
+                          <span>{sessionId}</span>
+                        )}
+                        {sessionId && entry.messageUuid && onOpenSession && (
+                          <button
+                            type="button"
+                            className="automations-link"
+                            onClick={() => onOpenSession(sessionId, entry.messageUuid)}
+                          >
+                            {t('history.openMessage')}
+                          </button>
+                        )}
+                      </span>
+                    )}
+                  </div>
+                  {entry.messagePreview && (
+                    <div className="automations-history-detail">
+                      {t('history.messagePreview', { preview: entry.messagePreview })}
+                    </div>
+                  )}
+                  {entry.reasonCode && (
+                    <div className="automations-history-detail">
+                      {t('history.reason', { code: entry.reasonCode })}
+                    </div>
+                  )}
+                  {entry.reason && (
+                    <div className="automations-history-detail">
+                      {t('history.reasonDetail', { detail: entry.reason })}
+                    </div>
+                  )}
+                  {entry.errorCode && (
+                    <div className="automations-history-detail automations-history-error">
+                      {t('history.errorCode', { code: entry.errorCode })}
+                    </div>
+                  )}
+                  {entry.errorMessage && (
+                    <div className="automations-history-detail automations-history-error">
+                      {t('history.errorMessage', { message: entry.errorMessage })}
+                    </div>
+                  )}
+                  {entry.turnSummary && (
+                    <div className="automations-history-detail">
+                      {t('history.turnSummary', { summary: entry.turnSummary })}
+                    </div>
+                  )}
+                  {entry.output && (
+                    <div className="automations-history-detail">
+                      {t('history.output', { output: entry.output })}
+                    </div>
+                  )}
+                  {entry.denials.length > 0 && (
+                    <div className="automations-history-denials">
+                      <div className="automations-history-detail">{t('history.denialList')}</div>
+                      <ul className="automations-history-denial-list">
+                        {entry.denials.map((denial, idx) => (
+                          <li key={`${denial.at}:${idx}`} className="automations-history-denial">
+                            <span className="automations-badge automations-badge-denied">
+                              {t(`history.denialKind.${denial.kind}`)}
+                            </span>
+                            {denial.toolName && <span>{denial.toolName}</span>}
+                            {denial.serverName && <span>{denial.serverName}</span>}
+                            {denial.detail && <span>{denial.detail}</span>}
+                            <span className="automations-hint">
+                              {new Date(denial.at).toLocaleString()}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      {entry.denialCount > entry.denials.length && (
+                        <div className="automations-hint">
+                          {t('history.denialTruncated', {
+                            shown: entry.denials.length,
+                            total: entry.denialCount,
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    )
+  }
 
   const renderForm = () => (
     <form className="automations-form" onSubmit={(e) => void submit(e)}>
@@ -683,7 +985,8 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
       ) : (
         <div className="automations-list">
           {api.automations.map((record) => (
-            <div key={record.id} className="automations-row">
+            <div key={record.id} className="automations-item">
+            <div className="automations-row">
               <div className="automations-row-main">
                 <div className="automations-row-title">
                   <IconClock size={14} />
@@ -805,6 +1108,17 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
                         </button>
                       </HoverHint>
                     )}
+                    <HoverHint label={t('history.open')} side="top">
+                      <button
+                        type="button"
+                        className={`btn automations-history-btn${historyId === record.id ? ' active' : ''}`}
+                        aria-label={`${t('history.open')} — ${record.name}`}
+                        aria-expanded={historyId === record.id}
+                        onClick={() => toggleHistory(record.id)}
+                      >
+                        {t('history.open')}
+                      </button>
+                    </HoverHint>
                     <HoverHint label={t('action.edit')} side="top">
                       <button
                         type="button"
@@ -828,6 +1142,8 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
                   </>
                 )}
               </div>
+            </div>
+            {renderHistory(record)}
             </div>
           ))}
         </div>

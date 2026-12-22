@@ -2737,6 +2737,28 @@ export function App() {
     },
     [handleSelect, openSearchPanel],
   )
+
+  const handleOpenAutomationSession = useCallback(
+    (sessionId: string, messageUuid?: string) => {
+      if (!sessionsRef.current.some((s) => s.id === sessionId)) return
+      setAutomationsOpen(false)
+      if (messageUuid) {
+        openSearchPanel(sessionId)
+        setMessageJumpTarget({
+          nonce: ++jumpNonceRef.current,
+          sessionId,
+          messageUuid,
+          query: '',
+          matchOrdinal: 0,
+          messageMatchOrdinal: 0,
+        })
+      } else {
+        setMessageJumpTarget(null)
+      }
+      void handleSelect(sessionId)
+    },
+    [handleSelect, openSearchPanel],
+  )
   // Sidebar selection wrapper: on mobile, also close the drawer after picking
   // a session. Memoised so SessionList's `renderCard` useCallback (which lists
   // onSelect as a dependency) keeps a stable identity — an inline arrow here
@@ -5813,6 +5835,7 @@ export function App() {
             onClose={closeAutomations}
             sessions={sessions}
             initialSessionId={automationsInitialSessionId}
+            onOpenSession={handleOpenAutomationSession}
           />
         </Suspense>
       )}

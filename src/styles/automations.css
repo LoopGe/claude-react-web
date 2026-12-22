@@ -231,3 +231,180 @@
   justify-content: flex-end;
   gap: var(--space-2);
 }
+
+.automations-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.automations-history-btn.active {
+  background: var(--v2-selected-fill);
+  box-shadow: var(--v2-selected-ring);
+}
+
+.automations-history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-left: var(--space-3);
+  padding: var(--space-2-5);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.automations-history-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.automations-history-title {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--fg);
+}
+
+.automations-history-filters {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.automations-filter-btn {
+  font-size: var(--fs-xs);
+  padding: 0 var(--space-1-5);
+}
+
+.automations-filter-btn.active {
+  background: var(--v2-selected-fill);
+  box-shadow: var(--v2-selected-ring);
+}
+
+.automations-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.automations-history-entry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+
+.automations-history-entry-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+.automations-history-run {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--fg);
+}
+
+.automations-history-entry-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+.automations-history-session {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.automations-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.automations-history-detail {
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.automations-history-error {
+  color: var(--danger-text);
+}
+
+.automations-history-denials {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.automations-history-denial-list {
+  margin: 0;
+  padding-left: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.automations-history-denial {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+.automations-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+
+.automations-exec-completed {
+  color: var(--ok-text);
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+}
+
+.automations-exec-failed,
+.automations-outcome-failed,
+.automations-badge-denied {
+  color: var(--danger-text);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+}
+
+.automations-exec-interrupted,
+.automations-exec-unknown,
+.automations-outcome-skipped,
+.automations-outcome-expired {
+  color: var(--warn-text);
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+}
+
+.automations-exec-dispatched,
+.automations-exec-running {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.automations-history-action {
+  font-size: var(--fs-xs);
+  padding: 0 var(--space-2);
+}
+

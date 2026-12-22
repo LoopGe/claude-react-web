@@ -1,10 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
 
-const mockGet = vi.fn()
-const mockPost = vi.fn()
-const mockPatch = vi.fn()
-const mockDelete = vi.fn()
+const { mockGet, mockPost, mockPatch, mockDelete, hubState } = vi.hoisted(() => ({
+  mockGet: vi.fn(),
+  mockPost: vi.fn(),
+  mockPatch: vi.fn(),
+  mockDelete: vi.fn(),
+  hubState: { listener: null as ((frame: Record<string, unknown>) => void) | null },
+}))
 
 vi.mock('./useApi', () => ({
   api: {
@@ -14,10 +17,19 @@ vi.mock('./useApi', () => ({
     delete: (...a: unknown[]) => mockDelete(...a),
   },
 }))
-vi.mock('./useWsHub', () => ({ useOptionalWsHub: () => null }))
+vi.mock('./useWsHub', () => ({
+  useOptionalWsHub: () => ({
+    addListener: (fn: (frame: Record<string, unknown>) => void) => {
+      hubState.listener = fn
+      return () => {
+        hubState.listener = null
+      }
+    },
+  }),
+}))
 
 import { useAutomations } from './useAutomations'
-import type { AutomationView } from '../../shared/automation'
+import type { AutomationRunRecord, AutomationView } from '../../shared/automation'
 
 const makeView = (id: string, overrides: Partial<AutomationView> = {}): AutomationView => ({
   id,
@@ -36,6 +48,7 @@ const makeView = (id: string, overrides: Partial<AutomationView> = {}): Automati
 
 beforeEach(() => {
   vi.clearAllMocks()
+  hubState.listener = null
   mockGet.mockResolvedValue({ automations: [] })
 })
 
@@ -112,5 +125,45 @@ describe('useAutomations', () => {
     expect(result.current.error).toBe('boom')
     act(() => result.current.clearError())
     expect(result.current.error).toBeNull()
+  })
+
+  it('fetches bounded run history and a single run', async () => {
+    const run: AutomationRunRecord = {
+      run: 2,
+      trigger: 'scheduled',
+      startedAt: 1000,
+      attemptCount: 1,
+      execution: 'failed',
+      denials: [],
+      denialCount: 0,
+    }
+    const { result } = renderHook(() => useAutomations(true))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+
+    mockGet.mockResolvedValueOnce({ runs: [run] })
+    await expect(result.current.listRuns('a', { limit: 5, before: '1000:2' })).resolves.toEqual([run])
+    expect(mockGet).toHaveBeenLastCalledWith('/automations/a/runs?limit=5&before=1000%3A2')
+
+    mockGet.mockResolvedValueOnce({ runs: [] })
+    await expect(result.current.listRuns('a')).resolves.toEqual([])
+    expect(mockGet).toHaveBeenLastCalledWith('/automations/a/runs')
+
+    mockGet.mockResolvedValueOnce({ run })
+    await expect(result.current.getRun('a', 2)).resolves.toEqual(run)
+    expect(mockGet).toHaveBeenLastCalledWith('/automations/a/runs/2')
+
+    mockGet.mockResolvedValueOnce({ run })
+    await expect(result.current.getRun('a', 2, 1000)).resolves.toEqual(run)
+    expect(mockGet).toHaveBeenLastCalledWith('/automations/a/runs/2?startedAt=1000')
+  })
+
+  it('records automation-run-updated frames as the runUpdate signal', async () => {
+    const { result } = renderHook(() => useAutomations(true))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    act(() => {
+      hubState.listener?.({ kind: 'automation-run-updated', automationId: 'a', run: 3, now: 555 })
+    })
+    expect(result.current.runUpdate).toEqual({ automationId: 'a', run: 3, now: 555 })
+    expect(result.current.now).toBe(555)
   })
 })

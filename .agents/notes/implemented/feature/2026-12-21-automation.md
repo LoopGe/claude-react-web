@@ -47,6 +47,13 @@ M1/M2 已在服务端实现持久化自动任务：一条记录 = 名称 + 定�
 - `server/sdk-tools/automation-tools.ts`：新增只读工具 `runs`（`id` + 可选 `limit` 1..`AUTOMATION_HISTORY_MAX`，按 newest-first 输出交付 outcome/执行 execution/reason/errorCode/error/summary/output/session/denial 明细摘要），`list` 输出补充 `execution` 与 `denials` 摘要。
 - 测试：`server/automation-service.test.ts`（view 摘要、listRuns 倒序/limit/cursor、重复 run 号分页与 startedAt 消歧、防御性拷贝、getRun、run-updated 只在历史变化时按正确 run 发布、peer sync 发布）、`server/routes/automations.test.ts`（runs/参数校验/404/startedAt）、`server/sdk-tools/automation-tools.test.ts`（runs 输出与只读标注、list 摘要）、`server/frame-bridge.test.ts`（`automation-run-updated` 帧）。
 
+### 客户端运行历史视图（Phase 3）
+
+- `src/hooks/useAutomations.ts`：新增 `listRuns(id, {limit, before})`（调用 `/automations/:id/runs`，`before` 为 `startedAt:run` 游标）、`getRun(id, run)`，并监听全局 `automation-run-updated` 帧写入 `runUpdate {automationId, run, now}` 信号（不把完整历史塞进每次更新）。
+- `src/components/AutomationsModal.tsx` + `src/styles/automations.css`：每行新增「历史」开关，展开内联历史抽屉（打开时拉取最近 20 条；匹配的 `run-updated` 或手动刷新会重取）；每条显示 run/attempt/触发方式、执行状态徽标（not-started/dispatched/running/completed/failed/interrupted/unknown）、交付 outcome 徽标与拒绝数徽标；结构化展示 `messagePreview`/`reasonCode`/`reason`/`errorCode`/`errorMessage`/`turnSummary`/`output` 与自动拒绝明细（kind/tool/detail/time，超上限显示 shown/total）；提供全部/异常/有拒绝筛选与失败/中断/未知条目的重试按钮；有 `sessionId`/`messageUuid` 时提供「打开会话」「打开消息」链接。i18n `automations` 命名空间补齐执行状态、历史字段、筛选与拒绝类型文案（en/zh）。
+- `src/App.tsx`：向 `AutomationsModal` 传入 `onOpenSession(sessionId, messageUuid?)`——关闭弹窗后选择会话，带 `messageUuid` 时打开搜索预览定位到该消息（复用 `handleSelect`/`handleSelectMessage` 的会话打开与 `messageJumpTarget` 机制）。
+- 测试：`src/hooks/useAutomations.test.tsx`（历史查询 URL/参数、`run-updated` 信号）、`src/components/AutomationsModal.test.tsx`（抽屉加载、徽标/结构化错误/拒绝明细、筛选、重试、打开会话/消息链接、匹配 `runUpdate` 重取）。
+
 ### 来源标记与无人值守权限
 
 - 原生 provider 中立语义新增 `user/message` source `{kind:'automation', automationId, name, run}`（`vocabulary/source.ts`、`native-host-frame-adapter.ts`、`session-log/format.ts` 要求 v3 并投影为 legacy `origin`、`history-reader.ts` `pickTurnOrigin`、客户端 `user-frames.ts` `automationTurnOrigin`、`MessageView.tsx` 来源卡片、i18n `msg.automationRun`）。

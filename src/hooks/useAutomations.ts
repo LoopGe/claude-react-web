@@ -10,9 +10,17 @@ import { api } from './useApi'
 import { useOptionalWsHub } from './useWsHub'
 import type {
   AutomationCreateInput,
+  AutomationRunRecord,
+  AutomationRunsResponse,
   AutomationUpdateInput,
   AutomationView,
 } from '../../shared/automation'
+
+export interface AutomationRunUpdate {
+  automationId: string
+  run: number
+  now: number
+}
 
 export interface AutomationsApi {
   automations: AutomationView[]
@@ -26,6 +34,9 @@ export interface AutomationsApi {
   pause: (id: string) => Promise<void>
   resume: (id: string) => Promise<void>
   run: (id: string) => Promise<void>
+  listRuns: (id: string, opts?: { limit?: number; before?: string }) => Promise<AutomationRunRecord[]>
+  getRun: (id: string, run: number, startedAt?: number) => Promise<AutomationRunRecord>
+  runUpdate: AutomationRunUpdate | null
   remove: (id: string) => Promise<void>
 }
 
@@ -43,6 +54,7 @@ export function useAutomations(enabled: boolean): AutomationsApi {
   const [now, setNow] = useState(() => Date.now())
   const [loading, setLoading] = useState(enabled)
   const [error, setError] = useState<string | null>(null)
+  const [runUpdate, setRunUpdate] = useState<AutomationRunUpdate | null>(null)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -88,6 +100,9 @@ export function useAutomations(enabled: boolean): AutomationsApi {
           const next = frame.automation
           setAutomations((prev) => upsert(prev, next))
         }
+      } else if (frame.kind === 'automation-run-updated') {
+        setNow(frame.now)
+        setRunUpdate({ automationId: frame.automationId, run: frame.run, now: frame.now })
       }
     })
   }, [enabled, hub])
@@ -160,6 +175,28 @@ export function useAutomations(enabled: boolean): AutomationsApi {
     [request],
   )
 
+  const listRuns = useCallback(
+    async (id: string, opts: { limit?: number; before?: string } = {}) => {
+      const params = new URLSearchParams()
+      if (opts.limit !== undefined) params.set('limit', String(opts.limit))
+      if (opts.before !== undefined) params.set('before', opts.before)
+      const query = params.toString()
+      const res = await api.get<AutomationRunsResponse>(
+        `/automations/${id}/runs${query ? `?${query}` : ''}`,
+      )
+      return res.runs
+    },
+    [],
+  )
+
+  const getRun = useCallback(async (id: string, runNumber: number, startedAt?: number) => {
+    const query = startedAt !== undefined ? `?startedAt=${startedAt}` : ''
+    const res = await api.get<{ run: AutomationRunRecord }>(
+      `/automations/${id}/runs/${runNumber}${query}`,
+    )
+    return res.run
+  }, [])
+
   const remove = useCallback(
     async (id: string) => {
       await request(async () => {
@@ -172,5 +209,21 @@ export function useAutomations(enabled: boolean): AutomationsApi {
 
   const clearError = useCallback(() => setError(null), [])
 
-  return { automations, now, loading, error, clearError, refresh, create, update, pause, resume, run, remove }
+  return {
+    automations,
+    now,
+    loading,
+    error,
+    clearError,
+    refresh,
+    create,
+    update,
+    pause,
+    resume,
+    run,
+    listRuns,
+    getRun,
+    runUpdate,
+    remove,
+  }
 }

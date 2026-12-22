@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { AutomationView } from '../../shared/automation'
+import type { AutomationRunRecord, AutomationView } from '../../shared/automation'
 import type { SessionInfo } from '../types'
 
 const { mockApi } = vi.hoisted(() => ({
@@ -17,6 +17,9 @@ const { mockApi } = vi.hoisted(() => ({
     pause: vi.fn(async () => {}),
     resume: vi.fn(async () => {}),
     run: vi.fn(async () => {}),
+    listRuns: vi.fn(async (_id: string, _opts?: unknown) => [] as AutomationRunRecord[]),
+    getRun: vi.fn(async (_id: string, _run: number) => ({}) as AutomationRunRecord),
+    runUpdate: null as { automationId: string; run: number; now: number } | null,
     remove: vi.fn(async () => {}),
   },
 }))
@@ -72,6 +75,8 @@ beforeEach(() => {
   mockApi.automations = []
   mockApi.loading = false
   mockApi.error = null
+  mockApi.runUpdate = null
+  mockApi.listRuns.mockResolvedValue([])
 })
 
 describe('AutomationsModal new-session target', () => {
@@ -140,5 +145,154 @@ describe('AutomationsModal new-session target', () => {
     expect(mockApi.update.mock.calls[0][0]).toBe('aut_1')
     const update = mockApi.update.mock.calls[0][1] as { action: Record<string, unknown> }
     expect(update.action).toEqual({ type: 'prompt', prompt: 'Updated prompt' })
+  })
+})
+
+describe('AutomationsModal run history drawer', () => {
+  const baseView = (): AutomationView => ({
+    id: 'aut_1',
+    name: 'Nightly',
+    createdAt: 1,
+    updatedAt: 1,
+    cwd: '/repo',
+    trigger: { type: 'every', every: '10 minutes' },
+    tz: 'UTC',
+    action: { type: 'prompt', prompt: 'Check', target: { kind: 'session', sessionId: 'ses_1' } },
+    status: 'active',
+    nextDueAt: 2_000_000,
+    runCount: 2,
+    lastExecutionStatus: 'failed',
+    lastDenialCount: 2,
+  })
+
+  const historyRuns = (): AutomationRunRecord[] => [
+    {
+      run: 2,
+      trigger: 'manual',
+      startedAt: 900,
+      finishedAt: 1000,
+      attemptCount: 2,
+      outcome: 'failed',
+      execution: 'failed',
+      reasonCode: 'transient-error',
+      reason: 'turn reported an error',
+      sessionId: 'ses_1',
+      messageUuid: 'msg_1',
+      messagePreview: 'Run the checks',
+      errorCode: 'turn-failed',
+      errorMessage: 'model exploded',
+      turnSummary: 'partial answer',
+      output: 'raw output',
+      denials: [
+        { kind: 'permission', toolName: 'Bash', detail: 'needs approval', at: 950 },
+      ],
+      denialCount: 2,
+    },
+    {
+      run: 1,
+      trigger: 'scheduled',
+      startedAt: 500,
+      finishedAt: 600,
+      attemptCount: 1,
+      outcome: 'fired',
+      execution: 'completed',
+      sessionId: 'ses_1',
+      denials: [],
+      denialCount: 0,
+    },
+  ]
+
+  it('expands history with execution/denial badges, structured errors, denials and links', async () => {
+    mockApi.automations = [baseView()]
+    mockApi.listRuns.mockResolvedValueOnce(historyRuns())
+    const onOpenSession = vi.fn()
+    render(<AutomationsModal open onClose={() => {}} sessions={sessions} onOpenSession={onOpenSession} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /History — Nightly/ }))
+    await waitFor(() => expect(screen.getByText('Run 2')).toBeTruthy())
+    expect(mockApi.listRuns).toHaveBeenCalledWith('aut_1', { limit: 20 })
+    expect(screen.getByText('Run history')).toBeTruthy()
+    expect(screen.getByText('attempt 2')).toBeTruthy()
+    expect(screen.getByText('Delivery: Failed')).toBeTruthy()
+    expect(screen.getAllByText('Failed').length).toBeGreaterThan(0)
+    expect(screen.getByText('2 denied')).toBeTruthy()
+    expect(screen.getByText('Error code: turn-failed')).toBeTruthy()
+    expect(screen.getByText('Error: model exploded')).toBeTruthy()
+    expect(screen.getByText('Summary: partial answer')).toBeTruthy()
+    expect(screen.getByText('Output: raw output')).toBeTruthy()
+    expect(screen.getByText('Auto-denied requests')).toBeTruthy()
+    expect(screen.getByText('Permission')).toBeTruthy()
+    expect(screen.getByText('Bash')).toBeTruthy()
+    expect(screen.getByText('needs approval')).toBeTruthy()
+    expect(screen.getByText('Showing 1 of 2 denials')).toBeTruthy()
+    expect(screen.getByText('Run 1')).toBeTruthy()
+    expect(screen.getByText('Completed')).toBeTruthy()
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open session' })[0])
+    expect(onOpenSession).toHaveBeenCalledWith('ses_1')
+    fireEvent.click(screen.getByRole('button', { name: 'Open message' }))
+    expect(onOpenSession).toHaveBeenCalledWith('ses_1', 'msg_1')
+  })
+
+  it('filters runs and retries a failed run', async () => {
+    mockApi.automations = [baseView()]
+    mockApi.listRuns.mockResolvedValueOnce(historyRuns())
+    render(<AutomationsModal open onClose={() => {}} sessions={sessions} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /History — Nightly/ }))
+    await waitFor(() => expect(screen.getByText('Run 2')).toBeTruthy())
+    expect(screen.getByText('Run 1')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Problems' }))
+    expect(screen.getByText('Run 2')).toBeTruthy()
+    expect(screen.queryByText('Run 1')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Denied' }))
+    expect(screen.getByText('Run 2')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Problems' }))
+    expect(screen.queryByText('Run 1')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Retry run' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    expect(screen.getByText('Run 1')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry run' }))
+    expect(mockApi.run).toHaveBeenCalledWith('aut_1')
+  })
+
+  it('reloads history when a matching automation-run-updated signal arrives', async () => {
+    mockApi.automations = [baseView()]
+    mockApi.listRuns.mockResolvedValue(historyRuns())
+    const { rerender } = render(
+      <AutomationsModal open onClose={() => {}} sessions={sessions} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /History — Nightly/ }))
+    await waitFor(() => expect(mockApi.listRuns).toHaveBeenCalledTimes(1))
+
+    mockApi.runUpdate = { automationId: 'other', run: 9, now: 1100 }
+    rerender(<AutomationsModal open onClose={() => {}} sessions={sessions} />)
+    expect(mockApi.listRuns).toHaveBeenCalledTimes(1)
+
+    mockApi.runUpdate = { automationId: 'aut_1', run: 3, now: 1200 }
+    rerender(<AutomationsModal open onClose={() => {}} sessions={sessions} />)
+    await waitFor(() => expect(mockApi.listRuns).toHaveBeenCalledTimes(2))
+  })
+
+  it('keeps loaded history visible when a background refresh fails', async () => {
+    mockApi.automations = [baseView()]
+    mockApi.listRuns.mockResolvedValueOnce(historyRuns())
+    const { rerender } = render(
+      <AutomationsModal open onClose={() => {}} sessions={sessions} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /History — Nightly/ }))
+    await waitFor(() => expect(screen.getByText('Run 2')).toBeTruthy())
+
+    mockApi.listRuns.mockRejectedValueOnce(new Error('offline'))
+    mockApi.runUpdate = { automationId: 'aut_1', run: 3, now: 1300 }
+    rerender(<AutomationsModal open onClose={() => {}} sessions={sessions} />)
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain('Could not load run history: offline'),
+    )
+    expect(screen.getByText('Run 2')).toBeTruthy()
   })
 })
