@@ -1,7 +1,7 @@
 // Raw context inspector: wire-order tape, filterable virtualized rail and a
 // per-part reader (tool Input/Output/Error tabs, image previews, media cards).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   CONTEXT_RAW_TRUNCATED_MARK,
   type ContextBucketId,
@@ -11,6 +11,8 @@ import {
   type ContextRef,
 } from '../../../shared/context-usage'
 import { useContextRawIndex, useContextRawPart } from '../../hooks/useContextRaw'
+import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
+import { useMergedRef } from '../../utils/mergedRef'
 import { useT } from '../../i18n/useT'
 import { formatBytes, formatTokens } from '../../utils/format'
 import { Overlay } from '../../components/Overlay'
@@ -32,7 +34,9 @@ export interface ContextRawModalProps {
 }
 
 const RAIL_ROW_HEIGHT = 32
-const RAIL_VIEWPORT = 430
+/** Fallback before the rail is measured; the live viewport height drives the
+ *  virtual window so the rail fills whatever the modal gives it. */
+const RAIL_VIEWPORT_FALLBACK = 430
 
 function refsMatch(part: ContextRef | undefined, target: ContextRef | undefined): boolean {
   if (!part || !target) return false
@@ -183,9 +187,31 @@ export function ContextRawModal({ sessionId, initialTarget, onClose }: ContextRa
   const [copied, setCopied] = useState(false)
   const [scrollTop, setScrollTop] = useState(0)
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  const setRailOs = useOverlayScrollbar({ autoHide: 'leave' })
+  const setReaderOs = useOverlayScrollbar({ autoHide: 'leave' })
+  const railRef = useMergedRef(scrollRef, setRailOs)
+  const [railHeight, setRailHeight] = useState(RAIL_VIEWPORT_FALLBACK)
   const pendingScrollRef = useRef<number | null>(null)
 
   const parts = useMemo(() => raw?.parts ?? [], [raw])
+  const hasRail = parts.length > 0
+
+  // The rail fills the modal's available height (CSS flex stretch), so its
+  // virtual window must track the measured viewport instead of a fixed size.
+  useLayoutEffect(() => {
+    if (!hasRail) return
+    const el = scrollRef.current
+    if (!el) return
+    const measure = () => {
+      const next = el.clientHeight
+      if (next > 0) setRailHeight(next)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [hasRail])
 
   // Initial selection once the index lands (or when the index changes identity).
   const initialisedRef = useRef(false)
@@ -236,16 +262,16 @@ export function ContextRawModal({ sessionId, initialTarget, onClose }: ContextRa
     const rowIndex = rows.findIndex((row) => row.kind === 'item' && row.part.index === target)
     const el = scrollRef.current
     if (!el || rowIndex === -1) return
-    const top = Math.max(0, rowIndex * RAIL_ROW_HEIGHT - RAIL_VIEWPORT / 2)
+    const top = Math.max(0, rowIndex * RAIL_ROW_HEIGHT - railHeight / 2)
     el.scrollTop = top
     const frame = window.requestAnimationFrame(() => setScrollTop(top))
     return () => window.cancelAnimationFrame(frame)
-  }, [selectedIndex, filter, parts])
+  }, [selectedIndex, filter, parts, railHeight])
 
   const rows = useMemo(() => buildRows(visibleParts), [visibleParts])
   const totalHeight = rows.length * RAIL_ROW_HEIGHT
   const startRow = Math.max(0, Math.floor(scrollTop / RAIL_ROW_HEIGHT) - 4)
-  const endRow = Math.min(rows.length, Math.ceil((scrollTop + RAIL_VIEWPORT) / RAIL_ROW_HEIGHT) + 6)
+  const endRow = Math.min(rows.length, Math.ceil((scrollTop + railHeight) / RAIL_ROW_HEIGHT) + 6)
 
   const copyText = useMemo(() => {
     if (!reader?.ok) return ''
@@ -333,7 +359,7 @@ export function ContextRawModal({ sessionId, initialTarget, onClose }: ContextRa
     if (toolSections) {
       const active = toolTab === 'all' ? null : toolSections.find((section) => section.kind === toolTab) ?? null
       return (
-        <div className="ctx-raw-reader-body">
+        <div className="ctx-raw-reader-body" ref={setReaderOs}>
           {active ? (
             <pre className={`ctx-raw-pre${active.kind === 'error' ? ' error' : ''}`}>
               {active.text ? formatBody(active.text) : t('contextPage.raw.empty')}
@@ -362,7 +388,7 @@ export function ContextRawModal({ sessionId, initialTarget, onClose }: ContextRa
       return <div className="ctx-raw-reader-empty">{t('contextPage.raw.encryptedThinking')}</div>
     }
     return (
-      <div className="ctx-raw-reader-body">
+      <div className="ctx-raw-reader-body" ref={setReaderOs}>
         {reader.text ? (
           <pre className="ctx-raw-pre">{formatBody(reader.text)}</pre>
         ) : (
@@ -418,7 +444,7 @@ export function ContextRawModal({ sessionId, initialTarget, onClose }: ContextRa
             <div className="ctx-raw-main">
               <div
                 className="ctx-raw-rail"
-                ref={scrollRef}
+                ref={railRef}
                 onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
               >
                 <div className="ctx-raw-rail-space" style={{ height: totalHeight }}>

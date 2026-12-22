@@ -122,4 +122,15 @@ describe('ContextRawModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(onClose).toHaveBeenCalledTimes(1)
   })
+
+  it('attaches the project overlay scrollbar to the rail and the reader body', () => {
+    mock.raw = raw
+    render(<ContextRawModal sessionId="s1" initialTarget={null} onClose={() => {}} />)
+    const rail = document.querySelector<HTMLElement>('.ctx-raw-rail')!
+    const readerBody = document.querySelector<HTMLElement>('.ctx-raw-reader-body')!
+    expect(rail.hasAttribute('data-os-native-hidden')).toBe(true)
+    expect(readerBody.hasAttribute('data-os-native-hidden')).toBe(true)
+    expect(document.querySelectorAll('.ctx-raw-main > .os-track').length).toBe(1)
+    expect(document.querySelectorAll('.ctx-raw-reader > .os-track').length).toBe(1)
+  })
 })
