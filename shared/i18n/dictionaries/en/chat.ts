@@ -233,10 +233,7 @@ export const en = {
   'panel.effort.hint':
     'Effort: {level} · controls reasoning depth & token spend · click to change',
   'panel.effort.aria': 'Effort: {level} · click to change',
-  'panel.effort.title': 'Effort',
   'panel.effort.default': 'Default',
-  'panel.effort.selectAria': 'Select effort level',
-  'panel.effort.levelAria': 'Effort level',
   'panel.persona.hint':
     'Persona: {name} · its prompt, model and tool limits drive the main thread · click to change',
   'panel.persona.noneHint':
