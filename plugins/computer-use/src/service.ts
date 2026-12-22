@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { definePlugin, defineToolServer } from '@claude-react-web/plugin-api'
 import { ComputerUseService } from './computer-use-service.js'
@@ -9,8 +10,23 @@ import { buildComputerUseTools } from './tools.js'
 export const PLUGIN_ID = 'computer-use.claude-react-web'
 export const TOOL_SERVER_ID = 'computer-use'
 
+/** Redirect the `app.asar` segment nearest the module to its `asarUnpack`
+ *  mirror. Electron's patched `fs` can read inside app.asar, but
+ *  `child_process.spawn` hands the path to the OS, which cannot execute a file
+ *  inside the archive (HELPER_SPAWN_FAILED / ENOENT). */
+export function redirectAsarPath(filePath: string, separator: string = sep): string {
+  const marker = `${separator}app.asar${separator}`
+  const index = filePath.lastIndexOf(marker)
+  if (index < 0) return filePath
+  return `${filePath.slice(0, index)}${separator}app.asar.unpacked${separator}${filePath.slice(index + marker.length)}`
+}
+
+export function resolveHelperExecutablePath(moduleUrl: string): string {
+  return redirectAsarPath(fileURLToPath(new URL('../dist/win-x64/CuaHelper.exe', moduleUrl)))
+}
+
 export function helperExecutablePath(): string {
-  return fileURLToPath(new URL('../dist/win-x64/CuaHelper.exe', import.meta.url))
+  return resolveHelperExecutablePath(import.meta.url)
 }
 
 function clampConfig(value: unknown, min: number, max: number, fallback: number): number {

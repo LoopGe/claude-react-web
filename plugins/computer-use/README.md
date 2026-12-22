@@ -13,7 +13,7 @@ A bundled CRW App Plugin (manifest v2) that lets an assistant list Windows deskt
 - `src/tools.ts` — model-facing `cua_*` tools and text formatting.
 - `src/rpc.ts` — client-safe session RPC (`status`, `sessionApps`, `revokeSession`) for the panel; `src/admin.ts` — global `permissions`, `revoke-always`, and `clear-denied` commands for the settings page; `src/client.ts` — panel and settings-page UI.
 - `dist/service.mjs`, `dist/client.mjs` — prebuilt bundles (`node build.mjs`).
-- Tests — `test/helper-client.test.ts`, `app-identity.test.ts`, `app-permissions.test.ts`, `tools.test.ts`, `admin.test.ts`, `client.test.ts`, `manifest.test.ts`, `native-helper.test.ts`, opt-in `interactive.test.ts`.
+- Tests — `test/helper-client.test.ts`, `app-identity.test.ts`, `app-permissions.test.ts`, `tools.test.ts`, `admin.test.ts`, `client.test.ts`, `manifest.test.ts`, `service-paths.test.ts`, `native-helper.test.ts`, opt-in `interactive.test.ts`.
 
 ## Model tools
 
