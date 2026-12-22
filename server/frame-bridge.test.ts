@@ -12,6 +12,7 @@ import { publishUpdateInfo, __resetUpdateInfoHubForTests } from './update-info-h
 import {
   __resetAutomationHubForTests,
   publishAutomationRemoved,
+  publishAutomationRunUpdated,
   publishAutomationsSnapshot,
   publishAutomationUpserted,
 } from './automation-hub.js'
@@ -475,6 +476,15 @@ describe('SessionConnection (in-memory sink)', () => {
       id: 'aut_1',
       automation,
       now: 20,
+    })
+
+    publishAutomationRunUpdated('aut_1', 2, 25)
+    const runUpdated = await waitForFrame(sink, (f) => f.kind === 'automation-run-updated')
+    expect(runUpdated).toEqual({
+      kind: 'automation-run-updated',
+      automationId: 'aut_1',
+      run: 2,
+      now: 25,
     })
 
     publishAutomationRemoved('aut_1', 30)

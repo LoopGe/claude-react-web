@@ -18,6 +18,7 @@ import {
 import { __resetAutomationHubForTests, subscribeAutomations } from './automation-hub.js'
 import { HttpError } from './errors.js'
 import { sameCwd } from './cwd-equality.js'
+import { automationRunCursor } from '../shared/automation.js'
 
 const T0 = Date.UTC(2026, 11, 21, 1, 0)
 
@@ -1100,6 +1101,176 @@ describe('run history telemetry', () => {
       errorCode: 'unknown',
       finishedAt: clock,
     })
+  })
+
+  it('exposes execution summary on the view and serves run history newest-first with cursor/limit', async () => {
+    const view = await service.create(createInput())
+    clock = T0 + 600_000
+    await service.tick(clock)
+    expect(service.get(view.id)).toMatchObject({
+      lastExecutionStatus: 'dispatched',
+      lastDenialCount: 0,
+    })
+    expect('history' in service.get(view.id)).toBe(false)
+
+    clock += 1000
+    await service.recordTurnReport({
+      automationId: view.id,
+      run: 1,
+      sessionId: 'ses_1',
+      status: 'completed',
+      finishedAt: clock,
+      denials: [{ kind: 'permission', toolName: 'Bash', at: clock }],
+      denialCount: 2,
+    })
+    expect(service.get(view.id)).toMatchObject({
+      lastExecutionStatus: 'completed',
+      lastDenialCount: 2,
+    })
+
+    await service.runNow(view.id)
+    const runs = service.listRuns(view.id)
+    expect(runs.map((r) => r.run)).toEqual([2, 1])
+    expect(runs[0]).toMatchObject({ trigger: 'manual', run: 2 })
+    expect(runs[1]).toMatchObject({ run: 1, execution: 'completed', denialCount: 2 })
+
+    const limited = service.listRuns(view.id, { limit: 1 })
+    expect(limited.map((r) => r.run)).toEqual([2])
+    const older = service.listRuns(view.id, { before: automationRunCursor(runs[0]) })
+    expect(older.map((r) => r.run)).toEqual([1])
+    expect(() => service.listRuns(view.id, { before: '2' })).toThrow(/cursor/)
+
+    const one = service.getRun(view.id, 1)
+    expect(one).toMatchObject({ run: 1, outcome: 'fired', execution: 'completed' })
+    expect(service.getRun(view.id, 99)).toBeUndefined()
+    // Returned records are defensive copies.
+    one!.denials.push({ kind: 'question', at: 1 })
+    expect(store.get(view.id)!.history!.find((r) => r.run === 1)!.denials).toHaveLength(1)
+    expect(() => service.listRuns('aut_missing')).toThrow(/not found/)
+  })
+
+  it('paginates duplicate run numbers without gaps and disambiguates detail by startedAt', async () => {
+    const view = await service.create(createInput())
+    const skippedAt = T0 + 600_000 - 1000
+    const actualAt = T0 + 600_000
+    await store.mutate((records) => {
+      const rec = records.get(view.id)!
+      records.set(view.id, {
+        ...rec,
+        history: [
+          {
+            run: 1,
+            trigger: 'scheduled',
+            startedAt: skippedAt,
+            finishedAt: skippedAt,
+            attemptCount: 1,
+            outcome: 'skipped',
+            execution: 'not-started',
+            reasonCode: 'coalesced',
+            denials: [],
+            denialCount: 0,
+          },
+          {
+            run: 1,
+            trigger: 'scheduled',
+            startedAt: actualAt,
+            finishedAt: actualAt,
+            attemptCount: 1,
+            outcome: 'fired',
+            execution: 'dispatched',
+            sessionId: 'ses_1',
+            denials: [],
+            denialCount: 0,
+          },
+        ],
+      })
+    })
+    const page1 = service.listRuns(view.id, { limit: 1 })
+    expect(page1.map((r) => r.startedAt)).toEqual([actualAt])
+    const page2 = service.listRuns(view.id, { limit: 1, before: automationRunCursor(page1[0]) })
+    expect(page2.map((r) => r.startedAt)).toEqual([skippedAt])
+    expect(service.getRun(view.id, 1)?.startedAt).toBe(actualAt)
+    expect(service.getRun(view.id, 1, skippedAt)?.outcome).toBe('skipped')
+  })
+
+  it('emits run-updated only when history changes and names the changed run', async () => {
+    const events: Array<{ automationId: string; run: number; now: number }> = []
+    const sub = subscribeAutomations()
+    void (async () => {
+      for await (const ev of sub.iterable) {
+        if (ev.kind === 'run-updated') {
+          events.push({ automationId: ev.automationId, run: ev.run, now: ev.now })
+        }
+      }
+    })()
+    const view = await service.create(createInput())
+    await service.update(view.id, { name: 'Renamed' })
+    await service.pause(view.id)
+    await service.resume(view.id)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(events).toEqual([])
+
+    clock = T0 + 600_000
+    await service.tick(clock)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(events.length).toBeGreaterThan(0)
+    expect(events.every((e) => e.automationId === view.id && e.run === 1 && e.now === clock)).toBe(true)
+
+    // A late report updating an older entry names that entry's run, not the last.
+    clock += 1000
+    await service.runNow(view.id)
+    await new Promise((r) => setTimeout(r, 0))
+    events.length = 0
+    clock += 1000
+    await service.recordTurnReport({
+      automationId: view.id,
+      run: 1,
+      sessionId: 'ses_1',
+      status: 'completed',
+      finishedAt: clock,
+      denials: [],
+      denialCount: 0,
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(events).toEqual([{ automationId: view.id, run: 1, now: clock }])
+    sub.unsubscribe()
+  })
+
+  it('publishes run-updated when a peer host writes history', async () => {
+    const view = await service.create(createInput())
+    const peer = new AutomationStore({ stateDir: dir })
+    await peer.load()
+    await peer.mutate((records) => {
+      const rec = records.get(view.id)!
+      records.set(view.id, {
+        ...rec,
+        history: [
+          {
+            run: 1,
+            trigger: 'scheduled',
+            startedAt: T0,
+            finishedAt: T0,
+            attemptCount: 1,
+            outcome: 'failed',
+            execution: 'not-started',
+            reasonCode: 'transient-error',
+            denials: [],
+            denialCount: 0,
+          },
+        ],
+      })
+    })
+    const events: Array<{ automationId: string; run: number }> = []
+    const sub = subscribeAutomations()
+    void (async () => {
+      for await (const ev of sub.iterable) {
+        if (ev.kind === 'run-updated') events.push({ automationId: ev.automationId, run: ev.run })
+      }
+    })()
+    expect(await service.refreshFromDisk()).toBe(true)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(events).toEqual([{ automationId: view.id, run: 1 }])
+    sub.unsubscribe()
   })
 })
 

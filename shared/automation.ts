@@ -216,14 +216,39 @@ export interface AutomationRecord {
 }
 
 /** Wire view: the persisted record (minus claim and bounded history) plus
- *  the answering process's live `running` projection. */
+ *  the answering process's live `running` projection and the latest run's
+ *  execution summary. Full run history is served by GET /:id/runs. */
 export interface AutomationView extends Omit<AutomationRecord, 'claim' | 'history'> {
   running?: boolean
+  lastExecutionStatus?: AutomationExecutionStatus
+  lastDenialCount?: number
 }
 
 export interface AutomationsSnapshot {
   automations: AutomationView[]
   now: number
+}
+
+export interface AutomationRunsResponse {
+  runs: AutomationRunRecord[]
+}
+
+/** Stable pagination cursor for one history entry: `startedAt:run`. Run
+ *  numbers alone are not unique (a skipped slot and the next actual run can
+ *  share one). */
+export function automationRunCursor(entry: Pick<AutomationRunRecord, 'startedAt' | 'run'>): string {
+  return `${entry.startedAt}:${entry.run}`
+}
+
+export function parseAutomationRunCursor(raw: string): { startedAt: number; run: number } | undefined {
+  const match = /^(\d+):(\d+)$/.exec(raw)
+  if (!match) return undefined
+  const startedAt = Number(match[1])
+  const run = Number(match[2])
+  if (!Number.isSafeInteger(startedAt) || startedAt < 0 || !Number.isSafeInteger(run) || run < 1) {
+    return undefined
+  }
+  return { startedAt, run }
 }
 
 export interface AutomationPromptActionInput {

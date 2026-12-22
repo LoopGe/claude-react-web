@@ -310,6 +310,15 @@ export interface WsAutomationChanged {
   now: number
 }
 
+/** A run-history entry changed for one automation; clients with an open
+ *  history view refetch GET /api/automations/:id/runs. */
+export interface WsAutomationRunUpdated {
+  kind: 'automation-run-updated'
+  automationId: string
+  run: number
+  now: number
+}
+
 /** Live SDK message. Durable transcript messages carry `seq` + `generation`
  *  (the seq-window protocol); the server omits both on ephemeral / synthetic
  *  frames (stream events, thinking tokens, pump errors), which the client
@@ -988,6 +997,7 @@ export type WsServerFrame<Session, Msg, Perm, Decision, Recap, Command = never, 
   | WsUpdateInfo
   | WsAutomationsSnapshot
   | WsAutomationChanged
+  | WsAutomationRunUpdated
   | WsSubscribeResult
   | WsMessage<Msg>
   | WsPermissionRequest<Perm>

@@ -6,10 +6,12 @@
 // other MCP tool.
 
 import { z } from 'zod'
-import type {
-  AutomationCompositionSource,
+import {
+  AUTOMATION_HISTORY_MAX,
+  type AutomationCompositionSource,
   AutomationNewSessionTarget,
   AutomationPromptTarget,
+  AutomationRunRecord,
   AutomationTrigger,
   AutomationUpdateInput,
   AutomationView,
@@ -142,6 +144,7 @@ export interface AutomationToolsHost {
   pause(id: string, cwd: string | null): Promise<AutomationView>
   resume(id: string, cwd: string | null): Promise<AutomationView>
   run(id: string, cwd: string | null): Promise<AutomationView>
+  listRuns(id: string, cwd: string | null, limit?: number): Promise<AutomationRunRecord[]>
   remove(id: string, cwd: string | null): Promise<void>
 }
 
@@ -155,7 +158,44 @@ function summaryLine(view: AutomationView): string {
     view.maxRuns !== undefined ? `maxRuns ${view.maxRuns}` : undefined,
     `prompt ${summarizeTarget(action.target)}: ${JSON.stringify(action.prompt.slice(0, 80))}`,
     view.lastOutcome !== undefined ? `last ${view.lastOutcome}` : undefined,
+    view.lastExecutionStatus !== undefined ? `execution ${view.lastExecutionStatus}` : undefined,
+    view.lastDenialCount !== undefined && view.lastDenialCount > 0
+      ? `denials ${view.lastDenialCount}`
+      : undefined,
     view.lastOutput !== undefined ? `output ${JSON.stringify(view.lastOutput.slice(0, 120))}` : undefined,
+  ]
+  return parts.filter(Boolean).join(', ')
+}
+
+function runSummaryLine(entry: AutomationRunRecord): string {
+  const parts = [
+    `run ${entry.run} (#${entry.attemptCount})`,
+    new Date(entry.startedAt).toISOString(),
+    entry.trigger,
+    `outcome ${entry.outcome ?? 'pending'}`,
+    `execution ${entry.execution}`,
+    entry.reasonCode !== undefined ? `reason ${entry.reasonCode}` : undefined,
+    entry.sessionId !== undefined ? `session ${entry.sessionId}` : undefined,
+    entry.denialCount > 0 ? `denials ${entry.denialCount}` : undefined,
+    entry.errorCode !== undefined ? `errorCode ${entry.errorCode}` : undefined,
+    entry.denials.length > 0
+      ? `denied ${entry.denials
+          .map((denial) =>
+            [
+              denial.kind,
+              denial.toolName,
+              denial.serverName,
+              denial.detail !== undefined ? JSON.stringify(denial.detail.slice(0, 60)) : undefined,
+            ]
+              .filter(Boolean)
+              .join(' '),
+          )
+          .join('; ')}`
+      : undefined,
+    entry.reason !== undefined ? `detail ${JSON.stringify(entry.reason.slice(0, 160))}` : undefined,
+    entry.errorMessage !== undefined ? `error ${JSON.stringify(entry.errorMessage.slice(0, 160))}` : undefined,
+    entry.turnSummary !== undefined ? `summary ${JSON.stringify(entry.turnSummary.slice(0, 160))}` : undefined,
+    entry.output !== undefined ? `output ${JSON.stringify(entry.output.slice(0, 120))}` : undefined,
   ]
   return parts.filter(Boolean).join(', ')
 }
@@ -265,6 +305,27 @@ export function buildAutomationTools(host: AutomationToolsHost) {
         }),
     ),
     pluginTool(
+      'runs',
+      'List recent run history for an automation in this workspace (newest first), including delivery outcome, execution status, failure reason, session id and auto-denied interactive requests.',
+      {
+        id: z.string().describe('Automation id from automation list.'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(AUTOMATION_HISTORY_MAX)
+          .optional()
+          .describe(`How many recent runs to return (1-${AUTOMATION_HISTORY_MAX}, default ${AUTOMATION_HISTORY_MAX}).`),
+      },
+      async (args, ctx) =>
+        guard(async () => {
+          const runs = await host.listRuns(args.id, ctx.cwd, args.limit)
+          const lines = runs.length === 0 ? ['No runs recorded.'] : runs.map(runSummaryLine)
+          return { content: [{ type: 'text', text: lines.join('\n') }] }
+        }),
+      { annotations: readOnly },
+    ),
+    pluginTool(
       'pause',
       'Pause an automation. It keeps its settings and does not run until resumed.',
       { id: z.string().describe('Automation id from automation list.') },
@@ -369,6 +430,10 @@ export function registerAutomationToolServer(deps: AutomationToolServerDeps): bo
     run: async (id, cwd) => {
       await owned(id, cwd)
       return deps.service.runNow(id)
+    },
+    listRuns: async (id, cwd, limit) => {
+      await owned(id, cwd)
+      return deps.service.listRuns(id, limit !== undefined ? { limit } : {})
     },
     remove: async (id, cwd) => {
       await owned(id, cwd)

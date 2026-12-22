@@ -12,6 +12,7 @@ import { createAsyncSubscription, type AsyncSubscription } from './async-subscri
 export type AutomationHubEvent =
   | { kind: 'snapshot'; snapshot: AutomationsSnapshot }
   | { kind: 'changed'; action: 'upsert' | 'removed'; id: string; automation?: AutomationView; now: number }
+  | { kind: 'run-updated'; automationId: string; run: number; now: number }
 
 let latest: AutomationsSnapshot | null = null
 const subscribers = new Set<AsyncSubscription<AutomationHubEvent>>()
@@ -40,6 +41,13 @@ export function publishAutomationRemoved(id: string, now: number): void {
   latest = { automations: current.filter((a) => a.id !== id), now }
   for (const sub of subscribers) {
     sub.push({ kind: 'changed', action: 'removed', id, now })
+  }
+}
+
+/** Lightweight notification that an automation's run history changed. */
+export function publishAutomationRunUpdated(automationId: string, run: number, now: number): void {
+  for (const sub of subscribers) {
+    sub.push({ kind: 'run-updated', automationId, run, now })
   }
 }
 

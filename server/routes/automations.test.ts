@@ -175,6 +175,70 @@ describe('automation routes', () => {
     })
   })
 
+  it('serves bounded run history and one run by number', async () => {
+    const created = await createOne()
+    const id = created.id as string
+    const ran = await app.request(`/automations/${id}/run`, { method: 'POST' })
+    expect(ran.status).toBe(200)
+    await service.recordTurnReport({
+      automationId: id,
+      run: 1,
+      sessionId: 'ses_1',
+      status: 'completed',
+      finishedAt: clock + 500,
+      summary: 'ok',
+      denials: [],
+      denialCount: 0,
+    })
+
+    const list = await app.request(`/automations/${id}/runs?limit=5`)
+    expect(list.status).toBe(200)
+    const listBody = (await list.json()) as {
+      runs: Array<{ run: number; startedAt: number; outcome?: string; execution: string; turnSummary?: string }>
+    }
+    expect(listBody.runs).toHaveLength(1)
+    expect(listBody.runs[0]).toMatchObject({
+      run: 1,
+      outcome: 'fired',
+      execution: 'completed',
+      turnSummary: 'ok',
+    })
+    const cursor = `${listBody.runs[0].startedAt}:${listBody.runs[0].run}`
+
+    const beforeEarlier = await app.request(`/automations/${id}/runs?before=0:1`)
+    expect(beforeEarlier.status).toBe(200)
+    expect(((await beforeEarlier.json()) as { runs: unknown[] }).runs).toEqual([])
+
+    const beforeSame = await app.request(
+      `/automations/${id}/runs?before=${encodeURIComponent(cursor)}`,
+    )
+    expect(beforeSame.status).toBe(200)
+    expect(((await beforeSame.json()) as { runs: unknown[] }).runs).toEqual([])
+
+    const one = await app.request(`/automations/${id}/runs/1`)
+    expect(one.status).toBe(200)
+    expect(((await one.json()) as { run: { run: number } }).run.run).toBe(1)
+
+    const oneByStartedAt = await app.request(
+      `/automations/${id}/runs/1?startedAt=${listBody.runs[0].startedAt}`,
+    )
+    expect(oneByStartedAt.status).toBe(200)
+
+    const missingRun = await app.request(`/automations/${id}/runs/99`)
+    expect(missingRun.status).toBe(404)
+    const missingAutomation = await app.request('/automations/aut_missing/runs')
+    expect(missingAutomation.status).toBe(404)
+
+    expect((await app.request(`/automations/${id}/runs?limit=0`)).status).toBe(400)
+    expect((await app.request(`/automations/${id}/runs?limit=21`)).status).toBe(400)
+    expect((await app.request(`/automations/${id}/runs?limit=abc`)).status).toBe(400)
+    expect((await app.request(`/automations/${id}/runs?before=1`)).status).toBe(400)
+    expect((await app.request(`/automations/${id}/runs?before=abc`)).status).toBe(400)
+    expect((await app.request(`/automations/${id}/runs?before=abc:1`)).status).toBe(400)
+    expect((await app.request(`/automations/${id}/runs/abc`)).status).toBe(400)
+    expect((await app.request(`/automations/${id}/runs/1?startedAt=abc`)).status).toBe(400)
+  })
+
   it('enforces the JSON Content-Type gate and malformed JSON', async () => {
     const noType = await app.request('/automations', {
       method: 'POST',

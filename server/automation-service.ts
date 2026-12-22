@@ -23,6 +23,7 @@ import {
   automationTriggerEqual,
   boundAutomationOutput,
   isAutomationTrigger,
+  parseAutomationRunCursor,
   type AutomationAction,
   type AutomationActionInput,
   type AutomationCreateInput,
@@ -62,6 +63,7 @@ import type { PresetStore } from './preset-store.js'
 import {
   publishAutomationRemoved,
   publishAutomationsSnapshot,
+  publishAutomationRunUpdated,
   publishAutomationUpserted,
 } from './automation-hub.js'
 import {
@@ -86,7 +88,7 @@ import {
   executePromptRun,
   type AutomationRunnerHost,
 } from './automation-runner.js'
-import type { AutomationStore } from './automation-store.js'
+import { AutomationStore, changedAutomationHistoryRuns } from './automation-store.js'
 
 const log = createLogger('automation')
 
@@ -207,9 +209,17 @@ export class AutomationService {
   }
 
   async refreshFromDisk(): Promise<boolean> {
+    const before = new Map(this.store.list().map((r) => [r.id, r]))
     const changed = await this.store.syncFromDisk()
-    if (changed) this.publishSnapshot()
-    return changed
+    if (!changed) return false
+    const now = this.now()
+    this.publishSnapshot()
+    for (const record of this.store.list()) {
+      for (const run of changedAutomationHistoryRuns(before.get(record.id), record)) {
+        publishAutomationRunUpdated(record.id, run, now)
+      }
+    }
+    return true
   }
 
   async list(filter: AutomationListFilter = {}): Promise<AutomationView[]> {
@@ -233,6 +243,60 @@ export class AutomationService {
     const rec = this.store.get(id)
     if (!rec) throw new HttpError(404, `automation ${id} not found`)
     return this.viewOf(rec, this.now())
+  }
+
+  /** Bounded run history, newest first. `before` is an opaque cursor from
+   *  `automationRunCursor(entry)` (`startedAt:run`); entries at or after that
+   *  history entry are excluded, so duplicate run numbers from skipped slots
+   *  paginate without gaps. */
+  listRuns(
+    id: string,
+    opts: { limit?: number; before?: string } = {},
+  ): AutomationRunRecord[] {
+    const rec = this.store.get(id)
+    if (!rec) throw new HttpError(404, `automation ${id} not found`)
+    let history = [...(rec.history ?? [])]
+    if (opts.before !== undefined) {
+      const cursor = parseAutomationRunCursor(opts.before)
+      if (!cursor) throw new HttpError(400, 'before must be a <startedAt>:<run> cursor')
+      let end = history.length
+      for (let i = history.length - 1; i >= 0; i--) {
+        if (history[i].startedAt === cursor.startedAt && history[i].run === cursor.run) {
+          end = i
+          break
+        }
+      }
+      if (end === history.length) {
+        // Cursor entry trimmed/unknown: fall back to chronological ordering.
+        history = history.filter(
+          (entry) =>
+            entry.startedAt < cursor.startedAt ||
+            (entry.startedAt === cursor.startedAt && entry.run < cursor.run),
+        )
+      } else {
+        history = history.slice(0, end)
+      }
+    }
+    if (opts.limit !== undefined) history = history.slice(-opts.limit)
+    return history.reverse().map((entry) => ({
+      ...entry,
+      denials: entry.denials.map((denial) => ({ ...denial })),
+    }))
+  }
+
+  /** Latest history entry for one run number (or the exact entry when
+   *  `startedAt` is supplied, disambiguating duplicate run numbers), or
+   *  undefined. */
+  getRun(id: string, run: number, startedAt?: number): AutomationRunRecord | undefined {
+    const rec = this.store.get(id)
+    if (!rec) throw new HttpError(404, `automation ${id} not found`)
+    const history = rec.history ?? []
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (history[i].run === run && (startedAt === undefined || history[i].startedAt === startedAt)) {
+        return { ...history[i], denials: history[i].denials.map((denial) => ({ ...denial })) }
+      }
+    }
+    return undefined
   }
 
   async create(input: AutomationCreateInput): Promise<AutomationView> {
@@ -507,9 +571,16 @@ export class AutomationService {
   // ─── internal ──────────────────────────────────────────────────────────
 
   private viewOf(record: AutomationRecord, now: number): AutomationView {
-    const { claim, history: _history, ...rest } = record
+    const { claim, history, ...rest } = record
     const running = claim !== undefined && claim.expiresAt > now
-    return running ? { ...rest, running: true } : rest
+    const last = history?.at(-1)
+    return {
+      ...rest,
+      ...(running ? { running: true } : {}),
+      ...(last !== undefined
+        ? { lastExecutionStatus: last.execution, lastDenialCount: last.denialCount }
+        : {}),
+    }
   }
 
   private listViews(now: number): AutomationView[] {
@@ -863,6 +934,9 @@ export class AutomationService {
     const outcome = await this.store.mutate(fn)
     const now = this.now()
     for (const record of outcome.changed) publishAutomationUpserted(this.viewOf(record, now), now)
+    for (const change of outcome.historyChanged) {
+      for (const run of change.runs) publishAutomationRunUpdated(change.id, run, now)
+    }
     for (const id of outcome.removed) publishAutomationRemoved(id, now)
     return outcome
   }

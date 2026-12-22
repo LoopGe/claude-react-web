@@ -14,7 +14,7 @@ import { promises as fs } from 'node:fs'
 import { join, resolve as resolvePath } from 'node:path'
 import { homedir } from 'node:os'
 import { DEFAULT_DIR_NAME } from '../shared/transcript-format.js'
-import { coerceAutomationRecord, type AutomationRecord } from '../shared/automation.js'
+import { coerceAutomationRecord, type AutomationRecord, type AutomationRunRecord } from '../shared/automation.js'
 import { writeAtomic } from './json-file-store.js'
 import { withJsonFileLock } from './json-file-lock.js'
 import { createLogger } from './log.js'
@@ -38,6 +38,29 @@ export interface AutomationMutationResult<T> {
   result: T
   changed: AutomationRecord[]
   removed: string[]
+  /** Changed history entries (by automation id and edited run numbers). */
+  historyChanged: Array<{ id: string; runs: number[] }>
+}
+
+/** Run numbers whose history entries were added or updated between `prev` and
+ *  `next`. Entries are keyed by run + startedAt + attemptCount, so an in-place
+ *  retry (new startedAt/attemptCount) or a report merge both count. */
+export function changedAutomationHistoryRuns(
+  prev: AutomationRecord | undefined,
+  next: AutomationRecord,
+): number[] {
+  const before = prev?.history ?? []
+  const after = next.history ?? []
+  if (before.length === 0 && after.length === 0) return []
+  if (JSON.stringify(before) === JSON.stringify(after)) return []
+  const keyOf = (entry: AutomationRunRecord) => `${entry.run}:${entry.startedAt}:${entry.attemptCount}`
+  const prevByKey = new Map(before.map((entry) => [keyOf(entry), entry]))
+  const runs = new Set<number>()
+  for (const entry of after) {
+    const old = prevByKey.get(keyOf(entry))
+    if (!old || JSON.stringify(old) !== JSON.stringify(entry)) runs.add(entry.run)
+  }
+  return [...runs]
 }
 
 export class AutomationStore {
@@ -98,9 +121,14 @@ export class AutomationStore {
         const result = await fn(work)
         const changed: AutomationRecord[] = []
         const removed: string[] = []
+        const historyChanged: Array<{ id: string; runs: number[] }> = []
         for (const [id, record] of work) {
           const prev = before.get(id)
-          if (!prev || !sameRecord(prev, record)) changed.push(record)
+          if (!prev || !sameRecord(prev, record)) {
+            changed.push(record)
+            const runs = changedAutomationHistoryRuns(prev, record)
+            if (runs.length > 0) historyChanged.push({ id, runs })
+          }
         }
         for (const id of before.keys()) {
           if (!work.has(id)) removed.push(id)
@@ -110,7 +138,7 @@ export class AutomationStore {
           await writeAtomic(this.dir, this.file, file)
         }
         this.records = work
-        return { result, changed, removed }
+        return { result, changed, removed, historyChanged }
       },
       { waitMs: this.lockWaitMs },
     )

@@ -449,6 +449,13 @@ export class SessionConnection {
           if (this.closed) return
           if (ev.kind === 'snapshot') {
             this.sink.send({ kind: 'automations-snapshot', automations: ev.snapshot.automations, now: ev.snapshot.now })
+          } else if (ev.kind === 'run-updated') {
+            this.sink.send({
+              kind: 'automation-run-updated',
+              automationId: ev.automationId,
+              run: ev.run,
+              now: ev.now,
+            })
           } else {
             this.sink.send({
               kind: 'automation-changed',
