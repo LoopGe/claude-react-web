@@ -11,6 +11,9 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { isAbsolute, resolve as resolvePath } from 'node:path'
 import {
+  AUTOMATION_DENIAL_MAX,
+  AUTOMATION_HISTORY_MAX,
+  AUTOMATION_HISTORY_OUTPUT_MAX_BYTES,
   AUTOMATION_MAX_PER_CWD,
   AUTOMATION_NAME_MAX,
   AUTOMATION_PROMPT_MAX_BYTES,
@@ -27,8 +30,11 @@ import {
   type AutomationNewSessionTarget,
   type AutomationPromptAction,
   type AutomationPromptTarget,
+  type AutomationReasonCode,
   type AutomationRecord,
+  type AutomationRunRecord,
   type AutomationTrigger,
+  type AutomationTurnReport,
   type AutomationUpdateInput,
   type AutomationView,
   type AutomationsSnapshot,
@@ -68,6 +74,9 @@ import {
   editRecord,
   expireRecord,
   pauseRecord,
+  recordClaimedFailure,
+  recordRunSession,
+  recordUnclaimedOutcome,
   resumeRecord,
   settleRun,
   type AutomationRun,
@@ -80,6 +89,10 @@ import {
 import type { AutomationStore } from './automation-store.js'
 
 const log = createLogger('automation')
+
+/** Grace before an apparently-abandoned dispatched run is marked unknown; long
+ *  enough for the 2 s cross-host session-index sync to adopt a new session. */
+export const UNKNOWN_EXECUTION_GRACE_MS = 30_000
 
 export const AUTOMATIONS_DISABLED_MESSAGE =
   'Automations are disabled. Set automations.enabled to true in config to enable them.'
@@ -463,6 +476,7 @@ export class AutomationService {
    * deferred for an hour without consuming their slot.
    */
   async tick(now = this.now()): Promise<void> {
+    await this.reconcileUnknownExecutions(now)
     if (this.localRuns.size > 0 && this.localRuns.size >= this.maxConcurrentRunsFn()) return
     const candidates: string[] = []
     for (const rec of this.store.list()) {
@@ -493,7 +507,7 @@ export class AutomationService {
   // ─── internal ──────────────────────────────────────────────────────────
 
   private viewOf(record: AutomationRecord, now: number): AutomationView {
-    const { claim, ...rest } = record
+    const { claim, history: _history, ...rest } = record
     const running = claim !== undefined && claim.expiresAt > now
     return running ? { ...rest, running: true } : rest
   }
@@ -887,12 +901,22 @@ export class AutomationService {
           try {
             info = this.sm.get(sessionId)
           } catch {
-            const paused = this.pauseWithReason(rec, now, `Target session ${sessionId} no longer exists`)
+            const reason = `Target session ${sessionId} no longer exists`
+            const paused = this.pauseWithReason(
+              recordUnclaimedOutcome(rec, now, 'failed', 'target-missing', reason),
+              now,
+              reason,
+            )
             records.set(id, paused)
             return { kind: 'skip' }
           }
           if (info.terminated === true && info.canRetryResume !== true) {
-            const paused = this.pauseWithReason(rec, now, `Target session ${sessionId} is terminated`)
+            const reason = `Target session ${sessionId} is terminated`
+            const paused = this.pauseWithReason(
+              recordUnclaimedOutcome(rec, now, 'failed', 'target-terminated', reason),
+              now,
+              reason,
+            )
             records.set(id, paused)
             return { kind: 'skip' }
           }
@@ -908,7 +932,11 @@ export class AutomationService {
           if (agent !== undefined && this.agentStore !== undefined) {
             const reason = agentUnusableReason(this.agentStore, agent)
             if (reason) {
-              const paused = this.pauseWithReason(rec, now, reason)
+              const paused = this.pauseWithReason(
+                recordUnclaimedOutcome(rec, now, 'failed', 'agent-unavailable', reason),
+                now,
+                reason,
+              )
               records.set(id, paused)
               return { kind: 'skip' }
             }
@@ -945,7 +973,9 @@ export class AutomationService {
         const agent = record.action.target.composition.agent
         if (agent !== undefined && this.agentStore !== undefined) {
           const reason = agentUnusableReason(this.agentStore, agent)
-          if (reason) return await this.pauseForClaim(record.id, claim, run, reason, this.now())
+          if (reason) {
+            return await this.pauseForClaim(record.id, claim, run, reason, this.now(), 'agent-unavailable')
+          }
         }
       }
       const result = await executePromptRun(this.sm, record, run, startedAt, {
@@ -962,7 +992,7 @@ export class AutomationService {
     } catch (err) {
       const now = this.now()
       if (err instanceof AutomationPreconditionError) {
-        return await this.pauseForClaim(record.id, claim, run, err.message, now)
+        return await this.pauseForClaim(record.id, claim, run, err.message, now, err.code)
       }
       const message = err instanceof Error ? err.message : String(err)
       log.warn(`automation ${record.id} run failed: ${message}`)
@@ -980,15 +1010,145 @@ export class AutomationService {
       const cur = records.get(id)
       if (!cur || !this.claimMatches(cur, claim, run)) return false
       if (cur.lastSessionId === sessionId && cur.lastSessionRun === run.run) return true
-      records.set(id, {
-        ...cur,
-        lastSessionId: sessionId,
-        lastSessionRun: run.run,
-        updatedAt: this.now(),
-      })
+      records.set(id, recordRunSession(cur, run, sessionId, this.now()))
       return true
     })
     return result.result
+  }
+
+  /** Async turn settlement from SessionManager (arrives after dispatch).
+   *  Matches by run + sessionId and treats terminal execution as final so a
+   *  duplicate/stale report cannot downgrade a finished run or wipe denials. */
+  async recordTurnReport(report: AutomationTurnReport): Promise<void> {
+    const now = this.now()
+    await this.applyMutation((records) => {
+      const rec = records.get(report.automationId)
+      if (!rec) return
+      const history = [...(rec.history ?? [])]
+      if (history.length === 0) return
+      let idx = -1
+      for (let i = history.length - 1; i >= 0; i--) {
+        if (history[i].run === report.run && history[i].sessionId === report.sessionId) {
+          idx = i
+          break
+        }
+      }
+      if (idx < 0) return
+      const current = history[idx]
+      if (
+        current.execution === 'completed' ||
+        current.execution === 'failed' ||
+        current.execution === 'interrupted' ||
+        current.execution === 'unknown'
+      ) {
+        return
+      }
+      const denials = report.denials.slice(0, AUTOMATION_DENIAL_MAX)
+      const nextEntry: AutomationRunRecord = {
+        ...current,
+        execution: report.status,
+        finishedAt: report.finishedAt,
+        denials,
+        denialCount: Math.max(report.denialCount, denials.length),
+      }
+      if (report.summary !== undefined && report.summary.length > 0) {
+        nextEntry.turnSummary = boundAutomationOutput(report.summary, AUTOMATION_HISTORY_OUTPUT_MAX_BYTES)
+      }
+      if (report.status === 'failed') {
+        nextEntry.errorCode = 'turn-failed'
+        nextEntry.errorMessage = boundAutomationOutput(
+          report.error ?? 'Automation turn failed',
+          AUTOMATION_HISTORY_OUTPUT_MAX_BYTES,
+        )
+      } else if (report.status === 'interrupted') {
+        nextEntry.errorCode = 'interrupted'
+        if (report.error !== undefined) {
+          nextEntry.errorMessage = boundAutomationOutput(report.error, AUTOMATION_HISTORY_OUTPUT_MAX_BYTES)
+        } else {
+          delete nextEntry.errorMessage
+        }
+      } else {
+        delete nextEntry.errorCode
+        delete nextEntry.errorMessage
+      }
+      history[idx] = nextEntry
+      records.set(rec.id, {
+        ...rec,
+        history: history.slice(-AUTOMATION_HISTORY_MAX),
+        updatedAt: now,
+      })
+    })
+  }
+
+  /** Mark dispatched/running executions whose session is no longer live (and
+   *  not hosted elsewhere) as `unknown` — e.g. the host crashed after dispatch
+   *  before a turn report could be emitted — and abandoned open claims as
+   *  `unknown`. A grace period covers the cross-host session-index sync lag
+   *  (isSessionHeldElsewhere cannot probe a session whose index row this host
+   *  has not adopted yet). */
+  private async reconcileUnknownExecutions(now: number): Promise<void> {
+    const graceMs = UNKNOWN_EXECUTION_GRACE_MS
+    const needsCheck = (rec: AutomationRecord): boolean =>
+      (rec.history ?? []).some((entry) => {
+        if (
+          entry.sessionId !== undefined &&
+          (entry.execution === 'dispatched' || entry.execution === 'running')
+        ) {
+          return now - (entry.finishedAt ?? entry.startedAt) >= graceMs
+        }
+        return (
+          entry.execution === 'not-started' &&
+          entry.outcome === undefined &&
+          now - entry.startedAt >= graceMs
+        )
+      })
+    if (!this.store.list().some(needsCheck)) return
+    await this.applyMutation((records) => {
+      for (const rec of records.values()) {
+        const history = rec.history
+        if (!history) continue
+        const claimLive = rec.claim !== undefined && rec.claim.expiresAt > now
+        let changed = false
+        const nextHistory = history.map((entry) => {
+          if (
+            entry.sessionId !== undefined &&
+            (entry.execution === 'dispatched' || entry.execution === 'running')
+          ) {
+            if (now - (entry.finishedAt ?? entry.startedAt) < graceMs) return entry
+            if (this.sm.isSessionLive(entry.sessionId) || this.sm.isSessionHeldElsewhere(entry.sessionId)) {
+              return entry
+            }
+            changed = true
+            return {
+              ...entry,
+              execution: 'unknown' as const,
+              finishedAt: now,
+              errorCode: 'unknown',
+              errorMessage: 'Session host exited before reporting automation turn completion',
+            }
+          }
+          if (
+            entry.execution === 'not-started' &&
+            entry.outcome === undefined &&
+            !claimLive &&
+            now - entry.startedAt >= graceMs
+          ) {
+            changed = true
+            return {
+              ...entry,
+              execution: 'unknown' as const,
+              finishedAt: now,
+              errorCode: 'unknown',
+              errorMessage: 'Automation run claim expired before dispatch settled',
+            }
+          }
+          return entry
+        })
+        if (changed) {
+          records.set(rec.id, { ...rec, history: nextHistory, updatedAt: now })
+        }
+      }
+    })
   }
 
   private claimMatches(
@@ -1050,6 +1210,7 @@ export class AutomationService {
         outcome: 'failed',
         ran: false,
         output: message,
+        reasonCode: 'transient-error',
         deferUntil: now + FAILED_RETRY_MS,
       })
       records.set(id, next)
@@ -1076,11 +1237,13 @@ export class AutomationService {
     run: AutomationRun,
     reason: string,
     now: number,
+    reasonCode: AutomationReasonCode = 'transient-error',
   ): Promise<AutomationRecord | undefined> {
     const result = await this.applyMutation((records) => {
       const cur = records.get(id)
       if (!cur || !this.claimMatches(cur, claim, run)) return cur
-      const next = this.pauseWithReason(cur, now, reason)
+      const failed = recordClaimedFailure(cur, run, { now, reasonCode, output: reason })
+      const next = this.pauseWithReason(failed, now, reason)
       records.set(id, next)
       return next
     })

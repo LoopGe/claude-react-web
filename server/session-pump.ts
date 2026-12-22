@@ -33,6 +33,7 @@ import { broadcastTasksSnapshot } from './session-broadcaster.js'
 import { AUTOCOMPACT_BUFFER_TOKENS, AUTOCOMPACT_MAX_OUTPUT_FLOOR } from '../shared/auto-compact.js'
 import { isEmptyResultFrame, localCommandOf } from '../shared/results.js'
 import { summarizeTurnResult } from '../shared/turn-summary.js'
+import { completeAutomationTurn } from './automation-turn-events.js'
 import { classifyUserFrameOrigin, isTaskNotificationUserMessage, parseTaskNotificationInjection, parseUnroutableCompletion, userMessageText } from '../shared/user-frames.js'
 import { isLocalCommandLogUserMessage } from '../shared/message-visibility.js'
 import { taskToolUseId } from '../shared/task-list.js'
@@ -1994,7 +1995,42 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           // is false either way — interrupt()'s dead-working-state probe
           // reads it as "no turn in flight".
           session.runtime.turn.turnActive = false
-          session.runtime.turn.automationOrigin = undefined
+          // Empty results are warm-up / background-task bookends, not turn
+          // completions: leave the automation origin + denials armed for the
+          // real terminal result.
+          if (!emptyResult) {
+            const subtype = (msg as { subtype?: unknown }).subtype
+            const terminalReason = (msg as { terminal_reason?: unknown }).terminal_reason
+            const resultInterrupted =
+              typeof terminalReason === 'string' && terminalReason.startsWith('aborted')
+            const resultFailed =
+              !resultInterrupted &&
+              ((msg as { is_error?: boolean }).is_error === true ||
+                (typeof subtype === 'string' && subtype.startsWith('error')))
+            const resultText = (msg as { result?: unknown }).result
+            const resultError = resultFailed || resultInterrupted
+              ? (typeof resultText === 'string' && resultText.trim().length > 0
+                  ? resultText
+                  : `Automation turn ended with ${
+                      typeof terminalReason === 'string'
+                        ? terminalReason
+                        : typeof subtype === 'string'
+                          ? subtype
+                          : 'an error'
+                    }`)
+              : undefined
+            completeAutomationTurn(
+              session,
+              resultInterrupted ? 'interrupted' : resultFailed ? 'failed' : 'completed',
+              {
+                ...(resultError !== undefined ? { error: resultError } : {}),
+                ...(session.runtime.turn.lastTurnSummary !== undefined
+                  ? { summary: session.runtime.turn.lastTurnSummary }
+                  : {}),
+                finishedAt: Date.now(),
+              },
+            )
+          }
           if (moreQueued) {
             // Keep pendingTurns=1 so the UI continues to show "working" without
             // flicker. workingSince is RE-anchored at a REAL turn boundary (not

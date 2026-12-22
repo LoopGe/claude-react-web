@@ -32,7 +32,7 @@ import type { TeamSnapshot } from '../shared/team.js'
 import type { PermissionApproval } from '../shared/permission-request.js'
 import type { PluginApprovalResult } from '../shared/app-plugins/plugin-approval.js'
 import type { TaskRecordUi } from '../shared/tasks.js'
-import type { AutomationTurnOrigin } from '../shared/automation.js'
+import type { AutomationDenialRecord, AutomationTurnOrigin } from '../shared/automation.js'
 
 /** CLI subprocess diagnostics for one session (SDK stderr tail + the
  *  optional per-session CLI debug log file). */
@@ -620,6 +620,11 @@ export interface SessionTurnState {
    *  teardown; the permission and broker layers read it to auto-resolve
    *  interactive requests instead of parking them for a human. Runtime-only. */
   automationOrigin?: AutomationTurnOrigin
+  /** Interactive requests auto-denied during the current automation turn
+   *  (capped detail rows; count stays exact). Cleared when the turn ends or a
+   *  new automation turn begins. Runtime-only. */
+  automationDenials?: AutomationDenialRecord[]
+  automationDenialCount?: number
 }
 
 /** Compaction / handoff in-flight control state for one Session. */

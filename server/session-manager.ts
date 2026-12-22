@@ -215,6 +215,11 @@ import {
 } from '../shared/team.js'
 import { isAutomationTurnOrigin, type UserTurnOrigin } from '../shared/automation.js'
 import {
+  beginAutomationTurn,
+  completeAutomationTurn,
+  resetAutomationTurnTracking,
+} from './automation-turn-events.js'
+import {
   BackgroundWatcherRegistry,
   copySubagentTranscripts,
 } from './subagent-watcher.js'
@@ -4263,7 +4268,7 @@ export class SessionManager {
     if (origins && automationOrigin !== undefined) {
       // Keep the uuid entry until consumption: onInputConsumed sets the same
       // marker and deletes it (an echo provider can fire both callbacks).
-      s.runtime.turn.automationOrigin = automationOrigin
+      beginAutomationTurn(s, automationOrigin)
     }
     void this.promptUuidStore.save(s.meta.id, list)
   }
@@ -4422,7 +4427,9 @@ export class SessionManager {
       // only), so an actually-in-flight turn keeps its owed-result authority.
       if (cancelledConsumed) {
         s.runtime.turn.turnActive = false
-        s.runtime.turn.automationOrigin = undefined
+        completeAutomationTurn(s, 'interrupted', {
+          error: 'Queued automation prompt was cancelled before starting',
+        })
       }
       // Steer 撤回（cancelQueued 路径）：steered 消息从不在 promptUuids 里
       // （dispatch 即跳过记录，requeue 时才补录——而被撤回的不会再 requeue），
@@ -4553,7 +4560,9 @@ export class SessionManager {
         )
         s.runtime.turn.pendingTurns = 0
         s.runtime.turn.workingSince = undefined
-        s.runtime.turn.automationOrigin = undefined
+        completeAutomationTurn(s, 'interrupted', {
+          error: 'Automation turn interrupted before completion',
+        })
         // The interrupt ended a dead working state without a settled turn;
         // let TeamService flush anything queued for this now-idle session,
         // unless the caller is quiescing for a rebuild (about to unload) or
@@ -4888,7 +4897,9 @@ export class SessionManager {
         s.runtime.turn.pendingTurns = 0
         s.runtime.turn.workingSince = undefined
         s.runtime.turn.turnActive = false
-        s.runtime.turn.automationOrigin = undefined
+        completeAutomationTurn(s, 'interrupted', {
+          error: 'Local command cleared the automation turn state',
+        })
         this.broadcastGlobal({ kind: 'update', session: this.info(s) })
       }
     }
@@ -9603,7 +9614,12 @@ export class SessionManager {
           const origins = s.runtime.dispatch.automationOrigins
           const automationOrigin = origins?.get(uuid)
           origins?.delete(uuid)
-          s.runtime.turn.automationOrigin = automationOrigin
+          if (automationOrigin !== undefined) {
+            beginAutomationTurn(s, automationOrigin)
+          } else {
+            s.runtime.turn.automationOrigin = undefined
+            resetAutomationTurnTracking(s)
+          }
         }
       }
       // Providers that never replay a top-level user prompt (the native
@@ -12236,7 +12252,9 @@ export class SessionManager {
     session.runtime.turn.pendingTurns = 0
     session.runtime.turn.workingSince = undefined
     session.runtime.turn.turnActive = false
-    session.runtime.turn.automationOrigin = undefined
+    completeAutomationTurn(session, 'interrupted', {
+      error: session.meta.error ?? 'Session terminated before the automation turn completed',
+    })
     // The provider is gone; queued team deliveries for this session can no
     // longer be flushed on an idle boundary.
     void this.teamService.discardPendingForSession(session.meta.id, 'target session is terminated').catch((err) => {

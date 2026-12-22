@@ -11,6 +11,7 @@
 import { promises as fs } from 'node:fs'
 import type {
   AutomationNewSessionTarget,
+  AutomationReasonCode,
   AutomationRecord,
   AutomationTurnOrigin,
   SessionSpawnSnapshot,
@@ -19,9 +20,12 @@ import type { AutomationRun } from './automation-lifecycle.js'
 import { isLateRun } from './automation-lifecycle.js'
 
 export class AutomationPreconditionError extends Error {
-  constructor(message: string) {
+  readonly code: AutomationReasonCode
+
+  constructor(message: string, code: AutomationReasonCode = 'transient-error') {
     super(message)
     this.name = 'AutomationPreconditionError'
+    this.code = code
   }
 }
 
@@ -93,10 +97,10 @@ async function ensureDirectory(cwd: string): Promise<void> {
   try {
     stat = await fs.stat(cwd)
   } catch {
-    throw new AutomationPreconditionError(`Session workspace directory does not exist: ${cwd}`)
+    throw new AutomationPreconditionError(`Session workspace directory does not exist: ${cwd}`, 'workspace-missing')
   }
   if (!stat.isDirectory()) {
-    throw new AutomationPreconditionError(`Session workspace is not a directory: ${cwd}`)
+    throw new AutomationPreconditionError(`Session workspace is not a directory: ${cwd}`, 'workspace-missing')
   }
 }
 
@@ -160,7 +164,12 @@ async function resolveNewSession(
       status === 410 ||
       /^agent ".*" is (?:not defined|disabled)$/.test(message)
     ) {
-      throw new AutomationPreconditionError(`Cannot start session: ${message}`)
+      const code: AutomationReasonCode = /^agent ".*" is (?:not defined|disabled)$/.test(message)
+        ? 'agent-unavailable'
+        : /directory|workspace/i.test(message)
+          ? 'workspace-missing'
+          : 'session-create-failed'
+      throw new AutomationPreconditionError(`Cannot start session: ${message}`, code)
     }
     throw err
   }
@@ -186,6 +195,7 @@ async function resolveNewSession(
       if (status === 400 || status === 404 || status === 410) {
         throw new AutomationPreconditionError(
           `Cannot start created session ${created.id}: ${messageOfError(err)}`,
+          'session-create-failed',
         )
       }
       throw err
@@ -218,10 +228,13 @@ export async function executePromptRun(
     try {
       info = host.get(sessionId)
     } catch (err) {
-      throw new AutomationPreconditionError(`Target session ${sessionId} no longer exists (${messageOfError(err)})`)
+      throw new AutomationPreconditionError(
+        `Target session ${sessionId} no longer exists (${messageOfError(err)})`,
+        'target-missing',
+      )
     }
     if (info.terminated === true && info.canRetryResume !== true) {
-      throw new AutomationPreconditionError(`Target session ${sessionId} is terminated`)
+      throw new AutomationPreconditionError(`Target session ${sessionId} is terminated`, 'target-terminated')
     }
 
     // Coalesce: a scheduled slot whose previous automation prompt is still
@@ -250,7 +263,10 @@ export async function executePromptRun(
       } catch (err) {
         const status = statusOfError(err)
         if (status === 404 || status === 410) {
-          throw new AutomationPreconditionError(`Target session ${sessionId} cannot be resumed: ${messageOfError(err)}`)
+          throw new AutomationPreconditionError(
+            `Target session ${sessionId} cannot be resumed: ${messageOfError(err)}`,
+            'target-missing',
+          )
         }
         throw err
       }
@@ -272,7 +288,10 @@ export async function executePromptRun(
   } catch (err) {
     const status = statusOfError(err)
     if (status === 404 || status === 410) {
-      throw new AutomationPreconditionError(`Target session ${sessionId} is unavailable: ${messageOfError(err)}`)
+      throw new AutomationPreconditionError(
+        `Target session ${sessionId} is unavailable: ${messageOfError(err)}`,
+        'send-failed',
+      )
     }
     throw err
   }

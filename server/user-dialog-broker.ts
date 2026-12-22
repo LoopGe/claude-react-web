@@ -39,6 +39,7 @@ import type {
   Session,
 } from './session-types.js'
 import { HttpError } from './errors.js'
+import { recordAutomationDenial } from './automation-turn-events.js'
 import { createAsyncSubscription } from './async-subscription.js'
 import { createLogger } from './log.js'
 
@@ -111,6 +112,10 @@ export class DialogBroker {
       // Automation-origin turns run unattended: a blocking CLI dialog is
       // cancelled so the CLI applies its default behavior instead of wedging.
       if (session.runtime.turn.automationOrigin !== undefined) {
+        recordAutomationDenial(session, {
+          kind: 'dialog',
+          detail: `Dialog ${request.dialogKind} auto-cancelled during unattended automation turn`,
+        })
         log.info(`[session ${session.meta.id}] user dialog kind=${request.dialogKind} auto-cancelled during automation turn`)
         return Promise.resolve({ behavior: 'cancelled' })
       }

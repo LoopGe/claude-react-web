@@ -46,6 +46,7 @@ import { toolServerRegistry } from './tool-servers/registry.js'
 import { SUBMIT_PLAN_TOOL_NAME } from '../shared/interactive-tools.js'
 import { APPROVAL_ANSWER, type PermissionApproval } from '../shared/permission-request.js'
 import type { PluginApprovalResult } from '../shared/app-plugins/plugin-approval.js'
+import { recordAutomationDenial } from './automation-turn-events.js'
 
 /** In-process tool FQNs declared read-only (e.g. `mcp__git-tools__git_status`,
  *  `mcp__appdebug__logs`). These are safe in every permission mode the way the
@@ -379,6 +380,11 @@ export class PermissionBroker {
   ): Promise<PluginApprovalResult> {
     if (ctx.signal.aborted) return Promise.resolve({ outcome: 'cancelled' })
     if (session.runtime.turn.automationOrigin !== undefined) {
+      recordAutomationDenial(session, {
+        kind: 'plugin-approval',
+        toolName: ctx.toolName,
+        detail: 'Plugin approval request cancelled during unattended automation turn',
+      })
       return Promise.resolve({ outcome: 'cancelled' })
     }
     const toolUseID = ctx.toolUseID ?? ''
@@ -477,6 +483,15 @@ export class PermissionBroker {
         // transcript shows the denial.
         const automationOrigin = session.runtime.turn.automationOrigin
         if (automationOrigin !== undefined) {
+          const mcpServer = (ctx as { mcpServer?: unknown }).mcpServer
+          recordAutomationDenial(session, {
+            kind: opts.sandboxEscalation !== undefined ? 'sandbox-escalation' : 'permission',
+            toolName,
+            ...(typeof mcpServer === 'string' && mcpServer.length > 0 ? { serverName: mcpServer } : {}),
+            detail: opts.sandboxEscalation !== undefined
+              ? 'Sandbox escalation request auto-denied during unattended automation turn'
+              : 'Interactive permission request auto-denied during unattended automation turn',
+          })
           return Promise.resolve(
             denyResult(
               `Automation "${automationOrigin.name}" is running unattended: interactive permission requests are auto-denied.`,
@@ -527,6 +542,11 @@ export class PermissionBroker {
       if (toolName === 'AskUserQuestion') {
         const automationOrigin = session.runtime.turn.automationOrigin
         if (automationOrigin !== undefined) {
+          recordAutomationDenial(session, {
+            kind: 'question',
+            toolName: 'AskUserQuestion',
+            detail: 'Interactive question auto-denied during unattended automation turn',
+          })
           return {
             behavior: 'deny',
             message: JSON.stringify({
@@ -578,6 +598,11 @@ export class PermissionBroker {
       if (toolName === SUBMIT_PLAN_TOOL_NAME) {
         const automationOrigin = session.runtime.turn.automationOrigin
         if (automationOrigin !== undefined) {
+          recordAutomationDenial(session, {
+            kind: 'plan-review',
+            toolName: SUBMIT_PLAN_TOOL_NAME,
+            detail: 'Plan review auto-denied during unattended automation turn',
+          })
           return {
             behavior: 'deny',
             message: `Automation "${automationOrigin.name}" is running unattended: plan review is unavailable.`,

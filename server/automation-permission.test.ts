@@ -41,6 +41,10 @@ describe('automation-origin turns run unattended', () => {
     expect((result as { message?: string }).message).toMatch(/running unattended/)
     expect(broker.pendingCount(session)).toBe(0)
     expect(broker.listPending(session)).toEqual([])
+    expect(session.runtime.turn.automationDenials).toEqual([
+      expect.objectContaining({ kind: 'permission', toolName: 'Bash' }),
+    ])
+    expect(session.runtime.turn.automationDenialCount).toBe(1)
   })
 
   it('leaves human turns unchanged (the same call still parks a pending)', async () => {
@@ -56,6 +60,7 @@ describe('automation-origin turns run unattended', () => {
     broker.decide(session, list[0].id, { behavior: 'deny', message: 'no' })
     const result = await pending
     expect(result.behavior).toBe('deny')
+    expect(session.runtime.turn.automationDenials).toBeUndefined()
   })
 
   it('auto-denies AskUserQuestion in bypassPermissions mode with a question-result payload', async () => {
@@ -71,6 +76,9 @@ describe('automation-origin turns run unattended', () => {
     expect(isQuestionResult(result)).toBe(true)
     expect((result as { message?: string }).message).toMatch(/interactive questions are unavailable/)
     expect(broker.pendingCount(session)).toBe(0)
+    expect(session.runtime.turn.automationDenials).toEqual([
+      expect.objectContaining({ kind: 'question', toolName: 'AskUserQuestion' }),
+    ])
   })
 
   it('auto-denies SubmitPlan in bypassPermissions mode', async () => {
@@ -81,6 +89,9 @@ describe('automation-origin turns run unattended', () => {
     expect(result.behavior).toBe('deny')
     expect((result as { message?: string }).message).toMatch(/plan review is unavailable/)
     expect(broker.pendingCount(session)).toBe(0)
+    expect(session.runtime.turn.automationDenials).toEqual([
+      expect.objectContaining({ kind: 'plan-review', toolName: 'SubmitPlan' }),
+    ])
   })
 
   it('still allows bypass-permission tools and read-only default tools', async () => {
@@ -106,6 +117,9 @@ describe('automation-origin turns run unattended', () => {
     )
     expect(result).toEqual({ outcome: 'cancelled' })
     expect(broker.pendingCount(session)).toBe(0)
+    expect(session.runtime.turn.automationDenials).toEqual([
+      expect.objectContaining({ kind: 'plugin-approval', toolName: 'plugin' }),
+    ])
   })
 
   it('cancels MCP elicitations immediately instead of parking them', async () => {
@@ -118,6 +132,9 @@ describe('automation-origin turns run unattended', () => {
     )
     expect(result).toEqual({ action: 'cancel' })
     expect(broker.listPendingElicitation(session)).toEqual([])
+    expect(session.runtime.turn.automationDenials).toEqual([
+      expect.objectContaining({ kind: 'elicitation', serverName: 'srv' }),
+    ])
   })
 
   it('cancels blocking user dialogs immediately instead of parking them', async () => {
@@ -130,5 +147,8 @@ describe('automation-origin turns run unattended', () => {
     )
     expect(result).toEqual({ behavior: 'cancelled' })
     expect(broker.listPendingDialogs(session)).toEqual([])
+    expect(session.runtime.turn.automationDenials).toEqual([
+      expect.objectContaining({ kind: 'dialog', detail: expect.stringContaining('refusal_fallback_prompt') }),
+    ])
   })
 })

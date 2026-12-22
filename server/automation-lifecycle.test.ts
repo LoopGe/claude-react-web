@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AutomationRecord } from '../shared/automation.js'
+import { AUTOMATION_HISTORY_MAX, type AutomationRecord } from '../shared/automation.js'
 import {
   CLAIM_LEASE_MS,
   DISABLED_RETRY_MS,
@@ -12,6 +12,9 @@ import {
   expireRecord,
   isLateRun,
   pauseRecord,
+  recordClaimedFailure,
+  recordRunSession,
+  recordUnclaimedOutcome,
   resumeRecord,
   settleRun,
 } from './automation-lifecycle.js'
@@ -318,5 +321,174 @@ describe('deferDue / editRecord', () => {
     expect(edited.expiresAt).toBeUndefined()
     expect(edited.maxRuns).toBeUndefined()
     expect(edited.nextDueAt).toBe(T0)
+  })
+})
+
+describe('run history', () => {
+  it('records a claim and settles the same entry as dispatched with target/session/message metadata', () => {
+    const c = claimScheduled(rec(), 'h1', T0)!
+    expect(c.record.history).toHaveLength(1)
+    expect(c.record.history![0]).toMatchObject({
+      run: 1,
+      trigger: 'scheduled',
+      startedAt: T0,
+      attemptCount: 1,
+      execution: 'not-started',
+      sessionId: 'ses_1',
+      messagePreview: 'check',
+      denialCount: 0,
+    })
+
+    const settled = settleRun(c.record, c.run, {
+      now: T0 + 1000,
+      outcome: 'fired',
+      ran: true,
+      output: 'Prompted session ses_1',
+      messageUuid: 'msg-1',
+      sessionId: 'ses_1',
+    })
+    expect(settled.history).toHaveLength(1)
+    expect(settled.history![0]).toMatchObject({
+      run: 1,
+      outcome: 'fired',
+      execution: 'dispatched',
+      finishedAt: T0 + 1000,
+      messageUuid: 'msg-1',
+      output: 'Prompted session ses_1',
+    })
+  })
+
+  it('keeps a skipped slot entry separate from the next actual run with the same run number', () => {
+    const c = claimScheduled(rec(), 'h1', T0)!
+    const skipped = settleRun(c.record, c.run, {
+      now: T0 + 1000,
+      outcome: 'skipped',
+      ran: false,
+      output: 'previous prompt pending',
+    })
+    expect(skipped.history).toHaveLength(1)
+    expect(skipped.history![0]).toMatchObject({
+      outcome: 'skipped',
+      execution: 'not-started',
+      reasonCode: 'coalesced',
+    })
+    const next = claimScheduled(skipped, 'h1', T0 + 10 * 60_000)!
+    expect(next.run.run).toBe(1)
+    expect(next.record.history).toHaveLength(2)
+    expect(next.record.history![1]).toMatchObject({ run: 1, attemptCount: 1, execution: 'not-started' })
+  })
+
+  it('updates the open failed entry on a retry instead of appending a new run', () => {
+    const c = claimScheduled(rec(), 'h1', T0)!
+    const failed = settleRun(c.record, c.run, {
+      now: T0 + 1000,
+      outcome: 'failed',
+      ran: false,
+      output: 'boom',
+      reasonCode: 'transient-error',
+      deferUntil: T0 + FAILED_RETRY_MS,
+    })
+    expect(failed.history).toHaveLength(1)
+    expect(failed.history![0]).toMatchObject({
+      attemptCount: 1,
+      outcome: 'failed',
+      reasonCode: 'transient-error',
+      reason: 'boom',
+    })
+
+    const retry = claimScheduled(failed, 'h1', T0 + FAILED_RETRY_MS)!
+    expect(retry.run.run).toBe(1)
+    expect(retry.record.history).toHaveLength(1)
+    expect(retry.record.history![0]).toMatchObject({
+      run: 1,
+      attemptCount: 2,
+      startedAt: T0 + FAILED_RETRY_MS,
+      execution: 'not-started',
+    })
+    expect(retry.record.history![0].outcome).toBeUndefined()
+    expect(retry.record.history![0].reasonCode).toBeUndefined()
+  })
+
+  it('preserves a terminal turn report that arrives before the dispatch settle', () => {
+    const c = claimScheduled(rec(), 'h1', T0)!
+    const reported: AutomationRecord = {
+      ...c.record,
+      history: [
+        {
+          ...c.record.history![0],
+          execution: 'completed',
+          finishedAt: T0 + 500,
+          turnSummary: 'done early',
+          denialCount: 1,
+          denials: [{ kind: 'permission', toolName: 'Bash', at: T0 + 400 }],
+        },
+      ],
+    }
+    const settled = settleRun(reported, c.run, {
+      now: T0 + 1000,
+      outcome: 'fired',
+      ran: true,
+      messageUuid: 'msg-1',
+    })
+    expect(settled.history![0]).toMatchObject({
+      outcome: 'fired',
+      execution: 'completed',
+      finishedAt: T0 + 500,
+      turnSummary: 'done early',
+      denialCount: 1,
+    })
+  })
+
+  it('checkpoints the created session into the open entry and caps history at the limit', () => {
+    let record = rec()
+    for (let i = 0; i < AUTOMATION_HISTORY_MAX + 5; i++) {
+      const at = T0 + i * 1000
+      const c = claimManual(record, 'h1', at)!
+      record = settleRun(c.record, c.run, {
+        now: at + 100,
+        outcome: 'fired',
+        ran: true,
+      })
+    }
+    expect(record.history).toHaveLength(AUTOMATION_HISTORY_MAX)
+    const c = claimScheduled(record, 'h1', T0 + 100_000)!
+    const next = recordRunSession(c.record, c.run, 'ses_new', T0 + 100_001)
+    expect(next.lastSessionId).toBe('ses_new')
+    expect(next.lastSessionRun).toBe(c.run.run)
+    expect(next.history!.at(-1)?.sessionId).toBe('ses_new')
+  })
+
+  it('records precondition failures, expiry and disabled defers with structured reason codes', () => {
+    const c = claimScheduled(rec(), 'h1', T0)!
+    const failed = recordClaimedFailure(c.record, c.run, {
+      now: T0 + 1000,
+      reasonCode: 'agent-unavailable',
+      output: 'agent disabled',
+    })
+    expect(failed.history![0]).toMatchObject({
+      outcome: 'failed',
+      execution: 'not-started',
+      reasonCode: 'agent-unavailable',
+      reason: 'agent disabled',
+    })
+
+    const unclaimed = recordUnclaimedOutcome(rec(), T0, 'failed', 'target-missing', 'gone')
+    expect(unclaimed.history![0]).toMatchObject({
+      outcome: 'failed',
+      reasonCode: 'target-missing',
+      reason: 'gone',
+    })
+
+    const expired = expireRecord(rec({ expiresAt: T0 - 1000, nextDueAt: T0 }), T0)!
+    expect(expired.history!.at(-1)).toMatchObject({ outcome: 'expired', reasonCode: 'expired' })
+
+    const disabled = deferDue(rec(), T0, T0 + DISABLED_RETRY_MS, 'disabled', 'off')
+    const disabledAgain = deferDue(disabled, T0 + DISABLED_RETRY_MS, T0 + 2 * DISABLED_RETRY_MS, 'disabled', 'off')
+    expect(disabledAgain.history).toHaveLength(1)
+    expect(disabledAgain.history![0]).toMatchObject({
+      outcome: 'disabled',
+      reasonCode: 'disabled',
+      finishedAt: T0 + DISABLED_RETRY_MS,
+    })
   })
 })

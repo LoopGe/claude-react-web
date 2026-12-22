@@ -19,6 +19,10 @@ export const AUTOMATION_NAME_MAX = 80
 export const AUTOMATION_SESSION_TITLE_MAX = 200
 export const AUTOMATION_PROMPT_MAX_BYTES = 32 * 1024
 export const AUTOMATION_OUTPUT_MAX_BYTES = 32 * 1024
+export const AUTOMATION_HISTORY_MAX = 20
+export const AUTOMATION_HISTORY_OUTPUT_MAX_BYTES = 4 * 1024
+export const AUTOMATION_HISTORY_PREVIEW_MAX_CHARS = 200
+export const AUTOMATION_DENIAL_MAX = 20
 export const AUTOMATION_MAX_PER_CWD = 100
 
 export type AutomationId = string
@@ -32,6 +36,94 @@ export type AutomationTrigger =
 
 export type AutomationOutcome = 'fired' | 'late' | 'skipped' | 'disabled' | 'failed' | 'expired'
 export type AutomationStatus = 'active' | 'paused' | 'done'
+
+export type AutomationReasonCode =
+  | 'target-missing'
+  | 'target-terminated'
+  | 'workspace-missing'
+  | 'session-create-failed'
+  | 'agent-unavailable'
+  | 'send-failed'
+  | 'transient-error'
+  | 'coalesced'
+  | 'expired'
+  | 'disabled'
+
+/** Delivery is tracked separately from whether the model turn later completed:
+ *  a prompt send resolves once the prompt is queued, so `fired` alone cannot
+ *  answer whether the task succeeded. */
+export type AutomationExecutionStatus =
+  | 'not-started'
+  | 'dispatched'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'interrupted'
+  | 'unknown'
+
+export type AutomationRunTrigger = 'scheduled' | 'manual'
+
+export type AutomationDenialKind =
+  | 'permission'
+  | 'question'
+  | 'plan-review'
+  | 'sandbox-escalation'
+  | 'elicitation'
+  | 'dialog'
+  | 'plugin-approval'
+
+/** One interactive request auto-denied/cancelled during an unattended
+ *  automation turn. Details are capped (count stays exact via denialCount). */
+export interface AutomationDenialRecord {
+  kind: AutomationDenialKind
+  toolName?: string
+  serverName?: string
+  detail?: string
+  at: number
+}
+
+/** One bounded run-history entry. Retries of a failed/deferred run reuse the
+ *  same `run` number and bump `attemptCount`; a skipped slot keeps its own
+ *  entry so the next actual run is never overwritten. */
+export interface AutomationRunRecord {
+  run: number
+  trigger: AutomationRunTrigger
+  startedAt: number
+  finishedAt?: number
+  attemptCount: number
+  /** Delivery/dispatch outcome once settled. Undefined while in progress. */
+  outcome?: AutomationOutcome
+  /** Turn/execution status (see AutomationExecutionStatus). */
+  execution: AutomationExecutionStatus
+  reasonCode?: AutomationReasonCode
+  reason?: string
+  output?: string
+  sessionId?: string
+  messageUuid?: string
+  messagePreview?: string
+  errorCode?: string
+  errorMessage?: string
+  turnSummary?: string
+  denials: AutomationDenialRecord[]
+  /** Exact number of denials even when `denials` was truncated to the cap. */
+  denialCount: number
+}
+
+export type AutomationTurnStatus = 'completed' | 'failed' | 'interrupted'
+
+/** Report emitted by the session host when an automation-origin turn ends.
+ *  The automation service merges it into the matching run-history entry. */
+export interface AutomationTurnReport {
+  automationId: AutomationId
+  run: number
+  sessionId: string
+  status: AutomationTurnStatus
+  finishedAt: number
+  error?: string
+  summary?: string
+  denials: AutomationDenialRecord[]
+  denialCount: number
+}
 
 /** Resolved spawn composition snapshot for a future run (`new-session`
  *  target). Stored explicitly so later preset edits do not change existing
@@ -117,12 +209,15 @@ export interface AutomationRecord {
    *  session instead of spawning a duplicate. */
   lastSessionId?: string
   lastSessionRun?: number
+  /** Bounded recent run history (oldest → newest). Internal on the wire
+   *  view; dedicated run-history endpoints expose it per automation. */
+  history?: AutomationRunRecord[]
   claim?: AutomationClaim
 }
 
-/** Wire view: the persisted record plus the answering process's live
- *  `running` projection. */
-export interface AutomationView extends AutomationRecord {
+/** Wire view: the persisted record (minus claim and bounded history) plus
+ *  the answering process's live `running` projection. */
+export interface AutomationView extends Omit<AutomationRecord, 'claim' | 'history'> {
   running?: boolean
 }
 
@@ -343,6 +438,127 @@ export function sessionSpawnSnapshotFromSession(
 
 const OUTCOMES = new Set<string>(['fired', 'late', 'skipped', 'disabled', 'failed', 'expired'])
 const STATUSES = new Set<string>(['active', 'paused', 'done'])
+const EXECUTION_STATUSES = new Set<string>([
+  'not-started',
+  'dispatched',
+  'running',
+  'completed',
+  'failed',
+  'interrupted',
+  'unknown',
+])
+const REASON_CODES = new Set<string>([
+  'target-missing',
+  'target-terminated',
+  'workspace-missing',
+  'session-create-failed',
+  'agent-unavailable',
+  'send-failed',
+  'transient-error',
+  'coalesced',
+  'expired',
+  'disabled',
+])
+const DENIAL_KINDS = new Set<string>([
+  'permission',
+  'question',
+  'plan-review',
+  'sandbox-escalation',
+  'elicitation',
+  'dialog',
+  'plugin-approval',
+])
+
+function coerceDenialRecord(raw: unknown): AutomationDenialRecord | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  if (typeof r.kind !== 'string' || !DENIAL_KINDS.has(r.kind)) return null
+  if (typeof r.at !== 'number' || !Number.isFinite(r.at)) return null
+  const optStr = (v: unknown): string | undefined =>
+    typeof v === 'string' && v.length > 0 ? boundAutomationOutput(v, AUTOMATION_HISTORY_OUTPUT_MAX_BYTES) : undefined
+  const out: AutomationDenialRecord = {
+    kind: r.kind as AutomationDenialKind,
+    at: r.at,
+  }
+  const toolName = optStr(r.toolName)
+  if (toolName !== undefined) out.toolName = toolName
+  const serverName = optStr(r.serverName)
+  if (serverName !== undefined) out.serverName = serverName
+  const detail = optStr(r.detail)
+  if (detail !== undefined) out.detail = detail
+  return out
+}
+
+/** Validate/normalize one persisted run-history entry. Malformed entries are
+ *  dropped instead of failing the parent automation record. */
+export function coerceAutomationRunRecord(raw: unknown): AutomationRunRecord | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  const run = typeof r.run === 'number' && Number.isInteger(r.run) && r.run > 0 ? r.run : null
+  const startedAt = typeof r.startedAt === 'number' && Number.isFinite(r.startedAt) ? r.startedAt : null
+  if (run === null || startedAt === null) return null
+  const trigger = r.trigger === 'manual' ? 'manual' : r.trigger === 'scheduled' ? 'scheduled' : null
+  if (trigger === null) return null
+  if (r.outcome !== undefined && (typeof r.outcome !== 'string' || !OUTCOMES.has(r.outcome))) return null
+  if (typeof r.execution !== 'string' || !EXECUTION_STATUSES.has(r.execution)) return null
+  const attemptCount =
+    typeof r.attemptCount === 'number' && Number.isInteger(r.attemptCount) && r.attemptCount > 0
+      ? r.attemptCount
+      : 1
+  const optNum = (v: unknown): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) ? v : undefined
+  const optStr = (v: unknown): string | undefined => {
+    if (typeof v !== 'string' || v.length === 0) return undefined
+    return boundAutomationOutput(v, AUTOMATION_HISTORY_OUTPUT_MAX_BYTES)
+  }
+  const denials: AutomationDenialRecord[] = []
+  let validDenialCount = 0
+  if (Array.isArray(r.denials)) {
+    for (const value of r.denials) {
+      const denial = coerceDenialRecord(value)
+      if (!denial) continue
+      validDenialCount++
+      if (denials.length < AUTOMATION_DENIAL_MAX) denials.push(denial)
+    }
+  }
+  const denialCountRaw = optNum(r.denialCount)
+  const denialCount =
+    denialCountRaw !== undefined && Number.isInteger(denialCountRaw) && denialCountRaw >= 0
+      ? Math.max(denialCountRaw, validDenialCount)
+      : validDenialCount
+  const out: AutomationRunRecord = {
+    run,
+    trigger,
+    startedAt,
+    attemptCount,
+    execution: r.execution as AutomationExecutionStatus,
+    denials,
+    denialCount,
+  }
+  const finishedAt = optNum(r.finishedAt)
+  if (finishedAt !== undefined) out.finishedAt = finishedAt
+  if (typeof r.outcome === 'string') out.outcome = r.outcome as AutomationOutcome
+  if (typeof r.reasonCode === 'string' && REASON_CODES.has(r.reasonCode)) {
+    out.reasonCode = r.reasonCode as AutomationReasonCode
+  }
+  const reason = optStr(r.reason)
+  if (reason !== undefined) out.reason = reason
+  const output = optStr(r.output)
+  if (output !== undefined) out.output = output
+  const sessionId = optStr(r.sessionId)
+  if (sessionId !== undefined) out.sessionId = sessionId
+  const messageUuid = optStr(r.messageUuid)
+  if (messageUuid !== undefined) out.messageUuid = messageUuid
+  const messagePreview = optStr(r.messagePreview)
+  if (messagePreview !== undefined) out.messagePreview = messagePreview
+  const errorCode = optStr(r.errorCode)
+  if (errorCode !== undefined) out.errorCode = errorCode
+  const errorMessage = optStr(r.errorMessage)
+  if (errorMessage !== undefined) out.errorMessage = errorMessage
+  const turnSummary = optStr(r.turnSummary)
+  if (turnSummary !== undefined) out.turnSummary = turnSummary
+  return out
+}
 
 /** Validate/normalize one persisted automation record. Used on disk load: a
  *  single malformed entry is skipped (with a warning by the caller) instead
@@ -397,6 +613,17 @@ export function coerceAutomationRecord(raw: unknown): AutomationRecord | null {
   if (lastSessionId !== undefined) rec.lastSessionId = lastSessionId
   if (typeof r.lastSessionRun === 'number' && Number.isInteger(r.lastSessionRun) && r.lastSessionRun > 0) {
     rec.lastSessionRun = r.lastSessionRun
+  }
+  if (Array.isArray(r.history)) {
+    // Keep the newest AUTOMATION_HISTORY_MAX *valid* entries; iterate backwards
+    // so a corrupt tail does not hide older valid entries (malformed entries
+    // are dropped without failing the parent record).
+    const history: AutomationRunRecord[] = []
+    for (let i = r.history.length - 1; i >= 0 && history.length < AUTOMATION_HISTORY_MAX; i--) {
+      const entry = coerceAutomationRunRecord(r.history[i])
+      if (entry) history.push(entry)
+    }
+    if (history.length > 0) rec.history = history.reverse()
   }
   const claim = r.claim
   if (claim && typeof claim === 'object' && !Array.isArray(claim)) {

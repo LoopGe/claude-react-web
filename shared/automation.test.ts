@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  AUTOMATION_DENIAL_MAX,
+  AUTOMATION_HISTORY_MAX,
+  AUTOMATION_HISTORY_OUTPUT_MAX_BYTES,
   automationPromptTargetEqual,
   coerceAutomationRecord,
   sessionSpawnSnapshotFromSession,
@@ -46,7 +49,6 @@ describe('sessionSpawnSnapshotFromSession', () => {
       mcpServerNames: ['github'],
       enabledPlugins: ['a@market'],
       firstPartyTools: { 'git-tools': false, 'skills-tools': true },
-
     })
   })
 
@@ -111,5 +113,59 @@ describe('coerceAutomationRecord', () => {
     expect(parsed.lastSessionRun).toBe(2)
     expect(coerceAutomationRecord({ ...base, lastSessionRun: 0 })?.lastSessionRun).toBeUndefined()
     expect(coerceAutomationRecord({ ...base, lastSessionRun: 1.5 })?.lastSessionRun).toBeUndefined()
+  })
+
+  it('coerces bounded run history, drops malformed entries/denials and truncates long text', () => {
+    const base = {
+      id: 'aut_1',
+      name: 'Daily',
+      createdAt: 1,
+      updatedAt: 2,
+      cwd: '/repo',
+      trigger: { type: 'every', every: '10 minutes' },
+      tz: 'UTC',
+      action: { type: 'prompt', prompt: 'x', target: { kind: 'session', sessionId: 'ses_1' } },
+      status: 'active',
+      runCount: 1,
+    }
+    const validDenial = {
+      kind: 'permission',
+      toolName: 'Bash',
+      detail: 'auto-denied',
+      at: 100,
+    }
+    const history = [
+      ...Array.from({ length: AUTOMATION_HISTORY_MAX + 2 }, (_, i) => ({
+        run: i + 1,
+        trigger: 'scheduled',
+        startedAt: i,
+        attemptCount: 1,
+        execution: 'completed',
+        denials: [],
+        denialCount: 0,
+      })),
+      {
+        run: 99,
+        trigger: 'scheduled',
+        startedAt: 5,
+        execution: 'dispatched',
+        output: 'x'.repeat(AUTOMATION_HISTORY_OUTPUT_MAX_BYTES + 500),
+        denials: [
+          ...Array.from({ length: AUTOMATION_DENIAL_MAX + 3 }, () => ({ ...validDenial })),
+          { kind: 'bogus', at: 1 },
+        ],
+        denialCount: AUTOMATION_DENIAL_MAX + 3,
+      },
+      { run: 'bad', trigger: 'scheduled', startedAt: 1, execution: 'completed' },
+      { run: 1, trigger: 'scheduled', startedAt: 1, execution: 'not-a-status' },
+    ]
+    const parsed = coerceAutomationRecord({ ...base, history }) as AutomationRecord
+    expect(parsed.history).toHaveLength(AUTOMATION_HISTORY_MAX)
+    const last = parsed.history!.at(-1)!
+    expect(last.run).toBe(99)
+    expect(last.denials).toHaveLength(AUTOMATION_DENIAL_MAX)
+    expect(last.denialCount).toBe(AUTOMATION_DENIAL_MAX + 3)
+    expect(new TextEncoder().encode(last.output!).length).toBeLessThanOrEqual(AUTOMATION_HISTORY_OUTPUT_MAX_BYTES)
+    expect(parsed.history!.map((entry) => entry.run)).not.toContain(NaN)
   })
 })

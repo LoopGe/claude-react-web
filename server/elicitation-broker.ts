@@ -29,6 +29,7 @@ import type {
 import { HttpError } from './errors.js'
 import { createAsyncSubscription } from './async-subscription.js'
 import { createLogger } from './log.js'
+import { recordAutomationDenial } from './automation-turn-events.js'
 
 const log = createLogger('elicit-broker')
 
@@ -77,6 +78,12 @@ export class ElicitationBroker {
       // Automation-origin turns run unattended: cancel MCP elicitations
       // immediately instead of parking an auth/form prompt nobody answers.
       if (session.runtime.turn.automationOrigin !== undefined) {
+        const serverName = (request as { serverName?: unknown }).serverName
+        recordAutomationDenial(session, {
+          kind: 'elicitation',
+          ...(typeof serverName === 'string' && serverName.length > 0 ? { serverName } : {}),
+          detail: 'MCP elicitation auto-cancelled during unattended automation turn',
+        })
         log.info(`[session ${session.meta.id}] elicitation auto-cancelled during automation turn`)
         return Promise.resolve({ action: 'cancel' })
       }

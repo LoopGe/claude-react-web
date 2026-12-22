@@ -41,6 +41,7 @@ import { AutomationStore } from './automation-store.js'
 import { AutomationService } from './automation-service.js'
 import { AutomationScheduler } from './automation-scheduler.js'
 import { createAutomationRunnerHost } from './automation-host.js'
+import { subscribeAutomationTurnReports } from './automation-turn-events.js'
 import { registerAutomationToolServer } from './sdk-tools/automation-tools.js'
 import { cleanupCliLogs } from './cli-diagnostics.js'
 import { join } from 'node:path'
@@ -239,6 +240,11 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     agentStore: agentDefinitionStore,
   })
   const automationScheduler = new AutomationScheduler({ service: automationService })
+  const offAutomationTurnReports = subscribeAutomationTurnReports((report) => {
+    void automationService.recordTurnReport(report).catch((err) => {
+      log.warn(`automation ${report.automationId} turn report failed:`, err)
+    })
+  })
 
   // Both hosts share the session index. Adopt the other host's created /
   // updated / removed sessions periodically and broadcast them to connected
@@ -436,6 +442,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
 
   const shutdown = async () => {
     automationScheduler.stop()
+    offAutomationTurnReports()
     clearInterval(sessionIndexSyncTimer)
     clearInterval(settingsSyncTimer)
     clearInterval(appPluginGcTimer)

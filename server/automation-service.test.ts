@@ -3,7 +3,11 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AutomationStore } from './automation-store.js'
-import { AutomationService, AUTOMATIONS_DISABLED_MESSAGE } from './automation-service.js'
+import {
+  AutomationService,
+  AUTOMATIONS_DISABLED_MESSAGE,
+  UNKNOWN_EXECUTION_GRACE_MS,
+} from './automation-service.js'
 import type { AutomationCreateSessionInput } from './automation-runner.js'
 import {
   CLAIM_LEASE_MS,
@@ -615,6 +619,14 @@ describe('tick execution', () => {
     expect(host.sends).toHaveLength(1)
     expect(host.sends[0].clientOperationId).toBe(`automation:${view.id}:1`)
     expect(service.get(view.id).runCount).toBe(1)
+    const history = store.get(view.id)!.history!
+    expect(history).toHaveLength(1)
+    expect(history[0]).toMatchObject({
+      run: 1,
+      attemptCount: 2,
+      outcome: 'late',
+      execution: 'dispatched',
+    })
   })
 
   it('defers due records while disabled and catches up once re-enabled', async () => {
@@ -835,6 +847,259 @@ describe('tick execution', () => {
     expect(total).toBe(1)
     await service.refreshFromDisk()
     expect(service.get(view.id).runCount).toBe(1)
+  })
+})
+
+describe('run history telemetry', () => {
+  it('records delivery metadata for scheduled and manual runs', async () => {
+    const view = await service.create(
+      createInput({ action: { type: 'prompt', prompt: 'Run   the checks' } }),
+    )
+    clock = T0 + 600_000
+    await service.tick(clock)
+    let history = store.get(view.id)!.history!
+    expect(history).toHaveLength(1)
+    expect(history[0]).toMatchObject({
+      run: 1,
+      trigger: 'scheduled',
+      startedAt: T0 + 600_000,
+      finishedAt: T0 + 600_000,
+      attemptCount: 1,
+      outcome: 'fired',
+      execution: 'dispatched',
+      sessionId: 'ses_1',
+      messageUuid: 'msg-1',
+      messagePreview: 'Run the checks',
+      output: 'Prompted session ses_1',
+      denialCount: 0,
+    })
+
+    await service.runNow(view.id)
+    history = store.get(view.id)!.history!
+    expect(history).toHaveLength(2)
+    expect(history[1]).toMatchObject({
+      run: 2,
+      trigger: 'manual',
+      outcome: 'fired',
+      execution: 'dispatched',
+    })
+  })
+
+  it('keeps a coalesced skip separate from the next delivered run', async () => {
+    const view = await service.create(createInput())
+    clock = T0 + 600_000
+    await service.tick(clock)
+    host.pending.add('ses_1:msg-1')
+    clock = T0 + 1_200_000
+    await service.tick(clock)
+    let history = store.get(view.id)!.history!
+    expect(history).toHaveLength(2)
+    expect(history[1]).toMatchObject({
+      run: 2,
+      outcome: 'skipped',
+      execution: 'not-started',
+      reasonCode: 'coalesced',
+      reason: 'Previous automation prompt is still pending in the session',
+      denialCount: 0,
+    })
+
+    host.pending.clear()
+    clock = T0 + 1_800_000
+    await service.tick(clock)
+    history = store.get(view.id)!.history!
+    expect(history).toHaveLength(3)
+    expect(history[2]).toMatchObject({
+      run: 2,
+      outcome: 'fired',
+      execution: 'dispatched',
+    })
+  })
+
+  it('increments attemptCount on retry and clears the transient failure once delivered', async () => {
+    const view = await service.create(createInput())
+    host.sendError = () => {
+      throw new Error('temporary network problem')
+    }
+    clock = T0 + 600_000
+    await service.tick(clock)
+    let history = store.get(view.id)!.history!
+    expect(history).toHaveLength(1)
+    expect(history[0]).toMatchObject({
+      run: 1,
+      attemptCount: 1,
+      outcome: 'failed',
+      execution: 'not-started',
+      reasonCode: 'transient-error',
+      reason: expect.stringContaining('temporary network problem'),
+    })
+
+    host.sendError = null
+    clock = T0 + 600_000 + FAILED_RETRY_MS
+    await service.tick(clock)
+    history = store.get(view.id)!.history!
+    expect(history).toHaveLength(1)
+    expect(history[0]).toMatchObject({
+      run: 1,
+      attemptCount: 2,
+      outcome: 'late',
+      execution: 'dispatched',
+      messageUuid: 'msg-1',
+    })
+    expect(history[0].reasonCode).toBeUndefined()
+  })
+
+  it('records structured reasons for pre-claim pauses and expired runs', async () => {
+    const missing = await service.create(createInput())
+    host.sessions.delete('ses_1')
+    clock = T0 + 600_000
+    await service.tick(clock)
+    expect(store.get(missing.id)!.history![0]).toMatchObject({
+      outcome: 'failed',
+      execution: 'not-started',
+      reasonCode: 'target-missing',
+    })
+
+    host.addSession({ id: 'ses_exp', cwd: dir })
+    const expiring = await service.create(
+      createInput({
+        creatorSessionId: undefined,
+        action: { type: 'prompt', prompt: 'x', target: { kind: 'session', sessionId: 'ses_exp' } },
+        expires: new Date(clock + 15 * 60_000).toISOString(),
+      }),
+    )
+    // Jump past the 10-minute due slot and the 15-minute expiry plus the
+    // 60-second late grace: no claim is taken, the slot expires as done.
+    clock += 16 * 60_000
+    await service.tick(clock)
+    expect(store.get(expiring.id)!.history!.at(-1)).toMatchObject({
+      run: 1,
+      outcome: 'expired',
+      execution: 'not-started',
+      reasonCode: 'expired',
+    })
+  })
+
+  it('records created session ids in history for new-session runs', async () => {
+    const view = await service.create(
+      createInput({
+        action: { type: 'prompt', prompt: 'Fresh', target: { kind: 'new-session', composition: { cwd: dir } } },
+      }),
+    )
+    clock = T0 + 600_000
+    await service.tick(clock)
+    const created = host.created[0]
+    expect(store.get(view.id)!.history![0]).toMatchObject({
+      run: 1,
+      outcome: 'fired',
+      execution: 'dispatched',
+      sessionId: created.id,
+      messageUuid: 'msg-1',
+    })
+  })
+
+  it('merges a completed turn report with denials and ignores duplicate/stale reports', async () => {
+    const view = await service.create(createInput())
+    clock = T0 + 600_000
+    await service.tick(clock)
+    const denial = { kind: 'permission' as const, toolName: 'Bash', detail: 'denied', at: clock + 10 }
+    await service.recordTurnReport({
+      automationId: view.id,
+      run: 1,
+      sessionId: 'ses_1',
+      status: 'completed',
+      finishedAt: clock + 500,
+      summary: 'Finished with warnings',
+      denials: [denial],
+      denialCount: 3,
+    })
+    let entry = store.get(view.id)!.history![0]
+    expect(entry).toMatchObject({
+      outcome: 'fired',
+      execution: 'completed',
+      finishedAt: clock + 500,
+      turnSummary: 'Finished with warnings',
+      denialCount: 3,
+    })
+    expect(entry.denials).toEqual([denial])
+
+    // A duplicate/stale report for the same terminal turn must not downgrade it
+    // or wipe its denials, and a report for another session must not match.
+    await service.recordTurnReport({
+      automationId: view.id,
+      run: 1,
+      sessionId: 'ses_1',
+      status: 'failed',
+      finishedAt: clock + 900,
+      error: 'model failed',
+      denials: [],
+      denialCount: 0,
+    })
+    await service.recordTurnReport({
+      automationId: view.id,
+      run: 1,
+      sessionId: 'ses_other',
+      status: 'failed',
+      finishedAt: clock + 950,
+      error: 'wrong session',
+      denials: [],
+      denialCount: 0,
+    })
+    entry = store.get(view.id)!.history![0]
+    expect(entry).toMatchObject({
+      execution: 'completed',
+      finishedAt: clock + 500,
+      turnSummary: 'Finished with warnings',
+      denialCount: 3,
+    })
+    expect(entry.errorCode).toBeUndefined()
+    expect(entry.errorMessage).toBeUndefined()
+  })
+
+  it('merges a failed turn report into an open entry', async () => {
+    const view = await service.create(createInput())
+    clock = T0 + 600_000
+    await service.tick(clock)
+    await service.recordTurnReport({
+      automationId: view.id,
+      run: 1,
+      sessionId: 'ses_1',
+      status: 'failed',
+      finishedAt: clock + 900,
+      error: 'model failed',
+      denials: [],
+      denialCount: 0,
+    })
+    const entry = store.get(view.id)!.history![0]
+    expect(entry).toMatchObject({
+      execution: 'failed',
+      errorCode: 'turn-failed',
+      errorMessage: 'model failed',
+      finishedAt: clock + 900,
+    })
+  })
+
+  it('marks dispatched executions unknown after the grace period when not live/held, never when held elsewhere', async () => {
+    const view = await service.create(createInput())
+    clock = T0 + 600_000
+    await service.tick(clock)
+    host.live.delete('ses_1')
+    host.heldElsewhere.add('ses_1')
+    await service.tick(clock + UNKNOWN_EXECUTION_GRACE_MS + 1)
+    expect(store.get(view.id)!.history![0].execution).toBe('dispatched')
+
+    // A tick inside the grace window leaves it alone even though the local
+    // session index no longer sees it (cross-host sync lag).
+    host.heldElsewhere.delete('ses_1')
+    await service.tick(clock + 2)
+    expect(store.get(view.id)!.history![0].execution).toBe('dispatched')
+
+    clock = T0 + 600_000 + UNKNOWN_EXECUTION_GRACE_MS + 2
+    await service.tick(clock)
+    expect(store.get(view.id)!.history![0]).toMatchObject({
+      execution: 'unknown',
+      errorCode: 'unknown',
+      finishedAt: clock,
+    })
   })
 })
 
