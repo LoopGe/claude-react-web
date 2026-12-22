@@ -7,7 +7,7 @@
 // QuestionCard / PlanCard). Search force-expands when the group's own
 // name/input OR a member's consumed tool_result may match (the result
 // renders inside the member's card, so a result-only hit must open the
-// group too; ToolResultDetails force-expands its own body on the query).
+// group too; ToolResultSection force-expands its body on the query).
 // Children are existing BlockView / ToolUseBlock cards — no tool view is
 // rewritten. A Monitor EVENT batch member (user-role injection, attributed
 // here by the row model) renders as its MonitorEventView card instead.

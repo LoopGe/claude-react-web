@@ -1,8 +1,9 @@
 // Single writer of the text runs a tool_result renders.
 //
-// The renderer (ToolResultDetails), the server search segments
-// (extractMessageSearchSegments) and the client match walks all consume this
-// one derivation, so the counted/searched text is exactly the rendered text:
+// The renderer (ToolResultBody inside ToolResultDetails / ToolResultSection),
+// the server search segments (extractMessageSearchSegments) and the client
+// match walks all consume this one derivation, so the counted/searched text
+// is exactly the rendered text:
 // RAW runs (ANSI-aware truncate at 4000 visible chars per text buffer, buffers
 // joined "\n\n"), NOT markdown-flattened. Markdown text blocks elsewhere keep
 // their own markdown view; only tool_result content uses this raw view.

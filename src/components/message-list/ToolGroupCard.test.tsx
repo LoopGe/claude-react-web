@@ -1157,12 +1157,12 @@ describe('ToolGroupCard — a member fold inside the group body', () => {
     act(() => { vi.advanceTimersByTime(400) })
     expect(groupBody.style.height).toBe('300px') // settled open, pinned
 
-    const summary = container.querySelector('.tool-result-summary') as HTMLElement
-    const nestedBody = summary.parentElement!.querySelector('.animated-collapse') as HTMLElement
-    const nestedContent = summary.parentElement!.querySelector('.animated-collapse-content') as HTMLElement
+    const card = container.querySelector('.tool-card-bash') as HTMLElement
+    const nestedBody = container.querySelector('.tool-card-result .animated-collapse') as HTMLElement
+    const nestedContent = container.querySelector('.tool-card-result .animated-collapse-content') as HTMLElement
     mockLayoutHeight(nestedBody, 0)
     mockLayoutHeight(nestedContent, 400)
-    fireEvent.click(summary)
+    fireEvent.click(card)
 
     // The member fold owns the height now: the group must not clip it.
     expect(nestedBody.classList.contains('animating')).toBe(true)
@@ -1170,11 +1170,11 @@ describe('ToolGroupCard — a member fold inside the group body', () => {
 
     act(() => { vi.advanceTimersByTime(400) })
     // Settled: the member content is still rendered inside the group.
-    expect(container.querySelector('.tool-result-details')).not.toBeNull()
+    expect(container.querySelector('.tool-card-result-inner')).not.toBeNull()
   })
 
   it("keeps a folded group's 0px pin (a search-forced result row inside it)", () => {
-    // ToolResultDetails force-expands itself on a search hit, which can open a
+    // ToolResultSection force-expands itself on a search hit, which can open a
     // member's result inside a group that is itself folded. Releasing the folded
     // body's 0px pin there would spill the whole group open.
     vi.useFakeTimers()
@@ -1192,7 +1192,7 @@ describe('ToolGroupCard — a member fold inside the group body', () => {
     act(() => { vi.advanceTimersByTime(400) })
     expect(groupBody.style.height).toBe('0px')
 
-    fireEvent.click(container.querySelector('.tool-result-summary')!)
+    fireEvent.click(container.querySelector('.tool-card-bash')!)
 
     expect(groupBody.style.height).toBe('0px')
   })

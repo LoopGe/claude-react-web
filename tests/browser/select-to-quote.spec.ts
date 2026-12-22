@@ -208,8 +208,8 @@ async function quoteSelection(page: Page, from: Locator, to: Locator = from, fro
 }
 
 /** Open the folded tool group (member cards mount only on first open), then
- *  expand the named card's collapsed tool-result <details> and return its
- *  quotable body. */
+ *  click the named card to expand its summary-less tool-result section and
+ *  return its quotable body. */
 async function openToolResult(page: Page, cardClass: string): Promise<Locator> {
   const group = panel(page).locator('.tool-group-card')
   await group.scrollIntoViewIfNeeded()
@@ -219,12 +219,11 @@ async function openToolResult(page: Page, cardClass: string): Promise<Locator> {
   await expect(group).toHaveAttribute('data-state', 'open')
   const card = group.locator(`.tool-card.${cardClass}`)
   await expect(card).toBeVisible({ timeout: 5_000 })
-  const details = card.locator('.tool-result-details')
-  if ((await details.getAttribute('data-state')) !== 'open') {
-    await details.locator('.tool-result-summary').click()
+  if ((await card.getAttribute('aria-expanded')) !== 'true') {
+    await card.locator('.tool-card-header').click()
   }
-  await expect(details).toHaveAttribute('data-state', 'open')
-  const body = details.locator('.tool-input')
+  await expect(card).toHaveAttribute('aria-expanded', 'true')
+  const body = card.locator('.tool-card-result .tool-input')
   await expect(body).toBeVisible()
   // The fold animates its height; wait for a real layout box before dragging.
   await expect.poll(async () => (await body.boundingBox())?.height ?? 0).toBeGreaterThan(0)

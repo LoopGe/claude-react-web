@@ -12,7 +12,16 @@
 //   ToolStatusBadge — running/success/error icon dot, also used standalone
 //                     by some tool views
 
-import { memo, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 import {
   IconAlertCircle,
   IconArrowDown,
@@ -20,7 +29,7 @@ import {
   IconCopy,
   IconLoader,
 } from './icons/ToolIcons'
-import { AnimatedDetails } from './AnimatedCollapse'
+import { AnimatedCollapse, AnimatedDetails } from './AnimatedCollapse'
 import { HoverHint } from './HoverHint'
 import { tweenGridTrack } from '../utils/grid-track-tween'
 import { useToolResult, useResolvedToolStatus, useToolStatus } from '../hooks/usePlanStatus'
@@ -206,32 +215,24 @@ export function BackgroundToolButton({
 }
 
 // ---------------------------------------------------------------------------
-// ToolResultDetails
+// ToolResultBody / ToolResultDetails
 // ---------------------------------------------------------------------------
 
-/** Collapsible <details> rendering of a tool_result payload: a one-line
- *  preview in the summary, the (truncated) full body when expanded.
- *
- *  Shared by two call sites so the formatting stays identical:
- *   - inline inside ToolCard (the merged tool_use + tool_result card)
- *   - the orphan-fallback bubble in MessageList (a tool_result whose
- *     tool_use_id never matched a seeded card)
- *
- *  Memoised so search-query keystrokes (which re-render the whole
- *  transcript) don't rebuild large pre-formatted result bodies. */
-export const ToolResultDetails = memo(function ToolResultDetails({
+/** Shared result body: the rendered text/image runs (`.tool-input`) for a
+ *  tool_result payload, with search highlighting. Consumed by the bare
+ *  ToolResultDetails fold (orphan results) and by ToolResultSection's
+ *  summary-less card-owned fold. Memoised so search-query keystrokes (which
+ *  re-render the whole transcript) don't rebuild large pre-formatted bodies. */
+const ToolResultBody = memo(function ToolResultBody({
   content,
-  className = '',
   searchQuery,
   activeMatchIdx,
 }: {
   content: unknown
-  className?: string
   searchQuery?: string
   activeMatchIdx?: number
 }) {
   const t = useT('transcript')
-  const preview = toolResultPreview(content)
   // One shared derivation (shared/tool-result-text) is the single writer of the
   // rendered runs; the server search segments and client match walks consume
   // the same view, so counts and marks always agree.
@@ -268,29 +269,56 @@ export const ToolResultDetails = memo(function ToolResultDetails({
   })
 
   return (
+    <div className="tool-input" ref={bodyRef} data-text-interaction-source="">
+      {parts.map((part, i) => {
+        if (part.kind === 'text') {
+          return (
+            <AnsiText
+              key={i}
+              text={part.text}
+              searchQuery={searchQuery}
+              activeMatchIdx={partActive[i]}
+            />
+          )
+        }
+        // The WHOLE image run is one navigable viewer group, shared by every
+        // MsgImage in the row (click image N → viewer opens at N with ←/→).
+        return <ToolResultImageRun key={`imgs-${i}`} images={part.images} alt={t('tool.resultImageAlt')} />
+      })}
+    </div>
+  )
+})
+
+/** Memoised <details> rendering of a tool_result payload: a one-line preview
+ *  in the summary, the (truncated) full body when expanded.
+ *
+ *  Rendered standalone by the orphan-fallback bubble in MessageList (a
+ *  tool_result whose tool_use_id never matched a seeded card), and by the
+ *  shared ToolResultSection in its legacy mode (Edit/Write/Workflow results).
+ *  ToolCard's merged result drops the summary and drives ToolResultSection's
+ *  `open` prop from the whole card instead. */
+export const ToolResultDetails = memo(function ToolResultDetails({
+  content,
+  className = '',
+  searchQuery,
+  activeMatchIdx,
+}: {
+  content: unknown
+  className?: string
+  searchQuery?: string
+  activeMatchIdx?: number
+}) {
+  const preview = toolResultPreview(content)
+  const hasSearch = Boolean(searchQuery?.trim())
+
+  return (
     <AnimatedDetails
       className={`tool-result-details ${className}`.trim()}
       summaryClassName="tool-result-summary"
       summary={preview}
       open={hasSearch ? true : undefined}
     >
-      <div className="tool-input" ref={bodyRef} data-text-interaction-source="">
-        {parts.map((part, i) => {
-          if (part.kind === 'text') {
-            return (
-              <AnsiText
-                key={i}
-                text={part.text}
-                searchQuery={searchQuery}
-                activeMatchIdx={partActive[i]}
-              />
-            )
-          }
-          // The WHOLE image run is one navigable viewer group, shared by every
-          // MsgImage in the row (click image N → viewer opens at N with ←/→).
-          return <ToolResultImageRun key={`imgs-${i}`} images={part.images} alt={t('tool.resultImageAlt')} />
-        })}
-      </div>
+      <ToolResultBody content={content} searchQuery={searchQuery} activeMatchIdx={activeMatchIdx} />
     </AnimatedDetails>
   )
 })
@@ -395,6 +423,10 @@ export function ToolTile({
  *  `icon` must already be a card-face glyph: a `<ToolTile>` wrapping the
  *  tool's line icon, or a `<FileGlyph path={…} />` for file tools.
  *
+ *  When a merged tool_result is present, the card toggles its summary-less
+ *  result section on click/Enter/Space (interactive children, the actions
+ *  cluster, and active text selections opt out); search force-opens it.
+ *
  *  The card is a plain div; Plan/Question/Subagent/Workflow bring their own
  *  interactive wrappers because they also carry their own lifecycles.
  *
@@ -484,8 +516,43 @@ export const ToolCard = memo(function ToolCard({
   // reopen button PlanCard/QuestionCard render when minimized.
   const { minimizedPermissionToolUseIds, onReopenPermission } = useReopenQuestion()
   const isPermMinimized = !!toolUseId && minimizedPermissionToolUseIds.has(toolUseId)
+  // The merged result is folded away until the user clicks the card (the
+  // summary row is gone — the whole card is the toggle). Search still
+  // force-opens it so highlighted hits stay reachable.
+  const [resultOpen, setResultOpen] = useState(false)
+  const searchActive = Boolean(searchQuery?.trim())
+  const resultExpanded = resultOpen || searchActive
+  const toggleResult = () => {
+    if (!result || searchActive) return
+    setResultOpen((open) => !open)
+  }
+  const handleCardClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (!result) return
+    const target = event.target
+    if (
+      target instanceof Element &&
+      target.closest('button, a, input, select, textarea, summary, label, [role="button"], [contenteditable="true"], .tool-card-actions')
+    ) {
+      return
+    }
+    const selection = window.getSelection?.()
+    if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) return
+    toggleResult()
+  }
+  const handleCardKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!result || searchActive || event.target !== event.currentTarget) return
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    setResultOpen((open) => !open)
+  }
   return (
-    <div className={`file-card tool-card ${className}`.trim()}>
+    <div
+      className={`file-card tool-card${result ? ' tool-card-expandable' : ''} ${className}`.trim()}
+      onClick={result ? handleCardClick : undefined}
+      onKeyDown={result ? handleCardKeyDown : undefined}
+      tabIndex={result ? 0 : undefined}
+      aria-expanded={result ? resultExpanded : undefined}
+    >
       <div className="tool-card-header" data-text-interaction-exclude="">
         <span className="tool-card-icon" aria-hidden>
           {icon}
@@ -526,23 +593,54 @@ export const ToolCard = memo(function ToolCard({
         )}
       </div>
       {children != null && <div className="tool-card-body">{children}</div>}
-      {result && <ToolResultSection result={result} entering={resultEntering} searchQuery={searchQuery} activeMatchIdx={activeMatchIdx} />}
+      {result && (
+        <ToolResultSection
+          result={result}
+          entering={resultEntering}
+          searchQuery={searchQuery}
+          activeMatchIdx={activeMatchIdx}
+          open={resultExpanded}
+        />
+      )}
     </div>
   )
 })
 
 /** Inline result section at the bottom of a merged tool card — shared by
- *  ToolCard, SubagentCard and WorkflowCard so the entrance animation and
- *  error tint can't drift apart across the three surfaces.
+ *  ToolCard, Edit/Write cards and WorkflowCard so the entrance animation and
+ *  error tint can't drift apart across the surfaces.
+ *
+ *  Two fold shapes:
+ *   - `open` supplied (ToolCard): summary-less body, shown only while open
+ *     (the owning card toggles it; search force-opens). The animated
+ *     collapse carries the divider + padding so a closed result contributes
+ *     zero height.
+ *   - `open` omitted (Edit/Write/Workflow): the self-contained
+ *     `<details>` fold with a one-line preview summary, unchanged.
  *
  *  `entering` (from useEnterOnArrival) arms a one-shot fade/rise/expand. The
  *  class lifecycle — latch across the re-render that lands in the same frame
  *  the status badge flips, `animationend` strip, reduced-motion fallback —
  *  is the shared useRevealClass latch. */
-export const ToolResultSection = memo(function ToolResultSection({ result, entering = false, searchQuery, activeMatchIdx }: { result: ToolResultEntry; entering?: boolean; searchQuery?: string; activeMatchIdx?: number }) {
+export const ToolResultSection = memo(function ToolResultSection({
+  result,
+  entering = false,
+  searchQuery,
+  activeMatchIdx,
+  open,
+}: {
+  result: ToolResultEntry
+  entering?: boolean
+  searchQuery?: string
+  activeMatchIdx?: number
+  /** When provided, renders the summary-less card-owned fold at this state. */
+  open?: boolean
+}) {
   const { revealing, handleAnimationEnd } = useRevealClass(entering, 'item-enter')
   const wrapperRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
+  const cardOwned = open !== undefined
+  const expanded = cardOwned ? Boolean(open) || Boolean(searchQuery?.trim()) : undefined
 
   // The reveal's height is driven from rAF in whole CSS px: a fractional
   // `grid-template-rows` tween re-phases every glyph below the section each
@@ -560,11 +658,19 @@ export const ToolResultSection = memo(function ToolResultSection({ result, enter
   return (
     <div
       ref={wrapperRef}
-      className={`tool-card-result${result.isError ? ' tool-card-result-error' : ''}${revealing ? ' tool-card-result-enter' : ''}`}
+      className={`tool-card-result${result.isError ? ' tool-card-result-error' : ''}${cardOwned ? ' tool-card-result-inline' : ''}${revealing ? ' tool-card-result-enter' : ''}`}
       onAnimationEnd={handleAnimationEnd}
     >
       <div className="tool-card-result-inner" ref={innerRef}>
-        <ToolResultDetails content={result.content} searchQuery={searchQuery} activeMatchIdx={activeMatchIdx} />
+        {cardOwned ? (
+          <AnimatedCollapse open={expanded!} unmountOnExit={false}>
+            <div className="tool-card-result-body">
+              <ToolResultBody content={result.content} searchQuery={searchQuery} activeMatchIdx={activeMatchIdx} />
+            </div>
+          </AnimatedCollapse>
+        ) : (
+          <ToolResultDetails content={result.content} searchQuery={searchQuery} activeMatchIdx={activeMatchIdx} />
+        )}
       </div>
     </div>
   )

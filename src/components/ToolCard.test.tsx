@@ -5,9 +5,10 @@
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, cleanup, fireEvent, act } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { ToolCard, ToolStatusBadge, ToolResultSection } from './ToolCard'
 import { ToolUseBlock } from './ToolUseBlock'
-import { ToolStatusProvider } from '../hooks/usePlanStatus'
+import { ToolResultProvider, ToolStatusProvider } from '../hooks/usePlanStatus'
 import { BackgroundToolProvider } from '../hooks/useBackgroundTool'
 import type { ToolStatus } from '../session-store/types'
 import type { Block } from '../types'
@@ -149,6 +150,84 @@ describe('ToolStatusBadge (standalone)', () => {
     expect(badge?.classList.contains('tool-status-error')).toBe(true)
     expect(badge?.getAttribute('aria-label')).toBe('Tool status: failed')
     expect(container.querySelector('.tool-status-label')).toBeNull()
+  })
+})
+
+describe('ToolCard result toggle', () => {
+  function renderWithResult({
+    searchQuery,
+    children,
+  }: {
+    searchQuery?: string
+    children?: ReactNode
+  } = {}) {
+    return render(
+      <ToolStatusProvider value={new Map([['tu-1', 'success']])}>
+        <ToolResultProvider value={new Map([['tu-1', { content: 'result line', isError: false }]])}>
+          <ToolCard
+            icon={<span />}
+            title="bash"
+            toolUseId="tu-1"
+            searchQuery={searchQuery}
+          >
+            {children}
+          </ToolCard>
+        </ToolResultProvider>
+      </ToolStatusProvider>,
+    )
+  }
+
+  it('drops the summary row and toggles the result by clicking the whole card', () => {
+    const { container } = renderWithResult()
+    const card = container.querySelector('.tool-card') as HTMLElement
+    const collapse = container.querySelector('.tool-card-result .animated-collapse') as HTMLElement
+
+    expect(container.querySelector('.tool-result-summary')).toBeNull()
+    expect(container.querySelector('.tool-result-details')).toBeNull()
+    expect(card.getAttribute('aria-expanded')).toBe('false')
+    expect(collapse.getAttribute('aria-hidden')).toBe('true')
+
+    fireEvent.click(card)
+    expect(card.getAttribute('aria-expanded')).toBe('true')
+    expect(collapse.getAttribute('aria-hidden')).toBeNull()
+
+    fireEvent.click(card)
+    expect(card.getAttribute('aria-expanded')).toBe('false')
+    expect(collapse.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('toggles the result with Enter and Space on the focused card', () => {
+    const { container } = renderWithResult()
+    const card = container.querySelector('.tool-card') as HTMLElement
+
+    fireEvent.keyDown(card, { key: 'Enter' })
+    expect(card.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.keyDown(card, { key: ' ' })
+    expect(card.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('leaves interactive controls and the actions cluster to their own click handling', () => {
+    const childClick = vi.fn()
+    const { container } = renderWithResult({
+      children: <button type="button" onClick={childClick}>inner action</button>,
+    })
+    const card = container.querySelector('.tool-card') as HTMLElement
+
+    fireEvent.click(container.querySelector('.tool-status-slot')!)
+    expect(card.getAttribute('aria-expanded')).toBe('false')
+
+    fireEvent.click(container.querySelector('.tool-card-body button')!)
+    expect(childClick).toHaveBeenCalledOnce()
+    expect(card.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('force-opens the result while a search query is active', () => {
+    const { container } = renderWithResult({ searchQuery: 'result' })
+    const card = container.querySelector('.tool-card') as HTMLElement
+    const collapse = container.querySelector('.tool-card-result .animated-collapse') as HTMLElement
+
+    expect(card.getAttribute('aria-expanded')).toBe('true')
+    expect(collapse.getAttribute('aria-hidden')).toBeNull()
   })
 })
 

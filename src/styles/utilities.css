@@ -105,6 +105,15 @@
   container-type: inline-size;
   font-size: var(--fs-base);
 }
+/* Whole-card result toggle: cards carrying a merged tool_result expand and
+   collapse it on click; the action cluster keeps its own pointer/click
+   surface. */
+.tool-card-expandable {
+  cursor: pointer;
+}
+.tool-card-expandable .tool-card-actions {
+  cursor: default;
+}
 .tool-card-header {
   display: flex;
   align-items: center;
@@ -245,6 +254,21 @@
 }
 .tool-card-result-error .tool-result-details > .tool-result-summary {
   color: var(--danger-text);
+}
+/* ToolCard's summary-less result (the whole card is the toggle): the outer
+   shell carries no padding/border so a closed result contributes zero height;
+   the collapse's child owns the divider and inset instead. */
+.tool-card-result-inline .tool-card-result-inner {
+  border-top: none;
+  padding: 0;
+}
+.tool-card-result-inline .tool-card-result-body {
+  border-top: 1px solid var(--border);
+  padding: var(--space-0-5) var(--space-1-5) var(--space-1);
+}
+.tool-card-result-inline .tool-input {
+  margin-top: 0;
+  background: transparent;
 }
 /* One-shot entrance for the merged tool_result section. The `-enter` class
    is added by useEnterOnArrival only when the result genuinely lands (the

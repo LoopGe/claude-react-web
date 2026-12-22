@@ -145,7 +145,12 @@ describe('SubagentTranscriptDialog', () => {
       expect(screen.getByText('native assistant visible')).toBeTruthy()
       expect(screen.getByText(/Bash/)).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: '1 tool call: Bash git diff' }))
-      expect(screen.getByText(/native tool result visible/, { selector: '.tool-result-summary' })).toBeTruthy()
+      const card = document.querySelector('.tool-card-bash') as HTMLElement
+      expect(card).not.toBeNull()
+      expect(card.getAttribute('aria-expanded')).toBe('false')
+      fireEvent.click(card)
+      expect(card.getAttribute('aria-expanded')).toBe('true')
+      expect(card.querySelector('.tool-card-result .tool-input')?.textContent).toContain('native tool result visible')
     } finally {
       await log.close()
       nativeHistoryCache.invalidate(sessionId)

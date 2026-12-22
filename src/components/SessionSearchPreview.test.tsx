@@ -167,9 +167,10 @@ function renderPreview(
   return { ...utils, onBack }
 }
 
-// Orphan bubbles render ToolResultDetails bare; a merged result renders it
-// inside the owning card's .tool-card-result-inner. A consumed result must
-// never surface as a standalone bubble next to its card.
+// Orphan bubbles render ToolResultDetails bare; a merged result renders
+// inside the owning card's .tool-card-result-inner (the summary-less body for
+// ToolCard, the ToolResultDetails preview fold for Edit/Write/Workflow). A
+// consumed result must never surface as a standalone bubble next to its card.
 function expectAllResultsMerged(container: HTMLElement) {
   for (const el of container.querySelectorAll('.tool-result-details')) {
     expect(el.closest('.tool-card-result-inner')).not.toBeNull()
