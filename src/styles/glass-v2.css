@@ -424,10 +424,9 @@
   box-shadow: var(--v2-control-hover-shadow);
 }
 
-/* ── Composer chips (permission / fast / effort / persona / thinking) ── */
+/* ── Composer chips (permission / fast / persona / thinking) ── */
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-mode-badge,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-fast-badge,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-effort-badge,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-persona-badge,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-thinking-badge {
   background-color: var(--v2-glass-fill);
@@ -437,7 +436,6 @@
 }
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-mode-badge:hover:not(:disabled),
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-fast-badge:hover:not(:disabled),
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-effort-badge:hover:not(:disabled),
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-persona-badge:hover:not(:disabled),
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-thinking-badge:hover:not(:disabled) {
   background-color: var(--v2-control-hover-fill);

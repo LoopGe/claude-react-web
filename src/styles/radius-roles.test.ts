@@ -256,7 +256,6 @@ const ROLE_TABLE: Record<string, { token: string; selectors: string[] }> = {
   badge: {
     token: BADGE,
     selectors: [
-      '.chat-panel-effort-badge',
       '.chat-panel-fast-badge',
       '.chat-panel-git-badge',
       '.chat-panel-mode-badge',

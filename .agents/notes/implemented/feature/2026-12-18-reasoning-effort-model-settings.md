@@ -131,14 +131,15 @@ export interface ModelCapabilities {
 
 ### 5. Client surfaces
 
-- Composer effort chip reads `effortOptions`/`effortDefault`, shows display
-  names, and opens a flat menu listing the localized Default plus every
-  resolved level (the current explicit pick checked; Default always listed,
-  even when the model declares a default). Default posts `{ level: null }`;
-  the chip carries `data-effort-id` rather than id-derived CSS classes for
-  canonical emphasis. `Ctrl/⌘+T` cycles the session's level through the same
-  menu order and commits immediately; inside the model dialog it stages the
-  lit model's pick instead. The standalone slider (`EffortSlider`) was removed.
+- The model seat's effort flyout is the only effort picker; the standalone
+  composer effort chip (with its ContextMenu, CSS, and copy keys) was removed.
+  The model badge appends the effective level's display name as a readout.
+  Default is always listed first in the flyout (no explicit level — the
+  model's default applies, even when the model declares a default); choosing
+  it posts `{ level: null }`. `Ctrl/⌘+T` cycles the session's level through
+  Default + the model's levels and commits immediately; inside the model
+  dialog it stages the lit model's pick instead. The standalone slider
+  (`EffortSlider`) was removed earlier.
 - The model seat (`ModelPicker`) is a centered `<Overlay variant="modal">`
   dialog: one flat, searchable model list (recents, models, the custom-id
   row), with the lit row showing the level it would run with and a flyout
@@ -170,8 +171,9 @@ export interface ModelCapabilities {
   only the legacy config `effort` array remains as a read alias.
 - **Keep the separate effort chip as the only UI and defer the model seat.**
   Rejected: the approved design requires the model seat in the picker (now a
-  flat list + effort flyout); the standalone chip is kept as a shortcut rather
-  than the sole entry.
+  flat list + effort flyout). The chip was first kept as a shortcut, then
+  removed once the model seat carried the full effort pick — one entry point
+  instead of two.
 - **Do not materialize `defaultEffort`.** Rejected: DSH resolves defaults before
   dispatch so the request reflects declared intent; the shipped Claude catalog
   declares `high` to preserve the Anthropic default. Profiles can opt out with

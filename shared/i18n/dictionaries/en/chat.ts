@@ -230,9 +230,6 @@ export const en = {
   'panel.fast.stateOn': 'on',
   'panel.fast.stateOff': 'off',
   'panel.fast.cooldownState': 'cooldown',
-  'panel.effort.hint':
-    'Effort: {level} · controls reasoning depth & token spend · click to change',
-  'panel.effort.aria': 'Effort: {level} · click to change',
   'panel.effort.default': 'Default',
   'panel.persona.hint':
     'Persona: {name} · its prompt, model and tool limits drive the main thread · click to change',

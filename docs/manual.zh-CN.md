@@ -92,14 +92,13 @@ npm i -g claude-react-web && claude-react-web
 | 会话标题 | 重新生成标题 | 悬停提示 `Click title to regenerate · <工作目录>` |
 | 权限模式 | 打开模式菜单 | 显示三档：始终询问 / 按需确认 / 全部允许 |
 | `fast` | 开关快速模式 | 提示 `Fast mode: on/off · Opus-only · faster output, premium pricing · click to toggle` |
-| Effort | 打开推理等级菜单 | 默认加上模型声明档位；`Ctrl+T` 循环切换 |
 | Persona | 选择自定义 Agent | `Persona: <名称> · its prompt, model and tool limits drive the main thread · click to change` |
 | Thinking | 思考预算菜单 | `auto` / `off` / `4k`/`8k`/`16k`/`32k tokens` + `reasoning: default/summarized/hidden` |
-| 模型 | 打开 `ModelPicker` | 切模型（下一次助手回合生效） |
+| 模型 | 打开 `ModelPicker` | 切模型并选择推理等级（下一次助手回合生效）；`Ctrl+T` 循环切换档位 |
 
 第二排现在只承载插件贡献的胶囊。Git 工作台在宽屏下从右侧栏 `+` 菜单的 Git 页打开；Git 与 worktree 的头部胶囊均已移除，因此窄屏没有 Git 界面，Worktree 状态也不再显示在头部。
 
-> `Thinking` 和 `Effort` 只在支持它们的模型上出现。本手册演示用的 `mimo-v2.5-pro` 两个都不支持，所以截图里看不到这两个胶囊 —— 这是正常的，不是界面缺功能。
+> `Thinking` 只在支持它的模型上出现。推理等级在 `ModelPicker` 内选择（高亮行旁的档位 flyout），模型胶囊会追加当前档位。本手册演示用的 `mimo-v2.5-pro` 两者都不支持，所以截图里看不到这些控件 —— 这是正常的，不是界面缺功能。
 
 ### 1.3 命令面板与覆盖层
 

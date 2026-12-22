@@ -440,9 +440,12 @@ describe('ChatPanel composer session controls', () => {
     const controls = lastChatProps.composerControls as ReactElement | undefined
     expect(controls).toBeDefined()
     const rendered = render(<ToastProvider>{controls}</ToastProvider>)
-    for (const label of ['Permission mode:', 'Fast mode:', 'Effort:', 'Thinking:']) {
+    for (const label of ['Permission mode:', 'Fast mode:', 'Thinking:']) {
       expect(rendered.container.querySelector(`[aria-label^="${label}"]`)).not.toBeNull()
     }
+    // The standalone effort chip is gone: reasoning levels are picked in the
+    // model seat only, with the model badge carrying the effort readout.
+    expect(rendered.container.querySelector('[aria-label^="Effort:"]')).toBeNull()
     expect(rendered.container.querySelector('[aria-label^="Persona:"]')).toBeNull()
     expect(rendered.container.querySelector('[aria-label^="Model:"]')).toBeNull()
 
@@ -451,7 +454,10 @@ describe('ChatPanel composer session controls', () => {
     const renderedShelf = render(<ToastProvider>{shelf}</ToastProvider>)
     const persona = renderedShelf.container.querySelector('[aria-label^="Persona:"]')
     expect(persona).not.toBeNull()
-    expect(renderedShelf.container.querySelector('[aria-label^="Model:"]')).not.toBeNull()
+    const model = renderedShelf.container.querySelector('[aria-label^="Model:"]')
+    expect(model).not.toBeNull()
+    // The model badge appends the effective reasoning level (effortDefault).
+    expect(model!.textContent).toContain('· High')
     expect(renderedShelf.container.querySelector('.chat-panel-project')).not.toBeNull()
     // The agent switch leads the shelf; the project chip follows it.
     expect(renderedShelf.container.firstElementChild).toBe(persona)

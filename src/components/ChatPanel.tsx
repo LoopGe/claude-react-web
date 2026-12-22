@@ -52,7 +52,7 @@ import { cycleEffortLevel, isEffortCycleShortcut } from '../utils/effort-cycle'
 import { getEscapeStackCount } from '../hooks/floating-surface-registry'
 import { basenameOf } from '../utils/paths'
 import { ProjectPopover } from './ProjectPopover'
-import { IconCheck, IconFolder, IconLoader, IconGauge, IconBrain, IconLayers, IconEyeOff, IconMask, IconGitBranch, IconGitFork, IconRefresh } from './icons/ToolIcons'
+import { IconCheck, IconFolder, IconLoader, IconGauge, IconBrain, IconEyeOff, IconMask, IconGitBranch, IconGitFork, IconRefresh } from './icons/ToolIcons'
 import { useAgentDefinitions } from '../hooks/useAgentDefinitions'
 import { PermissionModeIcon, permissionModeLabel } from './permission-mode-display'
 import {
@@ -519,8 +519,6 @@ export const ChatPanel = memo(function ChatPanel({
    *  over dark-theme styling; the native control's dropdown surface
    *  can't be restyled across browsers. */
   const [permMenu, setPermMenu] = useState<{ x: number; y: number } | null>(null)
-  /** Anchor for the effort-level menu. Non-null = menu visible. */
-  const [effortMenu, setEffortMenu] = useState<{ x: number; y: number } | null>(null)
   const [thinkingMenu, setThinkingMenu] = useState<{ x: number; y: number } | null>(null)
   /** Anchor for the persona (main-thread agent) menu. Non-null = visible. */
   const [personaMenu, setPersonaMenu] = useState<{ x: number; y: number; source: Element | null } | null>(null)
@@ -811,15 +809,16 @@ export const ChatPanel = memo(function ChatPanel({
     )
   }, [session, onSessionUpdate, toast.error, tRuntime])
 
+  /** Commit an explicit (or cleared) reasoning level through /effort-level.
+   *  The model seat routes a same-model pick here; a different model commits
+   *  the pair atomically via commitModelEffort instead. */
   const commitEffortLevel = (level: EffortLevel | undefined) => {
-    // The effort chip's flat menu (ContextMenu) closes itself on pick; the
-    // model seat's flyout commits through commitModelEffort instead. Guard
-    // against a no-op commit when the explicit level is unchanged
+    // Guard against a no-op commit when the explicit level is unchanged
     // (undefined = Default / no explicit level).
     if (level === session.effortLevel) return
-    // Optimistically update the session so the chip label follows instantly.
-    // commitWithRollback reconciles to the server's response and rolls back
-    // to `before` if the POST fails.
+    // Optimistically update the session so the model badge's effort readout
+    // follows instantly. commitWithRollback reconciles to the server's
+    // response and rolls back to `before` if the POST fails.
     const optimistic: SessionInfo = { ...session }
     if (level === undefined) delete optimistic.effortLevel
     else optimistic.effortLevel = level
@@ -853,7 +852,7 @@ export const ChatPanel = memo(function ChatPanel({
     const optimistic: SessionInfo = { ...session, model: value }
     if (effort === undefined) delete optimistic.effortLevel
     else optimistic.effortLevel = effort
-    // Project the target model's reasoning metadata so the chip does not show
+    // Project the target model's reasoning metadata so the badge does not show
     // the previous model's level during the switch (the server response
     // replaces it with the authoritative projection).
     const target = resolveModelReasoning(value)
@@ -956,10 +955,10 @@ export const ChatPanel = memo(function ChatPanel({
             value: Math.round((session.thinking.budgetTokens ?? 0) / 1024),
           })
   const THINKING_BUDGETS = [4096, 8192, 16384, 32768] as const
-  // Effort chip reads the model's resolved reasoning metadata. No options →
-  // hide the control (no global ladder fallback). Its flat menu always lists
-  // Default first (no explicit level — the model's default applies), then
-  // the model's levels; the chip shows the effective level's display name.
+  // Reasoning levels come from the model's resolved reasoning metadata (no
+  // global ladder fallback). The model seat's effort flyout is the only
+  // picker; the model badge appends the effective level's display name so the
+  // shelf still reads at a glance.
   const effortOptions = session.effortOptions ?? []
   const effortVisible = effortOptions.length > 0
   const explicitEffort = session.effortLevel !== undefined
@@ -982,7 +981,7 @@ export const ChatPanel = memo(function ChatPanel({
     resolve: resolveModelReasoning,
   }), [explicitEffort, resolveModelReasoning])
   // Ctrl/⌘+T cycles the session's effort through Default + the model's levels
-  // (same order as the effort chip's flat menu) and commits immediately.
+  // (same order as the model seat's effort flyout) and commits immediately.
   // The model dialog owns Ctrl+T while open (it stages the lit model's pick),
   // and only the focused panel reacts in a multi-panel layout.
   const cycleSessionEffort = () => {
@@ -1118,37 +1117,6 @@ export const ChatPanel = memo(function ChatPanel({
           </button>
         </HoverHint>
       )}
-      {/* Effort-level control. Shown when the current model declares at least
-          one reasoning level; its flat menu always lists the localized
-          Default plus every resolved level (the active pick checked). Chip
-          shows the active level name, or the localized Default when none
-          applies. */}
-      {effortVisible && (
-        <HoverHint
-          label={t('panel.effort.hint', { level: effortLabel })}
-          side="top"
-        >
-          <button
-            type="button"
-            key={`effort-${effectiveEffort ?? 'default'}`}
-            className={`btn btn-icon chat-panel-effort-badge${effortMenu ? ' effort-expanded' : ''}`}
-            data-effort-id={effectiveEffort}
-            disabled={chipsDisabled}
-            aria-haspopup="menu"
-            aria-expanded={!!effortMenu}
-            aria-label={t('panel.effort.aria', { level: effortLabel })}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation()
-              const rect = (e.currentTarget as HTMLButtonElement).getBoundingClientRect()
-              setEffortMenu({ x: rect.left, y: rect.top - 4 })
-            }}
-          >
-            <IconLayers size={14} aria-hidden />
-            <span className="chat-panel-effort-label"><span>{effortLabel}</span></span>
-          </button>
-        </HoverHint>
-      )}
       {/* Extended-thinking control. Shown unless the model is known to not
           support thinking (thinkingSupported === false → chip hidden);
           undefined capability fails open. Menu offers Auto (model decides),
@@ -1193,10 +1161,6 @@ export const ChatPanel = memo(function ChatPanel({
     chipsDisabled,
     commitFastMode,
     currentDisplay,
-    effectiveEffort,
-    effortLabel,
-    effortMenu,
-    effortVisible,
     fastCooldown,
     fastOn,
     fastState,
@@ -1556,31 +1520,6 @@ export const ChatPanel = memo(function ChatPanel({
               onSelect={(name) => commitAgent(name)}
               onClose={() => setPersonaMenu(null)}
               onCreateAgent={onOpenAgentSettings}
-            />
-          )}
-        </AnimatePresence>
-        <AnimatePresence>
-          {effortMenu && (
-            <ContextMenu
-              key="effort"
-              x={effortMenu.x}
-              y={effortMenu.y}
-              placement="above"
-              onClose={() => setEffortMenu(null)}
-              items={[
-                {
-                  label: t('panel.effort.default'),
-                  checked: explicitEffort === undefined,
-                  disabled: chipsDisabled,
-                  onClick: () => { setEffortMenu(null); commitEffortLevel(undefined) },
-                },
-                ...effortOptions.map((option) => ({
-                  label: option.name,
-                  checked: explicitEffort === option.id,
-                  disabled: chipsDisabled,
-                  onClick: () => { setEffortMenu(null); commitEffortLevel(option.id) },
-                })),
-              ]}
             />
           )}
         </AnimatePresence>
