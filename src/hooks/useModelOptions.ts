@@ -58,6 +58,9 @@ export interface ModelOptions {
    *  picker resolves each model's reasoning levels from this through the
    *  shared resolver. */
   modelCapabilities?: Record<string, ModelCapabilityDeclaration>
+  /** The profile's per-model context-window overrides (exact-id keyed) — the
+   *  picker's effort flyout shows the lit model's declared window. */
+  modelContextWindows?: Record<string, number>
 }
 
 export function useModelOptions(_sessionId: string, enabled: boolean, profileId?: string): ModelOptions {
@@ -121,5 +124,11 @@ export function useModelOptions(_sessionId: string, enabled: boolean, profileId?
   // The adapter owns normalization, cap enforcement, and same-tab sync.
   const { recents } = useRecentModels()
 
-  return { models, recents, defaultModel, modelCapabilities: snap?.modelCapabilities }
+  return {
+    models,
+    recents,
+    defaultModel,
+    modelCapabilities: snap?.modelCapabilities,
+    modelContextWindows: snap?.modelContextWindows,
+  }
 }

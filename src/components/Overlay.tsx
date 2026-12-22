@@ -128,6 +128,10 @@ export interface OverlayProps {
   portal?: boolean
   /** Explicit logical parent for sibling/state-owned surface workflows. */
   surfaceParentId?: string
+  /** Owning panel id recorded as the VALUE of the portalled backdrop's
+   *  `[data-portaled]` marker (per-panel click-attribution / EasterEgg
+   *  exemption). Omitted = '' (an app-level surface). */
+  portalOwnerId?: string
   /** When false, children ARE the card (settings/git/tasks/lightbox panels
    *  carry their own card class). Default: true unless the variant has no card
    *  class. */
@@ -199,6 +203,7 @@ export function Overlay(props: OverlayProps) {
     backdropClassName,
     portal,
     surfaceParentId,
+    portalOwnerId,
     renderCard,
     keepMounted = false,
     motion: motionMode = 'css',
@@ -362,7 +367,7 @@ export function Overlay(props: OverlayProps) {
     // The portal forfeits the container's custom properties, so the surface
     // declares itself portalled and lets the compensations hang off it —
     // see PORTAL_MARKER (src/theme.ts) and the body.has-bg block in layout.css.
-    ...(usePortal ? { [PORTAL_MARKER]: '' } : {}),
+    ...(usePortal ? { [PORTAL_MARKER]: portalOwnerId ?? '' } : {}),
     ref: setBackdropEl,
     ...(backdropDismiss
       ? {

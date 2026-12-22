@@ -268,10 +268,6 @@
 [data-skin="brutalist"] .settings-skill-mode-card input[type="radio"]:checked {
   border-color: var(--bt-orange);
 }
-[data-skin="brutalist"] .effort-slider-range::-webkit-slider-thumb,
-[data-skin="brutalist"] .effort-slider-range::-moz-range-thumb {
-  background: var(--bt-orange);
-}
 [data-skin="brutalist"] .working-dots > span,
 [data-skin="brutalist"] .subagent-swarm-dots > span,
 [data-skin="brutalist"] .subagent-swarm-row-dot,

@@ -210,6 +210,8 @@ export interface ConfigResponse extends Partial<GlobalPrefs> {
   models?: string[]
   /** Active profile's canonical model capability declarations (for model metadata). */
   modelCapabilities?: Record<string, ModelCapabilityDeclaration>
+  /** Active profile's per-model context-window overrides (for the picker flyout). */
+  modelContextWindows?: Record<string, number>
   maxGroupPanels?: number
   maxUploadBytes?: number
   /** Internal cap on the total size of pasted images in one message (bytes).

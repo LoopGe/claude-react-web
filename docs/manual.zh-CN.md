@@ -92,7 +92,7 @@ npm i -g claude-react-web && claude-react-web
 | 会话标题 | 重新生成标题 | 悬停提示 `Click title to regenerate · <工作目录>` |
 | 权限模式 | 打开模式菜单 | 显示三档：始终询问 / 按需确认 / 全部允许 |
 | `fast` | 开关快速模式 | 提示 `Fast mode: on/off · Opus-only · faster output, premium pricing · click to toggle` |
-| Effort | 打开 `EffortSlider` | 推理深度与花费（`low`→`max`） |
+| Effort | 打开推理等级菜单 | 默认加上模型声明档位；`Ctrl+T` 循环切换 |
 | Persona | 选择自定义 Agent | `Persona: <名称> · its prompt, model and tool limits drive the main thread · click to change` |
 | Thinking | 思考预算菜单 | `auto` / `off` / `4k`/`8k`/`16k`/`32k tokens` + `reasoning: default/summarized/hidden` |
 | 模型 | 打开 `ModelPicker` | 切模型（下一次助手回合生效） |

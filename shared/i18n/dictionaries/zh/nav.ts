@@ -126,6 +126,7 @@ export const zh = {
   'newSession.effort': '推理等级',
   'newSession.effortMenu': '推理等级档位',
   'newSession.effortDefault': '默认',
+  'newSession.contextWindow': '上下文窗口：{size}',
   'newSession.back': '返回',
   'newSession.thinking': '思考',
   'newSession.thinkingMenu': '思考模式',

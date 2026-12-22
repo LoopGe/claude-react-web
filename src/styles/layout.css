@@ -1446,103 +1446,6 @@ body.resizing-col .app-body {
   }
 }
 
-/* Effort-level slider popover — anchored under the effort chip. Reuses the
-   .ctx-menu surface language (elevated bg, border, shadow, pop-in). */
-.effort-slider {
-  position: fixed;
-  width: 240px;
-  padding: var(--space-3) var(--space-3-5) var(--space-2-5);
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--card-shadow);
-  z-index: var(--z-overlay);
-  user-select: none;
-  transform-origin: top left;
-}
-/* Entrance/exit motion driven by motion.div (initial/animate/exit) in
-   EffortSlider.tsx — no data-state rules needed. */
-.effort-slider-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: var(--space-2);
-}
-.effort-slider-title {
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-  color: var(--fg-muted);
-}
-.effort-slider-value {
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-  font-family: var(--mono);
-  color: var(--accent-text);
-  text-transform: lowercase;
-}
-/* Native range, themed via accent. Track + thumb restyled for both webkit
-   and firefox so the discrete stops read consistently across browsers. */
-.effort-slider-range {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
-  height: var(--size-4px);
-  border-radius: var(--radius-2xs);
-  background: var(--bg-elev-2);
-  outline: none;
-  cursor: pointer;
-}
-.effort-slider-range:disabled { cursor: not-allowed; opacity: 0.45; }
-.effort-slider-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: var(--size-14px);
-  height: var(--size-14px);
-  border-radius: var(--radius-circle);
-  background: var(--accent);
-  border: 2px solid var(--bg-elev);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent),
-              var(--handle-shadow);
-  cursor: pointer;
-}
-.effort-slider-range::-moz-range-thumb {
-  width: var(--size-14px);
-  height: var(--size-14px);
-  border-radius: var(--radius-circle);
-  background: var(--accent);
-  border: 2px solid var(--bg-elev);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent),
-              var(--handle-shadow);
-  cursor: pointer;
-}
-.effort-slider-range:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent);
-}
-/* Tick labels — clickable named stops under the track. */
-.effort-slider-ticks {
-  display: flex;
-  justify-content: space-between;
-  margin-top: var(--space-2);
-  gap: var(--space-0-5);
-}
-.effort-slider-tick {
-  flex: 1;
-  padding: var(--space-0-5) 0;
-  font-size: var(--fs-2xs);
-  font-family: var(--mono);
-  color: var(--fg-muted);
-  background: transparent;
-  border: none;
-  border-radius: var(--radius-3xs);
-  cursor: pointer;
-  text-transform: lowercase;
-  text-align: center;
-  transition: color var(--motion-duration-fast) var(--motion-ease-standard), background var(--motion-duration-fast) var(--motion-ease-standard);
-}
-.effort-slider-tick:hover:not(:disabled) { background: var(--bg-elev-2); }
-.effort-slider-tick.active { color: var(--accent-text); font-weight: var(--fw-semibold); }
-.effort-slider-tick:disabled { cursor: not-allowed; }
-
 /* Meta-strip badges — model + git. Both are neutral pills sharing the
    mode badge's shape (rounded, mono, icon + value, hover/focus/disabled
    states). They differ only in semantics:
@@ -2325,13 +2228,10 @@ body.resizing-col .app-body {
      attribute stamped by whoever performs the portal (see PORTAL_MARKER in
      src/theme.ts). Deliberately a marker rather than a roster of class names: a
      surface gets the compensation by portalling, not by being listed here.
-     The two surfaces that portal on their own — .effort-slider,
-     .appearance-panel — used to predate the marker and keep opaque fills under
-     a wallpaper today; they now stamp it too (EffortSlider / AppearancePanel
-     each call `markPortaledSurface`). Note that
-     .effort-slider is NOT a glass surface: its own fill is `var(--bg-elev)`, so
-     stamping the marker makes the whole slider — panel, track, thumb outline —
-     follow the Content slider. .appearance-panel DOES paint from
+     The surface that portals on its own — .appearance-panel — used to predate
+     the marker and keep opaque fills under a wallpaper today; it now stamps
+     it too (AppearancePanel calls `markPortaledSurface`). .appearance-panel
+     DOES paint from
      --glass-surface-bg, so only its inherited interior (swatch/skin rows,
      inputs) follows; that is the same fixed-frost contract every floating
      glass surface has.

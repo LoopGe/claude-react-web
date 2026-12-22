@@ -1272,12 +1272,11 @@
 
 /* Popovers whose surfaces predate the V2 adoption carry their own
    classes (they never joined glass.css's top-light roster): the schedule
-   sheet, project switch, effort slider, swarm monitor, context-orb
+   sheet, project switch, swarm monitor, context-orb
    breakdown and the monitor/todo detail cards. They share the small
    floating recipe and keep their own elevation token. */
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .schedule-picker,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-pop,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .effort-slider,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-swarm-pop,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-orb-pop,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-detail-pop,
@@ -1318,9 +1317,11 @@
   box-shadow: var(--v2-control-hover-shadow);
 }
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .lightbox-tool:hover:not(:disabled) {
+  background-color: var(--v2-control-hover-fill);
+}
 /* Controls inside those popovers follow the same glass family: the
    project actions and schedule presets are chips, the custom-time field is
-   a recessed well, and the effort ticks only take the hover plate. */
+   a recessed well. */
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-pop-action,
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .schedule-preset {
   background-color: var(--v2-glass-fill);
@@ -1335,16 +1336,10 @@
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-hover-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .effort-slider-tick:hover:not(:disabled) {
-  background-color: var(--v2-control-hover-fill);
-}
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .schedule-custom input {
   background-color: var(--v2-field-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-field-inset);
-}
-
-  background-color: var(--v2-control-hover-fill);
 }
 
 /* Interior dividers follow the glass line, not the opaque border. */
@@ -1387,7 +1382,6 @@
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-panel,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .schedule-picker,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-pop,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .effort-slider,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-swarm-pop,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-orb-pop,
   :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-detail-pop,

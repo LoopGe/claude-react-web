@@ -92,7 +92,7 @@ A row of chips sits in each panel header, left to right:
 | Session title | Regenerate the title | Tooltip `Click title to regenerate · <cwd>` |
 | Permission mode | Open the mode menu | Shows the three presets: Always ask / Ask when needed / Allow everything |
 | `fast` | Toggle fast mode | `Fast mode: on/off · Opus-only · faster output, premium pricing · click to toggle` |
-| Effort | Open `EffortSlider` | Reasoning depth vs. spend (`low`→`max`) |
+| Effort | Open the effort menu | Default plus the model's levels; `Ctrl+T` cycles |
 | Persona | Pick a custom agent | `Persona: <name> · its prompt, model and tool limits drive the main thread · click to change` |
 | Thinking | Thinking budget menu | `auto` / `off` / `4k`/`8k`/`16k`/`32k tokens` + `reasoning: default/summarized/hidden` |
 | Model | Open `ModelPicker` | Switch models (applies to the next assistant turn) |

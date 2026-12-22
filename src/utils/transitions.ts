@@ -22,7 +22,7 @@ export const EXIT_TRANSITION = { duration: 0.12, ease: [0.4, 0, 1, 1] as const }
 const ENTER_EASE = ENTER_TRANSITION.ease
 const EXIT_EASE = EXIT_TRANSITION.ease
 
-// Menu/picker popovers (ContextMenu / EffortSlider / ModelPicker) use
+// Menu/popover surfaces (ContextMenu) use
 // --motion-duration-fast (120ms) for BOTH entrance and exit (the ctx-menu-in
 // /ctx-menu-out keyframes both used `fast`), so their entrance is 120ms, not
 // 180ms like the recap/pinned overlays above. Exit reuses EXIT_TRANSITION.
@@ -77,8 +77,7 @@ export function useOverlayMotion() {
 }
 
 /**
- * Anchored popover/menu/picker motion (ContextMenu / EffortSlider /
- * ModelPicker / PluginPopover): scale 0.98 + a 4px upward nudge on enter,
+ * Anchored popover/menu motion (ContextMenu / PluginPopover): scale 0.98 + a 4px upward nudge on enter,
  * 2px on exit — mirrors the old ctx-menu-in/out keyframes. Enter uses
  * MENU_ENTER (120ms), exit uses EXIT (120ms). `pointerEvents:'none'` on exit
  * so the fading surface can't be clicked.

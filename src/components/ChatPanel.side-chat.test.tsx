@@ -87,7 +87,22 @@ vi.mock('./Chat', () => ({
   },
 }))
 
+// The real picker is covered by ModelPicker.test.tsx; here a stub exposes one
+// pick so ChatPanel's commit routing (atomic /model vs /effort-level) is
+// observable without driving the searchable list.
+let pickerPick: { model: string; effort?: string } = { model: 'next-model', effort: 'low' }
+vi.mock('./ModelPicker', () => ({
+  ModelPicker: ({ onSelect }: { onSelect: (model: string, effort?: string) => void }) => (
+    <button
+      type="button"
+      data-testid="model-picker-stub"
+      onClick={() => onSelect(pickerPick.model, pickerPick.effort)}
+    />
+  ),
+}))
+
 import { ChatPanel } from './ChatPanel'
+import { api } from '../hooks/useApi'
 import { ToastProvider } from './ToastProvider'
 import { sessionStoreRegistry } from '../session-store/registry'
 import type { ConfirmRequest } from '../hooks/useDialogHosts'
@@ -523,4 +538,74 @@ describe('ChatPanel composer session controls', () => {
     )
     expect(lastChatProps.composerControls).toBe(controls)
   })
+
+  it('cycles the session effort level with Ctrl+T from the focused panel', () => {
+    const post = vi.mocked(api.post)
+    post.mockClear()
+    const session = makeSession('main-effort-cycle')
+    render(
+      <ToastProvider>
+        <ChatPanel {...basePanelProps} session={session} />
+      </ToastProvider>,
+    )
+
+    fireEvent.keyDown(window, { key: 't', ctrlKey: true })
+    expect(post).toHaveBeenCalledWith('/sessions/main-effort-cycle/effort-level', { level: 'low' })
+  })
+
+  it('ignores Ctrl+T on an unfocused panel', () => {
+    const post = vi.mocked(api.post)
+    post.mockClear()
+    const session = makeSession('main-effort-unfocused')
+    render(
+      <ToastProvider>
+        <ChatPanel {...basePanelProps} focused={false} session={session} />
+      </ToastProvider>,
+    )
+
+    fireEvent.keyDown(window, { key: 't', ctrlKey: true })
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('commits model + effort in one POST through the model dialog', () => {
+    const post = vi.mocked(api.post)
+    post.mockClear()
+    pickerPick = { model: 'next-model', effort: 'low' }
+    const session = makeSession('main-model-atomic')
+    render(
+      <ToastProvider>
+        <ChatPanel {...basePanelProps} session={session} />
+      </ToastProvider>,
+    )
+
+    fireEvent.click(renderedComposerShelf().querySelector('.chat-panel-model-badge')!)
+    fireEvent.click(document.querySelector('[data-testid="model-picker-stub"]')!)
+    expect(post).toHaveBeenCalledWith('/sessions/main-model-atomic/model', {
+      model: 'next-model',
+      effort: 'low',
+    })
+  })
+
+  it('routes a same-model pick through the effort endpoint', () => {
+    const post = vi.mocked(api.post)
+    post.mockClear()
+    pickerPick = { model: 'test-model', effort: 'low' }
+    const session = makeSession('main-model-same')
+    render(
+      <ToastProvider>
+        <ChatPanel {...basePanelProps} session={session} />
+      </ToastProvider>,
+    )
+
+    fireEvent.click(renderedComposerShelf().querySelector('.chat-panel-model-badge')!)
+    fireEvent.click(document.querySelector('[data-testid="model-picker-stub"]')!)
+    expect(post).toHaveBeenCalledWith('/sessions/main-model-same/effort-level', { level: 'low' })
+  })
 })
+
+/** Render the captured composer shelf (the stubbed <Chat> never mounts it
+ *  itself) so the model chip is clickable in the DOM. */
+function renderedComposerShelf(): HTMLElement {
+  const shelf = lastChatProps.composerShelf as ReactElement
+  return render(<ToastProvider>{shelf}</ToastProvider>).container
+}
