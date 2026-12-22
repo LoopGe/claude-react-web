@@ -22,6 +22,7 @@ import type { AtPickerRow } from './at-picker-rows'
 import { formatActionMention } from '../../shared/mention-actions'
 import { formatPluginMention } from '../../shared/app-plugins/mention-sources'
 import { IconFolder, IconFileText, IconChevronRight, IconMessageCircle, IconQuote, IconExternalLink, IconBot, IconZap, IconLayers } from './icons/ToolIcons'
+import { SessionStatusDot } from './SessionStatusDot'
 import { useT } from '../i18n/useT'
 
 interface Props {
@@ -168,8 +169,8 @@ export default function FilePicker({
         ) : r.kind === 'session' ? (
           <>
             {r.status !== undefined && (
-              <span
-                className={`session-status-dot status-${r.status}`}
+              <SessionStatusDot
+                status={r.status}
                 role="img"
                 aria-label={r.statusText ?? r.status}
               />

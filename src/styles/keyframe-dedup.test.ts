@@ -32,11 +32,6 @@ const GROUPS = [
     references: { 'chat.css': 2 },
   },
   {
-    canonical: 'status-pulse',
-    retired: ['msg-queued-pulse', 'msg-processing-pulse', 'session-nav-pulse', 'titlebar-tab-pulse'],
-    references: { 'layout.css': 1, 'session-list.css': 1 },
-  },
-  {
     canonical: 'opacity-pulse-40',
     retired: ['workflow-pulse', 'session-await-pulse'],
     references: { 'chat.css': 1, 'session-list.css': 1 },

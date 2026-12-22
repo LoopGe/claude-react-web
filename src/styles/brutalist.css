@@ -273,18 +273,23 @@
 [data-skin="brutalist"] .subagent-swarm-row-dot,
 [data-skin="brutalist"] .subagent-child-dot-running,
 [data-skin="brutalist"] .workflow-child-status-running,
-[data-skin="brutalist"] .session-nav-dot,
 [data-skin="brutalist"] .chat-panel-unread,
 /* Canonical status dots (spec role table: 状态点 = orange). Working/active
    and unread all read orange — the states stay distinguishable via their
    animation, size and labels; live/err/waiting/dormant keep their semantic
    inks (ok / danger / warn / muted) untouched. */
-[data-skin="brutalist"] .session-status-dot.status-working,
 [data-skin="brutalist"] .session-status-dot.status-unread,
 [data-skin="brutalist"] .chat-panel-status.working,
 [data-skin="brutalist"] .chat-panel-working-dot,
 [data-skin="brutalist"] .side-chat-expand-tab-dot {
   background: var(--bt-orange);
+}
+/* The working state is the shared IconLoader spinner now, not a filled dot:
+   recolor its stroke (`currentColor`) instead of filling the transparent
+   12px slot. */
+[data-skin="brutalist"] .session-nav-dot,
+[data-skin="brutalist"] .session-status-dot.status-working {
+  color: var(--bt-orange);
 }
 /* The waiting state mutes those dots — re-assert it above the remap. */
 [data-skin="brutalist"] .working-bar-waiting .working-dots > span {

@@ -23,12 +23,13 @@ import { useWsHub } from '../hooks/useWsHub'
 import { api } from '../hooks/useApi'
 import { useLocale, useT, type TFunction } from '../i18n/useT'
 import { useToast } from '../hooks/useToast'
-import { statusLabel, teamMemberDotModifier } from '../utils/session-status'
+import { statusLabel, teamMemberDotModifier, type SessionDotStatus } from '../utils/session-status'
 import { SideCard } from './SideCard'
 import { TeamApprovalsCard } from './TeamApprovalsCard'
 import { useTeamStats } from './useTeamStats'
 import { aggregateTeamStats, formatMemberStats, formatTeamTotals } from './team-stats'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
+import { SessionStatusDot } from '../components/SessionStatusDot'
 import {
   preferTeamSnapshot,
   teamMemberDisplayName,
@@ -72,9 +73,9 @@ function TeamMessageKindLabel(t: TFunction<'chat'>, kind: TeamSnapshot['messages
 type MessageFilter = 'all' | TeamMessage['kind'] | 'unread'
 
 /** Task status → the shared `.session-status-dot` modifier: pending is the
- *  hollow dormant ring, in_progress the accent working dot, completed the ok
- *  live dot, cancelled the muted ended dot. */
-function teamTaskDotModifier(status: TeamTaskStatus): string {
+ *  hollow dormant ring, in_progress the accent working spinner, completed the
+ *  ok live dot, cancelled the muted ended dot. */
+function teamTaskDotModifier(status: TeamTaskStatus): SessionDotStatus {
   switch (status) {
     case 'pending':
       return 'dormant'
@@ -1026,8 +1027,9 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     return (
       <li key={task.id} className={`side-list-row team-task-row team-task-item${done ? ' done' : ''}`}>
         <div className="team-task-top">
-          <span
-            className={`session-status-dot team-task-status status-${teamTaskDotModifier(task.status)}`}
+          <SessionStatusDot
+            status={teamTaskDotModifier(task.status)}
+            className="team-task-status"
             aria-hidden="true"
           />
           <div className="team-task-text">
@@ -1425,8 +1427,8 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                         )}
                       </span>
                       <span className="side-list-num team-member-status">
-                        <span
-                          className={`session-status-dot status-${teamMemberDotModifier(s)}`}
+                        <SessionStatusDot
+                          status={teamMemberDotModifier(s)}
                           aria-hidden="true"
                         />
                         {status}

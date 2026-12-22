@@ -4,7 +4,7 @@
 // flips during streaming).
 //
 // One line only: pending badge, permission-mode glyph, title, and the
-// status dot shared with the header tabs. Everything else (cwd, model, message
+// status marker shared with the header tabs. Everything else (cwd, model, message
 // and viewer counts, sleep/delete) is deliberately absent — the HoverPopover
 // carries the full status/path/counter detail and the right-click menu carries
 // the actions, so the row stays scannable.
@@ -18,6 +18,7 @@ import { HoverPopover } from '../HoverPopover'
 import { SessionHoverContent } from './SessionHoverContent'
 import { PermissionModeIcon, permissionModeLabel } from '../permission-mode-display'
 import { PinnedGlyph } from '../PinnedGlyph'
+import { SessionStatusDot } from '../SessionStatusDot'
 import { IconUsers } from '../icons/ToolIcons'
 import { leadTeamRootId, useTeamAttention } from '../../team/team-attention'
 import { useSessionBadges, type SessionBadgeView } from '../../app-plugins/session-badges'
@@ -136,7 +137,7 @@ export const SessionCard = memo(function SessionCard({
   // crash recovery and resume to 'working', and a running-but-errored session
   // to 'err'. A resume in flight is App state the fold cannot see, so it is
   // layered on top exactly as the nav strip does. Precedence mirrors the
-  // header: working pulse > unread > the exceptional status dot.
+  // header: working spinner > unread > the exceptional status dot.
   const dotStatus = isResuming ? 'working' : tabDotStatus(s)
   const dot = dotStatus === 'working' ? 'working' : hasUnread ? 'unread' : dotStatus
   // The wording the row no longer prints stays reachable: title/aria on the
@@ -297,11 +298,7 @@ export const SessionCard = memo(function SessionCard({
             {s.pinned && <PinnedGlyph className="session-item-pin" />}
           </strong>
           {dot !== null && (
-            <span
-              className={`session-status-dot status-${dot}`}
-              role="img"
-              aria-label={dotAria}
-            />
+            <SessionStatusDot status={dot} role="img" aria-label={dotAria} />
           )}
         </div>
       )}

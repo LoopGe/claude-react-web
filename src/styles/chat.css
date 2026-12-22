@@ -719,7 +719,7 @@ button.chat-empty-env-chip:hover {
 }
 /* While the async mcp-status lookup is in flight the dot pulses as a loading
    placeholder, then hands over to the resolved color. Same opacity-pulse
-   shape as the other dot pulses (status-pulse / opacity-pulse-30),
+   shape as the other dot pulses (opacity-pulse-30),
    gated by reduced-motion. */
 .chat-empty-env-dot[data-status='loading'] {
   background: var(--fg-muted);

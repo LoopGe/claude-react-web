@@ -238,11 +238,13 @@ describe('SessionCard status dot matches the header fold', () => {
     expect(statusDot(container)).toBeNull()
   })
 
-  it('renders the working dot for an active turn', () => {
+  it('renders the working spinner for an active turn', () => {
     const { container } = render(
       <SessionCard {...baseProps} session={makeSession({ working: true })} />,
     )
-    expect(statusDot(container)?.classList.contains('status-working')).toBe(true)
+    const dot = statusDot(container)
+    expect(dot?.classList.contains('status-working')).toBe(true)
+    expect(dot?.querySelector('.icon-loader.glyph-spin')).toBeTruthy()
   })
 
   it('renders the waiting dot when a background subagent is still running', () => {
@@ -253,6 +255,7 @@ describe('SessionCard status dot matches the header fold', () => {
       />,
     )
     expect(statusDot(container)?.classList.contains('status-waiting')).toBe(true)
+    expect(statusDot(container)?.querySelector('.icon-loader')).toBeNull()
   })
 
   it('renders the err dot for a running session that errored', () => {
