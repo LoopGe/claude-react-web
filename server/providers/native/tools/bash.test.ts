@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NativeTaskManager, type TaskNotificationFacts } from '../task-manager.js'
@@ -132,6 +133,53 @@ async function expectGone(pid: number, ms = 5000): Promise<void> {
   throw new Error(`pid ${pid} still alive after ${ms}ms`)
 }
 
+/** Reserve a free localhost port, release it, and return the number. */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer()
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      const port = typeof address === 'object' && address !== null ? address.port : 0
+      server.close(() => resolve(port))
+    })
+  })
+}
+
+/** Can a TCP client connect to the port right now? */
+function canConnect(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host: 'localhost', port })
+    const done = (ok: boolean) => {
+      socket.destroy()
+      resolve(ok)
+    }
+    socket.once('connect', () => done(true))
+    socket.once('error', () => done(false))
+    socket.setTimeout(500, () => done(false))
+  })
+}
+
+/** Poll until something accepts connections on the port. */
+async function expectPortListening(port: number, ms = 5000): Promise<void> {
+  const deadline = Date.now() + ms
+  while (Date.now() < deadline) {
+    if (await canConnect(port)) return
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  throw new Error(`port ${port} never accepted connections`)
+}
+
+/** Poll until nothing accepts connections on the port. */
+async function expectPortClosed(port: number, ms = 5000): Promise<void> {
+  const deadline = Date.now() + ms
+  while (Date.now() < deadline) {
+    if (!(await canConnect(port))) return
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  throw new Error(`port ${port} is still accepting connections`)
+}
+
 describe.runIf(process.platform === 'win32')('bashTool win32 tree kill', () => {
   // Git Bash's bash.exe is a launcher: the real shell and the command run as
   // descendants, so the kill must take the whole tree — a direct-child kill
@@ -157,6 +205,46 @@ describe.runIf(process.platform === 'win32')('bashTool win32 tree kill', () => {
       if (descendantPid > 0) {
         spawnSync('taskkill', ['/PID', String(descendantPid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
       }
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 20_000)
+
+  // Regression for the 2026-12-22 session: the npx → cmd → vite tree's
+  // ParentProcessId chain runs through a dead intermediate, so taskkill /T
+  // rooted at the spawned bash pid reached only the outer bash and vite kept
+  // listening. Job-object membership does not depend on that chain.
+  it('timeout kills the whole npx → vite tree and frees its port', async () => {
+    const port = await freePort()
+    const run = bashTool.run(
+      { command: `npx vite --port ${port} --strictPort`, timeout_ms: 6000 },
+      ctx(process.cwd()),
+    )
+    // The port must actually be bound before the timeout — otherwise a failed
+    // npx launch would make the closed-port assertion pass vacuously.
+    try {
+      await expectPortListening(port, 5000)
+    } catch (err) {
+      const late = await run
+      throw new Error(`${err instanceof Error ? err.message : String(err)}; result: ${late.text.slice(0, 300)}`)
+    }
+    const res = await run
+    expect(res.isError).toBe(true)
+    expect(res.text).toContain('timed out after 6000ms')
+    await expectPortClosed(port)
+  }, 30_000)
+
+  it('kills detached leftovers when the command exits normally', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'bash-leftover-'))
+    try {
+      await writeFile(join(dir, 'sleeper.js'), 'console.log(process.pid); setInterval(() => {}, 1000)', 'utf8')
+      // The subshell detaches the sleeper; bash sleeps so the sleeper can
+      // print its pid, then exits normally. Strict cleanup must kill it.
+      const res = await bashTool.run({ command: '(node sleeper.js &) ; sleep 0.5; echo started' }, ctx(dir))
+      expect(res.isError).toBeFalsy()
+      const pidLine = /^(\d+)\r?$/m.exec(res.text)
+      expect(pidLine).not.toBeNull()
+      await expectGone(Number(pidLine![1]))
+    } finally {
       await rm(dir, { recursive: true, force: true })
     }
   }, 20_000)

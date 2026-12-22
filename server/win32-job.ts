@@ -47,6 +47,11 @@ interface Win32Bindings {
   openProcess(desiredAccess: number, inheritHandle: number, pid: number): Handle | null
   getProcessTimes(process: Handle, creation: Buffer, exit: Buffer, kernel: Buffer, user: Buffer): number
   closeHandle(handle: Handle): number
+  createJobObject(attributes: null, name: null): Handle
+  setInformationJobObject(job: Handle, infoClass: number, info: Buffer, length: number): number
+  assignProcessToJobObject(job: Handle, process: Handle): number
+  terminateJobObject(job: Handle, exitCode: number): number
+  getLastError(): number
 }
 
 // koffi's type registry is global per process: the named FILETIME struct is
@@ -69,6 +74,11 @@ function bindings(): Win32Bindings {
       openProcess: bind('OpenProcess', PVOID, ['uint32', 'int', 'uint32']),
       getProcessTimes: bind('GetProcessTimes', 'int', [PVOID, PFILETIME, PFILETIME, PFILETIME, PFILETIME]),
       closeHandle: bind('CloseHandle', 'int', [PVOID]),
+      createJobObject: bind('CreateJobObjectW', PVOID, ['void *', 'void *']),
+      setInformationJobObject: bind('SetInformationJobObject', 'int', [PVOID, 'int', PVOID, 'uint32']),
+      assignProcessToJobObject: bind('AssignProcessToJobObject', 'int', [PVOID, PVOID]),
+      terminateJobObject: bind('TerminateJobObject', 'int', [PVOID, 'uint32']),
+      getLastError: bind('GetLastError', 'uint32', []),
     } as unknown as Win32Bindings
   } catch (err) {
     // koffi is optional: absence or a broken native load is a real deployment
@@ -127,6 +137,81 @@ export function captureBirthTime(pid: number): string | null {
   return out === '' ? null : out
 }
 
+// ── Kill-on-close Job Object containment ───────────────────────────────────
+
+/** PROCESS_TERMINATE | PROCESS_SET_QUOTA — the access rights
+ *  AssignProcessToJobObject requires on the target process handle. */
+const PROCESS_ASSIGN_JOB_ACCESS = 0x0101
+const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+/** sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION) on 64-bit Windows;
+ *  LimitFlags is the uint32 at offset 16 (after the two LARGE_INTEGERs). */
+const JOB_EXTENDED_LIMIT_INFO_BYTES = 144
+const JOB_EXTENDED_LIMIT_FLAGS_OFFSET = 16
+
+/** One kill-on-close Job Object. Membership is by job handle, NOT by the
+ *  process ParentProcessId tree, so descendants stay reachable even after an
+ *  intermediate shell/launcher exits (the gap that defeated taskkill /T on
+ *  Git Bash → npx → cmd → node trees). Closing the handle kills every member
+ *  still alive; the kernel does that on host crash too. */
+export interface Win32Job {
+  /** Put a freshly spawned process (and every descendant it later creates)
+   *  into the job. False when the process handle cannot be opened/assigned
+   *  (e.g. an outer job that refuses new members) — the caller falls back to
+   *  the guarded taskkill path. */
+  assign(pid: number): boolean
+  /** Terminate every process currently in the job (kill-on-close stays armed). */
+  terminate(): void
+  /** Close the job handle. With kill-on-close armed, this also kills any
+   *  remaining members. Idempotent. */
+  close(): void
+}
+
+/** Create a kill-on-close job, or null when koffi / the job APIs are
+ *  unavailable (the caller then keeps the existing birth-time taskkill
+ *  fallback). */
+export function createWin32Job(): Win32Job | null {
+  if (process.platform !== 'win32') return null
+  let api: Win32Bindings
+  try {
+    api = bindings()
+  } catch {
+    return null
+  }
+  const created = api.createJobObject(null, null)
+  if (isNullHandle(created)) return null
+  const limits = Buffer.alloc(JOB_EXTENDED_LIMIT_INFO_BYTES)
+  limits.writeUInt32LE(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_EXTENDED_LIMIT_FLAGS_OFFSET)
+  if (api.setInformationJobObject(created, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, limits, limits.length) === 0) {
+    log.warn(`createWin32Job: SetInformationJobObject failed (${api.getLastError()}) — using the taskkill fallback`)
+    api.closeHandle(created)
+    return null
+  }
+  let live: Handle | null = created
+  return {
+    assign(pid: number): boolean {
+      if (live === null) return false
+      const proc = api.openProcess(PROCESS_ASSIGN_JOB_ACCESS, 0, pid)
+      if (isNullHandle(proc)) return false
+      try {
+        return api.assignProcessToJobObject(live, proc) !== 0
+      } finally {
+        api.closeHandle(proc)
+      }
+    },
+    terminate(): void {
+      if (live === null) return
+      api.terminateJobObject(live, 1)
+    },
+    close(): void {
+      if (live === null) return
+      const handle = live
+      live = null
+      api.closeHandle(handle)
+    },
+  }
+}
+
 // ── Guarded taskkill fallback ──────────────────────────────────────────────
 
 /** Force-kill one process tree with taskkill /T /F, but ONLY after the
@@ -149,8 +234,11 @@ export function killTreeWin32(pid: number, birthTime: string | null): boolean {
     log.warn(`killTreeWin32(${pid}): creation time mismatch (pid reused) — refusing the tree kill`)
     return false
   }
-  // Outcome deliberately unchecked: the tree exiting between guard and kill
-  // is the same race class as POSIX ESRCH. The kill was issued.
-  spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+  // The tree may have exited between the guard and the kill (same race class
+  // as POSIX ESRCH), so a non-zero taskkill status is logged, not thrown.
+  const result = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+  if (result.status !== 0) {
+    log.warn(`killTreeWin32(${pid}): taskkill exited with status ${result.status ?? 'null'}`)
+  }
   return true
 }

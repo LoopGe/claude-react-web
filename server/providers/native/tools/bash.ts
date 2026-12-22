@@ -1,11 +1,10 @@
 // server/providers/native/tools/bash.ts
-import { spawn } from 'node:child_process'
-import { captureBirthTime } from '../../../win32-job.js'
 import { ToolInputError, type ToolDef } from './types.js'
 import { sandboxUnavailableText } from '../sandbox-types.js'
 import { withSandboxEscalationSchema } from '../../../../shared/sandbox-escalation.js'
 import { resolveBashShell } from './shell.js'
-import { CappedOutput, killTree, HEAD_CHARS, TAIL_CHARS, TRUNCATION_MARK } from './process-output.js'
+import { CappedOutput, HEAD_CHARS, TAIL_CHARS, TRUNCATION_MARK } from './process-output.js'
+import { spawnTracked } from '../../../process-tree.js'
 
 const DEFAULT_TIMEOUT_MS = 120_000
 const MAX_TIMEOUT_MS = 600_000
@@ -76,7 +75,8 @@ const bashSchema = {
         'Set to true to run this command in the background: the call returns immediately with a task id ' +
         'instead of waiting. The command then reports its own output and exit through a completion ' +
         'notification, so do not follow it with a sleep loop or a poll. Use for long-running commands ' +
-        '(servers, watches) so the turn can continue. Defaults to false.',
+        '(servers, watches) so the turn can continue. Anything left behind in the shell when the call ends ' +
+        '(e.g. `&` jobs) is killed, so use this flag instead of detaching processes. Defaults to false.',
     },
   },
   required: ['command'],
@@ -113,17 +113,13 @@ export const bashTool: ToolDef<BashInput> = {
       }
     }
     return new Promise((resolvePromise) => {
-      const child = spawn(argv[0], argv.slice(1), {
+      const tracked = spawnTracked(argv[0], argv.slice(1), {
         cwd: ctx.cwd,
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
       })
-      // Spawn-time creation identity: the win32 tree kill refuses a PID whose
-      // live creation time no longer matches (PID reuse fence).
-      const birthTime = process.platform === 'win32' && child.pid !== undefined
-        ? captureBirthTime(child.pid)
-        : null
+      const child = tracked.child
       const stdout = new CappedOutput()
       const stderr = new CappedOutput()
       let timedOut = false
@@ -133,14 +129,11 @@ export const bashTool: ToolDef<BashInput> = {
         settled = true
         clearTimeout(timer)
         ctx.signal.removeEventListener('abort', onAbort)
+        tracked.dispose()
         resolvePromise(result)
       }
       const kill = () => {
-        killTree(child, birthTime)
-        // The killed tree's stdio pipes can outlive the processes by seconds;
-        // our read ends must not keep the call (or the event loop) waiting.
-        child.stdout?.destroy()
-        child.stderr?.destroy()
+        tracked.kill()
       }
       const onAbort = () => {
         kill()
