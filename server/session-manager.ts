@@ -200,7 +200,6 @@ import {
   type TeamMemberSpawnInput,
   type TeamMemberUpdateInput,
   type TeamMessage,
-  type TeamMessageOrigin,
   type TeamIsolationMode,
   type TeamSnapshot,
   type TeamTask,
@@ -208,6 +207,7 @@ import {
   type TeamTaskStatus,
   type TeamTaskUpdateInput,
 } from '../shared/team.js'
+import { isAutomationTurnOrigin, type UserTurnOrigin } from '../shared/automation.js'
 import {
   BackgroundWatcherRegistry,
   buildTaskNotificationFrame,
@@ -3729,7 +3729,7 @@ export class SessionManager {
    *  it rides the message as a host annotation, so the provider that consumes
    *  this exact prompt injects the bodies instead of spending `Skill` tool
    *  rounds. */
-  async send(id: string, text: string, clientOperationId?: string, skillMentions?: SkillMentionBatch, origin?: TeamMessageOrigin): Promise<SentUserMessage> {
+  async send(id: string, text: string, clientOperationId?: string, skillMentions?: SkillMentionBatch, origin?: UserTurnOrigin): Promise<SentUserMessage> {
     const s = this.requireSendable(id)
     this.assertTranscriptMutable(id)
     this.assertRebuildAdmission(id)
@@ -4193,6 +4193,15 @@ export class SessionManager {
     providerContent?: readonly (ProviderContentBlock | ResolvedImageBlock)[],
     clientOperationId?: string,
   ): void {
+    // Automation provenance: remember which prompt uuid carries it so
+    // onInputConsumed can mark the turn as unattended. Covers both the idle
+    // direct-hand-off and the queued-not-published route (materialization
+    // reuses the original payload with `origin` intact).
+    const origin = (userMsg as { origin?: unknown }).origin
+    if (isAutomationTurnOrigin(origin) && typeof userMsg.uuid === 'string') {
+      const origins = (s.runtime.dispatch.automationOrigins ??= new Map())
+      origins.set(userMsg.uuid, origin)
+    }
     // A new top-level user turn invalidates the previous turn's predicted
     // next-prompt. If we leave `lastPromptSuggestion` set, it resurfaces as
     // the reconnect snapshot (subscribePromptSuggestion) and — when the SDK
@@ -4417,6 +4426,15 @@ export class SessionManager {
     const idx = list.findIndex((e) => e.u === echoUuid && e.v == null)
     if (idx === -1) return // already paired, or no such send (resume replay)
     list[idx] = { ...list[idx], v: echoUuid }
+    // A host-echo frame is the turn-start signal on providers that echo the
+    // prompt; carry an automation marker across the same boundary.
+    const origins = s.runtime.dispatch.automationOrigins
+    const automationOrigin = origins?.get(echoUuid)
+    if (origins && automationOrigin !== undefined) {
+      // Keep the uuid entry until consumption: onInputConsumed sets the same
+      // marker and deletes it (an echo provider can fire both callbacks).
+      s.runtime.turn.automationOrigin = automationOrigin
+    }
     void this.promptUuidStore.save(s.meta.id, list)
   }
 
@@ -4654,7 +4672,10 @@ export class SessionManager {
       // below then reads the dead state and clears working. A running turn's
       // prompt is never in the receipt (it lists queued/pending-dispatch
       // only), so an actually-in-flight turn keeps its owed-result authority.
-      if (cancelledConsumed) s.runtime.turn.turnActive = false
+      if (cancelledConsumed) {
+        s.runtime.turn.turnActive = false
+        s.runtime.turn.automationOrigin = undefined
+      }
       // Steer 撤回（cancelQueued 路径）：steered 消息从不在 promptUuids 里
       // （dispatch 即跳过记录，requeue 时才补录——而被撤回的不会再 requeue），
       // 所以绕过 stillUnpaired 过滤直接并入。ring 移除 / withdrawnUuids /
@@ -4786,6 +4807,7 @@ export class SessionManager {
         )
         s.runtime.turn.pendingTurns = 0
         s.runtime.turn.workingSince = undefined
+        s.runtime.turn.automationOrigin = undefined
         // The interrupt ended a dead working state without a settled turn;
         // let TeamService flush anything queued for this now-idle session,
         // unless the caller is quiescing for a rebuild (about to unload) or
@@ -5156,6 +5178,7 @@ export class SessionManager {
         s.runtime.turn.pendingTurns = 0
         s.runtime.turn.workingSince = undefined
         s.runtime.turn.turnActive = false
+        s.runtime.turn.automationOrigin = undefined
         this.broadcastGlobal({ kind: 'update', session: this.info(s) })
       }
     }
@@ -9859,9 +9882,21 @@ export class SessionManager {
         // The consumption fact on the ledger entry: withdrawal eligibility
         // and the interrupt dead-state heal read `c`, not echo pairing.
         const list = s.runtime.dispatch.promptUuids
-        if (list) {
-          const idx = list.findIndex((e) => e.u === uuid && e.c == null)
-          if (idx >= 0) list[idx] = { ...list[idx], c: consumedAt }
+        const idx = list ? list.findIndex((e) => e.u === uuid && e.c == null) : -1
+        const alreadyConsumed = idx < 0 && (list?.some((e) => e.u === uuid) ?? false)
+        if (idx >= 0 && list) {
+          list[idx] = { ...list[idx], c: consumedAt }
+        }
+        // Automation-origin consumption marks the turn unattended; every
+        // other prompt (human, team, CLI) clears the marker so interactive
+        // asks still park for a person. A duplicate consumption callback for
+        // an already-consumed prompt (test doubles can fire it twice) must
+        // not wipe the marker of the live turn.
+        if (!alreadyConsumed) {
+          const origins = s.runtime.dispatch.automationOrigins
+          const automationOrigin = origins?.get(uuid)
+          origins?.delete(uuid)
+          s.runtime.turn.automationOrigin = automationOrigin
         }
       }
       // Providers that never replay a top-level user prompt (the native
@@ -12809,6 +12844,27 @@ export class SessionManager {
     return count
   }
 
+  /** Whether this process holds a live handle for the session. */
+  isSessionLive(id: string): boolean {
+    return this.sessions.has(id)
+  }
+
+  /** Read-only cross-host ownership probe: true only when the session exists
+   *  and another host/process holds its native writer lease. */
+  isSessionHeldElsewhere(id: string): boolean {
+    if (this.sessions.has(id)) return false
+    if (this.store && !this.store.get(id)) return false
+    return this.sessionHeldElsewhere(id)
+  }
+
+  /** Whether a previously sent prompt uuid is still unconsumed on the live
+   *  session (used by automation coalescing). */
+  isPromptPending(id: string, uuid: string): boolean {
+    const s = this.sessions.get(id)
+    if (!s) return false
+    return (s.runtime.dispatch.promptUuids ?? []).some((e) => e.u === uuid && e.c == null)
+  }
+
   get(id: string): SessionInfo {
     const live = this.sessions.get(id)
     if (live) return this.info(live)
@@ -13891,6 +13947,7 @@ export class SessionManager {
     session.runtime.turn.pendingTurns = 0
     session.runtime.turn.workingSince = undefined
     session.runtime.turn.turnActive = false
+    session.runtime.turn.automationOrigin = undefined
     // The provider is gone; queued team deliveries for this session can no
     // longer be flushed on an idle boundary.
     void this.teamService.discardPendingForSession(session.meta.id, 'target session is terminated').catch((err) => {

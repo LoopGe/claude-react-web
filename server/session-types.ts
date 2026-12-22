@@ -32,6 +32,7 @@ import type { TeamSnapshot } from '../shared/team.js'
 import type { PermissionApproval } from '../shared/permission-request.js'
 import type { PluginApprovalResult } from '../shared/app-plugins/plugin-approval.js'
 import type { TaskRecordUi } from '../shared/tasks.js'
+import type { AutomationTurnOrigin } from '../shared/automation.js'
 
 /** CLI subprocess diagnostics for one session (SDK stderr tail + the
  *  optional per-session CLI debug log file). */
@@ -465,6 +466,11 @@ export interface SessionDispatchState {
    *  or page ever re-sends the withdrawn messages, so this synthetic frame
    *  is the only signal a reconnecting tab gets. */
   withdrawnUuids: string[]
+  /** Automation turn provenance keyed by the sent prompt uuid, awaiting
+   *  consumption. `onInputConsumed` moves the entry onto
+   *  `turn.automationOrigin` so the permission/elicitation/dialog brokers can
+   *  resolve interactive asks unattended for automation-origin turns. */
+  automationOrigins?: Map<string, AutomationTurnOrigin>
 }
 
 /** Build fresh, empty SessionDispatchState (spawn literal and test fixtures). */
@@ -609,6 +615,11 @@ export interface SessionTurnState {
    *  frames ('idle' | 'running' | 'requires_action'). The pump forwards the
    *  raw frame to live subscribers only on CHANGE. Ephemeral, not persisted. */
   lastSessionState?: 'idle' | 'running' | 'requires_action'
+  /** Provenance of the currently running turn when it was delivered by an
+   *  automation. Set on prompt consumption, cleared on every turn end /
+   *  teardown; the permission and broker layers read it to auto-resolve
+   *  interactive requests instead of parking them for a human. Runtime-only. */
+  automationOrigin?: AutomationTurnOrigin
 }
 
 /** Compaction / handoff in-flight control state for one Session. */

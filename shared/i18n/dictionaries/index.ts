@@ -30,6 +30,7 @@ import { en as resourcesEn, type ResourcesKey } from './en/resources'
 import { en as structuredEn, type StructuredKey } from './en/structured'
 import { en as runtimeEn, type RuntimeKey } from './en/runtime'
 import { en as tasksEn, type TasksKey } from './en/tasks'
+import { en as automationsEn, type AutomationsKey } from './en/automations'
 import { en as transcriptEn, type TranscriptKey } from './en/transcript'
 import { zh as chatZh } from './zh/chat'
 import { zh as errorsZh } from './zh/errors'
@@ -50,6 +51,7 @@ import { zh as resourcesZh } from './zh/resources'
 import { zh as structuredZh } from './zh/structured'
 import { zh as runtimeZh } from './zh/runtime'
 import { zh as tasksZh } from './zh/tasks'
+import { zh as automationsZh } from './zh/automations'
 import { zh as transcriptZh } from './zh/transcript'
 
 /** namespace → its key union. The single source of typing for `useT`. */
@@ -74,6 +76,7 @@ export interface NamespaceKeys {
   files: FilesKey
   structured: StructuredKey
   resources: ResourcesKey
+  automations: AutomationsKey
 }
 
 export type Namespace = keyof NamespaceKeys
@@ -100,6 +103,7 @@ export const DICTIONARIES: LocaleDictionaries = {
     files: filesEn,
     structured: structuredEn,
     resources: resourcesEn,
+    automations: automationsEn,
   },
   zh: {
     common: commonZh,
@@ -122,5 +126,6 @@ export const DICTIONARIES: LocaleDictionaries = {
     files: filesZh,
     structured: structuredZh,
     resources: resourcesZh,
+    automations: automationsZh,
   },
 }

@@ -17,7 +17,7 @@ import { formatApiErrorForDisplay } from '../../utils/format-error'
 import { toolResultTextRuns } from '../../../shared/tool-result-text.js'
 import { countMatches, extractPlainText, extractMessagePlainText, extractToolUseDiffText } from '../../search'
 import { getBlocks, isHumanUserMessage, userMessageOriginKind } from '../../session-store/normalize'
-import { parseMonitorEventBatch, teamMessageOrigin } from '../../../shared/user-frames.js'
+import { automationTurnOrigin, parseMonitorEventBatch, teamMessageOrigin } from '../../../shared/user-frames.js'
 import {
   formatTeamDeliveryBlockText,
   parseTeamDeliveryBatch,
@@ -534,6 +534,24 @@ export const MessageView = memo(function MessageView({
     // fields (0.3.x), isHumanUserMessage falls back to true and this branch
     // is skipped — preserving the existing "you" rendering for real input.
     if (!isHumanUserMessage(msg)) {
+      const automationOrigin = automationTurnOrigin(msg)
+      if (automationOrigin) {
+        const raw = userContent ?? ''
+        return (
+          <ToolCard
+            icon={<ToolTile tone="neutral"><IconMessageCircle /></ToolTile>}
+            title={t('msg.automationRun', { name: automationOrigin.name, run: automationOrigin.run })}
+            hideStatus
+            className="tool-card-synthetic"
+          >
+            {raw && (
+              <div className="synthetic-message-body">
+                <Markdown text={raw} searchQuery={searchQuery} activeMatchIdx={activeMatchInItem} />
+              </div>
+            )}
+          </ToolCard>
+        )
+      }
       const teamOrigin = teamMessageOrigin(msg)
       if (teamOrigin) {
         const raw = userContent ?? ''

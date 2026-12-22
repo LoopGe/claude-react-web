@@ -8,6 +8,7 @@
 // `isSidechain`.
 
 import type { TeamMessageOrigin } from './team'
+import type { AutomationTurnOrigin } from './automation'
 //
 // These two MUST be one implementation, not parallel mirrors: they are the
 // classification behind the queued-input count and the delivery badges, and
@@ -496,6 +497,25 @@ export function teamMessageOrigin(msg: UserFrameClassifierShape): TeamMessageOri
   if (!origin || typeof origin !== 'object') return null
   if ((origin.kind === 'team-message' || origin.kind === 'team-notice') && typeof origin.from === 'string') {
     return { kind: origin.kind, from: origin.from }
+  }
+  return null
+}
+
+/** Narrow a user frame's `origin` to an automation-delivered source. Returns
+ *  null for every other frame/origin shape. */
+export function automationTurnOrigin(msg: UserFrameClassifierShape): AutomationTurnOrigin | null {
+  if (msg.type !== 'user') return null
+  const origin = (msg as {
+    origin?: { kind?: unknown; automationId?: unknown; name?: unknown; run?: unknown }
+  }).origin
+  if (!origin || typeof origin !== 'object') return null
+  if (
+    origin.kind === 'automation' &&
+    typeof origin.automationId === 'string' &&
+    typeof origin.name === 'string' &&
+    typeof origin.run === 'number'
+  ) {
+    return { kind: 'automation', automationId: origin.automationId, name: origin.name, run: origin.run }
   }
   return null
 }

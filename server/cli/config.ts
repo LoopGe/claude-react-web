@@ -34,6 +34,8 @@ function curated(): Record<string, unknown> {
     firstPartyTools: config.firstPartyTools,
     maxOutputTokens: config.maxOutputTokens,
     'mentions.payload.enabled': config.mentionsPayloadEnabled,
+    'automations.enabled': config.automations.enabled,
+    'automations.maxConcurrentRuns': config.automations.maxConcurrentRuns,
     defaults: { model: config.defaultModel },
   }
 }

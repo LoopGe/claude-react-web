@@ -9,6 +9,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 import { SessionConnection, type FrameSink } from './frame-bridge.js'
 import { publishUpdateInfo, __resetUpdateInfoHubForTests } from './update-info-hub.js'
+import {
+  __resetAutomationHubForTests,
+  publishAutomationRemoved,
+  publishAutomationsSnapshot,
+  publishAutomationUpserted,
+} from './automation-hub.js'
+import type { AutomationView } from '../shared/automation.js'
 import type { UpdateInfo } from '../shared/update-info.js'
 import { createPushable, type Pushable } from './pushable.js'
 import type { TaskOutputDelta } from '../shared/task-output.js'
@@ -435,6 +442,50 @@ describe('SessionConnection (in-memory sink)', () => {
     conn.close()
     hub.publish('config')
     expect(sink.kinds('settings-changed')).toHaveLength(1)
+  })
+
+  it('seeds the automations snapshot and forwards automation-changed events until close', async () => {
+    __resetAutomationHubForTests()
+    const automation: AutomationView = {
+      id: 'aut_1',
+      name: 'Daily',
+      createdAt: 1,
+      updatedAt: 1,
+      cwd: '/repo',
+      trigger: { type: 'every', every: '10 minutes' },
+      tz: 'UTC',
+      action: { type: 'prompt', prompt: 'check', target: { kind: 'session', sessionId: 's1' } },
+      status: 'active',
+      nextDueAt: 1000,
+      runCount: 0,
+    }
+    publishAutomationsSnapshot([], 10)
+    const { sink, conn } = setup()
+    conn.start()
+    await tick()
+    expect(sink.kinds('automations-snapshot')).toEqual([
+      { kind: 'automations-snapshot', automations: [], now: 10 },
+    ])
+
+    publishAutomationUpserted(automation, 20)
+    const upsert = await waitForFrame(sink, (f) => f.kind === 'automation-changed' && f.action === 'upsert')
+    expect(upsert).toEqual({
+      kind: 'automation-changed',
+      action: 'upsert',
+      id: 'aut_1',
+      automation,
+      now: 20,
+    })
+
+    publishAutomationRemoved('aut_1', 30)
+    const removed = await waitForFrame(sink, (f) => f.kind === 'automation-changed' && f.action === 'removed')
+    expect(removed).toEqual({ kind: 'automation-changed', action: 'removed', id: 'aut_1', now: 30 })
+
+    conn.close()
+    publishAutomationsSnapshot([], 40)
+    await tick()
+    expect(sink.frames.filter((f) => f.kind === 'automations-snapshot')).toHaveLength(1)
+    __resetAutomationHubForTests()
   })
 
   it('projects bounded results on both initial and live tasks snapshots', async () => {

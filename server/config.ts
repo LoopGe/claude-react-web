@@ -100,6 +100,13 @@ interface ConfigFile {
   sandbox?: {
     mode?: string
   }
+  /** Persistent automation scheduler configuration. `enabled: false` stops
+   *  the scheduler and refuses create/update/pause/resume/remove/run-now
+   *  (existing records are kept and deferred while disabled). */
+  automations?: {
+    enabled?: boolean
+    maxConcurrentRuns?: number
+  }
   /** Fraction of the effective window (`min(model window, autoCompactWindow)`)
    *  used by the native auto-compact threshold:
    *  `min(floor(effectiveWindow × ratio), effectiveWindow − outputReserve − headroom)`.
@@ -312,6 +319,9 @@ export interface ServerConfig {
   /** Process-sandbox configuration — see ConfigFile.sandbox. Frozen; the
    *  mode defaults to workspace-write. */
   readonly sandbox: { readonly mode: SandboxMode }
+  /** Automation scheduler settings — see ConfigFile.automations. Frozen;
+   *  defaults to enabled with 4 concurrent runs. */
+  readonly automations: { readonly enabled: boolean; readonly maxConcurrentRuns: number }
   /** Resolved workspace-instruction chain configuration — see
    *  ConfigFile.workspaceInstructions. Frozen with per-field defaults. */
   readonly workspaceInstructions: WorkspaceInstructionConfig
@@ -463,6 +473,7 @@ const DEFAULTS: ServerConfig = Object.freeze<ServerConfig>({
   nativeAttachmentFidelity: true,
   nativePdfDocuments: true,
   sandbox: Object.freeze({ mode: 'workspace-write' as const }),
+  automations: Object.freeze({ enabled: true, maxConcurrentRuns: 4 }),
   workspaceInstructions: DEFAULT_WORKSPACE_INSTRUCTION_CONFIG,
   nativeAutoCompactRatio: 0.8,
   nativeAutoCompactHeadroomTokens: 65536,
@@ -782,6 +793,34 @@ function applyParsedConfig(file_: ConfigFile, stateDir: string, _file: string): 
       log.info(`sandbox.mode: ${sandboxMode}`)
     } else {
       log.warn(`ignoring invalid sandbox.mode ${JSON.stringify(sandboxMode)}; expected "off" or "workspace-write"`)
+    }
+  }
+
+  // Automations: both fields are optional; invalid values warn and keep the
+  // default (enabled, 4 concurrent runs).
+  const automationsRaw = file_.automations
+  if (automationsRaw !== undefined) {
+    if (automationsRaw && typeof automationsRaw === 'object' && !Array.isArray(automationsRaw)) {
+      const enabled = typeof automationsRaw.enabled === 'boolean'
+        ? automationsRaw.enabled
+        : DEFAULTS.automations.enabled
+      if (automationsRaw.enabled !== undefined && typeof automationsRaw.enabled !== 'boolean') {
+        log.warn(`ignoring invalid automations.enabled ${JSON.stringify(automationsRaw.enabled)}; expected a boolean`)
+      }
+      const rawMax = automationsRaw.maxConcurrentRuns
+      let maxConcurrentRuns = DEFAULTS.automations.maxConcurrentRuns
+      if (rawMax !== undefined) {
+        if (typeof rawMax === 'number' && Number.isSafeInteger(rawMax) && rawMax >= 1 && rawMax <= 32) {
+          maxConcurrentRuns = rawMax
+        } else {
+          log.warn(`ignoring invalid automations.maxConcurrentRuns ${JSON.stringify(rawMax)}; expected an integer in 1..32`)
+        }
+      }
+      ;(merged as { automations: { readonly enabled: boolean; readonly maxConcurrentRuns: number } }).automations =
+        Object.freeze({ enabled, maxConcurrentRuns })
+      log.info(`automations: enabled=${enabled}, maxConcurrentRuns=${maxConcurrentRuns}`)
+    } else {
+      log.warn('ignoring invalid automations config; expected an object')
     }
   }
 
@@ -1228,12 +1267,18 @@ export const WRITABLE_CONFIG_KEYS = [
   'fileSnapshotsMaxUntrackedBytes',
   // Nested process-sandbox mode, written as config.json's `sandbox.mode`.
   'sandbox.mode',
+  // Nested automation scheduler switches, written as config.json's
+  // `automations.enabled` / `automations.maxConcurrentRuns`.
+  'automations.enabled',
+  'automations.maxConcurrentRuns',
 ] as const
 
 /** Dotted writable keys that live in a nested config.json object. */
 const NESTED_WRITABLE_PATHS: Readonly<Record<string, readonly string[]>> = {
   'mentions.payload.enabled': ['mentions', 'payload', 'enabled'],
   'sandbox.mode': ['sandbox', 'mode'],
+  'automations.enabled': ['automations', 'enabled'],
+  'automations.maxConcurrentRuns': ['automations', 'maxConcurrentRuns'],
 }
 
 /** Set a nested value, creating only the objects on the path. */

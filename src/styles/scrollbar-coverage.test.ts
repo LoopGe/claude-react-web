@@ -54,6 +54,7 @@ function hiddenSelectors(): Set<string> {
  *  a dead entry and a second host cannot silently keep the native bar. */
 const OVERLAY_WIRED: Record<string, string | string[]> = {
   '.composer-preview': 'src/components/Composer.tsx',
+  '.automations-body': 'src/components/AutomationsModal.tsx',
   '.edit-diff-scroll': 'src/components/tool-views/EditWriteViews.tsx',
   '.file-viewer-code': 'src/components/file-preview/NumberedCode.tsx',
   '.file-viewer-md': 'src/components/file-preview/FilePreviewBody.tsx',

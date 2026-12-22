@@ -378,6 +378,9 @@ export class PermissionBroker {
     onPendingChanged: (session: Session) => void,
   ): Promise<PluginApprovalResult> {
     if (ctx.signal.aborted) return Promise.resolve({ outcome: 'cancelled' })
+    if (session.runtime.turn.automationOrigin !== undefined) {
+      return Promise.resolve({ outcome: 'cancelled' })
+    }
     const toolUseID = ctx.toolUseID ?? ''
     const broadcastReq = (s: Session, p: PendingPermission) => {
       const snapshot = toSnapshot(p)
@@ -468,7 +471,19 @@ export class PermissionBroker {
           suppressAlwaysAllowRule?: boolean
           label?: string
         } = {},
-      ) => this.createPendingRequest(session, ctx, broadcastReq, broadcastRes, onPendingChanged, (pid, resolve, abortHandler) => ({
+      ) => {
+        // Automation-origin turns run unattended: never park an interactive
+        // ask for a human. Deny immediately so the model can re-plan and the
+        // transcript shows the denial.
+        const automationOrigin = session.runtime.turn.automationOrigin
+        if (automationOrigin !== undefined) {
+          return Promise.resolve(
+            denyResult(
+              `Automation "${automationOrigin.name}" is running unattended: interactive permission requests are auto-denied.`,
+            ),
+          )
+        }
+        return this.createPendingRequest(session, ctx, broadcastReq, broadcastRes, onPendingChanged, (pid, resolve, abortHandler) => ({
         kind: 'permission' as const,
         id: pid,
         toolName,
@@ -488,6 +503,7 @@ export class PermissionBroker {
         signal: ctx.signal,
         abortHandler,
       }), opts.label ?? `tool permission request — ${toolName}`)
+      }
       // Per-call trace ?gated through the scope logger. To enable just
       // this scope without flooding the rest:
       //   LOG_LEVEL=debug LOG_SCOPES=broker
@@ -509,6 +525,19 @@ export class PermissionBroker {
       // circuit it: the model sees our `message` as the tool_result and
       // proceeds as if it got a real answer. See docs in README.
       if (toolName === 'AskUserQuestion') {
+        const automationOrigin = session.runtime.turn.automationOrigin
+        if (automationOrigin !== undefined) {
+          return {
+            behavior: 'deny',
+            message: JSON.stringify({
+              note: `Automation "${automationOrigin.name}" is running unattended: interactive questions are unavailable.`,
+              answers: [],
+            }),
+            interrupt: false,
+            toolUseID: ctx.toolUseID,
+            [QUESTION_RESULT]: true,
+          } satisfies BrokerPermissionResult
+        }
         const questions = sanitizeQuestions(toolInput)
         // If the model sent completely malformed input (no valid questions),
         // resolve immediately instead of showing an empty dialog.
@@ -547,6 +576,15 @@ export class PermissionBroker {
       // pending kind, NOT a permission: its three outcomes (approve / revise /
       // dismiss) must never grow permission semantics such as "always allow".
       if (toolName === SUBMIT_PLAN_TOOL_NAME) {
+        const automationOrigin = session.runtime.turn.automationOrigin
+        if (automationOrigin !== undefined) {
+          return {
+            behavior: 'deny',
+            message: `Automation "${automationOrigin.name}" is running unattended: plan review is unavailable.`,
+            interrupt: false,
+            toolUseID: ctx.toolUseID,
+          } satisfies PermissionResult
+        }
         const plan = (toolInput as { plan?: unknown }).plan
         if (typeof plan !== 'string' || !plan.trim()) {
           return {

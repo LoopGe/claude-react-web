@@ -146,6 +146,7 @@ const SetupPage = lazy(() => import('./components/SetupPage').then((m) => ({ def
 const SnippetsManagerDialog = lazy(() => import('./components/SnippetsManagerDialog').then((m) => ({ default: m.SnippetsManagerDialog })))
 const PromptDialog = lazy(() => import('./components/PromptDialog').then((m) => ({ default: m.PromptDialog })))
 const UploadsManagerDialog = lazy(() => import('./components/UploadsManagerDialog').then((m) => ({ default: m.UploadsManagerDialog })))
+const AutomationsModal = lazy(() => import('./components/AutomationsModal').then((m) => ({ default: m.AutomationsModal })))
 const StructuredPanel = lazy(() => import('./components/StructuredPanel').then((m) => ({ default: m.StructuredPanel })))
 
 import {
@@ -501,6 +502,13 @@ export function App() {
     setDrawerOpen(false)
     setActivePage('plugins')
   }, [])
+  const [automationsOpen, setAutomationsOpen] = useState(false)
+  const [automationsInitialSessionId, setAutomationsInitialSessionId] = useState<string | null>(null)
+  const openAutomations = useCallback((sessionId?: string) => {
+    setAutomationsInitialSessionId(sessionId ?? null)
+    setAutomationsOpen(true)
+  }, [])
+  const closeAutomations = useCallback(() => setAutomationsOpen(false), [])
   const [uploadsDialogOpen, setUploadsDialogOpen] = useState(false)
   // Operational errors and one-shot notifications go through the global
   // toast hub (mounted in main.tsx). Connection state (Reconnecting /
@@ -3531,6 +3539,19 @@ export function App() {
     return items
   }, [appPlugins, orderedSessions.length, executePluginCommand, text])
 
+  const paletteCommands = useMemo<PaletteItem[]>(
+    () => [
+      ...pluginPaletteCommands,
+      {
+        id: 'automations:open',
+        section: 'Commands',
+        label: tNav('automations.palette'),
+        action: () => openAutomations(),
+      },
+    ],
+    [pluginPaletteCommands, openAutomations, tNav],
+  )
+
   /** Retry group inheritance after UI state hydration or a later group change.
    * A clear/fork frame may beat the async groups load; keep the relationship
    * until it can be resolved instead of flashing the replacement under
@@ -5225,6 +5246,7 @@ export function App() {
                 canMoveDown={sidebarMoveTarget(sidebarSections, stripMenu.id, 'down') !== null}
                 onFork={handleFork}
                 onNewLikeThis={handleNewLikeThis}
+                onAutomate={(id) => openAutomations(id)}
                 onRestart={handleRestart}
                 groups={groups}
                 onAddToGroup={(sessionId, groupId) => {
@@ -5361,6 +5383,8 @@ export function App() {
           onCreate={handleCreate}
           onOpenPluginCenter={openPluginCenter}
           pluginCenterActive={activePage === 'plugins'}
+          onOpenAutomations={() => openAutomations()}
+          onAutomate={(id) => openAutomations(id)}
           onNewDefaultSession={handleCreateDefaultSession}
           firstPartyTools={globalPrefs.firstPartyTools}
           onDelete={handleDelete}
@@ -5635,7 +5659,7 @@ export function App() {
           onClose={() => setPaletteOpen(false)}
           shortcuts={shortcuts}
           sessions={sessions}
-          pluginCommands={pluginPaletteCommands}
+          pluginCommands={paletteCommands}
           onSelectMessage={handleSelectMessage}
           onSelectSession={(id) => {
             const s = sessions.find((s) => s.id === id)
@@ -5778,6 +5802,17 @@ export function App() {
             /* Same panel the header's resource-preview eye (beside this
                dialog's opener) manages: the row eye opens upload tabs there. */
             resourceSessionId={focusedId ?? openIds[0] ?? null}
+          />
+        </Suspense>
+      )}
+
+      {automationsOpen && (
+        <Suspense fallback={null}>
+          <AutomationsModal
+            open
+            onClose={closeAutomations}
+            sessions={sessions}
+            initialSessionId={automationsInitialSessionId}
           />
         </Suspense>
       )}

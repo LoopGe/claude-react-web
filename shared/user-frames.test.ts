@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  automationTurnOrigin,
   classifyTaskNotificationInjection,
   classifyUserFrameOrigin,
   imagePayloadOfContent,
@@ -32,6 +33,19 @@ describe('teamMessageOrigin', () => {
   it('treats team-origin user frames as non-human', () => {
     expect(isHumanUserMessage({ type: 'user', origin: { kind: 'team-message', from: 'worker' } } as never)).toBe(false)
     expect(isHumanUserMessage({ type: 'user', origin: { kind: 'team-notice', from: 'worker' } } as never)).toBe(false)
+  })
+})
+
+describe('automationTurnOrigin', () => {
+  const origin = { kind: 'automation', automationId: 'aut_1', name: 'Daily', run: 2 }
+  it('narrows complete automation origins and rejects incomplete/other shapes', () => {
+    expect(automationTurnOrigin({ type: 'user', origin } as never)).toEqual(origin)
+    expect(automationTurnOrigin({ type: 'user', origin: { ...origin, run: '2' } } as never)).toBeNull()
+    expect(automationTurnOrigin({ type: 'user', origin: { kind: 'team-message', from: 'w' } } as never)).toBeNull()
+    expect(automationTurnOrigin({ type: 'user' } as never)).toBeNull()
+  })
+  it('treats automation-origin user frames as non-human', () => {
+    expect(isHumanUserMessage({ type: 'user', origin } as never)).toBe(false)
   })
 })
 

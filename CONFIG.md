@@ -831,6 +831,37 @@ Milliseconds between periodic update probes. One value drives both channels: the
 
 ---
 
+### `automations.enabled`
+
+|         |           |
+| ------- | --------- |
+| Type    | `boolean` |
+| Default | `true`    |
+
+Enables persistent automations (scheduled prompts). When `false`, the scheduler performs no runs (due records are deferred and catch up once after re-enabling) and `/api/automations` writes plus the `automation-tools` MCP tools refuse with a disabled error; existing records stay on disk.
+
+```json
+{
+  "automations": {
+    "enabled": true,
+    "maxConcurrentRuns": 4
+  }
+}
+```
+
+---
+
+### `automations.maxConcurrentRuns`
+
+|         |          |
+| ------- | -------- |
+| Type    | `number` |
+| Default | `4`      |
+
+Maximum number of due automations the scheduler executes concurrently on one host (integer 1–32). Invalid values warn and keep the default. Automations are stored in `<stateDir>/automations.json` and run only while a web/desktop host process is alive.
+
+---
+
 ### `appToolsGit`
 
 |         |           |

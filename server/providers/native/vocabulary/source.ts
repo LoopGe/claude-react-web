@@ -147,6 +147,26 @@ export function isTeamMessageSource(source: unknown): source is TeamMessageSourc
   return source !== null && typeof source === 'object' && (source as { kind?: unknown }).kind === 'team-message'
 }
 
+/** Automation-delivered prompt run: provenance for a user turn sent by the
+ *  automation runner. */
+export interface AutomationMessageSource {
+  kind: 'automation'
+  automationId: string
+  name: string
+  run: number
+}
+
+export function isAutomationMessageSource(source: unknown): source is AutomationMessageSource {
+  return (
+    source !== null &&
+    typeof source === 'object' &&
+    (source as { kind?: unknown }).kind === 'automation' &&
+    typeof (source as { automationId?: unknown }).automationId === 'string' &&
+    typeof (source as { name?: unknown }).name === 'string' &&
+    typeof (source as { run?: unknown }).run === 'number'
+  )
+}
+
 export function isTeamNoticeSource(source: unknown): source is TeamNoticeSource {
   return source !== null && typeof source === 'object' && (source as { kind?: unknown }).kind === 'team-notice'
 }
@@ -184,6 +204,7 @@ export interface MessageSourceMap {
   'connector-context': ConnectorContextSource
   'team-message': TeamMessageSource
   'team-notice': TeamNoticeSource
+  'automation': AutomationMessageSource
   'compaction-checkpoint': CompactionCheckpointSource
 }
 

@@ -159,6 +159,7 @@ const LOAD_ORDER = [
   'uploads-manager.css',
   'update-dialog.css',
   'marketplace.css',
+  'automations.css',
   'app-plugins.css',
   'structured-panel.css',
   'file-viewer.css',

@@ -253,7 +253,14 @@ function projectUserInjection(message: UserMessage, env: NativeFrameEnvelope): A
   })
   const origin = message.source.kind === 'team-message' || message.source.kind === 'team-notice'
     ? { kind: message.source.kind, from: message.source.from }
-    : undefined
+    : message.source.kind === 'automation'
+      ? {
+          kind: 'automation' as const,
+          automationId: message.source.automationId,
+          name: message.source.name,
+          run: message.source.run,
+        }
+      : undefined
   return {
     ...frameEnvelope(env, 'user'),
     message: { role: 'user', content },
@@ -725,10 +732,18 @@ export function projectSdkInputToNative(message: AgentUserMessage): RequestMessa
   const blocks: ContentBlock[] = typeof content === 'string'
     ? [{ type: 'text', text: content }]
     : content.map(neutralInputBlock)
-  const hostOrigin = (message as { origin?: { kind?: unknown; from?: unknown } }).origin
+  const hostOrigin = (message as {
+    origin?: { kind?: unknown; from?: unknown; automationId?: unknown; name?: unknown; run?: unknown }
+  }).origin
   const source: MessageSource = hostOrigin && (hostOrigin.kind === 'team-message' || hostOrigin.kind === 'team-notice') && typeof hostOrigin.from === 'string'
     ? { kind: hostOrigin.kind, from: hostOrigin.from }
-    : { kind: 'user' }
+    : hostOrigin &&
+        hostOrigin.kind === 'automation' &&
+        typeof hostOrigin.automationId === 'string' &&
+        typeof hostOrigin.name === 'string' &&
+        typeof hostOrigin.run === 'number'
+      ? { kind: 'automation', automationId: hostOrigin.automationId, name: hostOrigin.name, run: hostOrigin.run }
+      : { kind: 'user' }
   return freezeMessage({
     role: 'user',
     id: brandString<'MessageId'>(hostUuid),

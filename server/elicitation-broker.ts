@@ -74,6 +74,12 @@ export class ElicitationBroker {
     }
 
     const onElicitation: OnElicitation = (request, { signal }) => {
+      // Automation-origin turns run unattended: cancel MCP elicitations
+      // immediately instead of parking an auth/form prompt nobody answers.
+      if (session.runtime.turn.automationOrigin !== undefined) {
+        log.info(`[session ${session.meta.id}] elicitation auto-cancelled during automation turn`)
+        return Promise.resolve({ action: 'cancel' })
+      }
       return this.createPendingElicitation(
         session,
         request,

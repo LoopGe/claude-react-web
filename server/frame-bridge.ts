@@ -30,6 +30,7 @@ import type { SettingsChangeHub } from './settings-change-hub.js'
 import { createLogger } from './log.js'
 import { metrics } from './metrics.js'
 import { subscribeUpdateInfo } from './update-info-hub.js'
+import { subscribeAutomations } from './automation-hub.js'
 import { getCachedUpdateInfo } from './update-checker.js'
 import { imagePayloadOfMessage } from '../shared/user-frames.js'
 import type {
@@ -298,6 +299,7 @@ export class SessionConnection {
   private connectorAccountCleanup: (() => void) | null = null
   private clientDebugCleanup: (() => void) | null = null
   private updateInfoCleanup: (() => void) | null = null
+  private automationsCleanup: (() => void) | null = null
   private settingsCleanup: (() => void) | null = null
   private closed = false
 
@@ -320,6 +322,7 @@ export class SessionConnection {
     this.startSessionBadges()
     this.startClientDebug()
     this.startUpdateInfo()
+    this.startAutomations()
     this.startSettingsChanges()
   }
 
@@ -429,6 +432,36 @@ export class SessionConnection {
       } catch (err) {
         if (!this.closed) {
           this.sink.send({ kind: 'error', message: `update-info channel: ${(err as Error).message}` })
+        }
+      }
+    })()
+  }
+
+  // --- automations channel (always-on snapshot + change events) --------
+  private startAutomations(): void {
+    const sub = subscribeAutomations()
+    this.automationsCleanup = () => sub.unsubscribe()
+    const initial = sub.snapshot ?? { automations: [], now: Date.now() }
+    this.sink.send({ kind: 'automations-snapshot', automations: initial.automations, now: initial.now })
+    void (async () => {
+      try {
+        for await (const ev of sub.iterable) {
+          if (this.closed) return
+          if (ev.kind === 'snapshot') {
+            this.sink.send({ kind: 'automations-snapshot', automations: ev.snapshot.automations, now: ev.snapshot.now })
+          } else {
+            this.sink.send({
+              kind: 'automation-changed',
+              action: ev.action,
+              id: ev.id,
+              ...(ev.automation !== undefined ? { automation: ev.automation } : {}),
+              now: ev.now,
+            })
+          }
+        }
+      } catch (err) {
+        if (!this.closed) {
+          this.sink.send({ kind: 'error', message: `automations channel: ${(err as Error).message}` })
         }
       }
     })()
@@ -889,6 +922,8 @@ export class SessionConnection {
     this.clientDebugCleanup = null
     this.updateInfoCleanup?.()
     this.updateInfoCleanup = null
+    this.automationsCleanup?.()
+    this.automationsCleanup = null
     this.settingsCleanup?.()
     this.settingsCleanup = null
   }

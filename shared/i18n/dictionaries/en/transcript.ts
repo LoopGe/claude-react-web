@@ -236,6 +236,7 @@ export const en = {
   'msg.teamMessageFrom': "Team message from {from}",
   'msg.teamNoticeFrom': "Team notice from {from}",
   'msg.teamBatchTitle': "Team batch ({count} queued)",
+  'msg.automationRun': "Automation · {name} · run #{run}",
   'msg.showMore': "Show more",
   'msg.showLess': "Show less",
   'msg.informationalAria': "informational ({level})",

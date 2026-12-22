@@ -108,6 +108,12 @@ export class DialogBroker {
     }
 
     const onUserDialog: OnUserDialog = (request, { signal }) => {
+      // Automation-origin turns run unattended: a blocking CLI dialog is
+      // cancelled so the CLI applies its default behavior instead of wedging.
+      if (session.runtime.turn.automationOrigin !== undefined) {
+        log.info(`[session ${session.meta.id}] user dialog kind=${request.dialogKind} auto-cancelled during automation turn`)
+        return Promise.resolve({ behavior: 'cancelled' })
+      }
       // Unknown kind: the SDK contract mandates a cancelled answer. Never
       // park, never broadcast — an unrenderable dialog would just wedge the
       // CLI subprocess until the session dies.

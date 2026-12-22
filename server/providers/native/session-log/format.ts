@@ -86,8 +86,10 @@ export interface NativeUserEvent {
   timestamp: string
   message: { role: 'user'; content: unknown[] }
   isCompactSummary?: true
-  /** Agent Team provenance projected from the neutral v3 source. */
-  origin?: { kind: 'team-message' | 'team-notice'; from: string }
+  /** Agent Team / automation provenance projected from the neutral v3 source. */
+  origin?:
+    | { kind: 'team-message' | 'team-notice'; from: string }
+    | { kind: 'automation'; automationId: string; name: string; run: number }
 }
 
 export interface NativeAssistantEvent {
@@ -1193,6 +1195,7 @@ export function eventRequiresV3(event: NativeSessionEvent): boolean {
         || event.data.source.kind === 'connector-context'
         || event.data.source.kind === 'team-message'
         || event.data.source.kind === 'team-notice'
+        || event.data.source.kind === 'automation'
         || event.data.source.kind === 'compaction-checkpoint'
     case 'assistant/message': return event.data.stream.length > 0 || event.data.interrupted === true
     case 'tool/result': return event.data.error !== undefined || event.data.meta !== undefined
@@ -1289,7 +1292,9 @@ export function projectNeutralEventToLegacy(event: NativeSessionEvent, sessionId
         message: { role: 'user', content: event.data.content.map(neutralInputBlockToSdk) },
         ...(source.kind === 'team-message' || source.kind === 'team-notice'
           ? { origin: { kind: source.kind, from: source.from } }
-          : {}),
+          : source.kind === 'automation'
+            ? { origin: { kind: 'automation' as const, automationId: source.automationId, name: source.name, run: source.run } }
+            : {}),
         ...(event.data.isCompactSummary === true ? { isCompactSummary: true as const } : {}),
       }
     }

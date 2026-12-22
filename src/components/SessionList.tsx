@@ -24,7 +24,7 @@ import { HoverValue } from './HoverPopover'
 import type { ConfirmRequest, PromptRequest } from '../hooks/useDialogHosts'
 import { ContextMenu } from './ContextMenu'
 import type { SessionDeleteHandler } from './session-delete-menu'
-import { IconChevronRight, IconChevronDown, IconSquare, IconLayers, IconSquarePen, IconPlus } from './icons/ToolIcons'
+import { IconChevronRight, IconChevronDown, IconSquare, IconLayers, IconSquarePen, IconPlus, IconClock } from './icons/ToolIcons'
 import { Skeleton } from './Skeleton'
 import { Virtuoso } from 'react-virtuoso'
 import { useExitPresence } from '../hooks/useExitPresence'
@@ -107,6 +107,8 @@ interface Props {
   /** Opens the global Plugin Center. Rendered as a sidebar action directly
    *  below the New button. Omitted in embedders that do not host it. */
   onOpenPluginCenter?: () => void
+  /** Opens the global Automations manager (sidebar action). */
+  onOpenAutomations?: () => void
   /** Whether the Plugin Center main page is the active main-column page. */
   pluginCenterActive?: boolean
   /** Immediately create from server defaults, without opening the dialog. */
@@ -127,6 +129,8 @@ interface Props {
   /** Fork a session — server spawns a new session whose transcript is
    *  seeded from this one. Used by the right-click menu. */
   onFork?: (id: string) => void
+  /** Open the automations manager pre-targeted at this session. */
+  onAutomate?: (id: string) => void
   /** Create a new empty session reusing the source's cwd/model/permissionMode
    *  but without any conversation history. Used by the right-click menu. */
   onNewLikeThis?: (id: string) => void
@@ -232,6 +236,7 @@ export const SessionList = memo(function SessionList({
   onCreate,
   onOpenPluginCenter,
   pluginCenterActive,
+  onOpenAutomations,
   onNewDefaultSession,
   firstPartyTools,
   onDelete,
@@ -240,6 +245,7 @@ export const SessionList = memo(function SessionList({
   onClosePanel,
   onFork,
   onNewLikeThis,
+  onAutomate,
   onRestart,
   onReorder,
   onDropIntoGroup,
@@ -641,6 +647,14 @@ export const SessionList = memo(function SessionList({
             </button>
           </HoverHint>
         )}
+        {onOpenAutomations && (
+          <HoverHint label={t('automations.hint')} side="bottom" align="start">
+            <button type="button" className="sidebar-action-btn" onClick={onOpenAutomations}>
+              <IconClock size={16} />
+              {t('automations.open')}
+            </button>
+          </HoverHint>
+        )}
       </div>
       <div className={`session-list${entered ? '' : ' session-entering'}`} ref={setListRef}>
           <span
@@ -961,6 +975,7 @@ export const SessionList = memo(function SessionList({
         canMoveDown={canMoveDown}
         onFork={(id) => onFork?.(id)}
         onNewLikeThis={(id) => onNewLikeThis?.(id)}
+        onAutomate={onAutomate}
         onRestart={(id) => onRestart?.(id)}
         groups={groups}
         onAddToGroup={animatedAddToGroup}

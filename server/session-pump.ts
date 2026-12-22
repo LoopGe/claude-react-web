@@ -1994,6 +1994,7 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           // is false either way — interrupt()'s dead-working-state probe
           // reads it as "no turn in flight".
           session.runtime.turn.turnActive = false
+          session.runtime.turn.automationOrigin = undefined
           if (moreQueued) {
             // Keep pendingTurns=1 so the UI continues to show "working" without
             // flicker. workingSince is RE-anchored at a REAL turn boundary (not

@@ -103,6 +103,7 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Play,
   Plus,
   Quote,
   RefreshCw,
@@ -238,6 +239,7 @@ export const IconArrowDown = L(ArrowDown)
 export const IconArrowDownToLine = L(ArrowDownToLine)
 export const IconArrowLeft = L(ArrowLeft)
 export const IconClock = L(Clock)
+export const IconPlay = L(Play)
 export const IconZap = L(Zap)
 export const IconGauge = L(Gauge)
 export const IconLayers = L(Layers)

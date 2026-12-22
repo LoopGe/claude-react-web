@@ -1,0 +1,862 @@
+// Global automations manager: list of persistent scheduled prompts + a
+// create/edit form with a live "next runs" preview (shared schedule math with
+// the server). A prompt targets either an existing session or a new ordinary
+// session composed from a saved spawn snapshot; runs are unattended and the
+// form explains the auto-deny policy.
+
+import { useCallback, useMemo, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
+import type { SessionInfo } from '../types'
+import { useT } from '../i18n/useT'
+import { useAutomations } from '../hooks/useAutomations'
+import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
+import { useMergedRef } from '../utils/mergedRef'
+import { Overlay } from './Overlay'
+import { HoverHint } from './HoverHint'
+import { permissionModeLabel } from './permission-mode-display'
+import {
+  IconCheck,
+  IconClock,
+  IconPencil,
+  IconPlay,
+  IconPlus,
+  IconRefresh,
+  IconTrash,
+  IconX,
+} from './icons/ToolIcons'
+import {
+  localTimeZone,
+  previewTriggerRuns,
+} from '../../shared/automation-schedule.js'
+import {
+  automationPromptTargetEqual,
+  sessionSpawnSnapshotFromSession,
+  type AutomationPromptTarget,
+  type AutomationTrigger,
+  type AutomationUpdateInput,
+  type AutomationView,
+  type SessionSpawnSnapshot,
+} from '../../shared/automation.js'
+
+export type AutomationSessionOption = SessionInfo
+
+interface Props {
+  open?: boolean
+  onClose: () => void
+  sessions: AutomationSessionOption[]
+  /** Prefills the target session when creating from a session context menu. */
+  initialSessionId?: string | null
+}
+
+type TriggerKind = 'at' | 'every' | 'cron'
+type TargetKind = 'session' | 'new-session'
+
+interface FormState {
+  name: string
+  targetKind: TargetKind
+  targetSessionId: string
+  newSessionSourceId: string
+  newSessionTitle: string
+  newSessionCwd: string
+  newSessionComposition: SessionSpawnSnapshot | null
+  prompt: string
+  triggerKind: TriggerKind
+  at: string
+  every: string
+  cron: string
+  tz: string
+  expires: string
+  clearExpires: boolean
+  maxRuns: string
+}
+
+const EMPTY_FORM: FormState = {
+  name: '',
+  targetKind: 'session',
+  targetSessionId: '',
+  newSessionSourceId: '',
+  newSessionTitle: '',
+  newSessionCwd: '',
+  newSessionComposition: null,
+  prompt: '',
+  triggerKind: 'every',
+  at: 'in 10 minutes',
+  every: '10 minutes',
+  cron: '0 9 * * 1-5',
+  tz: '',
+  expires: '',
+  clearExpires: false,
+  maxRuns: '',
+}
+
+function formatDuration(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000))
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.round(minutes / 60)
+  if (hours < 48) return `${hours}h`
+  return `${Math.round(hours / 24)}d`
+}
+
+function formFromRecord(record: AutomationView): FormState {
+  const trigger = record.trigger
+  const target = record.action.target
+  const isNewSession = target.kind === 'new-session'
+  return {
+    name: record.name,
+    targetKind: isNewSession ? 'new-session' : 'session',
+    targetSessionId: target.kind === 'session' ? target.sessionId : '',
+    newSessionSourceId: '',
+    newSessionTitle: target.kind === 'new-session' ? (target.title ?? '') : '',
+    newSessionCwd: target.kind === 'new-session' ? target.composition.cwd : '',
+    newSessionComposition: target.kind === 'new-session' ? target.composition : null,
+    prompt: record.action.prompt,
+    triggerKind: trigger.type,
+    at: trigger.type === 'at' ? trigger.at : EMPTY_FORM.at,
+    every: trigger.type === 'every' ? trigger.every : EMPTY_FORM.every,
+    cron: trigger.type === 'cron' ? trigger.cron : EMPTY_FORM.cron,
+    tz: trigger.tz ?? '',
+    expires: '',
+    clearExpires: false,
+    maxRuns: record.maxRuns !== undefined ? String(record.maxRuns) : '',
+  }
+}
+
+function newSessionCompositionFromForm(form: FormState): SessionSpawnSnapshot | null {
+  const cwd = form.newSessionCwd.trim()
+  if (!cwd) return null
+  return { ...(form.newSessionComposition ?? {}), cwd }
+}
+
+function triggerFromForm(form: FormState): AutomationTrigger {
+  const tz = form.tz.trim()
+  const zone = tz ? { tz } : {}
+  if (form.triggerKind === 'at') return { type: 'at', at: form.at.trim(), ...zone }
+  if (form.triggerKind === 'every') return { type: 'every', every: form.every.trim(), ...zone }
+  return { type: 'cron', cron: form.cron.trim(), ...zone }
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+export function AutomationsModal({ open = true, onClose, sessions, initialSessionId }: Props) {
+  const t = useT('automations')
+  const tCommon = useT('common')
+  const api = useAutomations(open)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+  const [form, setForm] = useState<FormState>(EMPTY_FORM)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  const setBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
+  const bodyRefMerged = useMergedRef(bodyRef, setBodyOs)
+
+  const editingRecord = useMemo(
+    () => (editingId ? api.automations.find((a) => a.id === editingId) ?? null : null),
+    [api.automations, editingId],
+  )
+
+  const openCreate = useCallback(() => {
+    const preferred =
+      initialSessionId ??
+      sessions.find((s) => !s.terminated && s.cwd)?.id ??
+      sessions[0]?.id ??
+      ''
+    setForm({ ...EMPTY_FORM, targetSessionId: preferred, newSessionSourceId: preferred })
+    setEditingId(null)
+    setCreating(true)
+    setFormError(null)
+    api.clearError()
+  }, [api, initialSessionId, sessions])
+
+  const selectTargetKind = (kind: TargetKind) => {
+    if (kind === form.targetKind) return
+    if (kind === 'new-session') {
+      const sourceId =
+        form.targetSessionId ||
+        sessions.find((s) => !s.terminated && s.cwd)?.id ||
+        sessions[0]?.id ||
+        ''
+      const source = sessions.find((s) => s.id === sourceId)
+      if (source) {
+        const snapshot = sessionSpawnSnapshotFromSession(source) ?? null
+        setForm({
+          ...form,
+          targetKind: kind,
+          newSessionSourceId: sourceId,
+          newSessionComposition: snapshot,
+          newSessionCwd: snapshot?.cwd ?? source.cwd ?? form.newSessionCwd,
+        })
+        return
+      }
+      if (form.newSessionComposition === null) {
+        setForm({ ...form, targetKind: kind, newSessionSourceId: sourceId })
+        return
+      }
+    }
+    setForm({ ...form, targetKind: kind })
+  }
+
+  const selectNewSessionSource = (sessionId: string) => {
+    if (!sessionId) {
+      setForm({ ...form, newSessionSourceId: '' })
+      return
+    }
+    const source = sessions.find((s) => s.id === sessionId)
+    if (!source) {
+      setForm({ ...form, newSessionSourceId: sessionId })
+      return
+    }
+    const snapshot = sessionSpawnSnapshotFromSession(source)
+    setForm({
+      ...form,
+      newSessionSourceId: sessionId,
+      ...(snapshot !== undefined
+        ? { newSessionComposition: snapshot, newSessionCwd: snapshot.cwd }
+        : {}),
+    })
+  }
+
+  const openEdit = useCallback(
+    (record: AutomationView) => {
+      setForm(formFromRecord(record))
+      setEditingId(record.id)
+      setCreating(false)
+      setFormError(null)
+      api.clearError()
+    },
+    [api],
+  )
+
+  const closeForm = useCallback(() => {
+    setCreating(false)
+    setEditingId(null)
+    setFormError(null)
+  }, [])
+
+  const sessionOptions = useMemo(() => {
+    const list = sessions.map((s) => ({
+      id: s.id,
+      ...(s.title !== undefined ? { title: s.title } : {}),
+      ...(s.cwd !== undefined ? { cwd: s.cwd } : {}),
+      ...(s.terminated !== undefined ? { terminated: s.terminated } : {}),
+    }))
+    if (form.targetSessionId && !list.some((s) => s.id === form.targetSessionId)) {
+      list.push({ id: form.targetSessionId })
+    }
+    return list
+  }, [sessions, form.targetSessionId])
+
+  const sessionById = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions])
+
+  const previewTrigger = useMemo(() => triggerFromForm(form), [form])
+  const previewZone = form.tz.trim() || editingRecord?.tz || localTimeZone()
+  const previewRuns = useMemo(
+    () => previewTriggerRuns(previewTrigger, previewZone, api.now, 3),
+    [previewTrigger, previewZone, api.now],
+  )
+
+  const targetFromForm = (): AutomationPromptTarget | null => {
+    if (form.targetKind === 'session') {
+      if (!form.targetSessionId) {
+        setFormError(t('form.needSession'))
+        return null
+      }
+      return { kind: 'session', sessionId: form.targetSessionId }
+    }
+    const composition = newSessionCompositionFromForm(form)
+    if (!composition || !composition.cwd) {
+      setFormError(t('form.needWorkspace'))
+      return null
+    }
+    const title = form.newSessionTitle.trim()
+    return {
+      kind: 'new-session',
+      ...(title ? { title } : {}),
+      composition,
+    }
+  }
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setFormError(null)
+    const target = targetFromForm()
+    if (!target) return
+    const trigger = triggerFromForm(form)
+    const trimmedName = form.name.trim()
+    const prompt = form.prompt
+    const maxRunsText = form.maxRuns.trim()
+    setSaving(true)
+    try {
+      if (editingRecord) {
+        const targetUnchanged = automationPromptTargetEqual(target, editingRecord.action.target)
+        const update: AutomationUpdateInput = {
+          name: trimmedName,
+          trigger,
+          action: {
+            type: 'prompt',
+            prompt,
+            ...(targetUnchanged ? {} : { target }),
+          },
+        }
+        if (form.expires.trim()) update.expires = form.expires.trim()
+        else if (form.clearExpires) update.expires = false
+        if (maxRunsText) {
+          const n = Number(maxRunsText)
+          if (!Number.isInteger(n) || n < 1) throw new Error('maxRuns must be a positive integer')
+          update.maxRuns = n
+        } else if (editingRecord.maxRuns !== undefined) {
+          update.maxRuns = false
+        }
+        await api.update(editingRecord.id, update)
+      } else if (target.kind === 'new-session') {
+        await api.create({
+          name: trimmedName,
+          trigger,
+          action: { type: 'prompt', prompt, target },
+          cwd: target.composition.cwd,
+          ...(form.expires.trim() ? { expires: form.expires.trim() } : {}),
+          ...(maxRunsText ? { maxRuns: Number(maxRunsText) } : {}),
+        })
+      } else {
+        await api.create({
+          name: trimmedName,
+          trigger,
+          action: { type: 'prompt', prompt },
+          creatorSessionId: target.sessionId,
+          ...(form.expires.trim() ? { expires: form.expires.trim() } : {}),
+          ...(maxRunsText ? { maxRuns: Number(maxRunsText) } : {}),
+        })
+      }
+      closeForm()
+    } catch (err) {
+      setFormError(t('form.error', { error: errorMessage(err) }))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const triggerSummary = (record: AutomationView): string => {
+    const tr = record.trigger
+    if (tr.type === 'at') return t('once', { at: tr.at })
+    if (tr.type === 'every') return t('every', { every: tr.every })
+    return t('cron', { cron: tr.cron })
+  }
+
+  const outcomeLabel = (outcome: string | undefined): string => {
+    switch (outcome) {
+      case 'fired':
+        return t('outcome.fired')
+      case 'late':
+        return t('outcome.late')
+      case 'skipped':
+        return t('outcome.skipped')
+      case 'disabled':
+        return t('outcome.disabled')
+      case 'failed':
+        return t('outcome.failed')
+      case 'expired':
+        return t('outcome.expired')
+      default:
+        return outcome ?? ''
+    }
+  }
+
+  const statusLabel = (record: AutomationView): string => {
+    if (record.running) return t('status.running')
+    if (record.status === 'paused') return t('status.paused')
+    if (record.status === 'done') return t('status.done')
+    return t('status.active')
+  }
+
+  const targetLabel = (record: AutomationView): string => {
+    const target = record.action.target
+    if (target.kind === 'new-session') {
+      return target.title
+        ? t('targetNewSessionTitled', { title: target.title })
+        : t('targetNewSession')
+    }
+    const session = sessionById.get(target.sessionId)
+    if (!session) return t('targetUnknown')
+    return session.title || t('targetSession', { id: session.id })
+  }
+
+  const compositionSummary = (() => {
+    const comp = form.newSessionComposition
+    if (!comp) return t('form.compositionEmpty')
+    return t('form.compositionSummary', {
+      model: comp.model ?? t('form.default'),
+      mode: comp.permissionMode ? permissionModeLabel(comp.permissionMode, tCommon) : t('form.default'),
+      agent: comp.agent ?? comp.preset ?? t('form.default'),
+    })
+  })()
+
+  const renderForm = () => (
+    <form className="automations-form" onSubmit={(e) => void submit(e)}>
+      <div className="automations-form-title">
+        {editingRecord ? t('form.title.edit') : t('form.title.create')}
+      </div>
+      <label className="automations-field">
+        <span>{t('form.name')}</span>
+        <input
+          className="input"
+          type="text"
+          value={form.name}
+          onChange={(e) => setForm({ ...form, name: e.target.value })}
+          placeholder={t('form.namePlaceholder')}
+          aria-label={t('form.name')}
+        />
+      </label>
+      <div className="automations-field">
+        <span>{t('form.targetKind')}</span>
+        <div className="automations-trigger-tabs" role="tablist">
+          {(['session', 'new-session'] as const).map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              role="tab"
+              aria-selected={form.targetKind === kind}
+              className={`btn automations-trigger-tab${form.targetKind === kind ? ' active' : ''}`}
+              onClick={() => selectTargetKind(kind)}
+            >
+              {kind === 'session' ? t('form.targetKind.session') : t('form.targetKind.new-session')}
+            </button>
+          ))}
+        </div>
+      </div>
+      {form.targetKind === 'session' ? (
+        <label className="automations-field">
+          <span>{t('form.target')}</span>
+          <select
+            className="select"
+            value={form.targetSessionId}
+            onChange={(e) => setForm({ ...form, targetSessionId: e.target.value })}
+            aria-label={t('form.target')}
+          >
+            <option value="">{t('form.targetPlaceholder')}</option>
+            {sessionOptions.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.title || s.id.slice(0, 12)}
+                {s.terminated ? ` (${t('session.terminated')})` : ''}
+              </option>
+            ))}
+          </select>
+          <span className="automations-hint">{t('form.targetHint')}</span>
+        </label>
+      ) : (
+        <>
+          <label className="automations-field">
+            <span>{t('form.compositionSource')}</span>
+            <select
+              className="select"
+              value={form.newSessionSourceId}
+              onChange={(e) => selectNewSessionSource(e.target.value)}
+              aria-label={t('form.compositionSource')}
+            >
+              <option value="">
+                {form.newSessionComposition ? t('form.compositionKeep') : t('form.targetPlaceholder')}
+              </option>
+              {sessionOptions
+                .filter((s) => !editingRecord || !s.cwd || s.cwd === editingRecord.cwd)
+                .map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title || s.id.slice(0, 12)}
+                    {s.terminated ? ` (${t('session.terminated')})` : ''}
+                  </option>
+                ))}
+            </select>
+            <span className="automations-hint">{t('form.compositionSourceHint')}</span>
+          </label>
+          <div className="automations-form-row">
+            <label className="automations-field">
+              <span>{t('form.workspace')}</span>
+              <input
+                className="input"
+                type="text"
+                value={form.newSessionCwd}
+                onChange={(e) => setForm({ ...form, newSessionCwd: e.target.value })}
+                placeholder={t('form.workspacePlaceholder')}
+                aria-label={t('form.workspace')}
+                disabled={editingRecord !== undefined}
+              />
+              <span className="automations-hint">{t('form.workspaceHint')}</span>
+            </label>
+            <label className="automations-field">
+              <span>{t('form.sessionTitle')}</span>
+              <input
+                className="input"
+                type="text"
+                value={form.newSessionTitle}
+                onChange={(e) => setForm({ ...form, newSessionTitle: e.target.value })}
+                placeholder={t('form.sessionTitlePlaceholder')}
+                aria-label={t('form.sessionTitle')}
+              />
+            </label>
+          </div>
+          <div className="automations-preview">
+            <span className="automations-preview-title">{t('form.composition')}</span>
+            <span className="automations-hint">{compositionSummary}</span>
+          </div>
+        </>
+      )}
+      <div className="automations-field">
+        <span>{t('form.triggerType')}</span>
+        <div className="automations-trigger-tabs" role="tablist">
+          {(['at', 'every', 'cron'] as const).map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              role="tab"
+              aria-selected={form.triggerKind === kind}
+              className={`btn automations-trigger-tab${form.triggerKind === kind ? ' active' : ''}`}
+              onClick={() => setForm({ ...form, triggerKind: kind })}
+            >
+              {kind === 'at' ? t('form.trigger.at') : kind === 'every' ? t('form.trigger.every') : t('form.trigger.cron')}
+            </button>
+          ))}
+        </div>
+      </div>
+      {form.triggerKind === 'at' && (
+        <label className="automations-field">
+          <span>{t('form.at')}</span>
+          <input
+            className="input"
+            type="text"
+            value={form.at}
+            onChange={(e) => setForm({ ...form, at: e.target.value })}
+            placeholder={t('form.atPlaceholder')}
+            aria-label={t('form.at')}
+          />
+        </label>
+      )}
+      {form.triggerKind === 'every' && (
+        <label className="automations-field">
+          <span>{t('form.every')}</span>
+          <input
+            className="input"
+            type="text"
+            value={form.every}
+            onChange={(e) => setForm({ ...form, every: e.target.value })}
+            placeholder={t('form.everyPlaceholder')}
+            aria-label={t('form.every')}
+          />
+        </label>
+      )}
+      {form.triggerKind === 'cron' && (
+        <label className="automations-field">
+          <span>{t('form.cron')}</span>
+          <input
+            className="input"
+            type="text"
+            value={form.cron}
+            onChange={(e) => setForm({ ...form, cron: e.target.value })}
+            placeholder={t('form.cronPlaceholder')}
+            aria-label={t('form.cron')}
+          />
+          <span className="automations-hint">{t('form.cronHint')}</span>
+        </label>
+      )}
+      <label className="automations-field">
+        <span>{t('form.tz')}</span>
+        <input
+          className="input"
+          type="text"
+          value={form.tz}
+          onChange={(e) => setForm({ ...form, tz: e.target.value })}
+          placeholder={t('form.tzPlaceholder')}
+          aria-label={t('form.tz')}
+        />
+      </label>
+      <label className="automations-field">
+        <span>{t('form.prompt')}</span>
+        <textarea
+          className="textarea automations-prompt"
+          value={form.prompt}
+          onChange={(e) => setForm({ ...form, prompt: e.target.value })}
+          placeholder={t('form.promptPlaceholder')}
+          aria-label={t('form.prompt')}
+          rows={4}
+        />
+      </label>
+      <div className="automations-form-row">
+        <label className="automations-field">
+          <span>{t('form.expires')}</span>
+          <input
+            className="input"
+            type="text"
+            value={form.expires}
+            onChange={(e) => setForm({ ...form, expires: e.target.value })}
+            placeholder={t('form.expiresPlaceholder')}
+            aria-label={t('form.expires')}
+          />
+          {editingRecord?.expiresAt !== undefined && (
+            <label className="automations-check">
+              <input
+                type="checkbox"
+                checked={form.clearExpires}
+                onChange={(e) => setForm({ ...form, clearExpires: e.target.checked })}
+              />
+              <span>{t('expiresAt', { time: new Date(editingRecord.expiresAt).toLocaleString() })}</span>
+            </label>
+          )}
+        </label>
+        <label className="automations-field">
+          <span>{t('form.maxRuns')}</span>
+          <input
+            className="input"
+            type="number"
+            min={1}
+            step={1}
+            value={form.maxRuns}
+            onChange={(e) => setForm({ ...form, maxRuns: e.target.value })}
+            placeholder={t('form.maxRunsPlaceholder')}
+            aria-label={t('form.maxRuns')}
+          />
+        </label>
+      </div>
+      <div className="automations-preview">
+        <span className="automations-preview-title">{t('form.preview')}</span>
+        {previewRuns.length === 0 ? (
+          <span className="automations-hint">{t('form.previewEmpty')}</span>
+        ) : (
+          <ul className="automations-preview-list">
+            {previewRuns.map((ts) => (
+              <li key={ts}>{new Date(ts).toLocaleString()}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="automations-hint automations-unattended">{t('form.unattendedNote')}</div>
+      {formError && <div className="automations-error" role="alert">{formError}</div>}
+      <div className="automations-form-actions">
+        <button type="button" className="btn" onClick={closeForm}>
+          {t('action.cancel')}
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={saving} aria-label={saving ? t('loading') : undefined}>
+          {editingRecord ? t('action.save') : t('action.create')}
+        </button>
+      </div>
+    </form>
+  )
+
+  const renderList = () => (
+    <>
+      <div className="automations-toolbar">
+        {!api.loading && (
+          <span className="automations-hint">{t('subtitle')}</span>
+        )}
+        <span className="automations-toolbar-spacer" />
+        <HoverHint label={t('action.retry')} side="top">
+          <button
+            type="button"
+            className="btn btn-icon"
+            aria-label={t('action.retry')}
+            onClick={() => void api.refresh().catch(() => {})}
+          >
+            <IconRefresh size={14} />
+          </button>
+        </HoverHint>
+        <button type="button" className="btn btn-primary automations-new-btn" onClick={openCreate}>
+          <IconPlus size={14} />
+          {t('new')}
+        </button>
+      </div>
+      {api.error && (
+        <div className="automations-error" role="alert">
+          <span>{api.error.includes('disabled') ? t('disabled') : t('error.failed', { error: api.error })}</span>
+          <button type="button" className="btn automations-error-dismiss" onClick={api.clearError}>
+            {t('error.dismiss')}
+          </button>
+        </div>
+      )}
+      {api.loading ? (
+        <div className="automations-empty">{t('loading')}</div>
+      ) : api.automations.length === 0 ? (
+        <div className="automations-empty">
+          <div>{t('empty')}</div>
+          <div className="automations-hint">{t('emptyHint')}</div>
+        </div>
+      ) : (
+        <div className="automations-list">
+          {api.automations.map((record) => (
+            <div key={record.id} className="automations-row">
+              <div className="automations-row-main">
+                <div className="automations-row-title">
+                  <IconClock size={14} />
+                  <span className="automations-name">{record.name}</span>
+                  <span className={`automations-status automations-status-${record.running ? 'running' : record.status}`}>
+                    {statusLabel(record)}
+                  </span>
+                </div>
+                <div className="automations-meta">
+                  <span>{triggerSummary(record)}</span>
+                  <span className="automations-sep">·</span>
+                  <span>{t('timezone', { tz: record.tz })}</span>
+                  <span className="automations-sep">·</span>
+                  <span>{targetLabel(record)}</span>
+                </div>
+                <div className="automations-meta">
+                  <span>
+                    {record.status === 'active' && record.nextDueAt !== undefined
+                      ? `${t('col.next')}: ${
+                          record.nextDueAt <= api.now
+                            ? t('overdue')
+                            : `${new Date(record.nextDueAt).toLocaleString()} (${t('dueIn', {
+                                duration: formatDuration(record.nextDueAt - api.now),
+                              })})`
+                        }`
+                      : `${t('col.next')}: ${t('never')}`}
+                  </span>
+                  {record.lastOutcome && (
+                    <>
+                      <span className="automations-sep">·</span>
+                      <span title={record.lastOutput ?? ''}>
+                        {record.lastOutput
+                          ? t('lastRunOutput', {
+                              outcome: outcomeLabel(record.lastOutcome),
+                              time: record.lastRunAt !== undefined ? new Date(record.lastRunAt).toLocaleString() : t('never'),
+                              output: record.lastOutput,
+                            })
+                          : t('lastRun', {
+                              outcome: outcomeLabel(record.lastOutcome),
+                              time: record.lastRunAt !== undefined ? new Date(record.lastRunAt).toLocaleString() : t('never'),
+                            })}
+                      </span>
+                    </>
+                  )}
+                  {record.expiresAt !== undefined && (
+                    <>
+                      <span className="automations-sep">·</span>
+                      <span>{t('expiresAt', { time: new Date(record.expiresAt).toLocaleString() })}</span>
+                    </>
+                  )}
+                  {record.maxRuns !== undefined && (
+                    <>
+                      <span className="automations-sep">·</span>
+                      <span>{t('maxRunsLabel', { count: record.maxRuns })}</span>
+                    </>
+                  )}
+                  {record.lastSessionId !== undefined && record.action.target.kind === 'new-session' && (
+                    <>
+                      <span className="automations-sep">·</span>
+                      <span title={record.lastSessionId}>
+                        {t('lastSession', { id: record.lastSessionId.slice(0, 8) })}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="automations-row-actions">
+                {confirmDeleteId === record.id ? (
+                  <>
+                    <span className="automations-hint">{t('deleteConfirm', { name: record.name })}</span>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      onClick={() => {
+                        setConfirmDeleteId(null)
+                        void api.remove(record.id).catch(() => {})
+                      }}
+                    >
+                      {t('action.confirmDelete')}
+                    </button>
+                    <button type="button" className="btn" onClick={() => setConfirmDeleteId(null)}>
+                      {t('action.cancel')}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <HoverHint label={t('action.runNow')} side="top">
+                      <button
+                        type="button"
+                        className="btn btn-icon"
+                        aria-label={t('action.runNow')}
+                        disabled={record.status !== 'active' || record.running === true}
+                        onClick={() => void api.run(record.id).catch(() => {})}
+                      >
+                        <IconPlay size={14} />
+                      </button>
+                    </HoverHint>
+                    {record.status === 'paused' ? (
+                      <HoverHint label={t('action.resume')} side="top">
+                        <button
+                          type="button"
+                          className="btn btn-icon"
+                          aria-label={t('action.resume')}
+                          onClick={() => void api.resume(record.id).catch(() => {})}
+                        >
+                          <IconCheck size={14} />
+                        </button>
+                      </HoverHint>
+                    ) : (
+                      <HoverHint label={t('action.pause')} side="top">
+                        <button
+                          type="button"
+                          className="btn btn-icon"
+                          aria-label={t('action.pause')}
+                          disabled={record.status !== 'active'}
+                          onClick={() => void api.pause(record.id).catch(() => {})}
+                        >
+                          <IconClock size={14} />
+                        </button>
+                      </HoverHint>
+                    )}
+                    <HoverHint label={t('action.edit')} side="top">
+                      <button
+                        type="button"
+                        className="btn btn-icon"
+                        aria-label={t('action.edit')}
+                        onClick={() => openEdit(record)}
+                      >
+                        <IconPencil size={14} />
+                      </button>
+                    </HoverHint>
+                    <HoverHint label={t('action.delete')} side="top">
+                      <button
+                        type="button"
+                        className="btn btn-icon btn-danger"
+                        aria-label={t('action.delete')}
+                        onClick={() => setConfirmDeleteId(record.id)}
+                      >
+                        <IconTrash size={14} />
+                      </button>
+                    </HoverHint>
+                  </>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  )
+
+  return (
+    <Overlay
+      variant="modal"
+      ariaLabel={t('title')}
+      cardClassName="automations-modal"
+      open={open}
+      onClose={onClose}
+    >
+      <div className="modal-header">
+        <h3>{t('title')}</h3>
+        <button
+          type="button"
+          className="btn btn-icon"
+          aria-label={t('action.close')}
+          onClick={onClose}
+        >
+          <IconX size={14} />
+        </button>
+      </div>
+      <div className="modal-section automations-body" ref={bodyRefMerged}>
+        {creating || editingRecord ? renderForm() : renderList()}
+      </div>
+    </Overlay>
+  )
+}

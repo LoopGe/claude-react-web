@@ -42,6 +42,7 @@ function sourceDetail(source: MessageSource): string {
     case 'connector-context': return `connector-context:${source.sections.length}`
     case 'team-message': return `team-message:${source.from}`
     case 'team-notice': return `team-notice:${source.from}`
+    case 'automation': return `automation:${source.automationId}:${source.run}`
     case 'compaction-checkpoint': return `compaction-checkpoint:${source.part}`
   }
 }
@@ -73,11 +74,12 @@ describe('MessageSource', () => {
       { kind: 'connector-context', form: 'snapshot', sections: [{ name: 'mcp:demo', text: 'guidance' }] },
       { kind: 'team-message', from: 'worker' },
       { kind: 'team-notice', from: 'worker' },
+      { kind: 'automation', automationId: 'aut_1', name: 'Daily', run: 2 },
       { kind: 'compaction-checkpoint', part: 'summary' },
     ]
     expect(sources.map(sourceDetail)).toEqual([
       'user', 'anthropic/claude-test', 'toolu_01', 'system-prompt', 'context', 'instructions:0', 'skill-catalog:1', 'connector-context:1',
-      'team-message:worker', 'team-notice:worker', 'compaction-checkpoint:summary',
+      'team-message:worker', 'team-notice:worker', 'automation:aut_1:2', 'compaction-checkpoint:summary',
     ])
     expect(isCompactionCheckpointSource(sources[sources.length - 1])).toBe(true)
     expect(isCompactionCheckpointSource({ kind: 'user' })).toBe(false)

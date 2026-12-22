@@ -292,6 +292,24 @@ export interface WsUpdateInfo {
   info: import('./update-info.js').UpdateInfo
 }
 
+/** Full automation list snapshot on the GLOBAL channel (always-on, seeded on
+ *  every new connection and re-sent after a peer-host sync). Published by
+ *  automation-hub. */
+export interface WsAutomationsSnapshot {
+  kind: 'automations-snapshot'
+  automations: import('./automation.js').AutomationView[]
+  now: number
+}
+
+/** One automation changed (created/updated/paused/resumed/ran/removed). */
+export interface WsAutomationChanged {
+  kind: 'automation-changed'
+  action: 'upsert' | 'removed'
+  id: string
+  automation?: import('./automation.js').AutomationView
+  now: number
+}
+
 /** Live SDK message. Durable transcript messages carry `seq` + `generation`
  *  (the seq-window protocol); the server omits both on ephemeral / synthetic
  *  frames (stream events, thinking tokens, pump errors), which the client
@@ -968,6 +986,8 @@ export type WsServerFrame<Session, Msg, Perm, Decision, Recap, Command = never, 
   | WsGlobalPermissionRequest<Perm>
   | WsCliNotification
   | WsUpdateInfo
+  | WsAutomationsSnapshot
+  | WsAutomationChanged
   | WsSubscribeResult
   | WsMessage<Msg>
   | WsPermissionRequest<Perm>
@@ -1021,7 +1041,7 @@ export const WS_PATH = '/api/ws'
 
 /** Transcript-mutation admission refusal (spec §8.1): a rebuild-pending
  *  operation is durably persisted but has not entered a committed generation
- *  yet, so send / scheduled-send fire / fork / discard / Side Chat pre-seed
+ *  yet, so send / scheduled-send fire / fork / discard
  *  answer HttpError(409, REBUILD_REQUIRED). NOT a persistence failure — the
  *  scheduled-send ticker defers due sends (retried in order once admission
  *  restores) instead of failing them, and Retry must not re-execute the

@@ -37,6 +37,11 @@ import { seedBuiltinMarketplace } from './app-plugins/builtin-marketplace.js'
 import { enableDevMode, isDevRuntime } from './dev-mode.js'
 import { toolServerRegistry } from './tool-servers/registry.js'
 import { registerConfigToolServers } from './sdk-tools/config-tools.js'
+import { AutomationStore } from './automation-store.js'
+import { AutomationService } from './automation-service.js'
+import { AutomationScheduler } from './automation-scheduler.js'
+import { createAutomationRunnerHost } from './automation-host.js'
+import { registerAutomationToolServer } from './sdk-tools/automation-tools.js'
 import { cleanupCliLogs } from './cli-diagnostics.js'
 import { join } from 'node:path'
 import { stat } from 'node:fs/promises'
@@ -221,6 +226,20 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     }
   })
 
+  const automationStore = new AutomationStore({ stateDir })
+  const automationRecords = await automationStore.load()
+  if (automationRecords.length) log.info(`loaded ${automationRecords.length} automation(s) from ${stateDir}`)
+  const automationService = new AutomationService({
+    store: automationStore,
+    sm: createAutomationRunnerHost(sessionManager),
+    enabled: () => serverConfig.automations.enabled,
+    maxConcurrentRuns: () => serverConfig.automations.maxConcurrentRuns,
+    presetResolver,
+    presetStore: agentDefinitionStore,
+    agentStore: agentDefinitionStore,
+  })
+  const automationScheduler = new AutomationScheduler({ service: automationService })
+
   // Both hosts share the session index. Adopt the other host's created /
   // updated / removed sessions periodically and broadcast them to connected
   // clients; the store's read-only sync never writes the file.
@@ -284,6 +303,16 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     presetResolver,
     onAgentsChange: () => settingsChangeHub.publish('agents'),
     stateDir,
+  })
+
+  // Automations: in-process tool server + the per-host scheduler loop. The
+  // scheduler is started after the app is built (below) and stopped in
+  // shutdown; the service is wired into /api/automations via buildApp.
+  registerAutomationToolServer({
+    registry: toolServerRegistry,
+    sm: sessionManager,
+    stateDir,
+    service: automationService,
   })
 
   // The runtime signal alone (not the --dev/--no-dev tool override) decides
@@ -388,7 +417,10 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     bind: opts.bind,
     host: opts.host,
     trustDevOrigins,
+    automationService,
   })
+
+  automationScheduler.start()
 
   const stores = {
     session: store,
@@ -403,6 +435,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   }
 
   const shutdown = async () => {
+    automationScheduler.stop()
     clearInterval(sessionIndexSyncTimer)
     clearInterval(settingsSyncTimer)
     clearInterval(appPluginGcTimer)
@@ -423,6 +456,7 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
         uploadStore.flush(),
         appPluginStore.flush(),
         appPluginMarketplaceStore.flush(),
+        automationStore.flush(),
       ])
       for (const r of results) {
         if (r.status === 'rejected') log.error('store flush error:', r.reason)

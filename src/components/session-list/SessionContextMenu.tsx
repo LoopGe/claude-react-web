@@ -32,6 +32,7 @@ import {
   IconExternalLink,
   IconPin,
   IconPinOff,
+  IconClock,
 } from '../icons/ToolIcons'
 
 export interface SessionContextMenuProps {
@@ -60,6 +61,8 @@ export interface SessionContextMenuProps {
   onFork: (id: string) => void
   /** Create a new empty session reusing the source's cwd/model/permissionMode. */
   onNewLikeThis: (id: string) => void
+  /** Open the automations manager pre-targeted at this session. */
+  onAutomate?: (id: string) => void
   /** Delete the session and create a fresh one with the same config. */
   onRestart: (id: string) => void
   // --- Group actions ---
@@ -96,6 +99,7 @@ export function SessionContextMenu({
   canMoveDown,
   onFork,
   onNewLikeThis,
+  onAutomate,
   onRestart,
   groups,
   onAddToGroup,
@@ -176,6 +180,13 @@ export function SessionContextMenu({
         onNewLikeThis(anchor.id)
       },
     },
+    ...(onAutomate
+      ? [{
+          label: t('menu.automate'),
+          icon: <IconClock size={14} />,
+          onClick: () => onAutomate(anchor.id),
+        } as ContextMenuItem]
+      : []),
     {
       label: t('menu.restart'),
       icon: <IconRefresh size={14} />,

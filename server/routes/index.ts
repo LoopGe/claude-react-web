@@ -43,6 +43,8 @@ import { buildScheduledSendRouter } from './scheduled-sends.js'
 import { buildMetricsRouter } from './metrics.js'
 import type { PresetResolver } from '../preset-resolver.js'
 import type { PresetStore } from '../preset-store.js'
+import type { AutomationService } from '../automation-service.js'
+import { buildAutomationRouter } from './automations.js'
 
 /** Minimal request surface the JSON helpers need. Hono's `c.req` satisfies it. */
 export interface JsonBodyReader {
@@ -124,6 +126,7 @@ export function buildApiRouter(
    *  hash persisted with the session. Both absent = preset creates are a 400. */
   presetResolver?: PresetResolver,
   presetStore?: PresetStore,
+  automationService?: AutomationService,
 ): Hono {
   const app = new Hono()
 
@@ -212,6 +215,9 @@ export function buildApiRouter(
     app.route('/', buildWebImportRouter({ configDir, mcpStore: mcpConfigStore }))
   }
   app.route('/', buildGitWriteRouter(sm))
+  if (automationService) {
+    app.route('/', buildAutomationRouter(automationService))
+  }
   // Update checker — exposes GET /update-info for the in-app upgrade
   // prompt. Stateless, so no SessionManager or store dependency.
   app.route('/', buildUpdateRouter(host))

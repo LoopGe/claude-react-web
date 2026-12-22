@@ -2600,6 +2600,11 @@ export type SDKMessageOrigin = {
     kind: 'team-notice';
     from: string;
 } | {
+    kind: 'automation';
+    automationId: string;
+    name: string;
+    run: number;
+} | {
     kind: 'coordinator';
 } | {
     kind: 'unclassified';

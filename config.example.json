@@ -8,5 +8,9 @@
   "forwardSubagentText": true,
   "maxGroupPanels": 3,
   "fileSnapshots": true,
-  "fileSnapshotsMaxUntrackedBytes": 2097152
+  "fileSnapshotsMaxUntrackedBytes": 2097152,
+  "automations": {
+    "enabled": true,
+    "maxConcurrentRuns": 4
+  }
 }

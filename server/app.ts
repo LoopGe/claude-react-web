@@ -46,6 +46,7 @@ import type { AppPluginMarketplaceStore } from './app-plugins/marketplace-store.
 import { buildAppPluginMarketplaceRouter } from './app-plugins/marketplace-routes.js'
 import { isStreamingUploadPath } from './stream-upload.js'
 import { buildRequestGuardMiddleware, createRequestGuard, devOrigins, devVitePort } from './request-guard.js'
+import type { AutomationService } from './automation-service.js'
 
 const appLog = createLogger('app')
 
@@ -128,6 +129,9 @@ export interface AppOptions {
   /** Trust the Vite dev-server origins (`devOrigins()`) for writes, WS and
    *  CORS. Set only in a dev runtime (bootstrap passes isDevRuntime). */
   trustDevOrigins?: boolean
+  /** Durable automation service. When provided, /api/automations routes are
+   *  mounted. Optional so standalone buildApp callers keep working. */
+  automationService?: AutomationService
 }
 
 /**
@@ -304,6 +308,7 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
     // unsupported (a 400), never a partial resolution.
     presetResolver,
     opts.presetStore,
+    opts.automationService,
   )
   // Expose server defaults to the UI (used to prefill the "new session" form).
   // The fallback model string is sent through to the SDK unchanged when the

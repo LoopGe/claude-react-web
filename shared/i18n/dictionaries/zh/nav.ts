@@ -22,6 +22,9 @@ export const zh = {
 
   'plugins.open': '插件中心',
   'plugins.hint': '安装、启用和配置应用插件',
+  'automations.open': '自动任务',
+  'automations.hint': '按计划运行的代理任务',
+  'automations.palette': '打开自动任务',
 
   // 品牌行右侧的搜索按钮，打开 Ctrl+K 命令面板。
   'brand.search': '搜索',
@@ -56,6 +59,7 @@ export const zh = {
   'menu.unpin': '取消置顶',
   'menu.fork': '从此处派生',
   'menu.newLikeThis': '以相同设置新建会话',
+  'menu.automate': '为此会话创建自动任务…',
   'menu.groupFull.title': '分组已满',
   'menu.groupFull.message': '分组“{name}”已满（{count} 个会话）。新会话将不加入任何分组。是否继续？',
   'menu.groupFull.confirm': '不分组创建',

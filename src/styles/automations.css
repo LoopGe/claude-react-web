@@ -1,0 +1,233 @@
+/* Automations manager modal. Reuses the shared modal / form controls /
+   button anatomy; only layout + the row/status colors live here. */
+
+.modal.automations-modal {
+  width: min(760px, 94vw);
+}
+
+.automations-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  padding: var(--space-3) var(--space-4);
+  overflow-y: auto;
+}
+
+.automations-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.automations-toolbar-spacer {
+  flex: 1;
+}
+
+.automations-new-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.automations-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.automations-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2-5);
+  padding: var(--space-2-5);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.automations-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.automations-row-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.automations-name {
+  font-size: var(--fs-base);
+  font-weight: var(--fw-semibold);
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.automations-status {
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-medium);
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.automations-status-active {
+  color: var(--ok-text);
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+}
+
+.automations-status-running {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.automations-status-paused {
+  color: var(--warn-text);
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+}
+
+.automations-status-done {
+  color: var(--fg-muted);
+}
+
+.automations-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+
+.automations-sep {
+  opacity: 0.6;
+}
+
+.automations-row-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  flex-shrink: 0;
+  max-width: 55%;
+}
+
+.automations-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-5) var(--space-4);
+  text-align: center;
+  font-size: var(--fs-sm);
+  color: var(--fg-muted);
+}
+
+.automations-hint {
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+
+.automations-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-2-5);
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger) 12%, var(--bg-elev));
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
+
+.automations-error-dismiss {
+  flex: none;
+}
+
+.automations-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+}
+
+.automations-form-title {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  color: var(--fg);
+}
+
+.automations-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--fs-sm);
+  color: var(--fg-muted);
+  min-width: 0;
+}
+
+.automations-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2-5);
+}
+
+.automations-prompt {
+  min-height: 88px;
+}
+
+.automations-trigger-tabs {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.automations-trigger-tab.active {
+  background: var(--v2-selected-fill);
+  box-shadow: var(--v2-selected-ring);
+}
+
+.automations-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+
+.automations-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.automations-preview-title {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--fg-muted);
+}
+
+.automations-preview-list {
+  margin: 0;
+  padding-left: var(--space-4);
+  font-size: var(--fs-xs);
+  color: var(--fg);
+  font-family: var(--mono);
+}
+
+.automations-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
