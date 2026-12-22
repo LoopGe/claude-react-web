@@ -602,10 +602,10 @@
   margin: var(--space-1) var(--space-0-5);
 }
 
-/* ── Agent picker — searchable dropdown anchored under the composer shelf ──
-   The searchable-listbox shell the model picker's dialog also reuses (search
-   field, list, rows); this is AgentPicker's fixed-anchored popover. Reuses
-   theme variables only (no hardcoded colours). */
+/* ── Searchable picker dropdown — anchored under the composer shelf ──
+   The shared fixed-anchored popover shell for AgentPicker and the composer
+   model seat (search field, list, rows), portalled to <body>. Reuses theme
+   variables only (no hardcoded colours). */
 .model-picker {
   position: fixed;
   display: flex;
@@ -621,28 +621,12 @@
   overflow: hidden;
   transform-origin: top left;
 }
-/* The composer model seat's dialog (opencode's model picker): a centered
-   <Overlay variant="modal"> card — 480px wide and capped at 480px tall — with
-   the search field, the flat model list and the lit row's effort flyout
-   inside it. The card reuses the .modal surface language; only the size and
-   the flex body differ. */
-/* The `modal` class stays on the selector so the size/overflow overrides
-   out-rank the `.modal` base (messages.css, imported later) regardless of
-   sheet order — same convention as `.modal.profile-create-card`. */
-.modal.model-dialog {
-  width: min(480px, 92vw);
-  max-height: min(480px, 84vh);
-  /* The effort flyout hangs past the card's edge, so the card must not clip
-     it (the .modal default is overflow:hidden). The list keeps its own
-     scrollport. */
+/* The composer model seat: a little wider for the model id + effort readout,
+   and overflow visible so the lit row's effort flyout can hang past the card
+   edge (the list keeps its own scrollport). */
+.model-picker-seat {
+  width: 360px;
   overflow: visible;
-}
-.model-dialog-body {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
 }
 /* The flyout hangs off the card's edge, level with the lit row. Its top is
    set inline from the row's offset; the side flips left/right (and slides
@@ -657,7 +641,7 @@
 }
 .model-picker-flyout[data-side="right"] { left: calc(100% + 6px); }
 .model-picker-flyout[data-side="left"] { right: calc(100% + 6px); }
-/* Neither side of the dialog has room: slide the flyout inward over the card. */
+/* Neither side of the picker has room: slide the flyout inward over the card. */
 .model-picker-flyout[data-side="over"] { right: var(--space-2); left: auto; }
 /* The lit model's identity + context window under the effort options. */
 .model-picker-flyout-sep {

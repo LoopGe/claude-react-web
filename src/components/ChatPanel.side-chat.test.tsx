@@ -573,7 +573,7 @@ describe('ChatPanel composer session controls', () => {
     expect(post).not.toHaveBeenCalled()
   })
 
-  it('commits model + effort in one POST through the model dialog', () => {
+  it('commits model + effort in one POST through the model picker', () => {
     const post = vi.mocked(api.post)
     post.mockClear()
     pickerPick = { model: 'next-model', effort: 'low' }

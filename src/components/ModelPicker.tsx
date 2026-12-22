@@ -1,14 +1,15 @@
-// The composer model seat's open state: one flat, searchable model list in a
-// centered dialog (opencode's model picker), with the lit row showing the
-// reasoning level it would run with and a flyout beside the dialog listing
-// "Default" (always) plus that model's levels. Picking a level commits model +
-// effort together; picking a row commits the model with its default.
+// Searchable model dropdown anchored above the composer model chip (the
+// model seat's open state). One flat, grouped model list with the lit row
+// showing the reasoning level it would run with; a flyout beside the card
+// lists "Default" (always) plus that model's levels and declared context
+// window. Picking a level commits model + effort together; picking a row
+// commits the model with its staged level, else the model's default.
 //
-// The dialog is an <Overlay variant="modal"> — it owns the scrim, focus trap,
-// Escape, backdrop dismissal and the body portal. The flyout lives INSIDE the
-// dialog card (absolutely positioned past its edge) so it stays within the
-// focus trap and the single floating-surface registration; when neither side
-// of the card has room it slides inward over the card (opencode's fallback).
+// The card is portalled to <body> and positioned in VIEWPORT coordinates
+// from `anchor` (the same contract as AgentPicker), with the flyout inside
+// the card so it stays within one floating-surface registration and the
+// outside-press branch. The shared escape stack and outside-press hook
+// dismiss it; focus starts in the search input.
 //
 // Keyboard: ↑/↓ move the highlight (the flyout follows), ←/→ and Ctrl/⌘+T
 // step the lit model's effort through Default + its levels (staged until
@@ -16,15 +17,20 @@
 // ↑/↓ has navigated), Enter confirms, Esc closes.
 
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { motion, useIsPresent } from 'motion/react'
 import type { ModelOptions } from '../hooks/useModelOptions'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
+import { useFloatingSurface, FloatingSurfaceProvider } from '../hooks/useFloatingSurface'
 import { useMergedRef } from '../utils/mergedRef'
 import { useListSelection } from '../hooks/useListSelection'
+import { useOutsideMouseDown } from '../hooks/useOutsideMouseDown'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
+import { PANEL_SELECTOR, markPortaledSurface } from '../theme'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
+import { usePopoverMotion } from '../utils/transitions'
 import { IconCheck, IconChevronRight } from './icons/ToolIcons'
 import { SearchField } from './SearchField'
-import { Overlay } from './Overlay'
 import { useT } from '../i18n/useT'
 import { formatContextSize } from '../utils/context-size'
 import { cycleEffortLevel, isEffortCycleShortcut } from '../utils/effort-cycle'
@@ -51,6 +57,12 @@ export interface ModelPickerEffort {
 }
 
 interface Props {
+  /** Client-coordinate anchor (the chip's top-left for 'above'). `source` is
+   *  the clicked chip; the portal needs it to stamp the owning panel. */
+  anchor: { x: number; y: number; source: Element | null }
+  /** 'below' (default) draws down from anchor.y; 'above' subtracts the
+   *  measured height from anchor.y ('over a composer chip'). */
+  placement?: 'above' | 'below'
   /** Currently selected model id. Undefined/empty means the session has
    *  no explicit model — the first model in the list is treated as the
    *  effective default and marked selected. */
@@ -64,9 +76,6 @@ interface Props {
    *  level (undefined = no explicit level: the model's default applies). */
   onSelect: (model: string, effort: ReasoningEffortId | undefined) => void
   onClose: () => void
-  /** Owning panel id stamped on the portalled backdrop's `[data-portaled]`
-   *  marker (per-panel click-attribution / EasterEgg exemption). */
-  portalOwnerId?: string
   /** Per-model context-window overrides (the profile's declarations), shown
    *  in the lit row's flyout when the model declares one. */
   contextWindows?: Record<string, number>
@@ -92,9 +101,9 @@ type EffortSelection = ReasoningEffortId | null
 
 const NO_REASONING: ModelPickerReasoning = { efforts: [] }
 
-export function ModelPicker({ current, options, effort, disabled, onSelect, onClose, portalOwnerId, contextWindows }: Props) {
+export function ModelPicker({ anchor, placement = 'below', current, options, effort, disabled, onSelect, onClose, contextWindows }: Props) {
   const t = useT('nav')
-  const dialogRef = useRef<HTMLDivElement>(null)
+  const ref = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const listContentRef = useRef<HTMLDivElement>(null)
@@ -108,7 +117,9 @@ export function ModelPicker({ current, options, effort, disabled, onSelect, onCl
   /** True once ↑/↓ has moved the highlight since the query last changed — with
    *  a query typed, ←/→ edit the query until the user navigates the results. */
   const [navigated, setNavigated] = useState(false)
+  const [pos, setPos] = useState<{ x: number; y: number }>({ x: anchor.x, y: anchor.y })
   const [flyoutPos, setFlyoutPos] = useState<{ top: number; side: 'left' | 'right' | 'over' }>({ top: 0, side: 'right' })
+  const { popover } = usePopoverMotion()
 
   const defaultId = options.defaultModel ?? options.models[0]?.id
 
@@ -178,6 +189,22 @@ export function ModelPicker({ current, options, effort, disabled, onSelect, onCl
 
     return result
   }, [query, options, current, defaultId, t])
+
+  // Measure after layout and nudge inward to stay in the viewport.
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const nx = Math.min(anchor.x, vw - rect.width - 4)
+    const anchorY = placement === 'above' ? anchor.y - rect.height : anchor.y
+    const ny = Math.min(anchorY, vh - rect.height - 4)
+    setPos({ x: Math.max(4, nx), y: Math.max(4, ny) })
+    // The picker is a <body> child, so it sits outside the panel it belongs
+    // to — stamp the owner off the clicked chip's panel.
+    markPortaledSurface(el, anchor.source?.closest(PANEL_SELECTOR) ?? null)
+  }, [anchor.x, anchor.y, anchor.source, placement, rows.length])
 
   /** The selection a model shows (the flyout's checked row): the staged pick,
    *  else the session's explicit level for the current model, else Default. */
@@ -252,20 +279,20 @@ export function ModelPicker({ current, options, effort, disabled, onSelect, onCl
     setStaged((prev) => ({ ...prev, [litModel]: next ?? null }))
   }
 
-  const onDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+  const onPickerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
     // Ctrl/⌘+T cycles the lit model's effort (staged like ←/→) and never
-    // falls through to the browser's new-tab shortcut while the dialog owns
+    // falls through to the browser's new-tab shortcut while the picker owns
     // the keyboard. The owning panel skips its own Ctrl+T cycle while this
-    // dialog is open.
+    // dropdown is open.
     if (isEffortCycleShortcut(event.nativeEvent)) {
       event.preventDefault()
       event.stopPropagation()
       if (!disabled) stepEffort(1)
       return
     }
-    // A disabled dialog is inert (no staging, navigation or activation), but
-    // Escape/backdrop dismissal stays live so the user can never get trapped.
+    // A disabled picker is inert (no staging, navigation or activation), but
+    // Escape/outside-press dismissal stays live so the user can never get trapped.
     if (disabled) return
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       // With a query typed, the arrows move the caret until ↑/↓ navigated the
@@ -281,33 +308,26 @@ export function ModelPicker({ current, options, effort, disabled, onSelect, onCl
     handleKeyDown(event)
   }
 
-  // Focus the search input on open. This layout effect runs before Overlay's
-  // passive focus-trap effect, so the trap sees focus already inside the card
-  // and leaves it there.
-  useLayoutEffect(() => {
-    inputRef.current?.focus()
-  }, [])
-
   // Measure after layout and place the flyout beside the lit row: to the
-  // dialog's right when it fits, else to its left, else slid inward over the
-  // card (opencode's placeFlyout fallback). Offsets are relative to the dialog
-  // body (the flyout's positioned ancestor): the list is static, so the row's
-  // offsetTop is already relative to the body and only the list's scroll
-  // offset is subtracted. offsetTop ignores transforms, so the flyout lands
-  // level with the row even while the card's enter scale is still settling.
+  // card's right when it fits, else to its left, else slid inward over the
+  // card. Offsets are relative to the card (the flyout's positioned ancestor):
+  // the list is static, so the row's offsetTop is already relative to the card
+  // and only the list's scroll offset is subtracted. offsetTop ignores
+  // transforms, so the flyout lands level with the row even while the card's
+  // enter scale is still settling.
   const positionFlyout = useCallback(() => {
-    const dialog = dialogRef.current
+    const card = ref.current
     const list = listRef.current
     const rowEl = list?.querySelector<HTMLElement>(`[data-row="${activeIndex}"]`)
-    if (!dialog || !list || !rowEl) return
-    const d = dialog.getBoundingClientRect()
+    if (!card || !list || !rowEl) return
+    const d = card.getBoundingClientRect()
     const fw = flyoutRef.current?.offsetWidth ?? 176
     const fh = flyoutRef.current?.offsetHeight ?? 0
     const side: 'left' | 'right' | 'over' = d.right + 6 + fw <= window.innerWidth - 8
       ? 'right'
       : d.left - 6 - fw >= 8 ? 'left' : 'over'
     // Keep the flyout inside the viewport vertically: its top follows the lit
-    // row, clamped to the card body's top and to the viewport's bottom edge.
+    // row, clamped to the card's top and to the viewport's bottom edge.
     const maxTop = Math.max(0, window.innerHeight - 8 - fh - d.top)
     const top = Math.min(Math.max(rowEl.offsetTop - list.scrollTop, 0), maxTop)
     setFlyoutPos((prev) => (prev.top === top && prev.side === side ? prev : { top, side }))
@@ -322,11 +342,11 @@ export function ModelPicker({ current, options, effort, disabled, onSelect, onCl
   }, [hasLitEffort, activeIndex, query, rows.length, staged, positionFlyout])
 
   // The list grows/shrinks as the query filters; tween its height instead of
-  // jumping (same measure contract as before — the ceiling is the dialog cap).
+  // jumping (same measure contract as before — the ceiling is the card cap).
   const measureListHeight = useCallback(() => {
     const list = listRef.current
     const content = listContentRef.current
-    const card = list?.closest('.model-dialog') as HTMLElement | null
+    const card = list?.closest('.model-picker') as HTMLElement | null
     if (!list || !content || !card) return null
     return measureCappedContentHeight(list, content, card)
   }, [])
@@ -335,6 +355,34 @@ export function ModelPicker({ current, options, effort, disabled, onSelect, onCl
     observe: listContentRef,
   })
 
+  // Esc closes via the shared escape stack, so it wins over the chat panel's
+  // handlers and never closes the panel beneath this popover. Must be called
+  // BEFORE the autofocus layout effect below: this picker renders via
+  // createPortal on body (see the return below), so it is not a DOM descendant
+  // of any parent trap, and unless this entry is registered first a parent
+  // trap's focusin re-guard sees isFocusInsideOtherOverlay=false and steals
+  // focus back — and the Escape dispatch then resolves by containment to the
+  // parent layer instead of this popover.
+  const isPresent = useIsPresent()
+  const { surfaceId } = useFloatingSurface({
+    kind: 'popover',
+    active: true,
+    phase: isPresent ? 'open' : 'exiting',
+    getContainer: () => ref.current,
+    onDismiss: onClose,
+    onEscape: onClose,
+  })
+
+  // Focus the search input on open.
+  useLayoutEffect(() => {
+    inputRef.current?.focus()
+  }, [])
+
+  // Outside-click dismissal (Escape is owned by the shared stack above).
+  // No trigger: this picker's chip only opens it (see ChatPanel), so a press
+  // on the chip is an ordinary outside press.
+  useOutsideMouseDown({ ref, onClose, surfaceId })
+
   const onQueryChange = (value: string) => {
     setQuery(value)
     setNavigated(false)
@@ -342,127 +390,127 @@ export function ModelPicker({ current, options, effort, disabled, onSelect, onCl
   }
 
   return (
-    <Overlay
-      variant="modal"
-      motion="motion"
-      ariaLabel={t('newSession.selectModel')}
-      cardClassName="model-dialog"
-      onClose={onClose}
-      trapFocus
-      restoreFocus
-      portalOwnerId={portalOwnerId}
-      onKeyDown={onDialogKeyDown}
-    >
-      <div
-        ref={dialogRef}
-        className="model-dialog-body"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <SearchField
-          value={query}
-          onChange={onQueryChange}
-          placeholder={t('newSession.searchModelsPlaceholder')}
-          ariaLabel={t('newSession.searchModels')}
-          wrapperClassName="model-picker-search"
-          inputClassName="model-picker-input"
-          inputRef={inputRef}
-          iconSize={14}
-          showClear={false}
-          disabled={disabled}
-          ariaControls={listId}
-          ariaActiveDescendant={litRow ? `${listId}-row-${activeIndex}` : undefined}
-          ariaAutocomplete="list"
-        />
-        <div className="model-picker-list" ref={listRefMerged} role="listbox" id={listId} aria-label={t('newSession.selectModel')} onScroll={positionFlyout}>
-          <div className="model-picker-list-content" ref={listContentRef} role="presentation">
-            {rows.length === 0 && <div className="model-picker-empty">{t('palette.noMatches')}</div>}
-            {rows.map((row, i) => {
-              const lit = i === activeIndex
-              const rowReasoning = reasoningOf(row.modelId)
-              const rowHasEffort = rowReasoning.efforts.length > 0
-              return (
-                <div key={row.key}>
-                  {row.heading !== undefined && (
-                    <div className="model-picker-heading">{row.heading}</div>
-                  )}
-                  <button
-                    type="button"
-                    id={`${listId}-row-${i}`}
-                    data-row={i}
-                    className={`model-picker-item${lit ? ' selected' : ''}${row.active ? ' active' : ''}`}
-                    role="option"
-                    aria-selected={row.active}
-                    disabled={disabled}
-                    onMouseEnter={() => hover(i)}
-                    onClick={() => commitModel(row.modelId)}
-                  >
-                    <span className="model-picker-item-check">
-                      {row.active && <IconCheck size={14} aria-hidden />}
-                    </span>
-                    <span className="model-picker-item-text">
-                      <span className="model-picker-item-label">{row.label}</span>
-                      {row.sub && <span className="model-picker-item-sub">{row.sub}</span>}
-                    </span>
-                    {lit && rowHasEffort && (
-                      <span className="model-picker-item-effort" aria-hidden>
-                        <span>{levelLabelOf(row.modelId)}</span>
-                        <IconChevronRight size={14} />
-                      </span>
+    <FloatingSurfaceProvider surfaceId={surfaceId}>
+      {createPortal(
+        <motion.div
+          ref={ref}
+          className="model-picker model-picker-seat"
+          style={{ left: pos.x, top: pos.y }}
+          role="dialog"
+          aria-label={t('newSession.selectModel')}
+          initial={popover.initial}
+          animate={popover.animate}
+          exit={popover.exit}
+          onMouseDown={(e) => e.stopPropagation()}
+          onKeyDown={onPickerKeyDown}
+        >
+          <SearchField
+            value={query}
+            onChange={onQueryChange}
+            placeholder={t('newSession.searchModelsPlaceholder')}
+            ariaLabel={t('newSession.searchModels')}
+            wrapperClassName="model-picker-search"
+            inputClassName="model-picker-input"
+            inputRef={inputRef}
+            iconSize={14}
+            showClear={false}
+            disabled={disabled}
+            ariaControls={listId}
+            ariaActiveDescendant={litRow ? `${listId}-row-${activeIndex}` : undefined}
+            ariaAutocomplete="list"
+          />
+          <div className="model-picker-list" ref={listRefMerged} role="listbox" id={listId} aria-label={t('newSession.selectModel')} onScroll={positionFlyout}>
+            <div className="model-picker-list-content" ref={listContentRef} role="presentation">
+              {rows.length === 0 && <div className="model-picker-empty">{t('palette.noMatches')}</div>}
+              {rows.map((row, i) => {
+                const lit = i === activeIndex
+                const rowReasoning = reasoningOf(row.modelId)
+                const rowHasEffort = rowReasoning.efforts.length > 0
+                return (
+                  <div key={row.key}>
+                    {row.heading !== undefined && (
+                      <div className="model-picker-heading">{row.heading}</div>
                     )}
-                  </button>
-                </div>
-              )
-            })}
+                    <button
+                      type="button"
+                      id={`${listId}-row-${i}`}
+                      data-row={i}
+                      className={`model-picker-item${lit ? ' selected' : ''}${row.active ? ' active' : ''}`}
+                      role="option"
+                      aria-selected={row.active}
+                      disabled={disabled}
+                      onMouseEnter={() => hover(i)}
+                      onClick={() => commitModel(row.modelId)}
+                    >
+                      <span className="model-picker-item-check">
+                        {row.active && <IconCheck size={14} aria-hidden />}
+                      </span>
+                      <span className="model-picker-item-text">
+                        <span className="model-picker-item-label">{row.label}</span>
+                        {row.sub && <span className="model-picker-item-sub">{row.sub}</span>}
+                      </span>
+                      {lit && rowHasEffort && (
+                        <span className="model-picker-item-effort" aria-hidden>
+                          <span>{levelLabelOf(row.modelId)}</span>
+                          <IconChevronRight size={14} />
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
           </div>
-        </div>
-        {litModel !== undefined && hasLitEffort && (
-          <div
-            ref={flyoutRef}
-            className="ctx-menu model-picker-flyout"
-            role="menu"
-            aria-label={t('newSession.effortMenu')}
-            data-side={flyoutPos.side}
-            style={{ top: flyoutPos.top }}
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              className="ctx-menu-item"
-              role="menuitemradio"
-              aria-checked={litSelection === null}
-              disabled={disabled}
-              onClick={() => commitEffort(litModel, null)}
+          {litModel !== undefined && hasLitEffort && (
+            <div
+              ref={flyoutRef}
+              className="ctx-menu model-picker-flyout"
+              role="menu"
+              aria-label={t('newSession.effortMenu')}
+              data-side={flyoutPos.side}
+              style={{ top: flyoutPos.top }}
+              onMouseDown={(e) => e.stopPropagation()}
             >
-              <span className="ctx-menu-label">{t('newSession.effortDefault')}</span>
-              {litSelection === null && <IconCheck className="ctx-menu-check" size={14} aria-hidden />}
-            </button>
-            {litReasoning.efforts.map((option) => (
               <button
-                key={option.id}
                 type="button"
                 className="ctx-menu-item"
                 role="menuitemradio"
-                aria-checked={litSelection === option.id}
+                aria-checked={litSelection === null}
                 disabled={disabled}
-                onClick={() => commitEffort(litModel, option.id)}
+                onClick={() => commitEffort(litModel, null)}
               >
-                <span className="ctx-menu-label">{option.name}</span>
-                {litSelection === option.id && <IconCheck className="ctx-menu-check" size={14} aria-hidden />}
+                <span className="ctx-menu-label">{t('newSession.effortDefault')}</span>
+                {litSelection === null && <IconCheck className="ctx-menu-check" size={14} aria-hidden />}
               </button>
-            ))}
-            {litContextLabel !== undefined && (
-              <>
-                <div className="model-picker-flyout-sep" role="presentation" />
-                <div className="model-picker-flyout-details">
-                  {litModel}
-                  <br />
-                  {litContextLabel}
-                </div>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-    </Overlay>
+              {litReasoning.efforts.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  className="ctx-menu-item"
+                  role="menuitemradio"
+                  aria-checked={litSelection === option.id}
+                  disabled={disabled}
+                  onClick={() => commitEffort(litModel, option.id)}
+                >
+                  <span className="ctx-menu-label">{option.name}</span>
+                  {litSelection === option.id && <IconCheck className="ctx-menu-check" size={14} aria-hidden />}
+                </button>
+              ))}
+              {litContextLabel !== undefined && (
+                <>
+                  <div className="model-picker-flyout-sep" role="presentation" />
+                  <div className="model-picker-flyout-details">
+                    {litModel}
+                    <br />
+                    {litContextLabel}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </motion.div>,
+        document.body,
+      )}
+    </FloatingSurfaceProvider>
   )
 }

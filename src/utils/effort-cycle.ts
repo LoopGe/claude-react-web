@@ -1,5 +1,5 @@
 // Shared effort-level cycling: the composer's Ctrl/⌘+T shortcut and the model
-// dialog's ←/→ / Ctrl+T stepping both walk the same Default → levels order, so
+// picker's ←/→ / Ctrl+T stepping both walk the same Default → levels order, so
 // the cycle lives here instead of drifting between the two entry points.
 //
 // Default is the `undefined` member of the cycle ("no explicit level"); a

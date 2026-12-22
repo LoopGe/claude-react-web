@@ -138,22 +138,23 @@ export interface ModelCapabilities {
   model's default applies, even when the model declares a default); choosing
   it posts `{ level: null }`. `Ctrl/⌘+T` cycles the session's level through
   Default + the model's levels and commits immediately; inside the model
-  dialog it stages the lit model's pick instead. The standalone slider
+  picker it stages the lit model's pick instead. The standalone slider
   (`EffortSlider`) was removed earlier.
-- The model seat (`ModelPicker`) is a centered `<Overlay variant="modal">`
-  dialog: one flat, searchable model list (recents, models, the custom-id
-  row), with the lit row showing the level it would run with and a flyout
-  beside the dialog listing Default + that model's levels (plus the lit
-  model's declared context window). Picking a level commits model + effort
-  together through `POST /sessions/:id/model` (same model → only the effort
-  changes through the effort endpoint); picking a row commits the model with
-  its staged level when one was stepped, else no explicit level (the model's
-  default applies). `←/→` and `Ctrl/⌘+T` step the lit model's level (staged until
-  Enter/click), `↑/↓` move the highlight, `Enter` confirms, `Esc` closes. A
-  disabled dialog (session no longer running) is inert but still dismissable
-  via Escape/backdrop. The flyout flips left/right and slides inward over the
-  card when neither side has room; the dialog inherits `.modal.model-dialog`
-  sizing so it outranks the `.modal` base regardless of sheet order.
+- The model seat (`ModelPicker`) is a dropdown anchored above the composer
+  model chip (the same portalled popover shell as `AgentPicker`): one flat,
+  searchable model list (recents, models, the custom-id row), with the lit
+  row showing the level it would run with and a flyout beside the card
+  listing Default + that model's levels (plus the lit model's declared
+  context window). Picking a level commits model + effort together through
+  `POST /sessions/:id/model` (same model → only the effort changes through
+  the effort endpoint); picking a row commits the model with its staged level
+  when one was stepped, else no explicit level (the model's default applies).
+  `←/→` and `Ctrl/⌘+T` step the lit model's level (staged until Enter/click),
+  `↑/↓` move the highlight, `Enter` confirms, `Esc` closes. A disabled picker
+  (session no longer running) is inert but still dismissable via Escape/outside
+  press. The flyout flips left/right and slides inward over the card when
+  neither side has room; `.model-picker-seat` widens the card and keeps
+  `overflow: visible` for the flyout while the list keeps its own scrollport.
 - `NewSessionDialog` derives effort choices from the selected model and resets
   effort to Default on a model change (including preset-driven model changes);
   agent preset/editor effort accepts opaque ids with canonical suggestions and
@@ -174,6 +175,12 @@ export interface ModelCapabilities {
   flat list + effort flyout). The chip was first kept as a shortcut, then
   removed once the model seat carried the full effort pick — one entry point
   instead of two.
+- **Make the model seat a centered modal (opencode's picker).** Tried and
+  rejected: the flat list + effort flyout, atomic model+effort commit and
+  context-window readout do not need a scrim dialog. The modal replaced the
+  composer-anchored dropdown with a centered `<Overlay variant="modal">` and
+  added `portalOwnerId` plumbing to the shared overlay just for it; the
+  anchored popover carries the same features without the modal chrome.
 - **Do not materialize `defaultEffort`.** Rejected: DSH resolves defaults before
   dispatch so the request reflects declared intent; the shipped Claude catalog
   declares `high` to preserve the Anthropic default. Profiles can opt out with

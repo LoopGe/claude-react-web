@@ -505,9 +505,11 @@ export const ChatPanel = memo(function ChatPanel({
   const recapOpen =
     !!session.recap &&
     (recapDismissedAt === null || session.recap.generatedAt !== recapDismissedAt)
-  /** Whether the model seat's dialog is open. The dialog is centered and
-   *  body-level (opencode's model picker), so it carries no anchor. */
-  const [modelDialogOpen, setModelDialogOpen] = useState<boolean>(false)
+  /** Anchor for the model seat's dropdown. Non-null = picker visible. `source`
+   *  is the chip itself, which the portalled picker needs to stamp this
+   *  panel as the surface's owner (see `markPortaledSurface`); required so
+   *  no caller can drop the ownership stamp by accident. */
+  const [modelMenu, setModelMenu] = useState<{ x: number; y: number; source: Element | null } | null>(null)
   /** In-flight model switch, as the LABEL to show while it runs (null = none).
    *  Kept as a label rather than a boolean so the chip's tooltip can name the
    *  target; the spinner itself is `modelSwitching` below, which waits out the
@@ -540,7 +542,7 @@ export const ChatPanel = memo(function ChatPanel({
   // every panel that happens to be open. The hook keeps recents from
   // localStorage as a fallback so the list isn't empty during the brief
   // fetch window.
-  const modelOptions = useModelOptions(session.id, !!modelDialogOpen && !!session.running, session.profileId)
+  const modelOptions = useModelOptions(session.id, !!modelMenu && !!session.running, session.profileId)
   /** Resolve any model's reasoning metadata against the profile declarations
    *  (catalog fallback) — shared by the picker rows and the optimistic switch
    *  projection so the two cannot disagree. */
@@ -841,7 +843,7 @@ export const ChatPanel = memo(function ChatPanel({
    *  the pair lands atomically (the server validates the level against the
    *  target model before switching). */
   const commitModelEffort = (nextModel: string, effort: EffortLevel | undefined) => {
-    setModelDialogOpen(false)
+    setModelMenu(null)
     if (chipsDisabled || modelSwitchLabel !== null) return
     const value = nextModel.trim()
     if (value === (session.model ?? '')) {
@@ -982,7 +984,7 @@ export const ChatPanel = memo(function ChatPanel({
   }), [explicitEffort, resolveModelReasoning])
   // Ctrl/⌘+T cycles the session's effort through Default + the model's levels
   // (same order as the model seat's effort flyout) and commits immediately.
-  // The model dialog owns Ctrl+T while open (it stages the lit model's pick),
+  // The model picker owns Ctrl+T while open (it stages the lit model's pick),
   // and only the focused panel reacts in a multi-panel layout.
   const cycleSessionEffort = () => {
     const ids = effortOptions.map((option) => option.id)
@@ -993,7 +995,7 @@ export const ChatPanel = memo(function ChatPanel({
     cycleEffortRef.current = cycleSessionEffort
   })
   useEffect(() => {
-    if (!focused || modelDialogOpen) return
+    if (!focused || modelMenu) return
     const onKey = (e: KeyboardEvent) => {
       if (!isEffortCycleShortcut(e)) return
       // Don't steal Ctrl+T while a dialog/menu/popover sits above the panel.
@@ -1004,7 +1006,7 @@ export const ChatPanel = memo(function ChatPanel({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [focused, modelDialogOpen, chipsDisabled, modelSwitchLabel, effortVisible])
+  }, [focused, modelMenu, chipsDisabled, modelSwitchLabel, effortVisible])
 
   const permMode = session.permissionMode ?? 'default'
   /** Track the previous mode for the badge's icon slide transition. Runs in a
@@ -1323,13 +1325,13 @@ export const ChatPanel = memo(function ChatPanel({
       >
         <button
           type="button"
-          className={`chat-panel-model-badge${modelDialogOpen ? ' open' : ''}${modelSwitching ? ' pending' : ''}`}
+          className={`chat-panel-model-badge${modelMenu ? ' open' : ''}${modelSwitching ? ' pending' : ''}`}
           // In-flight disable uses the UNDELAYED label, the same signal the
           // picker's own `disabled` reads: two different signals would let the
           // chip open a picker whose every row is already disabled.
           disabled={chipsDisabled || modelSwitchLabel !== null}
           aria-haspopup="dialog"
-          aria-expanded={modelDialogOpen}
+          aria-expanded={!!modelMenu}
           aria-busy={modelSwitching}
           aria-label={
             modelSwitchLabel !== null
@@ -1341,8 +1343,12 @@ export const ChatPanel = memo(function ChatPanel({
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation()
-            // Open the centered model dialog (opencode's model picker).
-            setModelDialogOpen(true)
+            // Open only. Closing is handled by the picker's own
+            // outside-click / Escape listeners (matching the persona picker).
+            const rect = (e.currentTarget as HTMLButtonElement).getBoundingClientRect()
+            // `source` lets the portalled picker find this panel's theme
+            // vars (it is no longer a DOM descendant of the panel).
+            setModelMenu({ x: rect.left, y: rect.top - 4, source: e.currentTarget })
           }}
         >
           {modelSwitching && <IconLoader size={12} className="glyph-spin" aria-hidden />}
@@ -1354,7 +1360,7 @@ export const ChatPanel = memo(function ChatPanel({
       </HoverHint>
     </>
     )
-  }, [activeWorktree, activeWorktreeBranch, chipsDisabled, effortLabel, effortVisible, gitStatus.data, modelDialogOpen, modelSwitchLabel, modelSwitching, onOpenWorktree, openResource, personaMenu, projectOpen, refreshAgentDefs, session, sidePanelDocked, t, tGit, tNav, tStatus])
+  }, [activeWorktree, activeWorktreeBranch, chipsDisabled, effortLabel, effortVisible, gitStatus.data, modelMenu, modelSwitchLabel, modelSwitching, onOpenWorktree, openResource, personaMenu, projectOpen, refreshAgentDefs, session, sidePanelDocked, t, tGit, tNav, tStatus])
 
   return (
     <section
@@ -1587,20 +1593,21 @@ export const ChatPanel = memo(function ChatPanel({
           )}
         </AnimatePresence>
         <AnimatePresence>
-          {modelDialogOpen && (
+          {modelMenu && (
             <ModelPicker
               key="model"
+              anchor={modelMenu}
+              placement="above"
               current={session.model}
               options={modelOptions}
               effort={pickerEffort}
               contextWindows={modelOptions.modelContextWindows}
-              portalOwnerId={session.id}
               // Same in-flight signal as the chip's own `disabled` (not the
               // delayed spinner one): keeping the two in step is what stops the
               // chip from opening a picker whose every row is already disabled.
               disabled={chipsDisabled || modelSwitchLabel !== null}
               onSelect={(model, level) => commitModelEffort(model, level)}
-              onClose={() => setModelDialogOpen(false)}
+              onClose={() => setModelMenu(null)}
             />
           )}
         </AnimatePresence>

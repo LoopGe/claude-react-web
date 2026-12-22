@@ -34,6 +34,7 @@ afterEach(() => {
 function setup() {
   return render(
     <ModelPicker
+      anchor={{ x: 0, y: 0, source: null }}
       current={undefined}
       options={options}
       onSelect={vi.fn()}

@@ -26,6 +26,8 @@ function makeProps(overrides: Partial<Parameters<typeof ModelPicker>[0]> = {}) {
     defaultModel: 'm1',
   }
   return {
+    // `source: null` = no anchor element, i.e. nothing to carry an accent from.
+    anchor: { x: 0, y: 0, source: null },
     current: undefined,
     options,
     onSelect: vi.fn(),
@@ -34,19 +36,18 @@ function makeProps(overrides: Partial<Parameters<typeof ModelPicker>[0]> = {}) {
   }
 }
 
-const dialog = () => document.querySelector<HTMLElement>('.model-dialog')
+const dialog = () => document.querySelector<HTMLElement>('.model-picker')
 const rows = () => Array.from(document.querySelectorAll<HTMLElement>('.model-picker-item'))
 const flyout = () => document.querySelector<HTMLElement>('.model-picker-flyout')
 const flyoutItems = () => Array.from(document.querySelectorAll<HTMLElement>('.model-picker-flyout .ctx-menu-item'))
 
 describe('ModelPicker', () => {
-  it('portals to <body> through the modal overlay', () => {
+  it('portals to <body> so its viewport anchor is honoured', () => {
     const { container } = render(<ModelPicker {...makeProps()} />)
-    expectPortaledToBody(container, '.modal-backdrop')
-    expect(dialog()).not.toBeNull()
+    expectPortaledToBody(container, '.model-picker')
   })
 
-  it('dismisses on a backdrop press but not on one inside the dialog', () => {
+  it('dismisses on an outside mousedown but not on one inside the portalled list', () => {
     const props = makeProps()
     render(<ModelPicker {...props} />)
 
@@ -54,23 +55,44 @@ describe('ModelPicker', () => {
     fireEvent.mouseDown(document.querySelector('.model-picker-item')!)
     expect(props.onClose).not.toHaveBeenCalled()
 
-    fireEvent.mouseDown(document.querySelector('.modal-backdrop')!)
+    fireEvent.mouseDown(document.documentElement)
     expect(props.onClose).toHaveBeenCalledOnce()
   })
 
-  it('records the owning panel id on the portalled backdrop', () => {
-    render(<ModelPicker {...makeProps({ portalOwnerId: 'sess-1' })} />)
-    // The dialog is body-level; the marker VALUE is the owning panel id so
-    // per-panel attribution survives the portal.
-    expect(document.querySelector('.modal-backdrop')!.getAttribute('data-portaled')).toBe('sess-1')
+  it('records the owning panel id on the portalled root', () => {
+    // Portalling takes the picker out of the panel's subtree, so DOM ancestry
+    // can no longer answer "whose surface is this". The marker's VALUE is the
+    // owning panel id, which is what lets a per-panel consumer (EasterEggGame)
+    // tell this panel's popover from a sibling's.
+    const panel = document.createElement('div')
+    panel.className = 'chat-panel'
+    panel.setAttribute('data-panel-id', 'sess-1')
+    const chip = document.createElement('button')
+    panel.appendChild(chip)
+    document.body.appendChild(panel)
+    try {
+      render(<ModelPicker {...makeProps({ anchor: { x: 0, y: 0, source: chip } })} />)
+      const picker = document.querySelector('.model-picker') as HTMLElement
+      expect(picker.getAttribute('data-portaled')).toBe('sess-1')
+    } finally {
+      panel.remove()
+    }
   })
 
-  it('stamps an empty marker for a surface outside any owning panel', () => {
-    render(<ModelPicker {...makeProps()} />)
-    expect(document.querySelector('.modal-backdrop')!.getAttribute('data-portaled')).toBe('')
+  it('stamps the marker empty for a surface opened outside any panel', () => {
+    const chip = document.createElement('button')
+    document.body.appendChild(chip)
+    try {
+      render(<ModelPicker {...makeProps({ anchor: { x: 0, y: 0, source: chip } })} />)
+      const picker = document.querySelector('.model-picker') as HTMLElement
+      // Marked (so the fill remap applies), with no owning panel id to record.
+      expect(picker.getAttribute('data-portaled')).toBe('')
+    } finally {
+      chip.remove()
+    }
   })
 
-  it('is inert while disabled but still dismisses via Escape and backdrop', () => {
+  it('is inert while disabled but still dismisses via Escape and an outside press', () => {
     const onClose = vi.fn()
     const onSelect = vi.fn()
     render(<ModelPicker {...makeProps({ disabled: true, onClose, onSelect, effort: makeEffort() })} />)
@@ -86,7 +108,7 @@ describe('ModelPicker', () => {
     // A disabled picker must never trap the user.
     fireEvent.keyDown(dialog()!, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledOnce()
-    fireEvent.mouseDown(document.querySelector('.modal-backdrop')!)
+    fireEvent.mouseDown(document.documentElement)
     expect(onClose).toHaveBeenCalledTimes(2)
   })
 

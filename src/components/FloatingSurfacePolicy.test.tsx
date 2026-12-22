@@ -232,7 +232,7 @@ describe('floating surface hover policy', () => {
     expect(onParentClose).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the ModelPicker dialog open under a sibling menu without double-registering', () => {
+  it('replaces a nested ModelPicker with a sibling menu without closing its dialog or double-registering', () => {
     const onParentClose = vi.fn()
     function Harness({ menuOpen }: { menuOpen: boolean }) {
       const [pickerOpen, setPickerOpen] = useState(true)
@@ -240,6 +240,7 @@ describe('floating surface hover policy', () => {
         <Overlay open onClose={onParentClose}>
           {pickerOpen && (
             <ModelPicker
+              anchor={{ x: 0, y: 0, source: null }}
               current={undefined}
               options={{ models: [{ id: 'm1' }], recents: [], defaultModel: 'm1' }}
               onSelect={() => {}}
@@ -251,15 +252,13 @@ describe('floating surface hover policy', () => {
       )
     }
     const { rerender } = render(<Harness menuOpen={false} />)
-    expect(document.querySelector('.model-dialog')).not.toBeNull()
+    expect(document.querySelector('.model-picker')).not.toBeNull()
     expect(getFloatingSurfaceCount()).toBe(2)
     rerender(<Harness menuOpen />)
-    // The picker is a dialog now: a sibling menu layers over it (menus dismiss
-    // popovers/menus, never dialogs) and the parent dialog stays open.
-    expect(document.querySelector('.model-dialog')).not.toBeNull()
+    expect(document.querySelector('.model-picker')).toBeNull()
     expect(menu()).not.toBeNull()
     expect(onParentClose).not.toHaveBeenCalled()
-    expect(getFloatingSurfaceCount()).toBe(3)
+    expect(getFloatingSurfaceCount()).toBe(2)
   })
 
   it('re-registers a Motion surface reopened by the same key during exit', () => {
