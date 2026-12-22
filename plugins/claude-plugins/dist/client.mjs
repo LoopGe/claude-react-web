@@ -1,4 +1,15 @@
 // src/client.ts
+function makeT(services) {
+  return (key, fallback, params) => {
+    const translated = services?.translate?.(key, params);
+    const template = translated && translated !== key ? translated : fallback;
+    if (!params) return template;
+    return template.replace(/\{([a-zA-Z0-9_.]+)\}/g, (match, name) => {
+      const value = params[name];
+      return value === void 0 ? match : String(value);
+    });
+  };
+}
 function commandData(result) {
   const text = result.content?.kind === "text" ? result.content.text ?? "" : "";
   if (result.level === "error") {
@@ -13,80 +24,109 @@ function commandData(result) {
   if (text === "") return null;
   return JSON.parse(text);
 }
-function el(tag, text) {
+function el(tag, className, text) {
   const node = document.createElement(tag);
+  if (className) node.className = className;
   if (text !== void 0) node.textContent = text;
   return node;
 }
-function button(label, onClick, danger = false) {
-  const b = el("button", label);
+function button(className, label, onClick) {
+  const b = el("button", className, label);
   b.type = "button";
-  b.className = "btn btn-sm";
-  b.style.marginRight = "6px";
-  if (danger) b.style.color = "var(--danger, #d33)";
   b.addEventListener("click", onClick);
   return b;
 }
+var fieldInstance = 0;
+function settingsField(id, label, control) {
+  const field = el("div", "settings-field");
+  const labelNode = el("label", void 0, label);
+  labelNode.htmlFor = id;
+  control.id = id;
+  field.append(labelNode, control);
+  return field;
+}
+function settingsRowNote(text) {
+  const row = el("div", "settings-row");
+  row.append(el("span", "settings-row-hint", text));
+  return row;
+}
 function page(host) {
-  return (container) => {
-    const root = el("div");
-    root.style.display = "flex";
-    root.style.flexDirection = "column";
-    root.style.gap = "10px";
-    const status = el("div");
-    status.style.fontSize = "var(--fs-sm, 12px)";
-    status.style.opacity = "0.8";
-    const addRow = el("div");
-    addRow.style.display = "flex";
-    addRow.style.gap = "6px";
-    const urlInput = el("input");
+  return (container, ctx) => {
+    const t = makeT(ctx.services);
+    const uid = `cp-mp-${++fieldInstance}`;
+    const root = el("div", "settings-stack cp-settings");
+    const toolbar = el("div", "plugin-settings-toolbar");
+    toolbar.append(
+      button("btn btn-sm cp-check-updates", t("claudePlugins.checkUpdates", "Check updates"), () => void checkUpdates()),
+      button("btn btn-sm cp-reload", t("claudePlugins.reloadList", "Reload list"), () => void refreshList())
+    );
+    const status = el("div", "plugin-settings-status cp-status");
+    status.setAttribute("role", "status");
+    const addGroup = el("section", "settings-group cp-add");
+    const addHead = el("div", "settings-group-head");
+    addHead.append(
+      el("h4", void 0, t("claudePlugins.addTitle", "Add marketplace")),
+      el("span", "settings-group-desc", t("claudePlugins.addDesc", "Clone a Claude plugin marketplace from a git repository."))
+    );
+    const urlInput = el("input", "input");
     urlInput.type = "url";
     urlInput.placeholder = "https://github.com/owner/claude-plugins";
-    urlInput.style.flex = "1";
-    urlInput.className = "input";
-    const refInput = el("input");
+    const refInput = el("input", "input");
     refInput.type = "text";
-    refInput.placeholder = "ref (optional)";
-    refInput.style.width = "130px";
-    refInput.className = "input";
-    const addButton = button("Add", () => void add());
-    addRow.append(urlInput, refInput, addButton);
-    const toolbar = el("div");
-    toolbar.style.display = "flex";
-    toolbar.style.gap = "6px";
-    toolbar.append(
-      button("Check updates", () => void checkUpdates()),
-      button("Reload list", () => void refreshList())
+    refInput.placeholder = t("claudePlugins.refPlaceholder", "branch, tag or commit");
+    const addButton = button(
+      "btn btn-sm btn-primary settings-apply-btn cp-add-button",
+      t("claudePlugins.addButton", "Add marketplace"),
+      () => void add()
     );
-    const list = el("div");
-    list.style.display = "flex";
-    list.style.flexDirection = "column";
-    list.style.gap = "8px";
-    root.append(addRow, toolbar, status, list);
+    const addBody = el("div", "settings-group-body");
+    addBody.append(
+      settingsField(`${uid}-url`, t("claudePlugins.urlLabel", "Repository URL"), urlInput),
+      settingsField(`${uid}-ref`, t("claudePlugins.refLabel", "Ref (optional)"), refInput),
+      addButton
+    );
+    addGroup.append(addHead, addBody);
+    const listGroup = el("section", "settings-group cp-list-group");
+    const listHead = el("div", "settings-group-head");
+    const listDesc = el("span", "settings-group-desc cp-count");
+    listHead.append(el("h4", void 0, t("claudePlugins.listTitle", "Marketplaces")), listDesc);
+    const listBody = el("div", "settings-group-body settings-carded-group-body cp-list");
+    listGroup.append(listHead, listBody);
+    root.append(toolbar, status, addGroup, listGroup);
     container.append(root);
     let items = [];
     let updates = /* @__PURE__ */ new Map();
     const expanded = /* @__PURE__ */ new Set();
     const pluginCache = /* @__PURE__ */ new Map();
-    function say(message, error = false) {
+    function say(message, kind) {
       status.textContent = message;
-      status.style.color = error ? "var(--danger, #d33)" : "";
+      if (kind) status.dataset.kind = kind;
+      else delete status.dataset.kind;
     }
     async function call(command, params) {
       const result = await host.executeCommand(command, params === void 0 ? void 0 : { params });
       return commandData(result);
+    }
+    function marketMeta(item) {
+      const count = t("claudePlugins.pluginsCount", "{enabled}/{total} plugins", {
+        enabled: item.enabledCount,
+        total: item.pluginCount
+      });
+      return item.source.branch ? `${count} \xB7 ${item.source.branch}` : count;
     }
     async function refreshList() {
       try {
         const data = await call("list");
         const disabled = data.disabled === true;
         items = data.marketplaces ?? [];
-        addRow.style.display = disabled ? "none" : "flex";
+        toolbar.hidden = disabled;
+        addGroup.hidden = disabled;
+        listGroup.hidden = disabled;
         render();
-        if (disabled) say("Marketplace compatibility is turned off in plugin settings.");
-        else say(items.length === 0 ? "No marketplaces added yet." : `${items.length} marketplace(s).`);
+        if (disabled) say(t("claudePlugins.disabled", "Marketplace compatibility is turned off in plugin settings."), "warn");
+        else say("");
       } catch (err) {
-        say(`Could not load marketplaces: ${err.message}`, true);
+        say(t("claudePlugins.loadFailed", "Could not load marketplaces: {message}", { message: err.message }), "error");
       }
     }
     async function loadPlugins(id) {
@@ -95,7 +135,7 @@ function page(host) {
         pluginCache.set(id, data.plugins ?? []);
         render();
       } catch (err) {
-        say(`Could not load plugins: ${err.message}`, true);
+        say(t("claudePlugins.pluginsLoadFailed", "Could not load plugins: {message}", { message: err.message }), "error");
       }
     }
     async function add() {
@@ -106,10 +146,10 @@ function page(host) {
         await call("add", { url, ...refInput.value.trim() !== "" ? { ref: refInput.value.trim() } : {} });
         urlInput.value = "";
         refInput.value = "";
-        say("Marketplace added.");
         await refreshList();
+        say(t("claudePlugins.added", "Marketplace added."));
       } catch (err) {
-        say(`Add failed: ${err.message}`, true);
+        say(t("claudePlugins.addFailed", "Add failed: {message}", { message: err.message }), "error");
       } finally {
         addButton.disabled = false;
       }
@@ -120,140 +160,124 @@ function page(host) {
         updates = new Map((data.updates ?? []).map((item) => [item.id, item]));
         render();
         const bad = [...updates.values()].filter((item) => item.error !== void 0).length;
-        say(bad === 0 ? "Update check complete." : `Update check: ${bad} marketplace(s) failed.`, bad > 0);
+        if (bad === 0) say(t("claudePlugins.updateCheckComplete", "Update check complete."));
+        else say(t("claudePlugins.updateCheckFailed", "Update check: {count} marketplace(s) failed.", { count: bad }), "warn");
       } catch (err) {
-        say(`Update check failed: ${err.message}`, true);
+        say(t("claudePlugins.checkUpdatesFailed", "Update check failed: {message}", { message: err.message }), "error");
       }
     }
-    async function refresh(id) {
+    async function refreshMarketplace(id) {
       try {
         const data = await call("refresh", { id });
-        say(data.updated ? "Pulled new commits." : "Already up to date.");
         pluginCache.delete(id);
         await refreshList();
         if (expanded.has(id)) await loadPlugins(id);
+        say(data.updated ? t("claudePlugins.pulled", "Pulled new commits.") : t("claudePlugins.upToDate", "Already up to date."));
       } catch (err) {
-        say(`Refresh failed: ${err.message}`, true);
+        say(t("claudePlugins.refreshFailed", "Refresh failed: {message}", { message: err.message }), "error");
       }
     }
-    async function remove(id) {
-      if (!window.confirm("Remove this marketplace and disable its plugins everywhere?")) return;
+    async function removeMarketplace(id) {
+      if (!window.confirm(t("claudePlugins.removeConfirm", "Remove this marketplace and disable its plugins everywhere?"))) return;
       try {
         await call("remove", { id, confirm: true });
         expanded.delete(id);
         pluginCache.delete(id);
-        say("Marketplace removed.");
         await refreshList();
+        say(t("claudePlugins.removed", "Marketplace removed."));
       } catch (err) {
-        say(`Remove failed: ${err.message}`, true);
+        say(t("claudePlugins.removeFailed", "Remove failed: {message}", { message: err.message }), "error");
       }
     }
-    async function toggle(id, plugin) {
+    async function togglePlugin(id, plugin) {
       try {
         const data = await call("toggle", { id, plugin: plugin.name, enabled: !plugin.enabled });
         const listForId = pluginCache.get(id) ?? [];
         pluginCache.set(id, listForId.map((item) => item.name === plugin.name ? data.plugin : item));
-        render();
         await refreshList();
       } catch (err) {
-        say(`Toggle failed: ${err.message}`, true);
+        render();
+        say(t("claudePlugins.toggleFailed", "Toggle failed: {message}", { message: err.message }), "error");
       }
     }
-    function render() {
-      list.replaceChildren();
-      for (const item of items) {
-        const card = el("div");
-        card.style.border = "1px solid var(--border, #ddd)";
-        card.style.borderRadius = "6px";
-        card.style.padding = "8px";
-        card.style.display = "flex";
-        card.style.flexDirection = "column";
-        card.style.gap = "6px";
-        const head = el("div");
-        head.style.display = "flex";
-        head.style.alignItems = "center";
-        head.style.gap = "8px";
-        const title = el("strong", item.displayName);
-        const meta = el("span", `${item.enabledCount}/${item.pluginCount} plugins${item.source.branch ? ` \xB7 ${item.source.branch}` : ""}`);
-        meta.style.fontSize = "var(--fs-sm, 12px)";
-        meta.style.opacity = "0.7";
-        const update = updates.get(item.id);
-        const spacer = el("span");
-        spacer.style.flex = "1";
-        head.append(title, meta, spacer);
-        if (update?.hasUpdate) {
-          const badge = el("span", "update available");
-          badge.style.color = "var(--warning, #b60)";
-          badge.style.fontSize = "var(--fs-sm, 12px)";
-          head.append(badge);
-        }
-        if (update?.error !== void 0) {
-          const badge = el("span", "check failed");
-          badge.style.color = "var(--danger, #d33)";
-          badge.style.fontSize = "var(--fs-sm, 12px)";
-          head.append(badge);
-        }
-        head.append(
-          button(expanded.has(item.id) ? "Hide plugins" : "Plugins", () => {
-            if (expanded.has(item.id)) {
-              expanded.delete(item.id);
-              render();
-            } else {
-              expanded.add(item.id);
-              void loadPlugins(item.id);
-            }
-          }),
-          button("Refresh", () => void refresh(item.id)),
-          button("Remove", () => void remove(item.id), true)
-        );
-        const url = el("code", item.source.url);
-        url.style.fontSize = "var(--fs-sm, 12px)";
-        url.style.opacity = "0.8";
-        card.append(head, url);
+    function renderPluginRow(id, plugin) {
+      const row = el("label", "settings-row cp-plugin-row");
+      const checkbox = el("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = plugin.enabled;
+      checkbox.setAttribute("aria-label", plugin.name);
+      checkbox.addEventListener("change", () => void togglePlugin(id, plugin));
+      const text = el("span", "settings-row-text");
+      const title = el("span", "settings-row-title");
+      title.append(el("code", void 0, plugin.name));
+      text.append(title);
+      if (plugin.description) text.append(el("span", "settings-row-hint cp-plugin-desc", plugin.description));
+      row.append(checkbox, text);
+      return row;
+    }
+    function renderMarketplace(item) {
+      const card = el("div", "settings-card cp-marketplace");
+      card.dataset.marketplaceId = item.id;
+      const isExpanded = expanded.has(item.id);
+      const head = el("div", "settings-card-head");
+      const toggle = el("button", "settings-card-toggle cp-toggle");
+      toggle.type = "button";
+      toggle.setAttribute("aria-expanded", String(isExpanded));
+      const chevron = el("span", "settings-card-meta", isExpanded ? "\u25BE" : "\u25B8");
+      chevron.setAttribute("aria-hidden", "true");
+      toggle.append(
+        chevron,
+        el("span", "settings-card-name", item.displayName),
+        el("span", "settings-card-meta", marketMeta(item))
+      );
+      toggle.addEventListener("click", () => {
         if (expanded.has(item.id)) {
-          const plugins = pluginCache.get(item.id);
-          if (plugins === void 0) {
-            card.append(el("span", "Loading plugins\u2026"));
-          } else if (plugins.length === 0) {
-            card.append(el("span", "No plugins in this marketplace."));
-          } else {
-            const table = el("div");
-            table.style.display = "flex";
-            table.style.flexDirection = "column";
-            table.style.gap = "4px";
-            for (const plugin of plugins) {
-              const row = el("div");
-              row.style.display = "flex";
-              row.style.alignItems = "center";
-              row.style.gap = "8px";
-              const label = el("label");
-              label.style.display = "flex";
-              label.style.alignItems = "center";
-              label.style.gap = "6px";
-              const checkbox = el("input");
-              checkbox.type = "checkbox";
-              checkbox.checked = plugin.enabled;
-              checkbox.addEventListener("change", () => void toggle(item.id, plugin));
-              const name = el("code", plugin.name);
-              label.append(checkbox, name);
-              if (plugin.description) {
-                const desc = el("span", plugin.description);
-                desc.style.fontSize = "var(--fs-sm, 12px)";
-                desc.style.opacity = "0.7";
-                desc.style.overflow = "hidden";
-                desc.style.textOverflow = "ellipsis";
-                desc.style.whiteSpace = "nowrap";
-                row.append(label, desc);
-              } else {
-                row.append(label);
-              }
-              table.append(row);
-            }
-            card.append(table);
-          }
+          expanded.delete(item.id);
+          render();
+        } else {
+          expanded.add(item.id);
+          render();
+          void loadPlugins(item.id);
         }
-        list.append(card);
+      });
+      head.append(toggle);
+      const update = updates.get(item.id);
+      if (update?.hasUpdate) {
+        head.append(el("span", "status-badge status-badge-warn", t("claudePlugins.updateAvailable", "update available")));
       }
+      if (update?.error !== void 0) {
+        head.append(el("span", "status-badge status-badge-danger", t("claudePlugins.checkFailed", "check failed")));
+      }
+      const actions = el("div", "settings-section-head-actions");
+      actions.append(
+        button("btn btn-sm cp-refresh", t("claudePlugins.refresh", "Refresh"), () => void refreshMarketplace(item.id)),
+        button("btn btn-sm btn-danger cp-remove", t("claudePlugins.remove", "Remove"), () => void removeMarketplace(item.id))
+      );
+      head.append(actions);
+      card.append(head);
+      card.append(el("div", "settings-card-path cp-url", item.source.url));
+      if (isExpanded) {
+        const plugins = pluginCache.get(item.id);
+        if (plugins === void 0) {
+          card.append(settingsRowNote(t("claudePlugins.loadingPlugins", "Loading plugins\u2026")));
+        } else if (plugins.length === 0) {
+          card.append(settingsRowNote(t("claudePlugins.noPlugins", "No plugins in this marketplace.")));
+        } else {
+          for (const plugin of plugins) card.append(renderPluginRow(item.id, plugin));
+        }
+      }
+      return card;
+    }
+    function render() {
+      listDesc.textContent = items.length === 0 ? "" : t("claudePlugins.count", "{count} marketplace(s)", { count: items.length });
+      listBody.replaceChildren();
+      if (items.length === 0) {
+        listBody.append(
+          el("div", "settings-note cp-empty", t("claudePlugins.empty", "No marketplaces added yet."))
+        );
+        return;
+      }
+      for (const item of items) listBody.append(renderMarketplace(item));
     }
     render();
     void refreshList();

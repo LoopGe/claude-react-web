@@ -83,6 +83,14 @@ describe('PluginDetail settings pages', () => {
       )
       await waitFor(() => expect(container.textContent).toContain('电脑操作'))
       expect(container.textContent).toContain('授权管理')
+      // The page is its own host settings-group: manifest title/description
+      // become the group head and the plugin DOM mounts in the group body.
+      const section = Array.from(container.querySelectorAll('.settings-group')).find(
+        (el) => el.querySelector('h4')?.textContent === '授权管理',
+      )
+      expect(section).toBeDefined()
+      expect(section?.querySelector('.settings-group-head .settings-group-desc')?.textContent).toBe('管理授权')
+      expect(section?.querySelector('.settings-group-body .plugin-settings-page-mount')).not.toBeNull()
       expect(contexts[0]).toMatchObject({
         pluginId: 'example.plugin',
         panelId: 'example.plugin.permissions',

@@ -60,7 +60,7 @@ Plugin Center → Computer Use → Permissions loads the shared permission state
 - The recent decision audit ring, newest first, with application name, action, path, session id tooltip, and timestamp.
 - A warning banner when storage is unavailable and decisions have degraded to memory-only state.
 
-The host passes the shared `pluginPanels` translation service to settings-page mounts, so this surface follows the app locale.
+The host passes the shared `pluginPanels` translation service to settings-page mounts, so this surface follows the app locale. The page body is built with the host's public settings UI kit (`settings-stack`, `settings-group` / `settings-group-head` / `settings-row`, `plugin-settings-toolbar`, `plugin-settings-status` — see `docs/plugin-api/client-ui.md`), so it matches the rest of Plugin Center; the host renders the manifest page title and description.
 
 ## Native helper contract
 

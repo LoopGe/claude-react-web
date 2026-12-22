@@ -114,6 +114,82 @@ its own fallback, e.g. a local toast or a poll loop). `translate` /
 (`pluginPanels`); a plugin should pass its own English string as the fallback
 for when the service is absent or the key is missing.
 
+## Settings page UI kit
+
+The host stylesheet is global: a settings page mounts in the same document as
+the host chrome, so the host's Settings primitives apply directly and follow
+the active theme and skin. Build the page from this kit instead of bespoke
+CSS; anything the kit does not cover must use the host theme variables.
+
+The host already renders the page title and description from the manifest
+(`contributes.settingsPages`), so the mounted root starts with the page
+content:
+
+```html
+<div class="settings-stack">
+  <div class="plugin-settings-toolbar">
+    <button type="button" class="btn btn-sm">Refresh</button>
+  </div>
+  <div class="plugin-settings-status" role="status"></div>
+  <section class="settings-group">
+    <div class="settings-group-head">
+      <h4>Always allowed</h4>
+      <span class="settings-group-desc">
+        Revoking an always grant does not interrupt sessions that already have access.
+      </span>
+    </div>
+    <div class="settings-row">
+      <div class="settings-row-text">
+        <span class="settings-row-title">Editor</span>
+        <span class="settings-row-hint">C:\Program Files\Editor\editor.exe</span>
+      </div>
+      <div class="settings-row-control">
+        <button type="button" class="btn btn-sm">Revoke</button>
+      </div>
+    </div>
+    <div class="settings-row">
+      <span class="settings-row-hint">No applications are always allowed.</span>
+    </div>
+  </section>
+</div>
+```
+
+| Area | Classes |
+| --- | --- |
+| Layout | `settings-stack`, `settings-group`, `settings-group-head`, `settings-group-head-row`, `settings-group-desc`, `settings-group-body`, `settings-carded-group-body` |
+| Rows | `settings-row`, `settings-row-text`, `settings-row-title`, `settings-row-hint`, `settings-row-control` (`settings-row stack` places the control under the text) |
+| Cards | `settings-card`, `settings-card-head`, `settings-card-toggle`, `settings-card-name`, `settings-card-meta`, `settings-card-path` |
+| Forms | `settings-field`, `settings-apply-btn` |
+| Notes / status | `settings-empty-note`, `settings-note`, `plugin-settings-toolbar`, `plugin-settings-status` (`data-kind="warn"` / `"error"`), `status-badge`, `status-badge-warn`, `status-badge-danger`, `status-badge-accent`, `u-warn-text`, `u-error-text` |
+| Controls | `btn`, `btn-sm`, `btn-primary`, `btn-danger`, `btn-icon`, `settings-section-head-actions`, `input`, `select` |
+
+Rules:
+
+- A `settings-group` is one subsection of the page: its head carries the
+  title and optional description, its `settings-row` children are the
+  full-bleed entries with dividers between them. Use `settings-group-body`
+  for a padded block instead of rows.
+- A list inside a group body may use cards instead of rows:
+  `settings-group-body settings-carded-group-body` holds `settings-card`
+  items. The card head has a `settings-card-toggle` button (`aria-expanded`)
+  with `settings-card-name` + `settings-card-meta`, optional
+  `status-badge`s, and a `settings-section-head-actions` button group;
+  `settings-card-path` renders a path/URL line, and further `settings-row`s or
+  notes expand under it.
+- A form field is `settings-field` (a `<label>` plus an `input` / `select`);
+  an apply or submit button inside a group body takes `settings-apply-btn`.
+- Empty lists inside a group are a `settings-row` carrying a
+  `settings-row-hint` (a carded group body may use `settings-note` instead);
+  panel-level empty states use `settings-empty-note`.
+- Use the shared buttons (`btn`, `btn-sm`, `btn-primary`, `btn-danger`) and
+  fields (`input`, `select`) instead of styling new controls, and never
+  hardcode colours — the tokens do the theme work (same rule as
+  [Shared scope](#shared-scope)).
+- The kit is a public contract: `src/styles/plugin-settings-kit.test.ts`
+  checks that every class listed here has a rule in the host stylesheets.
+  Adding or renaming a class means updating this section, the CSS, and the
+  test list together.
+
 ## Session-scoped Git client
 
 `@claude-react-web/plugin-client` is the typed wrapper for the canonical Git
@@ -144,7 +220,8 @@ no-op unsubscribe when the host has no live channel. See
   container passed to its panel mount function.
 - CSS must use the host theme variables (`--bg`, `--fg`, `--border`, …). The
   host does not sandbox styles; a plugin that hardcodes colors will break in
-  the other theme.
+  the other theme. Settings pages should build on the
+  [Settings page UI kit](#settings-page-ui-kit).
 
 ## Lifecycle
 
