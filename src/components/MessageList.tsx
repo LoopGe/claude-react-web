@@ -2082,7 +2082,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   return (
     <TranscriptPresentationProvider value={transcriptPresentation}>
     <SessionCwdProvider value={cwd}>
-    <ResourceLinkProvider sessionId={sessionId} baseDir={cwd}>
+    <ResourceLinkProvider sessionId={sessionId} baseDir={cwd} openExternalLinksInBrowser>
     <BackgroundToolProvider value={onBackgroundTool}>
     <PlanStatusProvider value={planStatus}>
     <PlanContentProvider value={planContent}>

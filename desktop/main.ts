@@ -29,7 +29,7 @@ import { pickLastUsedCwd } from '../server/default-cwd.js'
 import { SessionConnection } from '../server/frame-bridge.js'
 import { PortFrameSink } from './frame-sink-ipc.js'
 import { installAppMenu, nativeMenuLocale } from './menu.js'
-import { attachMaximizeMirror, wireWindowControls } from './window-controls.js'
+import { attachExternalLinkPolicy, attachMaximizeMirror, wireWindowControls } from './window-controls.js'
 import { DESKTOP_BROWSER_ACQUIRE_CHANNEL, DESKTOP_BROWSER_RELEASE_CHANNEL, DESKTOP_MENU_LOCALE_CHANNEL, DESKTOP_UPDATE_ACTION_CHANNEL, DESKTOP_UPDATE_GET_STATE_CHANNEL, DESKTOP_UPDATE_STATE_CHANNEL, TITLEBAR_HEIGHT_PX, type DesktopUpdateState } from '../shared/desktop-bridge.js'
 import { setupAutoUpdate, type DesktopUpdateController } from './updater.js'
 import { prepareDesktopStateDir } from './state.js'
@@ -335,6 +335,7 @@ function buildWindow(): BrowserWindow {
   })
   mainWindow = win
   attachMaximizeMirror(win)
+  attachExternalLinkPolicy(win)
   browserGuests.bind(win)
   // Closing hides: the renderer, the in-process server context, sessions and
   // their pumps keep running. Only a real quit / OS shutdown lets the close

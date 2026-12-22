@@ -2,6 +2,7 @@
 // new-tab shortcut combo.
 
 import { browserResource } from '../../../shared/resource-address'
+import { randomId } from '../../utils/uuid'
 
 /** Open a new browser tab in the focused session's side panel. `mod+alt+n`
  *  sidesteps the browser-reserved Ctrl+T on the web host and joins the
@@ -10,5 +11,5 @@ export const NEW_BROWSER_TAB_COMBO = 'mod+alt+n'
 
 /** A fresh browser-tab address: random uid, so every call opens another tab. */
 export function newBrowserTabAddress(sessionId: string): string {
-  return browserResource(sessionId, crypto.randomUUID())
+  return browserResource(sessionId, randomId())
 }
