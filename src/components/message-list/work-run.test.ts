@@ -316,6 +316,25 @@ describe('foldTurnWorkRows: running turn', () => {
     })
   })
 
+  it('keeps the live tail visible after an explicit close while running', () => {
+    const running = foldTurnWorkRows(rows(runningItems()), {
+      presentation: { workRun: 'auto', intermediateReplies: 'visible', liveTailRows: 2 },
+      workRunOverrides: new Map(),
+      working: true,
+    })
+    const runId = running.rows.find(r => r.workRun)!.workRun!.id
+    const closed = foldTurnWorkRows(rows(runningItems()), {
+      presentation: { workRun: 'auto', intermediateReplies: 'visible', liveTailRows: 2 },
+      workRunOverrides: new Map([[runId, false]]),
+      working: true,
+    })
+    expect(closed.rows.find(r => r.workRun)!.workRun).toMatchObject({
+      state: 'running',
+      open: false,
+      liveTail: 2,
+    })
+  })
+
   it('keeps the run id stable when the turn completes', () => {
     const running = foldTurnWorkRows(rows(runningItems()), {
       presentation: visibleStandard,

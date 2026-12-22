@@ -108,8 +108,9 @@ export interface WorkRun {
 export interface FoldTurnWorkOptions {
   presentation: WorkRunPresentation
   /** Explicit user overrides. Absent = follow the policy; true = keep open;
-   *  false = keep closed even when the policy would open it. Search remains a
-   *  hard override above both. */
+   *  false = keep the full member list closed even when the policy would open
+   *  it (a running run still shows its live tail). Search remains a hard
+   *  override above both. */
   workRunOverrides: ReadonlyMap<string, boolean>
   working: boolean
   /** Active search target: its run is forced open before seek resolution. */
@@ -408,7 +409,9 @@ export function foldTurnWorkRows(
     // the user closed this run. Otherwise an explicit user choice beats the
     // policy.
     const open = searchOpen || (override ?? presentation.workRun === 'open')
-    const liveTail = state === 'running' && !open && override !== false
+    // A running run's collapsed body is its live-tail preview, so an explicit
+    // close cannot hide the tail (it only keeps the full member list closed).
+    const liveTail = state === 'running' && !open
       ? Math.min(Math.max(0, presentation.liveTailRows), segment.length)
       : 0
     const hiddenCount = segment.length - (open ? segment.length : liveTail)

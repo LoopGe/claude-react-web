@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { WorkRunRow } from './WorkRunRow'
 import type { WorkRun } from './work-run'
+import type { TranscriptRow } from './transcript-rows'
 
 function run(extra: Partial<WorkRun> = {}): WorkRun {
   return {
@@ -62,11 +63,29 @@ describe('WorkRunRow', () => {
     expect(screen.getByText('Stopped after 5 steps')).toBeTruthy()
   })
 
-  it('marks a live-tail body as expanded even when the run is not policy-open', () => {
-    const { container } = render(<WorkRunRow workRun={run({ state: 'running', open: false, liveTail: 2 })} onToggle={() => {}} renderBody={() => null} />)
+  it('shows the live-tail preview while the header stays collapsed', () => {
+    const onToggle = vi.fn()
+    const { container } = render(<WorkRunRow workRun={run({ state: 'running', open: false, liveTail: 2 })} onToggle={onToggle} renderBody={() => null} />)
     const card = container.querySelector('[data-work-run-id="work:u1:start"]')
     expect(card?.getAttribute('data-work-run-body-open')).toBe('true')
-    expect(screen.getByTestId('work-run-toggle').getAttribute('aria-expanded')).toBe('true')
+    const toggle = screen.getByTestId('work-run-toggle')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(onToggle).toHaveBeenCalledWith(true)
+  })
+
+  it('keeps the live-tail rows through the close tween after completion', () => {
+    const memberRows = ['a', 'b', 'c'].map((id) => ({ id } as TranscriptRow))
+    const renderBody = vi.fn<(rows: readonly TranscriptRow[]) => null>(() => null)
+    const { rerender } = render(
+      <WorkRunRow workRun={run({ state: 'running', open: false, liveTail: 1, memberRows })} onToggle={() => {}} renderBody={renderBody} />,
+    )
+    expect(renderBody.mock.calls.at(-1)?.[0].map((row) => row.id)).toEqual(['c'])
+
+    rerender(
+      <WorkRunRow workRun={run({ state: 'done', open: false, liveTail: 0, memberRows })} onToggle={() => {}} renderBody={renderBody} />,
+    )
+    expect(renderBody.mock.calls.at(-1)?.[0].map((row) => row.id)).toEqual(['c'])
   })
 
   it('exposes aria-expanded and the run identity', () => {

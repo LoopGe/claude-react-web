@@ -43,11 +43,19 @@ export const WorkRunRow = memo(function WorkRunRow({
   const everOpenedRef = useRef(bodyOpen)
   if (bodyOpen) everOpenedRef.current = true
   const bodyMounted = everOpenedRef.current
-  // While a run is live but not manually open, the body is the live tail; once
-  // open (or closing after open), it owns the full member list.
-  const bodyRows = workRun.state === 'running' && !workRun.open
+  // While a run is live but not expanded, the body is the live-tail preview.
+  // Once expanded it owns the full member list. Keep the last tail rows while
+  // a running run closes on completion: AnimatedCollapse renders live children
+  // during the exit tween (unmountOnExit=false), so switching to the full list
+  // there would flash the run's first rows as the body collapses.
+  const tailRows = workRun.state === 'running' && !workRun.open
     ? workRun.memberRows.slice(-workRun.liveTail)
-    : workRun.memberRows
+    : null
+  const closingTailRowsRef = useRef<readonly TranscriptRow[] | null>(tailRows)
+  if (tailRows !== null) closingTailRowsRef.current = tailRows
+  else if (workRun.open) closingTailRowsRef.current = null
+  const bodyRows = tailRows
+    ?? (workRun.open ? workRun.memberRows : (closingTailRowsRef.current ?? workRun.memberRows))
 
   const title = workRun.state === 'running'
     ? t('workRun.running')
@@ -121,9 +129,9 @@ export const WorkRunRow = memo(function WorkRunRow({
         type="button"
         className="work-run-toggle file-card-main"
         data-testid="work-run-toggle"
-        aria-expanded={bodyOpen}
+        aria-expanded={workRun.open}
         aria-controls={bodyMounted ? bodyId : undefined}
-        onClick={() => onToggle(!bodyOpen)}
+        onClick={() => onToggle(!workRun.open)}
       >
         <span className="tool-card-icon" aria-hidden>
           <ToolTile tone="neutral"><IconGauge /></ToolTile>

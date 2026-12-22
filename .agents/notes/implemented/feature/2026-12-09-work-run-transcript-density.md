@@ -59,6 +59,7 @@ Flat tool rows are real rows in the Work Run pass: `summarizeWorkRun` counts too
 
 - Work Run headers are synthetic negative `itemIndex` rows (`-1_000_000 - n`), outside the existing leading/trailing sentinel ranges. They carry `ref`, `members`, `memberIds`, `memberItemIndices`, and `memberRows`; row ids, not item indices, remain the identity for anchors and reveal.
 - No post-completion settle hold: a finished or interrupted run folds immediately. A timed hold would have to reuse `open` (the only non-running visible body state is the whole segment), so it would reveal every member and then collapse — a flash on interruption.
+- A running run's collapsed body is its live-tail preview; the header toggle expands/collapses the full member list. An explicit close cannot hide the live tail while the run is active.
 - Open runs render their members inside the header's `AnimatedCollapse` body (ToolGroupCard's model); they are not individually virtualized. A historical collapsed run is header-only — the body mounts on first open — so a long transcript pays nothing until a run is opened.
 - The final/latest assistant prose is pushed visible and the fold continues after it: trailing work gets its own Work Run instead of raw rows.
 - The single-row guard is reasoning-aware: a segment of one reasoning row becomes a Work Run; a segment of one tool group or monitor event stays verbatim.

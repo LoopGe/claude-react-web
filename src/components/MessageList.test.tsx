@@ -6896,10 +6896,10 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     )
     const run = () => container.querySelector('[data-work-run-id="work:u1:start"]')
     expect(run()?.getAttribute('data-work-run-open')).toBe('false')
-    // The live-tail body is visible even though the run is not policy-open;
-    // the chevron/aria must reflect the body, not the logical open flag.
+    // The live-tail preview is visible while the header stays collapsed; the
+    // toggle expands the full member list.
     expect(run()?.getAttribute('data-work-run-body-open')).toBe('true')
-    expect(container.querySelector('[data-testid="work-run-toggle"]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('[data-testid="work-run-toggle"]')?.getAttribute('aria-expanded')).toBe('false')
 
     rerender(
       <MessageList
@@ -6947,6 +6947,48 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     expect(run()?.getAttribute('data-work-run-open')).toBe('false')
     expect(run()?.getAttribute('data-work-run-body-open')).toBe('false')
     expect(container.querySelector('[data-testid="work-run-toggle"]')?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('returns a running run to its live tail after expand then collapse', () => {
+    const items = toItems([
+      makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
+      makeMsg('assistant', {
+        uuid: 't1',
+        message: { content: [{ type: 'thinking', thinking: 'hmm', signature: 's' }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'r1',
+        message: { content: [{ type: 'tool_use', id: 'r1-tu', name: 'Read', input: {} }] },
+      }),
+      makeMsg('assistant', {
+        uuid: 'r2',
+        message: { content: [{ type: 'tool_use', id: 'r2-tu', name: 'Read', input: {} }] },
+      }),
+    ] as SdkMessage[])
+
+    const { container } = render(
+      <MessageList items={items} working transcriptDetail="standard" />,
+    )
+    const run = () => container.querySelector('[data-work-run-id="work:u1:start"]')
+    const toggle = () => container.querySelector('[data-testid="work-run-toggle"]') as HTMLElement
+    // Collapsed running state: header + latest live-tail row only.
+    expect(run()?.getAttribute('data-work-run-open')).toBe('false')
+    expect(run()?.getAttribute('data-work-run-body-open')).toBe('true')
+    expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
+    expect(container.querySelector('[data-message-id="item-3"]')).toBeTruthy()
+
+    fireEvent.click(toggle())
+    expect(run()?.getAttribute('data-work-run-open')).toBe('true')
+    expect(toggle().getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('[data-message-id="item-1"]')).toBeTruthy()
+
+    fireEvent.click(toggle())
+    expect(run()?.getAttribute('data-work-run-open')).toBe('false')
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    // Collapsing returns to the live-tail preview, not a closed body.
+    expect(run()?.getAttribute('data-work-run-body-open')).toBe('true')
+    expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
+    expect(container.querySelector('[data-message-id="item-3"]')).toBeTruthy()
   })
 
   it('keeps a completed run live while a background tool is still running', () => {
