@@ -1,6 +1,6 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react'
 import { sessionStoreRegistry } from './registry'
-import type { SessionSnapshot } from './types'
+import type { LiveScope, LiveScopeSnapshot, SessionSnapshot } from './types'
 import type { TaskRecordUi } from '../types'
 import { countTaskActivity } from './normalize'
 import { taskResultHasResultForRecord, taskResultVersionForRecord } from '../../shared/tasks.js'
@@ -122,6 +122,31 @@ export function useOptionalSessionField<K extends keyof SessionSnapshot>(
     () => (store ? store.getSnapshot()[field] : null),
     [store, field],
   )
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
+/** Subscribe to one field of ONE live scope in a session store. The store's
+ *  snapshot projection keeps each scope's entry identity-stable until that
+ *  scope changes, so an unrelated scope's flush or a non-live dispatch does
+ *  not re-render this subscriber. Inert (null) when the store id or scope is
+ *  absent (static previews, scratch transcripts without a resolved agent
+ *  scope). */
+export function useLiveScopeField<K extends keyof LiveScopeSnapshot>(
+  storeId: string | undefined,
+  scope: LiveScope | string | null | undefined,
+  field: K,
+): LiveScopeSnapshot[K] | null {
+  const store = storeId ? sessionStoreRegistry.getOrCreate(storeId) : null
+  const scoped = scope as LiveScope | null | undefined
+  const subscribe = useCallback(
+    (listener: () => void) => (store ? store.subscribe(listener) : () => {}),
+    [store],
+  )
+  const getSnapshot = useCallback((): LiveScopeSnapshot[K] | null => {
+    if (!store || !scoped) return null
+    const entry = store.getSnapshot().liveScopes.get(scoped)
+    return entry ? entry[field] : null
+  }, [store, scoped, field])
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 

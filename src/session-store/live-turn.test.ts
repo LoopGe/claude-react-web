@@ -1,10 +1,15 @@
 import { describe, it, expect } from 'vitest'
 import {
-  updateLiveTurnMirror,
+  finishMainTurnForResult,
   flushLiveTurn,
   pruneFinalizedLiveTurnText,
+  settleLiveScope,
+  settleTerminalLiveScopes,
+  supersedeFinalizedDrafts,
+  updateLiveTurnMirror,
+  createLiveScopeState,
 } from './live-turn'
-import { createInitialServerMirror, type ServerMirror } from './types'
+import { createInitialServerMirror, MAIN_LIVE_SCOPE, agentLiveScope, type ActiveSubagent, type ServerMirror } from './types'
 import type { SdkMessage } from '../types'
 
 // ── Message builders (mirror the shapes reducer.test.ts uses) ────────────────
@@ -91,6 +96,8 @@ function nonStreamMsg(): SdkMessage {
 }
 
 const fresh = (): ServerMirror => createInitialServerMirror()
+const main = (m: ServerMirror) => m.liveScopes.get(MAIN_LIVE_SCOPE) ?? createLiveScopeState()
+const sub = (m: ServerMirror) => m.liveScopes.get(agentLiveScope('toolu_sub_1')) ?? createLiveScopeState()
 
 describe('updateLiveTurnMirror: identity-stable no-op', () => {
   it('returns the SAME mirror reference for a non-stream_event message', () => {
@@ -102,7 +109,7 @@ describe('updateLiveTurnMirror: identity-stable no-op', () => {
   it('returns the SAME mirror reference for a stream_event with no recognized event type WHEN liveTurn already exists', () => {
     // Seed a liveTurn first (any recognized event), then send an unrecognized one.
     const seeded = updateLiveTurnMirror(fresh(), blockStartMsg('se-0', 'text'))
-    expect(seeded.liveTurn).not.toBeNull()
+    expect(main(seeded).liveTurn).not.toBeNull()
     const msg = {
       type: 'stream_event',
       uuid: 'se-1',
@@ -114,7 +121,7 @@ describe('updateLiveTurnMirror: identity-stable no-op', () => {
 
   it('seeds a fresh liveTurn for an unrecognized event type when none exists (the if(!liveTurn) branch runs before event-type dispatch)', () => {
     const m = fresh()
-    expect(m.liveTurn).toBeNull()
+    expect(main(m).liveTurn).toBeNull()
     const msg = {
       type: 'stream_event',
       uuid: 'se-1',
@@ -123,10 +130,10 @@ describe('updateLiveTurnMirror: identity-stable no-op', () => {
     const out = updateLiveTurnMirror(m, msg)
     // The unrecognized event doesn't populate any fields, but the liveTurn
     // shell is created (turnId derived from the message uuid).
-    expect(out.liveTurn).not.toBeNull()
-    expect(out.liveTurn?.turnId).toBe('se-1')
-    expect(out.liveTurn?.phase).toBeNull()
-    expect(out.liveTurn?.textChunks).toEqual([])
+    expect(main(out).liveTurn).not.toBeNull()
+    expect(main(out).liveTurn?.turnId).toBe('se-1')
+    expect(main(out).liveTurn?.phase).toBeNull()
+    expect(main(out).liveTurn?.textChunks).toEqual([])
   })
 
   it('returns the SAME mirror reference for a stream_event with no event.type string', () => {
@@ -149,30 +156,30 @@ describe('updateLiveTurnMirror: phase transitions', () => {
   it('seeds a liveTurn on the first stream_event', () => {
     const m = fresh()
     const out = updateLiveTurnMirror(m, streamEventMsg('se-1', 'hi'))
-    expect(out.liveTurn).not.toBeNull()
-    expect(out.liveTurn?.turnId).toBe('se-1')
-    expect(out.liveTurn?.textChunks).toEqual([{ text: 'hi', sidechain: false }])
-    expect(out.liveTurn?.dirty).toBe(true)
+    expect(main(out).liveTurn).not.toBeNull()
+    expect(main(out).liveTurn?.turnId).toBe('se-1')
+    expect(main(out).liveTurn?.textChunks).toEqual([{ text: 'hi' }])
+    expect(main(out).liveTurn?.dirty).toBe(true)
   })
 
   it('classifies a thinking content_block_start as the thinking phase', () => {
     const out = updateLiveTurnMirror(fresh(), blockStartMsg('se-t', 'thinking'))
-    expect(out.liveTurn?.phase).toBe('thinking')
+    expect(main(out).liveTurn?.phase).toBe('thinking')
   })
 
   it('classifies a redacted_thinking block start as the thinking phase', () => {
     const out = updateLiveTurnMirror(fresh(), blockStartMsg('se-r', 'redacted_thinking'))
-    expect(out.liveTurn?.phase).toBe('thinking')
+    expect(main(out).liveTurn?.phase).toBe('thinking')
   })
 
   it('classifies a text content_block_start as the writing phase', () => {
     const out = updateLiveTurnMirror(fresh(), blockStartMsg('se-w', 'text'))
-    expect(out.liveTurn?.phase).toBe('writing')
+    expect(main(out).liveTurn?.phase).toBe('writing')
   })
 
   it('classifies a tool_use content_block_start as a tool_use phase carrying the tool name', () => {
     const out = updateLiveTurnMirror(fresh(), blockStartMsg('se-tu', 'tool_use', { name: 'Bash' }))
-    expect(out.liveTurn?.phase).toEqual({ type: 'tool_use', name: 'Bash' })
+    expect(main(out).liveTurn?.phase).toEqual({ type: 'tool_use', name: 'Bash' })
   })
 })
 
@@ -180,33 +187,37 @@ describe('updateLiveTurnMirror: parent-vs-sidechain isolation', () => {
   it('does NOT flip the top-level phase on a sidechain content_block_start (thinking)', () => {
     // Seed a top-level writing phase first.
     const seeded = updateLiveTurnMirror(fresh(), blockStartMsg('se-w', 'text'))
-    expect(seeded.liveTurn?.phase).toBe('writing')
+    expect(main(seeded).liveTurn?.phase).toBe('writing')
     // A sidechain thinking start must not clobber the parent's writing phase.
     const out = updateLiveTurnMirror(
       seeded,
       blockStartMsg('se-sub-t', 'thinking', { sidechain: true }),
     )
-    expect(out.liveTurn?.phase).toBe('writing')
+    expect(main(out).liveTurn?.phase).toBe('writing')
+    expect(sub(out).liveTurn?.phase).toBe('thinking')
   })
 
   it('keeps the parent phase on a sidechain text start', () => {
     const seeded = updateLiveTurnMirror(fresh(), blockStartMsg('se-t', 'thinking'))
-    expect(seeded.liveTurn?.phase).toBe('thinking')
+    expect(main(seeded).liveTurn?.phase).toBe('thinking')
     const out = updateLiveTurnMirror(seeded, blockStartMsg('se-sub-w', 'text', { sidechain: true }))
-    expect(out.liveTurn?.phase).toBe('thinking')
+    expect(main(out).liveTurn?.phase).toBe('thinking')
+    expect(sub(out).liveTurn?.phase).toBe('writing')
   })
 
-  it('tags sidechain text deltas with sidechain=true and does not flip phase', () => {
+  it('sidechain text deltas land in the agent scope and do not flip the main phase', () => {
     const seeded = updateLiveTurnMirror(fresh(), blockStartMsg('se-w', 'text'))
     const out = updateLiveTurnMirror(seeded, sidechainStreamEventMsg('se-sub-d', 'child '))
-    expect(out.liveTurn?.phase).toBe('writing')
-    expect(out.liveTurn?.textChunks).toEqual([{ text: 'child ', sidechain: true }])
-    expect(out.liveTurn?.dirty).toBe(true)
+    expect(main(out).liveTurn?.phase).toBe('writing')
+    expect(main(out).liveTurn?.textChunks).toEqual([])
+    expect(sub(out).liveTurn?.textChunks).toEqual([{ text: 'child ' }])
+    expect(sub(out).liveTurn?.dirty).toBe(true)
+    expect(sub(out).liveTurn?.phase).toBeNull()
   })
 
-  it('tags main-thread text deltas with sidechain=false', () => {
+  it('main-thread text deltas carry only their text', () => {
     const out = updateLiveTurnMirror(fresh(), streamEventMsg('se-1', 'main '))
-    expect(out.liveTurn?.textChunks).toEqual([{ text: 'main ', sidechain: false }])
+    expect(main(out).liveTurn?.textChunks).toEqual([{ text: 'main ' }])
   })
 })
 
@@ -214,9 +225,9 @@ describe('updateLiveTurnMirror: message_stop', () => {
   it('clears outputTokens on message_stop', () => {
     let m = updateLiveTurnMirror(fresh(), blockStartMsg('se-w', 'text'))
     m = updateLiveTurnMirror(m, messageDeltaMsg('se-md', 10))
-    expect(m.liveTurn?.outputTokens).toBe(10)
+    expect(main(m).liveTurn?.outputTokens).toBe(10)
     m = updateLiveTurnMirror(m, messageStopMsg('se-stop'))
-    expect(m.liveTurn?.outputTokens).toBeUndefined()
+    expect(main(m).liveTurn?.outputTokens).toBeUndefined()
   })
 })
 
@@ -237,32 +248,35 @@ describe('pruneFinalizedLiveTurnText', () => {
     expect(pruneFinalizedLiveTurnText(m, nonStreamMsg())).toBe(m)
   })
 
-  it('returns the SAME mirror reference for a sidechain assistant (parent_tool_use_id set)', () => {
+  it('a sidechain assistant prunes that agent\'s scope, never the main scope', () => {
     const m = streamMixedThenFlush()
-    expect(pruneFinalizedLiveTurnText(m, sidechainAsstMsg('a-side', 'sub'))).toBe(m)
+    const out = pruneFinalizedLiveTurnText(m, sidechainAsstMsg('a-side', 'sub'))
+    expect(main(out).liveTurn?.flushedText).toEqual([{ text: 'hello world' }])
+    expect(sub(out).liveTurn?.flushedText).toEqual([])
   })
 
   it('returns the SAME mirror reference when liveTurn is null', () => {
     const m = fresh()
-    expect(m.liveTurn).toBeNull()
+    expect(main(m).liveTurn).toBeNull()
     expect(pruneFinalizedLiveTurnText(m, asstMsg('a1', 'hi'))).toBe(m)
   })
 
-  it('returns the SAME mirror reference when no main-thread segments exist (all sidechain)', () => {
+  it('a main assistant is a no-op when only a sidechain scope has live text', () => {
     let m = fresh()
     m = updateLiveTurnMirror(m, sidechainStreamEventMsg('se-1', 'only child '))
     m = flushLiveTurn(m)
-    expect(m.liveTurn?.flushedText.every((s) => s.sidechain)).toBe(true)
+    expect(sub(m).liveTurn?.flushedText).toEqual([{ text: 'only child ' }])
     expect(pruneFinalizedLiveTurnText(m, asstMsg('a1', 'main'))).toBe(m)
   })
 
-  it('drops finalized main-thread segments (flushed AND unflushed) but keeps sidechain ones', () => {
+  it('drops finalized main segments (flushed AND unflushed) but keeps the sidechain scope', () => {
     let m = streamMixedThenFlush()
     // Add an unflushed main-thread tail (within the 80ms flush window).
     m = updateLiveTurnMirror(m, streamEventMsg('se-4', ' tail'))
     const out = pruneFinalizedLiveTurnText(m, asstMsg('a1', 'hello world tail'))
-    expect(out.liveTurn?.flushedText).toEqual([{ text: 'child ', sidechain: true }])
-    expect(out.liveTurn?.textChunks).toEqual([])
+    expect(main(out).liveTurn?.flushedText).toEqual([])
+    expect(main(out).liveTurn?.textChunks).toEqual([])
+    expect(sub(out).liveTurn?.flushedText).toEqual([{ text: 'child ' }])
   })
 
   it('keeps liveTurn itself alive (phase source) — only text segments are pruned', () => {
@@ -270,9 +284,10 @@ describe('pruneFinalizedLiveTurnText', () => {
     const seeded = updateLiveTurnMirror(fresh(), blockStartMsg('se-w', 'text'))
     const m = streamMixedThenFlush(seeded)
     const out = pruneFinalizedLiveTurnText(m, asstMsg('a1', 'hello world'))
-    expect(out.liveTurn).not.toBeNull()
-    expect(out.liveTurn?.phase).toBe('writing')
-    expect(out.liveTurn?.flushedText).toEqual([{ text: 'child ', sidechain: true }])
+    expect(main(out).liveTurn).not.toBeNull()
+    expect(main(out).liveTurn?.phase).toBe('writing')
+    expect(main(out).liveTurn?.flushedText).toEqual([])
+    expect(sub(out).liveTurn?.flushedText).toEqual([{ text: 'child ' }])
   })
 })
 
@@ -285,7 +300,7 @@ describe('flushLiveTurn: identity-stable and coalescing', () => {
   it('returns the SAME mirror reference when liveTurn is not dirty', () => {
     let m = updateLiveTurnMirror(fresh(), streamEventMsg('se-1', 'hi'))
     m = flushLiveTurn(m) // dirty → false after flush
-    expect(m.liveTurn?.dirty).toBe(false)
+    expect(main(m).liveTurn?.dirty).toBe(false)
     expect(flushLiveTurn(m)).toBe(m)
   })
 
@@ -295,79 +310,77 @@ describe('flushLiveTurn: identity-stable and coalescing', () => {
     // Simulate prune: drop all main-thread chunks but leave dirty=true via a
     // follow-up — easiest path is to set textChunks to [] directly on the
     // liveTurn object (mirrors what pruneFinalizedLiveTurnText does).
-    if (!m.liveTurn) throw new Error('liveTurn missing')
+    if (!main(m).liveTurn) throw new Error('liveTurn missing')
+    const scopeState = main(m)
     const pruned: ServerMirror = {
       ...m,
-      liveTurn: { ...m.liveTurn, textChunks: [], dirty: true },
+      liveScopes: new Map(m.liveScopes).set(MAIN_LIVE_SCOPE, {
+        ...scopeState,
+        liveTurn: { ...scopeState.liveTurn!, textChunks: [], dirty: true },
+      }),
     }
     const out = flushLiveTurn(pruned)
-    expect(out.liveTurn?.dirty).toBe(false)
-    expect(out.liveTurn?.flushedText).toEqual(m.liveTurn?.flushedText)
+    expect(main(out).liveTurn?.dirty).toBe(false)
+    expect(main(out).liveTurn?.flushedText).toEqual(main(m).liveTurn?.flushedText)
   })
 
-  it('coalesces adjacent same-origin segments and preserves order', () => {
+  it('coalesces adjacent chunks per scope without mixing scopes', () => {
     let m = updateLiveTurnMirror(fresh(), streamEventMsg('se-1', 'hello '))
     m = updateLiveTurnMirror(m, sidechainStreamEventMsg('se-2', 'child '))
     m = updateLiveTurnMirror(m, streamEventMsg('se-3', 'world'))
     const out = flushLiveTurn(m)
-    expect(out.liveTurn?.flushedText).toEqual([
-      { text: 'hello ', sidechain: false },
-      { text: 'child ', sidechain: true },
-      { text: 'world', sidechain: false },
-    ])
-    expect(out.liveTurn?.textChunks).toEqual([])
-    expect(out.liveTurn?.dirty).toBe(false)
+    expect(main(out).liveTurn?.flushedText).toEqual([{ text: 'hello world' }])
+    expect(sub(out).liveTurn?.flushedText).toEqual([{ text: 'child ' }])
+    expect(main(out).liveTurn?.textChunks).toEqual([])
+    expect(main(out).liveTurn?.dirty).toBe(false)
+    expect(sub(out).liveTurn?.dirty).toBe(false)
   })
 
-  it('coalesces a follow-up same-origin chunk into the existing tail on the next flush', () => {
+  it('coalesces a follow-up chunk into the existing tail on the next flush', () => {
     let m = updateLiveTurnMirror(fresh(), streamEventMsg('se-1', 'hello '))
     m = updateLiveTurnMirror(m, sidechainStreamEventMsg('se-2', 'child '))
     m = updateLiveTurnMirror(m, streamEventMsg('se-3', 'world'))
     m = flushLiveTurn(m)
-    // Follow-up main-thread chunk → merges with the prior main tail.
     m = updateLiveTurnMirror(m, streamEventMsg('se-4', ' more'))
     m = flushLiveTurn(m)
-    expect(m.liveTurn?.flushedText).toEqual([
-      { text: 'hello ', sidechain: false },
-      { text: 'child ', sidechain: true },
-      { text: 'world more', sidechain: false },
-    ])
+    expect(main(m).liveTurn?.flushedText).toEqual([{ text: 'hello world more' }])
+    expect(sub(m).liveTurn?.flushedText).toEqual([{ text: 'child ' }])
   })
 
   it('folds flushed main-thread text into the in-place draft', () => {
     let m = updateLiveTurnMirror(fresh(), streamEventMsg('se-1', 'main '))
     m = flushLiveTurn(m)
-    expect(m.draft).not.toBeNull()
-    expect(m.draft?.text).toBe('main ')
-    expect(m.draft?.key).toBe('draft:1')
+    expect(main(m).draft).not.toBeNull()
+    expect(main(m).draft?.text).toBe('main ')
+    expect(main(m).draft?.key).toBe('draft:1')
   })
 
   it('starts a fresh draft at draftSeq+1 when none is live, and increments draftSeq', () => {
     let m = updateLiveTurnMirror(fresh(), streamEventMsg('se-1', 'main '))
-    const beforeSeq = m.draftSeq
+    const beforeSeq = main(m).draftSeq
     m = flushLiveTurn(m)
-    expect(m.draft).not.toBeNull()
-    expect(m.draftSeq).toBe(beforeSeq + 1)
+    expect(main(m).draft).not.toBeNull()
+    expect(main(m).draftSeq).toBe(beforeSeq + 1)
   })
 
   it('extends the existing draft in place (same key, no draftSeq bump) on a follow-up flush', () => {
     let m = updateLiveTurnMirror(fresh(), streamEventMsg('se-1', 'main '))
     m = flushLiveTurn(m)
-    const keyAfterFirst = m.draft?.key
-    const seqAfterFirst = m.draftSeq
+    const keyAfterFirst = main(m).draft?.key
+    const seqAfterFirst = main(m).draftSeq
     m = updateLiveTurnMirror(m, streamEventMsg('se-2', ' more'))
     m = flushLiveTurn(m)
-    expect(m.draft?.key).toBe(keyAfterFirst)
-    expect(m.draft?.text).toBe('main  more')
-    expect(m.draftSeq).toBe(seqAfterFirst)
+    expect(main(m).draft?.key).toBe(keyAfterFirst)
+    expect(main(m).draft?.text).toBe('main  more')
+    expect(main(m).draftSeq).toBe(seqAfterFirst)
   })
 
-  it('never enters sidechain text into the draft', () => {
+  it('keeps sidechain text out of the main draft (its own scoped draft)', () => {
     let m = updateLiveTurnMirror(fresh(), sidechainStreamEventMsg('se-1', 'child '))
     m = updateLiveTurnMirror(m, streamEventMsg('se-2', 'main '))
     m = flushLiveTurn(m)
-    expect(m.draft).not.toBeNull()
-    expect(m.draft?.text).toBe('main ')
+    expect(main(m).draft?.text).toBe('main ')
+    expect(sub(m).draft).toEqual({ key: 'agent:toolu_sub_1:draft:1', text: 'child ' })
   })
 })
 
@@ -400,24 +413,25 @@ function blockStopMsg(uuid: string, index: number): SdkMessage {
 describe('updateLiveTurnMirror: thinking accumulation', () => {
   it('main-thread thinking_delta pushes thinkingChunks and sets dirty', () => {
     const m = updateLiveTurnMirror(fresh(), thinkingDeltaMsg('se-1', 'a'))
-    expect(m.liveTurn?.thinkingChunks).toEqual([{ text: 'a', sidechain: false }])
-    expect(m.liveTurn?.dirty).toBe(true)
+    expect(main(m).liveTurn?.thinkingChunks).toEqual([{ text: 'a' }])
+    expect(main(m).liveTurn?.dirty).toBe(true)
   })
 
-  it('sidechain thinking_delta is tagged sidechain', () => {
+  it('sidechain thinking_delta lands in its own scope, never the main scope', () => {
     const m = updateLiveTurnMirror(fresh(), thinkingDeltaMsg('se-1', 'a', { sidechain: true }))
-    expect(m.liveTurn?.thinkingChunks).toEqual([{ text: 'a', sidechain: true }])
+    expect(main(m).liveTurn).toBeNull()
+    expect(sub(m).liveTurn?.thinkingChunks).toEqual([{ text: 'a' }])
   })
 
   it('thinking content_block_start records thinkingBlockIndex; matching stop clears it and marks thinkingDraft done', () => {
     let m = updateLiveTurnMirror(fresh(), thinkingStartMsg('se-0', 0))
-    expect(m.liveTurn?.thinkingBlockIndex).toBe(0)
+    expect(main(m).liveTurn?.thinkingBlockIndex).toBe(0)
     m = updateLiveTurnMirror(m, thinkingDeltaMsg('se-1', 'x'))
     m = flushLiveTurn(m)
-    expect(m.thinkingDraft).toEqual({ key: 'thinking:1', text: 'x', done: false })
+    expect(main(m).thinkingDraft).toEqual({ key: 'thinking:1', text: 'x', done: false })
     m = updateLiveTurnMirror(m, blockStopMsg('se-2', 0))
-    expect(m.liveTurn?.thinkingBlockIndex).toBeNull()
-    expect(m.thinkingDraft?.done).toBe(true)
+    expect(main(m).liveTurn?.thinkingBlockIndex).toBeNull()
+    expect(main(m).thinkingDraft?.done).toBe(true)
   })
 
   it('non-matching block stop does not flip done or clear the index', () => {
@@ -425,53 +439,53 @@ describe('updateLiveTurnMirror: thinking accumulation', () => {
     m = updateLiveTurnMirror(m, thinkingDeltaMsg('se-1', 'x'))
     m = flushLiveTurn(m)
     m = updateLiveTurnMirror(m, blockStopMsg('se-2', 1))
-    expect(m.liveTurn?.thinkingBlockIndex).toBe(0)
-    expect(m.thinkingDraft?.done).toBe(false)
+    expect(main(m).liveTurn?.thinkingBlockIndex).toBe(0)
+    expect(main(m).thinkingDraft?.done).toBe(false)
   })
 
   it('sidechain block stop at the SAME index does NOT fold the main-thread thinking row', () => {
     let m = updateLiveTurnMirror(fresh(), thinkingStartMsg('se-0', 0))
     m = updateLiveTurnMirror(m, thinkingDeltaMsg('se-1', 'x'))
     m = flushLiveTurn(m)
-    // A running subagent's thinking block 0 overlaps the parent's in time;
-    // its stop carries the same index but a non-null parent_tool_use_id.
+    // A sidechain block stop lives in its own scope and cannot close the
+    // main scope's thinking row even at the same block index.
     m = updateLiveTurnMirror(m, {
       type: 'stream_event',
       uuid: 'se-sub-stop',
       parent_tool_use_id: 'toolu_sub_1',
       event: { type: 'content_block_stop', index: 0 },
     } as unknown as SdkMessage)
-    expect(m.liveTurn?.thinkingBlockIndex).toBe(0)
-    expect(m.thinkingDraft?.done).toBe(false)
+    expect(main(m).liveTurn?.thinkingBlockIndex).toBe(0)
+    expect(main(m).thinkingDraft?.done).toBe(false)
     // The parent's own stop still folds it.
     m = updateLiveTurnMirror(m, blockStopMsg('se-2', 0))
-    expect(m.liveTurn?.thinkingBlockIndex).toBeNull()
-    expect(m.thinkingDraft?.done).toBe(true)
+    expect(main(m).liveTurn?.thinkingBlockIndex).toBeNull()
+    expect(main(m).thinkingDraft?.done).toBe(true)
   })
 
   it('stop BEFORE first flush carries done through the flush (whole block inside the 80ms window)', () => {
     let m = updateLiveTurnMirror(fresh(), thinkingStartMsg('se-0', 0))
     m = updateLiveTurnMirror(m, thinkingDeltaMsg('se-1', 'fast'))
     m = updateLiveTurnMirror(m, blockStopMsg('se-2', 0))
-    expect(m.thinkingDraft).toBeNull()
+    expect(main(m).thinkingDraft).toBeNull()
     m = flushLiveTurn(m)
-    expect(m.thinkingDraft).toEqual({ key: 'thinking:1', text: 'fast', done: true })
+    expect(main(m).thinkingDraft).toEqual({ key: 'thinking:1', text: 'fast', done: true })
   })
 
   it('redacted_thinking start records index; stop with null thinkingDraft clears index, draft stays null', () => {
     let m = updateLiveTurnMirror(fresh(), thinkingStartMsg('se-0', 0, 'redacted_thinking'))
-    expect(m.liveTurn?.thinkingBlockIndex).toBe(0)
-    expect(m.liveTurn?.phase).toBe('thinking')
+    expect(main(m).liveTurn?.thinkingBlockIndex).toBe(0)
+    expect(main(m).liveTurn?.phase).toBe('thinking')
     m = updateLiveTurnMirror(m, blockStopMsg('se-1', 0))
-    expect(m.liveTurn?.thinkingBlockIndex).toBeNull()
-    expect(m.thinkingDraft).toBeNull()
+    expect(main(m).liveTurn?.thinkingBlockIndex).toBeNull()
+    expect(main(m).thinkingDraft).toBeNull()
   })
 
   it('thinking deltas do NOT touch textChunks / flushedText', () => {
     let m = updateLiveTurnMirror(fresh(), thinkingDeltaMsg('se-1', 'abcd'))
     m = flushLiveTurn(m)
-    expect(m.liveTurn?.textChunks).toEqual([])
-    expect(m.liveTurn?.flushedText).toEqual([])
+    expect(main(m).liveTurn?.textChunks).toEqual([])
+    expect(main(m).liveTurn?.flushedText).toEqual([])
   })
 })
 
@@ -480,10 +494,10 @@ describe('flushLiveTurn: thinking fold', () => {
     let m = updateLiveTurnMirror(fresh(), thinkingDeltaMsg('se-1', 'a'))
     m = updateLiveTurnMirror(m, thinkingDeltaMsg('se-2', 'b'))
     m = flushLiveTurn(m)
-    expect(m.thinkingDraft).toEqual({ key: 'thinking:1', text: 'ab', done: false })
-    expect(m.thinkingSeq).toBe(1)
-    expect(m.liveTurn?.thinkingChunks).toEqual([])
-    expect(m.liveTurn?.dirty).toBe(false)
+    expect(main(m).thinkingDraft).toEqual({ key: 'thinking:1', text: 'ab', done: false })
+    expect(main(m).thinkingSeq).toBe(1)
+    expect(main(m).liveTurn?.thinkingChunks).toEqual([])
+    expect(main(m).liveTurn?.dirty).toBe(false)
   })
 
   it('extends the existing thinking draft in place (same key, no thinkingSeq bump)', () => {
@@ -491,46 +505,53 @@ describe('flushLiveTurn: thinking fold', () => {
     m = flushLiveTurn(m)
     m = updateLiveTurnMirror(m, thinkingDeltaMsg('se-2', 'b'))
     m = flushLiveTurn(m)
-    expect(m.thinkingDraft).toEqual({ key: 'thinking:1', text: 'ab', done: false })
-    expect(m.thinkingSeq).toBe(1)
+    expect(main(m).thinkingDraft).toEqual({ key: 'thinking:1', text: 'ab', done: false })
+    expect(main(m).thinkingSeq).toBe(1)
   })
 
-  it('drops sidechain thinking chunks', () => {
+  it('sidechain thinking chunks fold into the sidechain scope draft', () => {
     let m = updateLiveTurnMirror(fresh(), thinkingDeltaMsg('se-1', 'child', { sidechain: true }))
     m = flushLiveTurn(m)
-    expect(m.thinkingDraft).toBeNull()
-    expect(m.liveTurn?.thinkingChunks).toEqual([])
+    expect(main(m).thinkingDraft).toBeNull()
+    expect(sub(m).thinkingDraft).toEqual({ key: 'agent:toolu_sub_1:thinking:1', text: 'child', done: false })
   })
 
   it('thinking-only flush leaves flushedText and draft references UNTOUCHED', () => {
     let m = updateLiveTurnMirror(fresh(), streamEventMsg('se-1', 'text'))
     m = flushLiveTurn(m)
-    const flushedRef = m.liveTurn!.flushedText
-    const draftRef = m.draft
+    const flushedRef = main(m).liveTurn!.flushedText
+    const draftRef = main(m).draft
     m = updateLiveTurnMirror(m, thinkingDeltaMsg('se-2', 'think'))
     m = flushLiveTurn(m)
-    expect(m.liveTurn?.flushedText).toBe(flushedRef)
-    expect(m.draft).toBe(draftRef)
-    expect(m.thinkingDraft?.text).toBe('think')
+    expect(main(m).liveTurn?.flushedText).toBe(flushedRef)
+    expect(main(m).draft).toBe(draftRef)
+    expect(main(m).thinkingDraft?.text).toBe('think')
   })
 
   it('text-only flush leaves thinkingDraft reference untouched', () => {
     let m = updateLiveTurnMirror(fresh(), thinkingDeltaMsg('se-1', 'think'))
     m = flushLiveTurn(m)
-    const thinkingRef = m.thinkingDraft
+    const thinkingRef = main(m).thinkingDraft
     m = updateLiveTurnMirror(m, streamEventMsg('se-2', 'text'))
     m = flushLiveTurn(m)
-    expect(m.thinkingDraft).toBe(thinkingRef)
-    expect(m.draft?.text).toBe('text')
+    expect(main(m).thinkingDraft).toBe(thinkingRef)
+    expect(main(m).draft?.text).toBe('text')
   })
 
   it('both-empty dirty flush clears dirty without rebuilding', () => {
     let m = updateLiveTurnMirror(fresh(), streamEventMsg('se-1', 'x'))
-    m = { ...m, liveTurn: { ...m.liveTurn!, textChunks: [], thinkingChunks: [], dirty: true } }
-    const flushedRef = m.liveTurn!.flushedText
+    const scopeState = main(m)
+    m = {
+      ...m,
+      liveScopes: new Map(m.liveScopes).set(MAIN_LIVE_SCOPE, {
+        ...scopeState,
+        liveTurn: { ...scopeState.liveTurn!, textChunks: [], thinkingChunks: [], dirty: true },
+      }),
+    }
+    const flushedRef = main(m).liveTurn!.flushedText
     m = flushLiveTurn(m)
-    expect(m.liveTurn?.dirty).toBe(false)
-    expect(m.liveTurn?.flushedText).toBe(flushedRef)
+    expect(main(m).liveTurn?.dirty).toBe(false)
+    expect(main(m).liveTurn?.flushedText).toBe(flushedRef)
   })
 })
 
@@ -542,59 +563,54 @@ describe('updateLiveTurnMirror: message_start resets the round draft (mid-stream
     let m = updateLiveTurnMirror(fresh(), blockStartMsg('se-0', 'text'))
     m = updateLiveTurnMirror(m, streamEventMsg('se-0', 'partial'))
     m = flushLiveTurn(m)
-    expect(m.draft?.text).toBe('partial')
+    expect(main(m).draft?.text).toBe('partial')
 
     m = updateLiveTurnMirror(m, messageStartMsg('se-1'))
-    expect(m.draft).toBeNull()
-    expect(m.liveTurn?.textChunks).toEqual([])
-    expect(m.liveTurn?.flushedText).toEqual([])
+    expect(main(m).draft).toBeNull()
+    expect(main(m).liveTurn?.textChunks).toEqual([])
+    expect(main(m).liveTurn?.flushedText).toEqual([])
 
     // replay streams the real content fresh — NOT appended to the dropped round
     m = updateLiveTurnMirror(m, blockStartMsg('se-1', 'text'))
     m = updateLiveTurnMirror(m, streamEventMsg('se-1', 'done'))
     m = flushLiveTurn(m)
-    expect(m.draft?.text).toBe('done')
+    expect(main(m).draft?.text).toBe('done')
   })
 
   it('clears the thinking draft on a round replay', () => {
     let m = updateLiveTurnMirror(fresh(), blockStartMsg('se-0', 'thinking'))
     m = updateLiveTurnMirror(m, thinkingDeltaMsg('se-0', 'ponder'))
     m = flushLiveTurn(m)
-    expect(m.thinkingDraft?.text).toBe('ponder')
+    expect(main(m).thinkingDraft?.text).toBe('ponder')
 
     m = updateLiveTurnMirror(m, messageStartMsg('se-1'))
-    expect(m.thinkingDraft).toBeNull()
+    expect(main(m).thinkingDraft).toBeNull()
   })
 
-  it('keeps sidechain (subagent) live-turn text across a main-thread round replay', () => {
+  it('keeps the sidechain scope live across a main round replay', () => {
     let m = updateLiveTurnMirror(fresh(), sidechainStreamEventMsg('se-0', 'child'))
     m = updateLiveTurnMirror(m, streamEventMsg('se-0', 'main-partial'))
     m = flushLiveTurn(m)
-    expect(m.draft?.text).toBe('main-partial')
+    expect(main(m).draft?.text).toBe('main-partial')
 
     m = updateLiveTurnMirror(m, messageStartMsg('se-1'))
-    expect(m.draft).toBeNull()
-    // the running subagent's text is untouched — a main message_start is not a
-    // subagent turn boundary (it lives in flushedText after the flush)
-    expect(m.liveTurn?.flushedText).toEqual([{ text: 'child', sidechain: true }])
-    expect(m.liveTurn?.textChunks).toEqual([])
+    expect(main(m).draft).toBeNull()
+    expect(sub(m).liveTurn?.flushedText).toEqual([{ text: 'child' }])
+    expect(sub(m).draft?.text).toBe('child')
   })
 
   it('is a no-op on an already-clean mirror (a normal next round finds nothing to drop)', () => {
     const m = fresh()
     const out = updateLiveTurnMirror(m, messageStartMsg('se-0'))
-    expect(out.draft).toBeNull()
-    expect(out.thinkingDraft).toBeNull()
+    expect(main(out).draft).toBeNull()
+    expect(main(out).thinkingDraft).toBeNull()
   })
 
-  it('a sidechain (subagent) message_start does NOT wipe the main draft', () => {
-    // A running subagent entering its next round emits a message_start carrying
-    // parent_tool_use_id; the main thread is mid-answer. That must be inert for
-    // the main draft — otherwise every multi-round subagent blanks the live card.
+  it('a sidechain message_start resets only its own scope, never the main draft', () => {
     let m = updateLiveTurnMirror(fresh(), blockStartMsg('se-0', 'text'))
     m = updateLiveTurnMirror(m, streamEventMsg('se-0', 'main answer'))
     m = flushLiveTurn(m)
-    expect(m.draft?.text).toBe('main answer')
+    expect(main(m).draft?.text).toBe('main answer')
 
     const sideStart = {
       type: 'stream_event',
@@ -603,21 +619,136 @@ describe('updateLiveTurnMirror: message_start resets the round draft (mid-stream
       event: { type: 'message_start', message: { id: 'm1', usage: {} } },
     } as unknown as SdkMessage
     const after = updateLiveTurnMirror(m, sideStart)
-    expect(after.draft?.text).toBe('main answer') // untouched
+    expect(main(after).draft?.text).toBe('main answer')
+    expect(sub(after).liveTurn).not.toBeNull()
   })
 })
 
 describe('pruneFinalizedLiveTurnText: thinking', () => {
-  it('drops main-thread thinkingChunks on finalized assistant, keeps sidechain', () => {
+  it('drops this scope\'s thinkingChunks on finalized assistant, keeps the other scope', () => {
     let m = updateLiveTurnMirror(fresh(), thinkingDeltaMsg('se-1', 'main'))
     m = updateLiveTurnMirror(m, thinkingDeltaMsg('se-2', 'child', { sidechain: true }))
     m = pruneFinalizedLiveTurnText(m, asstMsg('a-1', 'final'))
-    expect(m.liveTurn?.thinkingChunks).toEqual([{ text: 'child', sidechain: true }])
+    expect(main(m).liveTurn?.thinkingChunks).toEqual([])
+    expect(sub(m).liveTurn?.thinkingChunks).toEqual([{ text: 'child' }])
   })
 
   it('thinking-only pending chunks trigger the prune (hasMainThread gate includes thinking)', () => {
     const m = updateLiveTurnMirror(fresh(), thinkingDeltaMsg('se-1', 'main'))
     const pruned = pruneFinalizedLiveTurnText(m, asstMsg('a-1', 'final'))
-    expect(pruned.liveTurn?.thinkingChunks).toEqual([])
+    expect(main(pruned).liveTurn?.thinkingChunks).toEqual([])
+  })
+})
+
+describe('scoped live state (per-thread ownership)', () => {
+  it('namespaces draft keys per scope while main keeps draft:<n>', () => {
+    let m = updateLiveTurnMirror(fresh(), streamEventMsg('se-main', 'main '))
+    m = updateLiveTurnMirror(m, sidechainStreamEventMsg('se-sub', 'child '))
+    m = flushLiveTurn(m)
+    expect(main(m).draft).toEqual({ key: 'draft:1', text: 'main ' })
+    expect(sub(m).draft).toEqual({ key: 'agent:toolu_sub_1:draft:1', text: 'child ' })
+  })
+
+  it('supersedeFinalizedDrafts aliases and clears only the finalized scope', () => {
+    let m = updateLiveTurnMirror(fresh(), streamEventMsg('se-main', 'main '))
+    m = updateLiveTurnMirror(m, sidechainStreamEventMsg('se-sub', 'child '))
+    m = flushLiveTurn(m)
+    m = supersedeFinalizedDrafts(m, sidechainAsstMsg('a-side', 'child '), 'a-side')
+    expect(sub(m).draft).toBeNull()
+    expect(sub(m).draftRowKeys).toEqual({ 'a-side': 'agent:toolu_sub_1:draft:1' })
+    expect(main(m).draft).toEqual({ key: 'draft:1', text: 'main ' })
+    expect(main(m).draftRowKeys).toEqual({})
+  })
+
+  it('finishMainTurnForResult freezes only the main draft and leaves the sidechain live', () => {
+    let m = updateLiveTurnMirror(fresh(), streamEventMsg('se-main', 'half'))
+    m = updateLiveTurnMirror(m, sidechainStreamEventMsg('se-sub', 'child'))
+    m = flushLiveTurn(m)
+    m = finishMainTurnForResult(m, 'r1')
+    expect(main(m).draft).toBeNull()
+    expect(main(m).liveTurn).toBeNull()
+    expect(main(m).frozenDrafts).toEqual([{ kind: 'text', key: 'draft:1', text: 'half', anchorUuid: 'r1' }])
+    expect(sub(m).draft).toEqual({ key: 'agent:toolu_sub_1:draft:1', text: 'child' })
+    expect(sub(m).liveTurn).not.toBeNull()
+  })
+
+  it('settleLiveScope freezes residual text as a tail half-card and clears live state', () => {
+    let m = updateLiveTurnMirror(fresh(), sidechainStreamEventMsg('se-sub', 'partial'))
+    m = flushLiveTurn(m)
+    // An unflushed tail within the 80ms window must be included in the frozen text.
+    m = updateLiveTurnMirror(m, sidechainStreamEventMsg('se-sub-2', ' tail'))
+    const settled = settleLiveScope(m, agentLiveScope('toolu_sub_1'))
+    expect(sub(settled).liveTurn).toBeNull()
+    expect(sub(settled).draft).toBeNull()
+    expect(sub(settled).frozenDrafts).toEqual([
+      { kind: 'text', key: 'agent:toolu_sub_1:draft:1', text: 'partial tail', placement: 'tail' },
+    ])
+    // Idempotent once settled.
+    expect(settleLiveScope(settled, agentLiveScope('toolu_sub_1'))).toBe(settled)
+  })
+
+  it('settleTerminalLiveScopes settles terminal owners and preserves running/background/pending', () => {
+    const record = (toolUseId: string, status: ActiveSubagent['status']): ActiveSubagent => ({
+      toolUseId, label: toolUseId, status, toolCount: 0,
+    })
+    let m = fresh()
+    for (const [id, token] of [['done-agent', 'done'], ['bg-agent', 'bg'], ['pending-agent', 'pending']] as const) {
+      const msg = { ...sidechainStreamEventMsg(`se-${id}`, token), parent_tool_use_id: id } as unknown as SdkMessage
+      m = updateLiveTurnMirror(m, msg)
+      m = flushLiveTurn(m)
+    }
+    m = {
+      ...m,
+      activeSubagents: new Map<string, ActiveSubagent>([
+        ['done-agent', record('done-agent', 'done')],
+        ['bg-agent', record('bg-agent', 'background')],
+        ['pending-agent', record('pending-agent', 'pending')],
+      ]),
+    }
+    const out = settleTerminalLiveScopes(m)
+    expect(out.liveScopes.get(agentLiveScope('done-agent'))?.liveTurn).toBeNull()
+    expect(out.liveScopes.get(agentLiveScope('done-agent'))?.frozenDrafts).toHaveLength(1)
+    expect(out.liveScopes.get(agentLiveScope('bg-agent'))?.liveTurn).not.toBeNull()
+    expect(out.liveScopes.get(agentLiveScope('pending-agent'))?.liveTurn).not.toBeNull()
+  })
+
+  it('closes a dismissed owner scope once and ignores late stream frames', () => {
+    const dismissed: ActiveSubagent = {
+      toolUseId: 'toolu_sub_1', label: 'sub', status: 'dismissed', toolCount: 0,
+    }
+    let m = updateLiveTurnMirror(fresh(), sidechainStreamEventMsg('se-sub', 'partial'))
+    m = flushLiveTurn(m)
+    m = { ...m, activeSubagents: new Map([['toolu_sub_1', dismissed]]) }
+    const settled = settleTerminalLiveScopes(m)
+    const scope = agentLiveScope('toolu_sub_1')
+    expect(settled.liveScopes.get(scope)?.frozenDrafts).toHaveLength(1)
+    expect(settled.liveScopes.get(scope)?.closed).toBe(true)
+    // A dismissed async subagent keeps streaming; late frames must not reopen
+    // the scope or freeze one half-card per delta.
+    const after = updateLiveTurnMirror(settled, sidechainStreamEventMsg('se-late', 'late'))
+    expect(after).toBe(settled)
+    expect(settleTerminalLiveScopes(after)).toBe(after)
+    expect(after.liveScopes.get(scope)?.frozenDrafts).toHaveLength(1)
+  })
+
+  it('never opens a scope for an owner that is already terminal', () => {
+    const done: ActiveSubagent = {
+      toolUseId: 'toolu_sub_1', label: 'sub', status: 'done', toolCount: 0,
+    }
+    const m: ServerMirror = { ...fresh(), activeSubagents: new Map([['toolu_sub_1', done]]) }
+    const out = updateLiveTurnMirror(m, sidechainStreamEventMsg('se-late', 'late'))
+    expect(out).toBe(m)
+    expect(out.liveScopes.size).toBe(0)
+  })
+
+  it('a finalized assistant frame salvages a settled scope tail half-card', () => {
+    let m = updateLiveTurnMirror(fresh(), sidechainStreamEventMsg('se-sub', 'partial'))
+    m = flushLiveTurn(m)
+    const settled = settleLiveScope(m, agentLiveScope('toolu_sub_1'))
+    expect(settled.liveScopes.get(agentLiveScope('toolu_sub_1'))?.frozenDrafts).toHaveLength(1)
+    const out = supersedeFinalizedDrafts(settled, sidechainAsstMsg('a-tail', 'partial'), 'a-tail')
+    const scope = out.liveScopes.get(agentLiveScope('toolu_sub_1'))
+    expect(scope?.frozenDrafts).toEqual([])
+    expect(scope?.draftRowKeys).toEqual({ 'a-tail': 'agent:toolu_sub_1:draft:1' })
   })
 })

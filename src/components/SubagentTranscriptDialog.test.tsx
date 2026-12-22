@@ -77,6 +77,53 @@ describe('SubagentTranscriptDialog', () => {
     expect(screen.getByText(/Bash/)).toBeTruthy()
   })
 
+  it('reads only the agent live scope: the parent main draft never leaks into the disk transcript view', () => {
+    const sessionId = 'scope-parent'
+    const agentId = 'tu-agent'
+    const parent = sessionStoreRegistry.getOrCreate(sessionId)
+    parent.dispatch({
+      type: 'MESSAGE',
+      message: {
+        type: 'stream_event', uuid: 'm-think', parent_tool_use_id: null,
+        event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'main leak thought' } },
+      } as never,
+    })
+    parent.dispatch({
+      type: 'MESSAGE',
+      message: {
+        type: 'stream_event', uuid: 'm-text', parent_tool_use_id: null,
+        event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'main leak text' } },
+      } as never,
+    })
+    parent.dispatch({ type: 'LIVE_TURN_FLUSH' })
+    seedStore(sessionId, agentId)
+
+    const { container } = render(
+      <SubagentTranscriptBody
+        sessionId={sessionId}
+        agentId={agentId}
+        subagent={{ toolUseId: agentId, label: 'agent', status: 'running', isAsync: true, toolCount: 0 }}
+      />,
+    )
+    expect(screen.getByText('review this diff')).toBeTruthy()
+    expect(container.textContent).not.toContain('main leak thought')
+    expect(container.textContent).not.toContain('main leak text')
+
+    // The agent's own scope draft DOES render in this view.
+    act(() => {
+      parent.dispatch({
+        type: 'MESSAGE',
+        message: {
+          type: 'stream_event', uuid: 'a-text', parent_tool_use_id: agentId,
+          event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'agent live draft' } },
+        } as never,
+      })
+      parent.dispatch({ type: 'LIVE_TURN_FLUSH' })
+    })
+    expect(container.querySelector(`[data-message-id="agent:${agentId}:draft:1"]`)).toBeTruthy()
+    expect(container.textContent).toContain('agent live draft')
+  })
+
   it('hides the portalled dialog with its owning panel', () => {
     render(<SubagentTranscriptDialog sessionId="s1" agentId="hidden" label="hidden agent" visible={false} onClose={() => {}} />)
     expect(screen.queryByText('hidden agent')).toBeNull()
@@ -316,13 +363,10 @@ describe('SubagentTranscriptDialog', () => {
     expect(screen.queryByText(/Failed to load transcript/)).toBeNull()
   })
 
-  it('subscribes to the parent session live draft while the transcript is open', async () => {
-    // This mount passes the PARENT session id to MessageList without a
-    // parentToolUseIdFilter (the scratch-store rows are already the
-    // subagent's own conversation), so the root draft layer is active here
-    // and the parent's live draft card renders below the disk rows. The test
-    // pins that subscription wiring with main-thread deltas — a running
-    // subagent's OWN deltas are sidechain and never enter the draft.
+  it('never mirrors the parent session main draft into the disk transcript view', async () => {
+    // The scratch-store rows are the subagent's own conversation, and the
+    // view reads only the explicit `agent:<toolUseId>` live scope. Parent
+    // main-scope deltas must not paint a draft card here.
     seedStore('s1', 'live')
     const liveStore = sessionStoreRegistry.getOrCreate('s1')
     render(
@@ -330,11 +374,10 @@ describe('SubagentTranscriptDialog', () => {
     )
     await act(async () => {
       liveStore.dispatch({ type: 'MESSAGE', message: { type: 'stream_event', uuid: 'i0', parent_tool_use_id: null, event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } } as never })
-      liveStore.dispatch({ type: 'MESSAGE', message: { type: 'stream_event', uuid: 'i1', parent_tool_use_id: null, event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'live subagent text' } } } as never })
+      liveStore.dispatch({ type: 'MESSAGE', message: { type: 'stream_event', uuid: 'i1', parent_tool_use_id: null, event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'parent main draft' } } } as never })
       await new Promise((r) => setTimeout(r, 150))
     })
-    // Overlay portals to document.body — query there, not in `container`.
-    const body = document.body.querySelector('.draft-body')
-    expect(body?.textContent).toContain('live subagent text')
+    expect(document.body.querySelector('.draft-body')).toBeNull()
+    expect(document.body.textContent).not.toContain('parent main draft')
   })
 })

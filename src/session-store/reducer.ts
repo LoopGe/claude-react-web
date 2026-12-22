@@ -6,7 +6,11 @@ import {
   withMirror,
 } from './types'
 import { bumpGeneration, emptyWindow } from './seq-window'
-import { flushLiveTurn } from './live-turn'
+import {
+  clearAllLiveScopes,
+  flushLiveTurn,
+  settleTerminalLiveScopes,
+} from './live-turn'
 import {
   applyTasksSnapshot,
   dismissSubagent,
@@ -157,13 +161,17 @@ export function reduceSessionState(state: SessionState, action: SessionAction): 
       // "Retrying in Ns…" divider hangs on a session that can never retry.
       // `thinkingTokens` for the same reason: its terminal clearer is the
       // `result` frame, which a terminated session never delivers either.
-      const transientCleared = state.mirror.liveTurn !== null
+      const transientCleared = state.mirror.liveScopes.size > 0
         || state.mirror.apiRetry !== null
         || state.mirror.thinkingTokens != null
       if (swept === state.mirror && !transientCleared && intent === state.intent) return state
       return {
         sessionId: state.sessionId,
-        mirror: { ...swept, liveTurn: null, apiRetry: null, thinkingTokens: null },
+        mirror: {
+          ...clearAllLiveScopes(swept),
+          apiRetry: null,
+          thinkingTokens: null,
+        },
         intent,
       }
     }
@@ -174,7 +182,7 @@ export function reduceSessionState(state: SessionState, action: SessionAction): 
       // isAsync authority — see applyTasksSnapshot for the full rationale.
       const mirror = applyTasksSnapshot(state.mirror, action.tasks)
       if (mirror === state.mirror) return state
-      return withMirror(state, mirror)
+      return withMirror(state, settleTerminalLiveScopes(mirror))
     }
     case 'MESSAGE_CONSUMED':
       return applyMessageConsumed(state, action.uuid, action.consumedAt)
@@ -199,7 +207,9 @@ export function reduceSessionState(state: SessionState, action: SessionAction): 
       // (running/background/pending) to `dismissed` and records the id on
       // intent.dismissedSubagents so the dismiss survives mirror rebuilds.
       // No-op for already-settled records.
-      return dismissSubagent(state, action.toolUseId)
+      const dismissed = dismissSubagent(state, action.toolUseId)
+      if (dismissed === state) return state
+      return withMirror(dismissed, settleTerminalLiveScopes(dismissed.mirror))
     }
     case 'CLEAR_TRANSCRIPT': {
       // Same full wipe as RESET, but the post-/clear session is live and

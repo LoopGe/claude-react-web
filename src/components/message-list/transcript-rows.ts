@@ -140,7 +140,7 @@ export interface TranscriptRow {
 
 /** Rows for the LIVE in-place draft card (inline streaming): synthetic
  *  assistant messages marked `isDraft`, keyed by their draft key (the settled
- *  message later adopts that key via mirror.draftRowKeys, so the hand-off never
+ *  message later adopts that key via its scope's draftRowKeys, so the hand-off never
  *  remounts — see docs/superpowers/specs/2026-10-28-inplace-streaming-card-design.md
  *  §5.1). The live THINKING row comes first, then the live text draft (block
  *  order: thinking precedes text within a response). `renderableIndex` is
@@ -238,8 +238,17 @@ export function mergeFrozenDraftRows(
   items: readonly TranscriptItem[],
 ): TranscriptRow[] {
   const byInsertAt = new Map<number, TranscriptRow[]>()
+  const tailRows: TranscriptRow[] = []
   for (const d of frozenDrafts) {
-    if (d.kind !== 'text' || !d.anchorUuid) continue
+    if (d.kind !== 'text') continue
+    // A sidechain scope has no `result` frame to anchor to: its frozen
+    // interrupted half-card is explicitly placed at the tail of that scope's
+    // list. Legacy main-scope entries without an anchor stay skipped.
+    if (d.placement === 'tail') {
+      tailRows.push(frozenDraftRow(d))
+      continue
+    }
+    if (!d.anchorUuid) continue
     const anchorIndex = items.findIndex((item) => item.id === d.anchorUuid)
     if (anchorIndex < 0) continue
     let at = rows.findIndex((row) => row.itemIndex >= anchorIndex)
@@ -248,13 +257,14 @@ export function mergeFrozenDraftRows(
     if (list) list.push(frozenDraftRow(d))
     else byInsertAt.set(at, [frozenDraftRow(d)])
   }
-  if (byInsertAt.size === 0) return rows as TranscriptRow[]
+  if (byInsertAt.size === 0 && tailRows.length === 0) return rows as TranscriptRow[]
   const out: TranscriptRow[] = []
   for (let i = 0; i <= rows.length; i++) {
     const frozen = byInsertAt.get(i)
     if (frozen) out.push(...frozen)
     if (i < rows.length) out.push(rows[i]!)
   }
+  if (tailRows.length > 0) out.push(...tailRows)
   return out
 }
 

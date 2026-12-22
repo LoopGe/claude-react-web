@@ -21,6 +21,7 @@ import {
   pruneIndexesToLive,
 } from './index-pipeline'
 import { dismissSubagent } from './sidechain-index'
+import { MAIN_LIVE_SCOPE } from './types'
 import {
   createInitialServerMirror,
   createInitialSessionState,
@@ -100,6 +101,7 @@ const freshState = (): SessionState => createInitialSessionState('s1')
 // updateIndexesMirror: tool-before-sidechain owner-known behavior
 // ---------------------------------------------------------------------------
 
+const main = (m: ReturnType<typeof createInitialServerMirror>) => m.liveScopes.get(MAIN_LIVE_SCOPE) ?? null
 describe('updateIndexesMirror: tool-before-sidechain owner-known behavior', () => {
   it('does NOT park a sidechain-owned result when the sidechain map owns the id', () => {
     // Seed an Agent tool_use, then its tool_result lands in-order. The tool
@@ -190,14 +192,14 @@ describe('drainPendingResults', () => {
     expect(m.pendingResults.size).toBe(1)
     const itemsBefore = m.items
     const messagesBefore = m.messages
-    const liveTurnBefore = m.liveTurn
+    const liveTurnBefore = main(m)?.liveTurn
     const drained = drainPendingResults(m)
     // The drain re-applies parked results through the index branches. It may
     // or may not settle them (no tool_use seeded yet), but it must NOT touch
     // the transcript / liveTurn fields.
     expect(drained.items).toBe(itemsBefore)
     expect(drained.messages).toBe(messagesBefore)
-    expect(drained.liveTurn).toBe(liveTurnBefore)
+    expect(main(drained)?.liveTurn).toBe(liveTurnBefore)
   })
 
   it('drains a parked result exactly once when its owner arrives', () => {

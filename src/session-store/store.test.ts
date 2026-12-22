@@ -7,7 +7,9 @@ import { describe, expect, it } from 'vitest'
 import { SessionStore } from './store'
 import * as selectorsModule from './selectors'
 import type { SdkMessage } from '../types'
+import { MAIN_LIVE_SCOPE, type SessionSnapshot } from './types'
 
+const liveScope = (snap: SessionSnapshot) => snap.liveScopes.get(MAIN_LIVE_SCOPE)
 function userMsg(uuid: string, text: string): SdkMessage {
   return {
     type: 'user',
@@ -429,19 +431,19 @@ describe('SessionStore: thinking draft snapshot projection', () => {
     store.dispatch({ type: 'MESSAGE', message: thinkingDelta('se-1', 'a') })
     store.dispatch({ type: 'LIVE_TURN_FLUSH' })
     const snap = store.getSnapshot()
-    expect(snap.thinkingDraft).toEqual({ key: 'thinking:1', text: 'a', done: false })
-    expect(snap.thinkingDraftKey).toBe('thinking:1')
+    expect(liveScope(snap)?.thinkingDraft).toEqual({ key: 'thinking:1', text: 'a', done: false })
+    expect(liveScope(snap)?.thinkingDraftKey ?? null).toBe('thinking:1')
   })
 
   it('thinkingDraftKey stays reference-stable across follow-up flushes', () => {
     const store = new SessionStore('s-think-key')
     store.dispatch({ type: 'MESSAGE', message: thinkingDelta('se-1', 'a') })
     store.dispatch({ type: 'LIVE_TURN_FLUSH' })
-    const key1 = store.getSnapshot().thinkingDraftKey
+    const key1 = (liveScope(store.getSnapshot())?.thinkingDraftKey ?? null)
     store.dispatch({ type: 'MESSAGE', message: thinkingDelta('se-2', 'b') })
     store.dispatch({ type: 'LIVE_TURN_FLUSH' })
-    expect(store.getSnapshot().thinkingDraftKey).toBe(key1)
-    expect(store.getSnapshot().thinkingDraft?.text).toBe('ab')
+    expect((liveScope(store.getSnapshot())?.thinkingDraftKey ?? null)).toBe(key1)
+    expect(liveScope(store.getSnapshot())?.thinkingDraft?.text).toBe('ab')
   })
 
   it('CLEAR_TRANSCRIPT resets thinkingDraft/thinkingDraftKey', () => {
@@ -449,8 +451,8 @@ describe('SessionStore: thinking draft snapshot projection', () => {
     store.dispatch({ type: 'MESSAGE', message: thinkingDelta('se-1', 'a') })
     store.dispatch({ type: 'LIVE_TURN_FLUSH' })
     store.dispatch({ type: 'CLEAR_TRANSCRIPT' })
-    expect(store.getSnapshot().thinkingDraft).toBeNull()
-    expect(store.getSnapshot().thinkingDraftKey).toBeNull()
+    expect(liveScope(store.getSnapshot())?.thinkingDraft ?? null).toBeNull()
+    expect((liveScope(store.getSnapshot())?.thinkingDraftKey ?? null)).toBeNull()
   })
 })
 

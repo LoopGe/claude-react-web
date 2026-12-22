@@ -21,7 +21,8 @@ import { ResourceLinkProvider } from '../resources/ResourceLinkContext'
 import { BackgroundToolProvider } from '../hooks/useBackgroundTool'
 import { buildTaskStateMapFromItems, mergeTaskList, type TasklistSnapshotPayload } from '../utils/task-events'
 import { cx } from '../utils/cx'
-import type { ActiveSubagent, PlanStatus, ToolResultEntry, ToolStatus, TranscriptItem } from '../session-store/types'
+import type { ActiveSubagent, LiveScope, PlanStatus, ToolResultEntry, ToolStatus, TranscriptItem } from '../session-store/types'
+import type { FrozenDraft } from '../session-store/draft-state'
 import type { QuestionAnswerEntry } from '../utils/question-answers'
 import type { LoadedUserRow, PinnedMessageRow } from '../utils/outline-merge'
 import type { SdkMessage } from '../types'
@@ -33,7 +34,7 @@ import {
   isHumanUserMessage,
 } from '../session-store/normalize'
 import { consumesSubagentRootResult } from '../session-store/sidechain-index'
-import { useOptionalSessionField, useTaskResultVersions } from '../session-store/selectors'
+import { useLiveScopeField, useOptionalSessionField, useTaskResultVersions } from '../session-store/selectors'
 import { useSubagentContext } from '../hooks/useSubagentContext'
 import { useWorkflowContext } from '../hooks/useWorkflowContext'
 import { ChatEmptyState } from './ChatEmptyState'
@@ -110,6 +111,10 @@ export type { ActiveSubagent } from '../session-store/types'
  *  `LiveWorkingBubble` leaf, which subscribes to the live-turn telemetry
  *  itself (see there). */
 export { WorkingBubble, LiveWorkingBubble } from './message-list/WorkingBubble'
+
+/** Stable empty sentinel for the frozen-draft list while a live scope has no
+ *  frozen halves — referential stability keeps the row-model useMemo still. */
+const EMPTY_FROZEN_DRAFTS: readonly FrozenDraft[] = []
 
 /** Stable empty sentinel for `itemToVirtIdx` while no search is live. Same
  *  referential-stability rationale: a fresh `new Map()` per streaming flush would
@@ -207,13 +212,21 @@ interface Props {
   /** App-owned show sequence for this mounted panel. Optional so standalone
    *  overlays keep the legacy false→true detection. */
   showEpoch?: number
-  /** Owning session id. When provided, the live draft is subscribed from the
-   *  store (useOptionalSessionField): this component reads the stable
-   *  `draftKey`/`frozenDrafts` projections to append the draft row, while the
-   *  12.5 Hz LIVE_TURN_FLUSH text growth re-renders only the DraftTextBody
-   *  leaf inside the draft card (not this component, not the Chat body above
-   *  it). When omitted (static transcripts) there is no live layer. */
+  /** Owning session id — context for child cards (resource links, MCP apps,
+   *  mention stat, task result versions). Live draft state is NOT inferred
+   *  from it: pass `liveStoreId` + `liveScope` explicitly. */
   sessionId?: string
+  /** Store that owns this view's live streaming state (main session store or
+   *  the scratch store of a disk transcript). Omitted (static previews) =
+   *  no live layer. */
+  liveStoreId?: string
+  /** Which thread scope of `liveStoreId` this view renders (`main`, or
+   *  `agent:<tool_use_id>`). Omitted = no drafts. */
+  liveScope?: LiveScope
+  /** Whether this view should read the session's queued-not-published prompts
+   *  to suppress the empty state. Main transcript only; subagent / disk /
+   *  workflow views must not inherit the parent session's queue. */
+  dockQueued?: boolean
   /** Static snapshot transcript (search preview, embedded read-only views).
    * Disables ONLY the live layer: no draft rows, and the initial view is
    * top-aligned so a caller can seek to a target without a bottom-pin flash.
@@ -477,7 +490,7 @@ function resolveSplitRoute(
   return null
 }
 
-export const MessageList = memo(function MessageList({ items, working, clearing, bottomOverlay, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, copyTextForTurn, onForkTurn, onRewindTurn, isRewindable, resolveForkAnchor, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist, workRunPresentation, transcriptDetail, workRunTurnKey, workRunTurnState }: Props) {
+export const MessageList = memo(function MessageList({ items, working, clearing, bottomOverlay, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, liveStoreId, liveScope, dockQueued = false, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, copyTextForTurn, onForkTurn, onRewindTurn, isRewindable, resolveForkAnchor, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist, workRunPresentation, transcriptDetail, workRunTurnKey, workRunTurnState }: Props) {
   const virtuosoRef = useRef<VirtuosoHandle>(null)
 
   // Overlay scrollbar: hides the native bar and floats a thumb over
@@ -777,22 +790,23 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   )
 
   // In-place draft rows (the growing card + frozen interrupted half-cards).
-  // `draftKey` is the STABLE string projection of the draft: the draft
+  // Live state is read from the EXPLICIT `(liveStoreId, liveScope)` pair:
+  // `draftKey` is the STABLE string projection of the draft — the draft
   // object's identity changes every flush as its text grows, so subscribing
   // the object here would re-render the whole list at flush rate (the body
-  // leaf owns those flushes). frozenDrafts / draftRowKeys change only on
-  // freeze/supersede.
-  // Gated on the ROOT transcript: the session's draft belongs to the main
-  // thread, so appending it to a drill-in (parentToolUseIdFilter set) would
-  // inject unrelated text into the subagent/workflow conversation.
-  const showsRootDrafts = !isStatic && parentToolUseIdFilter == null
-  const draftSessionId = showsRootDrafts ? sessionId : undefined
-  const draftKey = useOptionalSessionField(draftSessionId, 'draftKey')
-  const frozenDrafts = useOptionalSessionField(draftSessionId, 'frozenDrafts')
-  const draftRowKeys = useOptionalSessionField(draftSessionId, 'draftRowKeys')
+  // leaf owns those flushes).
+  // Static previews and views with no explicit live scope have no live layer:
+  // the main session's draft belongs to the main scope and must never leak
+  // into a subagent/workflow/disk transcript view.
+  const showsLiveDrafts = !isStatic && liveStoreId != null && liveScope != null
+  const liveDraftStoreId = showsLiveDrafts ? liveStoreId : undefined
+  const liveDraftScope = showsLiveDrafts ? liveScope : undefined
+  const draftKey = useLiveScopeField(liveDraftStoreId, liveDraftScope, 'draftKey')
+  const frozenDrafts = useLiveScopeField(liveDraftStoreId, liveDraftScope, 'frozenDrafts')
+  const draftRowKeys = useLiveScopeField(liveDraftStoreId, liveDraftScope, 'draftRowKeys')
   // Stable key projection of the streaming thinking row (same discipline as
   // draftKey — the body leaf owns the flush-rate churn, not the row layer).
-  const thinkingDraftKey = useOptionalSessionField(draftSessionId, 'thinkingDraftKey')
+  const thinkingDraftKey = useLiveScopeField(liveDraftStoreId, liveDraftScope, 'thinkingDraftKey')
   const {
     rows: renderableItems,
     firstItemId,
@@ -805,7 +819,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     const base = builtRows
     let rows: TranscriptRow[] = base.rows
 
-    if (showsRootDrafts) {
+    if (showsLiveDrafts) {
       const liveDrafts = buildDraftRows(
         draftKey != null ? { key: draftKey, text: '' } : null,
         thinkingDraftKey != null ? { key: thinkingDraftKey, text: '', done: false } : null,
@@ -813,7 +827,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       // Frozen TEXT half-cards are anchored to the result that closed their
       // turn; re-insert them there instead of appending them after the settled
       // transcript (which left them stuck at the bottom across later turns).
-      const merged = mergeFrozenDraftRows(base.rows, frozenDrafts ?? [], items)
+      const merged = mergeFrozenDraftRows(base.rows, frozenDrafts ?? EMPTY_FROZEN_DRAFTS, items)
       rows = liveDrafts.length === 0
         ? merged
         : [
@@ -883,7 +897,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       workRuns: metas,
     }
   }, [
-    builtRows, showsRootDrafts, draftKey, frozenDrafts, thinkingDraftKey, items,
+    builtRows, showsLiveDrafts, draftKey, frozenDrafts, thinkingDraftKey, items,
     working, searchActiveMsgIdx, isStatic, transcriptPresentation, workRunOverrides,
     heldWorkRuns, isLiveWorkRow, workRunTurnKey, workRunTurnState,
   ])
@@ -903,7 +917,9 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   // user's send waits above the composer. The empty-state must not flash
   // "Start a conversation" over it (optional: static/subagent lists have no
   // session store).
-  const dockedQueued = useOptionalSessionField(sessionId, 'queuedItems')
+  // The docked-queued prompt suppression belongs to the MAIN transcript only:
+  // a subagent/workflow/disk view must not read the parent session's queue.
+  const dockedQueued = useOptionalSessionField(dockQueued ? sessionId : undefined, 'queuedItems')
   const hasDockedQueued = (dockedQueued?.length ?? 0) > 0
   const showsDefaultEmptyState =
     items.length === 0 && renderableItems.length === 0 && !hasDockedQueued && (!expectHistory || replayReady) && emptyStateContent == null
@@ -2023,6 +2039,8 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
             deliveryStatus={item.deliveryStatus}
             turnAnchors={item.turnAnchors}
             sessionId={sessionId}
+            liveStoreId={liveDraftStoreId}
+            liveScope={liveDraftScope}
             onSwitchModel={onSwitchModel}
             onAbortBash={onAbortBash}
             copyTextForTurn={copyTextForTurn}
@@ -2083,7 +2101,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     // flip-time snapshot; identity-stable between reveals.
     // resultConsumedCtx: identity-stable (useCallback []), listed because
     // itemContent reads it for `consumedKey` — a no-op for invalidation.
-  }, [isRowEntering, handleEnterAnimationEnd, handleRevealRowAnimationEnd, enterNodeRef, working, firstItemId, lastItemId, nextItemTypeMap, onSwitchModel, onAbortBash, expandedBodies, toggleBodyExpanded, toggleWorkRun, subagentCtx?.index, workflowCtx?.index, toolResults, revealSnapshot, resultConsumedCtx])
+  }, [isRowEntering, handleEnterAnimationEnd, handleRevealRowAnimationEnd, enterNodeRef, working, firstItemId, lastItemId, nextItemTypeMap, onSwitchModel, onAbortBash, expandedBodies, toggleBodyExpanded, toggleWorkRun, subagentCtx?.index, workflowCtx?.index, toolResults, revealSnapshot, resultConsumedCtx, liveDraftStoreId, liveDraftScope])
   /* eslint-disable react-hooks/refs -- latest row renderer for the Work Run body */
   itemContentRef.current = renderRow
   /* eslint-enable react-hooks/refs */

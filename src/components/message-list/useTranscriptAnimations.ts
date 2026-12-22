@@ -90,7 +90,7 @@ export interface UseTranscriptAnimationsOptions {
   panelVisible?: boolean
   /** App-owned show sequence. Undefined keeps standalone false→true semantics. */
   showEpoch?: number
-  /** Draft-row aliases (mirror.draftRowKeys). The entrance gate skips a split
+  /** Draft-row aliases (the live scope's draftRowKeys). The entrance gate skips a split
    *  heir ONLY when it actually adopts a draft alias (the continuing draft DOM);
    *  a bystander tab's heir is a genuine arrival and animates. */
   draftRowKeys?: Readonly<Record<string, string>> | null

@@ -27,19 +27,23 @@ import { TranscriptDrawerShell } from './TranscriptDrawerShell'
 import { ElapsedTimer } from './ElapsedTimer'
 import { IconX, IconWorkflow, IconChevronRight } from './icons/ToolIcons'
 import { AnimatedDetails } from './AnimatedCollapse'
-import type {
-  PlanStatus,
-  ToolResultEntry,
-  ToolStatus,
-  WorkflowChildAgent,
-  WorkflowPhaseMeta,
-  WorkflowRecord,
-  TranscriptItem,
+import {
+  agentLiveScope,
+  type PlanStatus,
+  type ToolResultEntry,
+  type ToolStatus,
+  type WorkflowChildAgent,
+  type WorkflowPhaseMeta,
+  type WorkflowRecord,
+  type TranscriptItem,
 } from '../session-store/types'
 import type { QuestionAnswerEntry } from '../utils/question-answers'
 import { useT } from '../i18n/useT'
 
 interface Props {
+  /** Owning session id — context (resource links/MCP) AND the store whose
+   *  live scopes are read for the focused frame's draft. */
+  sessionId: string
   /** The Workflow record this overlay is showing. */
   record: WorkflowRecord
   /** Full session transcript — the right column filters it to messages whose
@@ -64,6 +68,7 @@ interface Props {
 const UNGROUPED = '\u0000ungrouped'
 
 export const WorkflowOverlay = memo(function WorkflowOverlay({
+  sessionId,
   record,
   items,
   onClose,
@@ -219,6 +224,9 @@ export const WorkflowOverlay = memo(function WorkflowOverlay({
         <div className="workflow-message-column">
           <MessageList
             items={items}
+            sessionId={sessionId}
+            liveStoreId={sessionId}
+            liveScope={agentLiveScope(filterId)}
             parentToolUseIdFilter={filterId}
             transcriptRevealKey={`workflow:${filterId}`}
             transcriptDetail={transcriptDetail}

@@ -298,7 +298,7 @@ describe('live-turn streaming re-renders only the leaves', () => {
       store.dispatch({ type: 'REPLAY_REPLACE', messages: history(4) as never, permissions: [] })
     })
     const { container } = render(
-      <MessageList items={store.getSnapshot().items} sessionId={SID} />,
+      <MessageList items={store.getSnapshot().items} sessionId={SID} liveStoreId={SID} liveScope="main" />,
     )
     // Start the draft (the row appears — one legitimate row-layer render)…
     await act(async () => {
@@ -551,10 +551,11 @@ describe('live-turn streaming re-renders only the leaves', () => {
     // NOT move streamingContent (thinking never feeds flushedText), so the
     // text-window test's streamingContent counter cannot be reused here.
     const seen = new Set<string>()
-    const seedText = store.getSnapshot().thinkingDraft?.text
+    const mainScope = () => store.getSnapshot().liveScopes.get('main')
+    const seedText = mainScope()?.thinkingDraft?.text
     const contentBefore = store.getSnapshot().streamingContent
     const unsub = store.subscribe(() => {
-      const t = store.getSnapshot().thinkingDraft?.text
+      const t = mainScope()?.thinkingDraft?.text
       if (t && t !== seedText) seen.add(t)
     })
     for (const k of Object.keys(counts) as CountKey[]) counts[k] = 0

@@ -6,6 +6,7 @@ import { ThinkingBody, type ThinkingBodyProps } from './thinking-body'
 import { thinkingPreviewText } from './thinking-preview'
 import { BlockView } from './blocks'
 import { getSessionStore } from '../../session-store/selectors'
+import { MAIN_LIVE_SCOPE } from '../../session-store/types'
 import { sessionStoreRegistry } from '../../session-store/registry'
 import { TranscriptPresentationProvider, transcriptPresentationFor } from './transcript-presentation'
 
@@ -65,7 +66,7 @@ describe('ThinkingBody', () => {
   it('live streaming renders expanded in the dedicated stream body with growing text', () => {
     dispatchStart()
     dispatchThinking('ponder')
-    const { container } = render(<ThinkingBody sessionId={SID} />)
+    const { container } = render(<ThinkingBody storeId={SID} scope={MAIN_LIVE_SCOPE} />)
     expect(container.querySelector('details')?.getAttribute('data-state')).toBe('open')
     // The capped scroll viewport wrapping the SAME markdown pipeline as the
     // text draft: .thinking-body > .md.
@@ -106,7 +107,7 @@ describe('ThinkingBody', () => {
   it('summary click during streaming stays open (controlled swallow)', () => {
     dispatchStart()
     dispatchThinking('ponder')
-    const { container } = render(<ThinkingBody sessionId={SID} />)
+    const { container } = render(<ThinkingBody storeId={SID} scope={MAIN_LIVE_SCOPE} />)
     fireEvent.click(container.querySelector('summary')!)
     expect(container.querySelector('details')?.getAttribute('data-state')).toBe('open')
   })
@@ -114,7 +115,7 @@ describe('ThinkingBody', () => {
   it('done flips closed; user can expand manually', () => {
     dispatchStart()
     dispatchThinking('ponder')
-    const { container } = render(<ThinkingBody sessionId={SID} />)
+    const { container } = render(<ThinkingBody storeId={SID} scope={MAIN_LIVE_SCOPE} />)
     act(() => { dispatchStop() })
     expect(container.querySelector('details')?.getAttribute('data-state')).toBe('closed')
     fireEvent.click(container.querySelector('summary')!)
@@ -130,7 +131,7 @@ describe('ThinkingBody', () => {
     // fresh closed details (which pins height 0 instantly).
     dispatchStart()
     dispatchThinking('ponder')
-    const view = render(<ThinkingBody sessionId={SID} />)
+    const view = render(<ThinkingBody storeId={SID} scope={MAIN_LIVE_SCOPE} />)
     const detailsBefore = view.container.querySelector('details')
     expect(detailsBefore?.getAttribute('data-state')).toBe('open')
     act(() => {
@@ -155,7 +156,7 @@ describe('ThinkingBody', () => {
     dispatchStart()
     dispatchThinking(text)
     dispatchStop()
-    const leaf = render(<ThinkingBody sessionId={SID} />)
+    const leaf = render(<ThinkingBody storeId={SID} scope={MAIN_LIVE_SCOPE} />)
     const settled = render(
       <BlockView block={{ type: 'thinking', thinking: text, signature: 'sig' } as never} />,
     )
@@ -180,7 +181,7 @@ describe('ThinkingBody', () => {
     // A frozen row coexists with LATER live drafts; despite the type union
     // documenting the modes, both props can arrive — frozen must win, and the
     // store subscription must stay inert. Cast past the union to contest it.
-    const bothProps = { sessionId: SID, frozenText: 'partial thought' } as unknown as ThinkingBodyProps
+    const bothProps = { storeId: SID, scope: MAIN_LIVE_SCOPE, frozenText: 'partial thought' } as unknown as ThinkingBodyProps
     render(
       <Profiler id="frozen-thinking" onRender={() => { commits++ }}>
         <ThinkingBody {...bothProps} />

@@ -3419,6 +3419,7 @@ export const Chat = memo(function Chat({
           <WorkflowProvider value={workflowCtxValue}>
           <SkillProvider value={skillCtxValue}>
             <WorkflowOverlay
+              sessionId={session.id}
               record={workflowCtxValue.index.get(workflowOpenId)!}
               items={items}
               transcriptDetail={effectiveTranscriptDetail}

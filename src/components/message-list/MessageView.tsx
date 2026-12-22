@@ -29,6 +29,7 @@ import { BlockView, ToolResultBlock } from './blocks'
 import { ToolCard, ToolTile } from '../ToolCard'
 import { IconMessageCircle } from '../icons/ToolIcons'
 import { DraftTextBody } from './draft-body'
+import type { LiveScope } from '../../session-store/types'
 import { ThinkingBody } from './thinking-body'
 import { TurnChangesCard } from './TurnChangesCard'
 import { useResultConsumed } from './result-consumed-context'
@@ -83,6 +84,8 @@ export const MessageView = memo(function MessageView({
   isRewindable,
   resolveForkAnchor,
   sessionId,
+  liveStoreId,
+  liveScope,
   onSwitchModel,
   onAbortBash,
   foldExpanded,
@@ -137,9 +140,12 @@ export const MessageView = memo(function MessageView({
   onRewindTurn?: (userUuid: string) => void
   isRewindable?: (userUuid: string) => boolean
   resolveForkAnchor?: (resultMsg: SdkMessage, turnAssistantUuid: string | null) => ForkAnchor
-  /** Session store id — used only by the draft branch (isDraft messages) to
-   *  read the live `draft.text` from the store; harmless elsewhere. */
+  /** Owning session id (context for child cards / turn-tail actions). */
   sessionId?: string
+  /** Store + scope for the live draft branch (isDraft messages): the body
+   *  leaves read `draft` / `thinkingDraft` from this explicit live scope. */
+  liveStoreId?: string
+  liveScope?: LiveScope
   /** Called when the user clicks "Switch model" on a model_not_found
    *  error message. Forwarded from MessageList's onSwitchModel prop. */
   onSwitchModel?: () => void
@@ -748,8 +754,8 @@ export const MessageView = memo(function MessageView({
     // In-place draft card (inline streaming — design §5.3): the body is the
     // bare-block incremental renderer. A FROZEN interrupted half-card carries
     // its text in content (rendered statically); the live row's placeholder
-    // reads `draft.text` from the store via `sessionId`, so the 80ms flushes
-    // re-render that leaf only. Cards are headerless, so draft and settled
+    // reads `draft.text` from the explicit live `(storeId, scope)`, so the
+    // 80ms flushes re-render that leaf only. Cards are headerless, so draft and settled
     // share the same shell — settle continuity holds with no reserved slot.
     const draftFrozenText = msg.isDraft
       ? blocks.map((b) => (b as { type?: string; text?: string }).type === 'text' ? (b as { text?: string }).text ?? '' : '').join('')
@@ -836,9 +842,9 @@ export const MessageView = memo(function MessageView({
                 // Draft rows are only built when the store-backed session id
                 // exists (MessageList gates them on it), so the live variant's
                 // id is real; the `!` is a TS-only claim, not a fallback.
-                : <ThinkingBody sessionId={sessionId!} />
+                : <ThinkingBody storeId={liveStoreId!} scope={liveScope!} />
             ) : (
-              <DraftTextBody sessionId={sessionId} frozenText={draftFrozenText || undefined} />
+              <DraftTextBody storeId={liveStoreId} scope={liveScope} frozenText={draftFrozenText || undefined} />
             )
           ) : settledThinkingText != null ? (
             // SAME child slot as the live draft row's ThinkingBody (position 0

@@ -35,16 +35,16 @@
 //     wrapper.
 //
 // Streaming isolation (the load-bearing invariant the
-// streaming-render-isolation test pins): LIVE_TURN_FLUSH mutates only
-// `mirror.liveTurn` / `mirror.draft` / `mirror.draftSeq` — none of the
-// fields listed above change reference identity on a flush, so this
-// wrapper stays at 0 renders per flush and the DraftTextBody leaf inside
-// the growing draft card owns the per-flush re-render via its own
-// `useOptionalSessionField('draft')` subscription.
+// streaming-render-isolation test pins): LIVE_TURN_FLUSH mutates only the
+// main scope's live state — none of the fields listed above change reference
+// identity on a flush, so this wrapper stays at 0 renders per flush and the
+// DraftTextBody leaf inside the growing draft card owns the per-flush
+// re-render via its own `useLiveScopeField('draft')` subscription.
 
 import { memo, type ComponentProps } from 'react'
 import { MessageList } from './MessageList'
 import { useSessionField } from '../session-store/selectors'
+import { MAIN_LIVE_SCOPE } from '../session-store/types'
 
 /** The MessageList props this wrapper owns by subscription (per the brief).
  *  Callers may NOT pass any of these — the type Omits them so a mixed
@@ -69,8 +69,9 @@ type ForwardedMessageListProps = Omit<
 >
 
 export interface SessionMessageListProps extends ForwardedMessageListProps {
-  /** Owning session. Forwarded to `MessageList` so the draft row and its
-   *  DraftTextBody leaf can subscribe to the store's draft fields. */
+  /** Owning session. Forwarded to `MessageList` as context and as the MAIN
+   *  live scope owner (this wrapper only renders the main transcript or the
+   *  ephemeral Side Chat session's own main transcript). */
   sessionId: string
   /** True while a loadOlder() request is in flight. Forwarded to MessageList;
    *  the caller (Chat / SideChatDrawer) reads this off the paging snapshot
@@ -94,8 +95,9 @@ export const SessionMessageList = memo(function SessionMessageList({
   // One subscription per session-owned field. `useSessionField` reuses the
   // previous reference via Object.is when the snapshot rebuilt on an
   // unrelated dispatch leaves the field untouched — so a LIVE_TURN_FLUSH
-  // (which only mutates `liveTurn`/`draft`) does not re-render this
-  // wrapper, and the DraftTextBody leaf owns the per-flush render.
+  // (which only mutates one live scope's `liveTurn`/draft) does not
+  // re-render this wrapper, and the DraftTextBody leaf owns the per-flush
+  // render.
   const items = useSessionField(sessionId, 'items')
   const replayReady = useSessionField(sessionId, 'replayReady')
   const planStatus = useSessionField(sessionId, 'planStatus')
@@ -110,6 +112,9 @@ export const SessionMessageList = memo(function SessionMessageList({
     <MessageList
       {...rest}
       sessionId={sessionId}
+      liveStoreId={sessionId}
+      liveScope={MAIN_LIVE_SCOPE}
+      dockQueued
       items={items}
       replayReady={replayReady}
       transcriptSettling={!replayReady}

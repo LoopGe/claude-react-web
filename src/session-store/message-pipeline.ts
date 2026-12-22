@@ -46,9 +46,11 @@ import {
   type SessionState,
   withMirror,
 } from './types'
-import { supersedeDraft, type FrozenDraft } from './draft-state'
 import {
+  finishMainTurnForResult,
   pruneFinalizedLiveTurnText,
+  settleTerminalLiveScopes,
+  supersedeFinalizedDrafts,
   updateLiveTurnMirror,
 } from './live-turn'
 import {
@@ -229,42 +231,15 @@ export function applyMessage(state: SessionState, message: SdkMessage): SessionS
   // pruneFinalizedLiveTurnText for the serial-response invariant this leans on).
   working = withMirror(working, pruneFinalizedLiveTurnText(working.mirror, incomingMessage))
 
-  // A finalized main-thread assistant takes over the in-place draft row(s):
-  // the row keeps its draft key (alias) so the hand-off updates in place
-  // instead of remounting a fresh row. Content-typed (2026-11-23 thinking
-  // spec §5.6): the SDK streams one assistant frame per content block, so a
-  // thinking-bearing frame takes over the THINKING row and a text-bearing
-  // frame takes over the TEXT draft — a thinking frame must never alias the
-  // text draft (the pre-thinking code did, since it superseded on ANY
-  // main-thread assistant). A rare merged thinking+text frame clears both and
-  // aliases the TEXT key: the row split puts reasoning and the reply in
-  // separate rows, and the reply row is the draft heir (message-split.ts).
-  if (
-    incomingMessage.type === 'assistant'
-    && incomingMessage.parent_tool_use_id == null
-    && messageUuid
-  ) {
-    const blocks = Array.isArray(incomingMessage.message?.content) ? incomingMessage.message.content : []
-    const hasThinking = blocks.some((b) => b.type === 'thinking' || b.type === 'redacted_thinking')
-    const hasText = blocks.some((b) => b.type === 'text')
-    if (hasThinking && working.mirror.thinkingDraft) {
-      const { aliasEntry } = supersedeDraft(working.mirror.thinkingDraft, messageUuid)
-      working = withMirror(working, {
-        ...working.mirror,
-        thinkingDraft: null,
-        draftRowKeys: { ...working.mirror.draftRowKeys, [aliasEntry[0]]: aliasEntry[1] },
-      })
-    }
-    if (hasText && working.mirror.draft) {
-      const { aliasEntry } = supersedeDraft(working.mirror.draft, messageUuid)
-      working = withMirror(working, {
-        ...working.mirror,
-        draft: null,
-        // The reply/content run is the row heir, so the TEXT draft key
-        // overrides the thinking key written above for this uuid.
-        draftRowKeys: { ...working.mirror.draftRowKeys, [aliasEntry[0]]: aliasEntry[1] },
-      })
-    }
+  // A finalized assistant takes over its scope's in-place draft row(s): the
+  // row keeps its draft key (alias) so the hand-off updates in place instead
+  // of remounting a fresh row. Content-typed: a thinking-bearing frame takes
+  // over the THINKING row and a text-bearing frame takes over the TEXT draft.
+  if (incomingMessage.type === 'assistant' && messageUuid) {
+    working = withMirror(
+      working,
+      supersedeFinalizedDrafts(working.mirror, incomingMessage, messageUuid),
+    )
   }
 
   if (messageUuid && working.mirror.pendingConsumedMessages.has(messageUuid)) {
@@ -274,31 +249,19 @@ export function applyMessage(state: SessionState, message: SdkMessage): SessionS
   }
 
   if (incomingMessage.type === 'result') {
-    // A TEXT draft still live at the turn's end is an interrupted half-card:
-    // freeze it as a session-memory partial row, anchored to this result frame
-    // so the renderer can place it back at the interrupted turn instead of the
-    // live tail. A salvaged partial response would have superseded the draft
-    // already (the MESSAGE above), so this fires exactly when nothing salvaged
-    // it.
-    //
-    // Thinking is deliberately NOT frozen: it is internal reasoning the model
-    // never saw and the backend never persisted. Freezing it only left a
-    // collapsed "thinking" tombstone stuck at the transcript tail, so the live
-    // thinking draft is dropped with the turn.
-    const m = working.mirror
-    const entries: FrozenDraft[] = []
-    if (m.draft) entries.push({ kind: 'text', ...m.draft, anchorUuid: messageUuid ?? '' })
-    const frozen = {
-      ...m,
-      frozenDrafts: entries.length > 0 ? [...m.frozenDrafts, ...entries] : m.frozenDrafts,
-      draft: null,
-      thinkingDraft: null,
-    }
-    // Turn-end sweep via the shared helper. The live-only concerns
-    // (liveTurn=null, clearAbandonedPlaceholders) are applied on top.
+    // A TEXT draft still live at the main turn's end is an interrupted
+    // half-card: freeze it as a session-memory partial row, anchored to this
+    // result frame so the renderer can place it back at the interrupted turn
+    // instead of the live tail. A salvaged partial response would have
+    // superseded the draft already (the MESSAGE above), so this fires exactly
+    // when nothing salvaged it. Thinking is deliberately NOT frozen.
+    const finished = finishMainTurnForResult(working.mirror, messageUuid ?? '')
+    // Turn-end sweep via the shared helper; settle terminal sidechain scopes
+    // (background/pending agents stay live across the parent turn's end).
+    const swept = settleTerminalLiveScopes(sweepAtTurnEnd(finished))
     working = {
       sessionId: working.sessionId,
-      mirror: { ...sweepAtTurnEnd(frozen), liveTurn: null },
+      mirror: swept,
       // Drop abandoned placeholders (raw pre-ack optimistic, acked-consumed) but
       // KEEP server-confirmed queued ones: a queued-not-published prompt is
       // materialized AFTER the result frame is broadcast (the pump's fan-out
@@ -328,6 +291,11 @@ export function applyMessage(state: SessionState, message: SdkMessage): SessionS
   if (evictUuids.length > 0) {
     working = evictMessages(working, evictUuids)
   }
+
+  // Any sidechain scope whose owning record just settled (tool_result,
+  // task_notification, TASKS_SNAPSHOT enrichment) freezes its residual text
+  // and drops its live accumulator here. Idempotent and identity-stable.
+  working = withMirror(working, settleTerminalLiveScopes(working.mirror))
 
   return working
 }

@@ -1,7 +1,8 @@
-import { createInitialSessionState, type ServerMirror, type SessionAction, type SessionSnapshot, type SessionState, type LiveTurnSegment, type TranscriptItem, type ClientIntent } from './types'
+import { createInitialSessionState, type ServerMirror, type SessionAction, type SessionSnapshot, type SessionState, type LiveScope, type LiveScopeSnapshot, type LiveScopeState, type TranscriptItem, type ClientIntent } from './types'
 import { reduceSessionState } from './reducer'
 import { consumesSubagentRootResult } from './sidechain-index'
 import { mergePlaceholdersChronologically } from './placeholder-placement'
+import { mainActivePhase, mainStreamingContent } from './live-turn'
 import type { SdkMessage } from '../types'
 import { PLAN_PROPOSAL_TOOL_NAMES, SUBAGENT_TOOL_NAMES, LEGACY_ENTER_PLAN_TOOL_NAMES } from '../constants/toolNames'
 
@@ -22,13 +23,24 @@ const LIVE_TURN_FLUSH_MS = 80
  *  compare by reference, so the no-queued case must not allocate per build. */
 const EMPTY_QUEUED_ITEMS: TranscriptItem[] = []
 
-const streamedTextMemo = new WeakMap<LiveTurnSegment[], string>()
-function joinLiveTurnSegments(segments: LiveTurnSegment[]): string {
-  const memoed = streamedTextMemo.get(segments)
-  if (memoed !== undefined) return memoed
-  const joined = segments.map((s) => s.text).join('')
-  streamedTextMemo.set(segments, joined)
-  return joined
+/** Per-scope snapshot projection memo. A LiveScopeState clone is created only
+ *  when that scope actually changes, so keying the projection on the state's
+ *  object identity keeps `snapshot.liveScopes.get(scope)` reference-stable
+ *  across unrelated dispatches AND unrelated-scope flushes. */
+const liveScopeSnapshotCache = new WeakMap<LiveScopeState, LiveScopeSnapshot>()
+function projectLiveScope(state: LiveScopeState): LiveScopeSnapshot {
+  const cached = liveScopeSnapshotCache.get(state)
+  if (cached) return cached
+  const projected: LiveScopeSnapshot = {
+    draft: state.draft,
+    draftKey: state.draft?.key ?? null,
+    frozenDrafts: state.frozenDrafts,
+    draftRowKeys: state.draftRowKeys,
+    thinkingDraft: state.thinkingDraft,
+    thinkingDraftKey: state.thinkingDraft?.key ?? null,
+  }
+  liveScopeSnapshotCache.set(state, projected)
+  return projected
 }
 
 export class SessionStore {
@@ -42,7 +54,7 @@ export class SessionStore {
   private cachedSubagentsMap: ServerMirror['activeSubagents'] | null = null
   private cachedRunningSubagents: SessionSnapshot['activeSubagents'] = []
   /** Per-instance placeholder-merge cache, keyed on the three input refs. A
-   *  LIVE_TURN_FLUSH changes only mirror.liveTurn, so the key holds and the
+   *  LIVE_TURN_FLUSH changes only mirror.liveScopes, so the key holds and the
    *  merged arrays are reused — snapshot.items identity stays stable across
    *  streaming flushes (MessageList's buildTranscriptRows useMemo skips work). */
   private cachedMergeItems: ServerMirror['items'] | null = null
@@ -55,6 +67,10 @@ export class SessionStore {
    *  version. Built once per window version, then O(1) per lookup — a linear
    *  scan per call would be O(window × rows) on the pinned-dropdown merge. */
   private cachedSeqIndex: { source: Map<number, SdkMessage>; index: Map<string, number> } | null = null
+  /** Per-snapshot projection cache for liveScopes keyed on the mirror map's
+   *  identity (the map is cloned only when a scope entry changes). */
+  private liveScopesSource: ReadonlyMap<LiveScope, LiveScopeState> | null = null
+  private liveScopesProjected: ReadonlyMap<LiveScope, LiveScopeSnapshot> = new Map()
 
   constructor(sessionId: string) {
     registerStoreForDebug(sessionId, this)
@@ -138,11 +154,25 @@ export class SessionStore {
   }
 
   private scheduleFlush(): void {
-    if (!this.state.mirror.liveTurn?.dirty || this.flushTimer != null) return
+    if (this.flushTimer != null) return
+    let dirty = false
+    for (const state of this.state.mirror.liveScopes.values()) {
+      if (state.liveTurn?.dirty) { dirty = true; break }
+    }
+    if (!dirty) return
     this.flushTimer = window.setTimeout(() => {
       this.flushTimer = null
       this.dispatch({ type: 'LIVE_TURN_FLUSH' })
     }, LIVE_TURN_FLUSH_MS)
+  }
+
+  private projectLiveScopes(source: ReadonlyMap<LiveScope, LiveScopeState>): ReadonlyMap<LiveScope, LiveScopeSnapshot> {
+    if (source === this.liveScopesSource) return this.liveScopesProjected
+    const projected = new Map<LiveScope, LiveScopeSnapshot>()
+    for (const [scope, state] of source) projected.set(scope, projectLiveScope(state))
+    this.liveScopesSource = source
+    this.liveScopesProjected = projected
+    return projected
   }
 
   private buildSnapshot(state: SessionState): SessionSnapshot {
@@ -165,14 +195,9 @@ export class SessionStore {
       messages,
       queuedItems,
       fullMessages,
-      streamingContent: mirror.liveTurn ? joinLiveTurnSegments(mirror.liveTurn.flushedText) : null,
-      draft: mirror.draft,
-      draftKey: mirror.draft?.key ?? null,
-      frozenDrafts: mirror.frozenDrafts,
-      draftRowKeys: mirror.draftRowKeys,
-      thinkingDraft: mirror.thinkingDraft,
-      thinkingDraftKey: mirror.thinkingDraft?.key ?? null,
-      activePhase: mirror.liveTurn?.phase ?? null,
+      streamingContent: mainStreamingContent(mirror),
+      liveScopes: this.projectLiveScopes(mirror.liveScopes),
+      activePhase: mainActivePhase(mirror),
       contextUsage: mirror.contextUsage,
       sessionStats: mirror.sessionStats,
       promptSuggestion: mirror.promptSuggestion ?? null,
@@ -737,7 +762,7 @@ if (typeof window !== 'undefined') {
       let i = 0
       for (const store of stores) {
         const state = store.getState()
-        const liveTurn = state.mirror.liveTurn
+        const liveTurn = state.mirror.liveScopes.get('main')?.liveTurn ?? null
         const now = Date.now()
         const elapsed = liveTurn?.startedAt ? ((now - liveTurn.startedAt) / 1000).toFixed(2) : 'N/A'
         console.log(`Session ${sessionId} (store ${i++}):`, {

@@ -15,7 +15,8 @@
 import { Fragment, memo, useRef, type ReactElement } from 'react'
 import { splitStreamBlocks, type StreamSegment } from '../../utils/stream-segments'
 import { compileMarkdown } from '../../utils/markdown-cache'
-import { useOptionalSessionField } from '../../session-store/selectors'
+import { useLiveScopeField } from '../../session-store/selectors'
+import type { LiveScope } from '../../session-store/types'
 import { isRevealableTail, useStreamingReveal } from '../../hooks/useStreamingReveal'
 
 /** Rebuild a code segment's fenced source so it compiles to exactly the
@@ -51,15 +52,20 @@ export function DraftBlocks({ text, animate = false, cursor = true }: { text: st
 
 /** Draft-card body: `frozenText` renders statically (a frozen interrupted
  *  half-card — its text lives on the row, the store is done with it); without
- *  it the body is a live leaf reading `draft.text` from the session store, so
- *  the 80ms flushes re-render this component only — never the row layer.
- *  The subscription is INERT when frozenText is given: a frozen card must
- *  not churn on a later live draft's flushes. */
-export const DraftTextBody = memo(function DraftTextBody({ sessionId, frozenText }: {
-  sessionId?: string
+ *  it the body is a live leaf reading `draft.text` from the explicit
+ *  `(storeId, scope)` live scope, so the 80ms flushes re-render this component
+ *  only — never the row layer. The subscription is INERT when frozenText is
+ *  given: a frozen card must not churn on a later live draft's flushes. */
+export const DraftTextBody = memo(function DraftTextBody({ storeId, scope, frozenText }: {
+  storeId?: string
+  scope?: LiveScope
   frozenText?: string
 }) {
-  const draft = useOptionalSessionField(frozenText != null ? undefined : sessionId, 'draft')
+  const draft = useLiveScopeField(
+    frozenText != null ? undefined : storeId,
+    frozenText != null ? undefined : scope,
+    'draft',
+  )
   const text = frozenText ?? draft?.text ?? ''
   return <DraftBlocks text={text} animate={frozenText == null} />
 })
