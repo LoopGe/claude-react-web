@@ -13,7 +13,7 @@ import type { AgentProvider, CreateSessionOptions, ProviderCapabilities, Provide
 import type { AgentMessage, AgentUserMessage } from './agent-message.js'
 import { createPushable } from './pushable.js'
 import { randomUUID } from 'node:crypto'
-import { liveSessionOf, transcriptOf } from './__test-utils__/session.js'
+import { liveSessionOf, transcriptOf, turnOf } from './__test-utils__/session.js'
 
 // ── fixture ─────────────────────────────────────────────────────────────
 // makeSteeringSession：注入 fake provider 的 SessionManager + 可控 handle。
@@ -495,7 +495,7 @@ describe('turn-end steer fallback', () => {
     handle.drainSupplements.mockReturnValue([{ uuid: second.uuid! }])
     handle.enqueueUserMessage.mockClear()
 
-    ;(sm as unknown as { drainAndRequeueSteered: (s: unknown, settlesTurn: boolean) => void }).drainAndRequeueSteered(s, true)
+    turnOf(sm).drainAndRequeueSteered(s, true)
     expect(handle.noteTurnSettled).toHaveBeenCalledTimes(1) // a real turn end closes admission
 
     expect(handle.enqueueUserMessage).toHaveBeenCalledWith(expect.objectContaining({ uuid: second.uuid! }))
@@ -524,7 +524,7 @@ describe('turn-end steer fallback', () => {
     expect(await sm.steerQueuedMessage(info.id, second.uuid!)).toBe(true)
     expect(s.runtime.dispatch.promptUuids?.map((e) => e.u)).toEqual([first.uuid])
     handle.drainSupplements.mockReturnValue([{ uuid: second.uuid! }])
-    ;(sm as unknown as { drainAndRequeueSteered: (s: unknown, settlesTurn: boolean) => void }).drainAndRequeueSteered(s, true)
+    turnOf(sm).drainAndRequeueSteered(s, true)
     // Requeued: recorded before the synchronous consume, which paired it.
     expect(s.runtime.dispatch.promptUuids?.find((e) => e.u === second.uuid)?.v).toBe(second.uuid)
     await sm.shutdown()
@@ -540,10 +540,7 @@ describe('turn-end steer fallback', () => {
     expect(await sm.steerQueuedMessage(info.id, second.uuid!)).toBe(true)
     handle.drainSupplements.mockReturnValue([{ uuid: second.uuid! }])
     handle.enqueueUserMessage.mockClear()
-    ;(sm as unknown as { drainAndRequeueSteered: (s: unknown, settlesTurn: boolean) => void }).drainAndRequeueSteered(
-      s,
-      false,
-    )
+    turnOf(sm).drainAndRequeueSteered(s, false)
     expect(handle.noteTurnSettled).not.toHaveBeenCalled()
     expect(handle.drainSupplements).not.toHaveBeenCalled()
     expect(handle.enqueueUserMessage).not.toHaveBeenCalled()
@@ -559,7 +556,7 @@ describe('turn-end steer fallback', () => {
     expect(await sm.steerQueuedMessage(info.id, second.uuid!)).toBe(true)
     handle.drainSupplements.mockReturnValue([])
     handle.enqueueUserMessage.mockClear()
-    ;(sm as unknown as { drainAndRequeueSteered: (s: unknown, settlesTurn: boolean) => void }).drainAndRequeueSteered(s, true)
+    turnOf(sm).drainAndRequeueSteered(s, true)
     expect(handle.enqueueUserMessage).not.toHaveBeenCalled()
     await sm.shutdown()
   })

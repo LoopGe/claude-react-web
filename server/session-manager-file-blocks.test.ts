@@ -26,7 +26,7 @@ import { buildUploadRouter } from './routes/uploads.js'
 import { NativeSessionLog, loadNativeSessionLogSync } from './providers/native/session-log/log.js'
 import { projectNeutralEventToLegacy } from './providers/native/session-log/format.js'
 import type { NativeSessionEvent } from './providers/native/vocabulary/session-event.js'
-import { liveSessionOf, transcriptOf } from './__test-utils__/session.js'
+import { liveSessionOf, transcriptOf, turnOf } from './__test-utils__/session.js'
 
 // T6 read-side shrink: a v3 log exposes no live legacy read view. Reconstruct
 // the legacy shape from the canonical neutral baseline via the pinned compat
@@ -624,8 +624,7 @@ describe('SessionManager attachment dispatch serialization', () => {
       const sent = await sm.sendContent(info.id, [fileBlock(fx.entry)], 'op-1')
       expect(sent.uuid).toBeTruthy()
       expect(fx.store.attachmentReferences.hasReference(fx.entry.id)).toBe(true)
-      const manager = sm as unknown as { attachmentSendLeases: Map<string, Map<string, Set<string>>> }
-      expect(manager.attachmentSendLeases.get(info.id)?.has(sent.uuid!)).toBe(true)
+      expect(turnOf(sm).attachmentSendLeases.get(info.id)?.has(sent.uuid!)).toBe(true)
       await sm.interrupt(info.id, { cancelQueued: true })
     } finally {
       await sm.shutdown()

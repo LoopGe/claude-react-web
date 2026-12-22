@@ -1,0 +1,22 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+function sourceOf(file: string): string {
+  return readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
+}
+
+describe('session coordinator module boundaries', () => {
+  const coordinators = ['session-transcript.ts', 'session-usage-compaction.ts', 'session-turn.ts']
+
+  it('never imports SessionManager back into a coordinator', () => {
+    for (const file of coordinators) {
+      expect(sourceOf(file), file).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+    }
+  })
+
+  it('keeps usage/compaction independent of turn and of the pump module', () => {
+    const usage = sourceOf('session-usage-compaction.ts')
+    expect(usage).not.toMatch(/from\s+['"]\.\/session-turn(?:\.[jt]s)?['"]/)
+    expect(usage).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+  })
+})

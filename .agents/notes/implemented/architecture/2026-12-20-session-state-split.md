@@ -115,6 +115,49 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   preserving unload's synchronous fast path for idle/fire-and-forget callers.
   No wire frame, sidecar/reset-journal/fork-seed/prompt-uuid disk format, or
   `SessionRuntime` shape changed.
+- **Usage, context probes, auxiliary accounting and compaction live in
+  `SessionUsageCompactionCoordinator`.** The coordinator (`server/session-usage-compaction.ts`)
+  owns the shared `AuxUsageTracker` (exposed to provider/classifier/recap wiring),
+  `autoCompactOperations`, `precomputedSummaries`, `precomputeOperations`,
+  `precomputeFailures`, context-usage probe/reconcile/seed flows, session stats,
+  public `compact` / `cancelHandoff`, manual-compact request recording, pre-compact
+  hook dispatch, in-place auto/manual/mid-turn compaction, and background precompute.
+  Pure context-usage derivation/facts helpers moved from `session-pump.ts` to
+  `server/session-context-usage.ts` (with compatibility re-exports from the pump)
+  so the coordinator does not depend on the pump loop. Dependencies are injected
+  through `SessionUsageCompactionDeps` plus `SessionUsageCompactionHost` (session
+  lookup, live/require/phase guards, clear handoff, capability/control/timeout
+  helpers, merged history, send-currency assertion, update broadcast and
+  `touchMeta`); the coordinator holds no `SessionManager` reference. It is
+  constructed early with lazy transcript/upload/state-dir getters because
+  `PermissionBroker`, default providers and recap wiring need the auxiliary
+  tracker before the stores finish initializing. The manager keeps the public
+  usage/compact facade and lifecycle calls (`seedContextUsage`,
+  `cancelPrecomputed`, `seedCompactSummary`, `requestManualCompact`,
+  `compactDuringTurn`, aux cleanup on clear/delete), while
+  `autoCompactBeforeSend` reaches `assertSendCurrent` through the host callback.
+- **Turn input/lifecycle actions live in `SessionTurnController`.** The controller
+  (`server/session-turn.ts`) owns `sendStates` and `attachmentSendLeases` and the
+  live turn/input flows: `send` / `sendContent` admission and dispatch, idle vs
+  queued-not-published routing, explicit steering, withdrawal (`interrupt`,
+  `withdrawHostQueue`, `withdrawQueuedMessage`), prompt-uuid pairing and publish
+  bookkeeping (`recordPromptUuid`, `onPromptEcho`, `pushToSession`,
+  `afterUserMessagePublished`), message-status broadcasting, attachment leases,
+  turn-start snapshot anchors, provider callbacks (`onInputConsumed`,
+  `onSupplementDelivered`, steered requeue), and the pump turn-settling hook
+  (`handleTurnSettling`: steer cleanup, queued materialization, deferred
+  compaction trigger, rebuild scheduling, team settle/idle hand-off). The manager
+  keeps spawn/resume/respawn/unload/clear/delete/quiesce orchestration,
+  pump-exit/auto-resume, `buildPumpDeps` composition, background tasks and
+  `execInSession`; it calls the controller's public facade for `send`,
+  `sendContent`, `steerQueuedMessage`, `interrupt` and `withdrawQueuedMessage`,
+  and its host routes `schedulePendingRebuilds` through the manager method (so
+  existing facade spies still observe internal re-arms). The former manager
+  helpers `projectFileBlocksForSdk` / `projectImageBlocksForSdk` /
+  `isSteerableUserText` / `userTextOf` moved to this module and are re-exported
+  from `session-manager.ts` for compatibility. `quiesceEligible` and rebuild
+  fences read `hasInFlightSend` instead of a manager-owned `sendStates` map; no
+  runtime or persistence shape changed.
 - **Persisted writes go through one gateway.** `patchSessionMeta` /
   `touchSessionMeta` / `checkpointSessionMeta` in `session-meta.ts` are the
   only direct meta mutators; `SessionMetaPatch` excludes immutable identity
@@ -216,6 +259,19 @@ also aligns the property name with the bucket it now lives in.
   assignment/accessors, recovery view sync, queued status frames, eviction
   broadcast, synchronous idle unload, single-flight retry, durable admission
   reads, and armed-rebuild fencing/abort.
+- `server/session-context-usage.ts`: pure context-usage derivation, SDK
+  auto-compact facts and reconciliation helpers moved out of the pump loop
+  (`session-pump.ts` re-exports them for existing imports).
+- `server/session-usage-compaction.ts` / `server/session-usage-compaction.test.ts`:
+  `SessionUsageCompactionCoordinator` owning auxiliary usage, context probes,
+  session stats and compaction/precompute flows; tests cover context facts,
+  auxiliary usage accounting, probe timeout release, mid-turn join semantics,
+  precompute cancellation, manual-compact request recording and handoff cancel.
+- `server/session-turn.ts` / `server/session-turn.test.ts`:
+  `SessionTurnController` owning send/steer/withdraw/interrupt/attachment/anchor
+  and turn-settling flows; tests cover idle dispatch/idempotency, queued
+  dispatch, steer promotion/restoration, turn-settling callback ordering and
+  input-consumption bookkeeping.
 - `server/session-manager-mcp.ts`, `server/session-manager-skills.ts`,
   `server/session-pump.ts`: meta writes through the pure helpers; pump uses
   injected `pendingPermissionCount` and `session.runtime.tasks`.
@@ -230,9 +286,10 @@ also aligns the property name with the bucket it now lives in.
 - `server/__test-utils__/session.ts`: shared test spawn profile, fresh runtime
   helper (`makeSessionRuntime`), standalone `makeTestSession` fixtures, the one
   `SessionManager` live-map escape hatch (`liveSessionOf` /
-  `liveSessionMaybeOf` / `liveSessionsOf`), and the `transcriptOf` test view for
-  the private coordinator state/methods the manager facade delegates to, so
-  manager and native e2e tests do not duplicate private-session cast shapes.
+  `liveSessionMaybeOf` / `liveSessionsOf`), and the `transcriptOf`,
+  `usageCompactionOf` and `turnOf` test views for the private coordinators behind
+  the manager facade, so manager and native e2e tests do not duplicate
+  private-session cast shapes.
 - `server/session-services.test.ts`: spawn callback resolution/precedence,
   stored-interaction replay, dialog-kind pairing, handle binding.
 
@@ -271,11 +328,15 @@ Given up / known edges:
   one; the buckets keep ownership boundaries clear, but new runtime fields must
   be added to the matching domain interface and fixture factory (`createSessionRuntime`) in
   lockstep with call sites.
-- Transcript state is reached through `SessionManager`'s facade or
-  `SessionTranscriptCoordinator` accessors; new transcript code belongs in the
-  coordinator with explicit host callbacks rather than growing the manager or
-  importing it back. Tests that need private coordinator state use
-  `transcriptOf(sm)` from `server/__test-utils__/session.ts`.
+- Transcript/usage/turn state is reached through `SessionManager`'s facade or
+  the matching coordinator accessors; new transcript/usage/turn code belongs in
+  its coordinator with explicit host callbacks rather than growing the manager
+  or importing it back. Tests that need private coordinator state use
+  `transcriptOf(sm)` / `usageCompactionOf(sm)` / `turnOf(sm)` from
+  `server/__test-utils__/session.ts`. `session-coordinator-boundaries.test.ts`
+  pins the one-way import graph. `session-pump.ts` imports the pure context
+  usage module rather than the coordinator, and the manager retains
+  `buildPumpDeps` / pump-exit lifecycle as composition/orchestration code.
 
 ## Testing
 
@@ -287,11 +348,16 @@ Given up / known edges:
   fallback/context reads, transient reason/phase, team helper.
 - `server/session-state-boundary.test.ts`: no direct `*.meta.<field> =`
   assignments outside `session-meta.ts`.
+- `server/session-usage-compaction.test.ts`, `server/session-turn.test.ts` and
+  `server/session-coordinator-boundaries.test.ts`: focused coordinator tests
+  (usage facts/accounting/probe timeout/turn join/precompute cancel/manual
+  request; send idempotency/queue/steer/withdraw paths, turn-settle ordering and
+  input consumption) plus the structural import-direction guard.
 - Broker, pump, manager, MCP, skills, steering, file-block, watcher, broadcast,
   health, e2e and fixture suites updated for `Session.meta`, `Session.runtime`
   domains and `Session.services`; `server/session-transcript.test.ts` covers the
-  extracted coordinator and `server/session-manager.test.ts` /
-  `compact-hooks.test.ts` / `session-outline.test.ts` use `transcriptOf` for
-  private transcript access. `npm run typecheck`, `npm run lint`,
+  extracted transcript coordinator and `server/session-manager.test.ts` /
+  `compact-hooks.test.ts` / `session-outline.test.ts` use the shared coordinator
+  test views for private access. `npm run typecheck`, `npm run lint`,
   `npm run verify:agent-notes` and `npm run build` pass, and the affected server
   suites (including all native e2e suites) pass.

@@ -12,7 +12,7 @@ import * as nodeFs from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
-import { liveSessionOf, liveSessionsOf, liveSessionMaybeOf, transcriptOf } from './__test-utils__/session.js'
+import { liveSessionOf, liveSessionsOf, liveSessionMaybeOf, transcriptOf, turnOf, usageCompactionOf } from './__test-utils__/session.js'
 import { SUBSCRIBER_QUEUE_CAP } from './async-subscription.js'
 import { encodeCwd, subagentTranscriptPath } from './subagent-watcher.js'
 import { hasNativeSessionLog } from './providers/native/session-log/log.js'
@@ -2994,8 +2994,7 @@ describe('SessionManager', () => {
     vi.mocked(summarizeForCompact).mockImplementationOnce(
       () => new Promise<string>((resolve) => { releaseSummary = resolve }),
     )
-    const pendingCompact = (sm as unknown as { maybeAutoCompact(session: Session): Promise<void> })
-      .maybeAutoCompact(live)
+    const pendingCompact = usageCompactionOf(sm).maybeAutoCompact(live)
     await vi.waitFor(() => expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(1))
     await tick()
 
@@ -3050,17 +3049,7 @@ describe('SessionManager', () => {
         model: string
         autoCompactThreshold?: number
       } | null,
-    ) => (sm as unknown as {
-      maybeAutoCompact(
-        session: Session,
-        pressure?: {
-          totalTokens: number
-          maxTokens: number
-          model: string
-          autoCompactThreshold?: number
-        } | null,
-      ): Promise<void>
-    }).maybeAutoCompact(session, pressure)
+    ) => usageCompactionOf(sm).maybeAutoCompact(session, pressure)
     const cachedUsage = (overrides: Partial<Session['runtime']['usage']['lastContextUsage']> = {}) => ({
       totalTokens: 90,
       maxTokens: 100,
@@ -3625,8 +3614,7 @@ describe('SessionManager', () => {
       const pending = sm.send(info.id, 'cancel me')
       await vi.waitFor(() => expect(live.services.handle.getContextUsage).toHaveBeenCalledTimes(1))
 
-      ;(sm as unknown as { cancelPendingSend(id: string, reason: 'interrupt'): void })
-        .cancelPendingSend(info.id, 'interrupt')
+      turnOf(sm).cancelPendingSend(info.id, 'interrupt')
       resolveUsage({
         totalTokens: 1,
         maxTokens: 200_000,
@@ -3645,8 +3633,7 @@ describe('SessionManager', () => {
         pressure?: { totalTokens: number; maxTokens: number; threshold: number; model: string }
       }
       const callCompactDuringTurn = (id: string, req: TurnCompactionReq): Promise<boolean> =>
-        (sm as unknown as { compactDuringTurn(id: string, req: TurnCompactionReq): Promise<boolean> })
-          .compactDuringTurn(id, req)
+        usageCompactionOf(sm).compactDuringTurn(id, req as unknown)
       const liveInput = (sessionId: string) => [{
         type: 'user',
         message: { role: 'user', content: [{ type: 'text', text: 'LIVE' }] },
@@ -3737,9 +3724,7 @@ describe('SessionManager', () => {
         const gate = new Promise<void>((resolve) => { release = resolve })
         live.runtime.compaction.autoCompacting = true
         const inFlight = gate.then(() => { live.runtime.compaction.autoCompacting = false })
-        ;(sm as unknown as {
-          autoCompactOperations: WeakMap<Session, { promise: Promise<void>; hasLanded: () => boolean }>
-        }).autoCompactOperations.set(live, { promise: inFlight, hasLanded: () => true })
+        usageCompactionOf(sm).autoCompactOperations.set(live, { promise: inFlight, hasLanded: () => true })
         const pending = callCompactDuringTurn(info.id, {
           trigger: 'context-overflow', signal: new AbortController().signal,
         })
@@ -3755,9 +3740,7 @@ describe('SessionManager', () => {
         const gate = new Promise<void>((resolve) => { release = resolve })
         live.runtime.compaction.autoCompacting = true
         const inFlight = gate.then(() => { live.runtime.compaction.autoCompacting = false })
-        ;(sm as unknown as {
-          autoCompactOperations: WeakMap<Session, { promise: Promise<void>; hasLanded: () => boolean }>
-        }).autoCompactOperations.set(live, { promise: inFlight, hasLanded: () => false })
+        usageCompactionOf(sm).autoCompactOperations.set(live, { promise: inFlight, hasLanded: () => false })
         const pending = callCompactDuringTurn(info.id, {
           trigger: 'pressure',
           signal: new AbortController().signal,
@@ -3771,9 +3754,7 @@ describe('SessionManager', () => {
 
       it('ignores a retained settled compaction entry when starting mid-turn work', async () => {
         const { info, live } = await fixture()
-        ;(sm as unknown as {
-          autoCompactOperations: WeakMap<Session, { promise: Promise<void>; hasLanded: () => boolean }>
-        }).autoCompactOperations.set(live, { promise: Promise.resolve(), hasLanded: () => true })
+        usageCompactionOf(sm).autoCompactOperations.set(live, { promise: Promise.resolve(), hasLanded: () => true })
         const result = await callCompactDuringTurn(info.id, {
           trigger: 'pressure',
           signal: new AbortController().signal,
@@ -3866,19 +3847,13 @@ describe('SessionManager', () => {
     const callAutoCompact = (session: Session, pressure?: {
       totalTokens: number; maxTokens: number; model: string
       autoCompactThreshold?: number; measuredTotalTokens?: number
-    } | null) => (sm as unknown as {
-      maybeAutoCompact(session: Session, pressure?: unknown): Promise<boolean>
-    }).maybeAutoCompact(session, pressure)
+    } | null) => usageCompactionOf(sm).maybeAutoCompact(session, pressure)
     const callPrecompute = (session: Session, pressure?: {
       totalTokens: number; maxTokens: number; model: string
       autoCompactThreshold?: number; measuredTotalTokens?: number
-    } | null) => (sm as unknown as {
-      maybePrecomputeCompact(session: Session, pressure?: unknown): void
-    }).maybePrecomputeCompact(session, pressure)
-    const precomputedMap = () =>
-      (sm as unknown as { precomputedSummaries: WeakMap<Session, unknown> }).precomputedSummaries
-    const opsMap = () =>
-      (sm as unknown as { precomputeOperations: WeakMap<Session, unknown> }).precomputeOperations
+    } | null) => usageCompactionOf(sm).maybePrecomputeCompact(session, pressure)
+    const precomputedMap = () => usageCompactionOf(sm).precomputedSummaries
+    const opsMap = () => usageCompactionOf(sm).precomputeOperations
     const user = (uuid: string, text: string) => ({
       type: 'user', uuid, session_id: 's', parent_tool_use_id: null,
       message: { role: 'user', content: [{ type: 'text', text }] },
@@ -4056,13 +4031,9 @@ describe('SessionManager', () => {
         callPrecompute(live, near)
         await vi.waitFor(() => expect(precomputedMap().get(live)).toBeDefined())
 
-        const run = (sm as unknown as {
-          runInPlaceCompact(
-            session: Session, compact: typeof compactInPlace, preTokens: number,
-            trigger: 'auto' | 'manual', threshold?: number, focus?: string,
-            opts?: { mode?: 'idle' | 'turn' },
-          ): Promise<boolean>
-        }).runInPlaceCompact(live, compactInPlace, 900, 'manual', undefined, 'focus on the API')
+        const run = usageCompactionOf(sm).runInPlaceCompact(
+          live, compactInPlace, 900, 'manual', undefined, 'focus on the API',
+        )
         await expect(run).resolves.toBe(true)
         expect(summarizeForCompact).toHaveBeenCalledTimes(2)
         expect(compactInPlace).toHaveBeenCalledWith('MOCK SUMMARY', expect.objectContaining({ trigger: 'manual' }))
@@ -4132,17 +4103,7 @@ describe('SessionManager', () => {
         model: string
         autoCompactThreshold?: number
       } | null,
-    ) => (sm as unknown as {
-      maybeAutoCompact(
-        session: Session,
-        pressure?: {
-          totalTokens: number
-          maxTokens: number
-          model: string
-          autoCompactThreshold?: number
-        } | null,
-      ): Promise<void>
-    }).maybeAutoCompact(session, pressure)
+    ) => usageCompactionOf(sm).maybeAutoCompact(session, pressure)
     const overThreshold = { totalTokens: 90, maxTokens: 100, model: 'test-model', autoCompactThreshold: 50 }
     const isBoundary = (m: SDKMessage) => m.type === 'system' && m.subtype === 'compact_boundary'
     const isSummary = (m: SDKMessage) => (m as { isCompactSummary?: boolean }).isCompactSummary === true
@@ -4716,7 +4677,7 @@ describe('SessionManager', () => {
       hasNativeMedia: false,
     })
 
-    await (sm as unknown as { maybeAutoCompact(session: Session): Promise<void> }).maybeAutoCompact(live)
+    await usageCompactionOf(sm).maybeAutoCompact(live)
 
     expect(live.services.handle.compactInPlace).toHaveBeenCalledWith('MOCK SUMMARY', {
       uuid: expect.any(String), timestamp: expect.any(String), summaryUuid: expect.any(String), trigger: 'auto',
@@ -6346,7 +6307,7 @@ describe('SessionManager', () => {
     })
     // Fire the private reconcile directly (the dep path is covered above);
     // the point is the guard: pendingTurns must NOT skip it.
-    ;(sm as unknown as { reconcileContextUsage: (s: unknown) => void }).reconcileContextUsage(s)
+    usageCompactionOf(sm).reconcileContextUsage(s as Session)
     for (let i = 0; i < 20 && sm.getCachedContextUsage(info.id)?.totalTokens !== 155641; i++) await tick()
 
     expect(mockHandles[0].getContextUsage).toHaveBeenCalledWith({ detail: 'summary' })
@@ -6395,8 +6356,7 @@ describe('SessionManager', () => {
     let resolveProbe: (v: unknown) => void = () => {}
     mockHandles[0].getContextUsage.mockClear()
     mockHandles[0].getContextUsage.mockReturnValueOnce(new Promise((res) => { resolveProbe = res }))
-    ;(sm as unknown as { reconcileContextUsage: (s: unknown) => void })
-      .reconcileContextUsage(usageStateOf(info.id))
+    usageCompactionOf(sm).reconcileContextUsage(usageStateOf(info.id))
     for (let i = 0; i < 5; i++) await tick()
 
     // …then the snapshot is replaced while it is in flight (a concurrent
@@ -6467,8 +6427,7 @@ describe('SessionManager', () => {
         new Promise((res) => { holders.push(res) }),
       )
     }
-    ;(sm as unknown as { reconcileContextUsage: (s: unknown) => void })
-      .reconcileContextUsage(usageStateOf(info.id))
+    usageCompactionOf(sm).reconcileContextUsage(usageStateOf(info.id))
     for (let i = 0; i < 5; i++) await tick()
     expect(mockHandles[0].getContextUsage).toHaveBeenCalledTimes(1)
 
@@ -6585,8 +6544,7 @@ describe('SessionManager', () => {
     // Fire the reconcile directly with a tiny timeout (the default is 10s —
     // far too slow for a test; the value itself is not what's under test).
     const session = usageStateOf(info.id)
-    ;(sm as unknown as { reconcileContextUsage: (s: unknown, timeoutMs?: number) => void })
-      .reconcileContextUsage(session, 30)
+    usageCompactionOf(sm).reconcileContextUsage(session, 30)
     // Poll for the timeout to land — no fixed wall-clock sleep (flake risk
     // under loaded CI); bounded at ~3000 polls worst case. NOTE: the poll
     // must be setTimeout(0)-based — an unref'd (or even ref'd) setTimeout
@@ -7524,7 +7482,7 @@ describe('SessionManager', () => {
   it('delete() drops the session auxiliary counters', async () => {
     const info = await sm.create({})
     sm.recordAuxUsage(info.id, 'recap', { inputTokens: 1, outputTokens: 1 }, 'm')
-    const tracker = (sm as unknown as { auxUsage: { snapshot(id: string): Record<string, unknown> } }).auxUsage
+    const tracker = usageCompactionOf(sm).auxUsage
     expect(tracker.snapshot(info.id)).not.toEqual({})
     await sm.delete(info.id)
     expect(tracker.snapshot(info.id)).toEqual({})
@@ -7680,10 +7638,7 @@ describe('SessionManager', () => {
     // directly (the critical regression: captureAnchor re-checks idle, and
     // at consume time pendingTurns is still >= 1, which would re-defer
     // forever and orphan the anchor).
-    const smAny = sm as unknown as {
-      onInputConsumed: (id: string, msg: unknown) => void
-    }
-    smAny.onInputConsumed(info.id, {
+    turnOf(sm).onInputConsumed(info.id, {
       type: 'user',
       uuid: queued.uuid,
       parent_tool_use_id: null,
@@ -11864,7 +11819,7 @@ describe('SessionManager', () => {
       live.runtime.usage.lastContextUsage = {
         totalTokens: 90, maxTokens: 100, rawMaxTokens: 100, percentage: 90, model: 'test-model',
       }
-      await (sm as unknown as { maybeAutoCompact(session: Session): Promise<void> }).maybeAutoCompact(live)
+      await usageCompactionOf(sm).maybeAutoCompact(live)
       expect(live.services.handle.compactInPlace).toHaveBeenCalledTimes(1)
       expect(sm.transcriptHead(info.id)?.generation).toBe(0)
       expect(live.runtime.transcript.history.some((m) => m.type === 'system' && m.subtype === 'compact_boundary')).toBe(true)
@@ -12304,7 +12259,7 @@ describe('SessionManager', () => {
       it('an in-flight send rejects', async () => {
         const info = await sm.create({ cwd: TEST_CWD })
         const s = live(info.id)
-        ;(sm as unknown as { sendState(x: Session): { controller?: AbortController } }).sendState(s).controller = new AbortController()
+        turnOf(sm).sendState(s).controller = new AbortController()
         expect(sm.quiesceEligible(s)).toBe(false)
       })
       it('an accepted plugin invocation rejects (probe seam)', async () => {
@@ -12421,7 +12376,7 @@ describe('SessionManager', () => {
       const s = live(info.id)
       ;(s.services.handle as unknown as { compactInPlace: () => Promise<void> }).compactInPlace = vi.fn(async () => {})
       s.runtime.usage.lastContextUsage = { totalTokens: 90, maxTokens: 100, rawMaxTokens: 100, percentage: 90, model: 'test-model' }
-      await (sm as unknown as { maybeAutoCompact(x: Session): Promise<void> }).maybeAutoCompact(s)
+      await usageCompactionOf(sm).maybeAutoCompact(s)
       expect(sm.transcriptHead(info.id)?.generation).toBe(0)
       expect(readPendingRebuilds(await new TranscriptSidecar(dir, info.id).load())).toHaveLength(1)
       const writer = transcriptOf(sm).transcriptWriters.get(info.id)!
@@ -12463,15 +12418,11 @@ describe('SessionManager', () => {
       await arm(info.id)
       const s = live(info.id)
       const ctrl = new AbortController()
-      const internals = sm as unknown as {
-        sendState(x: Session): { interruptEpoch: number; clearGeneration: number; controller?: AbortController }
-        endSend(x: Session, l: { interruptEpoch: number; clearGeneration: number; controller: AbortController }): void
-      }
-      internals.sendState(s).controller = ctrl   // simulate an in-flight send (no turn dispatched)
+      turnOf(sm).sendState(s).controller = ctrl   // simulate an in-flight send (no turn dispatched)
       sm.schedulePendingRebuilds(info.id)
       await tick()
       expect(exec).not.toHaveBeenCalled()         // in-flight send blocks quiesce
-      internals.endSend(s, { interruptEpoch: 0, clearGeneration: 0, controller: ctrl }) // settle
+      turnOf(sm).endSend(s, { interruptEpoch: 0, clearGeneration: 0, controller: ctrl }) // settle
       expect(await waitFor(() => exec.mock.calls.some((c) => c[0] === info.id))).toBe(true)
     })
 
@@ -12586,8 +12537,7 @@ describe('SessionManager', () => {
       expect(await waitFor(() => sm.transcriptHead(info.id)?.headSeq === 2)).toBe(true)
       // Control hand-off seed mid-turn (real seedCompactSummary path → host queue
       // + dispatch ledger ordinal). shouldQuery:false so it never starts a turn.
-      await (sm as unknown as { seedCompactSummary(id: string, summary: string, handoff: boolean): Promise<void> })
-        .seedCompactSummary(info.id, 'handoff summary', false)
+      await usageCompactionOf(sm).seedCompactSummary(info.id, 'handoff summary', false)
       const seedUuid = [...s.runtime.dispatch.dispatchLedger!.entries()].find(([, e]) => e.kind === 'control')![0]
       // Dependent user turn mid-turn → queued-not-published (writer queue).
       const queued = (await sm.send(info.id, 'dependent user') as { uuid: string }).uuid
@@ -12920,8 +12870,7 @@ describe('SessionManager', () => {
       await sm.send(info.id, 'first')
       emitAssistant('A1', 'reply')
       const queued = (await sm.send(info.id, 'queued user') as { uuid: string }).uuid
-      await (sm as unknown as { seedCompactSummary(id: string, summary: string, handoff: boolean): Promise<void> })
-        .seedCompactSummary(info.id, 'summary', false)
+      await usageCompactionOf(sm).seedCompactSummary(info.id, 'summary', false)
       const handle = s.services.handle as ClaudeSessionHandle
       handle.enqueueSupplement = () => true
       const supp = (await sm.send(info.id, 'pivot') as { uuid: string }).uuid
@@ -12950,8 +12899,7 @@ describe('SessionManager', () => {
       const first = (await sm.send(info.id, 'first') as { uuid: string }).uuid
       emitAssistant('A1', 'reply')
       expect(await waitFor(() => sm.transcriptHead(info.id)?.headSeq === 2)).toBe(true)
-      await (sm as unknown as { seedCompactSummary(id: string, summary: string, handoff: boolean): Promise<void> })
-        .seedCompactSummary(info.id, 'summary', false)
+      await usageCompactionOf(sm).seedCompactSummary(info.id, 'summary', false)
       const queued = (await sm.send(info.id, 'dependent user') as { uuid: string }).uuid
       const handle = s.services.handle as ClaudeSessionHandle
       handle.enqueueSupplement = () => true

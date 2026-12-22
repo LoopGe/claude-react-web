@@ -4,6 +4,8 @@ import { createSessionRuntime, type Session } from '../session-types.js'
 import type { SessionMetaLive } from '../session-meta.js'
 import type { SessionManager } from '../session-manager.js'
 import type { ProviderSessionHandle } from '../providers/types.js'
+import type { AuxUsageTracker } from '../aux-usage.js'
+import type { SendLifecycleState } from '../session-turn.js'
 import type { SDKMessage } from '../../shared/sdk-shapes/index.js'
 import type { TranscriptHolder } from '../transcript-sidecar.js'
 import type { TranscriptWriter } from '../transcript-writer.js'
@@ -123,4 +125,56 @@ export interface TranscriptCoordinatorTestView {
 /** Narrow access to SessionManager's transcript coordinator (tests only). */
 export function transcriptOf(sm: SessionManager): TranscriptCoordinatorTestView {
   return (sm as unknown as { transcript: TranscriptCoordinatorTestView }).transcript
+}
+
+/** Test-side view of the private usage/compaction coordinator behind the facade. */
+export interface UsageCompactionTestView {
+  auxUsage: AuxUsageTracker
+  auxUsageTracker: AuxUsageTracker
+  autoCompactOperations: WeakMap<Session, { promise: Promise<void>; hasLanded: () => boolean }>
+  precomputedSummaries: WeakMap<Session, unknown>
+  precomputeOperations: WeakMap<Session, unknown>
+  precomputeFailures: WeakMap<Session, number>
+  maybeAutoCompact(session: Session, pressure?: unknown): Promise<boolean>
+  maybePrecomputeCompact(session: Session, pressure?: unknown): void
+  runManualCompact(session: Session): Promise<void>
+  runInPlaceCompact(
+    session: Session,
+    compactInPlace: NonNullable<ProviderSessionHandle['compactInPlace']>,
+    preTokens: number,
+    trigger: 'auto' | 'manual',
+    threshold?: number,
+    focusInstructions?: string,
+    opts?: { mode?: 'idle' | 'turn'; signal?: AbortSignal },
+  ): Promise<boolean>
+  compactDuringTurn(id: string, req: unknown): Promise<boolean>
+  reconcileContextUsage(session: Session, timeoutMs?: number): void
+  seedCompactSummary(
+    sessionId: string,
+    summary: string,
+    handoff: boolean,
+    attachments?: unknown,
+  ): Promise<void>
+  cancelPrecomputed(session: Session): void
+}
+
+/** Narrow access to SessionManager's usage/compaction coordinator (tests only). */
+export function usageCompactionOf(sm: SessionManager): UsageCompactionTestView {
+  return (sm as unknown as { usageCompaction: UsageCompactionTestView }).usageCompaction
+}
+
+/** Test-side view of the private turn controller behind the manager facade. */
+export interface TurnTestView {
+  sendStates: WeakMap<Session, SendLifecycleState>
+  attachmentSendLeases: Map<string, Map<string, Set<string>>>
+  sendState(s: Session): SendLifecycleState
+  endSend(s: Session, lifecycle: SendLifecycleState & { controller: AbortController }): void
+  cancelPendingSend(id: string, reason: 'interrupt' | 'clear' | 'delete'): void
+  drainAndRequeueSteered(s: Session, settlesTurn: boolean): void
+  onInputConsumed(id: string, msg: unknown): void
+}
+
+/** Narrow access to SessionManager's turn controller (tests only). */
+export function turnOf(sm: SessionManager): TurnTestView {
+  return (sm as unknown as { turn: TurnTestView }).turn
 }
