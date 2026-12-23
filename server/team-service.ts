@@ -20,11 +20,14 @@ import type { SessionPhase } from '../shared/session-info.js'
 import type { ReasoningEffortId } from '../shared/model-capability.js'
 import type { SdkAgentPermissionMode } from '../shared/permission-modes.js'
 import {
+  formatTaskChangesRequestedText,
   formatTeamApprovalNoticeText,
   formatTeamMessageText,
   formatTeamNoticeText,
+  formatTeamReportNoticeText,
   isTeamIsolationMode,
   isTeamMemberUpdateAction,
+  isTeamReportOutcome,
   isTeamWriteScopesMode,
   normalizeTeamWriteScopesMode,
   isValidTeamMemberName,
@@ -36,6 +39,14 @@ import {
   TEAM_MAX_MESSAGES,
   TEAM_MAX_TASKS,
   TEAM_MESSAGE_TEXT_MAX,
+  TEAM_REPORT_EVIDENCE_FILES_MAX,
+  TEAM_REPORT_EVIDENCE_ITEM_MAX,
+  TEAM_REPORT_EVIDENCE_TESTS_MAX,
+  TEAM_REPORT_FEEDBACK_MAX,
+  TEAM_REPORT_FIELD_MAX,
+  TEAM_REPORT_SUMMARY_MAX,
+  TEAM_TASK_ACCEPTANCE_ITEM_MAX,
+  TEAM_TASK_ACCEPTANCE_MAX,
   TEAM_TASK_DESCRIPTION_MAX,
   TEAM_TASK_SUBJECT_MAX,
   TEAM_TASK_STATUSES,
@@ -51,10 +62,14 @@ import {
   type TeamMessage,
   type TeamMessageKind,
   type TeamMessageOrigin,
+  type TeamReportEvidence,
+  type TeamReportInput,
+  type TeamReportTest,
   type TeamRole,
   type TeamSnapshot,
   type TeamTask,
   type TeamTaskCreateInput,
+  type TeamTaskReport,
   type TeamTaskStatus,
   type TeamTaskUpdateInput,
   type TeamWriteScopesMode,
@@ -1419,7 +1434,10 @@ export class TeamService {
   }
 
   /** Release tasks owned by a deleted member: pending/in_progress tasks go
-   *  back to the unowned pending pool; completed/cancelled history keeps the
+   *  back to the unowned pending pool; a pending_review task keeps its review
+   *  state and report with the stale owner cleared (the lead can still accept
+   *  or request changes; request_changes returns it to the unowned in-progress
+   *  state for reassignment/claim). completed/cancelled history keeps the
    *  owner name. Message records are retained. */
   async handleMemberRemoved(rootId: string, name: string): Promise<void> {
     if (!name) return
@@ -1436,7 +1454,8 @@ export class TeamService {
     }
     if (!record) return
     const ownsOpenTask = record.tasks.some(
-      (t) => t.deletedAt === undefined && t.owner === name && (t.status === 'pending' || t.status === 'in_progress'),
+      (t) => t.deletedAt === undefined && t.owner === name
+        && (t.status === 'pending' || t.status === 'in_progress' || t.status === 'pending_review'),
     )
     if (!ownsOpenTask) return
     await this.mutateRecord(rootId, (draft) => {
@@ -1444,6 +1463,12 @@ export class TeamService {
       for (const task of draft.tasks) {
         if (task.deletedAt !== undefined) continue
         if (task.owner !== name) continue
+        if (task.status === 'pending_review') {
+          delete task.owner
+          task.revision += 1
+          task.updatedAt = now
+          continue
+        }
         if (task.status !== 'pending' && task.status !== 'in_progress') continue
         task.owner = undefined
         task.status = 'pending'
@@ -1503,6 +1528,32 @@ export class TeamService {
     return out
   }
 
+  /** Normalize optional task acceptance criteria: strings only, trimmed, empty
+   *  entries dropped, duplicates removed preserving order, bounded in count and
+   *  item length. Returns [] when absent. */
+  private normalizeAcceptanceCriteria(raw: unknown): string[] {
+    if (raw === undefined || raw === null) return []
+    if (!Array.isArray(raw) || !raw.every((item) => typeof item === 'string')) {
+      throw new TeamError('TEAM_TASK_INVALID', 'acceptanceCriteria must be an array of strings', 400)
+    }
+    const out: string[] = []
+    const seen = new Set<string>()
+    for (const rawItem of raw as string[]) {
+      const item = rawItem.trim()
+      if (!item) continue
+      if (item.length > TEAM_TASK_ACCEPTANCE_ITEM_MAX) {
+        throw new TeamError('TEAM_TASK_INVALID', `acceptanceCriteria entry exceeds ${TEAM_TASK_ACCEPTANCE_ITEM_MAX} characters`, 400)
+      }
+      if (seen.has(item)) continue
+      seen.add(item)
+      out.push(item)
+      if (out.length > TEAM_TASK_ACCEPTANCE_MAX) {
+        throw new TeamError('TEAM_TASK_INVALID', `acceptanceCriteria exceeds ${TEAM_TASK_ACCEPTANCE_MAX} entries`, 400)
+      }
+    }
+    return out
+  }
+
   private normalizeDependencyIds(raw: unknown): string[] {
     if (raw === undefined || raw === null) return []
     if (!Array.isArray(raw) || !raw.every((s) => typeof s === 'string')) {
@@ -1523,6 +1574,139 @@ export class TeamService {
     if (typeof raw !== 'string') throw new TeamError('TEAM_TASK_INVALID', 'owner must be a string', 400)
     const value = raw.trim()
     return value || undefined
+  }
+
+  /** Trimmed non-empty report text (summary / blocker / question) with a
+   *  per-field cap. Absent, blank or over-long text is TEAM_REPORT_INVALID. */
+  private normalizeReportText(raw: unknown, field: 'summary' | 'blocker' | 'question'): string {
+    if (typeof raw !== 'string') {
+      throw new TeamError('TEAM_REPORT_INVALID', `${field} must be a string`, 400)
+    }
+    const value = raw.trim()
+    if (!value) throw new TeamError('TEAM_REPORT_INVALID', `${field} must not be empty`, 400)
+    const max = field === 'summary' ? TEAM_REPORT_SUMMARY_MAX : TEAM_REPORT_FIELD_MAX
+    if (value.length > max) {
+      throw new TeamError('TEAM_REPORT_INVALID', `${field} exceeds ${max} characters`, 400)
+    }
+    return value
+  }
+
+  private isPlainRecord(raw: unknown): raw is Record<string, unknown> {
+    return raw !== null && typeof raw === 'object' && !Array.isArray(raw)
+  }
+
+  /** Strict evidence validation/normalization for a report: `files` and `tests`
+   *  are trimmed, empty entries dropped, count/length capped; unknown keys and
+   *  wrong types are TEAM_REPORT_INVALID. Returns undefined when nothing valid
+   *  remains. */
+  private normalizeReportEvidence(raw: unknown): TeamReportEvidence | undefined {
+    if (raw === undefined || raw === null) return undefined
+    if (!this.isPlainRecord(raw)) {
+      throw new TeamError('TEAM_REPORT_INVALID', 'evidence must be an object', 400)
+    }
+    for (const key of Object.keys(raw)) {
+      if (key !== 'files' && key !== 'tests' && key !== 'commit' && key !== 'branch') {
+        throw new TeamError('TEAM_REPORT_INVALID', `evidence has unknown field "${key}"`, 400)
+      }
+    }
+    const evidence: TeamReportEvidence = {}
+    if (raw.files !== undefined) {
+      if (!Array.isArray(raw.files) || !raw.files.every((item) => typeof item === 'string')) {
+        throw new TeamError('TEAM_REPORT_INVALID', 'evidence.files must be an array of strings', 400)
+      }
+      if (raw.files.length > TEAM_REPORT_EVIDENCE_FILES_MAX) {
+        throw new TeamError('TEAM_REPORT_INVALID', `evidence.files exceeds ${TEAM_REPORT_EVIDENCE_FILES_MAX} entries`, 400)
+      }
+      const files: string[] = []
+      for (const rawFile of raw.files as string[]) {
+        const file = rawFile.trim()
+        if (!file) continue
+        if (file.length > TEAM_REPORT_EVIDENCE_ITEM_MAX) {
+          throw new TeamError('TEAM_REPORT_INVALID', `evidence.files entry exceeds ${TEAM_REPORT_EVIDENCE_ITEM_MAX} characters`, 400)
+        }
+        files.push(file)
+      }
+      if (files.length > 0) evidence.files = files
+    }
+    if (raw.tests !== undefined) {
+      if (!Array.isArray(raw.tests)) {
+        throw new TeamError('TEAM_REPORT_INVALID', 'evidence.tests must be an array', 400)
+      }
+      if (raw.tests.length > TEAM_REPORT_EVIDENCE_TESTS_MAX) {
+        throw new TeamError('TEAM_REPORT_INVALID', `evidence.tests exceeds ${TEAM_REPORT_EVIDENCE_TESTS_MAX} entries`, 400)
+      }
+      const tests: TeamReportTest[] = []
+      for (const item of raw.tests) {
+        if (!this.isPlainRecord(item)) {
+          throw new TeamError('TEAM_REPORT_INVALID', 'evidence.tests entries must be { command, ok } objects', 400)
+        }
+        for (const key of Object.keys(item)) {
+          if (key !== 'command' && key !== 'ok') {
+            throw new TeamError('TEAM_REPORT_INVALID', `evidence.tests entry has unknown field "${key}"`, 400)
+          }
+        }
+        if (typeof item.command !== 'string' || typeof item.ok !== 'boolean') {
+          throw new TeamError('TEAM_REPORT_INVALID', 'evidence.tests entries must be { command, ok } objects', 400)
+        }
+        const command = item.command.trim()
+        if (!command) {
+          throw new TeamError('TEAM_REPORT_INVALID', 'evidence.tests command must not be empty', 400)
+        }
+        if (command.length > TEAM_REPORT_EVIDENCE_ITEM_MAX) {
+          throw new TeamError('TEAM_REPORT_INVALID', `evidence.tests command exceeds ${TEAM_REPORT_EVIDENCE_ITEM_MAX} characters`, 400)
+        }
+        tests.push({ command, ok: item.ok })
+      }
+      if (tests.length > 0) evidence.tests = tests
+    }
+    if (raw.commit !== undefined) {
+      if (typeof raw.commit !== 'string') {
+        throw new TeamError('TEAM_REPORT_INVALID', 'evidence.commit must be a string', 400)
+      }
+      const commit = raw.commit.trim()
+      if (commit.length > TEAM_REPORT_EVIDENCE_ITEM_MAX) {
+        throw new TeamError('TEAM_REPORT_INVALID', `evidence.commit exceeds ${TEAM_REPORT_EVIDENCE_ITEM_MAX} characters`, 400)
+      }
+      if (commit) evidence.commit = commit
+    }
+    if (raw.branch !== undefined) {
+      if (typeof raw.branch !== 'string') {
+        throw new TeamError('TEAM_REPORT_INVALID', 'evidence.branch must be a string', 400)
+      }
+      const branch = raw.branch.trim()
+      if (branch.length > TEAM_REPORT_EVIDENCE_ITEM_MAX) {
+        throw new TeamError('TEAM_REPORT_INVALID', `evidence.branch exceeds ${TEAM_REPORT_EVIDENCE_ITEM_MAX} characters`, 400)
+      }
+      if (branch) evidence.branch = branch
+    }
+    return Object.keys(evidence).length > 0 ? evidence : undefined
+  }
+
+  /** Optional verification feedback for accept; blank is treated as absent. */
+  private normalizeReportFeedback(raw: unknown): string | undefined {
+    if (raw === undefined || raw === null) return undefined
+    if (typeof raw !== 'string') throw new TeamError('TEAM_TASK_INVALID', 'feedback must be a string', 400)
+    const value = raw.trim()
+    if (!value) return undefined
+    if (value.length > TEAM_REPORT_FEEDBACK_MAX) {
+      throw new TeamError('TEAM_TASK_INVALID', `feedback exceeds ${TEAM_REPORT_FEEDBACK_MAX} characters`, 400)
+    }
+    return value
+  }
+
+  private reportStatusMessage(task: TeamTask): string {
+    switch (task.status) {
+      case 'pending_review':
+        return `task ${task.id} is already pending review — wait for the lead to accept it or request changes`
+      case 'pending':
+        return `task ${task.id} has not been claimed yet — claim it before reporting`
+      case 'completed':
+        return `task ${task.id} is already completed`
+      case 'cancelled':
+        return `task ${task.id} is cancelled`
+      default:
+        return `cannot report on a ${task.status} task`
+    }
   }
 
   private findTask(draft: TeamRecord, taskId: string): TeamTask {
@@ -1570,6 +1754,7 @@ export class TeamService {
     const subject = this.normalizeSubject(input.subject)
     const description = this.normalizeDescription(input.description)
     const writeScopes = this.normalizeWriteScopes(input.writeScopes)
+    const acceptanceCriteria = this.normalizeAcceptanceCriteria(input.acceptanceCriteria)
     const rawBlockedBy = this.normalizeDependencyIds(input.blockedBy)
     const owner = this.normalizeOwner(input.owner)
     if (owner !== undefined) {
@@ -1596,6 +1781,7 @@ export class TeamService {
         createdBy: actor.name,
         blockedBy,
         writeScopes,
+        ...(acceptanceCriteria.length > 0 ? { acceptanceCriteria } : {}),
         createdAt: now,
         updatedAt: now,
         revision: 1,
@@ -1630,6 +1816,109 @@ export class TeamService {
     return structuredClone(task)
   }
 
+  /** Structured task report (verification loop input) from the task owner or
+   *  the lead on an `in_progress` task. `done` moves the task to
+   *  `pending_review`; `blocked` / `question` keep it in progress. Every report
+   *  clears the previous verification, bumps the CAS revision, and — for a
+   *  member reporter — records/delivers a clipped notice to the lead (delivery
+   *  failure is recorded, never thrown) and suppresses that turn's duplicate
+   *  completion notice. The lead's own reports send no notice. */
+  async reportTask(callerId: string, input: TeamReportInput): Promise<TeamTask> {
+    const actor = this.requireEnabledActor(callerId)
+    const taskId = typeof input.taskId === 'string' ? input.taskId.trim() : ''
+    if (!taskId) throw new TeamError('TEAM_TASK_INVALID', 'taskId is required', 400)
+    if (!isTeamReportOutcome(input.outcome)) {
+      throw new TeamError('TEAM_REPORT_INVALID', 'outcome must be one of done, blocked, question', 400)
+    }
+    const outcome = input.outcome
+    const summary = this.normalizeReportText(input.summary, 'summary')
+    const evidence = this.normalizeReportEvidence(input.evidence)
+    const blocker = outcome === 'blocked' ? this.normalizeReportText(input.blocker, 'blocker') : undefined
+    const question = outcome === 'question' ? this.normalizeReportText(input.question, 'question') : undefined
+    const task = await this.mutateRecord(actor.rootId, (draft) => {
+      const target = this.findTask(draft, taskId)
+      this.assertCas(target, input.expectedRevision)
+      if (actor.role !== 'lead' && target.owner !== actor.name) {
+        throw new TeamError('TEAM_TASK_UNAUTHORIZED', 'only the task owner or the lead can report on this task', 403)
+      }
+      if (target.status !== 'in_progress') {
+        throw new TeamError('TEAM_TASK_INVALID', this.reportStatusMessage(target), 409)
+      }
+      const now = Date.now()
+      const report: TeamTaskReport = {
+        outcome,
+        summary,
+        ...(evidence !== undefined ? { evidence } : {}),
+        ...(blocker !== undefined ? { blocker } : {}),
+        ...(question !== undefined ? { question } : {}),
+        by: actor.name,
+        at: now,
+      }
+      target.report = report
+      delete target.verification
+      if (outcome === 'done') target.status = 'pending_review'
+      target.updatedAt = now
+      target.revision += 1
+      return target
+    })
+    await this.broadcastSnapshot(actor.rootId)
+    if (actor.role === 'member') {
+      const report = task.report
+      if (report) {
+        // The structured report notice replaces this turn's generic completion
+        // notice; set the dedupe flag before delivery so a settle landing
+        // during the await cannot double-notify.
+        this.memberReportedToLead.set(actor.sessionId, actor.rootId)
+        try {
+          const text = formatTeamReportNoticeText(actor.name, task, report)
+          await this.deliverAndRecord(actor.rootId, {
+            targetId: actor.rootId,
+            targetName: TEAM_LEAD_NAME,
+            text,
+            messageText: text,
+            kind: 'notice',
+            from: actor.name,
+          })
+        } catch (err) {
+          log.warn(`[team ${actor.rootId}] report notice for "${actor.name}" failed: ${errorMessage(err)}`)
+        }
+      }
+    }
+    return structuredClone(task)
+  }
+
+  /** Internal rollback for a just-created task whose TaskCreated hook blocked
+   *  (or threw). Unlike the public `delete` action this bypasses concurrent
+   *  claim/ownership and dependent checks — the task never existed from the
+   *  team's point of view — and drops its id from any blockedBy lists created
+   *  while the hook ran. Creator or lead only; missing/already-deleted is a
+   *  no-op. */
+  async discardTask(callerId: string, rawTaskId: string): Promise<void> {
+    const actor = this.requireEnabledActor(callerId)
+    const taskId = typeof rawTaskId === 'string' ? rawTaskId.trim() : ''
+    if (!taskId) throw new TeamError('TEAM_TASK_INVALID', 'taskId is required', 400)
+    const changed = await this.mutateRecord(actor.rootId, (draft) => {
+      const target = draft.tasks.find((t) => t.id === taskId)
+      if (!target || target.deletedAt !== undefined) return false
+      if (actor.role !== 'lead' && target.createdBy !== actor.name) {
+        throw new TeamError('TEAM_TASK_UNAUTHORIZED', 'only the task creator or the lead can roll back this task', 403)
+      }
+      const now = Date.now()
+      for (const other of draft.tasks) {
+        if (other.id === taskId || other.deletedAt !== undefined) continue
+        if (!other.blockedBy.includes(taskId)) continue
+        other.blockedBy = other.blockedBy.filter((depId) => depId !== taskId)
+        other.updatedAt = now
+        other.revision += 1
+      }
+      target.deletedAt = now
+      target.updatedAt = now
+      target.revision += 1
+      return true
+    })
+    if (changed) await this.broadcastSnapshot(actor.rootId)
+  }
+
   async updateTask(callerId: string, input: TeamTaskUpdateInput): Promise<TeamTask> {
     const actor = this.requireEnabledActor(callerId)
     const taskId = typeof input.taskId === 'string' ? input.taskId.trim() : ''
@@ -1644,6 +1933,9 @@ export class TeamService {
           if (target.owner !== undefined && target.owner !== actor.name && actor.role !== 'lead') {
             throw new TeamError('TEAM_TASK_UNAUTHORIZED', 'task is owned by another teammate', 403)
           }
+          if (target.status === 'pending_review') {
+            throw new TeamError('TEAM_TASK_INVALID', `task ${taskId} is pending review — wait for the lead to accept it or request changes`, 409)
+          }
           if (target.status === 'completed' || target.status === 'cancelled') {
             throw new TeamError('TEAM_TASK_INVALID', `cannot claim a ${target.status} task`, 409)
           }
@@ -1656,6 +1948,9 @@ export class TeamService {
         }
         case 'release': {
           this.assertTaskEditable(actor, target)
+          if (target.status === 'pending_review') {
+            throw new TeamError('TEAM_TASK_INVALID', `cannot release task ${taskId} while it is pending review`, 409)
+          }
           if (target.status === 'completed' || target.status === 'cancelled') {
             throw new TeamError('TEAM_TASK_INVALID', `cannot release a ${target.status} task`, 409)
           }
@@ -1665,11 +1960,21 @@ export class TeamService {
         }
         case 'edit': {
           this.assertTaskEditable(actor, target)
-          const hasPatch = input.subject !== undefined || input.description !== undefined || input.writeScopes !== undefined
-          if (!hasPatch) throw new TeamError('TEAM_TASK_INVALID', 'edit requires subject, description, or writeScopes', 400)
+          const hasPatch = input.subject !== undefined
+            || input.description !== undefined
+            || input.writeScopes !== undefined
+            || input.acceptanceCriteria !== undefined
+          if (!hasPatch) {
+            throw new TeamError('TEAM_TASK_INVALID', 'edit requires subject, description, writeScopes, or acceptanceCriteria', 400)
+          }
           if (input.subject !== undefined) target.subject = this.normalizeSubject(input.subject)
           if (input.description !== undefined) target.description = this.normalizeDescription(input.description)
           if (input.writeScopes !== undefined) target.writeScopes = this.normalizeWriteScopes(input.writeScopes)
+          if (input.acceptanceCriteria !== undefined) {
+            const criteria = this.normalizeAcceptanceCriteria(input.acceptanceCriteria)
+            if (criteria.length > 0) target.acceptanceCriteria = criteria
+            else delete target.acceptanceCriteria
+          }
           break
         }
         case 'set_dependencies': {
@@ -1683,6 +1988,9 @@ export class TeamService {
         }
         case 'complete': {
           this.assertTaskEditable(actor, target)
+          if (target.status === 'pending_review') {
+            throw new TeamError('TEAM_TASK_INVALID', `task ${taskId} is pending review — use accept or request_changes`, 409)
+          }
           if (target.status === 'cancelled') {
             throw new TeamError('TEAM_TASK_INVALID', 'reopen a cancelled task before completing it', 409)
           }
@@ -1690,6 +1998,42 @@ export class TeamService {
             throw new TeamError('TEAM_TASK_BLOCKED', `task ${taskId} is blocked by incomplete dependencies`, 409)
           }
           target.status = 'completed'
+          break
+        }
+        case 'accept': {
+          this.requireLead(actor)
+          if (target.status !== 'pending_review') {
+            throw new TeamError('TEAM_TASK_INVALID', `cannot accept task ${taskId}: status is ${target.status}, expected pending_review`, 409)
+          }
+          if (taskIsBlocked(target, draft.tasks)) {
+            throw new TeamError('TEAM_TASK_BLOCKED', `task ${taskId} is blocked by incomplete dependencies`, 409)
+          }
+          const feedback = this.normalizeReportFeedback(input.feedback)
+          target.status = 'completed'
+          target.verification = {
+            decision: 'accepted',
+            ...(feedback !== undefined ? { feedback } : {}),
+            by: actor.name,
+            at: now,
+          }
+          break
+        }
+        case 'request_changes': {
+          this.requireLead(actor)
+          if (target.status !== 'pending_review') {
+            throw new TeamError('TEAM_TASK_INVALID', `cannot request changes on task ${taskId}: status is ${target.status}, expected pending_review`, 409)
+          }
+          const feedback = this.normalizeReportFeedback(input.feedback)
+          if (feedback === undefined) {
+            throw new TeamError('TEAM_TASK_INVALID', 'request_changes requires non-empty feedback', 400)
+          }
+          target.status = 'in_progress'
+          target.verification = {
+            decision: 'changes_requested',
+            feedback,
+            by: actor.name,
+            at: now,
+          }
           break
         }
         case 'cancel': {
@@ -1710,6 +2054,9 @@ export class TeamService {
         }
         case 'reassign': {
           this.requireLead(actor)
+          if (target.status === 'pending_review') {
+            throw new TeamError('TEAM_TASK_INVALID', `cannot reassign task ${taskId} while it is pending review — use accept or request_changes first`, 409)
+          }
           if (input.owner === undefined) {
             throw new TeamError('TEAM_TASK_INVALID', 'reassign requires owner (string or null)', 400)
           }
@@ -1720,7 +2067,14 @@ export class TeamService {
           break
         }
         case 'delete': {
-          this.assertTaskEditable(actor, target)
+          // The lead or the owner may delete; an unowned task's creator may
+          // also delete it (the native TaskCreated hook rolls back a blocked
+          // creation by deleting the task it just created as a member).
+          const canDelete = actor.role === 'lead'
+            || (target.owner !== undefined ? target.owner === actor.name : target.createdBy === actor.name)
+          if (!canDelete) {
+            throw new TeamError('TEAM_TASK_UNAUTHORIZED', 'only the task owner or the lead can modify this task', 403)
+          }
           const dependent = draft.tasks.find(
             (t) => t.deletedAt === undefined && t.id !== target.id && t.blockedBy.includes(target.id),
           )
@@ -1743,6 +2097,37 @@ export class TeamService {
       return target
     })
     await this.broadcastSnapshot(actor.rootId)
-    return structuredClone(task)
+    const result = structuredClone(task)
+    // `request_changes` routes the feedback back to the owner as a team message
+    // through the normal inbox/delivery path. A delivery failure is recorded on
+    // the message record (or logged) and never fails the verification itself.
+    if (
+      action === 'request_changes'
+      && result.verification?.decision === 'changes_requested'
+      && result.verification.feedback !== undefined
+      && result.owner !== undefined
+      && result.owner !== actor.name
+    ) {
+      const owner = result.owner
+      const member = this.host.listMembers(actor.rootId).find((m) => m.name === owner)
+      if (!member) {
+        log.warn(`[team ${actor.rootId}] changes-requested message skipped: teammate "${owner}" not found`)
+      } else {
+        const body = formatTaskChangesRequestedText(result, result.verification.feedback)
+        try {
+          await this.deliverAndRecord(actor.rootId, {
+            targetId: member.id,
+            targetName: owner,
+            text: formatTeamMessageText(actor.name, body),
+            messageText: body,
+            kind: 'message',
+            from: actor.name,
+          })
+        } catch (err) {
+          log.warn(`[team ${actor.rootId}] changes-requested message for "${owner}" failed: ${errorMessage(err)}`)
+        }
+      }
+    }
+    return result
   }
 }

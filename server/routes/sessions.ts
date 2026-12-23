@@ -61,12 +61,16 @@ function parseTeamTaskCreateBody(body: Record<string, unknown>): TeamTaskCreateI
   if (body.owner !== undefined && typeof body.owner !== 'string') return 'owner must be a string'
   if (body.blockedBy !== undefined && !isStringArray(body.blockedBy)) return 'blockedBy must be an array of strings'
   if (body.writeScopes !== undefined && !isStringArray(body.writeScopes)) return 'writeScopes must be an array of strings'
+  if (body.acceptanceCriteria !== undefined && !isStringArray(body.acceptanceCriteria)) {
+    return 'acceptanceCriteria must be an array of strings'
+  }
   return {
     subject: body.subject,
     ...(body.description !== undefined ? { description: body.description as string } : {}),
     ...(body.owner !== undefined ? { owner: body.owner as string } : {}),
     ...(body.blockedBy !== undefined ? { blockedBy: body.blockedBy as string[] } : {}),
     ...(body.writeScopes !== undefined ? { writeScopes: body.writeScopes as string[] } : {}),
+    ...(body.acceptanceCriteria !== undefined ? { acceptanceCriteria: body.acceptanceCriteria as string[] } : {}),
   }
 }
 
@@ -82,6 +86,10 @@ function parseTeamTaskUpdateBody(taskId: string, body: Record<string, unknown>):
   if (body.subject !== undefined && typeof body.subject !== 'string') return 'subject must be a string'
   if (body.description !== undefined && typeof body.description !== 'string') return 'description must be a string'
   if (body.writeScopes !== undefined && !isStringArray(body.writeScopes)) return 'writeScopes must be an array of strings'
+  if (body.acceptanceCriteria !== undefined && !isStringArray(body.acceptanceCriteria)) {
+    return 'acceptanceCriteria must be an array of strings'
+  }
+  if (body.feedback !== undefined && typeof body.feedback !== 'string') return 'feedback must be a string'
   if (body.blockedBy !== undefined && !isStringArray(body.blockedBy)) return 'blockedBy must be an array of strings'
   if (body.owner !== undefined && body.owner !== null && typeof body.owner !== 'string') {
     return 'owner must be a string or null'
@@ -93,6 +101,8 @@ function parseTeamTaskUpdateBody(taskId: string, body: Record<string, unknown>):
     ...(body.subject !== undefined ? { subject: body.subject as string } : {}),
     ...(body.description !== undefined ? { description: body.description as string } : {}),
     ...(body.writeScopes !== undefined ? { writeScopes: body.writeScopes as string[] } : {}),
+    ...(body.acceptanceCriteria !== undefined ? { acceptanceCriteria: body.acceptanceCriteria as string[] } : {}),
+    ...(body.feedback !== undefined ? { feedback: body.feedback as string } : {}),
     ...(body.blockedBy !== undefined ? { blockedBy: body.blockedBy as string[] } : {}),
     ...(body.owner !== undefined ? { owner: body.owner as string | null } : {}),
   }

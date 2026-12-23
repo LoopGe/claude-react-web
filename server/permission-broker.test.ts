@@ -489,7 +489,7 @@ describe('PermissionBroker', () => {
       const canUseTool = broker.buildCanUseTool(session, vi.fn())
       for (const toolName of [
         'team_spawn', 'team_member_update', 'team_list_agents', 'team_send_message',
-        'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
+        'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'team_report',
       ]) {
         const result = await canUseTool(toolName, {}, ctx())
         expect(result).toMatchObject({ behavior: 'allow' })

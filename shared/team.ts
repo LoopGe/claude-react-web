@@ -130,11 +130,73 @@ export interface SessionTeamInfo {
   enabled: boolean
 }
 
-export const TEAM_TASK_STATUSES = ['pending', 'in_progress', 'completed', 'cancelled'] as const
+export const TEAM_TASK_STATUSES = ['pending', 'in_progress', 'pending_review', 'completed', 'cancelled'] as const
 export type TeamTaskStatus = (typeof TEAM_TASK_STATUSES)[number]
 
 export function isTeamTaskStatus(value: unknown): value is TeamTaskStatus {
   return typeof value === 'string' && (TEAM_TASK_STATUSES as readonly string[]).includes(value)
+}
+
+/** Structured teammate report (verification loop input): typed outcome plus
+ *  summary/evidence instead of free-text prose. `done` moves the task to
+ *  `pending_review`; `blocked` / `question` keep it in progress. */
+export const TEAM_REPORT_OUTCOMES = ['done', 'blocked', 'question'] as const
+export type TeamReportOutcome = (typeof TEAM_REPORT_OUTCOMES)[number]
+
+export function isTeamReportOutcome(value: unknown): value is TeamReportOutcome {
+  return typeof value === 'string' && (TEAM_REPORT_OUTCOMES as readonly string[]).includes(value)
+}
+
+export const TEAM_TASK_ACCEPTANCE_MAX = 16
+export const TEAM_TASK_ACCEPTANCE_ITEM_MAX = 500
+export const TEAM_REPORT_SUMMARY_MAX = 4000
+export const TEAM_REPORT_FIELD_MAX = 4000
+export const TEAM_REPORT_EVIDENCE_FILES_MAX = 50
+export const TEAM_REPORT_EVIDENCE_TESTS_MAX = 20
+export const TEAM_REPORT_EVIDENCE_ITEM_MAX = 500
+export const TEAM_REPORT_FEEDBACK_MAX = 4000
+
+export interface TeamReportTest {
+  command: string
+  ok: boolean
+}
+
+export interface TeamReportEvidence {
+  files?: string[]
+  tests?: TeamReportTest[]
+  commit?: string
+  branch?: string
+}
+
+export interface TeamTaskReport {
+  outcome: TeamReportOutcome
+  summary: string
+  evidence?: TeamReportEvidence
+  blocker?: string
+  question?: string
+  /** Reporter name (`lead` or teammate slug). */
+  by: string
+  at: number
+}
+
+export type TeamTaskVerificationDecision = 'accepted' | 'changes_requested'
+
+export interface TeamTaskVerification {
+  decision: TeamTaskVerificationDecision
+  feedback?: string
+  /** Verifier name (always `lead` today). */
+  by: string
+  at: number
+}
+
+export interface TeamReportInput {
+  taskId: string
+  outcome: TeamReportOutcome
+  summary: string
+  evidence?: TeamReportEvidence
+  blocker?: string
+  question?: string
+  expectedRevision?: number
 }
 
 export interface TeamTask {
@@ -153,6 +215,12 @@ export interface TeamTask {
    *  'enforced'`, in which case teammate Write/Edit/NotebookEdit targets are
    *  checked against these patterns. */
   writeScopes: string[]
+  /** Optional acceptance criteria the verification loop checks against. */
+  acceptanceCriteria?: string[]
+  /** Latest structured report from the owner (or lead). */
+  report?: TeamTaskReport
+  /** Latest verification decision (accept / request changes). */
+  verification?: TeamTaskVerification
   createdAt: number
   updatedAt: number
   /** Per-task CAS revision, bumped on every mutation. */
@@ -197,6 +265,8 @@ export const TEAM_TASK_UPDATE_ACTIONS = [
   'edit',
   'set_dependencies',
   'complete',
+  'accept',
+  'request_changes',
   'cancel',
   'reopen',
   'reassign',
@@ -210,6 +280,7 @@ export interface TeamTaskCreateInput {
   owner?: string
   blockedBy?: string[]
   writeScopes?: string[]
+  acceptanceCriteria?: string[]
 }
 
 export interface TeamTaskUpdateInput {
@@ -219,8 +290,11 @@ export interface TeamTaskUpdateInput {
   subject?: string
   description?: string
   writeScopes?: string[]
+  acceptanceCriteria?: string[]
   blockedBy?: string[]
   owner?: string | null
+  /** `request_changes` (and optionally `accept`) verification feedback. */
+  feedback?: string
 }
 
 /** Canonical permission modes a `team_spawn` override may select (the three
@@ -321,6 +395,7 @@ export type TeamErrorCode =
   | 'TEAM_TASK_HAS_DEPENDENTS'
   | 'TEAM_TASK_INVALID'
   | 'TEAM_TASK_LIMIT'
+  | 'TEAM_REPORT_INVALID'
   | 'TEAM_MESSAGE_EMPTY'
   | 'TEAM_MESSAGE_INVALID'
   | 'TEAM_MESSAGE_TOO_LONG'
@@ -336,6 +411,33 @@ export type TeamErrorCode =
  *  the same task id/subject fields. */
 export function formatTaskAssignmentText(task: Pick<TeamTask, 'id' | 'subject'>): string {
   return `Task "${task.subject}" (${task.id}) has been assigned to you. Claim it and start working.`
+}
+
+/** Model-facing message sent to the owner when the lead requests changes. */
+export function formatTaskChangesRequestedText(
+  task: Pick<TeamTask, 'id' | 'subject'>,
+  feedback: string,
+): string {
+  return `Task "${task.subject}" (${task.id}) needs changes:\n${feedback.trim()}`
+}
+
+/** Model-facing notice sent to the lead when a teammate files a structured
+ *  report. Summary is clipped like the completion notice; the full report stays
+ *  on the task (`team_task_get`). */
+export function formatTeamReportNoticeText(
+  reporter: string,
+  task: Pick<TeamTask, 'id' | 'subject'>,
+  report: Pick<TeamTaskReport, 'outcome' | 'summary' | 'blocker' | 'question'>,
+): string {
+  const suffix = report.outcome === 'done' ? ' — awaiting review' : ''
+  const raw = `${TEAM_NOTICE_PREFIX}teammate "${reporter}" reported task "${task.subject}" (${task.id}) as ${report.outcome}${suffix}.\n${report.summary.trim()}`
+  const extra = report.outcome === 'blocked' && report.blocker
+    ? `\nBlocker: ${report.blocker}`
+    : report.outcome === 'question' && report.question
+      ? `\nQuestion: ${report.question}`
+      : ''
+  const full = raw + extra
+  return full.length > 1200 ? `${full.slice(0, 1197).trimEnd()}...` : full
 }
 
 /** Model-visible sender prefixes. Kept here so TeamService (record/delivery)

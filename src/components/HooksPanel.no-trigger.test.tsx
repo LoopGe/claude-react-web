@@ -86,15 +86,16 @@ describe('HooksPanel native no-trigger note', () => {
     const note = noteText(container)
     expect(note).toContain('FileChanged')
     expect(note).toContain('SessionEnd')
-    expect(note).toContain('TeammateIdle')
+    // TeammateIdle now dispatches from the teammate turn-end seam.
+    expect(note).not.toContain('TeammateIdle')
     expect(note).not.toContain('PreToolUse')
   })
 
   it('does not mark an event the native provider now triggers as no-trigger', async () => {
     // Notification / InstructionsLoaded / Elicitation / ElicitationResult, the
-    // tool-internal TaskCreated / TaskCompleted, and the tool-internal
-    // WorktreeCreate / WorktreeRemove all dispatch on native; listing them
-    // here would tell the user their hook is dead when it is not.
+    // tool-internal TaskCreated / TaskCompleted, the tool-internal
+    // WorktreeCreate / WorktreeRemove and TeammateIdle all dispatch on native;
+    // listing them here would tell the user their hook is dead when it is not.
     const { container } = await renderPanel('native', {
       Notification: [{ hooks: [commandHook] }],
       InstructionsLoaded: [{ hooks: [commandHook] }],
@@ -104,6 +105,7 @@ describe('HooksPanel native no-trigger note', () => {
       TaskCompleted: [{ hooks: [commandHook] }],
       WorktreeCreate: [{ hooks: [commandHook] }],
       WorktreeRemove: [{ hooks: [commandHook] }],
+      TeammateIdle: [{ hooks: [commandHook] }],
     })
     expect(noteText(container)).toBeNull()
   })

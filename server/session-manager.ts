@@ -913,6 +913,8 @@ export class SessionManager {
       listTasks: (sessionId, filter) => teamToolCall(() => this.teamService.listTasks(sessionId, filter)),
       getTask: (sessionId, taskId) => teamToolCall(() => this.teamService.getTask(sessionId, taskId)),
       updateTask: (sessionId, input) => teamToolCall(() => this.teamService.updateTask(sessionId, input)),
+      reportTask: (sessionId, input) => teamToolCall(() => this.teamService.reportTask(sessionId, input)),
+      discardTask: (sessionId, taskId) => teamToolCall(() => this.teamService.discardTask(sessionId, taskId)),
       checkWriteScope: (sessionId, targetPath) =>
         teamToolCall(() => this.teamService.checkWriteScope(sessionId, targetPath)),
     }

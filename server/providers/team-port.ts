@@ -9,6 +9,7 @@ import type {
   TeamMemberSpawnInput,
   TeamMemberUpdateInput,
   TeamMessage,
+  TeamReportInput,
   TeamRole,
   TeamTask,
   TeamTaskCreateInput,
@@ -68,6 +69,12 @@ export interface TeamToolPort {
   ): Promise<TeamTask[]>
   getTask(sessionId: string, taskId: string): Promise<TeamTask>
   updateTask(sessionId: string, input: TeamTaskUpdateInput): Promise<TeamTask>
+  /** Structured task report (verification loop input) from the task owner or lead. */
+  reportTask(sessionId: string, input: TeamReportInput): Promise<TeamTask>
+  /** Internal rollback for a task just created by the caller when the
+   *  TaskCreated hook blocks (or throws): tombstones it regardless of a
+   *  concurrent claim and drops its id from other tasks' blockedBy. */
+  discardTask(sessionId: string, taskId: string): Promise<void>
   /** Team write-scope guard for a resolved final target path (after the tool's
    *  own path fence). Returns null when allowed, or a model-visible denial
    *  message when enforced writeScopes deny the write. */

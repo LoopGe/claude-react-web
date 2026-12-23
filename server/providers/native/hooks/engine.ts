@@ -138,8 +138,9 @@ const commandExecutor: HookExecutor = (hook, input, ctx) =>
  *  Whether exit-2 actually BLOCKS a given event (SessionStart/PostCompact/
  *  PermissionRequest/PermissionDenied/StopFailure do not) is the seam's call.
  *  TaskCreated/TaskCompleted also feed stderr to the model in the CLI and now
- *  have a native seam (the Task tools). TeammateIdle stays out: native has no
- *  teammate mechanism to fire it. */
+ *  have a native seam (the Task tools). TeammateIdle feeds stderr to the
+ *  teammate's model as forced continuation feedback (the teammate turn-end seam
+ *  dispatches it after Stop allows the turn to end). */
 const MODEL_TARGET_EVENTS = new Set<HookEvent>([
   'PreToolUse',
   'PostToolUse',
@@ -150,6 +151,10 @@ const MODEL_TARGET_EVENTS = new Set<HookEvent>([
   // stderr to the model (RS §3), so the block reason is the tool error text.
   'TaskCreated',
   'TaskCompleted',
+  // A teammate about to go idle can be blocked with feedback; the CLI feeds
+  // that stderr to the teammate's model (RS §3), so the block reason is the
+  // continuation feedback text.
+  'TeammateIdle',
 ])
 
 /** Events that carry hookSpecificOutput.additionalContext (RS §3). Accumulated
@@ -165,6 +170,10 @@ const ADDITIONAL_CONTEXT_EVENTS = new Set<HookEvent>([
   'SubagentStop',
   // Notification carries additionalContext (SDK NotificationHookSpecificOutput).
   'Notification',
+  // Native extension: TeammateIdle exit-0 JSON hookSpecificOutput.additionalContext
+  // also continues the teammate turn as non-error feedback (the SDK type does
+  // not declare it, but the seam already handles block/additionalContext alike).
+  'TeammateIdle',
 ])
 
 function blockTarget(event: HookEvent): 'model' | 'user' {

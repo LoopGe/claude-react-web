@@ -1221,7 +1221,6 @@ export class NativeSession implements NativeSessionCore {
     this.tools = [...opts.tools]
     this.nestedTools = [...opts.tools]
     this.teamPort = opts.teamPort
-    this.teamTools = opts.teamPort ? createTeamTools(opts.teamPort, opts.id) : []
     this.baseSystem = opts.system
     this.baseModel = opts.model ?? DEFAULT_MODEL
     this.basePermissionMode = opts.permissionMode
@@ -1406,6 +1405,11 @@ export class NativeSession implements NativeSessionCore {
           ...fields,
         }, { signal, hasContext: true }),
       }
+      // Team tools fire TaskCreated/TaskCompleted through the same session hook
+      // seam as the Task* family; the port must be built once toolHooks exists.
+      // Declared readonly but assigned here (the try block's catch rethrows), so
+      // every normal constructor path has it before the first rebuildTools().
+      this.teamTools = opts.teamPort ? createTeamTools(opts.teamPort, opts.id, toolHooks) : []
       this.taskCreateTool = createTaskCreateTool(this.taskStore, toolHooks)
       this.taskUpdateTool = createTaskUpdateTool(this.taskStore, toolHooks)
       this.taskGetTool = createTaskGetTool(this.taskStore)
@@ -3890,6 +3894,13 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
           // turn and populates the repository fact for `# Environment`.
           await this.instructions.prepare(this.history)
           const turnSystem = this.turnSystemParts(turnProfile).text
+          // TeammateIdle identity: ONLY an enabled teammate's main turn carries
+          // it. Leads, non-team sessions, a disabled team and nested Agent/Task
+          // runners (which build their own LoopDeps) never dispatch TeammateIdle.
+          const teamCtx = this.teamContext()
+          const teammateIdle = teamCtx !== null && teamCtx.enabled && teamCtx.role === 'member'
+            ? { teammateName: teamCtx.name, teamName: teamCtx.rootId }
+            : null
           const res = await runTurn(
             {
               stream: (req) => {
@@ -3983,6 +3994,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
               // re-waking forever. A task-notification continuation is an
               // ordinary turn with a fresh Stop guard (false).
               initialStopHookActive: wake === null ? undefined : wake.kind === 'hook-rewake' ? wake.wake.stopHookActive : false,
+              teammateIdle,
             },
             this.ctx,
             this.history,

@@ -33,6 +33,7 @@ import { McpConfigStore } from './mcp-config.js'
 import { buildSessionRouter } from './routes/sessions.js'
 import { createErrorHandler } from './errors.js'
 import { TeamError } from './team-service.js'
+import type { TeamToolPort } from './providers/team-port.js'
 import { parseTeamDeliveryBatch } from '../shared/team.js'
 import { liveSessionOf, liveSessionsOf, transcriptOf } from './__test-utils__/session.js'
 
@@ -1003,6 +1004,73 @@ describe('SessionManager Agent Team lifecycle', () => {
     })
     expect(disabled.status).toBe(409)
     expect(await disabled.json()).toMatchObject({ code: 'TEAM_DISABLED' })
+  })
+
+  it('reports tasks through the team tool port and verifies them through the REST task route', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+
+    const created = await app.request(`/sessions/${lead.id}/team/tasks`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ subject: 'Parser', owner: 'worker', acceptanceCriteria: [' tests pass ', 'tests pass'] }),
+    })
+    expect(created.status).toBe(200)
+    expect((await created.json() as { task: { acceptanceCriteria?: string[] } }).task.acceptanceCriteria).toEqual(['tests pass'])
+
+    await sm.teamUpdateTask(memberId, { taskId: 'task-1', action: 'claim' })
+    const reported = await port.reportTask(memberId, {
+      taskId: 'task-1', outcome: 'done', summary: 'Parser done', evidence: { files: ['src/a.ts'] },
+    })
+    expect(reported.status).toBe('pending_review')
+    expect(reported.report).toMatchObject({ outcome: 'done', summary: 'Parser done', by: 'worker' })
+    expect(await waitFor(async () => {
+      const snap = await sm.getTeamSnapshot(lead.id)
+      return snap.messages.some((m) => m.kind === 'notice' && m.from === 'worker' && m.delivered === true && m.text.includes('reported task'))
+    })).toBe(true)
+
+    // REST validation: request_changes requires a string feedback.
+    const missingFeedback = await app.request(`/sessions/${lead.id}/team/tasks/task-1`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'request_changes' }),
+    })
+    expect(missingFeedback.status).toBe(400)
+    expect(await missingFeedback.json()).toMatchObject({ code: 'TEAM_TASK_INVALID' })
+    const badFeedback = await app.request(`/sessions/${lead.id}/team/tasks/task-1`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'request_changes', feedback: 12 }),
+    })
+    expect(badFeedback.status).toBe(400)
+
+    const changes = await app.request(`/sessions/${lead.id}/team/tasks/task-1`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'request_changes', feedback: 'add tests' }),
+    })
+    expect(changes.status).toBe(200)
+    expect((await changes.json() as { task: { status: string; verification?: { decision: string; feedback?: string } } }).task)
+      .toMatchObject({ status: 'in_progress', verification: { decision: 'changes_requested', feedback: 'add tests' } })
+    expect(await waitFor(async () => {
+      const snap = await sm.getTeamSnapshot(lead.id)
+      return snap.messages.some((m) => m.kind === 'message' && m.from === 'lead' && m.to === 'worker' && m.text.includes('add tests'))
+    })).toBe(true)
+
+    const retry = await port.reportTask(memberId, { taskId: 'task-1', outcome: 'done', summary: 'tests added' })
+    expect(retry.status).toBe('pending_review')
+    const accepted = await app.request(`/sessions/${lead.id}/team/tasks/task-1`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'accept', feedback: 'looks good' }),
+    })
+    expect(accepted.status).toBe(200)
+    expect((await accepted.json() as { task: { status: string; verification?: { decision: string; feedback?: string } } }).task)
+      .toMatchObject({ status: 'completed', verification: { decision: 'accepted', feedback: 'looks good' } })
+
+    const badCriteria = await app.request(`/sessions/${lead.id}/team/tasks`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ subject: 'x', acceptanceCriteria: 'nope' }),
+    })
+    expect(badCriteria.status).toBe(400)
+    expect(await badCriteria.json()).toMatchObject({ code: 'TEAM_TASK_INVALID' })
   })
 
   it('validates and forwards the optional team message steer flag', async () => {

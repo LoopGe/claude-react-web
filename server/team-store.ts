@@ -23,12 +23,17 @@ import { jsonFileRevision, withJsonFileLock } from './json-file-lock.js'
 import { runKeyed } from './keyed-queue.js'
 import { isSafeSessionId } from '../shared/transcript-format.js'
 import {
+  isTeamReportOutcome,
   isTeamTaskStatus,
   isTeamWriteScopesMode,
   TEAM_MAX_MESSAGES,
   type TeamMessage,
   type TeamMessageKind,
+  type TeamReportEvidence,
+  type TeamReportTest,
   type TeamTask,
+  type TeamTaskReport,
+  type TeamTaskVerification,
   type TeamWriteScopesMode,
 } from '../shared/team.js'
 
@@ -110,6 +115,95 @@ function isMessageKind(v: unknown): v is TeamMessageKind {
   return v === 'message' || v === 'notice'
 }
 
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v)
+}
+
+const REPORT_EVIDENCE_KEYS: ReadonlySet<string> = new Set(['files', 'tests', 'commit', 'branch'])
+const REPORT_TEST_KEYS: ReadonlySet<string> = new Set(['command', 'ok'])
+const REPORT_KEYS: ReadonlySet<string> = new Set(['outcome', 'summary', 'evidence', 'blocker', 'question', 'by', 'at'])
+const VERIFICATION_KEYS: ReadonlySet<string> = new Set(['decision', 'feedback', 'by', 'at'])
+
+/** Strict coercion for the optional structured report evidence: unknown keys
+ *  inside report/evidence objects are rejected (fail-visible) rather than
+ *  silently dropped, so a newer report field is never lost on rewrite. */
+function coerceReportEvidence(raw: unknown): TeamReportEvidence | null {
+  if (!isPlainObject(raw)) return null
+  for (const key of Object.keys(raw)) {
+    if (!REPORT_EVIDENCE_KEYS.has(key)) return null
+  }
+  const out: TeamReportEvidence = {}
+  if (raw.files !== undefined) {
+    if (!isStringArray(raw.files)) return null
+    out.files = [...raw.files]
+  }
+  if (raw.tests !== undefined) {
+    if (!Array.isArray(raw.tests)) return null
+    const tests: TeamReportTest[] = []
+    for (const item of raw.tests) {
+      if (!isPlainObject(item)) return null
+      for (const key of Object.keys(item)) {
+        if (!REPORT_TEST_KEYS.has(key)) return null
+      }
+      if (typeof item.command !== 'string' || typeof item.ok !== 'boolean') return null
+      tests.push({ command: item.command, ok: item.ok })
+    }
+    out.tests = tests
+  }
+  if (raw.commit !== undefined) {
+    if (typeof raw.commit !== 'string') return null
+    out.commit = raw.commit
+  }
+  if (raw.branch !== undefined) {
+    if (typeof raw.branch !== 'string') return null
+    out.branch = raw.branch
+  }
+  return out
+}
+
+function coerceTaskReport(raw: unknown): TeamTaskReport | null {
+  if (!isPlainObject(raw)) return null
+  for (const key of Object.keys(raw)) {
+    if (!REPORT_KEYS.has(key)) return null
+  }
+  if (!isTeamReportOutcome(raw.outcome)) return null
+  if (typeof raw.summary !== 'string') return null
+  if (raw.blocker !== undefined && typeof raw.blocker !== 'string') return null
+  if (raw.question !== undefined && typeof raw.question !== 'string') return null
+  if (typeof raw.by !== 'string' || !isFiniteNumber(raw.at)) return null
+  let evidence: TeamReportEvidence | undefined
+  if (raw.evidence !== undefined) {
+    const coerced = coerceReportEvidence(raw.evidence)
+    if (!coerced) return null
+    evidence = coerced
+  }
+  return {
+    outcome: raw.outcome,
+    summary: raw.summary,
+    ...(evidence !== undefined ? { evidence } : {}),
+    ...(raw.blocker !== undefined ? { blocker: raw.blocker } : {}),
+    ...(raw.question !== undefined ? { question: raw.question } : {}),
+    by: raw.by,
+    at: raw.at,
+  }
+}
+
+function coerceTaskVerification(raw: unknown): TeamTaskVerification | null {
+  if (!isPlainObject(raw)) return null
+  for (const key of Object.keys(raw)) {
+    if (!VERIFICATION_KEYS.has(key)) return null
+  }
+  if (raw.decision !== 'accepted' && raw.decision !== 'changes_requested') return null
+  if (raw.feedback !== undefined && typeof raw.feedback !== 'string') return null
+  if (typeof raw.by !== 'string' || !isFiniteNumber(raw.at)) return null
+  return {
+    decision: raw.decision,
+    ...(raw.feedback !== undefined ? { feedback: raw.feedback } : {}),
+    by: raw.by,
+    at: raw.at,
+  }
+}
+
 function coerceTask(raw: unknown): TeamTask | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
@@ -123,6 +217,21 @@ function coerceTask(raw: unknown): TeamTask | null {
   if (!isFiniteNumber(r.createdAt) || !isFiniteNumber(r.updatedAt)) return null
   if (!isNonNegInt(r.revision)) return null
   if (r.deletedAt !== undefined && !isFiniteNumber(r.deletedAt)) return null
+  // Optional additive schema-1 fields: absent on old files (load with defaults),
+  // present-but-malformed fails visible as a corrupt store.
+  if (r.acceptanceCriteria !== undefined && !isStringArray(r.acceptanceCriteria)) return null
+  let report: TeamTaskReport | undefined
+  if (r.report !== undefined) {
+    const coerced = coerceTaskReport(r.report)
+    if (!coerced) return null
+    report = coerced
+  }
+  let verification: TeamTaskVerification | undefined
+  if (r.verification !== undefined) {
+    const coerced = coerceTaskVerification(r.verification)
+    if (!coerced) return null
+    verification = coerced
+  }
   return {
     id: r.id,
     subject: r.subject,
@@ -132,6 +241,9 @@ function coerceTask(raw: unknown): TeamTask | null {
     createdBy: r.createdBy,
     blockedBy: [...r.blockedBy],
     writeScopes: [...r.writeScopes],
+    ...(r.acceptanceCriteria !== undefined ? { acceptanceCriteria: [...r.acceptanceCriteria] } : {}),
+    ...(report !== undefined ? { report } : {}),
+    ...(verification !== undefined ? { verification } : {}),
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
     revision: r.revision,

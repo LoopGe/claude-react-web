@@ -1,33 +1,43 @@
 // Agent Team tools + dynamic Team policy (neutral core side).
 //
-// The nine team_* tools are session-local control tools: they never touch
+// The ten team_* tools are session-local control tools: they never touch
 // files or the network and delegate every action through the host's
 // TeamToolPort. NativeSession mounts them on the MAIN thread only while the
 // live Team mode is enabled (the lead-only tools — team_spawn,
 // team_member_update, team_remove_member — are hidden from members) and
 // strips them from nested Agent/Task runs. The matching policy is rendered
 // per turn so a Team mode toggle lands on the next turn without a respawn.
+// `team_task_create` / `team_task_update` also dispatch the task-board
+// TaskCreated / TaskCompleted hooks through the session's ToolHookPort.
 
 import {
   formatTaskAssignmentText,
   isTeamMemberPermissionMode,
   isTeamMemberUpdateAction,
+  isTeamReportOutcome,
   TEAM_LEAD_NAME,
   TEAM_MEMBER_PERMISSION_MODES,
   TEAM_MEMBER_UPDATE_ACTIONS,
+  TEAM_REPORT_OUTCOMES,
   TEAM_TASK_STATUSES,
   TEAM_TASK_UPDATE_ACTIONS,
   type TeamErrorCode,
   type TeamMemberSpawnInput,
   type TeamMessage,
+  type TeamReportEvidence,
+  type TeamReportInput,
   type TeamTask,
   type TeamTaskCreateInput,
   type TeamTaskStatus,
   type TeamTaskUpdateAction,
   type TeamTaskUpdateInput,
 } from '../../../../shared/team.js'
+import { createLogger } from '../../../log.js'
 import { TeamToolError, type TeamToolContext, type TeamToolPort } from '../../team-port.js'
-import { ToolInputError, type ToolDef, type ToolOutcome } from './types.js'
+import { ToolInputError, type ToolContext, type ToolDef, type ToolOutcome } from './types.js'
+import type { ToolHookPort } from './hook-port.js'
+
+const log = createLogger('native-team')
 
 export const TEAM_TOOL_NAMES: ReadonlySet<string> = new Set([
   'team_spawn',
@@ -39,6 +49,7 @@ export const TEAM_TOOL_NAMES: ReadonlySet<string> = new Set([
   'team_task_list',
   'team_task_get',
   'team_task_update',
+  'team_report',
 ])
 
 /** Team tools mounted for the lead only; NativeSession filters these out for
@@ -54,10 +65,11 @@ export const TEAM_MEMBER_UPDATE_GUIDANCE = 'Lead-only: stop a teammate\'s curren
 export const TEAM_REMOVE_MEMBER_GUIDANCE = 'Lead-only, destructive: permanently remove a teammate and delete its session; its open team tasks return to the unowned pending pool. Use only when the user agrees or the teammate is done.'
 export const TEAM_LIST_AGENTS_GUIDANCE = 'List the team lead and teammates with their roles, session ids and live status.'
 export const TEAM_SEND_MESSAGE_GUIDANCE = 'Send a team message to the lead or a teammate; a busy target queues it unless steer is requested.'
-export const TEAM_TASK_CREATE_GUIDANCE = 'Create a shared team task with an owner, dependencies and write scopes. Assigning a teammate notifies and wakes them by default (pass notify:false to skip).'
+export const TEAM_TASK_CREATE_GUIDANCE = 'Create a shared team task with an owner, dependencies, write scopes and optional acceptance criteria. Assigning a teammate notifies and wakes them by default (pass notify:false to skip).'
 export const TEAM_TASK_LIST_GUIDANCE = 'List active shared team tasks, optionally filtered by status or owner.'
 export const TEAM_TASK_GET_GUIDANCE = 'Read one shared team task by id.'
-export const TEAM_TASK_UPDATE_GUIDANCE = 'Update a shared team task (claim, release, edit, set dependencies, complete, cancel, reopen, reassign, delete). Reassigning to a teammate notifies and wakes them by default (pass notify:false to skip).'
+export const TEAM_TASK_UPDATE_GUIDANCE = 'Update a shared team task (claim, release, edit, set dependencies, complete, accept, request changes, cancel, reopen, reassign, delete). Reassigning to a teammate notifies and wakes them by default (pass notify:false to skip).'
+export const TEAM_REPORT_GUIDANCE = 'Submit a structured report on a shared task you own: done moves it to pending_review for lead verification; blocked/question keep it in progress; include summary and optional evidence, blocker or question.'
 
 function asString(value: unknown, field: string): string {
   if (typeof value !== 'string') throw new ToolInputError(`${field} must be a string`)
@@ -76,6 +88,12 @@ function asOptionalBoolean(value: unknown, field: string): boolean | undefined {
   return value
 }
 
+function asOptionalNumber(value: unknown, field: string): number | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new ToolInputError(`${field} must be a number`)
+  return value
+}
+
 function asStringArray(value: unknown, field: string): string[] | undefined {
   if (value === undefined) return undefined
   if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
@@ -84,8 +102,46 @@ function asStringArray(value: unknown, field: string): string[] | undefined {
   return value as string[]
 }
 
+/** Shape-validate the optional structured evidence object of `team_report`.
+ *  Semantic limits (counts, lengths) are the backend's TEAM_REPORT_INVALID. */
+function parseReportEvidence(value: unknown): TeamReportEvidence | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new ToolInputError('evidence must be an object')
+  }
+  const raw = value as Record<string, unknown>
+  const evidence: TeamReportEvidence = {}
+  const files = asStringArray(raw.files, 'evidence.files')
+  if (files !== undefined) evidence.files = files
+  if (raw.tests !== undefined) {
+    if (!Array.isArray(raw.tests)) throw new ToolInputError('evidence.tests must be an array')
+    evidence.tests = raw.tests.map((item, index) => {
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+        throw new ToolInputError(`evidence.tests[${index}] must be an object`)
+      }
+      const entry = item as Record<string, unknown>
+      const command = asString(entry.command, `evidence.tests[${index}].command`)
+      if (typeof entry.ok !== 'boolean') {
+        throw new ToolInputError(`evidence.tests[${index}].ok must be a boolean`)
+      }
+      return { command, ok: entry.ok }
+    })
+  }
+  const commit = asOptionalString(raw.commit, 'evidence.commit')
+  if (commit !== undefined) evidence.commit = commit
+  const branch = asOptionalString(raw.branch, 'evidence.branch')
+  if (branch !== undefined) evidence.branch = branch
+  return evidence
+}
+
 function teamErrorOutcome(code: TeamErrorCode, message: string): ToolOutcome {
   return { text: JSON.stringify({ error: { code, message } }), isError: true }
+}
+
+/** Marker for a tool-authored error outcome (hook block) returned through
+ *  `invoke`: the text is prose for the model, not JSON. */
+class HookBlocked {
+  constructor(readonly outcome: ToolOutcome) {}
 }
 
 async function notifyAssignee(
@@ -108,6 +164,7 @@ async function notifyAssignee(
 async function invoke(fn: () => Promise<unknown>): Promise<ToolOutcome> {
   try {
     const value = await fn()
+    if (value instanceof HookBlocked) return value.outcome
     return { text: JSON.stringify(value) }
   } catch (err) {
     if (err instanceof TeamToolError) return teamErrorOutcome(err.code, err.message)
@@ -117,7 +174,7 @@ async function invoke(fn: () => Promise<unknown>): Promise<ToolOutcome> {
 
 const TEAM_PROMPT_ORDER = 190
 
-export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[] {
+export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: ToolHookPort): ToolDef[] {
   const teamSpawn: ToolDef<Record<string, unknown>> = {
     name: 'team_spawn',
     description:
@@ -305,7 +362,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
   const teamTaskCreate: ToolDef<Record<string, unknown>> = {
     name: 'team_task_create',
     description:
-      'Create a task on the shared team task board. The task gets a task-N id, starts pending, and carries an owner, dependencies (blockedBy), writeScopes and a CAS revision. When owner is a teammate, a team message is sent to them by default so they wake and act (pass notify:false to skip); other task changes do not wake anyone.',
+      'Create a task on the shared team task board. The task gets a task-N id, starts pending, and carries an owner, dependencies (blockedBy), writeScopes, optional acceptanceCriteria and a CAS revision. When owner is a teammate, a team message is sent to them by default so they wake and act (pass notify:false to skip); other task changes do not wake anyone. A configured TaskCreated hook runs before the task is kept — if it blocks, the task is not created and the hook reason is returned as the tool error.',
     guidance: TEAM_TASK_CREATE_GUIDANCE,
     promptOrder: TEAM_PROMPT_ORDER,
     schema: {
@@ -325,26 +382,65 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
           items: { type: 'string' },
           description: 'Relative file/glob hints for this task\'s writes. Advisory by default; enforced against teammate Write/Edit/NotebookEdit when the team enables writeScopes enforcement. Never a file lock.',
         },
+        acceptanceCriteria: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional acceptance criteria the verification loop checks the work against when the owner reports the task done.',
+        },
       },
       required: ['subject'],
       additionalProperties: false,
     },
-    async run(input) {
+    async run(input, ctx: ToolContext) {
       const subject = asString(input.subject, 'subject')
       const description = asOptionalString(input.description, 'description')
       const owner = asOptionalString(input.owner, 'owner')
       const notify = asOptionalBoolean(input.notify, 'notify')
       const blockedBy = asStringArray(input.blockedBy, 'blockedBy')
       const writeScopes = asStringArray(input.writeScopes, 'writeScopes')
+      const acceptanceCriteria = asStringArray(input.acceptanceCriteria, 'acceptanceCriteria')
       const request: TeamTaskCreateInput = {
         subject,
         ...(description !== undefined ? { description } : {}),
         ...(owner !== undefined ? { owner } : {}),
         ...(blockedBy !== undefined ? { blockedBy } : {}),
         ...(writeScopes !== undefined ? { writeScopes } : {}),
+        ...(acceptanceCriteria !== undefined ? { acceptanceCriteria } : {}),
       }
       return invoke(async () => {
         const task = await port.createTask(sessionId, request)
+        // TaskCreated runs BEFORE the assignment notice: a blocked creation
+        // must not wake the owner for a task that was rolled back.
+        if (hooks) {
+          const rollback = async (): Promise<void> => {
+            try {
+              await port.discardTask(sessionId, task.id)
+            } catch (rollbackErr) {
+              // Rollback is best-effort: the original hook result/error is
+              // what the model sees.
+              log.warn(`[${sessionId}] failed to roll back task ${task.id} after TaskCreated hook`, rollbackErr)
+            }
+          }
+          let decision
+          try {
+            decision = await hooks.dispatch('TaskCreated', {
+              task_id: task.id,
+              task_subject: task.subject,
+              task_description: task.description,
+            }, ctx.signal)
+          } catch (err) {
+            await rollback()
+            throw err
+          }
+          if (decision.action === 'block') {
+            const reason = decision.block?.reason ?? 'blocked by hook'
+            await rollback()
+            return new HookBlocked({
+              text: `Task "${task.subject}" (${task.id}) was not created: ${reason}`,
+              isError: true,
+            })
+          }
+        }
         if (notify === false || task.owner === undefined || task.owner === TEAM_LEAD_NAME) return { task }
         return notifyAssignee(sessionId, port, task, task.owner)
       })
@@ -409,7 +505,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
   const teamTaskUpdate: ToolDef<Record<string, unknown>> = {
     name: 'team_task_update',
     description:
-      'Update a task on the shared team task board. Actions: claim (take ownership, status -> in_progress; refused while dependencies are incomplete), release (clear owner, status -> pending), edit (subject/description/writeScopes; owner or lead), set_dependencies (replace blockedBy; acyclic; owner or lead), complete (blocked until dependencies complete; owner or lead), cancel (status -> cancelled; owner or lead), reopen (completed/cancelled -> pending; owner or lead), reassign (set owner, or owner:null to clear; lead only; assigning a teammate sends them a team message and wakes them by default unless notify:false), delete (tombstone; refused while other tasks depend on it; owner or lead). Pass expectedRevision to enable compare-and-set; a stale revision returns TEAM_TASK_STALE_REVISION.',
+      'Update a task on the shared team task board. Actions: claim (take ownership, status -> in_progress; refused while dependencies are incomplete), release (clear owner, status -> pending), edit (subject/description/writeScopes/acceptanceCriteria; owner or lead), set_dependencies (replace blockedBy; acyclic; owner or lead), complete (blocked until dependencies complete; owner or lead), accept (pending_review -> completed; lead only; optional feedback), request_changes (pending_review -> in_progress; lead only; feedback required and sent to the owner), cancel (status -> cancelled; owner or lead), reopen (completed/cancelled -> pending; owner or lead), reassign (set owner, or owner:null to clear; lead only; assigning a teammate sends them a team message and wakes them by default unless notify:false), delete (tombstone; refused while other tasks depend on it; owner or lead). A configured TaskCompleted hook runs before complete or accept lands — if it blocks, the task is unchanged and the hook reason is returned as the tool error. Pass expectedRevision to enable compare-and-set; a stale revision returns TEAM_TASK_STALE_REVISION.',
     guidance: TEAM_TASK_UPDATE_GUIDANCE,
     promptOrder: TEAM_PROMPT_ORDER,
     schema: {
@@ -428,6 +524,11 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
           items: { type: 'string' },
           description: 'edit: replacement write scopes (relative glob patterns).',
         },
+        acceptanceCriteria: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'edit: replacement acceptance criteria the verification loop checks the work against.',
+        },
         blockedBy: {
           type: 'array',
           items: { type: 'string' },
@@ -441,11 +542,15 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
           type: 'boolean',
           description: 'reassign only: when the new owner is a teammate, send them a team message that wakes them (default true).',
         },
+        feedback: {
+          type: 'string',
+          description: 'request_changes (required) or accept (optional): verification feedback; request_changes sends it to the task owner.',
+        },
       },
       required: ['taskId', 'action'],
       additionalProperties: false,
     },
-    async run(input) {
+    async run(input, ctx: ToolContext) {
       const taskId = asString(input.taskId, 'taskId')
       const action = asString(input.action, 'action') as TeamTaskUpdateAction
       if (!(TEAM_TASK_UPDATE_ACTIONS as readonly string[]).includes(action)) {
@@ -457,11 +562,13 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
       const subject = asOptionalString(input.subject, 'subject')
       const description = asOptionalString(input.description, 'description')
       const writeScopes = asStringArray(input.writeScopes, 'writeScopes')
+      const acceptanceCriteria = asStringArray(input.acceptanceCriteria, 'acceptanceCriteria')
       const blockedBy = asStringArray(input.blockedBy, 'blockedBy')
       let owner: string | null | undefined
       if (input.owner === null) owner = null
       else if (input.owner !== undefined) owner = asString(input.owner, 'owner')
       const notify = asOptionalBoolean(input.notify, 'notify')
+      const feedback = asOptionalString(input.feedback, 'feedback')
       const request: TeamTaskUpdateInput = {
         taskId,
         action,
@@ -469,13 +576,138 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
         ...(subject !== undefined ? { subject } : {}),
         ...(description !== undefined ? { description } : {}),
         ...(writeScopes !== undefined ? { writeScopes } : {}),
+        ...(acceptanceCriteria !== undefined ? { acceptanceCriteria } : {}),
         ...(blockedBy !== undefined ? { blockedBy } : {}),
         ...(owner !== undefined ? { owner } : {}),
+        ...(feedback !== undefined ? { feedback } : {}),
       }
       return invoke(async () => {
+        // TaskCompleted fires on the transition INTO completed (complete or
+        // accept), before the backend mutates: a block leaves the task
+        // unchanged and the hook reason is the model-visible tool error.
+        // Preflight the real transition conditions (role, status, CAS,
+        // ownership, blockedBy) so hooks with side effects do not run for
+        // calls the backend would refuse; the backend remains authoritative.
+        if (hooks && (action === 'complete' || action === 'accept')) {
+          const existing = await port.getTask(sessionId, taskId)
+          const actor = port.context(sessionId)
+          const casOk = input.expectedRevision === undefined || existing.revision === input.expectedRevision
+          let validTransition = false
+          if (actor !== null && casOk) {
+            if (action === 'accept') {
+              validTransition = actor.role === 'lead' && existing.status === 'pending_review'
+            } else {
+              validTransition = (actor.role === 'lead' || existing.owner === actor.name)
+                && existing.status !== 'pending_review'
+                && existing.status !== 'cancelled'
+                && existing.status !== 'completed'
+            }
+            if (validTransition && existing.blockedBy.length > 0) {
+              const tasks = await port.listTasks(sessionId)
+              const byId = new Map(tasks.map((candidate) => [candidate.id, candidate] as const))
+              validTransition = existing.blockedBy.every((depId) => {
+                const dep = byId.get(depId)
+                return dep !== undefined && dep.deletedAt === undefined && dep.status === 'completed'
+              })
+            }
+          }
+          if (validTransition) {
+            const decision = await hooks.dispatch('TaskCompleted', {
+              task_id: existing.id,
+              task_subject: existing.subject,
+              task_description: existing.description,
+            }, ctx.signal)
+            if (decision.action === 'block') {
+              const reason = decision.block?.reason ?? 'blocked by hook'
+              return new HookBlocked({
+                text: `Task "${existing.subject}" (${existing.id}) was not completed: ${reason}`,
+                isError: true,
+              })
+            }
+          }
+        }
         const task = await port.updateTask(sessionId, request)
         if (action !== 'reassign' || notify === false || task.owner === undefined || task.owner === TEAM_LEAD_NAME) return { task }
         return notifyAssignee(sessionId, port, task, task.owner)
+      })
+    },
+  }
+
+  const teamReport: ToolDef<Record<string, unknown>> = {
+    name: 'team_report',
+    description:
+      'Submit a structured report on a shared team task you own (the lead may also report). outcome "done" moves the task from in_progress to pending_review so the lead can verify it (accept or request_changes); "blocked" and "question" keep the task in_progress and carry a blocker or question. Attach optional evidence (files, test commands with pass/fail, commit, branch). The lead gets a Team notice with the outcome and summary; the full report stays on the task (team_task_get). Pass expectedRevision to guard against a concurrent change.',
+    guidance: TEAM_REPORT_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    schema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: 'Task id, e.g. "task-1".' },
+        outcome: {
+          type: 'string',
+          enum: [...TEAM_REPORT_OUTCOMES],
+          description: '"done" moves the task to pending_review; "blocked" and "question" keep it in_progress.',
+        },
+        summary: { type: 'string', description: 'Concise report of what was done, what is blocked, or what you need answered.' },
+        evidence: {
+          type: 'object',
+          properties: {
+            files: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Files or paths changed or inspected.',
+            },
+            tests: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  command: { type: 'string', description: 'Test command that was run.' },
+                  ok: { type: 'boolean', description: 'Whether the command passed.' },
+                },
+                required: ['command', 'ok'],
+                additionalProperties: false,
+              },
+              description: 'Test commands run and whether they passed.',
+            },
+            commit: { type: 'string', description: 'Commit hash, when one was made.' },
+            branch: { type: 'string', description: 'Branch name, when relevant.' },
+          },
+          additionalProperties: false,
+        },
+        blocker: { type: 'string', description: 'blocked: what external dependency or obstacle stops the work.' },
+        question: { type: 'string', description: 'question: the decision or answer you need.' },
+        expectedRevision: {
+          type: 'number',
+          description: 'CAS guard: fail with TEAM_TASK_STALE_REVISION unless the task is still at this revision.',
+        },
+      },
+      required: ['taskId', 'outcome', 'summary'],
+      additionalProperties: false,
+    },
+    async run(input) {
+      const taskId = asString(input.taskId, 'taskId')
+      const outcome = asString(input.outcome, 'outcome')
+      if (!isTeamReportOutcome(outcome)) {
+        throw new ToolInputError(`outcome must be one of ${TEAM_REPORT_OUTCOMES.join(', ')}`)
+      }
+      const summary = asString(input.summary, 'summary')
+      const evidence = parseReportEvidence(input.evidence)
+      const blocker = asOptionalString(input.blocker, 'blocker')
+      const question = asOptionalString(input.question, 'question')
+      const expectedRevision = asOptionalNumber(input.expectedRevision, 'expectedRevision')
+      const request: TeamReportInput = {
+        taskId,
+        outcome,
+        summary,
+        ...(evidence !== undefined ? { evidence } : {}),
+        ...(blocker !== undefined ? { blocker } : {}),
+        ...(question !== undefined ? { question } : {}),
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+      }
+      return invoke(async () => {
+        const task = await port.reportTask(sessionId, request)
+        return { task }
       })
     },
   }
@@ -490,6 +722,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string): ToolDef[
     teamTaskList,
     teamTaskGet,
     teamTaskUpdate,
+    teamReport,
   ]
 }
 
@@ -532,10 +765,12 @@ export function renderTeamPolicy(ctx: TeamToolContext): string {
         '- Per-member composition: `team_spawn` optionally overrides `model` (a model from this profile\'s list), `effort` (a level the effective model offers; `null` clears your inherited level — changing the model also drops it), `agent` (an enabled personal agent preset; `null` clears your inherited persona) and `permissionMode` (`default` = Ask, `auto`, `bypassPermissions`; never broader than your own). Unspecified fields inherit your session. An agent preset\'s own model/effort/permissionMode pins win and conflict with an explicit override of the same field — use a preset without the pin instead. Use personal agent presets for custom prompts, tools, skills, MCP, hooks or maxTurns; there are no raw per-spawn tool overrides.',
         '- You alone can manage teammates with `team_member_update`: `stop` interrupts a teammate\'s current turn or queued input (queued team messages stay pending for a later idle boundary instead of starting a new turn; no turn in flight — idle, dormant, or only background work — is a no-op), `sleep` unloads an idle teammate to release its resources (refused while working — wait for its work to finish, or stop an in-flight turn first), and `wake` restores a dormant/slept teammate without starting a turn. An idle/dormant stop or sleep and a live wake are no-ops.',
         '- `team_remove_member` permanently deletes a teammate and its session and releases its open tasks to the unowned pending pool. It is destructive and requires user permission unless permissions are bypassed, so use it only when the user agrees or the teammate is done.',
+        '- Verify teammate work: when an owner reports `done` the task enters `pending_review`. Review it (the report and evidence stay on the task — read it with `team_task_get`) and call `team_task_update` with `action: "accept"` (optional `feedback`) or `action: "request_changes"` (`feedback` required — it is sent to the owner and the task returns to `in_progress`). You alone can accept or request changes.',
       ]
     : [
         `- You were spawned by the lead as a durable teammate session named "${ctx.name}". You cannot spawn more teammates and you cannot manage members (stop, sleep, wake, remove) — only the lead can; report blockers or ask for a split via \`team_send_message\` to "lead".`,
         '- Work on tasks from the shared team task board: claim a task before editing, keep its status current, and complete it when done.',
+        '- Report progress with `team_report` (outcome `done` / `blocked` / `question`, a summary, and optional evidence files/tests/commit/branch, blocker or question). `done` moves your task to `pending_review`; `blocked`/`question` keep it `in_progress`. Only the lead can accept it or request changes — fix and report again when changes are requested.',
       ]
   return [
     '# Agent Team',
@@ -544,7 +779,8 @@ export function renderTeamPolicy(ctx: TeamToolContext): string {
     workspaceLine,
     '',
     ...roleRules,
-    '- Shared task board: use `team_task_create`, `team_task_list`, `team_task_get`, and `team_task_update`. Claim before working; respect `blockedBy` dependencies; pass `expectedRevision` on updates to avoid overwriting concurrent changes; only the lead can reassign owners; tasks marked `deleted` are tombstones. `writeScopes` are relative glob patterns (`*` one segment, `**` any segments, `?` one character); invalid/absolute/`..` patterns are rejected.',
+    '- Shared task board: use `team_task_create`, `team_task_list`, `team_task_get`, `team_task_update`, and `team_report`. Claim before working; respect `blockedBy` dependencies (only `completed` satisfies them); pass `expectedRevision` on updates to avoid overwriting concurrent changes; only the lead can reassign owners; tasks marked `deleted` are tombstones. Tasks may carry `acceptanceCriteria`; a task in `pending_review` cannot be claimed, released, reassigned or completed. `writeScopes` are relative glob patterns (`*` one segment, `**` any segments, `?` one character); invalid/absolute/`..` patterns are rejected.',
+    '- Task hooks: `TaskCreated` runs when a task is created and `TaskCompleted` before `complete`/`accept` lands; a blocking hook refuses the change with its reason as the tool error and leaves the task unchanged.',
     `- \`team_list_agents\` shows each teammate's live status (idle, working, dormant, terminated, pending permissions), any worktree branch and effective configuration (model, effort, permissionMode, agent). \`team_send_message\` delivers a user message to "lead" or a teammate: busy targets queue it unless \`steer\` is requested, idle targets start a turn, and the lead receives a completion notice when a teammate's turn settles — do not poll.`,
     '- Assigning a task to a teammate (`team_task_create` with a teammate owner, or `team_task_update` action `reassign`) sends them a team message and wakes them by default; pass `notify:false` to skip that. Other task changes (edits, status, dependencies) do not wake anyone — send an explicit `team_send_message` when a teammate needs to act.',
     '- Approvals: a teammate\'s tool-permission, question and plan-review requests are answered by the user from the Team page. You cannot approve or deny them. When a teammate starts waiting for approval, the lead receives a Team notice — do not poll, approve, or retry on its behalf.',

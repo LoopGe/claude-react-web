@@ -871,3 +871,50 @@ describe('HookEngine.dispatch — executor context', () => {
     expect(calls[0].input).toBe(input)
   })
 })
+
+describe('HookEngine.dispatch — TeammateIdle model-target block', () => {
+  it('exit-2 block reason targets the teammate model (not the user)', async () => {
+    const blocked: HookExecResult = {
+      outcome: 'blocked',
+      exitCode: 2,
+      stdout: '',
+      stderr: 'finish the task before going idle',
+    }
+    const { executor, calls } = fixedExecutor(blocked)
+    const engine = engineWith({ command: executor }, [{ hooks: [command('idle-guard.sh')] }])
+    const input = { hook_event_name: 'TeammateIdle', teammate_name: 'worker', team_name: 'lead-id' }
+    expect(await engine.dispatch('TeammateIdle', input, ctx())).toEqual({
+      action: 'block',
+      block: { reason: 'finish the task before going idle', target: 'model' },
+      additionalContext: [],
+    })
+    // TeammateIdle has no matcher target: hooks still run and receive the input.
+    expect(calls).toHaveLength(1)
+    expect(calls[0].input).toBe(input)
+  })
+
+  it('exit-0 decision:"block" also yields a model-target block for TeammateIdle', async () => {
+    const result: HookExecResult = {
+      outcome: 'success',
+      exitCode: 0,
+      stdout: '',
+      stderr: '',
+      decision: { decision: 'block', reason: 'report first' },
+    }
+    const { executor } = fixedExecutor(result)
+    const engine = engineWith({ command: executor }, [{ hooks: [command('idle-guard.sh')] }])
+    const decision = await engine.dispatch('TeammateIdle', { teammate_name: 'worker', team_name: 'lead-id' }, ctx())
+    expect(decision.action).toBe('block')
+    expect(decision.block).toEqual({ reason: 'report first', target: 'model' })
+  })
+
+  it('carries TeammateIdle hookSpecificOutput.additionalContext as continuation feedback', async () => {
+    const result = withHso({ hookEventName: 'TeammateIdle', additionalContext: 'finish the report first' })
+    const { executor } = fixedExecutor(result)
+    const engine = engineWith({ command: executor }, [{ hooks: [command('idle-guard.sh')] }])
+    expect(await engine.dispatch('TeammateIdle', { teammate_name: 'worker', team_name: 'lead-id' }, ctx())).toEqual({
+      action: 'continue',
+      additionalContext: ['finish the report first'],
+    })
+  })
+})

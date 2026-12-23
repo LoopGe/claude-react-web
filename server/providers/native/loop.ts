@@ -228,6 +228,12 @@ export interface LoopDeps {
    *  rewake Stop hook checks it and terminates instead of re-waking forever.
    *  Absent/false = an ordinary user turn (fresh guard). */
   initialStopHookActive?: boolean
+  /** Teammate identity for the TeammateIdle seam. Present ONLY on an enabled
+   *  teammate session's main turn (teammateName = the member's unique slug,
+   *  teamName = the team root session id); lead, non-team, disabled-team and
+   *  nested Agent/Task turns leave it absent/null, so TeammateIdle never
+   *  dispatches for them. */
+  teammateIdle?: { teammateName: string; teamName: string } | null
 }
 
 /** Per-round facts shared by the beforeRound / recoverRound hooks. `round` is
@@ -369,6 +375,7 @@ export async function runTurn(
   // A wake turn seeds the guard true (RS §4.4 stopHookActive notification fact).
   let stopHookActive = deps.initialStopHookActive === true
   let stopBlockCount = 0
+  let idleBlockCount = 0
   const initialMessages = Array.isArray(turnInput) ? turnInput : [turnInput]
   appendHistory(...initialMessages)
   deps.onInitialMessagesOwned?.()
@@ -563,6 +570,7 @@ export async function runTurn(
       // API round; additionalContext is the non-error feedback continuation
       // channel (same capped path). An aborted turn is an interrupt, not a
       // model stop — no Stop dispatch (the CLI cancels its stop hooks on abort).
+      let stopAllowsIdle = true
       if (deps.dispatchHook && !deps.suppressStopHook && !signal.aborted) {
         const stopDecision = await deps.dispatchHook('Stop', {
           session_id: ctx.sessionId,
@@ -575,8 +583,11 @@ export async function runTurn(
         // when the merged action is block. The engine merge is sticky-false —
         // any hook's continue:false wins and a later continue:true cannot
         // resurrect continuation (the CLI's preventContinuation short-circuit) —
-        // and the seam consumes that merged fact.
-        if (stopDecision.continue !== false) {
+        // and the seam consumes that merged fact. A Stop hook that forbids
+        // continuation also suppresses the TeammateIdle idle seam for this stop.
+        if (stopDecision.continue === false) {
+          stopAllowsIdle = false
+        } else {
           const feedback: string[] = []
           if (stopDecision.action === 'block') {
             const reason = stopDecision.block?.reason ?? ''
@@ -598,6 +609,52 @@ export async function runTurn(
                 type: 'informational',
                 text: `A hook blocked the turn from ending ${stopBlockCount} consecutive times — overriding and ending turn. `
                   + "For Stop hooks, check stop_hook_active in the input and return success while it's true.",
+                sessionId: ctx.sessionId,
+                uuid: ctx.uuid(),
+                parentToolUseId: ctx.parentToolUseId ?? null,
+              })
+              break
+            }
+            appendHistory({ role: 'user', content: [{ type: 'text', text: feedback.join('\n') }] })
+            continue
+          }
+        }
+      }
+      // TeammateIdle seam: a teammate about to go idle dispatches TeammateIdle
+      // only after the Stop hooks allowed the turn to end (CLI parity: it runs
+      // after Stop hooks pass). Exit-2 / block feedback or additionalContext
+      // continues the turn exactly like Stop feedback and shares the same
+      // forced-continuation cap, so a hook cannot loop the teammate forever.
+      // No dispatch for a nested run (no teammateIdle identity + suppressStopHook),
+      // an aborted turn, or a maxTurns-capped round.
+      if (stopAllowsIdle && deps.teammateIdle && deps.dispatchHook && !deps.suppressStopHook && !signal.aborted && !capped) {
+        const idleDecision = await deps.dispatchHook('TeammateIdle', {
+          session_id: ctx.sessionId,
+          cwd: liveCwd(deps),
+          hook_event_name: 'TeammateIdle',
+          teammate_name: deps.teammateIdle.teammateName,
+          team_name: deps.teammateIdle.teamName,
+        }, { signal, hasContext: true })
+        // continue:false overrides exit-2 here too (RS §2.3 parity): the
+        // teammate goes idle without a feedback continuation.
+        if (idleDecision.continue !== false) {
+          const feedback: string[] = []
+          if (idleDecision.action === 'block') {
+            const reason = idleDecision.block?.reason ?? ''
+            feedback.push(reason.trim() !== '' ? reason : 'TeammateIdle hook blocked the teammate from going idle.')
+          }
+          for (const context of idleDecision.additionalContext) {
+            if (context.trim() !== '') feedback.push(context)
+          }
+          if (feedback.length > 0) {
+            stopBlockCount++
+            idleBlockCount++
+            stopHookActive = true
+            if (stopBlockCount > STOP_BLOCK_CAP) {
+              deps.emit({
+                type: 'informational',
+                text: `A TeammateIdle hook blocked the teammate from going idle ${idleBlockCount} consecutive times — overriding and ending turn. `
+                  + 'For TeammateIdle hooks, return success when the teammate is allowed to go idle.',
                 sessionId: ctx.sessionId,
                 uuid: ctx.uuid(),
                 parentToolUseId: ctx.parentToolUseId ?? null,

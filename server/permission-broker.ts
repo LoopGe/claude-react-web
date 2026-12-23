@@ -219,7 +219,7 @@ const SAFE_AUTO_TOOLS: ReadonlySet<string> = new Set([
   // teammate session, so it goes through the normal classifier gate in auto
   // mode and prompts the user in default mode.
   'team_spawn', 'team_member_update', 'team_list_agents', 'team_send_message',
-  'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
+  'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'team_report',
   // User interaction (intercepted above but guard just in case)
   'AskUserQuestion',
   // Non-destructive (WebSearch intentionally excluded — network op per SDK)

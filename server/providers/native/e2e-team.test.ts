@@ -50,7 +50,7 @@ function toolUseTurn(id: string, name: string, input: Record<string, unknown>): 
 
 const TEAM_TOOL_NAMES = [
   'team_spawn', 'team_member_update', 'team_remove_member', 'team_list_agents', 'team_send_message',
-  'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
+  'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'team_report',
 ]
 const TEAM_LEAD_ONLY_TOOL_NAMES = ['team_spawn', 'team_member_update', 'team_remove_member']
 

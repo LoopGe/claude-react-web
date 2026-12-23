@@ -18,9 +18,17 @@ import {
   TEAM_MAX_MEMBERS,
   TEAM_MAX_MESSAGES,
   TEAM_MAX_TASKS,
+  TEAM_REPORT_EVIDENCE_FILES_MAX,
+  TEAM_REPORT_EVIDENCE_TESTS_MAX,
+  TEAM_REPORT_FEEDBACK_MAX,
+  TEAM_REPORT_SUMMARY_MAX,
+  TEAM_TASK_ACCEPTANCE_ITEM_MAX,
+  TEAM_TASK_ACCEPTANCE_MAX,
+  formatTaskChangesRequestedText,
   formatTeamApprovalNoticeText,
   formatTeamMessageText,
   formatTeamNoticeText,
+  formatTeamReportNoticeText,
   parseTeamDeliveryBatch,
   type TeamErrorCode,
   type TeamMemberComposition,
@@ -581,6 +589,29 @@ describe('TeamService', () => {
       // The id is never reused.
       const next = await service.createTask(LEAD, { subject: 'next' })
       expect(next.id).toBe('task-3')
+
+      // An unowned task's creator can delete it (TaskCreated hook rollback);
+      // another member still cannot.
+      const own = await service.createTask(WORKER, { subject: 'rollback-me' })
+      await expectCode(
+        service.updateTask(WORKER2, { taskId: own.id, action: 'delete' }),
+        'TEAM_TASK_UNAUTHORIZED', 403,
+      )
+      const rolledBack = await service.updateTask(WORKER, { taskId: own.id, action: 'delete' })
+      expect(rolledBack.deletedAt).toBeTypeOf('number')
+
+      // The internal discard path bypasses a concurrent claim and drops the
+      // id from dependent blockedBy lists (TaskCreated hook rollback).
+      const pendingCreate = await service.createTask(WORKER, { subject: 'hook-blocked' })
+      const hookedDependent = await service.createTask(LEAD, { subject: 'depending', blockedBy: [pendingCreate.id] })
+      await service.updateTask(WORKER2, { taskId: pendingCreate.id, action: 'claim' })
+      await expectCode(service.discardTask(WORKER2, pendingCreate.id), 'TEAM_TASK_UNAUTHORIZED', 403)
+      await service.discardTask(WORKER, pendingCreate.id)
+      const afterDiscard = await service.getTask(LEAD, hookedDependent.id)
+      expect(afterDiscard.blockedBy).toEqual([])
+      await expectCode(service.getTask(LEAD, pendingCreate.id), 'TEAM_TASK_NOT_FOUND', 404)
+      // Idempotent when the task is already gone/tombstoned.
+      await service.discardTask(WORKER, pendingCreate.id)
     })
 
     it('lists and filters tasks, excluding tombstones', async () => {
@@ -605,6 +636,300 @@ describe('TeamService', () => {
         draft.nextTaskNumber = TEAM_MAX_TASKS + 1
       })
       await expectCode(service.createTask(LEAD, { subject: 'one too many' }), 'TEAM_TASK_LIMIT', 409)
+    })
+  })
+
+  describe('task reports and verification', () => {
+    const claimOwned = async (subject: string, extra: Record<string, unknown> = {}) => {
+      const task = await service.createTask(LEAD, { subject, owner: 'worker', ...extra })
+      return service.updateTask(WORKER, { taskId: task.id, action: 'claim' })
+    }
+
+    it('normalizes and stores acceptanceCriteria on create and edit', async () => {
+      const task = await service.createTask(LEAD, {
+        subject: 'criteria',
+        acceptanceCriteria: [' tests pass ', 'tests pass', '', 'no regressions'],
+      })
+      expect(task.acceptanceCriteria).toEqual(['tests pass', 'no regressions'])
+      const empty = await service.createTask(LEAD, { subject: 'empty criteria', acceptanceCriteria: [] })
+      expect(empty.acceptanceCriteria).toBeUndefined()
+
+      // acceptanceCriteria alone is a valid edit patch; [] / blanks clear it.
+      const edited = await service.updateTask(LEAD, { taskId: task.id, action: 'edit', acceptanceCriteria: [' only one ', 'only one'] })
+      expect(edited.acceptanceCriteria).toEqual(['only one'])
+      const cleared = await service.updateTask(LEAD, { taskId: task.id, action: 'edit', acceptanceCriteria: ['  '] })
+      expect(cleared.acceptanceCriteria).toBeUndefined()
+
+      await expectCode(service.createTask(LEAD, { subject: 'x', acceptanceCriteria: 'nope' as never }), 'TEAM_TASK_INVALID', 400)
+      await expectCode(service.createTask(LEAD, { subject: 'x', acceptanceCriteria: [1] as never }), 'TEAM_TASK_INVALID', 400)
+      await expectCode(
+        service.createTask(LEAD, { subject: 'x', acceptanceCriteria: Array.from({ length: TEAM_TASK_ACCEPTANCE_MAX + 1 }, (_, i) => `c${i}`) }),
+        'TEAM_TASK_INVALID', 400,
+      )
+      await expectCode(
+        service.createTask(LEAD, { subject: 'x', acceptanceCriteria: ['x'.repeat(TEAM_TASK_ACCEPTANCE_ITEM_MAX + 1)] }),
+        'TEAM_TASK_INVALID', 400,
+      )
+      await expectCode(
+        service.updateTask(LEAD, { taskId: task.id, action: 'edit', acceptanceCriteria: 'nope' as never }),
+        'TEAM_TASK_INVALID', 400,
+      )
+    })
+
+    it('reportTask authorizes owner/lead, requires in_progress, validates input and CAS', async () => {
+      const task = await service.createTask(LEAD, { subject: 'report', owner: 'worker' })
+      // pending task has not been claimed yet
+      await expectCode(service.reportTask(WORKER, { taskId: task.id, outcome: 'done', summary: 'x' }), 'TEAM_TASK_INVALID', 409)
+      const claimed = await service.updateTask(WORKER, { taskId: task.id, action: 'claim' })
+      // another member cannot report on someone else's task
+      await expectCode(service.reportTask(WORKER2, { taskId: task.id, outcome: 'done', summary: 'x' }), 'TEAM_TASK_UNAUTHORIZED', 403)
+      // an unowned task has no member reporter
+      const unowned = await service.createTask(LEAD, { subject: 'unowned' })
+      await expectCode(service.reportTask(WORKER, { taskId: unowned.id, outcome: 'done', summary: 'x' }), 'TEAM_TASK_UNAUTHORIZED', 403)
+
+      await expectCode(service.reportTask(WORKER, { taskId: claimed.id, outcome: 'nope' as never, summary: 'x' }), 'TEAM_REPORT_INVALID', 400)
+      await expectCode(service.reportTask(WORKER, { taskId: claimed.id, outcome: 'done', summary: '   ' }), 'TEAM_REPORT_INVALID', 400)
+      await expectCode(
+        service.reportTask(WORKER, { taskId: claimed.id, outcome: 'done', summary: 'x'.repeat(TEAM_REPORT_SUMMARY_MAX + 1) }),
+        'TEAM_REPORT_INVALID', 400,
+      )
+      await expectCode(service.reportTask(WORKER, { taskId: claimed.id, outcome: 'blocked', summary: 'x' }), 'TEAM_REPORT_INVALID', 400)
+      await expectCode(service.reportTask(WORKER, { taskId: claimed.id, outcome: 'blocked', summary: 'x', blocker: '  ' }), 'TEAM_REPORT_INVALID', 400)
+      await expectCode(service.reportTask(WORKER, { taskId: claimed.id, outcome: 'question', summary: 'x', question: '  ' }), 'TEAM_REPORT_INVALID', 400)
+      await expectCode(service.reportTask(WORKER, { taskId: 'task-404', outcome: 'done', summary: 'x' }), 'TEAM_TASK_NOT_FOUND', 404)
+      await expectCode(
+        service.reportTask(WORKER, { taskId: claimed.id, outcome: 'done', summary: 'x', expectedRevision: 1 }),
+        'TEAM_TASK_STALE_REVISION', 409,
+      )
+      expect(host.deliveries).toHaveLength(0)
+    })
+
+    it('validates report evidence strictly', async () => {
+      const claimed = await claimOwned('evidence')
+      const invalid: Array<Record<string, unknown>> = [
+        { files: 'src/a.ts' },
+        { files: [1] },
+        { files: Array.from({ length: TEAM_REPORT_EVIDENCE_FILES_MAX + 1 }, (_, i) => `f${i}.ts`) },
+        { files: ['x'.repeat(501)] },
+        { tests: 'npm test' },
+        { tests: [{ command: 'npm test' }] },
+        { tests: [{ command: 'npm test', ok: 'yes' }] },
+        { tests: [{ command: '', ok: true }] },
+        { tests: [{ command: 'x'.repeat(501), ok: true }] },
+        { tests: Array.from({ length: TEAM_REPORT_EVIDENCE_TESTS_MAX + 1 }, () => ({ command: 'npm test', ok: true })) },
+        { tests: [{ command: 'npm test', ok: true, extra: true }] },
+        { commit: 42 },
+        { branch: ['main'] },
+        { unknown: true },
+      ]
+      for (const evidence of invalid) {
+        await expectCode(
+          service.reportTask(WORKER, { taskId: claimed.id, outcome: 'done', summary: 'x', evidence: evidence as never }),
+          'TEAM_REPORT_INVALID', 400,
+        )
+      }
+      await expectCode(
+        service.reportTask(WORKER, { taskId: claimed.id, outcome: 'done', summary: 'x', evidence: 'nope' as never }),
+        'TEAM_REPORT_INVALID', 400,
+      )
+      // The task was never mutated by the rejected reports.
+      expect((await service.getTask(WORKER, claimed.id)).status).toBe('in_progress')
+    })
+
+    it('done moves the task to pending_review, notifies the lead once, and suppresses the completion notice', async () => {
+      const claimed = await claimOwned('report')
+      const questioned = await service.reportTask(WORKER, {
+        taskId: claimed.id, outcome: 'question', summary: ' which branch? ', question: 'main or dev?',
+        expectedRevision: claimed.revision,
+      })
+      expect(questioned.status).toBe('in_progress')
+      expect(questioned.revision).toBe(claimed.revision + 1)
+      expect(questioned.report).toMatchObject({ outcome: 'question', summary: 'which branch?', question: 'main or dev?', by: 'worker' })
+      expect(questioned.report!.blocker).toBeUndefined()
+      expect(questioned.report!.evidence).toBeUndefined()
+      expect(questioned.report!.at).toBeTypeOf('number')
+      expect(host.deliveries).toEqual([{
+        sessionId: LEAD,
+        text: formatTeamReportNoticeText('worker', questioned, questioned.report!),
+        origin: { kind: 'team-notice', from: 'worker' },
+      }])
+
+      const done = await service.reportTask(WORKER, {
+        taskId: claimed.id, outcome: 'done', summary: 'implemented', blocker: 'ignored for done',
+        evidence: { files: [' src/a.ts ', ''], tests: [{ command: ' npm test ', ok: true }], commit: ' abc ', branch: ' feat ' },
+        expectedRevision: questioned.revision,
+      })
+      expect(done.status).toBe('pending_review')
+      expect(done.report).toMatchObject({
+        outcome: 'done', summary: 'implemented', by: 'worker',
+        evidence: { files: ['src/a.ts'], tests: [{ command: 'npm test', ok: true }], commit: 'abc', branch: 'feat' },
+      })
+      expect(done.report!.blocker).toBeUndefined()
+      expect(host.deliveries).toHaveLength(2)
+      expect(host.deliveries[1]).toMatchObject({
+        sessionId: LEAD,
+        text: formatTeamReportNoticeText('worker', done, done.report!),
+        origin: { kind: 'team-notice', from: 'worker' },
+      })
+
+      // The report already notified the lead; the settle adds no completion notice.
+      await service.onTurnSettled(WORKER, { summary: 'finished' })
+      expect(host.deliveries).toHaveLength(2)
+      const notices = (await service.snapshotForSession(LEAD)).messages.filter((m) => m.kind === 'notice')
+      expect(notices).toHaveLength(2)
+      expect(notices[0]).toMatchObject({ from: 'worker', to: 'lead', delivered: true })
+
+      // blocked keeps the task in progress and stores the blocker.
+      const blockedTask = await claimOwned('blocked')
+      const blocked = await service.reportTask(WORKER, {
+        taskId: blockedTask.id, outcome: 'blocked', summary: 'stuck', blocker: 'waiting on API key', question: 'ignored',
+      })
+      expect(blocked.status).toBe('in_progress')
+      expect(blocked.report).toMatchObject({ outcome: 'blocked', summary: 'stuck', blocker: 'waiting on API key', by: 'worker' })
+      expect(blocked.report!.question).toBeUndefined()
+    })
+
+    it('a fresh report clears the previous verification', async () => {
+      const claimed = await claimOwned('cycle')
+      await service.reportTask(WORKER, { taskId: claimed.id, outcome: 'done', summary: 'v1' })
+      const changes = await service.updateTask(LEAD, { taskId: claimed.id, action: 'request_changes', feedback: 'revise' })
+      expect(changes.verification).toMatchObject({ decision: 'changes_requested', feedback: 'revise' })
+      const again = await service.reportTask(WORKER, { taskId: claimed.id, outcome: 'done', summary: 'v2' })
+      expect(again.status).toBe('pending_review')
+      expect(again.verification).toBeUndefined()
+      expect(again.report).toMatchObject({ outcome: 'done', summary: 'v2' })
+    })
+
+    it('lead reports send no notice; a failed member report notice is recorded, not thrown', async () => {
+      const claimed = await claimOwned('lead reads')
+      const leadReported = await service.reportTask(LEAD, { taskId: claimed.id, outcome: 'done', summary: 'lead verified' })
+      expect(leadReported.status).toBe('pending_review')
+      expect(leadReported.report).toMatchObject({ outcome: 'done', by: 'lead' })
+      expect(host.deliveries).toHaveLength(0)
+
+      const second = await claimOwned('failure')
+      host.deliveryResult = { ok: false, error: 'offline' }
+      const failed = await service.reportTask(WORKER, { taskId: second.id, outcome: 'done', summary: 'done anyway' })
+      expect(failed.status).toBe('pending_review')
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.messages.at(-1)).toMatchObject({ kind: 'notice', from: 'worker', delivered: false, error: 'offline' })
+      // The completion notice stays suppressed even though the report notice failed.
+      await service.onTurnSettled(WORKER, { summary: 'finished' })
+      expect(host.deliveries).toHaveLength(1)
+    })
+
+    it('accept is lead-only, needs pending_review and unblocked dependencies, and records verification', async () => {
+      const claimed = await claimOwned('review')
+      const reported = await service.reportTask(WORKER, { taskId: claimed.id, outcome: 'done', summary: 'ready' })
+      await expectCode(service.updateTask(WORKER, { taskId: claimed.id, action: 'accept' }), 'TEAM_LEAD_REQUIRED', 403)
+      const open = await service.createTask(LEAD, { subject: 'open', owner: 'worker' })
+      await expectCode(service.updateTask(LEAD, { taskId: open.id, action: 'accept' }), 'TEAM_TASK_INVALID', 409)
+      await expectCode(
+        service.updateTask(LEAD, { taskId: claimed.id, action: 'accept', feedback: 'x'.repeat(TEAM_REPORT_FEEDBACK_MAX + 1) }),
+        'TEAM_TASK_INVALID', 400,
+      )
+      const accepted = await service.updateTask(LEAD, { taskId: claimed.id, action: 'accept', expectedRevision: reported.revision })
+      expect(accepted.status).toBe('completed')
+      expect(accepted.verification).toMatchObject({ decision: 'accepted', by: 'lead' })
+      expect(accepted.verification!.feedback).toBeUndefined()
+      expect(accepted.verification!.at).toBeTypeOf('number')
+      expect(accepted.report).toMatchObject({ outcome: 'done', summary: 'ready' })
+      expect(host.deliveries).toHaveLength(1) // only the report notice above
+
+      // A whitespace-only accept feedback is treated as absent; a real one is kept.
+      const withFeedback = await claimOwned('feedback')
+      await service.reportTask(WORKER, { taskId: withFeedback.id, outcome: 'done', summary: 'ready' })
+      const blank = await service.updateTask(LEAD, { taskId: withFeedback.id, action: 'accept', feedback: '   ' })
+      expect(blank.verification).toMatchObject({ decision: 'accepted', by: 'lead' })
+      expect(blank.verification!.feedback).toBeUndefined()
+
+      // Uncompleted dependencies block accept (direct dep and via pending_review).
+      const dep = await service.createTask(LEAD, { subject: 'dep', owner: 'worker' })
+      const dependent = await claimOwned('dep-blocked')
+      await service.reportTask(WORKER, { taskId: dependent.id, outcome: 'done', summary: 'ready' })
+      await service.updateTask(LEAD, { taskId: dependent.id, action: 'set_dependencies', blockedBy: [dep.id] })
+      await expectCode(service.updateTask(LEAD, { taskId: dependent.id, action: 'accept', feedback: 'looks good' }), 'TEAM_TASK_BLOCKED', 409)
+      // A pending_review dependency does not count as completed.
+      await service.updateTask(WORKER, { taskId: dep.id, action: 'claim' })
+      await service.reportTask(WORKER, { taskId: dep.id, outcome: 'done', summary: 'dep ready' })
+      const after = await service.createTask(LEAD, { subject: 'after dep', owner: 'worker', blockedBy: [dep.id] })
+      await expectCode(service.updateTask(WORKER, { taskId: after.id, action: 'claim' }), 'TEAM_TASK_BLOCKED', 409)
+      await service.updateTask(LEAD, { taskId: dep.id, action: 'accept', feedback: 'ok' })
+      const acceptedDependent = await service.updateTask(LEAD, { taskId: dependent.id, action: 'accept', feedback: 'looks good' })
+      expect(acceptedDependent.status).toBe('completed')
+      expect(acceptedDependent.verification).toMatchObject({ decision: 'accepted', feedback: 'looks good', by: 'lead' })
+    })
+
+    it('request_changes is lead-only, requires feedback, returns to in_progress and messages the owner', async () => {
+      const claimed = await claimOwned('review')
+      const reported = await service.reportTask(WORKER, { taskId: claimed.id, outcome: 'done', summary: 'v1' })
+      await expectCode(
+        service.updateTask(WORKER, { taskId: claimed.id, action: 'request_changes', feedback: 'x' }),
+        'TEAM_LEAD_REQUIRED', 403,
+      )
+      await expectCode(service.updateTask(LEAD, { taskId: claimed.id, action: 'request_changes' }), 'TEAM_TASK_INVALID', 400)
+      await expectCode(service.updateTask(LEAD, { taskId: claimed.id, action: 'request_changes', feedback: '   ' }), 'TEAM_TASK_INVALID', 400)
+      await expectCode(
+        service.updateTask(LEAD, { taskId: claimed.id, action: 'request_changes', feedback: 'x'.repeat(TEAM_REPORT_FEEDBACK_MAX + 1) }),
+        'TEAM_TASK_INVALID', 400,
+      )
+      const open = await service.createTask(LEAD, { subject: 'open', owner: 'worker' })
+      await service.updateTask(WORKER, { taskId: open.id, action: 'claim' })
+      await expectCode(
+        service.updateTask(LEAD, { taskId: open.id, action: 'request_changes', feedback: 'x' }),
+        'TEAM_TASK_INVALID', 409,
+      )
+
+      const changes = await service.updateTask(LEAD, {
+        taskId: claimed.id, action: 'request_changes', feedback: ' add tests ', expectedRevision: reported.revision,
+      })
+      expect(changes.status).toBe('in_progress')
+      expect(changes.verification).toMatchObject({ decision: 'changes_requested', feedback: 'add tests', by: 'lead' })
+      expect(changes.report).toMatchObject({ outcome: 'done', summary: 'v1' })
+      const body = formatTaskChangesRequestedText(changes, 'add tests')
+      expect(host.deliveries).toEqual([
+        { sessionId: LEAD, text: formatTeamReportNoticeText('worker', reported, reported.report!), origin: { kind: 'team-notice', from: 'worker' } },
+        { sessionId: WORKER, text: formatTeamMessageText('lead', body), origin: { kind: 'team-message', from: 'lead' } },
+      ])
+      expect((await service.snapshotForSession(LEAD)).messages.at(-1)).toMatchObject({
+        kind: 'message', from: 'lead', to: 'worker', text: body, delivered: true,
+      })
+
+      // Delivery failure is recorded on the message record and does not fail the transition.
+      const second = await claimOwned('review2')
+      await service.reportTask(WORKER, { taskId: second.id, outcome: 'done', summary: 'v1' })
+      host.deliveryResult = { ok: false, error: 'offline' }
+      const failedChanges = await service.updateTask(LEAD, { taskId: second.id, action: 'request_changes', feedback: 'revise' })
+      expect(failedChanges.status).toBe('in_progress')
+      expect(failedChanges.verification).toMatchObject({ decision: 'changes_requested', feedback: 'revise' })
+      expect((await service.snapshotForSession(LEAD)).messages.at(-1)).toMatchObject({
+        kind: 'message', from: 'lead', to: 'worker', delivered: false, error: 'offline',
+      })
+    })
+
+    it('request_changes does not message a lead-owned task', async () => {
+      const task = await service.createTask(LEAD, { subject: 'lead owned' })
+      await service.updateTask(LEAD, { taskId: task.id, action: 'claim' })
+      await service.reportTask(LEAD, { taskId: task.id, outcome: 'done', summary: 'mine' })
+      const changes = await service.updateTask(LEAD, { taskId: task.id, action: 'request_changes', feedback: 'self' })
+      expect(changes.status).toBe('in_progress')
+      expect(changes.verification).toMatchObject({ decision: 'changes_requested', feedback: 'self' })
+      expect(host.deliveries).toHaveLength(0)
+    })
+
+    it('pending_review tasks reject claim/release/complete/reassign/report but still cancel and delete', async () => {
+      const claimed = await claimOwned('locked')
+      await service.reportTask(WORKER, { taskId: claimed.id, outcome: 'done', summary: 'done' })
+      await expectCode(service.updateTask(WORKER, { taskId: claimed.id, action: 'claim' }), 'TEAM_TASK_INVALID', 409)
+      await expectCode(service.updateTask(WORKER, { taskId: claimed.id, action: 'release' }), 'TEAM_TASK_INVALID', 409)
+      await expectCode(service.updateTask(WORKER, { taskId: claimed.id, action: 'complete' }), 'TEAM_TASK_INVALID', 409)
+      await expectCode(service.updateTask(LEAD, { taskId: claimed.id, action: 'complete' }), 'TEAM_TASK_INVALID', 409)
+      await expectCode(service.updateTask(LEAD, { taskId: claimed.id, action: 'reassign', owner: 'worker2' }), 'TEAM_TASK_INVALID', 409)
+      await expectCode(service.reportTask(WORKER, { taskId: claimed.id, outcome: 'done', summary: 'again' }), 'TEAM_TASK_INVALID', 409)
+      const cancelled = await service.updateTask(LEAD, { taskId: claimed.id, action: 'cancel' })
+      expect(cancelled.status).toBe('cancelled')
+      const deleted = await service.updateTask(LEAD, { taskId: claimed.id, action: 'delete' })
+      expect(deleted.deletedAt).toBeTypeOf('number')
     })
   })
 
@@ -743,12 +1068,26 @@ describe('TeamService', () => {
       const pending = await service.createTask(LEAD, { subject: 'queued', owner: 'worker' })
       const done = await service.createTask(LEAD, { subject: 'done', owner: 'worker' })
       await service.updateTask(WORKER, { taskId: done.id, action: 'complete' })
+      const underReview = await service.createTask(LEAD, { subject: 'review', owner: 'worker' })
+      await service.updateTask(WORKER, { taskId: underReview.id, action: 'claim' })
+      await service.reportTask(WORKER, { taskId: underReview.id, outcome: 'done', summary: 'ready' })
 
       await service.handleMemberRemoved(ROOT, 'worker')
 
       expect(await service.getTask(LEAD, inProgress.id)).toMatchObject({ status: 'pending', owner: undefined })
       expect(await service.getTask(LEAD, pending.id)).toMatchObject({ status: 'pending', owner: undefined })
       expect(await service.getTask(LEAD, done.id)).toMatchObject({ status: 'completed', owner: 'worker' })
+      // A task under review keeps its review state/report but loses the stale owner.
+      const review = await service.getTask(LEAD, underReview.id)
+      expect(review).toMatchObject({ status: 'pending_review' })
+      expect(review.owner).toBeUndefined()
+      expect(review.report).toMatchObject({ outcome: 'done', summary: 'ready', by: 'worker' })
+      // The lead can still request changes (to the unowned in-progress state) or accept.
+      const changes = await service.updateTask(LEAD, {
+        taskId: underReview.id, action: 'request_changes', feedback: 'needs tests',
+      })
+      expect(changes).toMatchObject({ status: 'in_progress' })
+      expect(changes.owner).toBeUndefined()
     })
   })
 

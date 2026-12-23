@@ -115,6 +115,104 @@ describe('TeamStore', () => {
     await expect(store.read(rootId)).rejects.toBeInstanceOf(TeamStoreCorruptError)
   })
 
+  it('loads old schema-1 task records without the additive verification fields', async () => {
+    const rootId = 'root-old-file'
+    await fs.mkdir(join(dir, 'teams'), { recursive: true })
+    const file = join(dir, 'teams', `${rootId}.json`)
+    await fs.writeFile(file, JSON.stringify({
+      schema: 1, rootId, createdAt: 1, updatedAt: 2, rev: 3, nextTaskNumber: 2, nextMessageSeq: 1,
+      tasks: [{
+        id: 'task-1', subject: 'legacy', description: '', status: 'in_progress', owner: 'worker', createdBy: 'lead',
+        blockedBy: [], writeScopes: ['src/a.ts'], createdAt: 1, updatedAt: 1, revision: 1,
+      }],
+      messages: [],
+    }), 'utf8')
+    const record = await store.read(rootId)
+    expect(record!.tasks[0]).toEqual({
+      id: 'task-1', subject: 'legacy', description: '', status: 'in_progress', owner: 'worker', createdBy: 'lead',
+      blockedBy: [], writeScopes: ['src/a.ts'], createdAt: 1, updatedAt: 1, revision: 1,
+    })
+    expect(record!.tasks[0]!.acceptanceCriteria).toBeUndefined()
+    expect(record!.tasks[0]!.report).toBeUndefined()
+    expect(record!.tasks[0]!.verification).toBeUndefined()
+  })
+
+  it('round-trips pending_review tasks with acceptanceCriteria, report and verification', async () => {
+    const rootId = 'root-report'
+    await store.ensure(rootId)
+    const report = {
+      outcome: 'done' as const,
+      summary: 'Implemented parser',
+      evidence: {
+        files: ['src/a.ts'],
+        tests: [{ command: 'npm test', ok: true }],
+        commit: 'abc123',
+        branch: 'main',
+      },
+      by: 'worker',
+      at: 10,
+    }
+    const verification = { decision: 'changes_requested' as const, feedback: 'add tests', by: 'lead', at: 11 }
+    await store.mutate(rootId, (draft) => {
+      draft.tasks.push({
+        id: 'task-1', subject: 'parser', description: '', status: 'pending_review', owner: 'worker',
+        createdBy: 'lead', blockedBy: [], writeScopes: [],
+        acceptanceCriteria: ['tests pass', 'no regressions'],
+        report, verification, createdAt: 1, updatedAt: 11, revision: 3,
+      })
+    })
+    const record = await store.read(rootId)
+    expect(record!.tasks[0]).toMatchObject({
+      status: 'pending_review',
+      acceptanceCriteria: ['tests pass', 'no regressions'],
+      report,
+      verification,
+    })
+  })
+
+  it('treats malformed report, verification or acceptanceCriteria fields as corrupt', async () => {
+    const rootId = 'root-bad-fields'
+    await fs.mkdir(join(dir, 'teams'), { recursive: true })
+    const file = join(dir, 'teams', `${rootId}.json`)
+    const baseTask = {
+      id: 'task-1', subject: 's', description: '', status: 'in_progress', owner: 'worker', createdBy: 'lead',
+      blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+    }
+    const write = async (patch: Record<string, unknown>) => {
+      await fs.writeFile(file, JSON.stringify({
+        schema: 1, rootId, createdAt: 1, updatedAt: 1, rev: 0, nextTaskNumber: 2, nextMessageSeq: 1,
+        tasks: [{ ...baseTask, ...patch }], messages: [],
+      }), 'utf8')
+      // Fresh instance: bypass the mtime+size read fast path on same-tick rewrites.
+      return new TeamStore({ stateDir: dir }).read(rootId)
+    }
+    const bad: Array<Record<string, unknown>> = [
+      { acceptanceCriteria: 'tests pass' },
+      { acceptanceCriteria: ['ok', 2] },
+      { report: { outcome: 'maybe', summary: 'x', by: 'worker', at: 1 } },
+      { report: { outcome: 'done', summary: 'x', by: 'worker' } },
+      { report: { outcome: 'done', summary: 'x', by: 'worker', at: 1, extra: true } },
+      { report: { outcome: 'done', summary: 'x', by: 'worker', at: 1, evidence: 'nope' } },
+      { report: { outcome: 'done', summary: 'x', by: 'worker', at: 1, evidence: { files: 'src/a.ts' } } },
+      { report: { outcome: 'done', summary: 'x', by: 'worker', at: 1, evidence: { tests: [{ command: 'npm test' }] } } },
+      { report: { outcome: 'done', summary: 'x', by: 'worker', at: 1, evidence: { tests: [{ command: 'npm test', ok: 'yes' }] } } },
+      { report: { outcome: 'done', summary: 'x', by: 'worker', at: 1, evidence: { other: [] } } },
+      { report: { outcome: 'done', summary: 'x', by: 'worker', at: 1, evidence: { tests: [{ command: 'x', ok: true, extra: 1 }] } } },
+      { verification: { decision: 'approved', by: 'lead', at: 1 } },
+      { verification: { decision: 'accepted', by: 'lead' } },
+      { verification: { decision: 'accepted', by: 'lead', at: 1, feedback: 5 } },
+      { verification: { decision: 'accepted', by: 'lead', at: 1, extra: true } },
+    ]
+    for (const patch of bad) {
+      await expect(write(patch)).rejects.toBeInstanceOf(TeamStoreCorruptError)
+    }
+    // A valid additive shape still loads after the malformed ones.
+    await expect(write({
+      acceptanceCriteria: ['ok'],
+      report: { outcome: 'blocked', summary: 'x', blocker: 'waiting', by: 'worker', at: 1 },
+    })).resolves.toMatchObject({ tasks: [{ report: { outcome: 'blocked', blocker: 'waiting' } }] })
+  })
+
   it('delete removes the file and clears cached state', async () => {
     const rootId = 'root-delete'
     await store.ensure(rootId)

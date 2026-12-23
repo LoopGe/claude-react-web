@@ -945,6 +945,153 @@ body.resizing-col .side-panel {
   margin-top: var(--space-1-5);
 }
 
+/* Task detail panels (acceptance criteria, structured report, verification)
+   sit recessed inside the task row like the delete confirm / forms. */
+.team-task-detail {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+}
+
+.team-task-detail-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.team-task-detail-title {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--fg);
+}
+
+.team-task-detail-by {
+  min-width: 0;
+  margin-left: auto;
+  font-size: var(--fs-2xs);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.team-task-detail-list {
+  margin: 0;
+  padding-left: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.team-report-outcome,
+.team-verification-badge {
+  flex: none;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.team-report-outcome.done,
+.team-verification-badge.accepted {
+  color: var(--ok-text);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+
+.team-report-outcome.blocked,
+.team-report-outcome.question,
+.team-verification-badge.changes_requested {
+  color: var(--warn-text);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+
+.team-report-summary {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.team-task-kv {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  min-width: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.team-task-k {
+  flex: none;
+  color: var(--fg-muted);
+}
+
+.team-task-v {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.team-task-mono {
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+}
+
+.team-report-tests {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+
+.team-report-test {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.team-report-test-mark {
+  flex: none;
+  font-size: var(--fs-2xs);
+}
+
+.team-report-test.ok .team-report-test-mark {
+  color: var(--ok-text);
+}
+
+.team-report-test.fail .team-report-test-mark {
+  color: var(--danger-text);
+}
+
+.team-report-test code {
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  overflow-wrap: anywhere;
+}
+
 .team-form {
   display: flex;
   flex-direction: column;

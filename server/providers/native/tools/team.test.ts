@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import { TeamToolError, type TeamToolContext, type TeamToolPort } from '../../team-port.js'
 import { ToolInputError } from './types.js'
+import type { ToolHookPort } from './hook-port.js'
 import {
   TEAM_LEAD_ONLY_TOOL_NAMES,
   TEAM_TOOL_NAMES,
   createTeamTools,
   renderTeamPolicy,
 } from './team.js'
+import type { HookDecision } from '../../../../shared/hooks.js'
 import type { TeamAgent, TeamMessage, TeamTask } from '../../../../shared/team.js'
 
 const CTX = { cwd: process.cwd(), signal: new AbortController().signal }
@@ -16,6 +18,17 @@ function task(overrides: Partial<TeamTask> = {}): TeamTask {
     id: 'task-1', subject: 'do it', description: '', status: 'pending', createdBy: 'lead',
     blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1, ...overrides,
   }
+}
+
+function fakeHooks(decision: HookDecision = { action: 'continue', additionalContext: [] }) {
+  return {
+    configured: vi.fn(() => false),
+    dispatch: vi.fn(async () => decision),
+  }
+}
+
+function blocked(reason: string): HookDecision {
+  return { action: 'block', block: { reason, target: 'model' }, additionalContext: [] }
 }
 
 function fakePort(overrides: Partial<TeamToolPort> = {}) {
@@ -38,25 +51,32 @@ function fakePort(overrides: Partial<TeamToolPort> = {}) {
     listTasks: vi.fn(async () => [task()]),
     getTask: vi.fn(async () => task()),
     updateTask: vi.fn(async () => task({ status: 'completed', revision: 2 })),
+    reportTask: vi.fn(async (_sessionId, input) => task({ status: 'pending_review', revision: 2, report: {
+      outcome: input.outcome, summary: input.summary, by: 'worker', at: 2,
+      ...(input.evidence !== undefined ? { evidence: input.evidence } : {}),
+      ...(input.blocker !== undefined ? { blocker: input.blocker } : {}),
+      ...(input.question !== undefined ? { question: input.question } : {}),
+    } })),
+    discardTask: vi.fn(async () => {}),
     checkWriteScope: vi.fn(async () => null),
     ...overrides,
   }
   return port
 }
 
-function toolOf(port: TeamToolPort, name: string) {
-  const tool = createTeamTools(port, 'lead-1').find((candidate) => candidate.name === name)
+function toolOf(port: TeamToolPort, name: string, hooks?: ToolHookPort) {
+  const tool = createTeamTools(port, 'lead-1', hooks).find((candidate) => candidate.name === name)
   if (!tool) throw new Error(`missing tool ${name}`)
   return tool
 }
 
 describe('createTeamTools', () => {
-  it('exposes the nine team tools with stable schemas', () => {
+  it('exposes the ten team tools with stable schemas', () => {
     const port = fakePort()
     const tools = createTeamTools(port, 'lead-1')
     expect(tools.map((t) => t.name)).toEqual([
       'team_spawn', 'team_member_update', 'team_remove_member', 'team_list_agents', 'team_send_message',
-      'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
+      'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'team_report',
     ])
     expect(new Set(tools.map((t) => t.name))).toEqual(new Set(TEAM_TOOL_NAMES))
     expect(new Set(TEAM_LEAD_ONLY_TOOL_NAMES)).toEqual(
@@ -70,8 +90,24 @@ describe('createTeamTools', () => {
       expect(tool.schema).toMatchObject({ type: 'object' })
       expect(tool.readOnlyHint).toBe(readOnlyNames.has(tool.name) ? true : undefined)
     }
+    expect(TEAM_LEAD_ONLY_TOOL_NAMES.has('team_report')).toBe(false)
     expect(toolOf(port, 'team_task_update').schema).toMatchObject({
       required: ['taskId', 'action'],
+    })
+    expect(toolOf(port, 'team_report').schema).toMatchObject({
+      required: ['taskId', 'outcome', 'summary'],
+      properties: { outcome: { enum: ['done', 'blocked', 'question'] } },
+      additionalProperties: false,
+    })
+    expect(toolOf(port, 'team_task_create').schema).toMatchObject({
+      properties: { acceptanceCriteria: { type: 'array', items: { type: 'string' } } },
+    })
+    expect(toolOf(port, 'team_task_update').schema).toMatchObject({
+      properties: {
+        acceptanceCriteria: { type: 'array', items: { type: 'string' } },
+        feedback: { type: 'string' },
+        action: { enum: expect.arrayContaining(['accept', 'request_changes', 'complete']) },
+      },
     })
     expect(toolOf(port, 'team_member_update').schema).toMatchObject({
       required: ['member', 'action'],
@@ -292,6 +328,261 @@ describe('createTeamTools', () => {
     })
   })
 
+  it('team_report forwards the structured report and returns the updated task', async () => {
+    const port = fakePort()
+    const tool = toolOf(port, 'team_report')
+    const out = await tool.run({
+      taskId: 'task-1',
+      outcome: 'done',
+      summary: 'Implemented and tested',
+      evidence: { files: ['src/a.ts'], tests: [{ command: 'npm test', ok: true }], commit: 'abc123', branch: 'feat/x' },
+      expectedRevision: 3,
+    }, CTX)
+    expect(port.reportTask).toHaveBeenCalledWith('lead-1', {
+      taskId: 'task-1',
+      outcome: 'done',
+      summary: 'Implemented and tested',
+      evidence: { files: ['src/a.ts'], tests: [{ command: 'npm test', ok: true }], commit: 'abc123', branch: 'feat/x' },
+      expectedRevision: 3,
+    })
+    expect(out.isError).toBeUndefined()
+    const parsed = JSON.parse(out.text)
+    expect(parsed.task).toMatchObject({ id: 'task-1', status: 'pending_review', revision: 2 })
+    expect(parsed.task.report).toMatchObject({ outcome: 'done', summary: 'Implemented and tested' })
+
+    vi.mocked(port.reportTask).mockClear()
+    await tool.run({ taskId: 'task-2', outcome: 'blocked', summary: 'stuck', blocker: 'needs an API key' }, CTX)
+    expect(port.reportTask).toHaveBeenLastCalledWith('lead-1', {
+      taskId: 'task-2', outcome: 'blocked', summary: 'stuck', blocker: 'needs an API key',
+    })
+    await tool.run({ taskId: 'task-3', outcome: 'question', summary: 'which branch?', question: 'feat or main?' }, CTX)
+    expect(port.reportTask).toHaveBeenLastCalledWith('lead-1', {
+      taskId: 'task-3', outcome: 'question', summary: 'which branch?', question: 'feat or main?',
+    })
+  })
+
+  it('team_report rejects malformed input shapes and maps TEAM_REPORT_INVALID', async () => {
+    const port = fakePort({
+      reportTask: vi.fn(async () => {
+        throw new TeamToolError('TEAM_REPORT_INVALID', 'summary must not be empty')
+      }),
+    })
+    const tool = toolOf(port, 'team_report')
+    for (const bad of [
+      { taskId: 42, outcome: 'done', summary: 'x' },
+      { taskId: 'task-1', outcome: 'shipped', summary: 'x' },
+      { taskId: 'task-1', outcome: 'done', summary: 7 },
+      { taskId: 'task-1', outcome: 'done', summary: 'x', evidence: null },
+      { taskId: 'task-1', outcome: 'done', summary: 'x', evidence: ['a.ts'] },
+      { taskId: 'task-1', outcome: 'done', summary: 'x', evidence: { files: 'a.ts' } },
+      { taskId: 'task-1', outcome: 'done', summary: 'x', evidence: { tests: 'npm test' } },
+      { taskId: 'task-1', outcome: 'done', summary: 'x', evidence: { tests: [{ command: 1, ok: true }] } },
+      { taskId: 'task-1', outcome: 'done', summary: 'x', evidence: { tests: [{ command: 'npm test', ok: 'yes' }] } },
+      { taskId: 'task-1', outcome: 'done', summary: 'x', evidence: { commit: 9 } },
+      { taskId: 'task-1', outcome: 'done', summary: 'x', blocker: 3 },
+      { taskId: 'task-1', outcome: 'done', summary: 'x', question: true },
+      { taskId: 'task-1', outcome: 'done', summary: 'x', expectedRevision: '3' },
+    ]) {
+      await expect(tool.run(bad, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    }
+    expect(port.reportTask).not.toHaveBeenCalled()
+
+    const out = await tool.run({ taskId: 'task-1', outcome: 'done', summary: '' }, CTX)
+    expect(out).toEqual({
+      text: JSON.stringify({ error: { code: 'TEAM_REPORT_INVALID', message: 'summary must not be empty' } }),
+      isError: true,
+    })
+  })
+
+  it('team_task_create forwards acceptanceCriteria and dispatches TaskCreated before the assignment notice', async () => {
+    const port = fakePort({
+      createTask: vi.fn(async () => task({ id: 'task-5', subject: 'Scoped', description: 'do scoped', owner: 'worker' })),
+    })
+    const hooks = fakeHooks()
+    const out = await toolOf(port, 'team_task_create', hooks).run({
+      subject: 'Scoped', description: 'do scoped', owner: 'worker', acceptanceCriteria: ['tests pass', 'no regressions'],
+    }, CTX)
+    expect(port.createTask).toHaveBeenCalledWith('lead-1', {
+      subject: 'Scoped', description: 'do scoped', owner: 'worker', acceptanceCriteria: ['tests pass', 'no regressions'],
+    })
+    expect(hooks.dispatch).toHaveBeenCalledWith('TaskCreated', {
+      task_id: 'task-5', task_subject: 'Scoped', task_description: 'do scoped',
+    }, CTX.signal)
+    expect(hooks.dispatch.mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(port.sendMessage).mock.invocationCallOrder[0])
+    expect(port.updateTask).not.toHaveBeenCalled()
+    expect(port.discardTask).not.toHaveBeenCalled()
+    expect(out.isError).toBeUndefined()
+    expect(JSON.parse(out.text)).toMatchObject({ task: { id: 'task-5' }, message: { to: 'worker' } })
+
+    // No hook port: nothing is dispatched and nothing is rolled back.
+    const bare = fakePort({ createTask: vi.fn(async () => task({ id: 'task-6' })) })
+    await toolOf(bare, 'team_task_create').run({ subject: 'Bare' }, CTX)
+    expect(bare.discardTask).not.toHaveBeenCalled()
+  })
+
+  it('team_task_create rolls the task back on a blocking TaskCreated hook and never notifies the owner', async () => {
+    const port = fakePort({
+      createTask: vi.fn(async () => task({ id: 'task-7', subject: 'Blocked', owner: 'worker' })),
+    })
+    const hooks = fakeHooks(blocked('policy says no'))
+    const out = await toolOf(port, 'team_task_create', hooks).run({ subject: 'Blocked', owner: 'worker' }, CTX)
+    expect(out).toEqual({
+      text: 'Task "Blocked" (task-7) was not created: policy says no',
+      isError: true,
+    })
+    expect(port.discardTask).toHaveBeenCalledWith('lead-1', 'task-7')
+    expect(port.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('team_task_create rolls back even when the hook dispatch throws or the rollback fails', async () => {
+    const port = fakePort({
+      createTask: vi.fn(async () => task({ id: 'task-8', subject: 'Throws', owner: 'worker' })),
+    })
+    const hooks = fakeHooks()
+    hooks.dispatch.mockRejectedValueOnce(new Error('hook runner exploded'))
+    await expect(toolOf(port, 'team_task_create', hooks).run({ subject: 'Throws', owner: 'worker' }, CTX))
+      .rejects.toThrow('hook runner exploded')
+    expect(port.discardTask).toHaveBeenCalledWith('lead-1', 'task-8')
+    expect(port.sendMessage).not.toHaveBeenCalled()
+
+    const failingRollback = fakePort({
+      createTask: vi.fn(async () => task({ id: 'task-9', subject: 'Stuck', owner: 'worker' })),
+      discardTask: vi.fn(async () => {
+        throw new TeamToolError('TEAM_TASK_UNAUTHORIZED', 'nope')
+      }),
+    })
+    const blockedHooks = fakeHooks(blocked('still no'))
+    const out = await toolOf(failingRollback, 'team_task_create', blockedHooks).run({ subject: 'Stuck', owner: 'worker' }, CTX)
+    expect(out).toEqual({
+      text: 'Task "Stuck" (task-9) was not created: still no',
+      isError: true,
+    })
+    expect(failingRollback.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('team_task_update forwards acceptanceCriteria and feedback', async () => {
+    const port = fakePort()
+    const tool = toolOf(port, 'team_task_update')
+    await tool.run({
+      taskId: 'task-1', action: 'edit', acceptanceCriteria: ['unit tests green'],
+    }, CTX)
+    expect(port.updateTask).toHaveBeenLastCalledWith('lead-1', {
+      taskId: 'task-1', action: 'edit', acceptanceCriteria: ['unit tests green'],
+    })
+    await tool.run({
+      taskId: 'task-1', action: 'request_changes', feedback: 'add a regression test',
+    }, CTX)
+    expect(port.updateTask).toHaveBeenLastCalledWith('lead-1', {
+      taskId: 'task-1', action: 'request_changes', feedback: 'add a regression test',
+    })
+    await tool.run({ taskId: 'task-1', action: 'accept', feedback: 'looks good' }, CTX)
+    expect(port.updateTask).toHaveBeenLastCalledWith('lead-1', {
+      taskId: 'task-1', action: 'accept', feedback: 'looks good',
+    })
+  })
+
+  it('team_task_update dispatches TaskCompleted before complete and accept', async () => {
+    const leadCtx = { rootId: 'lead-1', selfId: 'lead-1', name: 'lead', role: 'lead' as const, enabled: true, writeScopesMode: 'advisory' as const }
+    const port = fakePort({
+      context: vi.fn(() => leadCtx),
+      getTask: vi.fn()
+        .mockResolvedValueOnce(task({ id: 'task-2', subject: 'Existing', description: 'old desc', status: 'in_progress' }))
+        .mockResolvedValueOnce(task({ id: 'task-2', subject: 'Existing', description: 'old desc', status: 'pending_review' })),
+    })
+    const hooks = fakeHooks()
+    const out = await toolOf(port, 'team_task_update', hooks).run({
+      taskId: 'task-2', action: 'complete', subject: 'Renamed',
+    }, CTX)
+    expect(port.getTask).toHaveBeenCalledWith('lead-1', 'task-2')
+    expect(hooks.dispatch).toHaveBeenCalledWith('TaskCompleted', {
+      task_id: 'task-2', task_subject: 'Existing', task_description: 'old desc',
+    }, CTX.signal)
+    expect(hooks.dispatch.mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(port.updateTask).mock.invocationCallOrder[0])
+    expect(out.isError).toBeUndefined()
+
+    vi.mocked(hooks.dispatch).mockClear()
+    vi.mocked(port.updateTask).mockClear()
+    await toolOf(port, 'team_task_update', hooks).run({ taskId: 'task-2', action: 'accept' }, CTX)
+    expect(hooks.dispatch).toHaveBeenCalledWith('TaskCompleted', {
+      task_id: 'task-2', task_subject: 'Existing', task_description: 'old desc',
+    }, CTX.signal)
+    expect(port.updateTask).toHaveBeenCalledWith('lead-1', { taskId: 'task-2', action: 'accept' })
+  })
+
+  it('team_task_update returns a hook block without mutating the task', async () => {
+    const leadCtx = { rootId: 'lead-1', selfId: 'lead-1', name: 'lead', role: 'lead' as const, enabled: true, writeScopesMode: 'advisory' as const }
+    for (const action of ['complete', 'accept'] as const) {
+      const port = fakePort({
+        context: vi.fn(() => leadCtx),
+        getTask: vi.fn(async () => task({
+          id: 'task-3', subject: 'Gated', status: action === 'accept' ? 'pending_review' : 'in_progress',
+        })),
+      })
+      vi.mocked(port.updateTask).mockClear()
+      const hooks = fakeHooks(blocked('criteria unmet'))
+      const out = await toolOf(port, 'team_task_update', hooks).run({ taskId: 'task-3', action }, CTX)
+      expect(out).toEqual({
+        text: 'Task "Gated" (task-3) was not completed: criteria unmet',
+        isError: true,
+      })
+      expect(port.updateTask).not.toHaveBeenCalled()
+    }
+  })
+
+  it('team_task_update skips TaskCompleted hooks for transitions the backend will refuse', async () => {
+    const leadCtx = { rootId: 'lead-1', selfId: 'lead-1', name: 'lead', role: 'lead' as const, enabled: true, writeScopesMode: 'advisory' as const }
+    const memberCtx = { rootId: 'lead-1', selfId: 'member-1', name: 'worker', role: 'member' as const, enabled: true, writeScopesMode: 'advisory' as const }
+    const hooks = fakeHooks()
+
+    // A member attempting accept never reaches the TaskCompleted hook.
+    const memberAccept = fakePort({
+      context: vi.fn(() => memberCtx),
+      getTask: vi.fn(async () => task({ id: 'task-4', status: 'pending_review', owner: 'worker' })),
+    })
+    await toolOf(memberAccept, 'team_task_update', hooks).run({ taskId: 'task-4', action: 'accept' }, CTX)
+    expect(hooks.dispatch).not.toHaveBeenCalled()
+
+    // complete on pending_review / cancelled, stale CAS, incomplete deps, or
+    // a non-owner member all skip the hook.
+    for (const [overrides, input] of [
+      [{ getTask: vi.fn(async () => task({ id: 'task-5', status: 'pending_review' })) }, { taskId: 'task-5', action: 'complete' }],
+      [{ getTask: vi.fn(async () => task({ id: 'task-5', status: 'cancelled' })) }, { taskId: 'task-5', action: 'complete' }],
+      [{ getTask: vi.fn(async () => task({ id: 'task-5', status: 'in_progress', revision: 3 })) }, { taskId: 'task-5', action: 'complete', expectedRevision: 2 }],
+      [{
+        getTask: vi.fn(async () => task({ id: 'task-5', status: 'in_progress', blockedBy: ['task-1'] })),
+        listTasks: vi.fn(async () => [task({ id: 'task-1', status: 'in_progress' })]),
+      }, { taskId: 'task-5', action: 'complete' }],
+    ] as const) {
+      vi.mocked(hooks.dispatch).mockClear()
+      const port = fakePort({ context: vi.fn(() => leadCtx), ...overrides })
+      await toolOf(port, 'team_task_update', hooks).run(input as Record<string, unknown>, CTX)
+      expect(hooks.dispatch).not.toHaveBeenCalled()
+    }
+
+    const nonOwner = fakePort({
+      context: vi.fn(() => memberCtx),
+      getTask: vi.fn(async () => task({ id: 'task-6', status: 'in_progress', owner: 'other' })),
+    })
+    await toolOf(nonOwner, 'team_task_update', hooks).run({ taskId: 'task-6', action: 'complete' }, CTX)
+    expect(hooks.dispatch).not.toHaveBeenCalled()
+  })
+
+  it('team_task_update does not dispatch TaskCompleted for other actions', async () => {
+    const port = fakePort()
+    const hooks = fakeHooks()
+    for (const input of [
+      { taskId: 'task-1', action: 'request_changes', feedback: 'nope' },
+      { taskId: 'task-1', action: 'reassign', owner: 'worker' },
+      { taskId: 'task-1', action: 'claim' },
+    ]) {
+      await toolOf(port, 'team_task_update', hooks).run(input, CTX)
+    }
+    expect(hooks.dispatch).not.toHaveBeenCalled()
+    expect(port.getTask).not.toHaveBeenCalled()
+  })
+
   it('rejects malformed tool input with ToolInputError', async () => {
     const port = fakePort()
     await expect(toolOf(port, 'team_spawn').run({ name: 42 }, CTX)).rejects.toBeInstanceOf(ToolInputError)
@@ -312,6 +603,12 @@ describe('createTeamTools', () => {
     await expect(toolOf(port, 'team_remove_member').run({ member: 42 }, CTX))
       .rejects.toBeInstanceOf(ToolInputError)
     await expect(toolOf(port, 'team_remove_member').run({}, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(toolOf(port, 'team_task_create').run({ subject: 'x', acceptanceCriteria: 'tests pass' }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(toolOf(port, 'team_task_update').run({ taskId: 'task-1', action: 'edit', acceptanceCriteria: [1] }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(toolOf(port, 'team_task_update').run({ taskId: 'task-1', action: 'request_changes', feedback: 42 }, CTX))
       .rejects.toBeInstanceOf(ToolInputError)
   })
 })
@@ -343,12 +640,19 @@ describe('renderTeamPolicy', () => {
     expect(leadText).toContain('bypassPermissions')
     expect(leadText).toContain('pins win')
     expect(leadText).toContain('effective configuration (model, effort, permissionMode, agent)')
+    expect(leadText).toContain('team_report')
+    expect(leadText).toContain('pending_review')
+    expect(leadText).toContain('accept')
+    expect(leadText).toContain('request_changes')
+    expect(leadText).toContain('acceptanceCriteria')
 
     const memberText = renderTeamPolicy(member)
     expect(memberText).toContain('You are teammate "worker"')
     expect(memberText).toContain('You cannot spawn more teammates')
     expect(memberText).toContain('cannot manage members')
     expect(memberText).toContain('shared team task board')
+    expect(memberText).toContain('team_report')
+    expect(memberText).toContain('pending_review')
     expect(memberText).not.toContain('team_member_update')
     expect(memberText).not.toContain('team_remove_member')
     expect(memberText).not.toContain('Per-member composition')
@@ -367,6 +671,11 @@ describe('renderTeamPolicy', () => {
       expect(text).toContain('expectedRevision')
       expect(text).toContain('answered by the user')
       expect(text).toContain('cannot approve')
+      expect(text).toContain('Task hooks')
+      expect(text).toContain('TaskCreated')
+      expect(text).toContain('TaskCompleted')
+      expect(text).toContain('pending_review')
+      expect(text).toContain('acceptanceCriteria')
     }
   })
 

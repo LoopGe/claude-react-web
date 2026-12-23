@@ -37,16 +37,16 @@ export type HookEvent = (typeof SUPPORTED_HOOK_EVENTS)[number]
  *  must track the engine, not the original "Excluded events" table:
  *  TaskCreated / TaskCompleted (tool-internal Task* seams), WorktreeCreate /
  *  WorktreeRemove (tool-internal worktree seams), Notification,
- *  InstructionsLoaded and Elicitation / ElicitationResult all dispatch now, so
- *  listing one here would tell the user a live hook is dead. The remaining
- *  six: SessionEnd (the claude SDK never fires it either), ConfigChange /
- *  FileChanged / CwdChanged (native watches no settings file, no file tree,
- *  no cwd), Setup / TeammateIdle (no native mechanism). */
+ *  InstructionsLoaded and Elicitation / ElicitationResult all dispatch now, and
+ *  TeammateIdle dispatches from the teammate turn-end seam (after Stop allows
+ *  the turn to end), so listing one here would tell the user a live hook is
+ *  dead. The remaining five: SessionEnd (the claude SDK never fires it either),
+ *  ConfigChange / FileChanged / CwdChanged (native watches no settings file, no
+ *  file tree, no cwd), Setup (no native mechanism). */
 export const NATIVE_NO_TRIGGER_HOOK_EVENTS: readonly HookEvent[] = [
   'SessionEnd',
   'ConfigChange',
   'Setup',
-  'TeammateIdle',
   'FileChanged',
   'CwdChanged',
 ]
