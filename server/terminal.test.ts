@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { TerminalSession, type TerminalEvents } from './terminal.js'
+import { nativePty } from './pty-native.js'
 import { TerminalScreenStore } from './terminal-store.js'
 import { HttpError } from './errors.js'
 import { getLogConfig, setLogConfig, type LogConfigSnapshot } from './log.js'
@@ -29,6 +30,7 @@ const expectedShell = basename(
 type SpawnFn = (file: string, args: string[], opts: Record<string, unknown>) => { pid: number }
 const ptyModule = createRequire(import.meta.url)('node-pty') as { spawn: SpawnFn }
 const realSpawn = ptyModule.spawn
+const realNativeSpawn = nativePty ? nativePty.spawnPty.bind(nativePty) : null
 
 /** Poll a predicate by yielding to the event loop (setImmediate is never
  *  faked), bounded by wall-clock deadline. Works under both real and fake
@@ -111,6 +113,14 @@ describe('TerminalSession', () => {
       lastPty = p
       spawned.push(p)
       return p
+    }
+    if (nativePty && realNativeSpawn) {
+      nativePty.spawnPty = (...args) => {
+        const p = realNativeSpawn(...args)
+        lastPty = p
+        spawned.push(p)
+        return p
+      }
     }
   })
 

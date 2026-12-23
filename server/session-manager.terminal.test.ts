@@ -105,6 +105,7 @@ vi.mock('./sdk-tools/app-tools.js', () => ({
 
 // Import AFTER vi.mock so the manager picks up the mocked SDK + capability.
 import { SessionManager } from './session-manager.js'
+import { nativePty } from './pty-native.js'
 import { SessionStore } from './persistence.js'
 import { HttpError } from './errors.js'
 import { metrics } from './metrics.js'
@@ -113,6 +114,7 @@ import { metrics } from './metrics.js'
 type SpawnFn = (file: string, args: string[], opts: Record<string, unknown>) => { pid: number }
 const ptyModule = createRequire(import.meta.url)('node-pty') as { spawn: SpawnFn }
 const realSpawn = ptyModule.spawn
+const realNativeSpawn = nativePty ? nativePty.spawnPty.bind(nativePty) : null
 
 async function waitUntil(pred: () => boolean, ms: number, label: string): Promise<void> {
   const deadline = Date.now() + ms
@@ -190,6 +192,13 @@ describe('SessionManager embedded terminal', () => {
       const p = realSpawn(...args)
       spawned.push(p)
       return p
+    }
+    if (nativePty && realNativeSpawn) {
+      nativePty.spawnPty = (...args) => {
+        const p = realNativeSpawn(...args)
+        spawned.push(p)
+        return p
+      }
     }
   })
 

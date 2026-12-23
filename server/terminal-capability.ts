@@ -6,6 +6,7 @@
 // never open a terminal.
 import { createRequire } from 'node:module'
 import { createLogger } from './log.js'
+import { nativePty } from './pty-native.js'
 
 const log = createLogger('terminal')
 
@@ -20,6 +21,10 @@ let cached: TerminalCapability | undefined
 /** Probe node-pty once and cache the result for the process lifetime. */
 export function terminalCapability(): TerminalCapability {
   if (cached) return cached
+  if (nativePty) {
+    cached = { supported: true }
+    return cached
+  }
   try {
     // API-contract guard: node-pty is optional, so its absence (or a broken
     // native load) is a real deployment state, not a bug to surface loudly.

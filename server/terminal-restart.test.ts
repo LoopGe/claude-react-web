@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import headlessPkg, { type Terminal as HeadlessTerminal } from '@xterm/headless'
 import { TerminalSession, type TerminalEvents } from './terminal.js'
+import { nativePty } from './pty-native.js'
 import { TerminalScreenStore } from './terminal-store.js'
 import { getLogConfig, setLogConfig, type LogConfigSnapshot } from './log.js'
 import { TERMINAL_DIVIDER_TEXT, TERMINAL_SCROLLBACK, type TerminalState } from '../shared/terminal.js'
@@ -26,6 +27,7 @@ const expectedShell = basename(
 type SpawnFn = (file: string, args: string[], opts: Record<string, unknown>) => { pid: number }
 const ptyModule = createRequire(import.meta.url)('node-pty') as { spawn: SpawnFn }
 const realSpawn = ptyModule.spawn
+const realNativeSpawn = nativePty ? nativePty.spawnPty.bind(nativePty) : null
 
 // Same createRequire + local structural type as terminal.ts: the addon's own
 // typings reference lib.dom, which the DOM-free server program must not import.
@@ -117,6 +119,13 @@ describe('TerminalSession restart flow', () => {
       const p = realSpawn(...args)
       spawned.push(p)
       return p
+    }
+    if (nativePty && realNativeSpawn) {
+      nativePty.spawnPty = (...args) => {
+        const p = realNativeSpawn(...args)
+        spawned.push(p)
+        return p
+      }
     }
   })
 

@@ -95,6 +95,9 @@ jobs:
           server/providers/native/session-log/lease.process.test.ts
           server/sandbox/windows-acl/provider.test.ts
           server/sandbox/windows-acl/e2e-sandbox.test.ts
+          server/terminal.test.ts
+          server/terminal-restart.test.ts
+          server/terminal-capability.test.ts
           server/session-health.test.ts
           server/providers/native/tools/bash.test.ts
           server/exec.test.ts
