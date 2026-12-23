@@ -14356,7 +14356,7 @@ describe('SessionManager', () => {
       }, { timeout: 15_000 })
 
       // 3. Review Focus #3 — a live frame for a DIFFERENT taskId must coexist.
-      const { applyTaskNotificationInjection } = await import('./session-pump.js')
+      const { applyTaskNotificationInjection } = await import('./session-task-events.js')
       applyTaskNotificationInjection(s1 as never, {
         type: 'user', parent_tool_use_id: null,
         message: { content: [{ type: 'text', text:

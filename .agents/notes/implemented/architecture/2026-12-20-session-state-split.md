@@ -158,6 +158,19 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   from `session-manager.ts` for compatibility. `quiesceEligible` and rebuild
   fences read `hasInFlightSend` instead of a manager-owned `sendStates` map; no
   runtime or persistence shape changed.
+- **Task-state folding lives in `session-task-events.ts`.** The pure task
+  helpers moved out of `server/session-pump.ts` into
+  `server/session-task-events.ts`: `applyTaskEvent`, `applyTaskToolResults`,
+  `applyTaskNotificationInjection`, `applyBackgroundTasksChanged`,
+  `reconcileTasksFromStopHook`, `settleTasksOnProcessExit`,
+  `pruneAndBroadcastTasks`, `taskNotificationWithOutput`, `TASK_EVENT_SUBTYPES`
+  and `StopHookTaskSummary`. The module owns only task-map mutation, terminal
+  cap pruning and `broadcastTasksSnapshot`; it holds no manager state and does
+  not import the pump or manager. `session-pump.ts` keeps the loop, frame
+  classification, `PumpDeps` and callback ordering (`recordTasksSnapshot`,
+  `onTaskNotification`, `onTaskListChanged`, `onBackgroundTaskSettled`), and
+  re-exports the moved helpers for compatibility. `session-manager.ts` imports
+  the Stop-hook/process-exit helpers directly from the new module.
 - **Embedded-terminal slots and channels live in `SessionTerminalService`.**
   The service (`server/session-terminal.ts`) owns the per-session PTY slot map,
   `TerminalScreenStore`, terminal-channel subscribers and terminal metrics.
@@ -278,6 +291,13 @@ also aligns the property name with the bucket it now lives in.
   session stats and compaction/precompute flows; tests cover context facts,
   auxiliary usage accounting, probe timeout release, mid-turn join semantics,
   precompute cancellation, manual-compact request recording and handoff cancel.
+- `server/session-task-events.ts` / `server/session-task-events.test.ts`: pure
+  task-state folding (`applyTaskEvent`, notification injection/XML folding,
+  background live-set replacement, Stop-hook reconciliation, process-exit
+  settling, tool-result joining, output-file hydration) with focused tests
+  moved from the pump suite; `reconcileTasksFromStopHook` /
+  `settleTasksOnProcessExit` / `applyTaskToolResults` / `taskNotificationWithOutput`
+  retain the pump loop's existing callback ordering at the call sites.
 - `server/session-terminal.ts` / `server/session-terminal.test.ts`:
   `SessionTerminalService` owning PTY slots, persisted screens, terminal
   subscribers and metrics; focused tests cover host resolution/error mapping,
@@ -358,6 +378,10 @@ Given up / known edges:
   the manager's public terminal facade; new terminal code belongs in the
   service with host callbacks rather than growing manager fields or importing
   `SessionManager` back.
+- Task-state folding belongs in `session-task-events.ts`; the pump owns only
+  loop/orchestration and callback ordering, and must not absorb task-map
+  mutation back into the loop. The pump's compatibility re-exports can be
+  removed once downstream imports are fully migrated.
 
 ## Testing
 
@@ -370,12 +394,11 @@ Given up / known edges:
 - `server/session-state-boundary.test.ts`: no direct `*.meta.<field> =`
   assignments outside `session-meta.ts`.
 - `server/session-usage-compaction.test.ts`, `server/session-turn.test.ts`,
-  `server/session-terminal.test.ts` and
+  `server/session-task-events.test.ts`, `server/session-terminal.test.ts` and
   `server/session-coordinator-boundaries.test.ts`: focused coordinator/service
-  tests (usage facts/accounting/probe timeout/turn join/precompute cancel/manual
-  request; send idempotency/queue/steer/withdraw paths, turn-settle ordering and
-  input consumption; terminal host/error/capability boundaries) plus the
-  structural import-direction guard.
+  tests plus the structural import-direction guard; `session-pump.test.ts`
+  retains pump-loop task lifecycle/persist-hook coverage and imports the moved
+  helpers from `session-pump.ts` (the compatibility re-export).
 - Broker, pump, manager, MCP, skills, steering, file-block, watcher, broadcast,
   health, e2e and fixture suites updated for `Session.meta`, `Session.runtime`
   domains and `Session.services`; `server/session-transcript.test.ts` covers the

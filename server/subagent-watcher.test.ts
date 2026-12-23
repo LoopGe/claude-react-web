@@ -13,7 +13,7 @@ import {
   watchBackgroundSubagent,
   type SubagentCompletion,
 } from './subagent-watcher.js'
-import { applyTaskEvent } from './session-pump.js'
+import { applyTaskEvent } from './session-task-events.js'
 import type { Session } from './session-types.js'
 import { makeSessionRuntime } from './__test-utils__/session.js'
 import type { TaskRecordUi } from '../shared/tasks.js'

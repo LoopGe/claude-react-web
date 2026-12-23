@@ -84,14 +84,16 @@ import type { SdkAgentPermissionMode } from '../shared/permission-modes.js'
 import { createAsyncSubscription } from './async-subscription.js'
 import {
   pump as pumpSession,
+  pluginErrorsEqual,
+  type PumpDeps,
+} from './session-pump.js'
+import {
   applyTaskEvent,
   pruneAndBroadcastTasks,
   reconcileTasksFromStopHook as reconcileTaskMapFromStopHook,
   type StopHookTaskSummary,
-  pluginErrorsEqual,
   settleTasksOnProcessExit,
-  type PumpDeps,
-} from './session-pump.js'
+} from './session-task-events.js'
 import { planTaskRestartNotice } from './task-restart-notice.js'
 import {
   type Subscriber,

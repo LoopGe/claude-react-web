@@ -25,4 +25,10 @@ describe('session coordinator module boundaries', () => {
     expect(terminal).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
     expect(terminal).not.toMatch(/from\s+['"]\.\/session-turn(?:\.[jt]s)?['"]/)
   })
+
+  it('keeps task-event folding independent of the manager and pump loop', () => {
+    const taskEvents = sourceOf('session-task-events.ts')
+    expect(taskEvents).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(taskEvents).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+  })
 })
