@@ -135,6 +135,8 @@ describe('TeamWorktreesCard helpers', () => {
   it('formats the ahead/files/diff summary with and without a diff', () => {
     expect(formatWorktreeSummary(t, delivery())).toBe('↑ 2 ahead · 2 files · +10 −3')
     expect(formatWorktreeSummary(t, delivery({ diff: null, ahead: 0 }))).toBe('↑ 0 ahead')
+    expect(formatWorktreeSummary(t, delivery({ known: false, ahead: 0 }))).toBe('State unreadable')
+    expect(formatWorktreeSummary(t, delivery({ dirty: null, ahead: 0 }))).toBe('State unreadable')
   })
 
   it('reports merge block reasons in priority order and allows merge when clear', () => {
@@ -142,6 +144,7 @@ describe('TeamWorktreesCard helpers', () => {
     expect(mergeBlockReason(t, delivery({ busy: true }), TARGET)).toBe('The member is running a turn — actions wait until it settles.')
     expect(mergeBlockReason(t, delivery({ available: false }), TARGET)).toBe('The member worktree is unavailable.')
     expect(mergeBlockReason(t, delivery({ known: false }), TARGET)).toBe('The member worktree is unavailable.')
+    expect(mergeBlockReason(t, delivery({ dirty: null }), TARGET)).toBe('The member worktree is unavailable.')
     expect(mergeBlockReason(t, delivery({ merged: true }), TARGET)).toBe('merged')
     expect(mergeBlockReason(t, delivery(), null)).toBe('Lead workspace target is unavailable.')
     expect(mergeBlockReason(t, delivery(), { ...TARGET, branch: null }))
@@ -169,14 +172,18 @@ describe('TeamWorktreesCard helpers', () => {
     // Unreadable dirty state on an existing worktree is never cleanup.
     expect(isCleanupDelivery(delivery({ merged: true, ahead: 0, dirty: null }))).toBe(false)
     expect(isCleanupDelivery(delivery({ merged: false, ahead: 0, dirty: null }))).toBe(false)
-    // Branch already gone with no uncommitted files stays a safe cleanup.
-    expect(isCleanupDelivery(delivery({ available: false, known: false, merged: false, ahead: 2, dirty: clean }))).toBe(true)
-    // Branch gone + existing worktree with unreadable dirty state is not cleanup.
+    // Confirmed-missing branch with no uncommitted files is a safe cleanup.
+    expect(isCleanupDelivery(delivery({ available: false, known: true, merged: false, ahead: 0, dirty: clean }))).toBe(true)
+    // Unreadable branch state is never cleanup, even when dirty is clean.
+    expect(isCleanupDelivery(delivery({ available: false, known: false, merged: false, ahead: 0, dirty: clean }))).toBe(false)
     expect(isCleanupDelivery(delivery({ available: false, known: false, merged: false, ahead: 2, dirty: null }))).toBe(false)
-    // No worktree directory left: removing meta loses nothing.
+    // No worktree directory left: removing meta loses nothing (state must be known).
     expect(isCleanupDelivery(delivery({
-      available: false, known: false, worktreeExists: false, merged: false, ahead: 2, dirty: null,
+      available: false, known: true, worktreeExists: false, merged: false, ahead: 0, dirty: null,
     }))).toBe(true)
+    expect(isCleanupDelivery(delivery({
+      available: false, known: false, worktreeExists: false, merged: false, ahead: 0, dirty: null,
+    }))).toBe(false)
   })
 
   it('localizes every worktree error code', () => {
@@ -196,6 +203,20 @@ describe('TeamWorktreesCard helpers', () => {
       .toBe('Merge conflicts: src/a.ts, src/b.ts')
     expect(worktreeErrorText(t, err('TEAM_WORKTREE_CONFLICT', '   ')))
       .toBe('Merge conflicts: unknown files')
+    // Structured REST body supplies the file list and the honest abort outcome
+    // without interpolating the whole English prose into localized copy.
+    const structured = Object.assign(new Error('server prose'), {
+      code: 'TEAM_WORKTREE_CONFLICT',
+      body: { conflicts: ['src/a.ts', 'src/b.ts'], abortFailed: false },
+    })
+    expect(worktreeErrorText(t, structured)).toBe('Merge conflicts: src/a.ts, src/b.ts')
+    const abortFailed = Object.assign(new Error('server prose'), {
+      code: 'TEAM_WORKTREE_CONFLICT',
+      body: { conflicts: ['src/a.ts'], abortFailed: true },
+    })
+    expect(worktreeErrorText(t, abortFailed)).toBe(
+      'Merge conflicts: src/a.ts Automatic git merge --abort failed; the lead workspace may still be mid-merge — run git merge --abort manually.',
+    )
     expect(worktreeErrorText(t, err('TEAM_WORKTREE_CONFIRM_REQUIRED'))).toBe('This action needs explicit confirmation.')
     expect(worktreeErrorText(t, err('TEAM_MEMBER_NOT_FOUND'))).toBe('The teammate was not found.')
     expect(worktreeErrorText(t, err('TEAM_DISABLED'))).toBe('Team mode is disabled.')
@@ -236,7 +257,6 @@ describe('TeamWorktreesCard', () => {
         diff: null,
         files: [],
         conflicts: null,
-        dirty: null,
       }),
       delivery({
         memberId: 'member-3',
@@ -286,7 +306,39 @@ describe('TeamWorktreesCard', () => {
     expect(within(goneRow).getByText('branch missing')).toBeTruthy()
     expect(within(goneRow).getByText('worktree missing')).toBeTruthy()
     expect((within(goneRow).getByRole('button', { name: 'Merge' }) as HTMLButtonElement).disabled).toBe(true)
-    expect((within(goneRow).getByRole('button', { name: 'Clean up' }) as HTMLButtonElement).disabled).toBe(true)
+    // Both branch and dir are gone: cleanup still clears the member meta.
+    expect((within(goneRow).getByRole('button', { name: 'Clean up' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('cleans up a delivery whose branch and worktree directory are both gone', async () => {
+    mocks.api.get.mockResolvedValue(status({
+      worktrees: [delivery({
+        available: false,
+        known: true,
+        worktreeExists: false,
+        merged: false,
+        ahead: 0,
+        diff: null,
+        files: [],
+        dirty: null,
+      })],
+    }))
+    mocks.api.post.mockResolvedValue({
+      memberId: 'member-1', branch: 'crw/worker', branchDeleted: false, worktreeRemoved: false,
+      merged: false, discardedCommits: 0, discardedDirtyFiles: 0, cwd: '/repo',
+    })
+    render(<TeamWorktreesCard rootId="lead-1" enabled sessions={[lead, member()]} />)
+
+    const row = await waitFor(() => rowOf('worker'))
+    const cleanup = within(row).getByRole('button', { name: 'Clean up' }) as HTMLButtonElement
+    expect(cleanup.disabled).toBe(false)
+    fireEvent.click(cleanup)
+    expect(screen.getByText('Clean up crw/worker?')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm cleanup' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/worktrees/member-1/discard',
+      { confirm: true },
+    ))
   })
 
   it('shows target warnings and disables merge for dirty, detached or missing targets', async () => {
@@ -463,11 +515,34 @@ describe('TeamWorktreesCard', () => {
     const merge = within(row).getByRole('button', { name: 'Merge' }) as HTMLButtonElement
     expect(merge.disabled).toBe(true)
     expect(merge.getAttribute('title')).toBe('The member worktree is unavailable.')
+    // Unknown state is labeled and never shows placeholder counts.
+    expect(within(row).getByText('state unreadable')).toBeTruthy()
+    expect(within(row).getByText('State unreadable')).toBeTruthy()
     // Unknown progress must go through Destructive Discard, never Clean up.
     expect(within(row).queryByRole('button', { name: 'Clean up' })).toBeNull()
     fireEvent.click(within(row).getByRole('button', { name: 'Discard' }))
     expect(screen.getByText('Discard crw/worker?')).toBeTruthy()
+    expect(screen.getByText(
+      'Removes the worktree and deletes branch crw/worker; its unmerged commits or uncommitted files may be lost.',
+    )).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Confirm discard' })).toBeTruthy()
+  })
+
+  it('treats an unreadable dirty state (known=true, worktreeExists, dirty=null) as unknown', async () => {
+    mocks.api.get.mockResolvedValue(status({ worktrees: [delivery({ dirty: null })] }))
+    render(<TeamWorktreesCard rootId="lead-1" enabled sessions={[lead, member()]} />)
+
+    const row = await waitFor(() => rowOf('worker'))
+    expect(within(row).getByText('state unreadable')).toBeTruthy()
+    expect(within(row).getByText('State unreadable')).toBeTruthy()
+    const merge = within(row).getByRole('button', { name: 'Merge' }) as HTMLButtonElement
+    expect(merge.disabled).toBe(true)
+    expect(merge.getAttribute('title')).toBe('The member worktree is unavailable.')
+    expect(within(row).queryByRole('button', { name: 'Clean up' })).toBeNull()
+    fireEvent.click(within(row).getByRole('button', { name: 'Discard' }))
+    expect(screen.getByText(
+      'Removes the worktree and deletes branch crw/worker; its unmerged commits or uncommitted files may be lost.',
+    )).toBeTruthy()
   })
 
   it('uses the uncapped dirty total for badges, confirm text and the review header', async () => {
@@ -593,7 +668,7 @@ describe('TeamWorktreesCard', () => {
     // Clean branch with commits ahead: commits-only body.
     mocks.api.get.mockReset()
     mocks.api.post.mockReset()
-    mocks.api.get.mockResolvedValue(status({ worktrees: [delivery({ ahead: 2, dirty: null })] }))
+    mocks.api.get.mockResolvedValue(status({ worktrees: [delivery({ ahead: 2 })] }))
     render(<TeamWorktreesCard rootId="lead-1" enabled sessions={[lead, member()]} />)
     const cleanRow = await waitFor(() => rowOf('worker'))
     fireEvent.click(within(cleanRow).getByRole('button', { name: 'Discard' }))

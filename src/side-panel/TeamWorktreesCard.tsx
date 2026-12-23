@@ -25,6 +25,7 @@ import { SideCard } from './SideCard'
 import { Checkbox } from '../components/ui/FormControls'
 import { IconRefresh } from '../components/icons/ToolIcons'
 import { teamMemberDisplayName } from '../team/team-attention'
+import { isWorktreeStateUnknown } from './team-worktree-format'
 import {
   dirtyFileCount,
   formatWorktreeSummary,
@@ -296,6 +297,10 @@ export function TeamWorktreesCard({ rootId, enabled, sessions }: TeamWorktreesCa
       )
     }
     const cleanup = isCleanupDelivery(delivery)
+    // Unknown state (unreadable branch progress or unreadable dirty state)
+    // carries placeholder numbers — never format them as a reassuring
+    // "0 commits / 0 files will be lost" count in a destructive confirmation.
+    const unknownState = isWorktreeStateUnknown(delivery)
     // Cleanup implies no uncommitted files, so any remaining discard loses
     // commits, dirty files, or both — never report a misleading "0 commits".
     const lostCommits = delivery.merged ? 0 : delivery.ahead
@@ -304,6 +309,8 @@ export function TeamWorktreesCard({ rootId, enabled, sessions }: TeamWorktreesCa
     let body: string
     if (cleanup) {
       body = t('team.worktree.cleanupConfirmBody', { branch: delivery.branch })
+    } else if (unknownState) {
+      body = t('team.worktree.discardConfirmUnknown', { branch: delivery.branch })
     } else if (lostCommits === 0) {
       body = t('team.worktree.discardConfirmDirtyOnly', { branch: delivery.branch, dirty })
     } else if (dirtyN === 0) {
@@ -349,12 +356,11 @@ export function TeamWorktreesCard({ rootId, enabled, sessions }: TeamWorktreesCa
     const confirmOpen = confirm?.memberId === delivery.memberId ? confirm : null
     const rowBusy = busyKey !== null
     const mergeReason = mergeBlockReason(t, delivery, target)
-    const discardDisabled = delivery.busy || (!delivery.available && !delivery.worktreeExists)
-    const discardReason = delivery.busy
-      ? t('team.worktree.busyHint')
-      : discardDisabled
-        ? t('team.worktree.error.unavailable')
-        : undefined
+    // Discard/cleanup is allowed even when the branch and worktree directory
+    // are both gone: the backend still clears the member's worktree meta and
+    // returns it to the shared workspace.
+    const discardDisabled = delivery.busy
+    const discardReason = discardDisabled ? t('team.worktree.busyHint') : undefined
     const cleanup = isCleanupDelivery(delivery)
     const rowError = actionError?.memberId === delivery.memberId ? actionError.message : null
     return (
@@ -385,7 +391,10 @@ export function TeamWorktreesCard({ rootId, enabled, sessions }: TeamWorktreesCa
               {t.plural('team.worktree.dirtyBadge', dirtyN, { count: dirtyN })}
             </span>
           )}
-          {!delivery.available && (
+          {isWorktreeStateUnknown(delivery) && (
+            <span className="team-worktree-badge unavailable">{t('team.worktree.unknownState')}</span>
+          )}
+          {!delivery.available && delivery.known && (
             <span className="team-worktree-badge unavailable">{t('team.worktree.unavailable')}</span>
           )}
           {!delivery.worktreeExists && (

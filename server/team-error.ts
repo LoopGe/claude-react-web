@@ -7,8 +7,10 @@ import type { TeamErrorCode } from '../shared/team.js'
 
 export class TeamError extends HttpError {
   readonly code: TeamErrorCode
-  constructor(code: TeamErrorCode, message: string, status = 400) {
-    super(status, message, { error: message, code })
+  /** Optional machine-readable fields merged into the REST error body (e.g.
+   *  worktree conflict file list) so clients can localize without parsing prose. */
+  constructor(code: TeamErrorCode, message: string, status = 400, details?: Record<string, unknown>) {
+    super(status, message, { error: message, code, ...details })
     this.name = 'TeamError'
     this.code = code
   }

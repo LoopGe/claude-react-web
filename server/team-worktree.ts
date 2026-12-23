@@ -188,7 +188,8 @@ async function readTarget(lead: TeamWorktreeLeadInput): Promise<TeamWorktreeTarg
   if (!cwd) return null
   // A non-work-tree cwd answers null (the lead has no git target); any real
   // git failure (timeout, missing git, unreadable status) propagates instead
-  // of masquerading as a clean/absent target.
+  // of masquerading as a clean/absent target. Exit 1/128 mean detached/unborn
+  // HEAD (a legitimate state), not an infrastructure failure.
   const probe = await probeRepo(cwd)
   if (!probe) return null
   const branchRes = await runGit(cwd, ['symbolic-ref', '--short', '-q', 'HEAD'], {
@@ -200,7 +201,7 @@ async function readTarget(lead: TeamWorktreeLeadInput): Promise<TeamWorktreeTarg
   const headRes = await runGit(cwd, ['rev-parse', '--verify', 'HEAD'], {
     noOptionalLocks: true,
     timeoutMs: GIT_READ_TIMEOUT_MS,
-    allowAnyExitCode: true,
+    allowExitCodes: new Set([1, 128]),
   })
   const headSha = headRes.exitCode === 0 ? (headRes.stdout.trim() || null) : null
   const dirty = await worktreeIsDirty(cwd)
@@ -224,12 +225,10 @@ async function resolveTargetForWrite(lead: TeamWorktreeLeadInput): Promise<{
       409,
     )
   }
-  let probe
-  try {
-    probe = await probeRepo(cwd)
-  } catch {
-    probe = null
-  }
+  // probeRepo answers null for a non-work-tree; infrastructure failures
+  // (git missing, timeout, unreadable repo) propagate instead of being
+  // reported as "not a git repository".
+  const probe = await probeRepo(cwd)
   if (!probe) {
     throw new TeamError(
       'TEAM_WORKTREE_UNAVAILABLE',
@@ -253,7 +252,7 @@ async function resolveTargetForWrite(lead: TeamWorktreeLeadInput): Promise<{
   const headRes = await runGit(cwd, ['rev-parse', '--verify', 'HEAD'], {
     noOptionalLocks: true,
     timeoutMs: GIT_READ_TIMEOUT_MS,
-    allowAnyExitCode: true,
+    allowExitCodes: new Set([1, 128]),
   })
   const headSha = headRes.exitCode === 0 ? headRes.stdout.trim() : ''
   if (!headSha) {
@@ -382,6 +381,7 @@ async function previewConflicts(cwd: string, targetHeadSha: string, branch: stri
 async function listUnmergedFiles(cwd: string): Promise<string[]> {
   try {
     const r = await runGit(cwd, ['-c', 'core.quotepath=false', 'diff', '--name-only', '--diff-filter=U'], {
+      noOptionalLocks: true,
       timeoutMs: GIT_READ_TIMEOUT_MS,
       allowAnyExitCode: true,
     })
@@ -424,10 +424,19 @@ async function inspectMember(input: {
   if (!mainRepoOk) return delivery
 
   let available = false
+  let branchProbeFailed = false
   try {
-    available = await branchExists(wt.mainRepoPath, wt.branch)
+    // Exit 1 = the branch is confirmed missing; any other non-zero exit
+    // (repo unreadable/corrupt) is a probe failure, not a deleted branch.
+    const r = await runGit(wt.mainRepoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${wt.branch}`], {
+      noOptionalLocks: true,
+      timeoutMs: GIT_READ_TIMEOUT_MS,
+      allowExitCodes: new Set([1]),
+    })
+    available = r.exitCode === 0
   } catch {
     available = false
+    branchProbeFailed = true
   }
   const progress: { headSha?: string; ahead: number; behind: number; known: boolean } = available
     ? await readBranchProgress(wt.mainRepoPath, wt, target?.headSha ?? undefined)
@@ -435,6 +444,10 @@ async function inspectMember(input: {
   const headSha = progress.headSha
   const ahead = progress.ahead
   const behind = progress.behind
+  // A confirmed-missing branch is a known state (nothing to merge; safe to
+  // clean up when the worktree is also clean). Only an unreadable branch
+  // probe or unreadable progress leaves `known` false.
+  const known = branchProbeFailed ? false : available ? progress.known : true
   const merged = available
     && progress.known
     && headSha !== undefined
@@ -482,7 +495,7 @@ async function inspectMember(input: {
     behind,
     merged,
     available,
-    known: progress.known,
+    known,
     dirty,
     diff,
     files,
@@ -573,12 +586,7 @@ export async function mergeMemberWorktree(params: TeamWorktreeMergeParams): Prom
       409,
     )
   }
-  let branchOk = false
-  try {
-    branchOk = await branchExists(wt.mainRepoPath, wt.branch)
-  } catch {
-    branchOk = false
-  }
+  const branchOk = await branchExists(wt.mainRepoPath, wt.branch)
   if (!branchOk) {
     throw new TeamError(
       'TEAM_WORKTREE_UNAVAILABLE',
@@ -613,12 +621,7 @@ export async function mergeMemberWorktree(params: TeamWorktreeMergeParams): Prom
         409,
       )
     }
-    let freshBranchOk = false
-    try {
-      freshBranchOk = await branchExists(wt.mainRepoPath, wt.branch)
-    } catch {
-      freshBranchOk = false
-    }
+    const freshBranchOk = await branchExists(wt.mainRepoPath, wt.branch)
     if (!freshBranchOk) {
       throw new TeamError(
         'TEAM_WORKTREE_UNAVAILABLE',
@@ -767,6 +770,7 @@ export async function mergeMemberWorktree(params: TeamWorktreeMergeParams): Prom
           `merging teammate "${member.name}"'s branch "${wt.branch}" into "${freshTarget.branch}" conflicts`
             + `${listed ? `: ${listed}${more}` : ''} — ${outcome}`,
           409,
+          { conflicts: conflicts.slice(0, 20), abortFailed: !abortOk },
         )
       }
       const detail = trimGitErrorOutput((mergeRes.stderr || mergeRes.stdout || '').trim())
@@ -958,8 +962,12 @@ export async function discardMemberWorktree(params: TeamWorktreeDiscardParams): 
     if (worktreeExists) {
       try {
         discardedDirtyFiles = (await collectWorktreeDirty(worktreePath)).total
-      } catch {
-        discardedDirtyFiles = 0
+      } catch (err) {
+        throw new TeamError(
+          'TEAM_WORKTREE_UNAVAILABLE',
+          `cannot read teammate "${member.name}"'s worktree status: ${err instanceof Error ? err.message : String(err)}`,
+          409,
+        )
       }
     }
     let worktreeRemoved = false
@@ -975,12 +983,7 @@ export async function discardMemberWorktree(params: TeamWorktreeDiscardParams): 
         )
       }
     }
-    let branchOk = false
-    try {
-      branchOk = await branchExists(wt.mainRepoPath, wt.branch)
-    } catch {
-      branchOk = false
-    }
+    const branchOk = await branchExists(wt.mainRepoPath, wt.branch)
     let branchDeleted = false
     if (branchOk) {
       const del = await runGit(wt.mainRepoPath, ['-c', 'core.quotepath=false', 'branch', '-D', wt.branch], {

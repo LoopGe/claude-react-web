@@ -403,9 +403,10 @@ export interface TeamWorktreeDelivery {
   merged: boolean
   /** false when the branch was deleted out-of-band; only the worktree dir/meta remain. */
   available: boolean
-  /** false when the branch progress could not be read (git failure): `ahead`,
-   *  `behind` and `merged` are then placeholders and the delivery must not be
-   *  treated as safe to clean up. */
+  /** false when the branch state could not be determined (git failure or
+   *  unreadable progress): `ahead`, `behind` and `merged` are then
+   *  placeholders and the delivery must not be treated as safe to clean up.
+   *  A branch confirmed missing is `available: false, known: true`. */
   known: boolean
   /** Whether the worktree directory currently exists. */
   worktreeExists: boolean

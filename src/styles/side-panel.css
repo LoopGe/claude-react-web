@@ -748,9 +748,12 @@ body.resizing-col .side-panel {
 
 .team-task-row:hover,
 .team-message-row:hover,
-.team-approval-row:hover,
-.team-worktree-row:hover {
+.team-approval-row:hover {
   background: var(--bg-elev-2);
+}
+
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .team-worktree-row:hover {
+  background: var(--v2-control-hover-fill);
 }
 
 .team-message-row.unread {
@@ -1233,7 +1236,7 @@ body.resizing-col .side-panel {
   cursor: pointer;
 }
 
-.team-worktree-file:hover {
+:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .team-worktree-file:hover {
   background: var(--v2-control-hover-fill);
 }
 

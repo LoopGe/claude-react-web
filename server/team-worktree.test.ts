@@ -191,13 +191,13 @@ describe('inspectTeamWorktrees', () => {
       worktreeExists: false, available: true, dirty: null, busy: true, ahead: 1,
     })
 
-    // Missing branch: unavailable, no diff/files/conflicts, progress unknown.
+    // Missing branch: unavailable, no diff/files/conflicts, state is known.
     git(fx.repo, ['worktree', 'prune'])
     git(fx.repo, ['branch', '-D', fx.wt.branch])
     status = await inspectTeamWorktrees({ stateDir: fx.stateDir, lead: fx.lead, members: [fx.member] })
     expect(status.worktrees[0]).toMatchObject({
       available: false,
-      known: false,
+      known: true,
       ahead: 0,
       behind: 0,
       merged: false,
@@ -207,6 +207,23 @@ describe('inspectTeamWorktrees', () => {
       conflicts: null,
     })
     expect(status.worktrees[0]!.headSha).toBeUndefined()
+  }, 20_000)
+
+  it('treats an unreadable branch probe as unknown instead of a confirmed-missing branch', async () => {
+    const fx = await setupWorktreeMember()
+    const notRepo = await mkdtempUnderTmp('crw-not-repo-')
+    const status = await inspectTeamWorktrees({
+      stateDir: fx.stateDir,
+      lead: fx.lead,
+      members: [{ ...fx.member, worktree: { ...fx.wt, mainRepoPath: notRepo } }],
+    })
+    expect(status.worktrees[0]).toMatchObject({
+      available: false,
+      known: false,
+      ahead: 0,
+      behind: 0,
+      merged: false,
+    })
   }, 20_000)
 
   it('answers a null target for a non-repo lead workspace and counts ahead from baseSha', async () => {
@@ -288,6 +305,7 @@ describe('mergeMemberWorktree', () => {
     expect(err.message).toContain('b.txt')
     expect(err.message).toContain('aborted')
     expect(err.message).toContain('unchanged')
+    expect(err.body).toMatchObject({ code: 'TEAM_WORKTREE_CONFLICT', conflicts: ['b.txt'], abortFailed: false })
     // The lead workspace and HEAD are unchanged and no merge is in progress.
     expect(git(fx.repo, ['rev-parse', 'HEAD'])).toBe(before)
     expect(git(fx.repo, ['status', '--porcelain'])).toBe('')
