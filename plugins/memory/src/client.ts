@@ -17,14 +17,30 @@ interface HostApi {
 interface PanelContext {
   sessionId: string
   cwd?: string
+  services?: {
+    translate?(key: string, params?: Record<string, string | number>): string
+  }
 }
 
 function localeIsZh(): boolean {
   return typeof navigator !== 'undefined' && (navigator.language ?? '').toLowerCase().startsWith('zh')
 }
 
-function copy(en: string, zh: string): string {
-  return localeIsZh() ? zh : en
+type Translate = (key: string, fallback: string, params?: Record<string, string | number>) => string
+
+/** Resolve panel-chrome strings through the host translator, falling back to
+ *  the bundled English copy when the host has no translator (or the key is
+ *  missing). Params are interpolated for the fallback too. */
+function makeT(services?: PanelContext['services']): Translate {
+  return (key, fallback, params) => {
+    const translated = services?.translate?.(key, params)
+    const template = translated && translated !== key ? translated : fallback
+    if (!params) return template
+    return template.replace(/\{([a-zA-Z0-9_.]+)\}/g, (match, name: string) => {
+      const value = params[name]
+      return value === undefined ? match : String(value)
+    })
+  }
 }
 
 interface MemoryFileEntry {
@@ -89,6 +105,7 @@ export default {
     const disposePanel = host.registerPanel('memory', (container, context) => {
       let disposed = false
       let snapshot: MemoryStoreSnapshot | null = null
+      const t = makeT(context.services)
 
       const root = el('div')
       root.className = 'memory-store'
@@ -101,8 +118,8 @@ export default {
       header.style.display = 'flex'
       header.style.alignItems = 'center'
       header.style.justifyContent = 'space-between'
-      const title = el('strong', copy('Memory', '记忆'))
-      const refresh = el('button', copy('Refresh', '刷新'))
+      const title = el('strong', t('memory.title', 'Memory'))
+      const refresh = el('button', t('memory.refresh', 'Refresh'))
       refresh.type = 'button'
       refresh.className = 'btn btn-sm'
       header.append(title, refresh)
@@ -165,13 +182,16 @@ export default {
           el(
             'div',
             index
-              ? `MEMORY.md — ${index.lines} lines · ${formatBytes(index.bytes)}${index.truncated ? ` (${copy('truncated', '已截断')})` : ''}`
-              : copy('MEMORY.md — missing', 'MEMORY.md — 缺失'),
+              ? `${t('memory.indexStats', 'MEMORY.md — {lines} lines · {bytes}', {
+                  lines: index.lines,
+                  bytes: formatBytes(index.bytes),
+                })}${index.truncated ? ` (${t('memory.truncated', 'truncated')})` : ''}`
+              : t('memory.indexMissing', 'MEMORY.md — missing'),
           ),
         )
 
         if (snapshot.files.length === 0) {
-          body.append(el('div', copy('No memory files.', '暂无记忆文件。')))
+          body.append(el('div', t('memory.noFiles', 'No memory files.')))
           return
         }
         for (const file of snapshot.files) {
@@ -183,18 +203,18 @@ export default {
               `${file.memoryType ?? file.source} · ${formatBytes(file.bytes)}`,
               () => {
                 preview.style.display = 'block'
-                preview.textContent = copy('Loading…', '加载中…')
+                preview.textContent = t('memory.loading', 'Loading…')
                 void rpc<MemoryFileResponse | null>(host, context.sessionId, 'file', {
                   source: file.source,
                   name: file.filename,
                 }).then((fileResponse) => {
                   if (disposed) return
                   if (!fileResponse) {
-                    preview.textContent = copy('File not found.', '未找到文件。')
+                    preview.textContent = t('memory.fileNotFound', 'File not found.')
                     return
                   }
                   preview.textContent = fileResponse.truncated
-                    ? `${fileResponse.content}\n\n(${copy('truncated', '已截断')} — ${formatBytes(fileResponse.bytes)})`
+                    ? `${fileResponse.content}\n\n(${t('memory.truncated', 'truncated')} — ${formatBytes(fileResponse.bytes)})`
                     : fileResponse.content
                 }).catch((err: unknown) => {
                   if (disposed) return
@@ -207,7 +227,7 @@ export default {
       }
 
       const load = (): void => {
-        status.textContent = copy('Loading…', '加载中…')
+        status.textContent = t('memory.loading', 'Loading…')
         void rpc<MemoryStoreSnapshot>(host, context.sessionId, 'audit').then((next) => {
           if (disposed) return
           snapshot = next

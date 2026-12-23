@@ -202,6 +202,30 @@ describe('MemoryLoopHost', () => {
     expect(s.handler.turnEnd).not.toHaveBeenCalled()
   })
 
+  it('warns once per session while the active provider permission stays revoked', async () => {
+    let allowed = true
+    const s = await setup({
+      assertAllowed: () => {
+        if (!allowed) throw new Error('denied')
+      },
+    })
+    const loop = s.host.createSessionLoop({ sessionId: 's1', cwd: () => s.cwd })
+    await loop.port.ready()
+    allowed = false
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(loop.port.roots()).toBeNull()
+      expect(loop.port.roots()).toBeNull()
+      expect(loop.accessRoots()).toBeNull()
+      const deniedWarns = warn.mock.calls.filter((args) =>
+        args.some((arg) => typeof arg === 'string' && arg.includes('not allowed')),
+      )
+      expect(deniedWarns).toHaveLength(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('stops dispatching and rejects stale launches when the active provider is unregistered', async () => {
     const s = await setup()
     const loop = s.host.createSessionLoop({ sessionId: 's1', cwd: () => s.cwd })
@@ -220,6 +244,39 @@ describe('MemoryLoopHost', () => {
     await expect(loop.port.section(new AbortController().signal)).resolves.toBeNull()
     await expect(launch({ prompt: 'p', tools: ['Read'], label: 'L' })).rejects.toThrow(/no longer active/)
     expect(s.launchAgent).not.toHaveBeenCalled()
+  })
+
+  it('re-resolves when the active provider is reloaded with the same providerId', async () => {
+    const s = await setup()
+    const loop = s.host.createSessionLoop({ sessionId: 's1', cwd: () => s.cwd })
+    await loop.port.ready()
+    expect(loop.port.roots()?.ownDir).toBe(s.ownDir)
+
+    // Simulate a plugin reload: unregister + register a new entry and handler
+    // under the same qualified providerId.
+    const newOwn = join(s.cwd, 'reloaded-own')
+    await mkdir(newOwn)
+    const reloadedHandler: PluginMemoryProviderHandler = {
+      resolve: vi.fn(async () => ({ ownDir: newOwn, readRoots: [s.logsDir] })),
+      section: vi.fn(async () => '# Memory\n\nRELOADED'),
+      recall: vi.fn(async () => null),
+      turnEnd: vi.fn(),
+    }
+    s.unregister()
+    s.registry.register({
+      pluginId: 'memory.test',
+      providerId: 'memory.test.auto-memory',
+      priority: 100,
+      handler: reloadedHandler,
+      assertAllowed: () => {},
+    })
+
+    // Stale roots from the previous entry must not be served.
+    expect(loop.port.roots()).toBeNull()
+    await expect(loop.port.section(new AbortController().signal)).resolves.toBe('# Memory\n\nRELOADED')
+    expect(loop.port.roots()?.ownDir).toBe(newOwn)
+    expect(reloadedHandler.resolve).toHaveBeenCalledTimes(1)
+    expect(s.handler.section).not.toHaveBeenCalled()
   })
 
   it('ignores a stale in-flight resolve that completes after a newer validated settings resolve', async () => {

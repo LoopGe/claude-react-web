@@ -4744,9 +4744,16 @@ export class SessionManager {
         if (live.runtime.turn.pendingTurns > 0 || live.runtime.turn.turnActive === true) {
           throw new HttpError(409, `session ${id} is mid-turn — wait for it to finish, then change the workspace`)
         }
+        // Expose the new cwd to host-wired callbacks BEFORE the provider
+        // re-seeds its cwd-derived state inside setWorkingDirectory (the
+        // memory loop's host adapter resolves roots from session meta cwd).
+        // Rolled back if the provider refuses the switch.
+        const prevCwd = live.meta.cwd
+        this.patchMeta(live, { cwd })
         try {
           await live.services.handle.setWorkingDirectory(cwd)
         } catch (err) {
+          this.patchMeta(live, { cwd: prevCwd })
           throw new HttpError(409, `cannot change the workspace: ${err instanceof Error ? err.message : String(err)}`)
         }
         // Git anchors and the worktree isolation belong to the OLD tree.
@@ -5252,7 +5259,7 @@ export class SessionManager {
         try {
           await loop.validateSettings(candidate)
         } catch (err) {
-          throw new HttpError(400, `invalid memory settings: ${err instanceof Error ? err.message : String(err)}`)
+          throw new HttpError(400, `invalid session settings: ${err instanceof Error ? err.message : String(err)}`)
         }
       }
       const nextMap: PluginSessionSettingsMap = { ...(current ?? {}) }
@@ -9495,7 +9502,8 @@ export class SessionManager {
    *                        from admission through the lifecycle recheck.
    *    setModel, setPermissionMode, setThinking, setPrefs,
    *    setCliDebug, setFirstPartyTool (setAppTools nests it), setMcpServers,
-   *    attachGlobalMcpServer, detachGlobalMcpServer, setSkillOverride
+   *    attachGlobalMcpServer, detachGlobalMcpServer, setSkillOverride,
+   *    setPluginSessionSettings
    *    applyFlagSettingAndPersist — the sole persist path of setAgent,
    *                        applyHooks, setFastMode,
    *                        setEffortLevel,

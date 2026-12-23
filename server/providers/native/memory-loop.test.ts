@@ -164,19 +164,69 @@ describe('native memory loop seam', () => {
     }
   })
 
-  it('skips every memory callback when the loop reports no roots (disabled)', async () => {
-    const fx = await makeFixture(() => ({ roots: vi.fn(() => null) }))
+  it('a disabled provider (null roots, null callbacks) leaves no section, recall or dream effect', async () => {
+    // The host adapter owns the disabled check: with no usable roots its
+    // section/recall return null and turnSettled no-ops. The core delegates
+    // (it does not gate the async callbacks on its sync roots view).
+    const fx = await makeFixture(() => ({
+      roots: vi.fn(() => null),
+      section: vi.fn(async () => null),
+      recall: vi.fn(async () => null),
+      turnSettled: vi.fn(() => {}),
+    }))
     const session = fx.provider.createSession({ id: 'ml-off', cwd: fx.cwd, memoryLoop: fx.loop })
     const frames = await collect(session)
     fx.scripts.push(textTurn('no memory'))
     try {
       await sendTurn(session, frames, 'anything?')
       expect(fx.loop.ready).toHaveBeenCalledTimes(1)
-      expect(fx.loop.recall).not.toHaveBeenCalled()
-      expect(fx.loop.section).not.toHaveBeenCalled()
-      expect(fx.loop.turnSettled).not.toHaveBeenCalled()
+      expect(fx.loop.recall).toHaveBeenCalledTimes(1)
+      expect(fx.loop.section).toHaveBeenCalledTimes(1)
+      await vi.waitFor(() => expect(fx.loop.turnSettled).toHaveBeenCalledTimes(1))
       expect(fx.requests[0].system).not.toContain('PLUGIN SECTION')
       expect(frames.find((f) => f.type === 'system' && f.subtype === 'memory_recall')).toBeUndefined()
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('first turn after a provider switch: null sync roots view does not gate async callbacks', async () => {
+    // MemoryLoopHost.usable() returns null while a provider change refreshes
+    // in the background; section()/recall()/turnSettled() await ensureUsable()
+    // and would resolve the fresh roots. The core must delegate rather than
+    // gate on the sync roots view, or the first turn after a switch silently
+    // skips section/recall/dream.
+    const fx = await makeFixture(() => ({}))
+    let refreshed = false
+    const switched: NativeMemoryLoopPort = {
+      ready: vi.fn(async () => {}),
+      roots: vi.fn(() => (refreshed ? { ownDir: fx.ownDir, external: [] } : null)),
+      section: vi.fn(async () => {
+        refreshed = true
+        return '# Memory\n\nSWITCHED SECTION'
+      }),
+      recall: vi.fn(async () => {
+        refreshed = true
+        return { text: 'SWITCHED RECALL TEXT', entries: [{ path: join(fx.ownDir, 'fact.md') }] }
+      }),
+      turnSettled: vi.fn(async () => {
+        refreshed = true
+      }),
+    }
+    const session = fx.provider.createSession({ id: 'ml-switch', cwd: fx.cwd, memoryLoop: switched })
+    const frames = await collect(session)
+    fx.scripts.push(textTurn('after switch'))
+    try {
+      expect(switched.roots()).toBeNull()
+      await sendTurn(session, frames, 'what did we learn?')
+      expect(switched.recall).toHaveBeenCalledTimes(1)
+      expect(switched.section).toHaveBeenCalledTimes(1)
+      expect(fx.requests[0].system).toContain('# Memory\n\nSWITCHED SECTION')
+      expect(JSON.stringify(fx.requests[0].messages)).toContain('SWITCHED RECALL TEXT')
+      const card = frames.find((f) => f.type === 'system' && f.subtype === 'memory_recall')
+      expect(card).toBeDefined()
+      expect(card!.memories).toEqual([{ path: join(fx.ownDir, 'fact.md'), scope: 'personal' }])
+      await vi.waitFor(() => expect(switched.turnSettled).toHaveBeenCalledTimes(1))
     } finally {
       await session.destroy()
     }
@@ -209,6 +259,9 @@ describe('native memory loop seam', () => {
   })
 
   it('degrades fail-soft when the loop roots() getter throws', async () => {
+    // The sync roots view is containment/broker input (mainExtraRoots catches
+    // a throw); the async callbacks still delegate to the adapter and the turn
+    // completes without error.
     const fx = await makeFixture(() => ({
       roots: vi.fn(() => {
         throw new Error('roots boom')
@@ -222,9 +275,51 @@ describe('native memory loop seam', () => {
       const result = frames.filter((f) => f.type === 'result').at(-1)!
       expect(result.is_error).not.toBe(true)
       expect(result.result).toBe('ok without roots')
-      expect(fx.loop.recall).not.toHaveBeenCalled()
-      expect(fx.loop.section).not.toHaveBeenCalled()
-      expect(fx.loop.turnSettled).not.toHaveBeenCalled()
+      expect(fx.loop.recall).toHaveBeenCalledTimes(1)
+      expect(fx.loop.section).toHaveBeenCalledTimes(1)
+      await vi.waitFor(() => expect(fx.loop.turnSettled).toHaveBeenCalledTimes(1))
+    } finally {
+      await session.destroy()
+    }
+  })
+
+  it('sync memory section (pricing/context parts) clears when the sync roots view goes away', async () => {
+    // turnSystemParts' sync readers (context pricing, getContextUsageRaw) fall
+    // back to the settled section when no fresh override was awaited. After a
+    // settings write disables memory or a provider is switched, the sync roots
+    // view turns null — the cached section must not keep pricing/showing the
+    // stale # Memory block.
+    const fx = await makeFixture(() => ({}))
+    let rootsAvailable = true
+    const loop: NativeMemoryLoopPort = {
+      ready: vi.fn(async () => {}),
+      roots: vi.fn(() => (rootsAvailable ? { ownDir: fx.ownDir, external: [] } : null)),
+      section: vi.fn(async () => '# Memory\n\nPLUGIN SECTION'),
+      recall: vi.fn(async () => null),
+      turnSettled: vi.fn(() => {}),
+    }
+    const session = fx.provider.createSession({ id: 'ml-stale-sync', cwd: fx.cwd, memoryLoop: loop })
+    const frames = await collect(session)
+    fx.scripts.push(textTurn('hello'))
+    const memoryPart = async () => {
+      const raw = await session.getContextUsageRaw!({ includePrompt: true }) as {
+        parts: Array<{ category?: string; title?: string; text?: string }>
+      }
+      return raw.parts.find((part) => part.category === 'memory')
+    }
+    try {
+      await sendTurn(session, frames, 'hi')
+      // While roots are usable, the settled section is priced/shown sync.
+      await vi.waitFor(async () => {
+        expect((await memoryPart())?.text).toBe('# Memory\n\nPLUGIN SECTION')
+      })
+      // Disabled / provider switched: sync roots view disappears, so the sync
+      // readers drop the cached section immediately (no stale row until the
+      // next main turn's fresh override).
+      rootsAvailable = false
+      await vi.waitFor(async () => {
+        expect(await memoryPart()).toBeUndefined()
+      })
     } finally {
       await session.destroy()
     }

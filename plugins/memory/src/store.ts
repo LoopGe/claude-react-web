@@ -5,7 +5,7 @@
 // passes only paths/text to the host.
 
 import { lstat, mkdir, open, readdir, realpath, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { homedir } from 'node:os'
 import { parse as parseYaml } from 'yaml'
 import { projectSlug } from '../../../shared/project-slug.js'
@@ -82,7 +82,11 @@ function lexicalOverrideRoot(override: string, externalDirs: readonly string[]):
   if (override.split(/[/\\]/).includes('..')) {
     throw new Error('autoMemoryDirectory must not contain ".." segments')
   }
-  const root = resolve(expandHome(override))
+  const expanded = expandHome(override)
+  if (!isAbsolute(expanded)) {
+    throw new Error('autoMemoryDirectory must be an absolute path')
+  }
+  const root = resolve(expanded)
   for (const dir of externalDirs) {
     if (isAtOrBelow(root, dir)) {
       throw new Error('autoMemoryDirectory must not be inside a read-only memory store')
@@ -379,7 +383,7 @@ export async function readAuditFile(
   rawName: string,
 ): Promise<MemoryFileResponse | null> {
   if (typeof source !== 'string' || source.trim() === '') return null
-  if (!/^[^/\\\0]+\.md$/.test(rawName)) return null
+  if (!/^[^/\\\0]+\.md$/i.test(rawName)) return null
   const root = source === 'own'
     ? roots.ownDir
     : roots.externalStores.find((store) => store.id === source)?.dir

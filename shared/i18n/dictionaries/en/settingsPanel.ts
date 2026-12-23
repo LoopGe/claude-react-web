@@ -4,7 +4,6 @@
 // `common` instead of being copied into both.
 
 export const en = {
-
   // ── Drawer shell ──
   'panel.title': 'Session settings',
 
@@ -30,7 +29,6 @@ export const en = {
   'panel.live.taskBudgetHint':
     'API-side budget the model paces itself against. Applies on the next spawn (auto-recovery resume / fork / clear) — the running session is not affected.',
   'panel.live.nonePlaceholder': '(none)',
-
 
   // ── General tab: plugin-declared session settings ──
   'panel.pluginSettings.descResume': 'Resume the session to change these settings.',

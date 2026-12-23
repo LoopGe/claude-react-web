@@ -628,4 +628,48 @@ describe('memory plugin full chain', () => {
     ch.unsubscribe()
     expect(await dirSnapshot(fx.configDir)).toEqual(before)
   }, 30000)
+
+  it('setCwd live relocation re-resolves memory roots: new own dir exempt, old one prompts', async () => {
+    const fx = await makeFixture()
+    const id = await createSession(fx, { permissionMode: 'default' })
+    const ch = channel(fx.sm, id)
+    const moved = join(fx.project, 'moved')
+    await mkdir(moved, { recursive: true })
+    const movedOwn = join(fx.stateDir, 'native-memory', projectSlug(moved))
+
+    const updated = await fx.sm.setCwd(id, moved)
+    expect(updated.cwd).toBe(moved)
+    const core = coreOf(fx.sm, id)
+    await vi.waitFor(() => {
+      expect((core as unknown as {
+        opts: { memoryLoop?: { roots(): { ownDir: string } | null } }
+      }).opts.memoryLoop?.roots()?.ownDir).toBe(movedOwn)
+    }, { timeout: 5000 })
+
+    // A write into the NEW cwd's own root is exempt from prompting.
+    fx.scripts.push(
+      toolTurn('write-moved', 'Write', { file_path: join(movedOwn, 'moved-fact.md'), content: 'MOVED FACT\n' }),
+      textTurn('saved after move'),
+    )
+    const first = await sendTurn(fx, id, ch.frames, 'save a fact after moving')
+    expect(fx.sm.listPending(id)).toEqual([])
+    expect(toolResult(first, 'write-moved')?.is_error).not.toBe(true)
+    expect(await readFile(join(movedOwn, 'moved-fact.md'), 'utf8')).toBe('MOVED FACT\n')
+
+    // The OLD cwd's own root is no longer a memory root (and is outside the new
+    // cwd), so a write there prompts instead of silently allowing.
+    fx.scripts.push(
+      toolTurn('write-old', 'Write', { file_path: join(fx.ownDir, 'old-fact.md'), content: 'OLD FACT\n' }),
+      textTurn('done'),
+    )
+    const resultCount = ch.frames.filter((f) => f.type === 'result').length
+    await fx.sm.send(id, 'write to the old root')
+    await vi.waitFor(() => expect(fx.sm.listPending(id)).toHaveLength(1), { timeout: 8000 })
+    expect(fx.sm.listPending(id)[0].toolName).toBe('Write')
+    await fx.sm.decide(id, fx.sm.listPending(id)[0].id, { behavior: 'deny' })
+    await vi.waitFor(() => {
+      expect(ch.frames.filter((f) => f.type === 'result')).toHaveLength(resultCount + 1)
+    }, { timeout: 8000 })
+    ch.unsubscribe()
+  }, 30000)
 })

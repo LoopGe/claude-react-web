@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ToastHost } from './ToastHost'
 import { ToastProvider } from './ToastProvider'
 import { SettingsPanel } from './SettingsPanel'
+import { PluginRegistryContext } from '../app-plugins/plugin-registry-context'
+import type { AppPluginClientInfo } from '../../shared/app-plugins/runtime-state'
 import type { SessionInfo, SlashCommand } from '../types'
 import { DEFAULT_GLOBAL_PREFS } from '../types/config'
 import { mkSkillRecord } from '../test-utils/skill-fixtures'
@@ -42,8 +44,10 @@ function renderPanel(opts: {
   tab?: 'general' | 'appearance' | 'mcp' | 'context' | 'skills' | 'plugins' | 'hooks' | 'usage'
   /** Plugin-tab tests feed a command so a plugin group renders. */
   commands?: SlashCommand[]
+  /** Optional plugin registry entries (e.g. session-settings contributions). */
+  plugins?: AppPluginClientInfo[]
 }) {
-  return render(
+  const panel = (
     <ToastProvider>
       {/* The app renders the panel inside the settings overlay (Chat →
           Overlay variant="settings"); the measure contract depends on it. */}
@@ -62,7 +66,16 @@ function renderPanel(opts: {
           tabRequest={{ tab: opts.tab ?? 'mcp', nonce: 1 }}
         />
       </div>
-    </ToastProvider>,
+    </ToastProvider>
+  )
+  if (!opts.plugins) return render(panel)
+  const plugins = opts.plugins
+  return render(
+    <PluginRegistryContext.Provider
+      value={{ plugins, refresh: async () => {}, get: (id) => plugins.find((p) => p.id === id) }}
+    >
+      {panel}
+    </PluginRegistryContext.Provider>,
   )
 }
 
@@ -877,6 +890,94 @@ describe('SettingsPanel grouped tab nav', () => {
     )
     // Still on General — the null request did not switch.
     await waitFor(() => expect(activeLeaf(container)).toBe('General'))
+  })
+})
+
+describe('SettingsPanel General tab — plugin-declared session settings', () => {
+  const memoryPlugin: AppPluginClientInfo = {
+    id: 'memory.claude-react-web',
+    host: 'web',
+    pendingUpdate: false,
+    name: { en: 'Memory', zh: '记忆' },
+    version: '1.0.0',
+    enabled: true,
+    runtimeState: 'active',
+    declaredPermissions: [],
+    grantedPermissions: [],
+    permissionRequired: false,
+    compatible: true,
+    sourceMode: 'store',
+    secretsBackend: 'none',
+    contributions: {
+      commands: [],
+      contextMenus: [],
+      actions: [],
+      configuration: { properties: [] },
+      statusIndicators: [],
+      widgets: [],
+      mentionSources: [],
+      panels: [],
+      headerChips: [],
+      sessionBadges: [],
+      transcriptImporters: [],
+      memorySources: [],
+      memoryStores: [],
+      sessionSettings: [{
+        id: 'memory.claude-react-web.memory',
+        title: { en: 'Memory', zh: '记忆' },
+        description: 'Per-session memory controls',
+        properties: [
+          {
+            key: 'autoMemoryEnabled',
+            type: 'boolean',
+            title: 'Auto-memory',
+            description: 'Store and recall',
+            default: true,
+          },
+        ],
+      }],
+      settingsPages: [],
+      toolServers: [],
+      contributionSources: [],
+      diagnostics: [],
+    },
+  }
+
+  const groupTitles = (container: HTMLElement) =>
+    [...container.querySelectorAll('.settings-group')].map(
+      (g) => g.querySelector('.settings-group-head h4')?.textContent,
+    )
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+      if (url.endsWith('/mcp-status')) return Promise.resolve({ mcp: [] })
+      if (url.endsWith('/tools')) return Promise.resolve({ tools: [] })
+      if (url === '/mcp-config') return Promise.resolve({ servers: [] })
+      if (url === '/profiles') return Promise.resolve({ profiles: [] })
+      if (url === '/config') return Promise.resolve({ models: [] })
+      return Promise.resolve({})
+    })
+    vi.mocked(api.post).mockResolvedValue({ session: mkSession() })
+  })
+
+  it('renders a contributed section in General and patches the plugin-settings route', async () => {
+    const { container } = renderPanel({ tab: 'general', plugins: [memoryPlugin] })
+    expect(groupTitles(container)).toContain('Memory')
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="Auto-memory"]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(toggle)
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/sessions/s1/plugin-settings/memory.claude-react-web', {
+        autoMemoryEnabled: false,
+      }),
+    )
+    expect(api.post).not.toHaveBeenCalledWith('/sessions/s1/memory', expect.anything())
+  })
+
+  it('renders no hardcoded Memory block when no plugin contributes session settings', () => {
+    const { container } = renderPanel({ tab: 'general' })
+    expect(groupTitles(container)).not.toContain('Memory')
   })
 })
 

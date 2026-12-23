@@ -52,7 +52,11 @@ describe('createMemoryProviderService', () => {
       checker: { assert: vi.fn() },
     })
     expect(() => service.register('other', handler)).toThrow(/undeclared memory provider/)
-    expect(() => service.register('auto-memory', {} as never)).toThrow(/needs a handler with resolve/)
+    expect(() => service.register('auto-memory', {} as never)).toThrow(/needs a handler with resolve\(\), section\(\), recall\(\) and turnEnd\(\)/)
+    for (const missing of ['resolve', 'section', 'recall', 'turnEnd'] as const) {
+      const partial = { ...handler, [missing]: undefined }
+      expect(() => service.register('auto-memory', partial as never)).toThrow(/needs a handler/)
+    }
     service.register('auto-memory', handler)
     expect(() => service.register('auto-memory', handler)).toThrow(/already registered/)
 

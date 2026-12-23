@@ -47,7 +47,7 @@ export function PluginSessionSettingsSections({
     <>
       {sections.map(({ pluginId, section }) => (
         <PluginSettingsSection
-          key={section.id}
+          key={`${pluginId}:${section.id}`}
           pluginId={pluginId}
           section={section}
           session={session}
@@ -261,7 +261,12 @@ function PluginStringSettingRow({
     source,
     onCommit: (value) => {
       const next = value.trim()
-      if (next === source) return
+      if (next === source) {
+        // A normalized no-op still restores the canonical value so trailing
+        // whitespace does not linger in the field.
+        draft.reset()
+        return
+      }
       return onCommit(prop.key, next === '' ? null : next)
     },
   })

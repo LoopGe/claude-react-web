@@ -159,12 +159,13 @@ export interface MemoryLoopSessionInput {
 }
 
 interface ResolvedState {
-  providerId: string
+  /** The registry entry the roots were resolved for. Compared by identity so
+   *  a reload/re-register with the same providerId invalidates stale roots. */
+  entry: MemoryProviderEntry
   roots: PluginMemoryProviderRootsView | null
 }
 
 export class MemoryLoopHost {
-  /** Last active plugin id seen by validate/ready callers (test/diagnostics). */
   private readonly deps: MemoryLoopHostDeps
 
   constructor(deps: MemoryLoopHostDeps) {
@@ -194,16 +195,26 @@ export class MemoryLoopHost {
     /** Monotonic token for resolve attempts: a stale in-flight resolve never
      *  overwrites roots from a newer settings validation / cwd re-seed. */
     let resolveToken = 0
+    /** Last denied entry already warned about, so sync roots probes from the
+     *  broker / context reads do not log once per tool call while revoked. */
+    let warnedDeniedEntry: MemoryProviderEntry | null = null
 
     const activeEntry = (): MemoryProviderEntry | null => {
       const entry = deps.registry.active()
-      if (!entry) return null
+      if (!entry) {
+        warnedDeniedEntry = null
+        return null
+      }
       try {
         entry.assertAllowed()
       } catch (err) {
-        log.warn(`[${sessionId}] memory provider ${entry.providerId} not allowed: ${err instanceof Error ? err.message : String(err)}`)
+        if (warnedDeniedEntry !== entry) {
+          warnedDeniedEntry = entry
+          log.warn(`[${sessionId}] memory provider ${entry.providerId} not allowed: ${err instanceof Error ? err.message : String(err)}`)
+        }
         return null
       }
+      warnedDeniedEntry = null
       return entry
     }
 
@@ -272,10 +283,10 @@ export class MemoryLoopHost {
       const token = ++resolveToken
       try {
         const roots = await resolveRoots(entry, settings)
-        if (token === resolveToken) resolved = { providerId: entry.providerId, roots }
+        if (token === resolveToken) resolved = { entry, roots }
       } catch (err) {
         log.warn(`[${sessionId}] memory provider resolve failed: ${err instanceof Error ? err.message : String(err)}`)
-        if (token === resolveToken) resolved = { providerId: entry.providerId, roots: null }
+        if (token === resolveToken) resolved = { entry, roots: null }
       }
       return resolved
     }
@@ -296,7 +307,7 @@ export class MemoryLoopHost {
     const usable = (): { entry: MemoryProviderEntry; roots: PluginMemoryProviderRootsView } | null => {
       const entry = activeEntry()
       if (!entry) return null
-      if (!resolved || resolved.providerId !== entry.providerId) {
+      if (!resolved || resolved.entry !== entry) {
         kickRefresh(entry)
         return null
       }
@@ -308,13 +319,13 @@ export class MemoryLoopHost {
     const ensureUsable = async (): Promise<{ entry: MemoryProviderEntry; roots: PluginMemoryProviderRootsView } | null> => {
       const entry = activeEntry()
       if (!entry) return null
-      if (!resolved || resolved.providerId !== entry.providerId) {
+      if (!resolved || resolved.entry !== entry) {
         if (refreshing) await refreshing
-        else await resolveInto(entry, settingsFor(entry))
+        if (!resolved || resolved.entry !== entry) await resolveInto(entry, settingsFor(entry))
         const current = activeEntry()
-        if (!current || current.providerId !== entry.providerId) return null
+        if (!current || current !== entry) return null
       }
-      if (!resolved || resolved.providerId !== entry.providerId || !resolved.roots) return null
+      if (!resolved || resolved.entry !== entry || !resolved.roots) return null
       return { entry, roots: resolved.roots }
     }
 
@@ -568,7 +579,7 @@ export class MemoryLoopHost {
         if (!entry) throw new Error('no active memory provider')
         const token = ++resolveToken
         const roots = await resolveRoots(entry, settings)
-        if (token === resolveToken) resolved = { providerId: entry.providerId, roots }
+        if (token === resolveToken) resolved = { entry, roots }
       },
     }
   }

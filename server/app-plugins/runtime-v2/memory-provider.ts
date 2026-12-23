@@ -37,8 +37,17 @@ export function createMemoryProviderService(opts: {
             'declare it in manifest.contributes.memoryProvider',
         )
       }
-      if (!handler || typeof handler !== 'object' || typeof handler.resolve !== 'function') {
-        throw new Error(`memory provider '${localId}' needs a handler with resolve()`)
+      if (
+        !handler ||
+        typeof handler !== 'object' ||
+        typeof handler.resolve !== 'function' ||
+        typeof handler.section !== 'function' ||
+        typeof handler.recall !== 'function' ||
+        typeof handler.turnEnd !== 'function'
+      ) {
+        throw new Error(
+          `memory provider '${localId}' needs a handler with resolve(), section(), recall() and turnEnd()`,
+        )
       }
       if (leases.has(local)) throw new Error(`memory provider '${localId}' is already registered`)
       opts.checker.assert('memory.provider')

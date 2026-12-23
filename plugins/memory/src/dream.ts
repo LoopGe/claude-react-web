@@ -1,7 +1,7 @@
 // Dream consolidation: per-cwd threshold check, single-flight lease, state
 // persistence via plugin global storage and the background subagent launch.
 
-import { readFile } from 'node:fs/promises'
+import { readFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
   PluginMemoryProviderRootsView,
@@ -142,11 +142,21 @@ export async function runDreamTurn(deps: DreamTurnDeps): Promise<void> {
 }
 
 /** One-time best-effort migration of the legacy per-cwd dream-state file into
- *  plugin global storage (per-cwd keys; existing storage entries win). */
+ *  plugin global storage (per-cwd keys; existing storage entries win). A
+ *  storage marker makes the migration one-shot and the legacy file is removed
+ *  after a successful pass so a deleted storage key is not re-seeded. */
+const LEGACY_MIGRATED_KEY = 'meta:legacy-dream-state-migrated'
+
 export async function migrateLegacyDreamState(deps: {
   stateDir: string
   storage: DreamStorage
 }): Promise<void> {
+  try {
+    const marker = await deps.storage.get('global', LEGACY_MIGRATED_KEY)
+    if ('value' in marker && marker.value === true) return
+  } catch {
+    return
+  }
   const file = join(deps.stateDir, 'native-memory', 'dream-state.json')
   let raw: string
   try {
@@ -161,6 +171,7 @@ export async function migrateLegacyDreamState(deps: {
     return
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+  let failed = false
   for (const [cwd, value] of Object.entries(parsed as Record<string, unknown>)) {
     const lastDreamAt = (value as { lastDreamAt?: unknown } | null)?.lastDreamAt
     if (!cwd || typeof lastDreamAt !== 'number' || !Number.isFinite(lastDreamAt)) continue
@@ -168,9 +179,22 @@ export async function migrateLegacyDreamState(deps: {
     try {
       const existing = await deps.storage.get('global', key)
       if ('value' in existing && existing.value !== undefined) continue
-      await deps.storage.set('global', key, { lastDreamAt })
+      const res = await deps.storage.set('global', key, { lastDreamAt })
+      if (!res.ok) failed = true
     } catch {
-      // best-effort migration; next turn falls back to the legacy file
+      failed = true
     }
+  }
+  if (failed) return
+  try {
+    const marked = await deps.storage.set('global', LEGACY_MIGRATED_KEY, true)
+    if (!marked.ok) return
+  } catch {
+    return
+  }
+  try {
+    await unlink(file)
+  } catch {
+    // best-effort cleanup; the storage marker already prevents a re-run
   }
 }

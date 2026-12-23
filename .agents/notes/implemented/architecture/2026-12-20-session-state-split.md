@@ -44,9 +44,11 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   `steeredInFlight`, `dispatchLedger`, `pendingSnapshotAnchors`, and
   `withdrawnUuids`.
 - **All remaining runtime state is grouped under `Session.runtime` domains.**
-  `Session` is now exactly `{ meta, runtime, services }`. `SessionRuntime`
-  contains `channels`, `tasks`, `dispatch`, plus `capabilities` (`memoryRoots`,
-  `fastModeState`, `fastModeSupported`, `pluginErrors`, `effortLevels`,
+  `Session` is `{ meta, runtime, services }` plus one top-level runtime-derived
+  field, `memoryAccess?: () => MemoryRoots | null` (provided by the host
+  memory-loop adapter for the permission broker; never persisted). `SessionRuntime`
+  contains `channels`, `tasks`, `dispatch`, plus `capabilities`
+  (`fastModeState`, `fastModeSupported`, `pluginErrors`, `effortLevels`,
   `thinkingSupported`, `firstPartyErrors`, `firstPartyRevision`, `spawnProfile`),
   `turn` (`pumpTask`, `running`, `pendingTurns`, `clearing`, `workingSince`,
   `turnActive`, `autoInterruptedAt`, `lastTurnSummary`, `lastAssistantUuid`,
@@ -61,7 +63,10 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   `bootStartedAt`, `initAtMs`, `firstTurnAtMs`, `execAbort`).
   `createSessionRuntime(capabilities)` builds empty buckets and scalar defaults;
   spawn uses it and then seeds dispatch/history/turn/override fields, so test
-  fixtures and production share one shape.
+  fixtures and production share one shape. When auto-memory became a bundled
+  App Plugin, its former `memoryRoots` capability left `runtime.capabilities`
+  and became the top-level `memoryAccess` callback; see
+  [auto-memory as a bundled App Plugin](2026-12-18-auto-memory-as-plugin.md).
 - **Provider handle and interactive callbacks live on `Session.services`.**
   `SessionServices` holds `handle`, `canUseTool`, `onElicitation`, and
   `onUserDialog`; `createSessionServices(handle)` wraps the provider handle.
@@ -264,8 +269,9 @@ also aligns the property name with the bucket it now lives in.
   `SessionDispatchState`, `SessionCapabilityState`, `SessionTurnState`,
   `SessionCompactionState`, `SessionUsageState`, `SessionTranscriptState`,
   `SessionRamOverrideState`, `SessionMiscState`, `SessionRuntime`,
-  `SessionServices`, their `create*` factories, and `Session` carrying exactly
-  `{ meta, runtime, services }`; compile-time persisted-key leak guard.
+  `SessionServices`, their `create*` factories, and `Session` carrying
+  `{ meta, runtime, services }` plus the top-level runtime-derived
+  `memoryAccess` callback; compile-time persisted-key leak guard.
 - `server/session-info-projection.ts` / `.test.ts`: unified projection,
   `SESSION_INFO_SOURCE` classification, team/termination helpers.
 - `server/session-state-boundary.test.ts`: source-scan guard for direct meta
@@ -364,7 +370,10 @@ Given up / known edges:
 - Runtime access is three levels (`s.runtime.turn.pendingTurns`) instead of
   one; the buckets keep ownership boundaries clear, but new runtime fields must
   be added to the matching domain interface and fixture factory (`createSessionRuntime`) in
-  lockstep with call sites.
+  lockstep with call sites. The one deliberate exception is top-level
+  `Session.memoryAccess`, a runtime-derived `() => MemoryRoots | null` callback
+  read by the permission broker; `runtime.capabilities` no longer carries
+  `memoryRoots` (see [auto-memory as a bundled App Plugin](2026-12-18-auto-memory-as-plugin.md)).
 - Transcript/usage/turn state is reached through `SessionManager`'s facade or
   the matching coordinator accessors; new transcript/usage/turn code belongs in
   its coordinator with explicit host callbacks rather than growing the manager

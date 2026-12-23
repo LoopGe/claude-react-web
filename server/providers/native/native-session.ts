@@ -2151,20 +2151,27 @@ export class NativeSession implements NativeSessionCore {
 
   /** The `# Memory` section last rendered by the plugin memory loop: the
    *  settled snapshot for sync readers (pricing/context parts) and the fallback
-   *  when a turn path did not await a fresh section. Empty when no loop. */
+   *  when a turn path did not await a fresh section. Empty when no loop, and
+   *  empty whenever the sync roots view is null (memory disabled, provider
+   *  switched/deactivated) so sync readers never show a stale block while the
+   *  async host adapter resolves the new state. The request path uses the
+   *  freshly awaited override (`turnSystemParts(profile, memoryOverride)`). */
   private autoMemorySection(): string {
-    return this.opts.memoryLoop ? this.loopMemorySection : ''
+    if (!this.opts.memoryLoop) return ''
+    if (!this.memoryLoopRoots()) return ''
+    return this.loopMemorySection
   }
 
   /** The plugin-backed `# Memory` section for a main turn. Null/failure degrades
-   *  to no section; the signal carries the deadline and session/turn aborts. */
+   *  to no section; the signal carries the deadline and session/turn aborts.
+   *  Deliberately NOT gated on the sync roots view: the host adapter's async
+   *  `section()` awaits its own provider resolve, so the first turn after a
+   *  provider switch/activation still sees the freshly resolved roots (a null
+   *  sync view there means "refresh in flight", not "disabled"; the adapter
+   *  returns null itself when no provider is active/permitted/resolved). */
   private async memoryTurnSection(signal: AbortSignal): Promise<string> {
     const loop = this.opts.memoryLoop
     if (!loop) return ''
-    if (!this.memoryLoopRoots()) {
-      this.loopMemorySection = ''
-      return ''
-    }
     try {
       this.loopMemorySection = (await loop.section(this.memoryLoopSignal(signal))) ?? ''
     } catch (err) {
@@ -4629,7 +4636,9 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
   private async runMemoryRecall(queryText: string, signal?: AbortSignal): Promise<void> {
     const loop = this.opts.memoryLoop
     if (!loop) return
-    if (!this.memoryLoopRoots()) return
+    // No sync-roots gate: the host adapter's recall() awaits its own provider
+    // resolve (a provider switch/activation resolves here before tool dispatch
+    // reads the roots view), and returns null when disabled/revoked.
     try {
       const result = await loop.recall({
         queryText,
@@ -4705,7 +4714,8 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
   private async maybeDream(_turnResult: TurnResult | null): Promise<void> {
     const loop = this.opts.memoryLoop
     if (!loop) return
-    if (!this.memoryLoopRoots()) return
+    // No sync-roots gate: the host adapter awaits its own resolve and no-ops
+    // when disabled/revoked (same fail-soft contract as section/recall).
     try {
       await loop.turnSettled()
     } catch (err) {

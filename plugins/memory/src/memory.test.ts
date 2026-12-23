@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
 import {
   buildStoreSnapshot,
   computeOwnDir,
@@ -42,6 +43,8 @@ describe('memory store', () => {
     expect(() => computeOwnDir(stateDir, cwd, '../escape', [external])).toThrow(/must not contain "\.\."/)
     expect(() => computeOwnDir(stateDir, cwd, join(external, 'nested'), [external]))
       .toThrow(/read-only memory store/)
+    expect(() => computeOwnDir(stateDir, cwd, 'relative/memory', [external])).toThrow(/absolute path/)
+    expect(computeOwnDir(stateDir, cwd, '~/mem', [])).toBe(join(homedir(), 'mem'))
 
     const resolved = await resolveOwnRoot(stateDir, cwd, undefined, [external])
     const index = join(resolved, 'MEMORY.md')
@@ -49,6 +52,145 @@ describe('memory store', () => {
     expect((await stat(index)).isFile()).toBe(true)
     await expect(resolveOwnRoot(stateDir, cwd, join(external, 'inner'), [external]))
       .rejects.toThrow(/read-only memory store/)
+    await expect(resolveOwnRoot(stateDir, cwd, 'relative/memory', [external]))
+      .rejects.toThrow(/absolute path/)
+  })
+
+  it('rejects symlink aliases and dangling links into a read-only store before creating anything', async () => {
+    const external = join(dir, 'external-store')
+    const target = join(external, 'mem-target')
+    await mkdir(target, { recursive: true })
+    const alias = join(dir, 'alias')
+    await symlink(target, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    // A symlink alias resolving into the store is rejected by realpath.
+    await expect(resolveOwnRoot(stateDir, cwd, alias, [external]))
+      .rejects.toThrow(/read-only memory store/)
+    // A nonexistent override under a symlinked parent is rejected BEFORE mkdir.
+    const nested = join(alias, 'new-sub')
+    await expect(resolveOwnRoot(stateDir, cwd, nested, [external]))
+      .rejects.toThrow(/read-only memory store/)
+    expect(existsSync(join(target, 'new-sub'))).toBe(false)
+
+    // A dangling symlink/junction override must fail closed and create nothing
+    // at its target (a lexical-tail re-append would otherwise mkdir through it).
+    const dangling = join(dir, 'dangling')
+    const planted = join(external, 'planted')
+    await symlink(planted, dangling, 'junction')
+    await expect(resolveOwnRoot(stateDir, cwd, dangling, [external]))
+      .rejects.toThrow(/dangling symlink/)
+    expect(existsSync(planted)).toBe(false)
+  })
+
+  it('bounds reads by bytes, lines and multi-byte characters', async () => {
+    const root = join(dir, 'files')
+    await mkdir(root, { recursive: true })
+
+    const crlf = join(root, 'crlf.md')
+    await writeFile(crlf, 'a\r\nb\r\n')
+    expect(await readMemoryFile(crlf)).toEqual({ content: 'a\r\nb\r\n', truncated: false, bytes: 6 })
+
+    const exact = join(root, 'exact.md')
+    await writeFile(exact, 'a'.repeat(4096))
+    expect(await readMemoryFile(exact)).toEqual({ content: 'a'.repeat(4096), truncated: false, bytes: 4096 })
+    const over = join(root, 'over.md')
+    await writeFile(over, 'a'.repeat(4097))
+    expect(await readMemoryFile(over)).toEqual({ content: 'a'.repeat(4096), truncated: true, bytes: 4097 })
+
+    const lines200 = Array.from({ length: 200 }, (_, i) => `line ${i}`)
+    const exactLines = join(root, 'exact-lines.md')
+    const content200 = `${lines200.join('\n')}\n`
+    await writeFile(exactLines, content200)
+    expect(await readMemoryFile(exactLines)).toEqual({
+      content: content200,
+      truncated: false,
+      bytes: Buffer.byteLength(content200),
+    })
+    const lines201 = Array.from({ length: 201 }, (_, i) => `line ${i}`)
+    const overLines = join(root, 'over-lines.md')
+    const content201 = `${lines201.join('\n')}\n`
+    await writeFile(overLines, content201)
+    expect(await readMemoryFile(overLines)).toEqual({
+      content: lines200.join('\n'),
+      truncated: true,
+      bytes: Buffer.byteLength(content201),
+    })
+
+    const cjk = join(root, 'cjk.md')
+    await writeFile(cjk, '中'.repeat(2000))
+    const cjkRead = await readMemoryFile(cjk)
+    expect(cjkRead.truncated).toBe(true)
+    expect(cjkRead.content).toBe('中'.repeat(1365))
+    expect(cjkRead.content).not.toContain('\uFFFD')
+
+    await expect(readMemoryFile(join(root, 'absent.md'))).rejects.toThrow()
+    const audit = join(root, 'audit.md')
+    await writeFile(audit, 'x'.repeat(70_000))
+    expect(await readMemoryFile(audit, 65_536, Infinity)).toEqual({
+      content: 'x'.repeat(65_536),
+      truncated: true,
+      bytes: 70_000,
+    })
+  })
+
+  it('caps the index at 200 lines / 25000 bytes and flags oversized indexes', async () => {
+    const absentDir = join(dir, 'index-absent')
+    await mkdir(absentDir, { recursive: true })
+    expect(await readIndex(absentDir)).toBeNull()
+
+    const linesDir = join(dir, 'index-lines')
+    await mkdir(linesDir, { recursive: true })
+    const lines = Array.from({ length: 250 }, (_, i) => `line ${i}`)
+    await writeFile(join(linesDir, 'MEMORY.md'), `${lines.join('\n')}\n`)
+    expect(await readIndex(linesDir)).toBe(lines.slice(0, 200).join('\n'))
+
+    const bytesDir = join(dir, 'index-bytes')
+    await mkdir(bytesDir, { recursive: true })
+    await writeFile(join(bytesDir, 'MEMORY.md'), Array.from({ length: 100 }, () => 'a'.repeat(300)).join('\n'))
+    expect(await readIndex(bytesDir)).toHaveLength(25000)
+
+    const oversizedDir = join(dir, 'index-oversized')
+    await mkdir(oversizedDir, { recursive: true })
+    await writeFile(join(oversizedDir, 'MEMORY.md'), 'x'.repeat(30_000))
+    const snapshot = await buildStoreSnapshot({ ownDir: oversizedDir, externalStores: [] })
+    expect(snapshot.index).toMatchObject({ bytes: 30_000, truncated: true, lines: 1 })
+    const exactDir = join(dir, 'index-own')
+    await mkdir(exactDir, { recursive: true })
+    const indexContent = '# Memory\n- alpha\n'
+    await writeFile(join(exactDir, 'MEMORY.md'), indexContent)
+    await writeFile(join(exactDir, 'alpha.md'), '---\ndescription: Alpha fact\nmetadata:\n  type: user\n---\nBody A\n')
+    const exactSnapshot = await buildStoreSnapshot({ ownDir: exactDir, externalStores: [] })
+    expect(exactSnapshot.index).toEqual({
+      path: join(exactDir, 'MEMORY.md'),
+      bytes: Buffer.byteLength(indexContent),
+      lines: 2,
+      truncated: false,
+      mtimeMs: expect.any(Number),
+    })
+  })
+
+  it('refuses symlinked audit files escaping their root and accepts uppercase .MD', async () => {
+    const own = await resolveOwnRoot(stateDir, cwd, undefined, [])
+    await writeFile(join(own, 'NOTE.MD'), '---\ndescription: Upper\n---\n\nUpper body\n')
+    const outside = join(dir, 'outside.md')
+    await writeFile(outside, 'secret\n')
+    let linked = false
+    try {
+      await symlink(outside, join(own, 'escape.md'), 'file')
+      linked = true
+    } catch (err) {
+      // Windows file symlinks need Developer Mode / elevation; the junction
+      // coverage above already exercises the realpath guard on this machine.
+      if ((err as NodeJS.ErrnoException).code !== 'EPERM') throw err
+    }
+
+    const snapshot = await buildStoreSnapshot({ ownDir: own, externalStores: [] })
+    expect(snapshot.files.map((f) => f.filename)).toEqual(['NOTE.MD'])
+    const file = await readAuditFile({ ownDir: own, externalStores: [] }, 'own', 'NOTE.MD')
+    expect(file?.content).toContain('Upper body')
+    if (linked) {
+      expect(await readAuditFile({ ownDir: own, externalStores: [] }, 'own', 'escape.md')).toBeNull()
+      await expect(readMemoryFile(join(own, 'escape.md'))).rejects.toThrow(/outside its memory directory/)
+    }
   })
 
   it('lists candidates (skipping MEMORY.md and malformed frontmatter), reads bounds and audit', async () => {
@@ -91,6 +233,31 @@ describe('memory store', () => {
     expect(all.map((row) => row.id)).toEqual(['sess-a'])
     const future = Date.now() + 60_000
     expect(await listSessionsTouchedSince(stateDir, cwd, future)).toEqual([])
+  })
+
+  it('returns no touched sessions for an empty state dir and skips corrupt headers and mtime-old logs', async () => {
+    const emptyState = join(dir, 'empty-state')
+    await mkdir(emptyState, { recursive: true })
+    expect(await listSessionsTouchedSince(emptyState, cwd, 0)).toEqual([])
+
+    const logDir = join(stateDir, 'native-sessions')
+    const corruptDir = join(logDir, 'corrupt')
+    const wrongTypeDir = join(logDir, 'wrong-type')
+    const freshDir = join(logDir, 'fresh')
+    const oldDir = join(logDir, 'old')
+    await Promise.all([corruptDir, wrongTypeDir, freshDir, oldDir].map((d) => mkdir(d, { recursive: true })))
+    await writeFile(join(corruptDir, 'session.v1.jsonl'), '{not json\n')
+    await writeFile(join(wrongTypeDir, 'session.v1.jsonl'), JSON.stringify({ type: 'other', cwd }) + '\n')
+    await writeFile(join(freshDir, 'session.v1.jsonl'), JSON.stringify({ type: 'session/header', v: 3, id: 'fresh', cwd, createdAt: 1 }) + '\n')
+    const oldLog = join(oldDir, 'session.v1.jsonl')
+    await writeFile(oldLog, JSON.stringify({ type: 'session/header', v: 3, id: 'old', cwd, createdAt: 1 }) + '\n')
+    const past = new Date(Date.now() - 60_000)
+    await utimes(oldLog, past, past)
+
+    const recent = await listSessionsTouchedSince(stateDir, cwd, Date.now() - 30_000)
+    expect(recent.map((row) => row.id)).toEqual(['fresh'])
+    const all = await listSessionsTouchedSince(stateDir, cwd, 0)
+    expect(all.map((row) => row.id).sort()).toEqual(['fresh', 'old'])
   })
 })
 
@@ -259,10 +426,11 @@ describe('dream', () => {
     expect(claims.has(cwd)).toBe(false)
   })
 
-  it('migrates legacy dream state into per-cwd storage without overwriting existing keys', async () => {
+  it('migrates legacy dream state once, keeps existing keys and removes the legacy file', async () => {
+    const legacyFile = join(stateDir, 'native-memory', 'dream-state.json')
     await mkdir(join(stateDir, 'native-memory'), { recursive: true })
     await writeFile(
-      join(stateDir, 'native-memory', 'dream-state.json'),
+      legacyFile,
       JSON.stringify({ [cwd]: { lastDreamAt: 111 }, '/other': { lastDreamAt: 222 } }),
     )
     const memory = new Map<string, unknown>()
@@ -274,6 +442,50 @@ describe('dream', () => {
     await migrateLegacyDreamState({ stateDir, storage })
     expect(memory.get(`dream:${cwd}`)).toEqual({ lastDreamAt: 999 })
     expect(memory.get('dream:/other')).toEqual({ lastDreamAt: 222 })
+    expect(existsSync(legacyFile)).toBe(false)
+
+    // One-shot: deleting a migrated key must not re-seed it from the legacy file.
+    memory.delete('dream:/other')
+    await migrateLegacyDreamState({ stateDir, storage })
+    expect(memory.has('dream:/other')).toBe(false)
+  })
+
+  it('launches at most one consolidation for concurrent triggers sharing a cwd', async () => {
+    const own = await resolveOwnRoot(stateDir, cwd, undefined, [])
+    await mkdir(join(stateDir, 'native-sessions', 's1'), { recursive: true })
+    await writeFile(
+      join(stateDir, 'native-sessions', 's1', 'session.v1.jsonl'),
+      JSON.stringify({ type: 'session/header', v: 3, id: 's1', cwd, createdAt: 1 }) + '\n',
+    )
+    const memory = new Map<string, unknown>()
+    const storage = {
+      get: async (_scope: 'global', key: string) => memory.has(key) ? { value: memory.get(key) } : { found: false as const },
+      set: async (_scope: 'global', key: string, value: unknown) => { memory.set(key, value); return { ok: true as const } },
+    }
+    const claims = new Set<string>()
+    let resolveSettled!: (value: { isError: boolean; text: string }) => void
+    const settled = new Promise<{ isError: boolean; text: string }>((resolve) => { resolveSettled = resolve })
+    const launchSubagent = vi.fn(async () => ({ runId: 'run-1', settled }))
+    const base = {
+      stateDir,
+      cwd,
+      settings: {},
+      roots: { ownDir: own, externalStores: [], readRoots: [] },
+      state: {},
+      config: { [DREAM_AFTER_MS_KEY]: 0, [DREAM_SESSION_COUNT_KEY]: 1 },
+      claims,
+      storage,
+      launchSubagent,
+      now: () => 5000,
+    }
+    const first = runDreamTurn({ ...base, sessionId: 's2' })
+    await vi.waitFor(() => expect(launchSubagent).toHaveBeenCalledTimes(1))
+    expect(claims.has(cwd)).toBe(true)
+    await runDreamTurn({ ...base, sessionId: 's3' })
+    expect(launchSubagent).toHaveBeenCalledTimes(1)
+    resolveSettled({ isError: false, text: 'ok' })
+    await first
+    expect(claims.has(cwd)).toBe(false)
   })
 
   it('gates on settings and the per-cwd claim', async () => {

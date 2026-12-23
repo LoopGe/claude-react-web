@@ -12,6 +12,8 @@ turn and pushed exact lexical matches into a crowd, with no deterministic floor.
 
 ## Decision
 
+Superseded by [auto-memory as a bundled App Plugin](../architecture/2026-12-18-auto-memory-as-plugin.md): the prefilter now lives in the bundled `memory` App Plugin's recall handler (`plugins/memory/`).
+
 Add a pure, deterministic narrowing pass ahead of the selector — no I/O, no
 aux call, no new setting:
 

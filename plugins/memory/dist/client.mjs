@@ -2,8 +2,16 @@
 function localeIsZh() {
   return typeof navigator !== "undefined" && (navigator.language ?? "").toLowerCase().startsWith("zh");
 }
-function copy(en, zh) {
-  return localeIsZh() ? zh : en;
+function makeT(services) {
+  return (key, fallback, params) => {
+    const translated = services?.translate?.(key, params);
+    const template = translated && translated !== key ? translated : fallback;
+    if (!params) return template;
+    return template.replace(/\{([a-zA-Z0-9_.]+)\}/g, (match, name) => {
+      const value = params[name];
+      return value === void 0 ? match : String(value);
+    });
+  };
 }
 function el(tag, text) {
   const node = document.createElement(tag);
@@ -38,6 +46,7 @@ var client_default = {
     const disposePanel = host.registerPanel("memory", (container, context) => {
       let disposed = false;
       let snapshot = null;
+      const t = makeT(context.services);
       const root = el("div");
       root.className = "memory-store";
       root.style.display = "flex";
@@ -48,8 +57,8 @@ var client_default = {
       header.style.display = "flex";
       header.style.alignItems = "center";
       header.style.justifyContent = "space-between";
-      const title = el("strong", copy("Memory", "\u8BB0\u5FC6"));
-      const refresh = el("button", copy("Refresh", "\u5237\u65B0"));
+      const title = el("strong", t("memory.title", "Memory"));
+      const refresh = el("button", t("memory.refresh", "Refresh"));
       refresh.type = "button";
       refresh.className = "btn btn-sm";
       header.append(title, refresh);
@@ -105,11 +114,14 @@ var client_default = {
         body.append(
           el(
             "div",
-            index ? `MEMORY.md \u2014 ${index.lines} lines \xB7 ${formatBytes(index.bytes)}${index.truncated ? ` (${copy("truncated", "\u5DF2\u622A\u65AD")})` : ""}` : copy("MEMORY.md \u2014 missing", "MEMORY.md \u2014 \u7F3A\u5931")
+            index ? `${t("memory.indexStats", "MEMORY.md \u2014 {lines} lines \xB7 {bytes}", {
+              lines: index.lines,
+              bytes: formatBytes(index.bytes)
+            })}${index.truncated ? ` (${t("memory.truncated", "truncated")})` : ""}` : t("memory.indexMissing", "MEMORY.md \u2014 missing")
           )
         );
         if (snapshot.files.length === 0) {
-          body.append(el("div", copy("No memory files.", "\u6682\u65E0\u8BB0\u5FC6\u6587\u4EF6\u3002")));
+          body.append(el("div", t("memory.noFiles", "No memory files.")));
           return;
         }
         for (const file of snapshot.files) {
@@ -121,19 +133,19 @@ var client_default = {
               `${file.memoryType ?? file.source} \xB7 ${formatBytes(file.bytes)}`,
               () => {
                 preview.style.display = "block";
-                preview.textContent = copy("Loading\u2026", "\u52A0\u8F7D\u4E2D\u2026");
+                preview.textContent = t("memory.loading", "Loading\u2026");
                 void rpc(host, context.sessionId, "file", {
                   source: file.source,
                   name: file.filename
                 }).then((fileResponse) => {
                   if (disposed) return;
                   if (!fileResponse) {
-                    preview.textContent = copy("File not found.", "\u672A\u627E\u5230\u6587\u4EF6\u3002");
+                    preview.textContent = t("memory.fileNotFound", "File not found.");
                     return;
                   }
                   preview.textContent = fileResponse.truncated ? `${fileResponse.content}
 
-(${copy("truncated", "\u5DF2\u622A\u65AD")} \u2014 ${formatBytes(fileResponse.bytes)})` : fileResponse.content;
+(${t("memory.truncated", "truncated")} \u2014 ${formatBytes(fileResponse.bytes)})` : fileResponse.content;
                 }).catch((err) => {
                   if (disposed) return;
                   preview.textContent = err instanceof Error ? err.message : String(err);
@@ -144,7 +156,7 @@ var client_default = {
         }
       };
       const load = () => {
-        status.textContent = copy("Loading\u2026", "\u52A0\u8F7D\u4E2D\u2026");
+        status.textContent = t("memory.loading", "Loading\u2026");
         void rpc(host, context.sessionId, "audit").then((next) => {
           if (disposed) return;
           snapshot = next;

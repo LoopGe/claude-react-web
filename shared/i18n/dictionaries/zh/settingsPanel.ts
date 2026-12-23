@@ -1,7 +1,6 @@
 import type { SettingsPanelKey } from '../en/settingsPanel'
 
 export const zh = {
-
   'panel.title': '会话设置',
 
   'panel.session.title': '会话',
@@ -23,7 +22,6 @@ export const zh = {
   'panel.live.taskBudgetHint':
     'API 侧的预算，模型据此自我调节节奏。在下次启动（自动恢复续运行 / 分叉 / 清空）时生效——正在运行的会话不受影响。',
   'panel.live.nonePlaceholder': '（无）',
-
 
   // ── General tab: plugin-declared session settings ──
   'panel.pluginSettings.descResume': '恢复会话后才能更改这些设置。',

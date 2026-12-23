@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { PluginCtx } from '../../../packages/plugin-api/src/types.js'
@@ -12,6 +12,7 @@ let cwd: string
 let provider: PluginMemoryProviderHandler
 let rpc: (context: unknown) => Promise<unknown>
 let disposer: (() => void) | undefined
+let configGet: ReturnType<typeof vi.fn>
 const memory = new Map<string, unknown>()
 
 beforeEach(async () => {
@@ -19,6 +20,7 @@ beforeEach(async () => {
   stateDir = join(dir, 'state')
   cwd = join(dir, 'project')
   memory.clear()
+  configGet = vi.fn(async () => ({}))
   const effects: Array<() => void> = []
   const ctx = {
     pluginId: 'memory.claude-react-web',
@@ -30,7 +32,7 @@ beforeEach(async () => {
       effects.push(dispose)
       return dispose
     },
-    config: { get: async () => ({}) },
+    config: { get: configGet },
     storage: {
       get: async (_scope: 'global', key: string) => memory.has(key) ? { value: memory.get(key) } : { found: false as const },
       set: async (_scope: 'global', key: string, value: unknown) => {
@@ -137,5 +139,62 @@ describe('memory plugin service', () => {
       sessionLogsDir: join(stateDir, 'native-sessions'),
     })
     expect(result).toBeNull()
+  })
+
+  it('caches only existing external store directories for the audit listing', async () => {
+    const existingDir = join(dir, 'external-existing')
+    const missingDir = join(dir, 'external-missing')
+    await mkdir(existingDir, { recursive: true })
+    const settings = { autoMemoryEnabled: true, autoDreamEnabled: true }
+    await provider.resolve({
+      sessionId: 's9',
+      cwd,
+      settings,
+      externalStores: [
+        { id: 'test.existing', title: { en: 'Existing' }, dir: existingDir },
+        { id: 'test.missing', title: { en: 'Missing' }, dir: missingDir },
+      ],
+      sessionLogsDir: join(stateDir, 'native-sessions'),
+    })
+    const audit = (await rpc({
+      invocationId: 'i9',
+      commandId: 'memory.claude-react-web.rpc',
+      invokedAt: 1,
+      source: 'session',
+      sessionId: 's9',
+      session: { provider: 'native', cwd },
+      sessionSettings: settings,
+      op: 'audit',
+    })) as { content?: { text?: string } }
+    const snapshot = JSON.parse(audit.content!.text!) as { externalStores: Array<{ id: string }> }
+    expect(snapshot.externalStores.map((store) => store.id)).toEqual(['test.existing'])
+  })
+
+  it('uses the host-provided turn config instead of reading ctx.config', async () => {
+    const ownDir = join(dir, 'dream-own')
+    await mkdir(ownDir, { recursive: true })
+    await mkdir(join(stateDir, 'native-sessions', 's1'), { recursive: true })
+    await writeFile(
+      join(stateDir, 'native-sessions', 's1', 'session.v1.jsonl'),
+      JSON.stringify({ type: 'session/header', v: 3, id: 's1', cwd, createdAt: 1 }) + '\n',
+    )
+    const launchSubagent = vi.fn(async () => ({
+      runId: 'run-1',
+      settled: Promise.resolve({ isError: false, text: 'ok' }),
+    }))
+    provider.turnEnd({
+      sessionId: 's2',
+      cwd,
+      settings: { autoMemoryEnabled: true, autoDreamEnabled: true },
+      roots: { ownDir, externalStores: [], readRoots: [join(stateDir, 'native-sessions')] },
+      state: {},
+      config: {
+        'memory.claude-react-web.dreamAfterMs': 0,
+        'memory.claude-react-web.dreamSessionCount': 1,
+      },
+      launchSubagent,
+    })
+    await vi.waitFor(() => expect(launchSubagent).toHaveBeenCalledTimes(1))
+    expect(configGet).not.toHaveBeenCalled()
   })
 })

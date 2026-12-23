@@ -21,6 +21,7 @@ import { createPluginTranscriptAdapter } from './transcript-importers/plugin-ada
 import type { TaskOutputStore } from './task-output-store.js'
 import type { AgentProvider, ProviderCapabilities, ProviderSessionHandle } from './providers/types.js'
 import { ProviderRegistry } from './providers/registry.js'
+import { MemoryProviderRegistry } from './memory-providers/registry.js'
 import type { StructuredRunRequest, StructuredRunResult } from '../shared/structured.js'
 
 // Wrap node:fs/promises so `stat` is a controllable mock that defaults to the
@@ -7948,6 +7949,96 @@ describe('SessionManager', () => {
       await tick()
       const forked = await sm.fork(source.id)
       expect(forked.pluginSettings).toEqual({ 'test.plugin': { mode: 'off' } })
+    })
+
+    it('createSideChat carries plugin settings onto the Side Chat', async () => {
+      const parent = await sm.create({ cwd: TEST_CWD })
+      await sm.setPluginSessionSettings(parent.id, 'test.plugin', { autoMemoryEnabled: false })
+      await sm.send(parent.id, 'hi')
+      mockHandles[0].emit({ type: 'result' })
+      await tick()
+      const side = await sm.createSideChat(parent.id)
+      expect(side.pluginSettings).toEqual({ 'test.plugin': { autoMemoryEnabled: false } })
+      expect(sm.get(side.id).pluginSettings).toEqual({ 'test.plugin': { autoMemoryEnabled: false } })
+    })
+
+    it('team spawn carries plugin settings onto the teammate session', async () => {
+      const lead = await sm.create({ cwd: TEST_CWD })
+      await sm.setPluginSessionSettings(lead.id, 'test.plugin', { mode: 'off' })
+      await sm.setTeamMode(lead.id, true)
+      const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+      expect(sm.get(sessionId).pluginSettings).toEqual({ 'test.plugin': { mode: 'off' } })
+      expect(store.get(sessionId)?.pluginSettings).toEqual({ 'test.plugin': { mode: 'off' } })
+    })
+
+    it('resume carries plugin settings and the re-spawned memory loop resolves with them', async () => {
+      const resumeSections = [{
+        id: 'test.plugin.memory',
+        title: 'Memory',
+        properties: [
+          { key: 'autoMemoryEnabled', type: 'boolean' as const, title: 'Auto-memory', default: true },
+          { key: 'autoMemoryDirectory', type: 'string' as const, title: 'Directory' },
+        ],
+      }]
+      const resolvedSettings: Array<Record<string, unknown>> = []
+      const memoryProviders = new MemoryProviderRegistry()
+      memoryProviders.register({
+        pluginId: 'test.plugin',
+        providerId: 'test.plugin.memory',
+        priority: 100,
+        assertAllowed: () => {},
+        handler: {
+          resolve: async (input) => {
+            resolvedSettings.push(input.settings)
+            return null
+          },
+          section: () => null,
+          recall: () => null,
+          turnEnd: () => {},
+        },
+      })
+      const sm2 = new SessionManager({ defaultProvider: 'test', store, memoryProviders })
+      sm2.setPluginSessionSettingsLookup((pluginId) => pluginId === 'test.plugin' ? resumeSections : null)
+      try {
+        const requests = captureNativeRequests(sm2)
+        const info = await sm2.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })
+        await sm2.setPluginSessionSettings(info.id, 'test.plugin', {
+          autoMemoryEnabled: false,
+          autoMemoryDirectory: '~/mem',
+        })
+        // The settings write validated through the active provider's resolve.
+        expect(resolvedSettings.at(-1)).toEqual({
+          autoMemoryEnabled: false,
+          autoMemoryDirectory: '~/mem',
+        })
+        // One turn writes the native session log so resume takes the
+        // transcript-resume path (and not a fresh respawn).
+        await sm2.send(info.id, 'hi')
+        expect(await waitFor(() => requests.length === 1 && sm2.get(info.id).phase === 'idle')).toBe(true)
+        await store.flush()
+        await sm2.sleep(info.id)
+        resolvedSettings.length = 0
+
+        const resumed = await sm2.resume(info.id)
+        expect(resumed.pluginSettings).toEqual({
+          'test.plugin': { autoMemoryEnabled: false, autoMemoryDirectory: '~/mem' },
+        })
+        expect(sm2.get(info.id).pluginSettings).toEqual({
+          'test.plugin': { autoMemoryEnabled: false, autoMemoryDirectory: '~/mem' },
+        })
+        expect(store.get(info.id)?.pluginSettings).toEqual({
+          'test.plugin': { autoMemoryEnabled: false, autoMemoryDirectory: '~/mem' },
+        })
+        // The resumed session's new memory loop resolves with carried settings.
+        await vi.waitFor(() => {
+          expect(resolvedSettings).toContainEqual({
+            autoMemoryEnabled: false,
+            autoMemoryDirectory: '~/mem',
+          })
+        })
+      } finally {
+        await sm2.shutdown()
+      }
     })
   })
 

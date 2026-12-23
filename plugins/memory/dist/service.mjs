@@ -7362,14 +7362,17 @@ var require_dist = __commonJS({
   }
 });
 
+// src/service.ts
+import { stat as stat2 } from "node:fs/promises";
+
 // src/dream.ts
-import { readFile } from "node:fs/promises";
+import { readFile, unlink } from "node:fs/promises";
 import { join as join2 } from "node:path";
 
 // src/store.ts
 var import_yaml = __toESM(require_dist(), 1);
 import { lstat, mkdir, open, readdir, realpath, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 
 // ../../shared/project-slug.ts
@@ -7419,7 +7422,11 @@ function lexicalOverrideRoot(override, externalDirs) {
   if (override.split(/[/\\]/).includes("..")) {
     throw new Error('autoMemoryDirectory must not contain ".." segments');
   }
-  const root = resolve(expandHome(override));
+  const expanded = expandHome(override);
+  if (!isAbsolute(expanded)) {
+    throw new Error("autoMemoryDirectory must be an absolute path");
+  }
+  const root = resolve(expanded);
   for (const dir of externalDirs) {
     if (isAtOrBelow(root, dir)) {
       throw new Error("autoMemoryDirectory must not be inside a read-only memory store");
@@ -7648,7 +7655,7 @@ async function buildStoreSnapshot(roots) {
 }
 async function readAuditFile(roots, source, rawName) {
   if (typeof source !== "string" || source.trim() === "") return null;
-  if (!/^[^/\\\0]+\.md$/.test(rawName)) return null;
+  if (!/^[^/\\\0]+\.md$/i.test(rawName)) return null;
   const root = source === "own" ? roots.ownDir : roots.externalStores.find((store) => store.id === source)?.dir;
   if (!root) return null;
   const path = join(root, rawName);
@@ -7814,7 +7821,14 @@ async function runDreamTurn(deps) {
     deps.log?.warn(`[${sessionId}] dream skipped: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
+var LEGACY_MIGRATED_KEY = "meta:legacy-dream-state-migrated";
 async function migrateLegacyDreamState(deps) {
+  try {
+    const marker = await deps.storage.get("global", LEGACY_MIGRATED_KEY);
+    if ("value" in marker && marker.value === true) return;
+  } catch {
+    return;
+  }
   const file = join2(deps.stateDir, "native-memory", "dream-state.json");
   let raw;
   try {
@@ -7829,6 +7843,7 @@ async function migrateLegacyDreamState(deps) {
     return;
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+  let failed = false;
   for (const [cwd, value] of Object.entries(parsed)) {
     const lastDreamAt = value?.lastDreamAt;
     if (!cwd || typeof lastDreamAt !== "number" || !Number.isFinite(lastDreamAt)) continue;
@@ -7836,9 +7851,22 @@ async function migrateLegacyDreamState(deps) {
     try {
       const existing = await deps.storage.get("global", key);
       if ("value" in existing && existing.value !== void 0) continue;
-      await deps.storage.set("global", key, { lastDreamAt });
+      const res = await deps.storage.set("global", key, { lastDreamAt });
+      if (!res.ok) failed = true;
     } catch {
+      failed = true;
     }
+  }
+  if (failed) return;
+  try {
+    const marked = await deps.storage.set("global", LEGACY_MIGRATED_KEY, true);
+    if (!marked.ok) return;
+  } catch {
+    return;
+  }
+  try {
+    await unlink(file);
+  } catch {
   }
 }
 
@@ -8059,14 +8087,21 @@ function cacheRoots(sessionId, roots) {
 var handler = {
   async resolve(input) {
     const override = memoryDirectoryOverride(input.settings);
-    const externalStores = input.externalStores;
+    const registeredStores = input.externalStores;
     const ownDir = await resolveOwnRoot(
       ctx.paths.stateDir,
       input.cwd,
       override,
-      externalStores.map((store) => store.dir)
+      registeredStores.map((store) => store.dir)
     );
     const readRoots = input.sessionLogsDir ? [input.sessionLogsDir] : [];
+    const externalStores = [];
+    for (const store of registeredStores) {
+      try {
+        if ((await stat2(store.dir)).isDirectory()) externalStores.push(store);
+      } catch {
+      }
+    }
     cacheRoots(input.sessionId, { ownDir, externalStores, readRoots });
     if (!memorySettingEnabled(input.settings)) return null;
     return { ownDir, readRoots };
@@ -8110,11 +8145,6 @@ var handler = {
   },
   turnEnd(input) {
     void (async () => {
-      let config = {};
-      try {
-        config = await ctx.config.get();
-      } catch {
-      }
       await runDreamTurn({
         stateDir: ctx.paths.stateDir,
         cwd: input.cwd,
@@ -8122,7 +8152,7 @@ var handler = {
         settings: input.settings,
         roots: input.roots,
         state: input.state,
-        config,
+        config: input.config ?? {},
         claims,
         storage: ctx.storage,
         launchSubagent: input.launchSubagent,

@@ -5,6 +5,7 @@
 // turn-end dream consolidation. Registered as the active memory provider via
 // `ctx.memoryProvider`; the audit panel reads through the `sessionRpc` command.
 
+import { stat } from 'node:fs/promises'
 import type { PluginCtx } from '../../../packages/plugin-api/src/types.js'
 import type { PluginCommandContext, SessionCommandContext } from '../../../shared/app-plugins/command-context.js'
 import type { PluginCommandResult } from '../../../shared/app-plugins/command-result.js'
@@ -74,16 +75,27 @@ function cacheRoots(sessionId: string, roots: PluginMemoryProviderRootsView): vo
 const handler: PluginMemoryProviderHandler = {
   async resolve(input) {
     const override = memoryDirectoryOverride(input.settings)
-    const externalStores = input.externalStores as PluginMemoryProviderExternalStore[]
+    const registeredStores = input.externalStores as PluginMemoryProviderExternalStore[]
     // Validate/create the root even when the feature is off (the native seed
-    // validated overrides regardless of the switch).
+    // validated overrides regardless of the switch). The write-isolation guard
+    // covers every registered store, including ones whose dir does not exist.
     const ownDir = await resolveOwnRoot(
       ctx.paths.stateDir,
       input.cwd,
       override,
-      externalStores.map((store) => store.dir),
+      registeredStores.map((store) => store.dir),
     )
     const readRoots = input.sessionLogsDir ? [input.sessionLogsDir] : []
+    // The audit surface only lists existing read-only stores (parity with the
+    // host's filtered provider roots view).
+    const externalStores: PluginMemoryProviderExternalStore[] = []
+    for (const store of registeredStores) {
+      try {
+        if ((await stat(store.dir)).isDirectory()) externalStores.push(store)
+      } catch {
+        // absent or unreadable store: omit from the audit listing
+      }
+    }
     // Cache even while disabled: the audit RPC (a separate panel surface)
     // still lists the own store and the read-only external stores, while the
     // host receives null (no prompt/recall/turn-end/root exemption).
@@ -137,12 +149,6 @@ const handler: PluginMemoryProviderHandler = {
 
   turnEnd(input) {
     void (async () => {
-      let config: Record<string, unknown> = {}
-      try {
-        config = await ctx.config.get()
-      } catch {
-        // fall back to defaults
-      }
       await runDreamTurn({
         stateDir: ctx.paths.stateDir,
         cwd: input.cwd,
@@ -150,7 +156,7 @@ const handler: PluginMemoryProviderHandler = {
         settings: input.settings,
         roots: input.roots,
         state: input.state,
-        config,
+        config: input.config ?? {},
         claims,
         storage: ctx.storage,
         launchSubagent: input.launchSubagent,
