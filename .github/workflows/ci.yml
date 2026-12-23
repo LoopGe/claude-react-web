@@ -86,6 +86,8 @@ jobs:
           server/snapshot/shadow-git.test.ts
           server/process-monitor.test.ts
           server/win32-job.test.ts
+          server/providers/native/session-log/lease.test.ts
+          server/providers/native/session-log/lease.process.test.ts
           server/session-health.test.ts
           server/providers/native/tools/bash.test.ts
           server/exec.test.ts

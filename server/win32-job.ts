@@ -13,6 +13,7 @@
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { createLogger } from './log.js'
+import { nativeWin32 } from './win32-native.js'
 
 const log = createLogger('win32-job')
 
@@ -96,6 +97,13 @@ function bindings(): Win32Bindings {
  *  1601-01-01 UTC, or null when unreadable (dead pid, access denied, koffi
  *  absent). Used to fence PID reuse before any fallback force-kill. */
 export function processIdentity(pid: number): string | null {
+  if (nativeWin32) {
+    try {
+      return nativeWin32.processIdentity(pid)
+    } catch {
+      return null
+    }
+  }
   let api: Win32Bindings
   try {
     api = bindings()
@@ -172,6 +180,21 @@ export interface Win32Job {
  *  fallback). */
 export function createWin32Job(): Win32Job | null {
   if (process.platform !== 'win32') return null
+  if (nativeWin32) {
+    try {
+      const job = new nativeWin32.Win32Job()
+      return {
+        assign: (pid) => job.assign(pid),
+        terminate: () => job.terminate(),
+        close: () => job.close(),
+      }
+    } catch (err) {
+      log.warn(
+        `createWin32Job: ${err instanceof Error ? err.message : String(err)} — using the taskkill fallback`,
+      )
+      return null
+    }
+  }
   let api: Win32Bindings
   try {
     api = bindings()

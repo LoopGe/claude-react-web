@@ -42,6 +42,7 @@ import { createRequire } from 'node:module'
 import { hostname } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { createLogger } from './log.js'
+import { nativeWin32 } from './win32-native.js'
 
 const log = createLogger('file-lease')
 
@@ -134,6 +135,7 @@ interface KoffiState {
 }
 
 type KernelBinding =
+  | { readonly kind: 'native' }
   | { readonly kind: 'posix'; readonly flock: KoffiFunction }
   | {
       readonly kind: 'win32'
@@ -326,9 +328,19 @@ function win32Function(
   return library.func('__stdcall', name, result, [...args])
 }
 
+function win32SemaphoreName(lockPath: string): string {
+  return `Local\\claude-react-web-session-lock-v1-${
+    createHash('sha256').update(lockPath.toLowerCase()).digest('hex')
+  }`
+}
+
 function kernelBindingOf(): KernelBinding {
   if (testHooks?.forcePidfile) return { kind: 'unavailable', reason: 'forced pidfile' }
   if (kernelBinding) return kernelBinding
+  if (nativeWin32) {
+    kernelBinding = { kind: 'native' }
+    return kernelBinding
+  }
   const api = koffi()
   if (!api) {
     kernelBinding = { kind: 'unavailable', reason: 'koffi unavailable' }
@@ -380,6 +392,25 @@ function acquireKernel(lockPath: string): FileKernelAcquireResult {
   const binding = kernelBindingOf()
   if (binding.kind === 'unavailable') return { status: 'unavailable' }
   try {
+    if (binding.kind === 'native') {
+      const native = nativeWin32
+      if (!native) return { status: 'unavailable' }
+      const lock = process.platform === 'win32'
+        ? native.tryAcquireWin32Semaphore(win32SemaphoreName(lockPath))
+        : native.tryAcquirePosixFlock(lockPath)
+      if (lock.status === 'acquired') {
+        let released = false
+        return {
+          status: 'acquired',
+          release: () => {
+            if (released) return
+            released = true
+            lock.release()
+          },
+        }
+      }
+      return { status: lock.status === 'contended' ? 'contended' : 'unavailable' }
+    }
     if (binding.kind === 'posix') {
       let fd: number
       try {
@@ -402,9 +433,7 @@ function acquireKernel(lockPath: string): FileKernelAcquireResult {
         },
       }
     }
-    const name = `Local\\claude-react-web-session-lock-v1-${
-      createHash('sha256').update(lockPath.toLowerCase()).digest('hex')
-    }`
+    const name = win32SemaphoreName(lockPath)
     const handle = Number(binding.createSemaphore(null, 1, 1, name))
     if (handle === 0) return { status: 'unavailable' }
     const wait = Number(binding.wait(handle, 0))
@@ -697,7 +726,11 @@ export function fileLockBackend(): FileLockBackend {
     ? 'kernel-posix'
     : binding.kind === 'win32'
       ? 'kernel-win32'
-      : 'pidfile'
+      : binding.kind === 'native'
+        ? process.platform === 'win32'
+          ? 'kernel-win32'
+          : 'kernel-posix'
+        : 'pidfile'
 }
 
 export function __setFileLeaseTestHooks(

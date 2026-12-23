@@ -1,0 +1,329 @@
+// Native process/local-lock primitives for claude-react-web.
+//
+// Replaces the host-process koffi FFI in server/win32-job.ts and
+// server/file-lease.ts with an in-process N-API addon:
+//   - processIdentity(pid): Win32 creation-time identity (decimal 100ns
+//     FILETIME ticks), same value/format as the previous koffi binding and
+//     PowerShell ToFileTime.
+//   - Win32Job: kill-on-close Job Object (CreateJobObjectW +
+//     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, no breakaway), assign/terminate/close
+//     all synchronous and idempotent.
+//   - KernelLock: cross-process lock backend primitives. Windows named
+//     semaphore name/creation/release match the previous koffi implementation;
+//     POSIX opens the gate file and issues flock(LOCK_EX | LOCK_NB), closing
+//     the fd on release.
+//
+// The TS wrappers keep all logging, gate-file state-machine behavior, the
+// guarded taskkill fallback and child_process spawning. This addon is optional:
+// a missing prebuild falls back to the legacy koffi/pidfile implementation.
+
+#![allow(non_snake_case)]
+
+use std::sync::Mutex;
+
+use napi_derive::napi;
+
+#[cfg(windows)]
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, FILETIME, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
+#[cfg(windows)]
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject, TerminateJobObject,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+};
+#[cfg(windows)]
+use windows_sys::Win32::System::Threading::{
+    CreateSemaphoreW, GetProcessTimes, OpenProcess, ReleaseSemaphore, WaitForSingleObject,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+};
+
+/// PROCESS_SET_QUOTA | PROCESS_TERMINATE: the access the target process handle
+/// needs for AssignProcessToJobObject. Matches the previous koffi constant.
+#[cfg(windows)]
+const PROCESS_ASSIGN_JOB_ACCESS: u32 = PROCESS_SET_QUOTA | PROCESS_TERMINATE;
+
+/// One kill-on-close Job Object. `handle` is an owned Win32 HANDLE stored as
+/// isize (null = closed) so the class stays Send + Sync.
+#[napi]
+pub struct Win32Job {
+    handle: Mutex<Option<isize>>,
+}
+
+#[napi]
+impl Win32Job {
+    #[napi(constructor)]
+    pub fn new() -> napi::Result<Self> {
+        #[cfg(windows)]
+        {
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if job.is_null() {
+                    return Err(napi::Error::from_reason(format!(
+                        "CreateJobObjectW failed (Win32 {})",
+                        GetLastError()
+                    )));
+                }
+                let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                let ok = SetInformationJobObject(
+                    job,
+                    windows_sys::Win32::System::JobObjects::JobObjectExtendedLimitInformation,
+                    &limits as *const _ as *const _,
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                );
+                if ok == 0 {
+                    let code = GetLastError();
+                    CloseHandle(job);
+                    return Err(napi::Error::from_reason(format!(
+                        "SetInformationJobObject failed (Win32 {code})"
+                    )));
+                }
+                Ok(Self {
+                    handle: Mutex::new(Some(job as isize)),
+                })
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            Err(napi::Error::from_reason(
+                "Win32Job is only available on Windows",
+            ))
+        }
+    }
+
+    #[napi]
+    pub fn assign(&self, pid: u32) -> bool {
+        #[cfg(windows)]
+        {
+            let guard = self.handle.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(raw) = *guard else {
+                return false;
+            };
+            unsafe {
+                let process = OpenProcess(PROCESS_ASSIGN_JOB_ACCESS, 0, pid);
+                if process.is_null() {
+                    return false;
+                }
+                let ok = AssignProcessToJobObject(raw as HANDLE, process);
+                CloseHandle(process);
+                ok != 0
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = pid;
+            false
+        }
+    }
+
+    #[napi]
+    pub fn terminate(&self) {
+        #[cfg(windows)]
+        {
+            let guard = self.handle.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(raw) = *guard {
+                unsafe {
+                    TerminateJobObject(raw as HANDLE, 1);
+                }
+            }
+        }
+    }
+
+    #[napi]
+    pub fn close(&self) {
+        let handle = {
+            let mut guard = self.handle.lock().unwrap_or_else(|e| e.into_inner());
+            guard.take()
+        };
+        if let Some(raw) = handle {
+            #[cfg(windows)]
+            unsafe {
+                CloseHandle(raw as HANDLE);
+            }
+            #[cfg(not(windows))]
+            let _ = raw;
+        }
+    }
+}
+
+impl Drop for Win32Job {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// Creation-time identity of one Windows process: decimal FILETIME ticks
+/// (100ns since 1601-01-01 UTC), or null for dead/denied/unreadable pids.
+#[napi]
+pub fn process_identity(pid: u32) -> Option<String> {
+    #[cfg(windows)]
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut creation: FILETIME = std::mem::zeroed();
+        let mut exit: FILETIME = std::mem::zeroed();
+        let mut kernel: FILETIME = std::mem::zeroed();
+        let mut user: FILETIME = std::mem::zeroed();
+        let ok = GetProcessTimes(
+            handle,
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        );
+        CloseHandle(handle);
+        if ok == 0 {
+            return None;
+        }
+        let ticks = ((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64;
+        Some(ticks.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+enum LockInner {
+    #[cfg(windows)]
+    Semaphore(isize),
+    #[cfg(unix)]
+    PosixFd(i32),
+    Contended,
+    Unavailable,
+}
+
+/// One acquired kernel lock (or a status-only object for contended/unavailable).
+#[napi]
+pub struct KernelLock {
+    inner: Mutex<LockInner>,
+}
+
+#[napi]
+impl KernelLock {
+    #[napi(getter)]
+    pub fn status(&self) -> String {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match &*guard {
+            #[cfg(windows)]
+            LockInner::Semaphore(_) => "acquired".to_string(),
+            #[cfg(unix)]
+            LockInner::PosixFd(_) => "acquired".to_string(),
+            LockInner::Contended => "contended".to_string(),
+            LockInner::Unavailable => "unavailable".to_string(),
+        }
+    }
+
+    /// Best-effort, idempotent release. Windows: ReleaseSemaphore then
+    /// CloseHandle. POSIX: close the fd (which drops the flock).
+    #[napi]
+    pub fn release(&self) {
+        let inner = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::replace(&mut *guard, LockInner::Unavailable)
+        };
+        match inner {
+            #[cfg(windows)]
+            LockInner::Semaphore(raw) => unsafe {
+                let handle = raw as HANDLE;
+                ReleaseSemaphore(handle, 1, std::ptr::null_mut());
+                CloseHandle(handle);
+            },
+            #[cfg(unix)]
+            LockInner::PosixFd(fd) => unsafe {
+                libc::close(fd);
+            },
+            #[allow(unreachable_patterns)]
+            _ => {}
+        }
+    }
+}
+
+impl Drop for KernelLock {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+#[napi]
+fn try_acquire_win32_semaphore(name: String) -> KernelLock {
+    #[cfg(windows)]
+    unsafe {
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        let handle = CreateSemaphoreW(std::ptr::null(), 1, 1, wide.as_ptr());
+        if handle.is_null() {
+            return KernelLock {
+                inner: Mutex::new(LockInner::Unavailable),
+            };
+        }
+        let wait = WaitForSingleObject(handle, 0);
+        if wait == WAIT_OBJECT_0 {
+            return KernelLock {
+                inner: Mutex::new(LockInner::Semaphore(handle as isize)),
+            };
+        }
+        CloseHandle(handle);
+        KernelLock {
+            inner: Mutex::new(if wait == WAIT_TIMEOUT {
+                LockInner::Contended
+            } else {
+                LockInner::Unavailable
+            }),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+        KernelLock {
+            inner: Mutex::new(LockInner::Unavailable),
+        }
+    }
+}
+
+#[napi]
+fn try_acquire_posix_flock(lock_path: String) -> KernelLock {
+    #[cfg(unix)]
+    unsafe {
+        let path = match std::ffi::CString::new(lock_path) {
+            Ok(path) => path,
+            Err(_) => {
+                return KernelLock {
+                    inner: Mutex::new(LockInner::Unavailable),
+                }
+            }
+        };
+        let fd = libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC);
+        if fd < 0 {
+            return KernelLock {
+                inner: Mutex::new(LockInner::Unavailable),
+            };
+        }
+        if libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) != 0 {
+            let err = std::io::Error::last_os_error()
+                .raw_os_error()
+                .unwrap_or_default();
+            libc::close(fd);
+            return KernelLock {
+                inner: Mutex::new(if err == libc::EWOULDBLOCK || err == libc::EAGAIN {
+                    LockInner::Contended
+                } else {
+                    LockInner::Unavailable
+                }),
+            };
+        }
+        KernelLock {
+            inner: Mutex::new(LockInner::PosixFd(fd)),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = lock_path;
+        KernelLock {
+            inner: Mutex::new(LockInner::Unavailable),
+        }
+    }
+}

@@ -1,0 +1,31 @@
+# Agent Note: Rust Win32 process primitives (Job / identity / kernel lock)
+
+Status: implemented
+
+## Problem
+
+`server/win32-job.ts` and `server/file-lease.ts` load the optional `koffi` FFI addon in the host process to call a handful of kernel32 entry points: `OpenProcess`/`GetProcessTimes` (process creation-time identity), kill-on-close Job Objects (`process-tree.ts` containment), and the cross-process lock backend (Windows named semaphore, POSIX `flock`). Hand-written Win32 struct layouts/ABI declarations on top of koffi, an optional platform-package install path, and native crashes in the host event loop are a maintenance and reliability cost, and koffi also forces desktop `asarUnpack` special cases and separate code paths in `build.mjs` / `desktop/build.mjs`.
+
+## Decision
+
+`native/win32/` is a Rust N-API addon (`win32.node` via napi-rs + `windows-sys` 0.60, `libc` on unix) built by `npm run build:native` alongside `native/search` and loaded by the optional `server/win32-native.ts` loader using the existing `native/prebuilds/<platform>-<arch>/` layout (also mapping `app.asar.unpacked` for packaged Electron). It exports:
+
+- `processIdentity(pid)` — same decimal 100ns FILETIME string as before (`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetProcessTimes`); `null` for dead/denied pids. `captureBirthTime` keeps its PowerShell fallback in TS and `killTreeWin32` keeps the guarded `taskkill /PID /T /F` fallback unchanged.
+- `Win32Job` — kill-on-close Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, no breakaway), synchronous `assign(pid)` (`PROCESS_SET_QUOTA | PROCESS_TERMINATE`), `terminate()`, idempotent `close()`; Rust `Drop` closes a leftover handle as a safety net.
+- `KernelLock` via `tryAcquireWin32Semaphore(name)` / `tryAcquirePosixFlock(lockPath)` — status `acquired` / `contended` / `unavailable` plus idempotent `release()`. The Windows semaphore name stays exactly `Local\claude-react-web-session-lock-v1-<sha256(lowercase lockPath)>` (name computed in TS so JS lowercase semantics are preserved); POSIX opens the gate file and calls `flock(LOCK_EX|LOCK_NB)`.
+
+All synchronous contracts stay synchronous (exit hooks, `dispose()`, gate state machine). `server/win32-job.ts` delegates to the addon when loaded and keeps the koffi path as fallback; `server/file-lease.ts` tries native first, then koffi, then the pidfile-only gate. Logging, gate tombstones/staleness reclamation, process-tree spawn/drain policy, and all error wording remain in TS. koffi remains in the dependency tree for now because `server/sandbox/windows-acl/**` still uses it until its runner migration; this note will be updated/extended when that phase lands.
+
+## Alternatives considered
+
+- **Keep koffi and only move the ACL runner.** Smaller change, but leaves host FFI + koffi packaging in the tree; process identity/job/lock are small enough to move in one addon and the addon is needed anyway for the planned sandbox/PTY work.
+- **Standalone Windows helper process for job/lock calls.** Extra process spawn per job/kill and IPC in synchronous exit-hook paths; in-process N-API is a better fit, while the security-sensitive ACL runner stays a separate executable by design.
+- **Rewrite `ChildProcess` spawning with `CreateProcessW` (suspended create).** Would close the ms-scale spawn→assign race, but requires reimplementing Node stdio/stream/event semantics; deferred as optional hardening, Node `spawn` stays.
+- **Use koffi's `@koromix` prebuild or another FFI crate for POSIX flock.** Native Rust addon covers both platforms with a single prebuild pattern and removes the hand-written ABI declarations.
+
+## Consequences
+
+- Native addon prebuilds are generated (gitignored `native/prebuilds/`); when absent, `win32-job.ts` and `file-lease.ts` behave exactly as before via koffi/pidfile. `build-native.mjs` now builds `search` + `win32`.
+- CI Windows job builds the prebuilds before tests; existing real-process `win32-job.test.ts` and cross-process `lease*.test.ts` pass on the native path, and renaming the prebuild proves the fallback path still passes.
+- No `koffi` removal yet: that completes after the Windows ACL sandbox runner moves to Rust (separate phase). `koffi`/`asarUnpack` entries remain until then.
+- Testing: `server/win32-job.test.ts`, `server/providers/native/session-log/lease.test.ts`, `lease.process.test.ts`; manual `win32.node` load verified in TS and fallback verified by hiding the prebuild.

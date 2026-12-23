@@ -2,7 +2,7 @@ node_modules/
 # Root build output only. Nested dist/ dirs (plugins/, fixtures/) contain
 # pre-built plugin source that MUST be committed — don't ignore them.
 /dist/
-/native/search/target/
+/native/*/target/
 /native/prebuilds/
 /packages/*/dist/
 .vite/
