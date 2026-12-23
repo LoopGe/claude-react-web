@@ -9,6 +9,7 @@
 
 import type { ReasoningEffortId } from './model-capability.js'
 import type { SdkAgentPermissionMode } from './permission-modes.js'
+import type { GitRangeFile } from './git-types.js'
 
 export const TEAM_LEAD_NAME = 'lead'
 
@@ -356,6 +357,131 @@ export function isTeamIsolationMode(value: unknown): value is TeamIsolationMode 
   return typeof value === 'string' && (TEAM_ISOLATION_MODES as readonly string[]).includes(value)
 }
 
+/** Caps for the worktree delivery surface (Phase B-3): file lists in a status
+ *  response are bounded so a huge branch cannot bloat the Team page or a tool
+ *  result, and the optional auto-commit message has a UTF-8 byte ceiling
+ *  (validated by byte length, not code units). */
+export const TEAM_WORKTREE_FILES_MAX = 200
+export const TEAM_WORKTREE_DIRTY_FILES_MAX = 200
+export const TEAM_WORKTREE_MESSAGE_MAX = 4000
+
+/** Uncommitted changes in an isolated member's worktree (counts + the
+ *  bounded path list). Only computable while the worktree directory exists;
+ *  `null` on a delivery means the directory is gone or unreadable. `total` is
+ *  the number of changed paths (the `files` list is capped at
+ *  `TEAM_WORKTREE_DIRTY_FILES_MAX`), so never use `files.length` as the count. */
+export interface TeamWorktreeDirty {
+  staged: number
+  unstaged: number
+  untracked: number
+  total: number
+  files: string[]
+}
+
+export interface TeamWorktreeDiffSummary {
+  files: number
+  insertions: number
+  deletions: number
+}
+
+/** Derived delivery state for one worktree-isolated teammate, relative to the
+ *  lead's current workspace HEAD. Computed on demand — never persisted. */
+export interface TeamWorktreeDelivery {
+  memberId: string
+  name: string
+  branch: string
+  path: string
+  baseSha: string
+  /** Branch tip; absent when the branch no longer exists. */
+  headSha?: string
+  /** Commits on the branch not yet in the lead target HEAD. */
+  ahead: number
+  /** Commits on the lead target HEAD not in the branch. */
+  behind: number
+  /** The branch did some work (headSha !== baseSha) and all of it is already
+   *  in the lead target history (`ahead === 0`). */
+  merged: boolean
+  /** false when the branch was deleted out-of-band; only the worktree dir/meta remain. */
+  available: boolean
+  /** false when the branch progress could not be read (git failure): `ahead`,
+   *  `behind` and `merged` are then placeholders and the delivery must not be
+   *  treated as safe to clean up. */
+  known: boolean
+  /** Whether the worktree directory currently exists. */
+  worktreeExists: boolean
+  dirty: TeamWorktreeDirty | null
+  /** Committed changes since the fork base (`baseSha...branch`); null when unavailable. */
+  diff: TeamWorktreeDiffSummary | null
+  files: GitRangeFile[]
+  filesTruncated: boolean
+  /** Files that would conflict if merged into the lead target HEAD (read-only
+   *  preview); `null` when unknown / unsupported by the local git. */
+  conflicts: string[] | null
+  /** The member is inside a turn (`phase === 'working'` / turnInFlight) or is
+   *  live in another host instance (`hostedElsewhere`); merge and discard are
+   *  refused until it settles. */
+  busy: boolean
+}
+
+/** The workspace a merge lands in: the lead's current workspace (or the
+ *  active EnterWorktree path). `branch` is null on a detached HEAD. */
+export interface TeamWorktreeTarget {
+  sessionId: string
+  cwd: string
+  branch: string | null
+  headSha: string | null
+  dirty: boolean
+}
+
+export interface TeamWorktreeStatus {
+  target: TeamWorktreeTarget | null
+  worktrees: TeamWorktreeDelivery[]
+}
+
+export interface TeamWorktreeMergeInput {
+  /** Teammate name as shown by team_list_agents (never `lead`). */
+  member: string
+  /** Commit the member's uncommitted changes on its branch before merging. */
+  commitUncommitted?: boolean
+  /** Optional commit message for the auto-commit (default `team: <name> worktree`). */
+  message?: string
+}
+
+export interface TeamWorktreeMergeResult {
+  merged: boolean
+  /** True when the branch's work was already in the lead target (no-op merge). */
+  alreadyMerged: boolean
+  memberId: string
+  branch: string
+  targetBranch: string
+  /** Lead target HEAD after the merge. */
+  headSha: string
+  files: number
+  insertions: number
+  deletions: number
+  /** Number of uncommitted files auto-committed before the merge (absent when none). */
+  committedFiles?: number
+}
+
+export interface TeamWorktreeDiscardInput {
+  member: string
+  /** Destructive action: must be `true`, else TEAM_WORKTREE_CONFIRM_REQUIRED. */
+  confirm: boolean
+}
+
+export interface TeamWorktreeDiscardResult {
+  memberId: string
+  branch: string
+  branchDeleted: boolean
+  worktreeRemoved: boolean
+  /** True when the branch was already merged into the lead target (cleanup, no work lost). */
+  merged: boolean
+  discardedCommits: number
+  discardedDirtyFiles: number
+  /** The member session's new shared cwd; null when the session no longer exists. */
+  cwd: string | null
+}
+
 export interface TeamAgent {
   name: string
   sessionId: string
@@ -405,6 +531,15 @@ export type TeamErrorCode =
   | 'TEAM_ISOLATION_FAILED'
   | 'TEAM_MEMBER_CONFIG_INVALID'
   | 'TEAM_SETTINGS_INVALID'
+  | 'TEAM_WORKTREE_INVALID'
+  | 'TEAM_WORKTREE_UNAVAILABLE'
+  | 'TEAM_WORKTREE_BUSY'
+  | 'TEAM_WORKTREE_DIRTY'
+  | 'TEAM_WORKTREE_TARGET_DIRTY'
+  | 'TEAM_WORKTREE_TARGET_DETACHED'
+  | 'TEAM_WORKTREE_EMPTY'
+  | 'TEAM_WORKTREE_CONFLICT'
+  | 'TEAM_WORKTREE_CONFIRM_REQUIRED'
 
 /** Model-facing text used when assigning a task to a teammate (the native
  *  team tools). The Team page composes an equivalent localized message from

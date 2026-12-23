@@ -121,7 +121,21 @@ describe('TeamPage', () => {
       worktree: { mainRepoPath: '/repo', branch: 'crw/abc12345', baseSha: 'deadbeef', path: '/wt/worker' },
       team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
     })
-    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 3 })
+    mocks.api.get.mockImplementation(async (url: string) => {
+      if (url === '/sessions/lead-1/team/worktrees') {
+        return {
+          target: { sessionId: 'lead-1', cwd: '/repo', branch: 'main', headSha: 'abcdef1234567', dirty: false },
+          worktrees: [{
+            memberId: 'member-1', name: 'worker', branch: 'crw/abc12345', path: '/wt/worker',
+            baseSha: 'deadbeef', headSha: '1234567890abcdef', ahead: 2, behind: 0, merged: false,
+            available: true, known: true, worktreeExists: true, dirty: null,
+            diff: { files: 2, insertions: 10, deletions: 3 },
+            files: [], filesTruncated: false, conflicts: null, busy: true,
+          }],
+        }
+      }
+      return { ...EMPTY, enabled: true, rev: 3 }
+    })
     const onSelectSession = vi.fn()
     renderPage(<TeamPage session={lead} sessions={[lead, worker]} onSelectSession={onSelectSession} />)
 
@@ -134,6 +148,9 @@ describe('TeamPage', () => {
     expect(workerRow.querySelector('.session-item-perm-badge')?.getAttribute('aria-label')).toBe('2 approvals pending')
     fireEvent.click(workerRow)
     expect(onSelectSession).toHaveBeenCalledWith('member-1')
+    // The worktree delivery card mounts between the members and tasks cards.
+    expect(await screen.findByRole('heading', { name: 'Worktrees' })).toBeTruthy()
+    expect(mocks.api.get).toHaveBeenCalledWith('/sessions/lead-1/team/worktrees')
   })
 
   it('shows Back to lead for a member session, hides the toggle, and applies live team-snapshot frames', async () => {

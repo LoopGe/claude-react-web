@@ -24,6 +24,7 @@ import {
   TEAM_REPORT_SUMMARY_MAX,
   TEAM_TASK_ACCEPTANCE_ITEM_MAX,
   TEAM_TASK_ACCEPTANCE_MAX,
+  TEAM_WORKTREE_MESSAGE_MAX,
   formatTaskChangesRequestedText,
   formatTeamApprovalNoticeText,
   formatTeamMessageText,
@@ -32,6 +33,9 @@ import {
   parseTeamDeliveryBatch,
   type TeamErrorCode,
   type TeamMemberComposition,
+  type TeamWorktreeDiscardResult,
+  type TeamWorktreeMergeResult,
+  type TeamWorktreeStatus,
 } from '../shared/team.js'
 
 class FakeTeamHost implements TeamHost {
@@ -146,6 +150,64 @@ class FakeTeamHost implements TeamHost {
       if (state) state.turnInFlight = true
     }
     return this.deliveryResult
+  }
+
+  // Worktree delivery stubs: TeamService owns auth/host forwarding; the git
+  // semantics live in server/team-worktree.ts and are tested there.
+  readonly worktreeCalls: Array<{
+    method: 'status' | 'merge' | 'discard'
+    rootId: string
+    member?: { id: string; name: string }
+    input?: Record<string, unknown>
+  }> = []
+  worktreeStatusResult: TeamWorktreeStatus = { target: null, worktrees: [] }
+  mergeWorktreeResult: TeamWorktreeMergeResult = {
+    merged: true, alreadyMerged: false, memberId: 'worker-session', branch: 'crw/x', targetBranch: 'main',
+    headSha: 'abc', files: 1, insertions: 2, deletions: 0,
+  }
+  discardWorktreeResult: TeamWorktreeDiscardResult = {
+    memberId: 'worker-session', branch: 'crw/x', branchDeleted: true, worktreeRemoved: true,
+    merged: false, discardedCommits: 0, discardedDirtyFiles: 0, cwd: '/repo',
+  }
+  worktreeError?: unknown
+
+  async worktreeStatus(rootId: string, member?: { id: string; name: string }): Promise<TeamWorktreeStatus> {
+    this.worktreeCalls.push({ method: 'status', rootId, ...(member ? { member } : {}) })
+    if (this.worktreeError) throw this.worktreeError
+    return this.worktreeStatusResult
+  }
+
+  async mergeMemberWorktree(input: {
+    rootId: string
+    memberId: string
+    memberName: string
+    commitUncommitted?: boolean
+    message?: string
+  }): Promise<TeamWorktreeMergeResult> {
+    this.worktreeCalls.push({
+      method: 'merge',
+      rootId: input.rootId,
+      member: { id: input.memberId, name: input.memberName },
+      input: { ...input },
+    })
+    if (this.worktreeError) throw this.worktreeError
+    return this.mergeWorktreeResult
+  }
+
+  async discardMemberWorktree(input: {
+    rootId: string
+    memberId: string
+    memberName: string
+    confirm: boolean
+  }): Promise<TeamWorktreeDiscardResult> {
+    this.worktreeCalls.push({
+      method: 'discard',
+      rootId: input.rootId,
+      member: { id: input.memberId, name: input.memberName },
+      input: { ...input },
+    })
+    if (this.worktreeError) throw this.worktreeError
+    return this.discardWorktreeResult
   }
 }
 
@@ -1492,6 +1554,158 @@ describe('TeamService', () => {
     })
     await expectCode(lockedService.createTask(LEAD, { subject: 'x' }), 'TEAM_STORE_BUSY', 409)
   })
+
+  describe('worktree delivery loop', () => {
+    it('requires the lead and an enabled team, and validates member names', async () => {
+      await expectCode(service.worktreeStatus(WORKER), 'TEAM_LEAD_REQUIRED', 403)
+      await expectCode(service.mergeWorktree(WORKER, { member: 'worker' }), 'TEAM_LEAD_REQUIRED', 403)
+      await expectCode(service.discardWorktree(WORKER, { member: 'worker', confirm: true }), 'TEAM_LEAD_REQUIRED', 403)
+      host.addSession({ id: 'plain', running: true, terminated: false, phase: 'idle' })
+      await expectCode(service.worktreeStatus('plain'), 'TEAM_DISABLED')
+      host.sessions.get(LEAD)!.teamMode = false
+      await expectCode(service.worktreeStatus(LEAD), 'TEAM_DISABLED', 409)
+      await expectCode(service.mergeWorktree(LEAD, { member: 'worker' }), 'TEAM_DISABLED', 409)
+      await expectCode(service.discardWorktree(LEAD, { member: 'worker', confirm: true }), 'TEAM_DISABLED', 409)
+      host.sessions.get(LEAD)!.teamMode = true
+      expect(host.worktreeCalls).toHaveLength(0)
+    })
+
+    it('forwards status to the host and filters to the requested known member', async () => {
+      const delivery = (memberId: string, name: string) => ({
+        memberId, name, branch: 'crw/x', path: '/wt', baseSha: 'a', ahead: 1, behind: 0, merged: false,
+        available: true, known: true, worktreeExists: true, dirty: null, diff: null, files: [], filesTruncated: false,
+        conflicts: null, busy: false,
+      })
+      host.worktreeStatusResult = {
+        target: { sessionId: LEAD, cwd: '/repo', branch: 'main', headSha: 'abc', dirty: false },
+        worktrees: [delivery(WORKER, 'worker'), delivery(WORKER2, 'worker2')],
+      }
+      const all = await service.worktreeStatus(LEAD)
+      expect(all.worktrees.map((w) => w.memberId)).toEqual([WORKER, WORKER2])
+      expect(host.worktreeCalls.at(-1)).toEqual({ method: 'status', rootId: ROOT })
+
+      const one = await service.worktreeStatus(LEAD, { member: 'worker2' })
+      expect(one.worktrees.map((w) => w.memberId)).toEqual([WORKER2])
+      expect(one.target).toEqual(all.target)
+      expect(host.worktreeCalls.at(-1)).toEqual({
+        method: 'status', rootId: ROOT, member: { id: WORKER2, name: 'worker2' },
+      })
+
+      // A known member without a worktree yields an empty list.
+      host.worktreeStatusResult = { target: all.target, worktrees: [] }
+      expect(await service.worktreeStatus(LEAD, { member: 'worker' })).toEqual({
+        target: all.target, worktrees: [],
+      })
+
+      await expectCode(service.worktreeStatus(LEAD, { member: 'ghost' }), 'TEAM_MEMBER_NOT_FOUND', 404)
+      await expectCode(service.worktreeStatus(LEAD, { member: 'lead' }), 'TEAM_NAME_INVALID', 400)
+    })
+
+    it('forwards merge input, validates it and maps host errors', async () => {
+      const merged = await service.mergeWorktree(LEAD, { member: 'worker', commitUncommitted: true, message: ' msg ' })
+      expect(merged).toEqual(host.mergeWorktreeResult)
+      expect(host.worktreeCalls.at(-1)).toEqual({
+        method: 'merge',
+        rootId: ROOT,
+        member: { id: WORKER, name: 'worker' },
+        input: { rootId: ROOT, memberId: WORKER, memberName: 'worker', commitUncommitted: true, message: ' msg ' },
+      })
+      await expectCode(
+        service.mergeWorktree(LEAD, { member: 'worker', commitUncommitted: 'yes' as never }),
+        'TEAM_WORKTREE_INVALID', 400,
+      )
+      await expectCode(service.mergeWorktree(LEAD, { member: 'worker', message: 5 as never }), 'TEAM_WORKTREE_INVALID', 400)
+      await expectCode(
+        service.mergeWorktree(LEAD, { member: 'worker', message: 'x'.repeat(TEAM_WORKTREE_MESSAGE_MAX + 1) }),
+        'TEAM_WORKTREE_INVALID', 400,
+      )
+      await expectCode(
+        service.mergeWorktree(LEAD, {
+          member: 'worker',
+          message: '汉'.repeat(Math.floor(TEAM_WORKTREE_MESSAGE_MAX / 3) + 1),
+        }),
+        'TEAM_WORKTREE_INVALID', 400,
+      )
+      const before = host.worktreeCalls.length
+      await expectCode(service.mergeWorktree(LEAD, { member: 'ghost' }), 'TEAM_MEMBER_NOT_FOUND', 404)
+      await expectCode(service.mergeWorktree(LEAD, { member: 'lead' }), 'TEAM_NAME_INVALID', 400)
+      expect(host.worktreeCalls).toHaveLength(before)
+
+      // HttpError from the host maps to TEAM_WORKTREE_UNAVAILABLE; TeamError passes through.
+      host.worktreeError = new HttpError(500, 'git exited 128: boom')
+      await expectCode(service.mergeWorktree(LEAD, { member: 'worker' }), 'TEAM_WORKTREE_UNAVAILABLE', 409)
+      host.worktreeError = new TeamError('TEAM_WORKTREE_CONFLICT', 'conflicts: b.txt', 409)
+      const conflict = await expectCode(service.mergeWorktree(LEAD, { member: 'worker' }), 'TEAM_WORKTREE_CONFLICT', 409)
+      expect(conflict.message).toBe('conflicts: b.txt')
+      host.worktreeError = undefined
+    })
+
+    it('requires confirm: true for discard and forwards to the host', async () => {
+      await expectCode(
+        service.discardWorktree(LEAD, { member: 'worker', confirm: false }),
+        'TEAM_WORKTREE_CONFIRM_REQUIRED', 400,
+      )
+      await expectCode(
+        service.discardWorktree(LEAD, { member: 'worker', confirm: 'yes' as never }),
+        'TEAM_WORKTREE_CONFIRM_REQUIRED', 400,
+      )
+      expect(host.worktreeCalls).toHaveLength(0)
+      const result = await service.discardWorktree(LEAD, { member: 'worker', confirm: true })
+      expect(result).toEqual(host.discardWorktreeResult)
+      expect(host.worktreeCalls).toEqual([{
+        method: 'discard',
+        rootId: ROOT,
+        member: { id: WORKER, name: 'worker' },
+        input: { rootId: ROOT, memberId: WORKER, memberName: 'worker', confirm: true },
+      }])
+      await expectCode(service.discardWorktree(LEAD, { member: 'ghost', confirm: true }), 'TEAM_MEMBER_NOT_FOUND', 404)
+      await expectCode(service.discardWorktree(LEAD, { member: 'lead', confirm: true }), 'TEAM_NAME_INVALID', 400)
+      host.worktreeError = new HttpError(500, 'boom')
+      await expectCode(
+        service.discardWorktree(LEAD, { member: 'worker', confirm: true }),
+        'TEAM_WORKTREE_UNAVAILABLE', 409,
+      )
+      host.worktreeError = undefined
+    })
+
+    it('reportTask auto-fills evidence.branch from a worktree-isolated member when absent or empty', async () => {
+      host.sessions.get(WORKER)!.worktreeBranch = 'crw/worker-1'
+      const task = await service.createTask(LEAD, { subject: 'branch report', owner: 'worker' })
+      await service.updateTask(WORKER, { taskId: task.id, action: 'claim' })
+      const reported = await service.reportTask(WORKER, { taskId: task.id, outcome: 'done', summary: 'done' })
+      expect(reported.report?.evidence).toEqual({ branch: 'crw/worker-1' })
+
+      // An empty branch string is normalized away and then auto-filled.
+      const task2 = await service.createTask(LEAD, { subject: 'empty branch', owner: 'worker' })
+      await service.updateTask(WORKER, { taskId: task2.id, action: 'claim' })
+      const reported2 = await service.reportTask(WORKER, {
+        taskId: task2.id, outcome: 'done', summary: 'done', evidence: { branch: '   ', files: ['src/a.ts'] },
+      })
+      expect(reported2.report?.evidence).toEqual({ files: ['src/a.ts'], branch: 'crw/worker-1' })
+
+      // An explicit branch is kept; non-worktree members get no branch.
+      const task3 = await service.createTask(LEAD, { subject: 'explicit', owner: 'worker2' })
+      await service.updateTask(WORKER2, { taskId: task3.id, action: 'claim' })
+      const reported3 = await service.reportTask(WORKER2, {
+        taskId: task3.id, outcome: 'done', summary: 'done', evidence: { branch: 'feature/x' },
+      })
+      expect(reported3.report?.evidence).toEqual({ branch: 'feature/x' })
+      delete host.sessions.get(WORKER)!.worktreeBranch
+      const task4 = await service.createTask(LEAD, { subject: 'no wt', owner: 'worker' })
+      await service.updateTask(WORKER, { taskId: task4.id, action: 'claim' })
+      const reported4 = await service.reportTask(WORKER, { taskId: task4.id, outcome: 'done', summary: 'done' })
+      expect(reported4.report?.evidence).toBeUndefined()
+
+      // Lead reports never auto-fill.
+      host.sessions.get(LEAD)!.worktreeBranch = 'crw/lead-wt'
+      const task5 = await service.createTask(LEAD, { subject: 'lead report', owner: 'worker' })
+      await service.updateTask(WORKER, { taskId: task5.id, action: 'claim' })
+      const reported5 = await service.reportTask(LEAD, { taskId: task5.id, outcome: 'done', summary: 'done' })
+      expect(reported5.report?.evidence).toBeUndefined()
+      delete host.sessions.get(LEAD)!.worktreeBranch
+    })
+  })
+
   describe('queued team delivery coalescing and dedupe', () => {
     it('buffers messages for a busy target and delivers one coalesced turn on settle', async () => {
       host.sessions.get(WORKER)!.turnInFlight = true

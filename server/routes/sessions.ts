@@ -1705,6 +1705,45 @@ export function buildSessionRouter(
     return c.json({ message, team: await sm.getTeamSnapshot(id) })
   })
 
+  // Worktree delivery loop for worktree-isolated teammates: derived status
+  // (ahead/behind, dirty, diff summary, merged, conflict preview), lead-side
+  // merge into the lead's current workspace, and discard/cleanup of the
+  // worktree + branch. Read-only status answers the empty shape for a plain
+  // session or a disabled team; `:id` resolves to the team root via
+  // teamRootOfSession inside SessionManager.
+  app.get('/sessions/:id/team/worktrees', async (c) => {
+    return c.json(await sm.teamWorktreeStatusAsUser(c.req.param('id')))
+  })
+
+  app.post('/sessions/:id/team/worktrees/:memberId/merge', async (c) => {
+    const id = c.req.param('id')
+    const memberId = c.req.param('memberId')
+    const body = await safeJson<{ commitUncommitted?: unknown; message?: unknown }>(c.req)
+    if (body.commitUncommitted !== undefined && typeof body.commitUncommitted !== 'boolean') {
+      return c.json({ error: 'commitUncommitted must be a boolean', code: 'TEAM_WORKTREE_INVALID' }, 400)
+    }
+    if (body.message !== undefined && typeof body.message !== 'string') {
+      return c.json({ error: 'message must be a string', code: 'TEAM_WORKTREE_INVALID' }, 400)
+    }
+    return c.json(await sm.mergeTeamWorktreeAsUser(id, memberId, {
+      ...(body.commitUncommitted !== undefined ? { commitUncommitted: body.commitUncommitted } : {}),
+      ...(body.message !== undefined ? { message: body.message } : {}),
+    }))
+  })
+
+  app.post('/sessions/:id/team/worktrees/:memberId/discard', async (c) => {
+    const id = c.req.param('id')
+    const memberId = c.req.param('memberId')
+    const body = await safeJson<{ confirm?: unknown }>(c.req)
+    if (body.confirm !== true) {
+      return c.json(
+        { error: 'confirm must be true to discard a teammate worktree', code: 'TEAM_WORKTREE_CONFIRM_REQUIRED' },
+        400,
+      )
+    }
+    return c.json(await sm.discardTeamWorktreeAsUser(id, memberId, { confirm: true }))
+  })
+
   // Structured diff from a snapshot anchor to the current capture.
   // Query param `from` (required) is the user-message id the anchor was
   // recorded for. Returns the same diff shape as dryRun's `diffs` field.

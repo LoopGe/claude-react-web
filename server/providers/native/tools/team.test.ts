@@ -59,6 +59,22 @@ function fakePort(overrides: Partial<TeamToolPort> = {}) {
     } })),
     discardTask: vi.fn(async () => {}),
     checkWriteScope: vi.fn(async () => null),
+    worktreeStatus: vi.fn(async () => ({
+      target: { sessionId: 'lead-1', cwd: '/repo', branch: 'main', headSha: 'abc123', dirty: false },
+      worktrees: [{
+        memberId: 'member-1', name: 'worker', branch: 'crw/abcdef12', path: '/state/worktrees/member-1',
+        baseSha: 'base', headSha: 'tip', ahead: 2, behind: 0, merged: false, available: true, known: true,
+        worktreeExists: true, dirty: null, diff: null, files: [], filesTruncated: false, conflicts: [], busy: false,
+      }],
+    })),
+    mergeWorktree: vi.fn(async () => ({
+      merged: true, alreadyMerged: false, memberId: 'member-1', branch: 'crw/abcdef12',
+      targetBranch: 'main', headSha: 'newsha', files: 1, insertions: 2, deletions: 0,
+    })),
+    discardWorktree: vi.fn(async () => ({
+      memberId: 'member-1', branch: 'crw/abcdef12', branchDeleted: true, worktreeRemoved: true,
+      merged: true, discardedCommits: 0, discardedDirtyFiles: 0, cwd: '/repo',
+    })),
     ...overrides,
   }
   return port
@@ -71,18 +87,22 @@ function toolOf(port: TeamToolPort, name: string, hooks?: ToolHookPort) {
 }
 
 describe('createTeamTools', () => {
-  it('exposes the ten team tools with stable schemas', () => {
+  it('exposes the thirteen team tools with stable schemas', () => {
     const port = fakePort()
     const tools = createTeamTools(port, 'lead-1')
     expect(tools.map((t) => t.name)).toEqual([
       'team_spawn', 'team_member_update', 'team_remove_member', 'team_list_agents', 'team_send_message',
       'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'team_report',
+      'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard',
     ])
     expect(new Set(tools.map((t) => t.name))).toEqual(new Set(TEAM_TOOL_NAMES))
     expect(new Set(TEAM_LEAD_ONLY_TOOL_NAMES)).toEqual(
-      new Set(['team_spawn', 'team_member_update', 'team_remove_member']),
+      new Set([
+        'team_spawn', 'team_member_update', 'team_remove_member',
+        'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard',
+      ]),
     )
-    const readOnlyNames = new Set(['team_list_agents', 'team_task_list', 'team_task_get'])
+    const readOnlyNames = new Set(['team_list_agents', 'team_task_list', 'team_task_get', 'team_worktree_status'])
     for (const tool of tools) {
       expect(tool.description.length).toBeGreaterThan(20)
       expect(tool.guidance.length).toBeGreaterThan(10)
@@ -91,6 +111,28 @@ describe('createTeamTools', () => {
       expect(tool.readOnlyHint).toBe(readOnlyNames.has(tool.name) ? true : undefined)
     }
     expect(TEAM_LEAD_ONLY_TOOL_NAMES.has('team_report')).toBe(false)
+    expect(toolOf(port, 'team_worktree_status').schema).toMatchObject({
+      properties: { member: { type: 'string' } },
+      additionalProperties: false,
+    })
+    expect(toolOf(port, 'team_worktree_merge').schema).toMatchObject({
+      required: ['member'],
+      properties: {
+        member: { type: 'string' },
+        commitUncommitted: { type: 'boolean' },
+        message: { type: 'string' },
+      },
+      additionalProperties: false,
+    })
+    expect(toolOf(port, 'team_worktree_discard').schema).toMatchObject({
+      required: ['member', 'confirm'],
+      properties: { member: { type: 'string' }, confirm: { type: 'boolean' } },
+      additionalProperties: false,
+    })
+    expect(toolOf(port, 'team_worktree_merge').description).toContain('--no-ff')
+    expect(toolOf(port, 'team_worktree_discard').description).toContain('Destructive')
+    expect(toolOf(port, 'team_worktree_discard').description).toContain('confirm:true')
+    expect(toolOf(port, 'team_list_agents').description).toContain('team_worktree_status')
     expect(toolOf(port, 'team_task_update').schema).toMatchObject({
       required: ['taskId', 'action'],
     })
@@ -583,6 +625,109 @@ describe('createTeamTools', () => {
     expect(port.getTask).not.toHaveBeenCalled()
   })
 
+  it('team_worktree_status forwards the optional member filter and returns target + worktrees', async () => {
+    const port = fakePort()
+    const tool = toolOf(port, 'team_worktree_status')
+    const all = await tool.run({}, CTX)
+    expect(port.worktreeStatus).toHaveBeenCalledWith('lead-1', undefined)
+    expect(all.isError).toBeUndefined()
+    expect(JSON.parse(all.text)).toMatchObject({
+      target: { sessionId: 'lead-1', branch: 'main' },
+      worktrees: [{ memberId: 'member-1', name: 'worker', branch: 'crw/abcdef12', ahead: 2, merged: false }],
+    })
+
+    await tool.run({ member: 'worker' }, CTX)
+    expect(port.worktreeStatus).toHaveBeenLastCalledWith('lead-1', { member: 'worker' })
+  })
+
+  it('team_worktree_merge forwards member/commitUncommitted/message and returns the merge result', async () => {
+    const port = fakePort()
+    const tool = toolOf(port, 'team_worktree_merge')
+    const plain = await tool.run({ member: 'worker' }, CTX)
+    expect(port.mergeWorktree).toHaveBeenCalledWith('lead-1', { member: 'worker' })
+    expect(plain.isError).toBeUndefined()
+    expect(JSON.parse(plain.text)).toMatchObject({
+      merged: true, alreadyMerged: false, memberId: 'member-1', branch: 'crw/abcdef12', targetBranch: 'main',
+    })
+
+    await tool.run({ member: 'worker', commitUncommitted: true, message: 'team: worker worktree' }, CTX)
+    expect(port.mergeWorktree).toHaveBeenLastCalledWith('lead-1', {
+      member: 'worker', commitUncommitted: true, message: 'team: worker worktree',
+    })
+    await tool.run({ member: 'worker', commitUncommitted: false }, CTX)
+    expect(port.mergeWorktree).toHaveBeenLastCalledWith('lead-1', { member: 'worker', commitUncommitted: false })
+  })
+
+  it('team_worktree_discard requires confirm:true and forwards member/confirm', async () => {
+    const port = fakePort()
+    const tool = toolOf(port, 'team_worktree_discard')
+    const out = await tool.run({ member: 'worker', confirm: true }, CTX)
+    expect(port.discardWorktree).toHaveBeenCalledWith('lead-1', { member: 'worker', confirm: true })
+    expect(out.isError).toBeUndefined()
+    expect(JSON.parse(out.text)).toMatchObject({
+      memberId: 'member-1', branch: 'crw/abcdef12', branchDeleted: true, worktreeRemoved: true, merged: true,
+    })
+
+    for (const confirm of [false, undefined, 'true', 1]) {
+      vi.mocked(port.discardWorktree).mockClear()
+      await expect(tool.run({ member: 'worker', ...(confirm !== undefined ? { confirm } : {}) }, CTX))
+        .rejects.toThrow('confirm must be true to discard a teammate worktree')
+      expect(port.discardWorktree).not.toHaveBeenCalled()
+    }
+  })
+
+  it('maps worktree TeamToolError codes to compact JSON with isError', async () => {
+    const port = fakePort({
+      worktreeStatus: vi.fn(async () => {
+        throw new TeamToolError('TEAM_WORKTREE_UNAVAILABLE', 'teammate "ghost" is not worktree-isolated')
+      }),
+      mergeWorktree: vi.fn(async () => {
+        throw new TeamToolError('TEAM_WORKTREE_CONFLICT', 'merge conflict in 1 file: src/a.ts')
+      }),
+      discardWorktree: vi.fn(async () => {
+        throw new TeamToolError('TEAM_WORKTREE_BUSY', 'teammate "worker" is working')
+      }),
+    })
+    const statusOut = await toolOf(port, 'team_worktree_status').run({ member: 'ghost' }, CTX)
+    expect(statusOut).toEqual({
+      text: JSON.stringify({
+        error: { code: 'TEAM_WORKTREE_UNAVAILABLE', message: 'teammate "ghost" is not worktree-isolated' },
+      }),
+      isError: true,
+    })
+    const mergeOut = await toolOf(port, 'team_worktree_merge').run({ member: 'worker' }, CTX)
+    expect(mergeOut.isError).toBe(true)
+    expect(JSON.parse(mergeOut.text)).toEqual({
+      error: { code: 'TEAM_WORKTREE_CONFLICT', message: 'merge conflict in 1 file: src/a.ts' },
+    })
+    const discardOut = await toolOf(port, 'team_worktree_discard').run({ member: 'worker', confirm: true }, CTX)
+    expect(discardOut.isError).toBe(true)
+    expect(JSON.parse(discardOut.text)).toEqual({
+      error: { code: 'TEAM_WORKTREE_BUSY', message: 'teammate "worker" is working' },
+    })
+  })
+
+  it('rejects malformed worktree tool input with ToolInputError', async () => {
+    const port = fakePort()
+    await expect(toolOf(port, 'team_worktree_status').run({ member: 42 }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(toolOf(port, 'team_worktree_merge').run({}, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(toolOf(port, 'team_worktree_merge').run({ member: 42 }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(toolOf(port, 'team_worktree_merge').run({ member: 'worker', commitUncommitted: 'yes' }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(toolOf(port, 'team_worktree_merge').run({ member: 'worker', message: 7 }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(toolOf(port, 'team_worktree_discard').run({ member: 7, confirm: true }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(toolOf(port, 'team_worktree_discard').run({ member: 'worker' }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    expect(port.worktreeStatus).not.toHaveBeenCalled()
+    expect(port.mergeWorktree).not.toHaveBeenCalled()
+    expect(port.discardWorktree).not.toHaveBeenCalled()
+  })
+
   it('rejects malformed tool input with ToolInputError', async () => {
     const port = fakePort()
     await expect(toolOf(port, 'team_spawn').run({ name: 42 }, CTX)).rejects.toBeInstanceOf(ToolInputError)
@@ -645,6 +790,12 @@ describe('renderTeamPolicy', () => {
     expect(leadText).toContain('accept')
     expect(leadText).toContain('request_changes')
     expect(leadText).toContain('acceptanceCriteria')
+    expect(leadText).toContain('team_worktree_status')
+    expect(leadText).toContain('team_worktree_merge')
+    expect(leadText).toContain('team_worktree_discard')
+    expect(leadText).toContain('--no-ff')
+    expect(leadText).toContain('commitUncommitted:true')
+    expect(leadText).toContain('TEAM_WORKTREE_')
 
     const memberText = renderTeamPolicy(member)
     expect(memberText).toContain('You are teammate "worker"')
@@ -656,6 +807,9 @@ describe('renderTeamPolicy', () => {
     expect(memberText).not.toContain('team_member_update')
     expect(memberText).not.toContain('team_remove_member')
     expect(memberText).not.toContain('Per-member composition')
+    expect(memberText).not.toContain('team_worktree_status')
+    expect(memberText).not.toContain('team_worktree_merge')
+    expect(memberText).not.toContain('team_worktree_discard')
   })
 
   it('states the coordination invariants: advisory scopes, no wake on task changes, no team ops in nested runs', () => {

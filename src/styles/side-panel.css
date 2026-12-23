@@ -748,7 +748,8 @@ body.resizing-col .side-panel {
 
 .team-task-row:hover,
 .team-message-row:hover,
-.team-approval-row:hover {
+.team-approval-row:hover,
+.team-worktree-row:hover {
   background: var(--bg-elev-2);
 }
 
@@ -1090,6 +1091,201 @@ body.resizing-col .side-panel {
   font-family: var(--mono);
   font-size: var(--fs-2xs);
   overflow-wrap: anywhere;
+}
+
+/* Worktree delivery card: target line, member delivery rows, review file list
+   and inline confirm panels. Token-only, same recessed in-card grammar as the
+   task detail panels. */
+.team-worktree-target {
+  min-width: 0;
+  margin-bottom: var(--space-1);
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.team-worktree-warning {
+  margin-bottom: var(--space-1);
+  color: var(--warn-text);
+}
+
+.side-list-row.team-worktree-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+  cursor: default;
+}
+
+.team-worktree-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.team-worktree-name {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.team-worktree-head .team-member-branch {
+  margin-left: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.team-worktree-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.team-worktree-badges:empty {
+  display: none;
+}
+
+.team-worktree-badge {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1.6;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  background: color-mix(in srgb, var(--fg-muted) 12%, transparent);
+}
+
+.team-worktree-badge.merged {
+  color: var(--ok-text);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+
+.team-worktree-badge.conflicts,
+.team-worktree-badge.dirty,
+.team-worktree-badge.unavailable {
+  color: var(--warn-text);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+
+.team-worktree-summary {
+  min-width: 0;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.team-worktree-busy {
+  color: var(--fg-muted);
+}
+
+.team-worktree-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.team-worktree-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-1-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+}
+
+.team-worktree-section-label {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--fg);
+}
+
+.team-worktree-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.team-worktree-file {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  padding: var(--space-0-5) var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.team-worktree-file:hover {
+  background: var(--v2-control-hover-fill);
+}
+
+.team-worktree-file-status {
+  flex: none;
+  width: 1.2em;
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  color: var(--fg-muted);
+  text-align: center;
+}
+
+.team-worktree-file-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.team-worktree-file-stat {
+  flex: none;
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.team-worktree-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-1-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+}
+
+.team-worktree-confirm-title {
+  margin: 0;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.team-worktree-confirm .team-check-row {
+  margin-top: 0;
+}
+
+.team-worktree-confirm .side-card-empty {
+  margin: 0;
 }
 
 .team-form {

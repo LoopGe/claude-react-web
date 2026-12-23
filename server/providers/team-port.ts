@@ -15,6 +15,11 @@ import type {
   TeamTaskCreateInput,
   TeamTaskStatus,
   TeamTaskUpdateInput,
+  TeamWorktreeDiscardInput,
+  TeamWorktreeDiscardResult,
+  TeamWorktreeMergeInput,
+  TeamWorktreeMergeResult,
+  TeamWorktreeStatus,
   TeamWriteScopesMode,
 } from '../../shared/team.js'
 
@@ -79,4 +84,13 @@ export interface TeamToolPort {
    *  own path fence). Returns null when allowed, or a model-visible denial
    *  message when enforced writeScopes deny the write. */
   checkWriteScope(sessionId: string, targetPath: string): Promise<string | null>
+  /** Lead-only: derived delivery status for worktree-isolated teammates
+   *  (optionally filtered to one member name). Never mutates the repo. */
+  worktreeStatus(sessionId: string, input?: { member?: string }): Promise<TeamWorktreeStatus>
+  /** Lead-only: merge an isolated teammate's branch into the lead's current
+   *  workspace (clean target required; conflicts abort without side effects). */
+  mergeWorktree(sessionId: string, input: TeamWorktreeMergeInput): Promise<TeamWorktreeMergeResult>
+  /** Lead-only, destructive: remove an isolated teammate's worktree and
+   *  branch, returning the member to the shared workspace (confirm:true). */
+  discardWorktree(sessionId: string, input: TeamWorktreeDiscardInput): Promise<TeamWorktreeDiscardResult>
 }

@@ -431,6 +431,9 @@ function fakeTeamPort(context: TeamToolContext | null, over: Partial<TeamToolPor
     reportTask: unexpected('reportTask'),
     discardTask: unexpected('discardTask'),
     checkWriteScope: async () => null,
+    worktreeStatus: unexpected('worktreeStatus'),
+    mergeWorktree: unexpected('mergeWorktree'),
+    discardWorktree: unexpected('discardWorktree'),
     ...over,
   }
 }

@@ -52,6 +52,7 @@ import {
   TEAM_TASK_STATUSES,
   TEAM_TASK_WRITE_SCOPES_MAX,
   TEAM_TASK_WRITE_SCOPE_MAX_LEN,
+  TEAM_WORKTREE_MESSAGE_MAX,
   type TeamAgent,
   type TeamDeliveryBatchItem,
   type TeamIsolationMode,
@@ -72,6 +73,11 @@ import {
   type TeamTaskReport,
   type TeamTaskStatus,
   type TeamTaskUpdateInput,
+  type TeamWorktreeDiscardInput,
+  type TeamWorktreeDiscardResult,
+  type TeamWorktreeMergeInput,
+  type TeamWorktreeMergeResult,
+  type TeamWorktreeStatus,
   type TeamWriteScopesMode,
 } from '../shared/team.js'
 
@@ -155,6 +161,25 @@ export interface TeamHost {
    *  turn. A live member is a host no-op. */
   resumeMember(sessionId: string): Promise<void>
   deliverMessage(input: TeamDeliveryRequest): Promise<TeamDeliveryResult>
+  /** Derive worktree delivery status for the team root's isolated members
+   *  (optionally narrowed to one member). Never mutates the repository. */
+  worktreeStatus(rootId: string, member?: { id: string; name: string }): Promise<TeamWorktreeStatus>
+  /** Merge one isolated member's branch into the lead's current workspace. */
+  mergeMemberWorktree(input: {
+    rootId: string
+    memberId: string
+    memberName: string
+    commitUncommitted?: boolean
+    message?: string
+  }): Promise<TeamWorktreeMergeResult>
+  /** Remove one isolated member's worktree + branch and return it to the
+   *  lead's shared workspace. */
+  discardMemberWorktree(input: {
+    rootId: string
+    memberId: string
+    memberName: string
+    confirm: boolean
+  }): Promise<TeamWorktreeDiscardResult>
 }
 
 interface TeamActor {
@@ -1020,6 +1045,106 @@ export class TeamService {
     })
   }
 
+  // ── worktree delivery loop ────────────────────────────────────────
+
+  /** Map host worktree failures into stable TeamError codes: TeamError codes
+   *  pass through; any HttpError (git/session failure) becomes
+   *  TEAM_WORKTREE_UNAVAILABLE with its message carried along. */
+  private async runWorktreeHostOp<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn()
+    } catch (err) {
+      if (err instanceof TeamError) throw err
+      if (err instanceof HttpError) {
+        throw new TeamError('TEAM_WORKTREE_UNAVAILABLE', err.message, 409)
+      }
+      throw err
+    }
+  }
+
+  /** Lead-only: derived delivery status for worktree-isolated teammates
+   *  (optionally narrowed to one member by name). Read-only; never mutates the
+   *  repository. A known member without a worktree yields an empty list. */
+  async worktreeStatus(callerId: string, input?: { member?: string }): Promise<TeamWorktreeStatus> {
+    const actor = this.requireEnabledActor(callerId)
+    this.requireLead(actor)
+    const memberName = input?.member !== undefined ? this.normalizeMemberTargetName(input.member) : undefined
+    return this.runExclusive(actor.rootId, async () => {
+      if (!this.host.isTeamEnabled(actor.rootId)) {
+        throw new TeamError('TEAM_DISABLED', 'team mode is not enabled', 409)
+      }
+      const member = memberName !== undefined ? this.requireTeamMember(actor.rootId, memberName) : undefined
+      const status = await this.runWorktreeHostOp(() =>
+        this.host.worktreeStatus(actor.rootId, member ? { id: member.id, name: member.name } : undefined))
+      if (!member) return status
+      return {
+        target: status.target,
+        worktrees: status.worktrees.filter((delivery) => delivery.memberId === member.id),
+      }
+    })
+  }
+
+  /** Lead-only: merge an isolated teammate's branch into the lead's current
+   *  workspace (clean target required; conflicts abort without side effects). */
+  async mergeWorktree(callerId: string, input: TeamWorktreeMergeInput): Promise<TeamWorktreeMergeResult> {
+    const actor = this.requireEnabledActor(callerId)
+    this.requireLead(actor)
+    const name = this.normalizeMemberTargetName(input.member)
+    if (input.commitUncommitted !== undefined && typeof input.commitUncommitted !== 'boolean') {
+      throw new TeamError('TEAM_WORKTREE_INVALID', 'commitUncommitted must be a boolean', 400)
+    }
+    if (input.message !== undefined && typeof input.message !== 'string') {
+      throw new TeamError('TEAM_WORKTREE_INVALID', 'message must be a string', 400)
+    }
+    if (typeof input.message === 'string' && Buffer.byteLength(input.message.trim(), 'utf8') > TEAM_WORKTREE_MESSAGE_MAX) {
+      throw new TeamError(
+        'TEAM_WORKTREE_INVALID',
+        `message exceeds ${TEAM_WORKTREE_MESSAGE_MAX} UTF-8 bytes`,
+        400,
+      )
+    }
+    return this.runExclusive(actor.rootId, async () => {
+      if (!this.host.isTeamEnabled(actor.rootId)) {
+        throw new TeamError('TEAM_DISABLED', 'team mode is not enabled', 409)
+      }
+      const member = this.requireTeamMember(actor.rootId, name)
+      return this.runWorktreeHostOp(() => this.host.mergeMemberWorktree({
+        rootId: actor.rootId,
+        memberId: member.id,
+        memberName: member.name,
+        ...(input.commitUncommitted !== undefined ? { commitUncommitted: input.commitUncommitted } : {}),
+        ...(input.message !== undefined ? { message: input.message } : {}),
+      }))
+    })
+  }
+
+  /** Lead-only, destructive: remove an isolated teammate's worktree and branch
+   *  and return the member to the shared workspace. Requires confirm: true. */
+  async discardWorktree(callerId: string, input: TeamWorktreeDiscardInput): Promise<TeamWorktreeDiscardResult> {
+    const actor = this.requireEnabledActor(callerId)
+    this.requireLead(actor)
+    const name = this.normalizeMemberTargetName(input.member)
+    if (input.confirm !== true) {
+      throw new TeamError(
+        'TEAM_WORKTREE_CONFIRM_REQUIRED',
+        `discarding teammate "${name}"'s worktree requires confirm: true`,
+        400,
+      )
+    }
+    return this.runExclusive(actor.rootId, async () => {
+      if (!this.host.isTeamEnabled(actor.rootId)) {
+        throw new TeamError('TEAM_DISABLED', 'team mode is not enabled', 409)
+      }
+      const member = this.requireTeamMember(actor.rootId, name)
+      return this.runWorktreeHostOp(() => this.host.discardMemberWorktree({
+        rootId: actor.rootId,
+        memberId: member.id,
+        memberName: member.name,
+        confirm: true,
+      }))
+    })
+  }
+
   private async appendStoredMessage(rootId: string, input: StoredMessageInput): Promise<TeamMessage> {
     const record = await this.mutateRecord(rootId, (draft) => {
       const lastSeq = draft.messages.length > 0 ? draft.messages[draft.messages.length - 1].seq : 0
@@ -1832,7 +1957,13 @@ export class TeamService {
     }
     const outcome = input.outcome
     const summary = this.normalizeReportText(input.summary, 'summary')
-    const evidence = this.normalizeReportEvidence(input.evidence)
+    let evidence = this.normalizeReportEvidence(input.evidence)
+    // Worktree-isolated members: record the branch they actually worked on
+    // unless the report already names one (pure session metadata, no git call).
+    if (actor.role === 'member' && evidence?.branch === undefined) {
+      const worktreeBranch = this.host.sessionState(actor.sessionId)?.worktreeBranch
+      if (worktreeBranch) evidence = { ...(evidence ?? {}), branch: worktreeBranch }
+    }
     const blocker = outcome === 'blocked' ? this.normalizeReportText(input.blocker, 'blocker') : undefined
     const question = outcome === 'question' ? this.normalizeReportText(input.question, 'question') : undefined
     const task = await this.mutateRecord(actor.rootId, (draft) => {

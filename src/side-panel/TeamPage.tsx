@@ -32,6 +32,7 @@ import { reasoningEffortName } from '../../shared/model-capability'
 import { presetForMode } from '../../shared/permission-modes'
 import { SideCard } from './SideCard'
 import { TeamApprovalsCard } from './TeamApprovalsCard'
+import { TeamWorktreesCard } from './TeamWorktreesCard'
 import { useTeamStats } from './useTeamStats'
 import { aggregateTeamStats, formatMemberStats, formatTeamTotals } from './team-stats'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
@@ -1769,6 +1770,8 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
           </ul>
         )}
       </SideCard>
+
+      <TeamWorktreesCard rootId={rootId} enabled={snapshot?.enabled ?? false} sessions={sessions} />
 
       <SideCard
         title={t('team.tasks')}

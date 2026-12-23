@@ -195,6 +195,7 @@ import {
   type TeamMemberBinding,
 } from './team-service.js'
 import { resolveTeamMemberSpawnConfig } from './team-member-config.js'
+import { discardMemberWorktree, inspectTeamWorktrees, mergeMemberWorktree } from './team-worktree.js'
 import {
   TEAM_LEAD_NAME,
   type TeamAgent,
@@ -209,6 +210,9 @@ import {
   type TeamTaskCreateInput,
   type TeamTaskStatus,
   type TeamTaskUpdateInput,
+  type TeamWorktreeDiscardResult,
+  type TeamWorktreeMergeResult,
+  type TeamWorktreeStatus,
 } from '../shared/team.js'
 import {
   BackgroundWatcherRegistry,
@@ -895,6 +899,9 @@ export class SessionManager {
         sleepMember: (sessionId) => this.sleepTeamMemberSession(sessionId),
         resumeMember: (sessionId) => this.resumeTeamMemberSession(sessionId),
         deliverMessage: (input) => this.deliverTeamMessage(input),
+        worktreeStatus: (rootId, member) => this.teamWorktreeStatusForHost(rootId, member),
+        mergeMemberWorktree: (input) => this.mergeTeamMemberWorktreeHost(input),
+        discardMemberWorktree: (input) => this.discardTeamMemberWorktreeHost(input),
       },
     })
     const teamToolCall = <T>(fn: () => Promise<T>): Promise<T> =>
@@ -915,6 +922,9 @@ export class SessionManager {
       updateTask: (sessionId, input) => teamToolCall(() => this.teamService.updateTask(sessionId, input)),
       reportTask: (sessionId, input) => teamToolCall(() => this.teamService.reportTask(sessionId, input)),
       discardTask: (sessionId, taskId) => teamToolCall(() => this.teamService.discardTask(sessionId, taskId)),
+      worktreeStatus: (sessionId, input) => teamToolCall(() => this.teamService.worktreeStatus(sessionId, input)),
+      mergeWorktree: (sessionId, input) => teamToolCall(() => this.teamService.mergeWorktree(sessionId, input)),
+      discardWorktree: (sessionId, input) => teamToolCall(() => this.teamService.discardWorktree(sessionId, input)),
       checkWriteScope: (sessionId, targetPath) =>
         teamToolCall(() => this.teamService.checkWriteScope(sessionId, targetPath)),
     }
@@ -6816,6 +6826,167 @@ export class SessionManager {
     }
   }
 
+  // ── team worktree delivery loop (host side) ───────────────────────
+
+  /** The lead's current workspace snapshot for worktree delivery: an active
+   *  EnterWorktree path wins over the launch cwd. */
+  private teamWorktreeLeadInput(rootId: string): { sessionId: string; cwd?: string; activeWorktreePath?: string } {
+    const live = this.sessions.get(rootId)
+    const meta = live ? live.meta : this.store?.get(rootId)
+    if (!meta) throw new TeamError('TEAM_SESSION_NOT_FOUND', `session ${rootId} not found`, 404)
+    return {
+      sessionId: rootId,
+      ...(meta.cwd !== undefined ? { cwd: meta.cwd } : {}),
+      ...(meta.activeWorktree?.path !== undefined ? { activeWorktreePath: meta.activeWorktree.path } : {}),
+    }
+  }
+
+  /** Build the team-worktree member input from the member's live/meta state.
+   *  `busy` is the live working signal (phase working or a turn in flight);
+   *  `isBusy` re-reads it inside the git write queue so a member that starts a
+   *  turn while the call waits for the queue is still refused. */
+  private teamWorktreeMemberInput(rootId: string, memberId: string, name: string): {
+    id: string
+    name: string
+    cwd?: string
+    worktree?: WorktreeInfo
+    busy: boolean
+    isBusy: () => boolean
+  } {
+    const state = this.teamSessionState(memberId)
+    if (!state || state.id === rootId || state.teamRootId !== rootId || state.teamName !== name) {
+      throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member "${name}" not found`, 404)
+    }
+    const live = this.sessions.get(memberId)
+    const meta = live ? live.meta : this.store?.get(memberId)
+    const wt = meta?.worktree
+    return {
+      id: memberId,
+      name,
+      ...(meta?.cwd !== undefined ? { cwd: meta.cwd } : {}),
+      ...(wt ? { worktree: wt } : {}),
+      busy: state.phase === 'working' || state.turnInFlight === true || state.hostedElsewhere === true,
+      isBusy: () => {
+        const current = this.teamSessionState(memberId)
+        return current === undefined
+          || current.phase === 'working'
+          || current.turnInFlight === true
+          || current.hostedElsewhere === true
+      },
+    }
+  }
+
+  private async teamWorktreeStatusForHost(
+    rootId: string,
+    member?: { id: string; name: string },
+  ): Promise<TeamWorktreeStatus> {
+    const lead = this.teamWorktreeLeadInput(rootId)
+    const members = member
+      ? [this.teamWorktreeMemberInput(rootId, member.id, member.name)]
+      : this.listTeamMembers(rootId).map((m) => this.teamWorktreeMemberInput(rootId, m.id, m.name))
+    return inspectTeamWorktrees({
+      stateDir: this.store!.getDir(),
+      lead,
+      members: members.filter((m) => m.worktree !== undefined),
+    })
+  }
+
+  private async mergeTeamMemberWorktreeHost(input: {
+    rootId: string
+    memberId: string
+    memberName: string
+    commitUncommitted?: boolean
+    message?: string
+  }): Promise<TeamWorktreeMergeResult> {
+    // Hold the member's op lock across the ENTIRE merge (auto-commit + git
+    // merge): a concurrent resume / team delivery that would start a turn in
+    // the member's worktree queues behind this and cannot write the worktree
+    // mid-merge. SessionOpLock is re-entrant per async context; lead and
+    // member state are re-read inside the lock.
+    return this.opLock.run(input.memberId, async () => {
+      const lead = this.teamWorktreeLeadInput(input.rootId)
+      const member = this.teamWorktreeMemberInput(input.rootId, input.memberId, input.memberName)
+      const result = await mergeMemberWorktree({
+        stateDir: this.store!.getDir(),
+        lead,
+        member,
+        ...(input.commitUncommitted !== undefined ? { commitUncommitted: input.commitUncommitted } : {}),
+        ...(input.message !== undefined ? { message: input.message } : {}),
+        resolveLead: () => this.teamWorktreeLeadInput(input.rootId),
+      })
+      if (result.merged) this.broadcastGitStatusChanged(input.rootId)
+      return result
+    })
+  }
+
+  private async discardTeamMemberWorktreeHost(input: {
+    rootId: string
+    memberId: string
+    memberName: string
+    confirm: boolean
+  }): Promise<TeamWorktreeDiscardResult> {
+    // Hold the member's op lock across the ENTIRE discard flow: a concurrent
+    // resume() (or team delivery that resumes the member) queues behind this
+    // and then re-reads the patched meta (shared cwd, no worktree), so it can
+    // never re-spawn onto the worktree directory we are about to remove.
+    // SessionOpLock is re-entrant per async context, so the nested sleep()/
+    // unload() inside the queue run directly instead of deadlocking. Lead and
+    // member state are re-read inside the lock.
+    return this.opLock.run(input.memberId, async () => {
+      const lead = this.teamWorktreeLeadInput(input.rootId)
+      const member = this.teamWorktreeMemberInput(input.rootId, input.memberId, input.memberName)
+      return discardMemberWorktree({
+        stateDir: this.store!.getDir(),
+        lead,
+        member,
+        confirm: input.confirm,
+        resolveLead: () => this.teamWorktreeLeadInput(input.rootId),
+        sleepIfLiveIdle: async () => {
+          const live = this.sessions.get(input.memberId)
+          if (!live) return
+          if (live.meta.terminated) {
+            // A terminated zombie lingering in the live map: unload it so the
+            // meta patch below owns the dormant record.
+            await this.unload(input.memberId)
+            return
+          }
+          await this.sleepTeamMemberSession(input.memberId)
+        },
+        repointToShared: (cwd) => this.repointTeamMemberToSharedWorkspace(input.memberId, cwd),
+      })
+    })
+  }
+
+  /** Return a member session to the lead's shared workspace after its worktree
+   *  was discarded: the same reset as a manual cwd re-point (git anchors and
+   *  worktree isolation belong to the OLD tree, and the snapshot sidecar is
+   *  dropped so the next capture re-resolves against the new cwd). The member
+   *  was slept (or was already dormant) before this runs; a still-live session
+   *  is refused so meta and the provider process cannot disagree. */
+  private async repointTeamMemberToSharedWorkspace(memberId: string, cwd: string): Promise<string | null> {
+    if (this.sessions.has(memberId)) {
+      throw new TeamError(
+        'TEAM_WORKTREE_BUSY',
+        `teammate session ${memberId} is still live — cannot reset its workspace`,
+        409,
+      )
+    }
+    if (!this.store) return null
+    const meta = this.store.get(memberId)
+    if (!meta) return null
+    const nextMeta = this.store.patch(memberId, {
+      cwd,
+      lastActivityAt: Date.now(),
+      repoRoot: undefined,
+      gitStartSha: undefined,
+      worktree: undefined,
+    })
+    if (!nextMeta) return null
+    void this.snapshotStore.remove(memberId)
+    this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(nextMeta) })
+    return cwd
+  }
+
   private async spawnTeamMemberSession(
     rootId: string,
     name: string,
@@ -7145,6 +7316,56 @@ export class SessionManager {
     const rootId = this.teamRootOfSession(id)
     const renamed = await this.teamService.renameMember(rootId, memberId, name)
     return { session: this.get(renamed.sessionId), team: await this.getTeamSnapshot(rootId) }
+  }
+
+  /** Worktree delivery status for the Team page (any member id resolves to the
+   *  team root). A plain session or a disabled team answers the empty shape so
+   *  the card renders nothing. */
+  async teamWorktreeStatusAsUser(id: string): Promise<TeamWorktreeStatus> {
+    const info = this.get(id)
+    const team = info.team
+    if (!team || !team.enabled) return { target: null, worktrees: [] }
+    return this.teamService.worktreeStatus(team.rootId)
+  }
+
+  /** Resolve a member session id to its teammate name in this team (404 when it
+   *  is not a current member of the team root). */
+  private teamMemberNameById(rootId: string, memberId: string): string {
+    const member = this.listTeamMembers(rootId).find((m) => m.id === memberId)
+    if (!member) {
+      throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member ${memberId} not found in this team`, 404)
+    }
+    return member.name
+  }
+
+  /** Merge a teammate's worktree branch into the lead workspace as the user
+   *  (acting as the team lead). `:id` resolves to the team root; `memberId`
+   *  must be a member of that team. */
+  async mergeTeamWorktreeAsUser(
+    id: string,
+    memberId: string,
+    input: { commitUncommitted?: boolean; message?: string },
+  ): Promise<TeamWorktreeMergeResult> {
+    const rootId = this.teamRootOfSession(id)
+    const name = this.teamMemberNameById(rootId, memberId)
+    return this.teamService.mergeWorktree(rootId, {
+      member: name,
+      ...(input.commitUncommitted !== undefined ? { commitUncommitted: input.commitUncommitted } : {}),
+      ...(input.message !== undefined ? { message: input.message } : {}),
+    })
+  }
+
+  /** Discard/cleanup a teammate's worktree + branch as the user (acting as the
+   *  team lead). `:id` resolves to the team root; `memberId` must be a member
+   *  of that team. Requires confirm: true (validated by TeamService). */
+  async discardTeamWorktreeAsUser(
+    id: string,
+    memberId: string,
+    input: { confirm: boolean },
+  ): Promise<TeamWorktreeDiscardResult> {
+    const rootId = this.teamRootOfSession(id)
+    const name = this.teamMemberNameById(rootId, memberId)
+    return this.teamService.discardWorktree(rootId, { member: name, confirm: input.confirm })
   }
 
   subscribeMessageStatus(id: string): {

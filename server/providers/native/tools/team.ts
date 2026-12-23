@@ -1,14 +1,18 @@
 // Agent Team tools + dynamic Team policy (neutral core side).
 //
-// The ten team_* tools are session-local control tools: they never touch
-// files or the network and delegate every action through the host's
-// TeamToolPort. NativeSession mounts them on the MAIN thread only while the
-// live Team mode is enabled (the lead-only tools — team_spawn,
-// team_member_update, team_remove_member — are hidden from members) and
-// strips them from nested Agent/Task runs. The matching policy is rendered
-// per turn so a Team mode toggle lands on the next turn without a respawn.
-// `team_task_create` / `team_task_update` also dispatch the task-board
-// TaskCreated / TaskCompleted hooks through the session's ToolHookPort.
+// The thirteen team_* tools delegate every action through the host's
+// TeamToolPort. The coordination tools (spawn / member / task / message /
+// report) never touch files or the network; the worktree delivery tools
+// (team_worktree_status / merge / discard) act on git branches, worktrees and
+// the lead's workspace through the host on the lead's behalf. NativeSession
+// mounts them on the MAIN thread only while the live Team mode is enabled (the
+// lead-only tools — team_spawn, team_member_update, team_remove_member,
+// team_worktree_status, team_worktree_merge, team_worktree_discard — are
+// hidden from members) and strips them from nested Agent/Task runs. The
+// matching policy is rendered per turn so a Team mode toggle lands on the next
+// turn without a respawn. `team_task_create` / `team_task_update` also
+// dispatch the task-board TaskCreated / TaskCompleted hooks through the
+// session's ToolHookPort.
 
 import {
   formatTaskAssignmentText,
@@ -31,6 +35,8 @@ import {
   type TeamTaskStatus,
   type TeamTaskUpdateAction,
   type TeamTaskUpdateInput,
+  type TeamWorktreeDiscardInput,
+  type TeamWorktreeMergeInput,
 } from '../../../../shared/team.js'
 import { createLogger } from '../../../log.js'
 import { TeamToolError, type TeamToolContext, type TeamToolPort } from '../../team-port.js'
@@ -50,14 +56,21 @@ export const TEAM_TOOL_NAMES: ReadonlySet<string> = new Set([
   'team_task_get',
   'team_task_update',
   'team_report',
+  'team_worktree_status',
+  'team_worktree_merge',
+  'team_worktree_discard',
 ])
 
 /** Team tools mounted for the lead only; NativeSession filters these out for
- *  teammate sessions (members cannot spawn or manage members). */
+ *  teammate sessions (members cannot spawn or manage members, or manage
+ *  isolated worktrees). */
 export const TEAM_LEAD_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   'team_spawn',
   'team_member_update',
   'team_remove_member',
+  'team_worktree_status',
+  'team_worktree_merge',
+  'team_worktree_discard',
 ])
 
 export const TEAM_SPAWN_GUIDANCE = 'Spawn a named standalone teammate session that works asynchronously and can be messaged later; optionally compose per-member model, effort, agent preset and permission mode.'
@@ -70,6 +83,9 @@ export const TEAM_TASK_LIST_GUIDANCE = 'List active shared team tasks, optionall
 export const TEAM_TASK_GET_GUIDANCE = 'Read one shared team task by id.'
 export const TEAM_TASK_UPDATE_GUIDANCE = 'Update a shared team task (claim, release, edit, set dependencies, complete, accept, request changes, cancel, reopen, reassign, delete). Reassigning to a teammate notifies and wakes them by default (pass notify:false to skip).'
 export const TEAM_REPORT_GUIDANCE = 'Submit a structured report on a shared task you own: done moves it to pending_review for lead verification; blocked/question keep it in progress; include summary and optional evidence, blocker or question.'
+export const TEAM_WORKTREE_STATUS_GUIDANCE = 'Lead-only, read-only: show derived delivery status for worktree-isolated teammates (ahead/behind, merged, dirty, diff, conflicts, lead target); use before merge or discard.'
+export const TEAM_WORKTREE_MERGE_GUIDANCE = 'Lead-only: merge an isolated teammate branch into the lead workspace with --no-ff; refuses busy members, a dirty or detached lead workspace, and uncommitted member work unless commitUncommitted:true; conflicts abort without changing the lead workspace.'
+export const TEAM_WORKTREE_DISCARD_GUIDANCE = 'Lead-only, destructive: remove an isolated teammate worktree and branch and return the member to the shared workspace; requires confirm:true; refused while the member is working.'
 
 function asString(value: unknown, field: string): string {
   if (typeof value !== 'string') throw new ToolInputError(`${field} must be a string`)
@@ -316,7 +332,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
   const teamListAgents: ToolDef<Record<string, unknown>> = {
     name: 'team_list_agents',
     description:
-      'List the team lead and every teammate with their session id, role, current status (idle, working, dormant or terminated, plus pending permission count), any worktree branch and their effective configuration (model, effort, permissionMode, agent). Use it to see who is available, still working, or how a teammate was composed.',
+      'List the team lead and every teammate with their session id, role, current status (idle, working, dormant or terminated, plus pending permission count), any worktree branch and their effective configuration (model, effort, permissionMode, agent). Use it to see who is available, still working, or how a teammate was composed. For a worktree-isolated teammate\'s delivery details (ahead/behind, dirty, diff, conflicts), use team_worktree_status.',
     guidance: TEAM_LIST_AGENTS_GUIDANCE,
     promptOrder: TEAM_PROMPT_ORDER,
     readOnlyHint: true,
@@ -712,6 +728,83 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
     },
   }
 
+  const teamWorktreeStatus: ToolDef<Record<string, unknown>> = {
+    name: 'team_worktree_status',
+    description:
+      'Show derived delivery status for worktree-isolated teammates relative to your current workspace HEAD. Read-only — never mutates the repo. Returns the lead target (branch, HEAD, dirty) and, per isolated teammate: branch, ahead/behind, merged, available, worktreeExists, uncommitted changes (dirty), diff summary, changed files, a read-only merge-conflict preview and whether the member is busy. Pass member to narrow to one teammate. Use it before team_worktree_merge or team_worktree_discard. Only the lead can call this.',
+    guidance: TEAM_WORKTREE_STATUS_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    readOnlyHint: true,
+    schema: {
+      type: 'object',
+      properties: {
+        member: { type: 'string', description: 'Optional teammate name: show only that member\'s worktree delivery.' },
+      },
+      additionalProperties: false,
+    },
+    async run(input) {
+      const member = asOptionalString(input.member, 'member')
+      return invoke(async () => {
+        const status = await port.worktreeStatus(sessionId, member ? { member } : undefined)
+        return { target: status.target, worktrees: status.worktrees }
+      })
+    },
+  }
+
+  const teamWorktreeMerge: ToolDef<Record<string, unknown>> = {
+    name: 'team_worktree_merge',
+    description:
+      'Merge an isolated teammate\'s branch into your current workspace with git merge --no-ff. Only the lead can call this. Refused when the teammate is working, the lead workspace is dirty or on a detached HEAD, or the worktree belongs to a different repository. Uncommitted changes on the member branch are refused unless commitUncommitted:true, which commits them on the member branch first (optional message). On conflict the merge is aborted and the lead workspace is left unchanged; the conflict file list is returned in the error. Merging work already in the target is a no-op success (alreadyMerged:true). Does not change any task status.',
+    guidance: TEAM_WORKTREE_MERGE_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    schema: {
+      type: 'object',
+      properties: {
+        member: { type: 'string', description: 'Teammate name as shown by team_list_agents (never "lead").' },
+        commitUncommitted: { type: 'boolean', description: 'Commit the member\'s uncommitted changes on its branch before merging (default false: uncommitted work is refused).' },
+        message: { type: 'string', description: 'Optional commit message for the auto-commit (default "team: <name> worktree").' },
+      },
+      required: ['member'],
+      additionalProperties: false,
+    },
+    async run(input) {
+      const member = asString(input.member, 'member')
+      const commitUncommitted = asOptionalBoolean(input.commitUncommitted, 'commitUncommitted')
+      const message = asOptionalString(input.message, 'message')
+      const request: TeamWorktreeMergeInput = {
+        member,
+        ...(commitUncommitted !== undefined ? { commitUncommitted } : {}),
+        ...(message !== undefined ? { message } : {}),
+      }
+      return invoke(async () => port.mergeWorktree(sessionId, request))
+    },
+  }
+
+  const teamWorktreeDiscard: ToolDef<Record<string, unknown>> = {
+    name: 'team_worktree_discard',
+    description:
+      'Destructive, lead-only: remove an isolated teammate\'s worktree and branch and return the member to the shared workspace. A merged branch is cleanup, while an unmerged branch discards its commits and uncommitted files. Requires confirm:true. Refused while the teammate is working. Use team_worktree_merge first when the work should land.',
+    guidance: TEAM_WORKTREE_DISCARD_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    schema: {
+      type: 'object',
+      properties: {
+        member: { type: 'string', description: 'Teammate name as shown by team_list_agents (never "lead").' },
+        confirm: { type: 'boolean', description: 'Must be true: confirms removing the worktree and deleting the branch (unmerged commits and dirty files are discarded).' },
+      },
+      required: ['member', 'confirm'],
+      additionalProperties: false,
+    },
+    async run(input) {
+      const member = asString(input.member, 'member')
+      if (input.confirm !== true) {
+        throw new ToolInputError('confirm must be true to discard a teammate worktree')
+      }
+      const request: TeamWorktreeDiscardInput = { member, confirm: true }
+      return invoke(async () => port.discardWorktree(sessionId, request))
+    },
+  }
+
   return [
     teamSpawn,
     teamMemberUpdate,
@@ -723,6 +816,9 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
     teamTaskGet,
     teamTaskUpdate,
     teamReport,
+    teamWorktreeStatus,
+    teamWorktreeMerge,
+    teamWorktreeDiscard,
   ]
 }
 
@@ -766,6 +862,7 @@ export function renderTeamPolicy(ctx: TeamToolContext): string {
         '- You alone can manage teammates with `team_member_update`: `stop` interrupts a teammate\'s current turn or queued input (queued team messages stay pending for a later idle boundary instead of starting a new turn; no turn in flight — idle, dormant, or only background work — is a no-op), `sleep` unloads an idle teammate to release its resources (refused while working — wait for its work to finish, or stop an in-flight turn first), and `wake` restores a dormant/slept teammate without starting a turn. An idle/dormant stop or sleep and a live wake are no-ops.',
         '- `team_remove_member` permanently deletes a teammate and its session and releases its open tasks to the unowned pending pool. It is destructive and requires user permission unless permissions are bypassed, so use it only when the user agrees or the teammate is done.',
         '- Verify teammate work: when an owner reports `done` the task enters `pending_review`. Review it (the report and evidence stay on the task — read it with `team_task_get`) and call `team_task_update` with `action: "accept"` (optional `feedback`) or `action: "request_changes"` (`feedback` required — it is sent to the owner and the task returns to `in_progress`). You alone can accept or request changes.',
+        '- Worktree-isolated teammates deliver through git: `team_worktree_status` shows the derived delivery state (ahead/behind, merged, dirty, diff, conflict preview; read-only), then review or `team_worktree_merge` with `--no-ff` into your current workspace (busy members, dirty or detached targets, and uncommitted member changes without `commitUncommitted:true` are refused; conflicts abort and leave your workspace unchanged), then `team_worktree_discard` (`confirm:true`) to remove the worktree and branch and return the member to the shared workspace. Worktree failures and conflicts are returned as errors with a stable TEAM_WORKTREE_* code.',
       ]
     : [
         `- You were spawned by the lead as a durable teammate session named "${ctx.name}". You cannot spawn more teammates and you cannot manage members (stop, sleep, wake, remove) — only the lead can; report blockers or ask for a split via \`team_send_message\` to "lead".`,

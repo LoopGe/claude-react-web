@@ -34,7 +34,7 @@ import { buildSessionRouter } from './routes/sessions.js'
 import { createErrorHandler } from './errors.js'
 import { TeamError } from './team-service.js'
 import type { TeamToolPort } from './providers/team-port.js'
-import { parseTeamDeliveryBatch } from '../shared/team.js'
+import { parseTeamDeliveryBatch, type TeamWorktreeDiscardResult, type TeamWorktreeMergeResult, type TeamWorktreeStatus } from '../shared/team.js'
 import { liveSessionOf, liveSessionsOf, transcriptOf } from './__test-utils__/session.js'
 
 function routerApp(manager: SessionManager) {
@@ -1301,4 +1301,239 @@ describe('SessionManager Agent Team lifecycle', () => {
     // Branch follows the existing keep-branch rule.
     expect(git(repo, ['branch', '--list', 'crw/*'])).toContain('crw/')
   }, 20_000)
+
+  it('exposes worktree delivery status, merge and discard through REST and resets the member to the shared workspace', async () => {
+    const repo = join(dir, 'repo')
+    seedGitRepo(repo)
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: repo, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'dev', isolation: 'worktree' })
+    const meta = store.get(memberId)!
+    const wtDir = meta.cwd!
+    expect(meta.worktree).toBeTruthy()
+
+    // Member commits work on its own branch. (Stage the new file explicitly:
+    // the test helper pins core.autocrlf=false while production git uses the
+    // host config, so `add -A` would re-normalize the seeded a.txt too.)
+    writeFileSync(join(wtDir, 'b.txt'), 'member work\n')
+    git(wtDir, ['add', 'b.txt'])
+    git(wtDir, ['commit', '--quiet', '-m', 'feat: b'])
+
+    const statusRes = await app.request(`/sessions/${lead.id}/team/worktrees`)
+    expect(statusRes.status).toBe(200)
+    const status = await statusRes.json() as TeamWorktreeStatus
+    expect(status.target).toMatchObject({
+      sessionId: lead.id, cwd: repo, branch: git(repo, ['symbolic-ref', '--short', 'HEAD']), dirty: false,
+    })
+    expect(status.worktrees).toHaveLength(1)
+    expect(status.worktrees[0]).toMatchObject({
+      memberId,
+      name: 'dev',
+      branch: meta.worktree!.branch,
+      path: wtDir,
+      ahead: 1,
+      behind: 0,
+      merged: false,
+      available: true,
+      worktreeExists: true,
+      busy: false,
+    })
+
+    // Any member id resolves to the team root for status.
+    const memberStatus = await app.request(`/sessions/${memberId}/team/worktrees`)
+    expect(memberStatus.status).toBe(200)
+    expect((await memberStatus.json() as TeamWorktreeStatus).worktrees).toHaveLength(1)
+
+    // REST body validation runs before touching git.
+    const badMerge = await app.request(`/sessions/${lead.id}/team/worktrees/${memberId}/merge`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ commitUncommitted: 'yes' }),
+    })
+    expect(badMerge.status).toBe(400)
+    expect(await badMerge.json()).toMatchObject({ code: 'TEAM_WORKTREE_INVALID' })
+    const badMessage = await app.request(`/sessions/${lead.id}/team/worktrees/${memberId}/merge`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 12 }),
+    })
+    expect(badMessage.status).toBe(400)
+    const badDiscard = await app.request(`/sessions/${lead.id}/team/worktrees/${memberId}/discard`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
+    })
+    expect(badDiscard.status).toBe(400)
+    expect(await badDiscard.json()).toMatchObject({ code: 'TEAM_WORKTREE_CONFIRM_REQUIRED' })
+    const unknownMember = await app.request(`/sessions/${lead.id}/team/worktrees/not-a-member/merge`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
+    })
+    expect(unknownMember.status).toBe(404)
+    expect(await unknownMember.json()).toMatchObject({ code: 'TEAM_MEMBER_NOT_FOUND' })
+
+    const mergeRes = await app.request(`/sessions/${lead.id}/team/worktrees/${memberId}/merge`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
+    })
+    expect(mergeRes.status).toBe(200)
+    const merged = await mergeRes.json() as TeamWorktreeMergeResult
+    expect(merged).toMatchObject({
+      merged: true, alreadyMerged: false, memberId, branch: meta.worktree!.branch, files: 1,
+    })
+    expect(existsSync(join(repo, 'b.txt'))).toBe(true)
+    expect(git(repo, ['rev-parse', 'HEAD'])).toBe(merged.headSha)
+
+    const afterMerge = await (await app.request(`/sessions/${lead.id}/team/worktrees`)).json() as TeamWorktreeStatus
+    expect(afterMerge.worktrees[0]).toMatchObject({ ahead: 0, merged: true })
+
+    const discardRes = await app.request(`/sessions/${lead.id}/team/worktrees/${memberId}/discard`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirm: true }),
+    })
+    expect(discardRes.status).toBe(200)
+    const discarded = await discardRes.json() as TeamWorktreeDiscardResult
+    expect(discarded).toMatchObject({
+      memberId,
+      branch: meta.worktree!.branch,
+      branchDeleted: true,
+      worktreeRemoved: true,
+      merged: true,
+      discardedCommits: 0,
+      discardedDirtyFiles: 0,
+      cwd: repo,
+    })
+    expect(existsSync(wtDir)).toBe(false)
+    const updated = store.get(memberId)!
+    expect(updated.cwd).toBe(repo)
+    expect(updated.worktree).toBeUndefined()
+    expect(updated.slept).toBe(true) // live idle member was slept before cleanup
+    expect(git(repo, ['branch', '--list', meta.worktree!.branch])).toBe('')
+
+    // Next resume runs in the shared workspace with no worktree recreated.
+    const resumed = await sm.resume(memberId)
+    expect(resumed.cwd).toBe(repo)
+    expect(store.get(memberId)!.worktree).toBeUndefined()
+    expect(existsSync(wtDir)).toBe(false)
+    const statusAfter = await (await app.request(`/sessions/${lead.id}/team/worktrees`)).json() as TeamWorktreeStatus
+    expect(statusAfter.worktrees).toEqual([])
+  }, 40_000)
+
+  it('wires worktreeStatus / mergeWorktree / discardWorktree through the team tool port and auto-fills report branch', async () => {
+    const repo = join(dir, 'repo')
+    seedGitRepo(repo)
+    const lead = await sm.create({ cwd: repo, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'dev', isolation: 'worktree' })
+    const meta = store.get(memberId)!
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+
+    writeFileSync(join(meta.cwd!, 'b.txt'), 'port work\n')
+    git(meta.cwd!, ['add', 'b.txt'])
+    git(meta.cwd!, ['commit', '--quiet', '-m', 'feat: port'])
+
+    // team_report auto-fills evidence.branch from the member's worktree branch.
+    await sm.teamCreateTask(lead.id, { subject: 'port task', owner: 'dev' })
+    await sm.teamUpdateTask(memberId, { taskId: 'task-1', action: 'claim' })
+    const reported = await port.reportTask(memberId, { taskId: 'task-1', outcome: 'done', summary: 'done' })
+    expect(reported.report?.evidence).toEqual({ branch: meta.worktree!.branch })
+
+    const status = await port.worktreeStatus(lead.id, { member: 'dev' })
+    expect(status.worktrees).toHaveLength(1)
+    expect(status.worktrees[0]).toMatchObject({ memberId, ahead: 1, branch: meta.worktree!.branch })
+
+    const merged = await port.mergeWorktree(lead.id, { member: 'dev' })
+    expect(merged).toMatchObject({ merged: true, memberId })
+    expect(existsSync(join(repo, 'b.txt'))).toBe(true)
+
+    // TeamError crosses the port as TeamToolError with the stable code.
+    await expect(port.discardWorktree(lead.id, { member: 'dev', confirm: false })).rejects
+      .toMatchObject({ code: 'TEAM_WORKTREE_CONFIRM_REQUIRED' })
+    const discarded = await port.discardWorktree(lead.id, { member: 'dev', confirm: true })
+    expect(discarded).toMatchObject({ memberId, branchDeleted: true, worktreeRemoved: true, merged: true })
+  }, 40_000)
+
+  it('answers the empty worktree shape for a plain or disabled team session', async () => {
+    const app = routerApp(sm)
+    const repo = join(dir, 'repo')
+    seedGitRepo(repo)
+    const plain = await sm.create({ cwd: repo, model: 'test-model' })
+    const plainRes = await app.request(`/sessions/${plain.id}/team/worktrees`)
+    expect(plainRes.status).toBe(200)
+    expect(await plainRes.json()).toEqual({ target: null, worktrees: [] })
+
+    await sm.setTeamMode(plain.id, true)
+    await sm.spawnTeamMember(plain.id, { name: 'dev', isolation: 'worktree' })
+    await sm.setTeamMode(plain.id, false)
+    const disabledRes = await app.request(`/sessions/${plain.id}/team/worktrees`)
+    expect(disabledRes.status).toBe(200)
+    expect(await disabledRes.json()).toEqual({ target: null, worktrees: [] })
+  }, 30_000)
+
+  it('serializes discard against a concurrent resume so the member lands in the shared workspace', async () => {
+    const repo = join(dir, 'repo')
+    seedGitRepo(repo)
+    const lead = await sm.create({ cwd: repo, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'dev', isolation: 'worktree' })
+    const meta = store.get(memberId)!
+    const wtDir = meta.cwd!
+    expect(meta.worktree).toBeTruthy()
+
+    // Member is live and idle (no prompt was delivered). Fire discard and
+    // resume concurrently: whichever grabs the member op lock first, the loser
+    // reads the updated meta (shared cwd, no worktree) and the member never
+    // re-spawns onto the deleted worktree.
+    const [discarded] = await Promise.all([
+      sm.discardTeamWorktreeAsUser(lead.id, memberId, { confirm: true }),
+      sm.resume(memberId),
+    ])
+    expect(discarded).toMatchObject({
+      memberId,
+      branch: meta.worktree!.branch,
+      branchDeleted: true,
+      worktreeRemoved: true,
+      cwd: repo,
+    })
+    expect(existsSync(wtDir)).toBe(false)
+    const after = store.get(memberId)!
+    expect(after.worktree).toBeUndefined()
+    expect(after.cwd).toBe(repo)
+    const liveAfter = liveSessionsOf(sm).get(memberId)
+    if (liveAfter) expect(liveAfter.meta.cwd).toBe(repo)
+
+    // A later resume stays in the shared workspace and never rebuilds a worktree.
+    const resumed = await sm.resume(memberId)
+    expect(resumed.cwd).toBe(repo)
+    expect(store.get(memberId)!.worktree).toBeUndefined()
+    expect(existsSync(wtDir)).toBe(false)
+    const status = await sm.teamWorktreeStatusAsUser(lead.id)
+    expect(status.worktrees).toEqual([])
+  }, 40_000)
+
+  it('treats a member hosted in another host as busy for worktree status, merge and discard', async () => {
+    const repo = join(dir, 'repo')
+    seedGitRepo(repo)
+    const lead = await sm.create({ cwd: repo, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'dev', isolation: 'worktree' })
+    const meta = store.get(memberId)!
+    const wtDir = meta.cwd!
+    writeFileSync(join(wtDir, 'b.txt'), 'x\n')
+    git(wtDir, ['add', 'b.txt'])
+    git(wtDir, ['commit', '--quiet', '-m', 'feat'])
+    const headBefore = git(repo, ['rev-parse', 'HEAD'])
+
+    // Dormant member whose writer lease is held by another host instance.
+    await sm.unload(memberId)
+    provider.heldElsewhere.add(memberId)
+
+    const status = await sm.teamWorktreeStatusAsUser(lead.id)
+    expect(status.worktrees[0]).toMatchObject({ memberId, available: true, busy: true })
+
+    await expect(sm.mergeTeamWorktreeAsUser(lead.id, memberId, {})).rejects
+      .toMatchObject({ code: 'TEAM_WORKTREE_BUSY' })
+    await expect(sm.discardTeamWorktreeAsUser(lead.id, memberId, { confirm: true })).rejects
+      .toMatchObject({ code: 'TEAM_WORKTREE_BUSY' })
+
+    // No side effects: HEAD, worktree dir, branch and meta are intact.
+    expect(git(repo, ['rev-parse', 'HEAD'])).toBe(headBefore)
+    expect(existsSync(wtDir)).toBe(true)
+    expect(git(repo, ['branch', '--list', meta.worktree!.branch])).toContain(meta.worktree!.branch)
+    expect(store.get(memberId)!.worktree).toBeTruthy()
+    expect(existsSync(join(repo, 'b.txt'))).toBe(false)
+  }, 40_000)
 })
