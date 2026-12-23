@@ -27,6 +27,7 @@ files:
   - dist/desktop/sandbox-runner.mjs
   - dist/plugins/**
   - dist/client/**
+  - native/prebuilds/**
   - package.json
 
 # The root package.json is the published CLI's (bin → dist/cli.mjs) and carries
@@ -69,6 +70,9 @@ asarUnpack:
   # spawnable from the real filesystem, not from inside app.asar.
   - node_modules/@deepseek-ai/node-addon-system-linux-*/**
   - dist/plugins/**
+  # Native search addon (.node dlopen cannot read from inside app.asar). The
+  # server loader resolves the app.asar.unpacked sibling for packaged hosts.
+  - native/prebuilds/**
 
 # Skip @electron/rebuild's native source rebuild. Both native deps are N-API
 # with shipped prebuilds that load under Electron's Node unchanged (N-API is

@@ -23,6 +23,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build native search addon
+        run: npm run build:native
+
+      - name: Native search Rust tests
+        run: cargo test --locked --manifest-path native/search/Cargo.toml
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -54,6 +63,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build native search addon
+        run: npm run build:native
+
       - name: Lint
         run: npm run lint
 
@@ -74,6 +89,9 @@ jobs:
           server/session-health.test.ts
           server/providers/native/tools/bash.test.ts
           server/exec.test.ts
+          server/providers/native/tools/grep.test.ts
+          server/providers/native/tools/glob-ls.test.ts
+          server/file-search.test.ts
 
   commitlint:
     if: github.event_name == 'pull_request'

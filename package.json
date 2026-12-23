@@ -27,6 +27,7 @@
   },
   "files": [
     "dist",
+    "native/prebuilds",
     "patches",
     "scripts/postinstall.mjs"
   ],
@@ -43,6 +44,7 @@
     "build:server": "node build.mjs",
     "build:desktop": "node desktop/build.mjs",
     "build:icons": "node desktop/icons.mjs",
+    "build:native": "node scripts/build-native.mjs",
     "build": "concurrently \"npm:build:client\" \"npm:build:server\"",
     "start": "node dist/cli.mjs",
     "preview": "npm run build && npm run start",

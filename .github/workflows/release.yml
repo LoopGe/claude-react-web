@@ -23,7 +23,41 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  native-prebuilds:
+    # One addon per supported platform/arch, collected into the release
+    # workspace's native/prebuilds/<platform>-<arch>/search.node before publish.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            key: win32-x64
+          - os: macos-15-intel
+            key: darwin-x64
+          - os: macos-latest
+            key: darwin-arm64
+          - os: ubuntu-latest
+            key: linux-x64
+          - os: ubuntu-24.04-arm
+            key: linux-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build native search addon
+        run: node scripts/build-native.mjs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-search-${{ matrix.key }}
+          path: native/prebuilds/${{ matrix.key }}/search.node
+          if-no-files-found: error
+
   release:
+    needs: [native-prebuilds]
     runs-on: ubuntu-latest
     # Create a GitHub environment named `npm-publish` with required reviewers to
     # gate the publish behind a manual approval. Works without it too.
@@ -78,6 +112,23 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Download native search prebuilds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: native-search-*
+          path: native/prebuilds-raw
+
+      - name: Arrange native search prebuilds
+        run: |
+          set -euo pipefail
+          for dir in native/prebuilds-raw/native-search-*; do
+            key="${dir#native/prebuilds-raw/native-search-}"
+            mkdir -p "native/prebuilds/$key"
+            mv "$dir/search.node" "native/prebuilds/$key/search.node"
+          done
+          rm -rf native/prebuilds-raw
+          find native/prebuilds -type f
 
       # The version is baked into the server bundle at build time
       # (server/update-checker.ts), so a tag that disagrees with package.json

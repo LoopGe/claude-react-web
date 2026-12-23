@@ -15,10 +15,11 @@
 
 import { promises as fs, type Dirent } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { runGit } from './git.js'
+import { hasGitDirMarker, runGit } from './git.js'
 import { isPathInside } from '../shared/app-plugins/path-security.js'
 import { isMentionExpressible } from '../shared/file-mention.js'
 import { createLogger } from './log.js'
+import { nativeSearch } from './native-search.js'
 
 const log = createLogger('file-search')
 
@@ -52,7 +53,7 @@ export async function searchFiles(cwd: string, q: string, limit = MAX_RESULTS): 
 
   const results = query.endsWith('/')
     ? await listDir(cwd, query.slice(0, -1), cap)
-    : rank(await listFiles(cwd), query, cap)
+    : await rankFiles(cwd, query, cap)
   // Spec-mandated containment fence on the way out (cheap: ≤ cap entries).
   // Candidates the mention grammar cannot express (embedded quote / control
   // character — legal POSIX filenames) are dropped here, the single exit
@@ -62,19 +63,54 @@ export async function searchFiles(cwd: string, q: string, limit = MAX_RESULTS): 
   )
 }
 
-/** Git-first file listing; non-repo (exit 128) or any git failure falls back
- *  to the bounded fs walk. */
-async function listFiles(cwd: string): Promise<string[]> {
-  try {
-    const r = await runGit(cwd, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
-      allowExitCodes: new Set([128]),
-    })
-    if (r.exitCode === 0) return r.stdout.split('\0').filter((p) => p.length > 0)
-    log.debug(`ls-files exited ${r.exitCode} in ${cwd}; falling back to fs walk`)
-  } catch (err) {
-    log.debug(`ls-files failed in ${cwd} (${(err as Error).message}); falling back to fs walk`)
+/** Git-first file listing; non-repo (no `.git` marker, exit 128) or any git
+ *  failure falls back to the bounded fs walk. Concurrent requests for the
+ *  same cwd (multiple tabs / quick retries) share one in-flight listing; the
+ *  promise is dropped as soon as it settles, so no stale listing is retained. */
+const inFlightListings = new Map<string, Promise<string[]>>()
+
+function listFiles(cwd: string): Promise<string[]> {
+  const resolved = resolve(cwd)
+  const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  const existing = inFlightListings.get(key)
+  if (existing) return existing
+  const run = listFilesUncached(cwd)
+  const tracked = run.finally(() => {
+    if (inFlightListings.get(key) === tracked) inFlightListings.delete(key)
+  })
+  inFlightListings.set(key, tracked)
+  return tracked
+}
+
+async function listFilesUncached(cwd: string): Promise<string[]> {
+  if (await hasGitDirMarker(cwd)) {
+    try {
+      const r = await runGit(cwd, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+        allowExitCodes: new Set([128]),
+      })
+      if (r.exitCode === 0) return r.stdout.split('\0').filter((p) => p.length > 0)
+      log.debug(`ls-files exited ${r.exitCode} in ${cwd}; falling back to fs walk`)
+    } catch (err) {
+      log.debug(`ls-files failed in ${cwd} (${(err as Error).message}); falling back to fs walk`)
+    }
+  }
+  if (nativeSearch) {
+    try {
+      return nativeSearch.walkFiles({
+        root: cwd,
+        excludedDirs: [...WALK_EXCLUDED_DIRS],
+        maxEntries: WALK_ENTRY_CAP,
+      })
+    } catch (err) {
+      log.debug(`native walkFiles failed in ${cwd} (${(err as Error).message}); falling back to fs walk`)
+    }
   }
   return walkFiles(cwd)
+}
+
+async function rankFiles(cwd: string, query: string, cap: number): Promise<FileSearchResult[]> {
+  const files = await listFiles(cwd)
+  return nativeSearch ? nativeSearch.rankPaths(files, query, cap) : rank(files, query, cap)
 }
 
 /** Bounded depth-first walk. Unreadable subdirectories are skipped (real on

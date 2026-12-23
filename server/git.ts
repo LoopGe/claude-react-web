@@ -20,7 +20,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { existsSync, promises as fsPromises } from 'node:fs'
-import { isAbsolute, join, normalize, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path'
 import { HttpError } from './errors.js'
 import { createLogger } from './log.js'
 import type {
@@ -215,6 +215,35 @@ export async function isInsideWorkTree(cwd: string): Promise<boolean> {
     allowExitCodes: new Set([128]),
   })
   return r.exitCode === 0 && r.stdout.trim() === 'true'
+}
+
+/** Cheap local pre-check before spawning git for a repo-discovery-dependent
+ *  read: does `cwd` (or an ancestor of its real path) contain a `.git` entry
+ *  (directory, or the worktree/submodule pointer file)? An explicit
+ *  `GIT_DIR` / `GIT_WORK_TREE` env or an unreadable / realpath-failing path
+ *  returns true so git itself decides. False means standard discovery would
+ *  report "not a git repository", letting callers skip a tens-of-ms spawn
+ *  (notably on Windows) and go straight to their non-repo fallback. */
+export async function hasGitDirMarker(cwd: string): Promise<boolean> {
+  if (process.env.GIT_DIR || process.env.GIT_WORK_TREE) return true
+  let dir: string
+  try {
+    dir = await fsPromises.realpath(cwd)
+  } catch {
+    return true
+  }
+  for (;;) {
+    try {
+      await fsPromises.lstat(join(dir, '.git'))
+      return true
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') return true
+    }
+    const parent = dirname(dir)
+    if (parent === dir) return false
+    dir = parent
+  }
 }
 
 /** Throwing variant for routes that require a real repo. */

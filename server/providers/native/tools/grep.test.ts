@@ -26,6 +26,21 @@ describe('grepTool', () => {
     expect(res.text).toBe('b.md:1: target')
   })
 
+  it('matches include as a basename glob, not a full-path glob', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-grep-'))
+    await mkdir(join(dir, 'src'), { recursive: true })
+    await writeFile(join(dir, 'alpha.ts'), 'target\n')
+    await writeFile(join(dir, 'beta.ts'), 'target\n')
+    await writeFile(join(dir, 'src', 'amber.ts'), 'target\n')
+    const res = await grepTool.run({ pattern: 'target', include: 'a*' }, ctx(dir))
+    expect(
+      res.text
+        .split('\n')
+        .map((l) => l.replace(/\\/g, '/'))
+        .sort(),
+    ).toEqual(['alpha.ts:1: target', 'src/amber.ts:1: target'])
+  })
+
   it('skips node_modules', async () => {
     dir = await mkdtemp(join(tmpdir(), 'native-grep-'))
     await mkdir(join(dir, 'node_modules'), { recursive: true })
@@ -45,6 +60,27 @@ describe('grepTool', () => {
   it('throws ToolInputError on an invalid regex', async () => {
     dir = await mkdtemp(join(tmpdir(), 'native-grep-'))
     await expect(grepTool.run({ pattern: '(' }, ctx(dir))).rejects.toThrow(ToolInputError)
+  })
+
+  it('falls back to JS RegExp semantics for unsupported native patterns', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-grep-'))
+    await writeFile(join(dir, 'a.ts'), 'foo123bar\nfoo\n')
+    const res = await grepTool.run({ pattern: 'foo(?=\\d+)' }, ctx(dir))
+    expect(res.text).toBe('a.ts:1: foo123bar')
+  })
+
+  it('handles non-ASCII patterns through the JS regex path', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-grep-'))
+    await writeFile(join(dir, 'a.ts'), '目标：完成\n其他\n')
+    const res = await grepTool.run({ pattern: '目标' }, ctx(dir))
+    expect(res.text).toBe('a.ts:1: 目标：完成')
+  })
+
+  it('keeps JavaScript RegExp line-terminator semantics on CRLF lines', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-grep-'))
+    await writeFile(join(dir, 'crlf.ts'), 'foo\r\nbar\r\n')
+    expect((await grepTool.run({ pattern: 'foo.$' }, ctx(dir))).text).toBe('no matches')
+    expect((await grepTool.run({ pattern: '^foo\\r$' }, ctx(dir))).text).toBe('crlf.ts:1: foo\r')
   })
 
   it('stops the walk when the turn signal aborts', async () => {

@@ -3,8 +3,9 @@ import { realpath, stat } from 'node:fs/promises'
 import { basename, relative, sep } from 'node:path'
 import { ToolInputError, statError, type ToolDef } from './types.js'
 import { resolveReadRoot } from '../path-fence.js'
-import { globToRegExp, walk } from './grep.js'
+import { globToRegExp, SKIP_DIRS, walk } from './grep.js'
 import { capToolText } from './bash.js'
+import { isAbortError, nativeSearch, withCancelToken } from '../../../native-search.js'
 
 const MAX_FILES = 100
 /** One past the cap: enough to observe that the result set is larger without
@@ -25,6 +26,20 @@ interface GlobOutput {
   /** OBSERVED match count when truncated. The walk stops at MAX_COLLECTED, so
    *  this is a lower bound (≤101), not an exact full-tree count. */
   totalMatches?: number
+}
+
+function buildGlobOutput(matches: string[], started: number): { text: string } {
+  matches.sort()
+  const filenames = matches.slice(0, MAX_FILES)
+  const truncated = matches.length > MAX_FILES
+  const output: GlobOutput = {
+    durationMs: Date.now() - started,
+    numFiles: filenames.length,
+    filenames,
+    truncated,
+  }
+  if (truncated) output.totalMatches = matches.length
+  return { text: capToolText(JSON.stringify(output)) }
 }
 
 export const globTool: ToolDef<{ pattern: string; path?: string }> = {
@@ -59,10 +74,35 @@ export const globTool: ToolDef<{ pattern: string; path?: string }> = {
       throw statError(err, `path not found: ${input.path ?? '.'}`)
     }
     const matcher = globToRegExp(input.pattern)
+    const rootIsFile = rootStat.isFile()
     const started = Date.now()
+
+    if (nativeSearch) {
+      const native = nativeSearch
+      try {
+        const result = await withCancelToken(native, ctx.signal, (token) =>
+          native.glob(
+            {
+              root,
+              pattern: input.pattern,
+              rootIsFile,
+              maxCollected: MAX_COLLECTED,
+              skipDirs: [...SKIP_DIRS],
+            },
+            token,
+          ),
+        )
+        const matches = result.matched.map((p) => toPosix(relative(displayCwd, p)))
+        return buildGlobOutput(matches, started)
+      } catch (err) {
+        if (isAbortError(err) || ctx.signal?.aborted) throw err
+        // Native rejection → fall through to the TS implementation.
+      }
+    }
+
     const matches: string[] = []
     // A file root is matched by its own basename (its walk-relative path).
-    if (rootStat.isFile()) {
+    if (rootIsFile) {
       if (matcher.test(toPosix(basename(root)))) matches.push(toPosix(relative(displayCwd, root)))
     } else {
       for await (const file of walk(root, ctx.signal)) {
@@ -75,16 +115,6 @@ export const globTool: ToolDef<{ pattern: string; path?: string }> = {
         if (matches.length >= MAX_COLLECTED) break
       }
     }
-    matches.sort()
-    const filenames = matches.slice(0, MAX_FILES)
-    const truncated = matches.length > MAX_FILES
-    const output: GlobOutput = {
-      durationMs: Date.now() - started,
-      numFiles: filenames.length,
-      filenames,
-      truncated,
-    }
-    if (truncated) output.totalMatches = matches.length
-    return { text: capToolText(JSON.stringify(output)) }
+    return buildGlobOutput(matches, started)
   },
 }

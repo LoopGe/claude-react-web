@@ -12,7 +12,7 @@ import { isPathInside, validateRelativePath } from '../shared/app-plugins/path-s
 import type { WorkspaceListEntry, WorkspaceListResult } from '../shared/workspace-list.js'
 import { WORKSPACE_LIST_MAX_ENTRIES } from '../shared/workspace-list.js'
 import { HttpError } from './errors.js'
-import { runGit, isInsideWorkTree } from './git.js'
+import { hasGitDirMarker, runGit } from './git.js'
 
 const IS_WINDOWS = process.platform === 'win32'
 
@@ -54,7 +54,7 @@ async function resolveInside(cwd: string, rel: string): Promise<{ root: string; 
 async function ignoredNames(root: string, dirRel: string, names: string[]): Promise<Set<string>> {
   if (names.length === 0) return new Set()
   try {
-    if (!(await isInsideWorkTree(root))) return new Set()
+    if (!(await hasGitDirMarker(root))) return new Set()
     const prefix = dirRel ? `${dirRel}/` : ''
     const input = names.map((n) => `${prefix}${n}`).join('\n') + '\n'
     const { stdout } = await runGit(root, ['check-ignore', '--stdin'], { stdin: input, allowAnyExitCode: true, noOptionalLocks: true })

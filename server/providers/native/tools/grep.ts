@@ -1,13 +1,14 @@
 // server/providers/native/tools/grep.ts
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { basename, join, relative } from 'node:path'
 import { ToolInputError, type ToolDef } from './types.js'
 import { resolveReadRoot } from '../path-fence.js'
+import { isAbortError, nativeSearch, withCancelToken } from '../../../native-search.js'
 
 const MAX_FILES = 400
 const MAX_FILE_BYTES = 2 * 1024 * 1024
 const MAX_MATCHES = 200
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist'])
+export const SKIP_DIRS = new Set(['node_modules', '.git', 'dist'])
 
 /** Translate a glob into an anchored RegExp. `*` matches within one path
  *  segment, `?` matches one character, and `**` matches any depth (a
@@ -63,6 +64,48 @@ export async function* walk(root: string, signal?: AbortSignal): AsyncGenerator<
   }
 }
 
+function formatGrepOutput(lines: string[], totalMatches: number): { text: string } {
+  if (totalMatches === 0) return { text: 'no matches' }
+  let text = lines.join('\n')
+  if (totalMatches > MAX_MATCHES) text += `\n...[${totalMatches - MAX_MATCHES} more matches truncated]`
+  return { text }
+}
+
+async function runGrepTs(
+  regex: RegExp,
+  root: string,
+  rootIsFile: boolean,
+  displayCwd: string,
+  include: string | undefined,
+  signal: AbortSignal | undefined,
+): Promise<{ text: string }> {
+  const includeRe = include ? globToRegExp(include) : null
+  const lines: string[] = []
+  let files = 0
+  let totalMatches = 0
+  const candidates: AsyncIterable<string> = rootIsFile
+    ? (async function* () {
+        yield root
+      })()
+    : walk(root, signal)
+  for await (const file of candidates) {
+    if (files >= MAX_FILES) break
+    if (includeRe && !includeRe.test(basename(file))) continue
+    const buf = await readFile(file).catch(() => null)
+    if (!buf || buf.length > MAX_FILE_BYTES || buf.subarray(0, 1024).includes(0)) continue
+    files++
+    const rel = relative(displayCwd, file)
+    const text = buf.toString('utf-8')
+    const fileLines = text.split('\n')
+    for (let i = 0; i < fileLines.length; i++) {
+      if (!regex.test(fileLines[i])) continue
+      totalMatches++
+      if (lines.length < MAX_MATCHES) lines.push(`${rel}:${i + 1}: ${fileLines[i]}`)
+    }
+  }
+  return formatGrepOutput(lines, totalMatches)
+}
+
 export const grepTool: ToolDef<{ pattern: string; path?: string; include?: string }> = {
   name: 'Grep',
   description: 'Search file contents with a regular expression.',
@@ -87,32 +130,35 @@ export const grepTool: ToolDef<{ pattern: string; path?: string; include?: strin
     }
     const root = await resolveReadRoot(ctx.cwd, input.path ?? '.', ctx.extraRoots?.read, `path not found: ${input.path ?? '.'}`)
     const displayCwd = await realpath(ctx.cwd).catch(() => ctx.cwd)
-    const includeRe = input.include ? globToRegExp(input.include) : null
-    const lines: string[] = []
-    let files = 0
-    let totalMatches = 0
     const rootStat = await stat(root)
-    const candidates: AsyncIterable<string> = rootStat.isFile()
-      ? (async function* () { yield root })()
-      : walk(root, ctx.signal)
-    for await (const file of candidates) {
-      if (files >= MAX_FILES) break
-      if (includeRe && !includeRe.test(file.split('/').pop() ?? file)) continue
-      const buf = await readFile(file).catch(() => null)
-      if (!buf || buf.length > MAX_FILE_BYTES || buf.subarray(0, 1024).includes(0)) continue
-      files++
-      const rel = relative(displayCwd, file)
-      const text = buf.toString('utf-8')
-      const fileLines = text.split('\n')
-      for (let i = 0; i < fileLines.length; i++) {
-        if (!regex.test(fileLines[i])) continue
-        totalMatches++
-        if (lines.length < MAX_MATCHES) lines.push(`${rel}:${i + 1}: ${fileLines[i]}`)
+    const rootIsFile = rootStat.isFile()
+
+    if (nativeSearch) {
+      const native = nativeSearch
+      try {
+        const result = await withCancelToken(native, ctx.signal, (token) =>
+          native.grep(
+            {
+              root,
+              pattern: input.pattern,
+              include: input.include ?? null,
+              rootIsFile,
+              maxFiles: MAX_FILES,
+              maxFileBytes: MAX_FILE_BYTES,
+              maxMatches: MAX_MATCHES,
+              skipDirs: [...SKIP_DIRS],
+            },
+            token,
+          ),
+        )
+        const lines = result.matches.map((m) => `${relative(displayCwd, m.file)}:${m.line}: ${m.text}`)
+        return formatGrepOutput(lines, result.totalMatches)
+      } catch (err) {
+        if (isAbortError(err) || ctx.signal?.aborted) throw err
+        // Native regex/runtime rejection → fall through to the TS implementation.
       }
     }
-    if (totalMatches === 0) return { text: 'no matches' }
-    let text = lines.join('\n')
-    if (totalMatches > MAX_MATCHES) text += `\n...[${totalMatches - MAX_MATCHES} more matches truncated]`
-    return { text }
+
+    return runGrepTs(regex, root, rootIsFile, displayCwd, input.include, ctx.signal)
   },
 }
