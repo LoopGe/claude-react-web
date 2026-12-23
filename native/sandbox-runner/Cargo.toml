@@ -1,0 +1,32 @@
+[package]
+name = "crw-sandbox-runner"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Windows ACL restricted-token confinement runner for claude-react-web"
+
+[[bin]]
+name = "crw-sandbox-runner"
+path = "src/main.rs"
+
+[dependencies]
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Console",
+  "Win32_System_Environment",
+  "Win32_System_IO",
+  "Win32_System_JobObjects",
+  "Win32_System_Memory",
+  "Win32_System_Threading",
+] }
+
+[profile.release]
+lto = true
+strip = true

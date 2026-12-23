@@ -50,10 +50,18 @@ jobs:
       - name: Build native search addon
         run: node scripts/build-native.mjs
 
+      - name: Build native artifacts
+        run: node scripts/build-native.mjs
+
+      - name: Native crate tests
+        run: |
+          cargo test --manifest-path native/win32/Cargo.toml
+          cargo test --manifest-path native/sandbox-runner/Cargo.toml
+
       - uses: actions/upload-artifact@v4
         with:
-          name: native-search-${{ matrix.key }}
-          path: native/prebuilds/${{ matrix.key }}/search.node
+          name: native-prebuilds-${{ matrix.key }}
+          path: native/prebuilds/${{ matrix.key }}/
           if-no-files-found: error
 
   release:
@@ -113,19 +121,22 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Download native search prebuilds
+      - name: Download native prebuilds
         uses: actions/download-artifact@v4
         with:
-          pattern: native-search-*
+          pattern: native-prebuilds-*
           path: native/prebuilds-raw
 
-      - name: Arrange native search prebuilds
+      - name: Arrange native prebuilds
         run: |
           set -euo pipefail
-          for dir in native/prebuilds-raw/native-search-*; do
-            key="${dir#native/prebuilds-raw/native-search-}"
+          for dir in native/prebuilds-raw/native-prebuilds-*; do
+            key="${dir#native/prebuilds-raw/native-prebuilds-}"
             mkdir -p "native/prebuilds/$key"
-            mv "$dir/search.node" "native/prebuilds/$key/search.node"
+            for file in "$dir"/*; do
+              [ -e "$file" ] || continue
+              mv "$file" "native/prebuilds/$key/"
+            done
           done
           rm -rf native/prebuilds-raw
           find native/prebuilds -type f

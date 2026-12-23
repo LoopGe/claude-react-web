@@ -69,6 +69,11 @@ jobs:
       - name: Build native search addon
         run: npm run build:native
 
+      - name: Native crate tests
+        run: |
+          cargo test --locked --manifest-path native/win32/Cargo.toml
+          cargo test --locked --manifest-path native/sandbox-runner/Cargo.toml
+
       - name: Lint
         run: npm run lint
 
@@ -88,6 +93,8 @@ jobs:
           server/win32-job.test.ts
           server/providers/native/session-log/lease.test.ts
           server/providers/native/session-log/lease.process.test.ts
+          server/sandbox/windows-acl/provider.test.ts
+          server/sandbox/windows-acl/e2e-sandbox.test.ts
           server/session-health.test.ts
           server/providers/native/tools/bash.test.ts
           server/exec.test.ts

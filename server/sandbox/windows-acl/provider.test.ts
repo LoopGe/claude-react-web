@@ -51,6 +51,31 @@ describe.runIf(process.platform === 'win32')('createWindowsAclProvider', () => {
     expect(confined.argv).toContain(join(dir, 'missing.mjs'))
   })
 
+  it('builds a direct argv for the native runner executable', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'acl-provider-'))
+    const entry = join(dir, 'crw-sandbox-runner.exe')
+    writeFileSync(entry, '')
+    const tempRoot = join(dir, 'temp')
+    const provider = createWindowsAclProvider({ runnerEntry: entry, tempRoot })!
+    const confined = await provider.confine(['cmd.exe', '/d', '/c', 'echo hi'], {
+      mode: 'workspace-write',
+      workspaceRoot: dir,
+      writableRoots: [join(dir, 'shared')],
+      sessionId: 's1',
+    })
+    expect(confined.argv).toEqual([
+      entry,
+      '--workspace', canonicalSandboxPath(dir),
+      '--temp', canonicalSandboxPath(tempRoot),
+      '--mode', 'workspace-write',
+      '--', 'cmd.exe', '/d', '/c', 'echo hi',
+    ])
+    expect(confined.env).toBe(process.env)
+    expect(confined.enforcement).toBe('partial')
+    expect(confined.denialSignatures).toContain('access is denied')
+    expect(confined.runnerFailure).toEqual({ exitCodes: [127], stderrPrefix: 'windows-acl-run:' })
+  })
+
   it('ignores additional writable roots for the Windows process backend', async () => {
     dir = mkdtempSync(join(tmpdir(), 'acl-provider-'))
     const provider = createWindowsAclProvider({ runnerEntry: join(dir, 'r.mjs'), tempRoot: join(dir, 'temp') })!

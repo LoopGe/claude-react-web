@@ -1,6 +1,7 @@
-// Build the native addons and copy each cdylib into the per-platform prebuild
+// Build the native artifacts and copy them into the per-platform prebuild
 // folder the runtime loaders look at:
-//   native/prebuilds/<platform>-<arch>/<name>.node
+//   native/prebuilds/<platform>-<arch>/<name>.node        (N-API addons)
+//   native/prebuilds/win32-<arch>/crw-sandbox-runner.exe  (Windows runner)
 //
 // Usage: npm run build:native
 // Requires a Rust toolchain (cargo) with the platform's linker (MSVC on
@@ -13,9 +14,16 @@ import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 
-const ADDONS = [
-  { name: 'search', crate: 'search', manifest: 'native/search/Cargo.toml' },
-  { name: 'win32', crate: 'win32', manifest: 'native/win32/Cargo.toml' },
+const ARTIFACTS = [
+  { name: 'search', crate: 'search', manifest: 'native/search/Cargo.toml', kind: 'addon' },
+  { name: 'win32', crate: 'win32', manifest: 'native/win32/Cargo.toml', kind: 'addon' },
+  {
+    name: 'crw-sandbox-runner',
+    crate: 'crw-sandbox-runner',
+    manifest: 'native/sandbox-runner/Cargo.toml',
+    kind: 'bin',
+    platform: 'win32',
+  },
 ]
 
 function resolveCargo() {
@@ -29,19 +37,29 @@ function resolveCargo() {
 }
 
 const cargo = resolveCargo()
-for (const addon of ADDONS) {
-  const manifest = join(root, addon.manifest)
+const outDir = join(root, 'native', 'prebuilds', `${process.platform}-${process.arch}`)
+for (const artifact of ARTIFACTS) {
+  if (artifact.platform !== undefined && artifact.platform !== process.platform) continue
+  const manifest = join(root, artifact.manifest)
   execFileSync(cargo, ['build', '--release', '--manifest-path', manifest], { cwd: root, stdio: 'inherit' })
-  const ext = process.platform === 'win32' ? 'dll' : process.platform === 'darwin' ? 'dylib' : 'so'
-  const prefix = process.platform === 'win32' ? '' : 'lib'
-  const built = join(root, dirname(addon.manifest), 'target', 'release', `${prefix}${addon.crate}.${ext}`)
+  const releaseDir = join(root, dirname(artifact.manifest), 'target', 'release')
+  let built
+  let outName
+  if (artifact.kind === 'addon') {
+    const ext = process.platform === 'win32' ? 'dll' : process.platform === 'darwin' ? 'dylib' : 'so'
+    const prefix = process.platform === 'win32' ? '' : 'lib'
+    built = join(releaseDir, `${prefix}${artifact.crate}.${ext}`)
+    outName = `${artifact.name}.node`
+  } else {
+    built = join(releaseDir, process.platform === 'win32' ? `${artifact.crate}.exe` : artifact.crate)
+    outName = process.platform === 'win32' ? `${artifact.name}.exe` : artifact.name
+  }
   if (!existsSync(built)) {
     console.error(`[build-native] missing build artifact: ${built}`)
     process.exit(1)
   }
-  const outDir = join(root, 'native', 'prebuilds', `${process.platform}-${process.arch}`)
   mkdirSync(outDir, { recursive: true })
-  const outFile = join(outDir, `${addon.name}.node`)
+  const outFile = join(outDir, outName)
   copyFileSync(built, outFile)
   console.log(`[build-native] ${built} -> ${outFile}`)
 }

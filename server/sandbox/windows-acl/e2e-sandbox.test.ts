@@ -18,7 +18,11 @@ import { SandboxService, createLocalSandboxProvider } from '../../sandbox/index.
 import type { CanonicalEvent } from '../../providers/native/canonical.js'
 import type { Frame } from '../../providers/native-frames.js'
 
-const runnerPath = fileURLToPath(new URL('../../../dist/sandbox-runner.mjs', import.meta.url))
+const legacyRunnerPath = fileURLToPath(new URL('../../../dist/sandbox-runner.mjs', import.meta.url))
+const nativeRunnerPath = fileURLToPath(
+  new URL('../../../native/prebuilds/win32-x64/crw-sandbox-runner.exe', import.meta.url),
+)
+const runnerPath = existsSync(nativeRunnerPath) ? nativeRunnerPath : legacyRunnerPath
 const enabled = process.platform === 'win32' && existsSync(runnerPath)
 const dirs: string[] = []
 
