@@ -12,10 +12,13 @@ import { promises as fs } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { createAsyncSubscription, type AsyncSubscription } from './async-subscription.js'
 import { HttpError } from './errors.js'
+import { TeamError } from './team-error.js'
 import { createLogger } from './log.js'
 import { runKeyed } from './keyed-queue.js'
 import { TeamStore, TeamStoreCorruptError, TeamStoreLockedError, type TeamRecord } from './team-store.js'
 import type { SessionPhase } from '../shared/session-info.js'
+import type { ReasoningEffortId } from '../shared/model-capability.js'
+import type { SdkAgentPermissionMode } from '../shared/permission-modes.js'
 import {
   formatTeamApprovalNoticeText,
   formatTeamMessageText,
@@ -40,8 +43,8 @@ import {
   TEAM_TASK_WRITE_SCOPE_MAX_LEN,
   type TeamAgent,
   type TeamDeliveryBatchItem,
-  type TeamErrorCode,
   type TeamIsolationMode,
+  type TeamMemberComposition,
   type TeamMemberSpawnInput,
   type TeamMemberUpdateAction,
   type TeamMemberUpdateInput,
@@ -59,14 +62,7 @@ import {
 
 const log = createLogger('team')
 
-export class TeamError extends HttpError {
-  readonly code: TeamErrorCode
-  constructor(code: TeamErrorCode, message: string, status = 400) {
-    super(status, message, { error: message, code })
-    this.name = 'TeamError'
-    this.code = code
-  }
-}
+export { TeamError } from './team-error.js'
 
 export interface TeamHostSessionState {
   id: string
@@ -94,6 +90,11 @@ export interface TeamHostSessionState {
   /** Present when the session was created in its own git worktree. */
   worktreeBranch?: string
   worktreePath?: string
+  /** Effective current configuration (for list_agents / Team page display). */
+  model?: string
+  effortLevel?: ReasoningEffortId
+  permissionMode?: SdkAgentPermissionMode
+  agent?: string
 }
 
 export interface TeamMemberBinding {
@@ -121,7 +122,9 @@ export interface TeamHost {
   sessionState(id: string): TeamHostSessionState | undefined
   listMembers(rootId: string): TeamMemberBinding[]
   isTeamEnabled(rootId: string): boolean
-  createMember(input: { rootId: string; name: string; isolation?: TeamIsolationMode }): Promise<{ sessionId: string }>
+  createMember(
+    input: { rootId: string; name: string; isolation?: TeamIsolationMode } & TeamMemberComposition,
+  ): Promise<{ sessionId: string }>
   deleteMember(sessionId: string): Promise<void>
   /** Persist a teammate rename on the host session (teamName binding and the
    *  session title while it still equals the old name), broadcasting the
@@ -702,6 +705,10 @@ export class TeamService {
       ...(state.lastTurnSummary !== undefined ? { lastTurnSummary: state.lastTurnSummary } : {}),
       ...(state.worktreeBranch ? { branch: state.worktreeBranch } : {}),
       ...(state.worktreePath ? { worktree: state.worktreePath } : {}),
+      ...(state.model !== undefined ? { model: state.model } : {}),
+      ...(state.effortLevel !== undefined ? { effort: state.effortLevel } : {}),
+      ...(state.permissionMode !== undefined ? { permissionMode: state.permissionMode } : {}),
+      ...(state.agent !== undefined ? { agent: state.agent } : {}),
     }
   }
 
@@ -769,6 +776,15 @@ export class TeamService {
     if (!isTeamIsolationMode(isolation)) {
       throw new TeamError('TEAM_ISOLATION_INVALID', 'isolation must be "shared" or "worktree"', 400)
     }
+    // Optional per-member composition overrides; the host resolves and
+    // validates them (model list, reasoning level, agent preset, permission
+    // mode) BEFORE creating the session or provisioning a worktree.
+    const composition: TeamMemberComposition = {
+      ...(input.model !== undefined ? { model: input.model } : {}),
+      ...(input.effort !== undefined ? { effort: input.effort } : {}),
+      ...(input.agent !== undefined ? { agent: input.agent } : {}),
+      ...(input.permissionMode !== undefined ? { permissionMode: input.permissionMode } : {}),
+    }
     return this.runExclusive(actor.rootId, async () => {
       if (!this.host.isTeamEnabled(actor.rootId)) {
         throw new TeamError('TEAM_DISABLED', 'team mode is not enabled', 409)
@@ -782,7 +798,7 @@ export class TeamService {
       if (members.some((m) => m.name === name)) {
         throw new TeamError('TEAM_NAME_TAKEN', `teammate "${name}" already exists`, 409)
       }
-      const { sessionId } = await this.host.createMember({ rootId: actor.rootId, name, isolation })
+      const { sessionId } = await this.host.createMember({ rootId: actor.rootId, name, isolation, ...composition })
       if (!rawPrompt) return { sessionId, name }
       try {
         const delivery = await this.deliverAndRecord(actor.rootId, {

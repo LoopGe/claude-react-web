@@ -1080,6 +1080,61 @@ describe('TeamPage', () => {
     expect(container.querySelectorAll('.team-member-stats')).toHaveLength(4)
   })
 
+  it('shows a per-member composition readout only for fields that differ from the lead', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      model: 'm-lead',
+      permissionMode: 'auto',
+      agent: 'scribe',
+      effortLevel: 'high',
+      effortOptions: [{ id: 'high', name: 'High' }],
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const inheritor = session({
+      id: 'member-1',
+      title: 'inheritor',
+      model: 'm-lead',
+      permissionMode: 'auto',
+      agent: 'scribe',
+      effortLevel: 'high',
+      team: { rootId: 'lead-1', name: 'inheritor', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const reviewer = session({
+      id: 'member-2',
+      title: 'auditor',
+      model: 'm-strong',
+      permissionMode: 'default',
+      agent: 'reviewer',
+      effortLevel: 'max',
+      effortOptions: [{ id: 'max', name: 'Max' }],
+      team: { rootId: 'lead-1', name: 'auditor', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const cleared = session({
+      id: 'member-3',
+      title: 'plain',
+      model: 'm-lead',
+      permissionMode: 'auto',
+      team: { rootId: 'lead-1', name: 'plain', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const snapshot: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1 }
+    mocks.api.get.mockImplementation(async (url: string) => {
+      if (url === '/sessions/lead-1/team') return snapshot
+      if (url.includes('/stats')) return { stats: null }
+      return { pending: [] }
+    })
+    const { container } = renderPage(
+      <TeamPage session={lead} sessions={[lead, inheritor, reviewer, cleared]} />,
+    )
+    await waitFor(() => expect(container.querySelectorAll('.team-member-config')).toHaveLength(2))
+    const configs = container.querySelectorAll('.team-member-config')
+    // Sorted by member name: auditor, then plain (cleared persona + effort).
+    expect(configs[0]!.textContent).toBe('reviewer · m-strong · Always ask · Max')
+    expect(configs[0]!.getAttribute('title')).toBe('reviewer · m-strong · Always ask · Max')
+    expect(configs[1]!.textContent).toBe('no agent · Default')
+    expect(configs[1]!.getAttribute('title')).toBe('no agent · Default')
+  })
+
   it('caches stats, coalesces activity refetches, prunes removed members, and refreshes on rev/focus', async () => {
     const base = Date.now()
     const lead = session({

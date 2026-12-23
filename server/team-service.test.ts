@@ -23,12 +23,13 @@ import {
   formatTeamNoticeText,
   parseTeamDeliveryBatch,
   type TeamErrorCode,
+  type TeamMemberComposition,
 } from '../shared/team.js'
 
 class FakeTeamHost implements TeamHost {
   readonly sessions = new Map<string, TeamHostSessionState>()
   readonly deliveries: TeamDeliveryRequest[] = []
-  readonly created: Array<{ rootId: string; name: string; isolation?: string; sessionId: string }> = []
+  readonly created: Array<{ rootId: string; name: string; isolation?: string; sessionId: string } & TeamMemberComposition> = []
   readonly deleted: string[] = []
   readonly renamed: Array<{ sessionId: string; name: string }> = []
   readonly interrupted: string[] = []
@@ -65,7 +66,9 @@ class FakeTeamHost implements TeamHost {
     return this.sessions.get(rootId)?.teamMode === true
   }
 
-  async createMember(input: { rootId: string; name: string; isolation?: 'shared' | 'worktree' }): Promise<{ sessionId: string }> {
+  async createMember(
+    input: { rootId: string; name: string; isolation?: 'shared' | 'worktree' } & TeamMemberComposition,
+  ): Promise<{ sessionId: string }> {
     const sessionId = `member-${this.nextId++}`
     this.created.push({ ...input, sessionId })
     this.sessions.set(sessionId, {
@@ -349,15 +352,63 @@ describe('TeamService', () => {
       expect(host.created.at(-1)).toMatchObject({ rootId: ROOT, name: 'wt', isolation: 'worktree', sessionId: res.sessionId })
     })
 
-    it('reports each session worktree branch/path from listAgents', async () => {
+    it('forwards composition overrides to the host without inventing defaults', async () => {
+      const res = await service.spawnMember(LEAD, {
+        name: 'reviewer',
+        model: 'm-strong',
+        effort: 'max',
+        agent: 'reviewer',
+        permissionMode: 'default',
+      })
+      expect(host.created.at(-1)).toEqual({
+        rootId: ROOT,
+        name: 'reviewer',
+        isolation: 'shared',
+        model: 'm-strong',
+        effort: 'max',
+        agent: 'reviewer',
+        permissionMode: 'default',
+        sessionId: res.sessionId,
+      })
+      // Inherit-only spawn leaves absent fields absent.
+      await service.spawnMember(LEAD, { name: 'plain-worker' })
+      expect(host.created.at(-1)).toEqual({ rootId: ROOT, name: 'plain-worker', isolation: 'shared', sessionId: 'member-2' })
+    })
+
+    it('propagates a host composition validation error before any delivery', async () => {
+      const original = host.createMember.bind(host)
+      host.createMember = async () => {
+        throw new TeamError('TEAM_MEMBER_CONFIG_INVALID', 'model override "x" is not one of this session\'s available models (m1)', 400)
+      }
+      const err = await expectCode(
+        service.spawnMember(LEAD, { name: 'bad-model', model: 'x', prompt: 'work' }),
+        'TEAM_MEMBER_CONFIG_INVALID',
+        400,
+      )
+      expect(err.message).toContain('model override "x"')
+      expect(host.deliveries).toHaveLength(0)
+      expect(host.listMembers(ROOT).some((m) => m.name === 'bad-model')).toBe(false)
+      host.createMember = original
+    })
+
+    it('reports each session worktree branch/path and effective config from listAgents', async () => {
       host.sessions.get(WORKER)!.worktreeBranch = 'crw/abcdef12'
       host.sessions.get(WORKER)!.worktreePath = '/tmp/worktrees/worker'
+      host.sessions.get(WORKER)!.model = 'm-strong'
+      host.sessions.get(WORKER)!.effortLevel = 'max'
+      host.sessions.get(WORKER)!.permissionMode = 'default'
+      host.sessions.get(WORKER)!.agent = 'reviewer'
       const agents = await service.listAgents(LEAD)
       expect(agents.find((a) => a.name === 'worker')).toMatchObject({
         branch: 'crw/abcdef12',
         worktree: '/tmp/worktrees/worker',
+        model: 'm-strong',
+        effort: 'max',
+        permissionMode: 'default',
+        agent: 'reviewer',
       })
       expect(agents.find((a) => a.name === 'lead')?.branch).toBeUndefined()
+      expect(agents.find((a) => a.name === 'lead')?.model).toBeUndefined()
     })
 
     it('validates actor, name, duplicates and member cap', async () => {

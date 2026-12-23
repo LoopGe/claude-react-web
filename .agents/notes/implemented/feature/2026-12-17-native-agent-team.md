@@ -88,6 +88,20 @@ Team 消息与通知通过普通 `sm.send` 投递（走目标 session 的权限/
 - **逐条 steer 开关（A4）**：Team 页消息 composer 增加默认关闭的 steer 复选框（发送成功后复位，失败保留勾选以便重试）；`POST /sessions/:id/team/messages` 校验可选 boolean `steer`（非法值 400 `TEAM_MESSAGE_INVALID`），仅 `steer: true` 时透传到 `SessionManager.sendTeamMessageAsUser` → `TeamService.sendMessage`。默认排队语义不变。
 - **未纳入 Phase A（后续阶段）**：`team_report` 结构化汇报、Team hooks（`TeammateIdle` / 任务板 hooks 只读或阻断）、fork 上下文派生、`wait` 原语与空闲 auto-claim（opt-in）、`team_spawn` 的 model/effort/agent 组合、嵌套团队（depth > 1）、worktree 成员改动摘要/一键合并、团队级费用汇总。
 
+### Phase B-1 — 逐成员派生组合（2026-12-22）
+
+`team_spawn` 在经典 `name` / `prompt` / `isolation` 之外接受可选的逐成员配置：`model`、`effort`（string 或 `null`）、`agent`（个人 agent preset 名或 `null`）与 `permissionMode`（`default` / `auto` / `bypassPermissions`）。未指定的字段继续继承 lead；不引入运行时 `extends` 链，也不新增 raw tools/skills/MCP 覆盖——这些维度由个人 agent preset 承载。
+
+- **解析与校验**：新增纯函数 `server/team-member-config.ts` 的 `resolveTeamMemberSpawnConfig(input, { profile, agentStore, lead })`，在 `SessionManager.spawnTeamMemberSession` 里、**provision worktree / 创建 session 之前**运行（失败零副作用；`TeamHost.createMember` 透传组合字段，`TeamService.spawnMember` 只做名称/isolation 校验与透传）。全部配置错误映射为 `TEAM_MEMBER_CONFIG_INVALID`（HTTP 400；native 工具返回 `{ error: { code, message } }` + `isError`）。
+  - `model`：非空字符串；profile `modelList` 非空时必须精确命中，空列表跳过（与 Agent `model` override 校验一致）；预设自带的 `model` 视为用户配置，不在此校验。
+  - `effort`：`isValidEffortId`，且被**生效模型**（preset `model` ?? 显式 `model` ?? lead `model` ?? profile 默认）在 `resolveModelCapabilities(profile, model)` 中提供；显式 `effort: null` 清除 lead 继承的显式档位；未传 `effort` 但生效模型与 lead 不同则自动丢弃继承档位（与 `/model` 路由切换规则一致）；模型未变则继承。
+  - `agent`：`agentUnusableReason`（必须存在且 enabled）；`null` 清除 lead 的 agent 继承；未传保持现有 lead 继承（经 `effectiveStartAsAgent` drop-guard）。
+  - `permissionMode`：仅三个用户面向 canonical 模式；不得比 lead 当前生效模式更宽松（`presetForMode` 排序 ask < auto < bypass），因为 `team_spawn` 在 `SAFE_AUTO_TOOLS` 中自动放行，不能让模型未经确认创建 bypass 成员；agent preset 自带的 `permissionMode` 视为用户编写配置，不受此升级限制。
+  - **预设 pin 优先级**：个人 agent preset 声明的 `model` / `effort` / `permissionMode` 在运行时仍优先（native 的 `currentProfile?.x ?? baseX`）；显式 `team_spawn` 覆盖同一字段时直接报冲突错误（提示省略该字段或改用不带 pin 的 preset），不静默忽略。未 pin 的字段允许显式覆盖。
+- **投影与展示**：`TeamHostSessionState` / `TeamAgent` 增加当前生效的 `model` / `effort` / `permissionMode` / `agent`；`team_list_agents` 输出这些字段，`team_spawn` 返回值保持 `{ sessionId, name }` 不变。Team 页成员行新增 `.team-member-config` 次要读数，只显示与 lead 不同的字段（agent 名或清除后的 `no agent`、短模型名、按 preset 比较并本地化的权限模式标签、显式档位显示名或清除后的 `Default`），title 与行内一致但 model 用完整 id。`team_spawn` 的描述、guidance 与 lead policy 补充组合字段、继承/优先级、预设冲突与权限不升级规则。
+- **测试**：`server/team-member-config.test.ts`（16：继承、modelList、模型切换清 effort、`effort: null`、生效模型校验、agent preset/禁用/未知/清除、preset pin 冲突（含继承的 preset）、权限模式校验与升级守卫、预设 bypass 豁免、无 store）；`server/team-service.test.ts`（透传、错误传播、listAgents 配置字段）；`server/session-manager-team.test.ts`（覆盖生效、模型切换清 effort、agent preset/清除/继承、无效配置零副作用含 worktree、worktree + 覆盖、listAgents）；`server/providers/native/tools/team.test.ts`（schema/转发/null/形状错误、policy 文案）；`src/side-panel/TeamPage.test.tsx`（差异配置读数）。
+- **明确不做**：fork 上下文派生、raw tools/skills/MCP/budget 覆盖、Team 页新建成员表单、spawn 后由 lead 修改成员配置、default teammate model 设置——后续阶段。
+
 ### Header 标题面包屑（2026-12-21）
 
 - ChatPanel header 对 Team 会话把居中标题改为面包屑 `lead 标题 / 成员 ▾`（`TeamTitleBreadcrumb`）：主标题是 lead 会话标题（成员视图下是可点的「返回 lead」链接），后缀显示当前成员（lead = `IconUsers`；成员 = 状态点 + 团队名 + 该成员待审批徽标）并打开成员切换菜单。
@@ -157,7 +171,7 @@ Team 消息与通知通过普通 `sm.send` 投递（走目标 session 的权限/
 
 ## Deferred
 
-- Phase B/C（见 Phase A follow-ups 末尾）：`team_report`、Team hooks、fork 上下文派生、`wait`/auto-claim、`team_spawn` 组合、嵌套团队、worktree 改动摘要/合并、团队级费用汇总；
+- Phase B/C（见 Phase A follow-ups 末尾）：`team_report`、Team hooks、fork 上下文派生、`wait`/auto-claim、嵌套团队、worktree 改动摘要/合并、团队级费用汇总（`team_spawn` 逐成员配置组合已在 Phase B-1 落地；Team 页新建成员表单与 spawn 后修改成员配置仍属后续阶段）；
 - 4C 远程队友与跨 host RPC 转发（主机注册/配对/版本握手、远端 provider 执行、transcript/审批流代理、无共享文件系统语义）：单独立项；本轮只做归属护栏，目标被另一 host 持有时明确拒绝并记录归属 host 错误；
 - worktree 一键 merge 回主分支/lead 分支（本轮只创建独立 worktree + 保留分支，不自动合并）；
 - writeScopes 对 Bash/PowerShell/MCP 等非文件写工具的约束与真正的文件锁/worktree 权限隔离（明确不在本轮承诺范围）。

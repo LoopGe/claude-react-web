@@ -107,6 +107,7 @@ describe('SessionManager Agent Team lifecycle', () => {
   let sm: SessionManager
   let registry: ProviderRegistry
   let provider: FakeTestProvider
+  let agentDefs: Map<string, Record<string, unknown>>
 
   beforeEach(async () => {
     mockHandles.length = 0
@@ -120,7 +121,26 @@ describe('SessionManager Agent Team lifecycle', () => {
     registry = new ProviderRegistry()
     provider = new FakeTestProvider()
     registry.register(provider)
-    sm = new SessionManager({ store, providers: registry, defaultProvider: 'test', mcpConfigStore: mcpStore })
+    agentDefs = new Map([
+      ['reviewer', {
+        name: 'reviewer', enabled: true, description: 'Reviewer', prompt: 'Review code',
+        createdAt: 1, updatedAt: 1,
+        model: 'claude-opus-4-20250514', effort: 'xhigh', permissionMode: 'default',
+      }],
+      ['scribe', { name: 'scribe', enabled: true, description: 'Scribe', prompt: 'Write docs', createdAt: 1, updatedAt: 1 }],
+      ['disabled', { name: 'disabled', enabled: false, description: 'Disabled', prompt: 'x', createdAt: 1, updatedAt: 1 }],
+    ])
+    const agentStore = {
+      get: (name: string) => agentDefs.get(name),
+      has: (name: string) => agentDefs.has(name),
+      list: () => [...agentDefs.values()],
+      getEnabledDefinitions: () => Object.fromEntries(
+        [...agentDefs.values()].filter((d) => d.enabled === true).map((d) => [String(d.name), d]),
+      ),
+    }
+    sm = new SessionManager({
+      store, providers: registry, defaultProvider: 'test', mcpConfigStore: mcpStore, agentStore: agentStore as never,
+    })
   })
 
   afterEach(async () => {
@@ -252,6 +272,135 @@ describe('SessionManager Agent Team lifecycle', () => {
     const agents = await sm.teamListAgents(lead.id)
     expect(agents.map((a) => [a.name, a.role])).toEqual([['lead', 'lead'], ['worker', 'member']])
   })
+
+  it('spawns a teammate with explicit model, effort and permission mode overrides', async () => {
+    const lead = await sm.create({
+      cwd: dir, model: 'anthropic/claude-sonnet-4-20250514', permissionMode: 'auto',
+    })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, {
+      name: 'worker',
+      model: 'claude-opus-4-20250514',
+      effort: 'xhigh',
+      permissionMode: 'default',
+    })
+    const opts = mockHandles.at(-1)!.options as Record<string, unknown>
+    expect(opts).toMatchObject({
+      model: 'claude-opus-4-20250514', effort: 'xhigh', permissionMode: 'default',
+    })
+    expect(opts.agent).toBeUndefined()
+    expect(store.get(sessionId)).toMatchObject({
+      model: 'claude-opus-4-20250514', effortLevel: 'xhigh', permissionMode: 'default',
+    })
+    expect(store.get(sessionId)?.agent).toBeUndefined()
+    const agents = await sm.teamListAgents(lead.id)
+    expect(agents.find((a) => a.name === 'worker')).toMatchObject({
+      model: 'claude-opus-4-20250514', effort: 'xhigh', permissionMode: 'default',
+    })
+  })
+
+  it('drops the inherited effort when the member model changes, and clears it with effort: null', async () => {
+    const lead = await sm.create({
+      cwd: dir, model: 'anthropic/claude-sonnet-4-20250514', permissionMode: 'auto', effort: 'low',
+    })
+    expect(lead.effortLevel).toBe('low')
+    await sm.setTeamMode(lead.id, true)
+
+    const inherited = await sm.spawnTeamMember(lead.id, { name: 'same-model' })
+    expect(store.get(inherited.sessionId)?.effortLevel).toBe('low')
+    expect((mockHandles.at(-1)!.options as Record<string, unknown>).effort).toBe('low')
+
+    const changed = await sm.spawnTeamMember(lead.id, {
+      name: 'other-model', model: 'claude-opus-4-20250514',
+    })
+    expect(store.get(changed.sessionId)?.effortLevel).toBeUndefined()
+    expect((mockHandles.at(-1)!.options as Record<string, unknown>).effort).toBeUndefined()
+
+    const cleared = await sm.spawnTeamMember(lead.id, { name: 'cleared', effort: null })
+    expect(store.get(cleared.sessionId)?.effortLevel).toBeUndefined()
+    expect((mockHandles.at(-1)!.options as Record<string, unknown>).effort).toBeUndefined()
+  })
+
+  it('applies an enabled agent preset and clears the inherited persona with agent: null', async () => {
+    const lead = await sm.create({
+      cwd: dir, model: 'anthropic/claude-sonnet-4-20250514', agent: 'scribe',
+    })
+    expect(lead.agent).toBe('scribe')
+    await sm.setTeamMode(lead.id, true)
+
+    const reviewer = await sm.spawnTeamMember(lead.id, { name: 'rev', agent: 'reviewer' })
+    // The preset name rides as Options.agent; the native provider applies the
+    // preset's own model/effort/permissionMode pins as the effective profile
+    // (covered by team-member-config.test.ts / native agent-profile tests).
+    expect(store.get(reviewer.sessionId)).toMatchObject({
+      agent: 'reviewer',
+      model: 'anthropic/claude-sonnet-4-20250514',
+      permissionMode: 'auto',
+    })
+    expect(store.get(reviewer.sessionId)?.effortLevel).toBeUndefined()
+    expect(mockHandles.at(-1)!.options.agent).toBe('reviewer')
+
+    const plain = await sm.spawnTeamMember(lead.id, { name: 'plain', agent: null })
+    expect(store.get(plain.sessionId)?.agent).toBeUndefined()
+    expect((mockHandles.at(-1)!.options as Record<string, unknown>).agent).toBeUndefined()
+
+    // Unspecified agent still inherits the lead persona.
+    const inherited = await sm.spawnTeamMember(lead.id, { name: 'inheritor' })
+    expect(store.get(inherited.sessionId)?.agent).toBe('scribe')
+    expect(mockHandles.at(-1)!.options.agent).toBe('scribe')
+  })
+
+  it('rejects invalid spawn composition before creating a session, worktree or delivery', async () => {
+    const repo = join(dir, 'repo')
+    seedGitRepo(repo)
+    const lead = await sm.create({
+      cwd: repo, model: 'anthropic/claude-sonnet-4-20250514', permissionMode: 'auto',
+    })
+    await sm.setTeamMode(lead.id, true)
+    const handlesBefore = mockHandles.length
+
+    await expect(sm.spawnTeamMember(lead.id, {
+      name: 'bad-model', model: 'not-a-model', prompt: 'work',
+    })).rejects.toMatchObject({ code: 'TEAM_MEMBER_CONFIG_INVALID', status: 400 })
+    await expect(sm.spawnTeamMember(lead.id, {
+      name: 'bad-effort', model: 'claude-haiku-3-5-20241022', effort: 'high',
+    })).rejects.toMatchObject({ code: 'TEAM_MEMBER_CONFIG_INVALID', status: 400 })
+    await expect(sm.spawnTeamMember(lead.id, {
+      name: 'bad-mode', permissionMode: 'bypassPermissions',
+    })).rejects.toMatchObject({ code: 'TEAM_MEMBER_CONFIG_INVALID', status: 400 })
+    await expect(sm.spawnTeamMember(lead.id, {
+      name: 'bad-agent', agent: 'missing',
+    })).rejects.toMatchObject({ code: 'TEAM_MEMBER_CONFIG_INVALID', status: 400 })
+    await expect(sm.spawnTeamMember(lead.id, {
+      name: 'bad-reviewer', agent: 'reviewer', model: 'anthropic/claude-sonnet-4-20250514',
+      isolation: 'worktree',
+    })).rejects.toMatchObject({ code: 'TEAM_MEMBER_CONFIG_INVALID', status: 400 })
+
+    // No session, handle, delivery or worktree was created.
+    expect(mockHandles).toHaveLength(handlesBefore)
+    expect(store.list().filter((m) => m.teamParentId === lead.id)).toHaveLength(0)
+    expect((await sm.getTeamSnapshot(lead.id)).messages).toHaveLength(0)
+    const worktreesDir = join(dir, 'worktrees')
+    expect(existsSync(worktreesDir) ? readdirSync(worktreesDir) : []).toEqual([])
+    expect(git(repo, ['branch', '--list', 'crw/*'])).toBe('')
+  })
+
+  it('provisions a worktree with an explicit composition override', async () => {
+    const repo = join(dir, 'repo')
+    seedGitRepo(repo)
+    const lead = await sm.create({
+      cwd: repo, model: 'anthropic/claude-sonnet-4-20250514', permissionMode: 'auto',
+    })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, {
+      name: 'wt-dev', isolation: 'worktree', model: 'claude-opus-4-20250514', effort: 'max',
+    })
+    const meta = store.get(sessionId)!
+    expect(meta.worktree?.path).toBeTruthy()
+    expect(meta).toMatchObject({
+      model: 'claude-opus-4-20250514', effortLevel: 'max', permissionMode: 'auto',
+    })
+  }, 20_000)
 
   it('mirrors enabled state onto member projections and blocks spawn while disabled', async () => {
     const lead = await sm.create({ cwd: dir, model: 'test-model' })

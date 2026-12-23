@@ -7,6 +7,9 @@
 // membership is derived from SessionMeta bindings (`teamRootId`),
 // `teamName` and `teamParentId`).
 
+import type { ReasoningEffortId } from './model-capability.js'
+import type { SdkAgentPermissionMode } from './permission-modes.js'
+
 export const TEAM_LEAD_NAME = 'lead'
 
 /** Member names are stable, URL/UI-safe slugs and unique within one team.
@@ -220,7 +223,33 @@ export interface TeamTaskUpdateInput {
   owner?: string | null
 }
 
-export interface TeamMemberSpawnInput {
+/** Canonical permission modes a `team_spawn` override may select (the three
+ *  user-facing presets: Ask / Auto / Bypass). Legacy `acceptEdits`/`dontAsk`
+ *  stay accepted on persisted sessions but are not offered for spawning. */
+export const TEAM_MEMBER_PERMISSION_MODES = ['default', 'auto', 'bypassPermissions'] as const satisfies readonly SdkAgentPermissionMode[]
+export type TeamMemberPermissionMode = (typeof TEAM_MEMBER_PERMISSION_MODES)[number]
+
+export function isTeamMemberPermissionMode(value: unknown): value is TeamMemberPermissionMode {
+  return typeof value === 'string' && (TEAM_MEMBER_PERMISSION_MODES as readonly string[]).includes(value)
+}
+
+/** Optional per-member configuration overrides carried by `team_spawn`.
+ *  Unspecified fields inherit the lead session's configuration. A personal
+ *  agent preset (`agent`) carries prompt / tools / skills / MCP / hooks /
+ *  maxTurns and may pin model / effort / permissionMode; pinned fields win at
+ *  runtime and conflict with an explicit override of the same field. */
+export interface TeamMemberComposition {
+  /** Base model override (exact id from the lead profile's modelList). */
+  model?: string
+  /** Explicit reasoning level; `null` clears the lead's inherited level. */
+  effort?: ReasoningEffortId | null
+  /** Personal agent preset name; `null` clears the lead's inherited persona. */
+  agent?: string | null
+  /** Base permission mode; must not be broader than the lead's. */
+  permissionMode?: TeamMemberPermissionMode
+}
+
+export interface TeamMemberSpawnInput extends TeamMemberComposition {
   name: string
   /** Initial task delivered to the new teammate as its first user message. */
   prompt?: string
@@ -265,6 +294,11 @@ export interface TeamAgent {
    *  spawned with `isolation: 'worktree'`, or a lead itself isolated). */
   branch?: string
   worktree?: string
+  /** Effective current configuration (the spawn composition as applied). */
+  model?: string
+  effort?: ReasoningEffortId
+  permissionMode?: SdkAgentPermissionMode
+  agent?: string
 }
 
 export type TeamErrorCode =
@@ -294,6 +328,7 @@ export type TeamErrorCode =
   | 'TEAM_STORE_BUSY'
   | 'TEAM_ISOLATION_INVALID'
   | 'TEAM_ISOLATION_FAILED'
+  | 'TEAM_MEMBER_CONFIG_INVALID'
   | 'TEAM_SETTINGS_INVALID'
 
 /** Model-facing text used when assigning a task to a teammate (the native

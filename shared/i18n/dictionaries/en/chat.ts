@@ -510,6 +510,7 @@ export const en = {
   'team.writeScopesEnforced': 'Enforce writeScopes for teammates',
   'team.error.settingsInvalid': 'writeScopesMode must be "advisory" or "enforced".',
   'team.memberBranch': 'branch {branch}',
+  'team.configNoAgent': 'no agent',
   'team.error.isolationFailed': 'Could not create the teammate worktree: {error}',
   'team.error.isolationInvalid': 'isolation must be "shared" or "worktree".',
   'team.error.storeBusy': 'The team store is busy (another instance is writing); try again.',

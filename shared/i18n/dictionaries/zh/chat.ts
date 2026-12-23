@@ -474,6 +474,7 @@ export const zh = {
   'team.writeScopesEnforced': '对队友强制 writeScopes',
   'team.error.settingsInvalid': 'writeScopesMode 必须是 "advisory" 或 "enforced"。',
   'team.memberBranch': '分支 {branch}',
+  'team.configNoAgent': '无智能体',
   'team.error.isolationFailed': '无法创建队友工作树：{error}',
   'team.error.isolationInvalid': '隔离模式必须是 "shared" 或 "worktree"。',
   'team.error.storeBusy': '团队存储正被其他实例写入占用，请稍后重试。',

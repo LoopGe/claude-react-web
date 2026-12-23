@@ -100,6 +100,44 @@ describe('createTeamTools', () => {
       .rejects.toBeInstanceOf(ToolInputError)
   })
 
+  it('team_spawn forwards per-member composition overrides and null clears', async () => {
+    const port = fakePort()
+    const tool = toolOf(port, 'team_spawn')
+    expect(tool.schema).toMatchObject({
+      properties: {
+        model: { type: 'string' },
+        effort: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+        agent: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+        permissionMode: { enum: ['default', 'auto', 'bypassPermissions'] },
+      },
+    })
+    await tool.run({
+      name: 'worker',
+      model: 'm-strong',
+      effort: 'high',
+      agent: 'reviewer',
+      permissionMode: 'default',
+    }, CTX)
+    expect(port.spawnMember).toHaveBeenCalledWith('lead-1', {
+      name: 'worker', model: 'm-strong', effort: 'high', agent: 'reviewer', permissionMode: 'default',
+    })
+
+    await tool.run({ name: 'worker', effort: null, agent: null }, CTX)
+    expect(port.spawnMember).toHaveBeenLastCalledWith('lead-1', {
+      name: 'worker', effort: null, agent: null,
+    })
+  })
+
+  it('team_spawn rejects malformed composition option types', async () => {
+    const tool = toolOf(fakePort(), 'team_spawn')
+    await expect(tool.run({ name: 'worker', model: 42 }, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    await expect(tool.run({ name: 'worker', effort: true }, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    await expect(tool.run({ name: 'worker', agent: 7 }, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    await expect(tool.run({ name: 'worker', permissionMode: 3 }, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    await expect(tool.run({ name: 'worker', permissionMode: 'acceptEdits' }, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    await expect(tool.run({ name: 'worker', permissionMode: 'bogus' }, CTX)).rejects.toBeInstanceOf(ToolInputError)
+  })
+
   it('team_list_agents and team_send_message call the port', async () => {
     const port = fakePort()
     const listed = await toolOf(port, 'team_list_agents').run({}, CTX)
@@ -301,6 +339,10 @@ describe('renderTeamPolicy', () => {
     expect(leadText).toContain('team_remove_member')
     expect(leadText).toContain('destructive')
     expect(leadText).toContain('user permission')
+    expect(leadText).toContain('Per-member composition')
+    expect(leadText).toContain('bypassPermissions')
+    expect(leadText).toContain('pins win')
+    expect(leadText).toContain('effective configuration (model, effort, permissionMode, agent)')
 
     const memberText = renderTeamPolicy(member)
     expect(memberText).toContain('You are teammate "worker"')
@@ -309,6 +351,7 @@ describe('renderTeamPolicy', () => {
     expect(memberText).toContain('shared team task board')
     expect(memberText).not.toContain('team_member_update')
     expect(memberText).not.toContain('team_remove_member')
+    expect(memberText).not.toContain('Per-member composition')
   })
 
   it('states the coordination invariants: advisory scopes, no wake on task changes, no team ops in nested runs', () => {

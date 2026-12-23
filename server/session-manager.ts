@@ -194,9 +194,11 @@ import {
   type TeamHostSessionState,
   type TeamMemberBinding,
 } from './team-service.js'
+import { resolveTeamMemberSpawnConfig } from './team-member-config.js'
 import {
   TEAM_LEAD_NAME,
   type TeamAgent,
+  type TeamMemberComposition,
   type TeamMemberSpawnInput,
   type TeamMemberUpdateInput,
   type TeamMessage,
@@ -885,7 +887,8 @@ export class SessionManager {
         sessionState: (id) => this.teamSessionState(id),
         listMembers: (rootId) => this.listTeamMembers(rootId),
         isTeamEnabled: (rootId) => this.teamModeEnabled(rootId),
-        createMember: ({ rootId, name, isolation }) => this.spawnTeamMemberSession(rootId, name, isolation),
+        createMember: ({ rootId, name, isolation, ...composition }) =>
+          this.spawnTeamMemberSession(rootId, name, isolation, composition),
         deleteMember: (sessionId) => this.delete(sessionId),
         renameMember: ({ sessionId, name }) => this.renameTeamMemberSession(sessionId, name),
         interruptMember: (sessionId) => this.interruptTeamMemberSession(sessionId),
@@ -6616,6 +6619,10 @@ export class SessionManager {
           live.services.handle.queueDepth > 0,
         pendingPermissionCount: this.permBroker.pendingCount(live),
         lastTurnSummary: live.runtime.turn.lastTurnSummary,
+        ...(live.meta.model !== undefined ? { model: live.meta.model } : {}),
+        ...(live.meta.effortLevel !== undefined ? { effortLevel: live.meta.effortLevel } : {}),
+        ...(live.meta.permissionMode !== undefined ? { permissionMode: live.meta.permissionMode } : {}),
+        ...(live.meta.agent !== undefined ? { agent: live.meta.agent } : {}),
         ...(live.meta.cwd !== undefined ? { baseCwd: live.meta.cwd } : {}),
         ...(worktreeBranch !== undefined ? { worktreeBranch } : {}),
         ...(worktreePath !== undefined ? { worktreePath } : {}),
@@ -6639,6 +6646,10 @@ export class SessionManager {
       phase: meta.terminated ? 'terminated' : 'dormant',
       pendingPermissionCount: 0,
       hostedElsewhere: this.sessionHeldElsewhere(id, meta.provider),
+      ...(meta.model !== undefined ? { model: meta.model } : {}),
+      ...(meta.effortLevel !== undefined ? { effortLevel: meta.effortLevel } : {}),
+      ...(meta.permissionMode !== undefined ? { permissionMode: meta.permissionMode } : {}),
+      ...(meta.agent !== undefined ? { agent: meta.agent } : {}),
       ...(meta.cwd !== undefined ? { baseCwd: meta.cwd } : {}),
       ...(worktreeBranch !== undefined ? { worktreeBranch } : {}),
       ...(worktreePath !== undefined ? { worktreePath } : {}),
@@ -6807,17 +6818,31 @@ export class SessionManager {
     rootId: string,
     name: string,
     isolation: TeamIsolationMode = 'shared',
+    composition: TeamMemberComposition = {},
   ): Promise<{ sessionId: string }> {
     const liveRoot = this.sessions.get(rootId)
     const root = liveRoot ? liveRoot.meta : this.store?.get(rootId)
     if (!root) throw new TeamError('TEAM_SESSION_NOT_FOUND', `session ${rootId} not found`, 404)
+    // Resolve + validate the per-member composition BEFORE provisioning a
+    // worktree or creating the session, so an invalid model / effort / agent
+    // preset / permission mode leaves zero side effects.
+    const resolvedConfig = resolveTeamMemberSpawnConfig(composition, {
+      profile: effectiveProfileFor(root.profileId),
+      agentStore: this.agentStore,
+      lead: {
+        model: root.model,
+        effortLevel: root.effortLevel,
+        permissionMode: root.permissionMode,
+        agent: this.effectiveStartAsAgent(root, 'team spawn', rootId),
+      },
+    })
     const opts = this.baseSpawnOptions({
       provider: root.provider,
       cwd: root.cwd,
-      model: root.model,
-      permissionMode: root.permissionMode,
+      model: resolvedConfig.model,
+      permissionMode: resolvedConfig.permissionMode,
       title: name,
-      effortLevel: root.effortLevel,
+      effortLevel: resolvedConfig.effortLevel,
       thinking: root.thinking,
       taskBudget: root.taskBudget,
       autoCompactWindow: root.autoCompactWindow,
@@ -6845,7 +6870,7 @@ export class SessionManager {
       teamMode?: boolean
       worktree?: WorktreeInfo
     }
-    opts.agent = this.effectiveStartAsAgent(root, 'team spawn', rootId)
+    opts.agent = resolvedConfig.agent
     opts.profileId = root.profileId
     opts.memory = coerceMemory(root.memory)
     opts.teamRootId = rootId

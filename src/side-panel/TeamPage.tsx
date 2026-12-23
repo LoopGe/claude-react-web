@@ -23,7 +23,10 @@ import { useWsHub } from '../hooks/useWsHub'
 import { api } from '../hooks/useApi'
 import { useLocale, useT, type TFunction } from '../i18n/useT'
 import { useToast } from '../hooks/useToast'
-import { statusLabel, teamMemberDotModifier, type SessionDotStatus } from '../utils/session-status'
+import { shortenModel, statusLabel, teamMemberDotModifier, type SessionDotStatus } from '../utils/session-status'
+import { permissionModeLabel } from '../components/permission-mode-display'
+import { reasoningEffortName } from '../../shared/model-capability'
+import { presetForMode } from '../../shared/permission-modes'
 import { SideCard } from './SideCard'
 import { TeamApprovalsCard } from './TeamApprovalsCard'
 import { useTeamStats } from './useTeamStats'
@@ -329,6 +332,7 @@ function TaskDraftFields({
 
 export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) {
   const t = useT('chat')
+  const tCommon = useT('common')
   const locale = useLocale()
   const tStatus = useT('status')
   const toast = useToast()
@@ -1351,6 +1355,36 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
               const status = statusLabel(s, tStatus)
               const branch = s.worktree?.branch ?? s.activeWorktree?.branch
               const isMemberRow = s.team?.role === 'member'
+              // Effective composition readout: only the fields that differ from
+              // the lead's session (an inherit-only teammate stays quiet).
+              const configParts: string[] = []
+              const configTitleParts: string[] = []
+              if (isMemberRow) {
+                if (s.agent !== lead?.agent) {
+                  const value = s.agent ?? t('team.configNoAgent')
+                  configParts.push(value)
+                  configTitleParts.push(value)
+                }
+                if (s.model !== undefined && s.model !== lead?.model) {
+                  configParts.push(shortenModel(s.model, tStatus))
+                  configTitleParts.push(s.model)
+                }
+                const memberPreset = s.permissionMode !== undefined ? presetForMode(s.permissionMode) : undefined
+                const leadPreset = lead?.permissionMode !== undefined ? presetForMode(lead.permissionMode) : undefined
+                if (s.permissionMode !== undefined && memberPreset !== leadPreset) {
+                  const modeLabel = permissionModeLabel(s.permissionMode, tCommon)
+                  configParts.push(modeLabel)
+                  configTitleParts.push(modeLabel)
+                }
+                if (s.effortLevel !== lead?.effortLevel) {
+                  const effortLabel = s.effortLevel === undefined
+                    ? t('panel.effort.default')
+                    : s.effortOptions?.find((option) => option.id === s.effortLevel)?.name
+                      ?? reasoningEffortName(s.effortLevel)
+                  configParts.push(effortLabel)
+                  configTitleParts.push(effortLabel)
+                }
+              }
               const busy = memberBusyId === s.id
               const memberStats = formatMemberStats(s, statsById[s.id], t, locale)
               if (renamingId === s.id) {
@@ -1449,6 +1483,11 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                       </button>
                     )}
                   </div>
+                  {configParts.length > 0 && (
+                    <div className="team-member-config" title={configTitleParts.join(' · ')}>
+                      {configParts.join(' · ')}
+                    </div>
+                  )}
                   <div className="team-member-stats" title={memberStats.title}>
                     {memberStats.text}
                   </div>
