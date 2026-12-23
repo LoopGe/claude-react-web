@@ -50,10 +50,11 @@ export interface TerminalEvents {
   onState: (terminalId: string, state: TerminalState) => void
 }
 
-// Minimal structural shape of the node-pty surface used here (the koffi
-// precedent in win32-job.ts): node-pty is an optionalDependency, so typecheck
-// must not require the native package to be installed. The runtime load is lazy
-// (createRequire on first create) and gated by terminalCapability().
+// Minimal structural shape of the terminal PTY surface used here: the native
+// ConPTY addon (server/pty-native.ts) is preferred on Windows; node-pty stays
+// the POSIX/fallback optionalDependency, so typecheck must not require it to
+// be installed. The runtime load is lazy (first create) and gated by
+// terminalCapability().
 interface PtyDisposable {
   dispose(): void
 }
@@ -143,7 +144,7 @@ function loadPty(): PtyModule {
 }
 
 // The serialize addon is loaded via createRequire with a local structural type
-// (the koffi/node-pty precedent) rather than a static import: the package's own
+// (the native addon precedent) rather than a static import: the package's own
 // typings import '@xterm/xterm', whose declaration carries `/// <reference
 // lib="dom"/>`. A static import would inject lib.dom into the DOM-free server
 // program (tsconfig.node) and shift the Uint8Array/ReadableStream/BodyInit

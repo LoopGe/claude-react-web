@@ -74,3 +74,5 @@ killed on tool timeout (child PID gone); provider argv unit tests; built
 `dist/cli.mjs __sandbox-run`, tsx dev subcommand, desktop runner artifact build;
 `sandbox cleanup` removed the canonical SID from `icacls`; 809-test regression
 (bounded parallelism), typecheck, eslint, build, host-free/neutrality.
+
+The TypeScript runner and its koffi FFI described here were later replaced by the standalone Rust executable; see [Rust Windows ACL sandbox runner](2026-12-23-rust-windows-acl-sandbox-runner.md).

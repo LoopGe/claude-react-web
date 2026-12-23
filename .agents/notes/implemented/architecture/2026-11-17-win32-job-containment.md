@@ -409,3 +409,5 @@ unit-proven, not end-to-end. Host graceful-exit reap is unit-pinned by the
 exit-sweep test; Windows lacks a cross-process SIGINT to drive graceful host
 shutdown end-to-end, and the hard-kill acceptance corroborates the same
 kill-on-close mechanism.
+
+The koffi-backed host FFI primitives described here were later replaced by the native Rust addon; see [Rust Win32 process primitives](2026-12-23-rust-win32-process-primitives.md).

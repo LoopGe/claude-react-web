@@ -2,8 +2,10 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { CliError, type CliGroup } from './types.js'
 import type { ParsedOptions } from './parser.js'
-import type { SandboxCleanupResult } from '../sandbox/windows-acl/cleanup.js'
-import { resolveNativeRunnerExePath } from '../sandbox/windows-acl/native-runner.js'
+import {
+  resolveNativeRunnerExePath,
+  type SandboxCleanupResult,
+} from '../sandbox/windows-acl/native-runner.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -37,9 +39,10 @@ async function runCleanup(_ctx: { stateDir: string }, parsed: ParsedOptions): Pr
   const dir = parsed.positionals[0]
   if (dir === undefined) throw new CliError('expected a workspace directory', 2)
   const nativeRunner = resolveNativeRunnerExePath()
-  if (nativeRunner) return runNativeCleanup(nativeRunner, dir)
-  const { revokeWorkspaceGrant } = await import('../sandbox/windows-acl/cleanup.js')
-  return revokeWorkspaceGrant(dir)
+  if (!nativeRunner) {
+    throw new CliError('native Windows sandbox runner is unavailable (run npm run build:native)', 2)
+  }
+  return runNativeCleanup(nativeRunner, dir)
 }
 
 export const sandboxGroup: CliGroup = {

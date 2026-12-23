@@ -27,9 +27,7 @@
   },
   "files": [
     "dist",
-    "native/prebuilds",
-    "patches",
-    "scripts/postinstall.mjs"
+    "native/prebuilds"
   ],
   "scripts": {
     "dev:server": "tsx watch server/cli.ts --no-open",
@@ -65,7 +63,6 @@
     "release": "node scripts/release.mjs",
     "commitlint": "commitlint",
     "prepare": "node scripts/setup-hooks.mjs",
-    "postinstall": "node scripts/postinstall.mjs",
     "prepublishOnly": "npm run build",
     "analyze:bundle": "npm run build:client && node scripts/analyze-bundle.mjs",
     "verify:installer-locales": "node scripts/verify-installer-locales.mjs"
@@ -96,7 +93,6 @@
     "mdast-util-to-hast": "^13.2.1",
     "motion": "^12.42.2",
     "open": "^10.1.0",
-    "patch-package": "^8.0.1",
     "pdfjs-dist": "6.3.289",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
@@ -156,7 +152,6 @@
   "optionalDependencies": {
     "@deepseek-ai/node-addon-system-linux-arm64": "0.1.2",
     "@deepseek-ai/node-addon-system-linux-x64": "0.1.2",
-    "koffi": "3.1.1",
     "node-pty": "1.2.0-beta.15"
   }
 }

@@ -14,7 +14,7 @@ Status: implemented
 - `Win32Job` — kill-on-close Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, no breakaway), synchronous `assign(pid)` (`PROCESS_SET_QUOTA | PROCESS_TERMINATE`), `terminate()`, idempotent `close()`; Rust `Drop` closes a leftover handle as a safety net.
 - `KernelLock` via `tryAcquireWin32Semaphore(name)` / `tryAcquirePosixFlock(lockPath)` — status `acquired` / `contended` / `unavailable` plus idempotent `release()`. The Windows semaphore name stays exactly `Local\claude-react-web-session-lock-v1-<sha256(lowercase lockPath)>` (name computed in TS so JS lowercase semantics are preserved); POSIX opens the gate file and calls `flock(LOCK_EX|LOCK_NB)`.
 
-All synchronous contracts stay synchronous (exit hooks, `dispose()`, gate state machine). `server/win32-job.ts` delegates to the addon when loaded and keeps the koffi path as fallback; `server/file-lease.ts` tries native first, then koffi, then the pidfile-only gate. Logging, gate tombstones/staleness reclamation, process-tree spawn/drain policy, and all error wording remain in TS. The Windows ACL sandbox runner moved to its own native executable in [Rust Windows ACL sandbox runner](2026-12-23-rust-windows-acl-sandbox-runner.md), so koffi remains only in the fallback paths until the cleanup phase removes it.
+All synchronous contracts stay synchronous (exit hooks, `dispose()`, gate state machine). `server/win32-job.ts` and `server/file-lease.ts` delegate to the addon; when it is unavailable they degrade to the taskkill/PowerShell and pidfile-only paths (koffi was removed from the dependency tree in the cleanup phase). Logging, gate tombstones/staleness reclamation, process-tree spawn/drain policy, and all error wording remain in TS. The Windows ACL sandbox runner moved to its own native executable in [Rust Windows ACL sandbox runner](2026-12-23-rust-windows-acl-sandbox-runner.md).
 
 ## Alternatives considered
 
@@ -25,7 +25,7 @@ All synchronous contracts stay synchronous (exit hooks, `dispose()`, gate state 
 
 ## Consequences
 
-- Native addon prebuilds are generated (gitignored `native/prebuilds/`); when absent, `win32-job.ts` and `file-lease.ts` behave exactly as before via koffi/pidfile. `build-native.mjs` now builds `search` + `win32`.
+- Native addon prebuilds are generated (gitignored `native/prebuilds/`); when absent, `win32-job.ts` degrades to the PowerShell identity/taskkill fallback and `file-lease.ts` to the pidfile-only gate. `build-native.mjs` builds all native artifacts (`search`, `win32`, `pty`, sandbox runner).
 - CI Windows job builds the prebuilds before tests; existing real-process `win32-job.test.ts` and cross-process `lease*.test.ts` pass on the native path, and renaming the prebuild proves the fallback path still passes.
-- No `koffi` removal yet: that completes after the Windows ACL sandbox runner moves to Rust (separate phase). `koffi`/`asarUnpack` entries remain until then.
+- `koffi`, its `@koromix` platform packages, and their `asarUnpack`/`external` entries are removed from package.json, build scripts and electron-builder (together with the legacy TS ACL runner and patch-package hook).
 - Testing: `server/win32-job.test.ts`, `server/providers/native/session-log/lease.test.ts`, `lease.process.test.ts`; manual `win32.node` load verified in TS and fallback verified by hiding the prebuild.

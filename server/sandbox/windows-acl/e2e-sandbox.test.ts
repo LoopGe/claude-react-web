@@ -1,7 +1,8 @@
 // server/sandbox/windows-acl/e2e-sandbox.test.ts
 //
-// OPT-IN real-machine proof for S3: requires `npm run build:server` first
-// (dist/sandbox-runner.mjs). Skipped automatically when the artifact is absent.
+// OPT-IN real-machine proof for S3: requires `npm run build:native` first
+// (native/prebuilds/win32-x64/crw-sandbox-runner.exe). Skipped automatically
+// when the artifact is absent.
 // Proves the full path: native session → provider confine → runner ACL token →
 // PowerShell writes, plus the D3-B rule that Bash stays UNSANDBOXED on Windows.
 
@@ -18,11 +19,9 @@ import { SandboxService, createLocalSandboxProvider } from '../../sandbox/index.
 import type { CanonicalEvent } from '../../providers/native/canonical.js'
 import type { Frame } from '../../providers/native-frames.js'
 
-const legacyRunnerPath = fileURLToPath(new URL('../../../dist/sandbox-runner.mjs', import.meta.url))
-const nativeRunnerPath = fileURLToPath(
+const runnerPath = fileURLToPath(
   new URL('../../../native/prebuilds/win32-x64/crw-sandbox-runner.exe', import.meta.url),
 )
-const runnerPath = existsSync(nativeRunnerPath) ? nativeRunnerPath : legacyRunnerPath
 const enabled = process.platform === 'win32' && existsSync(runnerPath)
 const dirs: string[] = []
 

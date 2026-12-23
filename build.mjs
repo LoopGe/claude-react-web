@@ -1,10 +1,9 @@
 // Bundle the Node server into a single dist/cli.mjs file.
 //
-// koffi (win32 process-identity FFI, optional dep) is external because it is a
-// native Node-API addon loaded via createRequire at runtime, only on win32.
-// node-pty (embedded terminal, optional dep) is external for the same reason:
-// its N-API prebuilds and JS lib resolve relative to the package on disk. All
-// other deps (hono, open) are bundled.
+// node-pty (POSIX embedded-terminal fallback, optional dep) is external: its
+// N-API prebuilds and JS lib resolve relative to the package on disk. All
+// other deps (hono, open) are bundled; the native/win32, native/pty and
+// native/sandbox-runner artifacts are loaded from native/prebuilds at runtime.
 import { build } from 'esbuild'
 import { mkdirSync, writeFileSync, readFileSync, chmodSync } from 'node:fs'
 import { copyPluginsMarketplace } from './scripts/copy-plugins.mjs'
@@ -19,7 +18,7 @@ await build({
   target: 'node20',
   format: 'esm',
   outfile: 'dist/cli.mjs',
-  external: ['koffi', 'node-pty'],
+  external: ['node-pty'],
   banner: {
     // Needed because we're an ESM bundle but depend on pkgs that use require()
     js: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);",
@@ -48,7 +47,7 @@ await build({
   target: 'node20',
   format: 'esm',
   outfile: 'dist/daemon.mjs',
-  external: ['koffi', 'node-pty'],
+  external: ['node-pty'],
   banner: {
     js: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);",
   },
@@ -61,20 +60,3 @@ await build({
 copyPluginsMarketplace('dist/plugins')
 
 console.log('✔ Built dist/cli.mjs + dist/daemon.mjs')
-
-// Windows ACL confinement runner: a standalone Node entry spawned by the
-// sandbox provider. Kept out of cli.mjs's startup path; koffi stays external.
-await build({
-  entryPoints: ['server/sandbox/windows-acl/runner-entry.ts'],
-  bundle: true,
-  minify: true,
-  platform: 'node',
-  target: 'node20',
-  format: 'esm',
-  outfile: 'dist/sandbox-runner.mjs',
-  external: ['koffi', 'node-pty'],
-  banner: {
-    js: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);",
-  },
-  logLevel: 'info',
-})

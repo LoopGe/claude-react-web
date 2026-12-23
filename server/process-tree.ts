@@ -113,7 +113,7 @@ export function spawnTracked(
 
   // Windows containment. The job is created/assigned synchronously in the same
   // tick as spawn, long before a shell can launch anything (Node cannot spawn
-  // a process suspended; a koffi CreateProcessW would, but that rewrite is out
+  // a process suspended; a suspended-create rewrite would, but that is out
   // of scope). Assignment failure (e.g. an outer job that refuses members)
   // falls back to the existing birth-time taskkill path.
   let job: Win32Job | null = null

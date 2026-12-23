@@ -101,7 +101,7 @@ describe.runIf(process.platform === 'win32')('win32-job primitives', () => {
     // are always multiples of 4, so it can never name a live process.
     expect(processIdentity(0x7fffffff)).toBeNull()
 
-    // With koffi available, captureBirthTime is the FFI identity.
+    // With the native addon available, captureBirthTime is the native identity.
     expect(captureBirthTime(child.pid!)).toBe(a)
   }, 15_000)
 

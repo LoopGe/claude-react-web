@@ -3,7 +3,7 @@
 // Exposes process creation-time identity, kill-on-close Job Objects and the
 // cross-process kernel lock (Windows named semaphore / POSIX flock). When the
 // addon is absent (unsupported platform, missing prebuild, broken binary) the
-// callers keep their legacy koffi / taskkill / pidfile fallbacks.
+// callers keep their PowerShell / taskkill / pidfile fallbacks.
 
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'

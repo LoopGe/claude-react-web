@@ -4,7 +4,7 @@
 
 ### Build: single-file bundle
 
-`build.mjs` uses esbuild to bundle `server/cli.ts` into `dist/cli.mjs` as ESM for Node 20. `koffi` and `node-pty` stay `external` (native `.node` bindings break when inlined); there is no SDK external — the package is not a dependency. A `createRequire` banner is injected because some dependencies use `require()`. A shebang and `chmod 755` are added so the file is directly executable as the `bin` entry.
+`build.mjs` uses esbuild to bundle `server/cli.ts` into `dist/cli.mjs` as ESM for Node 20. `node-pty` (POSIX terminal fallback) stays `external` (native `.node` bindings break when inlined); native addons and the sandbox runner live under `native/prebuilds`. there is no SDK external — the package is not a dependency. A `createRequire` banner is injected because some dependencies use `require()`. A shebang and `chmod 755` are added so the file is directly executable as the `bin` entry.
 
 ### Logging
 

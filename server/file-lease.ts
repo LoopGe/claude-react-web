@@ -9,13 +9,13 @@
 //
 //   <stateDir>/.../<name>.lock
 //
-// Every process, whether or not the optional native FFI (koffi) is available,
-// first owns that file through O_EXCL. A process that can load koffi then adds
-// an OS lock on top (POSIX flock, Windows named semaphore). The gate is the
-// arbitration point; the OS lock only answers the questions the gate cannot:
-// whether a kernel lock is still held, and whether a live PID is a recycled
-// one. Processes without koffi stay correct as a gate-only lock, with PID
-// liveness as the stale test.
+// Every process first owns that file through O_EXCL. A process with the
+// optional native lock addon (native/win32: POSIX flock / Windows named
+// semaphore) then adds an OS lock on top. The gate is the arbitration point;
+// the OS lock only answers the questions the gate cannot: whether a kernel
+// lock is still held, and whether a live PID is a recycled one. Processes
+// without the addon stay correct as a gate-only lock, with PID liveness as the
+// stale test.
 //
 // The lease is reference-counted inside the process because a same-process
 // writer may hand off to a newer one (the native writer takeover) or because
@@ -38,7 +38,6 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs'
-import { createRequire } from 'node:module'
 import { hostname } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { createLogger } from './log.js'
@@ -50,11 +49,6 @@ const GATE_VERSION = 1
 /** A gate whose file is still being written (empty/partial) is treated as
  *  held until this long, then it is reclaimed as a crashed creator. */
 const GATE_GRACE_MS = 5_000
-const LOCK_EX = 2
-const LOCK_NB = 4
-const WAIT_OBJECT_0 = 0
-const WAIT_TIMEOUT = 0x102
-
 const SELF_HOSTNAME = hostname()
 
 export type FileLockBackend = 'kernel-posix' | 'kernel-win32' | 'pidfile'
@@ -116,40 +110,12 @@ interface LeaseEntry {
   lease: GateLease
 }
 
-type KoffiFunction = (...args: unknown[]) => number
-
-interface KoffiLibrary {
-  func(...args: unknown[]): KoffiFunction
-}
-
-interface KoffiApi {
-  load(name: string): KoffiLibrary
-  errno?: () => number
-  os?: { errno?: Record<string, number> }
-}
-
-interface KoffiState {
-  status: 'unknown' | 'ok' | 'failed'
-  api?: KoffiApi
-  reason?: string
-}
-
 type KernelBinding =
   | { readonly kind: 'native' }
-  | { readonly kind: 'posix'; readonly flock: KoffiFunction }
-  | {
-      readonly kind: 'win32'
-      readonly createSemaphore: KoffiFunction
-      readonly wait: KoffiFunction
-      readonly releaseSemaphore: KoffiFunction
-      readonly closeHandle: KoffiFunction
-    }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 const entries = new Map<string, LeaseEntry>()
 let testHooks: FileLeaseTestHooks | undefined
-let koffiState: KoffiState = { status: 'unknown' }
-let kernelBinding: KernelBinding | undefined
 
 function isErrno(error: unknown, code: string): boolean {
   return (error as NodeJS.ErrnoException | undefined)?.code === code
@@ -298,36 +264,6 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-function koffi(): KoffiApi | undefined {
-  if (koffiState.status === 'ok') return koffiState.api
-  if (koffiState.status === 'failed') return undefined
-  try {
-    const require = createRequire(import.meta.url)
-    const api = require('koffi') as KoffiApi
-    if (!api || typeof api.load !== 'function') throw new Error('koffi has no load()')
-    koffiState = { status: 'ok', api }
-    return api
-  } catch (error) {
-    koffiState = {
-      status: 'failed',
-      reason: error instanceof Error ? error.message : String(error),
-    }
-    log.warn(
-      `cross-process session locking: koffi unavailable, using the pidfile gate (${koffiState.reason})`,
-    )
-    return undefined
-  }
-}
-
-function win32Function(
-  library: KoffiLibrary,
-  name: string,
-  result: string,
-  args: readonly string[],
-): KoffiFunction {
-  return library.func('__stdcall', name, result, [...args])
-}
-
 function win32SemaphoreName(lockPath: string): string {
   return `Local\\claude-react-web-session-lock-v1-${
     createHash('sha256').update(lockPath.toLowerCase()).digest('hex')
@@ -336,54 +272,8 @@ function win32SemaphoreName(lockPath: string): string {
 
 function kernelBindingOf(): KernelBinding {
   if (testHooks?.forcePidfile) return { kind: 'unavailable', reason: 'forced pidfile' }
-  if (kernelBinding) return kernelBinding
-  if (nativeWin32) {
-    kernelBinding = { kind: 'native' }
-    return kernelBinding
-  }
-  const api = koffi()
-  if (!api) {
-    kernelBinding = { kind: 'unavailable', reason: 'koffi unavailable' }
-    return kernelBinding
-  }
-  if (process.platform === 'win32') {
-    try {
-      const kernel32 = api.load('kernel32.dll')
-      kernelBinding = {
-        kind: 'win32',
-        createSemaphore: win32Function(kernel32, 'CreateSemaphoreW', 'intptr', ['void*', 'int', 'int', 'str16']),
-        wait: win32Function(kernel32, 'WaitForSingleObject', 'uint', ['intptr', 'uint']),
-        releaseSemaphore: win32Function(kernel32, 'ReleaseSemaphore', 'int', ['intptr', 'int', 'void*']),
-        closeHandle: win32Function(kernel32, 'CloseHandle', 'int', ['intptr']),
-      }
-      return kernelBinding
-    } catch (error) {
-      kernelBinding = {
-        kind: 'unavailable',
-        reason: error instanceof Error ? error.message : String(error),
-      }
-      log.warn(`cross-process session locking: win32 kernel lock unavailable (${kernelBinding.reason})`)
-      return kernelBinding
-    }
-  }
-  const candidates = process.platform === 'darwin'
-    ? ['libc.dylib', '/usr/lib/libSystem.B.dylib']
-    : ['libc.so.6', 'libc.musl-x86_64.so.1', 'libc.so']
-  for (const candidate of candidates) {
-    try {
-      const libc = api.load(candidate)
-      kernelBinding = {
-        kind: 'posix',
-        flock: libc.func('int', 'flock', ['int', 'int']),
-      }
-      return kernelBinding
-    } catch {
-      // Try the next libc spelling.
-    }
-  }
-  kernelBinding = { kind: 'unavailable', reason: 'no libc flock binding' }
-  log.warn(`cross-process session locking: POSIX kernel lock unavailable (${kernelBinding.reason})`)
-  return kernelBinding
+  if (!nativeWin32) return { kind: 'unavailable', reason: 'native win32 addon unavailable' }
+  return { kind: 'native' }
 }
 
 function acquireKernel(lockPath: string): FileKernelAcquireResult {
@@ -391,71 +281,24 @@ function acquireKernel(lockPath: string): FileKernelAcquireResult {
   if (testHooks?.kernelAcquire) return testHooks.kernelAcquire(lockPath)
   const binding = kernelBindingOf()
   if (binding.kind === 'unavailable') return { status: 'unavailable' }
+  const native = nativeWin32
+  if (!native) return { status: 'unavailable' }
   try {
-    if (binding.kind === 'native') {
-      const native = nativeWin32
-      if (!native) return { status: 'unavailable' }
-      const lock = process.platform === 'win32'
-        ? native.tryAcquireWin32Semaphore(win32SemaphoreName(lockPath))
-        : native.tryAcquirePosixFlock(lockPath)
-      if (lock.status === 'acquired') {
-        let released = false
-        return {
-          status: 'acquired',
-          release: () => {
-            if (released) return
-            released = true
-            lock.release()
-          },
-        }
-      }
-      return { status: lock.status === 'contended' ? 'contended' : 'unavailable' }
-    }
-    if (binding.kind === 'posix') {
-      let fd: number
-      try {
-        fd = openSync(lockPath, 'r')
-      } catch (error) {
-        if (isErrno(error, 'ENOENT')) return { status: 'unavailable' }
-        throw error
-      }
-      if (binding.flock(fd, LOCK_EX | LOCK_NB) !== 0) {
-        try { closeSync(fd) } catch { /* best-effort */ }
-        return { status: 'contended' }
-      }
+    const lock = process.platform === 'win32'
+      ? native.tryAcquireWin32Semaphore(win32SemaphoreName(lockPath))
+      : native.tryAcquirePosixFlock(lockPath)
+    if (lock.status === 'acquired') {
       let released = false
       return {
         status: 'acquired',
         release: () => {
           if (released) return
           released = true
-          try { closeSync(fd) } catch (error) { log.warn('session lock fd close failed:', error) }
+          lock.release()
         },
       }
     }
-    const name = win32SemaphoreName(lockPath)
-    const handle = Number(binding.createSemaphore(null, 1, 1, name))
-    if (handle === 0) return { status: 'unavailable' }
-    const wait = Number(binding.wait(handle, 0))
-    if (wait === WAIT_OBJECT_0) {
-      let released = false
-      return {
-        status: 'acquired',
-        release: () => {
-          if (released) return
-          released = true
-          try { binding.releaseSemaphore(handle, 1, null) } catch (error) {
-            log.warn('session lock semaphore release failed:', error)
-          }
-          try { binding.closeHandle(handle) } catch (error) {
-            log.warn('session lock semaphore close failed:', error)
-          }
-        },
-      }
-    }
-    try { binding.closeHandle(handle) } catch { /* best-effort */ }
-    if (wait === WAIT_TIMEOUT) return { status: 'contended' }
-    return { status: 'unavailable' }
+    return { status: lock.status === 'contended' ? 'contended' : 'unavailable' }
   } catch (error) {
     log.warn(
       `cross-process session lock backend failed, keeping the gate only: ${
@@ -722,15 +565,8 @@ export function isFileLeaseHeld(lockPath: string): boolean {
 export function fileLockBackend(): FileLockBackend {
   if (testHooks?.forcePidfile) return 'pidfile'
   const binding = kernelBindingOf()
-  return binding.kind === 'posix'
-    ? 'kernel-posix'
-    : binding.kind === 'win32'
-      ? 'kernel-win32'
-      : binding.kind === 'native'
-        ? process.platform === 'win32'
-          ? 'kernel-win32'
-          : 'kernel-posix'
-        : 'pidfile'
+  if (binding.kind !== 'native') return 'pidfile'
+  return process.platform === 'win32' ? 'kernel-win32' : 'kernel-posix'
 }
 
 export function __setFileLeaseTestHooks(

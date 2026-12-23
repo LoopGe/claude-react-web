@@ -40,15 +40,6 @@ const log = createLogger('cli')
 
 async function main() {
   const argv = process.argv.slice(2)
-  // Hidden confinement-runner entry. Intercepted before parseArgv so it is not
-  // a user-visible command and never boots the server. The bundled
-  // sandbox-runner.mjs entry is the primary path; this one exists for dev /
-  // direct CLI invocations.
-  if (argv[0] === '__sandbox-run') {
-    const { runWindowsAclRunner } = await import('./sandbox/windows-acl/runner.js')
-    process.exitCode = await runWindowsAclRunner(argv.slice(1))
-    return
-  }
   const { stateDir: sd, config: configPath, command, commandArgv } = parseArgv(argv)
   // Apply --config before any loadConfig() so every reader/writer of the
   // config file (server boot, management subcommands) uses the same path.

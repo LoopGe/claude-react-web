@@ -24,17 +24,17 @@ Ported behavior (same fail-closed guarantees, no unrestricted fallback):
 - `CreateProcessAsUserW` suspended spawn with inherited stdio, kill-on-close Job assigned before `ResumeThread`, full 32-bit exit code mirror, private `TMP`/`TEMP` rewrite, per-command `dsh-*` private temp creation/removal, and Ctrl+C ignore while cleaning up. `create_dir_all`/canonicalization use Rust std where appropriate.
 - `crw-sandbox-runner.exe cleanup <dir>` revokes the standing workspace ACE and prints `{"dir","sid","cleaned"}`; `server/cli/sandbox.ts` invokes it when available.
 
-`server/sandbox/windows-acl/provider.ts` resolves the native exe first (env `CRW_SANDBOX_RUNNER` override, bundled prebuilds relative to source/bundled CLI/desktop, `app.asar.unpacked` sibling), classifies `.mjs`/`.js` explicit entries as the legacy Node runner, and falls back to the legacy JS runner while migration completes. The new exe is used directly (`argv = [exe, ...runnerArgs]`, no Electron-as-Node wrapper). `server/sandbox/windows-acl/native-runner.ts` shares the path resolution between provider and cleanup.
+`server/sandbox/windows-acl/provider.ts` resolves the native exe (env `CRW_SANDBOX_RUNNER` override, bundled prebuilds relative to source/bundled CLI/desktop, `app.asar.unpacked` sibling) and always builds `argv = [exe, ...runnerArgs]` with `env = process.env`; there is no Node/Electron-as-Node wrapper. `server/sandbox/windows-acl/native-runner.ts` shares path resolution between provider and cleanup. The legacy TypeScript runner, `runner-entry.ts`, FFI/ACL/token modules and `__sandbox-run` CLI entry are deleted; `cleanup` uses only the native exe JSON result.
 
 ## Alternatives considered
 
 - Keep the TS runner and only move its FFI calls into the process-primitives addon: smaller port, but the runner would still need Node/Electron-as-Node startup and host package runtime coupling; a standalone exe is the right security boundary and removes the largest koffi consumer.
 - One sidecar process for process/job/lock/PTY too: extra IPC in synchronous exit-hook paths; the addon (`native/win32`) is already in place for those.
 - Use `windows` crate + COM wrappers: heavier than the raw `windows-sys` surface copied from the already-verified x64 ABI constants; no COM needed.
-- Rewrite the legacy TS runner tests/paths immediately: deferred until the Rust runner soaks in CI/packaged builds; both paths share the same argv/failure-signature contract and are tested.
+- Rewrite the legacy TS runner tests/paths immediately: deferred during the first runner commit so both paths shared the same argv/failure-signature contract while the Rust runner soaked; the follow-up cleanup phase removed the legacy path and its build entries.
 
 ## Consequences
 
-- Native runner is the default when its prebuild exists; legacy `dist/sandbox-runner.mjs` remains buildable/packaged and is the fallback when the exe is absent. koffi remains only as fallback for `win32-job`/`file-lease` and the legacy TS sandbox runner/cleanup until the cleanup phase removes both.
+- The native runner exe is the only Windows ACL runner; its `cleanup` subcommand is the only cleanup implementation. The legacy `dist/sandbox-runner.mjs` build artifact, TS runner/FFI sources and koffi dependency/asarUnpack entries are removed.
 - Verified locally (Windows x64, PowerShell under the restricted token): inside write succeeds, outside write is denied, timeout kills the runner tree (e2e `kills the runner process tree`), `cleanup` removes the standing ACE. Existing `provider.test.ts`/`e2e-sandbox.test.ts` pass against the exe; new provider test pins direct argv; Rust unit tests cover SID golden vectors, command-line quoting and argv parsing. `windows-acl-run:` + exit 127 remains the failure signature; `enforcement: partial` and denial signatures unchanged.
 - Release packaging now uploads every file under `native/prebuilds/<key>/` (search/win32 addons + runner exe) instead of only `search.node`; Windows CI builds the runner and runs its Rust tests plus provider/e2e sandbox tests.

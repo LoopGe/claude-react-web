@@ -3,7 +3,7 @@
 // Real-process pins for one shared stdio connection's lifecycle. Nothing here
 // mocks the MCP SDK: the stdio fixture is spawned for real, the child PID is
 // captured from the transport, and teardown is proven by the fixture's `bye`
-// marker plus a platform process-liveness check (koffi `processIdentity` on
+// marker plus a platform process-liveness check (native win32 addon `processIdentity` on
 // win32, `process.kill(pid, 0)` on POSIX).
 
 import { afterEach, describe, expect, it } from 'vitest'
@@ -500,7 +500,7 @@ describe('SharedRecord cleanup death gate', () => {
     expectChildAlive(pid)
   }, 15_000)
 
-  // Blocking-read cadence pin: on a koffi-absent win32 host the identity
+  // Blocking-read cadence pin: on a native win32 addon-absent win32 host the identity
   // probe is captureBirthTime's BLOCKING PowerShell spawnSync (~0.5-0.9s per
   // read), so the exit confirmation must not busy-poll it at EXIT_POLL_MS —
   // a hung close would freeze the event loop for the whole window. An
@@ -572,12 +572,12 @@ describe('SharedRecord cleanup death gate', () => {
     expectChildAlive(rec.pid!)
   }, 15_000)
 
-  // R5 regression pin: with the koffi FFI available, dead-pid identity reads
+  // R5 regression pin: with the native win32 addon FFI available, dead-pid identity reads
   // must stay on the microsecond FFI path — a per-read PowerShell fallback
   // (~0.5-0.9s each, blocking spawnSync) would stall every healthy close.
   // 10 reads in <500ms tolerates heavy load but fails by an order of
   // magnitude if the PS leg comes back. Runs only where FFI is available
-  // (the same clean self-PID probe the capability gate uses); on koffi-absent
+  // (the same clean self-PID probe the capability gate uses); on native win32 addon-absent
   // hosts the PS leg IS the intended rescue, so there is nothing to pin.
   it.runIf(process.platform === 'win32' && processIdentity(process.pid) !== null)(
     'dead-pid identity reads stay FFI-fast (no per-close PowerShell stall)',

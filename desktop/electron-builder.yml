@@ -17,14 +17,13 @@ directories:
   output: dist/desktop/dist
   buildResources: desktop/build
 
-# The main process is a self-contained esbuild bundle; only the native addons
-# (koffi, node-pty) and the Linux Landlock launcher package stay external
-# and are shipped intact below.
+# The main process is a self-contained esbuild bundle; native addons/runner
+# (native/prebuilds), node-pty (POSIX terminal fallback) and the Linux Landlock
+# launcher package stay external and are shipped intact below.
 files:
   - dist/desktop/main.mjs
   - dist/desktop/preload.cjs
   - dist/desktop/preload-update-dialog.cjs
-  - dist/desktop/sandbox-runner.mjs
   - dist/plugins/**
   - dist/client/**
   - native/prebuilds/**
@@ -44,27 +43,15 @@ extraResources:
   - from: desktop/build/icon.ico
     to: tray.ico
 
-# koffi's native .node addon needs the real filesystem (LoadLibrary cannot read
-# it out of asar) — and in koffi 3.1.1 the prebuilt .node ships in the @koromix
-# platform optional package (node_modules/@koromix/koffi-win32-x64/win32_x64/
-# koffi.node), NOT under node_modules/koffi/build: its loader tries the @koromix
-# package first. Unpacking only node_modules/koffi/** would leave the actual
-# .node inside app.asar, so the packaged win32 host would silently degrade to
-# the taskkill fallback and lose the kernel kill-on-close guarantee. Both trees
-# are unpacked. node-pty (embedded terminal, optional dep) needs the same
-# treatment: its N-API prebuilds (prebuilds/<platform>/*.node) cannot be
-# dlopen'd out of asar, and its JS lib forks helper processes
-# (conpty_console_list_agent on win32, spawn-helper on unix) that must exist as
-# real files. The whole tree is unpacked. dist/plugins needs the real
-# filesystem for a different reason: plugin service entries are loaded with a
-# dynamic import() of a cache-busted file: URL (app-plugins/runtime-v2/runner),
-# which Node's ESM loader resolves outside Electron's asar fs patch — and
-# built-in-marketplace installs dev-link into this very dir, so plugin code
-# executes from exactly here at runtime.
+# Native .node addons and the sandbox runner executable need the real filesystem
+# (dlopen/LoadLibrary/exec cannot read out of asar); native/prebuilds is shipped
+# and unpacked. node-pty remains the POSIX terminal fallback and needs the same
+# unpack treatment (its prebuilds and helper processes must exist as real files).
+# dist/plugins needs the real filesystem because plugin service entries are
+# loaded with a dynamic import() of a cache-busted file URL; built-in
+# marketplace installs dev-link into this dir too.
 asar: true
 asarUnpack:
-  - node_modules/koffi/**
-  - node_modules/@koromix/**
   - node_modules/node-pty/**
   # Linux Landlock launcher (S6 POSIX sandbox): the prebuilt executable must be
   # spawnable from the real filesystem, not from inside app.asar.
@@ -74,17 +61,10 @@ asarUnpack:
   # server loader resolves the app.asar.unpacked sibling for packaged hosts.
   - native/prebuilds/**
 
-# Skip @electron/rebuild's native source rebuild. Both native deps are N-API
-# with shipped prebuilds that load under Electron's Node unchanged (N-API is
-# ABI-stable across Node/Electron majors): node-pty's prebuilds/<platform>/*.node
-# (probe-verified loading + ConPTY round-trip on Electron 33.4.11) and koffi's
-# @koromix platform .node. node-pty is the ONLY production module with a
-# binding.gyp, so @electron/rebuild classifies it as node-gyp and tries to
-# rebuild it from source — which fails on hosts without the VS/node-gyp
-# toolchain even though the rebuild is unnecessary. koffi has no binding.gyp and
-# is already skipped by @electron/rebuild, so disabling the rebuild step leaves
-# koffi's prebuild handling exactly as before. The prebuilds are shipped as-is
-# and asarUnpack'd above so they can be dlopen'd / LoadLibrary'd.
+# Skip @electron/rebuild's native source rebuild. node-pty (POSIX terminal
+# fallback) is N-API with shipped prebuilds that load under Electron unchanged;
+# disabling the rebuild avoids requiring node-gyp/VS toolchains on hosts where
+# the source rebuild is unnecessary.
 npmRebuild: false
 
 mac:

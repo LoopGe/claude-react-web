@@ -3,7 +3,7 @@
 // Real-process pins for the host-global refcounted registry. Nothing here mocks
 // the MCP SDK: the stdio fixture is spawned for real, children are counted by
 // the PID each record captures from its transport, and teardown is proven by a
-// platform process-liveness check (koffi `processIdentity` on win32,
+// platform process-liveness check (native win32 addon `processIdentity` on win32,
 // `process.kill(pid, 0)` on POSIX).
 
 import { afterEach, describe, expect, it } from 'vitest'
