@@ -66,7 +66,7 @@ import {
   type SessionToolProfile,
 } from '../shared/tool-profile.js'
 import type { SessionOutlineSnapshot } from '../shared/session-outline.js'
-import type { WsMessageConsumed, WsMessageSteered, WsMessageQueued, WsMessagesWithdrawn, WsMessagesEvicted, RebuildBlocker, WsTerminalSnapshot, WsTerminalOutput, WsTerminalState } from './ws-protocol.js'
+import type { WsMessageConsumed, WsMessageSteered, WsMessageQueued, WsMessagesWithdrawn, WsMessagesEvicted, RebuildBlocker } from './ws-protocol.js'
 import type { TurnChangesPayload, TurnDiffOptions, TurnDiffPayload, WsTurnChanges } from '../shared/turn-changes.js'
 import { toolTargetPaths } from './snapshot/tool-targets.js'
 import { isInsideWorkTree, tryCaptureGitHead, tryCaptureRepoRoot } from './git.js'
@@ -75,10 +75,7 @@ import { cancelGitBroadcast } from './git-broadcast.js'
 import { metrics } from './metrics.js'
 import { ringImagePayload } from './ring-metrics.js'
 import { execCommand, escapeXml } from './exec.js'
-import { TerminalSession } from './terminal.js'
-import { TerminalScreenStore } from './terminal-store.js'
-import { terminalCapability } from './terminal-capability.js'
-import { createPushable, type Pushable } from './pushable.js'
+import { SessionTerminalService, type TerminalChannelFrame } from './session-terminal.js'
 import type { TerminalSnapshot } from '../shared/terminal.js'
 import { config as defaultConfig, effectiveDefaultProvider, effectiveProfileFor } from './config.js'
 import { findProfile, profileDefaultModel } from './profiles.js'
@@ -592,11 +589,6 @@ function debugContextUsageMismatch(
 
 const log = createLogger('session')
 
-/** One frame on the per-session terminal channel. Ephemeral: never enters
- *  the history ring or the message channel — the manager fans it out to the
- *  terminal-channel pushables only. */
-type TerminalChannelFrame = WsTerminalSnapshot | WsTerminalOutput | WsTerminalState
-
 /** How far the cached LiteContextUsage and the CLI's live breakdown may
  *  diverge (in either direction, as a ratio of the larger to the smaller)
  *  before debugSession flags `contextUsageMismatch`. Normal lens jitter
@@ -697,21 +689,10 @@ export class SessionManager {
    *  remove) and service-driven writes (capture / recordAnchor /
    *  appendPatch) share one writer per session. */
   private snapshots: SnapshotService
-  /** Embedded terminal: one PTY shell slot per session, keyed by session id
-   *  — deliberately NOT on the live Session: terminal ops serve dormant
-   *  sessions too (meta.cwd), without ever waking the SDK. Lazy: materialized
-   *  on the first terminal op (terminalSlot); dropped on unload/shutdown
-   *  (dispose + flush KEEPS the persisted screen for restart restore);
-   *  delete additionally removes the file. */
-  private terminals = new Map<string, TerminalSession>()
-  /** Durable screen persistence: <stateDir>/terminal-screens/<id>.json. */
-  private terminalStore: TerminalScreenStore
-  /** Per-session terminal-channel subscribers (snapshot/output/state frames).
-   *  Manager-owned like `terminals` — the channel serves dormant sessions, so
-   *  it cannot live on the live Session or the SessionEventBroadcaster. Each
-   *  WS subscriber gets its own pushable so a slow viewer never blocks the
-   *  producer or another tab; a viewer that detects a seq gap resyncs. */
-  private terminalSubscribers = new Map<string, Set<Pushable<TerminalChannelFrame>>>()
+  /** Embedded terminal service: owns PTY slots, persisted screens, channel
+   *  subscribers and terminal metrics. Manager only projects lifecycle
+   *  facts and exposes the public facade. */
+  private terminalService: SessionTerminalService
   private mcpStore?: McpConfigStore
   private managedMcpRegistry?: ManagedMcpRegistry
   /** Session-contribution sources: read for opaque selection tokens and
@@ -938,7 +919,17 @@ export class SessionManager {
     this.resultFrameStore = new ResultFrameStore(this.store.getDir(), this.historyCap)
     this.taskResultStore = new TaskResultStore(this.store.getDir())
     this.taskOutputStore = new TaskOutputStore(this.store.getDir())
-    this.terminalStore = new TerminalScreenStore(this.store.getDir())
+    this.terminalService = new SessionTerminalService({
+      stateDir: this.store.getDir(),
+      host: {
+        resolveSession: (id) => {
+          const live = this.sessions.get(id)
+          const meta = live ? live.meta : this.store?.get(id)
+          return meta ? { exists: true, cwd: meta.cwd } : { exists: false }
+        },
+        notifyLifecycleChanged: (id) => this.broadcastTerminalLifecycle(id),
+      },
+    })
     this.forkSeedStore = new ForkSeedStore(this.store.getDir())
     // Shadow-repo file snapshots: build the store and service against the
     // same stateDir so direct copyForFork/remove and service-driven capture
@@ -977,7 +968,7 @@ export class SessionManager {
       pendingPermissionCount: (s) => this.permBroker.pendingCount(s),
       unload: (id, opts) => this.unload(id, opts),
       sweepOrphanWorktrees: () => this.sweepOrphansTick(),
-      onGcTick: () => { void this.recordRetentionMetrics(); this.recordTerminalActive() },
+      onGcTick: () => { void this.recordRetentionMetrics(); this.terminalService.recordActiveGauge() },
     })
 
     // RecapManager — owns the lifecycle (pending — ready/error) for the
@@ -3883,48 +3874,13 @@ export class SessionManager {
     s?.runtime.misc.execAbort?.abort()
   }
 
-  // --- embedded terminal (one PTY slot per session) -------------------------
+  // --- embedded terminal facade ---------------------------------------------
   //
-  // Every public op works on live AND dormant sessions: the slot resolves
+  // Every public op works on live AND dormant sessions: the service resolves
   // from the live map or the persisted meta (never requireLive/requireRunnable
   // — a dormant session's terminal must not spawn a Query). The slot owns the
-  // shell, the headless screen and its persistence; the manager owns the
-  // channel fan-out. Output never enters the history ring or message channel.
-
-  /** The session's terminal slot, materialized lazily on first use. Single
-   *  capability gate for every public terminal op (HttpError 400 when the
-   *  node-pty probe failed); unknown session → 404; a session without a cwd
-   *  cannot host a shell (same contract as execInSession). The constructor
-   *  restores any persisted screen but never spawns — create() does. */
-  private terminalSlot(id: string): TerminalSession {
-    if (!terminalCapability().supported) throw new HttpError(400, 'terminal not supported')
-    const existing = this.terminals.get(id)
-    if (existing) return existing
-    const live = this.sessions.get(id)
-    const meta = live ? live.meta : this.store?.get(id)
-    if (!meta) throw new HttpError(404, `session ${id} not found`)
-    const cwd = meta.cwd
-    if (!cwd) throw new HttpError(400, 'session has no cwd — cannot open a terminal')
-    const slot = new TerminalSession({
-      sessionId: id,
-      cwd,
-      store: this.terminalStore,
-      events: {
-        onOutput: (terminalId, seq, data) => {
-          metrics.count('terminal_output_bytes', undefined, Buffer.byteLength(data, 'utf8'))
-          this.pushTerminalFrame(id, { kind: 'terminal-output', sessionId: id, terminalId, seq, data })
-        },
-        onState: (terminalId, state) => {
-          this.pushTerminalFrame(id, { kind: 'terminal-state', sessionId: id, terminalId, state })
-          // Lifecycle fact for every tab (the composer indicator reads
-          // SessionInfo.terminalRunning without a terminal subscription).
-          this.broadcastTerminalLifecycle(id)
-        },
-      },
-    })
-    this.terminals.set(id, slot)
-    return slot
-  }
+  // shell, the headless screen and its persistence; the service owns the
+  // channel fan-out, and the manager projects the lifecycle fact.
 
   /** Broadcast a session-update carrying the current terminalRunning fact.
    *  Terminal transitions (spawn / exit / close / dispose) are lifecycle
@@ -3941,93 +3897,30 @@ export class SessionManager {
     if (meta) this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(meta) })
   }
 
-  /** Fan one frame out to the session's terminal-channel subscribers. */
-  private pushTerminalFrame(id: string, frame: TerminalChannelFrame): void {
-    const subs = this.terminalSubscribers.get(id)
-    if (!subs) return
-    for (const sub of subs) {
-      try { sub.push(frame) } catch { /* subscriber dead — skip */ }
-    }
-  }
-
-  /** End every terminal-channel subscriber for a session and drop the set.
-   *  The channel is manager-owned (dormant-capable), so it is NOT part of
-   *  endAllSubscribers — unload/delete/shutdown call this explicitly. */
-  private endTerminalSubscribers(id: string): void {
-    const subs = this.terminalSubscribers.get(id)
-    if (!subs) return
-    for (const sub of subs) {
-      try { sub.end() } catch { /* subscriber dead — skip */ }
-    }
-    this.terminalSubscribers.delete(id)
-  }
-
-  /** Dispose one terminal slot on the unload/shutdown path: kill the tree
-   *  (dispose flushes pending persistence FIRST — KEEP the file, a later
-   *  create restores it), end its channel subscribers, drop the slot so the
-   *  next terminal op re-materializes from meta (a disposed slot would not
-   *  re-load the file). The flush is best-effort inside dispose(): unload
-   *  runs from caller-less contexts (GC force-unload, shutdown) where a
-   *  write failure (ENOSPC, Windows EPERM on a locked tmp) must log, never
-   *  crash.
-   *
-   *  Attached viewers heal BEFORE the channel ends: an idle terminal-state
-   *  frame is pushed first (a keep-alive client otherwise freezes at
-   *  'running' with no frame to transition it), and the session-update
-   *  terminalRunning fact heals tabs with no terminal subscription. */
-  private disposeTerminal(id: string): void {
-    const terminal = this.terminals.get(id)
-    if (terminal) {
-      terminal.dispose()
-      this.terminals.delete(id)
-      this.pushTerminalFrame(id, {
-        kind: 'terminal-state',
-        sessionId: id,
-        terminalId: '',
-        state: terminal.snapshot().state,
-      })
-      this.broadcastTerminalLifecycle(id)
-    }
-    this.endTerminalSubscribers(id)
-  }
-
-  /** terminal_active gauge — running PTY slots, sampled on the GC tick
-   *  where the other retention gauges ride. */
-  private recordTerminalActive(): void {
-    let n = 0
-    for (const terminal of this.terminals.values()) if (terminal.running) n++
-    metrics.gauge('terminal_active', n)
-  }
-
   /** Spawn the session's shell (idle/exited) or attach to the live one
    *  (running — idempotent, no second spawn). Works on dormant sessions. */
   terminalCreate(id: string, cols: number, rows: number): TerminalSnapshot {
-    const slot = this.terminalSlot(id)
-    const wasRunning = slot.running
-    const snapshot = slot.create(cols, rows)
-    // spawn_total counts real spawns — create while running is an attach.
-    if (!wasRunning) metrics.count('terminal_spawn_total')
-    return snapshot
+    return this.terminalService.terminalCreate(id, cols, rows)
   }
 
   /** Raw keystroke/paste data for the live generation (stale/dead → 409). */
   terminalInput(id: string, terminalId: string, data: string): void {
-    this.terminalSlot(id).input(terminalId, data)
+    this.terminalService.terminalInput(id, terminalId, data)
   }
 
   /** Resize the live shell and its headless screen (stale/dead → 409). */
   terminalResize(id: string, terminalId: string, cols: number, rows: number): void {
-    this.terminalSlot(id).resize(terminalId, cols, rows)
+    this.terminalService.terminalResize(id, terminalId, cols, rows)
   }
 
   /** Explicit close: kill the tree, remove the persisted screen, idle. */
   terminalClose(id: string): void {
-    this.terminalSlot(id).close()
+    this.terminalService.terminalClose(id)
   }
 
   /** The current attach/resync seed (serialized screen + generation + seq). */
   terminalSnapshot(id: string): TerminalSnapshot {
-    return this.terminalSlot(id).snapshot()
+    return this.terminalService.terminalSnapshot(id)
   }
 
   /** Per-session terminal-channel subscription. Mirrors
@@ -4040,33 +3933,7 @@ export class SessionManager {
     snapshot: TerminalSnapshot | null
     unsubscribe: () => void
   } | null {
-    if (!terminalCapability().supported) throw new HttpError(400, 'terminal not supported')
-    if (!this.sessions.has(id) && !this.store?.get(id)) return null
-    const slot = this.terminalSlot(id)
-    let subs = this.terminalSubscribers.get(id)
-    if (!subs) {
-      subs = new Set()
-      this.terminalSubscribers.set(id, subs)
-    }
-    // Bounded drop-oldest queue: a slow viewer falls behind and resyncs
-    // (terminal-resync) rather than blocking the producer or growing RAM.
-    const pushable = createPushable<TerminalChannelFrame>(`term-${id.slice(0, 8)}`, 256)
-    subs.add(pushable)
-    return {
-      iterable: pushable.iterable,
-      snapshot: slot.snapshot(),
-      unsubscribe: () => {
-        subs.delete(pushable)
-        pushable.end()
-        // Identity guard: endTerminalSubscribers (unload/sleep) drops the map
-        // entry but leaves this set intact, so a stale unsubscribe running
-        // after a re-subscribe must not delete the NEWER set the map now
-        // holds — only retire the entry when it is still THIS set.
-        if (subs.size === 0 && this.terminalSubscribers.get(id) === subs) {
-          this.terminalSubscribers.delete(id)
-        }
-      },
-    }
+    return this.terminalService.subscribeTerminal(id)
   }
 
   /** `/clear` — non-destructive context reset.
@@ -4493,7 +4360,7 @@ export class SessionManager {
         // The parent turn may have already finished while a background
         // subagent — or the embedded terminal — is still running; blame the
         // real blocker, not the turn.
-        const terminalRunning = this.terminals.get(id)?.running === true
+        const terminalRunning = this.terminalService.isRunning(id)
         const hasBackgroundSubagent = this.backgroundSubagentCount(s) > 0
         throw new HttpError(
           409,
@@ -8443,10 +8310,7 @@ export class SessionManager {
       // never saw it) is closed here, and a bare persisted file with no slot
       // is removed directly. Every call is idempotent when its target is
       // absent.
-      this.terminals.get(id)?.close()
-      this.terminals.delete(id)
-      this.endTerminalSubscribers(id)
-      this.terminalStore.remove(id)
+      this.terminalService.delete(id)
       this.permanentClearReplacementIds.delete(id)
       if (!opts?.deleteTranscript) {
         void this.promptUuidStore.remove(id)
@@ -8531,7 +8395,7 @@ export class SessionManager {
     // Embedded terminal: same lifecycle bound — kill the shell tree, but
     // KEEP the persisted screen (unload is reversible; a later create
     // restores it). Delete removes the file separately (doDeleteLocked).
-    this.disposeTerminal(id)
+    this.terminalService.dispose(id)
     // Abort an in-flight /handoff summarize on the same lifecycle bound: its
     // aux call must not keep burning tokens against a session being torn down
     // (the compact tail would 404 anyway once the store entry is gone).
@@ -9138,7 +9002,7 @@ export class SessionManager {
     // real PTY too, and unload() only tears down live sessions. Sweep the
     // remaining slots with the same dispose + flush (keep-file) contract so
     // no shell outlives the server.
-    for (const id of [...this.terminals.keys()]) this.disposeTerminal(id)
+    this.terminalService.disposeAll()
     // Await remaining pump tasks so SDK subprocesses exit cleanly.
     // unload() without terminate doesn't await the pump (GC speed), but
     // on shutdown we want a clean exit — give each pump up to 5 s.
@@ -9272,8 +9136,8 @@ export class SessionManager {
     return {
       defaultProvider: this.defaultProvider,
       capsOf: (provider) => this.capsOf(provider),
-      terminalSupported: terminalCapability().supported,
-      terminalRunning: (id) => this.terminals.get(id)?.running === true,
+      terminalSupported: this.terminalService.isSupported(),
+      terminalRunning: (id) => this.terminalService.isRunning(id),
       teamModeEnabled: (rootId) => this.teamModeEnabled(rootId),
     }
   }
@@ -9392,7 +9256,7 @@ export class SessionManager {
     if (this.backgroundSubagentCount(s) > 0) return 'working'
     // A running embedded terminal joins the idle guard exactly like a
     // background subagent: sleep must not silently kill the user's shell.
-    if (this.terminals.get(s.meta.id)?.running) return 'working'
+    if (this.terminalService.isRunning(s.meta.id)) return 'working'
     return 'idle'
   }
 

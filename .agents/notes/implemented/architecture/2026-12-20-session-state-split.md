@@ -158,6 +158,17 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   from `session-manager.ts` for compatibility. `quiesceEligible` and rebuild
   fences read `hasInFlightSend` instead of a manager-owned `sendStates` map; no
   runtime or persistence shape changed.
+- **Embedded-terminal slots and channels live in `SessionTerminalService`.**
+  The service (`server/session-terminal.ts`) owns the per-session PTY slot map,
+  `TerminalScreenStore`, terminal-channel subscribers and terminal metrics.
+  It receives a narrow `SessionTerminalHost` (`resolveSession` for live or
+  persisted meta cwd, `notifyLifecycleChanged`) instead of importing
+  `SessionManager`; the manager retains only the lifecycle projection
+  (`broadcastTerminalLifecycle`) and its public terminal facade. `dispose`,
+  `disposeAll` and `delete` preserve the existing unload/shutdown keep-file
+  versus delete-remove-file contracts, idle-frame-before-channel-end ordering,
+  capability/unknown/cwd HTTP errors and bounded subscriber semantics. No
+  wire, persistence or `SessionBroadcaster` terminal contract changed.
 - **Persisted writes go through one gateway.** `patchSessionMeta` /
   `touchSessionMeta` / `checkpointSessionMeta` in `session-meta.ts` are the
   only direct meta mutators; `SessionMetaPatch` excludes immutable identity
@@ -267,6 +278,12 @@ also aligns the property name with the bucket it now lives in.
   session stats and compaction/precompute flows; tests cover context facts,
   auxiliary usage accounting, probe timeout release, mid-turn join semantics,
   precompute cancellation, manual-compact request recording and handoff cancel.
+- `server/session-terminal.ts` / `server/session-terminal.test.ts`:
+  `SessionTerminalService` owning PTY slots, persisted screens, terminal
+  subscribers and metrics; focused tests cover host resolution/error mapping,
+  capability-gate precedence and idempotent lifecycle teardown, while
+  `server/session-manager.terminal.test.ts` remains the real-shell integration
+  contract.
 - `server/session-turn.ts` / `server/session-turn.test.ts`:
   `SessionTurnController` owning send/steer/withdraw/interrupt/attachment/anchor
   and turn-settling flows; tests cover idle dispatch/idempotency, queued
@@ -337,6 +354,10 @@ Given up / known edges:
   pins the one-way import graph. `session-pump.ts` imports the pure context
   usage module rather than the coordinator, and the manager retains
   `buildPumpDeps` / pump-exit lifecycle as composition/orchestration code.
+- Terminal slot/channel state is reached through `SessionTerminalService` and
+  the manager's public terminal facade; new terminal code belongs in the
+  service with host callbacks rather than growing manager fields or importing
+  `SessionManager` back.
 
 ## Testing
 
@@ -348,11 +369,13 @@ Given up / known edges:
   fallback/context reads, transient reason/phase, team helper.
 - `server/session-state-boundary.test.ts`: no direct `*.meta.<field> =`
   assignments outside `session-meta.ts`.
-- `server/session-usage-compaction.test.ts`, `server/session-turn.test.ts` and
-  `server/session-coordinator-boundaries.test.ts`: focused coordinator tests
-  (usage facts/accounting/probe timeout/turn join/precompute cancel/manual
+- `server/session-usage-compaction.test.ts`, `server/session-turn.test.ts`,
+  `server/session-terminal.test.ts` and
+  `server/session-coordinator-boundaries.test.ts`: focused coordinator/service
+  tests (usage facts/accounting/probe timeout/turn join/precompute cancel/manual
   request; send idempotency/queue/steer/withdraw paths, turn-settle ordering and
-  input consumption) plus the structural import-direction guard.
+  input consumption; terminal host/error/capability boundaries) plus the
+  structural import-direction guard.
 - Broker, pump, manager, MCP, skills, steering, file-block, watcher, broadcast,
   health, e2e and fixture suites updated for `Session.meta`, `Session.runtime`
   domains and `Session.services`; `server/session-transcript.test.ts` covers the
