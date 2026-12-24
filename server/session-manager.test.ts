@@ -12,7 +12,7 @@ import * as nodeFs from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
-import { liveSessionOf, liveSessionsOf, liveSessionMaybeOf, taskWorkOf, transcriptOf, turnOf, usageCompactionOf } from './__test-utils__/session.js'
+import { liveSessionOf, liveSessionsOf, liveSessionMaybeOf, spawnOptionsOf, taskWorkOf, transcriptOf, turnOf, usageCompactionOf } from './__test-utils__/session.js'
 import { SUBSCRIBER_QUEUE_CAP } from './async-subscription.js'
 import { encodeCwd, subagentTranscriptPath } from './subagent-watcher.js'
 import { hasNativeSessionLog } from './providers/native/session-log/log.js'
@@ -1645,27 +1645,29 @@ describe('SessionManager', () => {
     const info = await sm.create({})
     const internals = sm as unknown as {
       autoResume: (session: unknown) => Promise<boolean>
-      buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
     }
     const session = liveSessionOf(sm, info.id)
     // Establish the autoResume precondition (a completed turn).
     ;(session as { meta: { lastTurnAt?: number } }).meta.lastTurnAt = Date.now()
     let releaseResumeOpts!: (opts: Record<string, unknown>) => void
-    internals.buildResumeOpts = vi.fn((): Promise<Record<string, unknown>> => new Promise((resolve) => {
-      releaseResumeOpts = resolve
+    const buildSpy = vi.spyOn(spawnOptionsOf(sm), 'buildResumeOptions').mockImplementation((): Promise<Options> => new Promise((resolve) => {
+      releaseResumeOpts = resolve as (opts: Record<string, unknown>) => void
     }))
     ;(session as unknown as { exiting: boolean }).exiting = true
-
-    const resuming = internals.autoResume(session)
-    // A concurrent unload() (Delete / shutdown) removes the session from the
-    // live map while the resume setup is still pending.
-    await sm.unload(info.id)
-    // Release resume opts — the post-await liveness re-check must see the
-    // session is gone and return WITHOUT respawning a Query for a dead session.
-    releaseResumeOpts({ resume: info.id })
-    await expect(resuming).resolves.toBe(true)
-    // No respawn happened: still exactly one mock handle (the original).
-    expect(mockHandles).toHaveLength(1)
+    try {
+      const resuming = internals.autoResume(session)
+      // A concurrent unload() (Delete / shutdown) removes the session from the
+      // live map while the resume setup is still pending.
+      await sm.unload(info.id)
+      // Release resume opts — the post-await liveness re-check must see the
+      // session is gone and return WITHOUT respawning a Query for a dead session.
+      releaseResumeOpts({ resume: info.id })
+      await expect(resuming).resolves.toBe(true)
+      // No respawn happened: still exactly one mock handle (the original).
+      expect(mockHandles).toHaveLength(1)
+    } finally {
+      buildSpy.mockRestore()
+    }
   })
 
   it('rejects a user turn when the provider input is already closed', async () => {
@@ -5219,10 +5221,9 @@ describe('SessionManager', () => {
     let restartReachedOptions = false
     const smPrivate = sm as unknown as {
       deleteLockMaxWaitMs: number
-      buildResumeOpts: (session: Session) => Promise<Options>
     }
     smPrivate.deleteLockMaxWaitMs = 0
-    const restartSpy = vi.spyOn(smPrivate, 'buildResumeOpts').mockImplementation(() => {
+    const restartSpy = vi.spyOn(spawnOptionsOf(sm), 'buildResumeOptions').mockImplementation(() => {
       restartReachedOptions = true
       return gate
     })
@@ -13874,14 +13875,14 @@ describe('SessionManager', () => {
 
     type PrivateSm = {
       applySessionMcpServers: (...args: unknown[]) => Promise<unknown>
-      buildResumeOpts: (...args: unknown[]) => Promise<unknown>
+      buildResumeOptions: (...args: unknown[]) => Promise<unknown>
     }
 
     /** Park the FIRST call of a private async seam on a gate; later calls pass
      *  straight through. Returns the gate and the call log (first arg). */
     function parkFirstCall(name: keyof PrivateSm): { gate: ReturnType<typeof deferred>; calls: unknown[] } {
-      const target = sm as unknown as PrivateSm
-      const orig = target[name].bind(sm)
+      const target = spawnOptionsOf(sm) as unknown as PrivateSm
+      const orig = target[name].bind(target)
       const gate = deferred()
       const calls: unknown[] = []
       vi.spyOn(target, name).mockImplementation(async (...args: unknown[]) => {
@@ -13958,7 +13959,7 @@ describe('SessionManager', () => {
       try {
         __setConfigForTest({ profiles: [profile('A'), profile('B')], activeProfileId: 'A' })
         const x = await liveWithTurn({ profileId: 'A', model: 'vendor/model-A' })
-        const { gate, calls } = parkFirstCall('buildResumeOpts')
+        const { gate, calls } = parkFirstCall('buildResumeOptions')
         const handlesBefore = mockHandles.length
 
         const pinning = sm.setProfile(x, 'B', 'now')
@@ -13982,7 +13983,7 @@ describe('SessionManager', () => {
 
     it('interrupt(X) is not blocked by a parked restart(X)', async () => {
       const x = await liveWithTurn()
-      const { gate } = parkFirstCall('buildResumeOpts')
+      const { gate } = parkFirstCall('buildResumeOptions')
       const restarting = sm.restart(x)
       await tick()
       await within(sm.interrupt(x), 1000)
@@ -14719,13 +14720,12 @@ describe('MCP re-spawn semantics', () => {
     mockHandles[0].emit({ type: 'result', session_id: info.id })
     await tick()
     const internals = sm as unknown as {
-      buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
       respawnInPlace: (session: unknown, opts: Record<string, unknown>, reason: string) => Promise<void>
     }
     const session = liveSessionOf(sm, info.id)
-    const resumeOpts = await internals.buildResumeOpts(session)
+    const resumeOpts = await spawnOptionsOf(sm).buildResumeOptions(session)
     // Precondition: the stamp is present on the resume opts when they leave
-    // buildResumeOpts (snapshotMeta is NOT called on this path, so the stamp
+    // buildResumeOptions (snapshotMeta is NOT called on this path, so the stamp
     // is dead weight here — but must not reach the SDK either way).
     expect((resumeOpts as { enabledMcpServers?: string[] }).enabledMcpServers).toEqual(['global-a'])
     await internals.respawnInPlace(session, resumeOpts as Record<string, unknown>, 'test')
@@ -14756,11 +14756,10 @@ describe('MCP re-spawn semantics', () => {
     mockHandles[0].emit({ type: 'result', session_id: info.id })
     await tick()
     const internals = sm as unknown as {
-      buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
       respawnInPlace: (session: unknown, opts: Record<string, unknown>, reason: string) => Promise<void>
     }
     const session = liveSessionOf(sm, info.id)
-    const resumeOpts = await internals.buildResumeOpts(session)
+    const resumeOpts = await spawnOptionsOf(sm).buildResumeOptions(session)
     await internals.respawnInPlace(session, resumeOpts as Record<string, unknown>, 'test')
     const opts = mockHandles[1].options as { disallowedTools?: string[] }
     expect(opts.disallowedTools).toEqual(['WebSearch'])
@@ -17835,11 +17834,10 @@ describe('file-reference guidance (spawn + resume wiring)', () => {
   it('buildResumeOpts (autoResume / crash-recovery / restart) carries the guidance', async () => {
     const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
     const internals = sm as unknown as {
-      buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
       respawnInPlace: (session: unknown, opts: Record<string, unknown>, reason: string) => Promise<void>
     }
     const session = liveSessionOf(sm, info.id)
-    const resumeOpts = await internals.buildResumeOpts(session)
+    const resumeOpts = await spawnOptionsOf(sm).buildResumeOptions(session)
     const sp = resumeOpts.systemPrompt as { type?: string; append?: string }
     expect(sp?.type).toBe('preset')
     expect(sp?.append).toContain(FILE_REFERENCE_GUIDANCE)

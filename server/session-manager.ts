@@ -13,7 +13,7 @@
 // stuck-session detector fires. A periodic tick checks for stuck sessions
 // (mid-turn silence exceeding workingStuckMs).
 
-import type { Options, SDKMessage, SDKUserMessage, Settings } from '../shared/sdk-shapes/index.js'
+import type { Options, SDKMessage, SDKUserMessage } from '../shared/sdk-shapes/index.js'
 import type { AuxLlmTarget } from './anthropic-api.js'
 import { sameCwd, canonicalCwd } from './cwd-equality.js'
 import { normalizeAdditionalDirectories } from './additional-directories.js'
@@ -82,6 +82,7 @@ import { ringImagePayload } from './ring-metrics.js'
 import { execCommand, escapeXml } from './exec.js'
 import { SessionTerminalService, type TerminalChannelFrame } from './session-terminal.js'
 import { SessionTaskWorkService } from './session-task-work.js'
+import { SessionSpawnOptions } from './session-spawn-options.js'
 import type { TerminalSnapshot } from '../shared/terminal.js'
 import { config as defaultConfig, effectiveDefaultProvider, effectiveProfileFor } from './config.js'
 import { findProfile, profileDefaultModel } from './profiles.js'
@@ -125,7 +126,6 @@ import type { WsClientDebugRequest } from '../shared/ws-protocol.js'
 import { HttpError, controlHttpError, type ControlWrapOpts } from './errors.js'
 import { resolveHostText } from '../shared/app-plugins/localized-text.js'
 import { permissionRequestLabel } from '../shared/permission-request.js'
-import { filterClientEnv } from './session-env.js'
 import {
   isValidEffortId,
   resolveModelCapabilities,
@@ -330,18 +330,6 @@ function firstAssistantModel(seed: SDKMessage[] | undefined): string | undefined
     }
   }
   return undefined
-}
-
-/** A persisted ThinkingSetting is NOT directly assignable to the SDK's
- *  spawn-time Options.thinking (ThinkingConfig): display 'highlights'
- *  (SDK 0.3.295) is a setMaxThinkingTokens-only value the spawn union
- *  rejects. The cast is type-honest at runtime because the claude provider
- *  strips it from the spawn options and re-applies it post-spawn via
- *  setMaxThinkingTokens (see claude-provider.ts) — centralized here so the
- *  three spawn-opts builders (snapshotMeta consumer, fork, buildResumeOpts)
- *  can't drift when the SDK spawn union eventually widens. */
-function thinkingForSpawn(t: ThinkingSetting | undefined): Options['thinking'] {
-  return t as Options['thinking']
 }
 
 /** Resolve a model id to one the gateway actually accepts.
@@ -749,6 +737,8 @@ export class SessionManager {
    *  heal branch keeps a stop on a session with no result frame from
    *  swallowing a later genuine settle. */
   private readonly teamStopSuppressed = new Set<string>()
+  /** Spawn/resume Options builders and MCP-selection application. */
+  private spawnOptions: SessionSpawnOptions
   /** Owns skill-policy + tool-profile management (reload, per-session
    *  override pin/clear, dynamic flag-layer re-application, global-policy
    *  fan-out). See session-manager-skills.ts for the full list. */
@@ -1017,6 +1007,11 @@ export class SessionManager {
       listSessions: () => [...this.sessions.values()],
       timeSdkControl: (id, label, fn) => this.timeSdkControl(id, label, fn),
       mcpStore: this.mcpStore,
+    })
+    this.spawnOptions = new SessionSpawnOptions({
+      mergeMcpServersAsync: (names) => this.mcp.mergeMcpServersAsync(names, undefined),
+      getGlobalMcpConfig: () => this.mcpStore?.toSdkConfig(),
+      refreshGlobalMcpOAuthTokens: (names) => this.mcpStore?.refreshOAuthTokens(names) ?? Promise.resolve(),
     })
 
     // Sessions map is passed by reference — the broadcaster reads/mutates
@@ -1896,7 +1891,7 @@ export class SessionManager {
     // resume-after-/clear persisted the short id and the NEXT /clear spawned
     // a fresh session the gateway rejected with `400 Unsupported model`.
     const resolvedModel = resolveConfiguredModel(meta.model ?? firstAssistantModel(historySeed))
-    const resumeOpts = this.baseSpawnOptions({
+    const resumeOpts = this.spawnOptions.base({
       provider,
       cwd: meta.cwd,
       // Carried so re-spawn's snapshotMeta captures it (spawn's existingMeta
@@ -1934,7 +1929,7 @@ export class SessionManager {
     // Re-apply the session's OWN MCP selection (falls back to the global set
     // only for sessions with no recorded selection) so a resumed session
     // picks up the same tools it had before the restart — no more, no less.
-    await this.applySessionMcpServers(resumeOpts, meta.mcpServerNames, id)
+    await this.spawnOptions.applySessionMcpServers(resumeOpts, meta.mcpServerNames, id)
     // uuid bridge: load the server-minted prompt uuids recorded for this
     // session and rewrite the disk-seed's top-level prompt uuids (SDK V →
     // server U) so the client's uuid-anchored replay overlap detection works
@@ -2021,7 +2016,7 @@ export class SessionManager {
     // dormant keeps its picker selection on respawn (same as resume/fork/
     // clear). Without this, snapshotMeta would capture undefined and
     // writeStore would clobber the persisted subset.
-    const freshOpts = this.baseSpawnOptions({
+    const freshOpts = this.spawnOptions.base({
       provider,
       cwd: meta.cwd,
       model: meta.model,
@@ -2047,7 +2042,7 @@ export class SessionManager {
     // set, with nothing to restore it from.
     freshOpts.agent = this.effectiveStartAsAgent(meta, 'respawnFresh', id)
     // Re-apply the session's OWN MCP selection (same as resume / clear).
-    await this.applySessionMcpServers(freshOpts, meta.mcpServerNames, id)
+    await this.spawnOptions.applySessionMcpServers(freshOpts, meta.mcpServerNames, id)
     log.info(
       `[session ${id}] respawnFresh: no transcript + no completed turn — ` +
       `starting a fresh conversation on the same id`,
@@ -2370,7 +2365,7 @@ export class SessionManager {
     // same name, not a renamed fork.
     const title = opts?.inheritIdentity ? meta.title : (meta.title ? `${meta.title} (fork)` : undefined)
     const sourceProvider = meta.provider ?? this.defaultProvider
-    const forkOpts = this.baseSpawnOptions({
+    const forkOpts = this.spawnOptions.base({
       provider: sourceProvider,
       // An isolated source forks back to the user's main repo: two sessions
       // sharing one worktree is a clobber hazard, and forking INTO a second
@@ -2417,7 +2412,7 @@ export class SessionManager {
     // existingMeta — snapshotMeta captures it from here).
     forkOpts.pluginSettings = meta.pluginSettings
     // Re-apply the source session's OWN MCP selection (same as resume).
-    await this.applySessionMcpServers(forkOpts, meta.mcpServerNames, id)
+    await this.spawnOptions.applySessionMcpServers(forkOpts, meta.mcpServerNames, id)
     // Inherit the parent's session-level skill override when the source is
     // currently live (override is RAM-only — dormant sources have nothing to
     // copy and the fork falls back to the global policy, same as resume).
@@ -3162,57 +3157,10 @@ export class SessionManager {
     // (probe-verified), so persona sessions keep their persona.
     fullOpts.systemPrompt = withFileReferenceGuidance(fullOpts.systemPrompt)
 
-    const sdkOptions = {
+    const sdkOptions = this.spawnOptions.sanitizeSdkOptions({
       ...applyToolProfile(applySkillPolicyToOptions(fullOpts, skillOverride, preserveBaseSkillPolicy), session.runtime.ramOverrides.toolProfile),
-    } as Options & { provider?: string }
-    delete sdkOptions.provider
-    // Normalize the spawn-time additional working directories ONCE, on the
-    // payload EVERY provider sees: relative entries resolve against the
-    // session cwd, a leading `~` expands, duplicates collapse. Without this
-    // the raw create body (e.g. a repeated path) would reach the CLI's
-    // --add-dir argv and the native roots verbatim — snapshotMeta normalizes
-    // the persisted copy, but the provider payload is built from fullOpts.
-    const normalizedAddDirs = normalizeAdditionalDirectories(
-      fullOpts.cwd,
-      (fullOpts as { additionalDirectories?: unknown }).additionalDirectories,
-    )
-    if (normalizedAddDirs) sdkOptions.additionalDirectories = normalizedAddDirs
-    else delete sdkOptions.additionalDirectories
-    // Strip the app-level plugin selection so it doesn't reach the SDK:
-    // Options.enabledPlugins is a {[k:string]: string[]|boolean|object} MAP
-    // (plugin@marketplace → enabled flag), but we carry a string[] of keys
-    // for our own subset resolution. The SDK only needs Options.plugins
-    // (resolved paths, set by applyStandardQueryOpts via the provider).
-    delete (sdkOptions as { enabledPlugins?: unknown }).enabledPlugins
-    // Strip cliDebug: not an SDK Option (applied post-spawn via the provider's
-    // own resolution). baseSpawnOptions' return rides into sdkOptions through
-    // providerExtras — leaving it in would hand the CLI arg builder an unknown key.
-    delete (sdkOptions as { cliDebug?: boolean }).cliDebug
-    // Strip the app-level MCP selection (the raw create-time name list): the
-    // resolved map already rides as Options.mcpServers — the SDK has no
-    // Options.enabledMcpServers key. Same unknown-key hazard as cliDebug.
-    delete (sdkOptions as { enabledMcpServers?: unknown }).enabledMcpServers
-    // Strip the create-time per-session UI prefs (the client restart flow
-    // sends them on the body). They are pure app-level state mirrored into
-    // SessionInfo — the SDK has no such Options keys.
-    for (const key of ['showPinnedUserMessage', 'autoRecap', 'transcriptDetail']) {
-      delete (sdkOptions as Record<string, unknown>)[key]
-    }
-    // Strip the preset provenance: `preset`/`presetRevision` are app-level
-    // snapshot metadata set by the create route (or copied back from the
-    // stored meta on re-spawn), not SDK Options. Same unknown-key hazard as
-    // cliDebug; the native provider's whitelist would drop them anyway.
-    for (const key of ['preset', 'presetRevision', 'teamRootId', 'teamName', 'teamParentId', 'teamMode']) {
-      delete (sdkOptions as Record<string, unknown>)[key]
-    }
-    // The create body's `settings` rides the flag-settings layer, which
-    // outranks the top-level env — so it needs the same blocklist as the env
-    // map filtered in the provider (see session-env.ts). The HTTP route
-    // already rejects this with a 400; this covers non-HTTP callers.
-    const sdkFlagSettings = (sdkOptions as { settings?: { env?: Record<string, string> } }).settings
-    if (sdkFlagSettings?.env) {
-      sdkFlagSettings.env = filterClientEnv(sdkFlagSettings.env)
-    }
+    } as Options & { provider?: string })
+
     // Inject the first-party in-process MCP servers (session-cwd-bound tools)
     // into the spawn-time mcpServers map. Done AFTER snapshotMeta so the
     // persisted `mcpServerNames` stays the user-configured set. Record the
@@ -3885,7 +3833,7 @@ export class SessionManager {
 
       // Spawn a fresh session Y under a new id, same settings, no `resume:`.
       // spawn() persists Y, broadcasts `created`, and starts its pump.
-      const freshOpts = this.baseSpawnOptions({
+      const freshOpts = this.spawnOptions.base({
         provider: settings.provider,
         cwd: settings.cwd,
         model: settings.model,
@@ -3919,7 +3867,7 @@ export class SessionManager {
       // Carry the persona, through the same drop-guard resume/fork use: a
       // definition deleted or disabled meanwhile must not be resurrected.
       freshOpts.agent = this.effectiveStartAsAgent({ agent: settings.agent }, 'clear', id)
-      await this.applySessionMcpServers(freshOpts, settings.mcpServerNames, id)
+      await this.spawnOptions.applySessionMcpServers(freshOpts, settings.mcpServerNames, id)
       // spawn() builds a fresh canUseTool for Y (permBroker.buildCanUseTool),
       // so we do NOT reuse X's canUseTool closure — Y gets its own permission
       // tracker. spawn() also applies the skill policy to sdkOptions.
@@ -4391,7 +4339,7 @@ export class SessionManager {
       if (s.runtime.turn.pendingTurns > 0 || s.services.handle.queueDepth > 0 || s.runtime.turn.clearing) {
         return this.info(s)
       }
-      const resumeOpts = await this.buildResumeOpts(s)
+      const resumeOpts = await this.spawnOptions.buildResumeOptions(s)
       if (this.isSessionDeleteTombstoned(id) || this.sessions.get(id) !== s || s.meta.terminatedReason === 'deleted') {
         throw new HttpError(410, `session ${id} was deleted and cannot be restarted`)
       }
@@ -6872,7 +6820,7 @@ export class SessionManager {
       }
       forkAnchor = lastAnchor.assistantUuid
     }
-    const opts = this.baseSpawnOptions({
+    const opts = this.spawnOptions.base({
       provider: root.provider,
       cwd: root.cwd,
       model: resolvedConfig.model,
@@ -6917,7 +6865,7 @@ export class SessionManager {
     opts.teamName = name
     opts.teamParentId = rootId
     delete opts.teamMode
-    await this.applySessionMcpServers(opts, root.mcpServerNames, rootId)
+    await this.spawnOptions.applySessionMcpServers(opts, root.mcpServerNames, rootId)
     if (context === 'fork') {
       // Same native fork mechanics as doFork: resume the lead id with
       // forkSession so the provider copies its completed history/state into
@@ -9689,7 +9637,7 @@ export class SessionManager {
     // handle is actually closed.
     let resumeOpts: Options
     try {
-      resumeOpts = await this.buildResumeOpts(session)
+      resumeOpts = await this.spawnOptions.buildResumeOptions(session)
     } catch (err) {
       // No re-spawn will happen (the throw propagates to handlePumpExit,
       // which terminates the session). Surface any user turns that arrived during
@@ -9848,178 +9796,6 @@ export class SessionManager {
     if (persist) this.persist(session)
   }
 
-  /** Re-apply the session's OWN MCP selection onto a re-spawn Options object.
-   *  `names` is the session's persisted `mcpServerNames` (the user's
-   *  create-time selection). Each name is resolved against the CURRENT global
-   *  config (create-time semantics: an explicit name overrides the global
-   *  `enabled` flag; names that no longer resolve are dropped + logged, not
-   *  fatal). The RESOLVED keys are re-stamped onto the options so snapshotMeta
-   *  persists the self-healed set — unresolvable names leave the recorded
-   *  selection after the respawn that dropped them. (spawn()-based paths
-   *  only: the respawnInPlace paths — autoResume / restart —
-   *  never call snapshotMeta, so there the recorded set keeps a dead name
-   *  until the next spawn()-based re-spawn.)
-   *
-   *  `names === undefined` (CLI-created sessions adopted from disk, or
-   *  pre-field legacy sessions) falls back to the historical behavior:
-   *  inject the current global enabled set. That fallback resolves once and
-   *  is then recorded as the session's own list — so it also stabilizes
-   *  (when the global store has servers; an empty store records nothing and
-   *  the session keeps tracking global changes until it has some).
-   *
-   *  This replaces the previous unconditional `applyGlobalMcpServers` call on
-   *  every re-spawn path, which silently WIDENED a session to the current
-   *  global set — activating servers the user never selected for it
-   *  (observed: chrome-devtools appearing on every session after a resume).
-   *  Centralized here so none of the re-spawn paths can drift on semantics. */
-  private async applySessionMcpServers<T extends { mcpServers?: Options['mcpServers'] }>(
-    opts: T,
-    names: string[] | undefined,
-    id: string,
-  ): Promise<T> {
-    if (names === undefined) return this.applyGlobalMcpServers(opts)
-    const resolved = await this.mcp.mergeMcpServersAsync(names, undefined)
-    const resolvedKeys = new Set(Object.keys(resolved ?? {}))
-    const dropped = names.filter((n) => !resolvedKeys.has(n))
-    if (dropped.length > 0) {
-      log.warn(
-        `[session ${id}] dropped MCP servers no longer resolvable from the global config: ${dropped.join(', ')}`,
-      )
-    }
-    opts.mcpServers = resolved as Options['mcpServers']
-    // Re-stamp the RESOLVED keys (not the raw list) so snapshotMeta persists
-    // the self-healed set: names that no longer resolve leave the recorded
-    // selection after this respawn instead of haunting it forever.
-    ;(opts as { enabledMcpServers?: string[] }).enabledMcpServers = resolved ? Object.keys(resolved) : []
-    return opts
-  }
-
-  /** Legacy fallback for re-spawns of sessions with no recorded selection:
-   *  re-apply the globally configured MCP servers. Refreshes OAuth tokens for
-   *  any configured remote servers BEFORE snapshotting the config so the SDK
-   *  receives fresh access tokens. No-op when no global servers are
-   *  configured. This exact block was previously duplicated verbatim across
-   *  doResume/respawnFresh/fork/clear/buildResumeOpts — centralized here. */
-  private async applyGlobalMcpServers<T extends { mcpServers?: Options['mcpServers'] }>(opts: T): Promise<T> {
-    const allGlobalMcpNames = Object.keys(this.mcpStore?.toSdkConfig() ?? {})
-    if (allGlobalMcpNames.length > 0) {
-      await this.mcpStore?.refreshOAuthTokens(allGlobalMcpNames)
-      opts.mcpServers = this.mcpStore?.toSdkConfig()
-    }
-    return opts
-  }
-
-  /** Base Options fields shared by every "spawn a Query carrying forward
-   *  this session's settings" builder: doResume, respawnFresh, fork, clear.
-   *  Each call site still explicitly sets its own purpose-specific extras on
-   *  top of this (agent, `resume`/`forkSession`/`resumeSessionAt`, `memory`/
-   *  `pluginSettings`) — which of those apply genuinely
-   *  differs per path (e.g. only fork/clear carry `memory` /
-   *  `pluginSettings`), so
-   *  folding them in here would hide at each call site which fields it
-   *  actually carries forward. `agent` is deliberately NOT folded in either:
-   *  all four builders carry it, but each must run it through
-   *  `effectiveStartAsAgent` (the deleted/disabled drop-guard) rather than
-   *  copying the raw value.
-   *  Centralizing just the truly-identical base fields removes the ~10-line
-   *  duplicate block from each of the four builders without obscuring the
-   *  real per-path differences. NOT used by buildResumeOpts below, which
-   *  builds a narrower `providerExtras.sdkOptions` payload for a different
-   *  sub-system (respawnInPlace calls provider.createSession() directly,
-   *  bypassing spawn() and reading model/enabledPlugins/etc.
-   *  straight off the live Session instead of through this Options object). */
-  private baseSpawnOptions(source: {
-    provider?: string
-    cwd?: string
-    worktree?: WorktreeInfo
-    model?: string
-    permissionMode?: SdkAgentPermissionMode
-    title?: string
-    effortLevel?: ReasoningEffortId
-    thinking?: ThinkingSetting
-    taskBudget?: { total: number }
-    autoCompactWindow?: number
-    betas?: string[]
-    hooks?: SessionHooksConfig
-    additionalDirectories?: string[]
-    enabledPlugins?: string[]
-    /** App-level preset provenance, copied from the stored meta on re-spawn
-     *  paths. snapshotMeta captures it for the next persist; it never reaches
-     *  the provider payload (spawn() strips it). */
-    preset?: string
-    presetRevision?: string
-    cliDebug?: boolean
-  }): Options & { provider?: string; enabledPlugins?: string[]; cliDebug?: boolean; worktree?: WorktreeInfo; preset?: string; presetRevision?: string } {
-    return {
-      provider: source.provider,
-      cwd: source.cwd,
-      // Worktree isolation metadata — snapshotMeta reads it off the Options
-      // object handed to spawn(). Call sites that don't pass it (respawnFresh/
-      // fork) leave undefined; spawn's existingMeta?.worktree ?? snapshot
-      // merge keeps the persisted value alive there.
-      worktree: source.worktree,
-      model: source.model,
-      permissionMode: source.permissionMode,
-      title: source.title,
-      effort: source.effortLevel,
-      thinking: thinkingForSpawn(source.thinking),
-      taskBudget: source.taskBudget,
-      betas: source.betas as Options['betas'],
-      // Pure spawn-time SDK key: the CLI gets `--add-dir`, the native provider
-      // widens its containment roots. Carried on every re-spawn builder so a
-      // refreshed session keeps the same reach.
-      additionalDirectories: source.additionalDirectories,
-      // The ONLY channel the CLI honors for the auto-compact window (the
-      // applyFlagSettings route is inert for the key) — fold the spawn intent
-      // into `settings.autoCompactWindow` alongside the hooks settings.
-      settings: source.hooks || source.autoCompactWindow !== undefined
-        ? ({
-            ...(source.hooks ? { hooks: toSdkHooksSettings(source.hooks) } : {}),
-            ...(source.autoCompactWindow !== undefined ? { autoCompactWindow: source.autoCompactWindow } : {}),
-          } as Settings)
-        : undefined,
-      enabledPlugins: source.enabledPlugins,
-      preset: source.preset,
-      presetRevision: source.presetRevision,
-      cliDebug: source.cliDebug,
-    }
-  }
-
-  /** Build the SDK resume Options for autoResume (clean idle-exit) and the
-   *  other re-spawn paths. Centralized so they can't drift on resume
-   *  semantics — MCP re-apply, skill policy, beta flags, canUseTool. Async
-   *  because MCP OAuth tokens may need refreshing. */
-  private async buildResumeOpts(session: Session): Promise<Options> {
-    const resumeOpts: Options = {
-      resume: session.meta.id,
-      cwd: session.meta.cwd,
-      model: session.meta.model,
-      permissionMode: session.meta.permissionMode,
-      title: session.meta.title,
-      effort: session.meta.effortLevel,
-      thinking: thinkingForSpawn(session.meta.thinking),
-      taskBudget: session.meta.taskBudget,
-      betas: session.meta.betas as Options['betas'],
-      // Spawn-time-only reach: an in-place respawn must re-pass it or the
-      // recovered session silently loses access to the user's extra
-      // working directories.
-      additionalDirectories: session.meta.additionalDirectories,
-      settings: session.meta.hooks || session.meta.autoCompactWindow !== undefined
-        ? ({
-            ...(session.meta.hooks ? { hooks: toSdkHooksSettings(session.meta.hooks) } : {}),
-            ...(session.meta.autoCompactWindow !== undefined ? { autoCompactWindow: session.meta.autoCompactWindow } : {}),
-          } as Settings)
-        : undefined,
-    }
-    // The @-reference guidance rides every respawn (the SDK does not persist
-    // systemPrompt across resume).
-    resumeOpts.systemPrompt = withFileReferenceGuidance(resumeOpts.systemPrompt)
-    // Re-apply the session's OWN MCP selection (same as resume/fork).
-    await this.applySessionMcpServers(resumeOpts, session.meta.mcpServerNames, session.meta.id)
-    applyStoredSessionInteractions(session, resumeOpts)
-    return resumeOpts
-  }
-
   /** Re-spawn a session's Query in-place on the SAME id (resume). Used by
    *  autoResume. Destroys the old handle, creates a fresh one, resets the
    *  runtime state, and starts a new pump.
@@ -10065,11 +9841,10 @@ export class SessionManager {
     // snapshotMeta on the spawn() paths) must be removed — the SDK has no
     // Options.enabledMcpServers key, and the injected map already rides as
     // Options.mcpServers.
-    const sdkOptions = applyToolProfile(
+    const sdkOptions = this.spawnOptions.sanitizeSdkOptions(applyToolProfile(
       applySkillPolicyToOptions(resumeOpts, session.runtime.ramOverrides.skillOverride),
       session.runtime.ramOverrides.toolProfile,
-    ) as Options & { enabledMcpServers?: unknown }
-    delete sdkOptions.enabledMcpServers
+    ) as Options & { enabledMcpServers?: unknown })
     // The profile this respawn actually spawns under — stamped onto
     // spawnProfile below so auxTargetFor mirrors the NEW subprocess.
     const spawnProfile = effectiveProfileFor(session.meta.profileId)
