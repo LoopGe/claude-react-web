@@ -541,6 +541,15 @@
 .tool-use-summary-body { min-width: 0; }
 
 .msg-body { word-wrap: break-word; }
+/* The bubble's own padding supplies the gap at both ends, so the first child
+   never pays a top gap and the last child never pays a bottom gap. Cards
+   carry a margin-top (e.g. .tool-card 6px) that separates them from preceding
+   prose INSIDE the bubble — when the card is the first/only child that margin
+   just stacks on the padding and the top gap reads larger than the bottom
+   (comfortable: 9px padding → 15px above vs 9px below). Same pairing as
+   `.md > *:first-child` / `:last-child` below. */
+.msg-body > :first-child { margin-top: 0; }
+.msg-body > :last-child { margin-bottom: 0; }
 /* Inline code + fenced <pre> base for rendered Markdown. `.md` is the root
    <div> Markdown.tsx always wraps its output in, so this covers every
    <Markdown> site — chat message bodies, RecapWindow, Composer preview,
