@@ -42,6 +42,18 @@ export interface NativeWin32Addon {
   /** Associated executable icon as PNG bytes, or null when no icon/extraction
    *  fails. Optional for prebuilds predating the export (PowerShell fallback). */
   extractFileIconPng?(path: string): Buffer | null
+  /** Active console output codepage, or null when no console is attached. */
+  getConsoleOutputCodePage?(): number | null
+  /** System OEM codepage from the `Nls\CodePage` registry key, or null. */
+  getOemCodePage?(): number | null
+  /** Raw HKCU Run value; null when absent/unreadable. */
+  readHkcuRunValue?(name: string): string | null
+  /** Write a REG_SZ HKCU Run value; throws on Win32 failure. */
+  writeHkcuRunValue?(name: string, value: string): void
+  /** Delete an HKCU Run value: true removed, false already absent. */
+  deleteHkcuRunValue?(name: string): boolean
+  /** Terminate a process tree (Toolhelp32 fallback); true if any process died. */
+  terminateProcessTree?(pid: number): boolean
 }
 
 function candidatePaths(): string[] {

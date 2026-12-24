@@ -11,8 +11,8 @@
 // Cross-platform: Windows → OEM codepage detection; everywhere else →
 // UTF-8, the de-facto standard for modern Unix tooling.
 
-import { execFileSync } from 'node:child_process'
 import { createLogger } from './log.js'
+import { nativeWin32 } from './win32-native.js'
 
 const log = createLogger('shell-encoding')
 
@@ -46,41 +46,39 @@ export function codepageToLabel(cp: string): string {
   return CP_TO_LABEL[cp] ?? 'utf-8'
 }
 
-/** Extract the first 3–5 digit run from `chcp.com` output. `chcp`
- *  localises its label text ("Active code page" vs "活动代码页") but the
- *  codepage number is always a bare digit run, so a locale-agnostic
- *  digit match is the robust extraction. */
-function extractCodepage(s: string): string | undefined {
-  const m = s.match(/(\d{3,5})/)
-  return m ? m[1] : undefined
+/** Native codepage source surface (tests inject a fake addon). */
+export interface WindowsCodePageSource {
+  getConsoleOutputCodePage?: () => number | null
+  getOemCodePage?: () => number | null
 }
 
-/** Detect the active Windows console codepage. Tries `chcp.com` first
- *  (most accurate when a console is attached), then falls back to the
- *  system OEM codepage in the registry (locale-independent ASCII, works
- *  headless). Any failure → UTF-8. */
-function detectWindows(): string {
-  try {
-    const out = execFileSync('chcp.com', [], {
-      windowsHide: true,
-      encoding: 'utf8',
-      timeout: 3_000,
-    })
-    const cp = extractCodepage(out)
-    if (cp) return codepageToLabel(cp)
-  } catch (err) {
-    log.debug(`chcp detection failed: ${err}`)
+/** Detect the active Windows console codepage through the native addon:
+ *  console output codepage first (`GetConsoleOutputCP`, equivalent to the
+ *  active `chcp` value when a console is attached), then the system OEM
+ *  codepage from the registry (works headless). No child process is spawned;
+ *  a missing addon or read failure falls back to UTF-8. */
+export function detectWindowsCodePage(addon: WindowsCodePageSource | null = nativeWin32): string {
+  const consoleRead = addon?.getConsoleOutputCodePage
+  if (typeof consoleRead === 'function') {
+    try {
+      const cp = consoleRead.call(addon)
+      if (typeof cp === 'number' && Number.isFinite(cp) && cp > 0) {
+        return codepageToLabel(String(cp))
+      }
+    } catch (err) {
+      log.debug(`native console codepage read failed: ${err}`)
+    }
   }
-  try {
-    const out = execFileSync(
-      'reg',
-      ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage', '/v', 'OEMCP'],
-      { windowsHide: true, encoding: 'utf8', timeout: 3_000 },
-    )
-    const m = out.match(/OEMCP\s+REG_SZ\s+(\d+)/)
-    if (m) return codepageToLabel(m[1])
-  } catch (err) {
-    log.debug(`registry OEMCP detection failed: ${err}`)
+  const oemRead = addon?.getOemCodePage
+  if (typeof oemRead === 'function') {
+    try {
+      const cp = oemRead.call(addon)
+      if (typeof cp === 'number' && Number.isFinite(cp) && cp > 0) {
+        return codepageToLabel(String(cp))
+      }
+    } catch (err) {
+      log.debug(`native OEM codepage read failed: ${err}`)
+    }
   }
   return 'utf-8'
 }
@@ -92,7 +90,7 @@ let cached: string | undefined
  *  while the server runs. */
 export function resolveShellEncoding(): string {
   if (cached) return cached
-  cached = process.platform === 'win32' ? detectWindows() : 'utf-8'
+  cached = process.platform === 'win32' ? detectWindowsCodePage(nativeWin32) : 'utf-8'
   log.debug(`shell output encoding: ${cached}`)
   return cached
 }

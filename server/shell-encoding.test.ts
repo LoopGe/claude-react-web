@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { codepageToLabel, decodeShellBytes } from './shell-encoding.js'
+import { codepageToLabel, decodeShellBytes, detectWindowsCodePage } from './shell-encoding.js'
+import { nativeWin32 } from './win32-native.js'
 
 describe('codepageToLabel', () => {
   it('maps the common CJK OEM codepages to their WHATWG labels', () => {
@@ -21,6 +22,74 @@ describe('codepageToLabel', () => {
   it('falls back to utf-8 for unknown codepages (fail-open)', () => {
     expect(codepageToLabel('99999')).toBe('utf-8')
     expect(codepageToLabel('')).toBe('utf-8')
+  })
+})
+
+describe('detectWindowsCodePage', () => {
+  it('prefers the active console codepage over the OEM codepage', () => {
+    let oemReads = 0
+    const label = detectWindowsCodePage({
+      getConsoleOutputCodePage: () => 936,
+      getOemCodePage: () => {
+        oemReads += 1
+        return 437
+      },
+    })
+    expect(label).toBe('gbk')
+    expect(oemReads).toBe(0)
+  })
+
+  it('falls back to the registry OEM codepage when no console is attached', () => {
+    expect(detectWindowsCodePage({ getConsoleOutputCodePage: () => 0, getOemCodePage: () => 437 })).toBe('cp437')
+    expect(detectWindowsCodePage({ getConsoleOutputCodePage: () => null, getOemCodePage: () => 932 })).toBe('shift_jis')
+    expect(detectWindowsCodePage({ getOemCodePage: () => 950 })).toBe('big5')
+  })
+
+  it('maps an unknown console codepage to utf-8 without trying OEM', () => {
+    let oemReads = 0
+    expect(
+      detectWindowsCodePage({
+        getConsoleOutputCodePage: () => 99999,
+        getOemCodePage: () => {
+          oemReads += 1
+          return 936
+        },
+      }),
+    ).toBe('utf-8')
+    expect(oemReads).toBe(0)
+  })
+
+  it('falls through when a native call throws and returns utf-8 when neither reads', () => {
+    expect(
+      detectWindowsCodePage({
+        getConsoleOutputCodePage: () => {
+          throw new Error('no console')
+        },
+        getOemCodePage: () => 932,
+      }),
+    ).toBe('shift_jis')
+    expect(
+      detectWindowsCodePage({
+        getConsoleOutputCodePage: () => {
+          throw new Error('no console')
+        },
+        getOemCodePage: () => {
+          throw new Error('registry denied')
+        },
+      }),
+    ).toBe('utf-8')
+    expect(detectWindowsCodePage(null)).toBe('utf-8')
+  })
+
+  it('reads the real native addon on win32', () => {
+    if (process.platform !== 'win32') return
+    expect(typeof nativeWin32?.getConsoleOutputCodePage).toBe('function')
+    expect(typeof nativeWin32?.getOemCodePage).toBe('function')
+    const expected =
+      nativeWin32!.getConsoleOutputCodePage!() || nativeWin32!.getOemCodePage!()
+        ? codepageToLabel(String(nativeWin32!.getConsoleOutputCodePage!() || nativeWin32!.getOemCodePage!()))
+        : 'utf-8'
+    expect(detectWindowsCodePage(nativeWin32)).toBe(expected)
   })
 })
 
