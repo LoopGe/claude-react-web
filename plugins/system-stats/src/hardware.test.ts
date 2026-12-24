@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createNativeCollector, type HardwareCollector } from './hardware.js'
+import { createEmptyCollector, createNativeCollector } from './hardware.js'
 import type { StatsHelperRequestClient } from './helper-client.js'
 
 function fakeSnapshot() {
@@ -11,10 +11,10 @@ function fakeSnapshot() {
   }
 }
 
-function fakeLegacy(): { collector: HardwareCollector; collect: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn> } {
-  const collect = vi.fn(async () => ({ cpu: { currentLoad: 1 }, mem: { total: 10, used: 5 } }))
+function fakeClient(sample: () => Promise<unknown>): { client: StatsHelperRequestClient; sample: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn> } {
+  const sampleFn = vi.fn(sample)
   const dispose = vi.fn()
-  return { collector: { collect, dispose }, collect, dispose }
+  return { client: { sample: sampleFn, dispose }, sample: sampleFn, dispose }
 }
 
 describe('createNativeCollector', () => {
@@ -23,17 +23,21 @@ describe('createNativeCollector', () => {
     expect(createNativeCollector({ platform: 'win32', helperPath: 'x', exists: () => false })).toBeNull()
   })
 
-  it('collects through one coalesced helper sample and does not touch the legacy backend', async () => {
-    const client: StatsHelperRequestClient = { sample: vi.fn(async () => fakeSnapshot()), dispose: vi.fn() }
-    const legacy = fakeLegacy()
-    const onFallback = vi.fn()
+  it('empty collector yields an empty snapshot', async () => {
+    const collector = createEmptyCollector()
+    expect(await collector.collect([])).toEqual({})
+    collector.dispose()
+  })
+
+  it('collects through one coalesced helper sample', async () => {
+    const fake = fakeClient(async () => fakeSnapshot())
+    const onFailure = vi.fn()
     const collector = createNativeCollector({
       platform: 'win32',
       helperPath: 'C:/fake-helper.exe',
       exists: () => true,
-      createClient: () => client,
-      legacy: () => legacy.collector,
-      onFallback,
+      createClient: () => fake.client,
+      onFailure,
     })
     expect(collector).not.toBeNull()
     const snapshot = await collector!.collect([])
@@ -41,48 +45,78 @@ describe('createNativeCollector', () => {
     expect(snapshot.mem).toEqual({ total: 1000, used: 400 })
     expect(snapshot.disks).toEqual([{ fs: 'C:', mount: 'C:', size: 500, used: 100 }])
     expect(snapshot.gpus).toEqual([{ model: 'Native GPU', utilizationGpu: 12.5 }])
-    expect(client.sample).toHaveBeenCalledTimes(1)
-    expect(legacy.collect).not.toHaveBeenCalled()
-    expect(onFallback).not.toHaveBeenCalled()
-    expect(client.dispose).not.toHaveBeenCalled()
+    expect(fake.sample).toHaveBeenCalledTimes(1)
+    expect(onFailure).not.toHaveBeenCalled()
+    expect(fake.dispose).not.toHaveBeenCalled()
 
     collector!.dispose()
-    expect(client.dispose).toHaveBeenCalledTimes(1)
-    expect(legacy.dispose).not.toHaveBeenCalled()
+    expect(fake.dispose).toHaveBeenCalledTimes(1)
   })
 
-  it('disables a failed helper, falls back to the legacy collector, and stays on legacy', async () => {
-    const client: StatsHelperRequestClient = {
-      sample: vi.fn(async () => {
-        throw new Error('helper unavailable')
-      }),
-      dispose: vi.fn(),
+  it('disables a failed helper, returns empty metrics (never legacy), and retries after cooldown', async () => {
+    let clock = 1_000
+    let calls = 0
+    const createdClients: Array<{ sample: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn> }> = []
+    const createClient = (): StatsHelperRequestClient => {
+      calls += 1
+      const first = calls === 1
+      const fake = fakeClient(async () => {
+        if (first) throw new Error('helper unavailable')
+        return fakeSnapshot()
+      })
+      createdClients.push(fake)
+      return fake.client
     }
-    const legacy = fakeLegacy()
-    const onFallback = vi.fn()
+    const onFailure = vi.fn()
     const collector = createNativeCollector({
       platform: 'win32',
       helperPath: 'C:/fake-helper.exe',
       exists: () => true,
-      createClient: () => client,
-      legacy: () => legacy.collector,
-      onFallback,
+      createClient,
+      onFailure,
+      retryAfterMs: 30_000,
+      now: () => clock,
     })!
 
     const first = await collector.collect([])
-    expect(first.cpu?.currentLoad).toBe(1)
-    expect(client.sample).toHaveBeenCalledTimes(1)
-    expect(client.dispose).toHaveBeenCalledTimes(1)
-    expect(legacy.collect).toHaveBeenCalledTimes(1)
-    expect(onFallback).toHaveBeenCalledTimes(1)
+    expect(first).toEqual({})
+    expect(calls).toBe(1)
+    expect(createdClients[0].sample).toHaveBeenCalledTimes(1)
+    expect(createdClients[0].dispose).toHaveBeenCalledTimes(1)
+    expect(onFailure).toHaveBeenCalledTimes(1)
 
-    const second = await collector.collect([])
-    expect(second.cpu?.currentLoad).toBe(1)
-    expect(client.sample).toHaveBeenCalledTimes(1) // no respawn loop
-    expect(legacy.collect).toHaveBeenCalledTimes(2)
-    expect(onFallback).toHaveBeenCalledTimes(1)
+    // During cooldown no new helper is created and no legacy/script runs.
+    clock += 10_000
+    expect(await collector.collect([])).toEqual({})
+    expect(calls).toBe(1)
+    expect(onFailure).toHaveBeenCalledTimes(1)
+
+    // After cooldown a fresh client is created; success returns metrics.
+    clock += 25_000
+    const retried = await collector.collect([])
+    expect(calls).toBe(2)
+    expect(retried.cpu?.brand).toBe('Native CPU')
+    expect(onFailure).toHaveBeenCalledTimes(1)
 
     collector.dispose()
-    expect(legacy.dispose).toHaveBeenCalledTimes(1)
+    expect(createdClients[1].dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats a synchronous client-creation failure as a cooldown failure', async () => {
+    const onFailure = vi.fn()
+    const collector = createNativeCollector({
+      platform: 'win32',
+      helperPath: 'C:/fake-helper.exe',
+      exists: () => true,
+      createClient: () => {
+        throw new Error('cannot construct client')
+      },
+      onFailure,
+      retryAfterMs: 1000,
+      now: () => 500,
+    })!
+    expect(await collector.collect([])).toEqual({})
+    expect(onFailure).toHaveBeenCalledTimes(1)
+    collector.dispose()
   })
 })

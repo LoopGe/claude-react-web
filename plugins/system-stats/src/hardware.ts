@@ -1,18 +1,20 @@
-// Hardware collector selection for the system-stats service: on Windows with
-// the native helper present, samples come from the persistent helper (no
-// PowerShell/WMI per sample); otherwise (or if the helper fails) the legacy
-// `systeminformation` + PDH/PowerShell path is used. The native collector
-// disables itself and disposes its helper on the first failed sample so a
-// broken executable cannot keep spawning every cadence.
+// Hardware collector selection for the system-stats service.
+//
+// Windows uses ONLY the persistent native helper (no systeminformation, PDH
+// PowerShell, or WMI fallback): a missing helper disables metrics, and a
+// failed sample disposes the helper and retries it after a short cooldown.
+// Non-Windows keeps the systeminformation backend (its Windows-only PDH probe
+// was removed with the zero-shell-out cleanup).
 
 import { existsSync } from 'node:fs'
 import si from 'systeminformation'
 import { collectSnapshot } from './collect.js'
 import type { RawSnapshot } from './collect.js'
 import { StatsHelperClient, resolveHelperPath, type StatsHelperRequestClient } from './helper-client.js'
-import { createNativeSi } from './native-si.js'
-import { createPdhGpuUtilProbe } from './pdh.js'
+import { createNativeSi, type NativeSi } from './native-si.js'
 import { withSensorCache } from './sensor-cache.js'
+
+export const DEFAULT_RETRY_AFTER_MS = 30_000
 
 export interface HardwareCollector {
   collect(disks: string[]): Promise<RawSnapshot>
@@ -24,14 +26,23 @@ export interface NativeCollectorOptions {
   helperPath?: string
   exists?: (path: string) => boolean
   createClient?: (helperPath: string) => StatsHelperRequestClient
-  legacy?: () => HardwareCollector
-  onFallback?: () => void
+  /** Called once per failed sample (before cooldown) for logging. */
+  onFailure?: () => void
+  retryAfterMs?: number
+  now?: () => number
 }
 
-/** The legacy backend: systeminformation plus the Windows PDH PowerShell
- *  probe/CPU temperature/brand TTL caches. Used off Windows and as fallback. */
+/** Collector that yields an empty snapshot; Windows uses this when the native
+ *  helper executable is missing so no legacy shell-out backend can run. */
+export function createEmptyCollector(): HardwareCollector {
+  return {
+    collect: async () => ({}),
+    dispose: () => {},
+  }
+}
+
+/** Non-Windows backend: systeminformation plus CPU temp/brand TTL caches. */
 export function createLegacyCollector(): HardwareCollector {
-  const pdh = process.platform === 'win32' ? createPdhGpuUtilProbe() : null
   const cpuTempProbe = withSensorCache(
     () =>
       si
@@ -53,20 +64,20 @@ export function createLegacyCollector(): HardwareCollector {
     3600_000,
   )
   return {
-    collect: (disks) =>
-      collectSnapshot({
-        si,
-        disks,
-        gpuUtil: pdh ? (signal) => pdh.probe(signal) : undefined,
-        cpuTempProbe,
-        cpuBrandProbe,
-      }),
+    collect: (disks) => collectSnapshot({ si, disks, cpuTempProbe, cpuBrandProbe }),
     dispose: () => {},
   }
 }
 
-/** Build the native collector when on Windows and the helper executable is
- *  present; returns null so the caller can use the legacy collector. */
+interface NativeSession {
+  client: StatsHelperRequestClient
+  si: NativeSi
+  cpuTempProbe: () => Promise<number | undefined>
+  cpuBrandProbe: () => Promise<string | undefined>
+}
+
+/** Build the Windows native collector when the helper executable is present;
+ *  returns null when off Windows or the helper file is missing. */
 export function createNativeCollector(options: NativeCollectorOptions = {}): HardwareCollector | null {
   const platform = options.platform ?? process.platform
   if (platform !== 'win32') return null
@@ -74,50 +85,84 @@ export function createNativeCollector(options: NativeCollectorOptions = {}): Har
   const exists = options.exists ?? existsSync
   if (!exists(helperPath)) return null
 
-  const client = (options.createClient ?? ((path: string) => new StatsHelperClient({ helperPath: path })))(helperPath)
-  const nativeSi = createNativeSi(client)
-  const cpuTempProbe = withSensorCache(
-    () =>
-      nativeSi
-        .cpuTemperature()
-        .then(
-          (t) => (t && typeof t.main === 'number' && Number.isFinite(t.main) ? t.main : undefined),
-          () => undefined,
-        ),
-    10_000,
-  )
-  const cpuBrandProbe = withSensorCache(
-    () =>
-      nativeSi
-        .cpu()
-        .then(
-          (c) => (c && typeof c.brand === 'string' && c.brand.trim() ? c.brand.trim() : undefined),
-          () => undefined,
-        ),
-    3600_000,
-  )
+  const createClient =
+    options.createClient ?? ((path: string) => new StatsHelperClient({ helperPath: path }))
+  const retryAfterMs = options.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS
+  const now = options.now ?? (() => Date.now())
 
-  let disabled = false
-  let legacy: HardwareCollector | null = null
-  const legacyFactory = options.legacy ?? createLegacyCollector
-  const getLegacy = (): HardwareCollector => {
-    legacy ??= legacyFactory()
-    return legacy
+  let session: NativeSession | null = null
+  let retryAt = 0
+
+  const makeSession = (): NativeSession => {
+    const client = createClient(helperPath)
+    const nativeSi = createNativeSi(client)
+    const cpuTempProbe = withSensorCache(
+      () =>
+        nativeSi
+          .cpuTemperature()
+          .then(
+            (t) => (t && typeof t.main === 'number' && Number.isFinite(t.main) ? t.main : undefined),
+            () => undefined,
+          ),
+      10_000,
+    )
+    const cpuBrandProbe = withSensorCache(
+      () =>
+        nativeSi
+          .cpu()
+          .then(
+            (c) => (c && typeof c.brand === 'string' && c.brand.trim() ? c.brand.trim() : undefined),
+            () => undefined,
+          ),
+      3600_000,
+    )
+    return { client, si: nativeSi, cpuTempProbe, cpuBrandProbe }
+  }
+
+  const dropSession = (): void => {
+    const current = session
+    session = null
+    try {
+      current?.client.dispose()
+    } catch {
+      // Best-effort cleanup; the next sample retries after cooldown.
+    }
   }
 
   return {
     async collect(disks) {
-      if (disabled) return getLegacy().collect(disks)
-      const snapshot = await collectSnapshot({ si: nativeSi, disks, cpuTempProbe, cpuBrandProbe })
-      if (!nativeSi.consumeFailure()) return snapshot
-      disabled = true
-      client.dispose()
-      options.onFallback?.()
-      return getLegacy().collect(disks)
+      if (session === null) {
+        if (now() < retryAt) return {}
+        try {
+          session = makeSession()
+        } catch {
+          retryAt = now() + retryAfterMs
+          options.onFailure?.()
+          return {}
+        }
+      }
+      const current = session
+      try {
+        const snapshot = await collectSnapshot({
+          si: current.si,
+          disks,
+          cpuTempProbe: current.cpuTempProbe,
+          cpuBrandProbe: current.cpuBrandProbe,
+        })
+        if (!current.si.consumeFailure()) return snapshot
+      } catch {
+        // collectSnapshot normally absorbs probe failures; a thrown path is
+        // treated the same as a failed helper sample.
+      }
+      // Failed sample: never fall back to systeminformation/PDH on Windows.
+      dropSession()
+      retryAt = now() + retryAfterMs
+      options.onFailure?.()
+      return {}
     },
     dispose() {
-      client.dispose()
-      legacy?.dispose()
+      dropSession()
+      retryAt = 0
     },
   }
 }

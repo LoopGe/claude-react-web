@@ -4,13 +4,18 @@
 // frame.
 //
 // Hardware source: on Windows the persistent Rust helper (`native/` +
-// dist/win-x64/crw-system-stats-helper.exe) supplies CPU, memory, disks, GPU
-// model/utilization and CPU brand without PowerShell/WMI per sample. When the
-// helper is absent or fails, or on other platforms, the legacy
-// systeminformation + PDH path is used. The collector is created lazily on the
-// first sample and disposed with the sampler on deactivate.
+// dist/win-x64/crw-system-stats-helper.exe) is the only backend — no
+// systeminformation/PDH/PowerShell fallback. A missing helper disables metrics;
+// a failed sample disposes the helper and retries after a cooldown. Other
+// platforms use the systeminformation collector. The collector is created
+// lazily on the first sample and disposed with the sampler on deactivate.
 
-import { createLegacyCollector, createNativeCollector, type HardwareCollector } from './hardware.js'
+import {
+  createEmptyCollector,
+  createLegacyCollector,
+  createNativeCollector,
+  type HardwareCollector,
+} from './hardware.js'
 import { resolveHelperPath } from './helper-client.js'
 import type { RawSnapshot } from './collect.js'
 import { createSampler } from './sampler.js'
@@ -43,12 +48,15 @@ export function createSystemStatsService(collectOverride?: () => Promise<RawSnap
     if (process.platform === 'win32') {
       const native = createNativeCollector({
         helperPath: resolveHelperPath(import.meta.url),
-        onFallback: () => ctx?.log?.warn('system-stats native helper failed; falling back to systeminformation'),
+        onFailure: () => ctx?.log?.warn('system-stats native helper sample failed; retrying after cooldown'),
       })
       if (native) {
         collector = native
         return collector
       }
+      ctx?.log?.warn('system-stats native helper missing; Windows metrics disabled (no shell fallback)')
+      collector = createEmptyCollector()
+      return collector
     }
     collector = createLegacyCollector()
     return collector

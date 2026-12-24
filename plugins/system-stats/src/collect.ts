@@ -9,8 +9,8 @@ export interface GpuInfo {
   // empty/missing model (headless VMs, some platforms), and `buildStatGrid`
   // falls back to a "GPU" label rather than throwing on `.trim()`.
   model?: string
-  /** 0–100. Only filled by systeminformation for NVIDIA (nvidia-smi); the
-   *  Windows PDH fallback fills it for Intel/AMD. */
+  /** 0–100. Filled by the Windows native helper (PDH) or, off Windows, by
+   *  systeminformation for NVIDIA (nvidia-smi). */
   utilizationGpu?: number
   /** Degrees C. Filled by systeminformation for NVIDIA (nvidia-smi) and Apple
    *  Silicon; unavailable for Intel/AMD on Windows. */
@@ -43,10 +43,11 @@ export interface Si {
   cpuTemperature(): Promise<{ main?: number | null }>
 }
 
-/** Optional Windows-only per-LUID GPU utilization probe (PDH/WMI fallback).
- *  Resolves one entry per LUID; entries with no data omit `utilizationGpu`.
- *  The signal is aborted when the PROBE_MAX_MS budget expires — a probe that
- *  honours it kills its child and rejects with an AbortError. */
+/** Optional injected per-LUID GPU utilization probe. Resolves one entry per
+ *  LUID; entries with no data omit `utilizationGpu`. Kept as a generic seam
+ *  (runtime Windows uses the native helper's own PDH query; no PowerShell
+ *  probe is created). The signal is aborted when the PROBE_MAX_MS budget
+ *  expires. */
 export type GpuUtilProbe = (signal?: AbortSignal) => Promise<Array<{ utilizationGpu?: number }>>
 
 /** Optional CPU temperature source, typically a TTL-cached
@@ -66,10 +67,8 @@ export const PROBE_MAX_MS = 5000
 
 /** Resolve with the probe result, or `fallback` if it takes longer than `ms`.
  *  When the budget expires, `onTimeout` is invoked BEFORE the fallback resolves
- *  so the caller can abort the underlying probe's child process — otherwise a
- *  slow Windows probe would keep its PowerShell process running in the
- *  background until the probe's own (longer) execFile timeout. The timer is
- *  cleared when the probe settles, so a fast probe leaves no dangling handle. */
+ *  so the caller can abort/cancel the underlying probe. The timer is cleared
+ *  when the probe settles, so a fast probe leaves no dangling handle. */
 function withTimeout<T>(p: Promise<T>, ms: number, fallback: T, onTimeout?: () => void): Promise<T> {
   return new Promise((resolve) => {
     let done = false
@@ -102,9 +101,9 @@ function withTimeout<T>(p: Promise<T>, ms: number, fallback: T, onTimeout?: () =
 export async function collectSnapshot(opts: {
   si: Si
   disks: string[]
-  /** Windows PDH fallback for GPUs systeminformation reports no utilization
-   *  for (Intel/AMD). Runs after `graphics()` and only when a controller lacks
-   *  utilization, so NVIDIA machines never pay for the PowerShell spawn. */
+  /** Optional per-LUID GPU utilization probe (generic injection seam; the
+   *  Windows runtime no longer creates a PowerShell PDH probe). Runs after
+   *  `graphics()` and only when exactly one controller lacks utilization. */
   gpuUtil?: GpuUtilProbe
   /** CPU temperature source (defaults to `si.cpuTemperature()`). The service
    *  passes a TTL-cached wrapper so a slow WMI null on non-elevated Windows is

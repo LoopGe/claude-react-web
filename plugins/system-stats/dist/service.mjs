@@ -3566,7 +3566,7 @@ var require_osinfo = __commonJS({
     var util = require_util();
     var exec = __require("child_process").exec;
     var execSync = __require("child_process").execSync;
-    var execFile2 = __require("child_process").execFile;
+    var execFile = __require("child_process").execFile;
     var _platform = process.platform;
     var _linux = _platform === "linux" || _platform === "android";
     var _darwin = _platform === "darwin";
@@ -4289,7 +4289,7 @@ var require_osinfo = __commonJS({
                     const safePath = /^[a-zA-Z0-9/_.-]+$/;
                     const postgresqlBin = stdout.toString().split("\n").filter((p) => safePath.test(p.trim())).sort();
                     if (postgresqlBin.length) {
-                      execFile2(postgresqlBin[postgresqlBin.length - 1], ["-V"], (error2, stdout2) => {
+                      execFile(postgresqlBin[postgresqlBin.length - 1], ["-V"], (error2, stdout2) => {
                         if (!error2) {
                           const postgresql = stdout2.toString().split("\n")[0].split(" ") || [];
                           appsObj.versions.postgresql = postgresql.length ? postgresql[postgresql.length - 1] : "";
@@ -18797,70 +18797,6 @@ function createNativeSi(client, options = {}) {
   };
 }
 
-// plugins/system-stats/src/pdh.ts
-import { execFile } from "node:child_process";
-
-// plugins/system-stats/src/abort.ts
-function abortError() {
-  return new DOMException("The operation was aborted", "AbortError");
-}
-function isAbortError(err) {
-  return err instanceof DOMException && err.name === "AbortError";
-}
-
-// plugins/system-stats/src/pdh.ts
-var POWERSHELL_SCRIPT = `
-$e = Get-CimInstance -Query "SELECT Name, UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine" -ErrorAction Stop | Where-Object { $null -ne $_.UtilizationPercentage }
-$e | Group-Object { if ($_.Name -match '_luid_([^_]+_[^_]+)_phys_') { $matches[1] } else { 'unknown' } } | ForEach-Object { [pscustomobject]@{ luid = $_.Name; utilization = [math]::Round((($_.Group | Measure-Object UtilizationPercentage -Sum).Sum), 1) } } | ConvertTo-Json -Compress
-`;
-function queryViaPowershell(script, signal) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(abortError());
-      return;
-    }
-    const child = execFile(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", script],
-      { windowsHide: true, timeout: 1e4, maxBuffer: 1024 * 1024 },
-      (err, stdout) => {
-        if (signal?.aborted) {
-          reject(abortError());
-          return;
-        }
-        resolve(err ? "" : stdout.trim());
-      }
-    );
-    signal?.addEventListener("abort", () => child.kill(), { once: true });
-  });
-}
-function parseUtilizationJson(raw) {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    const items = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
-    return items.map((g) => {
-      const u = typeof g === "object" && g !== null ? g.utilization : void 0;
-      const n = typeof u === "number" && Number.isFinite(u) ? u : void 0;
-      return { utilizationGpu: n != null ? Math.min(100, Math.max(0, n)) : void 0 };
-    });
-  } catch {
-    return [];
-  }
-}
-function createPdhGpuUtilProbe(query = queryViaPowershell) {
-  return {
-    probe: async (signal) => {
-      try {
-        return parseUtilizationJson(await query(POWERSHELL_SCRIPT, signal));
-      } catch (err) {
-        if (isAbortError(err)) throw err;
-        return [];
-      }
-    }
-  };
-}
-
 // plugins/system-stats/src/sensor-cache.ts
 function withSensorCache(probe, ttlMs) {
   let lastRun = 0;
@@ -18890,8 +18826,15 @@ function withSensorCache(probe, ttlMs) {
 }
 
 // plugins/system-stats/src/hardware.ts
+var DEFAULT_RETRY_AFTER_MS = 3e4;
+function createEmptyCollector() {
+  return {
+    collect: async () => ({}),
+    dispose: () => {
+    }
+  };
+}
 function createLegacyCollector() {
-  const pdh = process.platform === "win32" ? createPdhGpuUtilProbe() : null;
   const cpuTempProbe = withSensorCache(
     () => import_systeminformation.default.cpuTemperature().then(
       (t) => t && typeof t.main === "number" && Number.isFinite(t.main) ? t.main : void 0,
@@ -18907,13 +18850,7 @@ function createLegacyCollector() {
     36e5
   );
   return {
-    collect: (disks) => collectSnapshot({
-      si: import_systeminformation.default,
-      disks,
-      gpuUtil: pdh ? (signal) => pdh.probe(signal) : void 0,
-      cpuTempProbe,
-      cpuBrandProbe
-    }),
+    collect: (disks) => collectSnapshot({ si: import_systeminformation.default, disks, cpuTempProbe, cpuBrandProbe }),
     dispose: () => {
     }
   };
@@ -18924,42 +18861,69 @@ function createNativeCollector(options = {}) {
   const helperPath = options.helperPath ?? resolveHelperPath(import.meta.url);
   const exists = options.exists ?? existsSync;
   if (!exists(helperPath)) return null;
-  const client = (options.createClient ?? ((path) => new StatsHelperClient({ helperPath: path })))(helperPath);
-  const nativeSi = createNativeSi(client);
-  const cpuTempProbe = withSensorCache(
-    () => nativeSi.cpuTemperature().then(
-      (t) => t && typeof t.main === "number" && Number.isFinite(t.main) ? t.main : void 0,
-      () => void 0
-    ),
-    1e4
-  );
-  const cpuBrandProbe = withSensorCache(
-    () => nativeSi.cpu().then(
-      (c) => c && typeof c.brand === "string" && c.brand.trim() ? c.brand.trim() : void 0,
-      () => void 0
-    ),
-    36e5
-  );
-  let disabled = false;
-  let legacy = null;
-  const legacyFactory = options.legacy ?? createLegacyCollector;
-  const getLegacy = () => {
-    legacy ??= legacyFactory();
-    return legacy;
+  const createClient = options.createClient ?? ((path) => new StatsHelperClient({ helperPath: path }));
+  const retryAfterMs = options.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS;
+  const now = options.now ?? (() => Date.now());
+  let session = null;
+  let retryAt = 0;
+  const makeSession = () => {
+    const client = createClient(helperPath);
+    const nativeSi = createNativeSi(client);
+    const cpuTempProbe = withSensorCache(
+      () => nativeSi.cpuTemperature().then(
+        (t) => t && typeof t.main === "number" && Number.isFinite(t.main) ? t.main : void 0,
+        () => void 0
+      ),
+      1e4
+    );
+    const cpuBrandProbe = withSensorCache(
+      () => nativeSi.cpu().then(
+        (c) => c && typeof c.brand === "string" && c.brand.trim() ? c.brand.trim() : void 0,
+        () => void 0
+      ),
+      36e5
+    );
+    return { client, si: nativeSi, cpuTempProbe, cpuBrandProbe };
+  };
+  const dropSession = () => {
+    const current = session;
+    session = null;
+    try {
+      current?.client.dispose();
+    } catch {
+    }
   };
   return {
     async collect(disks) {
-      if (disabled) return getLegacy().collect(disks);
-      const snapshot = await collectSnapshot({ si: nativeSi, disks, cpuTempProbe, cpuBrandProbe });
-      if (!nativeSi.consumeFailure()) return snapshot;
-      disabled = true;
-      client.dispose();
-      options.onFallback?.();
-      return getLegacy().collect(disks);
+      if (session === null) {
+        if (now() < retryAt) return {};
+        try {
+          session = makeSession();
+        } catch {
+          retryAt = now() + retryAfterMs;
+          options.onFailure?.();
+          return {};
+        }
+      }
+      const current = session;
+      try {
+        const snapshot = await collectSnapshot({
+          si: current.si,
+          disks,
+          cpuTempProbe: current.cpuTempProbe,
+          cpuBrandProbe: current.cpuBrandProbe
+        });
+        if (!current.si.consumeFailure()) return snapshot;
+      } catch {
+      }
+      dropSession();
+      retryAt = now() + retryAfterMs;
+      options.onFailure?.();
+      return {};
     },
     dispose() {
-      client.dispose();
-      legacy?.dispose();
+      dropSession();
+      retryAt = 0;
     }
   };
 }
@@ -19027,12 +18991,15 @@ function createSystemStatsService(collectOverride) {
     if (process.platform === "win32") {
       const native = createNativeCollector({
         helperPath: resolveHelperPath(import.meta.url),
-        onFallback: () => ctx?.log?.warn("system-stats native helper failed; falling back to systeminformation")
+        onFailure: () => ctx?.log?.warn("system-stats native helper sample failed; retrying after cooldown")
       });
       if (native) {
         collector = native;
         return collector;
       }
+      ctx?.log?.warn("system-stats native helper missing; Windows metrics disabled (no shell fallback)");
+      collector = createEmptyCollector();
+      return collector;
     }
     collector = createLegacyCollector();
     return collector;

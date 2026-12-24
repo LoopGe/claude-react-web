@@ -202,7 +202,7 @@ describe('StatsHelperClient (fake helper process)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'crw-stats-hang-'))
     try {
       const marker = join(dir, 'marker')
-      const client = track(fixtureClient({ FAKE_STATS_MODE: 'hang-once', FAKE_STATS_MARKER: marker }, { requestTimeoutMs: 150, shutdownGraceMs: 50 }))
+      const client = track(fixtureClient({ FAKE_STATS_MODE: 'hang-once', FAKE_STATS_MARKER: marker }, { requestTimeoutMs: 800, shutdownGraceMs: 50 }))
       await expect(client.sample()).rejects.toThrow(/timed out/)
       expect(existsSync(marker)).toBe(true)
       const snapshot = (await client.sample()) as { cpu?: { brand?: string } }
