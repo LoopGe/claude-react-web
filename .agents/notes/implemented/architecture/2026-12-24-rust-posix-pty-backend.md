@@ -26,7 +26,7 @@ Status: implemented
 
 ## Consequences
 
-- POSIX terminals now prefer the Rust addon; node-pty remains only as the fallback during rollout (and can be removed once Linux/macOS CI has soaked). Windows behavior is unchanged (`helperPath` is an optional ignored field).
+- POSIX terminals use the Rust addon; `node-pty` is removed entirely (optionalDependency, `build.mjs` external, electron-builder `asarUnpack`, test spies and `terminal-capability` probe), so the addon is the single backend on every platform. Windows behavior is unchanged (`helperPath` is an optional ignored field).
 - Timing/exit differences vs node-pty: pid is available immediately (no Windows readiness lag); signaled exits report `128+signal` through the single `exitCode` callback; the reader drains output before `onExit` and uses a 200ms grace if descendants hold the slave; kill is idempotent and leaves the same terminal generation fence behavior.
 - Verified locally where possible: `cargo check` passes for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`; host Windows `cargo test` (utf8 + quote tests, 4 tests) passes; Windows terminal tests stay green. Linux/macOS runtime behavior is covered by the existing terminal suites in ubuntu/macOS CI (the local dev host is Windows-only, so runtime validation of the Unix paths happens in CI).
-- Follow-up: remove `node-pty` from optionalDependencies, `build.mjs` external array, electron-builder asarUnpack and tests' node-pty spy once POSIX CI is green; update terminal docs/packaging notes accordingly.
+- Cleanup complete: `package.json`/lockfile, `build.mjs`, `desktop/electron-builder.yml`, `terminal.ts`/`terminal-capability.ts`, terminal test spies and docs no longer reference node-pty. `server/terminal.ts` fails capability-gated (400) when the native addon is unavailable instead of falling back.

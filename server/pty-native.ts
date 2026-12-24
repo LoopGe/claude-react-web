@@ -3,8 +3,8 @@
 // The TS terminal layer keeps the xterm screen/persistence/state machine and
 // only swaps the PTY handle behind the existing PtyHandle interface. The addon
 // provides Windows ConPTY and POSIX pseudo-terminals; when it is absent
-// (unsupported host, missing prebuild, loader failure) the terminal falls back
-// to node-pty.
+// (unsupported host, missing prebuild, loader failure) the terminal capability
+// reports unsupported and terminal ops fail closed with 400.
 
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'

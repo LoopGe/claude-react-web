@@ -1,9 +1,8 @@
 // Bundle the Node server into a single dist/cli.mjs file.
 //
-// node-pty (POSIX embedded-terminal fallback, optional dep) is external: its
-// N-API prebuilds and JS lib resolve relative to the package on disk. All
-// other deps (hono, open) are bundled; the native/win32, native/pty and
-// native/sandbox-runner artifacts are loaded from native/prebuilds at runtime.
+// All JS/TS deps (hono, open, ...) are bundled; the native/win32, native/pty
+// and native/sandbox-runner artifacts are loaded from native/prebuilds at
+// runtime.
 import { build } from 'esbuild'
 import { mkdirSync, writeFileSync, readFileSync, chmodSync } from 'node:fs'
 import { copyPluginsMarketplace } from './scripts/copy-plugins.mjs'
@@ -18,7 +17,6 @@ await build({
   target: 'node20',
   format: 'esm',
   outfile: 'dist/cli.mjs',
-  external: ['node-pty'],
   banner: {
     // Needed because we're an ESM bundle but depend on pkgs that use require()
     js: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);",
@@ -47,7 +45,6 @@ await build({
   target: 'node20',
   format: 'esm',
   outfile: 'dist/daemon.mjs',
-  external: ['node-pty'],
   banner: {
     js: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);",
   },

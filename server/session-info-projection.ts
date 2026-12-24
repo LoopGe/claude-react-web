@@ -219,7 +219,7 @@ function baseSessionInfo(
     // (pluginsSupported): native consumes enabledPlugins to narrow its
     // plugin-skill catalog.
     pluginSkillsSupported: caps.supportsPluginSkills,
-    // Host property (the cached node-pty probe), not a provider one — the
+    // Host property (the cached native PTY probe), not a provider one — the
     // same value for every session, live or dormant.
     terminalSupported: ctx.terminalSupported,
     // Lifecycle fact for the composer terminal indicator: a live PTY in

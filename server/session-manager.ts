@@ -4928,7 +4928,7 @@ export class SessionManager {
 
   /** The session's terminal slot, materialized lazily on first use. Single
    *  capability gate for every public terminal op (HttpError 400 when the
-   *  node-pty probe failed); unknown session → 404; a session without a cwd
+   *  native PTY probe failed); unknown session → 404; a session without a cwd
    *  cannot host a shell (same contract as execInSession). The constructor
    *  restores any persisted screen but never spawns — create() does. */
   private terminalSlot(id: string): TerminalSession {

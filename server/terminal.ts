@@ -51,10 +51,8 @@ export interface TerminalEvents {
 }
 
 // Minimal structural shape of the terminal PTY surface used here: the native
-// ConPTY addon (server/pty-native.ts) is preferred on Windows; node-pty stays
-// the POSIX/fallback optionalDependency, so typecheck must not require it to
-// be installed. The runtime load is lazy (first create) and gated by
-// terminalCapability().
+// addon (server/pty-native.ts: Windows ConPTY, Linux/macOS POSIX PTY) is the
+// single backend; loading is gated by terminalCapability().
 interface PtyDisposable {
   dispose(): void
 }
@@ -76,9 +74,11 @@ interface PtyModule {
 let ptyModule: PtyModule | null = null
 function loadPty(): PtyModule {
   if (ptyModule) return ptyModule
-  if (nativePty) {
-    const native = nativePty
-    ptyModule = {
+  const native = nativePty
+  if (!native) {
+    throw new HttpError(400, 'terminal not supported: native PTY addon unavailable')
+  }
+  ptyModule = {
       spawn(file, args, opts) {
         const envPairs: string[] = []
         for (const [key, value] of Object.entries(opts.env)) {
@@ -137,10 +137,7 @@ function loadPty(): PtyModule {
           },
         }
       },
-    }
-    return ptyModule
   }
-  ptyModule = createRequire(import.meta.url)('node-pty') as PtyModule
   return ptyModule
 }
 
@@ -277,7 +274,7 @@ export class TerminalSession {
     validateBounds(cols, rows)
     const cap = terminalCapability()
     if (!cap.supported) {
-      throw new HttpError(400, `terminal not supported: ${cap.reason ?? 'node-pty unavailable'}`)
+      throw new HttpError(400, `terminal not supported: ${cap.reason ?? 'native PTY addon unavailable'}`)
     }
 
     // Restore handoff: the constructor-seeded pre-restart history is carried
@@ -357,8 +354,7 @@ export class TerminalSession {
       // Late frames from a dead generation (close/dispose/respawn) are dropped.
       if (this.terminalId !== id) return
       // Birth identity for the win32 PID-reuse fence (posix group kill needs
-      // none). node-pty's Windows pid is 0 until the pseudoconsole is ready, so
-      // capture on the first output chunk — the earliest point the real pid is
+      // none). Capture the Windows birth identity on the first output chunk — the earliest point the real pid is
       // readable. Before that, killTreeWin32 refuses an unverified kill (safe).
       if (this.birthTime === null && process.platform === 'win32' && pty.pid > 0) {
         this.birthTime = captureBirthTime(pty.pid)
@@ -382,7 +378,7 @@ export class TerminalSession {
       this.exitCode = exitCode
       // Persist the final screen + exited meta synchronously (the debounce
       // window must not swallow the exit state on a graceful shutdown). This
-      // callback runs inside node-pty's exit emitter — a caller-less context
+      // callback runs inside the PTY exit emitter — a caller-less context
       // like the store's debounce timer — so a write failure (ENOSPC, Windows
       // EPERM on a locked tmp) is caught and logged here, never thrown into the
       // emitter where it would crash the server. The route-driven flush() still
@@ -528,7 +524,7 @@ export class TerminalSession {
       if (pty.pid > 0) killTreeWin32(pty.pid, birth)
       pty.kill()
     } else {
-      // node-pty's forkpty/posix_spawn child is a session leader (pid == pgid),
+      // the PTY child is a session leader (pid == pgid),
       // so the negative-pgid group kill reaches the whole foreground tree — the
       // subprocess-tree-containment approach. The pid>0 guard keeps -0 (which
       // would signal the server's own group) out of the syscall. ESRCH means

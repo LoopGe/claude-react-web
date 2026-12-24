@@ -242,4 +242,4 @@ node-pty 往返通过、桌面 UI（IPC host）终端 spawn + 命令往返通过
 
 部分被[单会话视图与侧边活动面板](../architecture/2026-12-07-single-session-group-with-side-panel.md)取代：宽屏下终端不再是 per-panel overlay，而是侧边面板的下格。
 
-Windows ConPTY now uses the Rust `native/pty` addon (node-pty remains the POSIX/fallback backend and the patch-package patch was retired); see [Rust Windows ConPTY backend](../architecture/2026-12-23-rust-windows-conpty.md).
+The terminal PTY layer was later replaced by the Rust `native/pty` addon on Windows and POSIX (node-pty and its patch/postinstall gate were removed); see [Rust Windows ConPTY backend](../architecture/2026-12-23-rust-windows-conpty.md) and [Rust POSIX PTY backend](../architecture/2026-12-24-rust-posix-pty-backend.md).

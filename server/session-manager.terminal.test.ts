@@ -111,9 +111,6 @@ import { HttpError } from './errors.js'
 import { metrics } from './metrics.js'
 
 // --- real-node-pty spawn wrapper (terminal.test.ts pattern) ------------------
-type SpawnFn = (file: string, args: string[], opts: Record<string, unknown>) => { pid: number }
-const ptyModule = createRequire(import.meta.url)('node-pty') as { spawn: SpawnFn }
-const realSpawn = ptyModule.spawn
 const realNativeSpawn = nativePty ? nativePty.spawnPty.bind(nativePty) : null
 
 async function waitUntil(pred: () => boolean, ms: number, label: string): Promise<void> {
@@ -188,23 +185,18 @@ describe('SessionManager embedded terminal', () => {
     store = new SessionStore({ stateDir: dir })
     await store.load()
     sm = new SessionManager({ store, defaultProvider: 'test' })
-    ptyModule.spawn = (...args) => {
-      const p = realSpawn(...args)
+    if (!nativePty || !realNativeSpawn) {
+      throw new Error('native PTY addon missing; run npm run build:native')
+    }
+    nativePty.spawnPty = (...args) => {
+      const p = realNativeSpawn(...args)
       spawned.push(p)
       return p
-    }
-    if (nativePty && realNativeSpawn) {
-      nativePty.spawnPty = (...args) => {
-        const p = realNativeSpawn(...args)
-        spawned.push(p)
-        return p
-      }
     }
   })
 
   afterEach(async () => {
     await sm.shutdown()
-    ptyModule.spawn = realSpawn
     const handles = spawned.splice(0)
     // Yield until node-pty readiness settles so every pid is readable (a
     // shell closed before its first output has pid 0 on win32 until ready).

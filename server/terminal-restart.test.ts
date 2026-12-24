@@ -24,9 +24,6 @@ const expectedShell = basename(
   IS_WIN32 ? (process.env.ComSpec ?? 'cmd.exe') : (process.env.SHELL ?? '/bin/sh'),
 )
 
-type SpawnFn = (file: string, args: string[], opts: Record<string, unknown>) => { pid: number }
-const ptyModule = createRequire(import.meta.url)('node-pty') as { spawn: SpawnFn }
-const realSpawn = ptyModule.spawn
 const realNativeSpawn = nativePty ? nativePty.spawnPty.bind(nativePty) : null
 
 // Same createRequire + local structural type as terminal.ts: the addon's own
@@ -115,17 +112,13 @@ describe('TerminalSession restart flow', () => {
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'crw-terminal-restart-'))
     store = new TerminalScreenStore(dir)
-    ptyModule.spawn = (...args) => {
-      const p = realSpawn(...args)
+    if (!nativePty || !realNativeSpawn) {
+      throw new Error('native PTY addon missing; run npm run build:native')
+    }
+    nativePty.spawnPty = (...args) => {
+      const p = realNativeSpawn(...args)
       spawned.push(p)
       return p
-    }
-    if (nativePty && realNativeSpawn) {
-      nativePty.spawnPty = (...args) => {
-        const p = realNativeSpawn(...args)
-        spawned.push(p)
-        return p
-      }
     }
   })
 

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { createRequire } from 'node:module'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -27,9 +26,6 @@ const expectedShell = basename(
   IS_WIN32 ? (process.env.ComSpec ?? 'cmd.exe') : (process.env.SHELL ?? '/bin/sh'),
 )
 
-type SpawnFn = (file: string, args: string[], opts: Record<string, unknown>) => { pid: number }
-const ptyModule = createRequire(import.meta.url)('node-pty') as { spawn: SpawnFn }
-const realSpawn = ptyModule.spawn
 const realNativeSpawn = nativePty ? nativePty.spawnPty.bind(nativePty) : null
 
 /** Poll a predicate by yielding to the event loop (setImmediate is never
@@ -105,22 +101,15 @@ describe('TerminalSession', () => {
     dir = mkdtempSync(join(tmpdir(), 'crw-terminal-'))
     store = new TerminalScreenStore(dir)
     lastPty = null
-    // node-pty's Windows pid is 0 until the pseudoconsole is ready, so record
-    // the handle and read its pid lazily (after first output) rather than at
-    // spawn time.
-    ptyModule.spawn = (...args) => {
-      const p = realSpawn(...args)
+    // Record every spawned native PTY handle so cleanup can reap leaked shells.
+    if (!nativePty || !realNativeSpawn) {
+      throw new Error('native PTY addon missing; run npm run build:native')
+    }
+    nativePty.spawnPty = (...args) => {
+      const p = realNativeSpawn(...args)
       lastPty = p
       spawned.push(p)
       return p
-    }
-    if (nativePty && realNativeSpawn) {
-      nativePty.spawnPty = (...args) => {
-        const p = realNativeSpawn(...args)
-        lastPty = p
-        spawned.push(p)
-        return p
-      }
     }
   })
 
