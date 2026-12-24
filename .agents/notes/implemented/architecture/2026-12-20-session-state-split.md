@@ -176,6 +176,21 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   `onTaskNotification`, `onTaskListChanged`, `onBackgroundTaskSettled`), and
   re-exports the moved helpers for compatibility. `session-manager.ts` imports
   the Stop-hook/process-exit helpers directly from the new module.
+- **Task persistence, reads/control and background watchers live in
+  `SessionTaskWorkService`.** The service (`server/session-task-work.ts`) owns
+  `TaskResultStore`, `TaskOutputStore` (shared with the native provider through
+  its `taskOutputStore` getter), hydration/revive/fork-copy/delete cleanup and
+  the service's background watcher registry. It exposes the task facade reads
+  and controls (`backgroundTasks`, `stopTask`, `subscribeTaskOutput`,
+  `readTaskOutput`, `readTaskResult`), Stop-hook/process-exit reconciliation,
+  watcher start/cancel/stop/settle hooks and the pure `backgroundSubagentCount`
+  / `backgroundWorkCount` projections. Dependencies enter through
+  `SessionTaskWorkHost` (`getSession`, live/known guards, provider-control
+  wrapper, caps, touch/persist, `broadcastGlobal`/`info` and
+  `schedulePendingRebuilds` routed through the manager method); the service
+  never imports `SessionManager` or the pump loop. `SessionManager` keeps the
+  public task facade, lifecycle ordering, bulk-delete rollback coordination and
+  the provider tasklist read; no wire, sidecar or output-spool format changed.
 - **Embedded-terminal slots and channels live in `SessionTerminalService`.**
   The service (`server/session-terminal.ts`) owns the per-session PTY slot map,
   `TerminalScreenStore`, terminal-channel subscribers and terminal metrics.
@@ -304,6 +319,12 @@ also aligns the property name with the bucket it now lives in.
   moved from the pump suite; `reconcileTasksFromStopHook` /
   `settleTasksOnProcessExit` / `applyTaskToolResults` / `taskNotificationWithOutput`
   retain the pump loop's existing callback ordering at the call sites.
+- `server/session-task-work.ts` / `server/session-task-work.test.ts`:
+  `SessionTaskWorkService` owning task-result/output stores, hydration/revive/
+  fork/delete persistence, task read/control APIs, watcher orchestration,
+  Stop-hook/process-exit reconciliation and background-work counts; focused
+  tests cover hydration races/native restart, fork copy/removal, control and
+  dormant reads, watcher seed/cancel and count exclusions.
 - `server/session-terminal.ts` / `server/session-terminal.test.ts`:
   `SessionTerminalService` owning PTY slots, persisted screens, terminal
   subscribers and metrics; focused tests cover host resolution/error mapping,
@@ -391,6 +412,10 @@ Given up / known edges:
   loop/orchestration and callback ordering, and must not absorb task-map
   mutation back into the loop. The pump's compatibility re-exports can be
   removed once downstream imports are fully migrated.
+- Task durability, reads/control and background watcher lifecycle belong in
+  `SessionTaskWorkService`; new task features should extend the service with
+  host callbacks rather than growing manager task fields. Tests that need the
+  private service use `taskWorkOf(sm)` from `server/__test-utils__/session.ts`.
 
 ## Testing
 
@@ -403,7 +428,8 @@ Given up / known edges:
 - `server/session-state-boundary.test.ts`: no direct `*.meta.<field> =`
   assignments outside `session-meta.ts`.
 - `server/session-usage-compaction.test.ts`, `server/session-turn.test.ts`,
-  `server/session-task-events.test.ts`, `server/session-terminal.test.ts` and
+  `server/session-task-events.test.ts`, `server/session-task-work.test.ts`,
+  `server/session-terminal.test.ts` and
   `server/session-coordinator-boundaries.test.ts`: focused coordinator/service
   tests plus the structural import-direction guard; `session-pump.test.ts`
   retains pump-loop task lifecycle/persist-hook coverage and imports the moved

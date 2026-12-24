@@ -1,6 +1,6 @@
-// SessionTaskWorkService: background-task sidecars, durable output spool reads
-// and task control/read APIs extracted from SessionManager. Background watcher
-// orchestration and task-state counting join this service in the next slice.
+// SessionTaskWorkService: background-task sidecars, durable output spool reads,
+// task control/read APIs and background-subagent watcher orchestration
+// extracted from SessionManager.
 //
 // The pure task-state folds live in session-task-events.ts; this service owns
 // the durable mirrors and lifecycle-facing operations around them. It never
@@ -8,17 +8,22 @@
 // callbacks for session lookup, provider guards and persistence/broadcast.
 
 import type { ProviderCapabilities, ProviderSessionHandle } from './providers/types.js'
-import type { Session } from './session-types.js'
+import type { GlobalSessionEvent, Session, SessionInfo } from './session-types.js'
 import type { TaskOutputStreamResult } from './session-types.js'
 import { HttpError, type ControlWrapOpts } from './errors.js'
 import { TaskResultStore } from './task-result-store.js'
 import { TaskOutputStore } from './task-output-store.js'
 import { planTaskRestartNotice } from './task-restart-notice.js'
 import {
+  applyTaskEvent,
+  reconcileTasksFromStopHook as reconcileTaskMapFromStopHook,
+  type StopHookTaskSummary,
   pruneAndBroadcastTasks,
   settleTasksOnProcessExit,
 } from './session-task-events.js'
+import { BackgroundWatcherRegistry } from './subagent-watcher.js'
 import {
+  isTerminalTaskStatus,
   pageTaskResult,
   taskResultVersionForRecord,
   type TaskRecordUi,
@@ -44,20 +49,43 @@ export interface SessionTaskWorkHost {
   capsOf(providerName: string): ProviderCapabilities
   touchMeta(session: Session): void
   persist(session: Session): void
+  broadcastGlobal(event: GlobalSessionEvent): void
+  info(session: Session): SessionInfo
+  schedulePendingRebuilds(id: string): void
 }
 
 export interface SessionTaskWorkDeps {
   stateDir: string | undefined
+  historyCap: number
   host: SessionTaskWorkHost
 }
 
 export class SessionTaskWorkService {
   private readonly resultStore: TaskResultStore
   private readonly outputStore: TaskOutputStore
+  private readonly watchers: BackgroundWatcherRegistry
 
   constructor(private readonly deps: SessionTaskWorkDeps) {
     this.resultStore = new TaskResultStore(deps.stateDir)
     this.outputStore = new TaskOutputStore(deps.stateDir)
+    this.watchers = new BackgroundWatcherRegistry({
+      applyTaskEvent: (s, msg) => {
+        // The watcher's synthesized completions fold OUTSIDE the pump loop
+        // (they bypass the SDK stream), so the pump's recordTasksSnapshot
+        // never sees them — persist here or a completion settled by the
+        // watcher vanishes across a restart.
+        applyTaskEvent(s, msg)
+        this.persist(s)
+        // The watcher's synthesized completion settles a background subagent
+        // OUTSIDE the pump loop (no onBackgroundTaskSettled dep fires) — it can
+        // clear the last quiesce blocker, so re-evaluate the pending rebuild.
+        this.host.schedulePendingRebuilds(s.meta.id)
+      },
+      broadcastGlobal: (ev) => this.host.broadcastGlobal(ev),
+      info: (s) => this.host.info(s),
+      historyCap: deps.historyCap,
+      getSession: (id) => this.host.getSession(id),
+    })
   }
 
   /** Shared durable output spool for the native provider's writers and the
@@ -154,6 +182,122 @@ export class SessionTaskWorkService {
     const changed = settleTasksOnProcessExit(session)
     if (changed) this.persist(session)
     return changed
+  }
+
+  /** Begin polling a background subagent's own transcript for completion.
+   *  See BackgroundWatcherRegistry.start for the implementation. */
+  startWatcher(sessionId: string, toolUseId: string, agentId: string): void {
+    const session = this.host.getSession(sessionId)
+    if (!session) return
+    this.watchers.start(session, toolUseId, agentId)
+  }
+
+  /** Cancel the subagent watcher for a (session, toolUseId) when a REAL SDK
+   *  task_notification arrives for the same tool call. */
+  cancelWatcher(sessionId: string, toolUseId: string): void {
+    this.watchers.cancel(sessionId, toolUseId, this.host.getSession(sessionId))
+  }
+
+  /** Stop all background-subagent watchers for a session (called on unload
+   *  so a late completion can't broadcast into a dead session). */
+  stopWatchers(sessionId: string): void {
+    this.watchers.stopAll(sessionId)
+  }
+
+  /** Settle a background subagent's watcher from the CLI's `SubagentStop` hook
+   *  — the earliest authoritative completion edge (it beats the CLI's own
+   *  task_notification). No-op for an unloaded session or an agent with no
+   *  armed watcher (a sync or nested subagent). The hook also fires when the
+   *  subagent merely PAUSED with in-flight background work of its own; the
+   *  hook input's `background_tasks` list is the discriminator and is forwarded
+   *  verbatim — the registry holds the watcher open on a non-empty list. */
+  settleFromHook(
+    sessionId: string,
+    info: {
+      agentId: string
+      transcriptPath?: string
+      lastAssistantMessage?: string
+      backgroundTasks?: Array<{ id: string; status?: string }>
+    },
+  ): void {
+    const session = this.host.getSession(sessionId)
+    if (!session) return
+    void this.watchers.settleByAgentId(session, info.agentId, {
+      transcriptPath: info.transcriptPath,
+      lastAssistantMessage: info.lastAssistantMessage,
+      backgroundTasks: info.backgroundTasks,
+    }).catch((err) => {
+      log.warn(`[session ${sessionId}] SubagentStop settle failed (agentId=${info.agentId}):`, err)
+    })
+  }
+
+  /** Reconcile a session's folded task map against the authoritative in-flight
+   *  list the CLI hands to the Stop hook at turn end. No-op for a session that
+   *  was unloaded between the hook firing and this callback. See
+   *  reconcileTasksFromStopHook in session-task-events.ts for the sweep rules.
+   *
+   *  Before the generic sweep, background-subagent watchers whose agent has
+   *  LEFT the in-flight list are settled from their transcripts — the CLI's
+   *  list is the only reliable finality signal for async subagents (their
+   *  SubagentStop hook also fires at pauses, so settling there prematurely
+   *  completed paused subagents; the list cannot lie about membership). The
+   *  settlement re-broadcasts the sidebar count when it changed: each agent
+   *  transition (pause, wake, finish) injects a notification turn whose end
+   *  fires this hook, so the count self-corrects within one turn cycle. */
+  async reconcileFromStopHook(id: string, tasks: StopHookTaskSummary[]): Promise<void> {
+    const s = this.host.getSession(id)
+    if (!s) return
+    const live = new Set(tasks.map((t) => t.id))
+    // Awaited BEFORE the sweep: the synthesized 'completed' (transcript read)
+    // must land before the sweep would mark the same record 'stopped'.
+    const settled = await this.watchers.settleUnlisted(s, live)
+    // Re-resolve by id: the session may have been unloaded or replaced while
+    // the transcript reads were in flight.
+    const current = this.host.getSession(id)
+    if (!current) return
+    const swept = reconcileTaskMapFromStopHook(current, tasks)
+    // The sweep mutates session.runtime.tasks.tasks OUTSIDE the pump loop (no
+    // deps there), so persist its outcome explicitly — gated on its "anything
+    // changed" boolean to avoid no-op writes. `settled`'s folds are persisted
+    // by the watcher's applyTaskEvent wrapper, which runs per synthesized frame.
+    if (swept) this.persist(current)
+    if (settled || swept) {
+      // The task map (and with it the sidebar's backgroundSubagentCount)
+      // changed — re-broadcast the info frame so the count dot updates in
+      // the same tick as the CLI's authoritative list. One frame per Stop
+      // hook, after both the settlement and the sweep have touched the map.
+      this.host.broadcastGlobal({ kind: 'update', session: this.host.info(current) })
+    }
+  }
+
+  /** Number of background subagents currently in flight, derived from the
+   *  folded task map (CLI-authoritative liveness). Feeds the sidebar's
+   *  'waiting' dot and phaseOf. Exclusions: ambient / skipTranscript records
+   *  are CLI housekeeping, not user-visible background subagents; foreground
+   *  subagents are covered by the executing turn. */
+  backgroundSubagentCount(session: Session): number {
+    let n = 0
+    for (const rec of session.runtime.tasks.tasks.values()) {
+      if (rec.taskType !== 'subagent') continue
+      if (rec.isBackgrounded === false || rec.ambient === true || rec.skipTranscript === true) continue
+      if (!isTerminalTaskStatus(rec.status)) n++
+    }
+    return n
+  }
+
+  /** All active/waiting BACKGROUND work — subagents AND shells AND workflows
+   *  (spec §8.1 quiesceEligible: a rebuild must not quiesce over a running
+   *  background shell/workflow even while the main turn is idle). Same
+   *  exclusions as backgroundSubagentCount minus the subagent-only filter;
+   *  kept separate so phaseOf / sidebar subagent counts preserve subagent-only
+   *  semantics. */
+  backgroundWorkCount(session: Session): number {
+    let n = 0
+    for (const rec of session.runtime.tasks.tasks.values()) {
+      if (rec.isBackgrounded === false || rec.ambient === true || rec.skipTranscript === true) continue
+      if (!isTerminalTaskStatus(rec.status)) n++
+    }
+    return n
   }
 
   /** Background in-flight foreground tasks (Bash commands + subagents) —

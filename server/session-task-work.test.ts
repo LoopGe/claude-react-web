@@ -32,9 +32,12 @@ function makeService(overrides: Partial<SessionTaskWorkHost> = {}) {
     capsOf: (provider) => ({ tasksSurviveRestart: provider !== 'native' } as unknown as ProviderCapabilities),
     touchMeta: vi.fn(),
     persist: vi.fn(),
+    broadcastGlobal: vi.fn(),
+    info: vi.fn((session: Session) => ({ id: session.meta.id } as never)),
+    schedulePendingRebuilds: vi.fn(),
     ...overrides,
   }
-  const service = new SessionTaskWorkService({ stateDir, host })
+  const service = new SessionTaskWorkService({ stateDir, historyCap: 100, host })
   return {
     service,
     host,
@@ -224,5 +227,63 @@ describe('SessionTaskWorkService control and reads', () => {
     await new TaskResultStore(ctx.stateDir).save('dormant', [record])
     const page = await ctx.service.readTaskResult('dormant', 't1', { offset: 0, limit: 4 })
     expect(page).toMatchObject({ available: true, taskId: 't1', result: 'disk' })
+  })
+})
+
+describe('SessionTaskWorkService watchers and counts', () => {
+  const cleanups: Array<() => void> = []
+  afterEach(() => {
+    for (const cleanup of cleanups.splice(0)) cleanup()
+  })
+
+  it('keeps subagent count separate from all background work and honours exclusions', () => {
+    const ctx = makeService()
+    cleanups.push(ctx.cleanup)
+    const session = makeTestSession({ meta: { id: 's1', provider: 'test' } })
+    session.runtime.tasks.tasks.set('sub', rec({ taskId: 'sub', taskType: 'subagent' }))
+    session.runtime.tasks.tasks.set('shell', rec({ taskId: 'shell', taskType: 'shell' }))
+    session.runtime.tasks.tasks.set('fg', rec({ taskId: 'fg', taskType: 'shell', isBackgrounded: false }))
+    session.runtime.tasks.tasks.set('ambient', rec({ taskId: 'ambient', taskType: 'subagent', ambient: true }))
+    session.runtime.tasks.tasks.set('done', rec({ taskId: 'done', taskType: 'subagent', status: 'completed' }))
+    expect(ctx.service.backgroundSubagentCount(session)).toBe(1)
+    expect(ctx.service.backgroundWorkCount(session)).toBe(2)
+  })
+
+  it('reconciles Stop-hook task state, persists and broadcasts changed info', async () => {
+    const ctx = makeService()
+    cleanups.push(ctx.cleanup)
+    const session = makeTestSession({ meta: { id: 's1', provider: 'test' } })
+    session.runtime.tasks.tasks.set('t1', rec({ taskId: 't1', status: 'running' }))
+    ctx.sessions.set('s1', session)
+
+    await ctx.service.reconcileFromStopHook('s1', [])
+    expect(session.runtime.tasks.tasks.get('t1')?.status).toBe('stopped')
+    expect(ctx.host.broadcastGlobal).toHaveBeenCalledWith({
+      kind: 'update',
+      session: expect.objectContaining({ id: 's1' }),
+    })
+    await vi.waitFor(async () => {
+      expect(await new TaskResultStore(ctx.stateDir).load('s1')).toEqual([
+        expect.objectContaining({ taskId: 't1', status: 'stopped' }),
+      ])
+    })
+  })
+
+  it('seeds a watcher task record and cancels it on real notification', () => {
+    const ctx = makeService()
+    cleanups.push(ctx.cleanup)
+    const session = makeTestSession({ meta: { id: 's1', provider: 'test', cwd: ctx.stateDir } })
+    ctx.sessions.set('s1', session)
+
+    ctx.service.startWatcher('s1', 'tu1', 'agent1')
+    expect(session.runtime.tasks.tasks.get('agent1')).toMatchObject({
+      taskId: 'agent1',
+      toolUseId: 'tu1',
+      taskType: 'subagent',
+      status: 'running',
+    })
+    ctx.service.cancelWatcher('s1', 'tu1')
+    expect(session.runtime.tasks.tasks.has('agent1')).toBe(false)
+    ctx.service.stopWatchers('s1')
   })
 })
