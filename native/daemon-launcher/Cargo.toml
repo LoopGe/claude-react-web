@@ -1,0 +1,17 @@
+[package]
+name = "crw-daemon-launcher"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Hidden background launcher for the claude-react-web daemon on Windows"
+
+[[bin]]
+name = "crw-daemon-launcher"
+path = "src/main.rs"
+
+[profile.release]
+lto = true
+strip = true
+panic = "abort"
+codegen-units = 1

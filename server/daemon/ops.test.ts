@@ -5,6 +5,14 @@ import { tempDir, rmRf } from '../__test-utils__/index.js'
 import { daemonEnable, daemonDisable, daemonStatus, daemonRequestStart, daemonStopBySignal } from './ops.js'
 import { writeStatusFile, readMarker } from './control.js'
 
+const platformRegister = vi.hoisted(() => ({
+  mechanism: 'schtasks' as const,
+  isSupported: vi.fn(async (): Promise<{ supported: boolean; reason?: string }> => ({ supported: true })),
+  register: vi.fn(async () => {}),
+  unregister: vi.fn(async () => {}),
+  query: vi.fn(async () => ({ registered: true, targetMissing: false })),
+}))
+
 vi.mock('./paths.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./paths.js')>()
   return {
@@ -13,6 +21,10 @@ vi.mock('./paths.js', async (importOriginal) => {
     resolveDaemonEntryPaths: vi.fn(() => ({ nodePath: '/node', daemonEntry: '/fake/dist/daemon.mjs', serverEntry: '/fake/dist/cli.mjs' })),
   }
 })
+
+// Ops tests exercise ordering/aggregation, never a host platform adapter or
+// real OS registration (the Windows adapter would touch the real HKCU Run key).
+vi.mock('./register/index.js', () => ({ getPlatformRegister: () => platformRegister }))
 
 const noopRunner = async () => ({ code: 0, stdout: '', stderr: '' })
 
@@ -27,12 +39,20 @@ function seedConfig(dir: string, extra: Record<string, unknown> = {}): void {
 
 describe('daemon ops', () => {
   let dir: string
-  beforeEach(() => { dir = tempDir('daemon-ops'); seedConfig(dir) })
+  beforeEach(() => {
+    dir = tempDir('daemon-ops')
+    seedConfig(dir)
+    platformRegister.isSupported.mockReset().mockResolvedValue({ supported: true })
+    platformRegister.register.mockReset().mockResolvedValue(undefined)
+    platformRegister.unregister.mockReset().mockResolvedValue(undefined)
+    platformRegister.query.mockReset().mockResolvedValue({ registered: true, targetMissing: false })
+  })
   afterEach(() => { vi.restoreAllMocks(); rmRf(dir) })
 
   it('enable registers first, then writes config.autoStart=true', async () => {
     const snap = await daemonEnable(dir, noopRunner)
     expect(snap.configEnabled).toBe(true)
+    expect(platformRegister.register).toHaveBeenCalledTimes(1)
     const onDisk = JSON.parse(await import('node:fs/promises').then((m) => m.readFile(join(dir, 'config.json'), 'utf8')))
     expect(onDisk.autoStart).toBe(true)
   })
@@ -40,41 +60,25 @@ describe('daemon ops', () => {
   it('disable unregisters and writes autoStart=false', async () => {
     await daemonEnable(dir, noopRunner)
     await daemonDisable(dir, noopRunner)
+    expect(platformRegister.unregister).toHaveBeenCalledTimes(1)
     const onDisk = JSON.parse(await import('node:fs/promises').then((m) => m.readFile(join(dir, 'config.json'), 'utf8')))
     expect(onDisk.autoStart).toBe(false)
   })
 
   it('status aggregates: registered but not running is NOT drift', async () => {
-    // The Windows adapter derives targetMissing from the registry stdout's
-    // vbs path (must end in run-hidden.vbs AND exist on disk); macOS/Linux
-    // derive it from existsSync(paths.daemonEntry) instead. Point the mocked
-    // daemonEntry AT the real vbs file so both derivations agree: registered
-    // AND present → targetMissing false on every platform.
-    const existing = join(dir, 'daemon', 'run-hidden.vbs')
-    mkdirSync(join(dir, 'daemon'), { recursive: true })
-    writeFileSync(existing, '', 'utf8')
-    const { resolveDaemonEntryPaths } = await import('./paths.js')
-    const prev = vi.mocked(resolveDaemonEntryPaths).getMockImplementation()
-    vi.mocked(resolveDaemonEntryPaths).mockImplementation(() => ({ nodePath: process.execPath, daemonEntry: existing, serverEntry: existing }))
-    try {
-      const runner = async () => ({ code: 0, stdout: `claude-react-web REG_SZ wscript.exe "${existing}"`, stderr: '' })
-      await daemonEnable(dir, runner)
-      const snap = await daemonStatus(dir, runner)
-      expect(snap.configEnabled).toBe(true)
-      expect(snap.osRegistered).toBe(true)
-      expect(snap.osTargetMissing).toBe(false)
-      expect(snap.daemonAlive).toBe(false) // no heartbeat on disk
-      expect(snap.drift).toBe(false)
-    } finally {
-      // The module factory always installed an implementation, so prev is
-      // defined — restore it explicitly (mockImplementation rejects undefined).
-      vi.mocked(resolveDaemonEntryPaths).mockImplementation(prev!)
-    }
+    await daemonEnable(dir, noopRunner)
+    platformRegister.query.mockResolvedValue({ registered: true, targetMissing: false })
+    const snap = await daemonStatus(dir, noopRunner)
+    expect(snap.configEnabled).toBe(true)
+    expect(snap.osRegistered).toBe(true)
+    expect(snap.osTargetMissing).toBe(false)
+    expect(snap.daemonAlive).toBe(false) // no heartbeat on disk
+    expect(snap.drift).toBe(false)
   })
 
   it('status flags targetMissing as drift when config is enabled', async () => {
     await daemonEnable(dir, noopRunner)
-    // daemonEntry points at /fake/dist/daemon.mjs which does not exist → targetMissing → drift
+    platformRegister.query.mockResolvedValue({ registered: true, targetMissing: true })
     const snap = await daemonStatus(dir, noopRunner)
     expect(snap.osTargetMissing).toBe(true)
     expect(snap.drift).toBe(true)
@@ -95,8 +99,7 @@ describe('daemon ops', () => {
   })
 
   it('enable surfaces an unsupported platform as a 400-shaped error and does NOT touch config (Review Focus #5)', async () => {
-    const { getPlatformRegister } = await import('./register/index.js')
-    vi.spyOn(getPlatformRegister(), 'isSupported').mockResolvedValue({ supported: false, reason: 'no systemd' })
+    platformRegister.isSupported.mockResolvedValue({ supported: false, reason: 'no systemd' })
     const before = JSON.parse(await import('node:fs/promises').then((m) => m.readFile(join(dir, 'config.json'), 'utf8')))
     await expect(daemonEnable(dir, noopRunner)).rejects.toMatchObject({ status: 400 })
     const after = JSON.parse(await import('node:fs/promises').then((m) => m.readFile(join(dir, 'config.json'), 'utf8')))

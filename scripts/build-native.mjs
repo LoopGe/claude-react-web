@@ -2,6 +2,7 @@
 // folder the runtime loaders look at:
 //   native/prebuilds/<platform>-<arch>/<name>.node        (N-API addons)
 //   native/prebuilds/win32-<arch>/crw-sandbox-runner.exe  (Windows runner)
+//   native/prebuilds/win32-<arch>/crw-daemon-launcher.exe (Windows daemon launcher)
 //   native/prebuilds/darwin-<arch>/crw-pty-spawn-helper   (macOS PTY helper)
 //
 // Usage: npm run build:native
@@ -30,6 +31,13 @@ const ARTIFACTS = [
     name: 'crw-sandbox-runner',
     crate: 'crw-sandbox-runner',
     manifest: 'native/sandbox-runner/Cargo.toml',
+    kind: 'bin',
+    platform: 'win32',
+  },
+  {
+    name: 'crw-daemon-launcher',
+    crate: 'crw-daemon-launcher',
+    manifest: 'native/daemon-launcher/Cargo.toml',
     kind: 'bin',
     platform: 'win32',
   },
