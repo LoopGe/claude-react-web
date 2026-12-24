@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { promises as fs } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { existsSync, promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { rmRf } from './__test-utils__/index.js'
 import { TeamStore, TeamStoreCorruptError, TeamStoreLockedError } from './team-store.js'
@@ -299,5 +299,151 @@ describe('TeamStore', () => {
       .rejects.toBeInstanceOf(TeamStoreLockedError)
     await expect(locked.ensure(rootId)).rejects.toBeInstanceOf(TeamStoreLockedError)
     await expect(locked.delete(rootId)).rejects.toBeInstanceOf(TeamStoreLockedError)
+  })
+
+  it('round-trips optional shutdownRequests and treats an empty array as absent', async () => {
+    const rootId = 'root-shutdown'
+    await store.ensure(rootId)
+    const requests = [
+      { id: 'shutdown-aa11bb22', memberId: 'm-1', memberName: 'worker', state: 'pending' as const, reason: 'wrap up', requestedAt: 10 },
+      { id: 'shutdown-cc33dd44', memberId: 'm-2', memberName: 'worker2', state: 'approved' as const, responseReason: 'done', requestedAt: 11, respondedAt: 12 },
+      { id: 'shutdown-ee55ff66', memberId: 'm-3', memberName: 'worker3', state: 'rejected' as const, responseReason: 'busy', requestedAt: 13, respondedAt: 14 },
+    ]
+    await store.mutate(rootId, (draft) => { draft.shutdownRequests = requests })
+    const record = await store.read(rootId)
+    expect(record!.shutdownRequests).toEqual(requests)
+
+    // An explicit empty array loads as absent (and old files without the field
+    // keep loading normally).
+    await fs.writeFile(join(dir, 'teams', `${rootId}.json`), JSON.stringify({
+      schema: 1, rootId, createdAt: 1, updatedAt: 1, rev: 0, nextTaskNumber: 1, nextMessageSeq: 1,
+      tasks: [], messages: [], shutdownRequests: [],
+    }), 'utf8')
+    const fresh = new TeamStore({ stateDir: dir })
+    expect((await fresh.read(rootId))!.shutdownRequests).toBeUndefined()
+  })
+
+  it('treats malformed shutdownRequests as corrupt', async () => {
+    const rootId = 'root-bad-shutdown'
+    await fs.mkdir(join(dir, 'teams'), { recursive: true })
+    const file = join(dir, 'teams', `${rootId}.json`)
+    const good = { id: 'shutdown-aa11bb22', memberId: 'm-1', memberName: 'worker', state: 'pending', requestedAt: 1 }
+    const write = async (shutdownRequests: unknown) => {
+      await fs.writeFile(file, JSON.stringify({
+        schema: 1, rootId, createdAt: 1, updatedAt: 1, rev: 0, nextTaskNumber: 1, nextMessageSeq: 1,
+        tasks: [], messages: [], shutdownRequests,
+      }), 'utf8')
+      return new TeamStore({ stateDir: dir }).read(rootId)
+    }
+    const bad: unknown[] = [
+      'nope',
+      {},
+      [null],
+      [{ ...good, extra: true }],
+      [{ ...good, id: '' }],
+      [{ ...good, memberId: '' }],
+      [{ ...good, memberName: '' }],
+      [{ ...good, state: 'halting' }],
+      [{ ...good, reason: 5 }],
+      [{ ...good, reason: 'x'.repeat(501) }],
+      [{ ...good, responseReason: 'x'.repeat(501) }],
+      [{ ...good, requestedAt: '1' }],
+      [{ ...good, respondedAt: '1' }],
+      Array.from({ length: 17 }, (_, i) => ({ ...good, id: `shutdown-${String(i).padStart(8, '0')}` })),
+    ]
+    for (const value of bad) await expect(write(value)).rejects.toBeInstanceOf(TeamStoreCorruptError)
+    await expect(write([good])).resolves.toMatchObject({ shutdownRequests: [good] })
+  })
+
+  it('transferRoot moves the file, preserves rev, and moves both caches to the new root id', async () => {
+    const oldId = 'root-old'
+    const newId = 'root-new'
+    await store.ensure(oldId)
+    await store.mutate(oldId, (draft) => {
+      draft.writeScopesMode = 'enforced'
+      draft.tasks.push({
+        id: 'task-1', subject: 's', description: '', status: 'pending', createdBy: 'lead',
+        blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+      })
+      draft.messages.push({ seq: 1, kind: 'message', from: 'lead', to: 'worker', text: 'hi', createdAt: 1, delivered: true })
+      draft.shutdownRequests = [{ id: 'shutdown-aa11bb22', memberId: 'm-1', memberName: 'worker', state: 'pending', requestedAt: 2 }]
+    })
+    const before = (await store.read(oldId))!
+    // Prime both cache slots before the transfer.
+    expect(await store.read(newId)).toBeNull()
+    await store.transferRoot(oldId, newId)
+
+    expect(await store.read(oldId)).toBeNull()
+    expect(existsSync(join(dir, 'teams', `${oldId}.json`))).toBe(false)
+    expect(existsSync(join(dir, 'teams', `${newId}.json`))).toBe(true)
+    const moved = (await store.read(newId))!
+    expect(moved.rootId).toBe(newId)
+    expect(moved.rev).toBe(before.rev)
+    expect(moved.updatedAt).toBeGreaterThanOrEqual(before.updatedAt)
+    expect(moved.tasks).toEqual(before.tasks)
+    expect(moved.messages).toEqual(before.messages)
+    expect(moved.writeScopesMode).toBe('enforced')
+    expect(moved.shutdownRequests).toEqual(before.shutdownRequests)
+
+    // The moved file stays the live file for the new root, readable elsewhere.
+    await store.mutate(newId, (draft) => { draft.nextTaskNumber = 9 })
+    expect((await new TeamStore({ stateDir: dir }).read(newId))!.nextTaskNumber).toBe(9)
+    await expect(store.mutate(oldId, () => {})).resolves.toBeDefined()
+    // Mutating the old root afterwards starts a fresh record, never the moved one.
+    const oldAfter = (await new TeamStore({ stateDir: dir }).read(oldId))!
+    expect(oldAfter.tasks).toHaveLength(0)
+  })
+
+  it('transferRoot is a no-op for a missing source and refuses an existing target', async () => {
+    await store.transferRoot('missing-old', 'fresh-new')
+    expect(existsSync(join(dir, 'teams', 'fresh-new.json'))).toBe(false)
+
+    await store.ensure('src-a')
+    await store.ensure('dst-b')
+    await expect(store.transferRoot('src-a', 'dst-b')).rejects.toBeInstanceOf(TeamStoreCorruptError)
+    expect((await store.read('src-a'))!.rootId).toBe('src-a')
+    expect((await store.read('dst-b'))!.rootId).toBe('dst-b')
+  })
+
+  it('transferRoot rejects a corrupt source without writing a target', async () => {
+    await fs.mkdir(join(dir, 'teams'), { recursive: true })
+    await fs.writeFile(
+      join(dir, 'teams', 'bad-src.json'),
+      JSON.stringify({ schema: 1, rootId: 'someone-else' }),
+      'utf8',
+    )
+    await expect(store.transferRoot('bad-src', 'bad-dst')).rejects.toBeInstanceOf(TeamStoreCorruptError)
+    expect(existsSync(join(dir, 'teams', 'bad-dst.json'))).toBe(false)
+  })
+
+  it('transferRoot leaves the source intact when writing the target fails', async () => {
+    await store.ensure('wr-src')
+    await store.mutate('wr-src', (draft) => {
+      draft.tasks.push({
+        id: 'task-1', subject: 's', description: '', status: 'pending', createdBy: 'lead',
+        blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+      })
+    })
+    // A directory at the destination path makes the atomic rename fail.
+    await fs.mkdir(join(dir, 'teams', 'wr-dst.json'), { recursive: true })
+    await expect(store.transferRoot('wr-src', 'wr-dst')).rejects.toThrow()
+    expect((await store.read('wr-src'))!.tasks).toHaveLength(1)
+    expect(existsSync(join(dir, 'teams', 'wr-src.json'))).toBe(true)
+  })
+
+  it('transferRoot removes the written target when deleting the source fails', async () => {
+    await store.ensure('rm-src')
+    await store.read('rm-src')
+    const rmSpy = vi.spyOn(fs, 'rm').mockRejectedValueOnce(new Error('rm boom'))
+    try {
+      await expect(store.transferRoot('rm-src', 'rm-dst')).rejects.toThrow('rm boom')
+    } finally {
+      rmSpy.mockRestore()
+    }
+    // No two files remain: the target is gone (file + cache), the source stays.
+    expect(existsSync(join(dir, 'teams', 'rm-dst.json'))).toBe(false)
+    expect(existsSync(join(dir, 'teams', 'rm-src.json'))).toBe(true)
+    expect(await store.read('rm-dst')).toBeNull()
+    expect((await store.read('rm-src'))!.rootId).toBe('rm-src')
   })
 })

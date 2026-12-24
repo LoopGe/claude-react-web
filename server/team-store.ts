@@ -24,13 +24,17 @@ import { runKeyed } from './keyed-queue.js'
 import { isSafeSessionId } from '../shared/transcript-format.js'
 import {
   isTeamReportOutcome,
+  isTeamShutdownRequestState,
   isTeamTaskStatus,
   isTeamWriteScopesMode,
   TEAM_MAX_MESSAGES,
+  TEAM_SHUTDOWN_REASON_MAX,
+  TEAM_SHUTDOWN_REQUESTS_MAX,
   type TeamMessage,
   type TeamMessageKind,
   type TeamReportEvidence,
   type TeamReportTest,
+  type TeamShutdownRequest,
   type TeamTask,
   type TeamTaskReport,
   type TeamTaskVerification,
@@ -70,6 +74,9 @@ export interface TeamRecord {
    *  files load without migration; mixing old hosts that ignore this field with
    *  new hosts is unsupported (documented in the Agent Note). */
   writeScopesMode?: TeamWriteScopesMode
+  /** Bounded graceful-shutdown requests (Phase B-4). Optional additive
+   *  schema-1 field: absent on old files; dropped when empty. */
+  shutdownRequests?: TeamShutdownRequest[]
   tasks: TeamTask[]
   messages: TeamMessage[]
 }
@@ -204,6 +211,41 @@ function coerceTaskVerification(raw: unknown): TeamTaskVerification | null {
   }
 }
 
+const SHUTDOWN_REQUEST_KEYS: ReadonlySet<string> = new Set([
+  'id', 'memberId', 'memberName', 'state', 'reason', 'responseReason', 'requestedAt', 'respondedAt',
+])
+
+/** Strict coercion for one persisted graceful-shutdown request: exact keys,
+ *  non-empty strings, bounded optional reasons, known state, finite times. */
+function coerceShutdownRequest(raw: unknown): TeamShutdownRequest | null {
+  if (!isPlainObject(raw)) return null
+  for (const key of Object.keys(raw)) {
+    if (!SHUTDOWN_REQUEST_KEYS.has(key)) return null
+  }
+  if (typeof raw.id !== 'string' || !raw.id) return null
+  if (typeof raw.memberId !== 'string' || !raw.memberId) return null
+  if (typeof raw.memberName !== 'string' || !raw.memberName) return null
+  if (!isTeamShutdownRequestState(raw.state)) return null
+  if (raw.reason !== undefined) {
+    if (typeof raw.reason !== 'string' || raw.reason.length > TEAM_SHUTDOWN_REASON_MAX) return null
+  }
+  if (raw.responseReason !== undefined) {
+    if (typeof raw.responseReason !== 'string' || raw.responseReason.length > TEAM_SHUTDOWN_REASON_MAX) return null
+  }
+  if (!isFiniteNumber(raw.requestedAt)) return null
+  if (raw.respondedAt !== undefined && !isFiniteNumber(raw.respondedAt)) return null
+  return {
+    id: raw.id,
+    memberId: raw.memberId,
+    memberName: raw.memberName,
+    state: raw.state,
+    ...(raw.reason !== undefined ? { reason: raw.reason } : {}),
+    ...(raw.responseReason !== undefined ? { responseReason: raw.responseReason } : {}),
+    requestedAt: raw.requestedAt,
+    ...(raw.respondedAt !== undefined ? { respondedAt: raw.respondedAt } : {}),
+  }
+}
+
 function coerceTask(raw: unknown): TeamTask | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
@@ -295,6 +337,19 @@ function coerceRecord(raw: unknown, rootId: string): TeamRecord | null {
     if (!message) return null
     messages.push(message)
   }
+  // Optional additive shutdown requests: absent on old files (loads as
+  // absent); present-but-malformed fails visible as a corrupt store.
+  let shutdownRequests: TeamShutdownRequest[] | undefined
+  if (r.shutdownRequests !== undefined) {
+    if (!Array.isArray(r.shutdownRequests) || r.shutdownRequests.length > TEAM_SHUTDOWN_REQUESTS_MAX) return null
+    const coerced: TeamShutdownRequest[] = []
+    for (const item of r.shutdownRequests) {
+      const request = coerceShutdownRequest(item)
+      if (!request) return null
+      coerced.push(request)
+    }
+    if (coerced.length > 0) shutdownRequests = coerced
+  }
   return {
     schema: SCHEMA,
     rootId,
@@ -304,6 +359,7 @@ function coerceRecord(raw: unknown, rootId: string): TeamRecord | null {
     nextTaskNumber: r.nextTaskNumber,
     nextMessageSeq: r.nextMessageSeq,
     ...(r.writeScopesMode !== undefined ? { writeScopesMode: r.writeScopesMode as TeamWriteScopesMode } : {}),
+    ...(shutdownRequests !== undefined ? { shutdownRequests } : {}),
     tasks,
     messages: messages.slice(-TEAM_MAX_MESSAGES),
   }
@@ -464,6 +520,68 @@ export class TeamStore {
         return { result, record: structuredClone(draft) }
       }))
     })
+  }
+
+  /** Move one team's file from `oldRootId` to `newRootId` (lead /clear
+   *  migration). Runs under the old file's cross-process lock AND the target
+   *  file's lock (old -> target order; every other operation locks one file),
+   *  re-reading the old record from disk and validating it:
+   *
+   *  - missing old file => nothing to transfer (no-op);
+   *  - an existing/corrupt target file is refused (never clobbered);
+   *  - the new file is written with `rootId: newRootId`, the same `rev` (the
+   *    logical team state did not change; old subscribers are ended by the
+   *    caller and the new root seeds at the same revision) and a fresh
+   *    `updatedAt`;
+   *  - the old file is removed only after the new file is durable, and any
+   *    failure after the new write rolls it back so two files never remain;
+   *  - in-memory cache entries move only after success (old dropped, new set). */
+  transferRoot(oldRootId: string, newRootId: string): Promise<void> {
+    if (oldRootId === newRootId) return Promise.resolve()
+    const oldFile = this.fileOf(oldRootId)
+    const newFile = this.fileOf(newRootId)
+    return this.enqueue(oldRootId, () => this.dropCacheOnCorrupt(oldRootId, async () => {
+      await this.withLock(oldFile, async () => {
+        const record = await this.readRecordFromDisk(oldRootId, oldFile)
+        if (!record) {
+          this.cache.delete(oldRootId)
+          return
+        }
+        await this.withLock(newFile, async () => {
+          let existingTarget: TeamRecord | null
+          try {
+            existingTarget = await this.readRecordFromDisk(newRootId, newFile)
+          } catch (err) {
+            throw new TeamStoreCorruptError(
+              `target team store ${newRootId} already exists: ${(err as Error).message}`,
+            )
+          }
+          if (existingTarget) {
+            throw new TeamStoreCorruptError(`target team store ${newRootId} already exists`)
+          }
+          const next: TeamRecord = { ...record, rootId: newRootId, updatedAt: Date.now() }
+          let wroteNew = false
+          try {
+            await writeAtomicDurable(this.dir, newFile, next)
+            wroteNew = true
+            await this.cacheFromDiskLocked(newRootId, newFile, next)
+            await fs.rm(oldFile, { force: true })
+            this.cache.delete(oldRootId)
+          } catch (err) {
+            this.cache.delete(newRootId)
+            if (wroteNew) {
+              try {
+                await fs.rm(newFile, { force: true })
+              } catch {
+                // Best-effort rollback of the half-transferred file; the
+                // original failure is what the caller must see.
+              }
+            }
+            throw err
+          }
+        })
+      })
+    }))
   }
 
   /** Delete the team file and drop any cached copy. Missing files are ok. */

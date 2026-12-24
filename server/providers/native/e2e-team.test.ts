@@ -52,10 +52,11 @@ const TEAM_TOOL_NAMES = [
   'team_spawn', 'team_member_update', 'team_remove_member', 'team_list_agents', 'team_send_message',
   'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'team_report',
   'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard',
+  'team_shutdown_response', 'team_disband',
 ]
 const TEAM_LEAD_ONLY_TOOL_NAMES = [
   'team_spawn', 'team_member_update', 'team_remove_member',
-  'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard',
+  'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard', 'team_disband',
 ]
 
 const managers: SessionManager[] = []
@@ -170,12 +171,15 @@ describe('native Agent Team e2e', () => {
     expect(names).toEqual(expect.arrayContaining(
       TEAM_TOOL_NAMES.filter((n) => !TEAM_LEAD_ONLY_TOOL_NAMES.includes(n)),
     ))
+    expect(names).toContain('team_shutdown_response')
     for (const leadOnly of TEAM_LEAD_ONLY_TOOL_NAMES) expect(names).not.toContain(leadOnly)
     expect(req.system).toContain('# Agent Team')
     expect(req.system).toContain('You are teammate "worker"')
     expect(req.system).toContain('cannot manage members')
+    expect(req.system).toContain('team_shutdown_response')
     expect(req.system).not.toContain('team_member_update')
     expect(req.system).not.toContain('team_remove_member')
+    expect(req.system).not.toContain('team_disband')
     expect(req.system).not.toContain('team_worktree_status')
     expect(req.system).not.toContain('team_worktree_merge')
     expect(req.system).not.toContain('team_worktree_discard')

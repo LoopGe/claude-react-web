@@ -9,7 +9,13 @@ import {
   renderTeamPolicy,
 } from './team.js'
 import type { HookDecision } from '../../../../shared/hooks.js'
-import type { TeamAgent, TeamMessage, TeamTask } from '../../../../shared/team.js'
+import type {
+  TeamAgent,
+  TeamMessage,
+  TeamShutdownRequest,
+  TeamShutdownResponseInput,
+  TeamTask,
+} from '../../../../shared/team.js'
 
 const CTX = { cwd: process.cwd(), signal: new AbortController().signal }
 
@@ -75,6 +81,13 @@ function fakePort(overrides: Partial<TeamToolPort> = {}) {
       memberId: 'member-1', branch: 'crw/abcdef12', branchDeleted: true, worktreeRemoved: true,
       merged: true, discardedCommits: 0, discardedDirtyFiles: 0, cwd: '/repo',
     })),
+    respondShutdown: vi.fn(async (_sessionId: string, input: TeamShutdownResponseInput): Promise<TeamShutdownRequest> => ({
+      id: input.requestId, memberId: 'member-1', memberName: 'worker',
+      state: input.decision === 'approve' ? 'approved' : 'rejected',
+      ...(input.reason !== undefined ? { responseReason: input.reason } : {}),
+      requestedAt: 1, respondedAt: 2,
+    })),
+    disbandTeam: vi.fn(async () => ({ removedMembers: 1, removedNames: ['worker'] })),
     ...overrides,
   }
   return port
@@ -87,19 +100,21 @@ function toolOf(port: TeamToolPort, name: string, hooks?: ToolHookPort) {
 }
 
 describe('createTeamTools', () => {
-  it('exposes the thirteen team tools with stable schemas', () => {
+  it('exposes the fifteen team tools with stable schemas', () => {
     const port = fakePort()
     const tools = createTeamTools(port, 'lead-1')
     expect(tools.map((t) => t.name)).toEqual([
       'team_spawn', 'team_member_update', 'team_remove_member', 'team_list_agents', 'team_send_message',
       'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'team_report',
       'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard',
+      'team_shutdown_response', 'team_disband',
     ])
     expect(new Set(tools.map((t) => t.name))).toEqual(new Set(TEAM_TOOL_NAMES))
     expect(new Set(TEAM_LEAD_ONLY_TOOL_NAMES)).toEqual(
       new Set([
         'team_spawn', 'team_member_update', 'team_remove_member',
         'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard',
+        'team_disband',
       ]),
     )
     const readOnlyNames = new Set(['team_list_agents', 'team_task_list', 'team_task_get', 'team_worktree_status'])
@@ -111,6 +126,27 @@ describe('createTeamTools', () => {
       expect(tool.readOnlyHint).toBe(readOnlyNames.has(tool.name) ? true : undefined)
     }
     expect(TEAM_LEAD_ONLY_TOOL_NAMES.has('team_report')).toBe(false)
+    expect(TEAM_LEAD_ONLY_TOOL_NAMES.has('team_shutdown_response')).toBe(false)
+    expect(TEAM_LEAD_ONLY_TOOL_NAMES.has('team_disband')).toBe(true)
+    expect(toolOf(port, 'team_shutdown_response').schema).toMatchObject({
+      required: ['requestId', 'decision'],
+      properties: {
+        requestId: { type: 'string' },
+        decision: { enum: ['approve', 'reject'] },
+        reason: { type: 'string' },
+      },
+      additionalProperties: false,
+    })
+    expect(toolOf(port, 'team_disband').schema).toMatchObject({
+      required: ['confirm'],
+      properties: { confirm: { type: 'boolean' } },
+      additionalProperties: false,
+    })
+    expect(toolOf(port, 'team_disband').description).toContain('Destructive')
+    expect(toolOf(port, 'team_disband').description).toContain('confirm:true')
+    expect(toolOf(port, 'team_shutdown_response').description).toContain('requestId')
+    expect(toolOf(port, 'team_member_update').description).toContain('rename')
+    expect(toolOf(port, 'team_member_update').description).toContain('shutdown_request')
     expect(toolOf(port, 'team_worktree_status').schema).toMatchObject({
       properties: { member: { type: 'string' } },
       additionalProperties: false,
@@ -153,7 +189,12 @@ describe('createTeamTools', () => {
     })
     expect(toolOf(port, 'team_member_update').schema).toMatchObject({
       required: ['member', 'action'],
-      properties: { action: { enum: ['stop', 'sleep', 'wake'] } },
+      properties: {
+        action: { enum: ['stop', 'sleep', 'wake', 'rename', 'shutdown_request'] },
+        name: { type: 'string' },
+        reason: { type: 'string' },
+      },
+      additionalProperties: false,
     })
     expect(toolOf(port, 'team_remove_member').schema).toMatchObject({
       required: ['member'],
@@ -339,6 +380,41 @@ describe('createTeamTools', () => {
         member: { name: 'worker', sessionId: 'member-1', role: 'member', phase: 'idle', live: true },
       })
     }
+    // name/reason are ignored for actions that do not use them.
+    await toolOf(port, 'team_member_update').run({ member: 'worker', action: 'stop', name: 'x', reason: 'y' }, CTX)
+    expect(port.updateMember).toHaveBeenLastCalledWith('lead-1', { member: 'worker', action: 'stop' })
+  })
+
+  it('team_member_update forwards rename (name required, trimmed) and shutdown_request (reason)', async () => {
+    const port = fakePort()
+    const tool = toolOf(port, 'team_member_update')
+    const renamed = await tool.run({ member: 'worker', action: 'rename', name: ' reviewer ' }, CTX)
+    expect(port.updateMember).toHaveBeenLastCalledWith('lead-1', {
+      member: 'worker', action: 'rename', name: 'reviewer',
+    })
+    expect(renamed.isError).toBeUndefined()
+
+    await tool.run({ member: 'worker', action: 'shutdown_request', reason: 'wrap up the task' }, CTX)
+    expect(port.updateMember).toHaveBeenLastCalledWith('lead-1', {
+      member: 'worker', action: 'shutdown_request', reason: 'wrap up the task',
+    })
+    await tool.run({ member: 'worker', action: 'shutdown_request' }, CTX)
+    expect(port.updateMember).toHaveBeenLastCalledWith('lead-1', {
+      member: 'worker', action: 'shutdown_request',
+    })
+
+    vi.mocked(port.updateMember).mockClear()
+    for (const input of [
+      { member: 'worker', action: 'rename' },
+      { member: 'worker', action: 'rename', name: '' },
+      { member: 'worker', action: 'rename', name: '   ' },
+    ]) {
+      await expect(tool.run(input, CTX)).rejects.toThrow('name is required for rename')
+    }
+    await expect(tool.run({ member: 'worker', action: 'rename', name: 42 }, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    await expect(tool.run({ member: 'worker', action: 'shutdown_request', reason: 9 }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    expect(port.updateMember).not.toHaveBeenCalled()
   })
 
   it('team_remove_member forwards the member and returns a compact removal result', async () => {
@@ -676,6 +752,86 @@ describe('createTeamTools', () => {
     }
   })
 
+  it('team_shutdown_response forwards approve/reject and returns the updated request', async () => {
+    const port = fakePort()
+    const tool = toolOf(port, 'team_shutdown_response')
+    const approved = await tool.run({ requestId: 'shutdown-1a2b3c4d', decision: 'approve' }, CTX)
+    expect(port.respondShutdown).toHaveBeenCalledWith('lead-1', {
+      requestId: 'shutdown-1a2b3c4d', decision: 'approve',
+    })
+    expect(approved.isError).toBeUndefined()
+    expect(JSON.parse(approved.text)).toEqual({
+      request: {
+        id: 'shutdown-1a2b3c4d', memberId: 'member-1', memberName: 'worker',
+        state: 'approved', requestedAt: 1, respondedAt: 2,
+      },
+    })
+
+    await tool.run({
+      requestId: 'shutdown-1a2b3c4d', decision: 'reject', reason: 'still testing',
+    }, CTX)
+    expect(port.respondShutdown).toHaveBeenLastCalledWith('lead-1', {
+      requestId: 'shutdown-1a2b3c4d', decision: 'reject', reason: 'still testing',
+    })
+  })
+
+  it('team_shutdown_response rejects malformed input and maps TeamToolError codes', async () => {
+    const port = fakePort({
+      respondShutdown: vi.fn(async () => {
+        throw new TeamToolError('TEAM_SHUTDOWN_UNAUTHORIZED', 'only the requested teammate can respond')
+      }),
+    })
+    const tool = toolOf(port, 'team_shutdown_response')
+    for (const bad of [
+      { requestId: 42, decision: 'approve' },
+      { requestId: 'shutdown-1', decision: 'maybe' },
+      { requestId: 'shutdown-1' },
+      { requestId: 'shutdown-1', decision: 'reject', reason: 5 },
+    ]) {
+      await expect(tool.run(bad, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    }
+    expect(port.respondShutdown).not.toHaveBeenCalled()
+
+    const out = await tool.run({ requestId: 'shutdown-1', decision: 'approve' }, CTX)
+    expect(out).toEqual({
+      text: JSON.stringify({
+        error: { code: 'TEAM_SHUTDOWN_UNAUTHORIZED', message: 'only the requested teammate can respond' },
+      }),
+      isError: true,
+    })
+  })
+
+  it('team_disband requires confirm:true, forwards and returns the disband result', async () => {
+    const port = fakePort()
+    const tool = toolOf(port, 'team_disband')
+    const out = await tool.run({ confirm: true }, CTX)
+    expect(port.disbandTeam).toHaveBeenCalledWith('lead-1', { confirm: true })
+    expect(out.isError).toBeUndefined()
+    expect(JSON.parse(out.text)).toEqual({ removedMembers: 1, removedNames: ['worker'] })
+
+    for (const confirm of [false, undefined, 'true', 1]) {
+      vi.mocked(port.disbandTeam).mockClear()
+      await expect(tool.run({ ...(confirm !== undefined ? { confirm } : {}) }, CTX))
+        .rejects.toThrow('confirm must be true to disband the team')
+      expect(port.disbandTeam).not.toHaveBeenCalled()
+    }
+  })
+
+  it('maps disband TeamToolError codes to compact JSON with isError', async () => {
+    const port = fakePort({
+      disbandTeam: vi.fn(async () => {
+        throw new TeamToolError('TEAM_LEAD_REQUIRED', 'only the lead can disband the team')
+      }),
+    })
+    const out = await toolOf(port, 'team_disband').run({ confirm: true }, CTX)
+    expect(out).toEqual({
+      text: JSON.stringify({
+        error: { code: 'TEAM_LEAD_REQUIRED', message: 'only the lead can disband the team' },
+      }),
+      isError: true,
+    })
+  })
+
   it('maps worktree TeamToolError codes to compact JSON with isError', async () => {
     const port = fakePort({
       worktreeStatus: vi.fn(async () => {
@@ -796,6 +952,12 @@ describe('renderTeamPolicy', () => {
     expect(leadText).toContain('--no-ff')
     expect(leadText).toContain('commitUncommitted:true')
     expect(leadText).toContain('TEAM_WORKTREE_')
+    expect(leadText).toContain('`rename`')
+    expect(leadText).toContain('shutdown_request')
+    expect(leadText).toContain('team_shutdown_response')
+    expect(leadText).toContain('team_disband')
+    expect(leadText).toContain('confirm:true')
+    expect(leadText).toContain('keeps your lead session')
 
     const memberText = renderTeamPolicy(member)
     expect(memberText).toContain('You are teammate "worker"')
@@ -804,8 +966,12 @@ describe('renderTeamPolicy', () => {
     expect(memberText).toContain('shared team task board')
     expect(memberText).toContain('team_report')
     expect(memberText).toContain('pending_review')
+    expect(memberText).toContain('team_shutdown_response')
+    expect(memberText).toContain('Graceful shutdown')
+    expect(memberText).toContain('requires a `reason`')
     expect(memberText).not.toContain('team_member_update')
     expect(memberText).not.toContain('team_remove_member')
+    expect(memberText).not.toContain('team_disband')
     expect(memberText).not.toContain('Per-member composition')
     expect(memberText).not.toContain('team_worktree_status')
     expect(memberText).not.toContain('team_worktree_merge')

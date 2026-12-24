@@ -1571,6 +1571,77 @@ body.resizing-col .side-panel {
   margin-top: var(--space-1);
 }
 
+/* Graceful shutdown: member-row badge (pending amber / approved ok) and the
+   inline request panel opened from the member menu. */
+.team-member-shutdown {
+  padding: 0 var(--space-1) var(--space-1);
+}
+
+.team-shutdown-badge {
+  display: inline-block;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1.6;
+  white-space: nowrap;
+  color: var(--warn-text);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+
+.team-shutdown-badge.approved {
+  color: var(--ok-text);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+
+.team-member-shutdown-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin: var(--space-1) var(--space-1) var(--space-1-5);
+  padding: var(--space-1-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+}
+
+.team-member-shutdown-form .side-card-empty {
+  margin: 0;
+}
+
+/* Team mode card: pause/archive hint and the destructive disband zone. */
+.team-archive-hint {
+  margin-top: var(--space-1);
+}
+
+.team-danger-zone {
+  margin-top: var(--space-1-5);
+  padding-top: var(--space-1-5);
+  border-top: 1px solid var(--border);
+}
+
+.team-disband-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-1-5);
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border));
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+}
+
+.team-disband-title {
+  margin: 0;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--danger-text);
+}
+
+.team-disband-confirm .side-card-empty {
+  margin: 0;
+}
+
 .team-filter-row {
   display: flex;
   flex-wrap: wrap;

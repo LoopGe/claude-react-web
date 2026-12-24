@@ -210,6 +210,7 @@ import {
   type TeamMessage,
   type TeamMessageOrigin,
   type TeamIsolationMode,
+  type TeamShutdownRequest,
   type TeamSnapshot,
   type TeamTask,
   type TeamTaskCreateInput,
@@ -910,6 +911,8 @@ export class SessionManager {
         worktreeStatus: (rootId, member) => this.teamWorktreeStatusForHost(rootId, member),
         mergeMemberWorktree: (input) => this.mergeTeamMemberWorktreeHost(input),
         discardMemberWorktree: (input) => this.discardTeamMemberWorktreeHost(input),
+        clearTeamBinding: (rootId) => this.clearTeamBinding(rootId),
+        rehomeTeamMembers: (oldRoot, newRoot) => this.rehomeTeamMembers(oldRoot, newRoot),
       },
     })
     const teamToolCall = <T>(fn: () => Promise<T>): Promise<T> =>
@@ -933,6 +936,9 @@ export class SessionManager {
       worktreeStatus: (sessionId, input) => teamToolCall(() => this.teamService.worktreeStatus(sessionId, input)),
       mergeWorktree: (sessionId, input) => teamToolCall(() => this.teamService.mergeWorktree(sessionId, input)),
       discardWorktree: (sessionId, input) => teamToolCall(() => this.teamService.discardWorktree(sessionId, input)),
+      respondShutdown: (sessionId, input) => teamToolCall(() => this.teamService.respondShutdown(sessionId, input)),
+      disbandTeam: (sessionId, input) =>
+        teamToolCall(() => this.opLock.run(sessionId, () => this.teamService.disbandTeam(sessionId, input))),
       checkWriteScope: (sessionId, targetPath) =>
         teamToolCall(() => this.teamService.checkWriteScope(sessionId, targetPath)),
     }
@@ -3994,19 +4000,30 @@ export class SessionManager {
    *
    *  Idempotent: a second clear() while one is already in flight returns the
    *  current SessionInfo without re-driving the lifecycle. */
+  /** `/clear` rules for team sessions: a teammate session cannot be cleared
+   *  (the lead session is cleared instead, or the member removed); a lead root
+   *  IS clearable — doClear migrates the team (store, members, binding) to the
+   *  replacement session id. */
   private assertTeamSessionClearable(id: string): void {
     const teamRoot = this.sessions.get(id)?.meta.teamRootId ?? this.store?.get(id)?.teamRootId
     if (!teamRoot) return
-    throw new HttpError(400, 'team_session_not_clearable', {
-      error: 'team sessions cannot be cleared in v1',
-      code: 'team_session_not_clearable',
-    })
+    if (teamRoot !== id) {
+      throw new HttpError(400, 'team_session_not_clearable', {
+        error: 'team member sessions cannot be cleared; clear the lead session or remove the member',
+        code: 'team_session_not_clearable',
+      })
+    }
   }
 
   async clear(id: string, opts?: { seedText?: string; handoff?: boolean; deleteTranscript?: boolean; attachments?: ProviderCompactSeed['attachments'] }): Promise<SessionInfo> {
     // Refuse BEFORE touching in-flight sends: a rejected clear must be a pure
     // no-op (no cancelPendingSend / clearGeneration bump).
     this.assertTeamSessionClearable(id)
+    // Team lead migration preflight: an unreadable/corrupt or busy-locked team
+    // store refuses before ANY side effect (no pending-send cancellation, no
+    // interrupt, no replacement session). doClear re-checks under its op lock.
+    const clearMeta = this.sessions.get(id)?.meta ?? this.store?.get(id)
+    if (this.isTeamLeadRoot(clearMeta)) await this.teamService.assertTeamReadable(id)
     this.turn.cancelPendingSend(id, 'clear')
     // Idempotency fast path BEFORE queueing on the op lock: a second clear()
     // while one is in flight returns the current info at once, as it always
@@ -4038,11 +4055,20 @@ export class SessionManager {
       }
       if (replacement) {
         const source = this.sessions.get(id)
+        // A retry of a failed permanent clear can see X only in the store (its
+        // live handle was unloaded before the failure): read the team flag and
+        // team binding from whichever copy exists so Y keeps X's Team mode.
+        const sourceMeta = source?.meta ?? this.store?.get(id)
         if (source?.runtime.turn.clearing) {
           throw new HttpError(409, `session ${id} is already clearing; retry permanent clear after it finishes`)
         }
+        const migratingTeam = this.isTeamLeadRoot(sourceMeta)
+        if (migratingTeam) await this.teamService.assertTeamReadable(id)
         if (source) source.runtime.turn.clearing = true
         try {
+          if (migratingTeam) {
+            await this.migrateTeamToReplacement(id, replacementId, sourceMeta?.teamMode === true)
+          }
           await this.deleteSourceForPermanentClear(id, replacementId)
           return this.info(this.requireRunnable(replacementId))
         } finally {
@@ -4073,6 +4099,12 @@ export class SessionManager {
     if (opts?.seedText && this.phaseOf(s) !== 'idle') {
       throw new HttpError(409, `session ${id} became busy while the hand-off summary was generated; retry when idle`)
     }
+
+    // Team lead migration preflight under the op lock: an unreadable/corrupt or
+    // busy-locked team store refuses before any side effect (nothing has been
+    // touched yet beyond the pending-send cancellation at entry).
+    const migratingTeam = this.isTeamLeadRoot(s.meta)
+    if (migratingTeam) await this.teamService.assertTeamReadable(id)
 
     s.runtime.turn.clearing = true
     log.info(`[session ${id}] clear: detaching pre-clear conversation`)
@@ -4331,6 +4363,20 @@ export class SessionManager {
         }
       }
       if (deferSeedPublication) this.publishDeferredSession(newYId)
+
+      // Team lead: migrate the Agent Team (store file, member bindings, lead
+      // binding) onto the replacement Y before X is detached. A failure rolls
+      // the migration back in reverse and removes Y, leaving X's team live.
+      // The old store file is gone after a successful transfer, so the detach
+      // below never removes a team for X.
+      if (migratingTeam) {
+        try {
+          await this.migrateTeamToReplacement(id, newYId, s.meta.teamMode === true)
+        } catch (err) {
+          await this.cleanupFailedTeamReplacement(newYId)
+          throw err
+        }
+      }
 
       // Detach X now that Y is live. The ordinary path destroys the live
       // Query, removes X from the store, and leaves its transcript resumable.
@@ -6853,6 +6899,180 @@ export class SessionManager {
     return cwd
   }
 
+  // ── team lifecycle: disband / rename / lead clear migration ───────
+
+  /** Disband host op: clear the lead root's own team binding (Team mode off
+   *  and every team field removed). The lead session + transcript stay. */
+  private async clearTeamBinding(rootId: string): Promise<void> {
+    await this.opLock.run(rootId, () => {
+      const live = this.sessions.get(rootId)
+      if (live) {
+        this.patchMeta(live, {
+          teamRootId: undefined,
+          teamName: undefined,
+          teamParentId: undefined,
+          teamMode: undefined,
+        })
+        this.persist(live)
+        return
+      }
+      if (!this.store) return
+      const next = this.store.patch(rootId, {
+        teamRootId: undefined,
+        teamName: undefined,
+        teamParentId: undefined,
+        teamMode: undefined,
+      })
+      if (next) this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(next) })
+    })
+  }
+
+  /** Point every member of `oldRoot` at `newRoot` (lead /clear migration):
+   *  live and dormant metas are patched under each member's op lock, persisted
+   *  and broadcast. Members whose binding already moved (or vanished) are
+   *  skipped, so a rollback call only touches the members still on the source
+   *  root. */
+  private async rehomeTeamMembers(oldRoot: string, newRoot: string): Promise<void> {
+    const members = this.listTeamMembers(oldRoot)
+    for (const member of members) {
+      await this.opLock.run(member.id, () => {
+        const live = this.sessions.get(member.id)
+        if (live) {
+          if (live.meta.teamRootId !== oldRoot) return
+          this.patchMeta(live, { teamRootId: newRoot, teamParentId: newRoot })
+          this.persist(live)
+          return
+        }
+        if (!this.store) return
+        const meta = this.store.get(member.id)
+        if (!meta || meta.teamRootId !== oldRoot) return
+        const next = this.store.patch(member.id, { teamRootId: newRoot, teamParentId: newRoot })
+        if (next) this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(next) })
+      })
+    }
+  }
+
+  /** Is this session the lead root of a team (team data to migrate on /clear)? */
+  private isTeamLeadRoot(meta: { id: string; teamRootId?: string } | undefined | null): boolean {
+    return !!meta && meta.teamRootId === meta.id
+  }
+
+  /** Bind a (freshly spawned) session as the team lead root with the given
+   *  Team mode flag (lead /clear migration). */
+  private async bindTeamLeadRoot(id: string, teamMode: boolean): Promise<void> {
+    await this.opLock.run(id, () => {
+      const live = this.sessions.get(id)
+      if (live) {
+        this.patchMeta(live, {
+          teamRootId: id,
+          teamName: TEAM_LEAD_NAME,
+          teamParentId: undefined,
+          teamMode,
+        })
+        this.persist(live)
+        return
+      }
+      if (!this.store) throw new HttpError(404, `session ${id} not found`)
+      const next = this.store.patch(id, {
+        teamRootId: id,
+        teamName: TEAM_LEAD_NAME,
+        teamParentId: undefined,
+        teamMode,
+      })
+      if (!next) throw new HttpError(404, `session ${id} not found`)
+      this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(next) })
+    })
+  }
+
+  /** Best-effort un-bind of a replacement lead after a failed migration. */
+  private async unbindTeamLeadRootQuietly(id: string): Promise<void> {
+    try {
+      await this.opLock.run(id, () => {
+        const live = this.sessions.get(id)
+        if (live) {
+          this.patchMeta(live, {
+            teamRootId: undefined,
+            teamName: undefined,
+            teamParentId: undefined,
+            teamMode: undefined,
+          })
+          this.persist(live)
+          return
+        }
+        if (!this.store) return
+        const next = this.store.patch(id, {
+          teamRootId: undefined,
+          teamName: undefined,
+          teamParentId: undefined,
+          teamMode: undefined,
+        })
+        if (next) this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(next) })
+      })
+    } catch (err) {
+      log.warn(`[session ${id}] clear: unbinding failed replacement from the team failed:`, err)
+    }
+  }
+
+  /** Migrate an Agent Team from the cleared lead X to its replacement Y: move
+   *  the store file X→Y, rehome every member binding, bind Y as the new lead
+   *  root with X's Team mode flag, and only then re-key the in-memory state
+   *  (subscriptions, queued deliveries). Runs inside the team's root-exclusive
+   *  section; any failure before the in-memory commit rolls back in reverse
+   *  (unbind Y, move members back, move the store back) so X keeps the live
+   *  team — its subscriptions and queued deliveries are still untouched. */
+  private async migrateTeamToReplacement(oldId: string, newId: string, teamMode: boolean): Promise<void> {
+    await this.teamService.runExclusive(oldId, async () => {
+      await this.teamService.transferTeamStore(oldId, newId)
+      try {
+        await this.teamService.rehomeTeamMembers(oldId, newId)
+        await this.bindTeamLeadRoot(newId, teamMode)
+      } catch (err) {
+        await this.unbindTeamLeadRootQuietly(newId)
+        try {
+          await this.teamService.rehomeTeamMembers(newId, oldId)
+        } catch (rollbackErr) {
+          log.warn(`[team] clear migration rollback: rehoming members ${newId} -> ${oldId} failed:`, rollbackErr)
+        }
+        try {
+          await this.teamService.transferTeamStore(newId, oldId)
+        } catch (rollbackErr) {
+          log.warn(`[team] clear migration rollback: transferring store ${newId} -> ${oldId} failed:`, rollbackErr)
+        }
+        throw err
+      }
+      await this.teamService.commitTeamTransfer(oldId, newId)
+    })
+  }
+
+  /** Remove a freshly spawned replacement whose team migration failed (X stays
+   *  live): never touches the inherited worktree (X still owns it), removes
+   *  Y's live handle, store entry, transcript and sidecars. Best-effort —
+   *  failures are logged so the original migration error is what propagates. */
+  private async cleanupFailedTeamReplacement(id: string): Promise<void> {
+    if (this.deferredPublications.has(id)) {
+      try {
+        await this.discardUnpublishedSession(id)
+        return
+      } catch (err) {
+        log.warn(`[session ${id}] clear: discarding unpublished replacement failed:`, err)
+      }
+    }
+    try {
+      await this.opLock.run(id, () => this.doDeleteLocked(id, { deleteTranscript: true, cleanupWorktree: false }))
+    } catch (err) {
+      log.warn(`[session ${id}] clear: cleaning up replacement after failed team migration failed:`, err)
+      try {
+        await this.unload(id, { removeFromStore: true })
+      } catch (unloadErr) {
+        log.warn(`[session ${id}] clear: fallback unload of replacement failed:`, unloadErr)
+      }
+      if (this.store?.has(id)) {
+        this.store.remove(id)
+        this.broadcastGlobal({ kind: 'removed', id })
+      }
+    }
+  }
+
   private async spawnTeamMemberSession(
     rootId: string,
     name: string,
@@ -7182,6 +7402,48 @@ export class SessionManager {
     const rootId = this.teamRootOfSession(id)
     const renamed = await this.teamService.renameMember(rootId, memberId, name)
     return { session: this.get(renamed.sessionId), team: await this.getTeamSnapshot(rootId) }
+  }
+
+  /** Request a graceful shutdown of a teammate as the user (acting as the team
+   *  lead). `:id` resolves to the team root; `memberId` must be a current
+   *  member. Returns the persisted shutdown request + fresh snapshot. */
+  async requestTeamShutdownAsUser(
+    id: string,
+    memberId: string,
+    input: { reason?: string },
+  ): Promise<{ request: TeamShutdownRequest; team: TeamSnapshot }> {
+    const rootId = this.teamRootOfSession(id)
+    const name = this.teamMemberNameById(rootId, memberId)
+    const agent = await this.teamService.updateMember(rootId, {
+      member: name,
+      action: 'shutdown_request',
+      ...(input.reason !== undefined ? { reason: input.reason } : {}),
+    })
+    const requestId = agent.shutdown?.requestId
+    // Read the request straight from the store (not the snapshot) so a
+    // concurrent replacement between updateMember and snapshot cannot misreport
+    // this request as missing.
+    const request = requestId !== undefined
+      ? await this.teamService.getShutdownRequest(rootId, requestId)
+      : null
+    const team = await this.getTeamSnapshot(rootId)
+    if (!request) {
+      throw new TeamError('TEAM_SHUTDOWN_NOT_FOUND', 'shutdown request was not persisted', 409)
+    }
+    return { request, team }
+  }
+
+  /** Disband the team as the user (acting as the team lead): removes every
+   *  teammate session and the team store, clears the lead's team binding and
+   *  keeps the lead session. `:id` resolves to the team root. */
+  async disbandTeamAsUser(id: string): Promise<{ session: SessionInfo; team: TeamSnapshot }> {
+    const rootId = this.teamRootOfSession(id)
+    // Same lock order as lead /clear: opLock(root) -> runExclusive(root) ->
+    // member opLocks. Taking runExclusive first here would deadlock with a
+    // concurrent clear holding opLock(root). SessionOpLock is re-entrant so
+    // clearTeamBinding inside the service can re-take opLock(root).
+    await this.opLock.run(rootId, () => this.teamService.disbandTeam(rootId, { confirm: true }))
+    return { session: this.get(rootId), team: await this.getTeamSnapshot(rootId) }
   }
 
   /** Worktree delivery status for the Team page (any member id resolves to the
@@ -8098,7 +8360,7 @@ export class SessionManager {
     }
     await this.deleteSessionCore(id, opts)
     if (isMember && teamRootId && before?.teamName) {
-      await this.teamService.handleMemberRemoved(teamRootId, before.teamName).catch((err) => {
+      await this.teamService.handleMemberRemoved(teamRootId, before.teamName, before.id).catch((err) => {
         log.warn(`[team ${teamRootId}] releasing tasks for deleted member ${before.teamName} failed:`, err)
       })
     }

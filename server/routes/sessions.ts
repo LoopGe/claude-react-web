@@ -42,6 +42,7 @@ import { fetchMentionCandidates, type PluginMentionHost } from '../plugin-mentio
 import type { PresetResolver } from '../preset-resolver.js'
 import type { PresetStore } from '../preset-store.js'
 import {
+  TEAM_SHUTDOWN_REASON_MAX,
   TEAM_TASK_UPDATE_ACTIONS,
   isTeamWriteScopesMode,
   type TeamTaskCreateInput,
@@ -1656,6 +1657,43 @@ export function buildSessionRouter(
       )
     }
     return c.json(await sm.discardTeamWorktreeAsUser(id, memberId, { confirm: true }))
+  })
+
+  // Lead-side team lifecycle: request a graceful shutdown of one teammate, or
+  // disband the whole team (removes every member + the team store, keeps the
+  // lead session). `:id` resolves to the team root; `:memberId` must be a
+  // current member of that team. TeamService owns the state machine, confirm
+  // semantics and reason bounds; malformed bodies are 400.
+  app.post('/sessions/:id/team/members/:memberId/shutdown-request', async (c) => {
+    const id = c.req.param('id')
+    const memberId = c.req.param('memberId')
+    const body = await safeJson<{ reason?: unknown }>(c.req)
+    if (body.reason !== undefined) {
+      if (typeof body.reason !== 'string' || body.reason.trim().length > TEAM_SHUTDOWN_REASON_MAX) {
+        return c.json(
+          {
+            error: `reason must be a string of at most ${TEAM_SHUTDOWN_REASON_MAX} characters`,
+            code: 'TEAM_SHUTDOWN_INVALID',
+          },
+          400,
+        )
+      }
+    }
+    return c.json(await sm.requestTeamShutdownAsUser(id, memberId, {
+      ...(body.reason !== undefined ? { reason: body.reason as string } : {}),
+    }))
+  })
+
+  app.post('/sessions/:id/team/disband', async (c) => {
+    const id = c.req.param('id')
+    const body = await safeJson<{ confirm?: unknown }>(c.req)
+    if (body.confirm !== true) {
+      return c.json(
+        { error: 'confirm must be true to disband the team', code: 'TEAM_DISBAND_CONFIRM_REQUIRED' },
+        400,
+      )
+    }
+    return c.json(await sm.disbandTeamAsUser(id))
   })
 
   // Structured diff from a snapshot anchor to the current capture.

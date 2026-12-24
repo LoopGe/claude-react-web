@@ -255,6 +255,8 @@ export interface TeamSnapshot {
   writeScopesMode: TeamWriteScopesMode
   tasks: TeamTask[]
   messages: TeamMessage[]
+  /** Bounded shutdown requests (pending/approved/rejected); omitted when empty. */
+  shutdownRequests?: TeamShutdownRequest[]
   /** Present when the on-disk team file is corrupt. Reads stay visible; every
    *  task/message mutation refuses until an operator repairs or deletes it. */
   failure?: string
@@ -336,8 +338,9 @@ export interface TeamMemberSpawnInput extends TeamMemberComposition {
 }
 
 /** Lead-side member lifecycle actions: stop the current turn, sleep an idle
- *  member to dormant, or wake a dormant/slept member without starting a turn. */
-export const TEAM_MEMBER_UPDATE_ACTIONS = ['stop', 'sleep', 'wake'] as const
+ *  member to dormant, wake a dormant/slept member without starting a turn,
+ *  rename the member, or request a graceful shutdown. */
+export const TEAM_MEMBER_UPDATE_ACTIONS = ['stop', 'sleep', 'wake', 'rename', 'shutdown_request'] as const
 export type TeamMemberUpdateAction = (typeof TEAM_MEMBER_UPDATE_ACTIONS)[number]
 
 export function isTeamMemberUpdateAction(value: unknown): value is TeamMemberUpdateAction {
@@ -348,6 +351,61 @@ export interface TeamMemberUpdateInput {
   /** Teammate name as shown by team_list_agents (never `lead`). */
   member: string
   action: TeamMemberUpdateAction
+  /** New teammate name for `rename` (same slug rules as team_spawn). */
+  name?: string
+  /** Optional reason for `shutdown_request`. */
+  reason?: string
+}
+
+/** Graceful shutdown protocol (Phase B-4): the lead requests a shutdown, the
+ *  member answers approve/reject through `team_shutdown_response`; approving
+ *  lets the current turn finish and then auto-sleeps the member. Requests are
+ *  persisted on the team record (bounded) so a restart does not lose them. */
+export const TEAM_SHUTDOWN_REQUESTS_MAX = 16
+export const TEAM_SHUTDOWN_REASON_MAX = 500
+export const TEAM_SHUTDOWN_REQUEST_STATES = ['pending', 'approved', 'rejected'] as const
+export type TeamShutdownRequestState = (typeof TEAM_SHUTDOWN_REQUEST_STATES)[number]
+
+export function isTeamShutdownRequestState(value: unknown): value is TeamShutdownRequestState {
+  return typeof value === 'string' && (TEAM_SHUTDOWN_REQUEST_STATES as readonly string[]).includes(value)
+}
+
+export const TEAM_SHUTDOWN_DECISIONS = ['approve', 'reject'] as const
+export type TeamShutdownDecision = (typeof TEAM_SHUTDOWN_DECISIONS)[number]
+
+export function isTeamShutdownDecision(value: unknown): value is TeamShutdownDecision {
+  return typeof value === 'string' && (TEAM_SHUTDOWN_DECISIONS as readonly string[]).includes(value)
+}
+
+export interface TeamShutdownRequest {
+  /** `shutdown-<8 hex>` — stable id the member echoes back. */
+  id: string
+  memberId: string
+  /** Snapshot of the member name (kept in sync across renames). */
+  memberName: string
+  state: TeamShutdownRequestState
+  /** Lead's reason, when supplied. */
+  reason?: string
+  /** Member's response note (required for reject). */
+  responseReason?: string
+  requestedAt: number
+  respondedAt?: number
+}
+
+export interface TeamShutdownResponseInput {
+  requestId: string
+  decision: TeamShutdownDecision
+  reason?: string
+}
+
+/** Lead-only destructive team teardown that keeps the lead session itself. */
+export interface TeamDisbandInput {
+  confirm: boolean
+}
+
+export interface TeamDisbandResult {
+  removedMembers: number
+  removedNames: string[]
 }
 
 export const TEAM_ISOLATION_MODES = ['shared', 'worktree'] as const
@@ -500,6 +558,8 @@ export interface TeamAgent {
   effort?: ReasoningEffortId
   permissionMode?: SdkAgentPermissionMode
   agent?: string
+  /** Latest active graceful-shutdown request for this member (pending/approved). */
+  shutdown?: { requestId: string; state: TeamShutdownRequestState }
 }
 
 export type TeamErrorCode =
@@ -541,6 +601,11 @@ export type TeamErrorCode =
   | 'TEAM_WORKTREE_EMPTY'
   | 'TEAM_WORKTREE_CONFLICT'
   | 'TEAM_WORKTREE_CONFIRM_REQUIRED'
+  | 'TEAM_SHUTDOWN_INVALID'
+  | 'TEAM_SHUTDOWN_NOT_FOUND'
+  | 'TEAM_SHUTDOWN_UNAUTHORIZED'
+  | 'TEAM_DISBAND_CONFIRM_REQUIRED'
+  | 'TEAM_DISBAND_FAILED'
 
 /** Model-facing text used when assigning a task to a teammate (the native
  *  team tools). The Team page composes an equivalent localized message from
@@ -598,6 +663,35 @@ export function formatTeamApprovalNoticeText(memberName: string, requestLabel: s
   const raw = requestLabel.trim() || 'a pending request'
   const label = raw.length > 120 ? `${raw.slice(0, 117)}...` : raw
   return `${TEAM_NOTICE_PREFIX}teammate "${memberName}" is waiting for the user to approve: ${label}. The teammate stays blocked until the user responds from the Team page; you cannot approve it.`
+}
+
+/** Model-facing notice delivered to a teammate for a graceful shutdown request. */
+export function formatTeamShutdownRequestText(requestId: string, reason?: string): string {
+  const trimmed = reason?.trim()
+  const why = trimmed ? ` Reason: ${trimmed}` : ''
+  return `${TEAM_NOTICE_PREFIX}the lead requests a graceful shutdown (request ${requestId}).${why}`
+    + ` Finish your current work and submit any final reports, then call team_shutdown_response`
+    + ` with { requestId: "${requestId}", decision: "approve" | "reject", reason? } (a reason is required to reject).`
+    + ' Approving ends your current turn and puts you to sleep; rejecting keeps you working.'
+}
+
+/** Model-facing notice sent to the lead when a member answers a shutdown request. */
+export function formatTeamShutdownResponseText(
+  memberName: string,
+  requestId: string,
+  decision: TeamShutdownDecision,
+  reason?: string,
+): string {
+  const trimmed = reason?.trim()
+  const note = trimmed ? ` — ${trimmed}` : ''
+  return decision === 'approve'
+    ? `${TEAM_NOTICE_PREFIX}teammate "${memberName}" approved shutdown request ${requestId} and will sleep after its current turn${note}.`
+    : `${TEAM_NOTICE_PREFIX}teammate "${memberName}" rejected shutdown request ${requestId}${note}. The teammate keeps working.`
+}
+
+/** Model-facing notice sent to the lead after an approved shutdown slept the member. */
+export function formatTeamShutdownCompletedText(memberName: string, requestId: string): string {
+  return `${TEAM_NOTICE_PREFIX}teammate "${memberName}" shut down and is now asleep (request ${requestId}).`
 }
 
 /** A queued team delivery held in the TeamService inbox while its target is

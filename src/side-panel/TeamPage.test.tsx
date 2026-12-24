@@ -1549,4 +1549,208 @@ describe('TeamPage', () => {
     expect(screen.getByText('Fix the failing test')).toBeTruthy()
     expect(screen.queryByLabelText('Feedback')).toBeNull()
   })
+
+  it('shows pending and approved shutdown badges from the latest active request and ignores rejected ones', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const closer = session({
+      id: 'member-2',
+      title: 'closer',
+      team: { rootId: 'lead-1', name: 'closer', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const stayed = session({
+      id: 'member-3',
+      title: 'stayed',
+      team: { rootId: 'lead-1', name: 'stayed', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const snap: TeamSnapshot = {
+      ...EMPTY,
+      enabled: true,
+      rev: 2,
+      shutdownRequests: [
+        { id: 'shutdown-aaaaaaaa', memberId: 'member-1', memberName: 'worker', state: 'pending', reason: 'Old reason', requestedAt: 1 },
+        { id: 'shutdown-bbbbbbbb', memberId: 'member-1', memberName: 'worker', state: 'pending', reason: 'Wrap up docs', requestedAt: 5 },
+        { id: 'shutdown-cccccccc', memberId: 'member-2', memberName: 'closer', state: 'approved', reason: 'Done', requestedAt: 2, respondedAt: 3 },
+        { id: 'shutdown-dddddddd', memberId: 'member-3', memberName: 'stayed', state: 'rejected', reason: 'x', responseReason: 'Still needed', requestedAt: 4, respondedAt: 6 },
+      ],
+    }
+    mocks.api.get.mockResolvedValue(snap)
+    renderPage(<TeamPage session={lead} sessions={[lead, worker, closer, stayed]} />)
+
+    const requested = await screen.findByText('shutdown requested')
+    expect(requested.getAttribute('title')).toBe('Wrap up docs')
+    expect(requested.closest('li')?.textContent).toContain('worker')
+    const approved = screen.getByText('shutdown approved')
+    expect(approved.closest('li')?.textContent).toContain('closer')
+    const stayedRow = screen.getByRole('button', { name: 'Open stayed' }).closest('li')!
+    expect(stayedRow.querySelector('.team-shutdown-badge')).toBeNull()
+  })
+
+  it('requests shutdown from the member menu with an optional reason and allows re-requesting', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1 }
+    const firstRequest = {
+      id: 'shutdown-aaaaaaaa', memberId: 'member-1', memberName: 'worker', state: 'pending' as const, requestedAt: 10,
+    }
+    const secondRequest = { ...firstRequest, id: 'shutdown-bbbbbbbb', reason: 'Wrap up', requestedAt: 20 }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.post
+      .mockResolvedValueOnce({ request: firstRequest, team: { ...initial, rev: 2, shutdownRequests: [firstRequest] } })
+      .mockResolvedValueOnce({ request: secondRequest, team: { ...initial, rev: 3, shutdownRequests: [secondRequest] } })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Request shutdown' }))
+    const reasonInput = await screen.findByLabelText('Reason (optional)')
+    expect(reasonInput.getAttribute('placeholder')).toBe('Tell the teammate why you are wrapping up (optional)')
+    fireEvent.click(screen.getByRole('button', { name: 'Send request' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenNthCalledWith(
+      1,
+      '/sessions/lead-1/team/members/member-1/shutdown-request',
+      {},
+    ))
+    expect(await screen.findByText('shutdown requested')).toBeTruthy()
+    expect(screen.queryByLabelText('Reason (optional)')).toBeNull()
+
+    // A pending request can be re-requested with a reason; whitespace is trimmed.
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Request shutdown' }))
+    fireEvent.change(await screen.findByLabelText('Reason (optional)'), { target: { value: '  Wrap up  ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send request' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenNthCalledWith(
+      2,
+      '/sessions/lead-1/team/members/member-1/shutdown-request',
+      { reason: 'Wrap up' },
+    ))
+    await waitFor(() => expect(screen.queryByLabelText('Reason (optional)')).toBeNull())
+  })
+
+  it('shows a localized inline error when the shutdown request fails and keeps the panel open', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    mocks.api.post.mockRejectedValueOnce(Object.assign(new Error('nope'), {
+      code: 'TEAM_SHUTDOWN_INVALID',
+      status: 400,
+    }))
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Request shutdown' }))
+    fireEvent.change(await screen.findByLabelText('Reason (optional)'), { target: { value: 'bye' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send request' }))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'The shutdown request was invalid.')
+    expect(screen.getByLabelText('Reason (optional)')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Send request' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('disbands the team through an inline two-step confirmation', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 4 }
+    const disbanded: TeamSnapshot = { ...EMPTY, enabled: false, rev: 5 }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.post.mockResolvedValue({ session: { ...lead, team: undefined }, team: disbanded })
+    renderPage(<TeamPage session={lead} sessions={[lead]} />)
+
+    expect(await screen.findByRole('button', { name: 'Disband team' })).toBeTruthy()
+    // Pausing Team mode is explained in the mode card while the team is live.
+    expect(screen.getByText('Turning Team mode off pauses/archives this team: teammates, tasks and messages are kept, and you can re-enable it at any time.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Disband team' }))
+    expect(screen.getByText('Disband this team?')).toBeTruthy()
+    expect(screen.getByText('Deletes all teammate sessions (worktree directories are removed; git branches are kept), clears the task board, messages and team store. The lead session stays.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByText('Disband this team?')).toBeNull()
+    expect(mocks.api.post).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disband team' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm disband' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/disband',
+      { confirm: true },
+    ))
+    expect(await screen.findByRole('button', { name: 'Enable Team mode' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Disband team' })).toBeNull()
+  })
+
+  it('shows a localized disband error and keeps the confirmation open', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    mocks.api.post.mockRejectedValueOnce(Object.assign(new Error('boom'), {
+      code: 'TEAM_DISBAND_FAILED',
+      status: 500,
+    }))
+    renderPage(<TeamPage session={lead} sessions={[lead]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Disband team' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm disband' }))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Could not disband the team: boom')
+    expect(screen.getByText('Disband this team?')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Confirm disband' })).toBeTruthy()
+  })
+
+  it('hides disband in the member view and disabled team, disables shutdown requests, and explains pausing', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    // Disabled team: no disband control, no pause hint, shutdown request disabled.
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: false, rev: 1 })
+    const disabled = renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+    expect(await screen.findByRole('button', { name: 'Enable Team mode' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Disband team' })).toBeNull()
+    expect(screen.queryByText(/pauses\/archives/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    const disabledItem = await screen.findByRole('menuitem', { name: 'Request shutdown' }) as HTMLButtonElement
+    expect(disabledItem.disabled).toBe(true)
+    disabled.unmount()
+
+    // Member view: lead-only controls disappear, shutdown request stays disabled.
+    mocks.api.get.mockReset()
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 2 })
+    renderPage(<TeamPage session={worker} sessions={[lead, worker]} />)
+    expect(await screen.findByText('Viewing as teammate “worker”.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Disband team' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    const memberItem = await screen.findByRole('menuitem', { name: 'Request shutdown' }) as HTMLButtonElement
+    expect(memberItem.disabled).toBe(true)
+  })
 })

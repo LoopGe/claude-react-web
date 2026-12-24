@@ -25,9 +25,13 @@ import {
   formatTeamMessageText,
   formatTeamNoticeText,
   formatTeamReportNoticeText,
+  formatTeamShutdownCompletedText,
+  formatTeamShutdownRequestText,
+  formatTeamShutdownResponseText,
   isTeamIsolationMode,
   isTeamMemberUpdateAction,
   isTeamReportOutcome,
+  isTeamShutdownDecision,
   isTeamWriteScopesMode,
   normalizeTeamWriteScopesMode,
   isValidTeamMemberName,
@@ -38,6 +42,7 @@ import {
   TEAM_MAX_MEMBERS,
   TEAM_MAX_MESSAGES,
   TEAM_MAX_TASKS,
+  TEAM_MEMBER_UPDATE_ACTIONS,
   TEAM_MESSAGE_TEXT_MAX,
   TEAM_REPORT_EVIDENCE_FILES_MAX,
   TEAM_REPORT_EVIDENCE_ITEM_MAX,
@@ -45,6 +50,8 @@ import {
   TEAM_REPORT_FEEDBACK_MAX,
   TEAM_REPORT_FIELD_MAX,
   TEAM_REPORT_SUMMARY_MAX,
+  TEAM_SHUTDOWN_REASON_MAX,
+  TEAM_SHUTDOWN_REQUESTS_MAX,
   TEAM_TASK_ACCEPTANCE_ITEM_MAX,
   TEAM_TASK_ACCEPTANCE_MAX,
   TEAM_TASK_DESCRIPTION_MAX,
@@ -55,6 +62,8 @@ import {
   TEAM_WORKTREE_MESSAGE_MAX,
   type TeamAgent,
   type TeamDeliveryBatchItem,
+  type TeamDisbandInput,
+  type TeamDisbandResult,
   type TeamIsolationMode,
   type TeamMemberComposition,
   type TeamMemberSpawnInput,
@@ -67,6 +76,9 @@ import {
   type TeamReportInput,
   type TeamReportTest,
   type TeamRole,
+  type TeamShutdownRequest,
+  type TeamShutdownRequestState,
+  type TeamShutdownResponseInput,
   type TeamSnapshot,
   type TeamTask,
   type TeamTaskCreateInput,
@@ -180,6 +192,12 @@ export interface TeamHost {
     memberName: string
     confirm: boolean
   }): Promise<TeamWorktreeDiscardResult>
+  /** Clear the lead root's team binding (disband): Team mode off and every
+   *  team field removed; the lead session itself stays. */
+  clearTeamBinding(rootId: string): Promise<void>
+  /** Point every member of `oldRoot` at `newRoot` (lead /clear migration):
+   *  update live and dormant metas, persist and broadcast each update. */
+  rehomeTeamMembers(oldRoot: string, newRoot: string): Promise<void>
 }
 
 interface TeamActor {
@@ -279,6 +297,12 @@ export class TeamService {
    *  context can render an accurate mode without blocking on disk. Refreshed
    *  by every store read/mutation and `primeTeam`. */
   private readonly writeScopesModes = new Map<string, TeamWriteScopesMode>()
+  /** Roots currently migrating (/clear) or just torn down (disband / root
+   *  delete). In-flight writers for a retired root must not resurrect its
+   *  TeamStore file (TeamStore.mutate would create a fresh record); the id
+   *  becomes writable again when it is the target of a transfer or Team mode
+   *  is re-enabled (`ensureTeam`). */
+  private readonly retiredRoots = new Set<string>()
   private pollTimer: ReturnType<typeof setInterval> | null = null
   private pollRunning = false
   /** Set by dispose(); an in-flight buffered append checks it so it cannot
@@ -336,7 +360,14 @@ export class TeamService {
     }
   }
 
+  private assertRootWritable(rootId: string): void {
+    if (this.retiredRoots.has(rootId)) {
+      throw new TeamError('TEAM_DISABLED', `team ${rootId} is transitioning or was disbanded`, 409)
+    }
+  }
+
   private async mutateRecord<T>(rootId: string, mutator: (draft: TeamRecord) => T): Promise<T> {
+    this.assertRootWritable(rootId)
     try {
       const { result, record } = await this.store.mutate(rootId, mutator)
       this.noteMode(rootId, record)
@@ -380,6 +411,9 @@ export class TeamService {
         writeScopesMode: normalizeTeamWriteScopesMode(record.writeScopesMode),
         tasks: record.tasks.filter((t) => t.deletedAt === undefined),
         messages: record.messages,
+        ...(record.shutdownRequests && record.shutdownRequests.length > 0
+          ? { shutdownRequests: record.shutdownRequests }
+          : {}),
       }
     } catch (err) {
       const message = this.mapStoreError(err).message
@@ -540,6 +574,9 @@ export class TeamService {
   async ensureTeam(rootId: string): Promise<void> {
     try {
       const record = await this.store.ensure(rootId)
+      // Re-enabling Team mode on a disbanded/torn-down root starts a fresh
+      // team; an in-flight write for the old incarnation must not stay blocked.
+      this.retiredRoots.delete(rootId)
       this.noteMode(rootId, record)
     } catch (err) {
       throw this.mapStoreError(err)
@@ -549,6 +586,7 @@ export class TeamService {
   /** Bump the store revision for a session-level Team mode change so snapshot
    *  `rev` stays monotonic across mode toggles as well as stored mutations. */
   async touchTeam(rootId: string): Promise<void> {
+    this.assertRootWritable(rootId)
     try {
       const { record } = await this.store.mutate(rootId, () => {})
       this.noteMode(rootId, record)
@@ -560,6 +598,9 @@ export class TeamService {
   /** Drop the team store and end every live snapshot subscription (root
    *  deletion cascade). */
   async removeTeam(rootId: string): Promise<void> {
+    // Retire before tearing down so in-flight settle notices / tool writes
+    // cannot recreate the file we are about to delete.
+    this.retiredRoots.add(rootId)
     this.dropPendingForRoot(rootId, 'team removed')
     const subs = this.subs.get(rootId)
     if (subs) {
@@ -681,6 +722,9 @@ export class TeamService {
   private requireEnabledActor(sessionId: string): TeamActor {
     const actor = this.resolveActor(sessionId)
     if (!actor.enabled) throw new TeamError('TEAM_DISABLED', 'team mode is not enabled', 409)
+    if (this.retiredRoots.has(actor.rootId)) {
+      throw new TeamError('TEAM_DISABLED', 'team is transitioning; retry shortly', 409)
+    }
     if (actor.role === 'member' && !actor.name) {
       throw new TeamError('TEAM_DISABLED', 'team membership is invalid', 409)
     }
@@ -734,7 +778,31 @@ export class TeamService {
     return member
   }
 
-  private memberAgent(name: string, sessionId: string, state: TeamHostSessionState, role: TeamRole): TeamAgent {
+  /** Latest active (pending/approved) shutdown request per member id. New
+   *  requests supersede a member's active one, so at most one entry per member;
+   *  the later `requestedAt` wins defensively against a hand-edited record. */
+  private activeShutdownsByMember(
+    record: TeamRecord | null,
+  ): Map<string, { requestId: string; state: TeamShutdownRequestState }> {
+    const latest = new Map<string, { requestId: string; state: TeamShutdownRequestState; requestedAt: number }>()
+    for (const request of record?.shutdownRequests ?? []) {
+      if (request.state !== 'pending' && request.state !== 'approved') continue
+      const existing = latest.get(request.memberId)
+      if (existing && existing.requestedAt > request.requestedAt) continue
+      latest.set(request.memberId, { requestId: request.id, state: request.state, requestedAt: request.requestedAt })
+    }
+    const out = new Map<string, { requestId: string; state: TeamShutdownRequestState }>()
+    for (const [memberId, value] of latest) out.set(memberId, { requestId: value.requestId, state: value.state })
+    return out
+  }
+
+  private memberAgent(
+    name: string,
+    sessionId: string,
+    state: TeamHostSessionState,
+    role: TeamRole,
+    shutdown?: { requestId: string; state: TeamShutdownRequestState },
+  ): TeamAgent {
     return {
       name,
       sessionId,
@@ -749,6 +817,7 @@ export class TeamService {
       ...(state.effortLevel !== undefined ? { effort: state.effortLevel } : {}),
       ...(state.permissionMode !== undefined ? { permissionMode: state.permissionMode } : {}),
       ...(state.agent !== undefined ? { agent: state.agent } : {}),
+      ...(shutdown !== undefined ? { shutdown } : {}),
     }
   }
 
@@ -782,6 +851,16 @@ export class TeamService {
 
   async listAgents(callerId: string): Promise<TeamAgent[]> {
     const actor = this.requireEnabledActor(callerId)
+    // Best-effort shutdown-request enrichment: an unreadable store just omits
+    // the optional `shutdown` field (the roster still lists agents).
+    let record: TeamRecord | null = null
+    try {
+      record = await this.store.read(actor.rootId)
+      this.noteMode(actor.rootId, record)
+    } catch {
+      record = null
+    }
+    const shutdowns = this.activeShutdownsByMember(record)
     const out: TeamAgent[] = []
     const root = this.host.sessionState(actor.rootId)
     if (root) out.push(this.memberAgent(TEAM_LEAD_NAME, actor.rootId, root, 'lead'))
@@ -789,7 +868,7 @@ export class TeamService {
     for (const member of members) {
       const state = this.host.sessionState(member.id)
       if (!state) continue
-      out.push(this.memberAgent(member.name, member.id, state, 'member'))
+      out.push(this.memberAgent(member.name, member.id, state, 'member', shutdowns.get(member.id)))
     }
     return out
   }
@@ -873,8 +952,8 @@ export class TeamService {
   /** Lead-only: rename a teammate. Validates the slug and uniqueness, rewrites
    *  every non-deleted task owner old→new (so authorization and owner filters
    *  stay consistent), asks the host to update the session binding/metadata,
-   *  and broadcasts a fresh snapshot when task owners changed. Historical
-   *  messages keep their original sender/target strings. */
+   *  and broadcasts a fresh snapshot when task owners or shutdown request names
+   *  changed. Historical messages keep their original sender/target strings. */
   async renameMember(callerId: string, memberId: string, rawName: string): Promise<{ sessionId: string; name: string }> {
     const actor = this.requireEnabledActor(callerId)
     this.requireLead(actor)
@@ -893,47 +972,123 @@ export class TeamService {
     }
     const oldName = member.teamName
     if (oldName === name) return { sessionId: id, name }
-    await this.runExclusive(actor.rootId, async () => {
-      if (!this.host.isTeamEnabled(actor.rootId)) {
-        throw new TeamError('TEAM_DISABLED', 'team mode is not enabled', 409)
-      }
-      // Re-check the binding inside the exclusive section so a concurrent
-      // delete/rename cannot leave task owners pointing at a name nobody has.
-      const current = this.host.sessionState(id)
-      if (!current || current.id === actor.rootId || current.teamRootId !== actor.rootId || current.teamName !== oldName) {
-        throw new TeamError('TEAM_MEMBER_NOT_FOUND', `teammate ${id} not found in this team`, 404)
-      }
-      const members = this.host.listMembers(actor.rootId)
-      if (members.some((m) => m.id !== id && m.name === name)) {
-        throw new TeamError('TEAM_NAME_TAKEN', `teammate "${name}" already exists`, 409)
-      }
-      // Fail on a corrupt/busy store before touching the host session; the
-      // host rename is compensated if the owner rewrite still fails.
-      await this.readRecord(actor.rootId)
-      await this.host.renameMember({ sessionId: id, name })
-      let ownersChanged = false
-      try {
-        await this.mutateRecord(actor.rootId, (draft) => {
-          const now = Date.now()
-          for (const task of draft.tasks) {
-            if (task.deletedAt !== undefined || task.owner !== oldName) continue
-            task.owner = name
-            task.revision += 1
-            task.updatedAt = now
-            ownersChanged = true
-          }
-        })
-      } catch (err) {
-        try {
-          await this.host.renameMember({ sessionId: id, name: oldName })
-        } catch (rollbackErr) {
-          log.warn(`[team ${actor.rootId}] rollback of teammate rename "${name}" -> "${oldName}" failed: ${errorMessage(rollbackErr)}`)
-        }
-        throw err
-      }
-      if (ownersChanged) await this.broadcastSnapshot(actor.rootId)
-    })
+    await this.runExclusive(actor.rootId, () => this.renameMemberLocked(actor, id, oldName, name))
     return { sessionId: id, name }
+  }
+
+  /** Rename a teammate inside the root's exclusive section (shared by the REST
+   *  rename route and `team_member_update` action "rename"). Re-validates the
+   *  binding and uniqueness, renames the host session, then rewrites task
+   *  owners and shutdown request member names in one record write; the host
+   *  rename is compensated when the record write fails. */
+  private async renameMemberLocked(actor: TeamActor, memberId: string, oldName: string, newName: string): Promise<void> {
+    if (!this.host.isTeamEnabled(actor.rootId)) {
+      throw new TeamError('TEAM_DISABLED', 'team mode is not enabled', 409)
+    }
+    // Re-check the binding inside the exclusive section so a concurrent
+    // delete/rename cannot leave task owners pointing at a name nobody has.
+    const current = this.host.sessionState(memberId)
+    if (!current || current.id === actor.rootId || current.teamRootId !== actor.rootId || current.teamName !== oldName) {
+      throw new TeamError('TEAM_MEMBER_NOT_FOUND', `teammate ${memberId} not found in this team`, 404)
+    }
+    const members = this.host.listMembers(actor.rootId)
+    if (members.some((m) => m.id !== memberId && m.name === newName)) {
+      throw new TeamError('TEAM_NAME_TAKEN', `teammate "${newName}" already exists`, 409)
+    }
+    // Fail on a corrupt/busy store before touching the host session; the
+    // host rename is compensated if the owner rewrite still fails.
+    await this.readRecord(actor.rootId)
+    await this.host.renameMember({ sessionId: memberId, name: newName })
+    let changed = false
+    try {
+      await this.mutateRecord(actor.rootId, (draft) => {
+        const now = Date.now()
+        for (const task of draft.tasks) {
+          if (task.deletedAt !== undefined || task.owner !== oldName) continue
+          task.owner = newName
+          task.revision += 1
+          task.updatedAt = now
+          changed = true
+        }
+        for (const request of draft.shutdownRequests ?? []) {
+          if (request.memberId !== memberId || request.memberName === newName) continue
+          request.memberName = newName
+          changed = true
+        }
+      })
+    } catch (err) {
+      try {
+        await this.host.renameMember({ sessionId: memberId, name: oldName })
+      } catch (rollbackErr) {
+        log.warn(`[team ${actor.rootId}] rollback of teammate rename "${newName}" -> "${oldName}" failed: ${errorMessage(rollbackErr)}`)
+      }
+      throw err
+    }
+    if (changed) await this.broadcastSnapshot(actor.rootId)
+  }
+
+  /** Trimmed, bounded shutdown reason. Returns undefined when absent/blank for
+   *  an optional field; non-string, blank-required or over-long input is
+   *  TEAM_SHUTDOWN_INVALID. */
+  private normalizeShutdownReason(raw: unknown, required: boolean): string | undefined {
+    if (raw === undefined || raw === null) {
+      if (required) throw new TeamError('TEAM_SHUTDOWN_INVALID', 'a reason is required', 400)
+      return undefined
+    }
+    if (typeof raw !== 'string') throw new TeamError('TEAM_SHUTDOWN_INVALID', 'reason must be a string', 400)
+    const value = raw.trim()
+    if (value.length > TEAM_SHUTDOWN_REASON_MAX) {
+      throw new TeamError('TEAM_SHUTDOWN_INVALID', `reason exceeds ${TEAM_SHUTDOWN_REASON_MAX} characters`, 400)
+    }
+    if (!value) {
+      if (required) throw new TeamError('TEAM_SHUTDOWN_INVALID', 'a non-empty reason is required', 400)
+      return undefined
+    }
+    return value
+  }
+
+  /** Cap the shutdown request array at TEAM_SHUTDOWN_REQUESTS_MAX, dropping the
+   *  oldest rejected entries first and then the oldest entries overall. */
+  private capShutdownRequests(list: TeamShutdownRequest[]): TeamShutdownRequest[] {
+    const out = [...list]
+    while (out.length > TEAM_SHUTDOWN_REQUESTS_MAX) {
+      const rejectedIndex = out.findIndex((request) => request.state === 'rejected')
+      if (rejectedIndex >= 0) {
+        out.splice(rejectedIndex, 1)
+        continue
+      }
+      let oldestIndex = 0
+      for (let i = 1; i < out.length; i++) {
+        if (out[i]!.requestedAt < out[oldestIndex]!.requestedAt) oldestIndex = i
+      }
+      out.splice(oldestIndex, 1)
+    }
+    return out
+  }
+
+  /** Best-effort record read: an unreadable store yields null instead of
+   *  failing the caller (TeamAgent enrichment, post-sleep completion). */
+  private async readRecordQuietly(rootId: string): Promise<TeamRecord | null> {
+    try {
+      const record = await this.store.read(rootId)
+      this.noteMode(rootId, record)
+      return record
+    } catch {
+      return null
+    }
+  }
+
+  /** Best-effort read of the active shutdown map for enriching a TeamAgent;
+   *  an unreadable store simply omits the optional `shutdown` field. */
+  private async shutdownMapQuietly(rootId: string): Promise<Map<string, { requestId: string; state: TeamShutdownRequestState }>> {
+    return this.activeShutdownsByMember(await this.readRecordQuietly(rootId))
+  }
+
+  /** Replace a record's shutdown array, dropping the optional field when it
+   *  becomes empty (schema-1 additive field). */
+  private setShutdownRequests(draft: TeamRecord, list: TeamShutdownRequest[]): void {
+    if (list.length > 0) draft.shutdownRequests = list
+    else delete draft.shutdownRequests
   }
 
   /** Lead-only: stop, sleep or wake one teammate. Every action re-resolves the
@@ -960,10 +1115,35 @@ export class TeamService {
     this.requireLead(actor)
     const action = input.action
     if (!isTeamMemberUpdateAction(action)) {
-      throw new TeamError('TEAM_MEMBER_ACTION_INVALID', 'action must be one of stop, sleep, wake', 400)
+      throw new TeamError(
+        'TEAM_MEMBER_ACTION_INVALID',
+        `action must be one of ${TEAM_MEMBER_UPDATE_ACTIONS.join(', ')}`,
+        400,
+      )
     }
     const name = this.normalizeMemberTargetName(input.member)
-    return this.runExclusive(actor.rootId, async () => {
+    // Validate action-specific payloads before touching the member (cheap and
+    // side-effect free): rename needs a valid slug, shutdown_request an
+    // optional bounded reason.
+    const requestedNewName = action === 'rename'
+      ? (typeof input.name === 'string' ? input.name.trim() : '')
+      : undefined
+    if (action === 'rename' && (!requestedNewName || !isValidTeamMemberName(requestedNewName))) {
+      throw new TeamError(
+        'TEAM_NAME_INVALID',
+        'teammate name must match ^[a-z][a-z0-9-]{0,31}$ and cannot be "lead"',
+        400,
+      )
+    }
+    const shutdownReason = action === 'shutdown_request'
+      ? this.normalizeShutdownReason(input.reason, false)
+      : undefined
+    // A manual sleep that satisfies an approved shutdown request removes the
+    // request inside the root-exclusive section; its lead notice is delivered
+    // AFTER the section returns (delivering to the lead takes opLock(root),
+    // which must never be taken while holding runExclusive(root)).
+    let completedShutdown: TeamShutdownRequest | undefined
+    const agent = await this.runExclusive(actor.rootId, async () => {
       if (!this.host.isTeamEnabled(actor.rootId)) {
         throw new TeamError('TEAM_DISABLED', 'team mode is not enabled', 409)
       }
@@ -1004,6 +1184,18 @@ export class TeamService {
             }
             await this.runMemberHostOp(() => this.host.sleepMember(member.id), action, name)
           }
+          // A manual sleep satisfies an approved shutdown request (the lead's
+          // retry after an automatic attempt was deferred by background work):
+          // remove it so the badge clears and a later wake is not auto-slept
+          // again at the next settle/idle boundary; the lead notice goes out
+          // after the exclusive section (see completedShutdown above).
+          const record = await this.readRecordQuietly(actor.rootId)
+          const approved = record?.shutdownRequests?.find(
+            (request) => request.memberId === member.id && request.state === 'approved',
+          )
+          if (approved && await this.removeApprovedShutdown({ rootId: actor.rootId, request: approved })) {
+            completedShutdown = approved
+          }
           break
         }
         case 'wake': {
@@ -1012,11 +1204,92 @@ export class TeamService {
           }
           break
         }
+        case 'rename': {
+          const newName = requestedNewName!
+          if (newName !== name) {
+            await this.renameMemberLocked(actor, member.id, name, newName)
+          }
+          const renamed = this.host.sessionState(member.id)
+          if (!renamed) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member "${newName}" not found`, 404)
+          const shutdown = (await this.shutdownMapQuietly(actor.rootId)).get(member.id)
+          return this.memberAgent(newName, member.id, renamed, 'member', shutdown)
+        }
+        case 'shutdown_request': {
+          const requestId = `shutdown-${randomBytes(4).toString('hex')}`
+          const now = Date.now()
+          await this.mutateRecord(actor.rootId, (draft) => {
+            // At most one active (pending/approved) request per member: a new
+            // request supersedes the previous active one.
+            const rest = (draft.shutdownRequests ?? []).filter(
+              (request) => !(request.memberId === member.id
+                && (request.state === 'pending' || request.state === 'approved')),
+            )
+            const next = this.capShutdownRequests([
+              ...rest,
+              {
+                id: requestId,
+                memberId: member.id,
+                memberName: member.name,
+                state: 'pending' as const,
+                ...(shutdownReason !== undefined ? { reason: shutdownReason } : {}),
+                requestedAt: now,
+              },
+            ])
+            this.setShutdownRequests(draft, next)
+          })
+          await this.broadcastSnapshot(actor.rootId)
+          const text = formatTeamShutdownRequestText(requestId, shutdownReason)
+          let delivery: { ok: boolean; error?: string }
+          try {
+            const result = await this.deliverAndRecord(actor.rootId, {
+              targetId: member.id,
+              targetName: member.name,
+              text,
+              messageText: text,
+              kind: 'notice',
+              from: actor.name,
+            })
+            delivery = { ok: result.ok, ...(result.error !== undefined ? { error: result.error } : {}) }
+          } catch (err) {
+            delivery = { ok: false, error: errorMessage(err) }
+          }
+          if (!delivery.ok) {
+            // Roll the request back: the member never received it.
+            await this.removeShutdownRequestQuietly(actor.rootId, requestId)
+            await this.broadcastSnapshot(actor.rootId)
+            throw new TeamError(
+              'TEAM_TARGET_UNAVAILABLE',
+              `failed to deliver the shutdown request to "${name}": ${delivery.error ?? 'unknown error'}`,
+              409,
+            )
+          }
+          const after = this.host.sessionState(member.id)
+          if (!after) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member "${name}" not found`, 404)
+          return this.memberAgent(name, member.id, after, 'member', { requestId, state: 'pending' })
+        }
       }
       const after = this.host.sessionState(member.id)
       if (!after) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member "${name}" not found`, 404)
-      return this.memberAgent(name, member.id, after, 'member')
+      const shutdown = (await this.shutdownMapQuietly(actor.rootId)).get(member.id)
+      return this.memberAgent(name, member.id, after, 'member', shutdown)
     })
+    if (completedShutdown) {
+      await this.notifyShutdownCompleted({ rootId: actor.rootId, request: completedShutdown })
+    }
+    return agent
+  }
+
+  /** Remove one shutdown request from the record (best-effort; store failures
+   *  are logged so a rollback cannot mask the original error). */
+  private async removeShutdownRequestQuietly(rootId: string, requestId: string): Promise<void> {
+    try {
+      await this.mutateRecord(rootId, (draft) => {
+        if (!draft.shutdownRequests) return
+        this.setShutdownRequests(draft, draft.shutdownRequests.filter((request) => request.id !== requestId))
+      })
+    } catch (err) {
+      log.warn(`[team ${rootId}] rollback of shutdown request ${requestId} failed: ${errorMessage(err)}`)
+    }
   }
 
   /** Lead-only, destructive: remove a teammate. The binding is re-validated
@@ -1043,6 +1316,307 @@ export class TeamService {
       }
       return { sessionId: member.id, name }
     })
+  }
+
+  // ── graceful shutdown / disband / migration ───────────────────────
+
+  /** Teammate response to a graceful shutdown request: only the target member
+   *  may answer, and only while the request is still `pending`. Approving lets
+   *  the current turn finish and then auto-sleeps the member
+   *  (`tryCompleteApprovedShutdown`); rejecting keeps it working. The lead gets
+   *  a notice either way (a failed notice is recorded, not thrown). */
+  async respondShutdown(callerId: string, input: TeamShutdownResponseInput): Promise<TeamShutdownRequest> {
+    const actor = this.requireEnabledActor(callerId)
+    if (actor.role !== 'member') {
+      throw new TeamError('TEAM_SHUTDOWN_UNAUTHORIZED', 'only the requested teammate can answer a shutdown request', 403)
+    }
+    const requestId = typeof input.requestId === 'string' ? input.requestId.trim() : ''
+    if (!requestId) throw new TeamError('TEAM_SHUTDOWN_INVALID', 'requestId is required', 400)
+    if (!isTeamShutdownDecision(input.decision)) {
+      throw new TeamError('TEAM_SHUTDOWN_INVALID', 'decision must be "approve" or "reject"', 400)
+    }
+    const reason = this.normalizeShutdownReason(input.reason, input.decision === 'reject')
+    const updated = await this.runExclusive(actor.rootId, () =>
+      this.mutateRecord(actor.rootId, (draft) => {
+        const request = (draft.shutdownRequests ?? []).find((candidate) => candidate.id === requestId)
+        if (!request || request.state !== 'pending') {
+          throw new TeamError(
+            'TEAM_SHUTDOWN_NOT_FOUND',
+            `shutdown request ${requestId} not found or already answered`,
+            409,
+          )
+        }
+        if (request.memberId !== actor.sessionId) {
+          throw new TeamError('TEAM_SHUTDOWN_UNAUTHORIZED', 'this shutdown request is for another teammate', 403)
+        }
+        request.state = input.decision === 'approve' ? 'approved' : 'rejected'
+        if (reason !== undefined) request.responseReason = reason
+        request.respondedAt = Date.now()
+        return structuredClone(request)
+      }),
+    )
+    await this.broadcastSnapshot(actor.rootId)
+    try {
+      const text = formatTeamShutdownResponseText(actor.name, requestId, input.decision, reason)
+      await this.deliverAndRecord(actor.rootId, {
+        targetId: actor.rootId,
+        targetName: TEAM_LEAD_NAME,
+        text,
+        messageText: text,
+        kind: 'notice',
+        from: actor.name,
+      })
+    } catch (err) {
+      log.warn(`[team ${actor.rootId}] shutdown response notice for "${actor.name}" failed: ${errorMessage(err)}`)
+    }
+    return updated
+  }
+
+  /** Lead-only, destructive: disband the team — delete every teammate session
+   *  (existing member delete: unload, worktree directory cleanup, branch kept,
+   *  tasks released), clear the lead's own team binding and remove the team
+   *  store. The lead session and its transcript stay. Members are deleted
+   *  one-by-one and the first failure stops the disband with TEAM_DISBAND_FAILED
+   *  (fail-visible: earlier members stay deleted, the lead binding and store
+   *  remain for a retry). Clearing the binding happens before removing the
+   *  store; if the store removal then fails, the lead is already unbound but
+   *  the error surfaces (re-enabling Team mode reuses the leftover file). */
+  async disbandTeam(callerId: string, input: TeamDisbandInput): Promise<TeamDisbandResult> {
+    const actor = this.requireEnabledActor(callerId)
+    this.requireLead(actor)
+    if (input.confirm !== true) {
+      throw new TeamError('TEAM_DISBAND_CONFIRM_REQUIRED', 'disbanding the team requires confirm: true', 400)
+    }
+    return this.runExclusive(actor.rootId, async () => {
+      if (!this.host.isTeamEnabled(actor.rootId)) {
+        throw new TeamError('TEAM_DISABLED', 'team mode is not enabled', 409)
+      }
+      const members = [...this.host.listMembers(actor.rootId)]
+      const removedNames: string[] = []
+      for (const member of members) {
+        try {
+          await this.host.deleteMember(member.id)
+        } catch (err) {
+          throw new TeamError(
+            'TEAM_DISBAND_FAILED',
+            `failed to remove teammate "${member.name}" while disbanding: ${errorMessage(err)}`,
+            409,
+          )
+        }
+        removedNames.push(member.name)
+      }
+      try {
+        await this.host.clearTeamBinding(actor.rootId)
+      } catch (err) {
+        if (err instanceof TeamError) throw err
+        throw new TeamError('TEAM_DISBAND_FAILED', `failed to clear the team binding: ${errorMessage(err)}`, 409)
+      }
+      try {
+        await this.removeTeam(actor.rootId)
+      } catch (err) {
+        if (err instanceof TeamError) throw err
+        throw new TeamError('TEAM_DISBAND_FAILED', `failed to remove the team store: ${errorMessage(err)}`, 409)
+      }
+      return { removedMembers: removedNames.length, removedNames }
+    })
+  }
+
+  /** Preflight for a lead /clear migration: the team file must be readable
+   *  (corrupt => TEAM_STORE_CORRUPT, lock contention => TEAM_STORE_BUSY) before
+   *  anything is spawned or detached. */
+  async assertTeamReadable(rootId: string): Promise<void> {
+    await this.readRecord(rootId)
+    for (const member of this.host.listMembers(rootId)) {
+      const state = this.host.sessionState(member.id)
+      if (state?.hostedElsewhere) {
+        throw new TeamError(
+          'TEAM_TARGET_UNAVAILABLE',
+          `teammate "${member.name}" is live in another host instance; cannot migrate the team while it is hosted elsewhere`,
+          409,
+        )
+      }
+    }
+  }
+
+  /** First step of a root move: retire the source, move the store file and
+   *  activate the destination. Retiring before touching the store refuses any
+   *  concurrent write for the old root (createTask / report / settle notice)
+   *  instead of letting TeamStore.mutate's freshRecord recreate `<old>.json`;
+   *  a failed transfer restores the previous retire state. The old root's live
+   *  in-memory state (subscriptions, queued deliveries) is deliberately left
+   *  untouched so a failed migration can roll back to it. */
+  async transferTeamStore(oldRootId: string, newRootId: string): Promise<void> {
+    if (oldRootId === newRootId) return
+    const wasRetired = this.retiredRoots.has(oldRootId)
+    this.retiredRoots.add(oldRootId)
+    try {
+      await this.store.transferRoot(oldRootId, newRootId)
+    } catch (err) {
+      if (!wasRetired) this.retiredRoots.delete(oldRootId)
+      throw this.mapStoreError(err)
+    }
+    // The destination becomes the active root (this also re-activates the
+    // source on a rollback transfer new->old).
+    this.retiredRoots.delete(newRootId)
+  }
+
+  /** Second step of a root move, once the store transfer, member rehome and
+   *  new-lead binding all succeeded: re-key in-memory state. Old root
+   *  subscriptions end (the Team page re-subscribes to the new lead), the
+   *  cached writeScopes mode moves, queued member deliveries are re-tagged
+   *  with the new root (queued deliveries to the old lead session itself are
+   *  failed: that session is being detached), the old root epoch bumps so
+   *  in-flight appends cannot resurrect, and the per-turn report flags follow
+   *  the new root. Never throws. */
+  async commitTeamTransfer(oldRootId: string, newRootId: string): Promise<void> {
+    if (oldRootId === newRootId) return
+    // End the old root's subscriptions; the new root has none yet and seeds on
+    // subscribe.
+    const subs = this.subs.get(oldRootId)
+    if (subs) {
+      this.subs.delete(oldRootId)
+      for (const sub of subs) sub.end()
+    }
+    this.stopPollerIfIdle()
+    const mode = this.writeScopesModes.get(oldRootId)
+    this.writeScopesModes.delete(oldRootId)
+    if (mode !== undefined) this.writeScopesModes.set(newRootId, mode)
+    // Bump the old root epoch so in-flight appends for the old root cannot
+    // resurrect afterwards; then re-key pending inboxes.
+    this.rootEpochs.set(oldRootId, (this.rootEpochs.get(oldRootId) ?? 0) + 1)
+    for (const [targetId, items] of [...this.pendingDeliveries]) {
+      if (!items.some((item) => item.rootId === oldRootId)) continue
+      const rewritten = items.map((item) => (
+        item.rootId === oldRootId ? { ...item, rootId: newRootId } : item
+      ))
+      if (targetId === oldRootId) {
+        // Deliveries queued for the old lead session cannot be delivered after
+        // it is detached; drop them from the inbox and mark their records
+        // failed on the migrated store.
+        const migrated = rewritten.filter((item) => item.rootId === newRootId)
+        const others = rewritten.filter((item) => item.rootId !== newRootId)
+        this.deliveryEpochs.set(targetId, (this.deliveryEpochs.get(targetId) ?? 0) + 1)
+        if (others.length > 0) this.pendingDeliveries.set(targetId, others)
+        else this.pendingDeliveries.delete(targetId)
+        if (migrated.length > 0) {
+          try {
+            await this.markPendingFailed(migrated, 'team root migrated')
+          } catch (err) {
+            log.warn(`[team ${newRootId}] failing queued deliveries for the old lead failed: ${errorMessage(err)}`)
+          }
+        }
+      } else {
+        this.pendingDeliveries.set(targetId, rewritten)
+      }
+    }
+    for (const [sessionId, root] of [...this.memberReportedToLead]) {
+      if (root === oldRootId) this.memberReportedToLead.set(sessionId, newRootId)
+    }
+    try {
+      const record = await this.store.read(newRootId)
+      this.noteMode(newRootId, record)
+    } catch {
+      // Keep the copied mode; the snapshot will surface any store problem.
+    }
+  }
+
+  /** Move the team's coordination state from `oldRootId` to `newRootId` (store
+   *  file + in-memory state) in one call. Lead `/clear` uses the two steps
+   *  separately so a rehome/bind failure rolls the store back without having
+   *  dropped the old lead's subscriptions and queued deliveries. */
+  async transferTeamRoot(oldRootId: string, newRootId: string): Promise<void> {
+    await this.transferTeamStore(oldRootId, newRootId)
+    await this.commitTeamTransfer(oldRootId, newRootId)
+  }
+
+  /** Point every member's team-root binding at an existing member session
+   *  binding change through the host (lead /clear migration): the host patches
+   *  live + dormant member metas, persists and broadcasts each update. */
+  async rehomeTeamMembers(oldRoot: string, newRoot: string): Promise<void> {
+    if (oldRoot === newRoot) return
+    await this.host.rehomeTeamMembers(oldRoot, newRoot)
+  }
+
+  /** Read one shutdown request by id (for REST responses after a concurrent
+   *  replacement may have changed the snapshot). Null when absent. */
+  async getShutdownRequest(rootId: string, requestId: string): Promise<TeamShutdownRequest | null> {
+    const record = await this.readRecord(rootId)
+    return record?.shutdownRequests?.find((request) => request.id === requestId) ?? null
+  }
+
+  /** Complete an approved shutdown once the member is at an idle boundary:
+   *  sleep it through the host, then record the completion. A sleep failure
+   *  (e.g. a background subagent or terminal still running) leaves the request
+   *  approved for a later settle/idle boundary or a manual lead `sleep` and
+   *  returns false. Never throws. */
+  private async tryCompleteApprovedShutdown(
+    sessionId: string,
+    approved: { rootId: string; request: TeamShutdownRequest },
+  ): Promise<boolean> {
+    try {
+      await this.host.sleepMember(sessionId)
+    } catch (err) {
+      log.debug(`[team ${approved.rootId}] approved shutdown of ${sessionId} deferred: ${errorMessage(err)}`)
+      return false
+    }
+    await this.completeApprovedShutdown(approved)
+    return true
+  }
+
+  /** Remove a completed approved shutdown request and broadcast the snapshot.
+   *  Returns false when a concurrent completion (manual sleep vs auto
+   *  settle/idle) already removed it, so only one caller notifies the lead.
+   *  Store failures are logged and reported as completed so the lead is still
+   *  notified. Safe inside runExclusive(root): no session lock is taken. */
+  private async removeApprovedShutdown(
+    approved: { rootId: string; request: TeamShutdownRequest },
+  ): Promise<boolean> {
+    try {
+      const removed = await this.mutateRecord(approved.rootId, (draft) => {
+        const current = draft.shutdownRequests
+        if (!current?.some((request) => request.id === approved.request.id)) return false
+        this.setShutdownRequests(draft, current.filter((request) => request.id !== approved.request.id))
+        return true
+      })
+      if (removed) await this.broadcastSnapshot(approved.rootId)
+      return removed
+    } catch (err) {
+      log.warn(`[team ${approved.rootId}] removing completed shutdown request failed: ${errorMessage(err)}`)
+      return true
+    }
+  }
+
+  /** Send the lead the shutdown-specific completion notice for an approved
+   *  shutdown whose request was already removed. Best-effort (failures are
+   *  logged). MUST be called outside runExclusive(root): delivering to the
+   *  lead takes opLock(root). */
+  private async notifyShutdownCompleted(
+    approved: { rootId: string; request: TeamShutdownRequest },
+  ): Promise<void> {
+    const memberName = approved.request.memberName
+    try {
+      const text = formatTeamShutdownCompletedText(memberName, approved.request.id)
+      await this.deliverAndRecord(approved.rootId, {
+        targetId: approved.rootId,
+        targetName: TEAM_LEAD_NAME,
+        text,
+        messageText: text,
+        kind: 'notice',
+        from: memberName,
+      })
+    } catch (err) {
+      log.warn(`[team ${approved.rootId}] shutdown completion notice failed: ${errorMessage(err)}`)
+    }
+  }
+
+  /** Complete an approved shutdown from an idle boundary (outside any
+   *  runExclusive section): remove the request, broadcast, and notify the lead
+   *  when this caller actually removed it. */
+  private async completeApprovedShutdown(
+    approved: { rootId: string; request: TeamShutdownRequest },
+  ): Promise<void> {
+    if (!(await this.removeApprovedShutdown(approved))) return
+    await this.notifyShutdownCompleted(approved)
   }
 
   // ── worktree delivery loop ────────────────────────────────────────
@@ -1438,12 +2012,38 @@ export class TeamService {
     return { rootId, name }
   }
 
+  /** Latest approved shutdown request for a member session, or null. Best
+   *  effort: an unreadable store / disabled team leaves the idle path as
+   *  before. */
+  private async findApprovedShutdown(
+    sessionId: string,
+    state: TeamHostSessionState,
+  ): Promise<{ rootId: string; request: TeamShutdownRequest } | null> {
+    if (!state.teamRootId || state.teamRootId === state.id) return null
+    const rootId = state.teamRootId
+    if (!this.host.isTeamEnabled(rootId)) return null
+    let record: TeamRecord | null
+    try {
+      record = await this.store.read(rootId)
+      this.noteMode(rootId, record)
+    } catch (err) {
+      log.warn(`[team ${rootId}] approved-shutdown lookup failed: ${errorMessage(err)}`)
+      return null
+    }
+    const request = record?.shutdownRequests?.find(
+      (candidate) => candidate.memberId === sessionId && candidate.state === 'approved',
+    )
+    return request ? { rootId, request } : null
+  }
+
   /** Called by the host when a session's assistant turn settles. Delivers the
    *  member completion notice for the settled turn (using the summary captured
    *  at settle time, before any queued batch can start a new turn), then
    *  flushes queued team deliveries for the session on the idle boundary.
    *  A member that already sent a team message to the lead in this turn gets
-   *  no duplicate notice.
+   *  no duplicate notice. A member with an approved graceful-shutdown request
+   *  is slept here instead (shutdown notice to the lead, generic completion
+   *  notice suppressed, queued deliveries left unflushed).
    *
    *  `opts.skipDelivery` marks a settle that ended because the lead stopped
    *  the member: no completion notice is sent and queued team deliveries stay
@@ -1465,6 +2065,18 @@ export class TeamService {
       return
     }
     if (opts?.skipDelivery === true) return
+    // Approved graceful shutdown owns this idle boundary: sleep the member and
+    // notify the lead with the shutdown-specific notice instead of the generic
+    // completion notice, and leave queued deliveries unflushed. While the
+    // member still has queued work (turnInFlight) or sleeping fails (background
+    // subagent / terminal), keep the request approved for a later boundary and
+    // suppress the generic notice anyway.
+    const approved = await this.findApprovedShutdown(sessionId, state)
+    if (approved) {
+      if (state.turnInFlight === true) return
+      await this.tryCompleteApprovedShutdown(sessionId, approved)
+      return
+    }
     try {
       if (state.turnInFlight !== true && !reported) {
         const target = this.memberNoticeTarget(sessionId)
@@ -1491,15 +2103,24 @@ export class TeamService {
   }
 
   /** Called by the host when a session becomes idle without a settled turn
-   *  (e.g. interrupt cleanup). Flushes queued team deliveries for the idle
-   *  session and clears any per-turn report flag; never sends a completion
-   *  notice. A call while the session is still busy is a no-op so the flag
-   *  survives for the turn that is actually settled. */
+   *  (e.g. interrupt cleanup). Attempts an approved graceful shutdown first,
+   *  then flushes queued team deliveries for the idle session and clears any
+   *  per-turn report flag; never sends a completion notice. A call while the
+   *  session is still busy is a no-op so the flag survives for the turn that is
+   *  actually settled. */
   async onSessionIdle(sessionId: string): Promise<void> {
     const state = this.host.sessionState(sessionId)
     if (!state) return
     if (state.terminated || state.slept || state.turnInFlight === true) return
     this.memberReportedToLead.delete(sessionId)
+    const approved = await this.findApprovedShutdown(sessionId, state)
+    if (approved) {
+      // Mirror onTurnSettled: an approved shutdown owns this idle boundary —
+      // never flush queued deliveries into a new turn, even when the sleep is
+      // deferred (background subagent / terminal).
+      await this.tryCompleteApprovedShutdown(sessionId, approved)
+      return
+    }
     await this.flushPendingQuietly(sessionId)
   }
 
@@ -1558,14 +2179,16 @@ export class TeamService {
     })
   }
 
-  /** Release tasks owned by a deleted member: pending/in_progress tasks go
-   *  back to the unowned pending pool; a pending_review task keeps its review
-   *  state and report with the stale owner cleared (the lead can still accept
-   *  or request changes; request_changes returns it to the unowned in-progress
-   *  state for reassignment/claim). completed/cancelled history keeps the
-   *  owner name. Message records are retained. */
-  async handleMemberRemoved(rootId: string, name: string): Promise<void> {
-    if (!name) return
+  /** Release tasks owned by a deleted member and prune its shutdown requests:
+   *  pending/in_progress tasks go back to the unowned pending pool; a
+   *  pending_review task keeps its review state and report with the stale owner
+   *  cleared (the lead can still accept or request changes; request_changes
+   *  returns it to the unowned in-progress state for reassignment/claim).
+   *  completed/cancelled history keeps the owner name. Message records are
+   *  retained. Shutdown requests are matched by member id (preferred) and by
+   *  the member name (legacy / renamed records). */
+  async handleMemberRemoved(rootId: string, name: string, memberId?: string): Promise<void> {
+    if (!name && !memberId) return
     let record: TeamRecord | null
     try {
       record = await this.store.read(rootId)
@@ -1582,7 +2205,11 @@ export class TeamService {
       (t) => t.deletedAt === undefined && t.owner === name
         && (t.status === 'pending' || t.status === 'in_progress' || t.status === 'pending_review'),
     )
-    if (!ownsOpenTask) return
+    const matchesRemoved = (request: TeamShutdownRequest): boolean =>
+      (memberId !== undefined && request.memberId === memberId)
+      || (name !== '' && request.memberName === name)
+    const hasShutdownRequests = (record.shutdownRequests ?? []).some(matchesRemoved)
+    if (!ownsOpenTask && !hasShutdownRequests) return
     await this.mutateRecord(rootId, (draft) => {
       const now = Date.now()
       for (const task of draft.tasks) {
@@ -1599,6 +2226,9 @@ export class TeamService {
         task.status = 'pending'
         task.revision += 1
         task.updatedAt = now
+      }
+      if (draft.shutdownRequests) {
+        this.setShutdownRequests(draft, draft.shutdownRequests.filter((request) => !matchesRemoved(request)))
       }
     })
     await this.broadcastSnapshot(rootId)

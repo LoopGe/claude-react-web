@@ -434,6 +434,8 @@ function fakeTeamPort(context: TeamToolContext | null, over: Partial<TeamToolPor
     worktreeStatus: unexpected('worktreeStatus'),
     mergeWorktree: unexpected('mergeWorktree'),
     discardWorktree: unexpected('discardWorktree'),
+    respondShutdown: unexpected('respondShutdown'),
+    disbandTeam: unexpected('disbandTeam'),
     ...over,
   }
 }

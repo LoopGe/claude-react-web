@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { promises as fs } from 'node:fs'
+import { existsSync, promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { rmRf } from './__test-utils__/index.js'
 import { HttpError } from './errors.js'
@@ -22,6 +22,7 @@ import {
   TEAM_REPORT_EVIDENCE_TESTS_MAX,
   TEAM_REPORT_FEEDBACK_MAX,
   TEAM_REPORT_SUMMARY_MAX,
+  TEAM_SHUTDOWN_REQUESTS_MAX,
   TEAM_TASK_ACCEPTANCE_ITEM_MAX,
   TEAM_TASK_ACCEPTANCE_MAX,
   TEAM_WORKTREE_MESSAGE_MAX,
@@ -30,9 +31,13 @@ import {
   formatTeamMessageText,
   formatTeamNoticeText,
   formatTeamReportNoticeText,
+  formatTeamShutdownCompletedText,
+  formatTeamShutdownRequestText,
+  formatTeamShutdownResponseText,
   parseTeamDeliveryBatch,
   type TeamErrorCode,
   type TeamMemberComposition,
+  type TeamShutdownRequest,
   type TeamWorktreeDiscardResult,
   type TeamWorktreeMergeResult,
   type TeamWorktreeStatus,
@@ -50,6 +55,7 @@ class FakeTeamHost implements TeamHost {
   /** Set by the host when a lead stop suppressed the idle-boundary flush. */
   readonly stopSuppressed: string[] = []
   deleteHook?: (sessionId: string) => Promise<void>
+  deliverHook?: (input: TeamDeliveryRequest) => Promise<void>
   interruptError?: Error
   sleepError?: Error
   resumeError?: Error
@@ -138,6 +144,9 @@ class FakeTeamHost implements TeamHost {
   }
 
   async deleteMember(sessionId: string): Promise<void> {
+    if (this.deleteErrorAt !== undefined && this.deleted.length === this.deleteErrorAt) {
+      throw this.deleteError ?? new Error('delete failed')
+    }
     this.deleted.push(sessionId)
     this.sessions.delete(sessionId)
     if (this.deleteHook) await this.deleteHook(sessionId)
@@ -145,6 +154,7 @@ class FakeTeamHost implements TeamHost {
 
   async deliverMessage(input: TeamDeliveryRequest): Promise<TeamDeliveryResult> {
     this.deliveries.push(input)
+    if (this.deliverHook) await this.deliverHook(input)
     if (this.markBusyOnDeliver && this.deliveryResult.ok) {
       const state = this.sessions.get(input.sessionId)
       if (state) state.turnInFlight = true
@@ -208,6 +218,35 @@ class FakeTeamHost implements TeamHost {
     })
     if (this.worktreeError) throw this.worktreeError
     return this.discardWorktreeResult
+  }
+
+  // Team lifecycle stubs (disband / lead clear migration).
+  readonly clearedBindings: string[] = []
+  readonly rehomed: Array<{ oldRoot: string; newRoot: string }> = []
+  deleteMemberError?: Error
+  deleteErrorAt?: number
+  deleteError?: Error
+  clearBindingError?: Error
+
+  async clearTeamBinding(rootId: string): Promise<void> {
+    if (this.clearBindingError) throw this.clearBindingError
+    this.clearedBindings.push(rootId)
+    const root = this.sessions.get(rootId)
+    if (root) {
+      delete root.teamRootId
+      delete root.teamName
+      delete root.teamParentId
+      delete root.teamMode
+    }
+  }
+
+  async rehomeTeamMembers(oldRoot: string, newRoot: string): Promise<void> {
+    this.rehomed.push({ oldRoot, newRoot })
+    for (const state of this.sessions.values()) {
+      if (state.id === oldRoot || state.teamRootId !== oldRoot) continue
+      state.teamRootId = newRoot
+      state.teamParentId = newRoot
+    }
   }
 }
 
@@ -2073,6 +2112,534 @@ describe('TeamService', () => {
         error: 'target session is unavailable',
       })
       vi.restoreAllMocks()
+    })
+  })
+
+  describe('graceful shutdown, disband and team migration', () => {
+    it('renames a teammate through updateMember, syncing task owners and shutdown request names', async () => {
+      const task = await service.createTask(LEAD, { subject: 'owned', owner: 'worker' })
+      const requested = await service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request', reason: 'wrap up' })
+      expect(requested.shutdown).toMatchObject({ state: 'pending' })
+
+      const renamed = await service.updateMember(LEAD, { member: 'worker', action: 'rename', name: 'dev' })
+      expect(renamed.name).toBe('dev')
+      expect(renamed.shutdown).toMatchObject({ state: 'pending' })
+      expect(host.sessions.get(WORKER)!.teamName).toBe('dev')
+      expect(host.renamed.at(-1)).toEqual({ sessionId: WORKER, name: 'dev' })
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.tasks.find((t) => t.id === task.id)?.owner).toBe('dev')
+      expect(snapshot.shutdownRequests?.[0]).toMatchObject({ memberName: 'dev', memberId: WORKER })
+
+      // Same name is an idempotent no-op (no extra host rename).
+      const hostRenames = host.renamed.length
+      const noop = await service.updateMember(LEAD, { member: 'dev', action: 'rename', name: 'dev' })
+      expect(noop.name).toBe('dev')
+      expect(host.renamed).toHaveLength(hostRenames)
+
+      await expectCode(service.updateMember(LEAD, { member: 'dev', action: 'rename', name: 'Lead' }), 'TEAM_NAME_INVALID', 400)
+      await expectCode(service.updateMember(LEAD, { member: 'dev', action: 'rename' }), 'TEAM_NAME_INVALID', 400)
+      await expectCode(service.updateMember(LEAD, { member: 'dev', action: 'rename', name: 'worker2' }), 'TEAM_NAME_TAKEN', 409)
+      await expectCode(service.updateMember(LEAD, { member: 'ghost', action: 'rename', name: 'x' }), 'TEAM_MEMBER_NOT_FOUND', 404)
+      await expectCode(service.updateMember(WORKER, { member: 'dev', action: 'rename', name: 'x' }), 'TEAM_LEAD_REQUIRED', 403)
+    })
+
+    it('shutdown_request records a pending request, notifies the member, and supersedes active requests', async () => {
+      const first = await service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request', reason: ' wrap up ' })
+      const requestId = first.shutdown!.requestId
+      expect(first.shutdown).toEqual({ requestId, state: 'pending' })
+      expect(requestId).toMatch(/^shutdown-[0-9a-f]{8}$/)
+      let snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.shutdownRequests).toHaveLength(1)
+      expect(snapshot.shutdownRequests![0]).toMatchObject({
+        id: requestId, memberId: WORKER, memberName: 'worker', state: 'pending', reason: 'wrap up',
+      })
+      expect(snapshot.shutdownRequests![0]!.requestedAt).toBeTypeOf('number')
+      expect(host.deliveries.at(-1)).toEqual({
+        sessionId: WORKER,
+        text: formatTeamShutdownRequestText(requestId, 'wrap up'),
+        origin: { kind: 'team-notice', from: 'lead' },
+      })
+      // listAgents exposes the active shutdown request on the member only.
+      const agents = await service.listAgents(LEAD)
+      expect(agents.find((a) => a.name === 'worker')?.shutdown).toEqual({ requestId, state: 'pending' })
+      expect(agents.find((a) => a.name === 'lead')?.shutdown).toBeUndefined()
+      expect(agents.find((a) => a.name === 'worker2')?.shutdown).toBeUndefined()
+
+      // A new request supersedes the member's active one.
+      const second = await service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request' })
+      expect(second.shutdown).toMatchObject({ state: 'pending' })
+      expect(second.shutdown!.requestId).not.toBe(requestId)
+      snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.shutdownRequests?.map((r) => r.id)).toEqual([second.shutdown!.requestId])
+      expect(snapshot.shutdownRequests?.[0]!.reason).toBeUndefined()
+
+      // Reason validation, unavailable members, lead-only.
+      await expectCode(
+        service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request', reason: 'x'.repeat(501) }),
+        'TEAM_SHUTDOWN_INVALID', 400,
+      )
+      await expectCode(
+        service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request', reason: 5 as never }),
+        'TEAM_SHUTDOWN_INVALID', 400,
+      )
+      host.sessions.get(WORKER)!.terminated = true
+      await expectCode(
+        service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request' }),
+        'TEAM_TARGET_UNAVAILABLE', 409,
+      )
+      host.sessions.get(WORKER)!.terminated = false
+      host.sessions.get(WORKER)!.hostedElsewhere = true
+      await expectCode(
+        service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request' }),
+        'TEAM_TARGET_UNAVAILABLE', 409,
+      )
+      host.sessions.get(WORKER)!.hostedElsewhere = false
+      await expectCode(
+        service.updateMember(WORKER, { member: 'worker', action: 'shutdown_request' }),
+        'TEAM_LEAD_REQUIRED', 403,
+      )
+    })
+
+    it('rolls back a shutdown request when its notice cannot be delivered', async () => {
+      host.deliveryResult = { ok: false, error: 'offline' }
+      await expectCode(
+        service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request' }),
+        'TEAM_TARGET_UNAVAILABLE', 409,
+      )
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.shutdownRequests).toBeUndefined()
+      expect((await service.listAgents(LEAD)).find((a) => a.name === 'worker')?.shutdown).toBeUndefined()
+      // The failed delivery is still recorded in the message log.
+      expect(snapshot.messages.at(-1)).toMatchObject({ kind: 'notice', delivered: false, error: 'offline' })
+    })
+
+    it('caps the shutdown request list at TEAM_SHUTDOWN_REQUESTS_MAX, dropping rejected first then oldest', async () => {
+      await store.mutate(ROOT, (draft) => {
+        draft.shutdownRequests = Array.from(
+          { length: TEAM_SHUTDOWN_REQUESTS_MAX },
+          (_, i): TeamShutdownRequest => ({
+            id: `shutdown-${String(i).padStart(8, '0')}`,
+            memberId: `gone-${i}`,
+            memberName: `gone${i}`,
+            state: i === 0 || i === 5 ? 'rejected' : 'pending',
+            requestedAt: 100 + i,
+          }),
+        )
+      })
+      const res = await service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request' })
+      let list = (await service.snapshotForSession(LEAD)).shutdownRequests!
+      expect(list).toHaveLength(TEAM_SHUTDOWN_REQUESTS_MAX)
+      expect(list.some((r) => r.id === 'shutdown-00000000')).toBe(false) // oldest rejected dropped first
+      expect(list.some((r) => r.id === 'shutdown-00000005')).toBe(true) // the other rejected entry survives
+      expect(list.some((r) => r.id === 'shutdown-00000001')).toBe(true)
+      expect(list.at(-1)!.id).toBe(res.shutdown!.requestId)
+
+      await store.mutate(ROOT, (draft) => {
+        draft.shutdownRequests = Array.from({ length: TEAM_SHUTDOWN_REQUESTS_MAX }, (_, i) => ({
+          id: `shutdown-${String(i + 10).padStart(8, '0')}`,
+          memberId: `gone-${i + 10}`,
+          memberName: `gone${i + 10}`,
+          state: 'pending' as const,
+          requestedAt: 200 + i,
+        }))
+      })
+      await service.updateMember(LEAD, { member: 'worker2', action: 'shutdown_request' })
+      list = (await service.snapshotForSession(LEAD)).shutdownRequests!
+      expect(list).toHaveLength(TEAM_SHUTDOWN_REQUESTS_MAX)
+      expect(list.some((r) => r.id === 'shutdown-00000010')).toBe(false) // oldest entry dropped
+      expect(list.some((r) => r.id === 'shutdown-00000011')).toBe(true)
+      expect(list.at(-1)!.memberId).toBe(WORKER2)
+    })
+
+    it('respondShutdown enforces ownership and state and notifies the lead', async () => {
+      const { shutdown } = await service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request' })
+      const requestId = shutdown!.requestId
+
+      await expectCode(service.respondShutdown(WORKER, { requestId: '', decision: 'approve' }), 'TEAM_SHUTDOWN_INVALID', 400)
+      await expectCode(service.respondShutdown(WORKER, { requestId, decision: 'maybe' as never }), 'TEAM_SHUTDOWN_INVALID', 400)
+      // Reject requires a non-empty reason; approve's reason is optional.
+      await expectCode(service.respondShutdown(WORKER, { requestId, decision: 'reject' }), 'TEAM_SHUTDOWN_INVALID', 400)
+      await expectCode(
+        service.respondShutdown(WORKER, { requestId, decision: 'reject', reason: '   ' }),
+        'TEAM_SHUTDOWN_INVALID', 400,
+      )
+      await expectCode(
+        service.respondShutdown(WORKER, { requestId, decision: 'approve', reason: 'x'.repeat(501) }),
+        'TEAM_SHUTDOWN_INVALID', 400,
+      )
+      // The lead and other teammates cannot answer someone else's request.
+      await expectCode(service.respondShutdown(LEAD, { requestId, decision: 'approve' }), 'TEAM_SHUTDOWN_UNAUTHORIZED', 403)
+      await expectCode(service.respondShutdown(WORKER2, { requestId, decision: 'approve' }), 'TEAM_SHUTDOWN_UNAUTHORIZED', 403)
+
+      const rejected = await service.respondShutdown(WORKER, { requestId, decision: 'reject', reason: ' still fixing ' })
+      expect(rejected).toMatchObject({ id: requestId, state: 'rejected', responseReason: 'still fixing' })
+      expect(rejected.respondedAt).toBeTypeOf('number')
+      expect(host.deliveries.at(-1)).toEqual({
+        sessionId: LEAD,
+        text: formatTeamShutdownResponseText('worker', requestId, 'reject', 'still fixing'),
+        origin: { kind: 'team-notice', from: 'worker' },
+      })
+      // Answered requests cannot be answered again; unknown ids are reported the same way.
+      await expectCode(service.respondShutdown(WORKER, { requestId, decision: 'approve' }), 'TEAM_SHUTDOWN_NOT_FOUND', 409)
+      await expectCode(
+        service.respondShutdown(WORKER, { requestId: 'shutdown-00000000', decision: 'approve' }),
+        'TEAM_SHUTDOWN_NOT_FOUND', 409,
+      )
+
+      const second = await service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request' })
+      const secondId = second.shutdown!.requestId
+      const approved = await service.respondShutdown(WORKER, { requestId: secondId, decision: 'approve' })
+      expect(approved).toMatchObject({ id: secondId, state: 'approved' })
+      expect(approved.responseReason).toBeUndefined()
+      expect(host.deliveries.at(-1)).toEqual({
+        sessionId: LEAD,
+        text: formatTeamShutdownResponseText('worker', secondId, 'approve', undefined),
+        origin: { kind: 'team-notice', from: 'worker' },
+      })
+
+      // A failing response notice is recorded but does not fail the response.
+      const third = await service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request' })
+      host.deliveryResult = { ok: false, error: 'lead offline' }
+      const approvedOffline = await service.respondShutdown(WORKER, {
+        requestId: third.shutdown!.requestId, decision: 'approve', reason: 'done',
+      })
+      expect(approvedOffline.state).toBe('approved')
+      expect(approvedOffline.responseReason).toBe('done')
+      expect((await service.snapshotForSession(LEAD)).messages.at(-1)).toMatchObject({
+        kind: 'notice', from: 'worker', to: 'lead', delivered: false, error: 'lead offline',
+      })
+      host.deliveryResult = { ok: true }
+
+      // Disabled team refuses responses.
+      host.sessions.get(LEAD)!.teamMode = false
+      await expectCode(
+        service.respondShutdown(WORKER, { requestId: third.shutdown!.requestId, decision: 'approve' }),
+        'TEAM_DISABLED', 409,
+      )
+      host.sessions.get(LEAD)!.teamMode = true
+    })
+
+    it('auto-sleeps a member after an approved shutdown settles, suppressing the generic notice and queue flush', async () => {
+      const { shutdown } = await service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request' })
+      const requestId = shutdown!.requestId
+      await service.respondShutdown(WORKER, { requestId, decision: 'approve' })
+      host.deliveries.length = 0
+
+      // A queued message for the busy member is held in the inbox; the settle
+      // boundary for the approved shutdown must not flush it into a new turn.
+      host.sessions.get(WORKER)!.turnInFlight = true
+      await service.sendMessage(LEAD, { to: 'worker', text: 'one more thing' })
+      expect(host.deliveries).toHaveLength(0)
+      host.sessions.get(WORKER)!.turnInFlight = false
+      host.sessions.get(WORKER)!.lastTurnSummary = 'Finished the final report'
+
+      await service.onTurnSettled(WORKER)
+      expect(host.slept).toEqual([WORKER])
+      expect(host.deliveries).toEqual([{
+        sessionId: LEAD,
+        text: formatTeamShutdownCompletedText('worker', requestId),
+        origin: { kind: 'team-notice', from: 'worker' },
+      }])
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.shutdownRequests).toBeUndefined()
+      // No generic completion notice was recorded.
+      expect(snapshot.messages.some((m) => m.text.includes('finished a turn'))).toBe(false)
+    })
+
+    it('keeps an approved shutdown when sleeping fails and retries on a later idle boundary', async () => {
+      const { shutdown } = await service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request' })
+      const requestId = shutdown!.requestId
+      await service.respondShutdown(WORKER, { requestId, decision: 'approve' })
+      host.deliveries.length = 0
+      host.sessions.get(WORKER)!.lastTurnSummary = 'Still busy with background work'
+      host.sleepError = new TeamError('TEAM_MEMBER_NOT_IDLE', 'not idle', 409)
+
+      await service.onTurnSettled(WORKER)
+      expect(host.slept).toEqual([])
+      expect(host.deliveries).toHaveLength(0) // generic completion notice suppressed
+      let snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.shutdownRequests?.[0]).toMatchObject({ id: requestId, state: 'approved' })
+
+      // A queued turn keeps the request approved without attempting a sleep.
+      host.sessions.get(WORKER)!.turnInFlight = true
+      await service.onTurnSettled(WORKER)
+      expect(host.slept).toEqual([])
+      expect(host.deliveries).toHaveLength(0)
+
+      // An idle boundary whose sleep is still deferred must not flush queued
+      // deliveries either (same rule as onTurnSettled).
+      host.sessions.get(WORKER)!.turnInFlight = true
+      await service.sendMessage(LEAD, { to: 'worker', text: 'held while sleeping' })
+      host.sessions.get(WORKER)!.turnInFlight = false
+      await service.onSessionIdle(WORKER)
+      expect(host.slept).toEqual([])
+      expect(host.deliveries).toHaveLength(0)
+
+      // A truly idle boundary retries and completes once sleeping works.
+      host.sessions.get(WORKER)!.turnInFlight = false
+      host.sleepError = undefined
+      await service.onSessionIdle(WORKER)
+      expect(host.slept).toEqual([WORKER])
+      snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.shutdownRequests).toBeUndefined()
+      expect(host.deliveries).toEqual([{
+        sessionId: LEAD,
+        text: formatTeamShutdownCompletedText('worker', requestId),
+        origin: { kind: 'team-notice', from: 'worker' },
+      }])
+    })
+
+    it('a manual lead sleep completes an approved shutdown that was deferred by background work', async () => {
+      const { shutdown } = await service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request' })
+      const requestId = shutdown!.requestId
+      await service.respondShutdown(WORKER, { requestId, decision: 'approve' })
+      host.deliveries.length = 0
+      host.sleepError = new TeamError('TEAM_MEMBER_NOT_IDLE', 'not idle', 409)
+      await service.onSessionIdle(WORKER)
+      expect(host.slept).toEqual([])
+      let snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.shutdownRequests?.[0]).toMatchObject({ id: requestId, state: 'approved' })
+
+      // Lead retries with an explicit sleep once the member is idle: the request
+      // completes (removed, badge cleared, shutdown notice sent) instead of
+      // staying approved.
+      host.sleepError = undefined
+      const agent = await service.updateMember(LEAD, { member: 'worker', action: 'sleep' })
+      expect(agent.shutdown).toBeUndefined()
+      expect(host.slept).toEqual([WORKER])
+      expect(host.sessions.get(WORKER)!.slept).toBe(true)
+      snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.shutdownRequests).toBeUndefined()
+      expect(host.deliveries).toEqual([{
+        sessionId: LEAD,
+        text: formatTeamShutdownCompletedText('worker', requestId),
+        origin: { kind: 'team-notice', from: 'worker' },
+      }])
+
+      // Waking the member later does not re-trigger the completed shutdown.
+      await service.updateMember(LEAD, { member: 'worker', action: 'wake' })
+      host.deliveries.length = 0
+      await service.onTurnSettled(WORKER)
+      expect(host.slept).toEqual([WORKER])
+    })
+
+    it('delivers the manual-sleep shutdown notice outside runExclusive(root) (no opLock/runExclusive ABBA)', async () => {
+      const { shutdown } = await service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request' })
+      const requestId = shutdown!.requestId
+      await service.respondShutdown(WORKER, { requestId, decision: 'approve' })
+      host.deliveries.length = 0
+      // Probe the lock order: delivering to the lead takes opLock(root) in
+      // SessionManager, so while that delivery is in flight a concurrent
+      // runExclusive(root) must not be blocked behind the caller (a holder of
+      // opLock(root) waiting for runExclusive(root) would then deadlock).
+      let exclusiveAcquired = false
+      host.deliverHook = async (input) => {
+        if (input.sessionId !== LEAD) return
+        await Promise.race([
+          service.runExclusive(ROOT, async () => { exclusiveAcquired = true }),
+          new Promise<void>((_, reject) => {
+            setTimeout(() => reject(new Error('runExclusive blocked during lead delivery')), 500)
+          }),
+        ])
+      }
+      try {
+        const agent = await service.updateMember(LEAD, { member: 'worker', action: 'sleep' })
+        expect(agent.shutdown).toBeUndefined()
+        expect(exclusiveAcquired).toBe(true)
+        expect(host.deliveries).toContainEqual(expect.objectContaining({
+          sessionId: LEAD,
+          text: formatTeamShutdownCompletedText('worker', requestId),
+        }))
+      } finally {
+        host.deliverHook = undefined
+      }
+    })
+
+    it('disbandTeam deletes members, clears the binding and removes the store (lead-only, confirm required)', async () => {
+      await service.createTask(LEAD, { subject: 't' })
+      await expectCode(service.disbandTeam(WORKER, { confirm: true }), 'TEAM_LEAD_REQUIRED', 403)
+      await expectCode(service.disbandTeam(LEAD, { confirm: false }), 'TEAM_DISBAND_CONFIRM_REQUIRED', 400)
+      await expectCode(service.disbandTeam(LEAD, { confirm: 'yes' as never }), 'TEAM_DISBAND_CONFIRM_REQUIRED', 400)
+      host.sessions.get(LEAD)!.teamMode = false
+      await expectCode(service.disbandTeam(LEAD, { confirm: true }), 'TEAM_DISABLED', 409)
+      host.sessions.get(LEAD)!.teamMode = true
+
+      const result = await service.disbandTeam(LEAD, { confirm: true })
+      expect(result).toEqual({ removedMembers: 2, removedNames: ['worker', 'worker2'] })
+      expect(new Set(host.deleted)).toEqual(new Set([WORKER, WORKER2]))
+      expect(host.clearedBindings).toEqual([ROOT])
+      expect(host.sessions.get(LEAD)?.teamMode).toBeUndefined()
+      expect(host.sessions.get(LEAD)?.teamRootId).toBeUndefined()
+      expect(existsSync(join(dir, 'teams', `${ROOT}.json`))).toBe(false)
+      expect(await service.snapshotForSession(LEAD)).toMatchObject({ enabled: false, tasks: [], messages: [] })
+      await expectCode(service.disbandTeam(LEAD, { confirm: true }), 'TEAM_DISABLED', 409)
+    })
+
+    it('disbandTeam stops on the first member delete failure and leaves the binding and store intact', async () => {
+      host.deleteErrorAt = 1 // the second delete fails
+      host.deleteError = new Error('delete boom')
+      await expectCode(service.disbandTeam(LEAD, { confirm: true }), 'TEAM_DISBAND_FAILED', 409)
+      expect(host.deleted).toEqual([WORKER])
+      expect(host.clearedBindings).toHaveLength(0)
+      expect(host.sessions.get(LEAD)?.teamMode).toBe(true)
+      expect(existsSync(join(dir, 'teams', `${ROOT}.json`))).toBe(true)
+      // The failure is clean enough to retry.
+      host.deleteErrorAt = undefined
+      const retry = await service.disbandTeam(LEAD, { confirm: true })
+      expect(retry.removedMembers).toBe(1)
+      expect(host.clearedBindings).toEqual([ROOT])
+    })
+
+    it('transferTeamRoot moves the store record and mode and ends old subscriptions', async () => {
+      const NEW_ROOT = 'root-2'
+      host.addSession({
+        id: NEW_ROOT, teamRootId: NEW_ROOT, teamName: TEAM_LEAD_NAME, teamMode: true,
+        running: true, terminated: false, phase: 'idle',
+      })
+      await service.setWriteScopesMode(LEAD, 'enforced')
+      await service.createTask(LEAD, { subject: 'migrated', owner: 'worker' })
+      await service.sendMessage(LEAD, { to: 'worker', text: 'hello' })
+      const before = await service.snapshotForSession(LEAD)
+      const sub = await service.subscribe(ROOT)
+
+      await service.transferTeamRoot(ROOT, NEW_ROOT)
+      expect(await store.read(ROOT)).toBeNull()
+      const record = await store.read(NEW_ROOT)
+      expect(record?.rootId).toBe(NEW_ROOT)
+      expect(record?.tasks.map((t) => t.subject)).toEqual(['migrated'])
+      expect(record?.rev).toBe(before.rev)
+      expect(service.writeScopesModeOf(NEW_ROOT)).toBe('enforced')
+      const reader = sub.iterable[Symbol.asyncIterator]()
+      expect((await reader.next()).done).toBe(true)
+
+      await service.rehomeTeamMembers(ROOT, NEW_ROOT)
+      expect(host.rehomed).toEqual([{ oldRoot: ROOT, newRoot: NEW_ROOT }])
+      expect(host.sessions.get(WORKER)?.teamRootId).toBe(NEW_ROOT)
+      expect(host.sessions.get(WORKER2)?.teamRootId).toBe(NEW_ROOT)
+      const migrated = await service.snapshotForSession(NEW_ROOT)
+      expect(migrated).toMatchObject({ rootId: NEW_ROOT, enabled: true, writeScopesMode: 'enforced', rev: before.rev })
+      expect(migrated.tasks.map((t) => t.subject)).toEqual(['migrated'])
+      expect(migrated.messages.some((m) => m.text === 'hello')).toBe(true)
+    })
+
+    it('transferTeamRoot re-keys queued member deliveries, drops old-lead deliveries and moves report flags', async () => {
+      const NEW_ROOT = 'root-2'
+      host.addSession({
+        id: NEW_ROOT, teamRootId: NEW_ROOT, teamName: TEAM_LEAD_NAME, teamMode: true,
+        running: true, terminated: false, phase: 'idle',
+      })
+      // Queue a message for the busy member and a report for the busy lead.
+      host.sessions.get(WORKER)!.turnInFlight = true
+      await service.sendMessage(LEAD, { to: 'worker', text: 'queued member msg' })
+      host.sessions.get(LEAD)!.turnInFlight = true
+      await service.sendMessage(WORKER, { to: 'lead', text: 'queued lead msg' })
+      expect(host.deliveries).toHaveLength(0)
+
+      await service.transferTeamRoot(ROOT, NEW_ROOT)
+      // Deliveries targeted at the old lead session are dropped and recorded as
+      // failed on the migrated record.
+      const migrated = (await store.read(NEW_ROOT))!
+      expect(migrated.messages.find((m) => m.text === 'queued lead msg')).toMatchObject({
+        delivered: false, error: 'team root migrated',
+      })
+
+      await service.rehomeTeamMembers(ROOT, NEW_ROOT)
+      host.deliveries.length = 0
+      host.sessions.get(WORKER)!.turnInFlight = false
+      await service.onTurnSettled(WORKER, { summary: 'worker settled' })
+      // The queued member delivery flushes against the new root; the per-turn
+      // report flag moved with the root, so no generic completion notice fires.
+      expect(host.deliveries).toEqual([{
+        sessionId: WORKER,
+        text: formatTeamMessageText('lead', 'queued member msg'),
+        origin: { kind: 'team-message', from: 'lead' },
+      }])
+    })
+
+    it('a store-only transfer keeps the old root live so a failed migration rolls back cleanly', async () => {
+      const NEW_ROOT = 'root-2'
+      host.addSession({
+        id: NEW_ROOT, teamRootId: NEW_ROOT, teamName: TEAM_LEAD_NAME, teamMode: true,
+        running: true, terminated: false, phase: 'idle',
+      })
+      // Queue a message for the busy lead and subscribe to the old root.
+      host.sessions.get(LEAD)!.turnInFlight = true
+      await service.sendMessage(WORKER, { to: 'lead', text: 'queued lead msg' })
+      const sub = await service.subscribe(ROOT)
+      const reader = sub.iterable[Symbol.asyncIterator]()
+
+      // Step 1 only moves the store file: the old root's subscription and its
+      // queued lead delivery are still alive (unlike the combined transfer).
+      await service.transferTeamStore(ROOT, NEW_ROOT)
+      const moved = (await store.read(NEW_ROOT))!
+      expect(moved.messages.find((m) => m.text === 'queued lead msg')?.delivered).not.toBe(false)
+
+      // A rehome/bind failure rolls the store back; the old subscription still
+      // streams and a new write lands on the old root.
+      await service.transferTeamStore(NEW_ROOT, ROOT)
+      await service.createTask(LEAD, { subject: 'after rollback' })
+      const next = await Promise.race([
+        reader.next(),
+        new Promise<IteratorResult<unknown>>((resolve) => setTimeout(() => resolve({ done: true, value: undefined }), 100)),
+      ])
+      expect(next.done).toBe(false)
+      expect((await store.read(ROOT))?.tasks.map((t) => t.subject)).toEqual(['after rollback'])
+
+      // The explicit in-memory commit still ends subscriptions and drops the
+      // old-lead delivery on the migrated record.
+      await service.transferTeamStore(ROOT, NEW_ROOT)
+      await service.commitTeamTransfer(ROOT, NEW_ROOT)
+      expect((await reader.next()).done).toBe(true)
+      const migrated = (await store.read(NEW_ROOT))!
+      expect(migrated.messages.find((m) => m.text === 'queued lead msg')).toMatchObject({
+        delivered: false, error: 'team root migrated',
+      })
+    })
+
+    it('prunes shutdown requests for a removed member (by id, with a name fallback)', async () => {
+      await service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request' })
+      await service.updateMember(LEAD, { member: 'worker2', action: 'shutdown_request' })
+      await service.handleMemberRemoved(ROOT, 'worker', WORKER)
+      let snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.shutdownRequests?.map((r) => r.memberId)).toEqual([WORKER2])
+      // Records matched by name when the caller has no id (legacy signature).
+      await service.handleMemberRemoved(ROOT, 'worker2')
+      snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.shutdownRequests).toBeUndefined()
+    })
+
+    it('retires a migrated/torn-down root against in-flight writes and reactivates on rollback or ensure', async () => {
+      const NEW_ROOT = 'root-2'
+      host.addSession({
+        id: NEW_ROOT, teamRootId: NEW_ROOT, teamName: TEAM_LEAD_NAME, teamMode: true,
+        running: true, terminated: false, phase: 'idle',
+      })
+      const oldFile = join(dir, 'teams', `${ROOT}.json`)
+      await service.transferTeamRoot(ROOT, NEW_ROOT)
+      // A writer that resolved its actor before/during the migration must not
+      // recreate `<oldRoot>.json` through TeamStore.mutate's freshRecord.
+      await expectCode(service.createTask(LEAD, { subject: 'stale write' }), 'TEAM_DISABLED', 409)
+      expect(existsSync(oldFile)).toBe(false)
+      expect(await store.read(ROOT)).toBeNull()
+
+      // Rollback re-activates the old root and retires the replacement.
+      await service.transferTeamRoot(NEW_ROOT, ROOT)
+      expect((await service.createTask(LEAD, { subject: 'after rollback' })).subject).toBe('after rollback')
+      await expectCode(service.createTask(NEW_ROOT, { subject: 'stale new' }), 'TEAM_DISABLED', 409)
+
+      // removeTeam retires too; re-enabling Team mode (ensureTeam) starts fresh.
+      await service.removeTeam(ROOT)
+      await expectCode(service.createTask(LEAD, { subject: 'after remove' }), 'TEAM_DISABLED', 409)
+      expect(existsSync(oldFile)).toBe(false)
+      await service.ensureTeam(ROOT)
+      expect((await service.createTask(LEAD, { subject: 'fresh team' })).subject).toBe('fresh team')
+    })
+
+    it('assertTeamReadable refuses migration while a member is live in another host', async () => {
+      host.sessions.get(WORKER)!.hostedElsewhere = true
+      await expectCode(service.assertTeamReadable(ROOT), 'TEAM_TARGET_UNAVAILABLE', 409)
+      host.sessions.get(WORKER)!.hostedElsewhere = false
+      await expect(service.assertTeamReadable(ROOT)).resolves.toBeUndefined()
     })
   })
 

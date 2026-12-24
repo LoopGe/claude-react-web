@@ -11,10 +11,14 @@ import type {
   TeamMessage,
   TeamReportInput,
   TeamRole,
+  TeamShutdownRequest,
+  TeamShutdownResponseInput,
   TeamTask,
   TeamTaskCreateInput,
   TeamTaskStatus,
   TeamTaskUpdateInput,
+  TeamDisbandInput,
+  TeamDisbandResult,
   TeamWorktreeDiscardInput,
   TeamWorktreeDiscardResult,
   TeamWorktreeMergeInput,
@@ -93,4 +97,9 @@ export interface TeamToolPort {
   /** Lead-only, destructive: remove an isolated teammate's worktree and
    *  branch, returning the member to the shared workspace (confirm:true). */
   discardWorktree(sessionId: string, input: TeamWorktreeDiscardInput): Promise<TeamWorktreeDiscardResult>
+  /** Teammate response to a graceful shutdown request (the target member only). */
+  respondShutdown(sessionId: string, input: TeamShutdownResponseInput): Promise<TeamShutdownRequest>
+  /** Lead-only, destructive: remove all teammates and team data while keeping
+   *  the lead session itself (confirm:true). */
+  disbandTeam(sessionId: string, input: TeamDisbandInput): Promise<TeamDisbandResult>
 }

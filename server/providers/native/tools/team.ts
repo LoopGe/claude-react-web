@@ -1,35 +1,40 @@
 // Agent Team tools + dynamic Team policy (neutral core side).
 //
-// The thirteen team_* tools delegate every action through the host's
+// The fifteen team_* tools delegate every action through the host's
 // TeamToolPort. The coordination tools (spawn / member / task / message /
 // report) never touch files or the network; the worktree delivery tools
 // (team_worktree_status / merge / discard) act on git branches, worktrees and
 // the lead's workspace through the host on the lead's behalf. NativeSession
 // mounts them on the MAIN thread only while the live Team mode is enabled (the
 // lead-only tools — team_spawn, team_member_update, team_remove_member,
-// team_worktree_status, team_worktree_merge, team_worktree_discard — are
-// hidden from members) and strips them from nested Agent/Task runs. The
-// matching policy is rendered per turn so a Team mode toggle lands on the next
-// turn without a respawn. `team_task_create` / `team_task_update` also
-// dispatch the task-board TaskCreated / TaskCompleted hooks through the
-// session's ToolHookPort.
+// team_worktree_status, team_worktree_merge, team_worktree_discard,
+// team_disband — are hidden from members) and strips them from nested
+// Agent/Task runs. The matching policy is rendered per turn so a Team mode
+// toggle lands on the next turn without a respawn. `team_task_create` /
+// `team_task_update` also dispatch the task-board TaskCreated / TaskCompleted
+// hooks through the session's ToolHookPort.
 
 import {
   formatTaskAssignmentText,
   isTeamMemberPermissionMode,
   isTeamMemberUpdateAction,
   isTeamReportOutcome,
+  isTeamShutdownDecision,
   TEAM_LEAD_NAME,
   TEAM_MEMBER_PERMISSION_MODES,
   TEAM_MEMBER_UPDATE_ACTIONS,
   TEAM_REPORT_OUTCOMES,
+  TEAM_SHUTDOWN_DECISIONS,
   TEAM_TASK_STATUSES,
   TEAM_TASK_UPDATE_ACTIONS,
   type TeamErrorCode,
+  type TeamDisbandInput,
   type TeamMemberSpawnInput,
+  type TeamMemberUpdateInput,
   type TeamMessage,
   type TeamReportEvidence,
   type TeamReportInput,
+  type TeamShutdownResponseInput,
   type TeamTask,
   type TeamTaskCreateInput,
   type TeamTaskStatus,
@@ -59,11 +64,13 @@ export const TEAM_TOOL_NAMES: ReadonlySet<string> = new Set([
   'team_worktree_status',
   'team_worktree_merge',
   'team_worktree_discard',
+  'team_shutdown_response',
+  'team_disband',
 ])
 
 /** Team tools mounted for the lead only; NativeSession filters these out for
- *  teammate sessions (members cannot spawn or manage members, or manage
- *  isolated worktrees). */
+ *  teammate sessions (members cannot spawn or manage members, manage isolated
+ *  worktrees, or disband the team). */
 export const TEAM_LEAD_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   'team_spawn',
   'team_member_update',
@@ -71,10 +78,11 @@ export const TEAM_LEAD_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   'team_worktree_status',
   'team_worktree_merge',
   'team_worktree_discard',
+  'team_disband',
 ])
 
 export const TEAM_SPAWN_GUIDANCE = 'Spawn a named standalone teammate session that works asynchronously and can be messaged later; optionally compose per-member model, effort, agent preset and permission mode.'
-export const TEAM_MEMBER_UPDATE_GUIDANCE = 'Lead-only: stop a teammate\'s current turn, sleep an idle teammate, or wake a dormant/slept teammate without starting a turn.'
+export const TEAM_MEMBER_UPDATE_GUIDANCE = 'Lead-only: stop a teammate\'s current turn, sleep an idle teammate, wake a dormant/slept teammate without starting a turn, rename a teammate (pass name), or request a graceful shutdown (pass reason; the member answers with team_shutdown_response).'
 export const TEAM_REMOVE_MEMBER_GUIDANCE = 'Lead-only, destructive: permanently remove a teammate and delete its session; its open team tasks return to the unowned pending pool. Use only when the user agrees or the teammate is done.'
 export const TEAM_LIST_AGENTS_GUIDANCE = 'List the team lead and teammates with their roles, session ids and live status.'
 export const TEAM_SEND_MESSAGE_GUIDANCE = 'Send a team message to the lead or a teammate; a busy target queues it unless steer is requested.'
@@ -86,6 +94,8 @@ export const TEAM_REPORT_GUIDANCE = 'Submit a structured report on a shared task
 export const TEAM_WORKTREE_STATUS_GUIDANCE = 'Lead-only, read-only: show derived delivery status for worktree-isolated teammates (ahead/behind, merged, dirty, diff, conflicts, lead target); use before merge or discard.'
 export const TEAM_WORKTREE_MERGE_GUIDANCE = 'Lead-only: merge an isolated teammate branch into the lead workspace with --no-ff; refuses busy members, a dirty or detached lead workspace, and uncommitted member work unless commitUncommitted:true; conflicts abort without changing the lead workspace.'
 export const TEAM_WORKTREE_DISCARD_GUIDANCE = 'Lead-only, destructive: remove an isolated teammate worktree and branch and return the member to the shared workspace; requires confirm:true; refused while the member is working.'
+export const TEAM_SHUTDOWN_RESPONSE_GUIDANCE = 'Respond to a lead shutdown request (only the targeted member): approve ends your turn and sleeps you after it settles; reject keeps you working and requires a reason.'
+export const TEAM_DISBAND_GUIDANCE = 'Lead-only, destructive: disband the team (confirm:true) — deletes every teammate session, removes worktree dirs (keeps branches), clears the task board, messages and team store, keeps the lead session; goes through the normal permission gate; prefer graceful shutdowns first.'
 
 function asString(value: unknown, field: string): string {
   if (typeof value !== 'string') throw new ToolInputError(`${field} must be a string`)
@@ -271,7 +281,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
   const teamMemberUpdate: ToolDef<Record<string, unknown>> = {
     name: 'team_member_update',
     description:
-      'Manage a teammate\'s lifecycle. Only the lead can call this. action "stop" interrupts the teammate\'s current assistant turn or queued input; a teammate with no turn in flight (idle, dormant, or only running background work such as a background subagent or embedded terminal) is a no-op. Queued team messages stay pending for a later idle boundary instead of starting a new turn, and no completion notice is sent for the aborted turn. action "sleep" unloads an idle teammate to dormant to release its resources; a teammate in the working phase (including background work) is refused — wait for its work to finish, or stop an in-flight turn first. action "wake" resumes a dormant or slept teammate without starting a turn (an already-live teammate is a no-op). Returns the member\'s state after the action.',
+      'Manage a teammate\'s lifecycle. Only the lead can call this. action "stop" interrupts the teammate\'s current assistant turn or queued input; a teammate with no turn in flight (idle, dormant, or only running background work such as a background subagent or embedded terminal) is a no-op. Queued team messages stay pending for a later idle boundary instead of starting a new turn, and no completion notice is sent for the aborted turn. action "sleep" unloads an idle teammate to dormant to release its resources; a teammate in the working phase (including background work) is refused — wait for its work to finish, or stop an in-flight turn first. action "wake" resumes a dormant or slept teammate without starting a turn (an already-live teammate is a no-op). action "rename" changes the teammate\'s name to `name` (required; same slug rules as team_spawn; task owners and open shutdown requests follow the new name). action "shutdown_request" asks the teammate to wrap up gracefully with an optional `reason`: the member receives a Team notice and answers with team_shutdown_response; an approved member finishes its current turn and is then put to sleep. Returns the member\'s state after the action (for shutdown_request, the fresh member state).',
     guidance: TEAM_MEMBER_UPDATE_GUIDANCE,
     promptOrder: TEAM_PROMPT_ORDER,
     schema: {
@@ -284,7 +294,15 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
         action: {
           type: 'string',
           enum: [...TEAM_MEMBER_UPDATE_ACTIONS],
-          description: 'Lifecycle action to apply: "stop" (interrupt current turn), "sleep" (idle only) or "wake" (resume dormant/slept).',
+          description: 'Lifecycle action to apply: "stop" (interrupt current turn), "sleep" (idle only), "wake" (resume dormant/slept), "rename" (requires name) or "shutdown_request" (graceful; optional reason).',
+        },
+        name: {
+          type: 'string',
+          description: 'rename: the new teammate name (lowercase letters, digits and hyphens, starting with a letter, max 32 chars; cannot be "lead").',
+        },
+        reason: {
+          type: 'string',
+          description: 'shutdown_request: optional reason shown to the teammate.',
         },
       },
       required: ['member', 'action'],
@@ -296,8 +314,19 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
       if (!isTeamMemberUpdateAction(action)) {
         throw new ToolInputError(`action must be one of ${TEAM_MEMBER_UPDATE_ACTIONS.join(', ')}`)
       }
+      const name = asOptionalString(input.name, 'name')
+      const reason = asOptionalString(input.reason, 'reason')
+      if (action === 'rename' && (name === undefined || name.trim() === '')) {
+        throw new ToolInputError('name is required for rename')
+      }
+      const request: TeamMemberUpdateInput = {
+        member,
+        action,
+        ...(action === 'rename' ? { name: (name as string).trim() } : {}),
+        ...(action === 'shutdown_request' && reason !== undefined ? { reason } : {}),
+      }
       return invoke(async () => {
-        const updated = await port.updateMember(sessionId, { member, action })
+        const updated = await port.updateMember(sessionId, request)
         return { member: updated }
       })
     },
@@ -805,6 +834,68 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
     },
   }
 
+  const teamShutdownResponse: ToolDef<Record<string, unknown>> = {
+    name: 'team_shutdown_response',
+    description:
+      'Respond to a lead\'s graceful shutdown request (the Team notice carries the requestId). Only the teammate the request targets can respond. Use "approve" when your current work and final reports are done: it ends your current turn and the member is put to sleep after the turn settles (transcript kept; the lead can wake you). Use "reject" to keep working — a reason is required. Returns the updated request.',
+    guidance: TEAM_SHUTDOWN_RESPONSE_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    schema: {
+      type: 'object',
+      properties: {
+        requestId: { type: 'string', description: 'Shutdown request id from the Team notice, e.g. "shutdown-1a2b3c4d".' },
+        decision: {
+          type: 'string',
+          enum: [...TEAM_SHUTDOWN_DECISIONS],
+          description: '"approve" ends your turn and puts you to sleep; "reject" keeps you working (reason required).',
+        },
+        reason: { type: 'string', description: 'Reason for rejecting (required for "reject"); optional note for "approve".' },
+      },
+      required: ['requestId', 'decision'],
+      additionalProperties: false,
+    },
+    async run(input) {
+      const requestId = asString(input.requestId, 'requestId')
+      const decision = asString(input.decision, 'decision')
+      if (!isTeamShutdownDecision(decision)) {
+        throw new ToolInputError(`decision must be one of ${TEAM_SHUTDOWN_DECISIONS.join(', ')}`)
+      }
+      const reason = asOptionalString(input.reason, 'reason')
+      const request: TeamShutdownResponseInput = {
+        requestId,
+        decision,
+        ...(reason !== undefined ? { reason } : {}),
+      }
+      return invoke(async () => {
+        const updated = await port.respondShutdown(sessionId, request)
+        return { request: updated }
+      })
+    },
+  }
+
+  const teamDisband: ToolDef<Record<string, unknown>> = {
+    name: 'team_disband',
+    description:
+      'Destructive, lead-only: disband the whole team. Deletes every teammate session (worktree directories are removed, branches are kept), clears the shared task board, message log and team store, and removes your team binding; your lead session and transcript are kept. Requires confirm:true. Prefer requesting graceful shutdowns (team_member_update action "shutdown_request") and reviewing reported work first. Goes through the normal permission gate (not auto-approved).',
+    guidance: TEAM_DISBAND_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    schema: {
+      type: 'object',
+      properties: {
+        confirm: { type: 'boolean', description: 'Must be true: confirms deleting every teammate and clearing the task board, messages and team store (the lead session is kept).' },
+      },
+      required: ['confirm'],
+      additionalProperties: false,
+    },
+    async run(input) {
+      if (input.confirm !== true) {
+        throw new ToolInputError('confirm must be true to disband the team')
+      }
+      const request: TeamDisbandInput = { confirm: true }
+      return invoke(async () => port.disbandTeam(sessionId, request))
+    },
+  }
+
   return [
     teamSpawn,
     teamMemberUpdate,
@@ -819,6 +910,8 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
     teamWorktreeStatus,
     teamWorktreeMerge,
     teamWorktreeDiscard,
+    teamShutdownResponse,
+    teamDisband,
   ]
 }
 
@@ -859,15 +952,17 @@ export function renderTeamPolicy(ctx: TeamToolContext): string {
         '- Spawn a teammate when work can proceed independently or should continue across later messages. Use `Agent`/`Task` for a one-shot nested subtask that only returns a final report.',
         '- Give every spawned teammate a complete, self-contained initial task; teammates cannot see your conversation. Follow up with `team_send_message`.',
         '- Per-member composition: `team_spawn` optionally overrides `model` (a model from this profile\'s list), `effort` (a level the effective model offers; `null` clears your inherited level — changing the model also drops it), `agent` (an enabled personal agent preset; `null` clears your inherited persona) and `permissionMode` (`default` = Ask, `auto`, `bypassPermissions`; never broader than your own). Unspecified fields inherit your session. An agent preset\'s own model/effort/permissionMode pins win and conflict with an explicit override of the same field — use a preset without the pin instead. Use personal agent presets for custom prompts, tools, skills, MCP, hooks or maxTurns; there are no raw per-spawn tool overrides.',
-        '- You alone can manage teammates with `team_member_update`: `stop` interrupts a teammate\'s current turn or queued input (queued team messages stay pending for a later idle boundary instead of starting a new turn; no turn in flight — idle, dormant, or only background work — is a no-op), `sleep` unloads an idle teammate to release its resources (refused while working — wait for its work to finish, or stop an in-flight turn first), and `wake` restores a dormant/slept teammate without starting a turn. An idle/dormant stop or sleep and a live wake are no-ops.',
+        '- You alone can manage teammates with `team_member_update`: `stop` interrupts a teammate\'s current turn or queued input (queued team messages stay pending for a later idle boundary instead of starting a new turn; no turn in flight — idle, dormant, or only background work — is a no-op), `sleep` unloads an idle teammate to release its resources (refused while working — wait for its work to finish, or stop an in-flight turn first), `wake` restores a dormant/slept teammate without starting a turn, `rename` changes the member name (pass `name`; task owners follow it), and `shutdown_request` asks a teammate to wrap up gracefully (optional `reason`; the member answers with `team_shutdown_response`, and an approved member finishes its current turn and then sleeps). An idle/dormant stop or sleep and a live wake are no-ops.',
         '- `team_remove_member` permanently deletes a teammate and its session and releases its open tasks to the unowned pending pool. It is destructive and requires user permission unless permissions are bypassed, so use it only when the user agrees or the teammate is done.',
         '- Verify teammate work: when an owner reports `done` the task enters `pending_review`. Review it (the report and evidence stay on the task — read it with `team_task_get`) and call `team_task_update` with `action: "accept"` (optional `feedback`) or `action: "request_changes"` (`feedback` required — it is sent to the owner and the task returns to `in_progress`). You alone can accept or request changes.',
         '- Worktree-isolated teammates deliver through git: `team_worktree_status` shows the derived delivery state (ahead/behind, merged, dirty, diff, conflict preview; read-only), then review or `team_worktree_merge` with `--no-ff` into your current workspace (busy members, dirty or detached targets, and uncommitted member changes without `commitUncommitted:true` are refused; conflicts abort and leave your workspace unchanged), then `team_worktree_discard` (`confirm:true`) to remove the worktree and branch and return the member to the shared workspace. Worktree failures and conflicts are returned as errors with a stable TEAM_WORKTREE_* code.',
+        '- `team_disband` (`confirm:true`) is the destructive team teardown: it deletes every teammate session (worktree directories removed, branches kept), clears the task board, message log and team store, and keeps your lead session and transcript. It goes through the normal permission gate (not auto-approved). Prefer graceful `shutdown_request`s and reviewing reported work before disbanding.',
       ]
     : [
-        `- You were spawned by the lead as a durable teammate session named "${ctx.name}". You cannot spawn more teammates and you cannot manage members (stop, sleep, wake, remove) — only the lead can; report blockers or ask for a split via \`team_send_message\` to "lead".`,
+        `- You were spawned by the lead as a durable teammate session named "${ctx.name}". You cannot spawn more teammates and you cannot manage members (stop, sleep, wake, rename, remove) — only the lead can; report blockers or ask for a split via \`team_send_message\` to "lead".`,
         '- Work on tasks from the shared team task board: claim a task before editing, keep its status current, and complete it when done.',
         '- Report progress with `team_report` (outcome `done` / `blocked` / `question`, a summary, and optional evidence files/tests/commit/branch, blocker or question). `done` moves your task to `pending_review`; `blocked`/`question` keep it `in_progress`. Only the lead can accept it or request changes — fix and report again when changes are requested.',
+        '- Graceful shutdown: when the lead requests shutdown (a Team notice with a requestId), finish your current work and submit any final reports, then call `team_shutdown_response` with that requestId — `approve` ends your current turn and puts you to sleep; `reject` keeps you working and requires a `reason`.',
       ]
   return [
     '# Agent Team',

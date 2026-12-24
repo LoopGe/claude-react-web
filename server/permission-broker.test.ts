@@ -490,6 +490,7 @@ describe('PermissionBroker', () => {
       for (const toolName of [
         'team_spawn', 'team_member_update', 'team_list_agents', 'team_send_message',
         'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'team_report',
+        'team_shutdown_response',
       ]) {
         const result = await canUseTool(toolName, {}, ctx())
         expect(result).toMatchObject({ behavior: 'allow' })
@@ -519,6 +520,29 @@ describe('PermissionBroker', () => {
       void defaultCanUseTool('team_remove_member', { member: 'worker' }, ctx('tu-remove'))
       expect(broker.pendingOf(defaultSession).size).toBe(1)
       expect(Array.from(broker.pendingOf(defaultSession).values())[0].toolName).toBe('team_remove_member')
+    })
+
+    it('does not auto-allow team_disband in auto or default mode', async () => {
+      // Disbanding deletes every teammate and the team's data: it must pass
+      // through the normal gate (classifier in auto mode, dialog in default).
+      const { classifyToolAction } = await import('./auto-classifier.js')
+      const mockClassify = vi.mocked(classifyToolAction)
+      mockClassify.mockClear()
+
+      const autoSession = makeFakeSession({ permissionMode: 'auto' })
+      const autoCanUseTool = broker.buildCanUseTool(autoSession, vi.fn())
+      const autoResult = await autoCanUseTool('team_disband', { confirm: true }, ctx())
+      expect(mockClassify).toHaveBeenCalledWith(expect.objectContaining({
+        toolName: 'team_disband',
+      }))
+      expect(autoResult).toMatchObject({ behavior: 'allow' })
+      expect(broker.pendingOf(autoSession).size).toBe(0)
+
+      const defaultSession = makeFakeSession({ permissionMode: 'default' })
+      const defaultCanUseTool = broker.buildCanUseTool(defaultSession, vi.fn())
+      void defaultCanUseTool('team_disband', { confirm: true }, ctx('tu-disband'))
+      expect(broker.pendingOf(defaultSession).size).toBe(1)
+      expect(Array.from(broker.pendingOf(defaultSession).values())[0].toolName).toBe('team_disband')
     })
 
     it('auto auto-allows the LS tool without consulting the classifier', async () => {

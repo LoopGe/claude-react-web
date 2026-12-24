@@ -14,6 +14,7 @@ import {
   isValidTeamMemberName,
   type TeamMessage,
   type TeamReportOutcome,
+  type TeamShutdownRequest,
   type TeamSnapshot,
   type TeamTask,
   type TeamTaskCreateInput,
@@ -30,6 +31,7 @@ import { shortenModel, statusLabel, teamMemberDotModifier, type SessionDotStatus
 import { permissionModeLabel } from '../components/permission-mode-display'
 import { reasoningEffortName } from '../../shared/model-capability'
 import { presetForMode } from '../../shared/permission-modes'
+import { TEAM_SHUTDOWN_REASON_MAX } from '../../shared/team'
 import { SideCard } from './SideCard'
 import { TeamApprovalsCard } from './TeamApprovalsCard'
 import { TeamWorktreesCard } from './TeamWorktreesCard'
@@ -85,6 +87,18 @@ function verificationDecisionLabel(t: TFunction<'chat'>, decision: TeamTaskVerif
   return decision === 'accepted'
     ? t('team.verificationAccepted')
     : t('team.verificationChangesRequested')
+}
+
+/** Latest active (pending/approved) shutdown request per member id: rejected
+ *  requests are ignored for badges, and a newer request replaces an older one. */
+function activeShutdownByMember(snapshot: TeamSnapshot | null): Map<string, TeamShutdownRequest> {
+  const map = new Map<string, TeamShutdownRequest>()
+  for (const request of snapshot?.shutdownRequests ?? []) {
+    if (request.state === 'rejected') continue
+    const prev = map.get(request.memberId)
+    if (!prev || request.requestedAt >= prev.requestedAt) map.set(request.memberId, request)
+  }
+  return map
 }
 
 function TeamMessageKindLabel(t: TFunction<'chat'>, kind: TeamSnapshot['messages'][number]['kind']): string {
@@ -275,6 +289,16 @@ function writeErrorMessage(t: TFunction<'chat'>, err: unknown): string {
       return t('team.error.isolationFailed', { error: detail })
     case 'TEAM_SETTINGS_INVALID':
       return t('team.error.settingsInvalid')
+    case 'TEAM_SHUTDOWN_INVALID':
+      return t('team.error.shutdownInvalid')
+    case 'TEAM_SHUTDOWN_NOT_FOUND':
+      return t('team.error.shutdownNotFound')
+    case 'TEAM_SHUTDOWN_UNAUTHORIZED':
+      return t('team.error.shutdownUnauthorized')
+    case 'TEAM_DISBAND_CONFIRM_REQUIRED':
+      return t('team.error.disbandConfirmRequired')
+    case 'TEAM_DISBAND_FAILED':
+      return t('team.error.disbandFailed', { error: detail })
     default:
       return t('team.error.generic', { error: detail })
   }
@@ -427,6 +451,12 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [renameError, setRenameError] = useState<string | null>(null)
+  const [shutdownTargetId, setShutdownTargetId] = useState<string | null>(null)
+  const [shutdownReason, setShutdownReason] = useState('')
+  const [shutdownError, setShutdownError] = useState<string | null>(null)
+  const [disbandConfirmOpen, setDisbandConfirmOpen] = useState(false)
+  const [disbandBusy, setDisbandBusy] = useState(false)
+  const [disbandError, setDisbandError] = useState<string | null>(null)
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
   const taskMenuTriggerRef = useRef<HTMLButtonElement | null>(null)
 
@@ -439,6 +469,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   )
   const lead = sessions.find((s) => s.id === rootId) ?? (session.id === rootId ? session : undefined)
   const roster = useMemo(() => (lead ? [lead, ...members] : members), [lead, members])
+  const activeShutdowns = useMemo(() => activeShutdownByMember(snapshot), [snapshot])
   // Per-member usage/activity from the existing per-session stats route; no new
   // WS frames. The Team snapshot revision is a refetch signal (debounced).
   const statsById = useTeamStats(roster, snapshot?.rev ?? null)
@@ -458,6 +489,11 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       if (!snap.enabled || snap.failure) {
         setTaskMenu(null)
         setDeleteConfirmId(null)
+        setShutdownTargetId(null)
+        setShutdownReason('')
+        setShutdownError(null)
+        setDisbandConfirmOpen(false)
+        setDisbandError(null)
       }
     })
     const release = hub.subscribeTeam(rootId)
@@ -506,6 +542,11 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       if (!res.team.enabled) {
         setTaskMenu(null)
         setDeleteConfirmId(null)
+        setShutdownTargetId(null)
+        setShutdownReason('')
+        setShutdownError(null)
+        setDisbandConfirmOpen(false)
+        setDisbandError(null)
       }
     } catch (err) {
       setError(t('team.toggleFailed', { error: err instanceof Error ? err.message : String(err) }))
@@ -932,7 +973,68 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     }
   }
 
+  /* ── graceful shutdown + disband ─────────────────────────────────── */
+
+  const closeShutdownRequest = () => {
+    setShutdownTargetId(null)
+    setShutdownReason('')
+    setShutdownError(null)
+  }
+
+  const startShutdownRequest = (member: SessionInfo) => {
+    setShutdownTargetId(member.id)
+    setShutdownReason('')
+    setShutdownError(null)
+    setMemberError(null)
+  }
+
+  const submitShutdownRequest = async (member: SessionInfo) => {
+    if (memberBusyId !== null) return
+    setMemberBusyId(member.id)
+    setShutdownError(null)
+    try {
+      const reason = shutdownReason.trim()
+      const res = await api.post<{ request: TeamShutdownRequest; team?: TeamSnapshot }>(
+        `/sessions/${encodeURIComponent(session.id)}/team/members/${encodeURIComponent(member.id)}/shutdown-request`,
+        reason ? { reason } : {},
+      )
+      if (res?.team) mergeTeam(res.team)
+      closeShutdownRequest()
+      toast.success(t('team.shutdown.requestedToast', { name: teamMemberDisplayName(member) }))
+    } catch (err) {
+      setShutdownError(writeErrorMessage(t, err))
+    } finally {
+      setMemberBusyId(null)
+    }
+  }
+
+  const disbandTeam = async () => {
+    if (disbandBusy) return
+    setDisbandBusy(true)
+    setDisbandError(null)
+    try {
+      const res = await api.post<{ session?: SessionInfo; team?: TeamSnapshot }>(
+        `/sessions/${encodeURIComponent(rootId)}/team/disband`,
+        { confirm: true },
+      )
+      if (res?.team) mergeTeam(res.team)
+      else void refreshSnapshot()
+      setDisbandConfirmOpen(false)
+      closeShutdownRequest()
+      setRenamingId(null)
+      setRenameError(null)
+      setRemoveConfirmId(null)
+      setMemberMenu(null)
+      toast.success(t('team.disband.success'))
+    } catch (err) {
+      setDisbandError(writeErrorMessage(t, err))
+    } finally {
+      setDisbandBusy(false)
+    }
+  }
+
   const startRename = (member: SessionInfo) => {
+    closeShutdownRequest()
     setRenamingId(member.id)
     setRenameDraft(member.team?.name ?? member.title ?? '')
     setRenameError(null)
@@ -992,6 +1094,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     setRemoveConfirmId(null)
     setRenamingId(null)
     setRenameError(null)
+    closeShutdownRequest()
     setMemberMenu({ sessionId: member.id, x: rect.right, y: rect.bottom + 4 })
   }
 
@@ -1030,6 +1133,12 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       label: t('team.memberRename'),
       disabled: !canWrite,
       onClick: canWrite ? () => { close(); startRename(member) } : undefined,
+    })
+    const shutdownDisabled = !canWrite || isMember || member.terminated
+    items.push({
+      label: t('team.shutdown.menuItem'),
+      disabled: shutdownDisabled,
+      onClick: shutdownDisabled ? undefined : () => { close(); startShutdownRequest(member) },
     })
     items.push({ label: '' })
     items.push({
@@ -1561,6 +1670,9 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                 </span>
               )}
             </div>
+            {!isMember && snapshot.enabled && (
+              <p className="side-card-empty team-archive-hint">{t('team.archiveHint')}</p>
+            )}
             {!isMember && settingsOpen && (
               <div className="team-mode-settings">
                 {snapshot.enabled ? (
@@ -1577,6 +1689,49 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                   </>
                 ) : (
                   <p className="side-card-empty">{t('team.intro')}</p>
+                )}
+              </div>
+            )}
+            {!isMember && snapshot.enabled && (
+              <div className="team-danger-zone">
+                {disbandConfirmOpen ? (
+                  <div className="team-disband-confirm">
+                    <p className="team-disband-title">{t('team.disband.confirmTitle')}</p>
+                    <p className="side-card-empty">{t('team.disband.confirmHint')}</p>
+                    {disbandError && (
+                      <p className="side-card-empty team-error" role="alert">{disbandError}</p>
+                    )}
+                    {disbandBusy && (
+                      <p className="side-card-empty">{t('team.disband.working')}</p>
+                    )}
+                    <div className="team-form-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger-solid"
+                        disabled={disbandBusy}
+                        onClick={() => void disbandTeam()}
+                      >
+                        {t('team.disband.confirm')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={disbandBusy}
+                        onClick={() => { setDisbandConfirmOpen(false); setDisbandError(null) }}
+                      >
+                        {t('team.cancel')}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    disabled={disbandBusy}
+                    onClick={() => { setDisbandError(null); setDisbandConfirmOpen(true) }}
+                  >
+                    {t('team.disband.action')}
+                  </button>
                 )}
               </div>
             )}
@@ -1636,6 +1791,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
               }
               const busy = memberBusyId === s.id
               const memberStats = formatMemberStats(s, statsById[s.id], t, locale)
+              const shutdown = isMemberRow ? activeShutdowns.get(s.id) : undefined
               if (renamingId === s.id) {
                 return (
                   <li key={s.id} className="team-member-item">
@@ -1740,6 +1896,65 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                   <div className="team-member-stats" title={memberStats.title}>
                     {memberStats.text}
                   </div>
+                  {shutdown && (
+                    <div className="team-member-shutdown">
+                      <span
+                        className={`team-shutdown-badge${shutdown.state === 'approved' ? ' approved' : ''}`}
+                        title={shutdown.reason}
+                      >
+                        {shutdown.state === 'pending'
+                          ? t('team.shutdown.requested')
+                          : t('team.shutdown.approved')}
+                      </span>
+                    </div>
+                  )}
+                  {isMemberRow && shutdownTargetId === s.id && (
+                    <div className="team-member-shutdown-form">
+                      <label className="team-field">
+                        <span>{t('team.shutdown.reasonLabel')}</span>
+                        <input
+                          className="input"
+                          value={shutdownReason}
+                          placeholder={t('team.shutdown.reasonPlaceholder')}
+                          disabled={busy}
+                          maxLength={TEAM_SHUTDOWN_REASON_MAX}
+                          onChange={(e) => setShutdownReason(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                              e.preventDefault()
+                              void submitShutdownRequest(s)
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault()
+                              closeShutdownRequest()
+                            }
+                          }}
+                        />
+                      </label>
+                      {shutdownError && (
+                        <p className="side-card-empty team-error team-member-error" role="alert">
+                          {shutdownError}
+                        </p>
+                      )}
+                      <div className="team-form-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={busy}
+                          onClick={() => void submitShutdownRequest(s)}
+                        >
+                          {t('team.shutdown.confirm')}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={busy}
+                          onClick={closeShutdownRequest}
+                        >
+                          {t('team.cancel')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   {removeConfirmId === s.id && (
                     <div className="team-member-remove-confirm">
                       <p className="side-card-empty">{t('team.memberRemoveConfirm', { name })}</p>
