@@ -86,4 +86,4 @@ structurally impossible (base is layered), though its anatomy split still stands
   the suite.
 - Verified: 303 styles/component tests green; live browser shows recap row and
   fold margins at the family 12px/0 with SINGLE-class overrides, pill geometry
-  intact, and dark/light/glass/brutalist skins still overriding the base.
+  intact, and dark/light/glass skins still overriding the base.

@@ -15,7 +15,7 @@ import {
   accentStrongFor,
   onAccentFor,
 } from '../theme'
-import { applySkin, applyTheme, applyTransparency, getStoredSkin, getStoredTheme, isAccentLocked, onSystemThemeChange, toggleTheme, type Skin, type Theme, type TransparencyMode } from '../utils/theme'
+import { applySkin, applyTheme, applyTransparency, getStoredSkin, getStoredTheme, onSystemThemeChange, toggleTheme, type Skin, type Theme, type TransparencyMode } from '../utils/theme'
 
 export interface UseThemeResult {
   theme: Theme
@@ -23,7 +23,7 @@ export interface UseThemeResult {
   /** Set the light/dark/system mode directly (used by the appearance panel,
    *  which offers explicit choices rather than a cycle). */
   setMode: (mode: Theme) => void
-  /** Active skin (default / glow) — orthogonal to the mode above. */
+  /** Active skin (default / material) — orthogonal to the mode above. */
   skin: Skin
   setSkin: (skin: Skin) => void
   accentColor: string
@@ -81,7 +81,7 @@ export function useTheme(): UseThemeResult {
     setTheme(mode)
   }, [])
 
-  // --- Skin (default / glow) — orthogonal to the light/dark mode. --------
+  // --- Skin (default / material) — orthogonal to the light/dark mode. ----
   const [skin, setSkinState] = useState<Skin>(getStoredSkin)
   useEffect(() => {
     applySkin(skin)
@@ -100,24 +100,15 @@ export function useTheme(): UseThemeResult {
   // entire stylesheet picks up the change without any further wiring.
   useEffect(() => {
     const root = document.documentElement.style
-    // Skins that lock the accent (Anthropic / HC / Soft-HC / Brutalist — see
-    // isAccentLocked, the central gate) define their own brand values in the
-    // [data-skin="…"] blocks. Remove any inline accent overrides so those
-    // values take effect — inline styles on <html> would otherwise win.
-    // Switching back re-runs this effect and writes the user's accent again.
-    if (isAccentLocked(skin)) {
-      root.removeProperty('--accent')
-      root.removeProperty('--accent-strong')
-      root.removeProperty('--on-accent')
-      return
-    }
+    // Both skins honour the global accent picker: the default skin tints its
+    // glass with it and the material skin derives its tonal roles from it.
     root.setProperty('--accent', accentColor)
     root.setProperty('--accent-strong', accentStrongFor(accentColor))
     // Adapt the on-accent foreground to the chosen accent's luminance so
     // text/icons sitting on an accent fill stay legible for any accent
     // (e.g. a near-black accent picked under the light theme).
     root.setProperty('--on-accent', onAccentFor(accentColor))
-  }, [accentColor, skin])
+  }, [accentColor])
 
   // --- Global transparency modes ------------------------------------------
   const [transparency, setTransparency] = useTransparencyMode()

@@ -1,6 +1,6 @@
 ## Design language
 
-The app chrome speaks one material language. The rules below are enforced by `src/styles/design-language.test.ts` against the roster in `src/styles/design-language.registry.ts`; the decision record is [`2026-12-10-liquid-glass-v2-material.md`](../notes/implemented/architecture/2026-12-10-liquid-glass-v2-material.md).
+The app chrome speaks one material language on the default skin. The rules below are enforced by `src/styles/design-language.test.ts` against the roster in `src/styles/design-language.registry.ts`; the decision record is [`2026-12-10-liquid-glass-v2-material.md`](../notes/implemented/architecture/2026-12-10-liquid-glass-v2-material.md), and the two-skin model is [`2026-12-24-skin-consolidation.md`](../notes/implemented/simplification/2026-12-24-skin-consolidation.md).
 
 ### Layers
 
@@ -19,7 +19,7 @@ The app chrome speaks one material language. The rules below are enforced by `sr
 5. Controls disable at one opacity (`--v2-disabled-opacity`, 0.5). Semantic dimming (dormant rows, ghost states) keeps its own values.
 6. Text entries sit in the recessed well (`--v2-field-fill` + `--v2-field-inset`); page-local focus halos layer on top of the inset.
 7. Tab rows use the sliding lens (`useSlidingLens`; `data-ready` gates the first placement). No filled active tabs, no underlines.
-8. Every V2 rule carries the three exclusions `:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"])`. The excluded skins keep their own languages; transparency (`data-transparency`) only changes the material's frost, never its rims or lenses.
+8. V2 rules carry no skin exclusions: the default LiquidGlass skin is their only scope. The `material` skin gets its own token layer and material sheet when it lands; transparency (`data-transparency`) only changes the material's frost, never its rims or lenses.
 9. Empty states share one muted small-text note (no italic, context-owned padding, identical panel-level breathing room).
 10. System preferences win: `prefers-reduced-transparency: reduce` drops the frost exactly like the no-frost state; `prefers-reduced-motion: reduce` turns the lens/halo travel into a jump (the opacity fade stays).
 
@@ -56,7 +56,7 @@ The registry is the machine-checked list. A new surface is added there first, th
 ### Change process
 
 - Add the class to `design-language.registry.ts`.
-- Add the V2 rule with the three skin exclusions (no `!important`; sheet order does the cascade work).
+- Add the V2 rule without skin exclusions (no `!important`; sheet order does the cascade work).
 - Name it in this document — the contract test checks CSS ↔ registry ↔ doc.
 - Floating surfaces also extend the no-`backdrop-filter` fallback.
 - Changes to the material itself (a new layer, a new token family, a new flavour of selection) update the decision record in `.agents/notes/implemented/architecture/2026-12-10-liquid-glass-v2-material.md` in the same change.

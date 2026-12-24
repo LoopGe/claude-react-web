@@ -14,7 +14,6 @@ import {
   applyTransparency,
   getStoredSkin,
   getStoredTheme,
-  isAccentLocked,
   isTransparencyMode,
   onSystemThemeChange,
   TRANSPARENCY_KEY,
@@ -59,7 +58,7 @@ function boot(): void {
   const skin = getStoredSkin()
   applySkin(skin)
   const accent = readStored(ACCENT_COLOR_KEY, (v): v is string => typeof v === 'string' && isHexColor(v))
-  if (!isAccentLocked(skin) && accent !== null) {
+  if (accent !== null) {
     const root = document.documentElement.style
     root.setProperty('--accent', accent)
     root.setProperty('--accent-strong', accentStrongFor(accent))

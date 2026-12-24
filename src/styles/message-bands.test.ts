@@ -124,9 +124,9 @@ describe('message card bands', () => {
 
   it('separates the machine band from the prose ground wherever it is inherited', () => {
     const checked = CONTEXTS.filter((c) => !OVERRIDERS.has(c))
-    // :root + [data-theme="light"] + the three skin pairs that ship no --msg-*
-    // override of their own.
-    expect(checked.length, 'expected the inheriting contexts to be found').toBeGreaterThanOrEqual(8)
+    // :root + [data-theme="light"] (the material token layer adds its own pair
+    // when it lands).
+    expect(checked.length, 'expected the inheriting contexts to be found').toBeGreaterThanOrEqual(2)
     for (const ctx of checked) {
       const machine = hex(effectiveToken(blocks, ctx, '--msg-tool-result-bg'))
       const prose = hex(effectiveToken(blocks, ctx, '--bg-elev'))
@@ -192,6 +192,6 @@ describe('message card bands', () => {
         expect(ground, `${ctx}: ${band} resolves to the --bg-elev-1 fill ${fill}`).not.toBe(fill)
       }
     }
-    expect(checked, 'no band ground resolved anywhere — the pin is vacuous').toBeGreaterThanOrEqual(24)
+    expect(checked, 'no band ground resolved anywhere — the pin is vacuous').toBeGreaterThanOrEqual(4)
   })
 })

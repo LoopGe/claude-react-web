@@ -15,7 +15,7 @@
 // streaming flush; only a real transcript mutation (a new message landing,
 // a /clear wiping the array) re-renders them.
 //
-// The caller still owns the non-data props (`working`, `skin`,
+// The caller still owns the non-data props (`working`,
 // `clearing`, `serverTasks`) — those come from session-info / config
 // sources the parent already tracks, and forwarding them keeps the
 // wrapper's surface narrow (no `stream` aggregate).
@@ -34,7 +34,6 @@ import { TodoChecklist } from './TodoChecklist'
 import { MonitorBar } from './MonitorBar'
 import { useSessionField } from '../session-store/selectors'
 import type { TasklistSnapshotPayload } from '../utils/task-events'
-import type { Skin } from '../utils/theme'
 
 export interface SessionBottomCardsProps {
   /** Owning session — the single source for `messages`. */
@@ -42,9 +41,6 @@ export interface SessionBottomCardsProps {
   /** Forwarded to `TodoChecklist`: keeps the panel visible even when the
    *  latest todo snapshot is stale. */
   working?: boolean
-  /** Forwarded to `TodoChecklist`: drives the pending / in-progress marker
-   *  shape (High-Contrast skin gets square checkboxes). */
-  skin?: Skin
   /** Forwarded to BOTH children: reuses the transcript's `clear-blur-fade`
    *  exit animation so the cards dissolve in sync with the message list
    *  when the server wipes the store on /clear. */
@@ -58,7 +54,6 @@ export interface SessionBottomCardsProps {
 export const SessionBottomCards = memo(function SessionBottomCards({
   sessionId,
   working,
-  skin,
   clearing,
   serverTasks,
 }: SessionBottomCardsProps) {
@@ -72,7 +67,6 @@ export const SessionBottomCards = memo(function SessionBottomCards({
       <TodoChecklist
         messages={messages}
         working={working}
-        skin={skin}
         clearing={clearing}
         sessionId={sessionId}
         serverTasks={serverTasks}

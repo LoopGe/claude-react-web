@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseBlocks, readCss, type CssBlock } from './contrast-test-utils'
 
 const OPAQUE_ROOT = ':root[data-transparency="opaque"]'
+
 const blocks = parseBlocks(readCss('glass.css'))
 
 function ruleFor(selector: string): CssBlock {
@@ -65,15 +66,6 @@ describe('opaque transparency mode', () => {
     ['.composer-expanded-tab.active', '--bg-solid'],
   ] as const)('makes the direct translucent surface %s solid', (selector, token) => {
     expectSolid(selector, token)
-  })
-
-  it('keeps the Brutalist WorkingBar semantic yellow while removing blur', () => {
-    const selector = ':root[data-transparency="opaque"][data-skin="brutalist"] .working-bar::before'
-    const rule = blocks.find(block => block.sel === selector)
-    expect(rule).toBeDefined()
-    expect(rule!.decls['background-color']).toBe('var(--bt-yellow)')
-    expect(rule!.decls['backdrop-filter']).toBe('none')
-    expect(rule!.decls['-webkit-backdrop-filter']).toBe('none')
   })
 
   it('preserves the composer drag-over treatment with a solid state fill', () => {

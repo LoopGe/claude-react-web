@@ -1575,9 +1575,6 @@ button.chat-empty-env-chip:hover {
 .composer-session-controls .chat-panel-fast-badge.fast-cooldown {
   color: var(--warn-text);
 }
-[data-skin="glow"] .composer-session-controls .chat-panel-fast-badge.fast-on {
-  box-shadow: none;
-}
 .composer-session-controls .chat-panel-persona-badge.persona-on {
   background-color: color-mix(in srgb, var(--accent) 14%, var(--bg-elev-2));
 }
@@ -2060,7 +2057,7 @@ button.stats-pill[aria-expanded='true'] {
   text-align: left;
   cursor: pointer;
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-orb-pop-link:hover {
+:root .ctx-orb-pop-link:hover {
   background: var(--v2-control-hover-fill);
 }
 /* Spin the loader glyph during the brief optimistic-send window (before the

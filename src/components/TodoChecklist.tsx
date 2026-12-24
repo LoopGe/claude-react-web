@@ -25,8 +25,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SdkMessage } from '../types'
-import type { Skin } from '../utils/theme'
-import { IconCheck, IconCircleDot, IconCircle, IconCheckboxDot, IconCheckbox, IconChevronDown } from './icons/ToolIcons'
+import { IconCheck, IconCircleDot, IconCircle, IconChevronDown } from './icons/ToolIcons'
 import { AnimatedCollapse } from './AnimatedCollapse'
 import { DockRotor } from './DockRotor'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
@@ -63,10 +62,6 @@ interface Props {
    *  if the last update was stale (e.g. user interrupted before a fresh
    *  TodoWrite landed). */
   working?: boolean
-  /** Active skin — drives the pending / in-progress marker shape so the
-   *  High-Contrast skin gets square checkboxes (the circular SVG icons
-   *  can't be squared via border-radius). Completed always uses a check. */
-  skin?: Skin
   /** True while a /clear is in flight. Reuses the transcript's
    *  `clear-blur-fade` exit animation so the checklist dissolves in sync
    *  with the message list instead of snapping out when the server wipes
@@ -89,10 +84,9 @@ function keyCollapsed(sid?: string): string | null {
   return sid ? `${LS_PREFIX}collapsed:${sid}` : null
 }
 
-export const TodoChecklist = memo(function TodoChecklist({ messages, working, skin, clearing, sessionId, serverTasks }: Props) {
+export const TodoChecklist = memo(function TodoChecklist({ messages, working, clearing, sessionId, serverTasks }: Props) {
   const t = useT('chat')
   const result = useMemo(() => extractTodos(messages, !!working, serverTasks), [messages, working, serverTasks])
-  const hc = skin === 'hc'
   // Cap the list height so a long checklist doesn't dominate the viewport
   // (the card is a bottom overlay; without a cap the stack outgrows the
   // transcript and blanks it out). The list scrolls internally via the
@@ -364,9 +358,9 @@ export const TodoChecklist = memo(function TodoChecklist({ messages, working, sk
                       {t.status === 'completed' ? (
                         <IconCheck size={12} />
                       ) : t.status === 'in_progress' ? (
-                        hc ? <IconCheckboxDot size={12} /> : <IconCircleDot size={12} />
+                        <IconCircleDot size={12} />
                       ) : (
-                        hc ? <IconCheckbox size={12} /> : <IconCircle size={12} />
+                        <IconCircle size={12} />
                       )}
                     </span>
                     <span className="todo-text truncate">

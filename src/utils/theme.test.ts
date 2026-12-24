@@ -11,8 +11,6 @@ import {
   getStoredTheme,
   getStoredSkin,
   toggleTheme,
-  isAccentLocked,
-  isBackgroundLocked,
   type Skin,
 } from './theme'
 
@@ -106,21 +104,18 @@ describe('getStoredSkin', () => {
     expect(getStoredSkin()).toBe('default')
   })
 
-  it('accepts "hc" (High Contrast skin)', () => {
-    window.localStorage.setItem(SKIN_KEY, 'hc')
-    expect(getStoredSkin()).toBe('hc')
-  })
-
-  it('accepts the legacy skins', () => {
-    for (const v of ['default', 'glow', 'anthropic'] as const) {
+  it('accepts both skins', () => {
+    for (const v of ['default', 'material'] as const) {
       window.localStorage.setItem(SKIN_KEY, v)
       expect(getStoredSkin()).toBe(v)
     }
   })
 
-  it('rejects unknown values and falls back to default', () => {
-    window.localStorage.setItem(SKIN_KEY, 'neon')
-    expect(getStoredSkin()).toBe('default')
+  it('falls back to default for retired and unknown skin values', () => {
+    for (const v of ['glow', 'anthropic', 'hc', 'soft-hc', 'brutalist', 'neon']) {
+      window.localStorage.setItem(SKIN_KEY, v)
+      expect(getStoredSkin()).toBe('default')
+    }
   })
 })
 
@@ -130,78 +125,26 @@ describe('applySkin', () => {
     window.localStorage.clear()
   })
 
-  it('"hc" sets data-skin="hc" on <html> and persists it', () => {
-    applySkin('hc')
-    expect(document.documentElement.getAttribute('data-skin')).toBe('hc')
-    expect(window.localStorage.getItem(SKIN_KEY)).toBe('hc')
+  it('"material" sets data-skin="material" on <html> and persists it', () => {
+    applySkin('material')
+    expect(document.documentElement.getAttribute('data-skin')).toBe('material')
+    expect(window.localStorage.getItem(SKIN_KEY)).toBe('material')
   })
 
   it('"default" removes the data-skin attribute entirely', () => {
-    applySkin('hc')
-    expect(document.documentElement.getAttribute('data-skin')).toBe('hc')
+    applySkin('material')
+    expect(document.documentElement.getAttribute('data-skin')).toBe('material')
     applySkin('default')
     expect(document.documentElement.hasAttribute('data-skin')).toBe(false)
+    expect(window.localStorage.getItem(SKIN_KEY)).toBe('default')
   })
 
   it('each skin sets its own attribute value', () => {
-    for (const v of ['glow', 'anthropic', 'hc'] as const) {
+    for (const v of ['default', 'material'] as const) {
       applySkin(v as Skin)
-      expect(document.documentElement.getAttribute('data-skin')).toBe(v)
+      expect(document.documentElement.getAttribute('data-skin')).toBe(
+        v === 'default' ? null : v,
+      )
     }
-  })
-})
-
-describe('isAccentLocked', () => {
-  it('locks the accent for the Anthropic and HC skins', () => {
-    expect(isAccentLocked('anthropic')).toBe(true)
-    expect(isAccentLocked('hc')).toBe(true)
-  })
-
-  it('locks the accent for soft-hc', () => {
-    expect(isAccentLocked('soft-hc')).toBe(true)
-  })
-
-  it('leaves the accent pickable for the default and glow skins', () => {
-    expect(isAccentLocked('default')).toBe(false)
-    expect(isAccentLocked('glow')).toBe(false)
-  })
-
-  it('treats absent/unknown skin as unlocked', () => {
-    expect(isAccentLocked(undefined)).toBe(false)
-    expect(isAccentLocked(null)).toBe(false)
-    expect(isAccentLocked('neon' as Skin)).toBe(false)
-  })
-})
-
-describe('isBackgroundLocked', () => {
-  it('is false for the expressive skins', () => {
-    expect(isBackgroundLocked('default')).toBe(false)
-    expect(isBackgroundLocked('glow')).toBe(false)
-  })
-  it('is true for the branded / a11y skins', () => {
-    expect(isBackgroundLocked('anthropic')).toBe(true)
-    expect(isBackgroundLocked('hc')).toBe(true)
-    expect(isBackgroundLocked('soft-hc')).toBe(true)
-  })
-  it('stays in lockstep with the accent lock', () => {
-    for (const s of ['default', 'glow', 'anthropic', 'hc', 'soft-hc', 'brutalist'] as const) {
-      expect(isBackgroundLocked(s)).toBe(isAccentLocked(s))
-    }
-  })
-})
-
-describe('brutalist skin registration', () => {
-  it('getStoredSkin accepts "brutalist"', () => {
-    localStorage.setItem(SKIN_KEY, 'brutalist')
-    expect(getStoredSkin()).toBe('brutalist')
-  })
-  it('applySkin sets data-skin="brutalist" and persists it', () => {
-    applySkin('brutalist')
-    expect(document.documentElement.getAttribute('data-skin')).toBe('brutalist')
-    expect(localStorage.getItem(SKIN_KEY)).toBe('brutalist')
-  })
-  it('locks accent and background (strictest skin)', () => {
-    expect(isAccentLocked('brutalist')).toBe(true)
-    expect(isBackgroundLocked('brutalist')).toBe(true)
   })
 })

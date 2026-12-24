@@ -37,9 +37,9 @@
 }
 .sidebar-action-btn:hover:not(:disabled):not(.active) { background: var(--btn-hover-bg); }
 .sidebar-action-btn:active:not(:disabled) { transform: scale(var(--motion-scale-press)); }
-/* Selected row (Plugins page active). The V2 skins paint the accented
-   selection recipe in glass-v2.css; this base rule is the neutral plate for
-   the excluded skins (hc / soft-hc / brutalist), matching their own language. */
+/* Selected row (Plugins page active). The V2 sheet paints the accented
+   selection recipe in glass-v2.css; this base rule is the neutral fallback
+   plate for surfaces the V2 sheet does not style. */
 .sidebar-action-btn.active {
   background: var(--bg-elev-2);
 }
@@ -715,28 +715,9 @@
   font-weight: var(--fw-semibold);
   color: var(--fg-muted);
 }
-/* Anthropic skin locks its accent — show a static swatch + label instead
-   of the pickable swatch grid. */
-.appearance-accent-locked {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1-5) var(--space-0-5);
-}
-.appearance-accent-locked-swatch {
-  width: var(--size-20px);
-  height: var(--size-20px);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  flex: none;
-}
-.appearance-accent-locked-label {
-  font-size: var(--fs-sm);
-  color: var(--fg-muted);
-}
 .appearance-skin-row {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-2);
 }
 .appearance-skin-card {

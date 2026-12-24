@@ -60,9 +60,9 @@ describe('danger solid-button ink contrast', () => {
 //
 // The check resolves the custom-property cascade per skin/theme context rather
 // than trusting the block a token is declared in: a skin may override a
-// SURFACE only (both [data-skin="glow"] blocks do) and inherit the ink from a
-// theme block, so keying off "--danger lives in this block" would skip exactly
-// the combinations most likely to drift.
+// SURFACE only and inherit the ink from a theme block, so keying off
+// "--danger lives in this block" would skip exactly the combinations most
+// likely to drift.
 
 const SURFACE_TOKENS = [
   '--bg',
@@ -82,16 +82,7 @@ const SURFACE_TOKENS = [
 const NAMED_CONTEXTS = [
   ':root',
   '[data-theme="light"]',
-  '[data-skin="hc"]',
-  '[data-skin="hc"][data-theme="light"]',
-  '[data-skin="soft-hc"]',
-  '[data-skin="soft-hc"][data-theme="light"]',
-  '[data-skin="brutalist"]',
-  '[data-skin="brutalist"][data-theme="light"]',
-  '[data-skin="glow"]',
-  '[data-skin="glow"][data-theme="light"]',
-  '[data-skin="anthropic"]',
-  '[data-skin="anthropic"][data-theme="light"]',
+  // The material skin's token block joins this list when its token layer lands.
 ]
 
 /** The four status families: a fill tuned for tints/borders/glyphs, plus the

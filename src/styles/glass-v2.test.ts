@@ -12,12 +12,6 @@ const css = readCss('glass-v2.css')
 const leaves = leafRules(css)
 const blocks = parseBlocks(css)
 
-const EXCLUDED_SKINS = ['[data-skin="hc"]', '[data-skin="soft-hc"]', '[data-skin="brutalist"]']
-
-function inV2Scope(selector: string): boolean {
-  return EXCLUDED_SKINS.every((attr) => selector.includes(`:not(${attr})`))
-}
-
 // The floating roster lives in the design-language registry so the sheet,
 // the doc and this test share one list.
 import { FLOATING_SURFACES } from "./design-language.registry"
@@ -27,13 +21,17 @@ function classesIn(selector: string): string[] {
 }
 
 describe('liquid glass v2 material', () => {
-  it('keeps every V2 rule out of the a11y / brutalist skins', () => {
+  it('carries no retired per-skin exclusions', () => {
+    expect(css).not.toContain('data-skin')
+  })
+
+  it('scopes every V2 token consumer under :root', () => {
     const offenders: string[] = []
     for (const rule of leaves) {
       const usesV2 = Object.values(rule.decls).some((value) => value.includes('var(--v2-'))
       if (!usesV2) continue
       for (const part of rule.parts) {
-        if (!inV2Scope(part)) offenders.push(part)
+        if (!part.startsWith(':root')) offenders.push(part)
       }
     }
     expect(offenders).toEqual([])
@@ -44,8 +42,7 @@ describe('liquid glass v2 material', () => {
   })
 
   it('defines the full V2 token vocabulary on the base scope', () => {
-    const baseSel = `:root${EXCLUDED_SKINS.map((attr) => `:not(${attr})`).join('')}`
-    const base = blocks.find((b) => b.sel === baseSel)
+    const base = blocks.find((b) => b.sel === ':root')
     expect(base).toBeDefined()
     for (const token of [
       '--v2-glass-fill',
@@ -73,7 +70,7 @@ describe('liquid glass v2 material', () => {
 
   it('treats transparency as material states: no-frost keeps the body, opaque aliases it', () => {
     const noFrost = blocks.find(
-      (b) => b.sel.startsWith(':root[data-transparency]:not') && !b.sel.includes('="opaque"'),
+      (b) => b.sel.startsWith(':root[data-transparency]') && !b.sel.includes('="opaque"'),
     )
     expect(noFrost).toBeDefined()
     expect(noFrost!.tokens['--v2-glass-fill']).toBe('var(--bg-elev)')

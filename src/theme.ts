@@ -130,13 +130,10 @@ export function markPortaledSurface(el: HTMLElement, owner?: Element | null): vo
   if (!el.hasAttribute(PORTAL_MARKER)) el.setAttribute(PORTAL_MARKER, '')
 }
 
-// ── Global background image (default/glow skins only) ──────────────────
+// ── Global background image ────────────────────────────────────────────
 //
 // A host appearance preference on the same footing as the accent colour:
 // stored client-side, applied by useBackground() as CSS variables on <html>.
-// Only the `default` and `glow` skins expose it (see isBackgroundLocked in
-// utils/theme.ts); the branded/a11y skins suppress the effect but preserve
-// the stored choice.
 
 /** What kind of file a `custom` src points at. Drives which element renders it
  *  (a CSS background-image vs. a <video>) — the two cannot be swapped at

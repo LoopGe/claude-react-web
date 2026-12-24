@@ -57,7 +57,6 @@ import {
   type PermissionPresetId,
 } from '../../shared/permission-modes'
 import type { EffortLevel, PermissionMode, SessionInfo, SlashCommand, ThinkingDisplay, ThinkingSetting } from '../types'
-import type { Skin } from '../utils/theme'
 import type { ClearSessionOptions, SettingsTabName } from '../local-commands'
 import type { MessageJumpTarget } from '../../shared/message-jump'
 import type { GlobalPrefs } from '../types/config'
@@ -270,9 +269,6 @@ export interface ChatPanelProps {
   onOpenSnippetsManager: () => void
   /** Capture composer text and ask App to prompt for a snippet label. */
   onSaveCurrentAsSnippet: (content: string) => void
-  /** Active skin, forwarded to <Chat> → <TodoChecklist> so its markers can
-   *  switch to square checkboxes under the High-Contrast skin. */
-  skin?: Skin
 }
 
 export const ChatPanel = memo(function ChatPanel({
@@ -337,7 +333,6 @@ export const ChatPanel = memo(function ChatPanel({
   snippets,
   onOpenSnippetsManager,
   onSaveCurrentAsSnippet,
-  skin,
 }: ChatPanelProps) {
   // Panel swap via drag is a multi-panel desktop affordance; mobile is
   // single-panel and touch can't drag, so disable the drag handle there
@@ -1686,7 +1681,6 @@ export const ChatPanel = memo(function ChatPanel({
             onAskConfirm={onDelete ? dialogs.askConfirm : undefined}
             groupLabel={groupLabel}
             onCloseGroupPanels={onCloseGroupPanels}
-            skin={skin}
           />
         ) : (
           <div className="empty-state">

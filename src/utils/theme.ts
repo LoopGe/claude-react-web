@@ -16,10 +16,10 @@ export function isTransparencyMode(value: unknown): value is TransparencyMode {
 }
 
 /** A "skin" is orthogonal to the light/dark mode: it changes the visual
- *  *feel* (depth, glow, gradients, or — for 'hc' — a VSCode-style high
- *  contrast accessibility treatment) while inheriting the colour tokens of
- *  whichever mode is active. 'default' is the original flat look. */
-export type Skin = 'default' | 'glow' | 'anthropic' | 'hc' | 'soft-hc' | 'brutalist'
+ *  language while inheriting the colour tokens of whichever mode is active.
+ *  'default' is the original LiquidGlass look; 'material' is the Material
+ *  Design 3 skin (its token layer lands with the material sheet). */
+export type Skin = 'default' | 'material'
 
 export function getStoredTheme(): Theme {
   try {
@@ -33,28 +33,10 @@ export function getStoredTheme(): Theme {
 export function getStoredSkin(): Skin {
   try {
     const v = window.localStorage.getItem(SKIN_KEY)
-    if (v === 'default' || v === 'glow' || v === 'anthropic' || v === 'hc' || v === 'soft-hc' || v === 'brutalist') return v
+    if (v === 'default' || v === 'material') return v
   } catch { /* ignored */ }
-  // Default skin keeps the original look for existing users.
+  // Unknown or retired skin values fall back to the default look.
   return 'default'
-}
-
-/** True for skins that lock the accent colour to a brand value (Anthropic
- *  terracotta / High-Contrast blue / Soft High-Contrast indigo / Brutalist
- *  sticker palette) defined in tokens.css's `[data-skin="…"]` blocks. When
- *  locked, the global accent picker is suppressed and the user's stored
- *  accent is not applied, so the skin's CSS-defined accent wins. Centralised
- *  here so every gating site (AppearancePanel, useTheme) agrees on which
- *  skins lock the accent. */
-export function isAccentLocked(skin: Skin | undefined | null): boolean {
-  return skin === 'anthropic' || skin === 'hc' || skin === 'soft-hc' || skin === 'brutalist'
-}
-
-/** Backgrounds are available only on the expressive skins. The branded /
- *  a11y skins (Anthropic, HC, Soft-HC, Brutalist) stay pristine — kept in
- *  lockstep with the accent lock (same skins) so gating sites agree. */
-export function isBackgroundLocked(skin: Skin | undefined | null): boolean {
-  return skin === 'anthropic' || skin === 'hc' || skin === 'soft-hc' || skin === 'brutalist'
 }
 
 /** Apply a skin by toggling the `data-skin` attribute on <html>. The

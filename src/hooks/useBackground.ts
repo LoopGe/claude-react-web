@@ -1,10 +1,9 @@
-// Global background appearance preference (default/glow skins only).
+// Global background appearance preference.
 //
 // Owns the localStorage BackgroundSetting (src/theme.ts) and applies it to
 // the document the same way useTheme applies accent colour: write CSS custom
-// properties onto <html> and toggle body.has-bg. Under a background-locked
-// skin (Anthropic / HC / Soft-HC) the effect is suppressed but the stored
-// choice is preserved, so switching back to default/glow restores it.
+// properties onto <html> and toggle body.has-bg. Both skins support the
+// feature, so the stored choice is always applied.
 //
 // A video wallpaper cannot be a CSS value, so it is reported through
 // `activeVideoSrc` for the caller to render as a <video> (BackgroundVideo)
@@ -23,7 +22,6 @@ import {
   isBackgroundVideoSrc,
   mediaOfPref,
 } from '../theme'
-import { isBackgroundLocked, type Skin } from '../utils/theme'
 
 const DEFAULT_SETTING: BackgroundSetting = { pref: { kind: 'none' }, opacity: BACKGROUND_DEFAULT_OPACITY }
 
@@ -39,10 +37,9 @@ function sanitizeCssUrl(src: string): string {
  *  one place that decides *whether* one exists — App renders exactly what this
  *  returns, and the effect below keeps the image slot empty whenever it is
  *  non-null, so the two can never both paint. */
-export function resolveActiveVideoSrc(setting: BackgroundSetting, skin: Skin): string | null {
+export function resolveActiveVideoSrc(setting: BackgroundSetting): string | null {
   const pref = setting.pref
   if (pref.kind !== 'custom' || mediaOfPref(pref) !== 'video') return null
-  if (isBackgroundLocked(skin)) return null
   // Defends the invariant against a caller that skipped the store's validator:
   // handing an image to the <video> layer paints nothing at all.
   return isBackgroundVideoSrc(pref.src) ? pref.src : null
@@ -55,11 +52,11 @@ export interface UseBackgroundResult {
   setSetting: (next: BackgroundSetting) => void
   /** Non-null when a video wallpaper is live: the caller must render a
    *  BackgroundVideo for it (see the component). Null covers every other
-   *  case, including a video pref suppressed by a background-locked skin. */
+   *  case (no video pref). */
   activeVideoSrc: string | null
 }
 
-export function useBackground(skin: Skin): UseBackgroundResult {
+export function useBackground(): UseBackgroundResult {
   const [setting, setStored] = useLocalStorage<BackgroundSetting>(
     BACKGROUND_KEY,
     DEFAULT_SETTING,
@@ -80,15 +77,14 @@ export function useBackground(skin: Skin): UseBackgroundResult {
     })
   }, [setStored])
 
-  const activeVideoSrc = resolveActiveVideoSrc(setting, skin)
+  const activeVideoSrc = resolveActiveVideoSrc(setting)
 
   useEffect(() => {
     const root = document.documentElement.style
     // A `custom` pref is only ever committed with a real src, but defend the
     // invariant here too: an empty src must not frost the chrome.
     const hasBackdrop = setting.pref.kind === 'custom' && setting.pref.src.length > 0
-    const active = hasBackdrop && !isBackgroundLocked(skin)
-    if (!active) {
+    if (!hasBackdrop) {
       root.setProperty('--app-bg-image', 'none')
       root.setProperty('--app-chrome-alpha', '100%')
       root.setProperty('--app-chrome-blur', `${BACKGROUND_DEFAULT_BLUR}px`)
@@ -108,7 +104,7 @@ export function useBackground(skin: Skin): UseBackgroundResult {
     root.setProperty('--app-chrome-blur', `${setting.blur ?? BACKGROUND_DEFAULT_BLUR}px`)
     root.setProperty('--app-surface-alpha', `${Math.round((setting.surface ?? BACKGROUND_DEFAULT_SURFACE) * 100)}%`)
     document.body.classList.add('has-bg')
-  }, [setting, skin, activeVideoSrc])
+  }, [setting, activeVideoSrc])
 
   return { setting, setSetting, activeVideoSrc }
 }

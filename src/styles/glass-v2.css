@@ -9,15 +9,15 @@
      · a soft two-layer drop shadow
      · a tinted-glass gradient on primary actions (top-lit, bottom-seated)
 
-   Scope: every glass-capable skin — the default skin, Glow and Anthropic. The
-   a11y / brutalist skins keep their own languages, and
-   `data-transparency="off"| "opaque"` collapses the fill to solid and
-   drops the blur / sheen; the V2 rims, insets and lenses remain. Nothing here touches layout.
+   Scope: the default LiquidGlass skin. `data-transparency="off"| "opaque"`
+   collapses the fill to solid and drops the blur / sheen; the V2 rims, insets
+   and lenses remain. Nothing here touches layout.
 
    Why a separate sheet: chat.css/controls.css own the anatomy; this is a
-   material layer. Loading it after glass.css (same as that file) lets the
-   material win over the earlier background/border shorthands without
-   `!important`; the skin exclusions keep the a11y / brutalist languages intact.
+   material layer. Loading it after glass.css lets the material win over the
+   earlier background/border shorthands without `!important`. The material
+   skin gets its own token layer and sheet, so these rules carry no skin
+   exclusions.
    ════════════════════════════════════════════════════════════════════ */
 
 /* Tab lenses are positioned by useSlidingLens in content coordinates. The
@@ -88,7 +88,7 @@
   z-index: 1;
 }
 
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) {
+:root {
   /* Composer body: an opaque-enough frost so the card has substance. The
      V2 reference sits at 62–74% tint; --bg-elev keeps it theme-tinted. */
   --v2-glass-fill: color-mix(in srgb, var(--bg-elev) 64%, transparent);
@@ -174,7 +174,7 @@
 /* Light: a white frost with the V2 light rim. The mix is gentler than
    dark because a near-white card over a near-white page needs the border
    and the top meniscus to carry the edge, not stronger fill. */
-:root[data-theme="light"]:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) {
+:root[data-theme="light"] {
   --v2-glass-fill: color-mix(in srgb, var(--bg-elev) 72%, transparent);
   --v2-glass-blur: blur(10px) saturate(1.7) brightness(1.02);
   --v2-glass-border: rgba(0, 0, 0, 0.1);
@@ -226,21 +226,10 @@
     0 8px 18px -10px color-mix(in srgb, var(--accent) 42%, transparent);
 }
 
-/* Glow keeps its accent-tinted rim / border on the V2 body; the fill and
-   shadows still derive from the skin's own --bg-elev. */
-:root[data-skin="glow"]:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) {
-  --v2-glass-border: var(--glass-surface-border);
-  --v2-glass-rim: color-mix(in srgb, var(--accent) 18%, transparent);
-}
-:root[data-skin="glow"][data-theme="light"]:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) {
-  --v2-glass-border: var(--glass-surface-border);
-  --v2-glass-rim: color-mix(in srgb, var(--accent) 15%, transparent);
-}
-
 /* Transparency is a property of the V2 body, not a switch that removes it:
    Off -> solid --bg-elev fill, no blur / sheen / grain; Opaque -> the
    opaque aliases. The rims, insets, lenses and buttons stay. */
-:root[data-transparency]:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) {
+:root[data-transparency] {
   --v2-glass-fill: var(--bg-elev);
   --v2-glass-blur: none;
   --v2-glass-sheen: none;
@@ -248,14 +237,14 @@
   --v2-field-fill: var(--bg-elev-2);
   --v2-control-hover-fill: var(--btn-hover-bg);
 }
-:root[data-transparency="opaque"]:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) {
+:root[data-transparency="opaque"] {
   --v2-glass-fill: var(--bg-elev-solid);
   --v2-field-fill: var(--bg-elev-solid);
   --v2-control-hover-fill: var(--btn-hover-bg-solid);
 }
 
 /* ── Composer ─────────────────────────────────────────────────────── */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-card {
+:root .composer-card {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen), var(--v2-glass-grain);
   background-size: auto, 120px 120px;
@@ -274,7 +263,7 @@
 
 /* The focus ring is part of the material: the flat 3px halo alone would
    flatten the new rim, so the inset layers are repeated around it. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-card:focus-within {
+:root .composer-card:focus-within {
   border-color: color-mix(in srgb, var(--accent) 52%, var(--v2-glass-border));
   box-shadow:
     inset 0 1px 0 var(--v2-glass-rim-top),
@@ -287,7 +276,7 @@
 
 /* Drag-over: keep the dashed accent frame and the drag tint, but preserve
    the V2 body/sheen layers the shorthand would otherwise reset. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .chat-composer-drag .composer-card {
+:root .chat-composer-drag .composer-card {
   border-color: var(--accent);
   border-style: dashed;
   background-color: color-mix(in srgb, var(--drag-over-bg) 64%, transparent);
@@ -295,7 +284,7 @@
 }
 
 /* ── Primary actions ──────────────────────────────────────────────── */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn.btn-primary {
+:root .btn.btn-primary {
   background: linear-gradient(180deg, var(--v2-btn-top), var(--v2-btn-bottom));
   border-color: var(--v2-btn-border);
   color: var(--on-accent);
@@ -305,14 +294,14 @@
     box-shadow var(--motion-duration-fast) var(--motion-ease-standard),
     filter var(--motion-duration-fast) var(--motion-ease-standard);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn.btn-primary:hover:not(:disabled) {
+:root .btn.btn-primary:hover:not(:disabled) {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.55),
     inset 0 -1px 0 rgba(0, 0, 0, 0.14),
     0 10px 22px -10px color-mix(in srgb, var(--accent) 62%, transparent);
   transform: translateY(-0.5px) scale(1.01);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn.btn-primary:active:not(:disabled) {
+:root .btn.btn-primary:active:not(:disabled) {
   box-shadow:
     inset 0 2px 5px rgba(0, 0, 0, 0.18),
     0 3px 10px -8px color-mix(in srgb, var(--accent) 50%, transparent);
@@ -321,7 +310,7 @@
 
 /* The circular send control keeps the material but a tighter shadow: at
    32px the full-size rim would crowd the 18px glyph. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn-icon.btn-primary {
+:root .btn-icon.btn-primary {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.45),
     inset 0 -1px 0 rgba(0, 0, 0, 0.14),
@@ -330,13 +319,13 @@
 
 /* Interrupt keeps the same geometry and swaps only the tint: a red glass
    cap, not a flat danger fill. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn.btn-danger-solid {
+:root .btn.btn-danger-solid {
   background: linear-gradient(180deg, var(--v2-danger-top), var(--v2-danger-bottom));
   border-color: color-mix(in srgb, var(--danger) 55%, transparent);
   color: var(--on-danger);
   box-shadow: var(--v2-danger-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn.btn-danger-solid:hover:not(:disabled) {
+:root .btn.btn-danger-solid:hover:not(:disabled) {
   background: linear-gradient(180deg, var(--v2-danger-top), var(--danger-hover));
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.32),
@@ -347,7 +336,7 @@
    Primary / solid-danger keep their filled V2 gradients; every other
    .btn-icon takes the input's glass. The :not() exclusions are load-bearing:
    without them this base would overwrite the send/interrupt gradients. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn-icon:not(.btn-primary):not(.btn-danger-solid) {
+:root .btn-icon:not(.btn-primary):not(.btn-danger-solid) {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
@@ -358,7 +347,7 @@
     box-shadow var(--motion-duration-fast) var(--motion-ease-standard),
     transform var(--motion-duration-instant) var(--motion-ease-standard);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn-icon:not(.btn-primary):not(.btn-danger-solid):hover:not(:disabled) {
+:root .btn-icon:not(.btn-primary):not(.btn-danger-solid):hover:not(:disabled) {
   background-color: var(--v2-control-hover-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-hover-shadow);
@@ -366,17 +355,17 @@
 /* Secondary destructive icons keep their red ink and edge on the same
    glass body (the hover needs its own rule to out-specify the generic
    hover's glass border). */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn-icon.btn-danger:not(.btn-primary):not(.btn-danger-solid) {
+:root .btn-icon.btn-danger:not(.btn-primary):not(.btn-danger-solid) {
   border-color: color-mix(in srgb, var(--danger) 45%, var(--v2-glass-border));
   color: var(--danger);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn-icon.btn-danger:not(.btn-primary):not(.btn-danger-solid):hover:not(:disabled) {
+:root .btn-icon.btn-danger:not(.btn-primary):not(.btn-danger-solid):hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--danger) 55%, var(--v2-glass-border));
   color: var(--danger);
 }
 /* Preserve the accent "on" ring; the glass base out-specifies the old
    .btn-icon.active rule. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn-icon.active:not(.btn-primary):not(.btn-danger-solid):not(.btn-danger) {
+:root .btn-icon.active:not(.btn-primary):not(.btn-danger-solid):not(.btn-danger) {
   border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
 }
 
@@ -384,7 +373,7 @@
    Text buttons (Cancel / Close / empty-state secondary / plugin actions)
    take the same glass body; primary, solid-danger and icon buttons keep
    their own variants above. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn:not(.btn-primary):not(.btn-danger-solid):not(.btn-icon) {
+:root .btn:not(.btn-primary):not(.btn-danger-solid):not(.btn-icon) {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
@@ -395,60 +384,60 @@
     box-shadow var(--motion-duration-fast) var(--motion-ease-standard),
     transform var(--motion-duration-instant) var(--motion-ease-standard);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn:not(.btn-primary):not(.btn-danger-solid):not(.btn-icon):hover:not(:disabled) {
+:root .btn:not(.btn-primary):not(.btn-danger-solid):not(.btn-icon):hover:not(:disabled) {
   background-color: var(--v2-control-hover-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-hover-shadow);
 }
 /* Text danger keeps its red ink/edge on the glass body. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn.btn-danger:not(.btn-primary):not(.btn-danger-solid):not(.btn-icon) {
+:root .btn.btn-danger:not(.btn-primary):not(.btn-danger-solid):not(.btn-icon) {
   border-color: color-mix(in srgb, var(--danger) 45%, var(--v2-glass-border));
   color: var(--danger-text);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .btn.btn-danger:not(.btn-primary):not(.btn-danger-solid):not(.btn-icon):hover:not(:disabled) {
+:root .btn.btn-danger:not(.btn-primary):not(.btn-danger-solid):not(.btn-icon):hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--danger) 55%, var(--v2-glass-border));
   color: var(--danger-text);
 }
 
 /* ── Top-bar profile/model chip + its menu ─────────────────────────── */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-switcher__trigger {
+:root .profile-switcher__trigger {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-switcher__trigger:hover,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-switcher__trigger[aria-expanded="true"] {
+:root .profile-switcher__trigger:hover,
+:root .profile-switcher__trigger[aria-expanded="true"] {
   background-color: var(--v2-control-hover-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-hover-shadow);
 }
 
 /* ── Composer chips (permission / fast / persona / thinking) ── */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-mode-badge,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-fast-badge,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-persona-badge,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-thinking-badge {
+:root .composer-session-controls .chat-panel-mode-badge,
+:root .composer-session-controls .chat-panel-fast-badge,
+:root .composer-session-controls .chat-panel-persona-badge,
+:root .composer-session-controls .chat-panel-thinking-badge {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-mode-badge:hover:not(:disabled),
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-fast-badge:hover:not(:disabled),
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-persona-badge:hover:not(:disabled),
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-session-controls .chat-panel-thinking-badge:hover:not(:disabled) {
+:root .composer-session-controls .chat-panel-mode-badge:hover:not(:disabled),
+:root .composer-session-controls .chat-panel-fast-badge:hover:not(:disabled),
+:root .composer-session-controls .chat-panel-persona-badge:hover:not(:disabled),
+:root .composer-session-controls .chat-panel-thinking-badge:hover:not(:disabled) {
   background-color: var(--v2-control-hover-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-hover-shadow);
 }
 
 /* ── Composer shelf chips (persona / project / branch / stats / model) ─ */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-persona-badge,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-project,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .composer-shelf-branch,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .composer-stats .stats-pill,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-model-badge {
+:root .composer-shelf > .chat-panel-persona-badge,
+:root .composer-shelf > .chat-panel-project,
+:root .composer-shelf > .composer-shelf-branch,
+:root .composer-shelf > .composer-stats .stats-pill,
+:root .composer-shelf > .chat-panel-model-badge {
   /* Same corner + same V2 surface as the input card: the shelf reads as a
      row of small pieces of the input's glass, not as grey chip chrome. */
   border-radius: var(--radius-2xl);
@@ -457,23 +446,23 @@
   border: 1px solid var(--v2-glass-border);
   box-shadow: var(--v2-control-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-persona-badge.persona-on {
+:root .composer-shelf > .chat-panel-persona-badge.persona-on {
   color: var(--accent-text);
   background-color: color-mix(in srgb, var(--accent) 12%, var(--v2-glass-fill));
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-persona-badge:hover:not(:disabled),
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-project:hover,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .composer-shelf-branch:hover,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .composer-stats button.stats-pill:hover:not(:disabled),
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .composer-stats button.stats-pill[aria-expanded="true"],
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-shelf > .chat-panel-model-badge:hover:not(:disabled) {
+:root .composer-shelf > .chat-panel-persona-badge:hover:not(:disabled),
+:root .composer-shelf > .chat-panel-project:hover,
+:root .composer-shelf > .composer-shelf-branch:hover,
+:root .composer-shelf > .composer-stats button.stats-pill:hover:not(:disabled),
+:root .composer-shelf > .composer-stats button.stats-pill[aria-expanded="true"],
+:root .composer-shelf > .chat-panel-model-badge:hover:not(:disabled) {
   background-color: var(--v2-control-hover-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-hover-shadow);
 }
 
 /* ── Suggested next-message chips above the composer ───────────────── */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .prompt-suggestion-chip {
+:root .prompt-suggestion-chip {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
@@ -481,7 +470,7 @@
   backdrop-filter: var(--v2-glass-blur);
   -webkit-backdrop-filter: var(--v2-glass-blur);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .prompt-suggestion-chip:hover {
+:root .prompt-suggestion-chip:hover {
   background-color: var(--v2-control-hover-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-hover-shadow);
@@ -493,77 +482,77 @@
    active affordance: the session strip's accent wash and the side
    panel's accent underline yield to the same lens. Other skins keep
    their own active treatments. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-tab,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab {
+:root .session-nav-tab,
+:root .side-tab {
   position: relative;
   z-index: 1;
 }
 /* Flex/grid-item z-index works without position; adding `position: relative`
    here would make the slot the active tab's offsetParent and collapse every
    lens measurement to 0. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-slot {
+:root .session-nav-slot {
   z-index: 1;
 }
 /* All header tabs use the lens's pill so idle / hover / working washes and
    the active lens share one corner (the working pulse is an inset box-shadow
    on the tab, so its corners follow this radius too). */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-tab {
+:root .session-nav-tab {
   border-radius: var(--radius-pill);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-tab.active {
+:root .session-nav-tab.active {
   background: transparent;
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab.on {
+:root .side-tab.on {
   border-bottom-color: transparent;
 }
 /* Settings tab rows: the lens replaces the leaf underline and the group
    pill's accent wash. Scoped to the grouped containers so ShortcutHelp's
    plain .global-settings-tabs keeps its own underline. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-tab-leaves .global-settings-tab.active {
+:root .settings-tab-leaves .global-settings-tab.active {
   border-bottom-color: transparent;
   color: var(--fg);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-tab-groups .settings-tab-group.active {
+:root .settings-tab-groups .settings-tab-group.active {
   background: transparent;
   color: var(--fg);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .shortcut-help-tabs .global-settings-tab {
+:root .shortcut-help-tabs .global-settings-tab {
   position: relative;
   z-index: 1;
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .shortcut-help-tabs .global-settings-tab.active {
-  border-bottom-color: transparent;
-  color: var(--fg);
-}
-
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-center-tabs .global-settings-tab {
-  position: relative;
-  z-index: 1;
-}
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-center-tabs .global-settings-tab.active {
+:root .shortcut-help-tabs .global-settings-tab.active {
   border-bottom-color: transparent;
   color: var(--fg);
 }
 
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-git-segments .side-git-segment {
+:root .plugin-center-tabs .global-settings-tab {
   position: relative;
   z-index: 1;
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-git-segment.on {
+:root .plugin-center-tabs .global-settings-tab.active {
+  border-bottom-color: transparent;
+  color: var(--fg);
+}
+
+:root .side-git-segments .side-git-segment {
+  position: relative;
+  z-index: 1;
+}
+:root .side-git-segment.on {
   background: transparent;
   color: var(--fg);
 }
 
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-panel-tabs .git-tab,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .resource-tabs .resource-tab {
+:root .git-panel-tabs .git-tab,
+:root .resource-tabs .resource-tab {
   position: relative;
   z-index: 1;
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-tab.active {
+:root .git-tab.active {
   background: transparent;
   color: var(--fg);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .resource-tab-active {
+:root .resource-tab-active {
   background: transparent;
   box-shadow: none;
 }
@@ -571,30 +560,30 @@
    The focused row's old static halo becomes one travelling ring + glow.
    The row keeps its --bg-elev-2 fill and its hairline, so the halo reads
    as light around the row, never as a second frame. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-list-halo {
+:root .session-list-halo {
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent),
     0 2px 12px color-mix(in srgb, var(--accent) 22%, transparent);
   transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-list-halo[data-ready="true"] {
+:root .session-list-halo[data-ready="true"] {
   transition:
     top var(--motion-duration-moderate) var(--motion-ease-standard),
     height var(--motion-duration-moderate) var(--motion-ease-standard),
     opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-item.focused {
+:root .session-item.focused {
   box-shadow: var(--row-hairline);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-lens,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-lens,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group-lens,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-leaf-lens,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .shortcut-help-lens,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-center-lens,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-git-lens,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-tabs-lens,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .resource-tabs-lens {
+:root .session-nav-lens,
+:root .side-tab-lens,
+:root .settings-group-lens,
+:root .settings-leaf-lens,
+:root .shortcut-help-lens,
+:root .plugin-center-lens,
+:root .side-git-lens,
+:root .git-tabs-lens,
+:root .resource-tabs-lens {
   border-radius: var(--radius-pill);
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
@@ -602,15 +591,15 @@
   box-shadow: var(--v2-control-shadow);
   transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-lens[data-ready="true"],
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-lens[data-ready="true"],
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group-lens[data-ready="true"],
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-leaf-lens[data-ready="true"],
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .shortcut-help-lens[data-ready="true"],
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-center-lens[data-ready="true"],
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-git-lens[data-ready="true"],
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-tabs-lens[data-ready="true"],
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .resource-tabs-lens[data-ready="true"] {
+  :root .session-nav-lens[data-ready="true"],
+  :root .side-tab-lens[data-ready="true"],
+  :root .settings-group-lens[data-ready="true"],
+  :root .settings-leaf-lens[data-ready="true"],
+  :root .shortcut-help-lens[data-ready="true"],
+  :root .plugin-center-lens[data-ready="true"],
+  :root .side-git-lens[data-ready="true"],
+  :root .git-tabs-lens[data-ready="true"],
+:root .resource-tabs-lens[data-ready="true"] {
   transition:
     left var(--motion-duration-moderate) var(--motion-ease-standard),
     width var(--motion-duration-moderate) var(--motion-ease-standard),
@@ -619,19 +608,19 @@
 
 /* The tab-strip's other small controls follow the same glass: the session
    group chip and the side panel's add / switch buttons. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-chip,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-add,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-switch {
+:root .session-nav-chip,
+:root .side-tab-add,
+:root .side-tab-switch {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border: 1px solid var(--v2-glass-border);
   box-shadow: var(--v2-control-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-chip:hover,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-add:hover,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-add.on,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-switch:hover,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-switch.on {
+:root .session-nav-chip:hover,
+:root .side-tab-add:hover,
+:root .side-tab-add.on,
+:root .side-tab-switch:hover,
+:root .side-tab-switch.on {
   background-color: var(--v2-control-hover-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-hover-shadow);
@@ -643,20 +632,20 @@
    the V2 body/rim, same split the original CSS uses to avoid the Chromium
    backdrop-filter + animation layer bug. The pinned-question card and the
    older-history pill get the same small-surface recipe directly. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .working-bar {
+:root .working-bar {
   border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--v2-glass-border));
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .working-bar.working-bar-idle {
+:root .working-bar.working-bar-idle {
   border-color: var(--v2-glass-border);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .working-bar::before {
+:root .working-bar::before {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   backdrop-filter: var(--v2-glass-blur);
   -webkit-backdrop-filter: var(--v2-glass-blur);
   box-shadow: var(--v2-surface-insets-small);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .pinned-user-message {
+:root .pinned-user-message {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
@@ -664,10 +653,10 @@
   -webkit-backdrop-filter: var(--v2-glass-blur);
   box-shadow: var(--v2-surface-insets-small), var(--drawer-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .pinned-user-message:hover {
+:root .pinned-user-message:hover {
   border-color: var(--msg-user-border);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .chat-older-float-pill {
+:root .chat-older-float-pill {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
@@ -675,7 +664,7 @@
   -webkit-backdrop-filter: var(--v2-glass-blur);
   box-shadow: var(--v2-surface-insets-small), var(--drawer-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .chat-older-float-pill--error {
+:root .chat-older-float-pill--error {
   border-color: color-mix(in srgb, var(--danger) 45%, var(--v2-glass-border));
 }
 
@@ -685,12 +674,12 @@
    V2 surface without their own backdrop-filter (a second blur inside the
    card would double-layer and muddy the text). Semantic states (failed /
    deferred / file-failed) keep their danger/warn tint over the glass. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .attachment-chip,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .scheduled-chip,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .queued-msg,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-preview-card,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .transcript-recovery-waiting,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .transcript-recovery-blocked {
+:root .attachment-chip,
+:root .scheduled-chip,
+:root .queued-msg,
+:root .file-preview-card,
+:root .transcript-recovery-waiting,
+:root .transcript-recovery-blocked {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
@@ -698,36 +687,36 @@
 }
 /* Waiting banner on the glass skins: neutral card, warn icon only (the base
    warn tier in overlays.css survives only on the excluded skins). */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .transcript-recovery-waiting {
+:root .transcript-recovery-waiting {
   color: var(--fg);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .scheduled-chip-failed {
+:root .scheduled-chip-failed {
   background-color: color-mix(in srgb, var(--danger) 12%, var(--v2-glass-fill));
   border-color: color-mix(in srgb, var(--danger) 45%, var(--v2-glass-border));
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .scheduled-chip-deferred {
+:root .scheduled-chip-deferred {
   background-color: color-mix(in srgb, var(--warn) 12%, var(--v2-glass-fill));
   border-color: color-mix(in srgb, var(--warn) 45%, var(--v2-glass-border));
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-preview-failed {
+:root .file-preview-failed {
   border-color: color-mix(in srgb, var(--danger) 55%, var(--v2-glass-border));
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .image-preview-card {
+:root .image-preview-card {
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-shadow);
 }
 /* Small overlay controls on those chips: file remove, image remove, the
    image's "Compressed" badge. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-preview-remove,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .image-preview-remove,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .image-preview-compressed {
+:root .file-preview-remove,
+:root .image-preview-remove,
+:root .image-preview-compressed {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border: 1px solid var(--v2-glass-border);
   box-shadow: var(--v2-control-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-preview-remove:hover,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .image-preview-remove:hover {
+:root .file-preview-remove:hover,
+:root .image-preview-remove:hover {
   background-color: var(--v2-control-hover-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-hover-shadow);
@@ -740,14 +729,14 @@
    standalone Files search uses the same well; the wrapper's focus-within
    carries the accent ring so the bare inputs inside keep a visible focus
    state without painting an inner outline. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette-search-field,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .model-picker-search,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .field-picker-search,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-search,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-panel-input-row,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-files-search,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-picker-search,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-panel-filter-bar {
+:root .palette-search-field,
+:root .model-picker-search,
+:root .field-picker-search,
+:root .project-picker-search,
+:root .search-panel-input-row,
+:root .side-files-search,
+:root .settings-skill-picker-search,
+:root .git-panel-filter-bar {
   background-color: var(--v2-field-fill);
   border: 1px solid var(--v2-glass-border);
   border-radius: var(--radius-pill);
@@ -757,21 +746,21 @@
     box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
 }
 /* Full-row search headers become inset pills with breathing room. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .model-picker-search,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .field-picker-search,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-search,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-panel-input-row,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-panel-filter-bar {
+:root .model-picker-search,
+:root .field-picker-search,
+:root .project-picker-search,
+:root .search-panel-input-row,
+:root .git-panel-filter-bar {
   margin: var(--space-2) var(--space-3);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette-search-field:focus-within,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .model-picker-search:focus-within,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .field-picker-search:focus-within,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-search:focus-within,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-panel-input-row:focus-within,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-picker-search:focus-within,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-panel-filter-bar:focus-within,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-files-search:focus-visible {
+:root .palette-search-field:focus-within,
+:root .model-picker-search:focus-within,
+:root .field-picker-search:focus-within,
+:root .project-picker-search:focus-within,
+:root .search-panel-input-row:focus-within,
+:root .settings-skill-picker-search:focus-within,
+:root .git-panel-filter-bar:focus-within,
+:root .side-files-search:focus-visible {
   border-color: color-mix(in srgb, var(--accent) 48%, var(--v2-glass-border));
   box-shadow:
     var(--v2-field-inset),
@@ -779,28 +768,28 @@
 }
 /* The wrapper owns the focus ring; keep the bare input from painting a
    second outline inside the pill. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .model-picker-input:focus-visible,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .field-picker-search input:focus-visible,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-search input:focus-visible,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-panel-input:focus-visible,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-panel-filter-input:focus-visible {
+:root .model-picker-input:focus-visible,
+:root .field-picker-search input:focus-visible,
+:root .project-picker-search input:focus-visible,
+:root .search-panel-input:focus-visible,
+:root .git-panel-filter-input:focus-visible {
   outline: none;
 }
 
 /* Command-palette category filters are chips, so they take the raised
    control glass; the active pill keeps the accent tint over it. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette-filter {
+:root .palette-filter {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette-filter:hover {
+:root .palette-filter:hover {
   background-color: var(--v2-control-hover-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-hover-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette-filter.active {
+:root .palette-filter.active {
   background-color: color-mix(in srgb, var(--accent) 14%, var(--v2-glass-fill));
   border-color: color-mix(in srgb, var(--accent) 32%, var(--v2-glass-border));
   color: var(--fg);
@@ -814,41 +803,41 @@
    the material family at zero frost, not a second design language. The
    group head owns the rim because the group clips its children
    (overflow: hidden). */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .app-empty-state {
+:root .app-empty-state {
   border-color: var(--v2-glass-border);
   box-shadow:
     inset 0 1px 0 var(--v2-glass-rim-top),
     var(--card-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .app-plugins-list,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-detail-head,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-option,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-inline-option,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-create-option,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .appearance-skin-card,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-readonly-value,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .mcp-app-frame,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-row,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-result-row,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-frontmatter,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-picker-row,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-preview,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .approval-subject,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .workflow-phase-group,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .marketplace-plugin-row,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .lightbox-error,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .marketplace-card,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .snippet-row {
+:root .app-plugins-list,
+:root .plugin-detail-head,
+:root .question-option,
+:root .question-inline-option,
+:root .profile-create-option,
+:root .appearance-skin-card,
+:root .settings-readonly-value,
+:root .mcp-app-frame,
+:root .settings-skill-row,
+:root .settings-skill-result-row,
+:root .settings-skill-frontmatter,
+:root .settings-skill-picker-row,
+:root .perm-preview,
+:root .approval-subject,
+:root .workflow-phase-group,
+:root .marketplace-plugin-row,
+:root .lightbox-error,
+:root .marketplace-card,
+:root .snippet-row {
   border-color: var(--v2-glass-border);
   box-shadow: inset 0 1px 0 var(--v2-glass-rim-top);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .setup-card {
+:root .setup-card {
   border-color: var(--v2-glass-border);
   box-shadow:
     inset 0 1px 0 var(--v2-glass-rim-top),
     var(--card-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .turn-minimap-card {
+:root .turn-minimap-card {
   border-color: var(--v2-glass-border);
   box-shadow:
     inset 0 1px 0 var(--v2-glass-rim-top),
@@ -859,36 +848,36 @@
    virtual list pays a paint pass only, never a composite layer). The user
    bubble and the semantic variants (tool/system/error/notice) keep their
    own border colours. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .msg.assistant,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tool-card,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tool-group-card,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-card,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .workflow-card,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .findings-card,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .turn-changes-card,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .work-run-card,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .delivery-card,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .mention-card {
+:root .msg.assistant,
+:root .tool-card,
+:root .tool-group-card,
+:root .subagent-card,
+:root .workflow-card,
+:root .findings-card,
+:root .turn-changes-card,
+:root .work-run-card,
+:root .delivery-card,
+:root .mention-card {
   border-color: var(--v2-glass-border);
   box-shadow: inset 0 1px 0 var(--v2-glass-rim-top);
 }
 /* Nested subagent turns keep their dashed left rail. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .msg.assistant.subagent {
+:root .msg.assistant.subagent {
   border-left-color: color-mix(in srgb, var(--fg-muted) 55%, transparent);
 }
 /* Re-assert the two clickable cards' hover edge over the base rule. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-card:hover,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .workflow-card:hover {
+:root .subagent-card:hover,
+:root .workflow-card:hover {
   border-color: var(--accent);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-card {
+:root .side-card {
   border-color: var(--v2-glass-border);
   box-shadow: inset 0 1px 0 var(--v2-glass-rim-top);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group {
+:root .settings-group {
   border-color: var(--v2-glass-border);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group-head {
+:root .settings-group-head {
   border-bottom-color: color-mix(in srgb, var(--v2-glass-border) 85%, transparent);
   box-shadow: inset 0 1px 0 var(--v2-glass-rim-top);
 }
@@ -898,32 +887,32 @@
    material as the icon buttons: a recessed well for the track, a raised
    control plate for the active segment and the badge body. Semantic
    badge tones keep their own border colour and swap only the fill. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-switch {
+:root .settings-switch {
   background-color: var(--v2-field-fill);
   box-shadow: var(--v2-field-inset), inset 0 0 0 1px var(--v2-glass-border);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-switch.on {
+:root .settings-switch.on {
   background-color: var(--accent);
   background-image: var(--v2-glass-sheen);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.32),
     inset 0 0 0 1px color-mix(in srgb, var(--accent-strong) 55%, transparent);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-switch-thumb {
+:root .settings-switch-thumb {
   box-shadow:
     inset 0 1px 0 var(--v2-glass-rim-top),
     0 1px 2px rgba(0, 0, 0, 0.28);
 }
 
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .segmented {
+:root .segmented {
   background-color: var(--v2-field-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-field-inset);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .segmented-btn:hover {
+:root .segmented-btn:hover {
   background-color: var(--v2-control-hover-fill);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .segmented-btn.active {
+:root .segmented-btn.active {
   background-color: color-mix(in srgb, var(--accent) 12%, var(--v2-glass-fill));
   background-image: var(--v2-glass-sheen);
   box-shadow:
@@ -932,89 +921,89 @@
 }
 /* The active segment's divider is already suppressed by its own rule; the
    V2 rim replaces the border line. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .segmented-btn.active::after {
+:root .segmented-btn.active::after {
   display: none;
 }
 
 /* The skill-source picker is a segmented variant; the usage action is a
    plain secondary plate; the hooks badge is a pill-family chip. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-source-tabs {
+:root .settings-skill-source-tabs {
   background-color: var(--v2-field-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-field-inset);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-source-btn:hover {
+:root .settings-skill-source-btn:hover {
   background-color: var(--v2-control-hover-fill);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-source-btn.active {
+:root .settings-skill-source-btn.active {
   background-color: color-mix(in srgb, var(--accent) 12%, var(--v2-glass-fill));
   background-image: var(--v2-glass-sheen);
   box-shadow:
     inset 0 1px 0 var(--v2-glass-rim-top),
     inset 0 0 0 1px var(--v2-glass-rim);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-skill-source-btn.active::after {
+:root .settings-skill-source-btn.active::after {
   display: none;
 }
 
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-scope-toggle {
+:root .settings-scope-toggle {
   background-color: var(--v2-field-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-field-inset);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-scope-btn:hover {
+:root .settings-scope-btn:hover {
   background-color: var(--v2-control-hover-fill);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-scope-btn.active {
+:root .settings-scope-btn.active {
   background-color: color-mix(in srgb, var(--accent) 12%, var(--v2-glass-fill));
   background-image: var(--v2-glass-sheen);
   box-shadow:
     inset 0 1px 0 var(--v2-glass-rim-top),
     inset 0 0 0 1px var(--v2-glass-rim);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-scope-btn.active::after {
+:root .settings-scope-btn.active::after {
   display: none;
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .usage-action {
+:root .usage-action {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .usage-action:hover {
+:root .usage-action:hover {
   background-color: var(--v2-control-hover-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-hover-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .msg-file-chip,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .hooks-event-badge {
+:root .msg-file-chip,
+:root .hooks-event-badge {
   border-color: var(--v2-glass-border);
   box-shadow: inset 0 1px 0 var(--v2-glass-rim-top);
 }
 
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .status-badge {
+:root .status-badge {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-shadow);
 }
 /* Semantic tones keep their colour-coded border; only the body goes glass. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .status-badge-warn {
+:root .status-badge-warn {
   border-color: var(--warn);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .status-badge-danger {
+:root .status-badge-danger {
   border-color: var(--danger);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .status-badge-accent {
+:root .status-badge-accent {
   border-color: var(--accent);
 }
 
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-panel-icon-btn:hover {
+:root .search-panel-icon-btn:hover {
   background-color: var(--v2-control-hover-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-panel-retry {
+:root .search-panel-retry {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
@@ -1024,9 +1013,9 @@
 /* Every text-entry control (the shared .input/.textarea/.select family)
    takes the same recessed well as the search fields, wherever it sits:
    dialogs, panels, the git bench, plugins, standalone pages. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) input.input,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) textarea.textarea,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) select {
+:root input.input,
+:root textarea.textarea,
+:root select {
   background-color: var(--v2-field-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-field-inset);
@@ -1034,22 +1023,22 @@
 
 /* Custom text inputs that predate the shared .input class take the same
    well; their page-local focus affordances layer on top of it. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-commit-textarea,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-new-branch-input,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tools-tab input,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tools-tab textarea,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-other-input,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .elicit-input,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .appearance-bg-url,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-feedback-input {
+:root .git-commit-textarea,
+:root .git-new-branch-input,
+:root .tools-tab input,
+:root .tools-tab textarea,
+:root .question-other-input,
+:root .elicit-input,
+:root .appearance-bg-url,
+:root .perm-feedback-input {
   background-color: var(--v2-field-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-field-inset);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-commit-textarea:focus,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-new-branch-input:focus,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-other-input:focus,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-feedback-input:focus {
+:root .git-commit-textarea:focus,
+:root .git-new-branch-input:focus,
+:root .question-other-input:focus,
+:root .perm-feedback-input:focus {
   border-color: color-mix(in srgb, var(--accent) 52%, var(--v2-glass-border));
   box-shadow:
     var(--v2-field-inset),
@@ -1058,10 +1047,10 @@
 
 /* The transcript drawers themselves stay paper (their scroller must never
    sit under a backdrop-filter); only the header buttons are controls. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-overlay-back:hover,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-overlay-close:hover,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-overlay-open:hover,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .workflow-overlay-close:hover {
+:root .subagent-overlay-back:hover,
+:root .subagent-overlay-close:hover,
+:root .subagent-overlay-open:hover,
+:root .workflow-overlay-close:hover {
   background-color: var(--v2-control-hover-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-shadow);
@@ -1074,8 +1063,8 @@
    the sidebar paper is already --bg-elev, so the V2 hover fill (which
    derives from --bg-elev) would be invisible here. The semantic mode
    badge keeps its tone tint; it is a state glyph, not a material chip. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-panel-section-count,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .group-header-count {
+:root .git-panel-section-count,
+:root .group-header-count {
   background-color: var(--v2-glass-fill);
   box-shadow:
     inset 0 1px 0 var(--v2-glass-rim-top),
@@ -1085,19 +1074,19 @@
 /* ── List-row hover ─────────────────────────────────────────────────
    One neutral hover plate for list rows inside the glass panels; the
    accent stays reserved for selection. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette-item:hover,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-row:hover,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .field-picker-row:hover,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-picker-item:hover:not(.active),
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .cmd-picker-item:hover:not(.active),
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-file-row-line:hover::before {
+:root .palette-item:hover,
+:root .project-picker-row:hover,
+:root .field-picker-row:hover,
+:root .file-picker-item:hover:not(.active),
+:root .cmd-picker-item:hover:not(.active),
+:root .git-file-row-line:hover::before {
   background: var(--v2-control-hover-fill);
 }
 
 /* ── Badge pills ────────────────────────────────────────────────────
    The shared .pill base keeps its transparent fill (the variants own
    their tints) but takes the V2 edge and top rim. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .pill {
+:root .pill {
   border-color: var(--v2-glass-border);
   box-shadow: inset 0 1px 0 var(--v2-glass-rim-top);
 }
@@ -1105,7 +1094,7 @@
 /* ── Disabled controls ──────────────────────────────────────────────
    One disabled strength for every native-disabled control; semantic
    dimming (dormant rows, ghost states) keeps its own opacity. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) :disabled {
+:root :disabled {
   opacity: var(--v2-disabled-opacity);
 }
 
@@ -1115,22 +1104,22 @@
    the palette/model/swarm rows used a neutral grey and the question/profile/
    skin cards used a full-strength accent border. The sidebar's open rows
    keep their left rail: that marks "open in a panel", not "selected". */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette-item.selected,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .model-picker-item.selected,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-swarm-row.selected,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .cmd-picker-item.active,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-picker-item.active,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .sidebar-action-btn.active {
+:root .palette-item.selected,
+:root .model-picker-item.selected,
+:root .subagent-swarm-row.selected,
+:root .cmd-picker-item.active,
+:root .file-picker-item.active,
+:root .sidebar-action-btn.active {
   background: var(--v2-selected-fill);
   box-shadow: var(--v2-selected-ring);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .team-filter-chip.on,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-file-row.selected .git-file-row-line::before,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-option.selected,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .question-inline-option.selected,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-create-option.selected,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .appearance-mode-btn.active,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .appearance-skin-card.active {
+:root .team-filter-chip.on,
+:root .git-file-row.selected .git-file-row-line::before,
+:root .question-option.selected,
+:root .question-inline-option.selected,
+:root .profile-create-option.selected,
+:root .appearance-mode-btn.active,
+:root .appearance-skin-card.active {
   border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
   background-color: var(--v2-selected-fill);
 }
@@ -1138,23 +1127,23 @@
 /* ── Empty states ───────────────────────────────────────────────────
    One muted note recipe: small text, no italic, context-owned padding.
    Panel-level empties share the same breathing room. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette-empty,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-panel-empty,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tasks-panel-empty,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .agent-picker-empty,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .app-plugins-empty,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .sidebar-empty-note,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-panel-empty,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-panel-section-empty,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-card-empty {
+:root .palette-empty,
+:root .search-panel-empty,
+:root .tasks-panel-empty,
+:root .agent-picker-empty,
+:root .app-plugins-empty,
+:root .sidebar-empty-note,
+:root .git-panel-empty,
+:root .git-panel-section-empty,
+:root .side-card-empty {
   font-size: var(--fs-sm);
   color: var(--fg-muted);
   font-style: normal;
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette-empty,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-panel-empty,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tasks-panel-empty,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .agent-picker-empty {
+:root .palette-empty,
+:root .search-panel-empty,
+:root .tasks-panel-empty,
+:root .agent-picker-empty {
   padding: var(--space-6) var(--space-4);
   text-align: center;
 }
@@ -1166,30 +1155,30 @@
    shadow. Group 1 (modals/pickers/overlays) keeps glass.css's existing
    top-light wash; Group 2 (transcript cards) has no wash, so it gets the
    V2 sheen; the few surfaces outside both groups get the sheen too. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .modal,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-overlay > .settings-panel,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-overlay > .git-panel,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .panel-overlay > .panel-overlay-card,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-overlay > .perm-card,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-menu,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .model-picker,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .cmd-picker,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-picker,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-switcher__menu,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .appearance-panel,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .hover-pop,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .toast,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .recap-window,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-panel,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-bar,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .terminal-overlay > .terminal-panel,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .dev-trace-menu,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-dialog,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-overlay > .search-panel,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tasks-overlay > .tasks-panel,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-menu,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .field-picker-menu {
+:root .modal,
+:root .palette,
+:root .settings-overlay > .settings-panel,
+:root .git-overlay > .git-panel,
+:root .panel-overlay > .panel-overlay-card,
+:root .perm-overlay > .perm-card,
+:root .ctx-menu,
+:root .model-picker,
+:root .cmd-picker,
+:root .file-picker,
+:root .profile-switcher__menu,
+:root .appearance-panel,
+:root .hover-pop,
+:root .toast,
+:root .recap-window,
+:root .todo-panel,
+:root .monitor-bar,
+:root .terminal-overlay > .terminal-panel,
+:root .dev-trace-menu,
+:root .plugin-dialog,
+:root .search-overlay > .search-panel,
+:root .tasks-overlay > .tasks-panel,
+:root .project-picker-menu,
+:root .field-picker-menu {
   background-color: var(--v2-glass-fill);
   border-color: var(--v2-glass-border);
   backdrop-filter: var(--v2-glass-blur);
@@ -1197,57 +1186,57 @@
 }
 
 /* Transcript cards carried a 2px frame; the V2 edge is a 1px line + rim. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .recap-window,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-panel,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-bar {
+:root .recap-window,
+:root .todo-panel,
+:root .monitor-bar {
   border: 1px solid var(--v2-glass-border);
   background-image: var(--v2-glass-sheen);
 }
 /* These sit outside glass.css's top-light roster and had no wash. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-picker,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-switcher__menu,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .hover-pop,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .toast {
+:root .file-picker,
+:root .profile-switcher__menu,
+:root .hover-pop,
+:root .toast {
   background-image: var(--v2-glass-sheen);
 }
 
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .modal,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .modal,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-dialog {
+:root .modal,
+:root .modal,
+:root .palette,
+:root .plugin-dialog {
   box-shadow: var(--v2-surface-insets), var(--modal-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-overlay > .settings-panel,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-overlay > .git-panel,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .panel-overlay > .panel-overlay-card,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-overlay > .perm-card,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tasks-overlay > .tasks-panel,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .terminal-overlay > .terminal-panel,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .dev-trace-menu,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-overlay > .search-panel {
+:root .settings-overlay > .settings-panel,
+:root .git-overlay > .git-panel,
+:root .panel-overlay > .panel-overlay-card,
+:root .perm-overlay > .perm-card,
+:root .tasks-overlay > .tasks-panel,
+:root .terminal-overlay > .terminal-panel,
+:root .dev-trace-menu,
+:root .search-overlay > .search-panel {
   box-shadow: var(--v2-surface-insets), var(--overlay-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .appearance-panel {
+:root .appearance-panel {
   box-shadow: var(--v2-surface-insets), var(--card-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .recap-window,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-panel,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-bar {
+:root .recap-window,
+:root .todo-panel,
+:root .monitor-bar {
   box-shadow: var(--v2-surface-insets-medium), var(--drawer-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-menu,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .model-picker,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .cmd-picker,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-picker,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-switcher__menu,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-menu,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .field-picker-menu {
+:root .ctx-menu,
+:root .model-picker,
+:root .cmd-picker,
+:root .file-picker,
+:root .profile-switcher__menu,
+:root .project-picker-menu,
+:root .field-picker-menu {
   box-shadow: var(--v2-surface-insets-small), var(--card-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .hover-pop {
+:root .hover-pop {
   box-shadow: var(--v2-surface-insets-small), var(--tooltip-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .toast {
+:root .toast {
   box-shadow:
     var(--v2-surface-insets-small),
     var(--toast-shadow),
@@ -1259,13 +1248,13 @@
    sheet, project switch, swarm monitor, context-orb
    breakdown and the monitor/todo detail cards. They share the small
    floating recipe and keep their own elevation token. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .schedule-picker,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-pop,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-swarm-pop,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-orb-pop,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-detail-pop,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-detail-pop,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .stats-pop {
+:root .schedule-picker,
+:root .project-pop,
+:root .subagent-swarm-pop,
+:root .ctx-orb-pop,
+:root .monitor-detail-pop,
+:root .todo-detail-pop,
+:root .stats-pop {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
@@ -1273,20 +1262,20 @@
   -webkit-backdrop-filter: var(--v2-glass-blur);
   box-shadow: var(--v2-surface-insets-small), var(--card-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .schedule-picker {
+:root .schedule-picker {
   box-shadow: var(--v2-surface-insets-small), var(--schedule-picker-shadow);
 }
 /* The orb's pointer follows the body fill, or the glass body would sit on
    a solid triangle. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-orb-pop::after {
+:root .ctx-orb-pop::after {
   border-top-color: var(--v2-glass-fill);
   filter: drop-shadow(0 1px 0 var(--v2-glass-border));
 }
 
 /* Selection toolbar + lightbox tools: the control-sized translation of
    the surface recipe (both are ~28px strips that float above content). */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .quote-selection-toolbar,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .lightbox-toolbar {
+:root .quote-selection-toolbar,
+:root .lightbox-toolbar {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
@@ -1294,52 +1283,52 @@
   -webkit-backdrop-filter: var(--v2-glass-blur);
   box-shadow: var(--v2-control-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .quote-selection-toolbar:hover {
+:root .quote-selection-toolbar:hover {
   background-color: var(--v2-control-hover-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-hover-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .lightbox-tool:hover:not(:disabled) {
+:root .lightbox-tool:hover:not(:disabled) {
   background-color: var(--v2-control-hover-fill);
 }
 /* Controls inside those popovers follow the same glass family: the
    project actions and schedule presets are chips, the custom-time field is
    a recessed well. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-pop-action,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .schedule-preset {
+:root .project-pop-action,
+:root .schedule-preset {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-pop-action:hover:not(:disabled),
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .schedule-preset:hover {
+:root .project-pop-action:hover:not(:disabled),
+:root .schedule-preset:hover {
   background-color: var(--v2-control-hover-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-hover-shadow);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .schedule-custom input {
+:root .schedule-custom input {
   background-color: var(--v2-field-fill);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-field-inset);
 }
 
 /* Interior dividers follow the glass line, not the opaque border. */
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .modal .modal-header,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .modal .modal-footer,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .panel-overlay-card .modal-header,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .panel-overlay-card .modal-footer,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-card .modal-header,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-card .modal-footer,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette .palette-input,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .panel-overlay-card .palette-input,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-overlay > .git-panel .git-panel-header,
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-overlay > .settings-panel .settings-panel-header {
+:root .modal .modal-header,
+:root .modal .modal-footer,
+:root .panel-overlay-card .modal-header,
+:root .panel-overlay-card .modal-footer,
+:root .perm-card .modal-header,
+:root .perm-card .modal-footer,
+:root .palette .palette-input,
+:root .panel-overlay-card .palette-input,
+:root .git-overlay > .git-panel .git-panel-header,
+:root .settings-overlay > .settings-panel .settings-panel-header {
   border-color: color-mix(in srgb, var(--v2-glass-border) 85%, transparent);
 }
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-menu .ctx-menu-sep {
+:root .ctx-menu .ctx-menu-sep {
   background: color-mix(in srgb, var(--v2-glass-border) 85%, transparent);
 }
 
@@ -1347,40 +1336,40 @@
    under the editor; fall back to the solid surface (same safety net as
    glass.css's floating surfaces). */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .composer-card,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .modal,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .palette,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-overlay > .settings-panel,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-overlay > .git-panel,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .panel-overlay > .panel-overlay-card,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .perm-overlay > .perm-card,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-menu,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .model-picker,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .cmd-picker,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .file-picker,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .profile-switcher__menu,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .appearance-panel,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .hover-pop,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .toast,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .recap-window,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-panel,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .schedule-picker,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-pop,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .subagent-swarm-pop,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .ctx-orb-pop,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-detail-pop,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .todo-detail-pop,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .stats-pop,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .quote-selection-toolbar,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .lightbox-toolbar,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-dialog,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .search-overlay > .search-panel,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .terminal-overlay > .terminal-panel,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .dev-trace-menu,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .tasks-overlay > .tasks-panel,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .project-picker-menu,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .field-picker-menu,
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .monitor-bar {
+  :root .composer-card,
+  :root .modal,
+  :root .palette,
+  :root .settings-overlay > .settings-panel,
+  :root .git-overlay > .git-panel,
+  :root .panel-overlay > .panel-overlay-card,
+  :root .perm-overlay > .perm-card,
+  :root .ctx-menu,
+  :root .model-picker,
+  :root .cmd-picker,
+  :root .file-picker,
+  :root .profile-switcher__menu,
+  :root .appearance-panel,
+  :root .hover-pop,
+  :root .toast,
+  :root .recap-window,
+  :root .todo-panel,
+  :root .schedule-picker,
+  :root .project-pop,
+  :root .subagent-swarm-pop,
+  :root .ctx-orb-pop,
+  :root .monitor-detail-pop,
+  :root .todo-detail-pop,
+  :root .stats-pop,
+  :root .quote-selection-toolbar,
+  :root .lightbox-toolbar,
+  :root .plugin-dialog,
+  :root .search-overlay > .search-panel,
+  :root .terminal-overlay > .terminal-panel,
+  :root .dev-trace-menu,
+  :root .tasks-overlay > .tasks-panel,
+  :root .project-picker-menu,
+  :root .field-picker-menu,
+  :root .monitor-bar {
     background-color: var(--bg-elev);
     background-image: none;
     border-color: var(--border);
@@ -1394,8 +1383,8 @@
    motion turns the lens/halo travel into a jump while keeping the
    opacity fade. Unsupported browsers ignore both queries. */
 @media (prefers-reduced-transparency: reduce) {
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]),
-  :root[data-theme="light"]:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) {
+  :root,
+  :root[data-theme="light"] {
     --v2-glass-fill: var(--bg-elev);
     --v2-glass-blur: none;
     --v2-glass-sheen: none;
@@ -1405,16 +1394,16 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-nav-lens[data-ready="true"],
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-tab-lens[data-ready="true"],
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-group-lens[data-ready="true"],
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .settings-leaf-lens[data-ready="true"],
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .shortcut-help-lens[data-ready="true"],
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .plugin-center-lens[data-ready="true"],
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .side-git-lens[data-ready="true"],
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .git-tabs-lens[data-ready="true"],
-  :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .resource-tabs-lens[data-ready="true"],
-:root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .session-list-halo[data-ready="true"] {
+  :root .session-nav-lens[data-ready="true"],
+  :root .side-tab-lens[data-ready="true"],
+  :root .settings-group-lens[data-ready="true"],
+  :root .settings-leaf-lens[data-ready="true"],
+  :root .shortcut-help-lens[data-ready="true"],
+  :root .plugin-center-lens[data-ready="true"],
+  :root .side-git-lens[data-ready="true"],
+  :root .git-tabs-lens[data-ready="true"],
+  :root .resource-tabs-lens[data-ready="true"],
+:root .session-list-halo[data-ready="true"] {
     transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
   }
 }

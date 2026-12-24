@@ -41,23 +41,19 @@ async function openPanel() {
 describe('AppearancePanel background section', () => {
   afterEach(() => cleanup())
 
-  it('shows the Background section for default skin', async () => {
-    renderPanel('default')
-    await openPanel()
-    expect(screen.getByText('Background')).toBeTruthy()
-  })
-  it('shows the Background section for glow skin', async () => {
-    renderPanel('glow')
-    await openPanel()
-    expect(screen.getByText('Background')).toBeTruthy()
-  })
-  it('hides the Background section for hc / anthropic / soft-hc', async () => {
-    for (const skin of ['anthropic', 'hc', 'soft-hc'] as const) {
+  it('shows the Background section for both skins', async () => {
+    for (const skin of ['default', 'material'] as const) {
       const { unmount } = renderPanel(skin)
       await openPanel()
-      expect(screen.queryByText('Background')).toBeNull()
+      expect(screen.getByText('Background')).toBeTruthy()
       unmount()
     }
+  })
+  it('offers only the two skins in the Skin row', async () => {
+    renderPanel('material')
+    await openPanel()
+    expect(screen.getByRole('button', { name: /^Default/ }).getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByRole('button', { name: /^Material/ }).getAttribute('aria-pressed')).toBe('true')
   })
 
   it('portals to <body> and stamps the marker so the wallpaper remap reaches the panel', async () => {
@@ -233,20 +229,11 @@ describe('AppearancePanel transparency modes', () => {
     expect(within(group).getByRole('radio', { name: 'Opaque' }).getAttribute('aria-checked')).toBe('false')
   })
 
-  it('shows the modes on anthropic — its warm glass is still translucent', async () => {
-    renderPanel('anthropic')
+  it('shows the modes on material — its surface is still configurable', async () => {
+    renderPanel('material')
     await openPanel()
     expect(screen.getByRole('radiogroup', { name: 'Transparency' })).toBeTruthy()
-  })
-
-  it('offers Opaque on hc / soft-hc / brutalist — direct surfaces still use it', async () => {
-    for (const skin of ['hc', 'soft-hc', 'brutalist'] as const) {
-      const { unmount } = renderPanel(skin)
-      await openPanel()
-      expect(screen.getByRole('radiogroup', { name: 'Transparency' })).toBeTruthy()
-      expect(screen.getByRole('radio', { name: 'Opaque' })).toBeTruthy()
-      unmount()
-    }
+    expect(screen.getByRole('radio', { name: 'Opaque' })).toBeTruthy()
   })
 
   it('reports opaque when the new mode is selected', async () => {

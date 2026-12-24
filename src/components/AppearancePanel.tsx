@@ -20,7 +20,6 @@ import type { RefObject } from 'react'
 import { FloatingSurfaceProvider, useFloatingSurface } from '../hooks/useFloatingSurface'
 import type { FloatingDismissReason } from '../hooks/floating-surface-registry'
 import type { Skin, Theme, TransparencyMode } from '../utils/theme'
-import { isBackgroundLocked } from '../utils/theme'
 import { ACCENT_COLORS, markPortaledSurface } from '../theme'
 import { useOutsideMouseDown } from '../hooks/useOutsideMouseDown'
 import type { BackgroundSetting } from '../theme'
@@ -62,47 +61,14 @@ const SKIN_OPTIONS: { value: Skin; labelKey: SettingsKey; descKey: SettingsKey }
     labelKey: 'appearance.skin.default.label',
     descKey: 'appearance.skin.default.desc',
   },
-  { value: 'glow', labelKey: 'appearance.skin.glow.label', descKey: 'appearance.skin.glow.desc' },
   {
-    value: 'anthropic',
-    labelKey: 'appearance.skin.anthropic.label',
-    descKey: 'appearance.skin.anthropic.desc',
-  },
-  { value: 'hc', labelKey: 'appearance.skin.hc.label', descKey: 'appearance.skin.hc.desc' },
-  {
-    value: 'soft-hc',
-    labelKey: 'appearance.skin.softHc.label',
-    descKey: 'appearance.skin.softHc.desc',
-  },
-  {
-    value: 'brutalist',
-    labelKey: 'appearance.skin.brutalist.label',
-    descKey: 'appearance.skin.brutalist.desc',
+    value: 'material',
+    labelKey: 'appearance.skin.material.label',
+    descKey: 'appearance.skin.material.desc',
   },
 ]
 
 const BACKGROUND_DEFAULT: BackgroundSetting = { pref: { kind: 'none' }, opacity: 0.85 }
-
-/** Anthropic's locked brand accent (terracotta). Mirrors the value in
- *  styles.css's [data-skin="anthropic"] block — shown as a non-interactive
- *  swatch so users see the colour is fixed, not pickable. */
-const ANTHROPIC_ACCENT = '#d97757'
-
-/** HC locked accent (bright blue). Mirrors the value in tokens.css's
- *  [data-skin="hc"] block — the HC light variant uses #0000FF but the
- *  swatch shows the dark-variant colour; the lock message clarifies it is
- *  fixed, not pickable. */
-const HC_ACCENT = '#0080FF'
-
-/** soft-hc locked accent (indigo). Mirrors the dark variant in tokens.css's
- *  [data-skin="soft-hc"] block. The light variant uses #3b5bdb; the swatch
- *  shows the dark-variant colour and the lock message clarifies it is fixed. */
-const SOFT_HC_ACCENT = '#7b8cde'
-
-/** brutalist locked accents (yellow / orange / blue sticker palette). Mirrors
- *  the values in tokens.css's [data-skin="brutalist"] block — shown as
- *  non-interactive swatches so users see the palette is fixed, not pickable. */
-const BRUTALIST_ACCENTS = ['#ffe600', '#ff4d00', '#3b5bff']
 
 const MODE_OPTIONS: { value: Theme; labelKey: SettingsKey; icon: ReactNode }[] = [
   { value: 'light', labelKey: 'appearance.mode.light', icon: <IconSun size={16} /> },
@@ -362,69 +328,18 @@ function AppearancePopover({
       {/* Accent */}
       <div className="appearance-section">
         <div className="appearance-heading">{t('appearance.accent')}</div>
-        {skin === 'brutalist' ? (
-          <div className="appearance-accent-locked">
-            {BRUTALIST_ACCENTS.map((c) => (
-              <span
-                key={c}
-                className="appearance-accent-locked-swatch"
-                style={{ background: c }}
-                aria-hidden
-              />
-            ))}
-            <span className="appearance-accent-locked-label">
-              {t('appearance.lockedBrutalist')}
-            </span>
-          </div>
-        ) : skin === 'anthropic' ? (
-          <div className="appearance-accent-locked">
-            <span
-              className="appearance-accent-locked-swatch"
-              style={{ background: ANTHROPIC_ACCENT }}
-              aria-hidden
-            />
-            <span className="appearance-accent-locked-label">
-              {t('appearance.lockedAnthropic')}
-            </span>
-          </div>
-        ) : skin === 'hc' ? (
-          <div className="appearance-accent-locked">
-            <span
-              className="appearance-accent-locked-swatch"
-              style={{ background: HC_ACCENT }}
-              aria-hidden
-            />
-            <span className="appearance-accent-locked-label">
-              {t('appearance.lockedHc')}
-            </span>
-          </div>
-        ) : skin === 'soft-hc' ? (
-          <div className="appearance-accent-locked">
-            <span
-              className="appearance-accent-locked-swatch"
-              style={{ background: SOFT_HC_ACCENT }}
-              aria-hidden
-            />
-            <span className="appearance-accent-locked-label">
-              {t('appearance.lockedSoftHc')}
-            </span>
-          </div>
-        ) : (
-          <AccentSwatchGrid
-            value={accentColor}
-            onChange={(v) => onAccent(v ?? ACCENT_COLORS[0].accent)}
-            ariaLabel={t('appearance.accentColour')}
-          />
-        )}
+        <AccentSwatchGrid
+          value={accentColor}
+          onChange={(v) => onAccent(v ?? ACCENT_COLORS[0].accent)}
+          ariaLabel={t('appearance.accentColour')}
+        />
       </div>
 
       {/* Background */}
-      {!isBackgroundLocked(skin) && (
-        <div className="appearance-section">
-          <div className="appearance-heading">{t('appearance.background')}</div>
-          <BackgroundPicker setting={background} onChange={onBackgroundChange} />
-        </div>
-      )}
+      <div className="appearance-section">
+        <div className="appearance-heading">{t('appearance.background')}</div>
+        <BackgroundPicker setting={background} onChange={onBackgroundChange} />
+      </div>
     </div>,
     document.body,
       )}

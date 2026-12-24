@@ -448,7 +448,7 @@ export function attachOverlayScrollbar(
         // Re-evaluate geometry/hide now that `dragging` is false: if content
         // shrank to no-overflow mid-drag, the !dragging guard had kept the
         // track rendered — this update adds os-track-hidden so the thumb
-        // doesn't linger (permanently visible in HC skin).
+        // doesn't linger.
         scheduleUpdate()
         scheduleHide()
       }

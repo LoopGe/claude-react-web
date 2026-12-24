@@ -10,7 +10,7 @@ import { renderHook, act } from '@testing-library/react'
 import { useTheme } from './useTheme'
 import { TRANSPARENCY_KEY } from '../utils/theme'
 
-describe('useTheme — accent lock on skins', () => {
+describe('useTheme — skin is orthogonal to the accent', () => {
   beforeEach(() => {
     window.localStorage.clear()
   })
@@ -27,21 +27,16 @@ describe('useTheme — accent lock on skins', () => {
     document.documentElement.removeAttribute('data-skin')
   })
 
-  it('clears inline accent overrides when the skin locks the accent', () => {
+  it('applies the chosen accent on the default skin', () => {
     const { result } = renderHook(() => useTheme())
     act(() => result.current.setAccentColor('#ff0000'))
     expect(document.documentElement.style.getPropertyValue('--accent')).toBe('#ff0000')
-    act(() => result.current.setSkin('brutalist'))
-    const root = document.documentElement.style
-    expect(root.getPropertyValue('--accent')).toBe('')
-    expect(root.getPropertyValue('--accent-strong')).toBe('')
-    expect(root.getPropertyValue('--on-accent')).toBe('')
   })
-  it('restores the user accent when switching back to an unlocked skin', () => {
+  it('keeps the user accent when switching to material', () => {
     const { result } = renderHook(() => useTheme())
     act(() => result.current.setAccentColor('#ff0000'))
-    act(() => result.current.setSkin('brutalist'))
-    act(() => result.current.setSkin('default'))
+    act(() => result.current.setSkin('material'))
+    expect(document.documentElement.getAttribute('data-skin')).toBe('material')
     expect(document.documentElement.style.getPropertyValue('--accent')).toBe('#ff0000')
   })
 })

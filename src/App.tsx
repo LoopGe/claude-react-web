@@ -534,15 +534,13 @@ export function App() {
     transparency,
     setTransparency,
   } = useTheme()
-  // Global background (default/glow skins). Depends on `skin` so a switch to a
-  // background-locked skin suppresses the effect but keeps the stored choice
-  // (see useBackground). An image rides the CSS background; a video comes back
+  // Global background. An image rides the CSS background; a video comes back
   // as `activeVideoSrc` and is rendered as its own element below.
   const {
     setting: backgroundSetting,
     setSetting: setBackgroundSetting,
     activeVideoSrc: backgroundVideoSrc,
-  } = useBackground(skin)
+  } = useBackground()
   /** Ids currently being resumed — briefly disables the item so a double-
    *  click doesn't fire two POSTs. */
   const [resuming, setResuming] = useState<Set<string>>(new Set())
@@ -5617,7 +5615,6 @@ export function App() {
                       snippets={snippets}
                       onOpenSnippetsManager={openSnippetsManager}
                       onSaveCurrentAsSnippet={saveCurrentAsSnippet}
-                      skin={skin}
                     />
                   </ErrorBoundary>
                 </PanelSlot>

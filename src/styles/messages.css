@@ -262,21 +262,13 @@
      · NOTICE  plugin_install / refusal_fallback / informational levels —
        --msg-notice-bg, a LAZY alias of --bg-elev-2, each with a 3px accent rail.
        Both runtime bands therefore own a --msg-* knob, so a skin can retune
-       MACHINE or NOTICE alone instead of dragging --bg-elev-2 (136 consumers:
-       table headers, chips, badges) with it. Lazy rather than a fixed hex
-       because every theme/skin block targets <html>, so one var() reference
-     resolves to that block's own --bg-elev-2 — twelve contexts, zero copies,
-     zero visual change on landing.
-   Measured in Lab dE across the eight skin/theme contexts that INHERIT these
-   tokens (soft-hc, glow and anthropic ship no --msg-* override of their own):
-   PROSE↔MACHINE is 4.8–11.1 (tightest in glow light), MACHINE↔NOTICE 1.9–12.5
-   (tightest in glow light, where the two nearly coincide). The notice band is
-   deliberately the tighter pair: those cards always carry a 3px accent rail, so
-   the ground is not their only cue. The hc skin sets --msg-tool-result-bg equal
-   to its own --bg-elev-2 in both themes and drops to zero there, labelling the
-   frame by rim colour instead; brutalist collapses it in dark and keeps a step
-   in light. Both own that call, so message-bands.test.ts exempts SKIN contexts
-   from the separation claim and never from the AA claim. */
+   MACHINE or NOTICE alone instead of dragging --bg-elev-2 (136 consumers:
+   table headers, chips, badges) with it. Lazy rather than a fixed hex
+   because every theme/skin block targets <html>, so one var() reference
+   resolves to that block's own --bg-elev-2 — zero copies, zero visual change
+   on landing.
+   message-bands.test.ts pins the PROSE↔MACHINE and PROSE↔NOTICE separation
+   and the AA contrast of the muted header copy across every context. */
 .msg.tool { background: var(--msg-tool-bg); color: var(--msg-tool-fg); border-style: dashed; border-color: var(--msg-tool-border); }
 .msg.tool-result { background: var(--msg-tool-result-bg); border-color: var(--msg-tool-result-border); }
 /* Subagent assistant turns — same silhouette as a regular assistant card
@@ -1849,10 +1841,9 @@
   border: none;
   /* No `outline: none` here. This rule is (0,1,1) — class + type — so it used
      to beat the global `:focus-visible` (0,1,0) and leave the field with no
-     keyboard indication outside the glow skin (whose [data-skin="glow"]
-     :focus-visible at (0,2,0) happened to rescue it). Dropping the declaration
-     lets the global ring paint, matching .model-picker-input /
-     .git-panel-filter-input / .palette-input which all render that ring. */
+     keyboard indication. Dropping the declaration lets the global ring paint,
+     matching .model-picker-input / .git-panel-filter-input / .palette-input
+     which all render that ring. */
   color: var(--fg);
   font-family: var(--sans);
   font-size: var(--fs-base);

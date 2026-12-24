@@ -106,7 +106,7 @@
    ghost. The hover follows the base .btn-danger-solid pairing (deepen to
    --danger-hover) app-wide — primary lifts, danger deepens is the existing
    language; the resting pair carries the repo's 4.5:1 ink pin. Longhand
-   background-color as above, so the glow skin's background-image sheen
+   background-color as above, so any background-image sheen
    survives layered on the fill. */
 .btn-icon.btn-danger-solid {
   background-color: var(--danger);

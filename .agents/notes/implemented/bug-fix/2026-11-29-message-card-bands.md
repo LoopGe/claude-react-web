@@ -67,22 +67,13 @@ and one anatomy with one ground beats a per-frame band label.
 
 ## Skin behaviour
 
-`soft-hc`, `glow` and `anthropic` ship no `--msg-*` override, so they inherit
-the band and get a visible separation (worst case 4.8 dE, glow light). The `hc`
-and `brutalist` skins DO override, and they are exempt from the band-separation
-pin because each owns its own ground decision: `hc` sets `--msg-tool-result-bg`
-equal to its own `--bg-elev-2` in **both** themes, so MACHINE↔NOTICE collapses
-to 0 and the frame is labelled by the rim (`#00ffff` / `#0000cc`) instead of the
-fill — the correct outcome for a skin whose whole premise is rim-not-fill.
-`brutalist` collapses it in dark (both `#26231f`) but keeps a 4.8 dE step in
-light (`#e5e0d0` machine against `#f0ece0` notice), so the exemption is about
-who decides, not about what the value happens to be. The AA claim is never
-exempted — every skin must clear it.
-
-Brutalist needed one addition: it re-paints the machine band **warm**, and it
-never overrode `--msg-system-bg` (there was no need while that token was a
-neutral grey). Without `--msg-system-border: #f2ede0` / `#111111`, `.msg.system`
-would have been the only cool card in a deliberately cream skin.
+Both surviving skins (`default` and `material`) ship no `--msg-*` override, so
+they inherit the band and get a visible separation. The former `hc` and
+`brutalist` skins overrode `--msg-tool-result-bg` and were exempt from the
+band-separation pin because each owned its ground decision; both skins were
+retired by the [skin consolidation](../simplification/2026-12-24-skin-consolidation.md),
+so that exemption no longer exists. The AA claim is never exempted — every
+context must clear it.
 
 ## Alternatives considered
 

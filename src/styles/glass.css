@@ -18,9 +18,9 @@
      1. `background-color` switches from opaque --bg-elev to translucent
         --glass-surface-bg, and `backdrop-filter` blurs whatever sits
         behind the surface. We use `background-color` (NOT the shorthand)
-        so the glow skin's --surface-gradient background-image survives
-        on `.model-picker`, `.ctx-menu`, etc. and layers on top of the
-        translucent fill instead of being reset.
+        so any multi-layer background-image on `.model-picker`, `.ctx-menu`,
+        etc. survives and layers on top of the translucent fill instead of
+        being reset.
      2. `box-shadow` chains the surface's existing elevation shadow
         (--modal-shadow / --card-shadow / --overlay-shadow / etc.) with
         the inset --glass-edge-highlight that paints the iOS-style top
@@ -36,10 +36,9 @@
    ────────────────────────────────────────────────────────────────────
    `data-transparency="off"` on <html> makes every frosted-glass surface
    render opaque: it collapses the translucent fill to the solid --bg-elev,
-   drops the blur, and removes the edge highlight — the same token recipe
-   the a11y skins already use. `:root` IS <html>, so this selector ties
-   the highest-specificity skin token block ([data-skin=…][data-theme=light],
-   0-2-0) and wins by cascade order (glass.css loads after tokens.css).
+   drops the blur, and removes the edge highlight. `:root` IS <html>, so
+   this selector ties the theme token block ([data-theme="light"], 0-2-0)
+   and wins by cascade order (glass.css loads after tokens.css).
    The wallpaper-driven chrome translucency (--app-chrome-alpha /
    --app-surface-alpha) is deliberately NOT touched — that remains the
    Background section's sliders.
@@ -89,11 +88,6 @@
 :root[data-transparency="opaque"] .lightbox-toolbar,
 :root[data-transparency="opaque"] .lightbox-nav {
   background-color: var(--bg-elev-solid);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-:root[data-transparency="opaque"][data-skin="brutalist"] .working-bar::before {
-  background-color: var(--bt-yellow);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -183,17 +177,6 @@
    theme token, and the glow). */
 .toast { box-shadow: var(--glass-edge-highlight), var(--toast-shadow), 0 0 18px color-mix(in srgb, var(--kind-tint, var(--accent)) 12%, transparent); }
 
-/* Glow skin already chains its own accent-tinted glow into .toast's
-   box-shadow (see tokens.css `[data-skin="glow"] .toast`). Re-chain it
-   here so the glass meniscus stays on top while preserving the
-   per-toast --kind-tint glow. */
-[data-skin="glow"] .toast {
-  box-shadow:
-    var(--glass-edge-highlight),
-    var(--toast-shadow),
-    0 0 16px color-mix(in srgb, var(--kind-tint, var(--accent)) 18%, transparent);
-}
-
 /* Fallback for browsers without backdrop-filter (older Firefox, etc.):
    reinstate opaque surface fills so contrast stays predictable. Safari
    has shipped backdrop-filter since 9 and all evergreen browsers do too,
@@ -255,21 +238,19 @@
    adds a soft 40px feathered halo on top so the surface "swells"
    slightly in the corner where light would hit).
 
-   Skipped for the glow skin which already paints --surface-gradient
-   onto these surfaces (would compound and over-light). Also skipped for
-   the High Contrast skin (hc): its flat pure-bg aesthetic relies on 1px
-   solid borders, and a faint fg wash would undermine it.
+   Skipped in the no-frost and opaque transparency modes, which keep their
+   flat solid fills.
    ════════════════════════════════════════════════════════════════════ */
-html:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .modal,
-html:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .palette,
-html:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .settings-overlay > .settings-panel,
-html:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .git-overlay > .git-panel,
-html:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .panel-overlay > .panel-overlay-card,
-html:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .perm-overlay > .perm-card,
-html:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .ctx-menu,
-html:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .model-picker,
-html:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .cmd-picker,
-html:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .appearance-panel {
+html:not([data-transparency="off"]):not([data-transparency="opaque"]) .modal,
+html:not([data-transparency="off"]):not([data-transparency="opaque"]) .palette,
+html:not([data-transparency="off"]):not([data-transparency="opaque"]) .settings-overlay > .settings-panel,
+html:not([data-transparency="off"]):not([data-transparency="opaque"]) .git-overlay > .git-panel,
+html:not([data-transparency="off"]):not([data-transparency="opaque"]) .panel-overlay > .panel-overlay-card,
+html:not([data-transparency="off"]):not([data-transparency="opaque"]) .perm-overlay > .perm-card,
+html:not([data-transparency="off"]):not([data-transparency="opaque"]) .ctx-menu,
+html:not([data-transparency="off"]):not([data-transparency="opaque"]) .model-picker,
+html:not([data-transparency="off"]):not([data-transparency="opaque"]) .cmd-picker,
+html:not([data-transparency="off"]):not([data-transparency="opaque"]) .appearance-panel {
   background-image: linear-gradient(
     to bottom,
     color-mix(in srgb, var(--fg) 4%, transparent) 0%,
@@ -278,43 +259,19 @@ html:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):
 }
 /* Light theme: keep the wash but cooler — too much white-over-white
    crushes the soft tint, so we use a near-transparent slate-ish fill. */
-html[data-theme="light"]:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .modal,
-html[data-theme="light"]:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .palette,
-html[data-theme="light"]:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .settings-overlay > .settings-panel,
-html[data-theme="light"]:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .git-overlay > .git-panel,
-html[data-theme="light"]:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .panel-overlay > .panel-overlay-card,
-html[data-theme="light"]:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .perm-overlay > .perm-card,
-html[data-theme="light"]:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .ctx-menu,
-html[data-theme="light"]:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .model-picker,
-html[data-theme="light"]:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .cmd-picker,
-html[data-theme="light"]:not([data-skin="glow"]):not([data-skin="hc"]):not([data-skin="brutalist"]):not([data-transparency="off"]):not([data-transparency="opaque"]) .appearance-panel {
+html[data-theme="light"]:not([data-transparency="off"]):not([data-transparency="opaque"]) .modal,
+html[data-theme="light"]:not([data-transparency="off"]):not([data-transparency="opaque"]) .palette,
+html[data-theme="light"]:not([data-transparency="off"]):not([data-transparency="opaque"]) .settings-overlay > .settings-panel,
+html[data-theme="light"]:not([data-transparency="off"]):not([data-transparency="opaque"]) .git-overlay > .git-panel,
+html[data-theme="light"]:not([data-transparency="off"]):not([data-transparency="opaque"]) .panel-overlay > .panel-overlay-card,
+html[data-theme="light"]:not([data-transparency="off"]):not([data-transparency="opaque"]) .perm-overlay > .perm-card,
+html[data-theme="light"]:not([data-transparency="off"]):not([data-transparency="opaque"]) .ctx-menu,
+html[data-theme="light"]:not([data-transparency="off"]):not([data-transparency="opaque"]) .model-picker,
+html[data-theme="light"]:not([data-transparency="off"]):not([data-transparency="opaque"]) .cmd-picker,
+html[data-theme="light"]:not([data-transparency="off"]):not([data-transparency="opaque"]) .appearance-panel {
   background-image: linear-gradient(
     to bottom,
     color-mix(in srgb, var(--fg) 2.5%, transparent) 0%,
     transparent 80px
   );
 }
-
-/* ::-webkit-scrollbar-thumb is a non-element pseudo — the
-   --radius-pill token override (→ 0) handles the radius, but we still
-   need to drop the transparent-border + padding-box clip that insets
-   the thumb (HC wants a hard-edged fill that meets the track, not a
-   floating pill).
-
-   NOTE the selector shape: `html[data-skin="hc"]::-webkit-scrollbar-thumb`
-   (NO space before ::-) — the document scrollbar lives on <html> itself,
-   which carries data-skin. A descendant selector like
-   `[data-skin="hc"] ::-webkit-scrollbar-thumb` would only match scrollbars
-   on elements INSIDE a skinned ancestor, never <html>'s own. Firefox's
-   scrollbar-color is already opaque via the token cascade. */
-html[data-skin="hc"]::-webkit-scrollbar-thumb,
-html[data-skin="hc"]::-webkit-scrollbar-thumb:hover,
-html[data-skin="hc"]::-webkit-scrollbar-thumb:active,
-[data-skin="hc"] ::-webkit-scrollbar-thumb,
-[data-skin="hc"] ::-webkit-scrollbar-thumb:hover,
-[data-skin="hc"] ::-webkit-scrollbar-thumb:active {
-  border: 0 !important;
-  background-clip: border-box !important;
-}
-
-

@@ -122,35 +122,6 @@
        selector; .ctx-menu does not scroll at all. So don't add a thumb rule for a
        self-scroller root as "insurance"; it can never fire. */
 
-/* glow skin: faint accent halo on the thumb. Mirrors tokens.css:725-728. */
-[data-skin="glow"] .chat-panel .os-thumb,
-[data-skin="glow"] .sidebar .os-thumb,
-[data-skin="glow"] [data-portaled] .os-thumb {
-  box-shadow: var(--accent-glow);
-}
-
-/* High-contrast skin: opaque, always visible, hard-edged fill that meets the
-   track. Mirrors glass.css:229-235 — including dropping the transparent
-   border + padding-box clip so HC is a solid rectangle, not a floating pill. */
-[data-skin="hc"] .os-thumb,
-[data-skin="hc"] .os-thumb:hover,
-[data-skin="hc"] .os-thumb:active {
-  background: var(--fg);
-  border: 0;
-  background-clip: border-box;
-  opacity: 1;
-}
-[data-skin="hc"] .os-track .os-thumb {
-  pointer-events: auto;
-}
-[data-skin="hc"] .os-track:not(.os-track-hidden) {
-  /* keep the track eligible for visibility even without .os-visible */
-  display: block;
-}
-[data-skin="hc"] .os-track:not(.os-track-hidden) .os-thumb {
-  opacity: 1;
-}
-
 /* Reduced motion: skip the fade — show the thumb while visible, no transition.
    Keeps the affordance for users who disable motion, without animating. */
 @media (prefers-reduced-motion: reduce) {

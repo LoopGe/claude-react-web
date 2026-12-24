@@ -54,7 +54,7 @@ describe('specificity helper (self-test)', () => {
     ['.stepper-input:focus', [0, 2, 0]],
     ['.project-picker-search input', [0, 1, 1]],
     ['.session-item-rename-row .session-item-rename-input', [0, 2, 0]],
-    ['[data-skin="glow"] :focus-visible', [0, 2, 0]],
+    ['[data-theme="dark"] :focus-visible', [0, 2, 0]],
     ['.stepper-btn:focus-visible', [0, 2, 0]],
     ['input', [0, 0, 1]],
     ['.a .b:focus', [0, 3, 0]],
@@ -139,7 +139,6 @@ function findCompanion(files: string[], controlClass: string): Companion {
 // Every stylesheet in the real load order (index.css chains them). Source order
 // breaks same-specificity ties, so do NOT use stylesheets() (alpha-sorted).
 const LOAD_ORDER = [
-  'brand-fonts.css',
   'tokens.css',
   'controls.css',
   'layout.css',
@@ -170,7 +169,6 @@ const LOAD_ORDER = [
   'titlebar.css',
   'glass.css',
   'glass-v2.css',
-  'brutalist.css',
   'overlay-scrollbar.css',
   'primitives.css',
 ]

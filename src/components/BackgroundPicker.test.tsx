@@ -23,7 +23,7 @@ function setting(pref: BackgroundSetting['pref'], opacity = 0.85): BackgroundSet
  *  its real owner (as App.tsx does) against real localStorage, so a write that
  *  the owner rejects is actually observable as the UI snapping back. */
 function WithRealBackgroundOwner() {
-  const { setting, setSetting } = useBackground('default')
+  const { setting, setSetting } = useBackground()
   return <BackgroundPicker setting={setting} onChange={setSetting} />
 }
 

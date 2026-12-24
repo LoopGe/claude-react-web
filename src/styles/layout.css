@@ -1806,8 +1806,7 @@ body.resizing-col .app-body {
 }
 .session-item.mode-default { --mode-color: var(--fg-muted); }
 /* danger modes pass 3:1 on their own tint with only ~0.1 to spare, so they take
-   the ink too. The accent modes still use --accent as ink — there is no
-   --accent-text to point at yet (anthropic light measures 2.27:1). */
+   the ink too. The accent modes still use --accent as ink. */
 .session-item.mode-bypassPermissions,
 .session-item.mode-dontAsk {
   --mode-color: var(--danger);
@@ -2231,7 +2230,7 @@ body.resizing-col .app-body {
 .crash-title {
   margin: 0;
   color: var(--fg);
-  font-family: var(--font-head, var(--sans));
+  font-family: var(--sans);
   font-size: var(--fs-lg);
 }
 .crash-detail {

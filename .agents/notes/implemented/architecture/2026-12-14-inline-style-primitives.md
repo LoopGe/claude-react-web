@@ -54,9 +54,8 @@ The same pass put type and icons on fixed scales, guarded by
   18 → 20 for the plugin card icons, matching the plugin detail head.
 
 - Every `font-weight` is a `--fw-*` token (`regular` 400, `medium` 500,
-  `semibold` 600, `bold` 700, `black` 900 for the brutalist display face);
-  the one 650 became `semibold`. `@font-face` descriptors in brand-fonts.css
-  stay numeric (no `var()` there).
+  `semibold` 600, `bold` 700, `black` 900 for display weights); the one 650
+  became `semibold`.
 - Ring spinners share `--motion-duration-spin` (0.8s; the 0.7s, 0.9s and 1s
   outliers joined it). One-off `150ms ease` / `160ms ease` transitions use
   `--motion-duration-fast` + `--motion-ease-standard`; the toast move is

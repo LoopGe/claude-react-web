@@ -45,8 +45,7 @@ describe('size scales', () => {
   })
 
   it('font-weight goes through --fw-* tokens', () => {
-    // brand-fonts.css holds @font-face descriptors, where var() is not allowed.
-    const sheets = files(STYLES, (n) => n.endsWith('.css') && n !== 'tokens.css' && n !== 'brand-fonts.css')
+    const sheets = files(STYLES, (n) => n.endsWith('.css') && n !== 'tokens.css')
     const hits = sheets.flatMap((path) =>
       lineHits(path, /font-weight:\s*([^;}]+)/g, (m) => !/^(var\(--fw-[\w-]+\)|inherit)$/.test(m[1]!.trim())),
     )

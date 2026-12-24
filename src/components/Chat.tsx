@@ -143,7 +143,6 @@ import { BottomCardMotion } from './BottomCardMotion'
 import type { PastedImage, PermissionRequest, RewindFilesResult, SessionInfo, SlashCommand, SdkMessage } from '../types'
 import type { GlobalPrefs } from '../types/config'
 import { resolveSessionPrefs } from '../types/config'
-import type { Skin } from '../utils/theme'
 import type { ScheduledSendBody } from '../../shared/scheduled-send'
 import { buildOutgoingBody } from '../utils/message-body'
 import { intakeComposerFiles } from '../utils/image-intake'
@@ -487,9 +486,6 @@ interface Props {
    *  message-area context menu can offer a "Settings" item now that the
    *  header gear button is gone. */
   onOpenSettingsPanel?: (sessionId: string) => void
-  /** Active skin, forwarded to <TodoChecklist> so its pending / in-progress
-   *  markers can switch to square checkboxes under the High-Contrast skin. */
-  skin?: Skin
 }
 
 interface SendMessageResponse {
@@ -529,7 +525,6 @@ export const Chat = memo(function Chat({
   onSessionUpdate, onRequestResumeForPanel, resumeOpen, onResumeIntoPanel, onCloseResume, onOpenSettingsTab, onShowHelp, onClearSession, onHandoffSession, onCancelHandoff, handoffing, settingsTabRequest, messageJumpTarget, searchOpen, onOpenSearch, onCloseSearch, terminalOpen, onCloseTerminal, onOpenTerminal, focused, panelVisible, showEpoch, composerFocusSignal: externalComposerFocusSignal, composerControls, composerShelf, globalPrefs, onRegisterInterrupt, onRegisterRecap, onRegisterBackground, onRegisterTurnActive, onRegisterScrollNav, onInterruptFired, historyOpen, onCloseHistory,
   onResume, onForkFromLastCompleted, onForkFromAnchor,
   snippets, onOpenSnippetsManager, onSaveCurrentAsSnippet, onClosePanel, onDelete, onAskConfirm, onDiscard, groupLabel, onCloseGroupPanels, onOpenSettingsPanel,
-  skin,
 }: Props) {
   // Lazy init reads the persisted draft for THIS session from sessionStorage.
   // The parent remounts Chat on session switch (<Chat key={session.id}>), so
@@ -2283,7 +2278,6 @@ export const Chat = memo(function Chat({
         <SessionBottomCards
           sessionId={session.id}
           working={session.working}
-          skin={skin}
           clearing={effectiveClearing}
           serverTasks={taskList}
         />
@@ -2293,7 +2287,7 @@ export const Chat = memo(function Chat({
         <div ref={setDockSlot} className="chat-dock-slot" />
       </>
     ),
-    [session.working, skin, effectiveClearing, session.id, taskList],
+    [session.working, effectiveClearing, session.id, taskList],
   )
 
   // Empty-state environment section: the MCP servers / built-in tools /

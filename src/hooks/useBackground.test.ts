@@ -26,14 +26,14 @@ describe('useBackground', () => {
   afterEach(() => {
     // Without this a hook left mounted by an earlier case keeps reacting to the
     // next case's localStorage writes (useLocalStorage syncs same-tab writes),
-    // so a later case's `has-bg` expectation is decided by a stale skin.
+    // so a later case's `has-bg` expectation is decided by a stale hook.
     cleanup()
     window.localStorage.clear()
     document.body.classList.remove('has-bg')
   })
 
   it('defaults to none and leaves the document untouched', () => {
-    const { result } = renderHook(() => useBackground('default'))
+    const { result } = renderHook(() => useBackground())
     expect(result.current.setting).toEqual({ pref: { kind: 'none' }, opacity: 0.85 })
     expect(cssVar('--app-bg-image')).toBe('none')
     expect(cssVar('--app-chrome-alpha')).toBe('100%')
@@ -41,14 +41,14 @@ describe('useBackground', () => {
   })
 
   it('does not enable the effect while a custom pref has an empty src', () => {
-    const { result } = renderHook(() => useBackground('default'))
+    const { result } = renderHook(() => useBackground())
     act(() => result.current.setSetting({ pref: { kind: 'custom', src: '' }, opacity: 0.7 }))
     expect(document.body.classList.contains('has-bg')).toBe(false)
     expect(cssVar('--app-bg-image')).toBe('none')
   })
 
-  it('applies a custom URL under the default skin', () => {
-    const { result } = renderHook(() => useBackground('default'))
+  it('applies a custom URL', () => {
+    const { result } = renderHook(() => useBackground())
     act(() => result.current.setSetting({ pref: { kind: 'custom', src: 'https://ex.com/bg.png' }, opacity: 0.7 }))
     expect(cssVar('--app-bg-image')).toBe('url("https://ex.com/bg.png")')
     expect(cssVar('--app-chrome-alpha')).toBe('70%')
@@ -56,7 +56,7 @@ describe('useBackground', () => {
   })
 
   it('applies the chrome blur, defaulting a stored setting that predates it', () => {
-    const { result } = renderHook(() => useBackground('default'))
+    const { result } = renderHook(() => useBackground())
     act(() => result.current.setSetting({ pref: { kind: 'custom', src: 'https://ex.com/bg.png' }, opacity: 0.7 }))
     expect(cssVar('--app-chrome-blur')).toBe(`${BACKGROUND_DEFAULT_BLUR}px`)
 
@@ -65,7 +65,7 @@ describe('useBackground', () => {
   })
 
   it('applies the content-surface alpha, defaulting a pref that predates it', () => {
-    const { result } = renderHook(() => useBackground('default'))
+    const { result } = renderHook(() => useBackground())
     act(() => result.current.setSetting({ pref: { kind: 'custom', src: 'https://ex.com/bg.png' }, opacity: 0.7 }))
     expect(cssVar('--app-surface-alpha')).toBe(`${Math.round(BACKGROUND_DEFAULT_SURFACE * 100)}%`)
 
@@ -73,34 +73,22 @@ describe('useBackground', () => {
     expect(cssVar('--app-surface-alpha')).toBe('50%')
   })
 
-  it('suppresses the effect under a locked skin but keeps the pref', () => {
-    const { result, rerender } = renderHook(({ skin }: { skin: 'default' | 'hc' }) => useBackground(skin), {
-      initialProps: { skin: 'default' },
-    })
-    act(() => result.current.setSetting({ pref: { kind: 'custom', src: 'https://ex.com/bg.png' }, opacity: 0.7 }))
-    expect(document.body.classList.contains('has-bg')).toBe(true)
-    rerender({ skin: 'hc' })
-    expect(document.body.classList.contains('has-bg')).toBe(false)
-    expect(cssVar('--app-bg-image')).toBe('none')
-    expect(result.current.setting.pref).toEqual({ kind: 'custom', src: 'https://ex.com/bg.png' })
-  })
-
   it('auto-sets default opacity when picking an image at max opacity', () => {
-    const { result } = renderHook(() => useBackground('default'))
+    const { result } = renderHook(() => useBackground())
     act(() => result.current.setSetting({ pref: { kind: 'custom', src: 'https://ex.com/bg.png' }, opacity: 1 }))
     expect(result.current.setting.opacity).toBe(0.85)
   })
 
   it('persists and restores a corrupt value as the default', () => {
     window.localStorage.setItem(BACKGROUND_KEY, JSON.stringify({ pref: { kind: 'bogus' }, opacity: 9 }))
-    const { result } = renderHook(() => useBackground('default'))
+    const { result } = renderHook(() => useBackground())
     expect(result.current.setting).toEqual({ pref: { kind: 'none' }, opacity: 0.85 })
   })
 
   describe('video wallpapers', () => {
     it('hands a video to the <video> layer instead of the CSS background', () => {
       seed({ pref: { kind: 'custom', src: VIDEO_SRC, media: 'video' }, opacity: 0.8 })
-      const { result } = renderHook(() => useBackground('default'))
+      const { result } = renderHook(() => useBackground())
 
       expect(result.current.activeVideoSrc).toBe(VIDEO_SRC)
       // The image slot must be cleared, or a stale wallpaper would sit behind
@@ -111,7 +99,7 @@ describe('useBackground', () => {
 
     it('keeps rendering an image pref through the CSS background', () => {
       seed({ pref: { kind: 'custom', src: IMAGE_SRC, media: 'image' }, opacity: 0.8 })
-      const { result } = renderHook(() => useBackground('default'))
+      const { result } = renderHook(() => useBackground())
 
       expect(result.current.activeVideoSrc).toBeNull()
       expect(cssVar('--app-bg-image')).toBe(`url("${IMAGE_SRC}")`)
@@ -119,19 +107,10 @@ describe('useBackground', () => {
 
     it('treats a media-less legacy pref as an image', () => {
       seed({ pref: { kind: 'custom', src: IMAGE_SRC }, opacity: 0.8 })
-      const { result } = renderHook(() => useBackground('default'))
+      const { result } = renderHook(() => useBackground())
 
       expect(result.current.activeVideoSrc).toBeNull()
       expect(cssVar('--app-bg-image')).toBe(`url("${IMAGE_SRC}")`)
-    })
-
-    it('suppresses the video under a background-locked skin, keeping the stored choice', () => {
-      seed({ pref: { kind: 'custom', src: VIDEO_SRC, media: 'video' }, opacity: 0.8 })
-      const { result } = renderHook(() => useBackground('hc'))
-
-      expect(result.current.activeVideoSrc).toBeNull()
-      expect(document.body.classList.contains('has-bg')).toBe(false)
-      expect(result.current.setting.pref).toEqual({ kind: 'custom', src: VIDEO_SRC, media: 'video' })
     })
 
     it('refuses to hand a non-video src to the <video> layer', () => {
@@ -141,16 +120,16 @@ describe('useBackground', () => {
       // thing between an image file and the player if a caller ever passes an
       // unvalidated setting.
       expect(resolveActiveVideoSrc(
-        { pref: { kind: 'custom', src: IMAGE_SRC, media: 'video' }, opacity: 0.8 }, 'default',
+        { pref: { kind: 'custom', src: IMAGE_SRC, media: 'video' }, opacity: 0.8 },
       )).toBeNull()
       expect(resolveActiveVideoSrc(
-        { pref: { kind: 'custom', src: VIDEO_SRC, media: 'video' }, opacity: 0.8 }, 'default',
+        { pref: { kind: 'custom', src: VIDEO_SRC, media: 'video' }, opacity: 0.8 },
       )).toBe(VIDEO_SRC)
     })
 
     it('clears the video when the setting is switched back to none', () => {
       seed({ pref: { kind: 'custom', src: VIDEO_SRC, media: 'video' }, opacity: 0.8 })
-      const { result } = renderHook(() => useBackground('default'))
+      const { result } = renderHook(() => useBackground())
       expect(result.current.activeVideoSrc).toBe(VIDEO_SRC)
 
       act(() => result.current.setSetting({ ...result.current.setting, pref: { kind: 'none' } }))

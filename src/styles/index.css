@@ -2,10 +2,6 @@
  * fixed: 67, 54, 39a (disabled cursor), 15, 10a (transition all, progress fills), 30a, 63, 24a, 40 (primary hover), 64 (pure labels)
  * open floor, listed for the owner: 10a layout motion (sidebar grid, slot width, composer height, toast top), 39a focus border, 34, 62
  * built: the project · redesign: polish · v2.0.0 */
-/* Brand faces (Poppins/Lora) for the Anthropic skin. Must be loaded so
-   the @font-face rules exist before tokens.css declares --font-head/--sans
-   that name them. Order among these two is not cascade-significant --
-   @font-face never competes with a style rule -- but this reads better. */
 /* Cascade layers: `base` holds the shared anatomy primitives (tool-card chrome,
    pill / fold bases). Everything else is UNLAYERED and therefore beats `base`
    regardless of sheet order or equal specificity — a per-card semantic override
@@ -13,7 +9,6 @@
    Declared first so the layer order is explicit; skins stay unlayered too. */
 @layer base;
 
-@import './brand-fonts.css';
 @import './tokens.css';
 @import './controls.css';
 @import './layout.css';
@@ -44,6 +39,5 @@
 @import './titlebar.css';
 @import './glass.css';
 @import './glass-v2.css';
-@import './brutalist.css';
 @import './overlay-scrollbar.css';
 @import './primitives.css';
