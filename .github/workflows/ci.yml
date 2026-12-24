@@ -35,6 +35,9 @@ jobs:
       - name: System-stats helper Rust tests
         run: cargo test --locked --manifest-path plugins/system-stats/native/Cargo.toml
 
+      - name: Daemon launcher Rust tests
+        run: cargo test --locked --manifest-path native/daemon-launcher/Cargo.toml
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -79,6 +82,7 @@ jobs:
         run: |
           cargo test --locked --manifest-path native/win32/Cargo.toml
           cargo test --locked --manifest-path native/sandbox-runner/Cargo.toml
+          cargo test --locked --manifest-path native/daemon-launcher/Cargo.toml
           cargo test --locked --manifest-path plugins/system-stats/native/Cargo.toml
 
       - name: Lint
@@ -111,6 +115,12 @@ jobs:
           server/providers/native/tools/grep.test.ts
           server/providers/native/tools/glob-ls.test.ts
           server/file-search.test.ts
+          server/shell-encoding.test.ts
+          server/windows-zero-shellout.test.ts
+          server/app-paths.test.ts
+          server/daemon/register/windows.test.ts
+          server/daemon/ops.test.ts
+          server/process-tree.test.ts
           plugins/system-stats/src/native-si.test.ts
           plugins/system-stats/src/hardware.test.ts
 

@@ -55,6 +55,7 @@ jobs:
           cargo test --manifest-path native/win32/Cargo.toml
           cargo test --manifest-path native/sandbox-runner/Cargo.toml
           cargo test --manifest-path native/pty/Cargo.toml
+          cargo test --manifest-path native/daemon-launcher/Cargo.toml
 
       - uses: actions/upload-artifact@v4
         with:

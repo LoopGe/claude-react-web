@@ -411,3 +411,8 @@ shutdown end-to-end, and the hard-kill acceptance corroborates the same
 kill-on-close mechanism.
 
 The koffi-backed host FFI primitives described here were later replaced by the native Rust addon; see [Rust Win32 process primitives](2026-12-23-rust-win32-process-primitives.md).
+
+
+## Later zero-shell-out cleanup
+
+The guarded `taskkill /T /F` and PowerShell identity fallbacks described above were later replaced by native `terminateProcessTree` (Toolhelp32) and native-only `captureBirthTime`; see [Windows zero shell-out cleanup](2026-12-24-windows-zero-shellout.md). Job Objects remain the primary containment path.
