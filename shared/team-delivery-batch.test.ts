@@ -5,10 +5,12 @@ import {
   formatTeamDeliveryBlockText,
   formatTeamMessageText,
   formatTeamNoticeText,
+  formatTeamStaleTasksNoticeText,
   parseTeamDeliveryBatch,
   selectTeamDeliveryBatch,
   TEAM_BATCH_MAX_CHARS,
   TEAM_BATCH_MAX_ITEMS,
+  TEAM_BOARD_NAME,
   type TeamDeliveryBatchItem,
 } from './team'
 
@@ -159,6 +161,27 @@ describe('team delivery batch helpers', () => {
       { kind: 'notice', from: 'worker', body: 'teammate "worker" finished a turn.' },
       { kind: 'notice', from: 'worker2', body: 'teammate "worker2" is waiting for the user to approve: Install helper. The teammate stays blocked until the user responds from the Team page; you cannot approve it.' },
     ])
+  })
+
+  it('parses a task-board stale notice block inside a mixed batch and restores its text', () => {
+    const board = formatTeamStaleTasksNoticeText([
+      {
+        task: {
+          id: 'task-1', subject: 'Stuck', status: 'pending', owner: undefined,
+        },
+        stale: { reason: 'unclaimed', ageMs: 16 * 60_000 },
+      },
+    ])
+    const items: TeamDeliveryBatchItem[] = [
+      { kind: 'notice', from: TEAM_BOARD_NAME, text: board },
+      { kind: 'message', from: 'lead', text: 'follow up' },
+    ]
+    const parsed = parseTeamDeliveryBatch(formatTeamDeliveryBatch(items, TOKEN))
+    expect(parsed).toEqual([
+      { kind: 'notice', from: TEAM_BOARD_NAME, body: board.slice('Team notice: '.length) },
+      { kind: 'message', from: 'lead', body: 'follow up' },
+    ])
+    expect(formatTeamDeliveryBlockText(parsed![0]!)).toBe(board)
   })
 
 })

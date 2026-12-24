@@ -1,18 +1,19 @@
 // Agent Team tools + dynamic Team policy (neutral core side).
 //
-// The fifteen team_* tools delegate every action through the host's
+// The sixteen team_* tools delegate every action through the host's
 // TeamToolPort. The coordination tools (spawn / member / task / message /
-// report) never touch files or the network; the worktree delivery tools
-// (team_worktree_status / merge / discard) act on git branches, worktrees and
-// the lead's workspace through the host on the lead's behalf. NativeSession
-// mounts them on the MAIN thread only while the live Team mode is enabled (the
-// lead-only tools — team_spawn, team_member_update, team_remove_member,
-// team_worktree_status, team_worktree_merge, team_worktree_discard,
-// team_disband — are hidden from members) and strips them from nested
-// Agent/Task runs. The matching policy is rendered per turn so a Team mode
-// toggle lands on the next turn without a respawn. `team_task_create` /
-// `team_task_update` also dispatch the task-board TaskCreated / TaskCompleted
-// hooks through the session's ToolHookPort.
+// report / wait) never touch files or the network; the worktree delivery
+// tools (team_worktree_status / merge / discard) act on git branches,
+// worktrees and the lead's workspace through the host on the lead's behalf.
+// NativeSession mounts them on the MAIN thread only while the live Team mode
+// is enabled (the lead-only tools — team_spawn, team_member_update,
+// team_remove_member, team_worktree_status, team_worktree_merge,
+// team_worktree_discard, team_wait, team_disband — are hidden from members)
+// and strips them from nested Agent/Task runs. The matching policy is
+// rendered per turn so a Team mode toggle lands on the next turn without a
+// respawn. `team_task_create` / `team_task_update` also dispatch the
+// task-board TaskCreated / TaskCompleted hooks through the session's
+// ToolHookPort.
 
 import {
   formatTaskAssignmentText,
@@ -20,6 +21,7 @@ import {
   isTeamMemberUpdateAction,
   isTeamReportOutcome,
   isTeamShutdownDecision,
+  isTeamWaitEventKind,
   TEAM_LEAD_NAME,
   TEAM_MEMBER_PERMISSION_MODES,
   TEAM_MEMBER_UPDATE_ACTIONS,
@@ -27,6 +29,7 @@ import {
   TEAM_SHUTDOWN_DECISIONS,
   TEAM_TASK_STATUSES,
   TEAM_TASK_UPDATE_ACTIONS,
+  TEAM_WAIT_EVENT_KINDS,
   type TeamErrorCode,
   type TeamDisbandInput,
   type TeamMemberSpawnInput,
@@ -40,6 +43,8 @@ import {
   type TeamTaskStatus,
   type TeamTaskUpdateAction,
   type TeamTaskUpdateInput,
+  type TeamWaitEventKind,
+  type TeamWaitInput,
   type TeamWorktreeDiscardInput,
   type TeamWorktreeMergeInput,
 } from '../../../../shared/team.js'
@@ -66,11 +71,12 @@ export const TEAM_TOOL_NAMES: ReadonlySet<string> = new Set([
   'team_worktree_discard',
   'team_shutdown_response',
   'team_disband',
+  'team_wait',
 ])
 
 /** Team tools mounted for the lead only; NativeSession filters these out for
  *  teammate sessions (members cannot spawn or manage members, manage isolated
- *  worktrees, or disband the team). */
+ *  worktrees, wait on the board, or disband the team). */
 export const TEAM_LEAD_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   'team_spawn',
   'team_member_update',
@@ -79,6 +85,7 @@ export const TEAM_LEAD_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   'team_worktree_merge',
   'team_worktree_discard',
   'team_disband',
+  'team_wait',
 ])
 
 export const TEAM_SPAWN_GUIDANCE = 'Spawn a named standalone teammate session that works asynchronously and can be messaged later; optionally compose per-member model, effort, agent preset and permission mode.'
@@ -96,6 +103,7 @@ export const TEAM_WORKTREE_MERGE_GUIDANCE = 'Lead-only: merge an isolated teamma
 export const TEAM_WORKTREE_DISCARD_GUIDANCE = 'Lead-only, destructive: remove an isolated teammate worktree and branch and return the member to the shared workspace; requires confirm:true; refused while the member is working.'
 export const TEAM_SHUTDOWN_RESPONSE_GUIDANCE = 'Respond to a lead shutdown request (only the targeted member): approve ends your turn and sleeps you after it settles; reject keeps you working and requires a reason.'
 export const TEAM_DISBAND_GUIDANCE = 'Lead-only, destructive: disband the team (confirm:true) — deletes every teammate session, removes worktree dirs (keeps branches), clears the task board, messages and team store, keeps the lead session; goes through the normal permission gate; prefer graceful shutdowns first.'
+export const TEAM_WAIT_GUIDANCE = 'Lead-only, read-only: wait for the next team event (task, message, shutdown, member, approval, stale, settings) or a bounded timeout instead of polling; pass the previous seq as sinceSeq.'
 
 function asString(value: unknown, field: string): string {
   if (typeof value !== 'string') throw new ToolInputError(`${field} must be a string`)
@@ -453,7 +461,13 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
         ...(acceptanceCriteria !== undefined ? { acceptanceCriteria } : {}),
       }
       return invoke(async () => {
-        const task = await port.createTask(sessionId, request)
+        // An unowned create may auto-claim the new task, so it must wait for
+        // the TaskCreated hook: a blocked/rolled-back task must never wake an
+        // idle teammate. The claim is triggered after the hook allows it.
+        const deferAutoClaim = hooks !== undefined && owner === undefined
+        const task = deferAutoClaim
+          ? await port.createTask(sessionId, request, { deferAutoClaim: true })
+          : await port.createTask(sessionId, request)
         // TaskCreated runs BEFORE the assignment notice: a blocked creation
         // must not wake the owner for a task that was rolled back.
         if (hooks) {
@@ -486,8 +500,23 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
             })
           }
         }
-        if (notify === false || task.owner === undefined || task.owner === TEAM_LEAD_NAME) return { task }
-        return notifyAssignee(sessionId, port, task, task.owner)
+        // Trigger the deferred auto-claim only after the hook allowed the
+        // creation (best-effort: the task exists either way).
+        let finalTask = task
+        if (deferAutoClaim) {
+          try {
+            const claimed = await port.autoClaim(sessionId)
+            if (claimed !== null && claimed.id === task.id) finalTask = claimed
+          } catch (autoClaimErr) {
+            log.warn(`[${sessionId}] auto-claim after creating task ${task.id} failed`, autoClaimErr)
+          }
+        }
+        // Only the explicitly requested teammate owner gets the assignment
+        // notice; an auto-claimed owner already received the auto-claim message.
+        if (notify === false || owner === undefined || owner === TEAM_LEAD_NAME || finalTask.owner !== owner) {
+          return { task: finalTask }
+        }
+        return notifyAssignee(sessionId, port, finalTask, owner)
       })
     },
   }
@@ -672,8 +701,18 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
           }
         }
         const task = await port.updateTask(sessionId, request)
-        if (action !== 'reassign' || notify === false || task.owner === undefined || task.owner === TEAM_LEAD_NAME) return { task }
-        return notifyAssignee(sessionId, port, task, task.owner)
+        // Notify only the teammate the lead explicitly reassigned TO. A task
+        // auto-claim grabbed after `owner: null` already got its auto-claim
+        // message, so returning it must not send a second assignment notice.
+        if (
+          action !== 'reassign'
+          || notify === false
+          || owner === undefined
+          || owner === null
+          || owner === TEAM_LEAD_NAME
+          || task.owner !== owner
+        ) return { task }
+        return notifyAssignee(sessionId, port, task, owner)
       })
     },
   }
@@ -896,6 +935,55 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
     },
   }
 
+  const teamWait: ToolDef<Record<string, unknown>> = {
+    name: 'team_wait',
+    description:
+      'Wait for the next team event instead of polling. Only the lead can call this. Resolves when a matching event occurs or after timeoutMs (default 30000, max 60000; 0 checks immediately): task created/changed/reported/deleted, teammate message/notice, shutdown response, teammate turn settled, teammate waiting for approval, stale reminder, or team settings change. Pass the seq from the previous result as sinceSeq to immediately receive events that arrived while you were busy. Optional kinds and taskId narrow the matches; the result carries status ("event" | "timeout" | "aborted"), elapsedMs, the next seq, events and truncated. Waits are bounded: keep them short and summarize to the user when nothing changed — do not poll in a tight loop.',
+    guidance: TEAM_WAIT_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    readOnlyHint: true,
+    schema: {
+      type: 'object',
+      properties: {
+        timeoutMs: {
+          type: 'number',
+          description: 'How long to wait in milliseconds: 0 checks immediately; default 30000, max 60000.',
+        },
+        sinceSeq: {
+          type: 'number',
+          description: 'Return events with seq greater than this immediately (pass the previous result\'s seq to catch events missed while busy).',
+        },
+        kinds: {
+          type: 'array',
+          items: { type: 'string', enum: [...TEAM_WAIT_EVENT_KINDS] },
+          description: 'Optional event kinds to wait for; omit to match every kind.',
+        },
+        taskId: { type: 'string', description: 'Optional task id: only task/stale events for this task match.' },
+      },
+      additionalProperties: false,
+    },
+    async run(input, ctx: ToolContext) {
+      const timeoutMs = asOptionalNumber(input.timeoutMs, 'timeoutMs')
+      const sinceSeq = asOptionalNumber(input.sinceSeq, 'sinceSeq')
+      const taskId = asOptionalString(input.taskId, 'taskId')
+      let kinds: TeamWaitEventKind[] | undefined
+      if (input.kinds !== undefined) {
+        if (!Array.isArray(input.kinds)
+          || !input.kinds.every((kind): kind is TeamWaitEventKind => isTeamWaitEventKind(kind))) {
+          throw new ToolInputError(`kinds must be an array of ${TEAM_WAIT_EVENT_KINDS.join(', ')}`)
+        }
+        kinds = [...input.kinds]
+      }
+      const request: TeamWaitInput = {
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        ...(sinceSeq !== undefined ? { sinceSeq } : {}),
+        ...(kinds !== undefined ? { kinds } : {}),
+        ...(taskId !== undefined ? { taskId } : {}),
+      }
+      return invoke(async () => port.waitForTeam(sessionId, request, ctx.signal))
+    },
+  }
+
   return [
     teamSpawn,
     teamMemberUpdate,
@@ -912,6 +1000,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
     teamWorktreeDiscard,
     teamShutdownResponse,
     teamDisband,
+    teamWait,
   ]
 }
 
@@ -957,12 +1046,16 @@ export function renderTeamPolicy(ctx: TeamToolContext): string {
         '- Verify teammate work: when an owner reports `done` the task enters `pending_review`. Review it (the report and evidence stay on the task — read it with `team_task_get`) and call `team_task_update` with `action: "accept"` (optional `feedback`) or `action: "request_changes"` (`feedback` required — it is sent to the owner and the task returns to `in_progress`). You alone can accept or request changes.',
         '- Worktree-isolated teammates deliver through git: `team_worktree_status` shows the derived delivery state (ahead/behind, merged, dirty, diff, conflict preview; read-only), then review or `team_worktree_merge` with `--no-ff` into your current workspace (busy members, dirty or detached targets, and uncommitted member changes without `commitUncommitted:true` are refused; conflicts abort and leave your workspace unchanged), then `team_worktree_discard` (`confirm:true`) to remove the worktree and branch and return the member to the shared workspace. Worktree failures and conflicts are returned as errors with a stable TEAM_WORKTREE_* code.',
         '- `team_disband` (`confirm:true`) is the destructive team teardown: it deletes every teammate session (worktree directories removed, branches kept), clears the task board, message log and team store, and keeps your lead session and transcript. It goes through the normal permission gate (not auto-approved). Prefer graceful `shutdown_request`s and reviewing reported work before disbanding.',
+        '- `team_wait` waits for the next team event (task, message, shutdown, member, approval, stale, settings) instead of polling `team_task_list`/`team_list_agents`: pass the previous `seq` as `sinceSeq`, narrow with `kinds`/`taskId`, keep waits short (default 30s, max 60s), and summarize to the user when a wait times out with nothing changed. Do not poll in a tight loop.',
+        ...(ctx.autoClaim ? ['- Auto-claim is ON: when a teammate finishes a turn it automatically claims the next ready unowned pending task, and a newly-ready task is auto-claimed for an idle teammate (they receive a team message). Keep the board\'s unowned pending tasks ready and ordered.'] : []),
+        ...(ctx.staleReminders ? ['- Stale reminders are ON: you receive a `Team notice: task board: ...` notice when tasks stop progressing or wait for review; review, reassign, request changes, or remind the owner.'] : []),
       ]
     : [
         `- You were spawned by the lead as a durable teammate session named "${ctx.name}". You cannot spawn more teammates and you cannot manage members (stop, sleep, wake, rename, remove) — only the lead can; report blockers or ask for a split via \`team_send_message\` to "lead".`,
         '- Work on tasks from the shared team task board: claim a task before editing, keep its status current, and complete it when done.',
         '- Report progress with `team_report` (outcome `done` / `blocked` / `question`, a summary, and optional evidence files/tests/commit/branch, blocker or question). `done` moves your task to `pending_review`; `blocked`/`question` keep it `in_progress`. Only the lead can accept it or request changes — fix and report again when changes are requested.',
         '- Graceful shutdown: when the lead requests shutdown (a Team notice with a requestId), finish your current work and submit any final reports, then call `team_shutdown_response` with that requestId — `approve` ends your current turn and puts you to sleep; `reject` keeps you working and requires a `reason`.',
+        ...(ctx.autoClaim ? ['- Auto-claim is ON: while you are idle the board may auto-claim the next ready unowned pending task for you and send you a Team message — start working and report with `team_report`.'] : []),
       ]
   return [
     '# Agent Team',

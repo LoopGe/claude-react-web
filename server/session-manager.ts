@@ -927,7 +927,8 @@ export class SessionManager {
       removeMember: (sessionId, member) => teamToolCall(() => this.teamService.removeMember(sessionId, member)),
       listAgents: (sessionId) => teamToolCall(() => this.teamService.listAgents(sessionId)),
       sendMessage: (sessionId, input) => teamToolCall(() => this.teamService.sendMessage(sessionId, input)),
-      createTask: (sessionId, input) => teamToolCall(() => this.teamService.createTask(sessionId, input)),
+      createTask: (sessionId, input, opts) => teamToolCall(() => this.teamService.createTask(sessionId, input, opts)),
+      autoClaim: (sessionId) => teamToolCall(() => this.teamService.autoClaimBoard(sessionId)),
       listTasks: (sessionId, filter) => teamToolCall(() => this.teamService.listTasks(sessionId, filter)),
       getTask: (sessionId, taskId) => teamToolCall(() => this.teamService.getTask(sessionId, taskId)),
       updateTask: (sessionId, input) => teamToolCall(() => this.teamService.updateTask(sessionId, input)),
@@ -939,6 +940,8 @@ export class SessionManager {
       respondShutdown: (sessionId, input) => teamToolCall(() => this.teamService.respondShutdown(sessionId, input)),
       disbandTeam: (sessionId, input) =>
         teamToolCall(() => this.opLock.run(sessionId, () => this.teamService.disbandTeam(sessionId, input))),
+      waitForTeam: (sessionId, input, signal) =>
+        teamToolCall(() => this.teamService.waitForTeam(sessionId, input, signal)),
       checkWriteScope: (sessionId, targetPath) =>
         teamToolCall(() => this.teamService.checkWriteScope(sessionId, targetPath)),
     }
@@ -6504,13 +6507,16 @@ export class SessionManager {
     const state = this.teamSessionState(sessionId)
     const team = state ? teamInfoOf(state, (rootId) => this.teamModeEnabled(rootId)) : undefined
     if (!team) return null
+    const settings = this.teamService.settingsOf(team.rootId)
     return {
       rootId: team.rootId,
       selfId: sessionId,
       name: team.name,
       role: team.role,
       enabled: team.enabled,
-      writeScopesMode: this.teamService.writeScopesModeOf(team.rootId),
+      writeScopesMode: settings.writeScopesMode,
+      autoClaim: settings.autoClaim,
+      staleReminders: settings.staleReminders,
       ...(state?.worktreePath
         ? { worktree: { branch: state.worktreeBranch ?? null, path: state.worktreePath } }
         : {}),
@@ -7390,10 +7396,11 @@ export class SessionManager {
     return this.teamService.sendMessage(this.teamRootOfSession(id), input)
   }
 
-  /** Team settings user write (acts as the team lead): advisory/enforced
-   *  writeScopes mode. Returns the fresh snapshot. */
-  async setTeamWriteScopesModeAsUser(id: string, mode: unknown): Promise<TeamSnapshot> {
-    return this.teamService.setWriteScopesMode(this.teamRootOfSession(id), mode)
+  /** Team settings user write (acts as the team lead): partial patch over
+   *  writeScopesMode / autoClaim / staleReminders. Returns the fresh
+   *  snapshot. */
+  async setTeamSettingsAsUser(id: string, patch: unknown): Promise<TeamSnapshot> {
+    return this.teamService.updateSettings(this.teamRootOfSession(id), patch)
   }
 
   /** Rename a teammate as the user (acting as the team lead). `:id` resolves
@@ -8345,7 +8352,7 @@ export class SessionManager {
     // exclusive op serializes with in-flight teammate spawns / initial-task
     // deliveries so none can land an orphan member after removeTeam.
     if (isTeamRoot) {
-      await this.teamService.runExclusive(id, async () => {
+      await this.teamService.runExclusive(id, () => this.teamService.runTeardown(id, async () => {
         if (!this.sessions.has(id) && !this.store?.has(id)) {
           await this.teamService.removeTeam(id)
           return
@@ -8355,7 +8362,7 @@ export class SessionManager {
         }
         await this.deleteSessionCore(id, opts)
         await this.teamService.removeTeam(id)
-      })
+      }))
       return
     }
     await this.deleteSessionCore(id, opts)

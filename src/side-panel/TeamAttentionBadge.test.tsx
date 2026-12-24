@@ -59,6 +59,8 @@ function snapshot(overrides: Partial<TeamSnapshot> = {}): TeamSnapshot {
     rev: 1,
     enabled: true,
     writeScopesMode: 'advisory',
+    autoClaim: false,
+    staleReminders: false,
     tasks: [],
     messages: [],
     ...overrides,

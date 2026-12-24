@@ -44,7 +44,6 @@ import type { PresetStore } from '../preset-store.js'
 import {
   TEAM_SHUTDOWN_REASON_MAX,
   TEAM_TASK_UPDATE_ACTIONS,
-  isTeamWriteScopesMode,
   type TeamTaskCreateInput,
   type TeamTaskUpdateAction,
   type TeamTaskUpdateInput,
@@ -1550,18 +1549,15 @@ export function buildSessionRouter(
     return c.json({ session, team: await sm.getTeamSnapshot(id) })
   })
 
-  // Team settings: switch writeScopes between advisory hints and enforced
-  // Write/Edit/NotebookEdit checks for teammates.
+  // Team settings: partial patch over writeScopesMode / autoClaim /
+  // staleReminders (the legacy writeScopes-only body still works). Validation
+  // (known keys, at least one field, value types) is owned by
+  // TeamService.updateSettings (TeamError -> 400 TEAM_SETTINGS_INVALID) and it
+  // enforces lead-only access.
   app.patch('/sessions/:id/team/settings', async (c) => {
     const id = c.req.param('id')
-    const body = await safeJson<{ writeScopesMode?: unknown }>(c.req)
-    if (!isTeamWriteScopesMode(body.writeScopesMode)) {
-      return c.json(
-        { error: 'writeScopesMode must be "advisory" or "enforced"', code: 'TEAM_SETTINGS_INVALID' },
-        400,
-      )
-    }
-    const team = await sm.setTeamWriteScopesModeAsUser(id, body.writeScopesMode)
+    const body = await safeJson<unknown>(c.req)
+    const team = await sm.setTeamSettingsAsUser(id, body)
     return c.json({ team })
   })
 

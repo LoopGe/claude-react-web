@@ -301,6 +301,58 @@ describe('TeamStore', () => {
     await expect(locked.delete(rootId)).rejects.toBeInstanceOf(TeamStoreLockedError)
   })
 
+  it('round-trips optional autoClaim/staleReminders booleans and defaults old files to absent', async () => {
+    const rootId = 'root-settings-fields'
+    await store.ensure(rootId)
+    expect((await store.read(rootId))!.autoClaim).toBeUndefined()
+    expect((await store.read(rootId))!.staleReminders).toBeUndefined()
+
+    await store.mutate(rootId, (draft) => {
+      draft.autoClaim = true
+      draft.staleReminders = true
+    })
+    const enabled = await store.read(rootId)
+    expect(enabled!.autoClaim).toBe(true)
+    expect(enabled!.staleReminders).toBe(true)
+
+    await store.mutate(rootId, (draft) => {
+      draft.autoClaim = false
+      draft.staleReminders = false
+    })
+    const disabled = await new TeamStore({ stateDir: dir }).read(rootId)
+    expect(disabled!.autoClaim).toBe(false)
+    expect(disabled!.staleReminders).toBe(false)
+
+    // Old files without the fields, and explicit undefined, load fine.
+    await fs.writeFile(join(dir, 'teams', `${rootId}.json`), JSON.stringify({
+      schema: 1, rootId, createdAt: 1, updatedAt: 1, rev: 0, nextTaskNumber: 1, nextMessageSeq: 1,
+      tasks: [], messages: [],
+    }), 'utf8')
+    const legacy = await new TeamStore({ stateDir: dir }).read(rootId)
+    expect(legacy!.autoClaim).toBeUndefined()
+    expect(legacy!.staleReminders).toBeUndefined()
+  })
+
+  it('treats non-boolean autoClaim/staleReminders as corrupt', async () => {
+    const rootId = 'root-bad-settings-fields'
+    await fs.mkdir(join(dir, 'teams'), { recursive: true })
+    const file = join(dir, 'teams', `${rootId}.json`)
+    for (const extra of [
+      { autoClaim: 'yes' },
+      { autoClaim: 1 },
+      { autoClaim: null },
+      { staleReminders: 'yes' },
+      { staleReminders: 0 },
+      { staleReminders: null },
+    ]) {
+      await fs.writeFile(file, JSON.stringify({
+        schema: 1, rootId, createdAt: 1, updatedAt: 1, rev: 0, nextTaskNumber: 1, nextMessageSeq: 1,
+        tasks: [], messages: [], ...extra,
+      }), 'utf8')
+      await expect(new TeamStore({ stateDir: dir }).read(rootId)).rejects.toBeInstanceOf(TeamStoreCorruptError)
+    }
+  })
+
   it('round-trips optional shutdownRequests and treats an empty array as absent', async () => {
     const rootId = 'root-shutdown'
     await store.ensure(rootId)

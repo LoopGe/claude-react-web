@@ -930,6 +930,21 @@ body.resizing-col .side-panel {
   overflow-wrap: anywhere;
 }
 
+/* Stale-task badge: derived on the board regardless of the stale-reminder
+   setting; warn colours like the other team status chips. */
+.team-stale-badge {
+  align-self: flex-start;
+  display: inline-block;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1.6;
+  white-space: nowrap;
+  color: var(--warn-text);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+
 .team-task-actions {
   flex: none;
   display: flex;

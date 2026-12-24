@@ -160,7 +160,8 @@ describe('SessionManager Agent Team lifecycle', () => {
     const lead = await sm.create({ cwd: dir, model: 'test-model' })
     expect(lead.team).toBeUndefined()
     expect(await sm.getTeamSnapshot(lead.id)).toEqual({
-      rootId: lead.id, rev: 0, enabled: false, writeScopesMode: 'advisory', tasks: [], messages: [],
+      rootId: lead.id, rev: 0, enabled: false, writeScopesMode: 'advisory',
+      autoClaim: false, staleReminders: false, tasks: [], messages: [],
     })
 
     const enabled = await sm.setTeamMode(lead.id, true)
@@ -1227,6 +1228,155 @@ describe('SessionManager Agent Team lifecycle', () => {
     expect(bad.status).toBe(400)
     expect(await bad.json()).toMatchObject({ code: 'TEAM_SETTINGS_INVALID' })
   })
+
+  it('applies partial team settings patches through REST and exposes them to the tool context', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+    expect(port.context(lead.id)).toMatchObject({ autoClaim: false, staleReminders: false, writeScopesMode: 'advisory' })
+
+    const auto = await app.request(`/sessions/${lead.id}/team/settings`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ autoClaim: true }),
+    })
+    expect(auto.status).toBe(200)
+    expect(await auto.json()).toMatchObject({
+      team: { rev: 2, autoClaim: true, staleReminders: false, writeScopesMode: 'advisory' },
+    })
+    expect(port.context(lead.id)).toMatchObject({ autoClaim: true, staleReminders: false })
+    expect(port.context(memberId)).toMatchObject({ autoClaim: true, staleReminders: false })
+
+    const both = await app.request(`/sessions/${memberId}/team/settings`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ staleReminders: true, writeScopesMode: 'enforced' }),
+    })
+    expect(both.status).toBe(200)
+    expect(await both.json()).toMatchObject({
+      team: { rev: 3, autoClaim: true, staleReminders: true, writeScopesMode: 'enforced' },
+    })
+    expect(port.context(memberId)).toMatchObject({
+      autoClaim: true, staleReminders: true, writeScopesMode: 'enforced',
+    })
+
+    for (const body of [
+      {},
+      { autoClaim: 'yes' },
+      { staleReminders: 1 },
+      { unknownSetting: true },
+    ]) {
+      const rejected = await app.request(`/sessions/${lead.id}/team/settings`, {
+        method: 'PATCH', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      expect(rejected.status).toBe(400)
+      expect(await rejected.json()).toMatchObject({ code: 'TEAM_SETTINGS_INVALID' })
+    }
+    // Snapshot reflects the persisted settings.
+    expect(await sm.getTeamSnapshot(lead.id)).toMatchObject({
+      autoClaim: true, staleReminders: true, writeScopesMode: 'enforced',
+    })
+    await sm.setTeamMode(lead.id, false)
+    const disabled = await app.request(`/sessions/${lead.id}/team/settings`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ autoClaim: false }),
+    })
+    expect(disabled.status).toBe(409)
+    expect(await disabled.json()).toMatchObject({ code: 'TEAM_DISABLED' })
+  })
+
+  it('auto-claims a ready task for an idle teammate and delivers the auto-claim turn', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const res = await app.request(`/sessions/${lead.id}/team/settings`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ autoClaim: true }),
+    })
+    expect(res.status).toBe(200)
+    const task = await sm.teamCreateTask(lead.id, { subject: 'auto claimed' })
+    expect(task).toMatchObject({ owner: 'worker', status: 'in_progress' })
+    expect(await waitFor(() => teamFrames(sm, memberId).some(
+      (frame) => frame.content.includes('was auto-claimed for you'),
+    ))).toBe(true)
+    const autoFrame = teamFrames(sm, memberId).find((frame) => frame.content.includes('was auto-claimed for you'))
+    expect(autoFrame?.content).toContain(
+      'Team message from lead:\nTask "auto claimed" (task-1) was auto-claimed for you',
+    )
+    expect(autoFrame?.origin).toMatchObject({ kind: 'team-message', from: 'lead' })
+    expect((await sm.getTeamSnapshot(lead.id)).messages.at(-1)).toMatchObject({
+      kind: 'message', from: 'lead', to: 'worker', delivered: true,
+    })
+  }, 40_000)
+
+  it('waits for team events through the team tool port and aborts cleanly', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+    const service = (sm as unknown as {
+      teamService: { waitStates: Map<string, { waiters: Set<unknown> }> }
+    }).teamService
+    const hasWaiter = () => (service.waitStates.get(lead.id)?.waiters.size ?? 0) > 0
+
+    const wait = port.waitForTeam(lead.id, { timeoutMs: 5_000, kinds: ['task'] })
+    expect(await waitFor(hasWaiter)).toBe(true)
+    await port.createTask(lead.id, { subject: 'port wake' })
+    const res = await wait
+    expect(res.status).toBe('event')
+    expect(res.events[0]).toMatchObject({ kind: 'task', taskId: 'task-1' })
+
+    const controller = new AbortController()
+    const aborted = port.waitForTeam(lead.id, { timeoutMs: 5_000 }, controller.signal)
+    expect(await waitFor(hasWaiter)).toBe(true)
+    controller.abort()
+    await expect(aborted).resolves.toMatchObject({ status: 'aborted', events: [] })
+
+    await expect(port.waitForTeam(memberId, { timeoutMs: 0 })).rejects.toMatchObject({ code: 'TEAM_LEAD_REQUIRED' })
+    await expect(port.waitForTeam(lead.id, { timeoutMs: -5 })).rejects.toMatchObject({ code: 'TEAM_WAIT_INVALID' })
+  }, 40_000)
+
+  it('preserves team settings and the wait-event ring across a lead /clear migration', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+    const service = (sm as unknown as {
+      teamService: { waitStates: Map<string, { waiters: Set<unknown> }> }
+    }).teamService
+
+    const patched = await app.request(`/sessions/${lead.id}/team/settings`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ autoClaim: true, staleReminders: true, writeScopesMode: 'enforced' }),
+    })
+    expect(patched.status).toBe(200)
+    expect(port.context(lead.id)).toMatchObject({
+      autoClaim: true, staleReminders: true, writeScopesMode: 'enforced',
+    })
+
+    // Seed the wait ring baseline, then record one task event.
+    await port.waitForTeam(lead.id, { timeoutMs: 0 })
+    await port.createTask(lead.id, { subject: 'ring task', owner: 'worker' })
+    const pendingWait = port.waitForTeam(lead.id, { timeoutMs: 5_000 })
+    expect(await waitFor(() => (service.waitStates.get(lead.id)?.waiters.size ?? 0) > 0)).toBe(true)
+
+    const next = await sm.clear(lead.id)
+    await expect(pendingWait).resolves.toMatchObject({ status: 'aborted', events: [] })
+
+    expect(await sm.getTeamSnapshot(next.id)).toMatchObject({
+      rootId: next.id, autoClaim: true, staleReminders: true, writeScopesMode: 'enforced',
+    })
+    expect(port.context(next.id)).toMatchObject({
+      autoClaim: true, staleReminders: true, writeScopesMode: 'enforced',
+    })
+    const replay = await port.waitForTeam(next.id, { sinceSeq: 0, timeoutMs: 0 })
+    expect(replay.status).toBe('event')
+    expect(replay.events.some((event) => event.kind === 'task' && event.summary.includes('ring task'))).toBe(true)
+    expect(service.waitStates.has(lead.id)).toBe(false)
+  }, 40_000)
 
   it('refuses delivery to a dormant team target held by another host', async () => {
     const lead = await sm.create({ cwd: dir, model: 'test-model' })

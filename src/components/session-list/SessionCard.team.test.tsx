@@ -105,6 +105,8 @@ describe('SessionCard team attention line', () => {
           rev: 1,
           enabled: true,
           writeScopesMode: 'advisory',
+          autoClaim: false,
+          staleReminders: false,
           tasks: [],
           messages: [{
             seq: 1, kind: 'message', from: 'worker', to: 'lead', text: 'hi', createdAt: 1, delivered: true,

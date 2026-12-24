@@ -407,6 +407,8 @@ function teamContext(over: Partial<TeamToolContext> = {}): TeamToolContext {
     role: 'member',
     enabled: true,
     writeScopesMode: 'advisory',
+    autoClaim: false,
+    staleReminders: false,
     ...over,
   }
 }
@@ -425,6 +427,7 @@ function fakeTeamPort(context: TeamToolContext | null, over: Partial<TeamToolPor
     listAgents: unexpected('listAgents'),
     sendMessage: unexpected('sendMessage'),
     createTask: unexpected('createTask'),
+    autoClaim: unexpected('autoClaim'),
     listTasks: unexpected('listTasks'),
     getTask: unexpected('getTask'),
     updateTask: unexpected('updateTask'),
@@ -436,6 +439,7 @@ function fakeTeamPort(context: TeamToolContext | null, over: Partial<TeamToolPor
     discardWorktree: unexpected('discardWorktree'),
     respondShutdown: unexpected('respondShutdown'),
     disbandTeam: unexpected('disbandTeam'),
+    waitForTeam: unexpected('waitForTeam'),
     ...over,
   }
 }

@@ -24,6 +24,8 @@ import type {
   TeamWorktreeMergeInput,
   TeamWorktreeMergeResult,
   TeamWorktreeStatus,
+  TeamWaitInput,
+  TeamWaitResult,
   TeamWriteScopesMode,
 } from '../../shared/team.js'
 
@@ -42,6 +44,10 @@ export interface TeamToolContext {
   /** Team-level writeScopes policy (advisory default; enforced checks
    *  teammate Write/Edit/NotebookEdit targets). */
   writeScopesMode: TeamWriteScopesMode
+  /** Opt-in board advancement settings (Team page toggles): idle teammates
+   *  auto-claim ready unowned tasks; the lead gets stale-task notices. */
+  autoClaim: boolean
+  staleReminders: boolean
 }
 
 /** Stable model-visible error carried across the port. */
@@ -71,7 +77,16 @@ export interface TeamToolPort {
     sessionId: string,
     input: { to: string; text: string; steer?: boolean },
   ): Promise<TeamMessage>
-  createTask(sessionId: string, input: TeamTaskCreateInput): Promise<TeamTask>
+  createTask(
+    sessionId: string,
+    input: TeamTaskCreateInput,
+    opts?: { deferAutoClaim?: boolean },
+  ): Promise<TeamTask>
+  /** Lead-only: trigger the opt-in auto-claim for the team's next ready
+   *  unowned pending task (used after a deferred TaskCreated hook allows an
+   *  unowned create). Returns the claimed task, or null when nothing was
+   *  claimable. */
+  autoClaim(sessionId: string): Promise<TeamTask | null>
   listTasks(
     sessionId: string,
     filter?: { status?: TeamTaskStatus; owner?: string },
@@ -102,4 +117,9 @@ export interface TeamToolPort {
   /** Lead-only, destructive: remove all teammates and team data while keeping
    *  the lead session itself (confirm:true). */
   disbandTeam(sessionId: string, input: TeamDisbandInput): Promise<TeamDisbandResult>
+  /** Lead-only: wait for the next team board/team event (task changes,
+   *  messages, shutdown responses, member settle, approvals, stale reminders,
+   *  settings) or timeout. Never holds a session/store lock while waiting;
+   *  `signal` aborts the wait (turn interrupted). */
+  waitForTeam(sessionId: string, input: TeamWaitInput, signal?: AbortSignal): Promise<TeamWaitResult>
 }

@@ -74,6 +74,9 @@ export interface TeamRecord {
    *  files load without migration; mixing old hosts that ignore this field with
    *  new hosts is unsupported (documented in the Agent Note). */
   writeScopesMode?: TeamWriteScopesMode
+  /** Opt-in board advancement settings (Phase C-1): absent means false. */
+  autoClaim?: boolean
+  staleReminders?: boolean
   /** Bounded graceful-shutdown requests (Phase B-4). Optional additive
    *  schema-1 field: absent on old files; dropped when empty. */
   shutdownRequests?: TeamShutdownRequest[]
@@ -324,6 +327,8 @@ function coerceRecord(raw: unknown, rootId: string): TeamRecord | null {
   if (!isNonNegInt(r.nextTaskNumber) || r.nextTaskNumber < 1) return null
   if (!isNonNegInt(r.nextMessageSeq) || r.nextMessageSeq < 1) return null
   if (r.writeScopesMode !== undefined && !isTeamWriteScopesMode(r.writeScopesMode)) return null
+  if (r.autoClaim !== undefined && typeof r.autoClaim !== 'boolean') return null
+  if (r.staleReminders !== undefined && typeof r.staleReminders !== 'boolean') return null
   if (!Array.isArray(r.tasks) || !Array.isArray(r.messages)) return null
   const tasks: TeamTask[] = []
   for (const item of r.tasks) {
@@ -359,6 +364,8 @@ function coerceRecord(raw: unknown, rootId: string): TeamRecord | null {
     nextTaskNumber: r.nextTaskNumber,
     nextMessageSeq: r.nextMessageSeq,
     ...(r.writeScopesMode !== undefined ? { writeScopesMode: r.writeScopesMode as TeamWriteScopesMode } : {}),
+    ...(r.autoClaim !== undefined ? { autoClaim: r.autoClaim as boolean } : {}),
+    ...(r.staleReminders !== undefined ? { staleReminders: r.staleReminders as boolean } : {}),
     ...(shutdownRequests !== undefined ? { shutdownRequests } : {}),
     tasks,
     messages: messages.slice(-TEAM_MAX_MESSAGES),

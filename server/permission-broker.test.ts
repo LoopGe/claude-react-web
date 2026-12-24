@@ -490,7 +490,7 @@ describe('PermissionBroker', () => {
       for (const toolName of [
         'team_spawn', 'team_member_update', 'team_list_agents', 'team_send_message',
         'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'team_report',
-        'team_shutdown_response',
+        'team_shutdown_response', 'team_wait',
       ]) {
         const result = await canUseTool(toolName, {}, ctx())
         expect(result).toMatchObject({ behavior: 'allow' })

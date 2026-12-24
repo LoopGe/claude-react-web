@@ -15,6 +15,8 @@ import type {
   TeamShutdownRequest,
   TeamShutdownResponseInput,
   TeamTask,
+  TeamWaitEvent,
+  TeamWaitResult,
 } from '../../../../shared/team.js'
 
 const CTX = { cwd: process.cwd(), signal: new AbortController().signal }
@@ -54,6 +56,7 @@ function fakePort(overrides: Partial<TeamToolPort> = {}) {
     }]),
     sendMessage: vi.fn(async () => message),
     createTask: vi.fn(async () => task()),
+    autoClaim: vi.fn(async () => null),
     listTasks: vi.fn(async () => [task()]),
     getTask: vi.fn(async () => task()),
     updateTask: vi.fn(async () => task({ status: 'completed', revision: 2 })),
@@ -88,6 +91,9 @@ function fakePort(overrides: Partial<TeamToolPort> = {}) {
       requestedAt: 1, respondedAt: 2,
     })),
     disbandTeam: vi.fn(async () => ({ removedMembers: 1, removedNames: ['worker'] })),
+    waitForTeam: vi.fn(async (): Promise<TeamWaitResult> => ({
+      status: 'timeout', elapsedMs: 5, seq: 3, events: [], truncated: false,
+    })),
     ...overrides,
   }
   return port
@@ -100,24 +106,26 @@ function toolOf(port: TeamToolPort, name: string, hooks?: ToolHookPort) {
 }
 
 describe('createTeamTools', () => {
-  it('exposes the fifteen team tools with stable schemas', () => {
+  it('exposes the sixteen team tools with stable schemas', () => {
     const port = fakePort()
     const tools = createTeamTools(port, 'lead-1')
     expect(tools.map((t) => t.name)).toEqual([
       'team_spawn', 'team_member_update', 'team_remove_member', 'team_list_agents', 'team_send_message',
       'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'team_report',
       'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard',
-      'team_shutdown_response', 'team_disband',
+      'team_shutdown_response', 'team_disband', 'team_wait',
     ])
     expect(new Set(tools.map((t) => t.name))).toEqual(new Set(TEAM_TOOL_NAMES))
     expect(new Set(TEAM_LEAD_ONLY_TOOL_NAMES)).toEqual(
       new Set([
         'team_spawn', 'team_member_update', 'team_remove_member',
         'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard',
-        'team_disband',
+        'team_disband', 'team_wait',
       ]),
     )
-    const readOnlyNames = new Set(['team_list_agents', 'team_task_list', 'team_task_get', 'team_worktree_status'])
+    const readOnlyNames = new Set([
+      'team_list_agents', 'team_task_list', 'team_task_get', 'team_worktree_status', 'team_wait',
+    ])
     for (const tool of tools) {
       expect(tool.description.length).toBeGreaterThan(20)
       expect(tool.guidance.length).toBeGreaterThan(10)
@@ -128,6 +136,21 @@ describe('createTeamTools', () => {
     expect(TEAM_LEAD_ONLY_TOOL_NAMES.has('team_report')).toBe(false)
     expect(TEAM_LEAD_ONLY_TOOL_NAMES.has('team_shutdown_response')).toBe(false)
     expect(TEAM_LEAD_ONLY_TOOL_NAMES.has('team_disband')).toBe(true)
+    expect(TEAM_LEAD_ONLY_TOOL_NAMES.has('team_wait')).toBe(true)
+    expect(toolOf(port, 'team_wait').schema).toMatchObject({
+      properties: {
+        timeoutMs: { type: 'number' },
+        sinceSeq: { type: 'number' },
+        kinds: {
+          type: 'array',
+          items: { enum: ['task', 'message', 'shutdown', 'member', 'approval', 'stale', 'settings'] },
+        },
+        taskId: { type: 'string' },
+      },
+      additionalProperties: false,
+    })
+    expect(toolOf(port, 'team_wait').description).toContain('timeoutMs')
+    expect(toolOf(port, 'team_wait').description).toContain('sinceSeq')
     expect(toolOf(port, 'team_shutdown_response').schema).toMatchObject({
       required: ['requestId', 'decision'],
       properties: {
@@ -312,6 +335,63 @@ describe('createTeamTools', () => {
     expect(port.sendMessage).not.toHaveBeenCalled()
     await toolOf(port, 'team_task_create').run({ subject: 'Unowned' }, CTX)
     expect(port.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('team_task_create defers auto-claim behind the TaskCreated hook and never double-notifies an auto-claimed owner', async () => {
+    const deferred = fakePort({
+      createTask: vi.fn(async () => task({ id: 'task-10', subject: 'Auto', status: 'pending' })),
+      autoClaim: vi.fn(async () => task({ id: 'task-10', subject: 'Auto', owner: 'worker', status: 'in_progress', revision: 2 })),
+    })
+    const hooks = fakeHooks()
+    const out = await toolOf(deferred, 'team_task_create', hooks).run({ subject: 'Auto' }, CTX)
+    expect(deferred.createTask).toHaveBeenCalledWith('lead-1', { subject: 'Auto' }, { deferAutoClaim: true })
+    expect(hooks.dispatch).toHaveBeenCalledTimes(1)
+    expect(deferred.autoClaim).toHaveBeenCalledTimes(1)
+    expect(hooks.dispatch.mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(deferred.autoClaim).mock.invocationCallOrder[0])
+    // The auto-claimed owner already got the auto-claim message — no assignment notice.
+    expect(deferred.sendMessage).not.toHaveBeenCalled()
+    expect(JSON.parse(out.text)).toMatchObject({ task: { id: 'task-10', owner: 'worker' } })
+
+    // A blocking hook rolls the task back without ever auto-claiming it.
+    const blockedPort = fakePort({
+      createTask: vi.fn(async () => task({ id: 'task-11', subject: 'Blocked', status: 'pending' })),
+      autoClaim: vi.fn(async () => task({ id: 'task-11', owner: 'worker' })),
+    })
+    const blockedOut = await toolOf(blockedPort, 'team_task_create', fakeHooks(blocked('no'))).run({ subject: 'Blocked' }, CTX)
+    expect(blockedOut.isError).toBe(true)
+    expect(blockedPort.autoClaim).not.toHaveBeenCalled()
+    expect(blockedPort.discardTask).toHaveBeenCalledWith('lead-1', 'task-11')
+
+    // No hook port: no deferral; a task the service already auto-claimed returns as-is with no extra notice.
+    const bare = fakePort({
+      createTask: vi.fn(async () => task({ id: 'task-12', subject: 'Bare', owner: 'worker', status: 'in_progress', revision: 2 })),
+    })
+    const bareOut = await toolOf(bare, 'team_task_create').run({ subject: 'Bare' }, CTX)
+    expect(bare.createTask).toHaveBeenCalledWith('lead-1', { subject: 'Bare' })
+    expect(bare.autoClaim).not.toHaveBeenCalled()
+    expect(bare.sendMessage).not.toHaveBeenCalled()
+    expect(JSON.parse(bareOut.text)).toMatchObject({ task: { id: 'task-12', owner: 'worker' } })
+
+    // An owned create never defers or triggers auto-claim.
+    const owned = fakePort({
+      createTask: vi.fn(async () => task({ id: 'task-13', subject: 'Owned', owner: 'worker' })),
+    })
+    await toolOf(owned, 'team_task_create', fakeHooks()).run({ subject: 'Owned', owner: 'worker' }, CTX)
+    expect(owned.createTask).toHaveBeenCalledWith('lead-1', { subject: 'Owned', owner: 'worker' })
+    expect(owned.autoClaim).not.toHaveBeenCalled()
+  })
+
+  it('team_task_update does not notify an auto-claimed owner after reassign:null', async () => {
+    const port = fakePort({
+      updateTask: vi.fn(async () => task({
+        id: 'task-1', subject: 'Reassigned', owner: 'worker', status: 'in_progress', revision: 2,
+      })),
+    })
+    const out = await toolOf(port, 'team_task_update').run({ taskId: 'task-1', action: 'reassign', owner: null }, CTX)
+    expect(port.updateTask).toHaveBeenCalledWith('lead-1', { taskId: 'task-1', action: 'reassign', owner: null })
+    expect(port.sendMessage).not.toHaveBeenCalled()
+    expect(JSON.parse(out.text)).toMatchObject({ task: { id: 'task-1', owner: 'worker' } })
   })
 
   it('team_task_create keeps the created task when the assignment notice fails to deliver', async () => {
@@ -601,7 +681,7 @@ describe('createTeamTools', () => {
   })
 
   it('team_task_update dispatches TaskCompleted before complete and accept', async () => {
-    const leadCtx = { rootId: 'lead-1', selfId: 'lead-1', name: 'lead', role: 'lead' as const, enabled: true, writeScopesMode: 'advisory' as const }
+    const leadCtx = { rootId: 'lead-1', selfId: 'lead-1', name: 'lead', role: 'lead' as const, enabled: true, writeScopesMode: 'advisory' as const, autoClaim: false, staleReminders: false }
     const port = fakePort({
       context: vi.fn(() => leadCtx),
       getTask: vi.fn()
@@ -630,7 +710,7 @@ describe('createTeamTools', () => {
   })
 
   it('team_task_update returns a hook block without mutating the task', async () => {
-    const leadCtx = { rootId: 'lead-1', selfId: 'lead-1', name: 'lead', role: 'lead' as const, enabled: true, writeScopesMode: 'advisory' as const }
+    const leadCtx = { rootId: 'lead-1', selfId: 'lead-1', name: 'lead', role: 'lead' as const, enabled: true, writeScopesMode: 'advisory' as const, autoClaim: false, staleReminders: false }
     for (const action of ['complete', 'accept'] as const) {
       const port = fakePort({
         context: vi.fn(() => leadCtx),
@@ -650,8 +730,8 @@ describe('createTeamTools', () => {
   })
 
   it('team_task_update skips TaskCompleted hooks for transitions the backend will refuse', async () => {
-    const leadCtx = { rootId: 'lead-1', selfId: 'lead-1', name: 'lead', role: 'lead' as const, enabled: true, writeScopesMode: 'advisory' as const }
-    const memberCtx = { rootId: 'lead-1', selfId: 'member-1', name: 'worker', role: 'member' as const, enabled: true, writeScopesMode: 'advisory' as const }
+    const leadCtx = { rootId: 'lead-1', selfId: 'lead-1', name: 'lead', role: 'lead' as const, enabled: true, writeScopesMode: 'advisory' as const, autoClaim: false, staleReminders: false }
+    const memberCtx = { rootId: 'lead-1', selfId: 'member-1', name: 'worker', role: 'member' as const, enabled: true, writeScopesMode: 'advisory' as const, autoClaim: false, staleReminders: false }
     const hooks = fakeHooks()
 
     // A member attempting accept never reaches the TaskCompleted hook.
@@ -863,6 +943,57 @@ describe('createTeamTools', () => {
     })
   })
 
+  it('team_wait forwards timeoutMs/sinceSeq/kinds/taskId and ctx.signal', async () => {
+    const events: TeamWaitEvent[] = [
+      { seq: 4, at: 10, kind: 'task', taskId: 'task-1', member: 'worker', summary: 'task "A" (task-1) reported done by worker' },
+    ]
+    const port = fakePort({
+      waitForTeam: vi.fn(async (): Promise<TeamWaitResult> => ({
+        status: 'event', elapsedMs: 12, seq: 4, events, truncated: false,
+      })),
+    })
+    const tool = toolOf(port, 'team_wait')
+    const bare = await tool.run({}, CTX)
+    expect(port.waitForTeam).toHaveBeenCalledWith('lead-1', {}, CTX.signal)
+    expect(bare.isError).toBeUndefined()
+    expect(JSON.parse(bare.text)).toEqual({ status: 'event', elapsedMs: 12, seq: 4, events, truncated: false })
+
+    await tool.run({ timeoutMs: 0, sinceSeq: 3, kinds: ['task', 'message'], taskId: 'task-1' }, CTX)
+    expect(port.waitForTeam).toHaveBeenLastCalledWith('lead-1', {
+      timeoutMs: 0, sinceSeq: 3, kinds: ['task', 'message'], taskId: 'task-1',
+    }, CTX.signal)
+  })
+
+  it('team_wait rejects malformed input and maps TEAM_WAIT_INVALID', async () => {
+    const port = fakePort({
+      waitForTeam: vi.fn(async () => {
+        throw new TeamToolError('TEAM_WAIT_INVALID', 'timeoutMs must be an integer between 0 and 60000')
+      }),
+    })
+    const tool = toolOf(port, 'team_wait')
+    for (const bad of [
+      { timeoutMs: '30000' },
+      { timeoutMs: Number.NaN },
+      { sinceSeq: '1' },
+      { sinceSeq: Number.POSITIVE_INFINITY },
+      { kinds: 'task' },
+      { kinds: ['task', 'bogus'] },
+      { kinds: [1] },
+      { taskId: 42 },
+    ]) {
+      await expect(tool.run(bad, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    }
+    expect(port.waitForTeam).not.toHaveBeenCalled()
+
+    const out = await tool.run({ timeoutMs: -1 }, CTX)
+    expect(out).toEqual({
+      text: JSON.stringify({
+        error: { code: 'TEAM_WAIT_INVALID', message: 'timeoutMs must be an integer between 0 and 60000' },
+      }),
+      isError: true,
+    })
+  })
+
   it('rejects malformed worktree tool input with ToolInputError', async () => {
     const port = fakePort()
     await expect(toolOf(port, 'team_worktree_status').run({ member: 42 }, CTX))
@@ -917,11 +1048,11 @@ describe('createTeamTools', () => {
 describe('renderTeamPolicy', () => {
   const lead: TeamToolContext = {
     rootId: 'lead-1', selfId: 'lead-1', name: 'lead', role: 'lead', enabled: true,
-    writeScopesMode: 'advisory',
+    writeScopesMode: 'advisory', autoClaim: false, staleReminders: false,
   }
   const member: TeamToolContext = {
     rootId: 'lead-1', selfId: 'member-1', name: 'worker', role: 'member', enabled: true,
-    writeScopesMode: 'advisory',
+    writeScopesMode: 'advisory', autoClaim: false, staleReminders: false,
   }
 
   it('differentiates lead and member responsibilities', () => {
@@ -958,6 +1089,10 @@ describe('renderTeamPolicy', () => {
     expect(leadText).toContain('team_disband')
     expect(leadText).toContain('confirm:true')
     expect(leadText).toContain('keeps your lead session')
+    expect(leadText).toContain('team_wait')
+    expect(leadText).toContain('sinceSeq')
+    expect(leadText).not.toContain('Auto-claim is ON')
+    expect(leadText).not.toContain('Stale reminders are ON')
 
     const memberText = renderTeamPolicy(member)
     expect(memberText).toContain('You are teammate "worker"')
@@ -972,10 +1107,31 @@ describe('renderTeamPolicy', () => {
     expect(memberText).not.toContain('team_member_update')
     expect(memberText).not.toContain('team_remove_member')
     expect(memberText).not.toContain('team_disband')
+    expect(memberText).not.toContain('team_wait')
     expect(memberText).not.toContain('Per-member composition')
     expect(memberText).not.toContain('team_worktree_status')
     expect(memberText).not.toContain('team_worktree_merge')
     expect(memberText).not.toContain('team_worktree_discard')
+    expect(memberText).not.toContain('Auto-claim is ON')
+    expect(memberText).not.toContain('Stale reminders are ON')
+  })
+
+  it('mentions auto-claim and stale-reminder settings only when they are enabled', () => {
+    const leadClaim = renderTeamPolicy({ ...lead, autoClaim: true })
+    expect(leadClaim).toContain('Auto-claim is ON: when a teammate finishes a turn it automatically claims the next ready unowned pending task')
+    expect(leadClaim).not.toContain('Stale reminders are ON')
+
+    const memberClaim = renderTeamPolicy({ ...member, autoClaim: true })
+    expect(memberClaim).toContain('Auto-claim is ON: while you are idle the board may auto-claim the next ready unowned pending task for you')
+    expect(memberClaim).toContain('team_report')
+
+    const leadStale = renderTeamPolicy({ ...lead, staleReminders: true })
+    expect(leadStale).toContain('Stale reminders are ON: you receive a `Team notice: task board: ...` notice')
+    expect(leadStale).not.toContain('Auto-claim is ON')
+
+    const memberStale = renderTeamPolicy({ ...member, staleReminders: true })
+    expect(memberStale).not.toContain('Stale reminders are ON')
+    expect(memberStale).not.toContain('Auto-claim is ON')
   })
 
   it('states the coordination invariants: advisory scopes, no wake on task changes, no team ops in nested runs', () => {
@@ -997,6 +1153,8 @@ describe('renderTeamPolicy', () => {
       expect(text).toContain('pending_review')
       expect(text).toContain('acceptanceCriteria')
     }
+    expect(renderTeamPolicy(lead)).toContain('team_wait')
+    expect(renderTeamPolicy(lead)).toContain('Do not poll in a tight loop')
   })
 
   it('describes enforced writeScopes for both roles, including the tool boundary', () => {

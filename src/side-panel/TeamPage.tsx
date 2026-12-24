@@ -14,10 +14,12 @@ import {
   isValidTeamMemberName,
   type TeamMessage,
   type TeamReportOutcome,
+  type TeamSettingsPatch,
   type TeamShutdownRequest,
   type TeamSnapshot,
   type TeamTask,
   type TeamTaskCreateInput,
+  type TeamTaskStaleReason,
   type TeamTaskStatus,
   type TeamTaskUpdateInput,
   type TeamTaskVerificationDecision,
@@ -32,6 +34,7 @@ import { permissionModeLabel } from '../components/permission-mode-display'
 import { reasoningEffortName } from '../../shared/model-capability'
 import { presetForMode } from '../../shared/permission-modes'
 import { TEAM_SHUTDOWN_REASON_MAX } from '../../shared/team'
+import { deriveTeamTaskStale, isTeamMemberActiveForStale, teamTaskOpenBlockers } from '../../shared/team'
 import { SideCard } from './SideCard'
 import { TeamApprovalsCard } from './TeamApprovalsCard'
 import { TeamWorktreesCard } from './TeamWorktreesCard'
@@ -87,6 +90,19 @@ function verificationDecisionLabel(t: TFunction<'chat'>, decision: TeamTaskVerif
   return decision === 'accepted'
     ? t('team.verificationAccepted')
     : t('team.verificationChangesRequested')
+}
+
+function staleReasonLabel(t: TFunction<'chat'>, reason: TeamTaskStaleReason): string {
+  switch (reason) {
+    case 'unclaimed':
+      return t('team.stale.unclaimed')
+    case 'not_started':
+      return t('team.stale.notStarted')
+    case 'no_progress':
+      return t('team.stale.noProgress')
+    case 'awaiting_review':
+      return t('team.stale.awaitingReview')
+  }
 }
 
 /** Latest active (pending/approved) shutdown request per member id: rejected
@@ -227,16 +243,6 @@ function sameDepSet(a: readonly string[], b: readonly string[]): boolean {
 
 function toggleDep(list: readonly string[], id: string): string[] {
   return list.includes(id) ? list.filter((item) => item !== id) : [...list, id]
-}
-
-/** Incomplete dependencies of a task (missing / deleted / not completed). */
-function openBlockers(task: TeamTask, tasks: readonly TeamTask[]): string[] {
-  if (task.blockedBy.length === 0) return []
-  const byId = new Map(tasks.map((candidate) => [candidate.id, candidate] as const))
-  return task.blockedBy.filter((depId) => {
-    const dep = byId.get(depId)
-    return !dep || dep.deletedAt !== undefined || dep.status !== 'completed'
-  })
 }
 
 function writeErrorMessage(t: TFunction<'chat'>, err: unknown): string {
@@ -457,6 +463,8 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   const [disbandConfirmOpen, setDisbandConfirmOpen] = useState(false)
   const [disbandBusy, setDisbandBusy] = useState(false)
   const [disbandError, setDisbandError] = useState<string | null>(null)
+  // Wall clock for stale-badge ages, ticked once a minute while mounted.
+  const [now, setNow] = useState(() => Date.now())
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
   const taskMenuTriggerRef = useRef<HTMLButtonElement | null>(null)
 
@@ -470,6 +478,30 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   const lead = sessions.find((s) => s.id === rootId) ?? (session.id === rootId ? session : undefined)
   const roster = useMemo(() => (lead ? [lead, ...members] : members), [lead, members])
   const activeShutdowns = useMemo(() => activeShutdownByMember(snapshot), [snapshot])
+  // Per-member stale activity (owner name → active); stale badges are derived
+  // on every render from this map and the snapshot tasks.
+  const memberActivity = useMemo(() => {
+    const map = new Map<string, boolean>()
+    for (const member of members) {
+      map.set(
+        teamMemberDisplayName(member),
+        isTeamMemberActiveForStale({
+          running: member.running,
+          slept: member.slept === true,
+          terminated: member.terminated,
+          working: member.working,
+          phase: member.phase,
+          pendingPermissionCount: member.pendingPermissionCount,
+        }),
+      )
+    }
+    return map
+  }, [members])
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(timer)
+  }, [])
   // Per-member usage/activity from the existing per-session stats route; no new
   // WS frames. The Team snapshot revision is a refetch signal (debounced).
   const statsById = useTeamStats(roster, snapshot?.rev ?? null)
@@ -555,14 +587,14 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     }
   }
 
-  const setWriteScopesMode = async (mode: TeamSnapshot['writeScopesMode']) => {
+  const updateTeamSettings = async (patch: TeamSettingsPatch) => {
     if (!snapshot || settingsBusy) return
     setSettingsBusy(true)
     setError(null)
     try {
       const res = await api.patch<{ team: TeamSnapshot }>(
         `/sessions/${encodeURIComponent(session.id)}/team/settings`,
-        { writeScopesMode: mode },
+        patch,
       )
       setSnapshot((prev) => preferTeamSnapshot(prev, res.team))
     } catch (err) {
@@ -1228,7 +1260,14 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     const editing = editingTaskId === task.id
     const busy = taskBusy === task.id
     const depCandidates = taskList.filter((other) => other.id !== task.id)
-    const blockers = openBlockers(task, taskList)
+    const blockers = teamTaskOpenBlockers(task, taskList)
+    const ownerActive = task.owner !== undefined && task.owner !== TEAM_LEAD_NAME
+      ? (memberActivity.get(task.owner) ?? false)
+      : false
+    const stale = deriveTeamTaskStale(task, ownerActive, now)
+    const staleAgeMinutes = stale ? Math.max(1, Math.round(stale.ageMs / 60_000)) : 0
+    const staleReason = stale ? staleReasonLabel(t, stale.reason) : ''
+    const staleAge = stale ? t.plural('team.stale.ageMinutes', staleAgeMinutes, { count: staleAgeMinutes }) : ''
     const editOwnerChanged = editOwner !== (task.owner ?? '')
     const editUnavailable = editOwner !== '' && editOwner !== TEAM_LEAD_NAME
       ? notifyUnavailableReason(editOwner)
@@ -1254,6 +1293,14 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
               {task.subject}
             </span>
             <span className="team-task-meta">{taskMetaText(task)}</span>
+            {stale && (
+              <span
+                className="team-stale-badge"
+                title={t('team.stale.title', { reason: staleReason, age: staleAge })}
+              >
+                {t('team.stale.badge', { reason: staleReason, age: staleAge })}
+              </span>
+            )}
           </div>
           {canWrite && !editing && (
             <div className="team-task-actions">
@@ -1681,11 +1728,29 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                       <Checkbox
                         checked={snapshot.writeScopesMode === 'enforced'}
                         disabled={settingsBusy || Boolean(snapshot.failure)}
-                        onChange={(e) => void setWriteScopesMode(e.target.checked ? 'enforced' : 'advisory')}
+                        onChange={(e) => void updateTeamSettings({ writeScopesMode: e.target.checked ? 'enforced' : 'advisory' })}
                       />
                       <span>{t('team.writeScopesEnforced')}</span>
                     </label>
                     <p className="side-card-empty">{t('team.writeScopesEnforcedHint')}</p>
+                    <label className="team-check-row">
+                      <Checkbox
+                        checked={snapshot.autoClaim === true}
+                        disabled={settingsBusy || Boolean(snapshot.failure)}
+                        onChange={(e) => void updateTeamSettings({ autoClaim: e.target.checked })}
+                      />
+                      <span>{t('team.autoClaim.label')}</span>
+                    </label>
+                    <p className="side-card-empty">{t('team.autoClaim.hint')}</p>
+                    <label className="team-check-row">
+                      <Checkbox
+                        checked={snapshot.staleReminders === true}
+                        disabled={settingsBusy || Boolean(snapshot.failure)}
+                        onChange={(e) => void updateTeamSettings({ staleReminders: e.target.checked })}
+                      />
+                      <span>{t('team.staleReminders.label')}</span>
+                    </label>
+                    <p className="side-card-empty">{t('team.staleReminders.hint')}</p>
                   </>
                 ) : (
                   <p className="side-card-empty">{t('team.intro')}</p>

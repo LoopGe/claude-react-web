@@ -14,6 +14,7 @@ import {
   type TeamMemberBinding,
 } from './team-service.js'
 import {
+  TEAM_BOARD_NAME,
   TEAM_LEAD_NAME,
   TEAM_MAX_MEMBERS,
   TEAM_MAX_MESSAGES,
@@ -25,7 +26,9 @@ import {
   TEAM_SHUTDOWN_REQUESTS_MAX,
   TEAM_TASK_ACCEPTANCE_ITEM_MAX,
   TEAM_TASK_ACCEPTANCE_MAX,
+  TEAM_WAIT_RETURN_MAX,
   TEAM_WORKTREE_MESSAGE_MAX,
+  formatTaskAutoClaimText,
   formatTaskChangesRequestedText,
   formatTeamApprovalNoticeText,
   formatTeamMessageText,
@@ -254,6 +257,27 @@ function tmpDir(): string {
   return join(process.env.TEMP ?? process.env.TMP ?? '/tmp', `crw-team-service-${Date.now()}-${Math.random().toString(36).slice(2)}`)
 }
 
+async function waitFor(cond: () => boolean | Promise<boolean>, timeoutMs = 2_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    if (await cond()) return true
+    if (Date.now() >= deadline) return false
+    await new Promise((resolve) => setTimeout(resolve, 2))
+  }
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+function waiterCount(svc: TeamService, rootId: string): number {
+  const states = (svc as unknown as { waitStates: Map<string, { waiters: Set<unknown> }> }).waitStates
+  return states.get(rootId)?.waiters.size ?? 0
+}
+
+async function waitForWaiter(svc: TeamService, rootId: string): Promise<void> {
+  const ok = await waitFor(() => waiterCount(svc, rootId) > 0)
+  if (!ok) throw new Error(`team_wait waiter for ${rootId} was not registered`)
+}
+
 async function caught(p: Promise<unknown>): Promise<TeamError> {
   try {
     await p
@@ -312,7 +336,8 @@ describe('TeamService', () => {
       host.addSession({ id: 'plain', running: true, terminated: false, phase: 'idle' })
       const snapshot = await service.snapshotForSession('plain')
       expect(snapshot).toEqual({
-        rootId: 'plain', rev: 0, enabled: false, writeScopesMode: 'advisory', tasks: [], messages: [],
+        rootId: 'plain', rev: 0, enabled: false, writeScopesMode: 'advisory',
+        autoClaim: false, staleReminders: false, tasks: [], messages: [],
       })
     })
 
@@ -1205,14 +1230,14 @@ describe('TeamService', () => {
   describe('writeScopes settings and enforcement', () => {
     it('lets the lead switch writeScopesMode and exposes it in snapshots', async () => {
       expect((await service.snapshotForSession(LEAD)).writeScopesMode).toBe('advisory')
-      const snap = await service.setWriteScopesMode(LEAD, 'enforced')
+      const snap = await service.updateSettings(LEAD, { writeScopesMode: 'enforced' })
       expect(snap).toMatchObject({ rootId: ROOT, rev: 1, writeScopesMode: 'enforced' })
       expect(service.writeScopesModeOf(ROOT)).toBe('enforced')
       expect((await store.read(ROOT))?.writeScopesMode).toBe('enforced')
-      await expectCode(service.setWriteScopesMode(WORKER, 'advisory'), 'TEAM_LEAD_REQUIRED', 403)
-      await expectCode(service.setWriteScopesMode(LEAD, 'bogus'), 'TEAM_SETTINGS_INVALID', 400)
+      await expectCode(service.updateSettings(WORKER, { writeScopesMode: 'advisory' }), 'TEAM_LEAD_REQUIRED', 403)
+      await expectCode(service.updateSettings(LEAD, { writeScopesMode: 'bogus' }), 'TEAM_SETTINGS_INVALID', 400)
       host.sessions.get(LEAD)!.teamMode = false
-      await expectCode(service.setWriteScopesMode(LEAD, 'advisory'), 'TEAM_DISABLED', 409)
+      await expectCode(service.updateSettings(LEAD, { writeScopesMode: 'advisory' }), 'TEAM_DISABLED', 409)
     })
 
     it('normalizes and validates writeScopes on create and edit', async () => {
@@ -1238,7 +1263,7 @@ describe('TeamService', () => {
       const target = join(work, 'src', 'a.ts')
       // Advisory (default) allows anything even with no task.
       expect(await service.checkWriteScope(WORKER, target)).toBeNull()
-      await service.setWriteScopesMode(LEAD, 'enforced')
+      await service.updateSettings(LEAD, { writeScopesMode: 'enforced' })
       expect(await service.checkWriteScope(WORKER, target)).toContain('claim an in_progress team task')
       expect(await service.checkWriteScope(LEAD, target)).toBeNull()
 
@@ -1263,7 +1288,7 @@ describe('TeamService', () => {
       await fs.mkdir(rawWork, { recursive: true })
       const work = await fs.realpath(rawWork)
       host.sessions.get(WORKER)!.baseCwd = work
-      await service.setWriteScopesMode(LEAD, 'enforced')
+      await service.updateSettings(LEAD, { writeScopesMode: 'enforced' })
       const empty = await service.createTask(LEAD, { subject: 'empty', owner: 'worker' })
       await service.updateTask(WORKER, { taskId: empty.id, action: 'claim' })
       expect(await service.checkWriteScope(WORKER, join(work, 'a.txt'))).toContain('claim an in_progress team task')
@@ -2496,7 +2521,7 @@ describe('TeamService', () => {
         id: NEW_ROOT, teamRootId: NEW_ROOT, teamName: TEAM_LEAD_NAME, teamMode: true,
         running: true, terminated: false, phase: 'idle',
       })
-      await service.setWriteScopesMode(LEAD, 'enforced')
+      await service.updateSettings(LEAD, { writeScopesMode: 'enforced' })
       await service.createTask(LEAD, { subject: 'migrated', owner: 'worker' })
       await service.sendMessage(LEAD, { to: 'worker', text: 'hello' })
       const before = await service.snapshotForSession(LEAD)
@@ -2640,6 +2665,845 @@ describe('TeamService', () => {
       await expectCode(service.assertTeamReadable(ROOT), 'TEAM_TARGET_UNAVAILABLE', 409)
       host.sessions.get(WORKER)!.hostedElsewhere = false
       await expect(service.assertTeamReadable(ROOT)).resolves.toBeUndefined()
+    })
+  })
+
+  describe('team settings (C-1)', () => {
+    it('defaults autoClaim/staleReminders to false and persists + broadcasts partial patches', async () => {
+      const sub = await service.subscribe(ROOT)
+      const reader = sub.iterable[Symbol.asyncIterator]()
+      expect(sub.snapshot.autoClaim).toBe(false)
+      expect(sub.snapshot.staleReminders).toBe(false)
+      expect(service.settingsOf(ROOT)).toEqual({ writeScopesMode: 'advisory', autoClaim: false, staleReminders: false })
+      expect(service.settingsOf('unknown-root')).toEqual({
+        writeScopesMode: 'advisory', autoClaim: false, staleReminders: false,
+      })
+
+      const auto = await service.updateSettings(LEAD, { autoClaim: true })
+      expect(auto).toMatchObject({ autoClaim: true, staleReminders: false, writeScopesMode: 'advisory' })
+      expect(service.settingsOf(ROOT)).toMatchObject({ autoClaim: true, staleReminders: false })
+      expect((await reader.next()).value).toMatchObject({ autoClaim: true, staleReminders: false })
+      // Persisted on disk and readable by a fresh service.
+      expect((await store.read(ROOT))!.autoClaim).toBe(true)
+      expect((await new TeamStore({ stateDir: dir }).read(ROOT))!.autoClaim).toBe(true)
+
+      const both = await service.updateSettings(LEAD, {
+        autoClaim: false, staleReminders: true, writeScopesMode: 'enforced',
+      })
+      expect(both).toMatchObject({ autoClaim: false, staleReminders: true, writeScopesMode: 'enforced' })
+      expect(service.settingsOf(ROOT)).toEqual({
+        writeScopesMode: 'enforced', autoClaim: false, staleReminders: true,
+      })
+      expect(service.writeScopesModeOf(ROOT)).toBe('enforced')
+
+      // A writeScopes-only patch leaves the other settings untouched.
+      const modeOnly = await service.updateSettings(LEAD, { writeScopesMode: 'advisory' })
+      expect(modeOnly).toMatchObject({ writeScopesMode: 'advisory', autoClaim: false, staleReminders: true })
+      sub.unsubscribe()
+    })
+
+    it('validates patches and enforces lead-only + enabled team', async () => {
+      for (const patch of [
+        {},
+        { nope: true },
+        { writeScopesMode: 'sometimes' },
+        { writeScopesMode: 1 },
+        { autoClaim: 'yes' },
+        { autoClaim: 1 },
+        { staleReminders: 0 },
+        { staleReminders: null },
+        'not-object',
+        null,
+      ]) {
+        const err = await expectCode(service.updateSettings(LEAD, patch), 'TEAM_SETTINGS_INVALID', 400)
+        expect(err.message).toBeTruthy()
+      }
+      await expectCode(service.updateSettings(WORKER, { autoClaim: true }), 'TEAM_LEAD_REQUIRED', 403)
+      await expectCode(service.updateSettings(WORKER, { writeScopesMode: 'enforced' }), 'TEAM_LEAD_REQUIRED', 403)
+      host.sessions.get(LEAD)!.teamMode = false
+      await expectCode(service.updateSettings(LEAD, { autoClaim: true }), 'TEAM_DISABLED', 409)
+    })
+
+    it('keeps settings across team migration and reload', async () => {
+      const NEW_ROOT = 'root-migrated'
+      host.addSession({
+        id: NEW_ROOT, teamRootId: NEW_ROOT, teamName: TEAM_LEAD_NAME, teamMode: true,
+        running: true, terminated: false, phase: 'idle',
+      })
+      await service.updateSettings(LEAD, { autoClaim: true, staleReminders: true, writeScopesMode: 'enforced' })
+      await service.transferTeamRoot(ROOT, NEW_ROOT)
+      const snapshot = await service.snapshotForSession(NEW_ROOT)
+      expect(snapshot).toMatchObject({
+        rootId: NEW_ROOT, writeScopesMode: 'enforced', autoClaim: true, staleReminders: true,
+      })
+      expect(service.settingsOf(NEW_ROOT)).toEqual({
+        writeScopesMode: 'enforced', autoClaim: true, staleReminders: true,
+      })
+      expect(service.settingsOf(ROOT)).toEqual({
+        writeScopesMode: 'advisory', autoClaim: false, staleReminders: false,
+      })
+      const reloaded = new TeamService({ store: new TeamStore({ stateDir: dir }), host })
+      try {
+        expect(await reloaded.snapshotForSession(NEW_ROOT)).toMatchObject({
+          autoClaim: true, staleReminders: true, writeScopesMode: 'enforced',
+        })
+      } finally {
+        reloaded.dispose()
+      }
+    })
+  })
+
+  describe('team_wait events (C-1)', () => {
+    it('times out with the current seq, leaks no waiter and does not write the store', async () => {
+      const before = await store.read(ROOT)
+      const res = await service.waitForTeam(LEAD, { timeoutMs: 20 })
+      expect(res.status).toBe('timeout')
+      expect(res.events).toEqual([])
+      expect(res.seq).toBe(0)
+      expect(res.truncated).toBe(false)
+      expect(res.elapsedMs).toBeGreaterThanOrEqual(10)
+      expect(waiterCount(service, ROOT)).toBe(0)
+      expect((await store.read(ROOT))!.rev).toBe(before!.rev)
+
+      const immediate = await service.waitForTeam(LEAD, { timeoutMs: 0 })
+      expect(immediate).toMatchObject({ status: 'timeout', events: [], seq: 0 })
+    })
+
+    it('validates input, requires the lead and exposes a corrupt store', async () => {
+      for (const input of [
+        { timeoutMs: -1 },
+        { timeoutMs: 60_001 },
+        { timeoutMs: 1.5 },
+        { sinceSeq: -1 },
+        { sinceSeq: 1.2 },
+        { kinds: ['nope'] },
+        { kinds: 'task' },
+        { taskId: '' },
+        { taskId: 5 },
+      ]) {
+        await expectCode(service.waitForTeam(LEAD, input as never), 'TEAM_WAIT_INVALID', 400)
+      }
+      await expectCode(service.waitForTeam(WORKER, { timeoutMs: 0 }), 'TEAM_LEAD_REQUIRED', 403)
+
+      await fs.writeFile(join(dir, 'teams', `${ROOT}.json`), '{not json', 'utf8')
+      const corrupt = new TeamService({ store: new TeamStore({ stateDir: dir }), host })
+      try {
+        await expectCode(corrupt.waitForTeam(LEAD, { timeoutMs: 0 }), 'TEAM_STORE_CORRUPT', 409)
+      } finally {
+        corrupt.dispose()
+      }
+    })
+
+    it('returns timeout immediately when the team file does not exist yet', async () => {
+      host.addSession({
+        id: 'root-empty', teamRootId: 'root-empty', teamName: TEAM_LEAD_NAME, teamMode: true,
+        running: true, terminated: false, phase: 'idle',
+      })
+      const res = await service.waitForTeam('root-empty', { timeoutMs: 5_000 })
+      expect(res).toMatchObject({ status: 'timeout', events: [], seq: 0, truncated: false })
+      expect(res.elapsedMs).toBeLessThan(1_000)
+    })
+
+    it('wakes on task changes and replays retained events immediately with sinceSeq', async () => {
+      const wait = service.waitForTeam(LEAD, { timeoutMs: 2_000 })
+      await waitForWaiter(service, ROOT)
+      const created = await service.createTask(LEAD, { subject: 'wake me' })
+      const res = await wait
+      expect(res.status).toBe('event')
+      expect(res.events).toHaveLength(1)
+      expect(res.events[0]).toMatchObject({ kind: 'task', taskId: created.id })
+      expect(res.events[0]!.summary).toBe('task "wake me" (task-1) created')
+      expect(res.seq).toBe(res.events[0]!.seq)
+      expect(waiterCount(service, ROOT)).toBe(0)
+
+      const replay = await service.waitForTeam(LEAD, { sinceSeq: 0, timeoutMs: 5_000 })
+      expect(replay.status).toBe('event')
+      expect(replay.events.map((event) => event.seq)).toEqual([res.seq])
+      expect(replay.seq).toBe(res.seq)
+      expect(replay.truncated).toBe(false)
+
+      // A sinceSeq beyond the ring is treated as the current seq (waits/times out).
+      const after = await service.waitForTeam(LEAD, { sinceSeq: 99, timeoutMs: 10 })
+      expect(after).toMatchObject({ status: 'timeout', events: [], seq: res.seq })
+    })
+
+    it('wakes on messages, member settles, approvals and shutdown requests', async () => {
+      let wait = service.waitForTeam(LEAD, { timeoutMs: 2_000, kinds: ['message'] })
+      await waitForWaiter(service, ROOT)
+      await service.sendMessage(LEAD, { to: 'worker', text: 'hello there' })
+      let res = await wait
+      expect(res.status).toBe('event')
+      expect(res.events[0]).toMatchObject({ kind: 'message', member: 'lead' })
+      expect(res.events[0]!.summary).toContain('message from lead to worker (message): hello there')
+
+      wait = service.waitForTeam(LEAD, { timeoutMs: 2_000, kinds: ['member'] })
+      await waitForWaiter(service, ROOT)
+      await service.onTurnSettled(WORKER, { summary: 'done auditing' })
+      res = await wait
+      expect(res.events[0]).toMatchObject({ kind: 'member', member: 'worker' })
+      expect(res.events[0]!.summary).toBe('teammate "worker" finished a turn: done auditing')
+
+      wait = service.waitForTeam(LEAD, { timeoutMs: 2_000, kinds: ['approval'] })
+      await waitForWaiter(service, ROOT)
+      await service.onMemberWaitingApproval(WORKER, 'Bash: npm test')
+      res = await wait
+      expect(res.events[0]).toMatchObject({ kind: 'approval', member: 'worker' })
+      expect(res.events[0]!.summary).toContain('waiting for approval')
+
+      wait = service.waitForTeam(LEAD, { timeoutMs: 2_000, kinds: ['shutdown'] })
+      await waitForWaiter(service, ROOT)
+      await service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request', reason: 'wrap up' })
+      res = await wait
+      expect(res.events[0]).toMatchObject({ kind: 'shutdown', member: 'worker' })
+      expect(res.events[0]!.summary).toMatch(/^shutdown request shutdown-[0-9a-f]+ for worker pending$/)
+    })
+
+    it('filters by kinds/taskId and wakes on settings changes', async () => {
+      let wait = service.waitForTeam(LEAD, { timeoutMs: 2_000, kinds: ['message'] })
+      await waitForWaiter(service, ROOT)
+      await service.createTask(LEAD, { subject: 'ignored by filter' })
+      expect(waiterCount(service, ROOT)).toBe(1)
+      await service.updateSettings(LEAD, { autoClaim: true })
+      expect(waiterCount(service, ROOT)).toBe(1)
+      await service.sendMessage(LEAD, { to: 'worker', text: 'finally' })
+      let res = await wait
+      expect(res.events.map((event) => event.kind)).toEqual(['message'])
+      await service.updateSettings(LEAD, { autoClaim: false })
+
+      // task-1 already exists from the first part, so the filtered creation is
+      // task-2 and the matching one is task-3.
+      wait = service.waitForTeam(LEAD, { timeoutMs: 2_000, kinds: ['task'], taskId: 'task-3' })
+      await waitForWaiter(service, ROOT)
+      await service.createTask(LEAD, { subject: 'task two' })
+      expect(waiterCount(service, ROOT)).toBe(1)
+      await service.createTask(LEAD, { subject: 'task three' })
+      res = await wait
+      expect(res.events).toHaveLength(1)
+      expect(res.events[0]).toMatchObject({ kind: 'task', taskId: 'task-3' })
+      expect(waiterCount(service, ROOT)).toBe(0)
+
+      wait = service.waitForTeam(LEAD, { timeoutMs: 2_000, kinds: ['settings'] })
+      await waitForWaiter(service, ROOT)
+      await service.updateSettings(LEAD, { staleReminders: true })
+      res = await wait
+      expect(res.events[0]).toMatchObject({ kind: 'settings' })
+      expect(res.events[0]!.summary).toBe('team settings: staleReminders=true')
+    })
+
+    it('caps one return at TEAM_WAIT_RETURN_MAX, pages with sinceSeq, and flags evicted sinceSeq', async () => {
+      const wait = service.waitForTeam(LEAD, { timeoutMs: 2_000, kinds: ['task'] })
+      await waitForWaiter(service, ROOT)
+      // Simulate a burst of 25 ready tasks appearing in one snapshot.
+      await store.mutate(ROOT, (draft) => {
+        for (let i = 1; i <= 25; i++) {
+          draft.tasks.push({
+            id: `task-${i}`, subject: `burst ${i}`, description: '', status: 'pending', createdBy: 'lead',
+            blockedBy: [], writeScopes: [], createdAt: 1_000 + i, updatedAt: 1_000 + i, revision: 1,
+          })
+        }
+        draft.nextTaskNumber = 26
+      })
+      await service.broadcastSnapshot(ROOT)
+      const first = await wait
+      expect(first.status).toBe('event')
+      expect(first.events).toHaveLength(TEAM_WAIT_RETURN_MAX)
+      expect(first.events[0]!.seq).toBe(1)
+      expect(first.seq).toBe(TEAM_WAIT_RETURN_MAX)
+      expect(first.truncated).toBe(true)
+
+      const rest = await service.waitForTeam(LEAD, { sinceSeq: first.seq, timeoutMs: 0, kinds: ['task'] })
+      expect(rest.status).toBe('event')
+      expect(rest.events).toHaveLength(5)
+      expect(rest.events.map((event) => event.taskId)).toEqual(['task-21', 'task-22', 'task-23', 'task-24', 'task-25'])
+      expect(rest.seq).toBe(25)
+      expect(rest.truncated).toBe(false)
+
+      // Push the ring past TEAM_WAIT_RING_MAX: sinceSeq 0 now flags eviction.
+      await store.mutate(ROOT, (draft) => {
+        for (let i = 26; i <= 70; i++) {
+          draft.tasks.push({
+            id: `task-${i}`, subject: `burst ${i}`, description: '', status: 'pending', createdBy: 'lead',
+            blockedBy: [], writeScopes: [], createdAt: 1_000 + i, updatedAt: 1_000 + i, revision: 1,
+          })
+        }
+        draft.nextTaskNumber = 71
+      })
+      await service.broadcastSnapshot(ROOT)
+      const evicted = await service.waitForTeam(LEAD, { sinceSeq: 0, timeoutMs: 0, kinds: ['task'] })
+      expect(evicted.status).toBe('event')
+      expect(evicted.events[0]!.seq).toBe(21)
+      expect(evicted.events).toHaveLength(TEAM_WAIT_RETURN_MAX)
+      expect(evicted.truncated).toBe(true)
+    })
+
+    it('aborts via AbortSignal, removeTeam and dispose without leaking waiters', async () => {
+      const controller = new AbortController()
+      const abortedWait = service.waitForTeam(LEAD, { timeoutMs: 5_000 }, controller.signal)
+      await waitForWaiter(service, ROOT)
+      controller.abort()
+      const aborted = await abortedWait
+      expect(aborted).toMatchObject({ status: 'aborted', events: [], seq: 0 })
+      expect(waiterCount(service, ROOT)).toBe(0)
+
+      const pre = await service.waitForTeam(LEAD, { timeoutMs: 5_000 }, AbortSignal.abort())
+      expect(pre).toMatchObject({ status: 'aborted', events: [] })
+
+      const removedWait = service.waitForTeam(LEAD, { timeoutMs: 5_000 })
+      await waitForWaiter(service, ROOT)
+      await service.removeTeam(ROOT)
+      await expect(removedWait).resolves.toMatchObject({ status: 'aborted', events: [] })
+      expect(waiterCount(service, ROOT)).toBe(0)
+
+      await service.ensureTeam(ROOT)
+      const disposedWait = service.waitForTeam(LEAD, { timeoutMs: 5_000 })
+      await waitForWaiter(service, ROOT)
+      service.dispose()
+      await expect(disposedWait).resolves.toMatchObject({ status: 'aborted', events: [] })
+    })
+
+    it('produces events from cross-host changes while waiting via pollOnce', async () => {
+      const wait = service.waitForTeam(LEAD, { timeoutMs: 2_000, kinds: ['task'] })
+      await waitForWaiter(service, ROOT)
+      const otherStore = new TeamStore({ stateDir: dir })
+      await otherStore.mutate(ROOT, (draft) => {
+        draft.tasks.push({
+          id: 'task-1', subject: 'from another host', description: '', status: 'pending', createdBy: 'lead',
+          blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+        })
+        draft.nextTaskNumber = 2
+      })
+      await service.pollOnce()
+      const res = await wait
+      expect(res.status).toBe('event')
+      expect(res.events[0]).toMatchObject({ kind: 'task', taskId: 'task-1' })
+    })
+  })
+
+  describe('auto-claim (C-1)', () => {
+    it('is off by default: a settle leaves ready tasks untouched', async () => {
+      const created = await service.createTask(LEAD, { subject: 'stay pending' })
+      await service.onTurnSettled(WORKER, { summary: 'idle' })
+      const after = await service.getTask(LEAD, created.id)
+      expect(after).toMatchObject({ status: 'pending', revision: 1 })
+      expect(after.owner).toBeUndefined()
+      expect(host.deliveries.some((delivery) => delivery.sessionId === WORKER)).toBe(false)
+    })
+
+    it('auto-claims a ready task for the settled idle member and delivers the auto-claim message', async () => {
+      const created = await service.createTask(LEAD, { subject: 'claimed later' })
+      await service.updateSettings(LEAD, { autoClaim: true })
+      expect((await service.getTask(LEAD, created.id)).owner).toBeUndefined()
+
+      await service.onTurnSettled(WORKER, { summary: 'idle' })
+      const claimed = await service.getTask(LEAD, created.id)
+      expect(claimed).toMatchObject({ owner: 'worker', status: 'in_progress', revision: 2 })
+      const autoMsgs = host.deliveries.filter((delivery) => delivery.sessionId === WORKER)
+      expect(autoMsgs).toHaveLength(1)
+      expect(autoMsgs[0]).toMatchObject({
+        origin: { kind: 'team-message', from: 'lead' },
+        text: formatTeamMessageText('lead', formatTaskAutoClaimText(claimed)),
+      })
+      const snapshot = await service.snapshotForSession(LEAD)
+      expect(snapshot.messages.at(-1)).toMatchObject({
+        kind: 'message', from: 'lead', to: 'worker',
+        text: formatTaskAutoClaimText(claimed), delivered: true,
+      })
+    })
+
+    it('does not auto-claim on an owned create and defers unowned creates until the caller releases them', async () => {
+      await service.updateSettings(LEAD, { autoClaim: true })
+      // An owned create must not wake an idle member for some other ready task.
+      const earlier = await service.createTask(LEAD, { subject: 'earlier ready' }, { deferAutoClaim: true })
+      const owned = await service.createTask(LEAD, { subject: 'owned', owner: 'worker' })
+      expect(owned).toMatchObject({ owner: 'worker', status: 'pending' })
+      expect((await service.getTask(LEAD, earlier.id)).owner).toBeUndefined()
+      expect(host.deliveries.filter((delivery) => delivery.sessionId === WORKER)).toHaveLength(0)
+
+      // A deferred unowned create stays unclaimed until the caller triggers it
+      // (the task tool waits for the TaskCreated hook first).
+      const deferred = await service.createTask(LEAD, { subject: 'deferred' }, { deferAutoClaim: true })
+      expect((await service.getTask(LEAD, deferred.id)).owner).toBeUndefined()
+      expect(host.deliveries.filter((delivery) => delivery.sessionId === WORKER)).toHaveLength(0)
+
+      const claimed = await service.autoClaimBoard(LEAD)
+      expect(claimed?.id).toBe(earlier.id)
+      expect(claimed).toMatchObject({ owner: 'worker', status: 'in_progress' })
+      const autoMsgs = host.deliveries.filter((delivery) => delivery.sessionId === WORKER)
+      expect(autoMsgs).toHaveLength(1)
+      expect(autoMsgs[0]!.text).toBe(formatTeamMessageText('lead', formatTaskAutoClaimText(claimed!)))
+
+      // A member session may trigger the deferred claim too (a member-created
+      // unowned task still advances the board for another idle member).
+      const claimedDeferred = await service.autoClaimBoard(WORKER)
+      expect(claimedDeferred?.id).toBe(deferred.id)
+      expect(claimedDeferred).toMatchObject({ owner: 'worker2', status: 'in_progress' })
+    })
+
+    it('removeMember advances the board after the exclusive section (released task auto-claimed)', async () => {
+      await service.updateSettings(LEAD, { autoClaim: true })
+      await store.mutate(ROOT, (draft) => {
+        draft.tasks.push({
+          id: 'task-90', subject: 'owned', description: '', status: 'in_progress', owner: 'worker',
+          createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 2,
+        })
+        draft.nextTaskNumber = 91
+      })
+      host.deliveries.length = 0
+      host.deleteHook = async (sessionId) => {
+        if (sessionId === WORKER) await service.handleMemberRemoved(ROOT, 'worker', WORKER)
+      }
+      try {
+        await service.removeMember(LEAD, 'worker')
+      } finally {
+        host.deleteHook = undefined
+      }
+      expect(await service.getTask(LEAD, 'task-90')).toMatchObject({ owner: 'worker2', status: 'in_progress' })
+      const msgs = host.deliveries.filter((delivery) => delivery.sessionId === WORKER2)
+      expect(msgs).toHaveLength(1)
+      expect(msgs[0]!.text).toContain('auto-claimed')
+    })
+
+    it('prefers the settled member over other idle members and also claims at onSessionIdle', async () => {
+      const first = await service.createTask(LEAD, { subject: 'for worker2' })
+      await service.updateSettings(LEAD, { autoClaim: true })
+      await service.onTurnSettled(WORKER2, { summary: 'idle' })
+      expect((await service.getTask(LEAD, first.id)).owner).toBe('worker2')
+
+      const second = await service.createTask(LEAD, { subject: 'for worker' })
+      // createTask auto-claimed the second task for the first idle member.
+      expect((await service.getTask(LEAD, second.id)).owner).toBe('worker')
+
+      // Move both tasks to pending_review (does not block new claims).
+      await service.reportTask(WORKER2, { taskId: first.id, outcome: 'done', summary: 'done' })
+      await service.reportTask(WORKER, { taskId: second.id, outcome: 'done', summary: 'done' })
+      const { result: third } = await store.mutate(ROOT, (draft) => {
+        // Insert a task directly (no auto-claim hook) to exercise the idle path.
+        const task = {
+          id: 'task-99', subject: 'idle claim', description: '', status: 'pending' as const, createdBy: 'lead',
+          blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+        }
+        draft.tasks.push(task)
+        draft.nextTaskNumber = 100
+        return task
+      })
+      await service.onSessionIdle(WORKER2)
+      expect((await service.getTask(LEAD, third.id)).owner).toBe('worker2')
+    })
+
+    it('flushes queued deliveries before auto-claim; a delivered batch skips claiming', async () => {
+      const task = await service.createTask(LEAD, { subject: 'after queue' })
+      await service.updateSettings(LEAD, { autoClaim: true })
+      const ws = host.sessions.get(WORKER)!
+      const ws2 = host.sessions.get(WORKER2)!
+      ws.turnInFlight = true
+      ws.phase = 'working'
+      await service.sendMessage(LEAD, { to: 'worker', text: 'queued work' })
+      ws2.slept = true
+      ws2.running = false
+      ws2.phase = 'dormant'
+      ws.turnInFlight = false
+      ws.phase = 'idle'
+
+      await service.onSessionIdle(WORKER)
+      expect(host.deliveries.filter((delivery) => delivery.sessionId === WORKER).map((delivery) => delivery.text))
+        .toEqual([formatTeamMessageText('lead', 'queued work')])
+      expect(await service.getTask(LEAD, task.id)).toMatchObject({ status: 'pending', revision: 1 })
+    })
+
+    it('skips busy, sleeping, permission-waiting and asleep-worktree members', async () => {
+      const task = await service.createTask(LEAD, { subject: 'waits' })
+      await service.updateSettings(LEAD, { autoClaim: true })
+      const ws = host.sessions.get(WORKER)!
+      const ws2 = host.sessions.get(WORKER2)!
+      ws.phase = 'working'
+      ws.turnInFlight = true
+      ws2.slept = true
+      ws2.running = false
+      ws2.phase = 'dormant'
+      await service.maybeAutoClaim(ROOT)
+      expect((await service.getTask(LEAD, task.id)).owner).toBeUndefined()
+
+      ws.phase = 'idle'
+      ws.turnInFlight = true
+      await service.maybeAutoClaim(ROOT)
+      expect((await service.getTask(LEAD, task.id)).owner).toBeUndefined()
+
+      ws.turnInFlight = false
+      ws.pendingPermissionCount = 1
+      await service.maybeAutoClaim(ROOT)
+      expect((await service.getTask(LEAD, task.id)).owner).toBeUndefined()
+
+      ws.pendingPermissionCount = 0
+      await service.maybeAutoClaim(ROOT)
+      expect(await service.getTask(LEAD, task.id)).toMatchObject({ owner: 'worker', status: 'in_progress' })
+    })
+
+    it('skips members with an approved shutdown request or a pending delivery inbox', async () => {
+      const task = await service.createTask(LEAD, { subject: 'waits more' })
+      await service.updateSettings(LEAD, { autoClaim: true })
+      const agent = await service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request' })
+      await service.respondShutdown(WORKER, { requestId: agent.shutdown!.requestId, decision: 'approve' })
+      const ws2 = host.sessions.get(WORKER2)!
+      ws2.turnInFlight = true
+      await service.sendMessage(LEAD, { to: 'worker2', text: 'queued' })
+      ws2.turnInFlight = false
+      ws2.phase = 'idle'
+
+      await service.maybeAutoClaim(ROOT)
+      expect((await service.getTask(LEAD, task.id)).owner).toBeUndefined()
+
+      // Flushing the queued batch skips auto-claim on the delivered boundary…
+      await service.onSessionIdle(WORKER2)
+      expect((await service.getTask(LEAD, task.id)).owner).toBeUndefined()
+      // …but a later idle check can claim for the now-empty-inbox member.
+      await service.maybeAutoClaim(ROOT)
+      expect((await service.getTask(LEAD, task.id)).owner).toBe('worker2')
+    })
+
+    it('skips a member with an in_progress task; pending_review does not block; createTask returns the claimed clone', async () => {
+      const first = await service.createTask(LEAD, { subject: 'first', owner: 'worker' })
+      await service.updateTask(WORKER, { taskId: first.id, action: 'claim' })
+      const second = await service.createTask(LEAD, { subject: 'second' })
+      await service.updateSettings(LEAD, { autoClaim: true })
+      await service.maybeAutoClaim(ROOT)
+      expect(await service.getTask(LEAD, second.id)).toMatchObject({ owner: 'worker2', status: 'in_progress' })
+
+      await service.reportTask(WORKER, { taskId: first.id, outcome: 'done', summary: 'done' })
+      const third = await service.createTask(LEAD, { subject: 'third' })
+      expect(third).toMatchObject({ owner: 'worker', status: 'in_progress', revision: 2 })
+      expect(await service.getTask(LEAD, third.id)).toMatchObject({ owner: 'worker', status: 'in_progress' })
+    })
+
+    it('claims newly ready tasks when dependencies complete, and after release returns the claimed clone', async () => {
+      const dep = await service.createTask(LEAD, { subject: 'dep', owner: 'worker' })
+      const blocked = await service.createTask(LEAD, { subject: 'blocked', blockedBy: [dep.id] })
+      await service.updateSettings(LEAD, { autoClaim: true })
+      await service.maybeAutoClaim(ROOT)
+      expect((await service.getTask(LEAD, blocked.id)).owner).toBeUndefined()
+
+      await service.updateTask(LEAD, { taskId: dep.id, action: 'complete' })
+      const unlocked = await service.getTask(LEAD, blocked.id)
+      expect(unlocked).toMatchObject({ owner: 'worker', status: 'in_progress' })
+
+      const released = await service.updateTask(WORKER, { taskId: blocked.id, action: 'release' })
+      expect(released).toMatchObject({
+        owner: 'worker', status: 'in_progress', revision: unlocked.revision + 2,
+      })
+    })
+
+    it('does not auto-claim on a lead-suppressed settle or an approved-shutdown boundary', async () => {
+      const task = await service.createTask(LEAD, { subject: 'not now' })
+      await service.updateSettings(LEAD, { autoClaim: true })
+      await service.onTurnSettled(WORKER, { summary: 'stopped' }, { skipDelivery: true })
+      expect((await service.getTask(LEAD, task.id)).owner).toBeUndefined()
+    })
+
+    it('skips auto-claim on an approved-shutdown idle boundary', async () => {
+      const task = await service.createTask(LEAD, { subject: 'after sleep' })
+      await service.updateSettings(LEAD, { autoClaim: true })
+      const agent = await service.updateMember(LEAD, { member: 'worker', action: 'shutdown_request' })
+      await service.respondShutdown(WORKER, { requestId: agent.shutdown!.requestId, decision: 'approve' })
+      const ws2 = host.sessions.get(WORKER2)!
+      ws2.slept = true
+      ws2.running = false
+      ws2.phase = 'dormant'
+      await service.onTurnSettled(WORKER, { summary: 'bye' })
+      expect(host.slept).toContain(WORKER)
+      expect((await service.getTask(LEAD, task.id)).owner).toBeUndefined()
+    })
+
+    it('logs and ignores auto-claim failures without failing the triggering mutation', async () => {
+      await service.updateSettings(LEAD, { autoClaim: true })
+      const originalMutate = store.mutate.bind(store)
+      let calls = 0
+      const spy = vi.spyOn(store, 'mutate').mockImplementation(async (rootId, mutator) => {
+        calls += 1
+        // 1: createTask, 2: the auto-claim claim write.
+        if (calls === 2) throw new Error('locked by another process')
+        return originalMutate(rootId, mutator)
+      })
+      try {
+        const created = await service.createTask(LEAD, { subject: 'still created' })
+        expect(created).toMatchObject({ subject: 'still created', status: 'pending', revision: 1 })
+        expect(created.owner).toBeUndefined()
+        expect(await service.getTask(LEAD, created.id)).toMatchObject({ status: 'pending' })
+      } finally {
+        spy.mockRestore()
+      }
+    })
+
+    it('does not write the store when there is no candidate or only lead-owned tasks', async () => {
+      await service.updateSettings(LEAD, { autoClaim: true })
+      const before = (await store.read(ROOT))!.rev
+      await service.maybeAutoClaim(ROOT)
+      expect((await store.read(ROOT))!.rev).toBe(before)
+
+      const leadTask = await service.createTask(LEAD, { subject: 'lead owned', owner: 'lead' })
+      const afterCreate = (await store.read(ROOT))!.rev
+      await service.maybeAutoClaim(ROOT)
+      expect((await store.read(ROOT))!.rev).toBe(afterCreate)
+      expect((await service.getTask(LEAD, leadTask.id)).owner).toBe('lead')
+    })
+
+    it('suspends auto-claim while members are being cascade-deleted (disband / lead delete)', async () => {
+      await service.updateSettings(LEAD, { autoClaim: true })
+      // worker owns an in_progress task; worker2 sits idle.
+      await store.mutate(ROOT, (draft) => {
+        draft.tasks.push({
+          id: 'task-90', subject: 'in flight', description: '', status: 'in_progress', owner: 'worker',
+          createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 2,
+        })
+        draft.tasks.push({
+          id: 'task-91', subject: 'ready', description: '', status: 'pending',
+          createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+        })
+        draft.nextTaskNumber = 92
+      })
+      host.deliveries.length = 0
+      // SessionManager.delete runs handleMemberRemoved for each deleted member
+      // inside the disband cascade.
+      host.deleteHook = async (sessionId) => {
+        if (sessionId === WORKER) await service.handleMemberRemoved(ROOT, 'worker', WORKER)
+        if (sessionId === WORKER2) await service.handleMemberRemoved(ROOT, 'worker2', WORKER2)
+      }
+      try {
+        await service.disbandTeam(LEAD, { confirm: true })
+      } finally {
+        host.deleteHook = undefined
+      }
+      // The released task was not auto-claimed for the member that was itself
+      // about to be deleted, and no auto-claim message went out mid-teardown.
+      expect(host.deliveries).toEqual([])
+    })
+
+    it('runTeardown suspends auto-claim only inside the section', async () => {
+      await service.updateSettings(LEAD, { autoClaim: true })
+      await store.mutate(ROOT, (draft) => {
+        draft.tasks.push({
+          id: 'task-90', subject: 'owned', description: '', status: 'in_progress', owner: 'worker',
+          createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 2,
+        })
+        draft.tasks.push({
+          id: 'task-91', subject: 'ready later', description: '', status: 'pending',
+          createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+        })
+        draft.nextTaskNumber = 92
+      })
+      host.deliveries.length = 0
+      await service.runTeardown(ROOT, async () => {
+        await service.handleMemberRemoved(ROOT, 'worker', WORKER)
+      })
+      // Released inside the section: task-90 is pending again but nothing was
+      // claimed or delivered.
+      expect(await service.getTask(LEAD, 'task-90')).toMatchObject({ status: 'pending', revision: 3 })
+      expect((await service.getTask(LEAD, 'task-91')).owner).toBeUndefined()
+      expect(host.deliveries).toEqual([])
+      // Once the section ends the next trigger advances the board (board order:
+      // the released task-90 goes first).
+      const claimed = await service.maybeAutoClaim(ROOT)
+      expect(claimed?.id).toBe('task-90')
+      expect((await service.getTask(LEAD, 'task-90')).owner).toBe('worker')
+      expect(host.deliveries.filter((delivery) => delivery.sessionId === WORKER)).toHaveLength(1)
+    })
+  })
+
+  describe('stale reminders (C-1)', () => {
+    let stale: TeamService
+    const boardNotices = async (svc: TeamService) =>
+      (await svc.snapshotForSession(LEAD)).messages.filter(
+        (message) => message.kind === 'notice' && message.from === TEAM_BOARD_NAME,
+      )
+
+    beforeEach(() => {
+      // A long scan interval keeps the timer out of the manual-scan tests;
+      // the timer test constructs its own service with a short interval.
+      stale = new TeamService({ store, host, staleAfterMs: 80, staleScanMs: 600_000 })
+    })
+
+    afterEach(() => {
+      stale.dispose()
+    })
+
+    it('sends one deduped board notice per stale episode and records a stale wait event', async () => {
+      await stale.updateSettings(LEAD, { staleReminders: true })
+      const task = await stale.createTask(LEAD, { subject: 'stuck unowned' })
+      const wait = stale.waitForTeam(LEAD, { timeoutMs: 2_000, kinds: ['stale'] })
+      await waitForWaiter(stale, ROOT)
+      await sleep(90)
+      await stale.scanStale(ROOT)
+      const res = await wait
+      expect(res.status).toBe('event')
+      expect(res.events[0]).toMatchObject({ kind: 'stale', taskId: task.id })
+      expect(res.events[0]!.summary).toBe('task "stuck unowned" (task-1) is stale (unclaimed)')
+
+      const notices = await boardNotices(stale)
+      expect(notices).toHaveLength(1)
+      expect(notices[0]!.to).toBe(TEAM_LEAD_NAME)
+      expect(notices[0]!.text.startsWith('Team notice: task board: ')).toBe(true)
+      expect(notices[0]!.text).toContain('Task "stuck unowned" (task-1) [pending, unowned] is stale (unclaimed, 1m).')
+      expect(host.deliveries.some(
+        (delivery) => delivery.sessionId === LEAD
+          && delivery.origin.kind === 'team-notice'
+          && delivery.origin.from === TEAM_BOARD_NAME,
+      )).toBe(true)
+
+      // Same revision + reason is not reminded twice.
+      await stale.scanStale(ROOT)
+      expect(await boardNotices(stale)).toHaveLength(1)
+
+      // Progress (a revision bump) yields a fresh dedupe key → reminds again.
+      await stale.updateTask(LEAD, { taskId: task.id, action: 'edit', subject: 'still stuck' })
+      await stale.scanStale(ROOT)
+      expect(await boardNotices(stale)).toHaveLength(2)
+    })
+
+    it('clears the dedupe key when the owner resumes work so a later stall reminds again', async () => {
+      await stale.updateSettings(LEAD, { staleReminders: true })
+      const ws = host.sessions.get(WORKER)!
+      ws.phase = 'working'
+      ws.turnInFlight = true
+      const task = await stale.createTask(LEAD, { subject: 'owned work', owner: 'worker' })
+      await stale.updateTask(WORKER, { taskId: task.id, action: 'claim' })
+      await sleep(90)
+
+      // Owner active → not stale.
+      await stale.scanStale(ROOT)
+      expect(await boardNotices(stale)).toHaveLength(0)
+
+      // Owner idle long enough → stale, one reminder.
+      ws.phase = 'idle'
+      ws.turnInFlight = false
+      await stale.scanStale(ROOT)
+      expect(await boardNotices(stale)).toHaveLength(1)
+
+      // Owner resumes work → key cleared, no new reminder.
+      ws.phase = 'working'
+      ws.turnInFlight = true
+      await stale.scanStale(ROOT)
+      expect(await boardNotices(stale)).toHaveLength(1)
+
+      // Owner stalls again → a fresh episode reminds again.
+      ws.phase = 'idle'
+      ws.turnInFlight = false
+      await stale.scanStale(ROOT)
+      expect(await boardNotices(stale)).toHaveLength(2)
+    })
+
+    it('never marks lead-owned, completed, cancelled or fresh tasks as stale', async () => {
+      const slow = new TeamService({ store, host, staleAfterMs: 60_000, staleScanMs: 600_000 })
+      try {
+        await slow.updateSettings(LEAD, { staleReminders: true })
+        await slow.createTask(LEAD, { subject: 'lead task', owner: 'lead' })
+        const done = await slow.createTask(LEAD, { subject: 'done task' })
+        await slow.updateTask(LEAD, { taskId: done.id, action: 'complete' })
+        const cancelled = await slow.createTask(LEAD, { subject: 'cancelled task' })
+        await slow.updateTask(LEAD, { taskId: cancelled.id, action: 'cancel' })
+        await slow.createTask(LEAD, { subject: 'fresh task' })
+        await slow.scanStale(ROOT)
+        expect(await boardNotices(slow)).toHaveLength(0)
+      } finally {
+        slow.dispose()
+      }
+    })
+
+    it('sends no notice when the feature is off or the team is disabled', async () => {
+      await stale.updateSettings(LEAD, { staleReminders: true })
+      await stale.createTask(LEAD, { subject: 'would be stale' })
+      await sleep(90)
+
+      // Feature off: scan skips and the root leaves staleRoots.
+      await stale.updateSettings(LEAD, { staleReminders: false })
+      const states = stale as unknown as { staleRoots: Set<string> }
+      expect(states.staleRoots.has(ROOT)).toBe(false)
+      await stale.scanStale(ROOT)
+      expect(await boardNotices(stale)).toHaveLength(0)
+
+      // Disabled team: even with the setting persisted, scan skips.
+      await stale.updateSettings(LEAD, { staleReminders: true })
+      host.sessions.get(LEAD)!.teamMode = false
+      await stale.scanStale(ROOT)
+      expect(await boardNotices(stale)).toHaveLength(0)
+    })
+
+    it('retries a stale reminder when delivery fails and skips while the lead cannot receive', async () => {
+      await stale.updateSettings(LEAD, { staleReminders: true })
+      await stale.createTask(LEAD, { subject: 'retry stale' })
+      await sleep(90)
+
+      // Lead asleep: nothing is attempted and nothing is marked reminded.
+      host.sessions.get(LEAD)!.slept = true
+      await stale.scanStale(ROOT)
+      expect(await boardNotices(stale)).toHaveLength(0)
+
+      // A failed delivery is recorded but not marked reminded; the next scan retries.
+      host.sessions.get(LEAD)!.slept = false
+      host.deliveryResult = { ok: false, error: 'lead offline' }
+      await stale.scanStale(ROOT)
+      expect((await boardNotices(stale)).filter((m) => m.delivered === true)).toHaveLength(0)
+      host.deliveryResult = { ok: true }
+      await stale.scanStale(ROOT)
+      expect((await boardNotices(stale)).filter((m) => m.delivered === true)).toHaveLength(1)
+      // Once delivered, the same revision is not reminded again.
+      await stale.scanStale(ROOT)
+      expect((await boardNotices(stale)).filter((m) => m.delivered === true)).toHaveLength(1)
+    })
+
+    it('scans automatically on a timer while staleReminders is on and stops when disabled or removed', async () => {
+      const ticker = new TeamService({ store, host, staleAfterMs: 15, staleScanMs: 15 })
+      const states = ticker as unknown as { staleTimer: unknown; staleRoots: Set<string> }
+      try {
+        await ticker.updateSettings(LEAD, { staleReminders: true })
+        expect(states.staleRoots.has(ROOT)).toBe(true)
+        expect(states.staleTimer).not.toBeNull()
+        await ticker.createTask(LEAD, { subject: 'timer task' })
+        expect(await waitFor(async () => (await boardNotices(ticker)).length > 0)).toBe(true)
+
+        await ticker.updateSettings(LEAD, { staleReminders: false })
+        expect(states.staleRoots.has(ROOT)).toBe(false)
+        expect(states.staleTimer).toBeNull()
+
+        await ticker.updateSettings(LEAD, { staleReminders: true })
+        await ticker.removeTeam(ROOT)
+        expect(states.staleRoots.has(ROOT)).toBe(false)
+        expect(states.staleTimer).toBeNull()
+      } finally {
+        ticker.dispose()
+      }
+    })
+
+    it('runs a stale scan at a member idle boundary when reminders are on', async () => {
+      const noTimer = new TeamService({ store, host, staleAfterMs: 15, staleScanMs: 600_000 })
+      try {
+        await noTimer.updateSettings(LEAD, { staleReminders: true })
+        await noTimer.createTask(LEAD, { subject: 'idle stale' })
+        await sleep(25)
+        await noTimer.onTurnSettled(WORKER, { summary: 'idle' })
+        expect(await waitFor(async () => (await boardNotices(noTimer)).length > 0)).toBe(true)
+      } finally {
+        noTimer.dispose()
+      }
+    })
+
+    it('follows the team across a root migration', async () => {
+      const NEW_ROOT = 'root-stale-migrated'
+      host.addSession({
+        id: NEW_ROOT, teamRootId: NEW_ROOT, teamName: TEAM_LEAD_NAME, teamMode: true,
+        running: true, terminated: false, phase: 'idle',
+      })
+      await stale.updateSettings(LEAD, { staleReminders: true })
+      await stale.createTask(LEAD, { subject: 'migrated stale' })
+      await sleep(90)
+      await stale.transferTeamRoot(ROOT, NEW_ROOT)
+      const states = stale as unknown as { staleRoots: Set<string> }
+      expect(states.staleRoots.has(NEW_ROOT)).toBe(true)
+      expect(states.staleRoots.has(ROOT)).toBe(false)
+
+      await stale.scanStale(NEW_ROOT)
+      const notices = (await stale.snapshotForSession(NEW_ROOT)).messages.filter(
+        (message) => message.kind === 'notice' && message.from === TEAM_BOARD_NAME,
+      )
+      expect(notices).toHaveLength(1)
+      expect(notices[0]!.text).toContain('Task "migrated stale" (task-1)')
     })
   })
 

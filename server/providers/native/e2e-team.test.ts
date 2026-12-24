@@ -52,11 +52,11 @@ const TEAM_TOOL_NAMES = [
   'team_spawn', 'team_member_update', 'team_remove_member', 'team_list_agents', 'team_send_message',
   'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'team_report',
   'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard',
-  'team_shutdown_response', 'team_disband',
+  'team_shutdown_response', 'team_disband', 'team_wait',
 ]
 const TEAM_LEAD_ONLY_TOOL_NAMES = [
   'team_spawn', 'team_member_update', 'team_remove_member',
-  'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard', 'team_disband',
+  'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard', 'team_disband', 'team_wait',
 ]
 
 const managers: SessionManager[] = []
@@ -183,6 +183,9 @@ describe('native Agent Team e2e', () => {
     expect(req.system).not.toContain('team_worktree_status')
     expect(req.system).not.toContain('team_worktree_merge')
     expect(req.system).not.toContain('team_worktree_discard')
+    expect(req.system).not.toContain('team_wait')
+    expect(req.system).not.toContain('Auto-claim is ON')
+    expect(req.system).not.toContain('Stale reminders are ON')
     await vi.waitFor(() => expect(fx.sm.get(sessionId).phase).toBe('idle'))
 
     // Nested Agent/Task runs and the subagent prompt never see Team surfaces.
@@ -225,7 +228,7 @@ describe('native Agent Team e2e', () => {
     await fx.sm.createTeamTaskAsUser(lead.id, {
       subject: 'scoped work', owner: 'worker', writeScopes: ['allowed/**'],
     })
-    await fx.sm.setTeamWriteScopesModeAsUser(lead.id, 'enforced')
+    await fx.sm.setTeamSettingsAsUser(lead.id, { writeScopesMode: 'enforced' })
 
     const allowedFile = join(fx.dir, 'allowed', 'ok.txt')
     const blockedFile = join(fx.dir, 'blocked', 'no.txt')

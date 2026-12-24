@@ -253,6 +253,12 @@ export interface TeamSnapshot {
   enabled: boolean
   /** Team-level writeScopes policy; absent on the store file means advisory. */
   writeScopesMode: TeamWriteScopesMode
+  /** Opt-in board advancement: idle teammates auto-claim ready unowned tasks
+   *  and a newly-ready task is auto-claimed for an idle teammate (default off). */
+  autoClaim: boolean
+  /** Opt-in: send the lead one deduped board notice when tasks go stale
+   *  (default off). The Team page stale badges are always derived. */
+  staleReminders: boolean
   tasks: TeamTask[]
   messages: TeamMessage[]
   /** Bounded shutdown requests (pending/approved/rejected); omitted when empty. */
@@ -298,6 +304,194 @@ export interface TeamTaskUpdateInput {
   owner?: string | null
   /** `request_changes` (and optionally `accept`) verification feedback. */
   feedback?: string
+}
+
+/** Dependencies of `task` that are not yet satisfied (missing, deleted or not
+ *  `completed`). Shared by the server (claim/complete guards, auto-claim) and
+ *  the Team page (disabled claim + tooltip). */
+export function teamTaskOpenBlockers(task: Pick<TeamTask, 'blockedBy'>, tasks: readonly TeamTask[]): string[] {
+  if (task.blockedBy.length === 0) return []
+  const byId = new Map(tasks.map((candidate) => [candidate.id, candidate] as const))
+  return task.blockedBy.filter((depId) => {
+    const dep = byId.get(depId)
+    return !dep || dep.deletedAt !== undefined || dep.status !== 'completed'
+  })
+}
+
+/** Team-level settings patch (user-only, lead identity; every field optional,
+ *  at least one must be present). */
+export interface TeamSettingsPatch {
+  writeScopesMode?: TeamWriteScopesMode
+  autoClaim?: boolean
+  staleReminders?: boolean
+}
+
+/** ── Board proactive advancement (Phase C-1) ─────────────────────────
+ *  1) `team_wait`: the lead waits for the next team event instead of polling.
+ *     Events are derived from snapshot diffs plus member lifecycle callbacks;
+ *     `seq` is per-team monotonic so the next wait can pass `sinceSeq` to
+ *     catch events that arrived while it was busy. */
+export const TEAM_WAIT_EVENT_KINDS = ['task', 'message', 'shutdown', 'member', 'approval', 'stale', 'settings'] as const
+export type TeamWaitEventKind = (typeof TEAM_WAIT_EVENT_KINDS)[number]
+
+export function isTeamWaitEventKind(value: unknown): value is TeamWaitEventKind {
+  return typeof value === 'string' && (TEAM_WAIT_EVENT_KINDS as readonly string[]).includes(value)
+}
+
+/** Per-team retained event ring size and the max events returned by one wait. */
+export const TEAM_WAIT_RING_MAX = 50
+export const TEAM_WAIT_RETURN_MAX = 20
+export const TEAM_WAIT_TIMEOUT_DEFAULT_MS = 30_000
+export const TEAM_WAIT_TIMEOUT_MAX_MS = 60_000
+
+export interface TeamWaitEvent {
+  /** Per-team monotonic event sequence (starts at 1). */
+  seq: number
+  at: number
+  kind: TeamWaitEventKind
+  /** Task id for task / task-specific stale events. */
+  taskId?: string
+  /** Teammate name for member / approval / message events. */
+  member?: string
+  /** One-line model-facing summary. */
+  summary: string
+}
+
+export interface TeamWaitInput {
+  timeoutMs?: number
+  sinceSeq?: number
+  kinds?: TeamWaitEventKind[]
+  taskId?: string
+}
+
+export interface TeamWaitResult {
+  status: 'event' | 'timeout' | 'aborted'
+  elapsedMs: number
+  /** For `event`: the seq of the last returned event (pass as the next
+   *  sinceSeq); for `timeout` / `aborted`: the latest team event seq. */
+  seq: number
+  events: TeamWaitEvent[]
+  /** True when more matching events remain beyond the returned slice (next
+   *  wait with sinceSeq = seq returns them immediately) or when sinceSeq
+   *  predates the retained ring (old events were evicted). */
+  truncated: boolean
+}
+
+/** 2) Stale derivation: one rule shared by the server stale scan and the
+ *  Team page badges. A task is stale only once the owner is inactive (or the
+ *  lead has not reviewed a pending_review task) for TEAM_STALE_AFTER_MS. */
+export const TEAM_STALE_AFTER_MS = 15 * 60_000
+export const TEAM_STALE_REASONS = ['unclaimed', 'not_started', 'no_progress', 'awaiting_review'] as const
+export type TeamTaskStaleReason = (typeof TEAM_STALE_REASONS)[number]
+
+export interface TeamTaskStale {
+  reason: TeamTaskStaleReason
+  /** Age in ms of the timestamp the reason is measured from. */
+  ageMs: number
+}
+
+/** Minimal member activity shape shared by the server host state and the
+ *  client SessionInfo. */
+export interface TeamStaleMemberActivity {
+  running?: boolean
+  slept?: boolean
+  terminated?: boolean
+  working?: boolean
+  phase?: string
+  turnInFlight?: boolean
+  pendingPermissionCount?: number
+}
+
+/** A member is active (so its in-progress task is NOT stale) when it is live
+ *  and either working, has a turn in flight, or is waiting for a user
+ *  approval. Dormant/slept/terminated members and idle ones are inactive. */
+export function isTeamMemberActiveForStale(input: TeamStaleMemberActivity): boolean {
+  if (input.terminated === true || input.slept === true || input.running === false) return false
+  return input.working === true
+    || input.phase === 'working'
+    || input.turnInFlight === true
+    || (input.pendingPermissionCount ?? 0) > 0
+}
+
+/** Derive a stale marker for one task. `ownerActive` is the owner's activity
+ *  per `isTeamMemberActiveForStale`; the lead's own tasks never go stale. */
+export function deriveTeamTaskStale(
+  task: Pick<TeamTask, 'status' | 'owner' | 'createdAt' | 'updatedAt' | 'report' | 'deletedAt'>,
+  ownerActive: boolean,
+  now: number,
+  thresholdMs: number = TEAM_STALE_AFTER_MS,
+): TeamTaskStale | null {
+  if (task.deletedAt !== undefined || thresholdMs <= 0) return null
+  if (task.owner === TEAM_LEAD_NAME) return null
+  switch (task.status) {
+    case 'pending': {
+      if (ownerActive) return null
+      const ageMs = now - task.createdAt
+      if (ageMs < thresholdMs) return null
+      return { reason: task.owner === undefined ? 'unclaimed' : 'not_started', ageMs }
+    }
+    case 'in_progress': {
+      if (ownerActive) return null
+      const since = Math.max(task.updatedAt, task.report?.at ?? 0)
+      const ageMs = now - since
+      if (ageMs < thresholdMs) return null
+      return { reason: 'no_progress', ageMs }
+    }
+    case 'pending_review': {
+      const since = task.report?.at ?? task.updatedAt
+      const ageMs = now - since
+      if (ageMs < thresholdMs) return null
+      return { reason: 'awaiting_review', ageMs }
+    }
+    default:
+      return null
+  }
+}
+
+/** 3) Model-facing texts for auto-claim and stale reminders. The board-level
+ *  reminder is a `Team notice: task board: ...` notice (from TEAM_BOARD_NAME)
+ *  so the transcript batch parser renders it as its own labelled block. */
+export const TEAM_BOARD_NAME = 'task board'
+export const TEAM_BOARD_NOTICE_PREFIX = `${TEAM_NOTICE_PREFIX}${TEAM_BOARD_NAME}: `
+
+export function formatTaskAutoClaimText(task: Pick<TeamTask, 'id' | 'subject'>): string {
+  return `Task "${task.subject}" (${task.id}) was auto-claimed for you (team auto-claim is on). Start working on it now and report progress with team_report.`
+}
+
+export interface TeamStaleNoticeItem {
+  task: Pick<TeamTask, 'id' | 'subject' | 'status' | 'owner'>
+  stale: TeamTaskStale
+}
+
+/** Character budget for one stale board notice (kept well below the message
+ *  text ceiling so a large board cannot produce a giant prompt block). */
+export const TEAM_STALE_NOTICE_MAX = 2000
+
+function formatStaleAge(ageMs: number): string {
+  const minutes = Math.max(1, Math.round(ageMs / 60_000))
+  return `${minutes}m`
+}
+
+/** Model-facing board notice listing tasks that went stale (one per stale
+ *  episode). Bounded by TEAM_STALE_NOTICE_MAX: the tail lists how many more
+ *  stale tasks did not fit. */
+export function formatTeamStaleTasksNoticeText(items: readonly TeamStaleNoticeItem[]): string {
+  if (items.length === 0) return ''
+  const footer = '\nReview the task board: reassign the work, request changes, or remind the owner.'
+  const lines: string[] = []
+  let used = TEAM_BOARD_NOTICE_PREFIX.length + footer.length
+  // Reserve room for the "… and N more" tail (N <= task cap, 3 digits).
+  const tailReserve = 48
+  for (const { task, stale } of items) {
+    const owner = task.owner !== undefined ? `, owner ${task.owner}` : ', unowned'
+    const line = `Task "${task.subject}" (${task.id}) [${task.status}${owner}] is stale (${stale.reason}, ${formatStaleAge(stale.ageMs)}).`
+    if (lines.length > 0 && used + line.length + 1 + tailReserve > TEAM_STALE_NOTICE_MAX) break
+    lines.push(line)
+    used += line.length + 1
+  }
+  const more = items.length - lines.length
+  const moreLine = more > 0 ? `\n… and ${more} more stale task(s).` : ''
+  return `${TEAM_BOARD_NOTICE_PREFIX}${lines.join('\n')}${moreLine}${footer}`
 }
 
 /** Canonical permission modes a `team_spawn` override may select (the three
@@ -606,6 +800,7 @@ export type TeamErrorCode =
   | 'TEAM_SHUTDOWN_UNAUTHORIZED'
   | 'TEAM_DISBAND_CONFIRM_REQUIRED'
   | 'TEAM_DISBAND_FAILED'
+  | 'TEAM_WAIT_INVALID'
 
 /** Model-facing text used when assigning a task to a teammate (the native
  *  team tools). The Team page composes an equivalent localized message from
@@ -743,6 +938,9 @@ export function formatTeamDeliveryBatch(items: readonly TeamDeliveryBatchItem[],
 function parseTeamDeliveryBatchBlock(content: string): TeamDeliveryBatchBlock | null {
   const message = TEAM_BATCH_MESSAGE_BLOCK_RE.exec(content)
   if (message) return { kind: 'message', from: message[1]!, body: message[2]! }
+  if (content.startsWith(TEAM_BOARD_NOTICE_PREFIX)) {
+    return { kind: 'notice', from: TEAM_BOARD_NAME, body: content.slice(TEAM_NOTICE_PREFIX.length) }
+  }
   if (content.startsWith(TEAM_NOTICE_PREFIX)) {
     const rest = content.slice(TEAM_NOTICE_PREFIX.length)
     const from = TEAM_NOTICE_BLOCK_FROM_RE.exec(rest)

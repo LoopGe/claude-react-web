@@ -2,14 +2,21 @@ import { describe, expect, it, vi } from 'vitest'
 import { Hono } from 'hono'
 import { buildSessionRouter } from './sessions.js'
 import { createErrorHandler } from '../errors.js'
+import { TeamError } from '../team-error.js'
 import type { SessionManager } from '../session-manager.js'
 
 function makeApp() {
   const sm = {
     createTeamTaskAsUser: vi.fn(async (_id: string, input: Record<string, unknown>) => ({ id: 'task-1', ...input })),
     updateTeamTaskAsUser: vi.fn(async (_id: string, input: Record<string, unknown>) => ({ id: 'task-1', ...input })),
+    setTeamSettingsAsUser: vi.fn(async (_id: string, patch: Record<string, unknown>) => ({
+      rootId: 'lead', rev: 2, enabled: true, writeScopesMode: 'advisory',
+      autoClaim: patch.autoClaim === true, staleReminders: patch.staleReminders === true,
+      tasks: [], messages: [],
+    })),
     getTeamSnapshot: vi.fn(async () => ({
-      rootId: 'lead', rev: 1, enabled: true, writeScopesMode: 'advisory', tasks: [], messages: [],
+      rootId: 'lead', rev: 1, enabled: true, writeScopesMode: 'advisory',
+      autoClaim: false, staleReminders: false, tasks: [], messages: [],
     })),
   }
   const app = new Hono()
@@ -73,5 +80,44 @@ describe('team task route body parsers', () => {
       expect(res.status).toBe(400)
     }
     expect(sm.updateTeamTaskAsUser).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('team settings route partial patch', () => {
+  it('forwards a single field, multiple fields and the legacy writeScopes-only body', async () => {
+    const { app, sm } = makeApp()
+    const auto = await patch(app, '/sessions/lead/team/settings', { autoClaim: true })
+    expect(auto.status).toBe(200)
+    expect(sm.setTeamSettingsAsUser).toHaveBeenLastCalledWith('lead', { autoClaim: true })
+    expect(await auto.json()).toMatchObject({ team: { autoClaim: true } })
+
+    const both = await patch(app, '/sessions/member-1/team/settings', { autoClaim: false, staleReminders: true })
+    expect(both.status).toBe(200)
+    expect(sm.setTeamSettingsAsUser).toHaveBeenLastCalledWith('member-1', {
+      autoClaim: false, staleReminders: true,
+    })
+    expect(await both.json()).toMatchObject({ team: { autoClaim: false, staleReminders: true } })
+
+    const legacy = await patch(app, '/sessions/lead/team/settings', { writeScopesMode: 'enforced' })
+    expect(legacy.status).toBe(200)
+    expect(sm.setTeamSettingsAsUser).toHaveBeenLastCalledWith('lead', { writeScopesMode: 'enforced' })
+    expect(sm.setTeamSettingsAsUser).toHaveBeenCalledTimes(3)
+  })
+
+  it('forwards the parsed body verbatim so TeamService owns settings validation', async () => {
+    const { app, sm } = makeApp()
+    for (const body of [{}, { writeScopesMode: 'sometimes' }, { autoClaim: 'yes' }, { unknownSetting: true }]) {
+      await patch(app, '/sessions/lead/team/settings', body)
+      expect(sm.setTeamSettingsAsUser).toHaveBeenLastCalledWith('lead', body)
+    }
+    sm.setTeamSettingsAsUser.mockRejectedValueOnce(
+      new TeamError('TEAM_SETTINGS_INVALID', 'autoClaim must be a boolean', 400),
+    )
+    const res = await patch(app, '/sessions/lead/team/settings', { autoClaim: 'yes' })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({
+      code: 'TEAM_SETTINGS_INVALID',
+      error: 'autoClaim must be a boolean',
+    })
   })
 })

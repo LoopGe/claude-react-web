@@ -53,7 +53,10 @@ function session(overrides: Partial<SessionInfo> & { id: string }): SessionInfo 
   } as SessionInfo
 }
 
-const EMPTY: TeamSnapshot = { rootId: 'lead-1', rev: 0, enabled: false, writeScopesMode: 'advisory', tasks: [], messages: [] }
+const EMPTY: TeamSnapshot = {
+  rootId: 'lead-1', rev: 0, enabled: false, writeScopesMode: 'advisory',
+  autoClaim: false, staleReminders: false, tasks: [], messages: [],
+}
 
 beforeEach(() => {
   mocks.hub.listeners.clear()
@@ -81,6 +84,8 @@ describe('TeamPage', () => {
         rev: 1,
         enabled: true,
         writeScopesMode: 'advisory',
+        autoClaim: false,
+        staleReminders: false,
         tasks: [{
           id: 'task-1', subject: 'Audit parser', description: '', status: 'in_progress',
           owner: 'worker', createdBy: 'lead', blockedBy: [], writeScopes: [],
@@ -180,6 +185,9 @@ describe('TeamPage', () => {
         rootId: 'lead-1',
         rev: 2,
         enabled: true,
+        writeScopesMode: 'advisory',
+        autoClaim: false,
+        staleReminders: false,
         tasks: [{
           id: 'task-7', subject: 'Live task', description: '', status: 'pending', createdBy: 'lead',
           blockedBy: ['task-6'], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
@@ -255,6 +263,8 @@ describe('TeamPage', () => {
         rev: 5,
         enabled: true,
         writeScopesMode: 'advisory',
+        autoClaim: false,
+        staleReminders: false,
         tasks: [{
           id: 'task-5', subject: 'Live task', description: '', status: 'pending', createdBy: 'lead',
           blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
@@ -270,6 +280,8 @@ describe('TeamPage', () => {
         rev: 2,
         enabled: true,
         writeScopesMode: 'advisory',
+        autoClaim: false,
+        staleReminders: false,
         tasks: [{
           id: 'task-2', subject: 'Stale task', description: '', status: 'pending', createdBy: 'lead',
           blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
@@ -282,7 +294,8 @@ describe('TeamPage', () => {
 
     act(() => {
       mocks.hub.emit({
-        kind: 'team-snapshot', rootId: 'lead-1', rev: 0, enabled: true, writeScopesMode: 'advisory', tasks: [], messages: [],
+        kind: 'team-snapshot', rootId: 'lead-1', rev: 0, enabled: true, writeScopesMode: 'advisory',
+        autoClaim: false, staleReminders: false, tasks: [], messages: [],
         failure: 'team store has an invalid schema',
       })
     })
@@ -1211,6 +1224,8 @@ describe('TeamPage', () => {
         rev: 2,
         enabled: true,
         writeScopesMode: 'advisory',
+        autoClaim: false,
+        staleReminders: false,
         tasks: [],
         messages: [],
       })
@@ -1752,5 +1767,174 @@ describe('TeamPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
     const memberItem = await screen.findByRole('menuitem', { name: 'Request shutdown' }) as HTMLButtonElement
     expect(memberItem.disabled).toBe(true)
+  })
+
+  it('toggles auto-claim and stale reminders through the partial settings patch', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 2 })
+    let resolveAuto!: (value: { team: TeamSnapshot }) => void
+    mocks.api.patch.mockImplementationOnce(() => new Promise((resolve) => { resolveAuto = resolve }))
+    renderPage(<TeamPage session={lead} sessions={[lead]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Team settings' }))
+    const autoClaim = screen.getByRole('checkbox', { name: 'Auto-claim ready tasks for idle teammates' }) as HTMLInputElement
+    const staleReminders = screen.getByRole('checkbox', { name: 'Remind the lead about stale tasks' }) as HTMLInputElement
+    expect(autoClaim.checked).toBe(false)
+    expect(staleReminders.checked).toBe(false)
+    expect(screen.getByText(/Idle teammates automatically claim/)).toBeTruthy()
+    expect(screen.getByText(/Sends the lead one deduplicated board notice/)).toBeTruthy()
+
+    fireEvent.click(autoClaim)
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/settings',
+      { autoClaim: true },
+    ))
+    // Busy while the PATCH is in flight: the sibling toggles are disabled.
+    expect((screen.getByRole('checkbox', { name: 'Remind the lead about stale tasks' }) as HTMLInputElement).disabled).toBe(true)
+    await act(async () => {
+      resolveAuto({ team: { ...EMPTY, enabled: true, rev: 3, autoClaim: true } })
+    })
+    await waitFor(() => expect(
+      (screen.getByRole('checkbox', { name: 'Auto-claim ready tasks for idle teammates' }) as HTMLInputElement).checked,
+    ).toBe(true))
+    expect((screen.getByRole('checkbox', { name: 'Remind the lead about stale tasks' }) as HTMLInputElement).disabled).toBe(false)
+
+    mocks.api.patch.mockResolvedValueOnce({
+      team: { ...EMPTY, enabled: true, rev: 4, autoClaim: true, staleReminders: true },
+    })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Remind the lead about stale tasks' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenLastCalledWith(
+      '/sessions/lead-1/team/settings',
+      { staleReminders: true },
+    ))
+    await waitFor(() => expect(
+      (screen.getByRole('checkbox', { name: 'Remind the lead about stale tasks' }) as HTMLInputElement).checked,
+    ).toBe(true))
+  })
+
+  it('disables the auto-claim and stale-reminder toggles when the store is corrupt', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, failure: 'team store has an invalid schema' })
+    renderPage(<TeamPage session={lead} sessions={[lead]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Team settings' }))
+    expect((screen.getByRole('checkbox', { name: 'Auto-claim ready tasks for idle teammates' }) as HTMLInputElement).disabled).toBe(true)
+    expect((screen.getByRole('checkbox', { name: 'Remind the lead about stale tasks' }) as HTMLInputElement).disabled).toBe(true)
+  })
+
+  it('shows stale badges with age and reason tooltips for each stale reason', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    // Dormant/slept owner: inactive, so an old in-progress task is stale.
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      running: false,
+      slept: true,
+      phase: 'dormant',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const now = Date.now()
+    const old = now - 20 * 60_000 - 10_000
+    const tasks = [
+      {
+        id: 'task-1', subject: 'Nobody claimed', description: '', status: 'pending' as const, createdBy: 'lead',
+        blockedBy: [], writeScopes: [], createdAt: old, updatedAt: old, revision: 1,
+      },
+      {
+        id: 'task-2', subject: 'Owner sleeping', description: '', status: 'pending' as const, owner: 'worker',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: old, updatedAt: old, revision: 1,
+      },
+      {
+        id: 'task-3', subject: 'No progress', description: '', status: 'in_progress' as const, owner: 'worker',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: old, updatedAt: old, revision: 1,
+      },
+      {
+        id: 'task-4', subject: 'Waiting review', description: '', status: 'pending_review' as const, owner: 'worker',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: old, updatedAt: old, revision: 1,
+      },
+    ]
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1, tasks } satisfies TeamSnapshot)
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    const unclaimed = await screen.findByText('stale: unclaimed (20 min)')
+    expect(unclaimed.getAttribute('title')).toBe('Stale task: unclaimed for 20 min')
+    expect(unclaimed.closest('li')?.textContent).toContain('Nobody claimed')
+    const notStarted = screen.getByText('stale: not started (20 min)')
+    expect(notStarted.getAttribute('title')).toBe('Stale task: not started for 20 min')
+    expect(notStarted.closest('li')?.textContent).toContain('Owner sleeping')
+    const noProgress = screen.getByText('stale: no progress (20 min)')
+    expect(noProgress.getAttribute('title')).toBe('Stale task: no progress for 20 min')
+    expect(noProgress.closest('li')?.textContent).toContain('No progress')
+    const awaiting = screen.getByText('stale: awaiting review (20 min)')
+    expect(awaiting.getAttribute('title')).toBe('Stale task: awaiting review for 20 min')
+    expect(awaiting.closest('li')?.textContent).toContain('Waiting review')
+  })
+
+  it('shows no stale badge for fresh, active-owned, lead-owned, completed or cancelled tasks', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const idle = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const active = session({
+      id: 'member-2',
+      title: 'rusher',
+      working: true,
+      phase: 'working',
+      team: { rootId: 'lead-1', name: 'rusher', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const now = Date.now()
+    const old = now - 20 * 60_000 - 10_000
+    const fresh = now - 5 * 60_000
+    const tasks = [
+      {
+        id: 'task-1', subject: 'Fresh task', description: '', status: 'pending' as const, createdBy: 'lead',
+        blockedBy: [], writeScopes: [], createdAt: fresh, updatedAt: fresh, revision: 1,
+      },
+      {
+        id: 'task-2', subject: 'Active work', description: '', status: 'in_progress' as const, owner: 'rusher',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: old, updatedAt: old, revision: 1,
+      },
+      {
+        id: 'task-3', subject: 'Lead task', description: '', status: 'pending' as const, owner: 'lead',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: old, updatedAt: old, revision: 1,
+      },
+      {
+        id: 'task-4', subject: 'Finished task', description: '', status: 'completed' as const, owner: 'worker',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: old, updatedAt: old, revision: 1,
+      },
+      {
+        id: 'task-5', subject: 'Dropped task', description: '', status: 'cancelled' as const, owner: 'worker',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: old, updatedAt: old, revision: 1,
+      },
+    ]
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1, tasks } satisfies TeamSnapshot)
+    renderPage(<TeamPage session={lead} sessions={[lead, idle, active]} />)
+
+    expect(await screen.findByText('Active work')).toBeTruthy()
+    expect(screen.getByText('Fresh task')).toBeTruthy()
+    expect(screen.getByText('Lead task')).toBeTruthy()
+    expect(screen.queryByText(/^stale:/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Completed 1 · Cancelled 1/ }))
+    expect(await screen.findByText('Finished task')).toBeTruthy()
+    expect(screen.getByText('Dropped task')).toBeTruthy()
+    expect(screen.queryByText(/^stale:/)).toBeNull()
   })
 })

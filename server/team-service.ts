@@ -20,6 +20,8 @@ import type { SessionPhase } from '../shared/session-info.js'
 import type { ReasoningEffortId } from '../shared/model-capability.js'
 import type { SdkAgentPermissionMode } from '../shared/permission-modes.js'
 import {
+  deriveTeamTaskStale,
+  formatTaskAutoClaimText,
   formatTaskChangesRequestedText,
   formatTeamApprovalNoticeText,
   formatTeamMessageText,
@@ -28,16 +30,21 @@ import {
   formatTeamShutdownCompletedText,
   formatTeamShutdownRequestText,
   formatTeamShutdownResponseText,
+  formatTeamStaleTasksNoticeText,
   isTeamIsolationMode,
+  isTeamMemberActiveForStale,
   isTeamMemberUpdateAction,
   isTeamReportOutcome,
   isTeamShutdownDecision,
+  isTeamWaitEventKind,
   isTeamWriteScopesMode,
   normalizeTeamWriteScopesMode,
   isValidTeamMemberName,
   normalizeTeamWriteScopePattern,
   selectTeamDeliveryBatch,
+  teamTaskOpenBlockers,
   teamWriteScopeMatches,
+  TEAM_BOARD_NAME,
   TEAM_LEAD_NAME,
   TEAM_MAX_MEMBERS,
   TEAM_MAX_MESSAGES,
@@ -52,6 +59,7 @@ import {
   TEAM_REPORT_SUMMARY_MAX,
   TEAM_SHUTDOWN_REASON_MAX,
   TEAM_SHUTDOWN_REQUESTS_MAX,
+  TEAM_STALE_AFTER_MS,
   TEAM_TASK_ACCEPTANCE_ITEM_MAX,
   TEAM_TASK_ACCEPTANCE_MAX,
   TEAM_TASK_DESCRIPTION_MAX,
@@ -59,6 +67,10 @@ import {
   TEAM_TASK_STATUSES,
   TEAM_TASK_WRITE_SCOPES_MAX,
   TEAM_TASK_WRITE_SCOPE_MAX_LEN,
+  TEAM_WAIT_RETURN_MAX,
+  TEAM_WAIT_RING_MAX,
+  TEAM_WAIT_TIMEOUT_DEFAULT_MS,
+  TEAM_WAIT_TIMEOUT_MAX_MS,
   TEAM_WORKTREE_MESSAGE_MAX,
   type TeamAgent,
   type TeamDeliveryBatchItem,
@@ -76,15 +88,21 @@ import {
   type TeamReportInput,
   type TeamReportTest,
   type TeamRole,
+  type TeamSettingsPatch,
   type TeamShutdownRequest,
   type TeamShutdownRequestState,
   type TeamShutdownResponseInput,
   type TeamSnapshot,
+  type TeamStaleNoticeItem,
   type TeamTask,
   type TeamTaskCreateInput,
   type TeamTaskReport,
   type TeamTaskStatus,
   type TeamTaskUpdateInput,
+  type TeamWaitEvent,
+  type TeamWaitEventKind,
+  type TeamWaitInput,
+  type TeamWaitResult,
   type TeamWorktreeDiscardInput,
   type TeamWorktreeDiscardResult,
   type TeamWorktreeMergeInput,
@@ -92,6 +110,7 @@ import {
   type TeamWorktreeStatus,
   type TeamWriteScopesMode,
 } from '../shared/team.js'
+import { clipSummary, diffTeamSnapshots, pickAutoClaimTask, type TeamBoardEventDraft } from './team-board.js'
 
 const log = createLogger('team')
 
@@ -226,28 +245,62 @@ type TeamFlushResult =
   | { status: 'empty' | 'busy' | 'delivered' }
   | { status: 'failed'; error: string }
 
+/** Cached per-root team settings for synchronous tool/policy rendering. */
+interface TeamSettingsCache {
+  writeScopesMode: TeamWriteScopesMode
+  autoClaim: boolean
+  staleReminders: boolean
+}
+
+interface TeamWaitWaiter {
+  kinds?: Set<TeamWaitEventKind>
+  taskId?: string
+  matched: TeamWaitEvent[]
+  startedAt: number
+  resolve: (result: TeamWaitResult) => void
+  timer?: ReturnType<typeof setTimeout>
+  signal?: AbortSignal
+  onAbort?: () => void
+  settled: boolean
+  /** sinceSeq predated the retained ring (old events were evicted). */
+  evicted: boolean
+}
+
+/** Per-root wait-event ring + active waiters (lazily created by the first
+ *  waitForTeam call). Never held under a store lock. */
+interface TeamWaitState {
+  seq: number
+  events: TeamWaitEvent[]
+  waiters: Set<TeamWaitWaiter>
+  /** Slim baseline of the previous snapshot: message bodies are dropped (the
+   *  highest message seq lives in `lastMessageSeq`) so an idle root's wait
+   *  state does not retain up to 500 message bodies for the process lifetime. */
+  lastSnapshot?: TeamSnapshot
+  lastMessageSeq: number
+}
+
 export interface TeamServiceOptions {
   store: TeamStore
   host: TeamHost
   /** Cross-host snapshot poll interval in milliseconds (default 2s). Only
-   *  roots with an active `team-subscribe` are polled. */
+   *  roots with an active `team-subscribe` (or a waiting `team_wait`) are
+   *  polled. */
   pollMs?: number
+  /** Stale reminder scan interval in milliseconds (default 60s). */
+  staleScanMs?: number
+  /** Stale threshold override for tests (default 15 minutes). */
+  staleAfterMs?: number
 }
 
 const DEFAULT_POLL_MS = 2_000
+const DEFAULT_STALE_SCAN_MS = 60_000
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
 function taskIsBlocked(task: TeamTask, tasks: readonly TeamTask[]): boolean {
-  if (task.blockedBy.length === 0) return false
-  const byId = new Map(tasks.map((t) => [t.id, t] as const))
-  for (const id of task.blockedBy) {
-    const dep = byId.get(id)
-    if (!dep || dep.deletedAt !== undefined || dep.status !== 'completed') return true
-  }
-  return false
+  return teamTaskOpenBlockers(task, tasks).length > 0
 }
 
 function dependenciesCauseCycle(tasks: readonly TeamTask[], taskId: string, blockedBy: readonly string[]): boolean {
@@ -276,6 +329,8 @@ export class TeamService {
   private readonly store: TeamStore
   private readonly host: TeamHost
   private readonly pollMs: number
+  private readonly staleScanMs: number
+  private readonly staleAfterMs: number
   private readonly subs = new Map<string, Set<AsyncSubscription<TeamSnapshot>>>()
   private readonly memberOps = new Map<string, Promise<unknown>>()
   /** Per-target serialization for team delivery decisions and flushes. Lock
@@ -293,16 +348,26 @@ export class TeamService {
   /** Member sessions that already sent a team message to the lead during the
    *  current turn, mapped to their rootId (for root-scoped cleanup). */
   private readonly memberReportedToLead = new Map<string, string>()
-  /** Last observed writeScopesMode per root, so the synchronous tool/policy
+  /** Last observed team settings per root, so the synchronous tool/policy
    *  context can render an accurate mode without blocking on disk. Refreshed
    *  by every store read/mutation and `primeTeam`. */
-  private readonly writeScopesModes = new Map<string, TeamWriteScopesMode>()
+  private readonly settings = new Map<string, TeamSettingsCache>()
+  /** Per-root wait-event rings and active waiters (Phase C-1). */
+  private readonly waitStates = new Map<string, TeamWaitState>()
+  /** Roots whose persisted `staleReminders` is on (drives the stale timer). */
+  private readonly staleRoots = new Set<string>()
+  /** Per-root dedupe keys `${taskId}:${revision}:${reason}` already reminded. */
+  private readonly staleReminded = new Map<string, Set<string>>()
+  private staleTimer: ReturnType<typeof setInterval> | null = null
   /** Roots currently migrating (/clear) or just torn down (disband / root
    *  delete). In-flight writers for a retired root must not resurrect its
    *  TeamStore file (TeamStore.mutate would create a fresh record); the id
    *  becomes writable again when it is the target of a transfer or Team mode
    *  is re-enabled (`ensureTeam`). */
   private readonly retiredRoots = new Set<string>()
+  /** Roots whose members are being cascade-deleted (disband / lead delete):
+   *  board progression (auto-claim) is suspended for the duration. */
+  private readonly teardownRoots = new Set<string>()
   private pollTimer: ReturnType<typeof setInterval> | null = null
   private pollRunning = false
   /** Set by dispose(); an in-flight buffered append checks it so it cannot
@@ -313,6 +378,8 @@ export class TeamService {
     this.store = opts.store
     this.host = opts.host
     this.pollMs = opts.pollMs ?? DEFAULT_POLL_MS
+    this.staleScanMs = opts.staleScanMs ?? DEFAULT_STALE_SCAN_MS
+    this.staleAfterMs = opts.staleAfterMs ?? TEAM_STALE_AFTER_MS
   }
 
   // ── store helpers / error mapping ────────────────────────────────
@@ -328,14 +395,60 @@ export class TeamService {
     return err instanceof Error ? err : new Error(String(err))
   }
 
-  private noteMode(rootId: string, record: TeamRecord | null): void {
-    this.writeScopesModes.set(rootId, normalizeTeamWriteScopesMode(record?.writeScopesMode))
+  private noteSettings(rootId: string, record: TeamRecord | null): void {
+    const next: TeamSettingsCache = {
+      writeScopesMode: normalizeTeamWriteScopesMode(record?.writeScopesMode),
+      autoClaim: record?.autoClaim === true,
+      staleReminders: record?.staleReminders === true,
+    }
+    this.settings.set(rootId, next)
+    if (next.staleReminders) {
+      this.staleRoots.add(rootId)
+      this.ensureStaleTimer()
+    } else {
+      this.staleRoots.delete(rootId)
+      // Turning reminders off resets the in-process dedupe so a later re-enable
+      // reminds again about still-stale tasks.
+      this.staleReminded.delete(rootId)
+      this.stopStaleTimerIfIdle()
+    }
   }
 
   /** Cached team writeScopes mode for synchronous tool/policy rendering.
    *  Defaults to advisory before the store has been read. */
   writeScopesModeOf(rootId: string): TeamWriteScopesMode {
-    return normalizeTeamWriteScopesMode(this.writeScopesModes.get(rootId))
+    return this.settingsOf(rootId).writeScopesMode
+  }
+
+  /** Cached team settings for synchronous tool/policy rendering (defaults:
+   *  advisory, auto-claim off, stale reminders off). */
+  settingsOf(rootId: string): TeamSettingsCache {
+    return this.settings.get(rootId) ?? { writeScopesMode: 'advisory', autoClaim: false, staleReminders: false }
+  }
+
+  private ensureStaleTimer(): void {
+    if (this.disposed || this.staleTimer || this.staleRoots.size === 0) return
+    this.staleTimer = setInterval(() => {
+      void this.scanStale().catch((err) => {
+        log.warn(`[team] stale scan failed: ${errorMessage(err)}`)
+      })
+    }, this.staleScanMs)
+    this.staleTimer.unref?.()
+  }
+
+  private stopStaleTimerIfIdle(): void {
+    if (this.staleTimer && this.staleRoots.size === 0) {
+      clearInterval(this.staleTimer)
+      this.staleTimer = null
+    }
+  }
+
+  /** Stop stale scanning for a root (disabled team / unreadable store) until a
+   *  later successful read re-notes the settings; the dedupe set is kept so a
+   *  transient error cannot produce a duplicate reminder. */
+  private untrackStaleRoot(rootId: string): void {
+    this.staleRoots.delete(rootId)
+    this.stopStaleTimerIfIdle()
   }
 
   /** Load the persisted writeScopes mode into the synchronous cache. Called
@@ -344,7 +457,7 @@ export class TeamService {
    *  busy store keeps the advisory default and logs. */
   async primeTeam(rootId: string): Promise<void> {
     try {
-      this.noteMode(rootId, await this.store.read(rootId))
+      this.noteSettings(rootId, await this.store.read(rootId))
     } catch (err) {
       log.warn(`[team ${rootId}] priming team mode failed: ${errorMessage(err)}`)
     }
@@ -353,7 +466,7 @@ export class TeamService {
   private async readRecord(rootId: string): Promise<TeamRecord | null> {
     try {
       const record = await this.store.read(rootId)
-      this.noteMode(rootId, record)
+      this.noteSettings(rootId, record)
       return record
     } catch (err) {
       throw this.mapStoreError(err)
@@ -370,7 +483,7 @@ export class TeamService {
     this.assertRootWritable(rootId)
     try {
       const { result, record } = await this.store.mutate(rootId, mutator)
-      this.noteMode(rootId, record)
+      this.noteSettings(rootId, record)
       return result
     } catch (err) {
       throw this.mapStoreError(err)
@@ -384,6 +497,21 @@ export class TeamService {
     return runKeyed(this.memberOps, rootId, fn)
   }
 
+  /** Run a root teardown section (disband member cascade / lead delete
+   *  cascade) during which board progression is suspended: released tasks
+   *  must not be auto-claimed for teammates that are themselves about to be
+   *  deleted. Nesting is safe (the flag clears when the outermost section
+   *  ends) and `removeTeam`/`dispose` also clear it. */
+  async runTeardown<T>(rootId: string, fn: () => Promise<T>): Promise<T> {
+    const wasTearingDown = this.teardownRoots.has(rootId)
+    this.teardownRoots.add(rootId)
+    try {
+      return await fn()
+    } finally {
+      if (!wasTearingDown) this.teardownRoots.delete(rootId)
+    }
+  }
+
   // ── snapshots / subscriptions ────────────────────────────────────
 
   private emptySnapshot(rootId: string, enabled: boolean, failure?: string): TeamSnapshot {
@@ -392,6 +520,8 @@ export class TeamService {
       rev: 0,
       enabled,
       writeScopesMode: 'advisory',
+      autoClaim: false,
+      staleReminders: false,
       tasks: [],
       messages: [],
       ...(failure !== undefined ? { failure } : {}),
@@ -402,13 +532,15 @@ export class TeamService {
     const enabled = this.host.isTeamEnabled(rootId)
     try {
       const record = await this.store.read(rootId)
-      this.noteMode(rootId, record)
+      this.noteSettings(rootId, record)
       if (!record) return this.emptySnapshot(rootId, enabled)
       return {
         rootId,
         rev: record.rev,
         enabled,
         writeScopesMode: normalizeTeamWriteScopesMode(record.writeScopesMode),
+        autoClaim: record.autoClaim === true,
+        staleReminders: record.staleReminders === true,
         tasks: record.tasks.filter((t) => t.deletedAt === undefined),
         messages: record.messages,
         ...(record.shutdownRequests && record.shutdownRequests.length > 0
@@ -438,6 +570,9 @@ export class TeamService {
   }
 
   private pushSnapshot(rootId: string, snapshot: TeamSnapshot): void {
+    // Derive wait events for every snapshot change even when this host has no
+    // WS subscriber for the root: team_wait may be waiting without a Team page.
+    this.recordSnapshotEvents(rootId, snapshot)
     const subs = this.subs.get(rootId)
     if (!subs) return
     for (const sub of [...subs]) {
@@ -453,9 +588,20 @@ export class TeamService {
     }
   }
 
-  /** Start the cross-host poller once there is at least one subscription. */
+  /** Roots that need the cross-host poller: any live WS subscription or any
+   *  pending team_wait. */
+  private hasPollingRoots(): boolean {
+    if (this.subs.size > 0) return true
+    for (const state of this.waitStates.values()) {
+      if (state.waiters.size > 0) return true
+    }
+    return false
+  }
+
+  /** Start the cross-host poller once there is at least one subscription or
+   *  active team_wait waiter. */
   private ensurePoller(): void {
-    if (this.pollTimer || this.subs.size === 0) return
+    if (this.pollTimer || this.disposed || !this.hasPollingRoots()) return
     this.pollTimer = setInterval(() => {
       void this.pollOnce().catch((err) => {
         log.warn(`[team] cross-host snapshot poll failed: ${errorMessage(err)}`)
@@ -465,23 +611,29 @@ export class TeamService {
   }
 
   private stopPollerIfIdle(): void {
-    if (this.pollTimer && this.subs.size === 0) {
+    if (this.pollTimer && !this.hasPollingRoots()) {
       clearInterval(this.pollTimer)
       this.pollTimer = null
     }
   }
 
-  /** Poll the subscribed roots once: when another host changed or deleted the
-   *  on-disk team file, invalidate the store cache and push a fresh complete
-   *  snapshot. Local mutations already update the cache revision, so their
-   *  broadcasts are not duplicated here. Public for tests and host shutdown
-   *  seams. */
+  /** Poll the subscribed / waiting roots once: when another host changed or
+   *  deleted the on-disk team file, invalidate the store cache and push a
+   *  fresh complete snapshot. Local mutations already update the cache
+   *  revision, so their broadcasts are not duplicated here. Public for tests
+   *  and host shutdown seams. */
   async pollOnce(): Promise<void> {
     if (this.pollRunning) return
     this.pollRunning = true
     try {
-      for (const rootId of [...this.subs.keys()]) {
-        if (!this.subs.has(rootId)) continue
+      const roots = new Set<string>(this.subs.keys())
+      for (const [rootId, state] of this.waitStates) {
+        if (state.waiters.size > 0) roots.add(rootId)
+      }
+      const stillWatched = (rootId: string): boolean =>
+        this.subs.has(rootId) || (this.waitStates.get(rootId)?.waiters.size ?? 0) > 0
+      for (const rootId of roots) {
+        if (!stillWatched(rootId)) continue
         let probe: { changed: boolean; exists: boolean }
         try {
           probe = await this.store.refreshIfStale(rootId)
@@ -491,12 +643,12 @@ export class TeamService {
           probe = { changed: true, exists: true }
         }
         if (!probe.changed) continue
-        if (!this.subs.has(rootId)) continue
+        if (!stillWatched(rootId)) continue
         if (!probe.exists) {
           // The team file was deleted by another host (root deletion).
           // Broadcast an empty snapshot and reset the cached mode to advisory;
           // a later recreated file re-seeds both.
-          this.noteMode(rootId, null)
+          this.noteSettings(rootId, null)
           this.pushSnapshot(rootId, this.emptySnapshot(rootId, false))
           continue
         }
@@ -510,6 +662,305 @@ export class TeamService {
     }
   }
 
+  // ── wait events / team_wait (Phase C-1) ──────────────────────────
+
+  /** Record snapshot diffs into the root's wait ring. The first snapshot for a
+   *  root only establishes the baseline (no events). */
+  private recordSnapshotEvents(rootId: string, next: TeamSnapshot): void {
+    const state = this.waitStates.get(rootId)
+    if (!state) return
+    if (state.lastSnapshot) {
+      const drafts = diffTeamSnapshots(state.lastSnapshot, next, state.lastMessageSeq)
+      if (drafts.length > 0) this.pushTeamEvents(rootId, drafts)
+    }
+    state.lastSnapshot = { ...next, messages: [] }
+    state.lastMessageSeq = next.messages.reduce((max, message) => Math.max(max, message.seq), 0)
+  }
+
+  /** Append events to the root's bounded ring (seq starts at 1) and resolve
+   *  every matching waiter with the newly appended slice. */
+  private pushTeamEvents(rootId: string, drafts: readonly TeamBoardEventDraft[]): void {
+    if (drafts.length === 0) return
+    const state = this.waitStates.get(rootId)
+    if (!state) return
+    const at = Date.now()
+    const appended: TeamWaitEvent[] = drafts.map((draft) => ({ ...draft, seq: ++state.seq, at }))
+    state.events.push(...appended)
+    if (state.events.length > TEAM_WAIT_RING_MAX) {
+      state.events.splice(0, state.events.length - TEAM_WAIT_RING_MAX)
+    }
+    for (const waiter of [...state.waiters]) {
+      if (waiter.settled) continue
+      const matched = appended.filter((event) => this.waitFilterMatches(waiter, event))
+      if (matched.length === 0) continue
+      waiter.matched.push(...matched)
+      this.finishWaiter(waiter, state, 'event')
+    }
+  }
+
+  private waitFilterMatches(
+    filter: { kinds?: Set<TeamWaitEventKind>; taskId?: string },
+    event: TeamWaitEvent,
+  ): boolean {
+    if (filter.kinds && !filter.kinds.has(event.kind)) return false
+    if (filter.taskId !== undefined && event.taskId !== filter.taskId) return false
+    return true
+  }
+
+  private finishWaiter(waiter: TeamWaitWaiter, state: TeamWaitState, status: 'event' | 'timeout' | 'aborted'): void {
+    if (waiter.settled) return
+    waiter.settled = true
+    if (waiter.timer) clearTimeout(waiter.timer)
+    if (waiter.signal && waiter.onAbort) waiter.signal.removeEventListener('abort', waiter.onAbort)
+    state.waiters.delete(waiter)
+    const elapsedMs = Math.max(0, Date.now() - waiter.startedAt)
+    if (status === 'event') {
+      const slice = waiter.matched.slice(0, TEAM_WAIT_RETURN_MAX)
+      const last = slice[slice.length - 1]!
+      waiter.resolve({
+        status: 'event',
+        elapsedMs,
+        seq: last.seq,
+        events: slice,
+        truncated: waiter.evicted || waiter.matched.length > slice.length,
+      })
+    } else {
+      waiter.resolve({ status, elapsedMs, seq: state.seq, events: [], truncated: waiter.evicted })
+    }
+    if (state.waiters.size === 0) this.stopPollerIfIdle()
+  }
+
+  private normalizeWaitInput(input: TeamWaitInput): {
+    timeoutMs: number
+    sinceSeq?: number
+    kinds?: Set<TeamWaitEventKind>
+    taskId?: string
+  } {
+    const raw = (input ?? {}) as TeamWaitInput
+    let timeoutMs = TEAM_WAIT_TIMEOUT_DEFAULT_MS
+    if (raw.timeoutMs !== undefined) {
+      if (
+        typeof raw.timeoutMs !== 'number'
+        || !Number.isInteger(raw.timeoutMs)
+        || raw.timeoutMs < 0
+        || raw.timeoutMs > TEAM_WAIT_TIMEOUT_MAX_MS
+      ) {
+        throw new TeamError(
+          'TEAM_WAIT_INVALID',
+          `timeoutMs must be an integer between 0 and ${TEAM_WAIT_TIMEOUT_MAX_MS}`,
+          400,
+        )
+      }
+      timeoutMs = raw.timeoutMs
+    }
+    let sinceSeq: number | undefined
+    if (raw.sinceSeq !== undefined) {
+      if (typeof raw.sinceSeq !== 'number' || !Number.isInteger(raw.sinceSeq) || raw.sinceSeq < 0) {
+        throw new TeamError('TEAM_WAIT_INVALID', 'sinceSeq must be a non-negative integer', 400)
+      }
+      sinceSeq = raw.sinceSeq
+    }
+    let kinds: Set<TeamWaitEventKind> | undefined
+    if (raw.kinds !== undefined) {
+      if (!Array.isArray(raw.kinds) || raw.kinds.some((kind) => !isTeamWaitEventKind(kind))) {
+        throw new TeamError('TEAM_WAIT_INVALID', 'kinds contains an unknown team wait event kind', 400)
+      }
+      kinds = new Set(raw.kinds)
+    }
+    let taskId: string | undefined
+    if (raw.taskId !== undefined) {
+      if (typeof raw.taskId !== 'string' || !raw.taskId.trim()) {
+        throw new TeamError('TEAM_WAIT_INVALID', 'taskId must be a non-empty string', 400)
+      }
+      taskId = raw.taskId.trim()
+    }
+    return {
+      timeoutMs,
+      ...(sinceSeq !== undefined ? { sinceSeq } : {}),
+      ...(kinds ? { kinds } : {}),
+      ...(taskId !== undefined ? { taskId } : {}),
+    }
+  }
+
+  /** Lead-only: wait for the next team event (task change, message, shutdown
+   *  response, member settle, approval, stale reminder, settings) or timeout.
+   *  Reads the store once up front to surface corrupt/busy, then never holds
+   *  a lock while waiting. */
+  async waitForTeam(callerId: string, input: TeamWaitInput, signal?: AbortSignal): Promise<TeamWaitResult> {
+    const actor = this.requireEnabledActor(callerId)
+    this.requireLead(actor)
+    const normalized = this.normalizeWaitInput(input)
+    const startedAt = Date.now()
+    const record = await this.readRecord(actor.rootId)
+    let state = this.waitStates.get(actor.rootId)
+    if (!state) {
+      state = { seq: 0, events: [], waiters: new Set(), lastMessageSeq: 0 }
+      this.waitStates.set(actor.rootId, state)
+      const baseline = await this.buildSnapshot(actor.rootId)
+      state.lastSnapshot = { ...baseline, messages: [] }
+      state.lastMessageSeq = baseline.messages.reduce((max, message) => Math.max(max, message.seq), 0)
+    }
+    const oldestSeq = state.events.length > 0 ? state.events[0]!.seq : state.seq + 1
+    const evicted = normalized.sinceSeq !== undefined && normalized.sinceSeq < oldestSeq - 1
+    if (!record) {
+      // No team file yet: nothing can be produced; return the empty timeout
+      // shape immediately instead of hanging.
+      return { status: 'timeout', elapsedMs: Date.now() - startedAt, seq: state.seq, events: [], truncated: evicted }
+    }
+    if (normalized.sinceSeq !== undefined) {
+      const since = normalized.sinceSeq > state.seq ? state.seq : normalized.sinceSeq
+      const matches = state.events.filter(
+        (event) => event.seq > since && this.waitFilterMatches(normalized, event),
+      )
+      if (matches.length > 0) {
+        const slice = matches.slice(0, TEAM_WAIT_RETURN_MAX)
+        return {
+          status: 'event',
+          elapsedMs: Date.now() - startedAt,
+          seq: slice[slice.length - 1]!.seq,
+          events: slice,
+          truncated: evicted || matches.length > slice.length,
+        }
+      }
+    }
+    if (signal?.aborted) {
+      return { status: 'aborted', elapsedMs: Date.now() - startedAt, seq: state.seq, events: [], truncated: evicted }
+    }
+    if (normalized.timeoutMs === 0) {
+      return { status: 'timeout', elapsedMs: Date.now() - startedAt, seq: state.seq, events: [], truncated: evicted }
+    }
+    const waitState = state
+    return new Promise<TeamWaitResult>((resolve) => {
+      const waiter: TeamWaitWaiter = {
+        ...(normalized.kinds ? { kinds: normalized.kinds } : {}),
+        ...(normalized.taskId !== undefined ? { taskId: normalized.taskId } : {}),
+        matched: [],
+        startedAt,
+        resolve,
+        settled: false,
+        evicted,
+      }
+      waitState.waiters.add(waiter)
+      this.ensurePoller()
+      if (signal) {
+        waiter.signal = signal
+        waiter.onAbort = () => this.finishWaiter(waiter, waitState, 'aborted')
+        signal.addEventListener('abort', waiter.onAbort, { once: true })
+      }
+      waiter.timer = setTimeout(() => this.finishWaiter(waiter, waitState, 'timeout'), normalized.timeoutMs)
+      waiter.timer.unref?.()
+    })
+  }
+
+  // ── stale scan / reminders (Phase C-1) ───────────────────────────
+
+  /** Scan one root (or every root with staleReminders on): derive stale tasks,
+   *  send ONE deduped board notice per newly-stale episode and push stale
+   *  wait events. Never throws. */
+  async scanStale(rootId?: string): Promise<void> {
+    const roots = rootId !== undefined ? [rootId] : [...this.staleRoots]
+    for (const root of roots) {
+      try {
+        if (!this.host.isTeamEnabled(root)) {
+          // Disabled teams are paused/archived: stop tracking until a later
+          // successful read re-notes the settings (no idle timer spin). The
+          // dedupe set survives so re-enabling does not re-remind the same
+          // revision.
+          this.untrackStaleRoot(root)
+          continue
+        }
+        let record: TeamRecord | null
+        try {
+          record = await this.readRecord(root)
+        } catch (err) {
+          log.warn(`[team ${root}] stale scan skipped (store error): ${errorMessage(err)}`)
+          // Drop tracking until a later successful read re-notes the settings
+          // (a corrupt/removed file must not keep the timer spinning), keeping
+          // the dedupe set so a transient read error cannot re-notify.
+          this.untrackStaleRoot(root)
+          continue
+        }
+        if (!record || record.staleReminders !== true) continue
+        const members = this.host.listMembers(root)
+        const activeByMemberId = new Map<string, boolean>()
+        for (const member of members) {
+          const state = this.host.sessionState(member.id)
+          activeByMemberId.set(member.id, state ? isTeamMemberActiveForStale(state) : false)
+        }
+        const membersByName = new Map(members.map((member) => [member.name, member] as const))
+        const now = Date.now()
+        const previous = this.staleReminded.get(root) ?? new Set<string>()
+        const nextKeys = new Set<string>()
+        const newlyStale: TeamStaleNoticeItem[] = []
+        for (const task of record.tasks) {
+          if (task.deletedAt !== undefined) continue
+          let ownerActive = false
+          if (task.owner !== undefined && task.owner !== TEAM_LEAD_NAME) {
+            const member = membersByName.get(task.owner)
+            ownerActive = member ? (activeByMemberId.get(member.id) ?? false) : false
+          }
+          const stale = deriveTeamTaskStale(task, ownerActive, now, this.staleAfterMs)
+          if (!stale) continue
+          const key = `${task.id}:${task.revision}:${stale.reason}`
+          nextKeys.add(key)
+          if (!previous.has(key)) newlyStale.push({ task, stale })
+        }
+        // Rebuild the dedupe set: keys for no-longer-stale tasks drop out and
+        // a task revision change naturally yields a fresh key. Only tasks the
+        // lead actually received a reminder for are recorded, so a transient
+        // non-delivery retries on the next scan.
+        const stillReminded = new Set<string>()
+        for (const key of nextKeys) if (previous.has(key)) stillReminded.add(key)
+        if (newlyStale.length === 0) {
+          this.staleReminded.set(root, stillReminded)
+          continue
+        }
+        const leadState = this.host.sessionState(root)
+        const leadCanReceive = leadState !== undefined
+          && leadState.terminated !== true
+          && leadState.slept !== true
+          && leadState.hostedElsewhere !== true
+        if (!leadCanReceive) {
+          // No reminder can reach the lead right now (asleep / ended / held by
+          // another host): keep the tasks unnotified and retry on a later scan.
+          this.staleReminded.set(root, stillReminded)
+          continue
+        }
+        const text = formatTeamStaleTasksNoticeText(newlyStale)
+        let delivered = false
+        try {
+          const result = await this.deliverAndRecord(root, {
+            targetId: root,
+            targetName: TEAM_LEAD_NAME,
+            kind: 'notice',
+            from: TEAM_BOARD_NAME,
+            text,
+            messageText: text,
+          })
+          delivered = result.ok
+        } catch (err) {
+          log.warn(`[team ${root}] stale reminder delivery failed: ${errorMessage(err)}`)
+        }
+        if (delivered) {
+          for (const key of nextKeys) {
+            if (!previous.has(key)) stillReminded.add(key)
+          }
+          this.pushTeamEvents(
+            root,
+            newlyStale.map(({ task, stale }) => ({
+              kind: 'stale' as const,
+              taskId: task.id,
+              summary: `task "${task.subject}" (${task.id}) is stale (${stale.reason})`,
+            })),
+          )
+        }
+        this.staleReminded.set(root, stillReminded)
+      } catch (err) {
+        log.warn(`[team ${root}] stale scan failed: ${errorMessage(err)}`)
+      }
+    }
+  }
+
   /** Stop the cross-host poller and end every live subscription. Called from
    *  SessionManager.shutdown(); subscriptions end so their async iterators
    *  resolve instead of hanging during teardown. */
@@ -518,10 +969,22 @@ export class TeamService {
       clearInterval(this.pollTimer)
       this.pollTimer = null
     }
+    if (this.staleTimer) {
+      clearInterval(this.staleTimer)
+      this.staleTimer = null
+    }
     for (const subs of this.subs.values()) {
       for (const sub of subs) sub.end()
     }
     this.subs.clear()
+    for (const [rootId, state] of [...this.waitStates]) {
+      for (const waiter of [...state.waiters]) this.finishWaiter(waiter, state, 'aborted')
+      this.waitStates.delete(rootId)
+    }
+    this.staleRoots.clear()
+    this.staleReminded.clear()
+    this.teardownRoots.clear()
+    this.settings.clear()
     if (this.pendingDeliveries.size > 0) {
       const count = [...this.pendingDeliveries.values()].reduce((sum, items) => sum + items.length, 0)
       log.warn(`[team] dispose dropped ${count} queued delivery item(s) from ${this.pendingDeliveries.size} inbox(es)`)
@@ -577,7 +1040,7 @@ export class TeamService {
       // Re-enabling Team mode on a disbanded/torn-down root starts a fresh
       // team; an in-flight write for the old incarnation must not stay blocked.
       this.retiredRoots.delete(rootId)
-      this.noteMode(rootId, record)
+      this.noteSettings(rootId, record)
     } catch (err) {
       throw this.mapStoreError(err)
     }
@@ -589,7 +1052,7 @@ export class TeamService {
     this.assertRootWritable(rootId)
     try {
       const { record } = await this.store.mutate(rootId, () => {})
-      this.noteMode(rootId, record)
+      this.noteSettings(rootId, record)
     } catch (err) {
       throw this.mapStoreError(err)
     }
@@ -608,7 +1071,16 @@ export class TeamService {
       for (const sub of subs) sub.end()
     }
     this.stopPollerIfIdle()
-    this.writeScopesModes.delete(rootId)
+    const waitState = this.waitStates.get(rootId)
+    if (waitState) {
+      for (const waiter of [...waitState.waiters]) this.finishWaiter(waiter, waitState, 'aborted')
+      this.waitStates.delete(rootId)
+    }
+    this.settings.delete(rootId)
+    this.staleRoots.delete(rootId)
+    this.staleReminded.delete(rootId)
+    this.teardownRoots.delete(rootId)
+    this.stopStaleTimerIfIdle()
     try {
       await this.store.delete(rootId)
     } catch (err) {
@@ -616,17 +1088,49 @@ export class TeamService {
     }
   }
 
-  /** User/lead-only team settings write: switch writeScopes between advisory
-   *  coordination hints and enforced Write/Edit/NotebookEdit checks. Bumps
-   *  the store revision and broadcasts the new snapshot. */
-  async setWriteScopesMode(callerId: string, mode: unknown): Promise<TeamSnapshot> {
+  /** User/lead-only team settings write: partial patch over writeScopesMode /
+   *  autoClaim / staleReminders. Every field is optional, at least one must be
+   *  present, and values are validated (TEAM_SETTINGS_INVALID 400). Bumps the
+   *  store revision and broadcasts the new snapshot. */
+  async updateSettings(callerId: string, patch: unknown): Promise<TeamSnapshot> {
     const actor = this.requireEnabledActor(callerId)
     this.requireLead(actor)
-    if (!isTeamWriteScopesMode(mode)) {
-      throw new TeamError('TEAM_SETTINGS_INVALID', 'writeScopesMode must be "advisory" or "enforced"', 400)
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+      throw new TeamError('TEAM_SETTINGS_INVALID', 'settings patch must be an object', 400)
+    }
+    const raw = patch as Record<string, unknown>
+    const allowed = new Set(['writeScopesMode', 'autoClaim', 'staleReminders'])
+    for (const key of Object.keys(raw)) {
+      if (!allowed.has(key)) {
+        throw new TeamError('TEAM_SETTINGS_INVALID', `unknown team setting: ${key}`, 400)
+      }
+    }
+    const next: TeamSettingsPatch = {}
+    if (raw.writeScopesMode !== undefined) {
+      if (!isTeamWriteScopesMode(raw.writeScopesMode)) {
+        throw new TeamError('TEAM_SETTINGS_INVALID', 'writeScopesMode must be "advisory" or "enforced"', 400)
+      }
+      next.writeScopesMode = raw.writeScopesMode
+    }
+    if (raw.autoClaim !== undefined) {
+      if (typeof raw.autoClaim !== 'boolean') {
+        throw new TeamError('TEAM_SETTINGS_INVALID', 'autoClaim must be a boolean', 400)
+      }
+      next.autoClaim = raw.autoClaim
+    }
+    if (raw.staleReminders !== undefined) {
+      if (typeof raw.staleReminders !== 'boolean') {
+        throw new TeamError('TEAM_SETTINGS_INVALID', 'staleReminders must be a boolean', 400)
+      }
+      next.staleReminders = raw.staleReminders
+    }
+    if (Object.keys(next).length === 0) {
+      throw new TeamError('TEAM_SETTINGS_INVALID', 'settings patch must include at least one setting', 400)
     }
     await this.mutateRecord(actor.rootId, (draft) => {
-      draft.writeScopesMode = mode
+      if (next.writeScopesMode !== undefined) draft.writeScopesMode = next.writeScopesMode
+      if (next.autoClaim !== undefined) draft.autoClaim = next.autoClaim
+      if (next.staleReminders !== undefined) draft.staleReminders = next.staleReminders
     })
     return this.broadcastSnapshot(actor.rootId)
   }
@@ -654,7 +1158,7 @@ export class TeamService {
     let record: TeamRecord | null
     try {
       record = await this.store.read(actor.rootId)
-      this.noteMode(actor.rootId, record)
+      this.noteSettings(actor.rootId, record)
     } catch (err) {
       log.warn(`[team ${actor.rootId}] writeScopes check skipped (store error): ${errorMessage(err)}`)
       return null
@@ -856,7 +1360,7 @@ export class TeamService {
     let record: TeamRecord | null = null
     try {
       record = await this.store.read(actor.rootId)
-      this.noteMode(actor.rootId, record)
+      this.noteSettings(actor.rootId, record)
     } catch {
       record = null
     }
@@ -1071,7 +1575,7 @@ export class TeamService {
   private async readRecordQuietly(rootId: string): Promise<TeamRecord | null> {
     try {
       const record = await this.store.read(rootId)
-      this.noteMode(rootId, record)
+      this.noteSettings(rootId, record)
       return record
     } catch {
       return null
@@ -1303,19 +1807,30 @@ export class TeamService {
     const actor = this.requireEnabledActor(callerId)
     this.requireLead(actor)
     const name = this.normalizeMemberTargetName(rawMember)
-    return this.runExclusive(actor.rootId, async () => {
+    const removed = await this.runExclusive(actor.rootId, async () => {
       if (!this.host.isTeamEnabled(actor.rootId)) {
         throw new TeamError('TEAM_DISABLED', 'team mode is not enabled', 409)
       }
       const member = this.requireTeamMember(actor.rootId, name)
-      try {
-        await this.host.deleteMember(member.id)
-      } catch (err) {
-        if (err instanceof TeamError) throw err
-        throw new TeamError('TEAM_TARGET_UNAVAILABLE', `failed to remove teammate "${name}": ${errorMessage(err)}`, 409)
-      }
+      // The delete cascade releases the member's tasks; auto-claim is
+      // suspended inside this root-exclusive section and triggered after it
+      // releases (deliveries must not run under runExclusive(root)).
+      await this.runTeardown(actor.rootId, async () => {
+        try {
+          await this.host.deleteMember(member.id)
+        } catch (err) {
+          if (err instanceof TeamError) throw err
+          throw new TeamError(
+            'TEAM_TARGET_UNAVAILABLE',
+            `failed to remove teammate "${name}": ${errorMessage(err)}`,
+            409,
+          )
+        }
+      })
       return { sessionId: member.id, name }
     })
+    await this.maybeAutoClaim(actor.rootId)
+    return removed
   }
 
   // ── graceful shutdown / disband / migration ───────────────────────
@@ -1393,18 +1908,22 @@ export class TeamService {
       }
       const members = [...this.host.listMembers(actor.rootId)]
       const removedNames: string[] = []
-      for (const member of members) {
-        try {
-          await this.host.deleteMember(member.id)
-        } catch (err) {
-          throw new TeamError(
-            'TEAM_DISBAND_FAILED',
-            `failed to remove teammate "${member.name}" while disbanding: ${errorMessage(err)}`,
-            409,
-          )
+      // Member deletes release their tasks; auto-claim is suspended for the
+      // whole cascade so no survivor is handed work it will never do.
+      await this.runTeardown(actor.rootId, async () => {
+        for (const member of members) {
+          try {
+            await this.host.deleteMember(member.id)
+          } catch (err) {
+            throw new TeamError(
+              'TEAM_DISBAND_FAILED',
+              `failed to remove teammate "${member.name}" while disbanding: ${errorMessage(err)}`,
+              409,
+            )
+          }
+          removedNames.push(member.name)
         }
-        removedNames.push(member.name)
-      }
+      })
       try {
         await this.host.clearTeamBinding(actor.rootId)
       } catch (err) {
@@ -1478,9 +1997,25 @@ export class TeamService {
       for (const sub of subs) sub.end()
     }
     this.stopPollerIfIdle()
-    const mode = this.writeScopesModes.get(oldRootId)
-    this.writeScopesModes.delete(oldRootId)
-    if (mode !== undefined) this.writeScopesModes.set(newRootId, mode)
+    const cachedSettings = this.settings.get(oldRootId)
+    this.settings.delete(oldRootId)
+    if (cachedSettings !== undefined) this.settings.set(newRootId, cachedSettings)
+    if (this.staleRoots.delete(oldRootId)) this.staleRoots.add(newRootId)
+    const reminded = this.staleReminded.get(oldRootId)
+    this.staleReminded.delete(oldRootId)
+    if (reminded !== undefined) this.staleReminded.set(newRootId, reminded)
+    this.stopStaleTimerIfIdle()
+    this.ensureStaleTimer()
+    // Wait-event ring follows the team; waiters for the old lead session are
+    // aborted (its binding is being detached) and the new root starts with the
+    // migrated seq/events so `sinceSeq` continues seamlessly.
+    const waitState = this.waitStates.get(oldRootId)
+    if (waitState) {
+      for (const waiter of [...waitState.waiters]) this.finishWaiter(waiter, waitState, 'aborted')
+      this.waitStates.delete(oldRootId)
+      waitState.lastSnapshot = undefined
+      this.waitStates.set(newRootId, waitState)
+    }
     // Bump the old root epoch so in-flight appends for the old root cannot
     // resurrect afterwards; then re-key pending inboxes.
     this.rootEpochs.set(oldRootId, (this.rootEpochs.get(oldRootId) ?? 0) + 1)
@@ -1514,7 +2049,7 @@ export class TeamService {
     }
     try {
       const record = await this.store.read(newRootId)
-      this.noteMode(newRootId, record)
+      this.noteSettings(newRootId, record)
     } catch {
       // Keep the copied mode; the snapshot will surface any store problem.
     }
@@ -2025,7 +2560,7 @@ export class TeamService {
     let record: TeamRecord | null
     try {
       record = await this.store.read(rootId)
-      this.noteMode(rootId, record)
+      this.noteSettings(rootId, record)
     } catch (err) {
       log.warn(`[team ${rootId}] approved-shutdown lookup failed: ${errorMessage(err)}`)
       return null
@@ -2057,6 +2592,14 @@ export class TeamService {
     const state = this.host.sessionState(sessionId)
     if (!state) return
     const reported = this.memberReportedToLead.delete(sessionId)
+    if (!state.terminated && state.teamRootId && state.teamRootId !== state.id && state.teamName) {
+      const summary = clipSummary(settled?.summary ?? state.lastTurnSummary ?? '')
+      this.pushTeamEvents(state.teamRootId, [{
+        kind: 'member',
+        member: state.teamName,
+        summary: `teammate "${state.teamName}" finished a turn${summary ? `: ${summary}` : ''}`,
+      }])
+    }
     if (state.terminated || state.slept) {
       await this.discardPendingForSession(
         sessionId,
@@ -2095,11 +2638,11 @@ export class TeamService {
       }
     } catch (err) {
       log.warn(`[team] completion notice for ${sessionId} failed: ${errorMessage(err)}`)
-    } finally {
-      // flushPendingLocked re-reads the host state and returns 'busy' when
-      // another turn took the session, so no stale entry-state guard is needed.
-      await this.flushPendingQuietly(sessionId)
     }
+    // flushPendingLocked re-reads the host state and returns 'busy' when
+    // another turn took the session, so no stale entry-state guard is needed.
+    const flushed = await this.flushPendingQuietly(sessionId)
+    await this.afterIdleBoundary(sessionId, flushed)
   }
 
   /** Called by the host when a session becomes idle without a settled turn
@@ -2121,16 +2664,146 @@ export class TeamService {
       await this.tryCompleteApprovedShutdown(sessionId, approved)
       return
     }
-    await this.flushPendingQuietly(sessionId)
+    const flushed = await this.flushPendingQuietly(sessionId)
+    await this.afterIdleBoundary(sessionId, flushed)
   }
 
   /** Flush one target's queued deliveries, logging failures instead of
-   *  throwing (settle and idle hooks are fire-and-forget). */
-  private async flushPendingQuietly(sessionId: string): Promise<void> {
+   *  throwing (settle and idle hooks are fire-and-forget). Returns the flush
+   *  outcome so the idle boundary can tell whether a queued batch started a
+   *  new turn (delivered -> skip auto-claim). */
+  private async flushPendingQuietly(sessionId: string): Promise<TeamFlushResult | null> {
     try {
-      await this.flushPendingDeliveries(sessionId)
+      return await this.flushPendingDeliveries(sessionId)
     } catch (err) {
       log.warn(`[team] flushing queued deliveries for ${sessionId} failed: ${errorMessage(err)}`)
+      return null
+    }
+  }
+
+  /** Member idle-boundary tail (Phase C-1): after queued deliveries were
+   *  flushed without starting a new turn, offer ready board work to this idle
+   *  member (auto-claim) and run a stale scan when reminders are on. */
+  private async afterIdleBoundary(sessionId: string, flushed: TeamFlushResult | null): Promise<void> {
+    const target = this.memberNoticeTarget(sessionId)
+    if (!target) return
+    if (flushed?.status !== 'delivered') {
+      const state = this.host.sessionState(sessionId)
+      if (
+        state
+        && !state.terminated
+        && !state.slept
+        && state.running === true
+        && state.turnInFlight !== true
+        && state.phase !== 'working'
+      ) {
+        await this.maybeAutoClaim(target.rootId, sessionId)
+      }
+    }
+    if (this.settingsOf(target.rootId).staleReminders) {
+      void this.scanStale(target.rootId).catch((err) => {
+        log.warn(`[team ${target.rootId}] stale scan after idle failed: ${errorMessage(err)}`)
+      })
+    }
+  }
+
+  /** Internal port entry point for the task tool: trigger auto-claim after a
+   *  TaskCreated hook allowed a deferred unowned create (either the lead or a
+   *  teammate session may create an unowned task). Returns the claimed task,
+   *  or null when nothing was claimable. */
+  async autoClaimBoard(callerId: string): Promise<TeamTask | null> {
+    const actor = this.requireEnabledActor(callerId)
+    return this.maybeAutoClaim(actor.rootId)
+  }
+
+  /** Opt-in auto-claim (Phase C-1): hand the first ready unowned pending task
+   *  to an idle teammate. Any failure is logged and swallowed so it never
+   *  blocks the settle/task mutation that triggered it. The claim is atomic
+   *  inside mutateRecord; delivery happens after the store lock is released. */
+  async maybeAutoClaim(rootId: string, preferredMemberId?: string): Promise<TeamTask | null> {
+    if (this.teardownRoots.has(rootId)) return null
+    if (!this.settingsOf(rootId).autoClaim) return null
+    try {
+      const record = await this.readRecord(rootId)
+      if (!record || record.autoClaim !== true || !this.host.isTeamEnabled(rootId)) return null
+      if (!pickAutoClaimTask(record.tasks)) return null
+      const members = this.host.listMembers(rootId)
+      const approvedShutdown = new Set(
+        (record.shutdownRequests ?? [])
+          .filter((request) => request.state === 'approved')
+          .map((request) => request.memberId),
+      )
+      const claimable = (member: TeamMemberBinding): boolean => {
+        const state = this.host.sessionState(member.id)
+        if (!state) return false
+        if (state.id === rootId || state.teamRootId !== rootId || state.teamName !== member.name) return false
+        if (state.running !== true || state.slept === true || state.terminated === true) return false
+        if (state.turnInFlight === true || state.phase === 'working') return false
+        if ((state.pendingPermissionCount ?? 0) > 0) return false
+        if (approvedShutdown.has(member.id)) return false
+        if ((this.pendingDeliveries.get(member.id)?.length ?? 0) > 0) return false
+        // A member already working on an in_progress task is not idle for a
+        // second one; pending_review does not block. The mutator re-checks this
+        // atomically against the live draft.
+        if (record.tasks.some(
+          (task) => task.deletedAt === undefined
+            && task.owner === member.name
+            && task.status === 'in_progress',
+        )) return false
+        return true
+      }
+      const member = preferredMemberId !== undefined
+        ? members.find((candidate) => candidate.id === preferredMemberId && claimable(candidate))
+        : members.find(claimable)
+      if (!member) return null
+      const claimed = await this.mutateRecord(rootId, (draft) => {
+        if (draft.autoClaim !== true) return null
+        const task = pickAutoClaimTask(draft.tasks)
+        if (!task) return null
+        if (draft.tasks.some(
+          (candidate) => candidate.deletedAt === undefined
+            && candidate.owner === member.name
+            && candidate.status === 'in_progress',
+        )) return null
+        const now = Date.now()
+        task.owner = member.name
+        task.status = 'in_progress'
+        task.updatedAt = now
+        task.revision += 1
+        return structuredClone(task)
+      })
+      if (!claimed) return null
+      await this.broadcastSnapshot(rootId)
+      const body = formatTaskAutoClaimText(claimed)
+      try {
+        await this.deliverAndRecord(rootId, {
+          targetId: member.id,
+          targetName: member.name,
+          kind: 'message',
+          from: TEAM_LEAD_NAME,
+          text: formatTeamMessageText(TEAM_LEAD_NAME, body),
+          messageText: body,
+        })
+      } catch (err) {
+        log.warn(`[team ${rootId}] auto-claim delivery to "${member.name}" failed: ${errorMessage(err)}`)
+      }
+      return claimed
+    } catch (err) {
+      log.warn(`[team ${rootId}] auto-claim failed: ${errorMessage(err)}`)
+      return null
+    }
+  }
+
+  /** Re-read one task after auto-claim so callers return the current board
+   *  state (a freshly created/updated ready task may have been claimed). */
+  private async latestTaskClone(rootId: string, taskId: string): Promise<TeamTask | null> {
+    try {
+      const record = await this.store.read(rootId)
+      this.noteSettings(rootId, record)
+      const task = record?.tasks.find((candidate) => candidate.id === taskId && candidate.deletedAt === undefined)
+      return task ? structuredClone(task) : null
+    } catch {
+      return null
     }
   }
 
@@ -2168,6 +2841,11 @@ export class TeamService {
   async onMemberWaitingApproval(sessionId: string, requestLabel: string): Promise<void> {
     const target = this.memberNoticeTarget(sessionId)
     if (!target) return
+    this.pushTeamEvents(target.rootId, [{
+      kind: 'approval',
+      member: target.name,
+      summary: `teammate "${target.name}" is waiting for approval: ${clipSummary(requestLabel, 120)}`,
+    }])
     const text = formatTeamApprovalNoticeText(target.name, requestLabel)
     await this.deliverAndRecord(target.rootId, {
       targetId: target.rootId,
@@ -2192,7 +2870,7 @@ export class TeamService {
     let record: TeamRecord | null
     try {
       record = await this.store.read(rootId)
-      this.noteMode(rootId, record)
+      this.noteSettings(rootId, record)
     } catch (err) {
       if (err instanceof TeamStoreCorruptError) {
         log.warn(`[team ${rootId}] member-removal task release skipped (${err.message})`)
@@ -2201,6 +2879,11 @@ export class TeamService {
       throw err
     }
     if (!record) return
+    this.pushTeamEvents(rootId, [{
+      kind: 'member',
+      member: name,
+      summary: `teammate "${name}" removed`,
+    }])
     const ownsOpenTask = record.tasks.some(
       (t) => t.deletedAt === undefined && t.owner === name
         && (t.status === 'pending' || t.status === 'in_progress' || t.status === 'pending_review'),
@@ -2209,7 +2892,10 @@ export class TeamService {
       (memberId !== undefined && request.memberId === memberId)
       || (name !== '' && request.memberName === name)
     const hasShutdownRequests = (record.shutdownRequests ?? []).some(matchesRemoved)
-    if (!ownsOpenTask && !hasShutdownRequests) return
+    if (!ownsOpenTask && !hasShutdownRequests) {
+      await this.maybeAutoClaim(rootId)
+      return
+    }
     await this.mutateRecord(rootId, (draft) => {
       const now = Date.now()
       for (const task of draft.tasks) {
@@ -2232,6 +2918,7 @@ export class TeamService {
       }
     })
     await this.broadcastSnapshot(rootId)
+    await this.maybeAutoClaim(rootId)
   }
 
   // ── task board ───────────────────────────────────────────────────
@@ -2504,7 +3191,11 @@ export class TeamService {
     }
   }
 
-  async createTask(callerId: string, input: TeamTaskCreateInput): Promise<TeamTask> {
+  async createTask(
+    callerId: string,
+    input: TeamTaskCreateInput,
+    opts?: { deferAutoClaim?: boolean },
+  ): Promise<TeamTask> {
     const actor = this.requireEnabledActor(callerId)
     const subject = this.normalizeSubject(input.subject)
     const description = this.normalizeDescription(input.description)
@@ -2545,7 +3236,14 @@ export class TeamService {
       return created
     })
     await this.broadcastSnapshot(actor.rootId)
-    return structuredClone(task)
+    // Only an UNOWNED create makes new work ready for auto-claim (an owned
+    // create must not wake an idle member for some other pending task). The
+    // task tool defers this until its TaskCreated hook allows the creation.
+    const autoClaimed = owner === undefined && opts?.deferAutoClaim !== true
+      ? await this.maybeAutoClaim(actor.rootId)
+      : null
+    if (autoClaimed?.id === task.id) return autoClaimed
+    return (await this.latestTaskClone(actor.rootId, task.id)) ?? structuredClone(task)
   }
 
   async listTasks(callerId: string, filter?: { status?: TeamTaskStatus; owner?: string }): Promise<TeamTask[]> {
@@ -2677,7 +3375,10 @@ export class TeamService {
       target.revision += 1
       return true
     })
-    if (changed) await this.broadcastSnapshot(actor.rootId)
+    if (changed) {
+      await this.broadcastSnapshot(actor.rootId)
+      await this.maybeAutoClaim(actor.rootId)
+    }
   }
 
   async updateTask(callerId: string, input: TeamTaskUpdateInput): Promise<TeamTask> {
@@ -2858,7 +3559,9 @@ export class TeamService {
       return target
     })
     await this.broadcastSnapshot(actor.rootId)
-    const result = structuredClone(task)
+    const autoClaimed = await this.maybeAutoClaim(actor.rootId)
+    const result = (autoClaimed?.id === task.id ? autoClaimed : await this.latestTaskClone(actor.rootId, task.id))
+      ?? structuredClone(task)
     // `request_changes` routes the feedback back to the owner as a team message
     // through the normal inbox/delivery path. A delivery failure is recorded on
     // the message record (or logged) and never fails the verification itself.
