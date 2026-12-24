@@ -1,9 +1,10 @@
 // Optional loader for the Rust Win32 primitives addon (native/win32).
 //
-// Exposes process creation-time identity, kill-on-close Job Objects and the
-// cross-process kernel lock (Windows named semaphore / POSIX flock). When the
-// addon is absent (unsupported platform, missing prebuild, broken binary) the
-// callers keep their PowerShell / taskkill / pidfile fallbacks.
+// Exposes process creation-time identity, kill-on-close Job Objects, the
+// cross-process kernel lock (Windows named semaphore / POSIX flock) and raw
+// Windows `App Paths` registry reads. When the addon is absent (unsupported
+// platform, missing prebuild, broken binary) the callers keep their PowerShell
+// / taskkill / pidfile fallbacks.
 
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -23,11 +24,20 @@ export interface NativeWin32Job {
   close(): void
 }
 
+export interface NativeAppPathValues {
+  hkcu: string | null
+  hklm: string | null
+}
+
 export interface NativeWin32Addon {
   Win32Job: new () => NativeWin32Job
   processIdentity(pid: number): string | null
   tryAcquireWin32Semaphore(name: string): NativeKernelLock
   tryAcquirePosixFlock(lockPath: string): NativeKernelLock
+  /** Raw (unexpanded) `App Paths` default values for one exe name. Optional:
+   *  an older prebuild without the registry export still loads for the
+   *  process/job/lock primitives. */
+  readAppPathValues?(exeName: string): NativeAppPathValues
 }
 
 function candidatePaths(): string[] {

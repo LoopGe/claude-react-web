@@ -179,3 +179,7 @@ Client pins: `BrandIcons.test.tsx` key set,
 the reporting host: `availableAppsFor` → `['vscode', 'kiro']`, launch chains →
 the `D:\software\…` executables, and a forced-UTF-8 `D:\软件\Kiro` roundtrip
 through the real boundary intact.
+
+## Native registry boundary (later rewrite)
+
+The PowerShell query above is now the fallback. `native/win32` exports `readAppPathValues(exeName)` (`RegGetValueW` with `RRF_NOEXPAND`, UTF-16 throughout, both hives in one call), so on Windows the App Paths read no longer spawns PowerShell or pays its cold start. `server/app-paths.ts` tries `readRegistryValues` first: an object result is authoritative even when both hives are absent; only a missing/throwing native boundary falls through to the PowerShell `run` path. Quote stripping, `%VAR%` expansion, unset-variable null and on-disk verification stay in TS unchanged. `hostAppPathsReadRegistry` wraps the addon export (optional in `NativeWin32Addon` so an older prebuild still loads for process/job/lock primitives); `server/routes/open-path.ts` wires it beside the fallback `run`, and route tests mock `nativeWin32: null` to keep exercising the PowerShell stub deterministically.

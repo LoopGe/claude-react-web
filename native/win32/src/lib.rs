@@ -33,6 +33,11 @@ use windows_sys::Win32::System::JobObjects::{
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 #[cfg(windows)]
+use windows_sys::Win32::System::Registry::{
+    RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_NOEXPAND,
+    RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+};
+#[cfg(windows)]
 use windows_sys::Win32::System::Threading::{
     CreateSemaphoreW, GetProcessTimes, OpenProcess, ReleaseSemaphore, WaitForSingleObject,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
@@ -188,6 +193,104 @@ pub fn process_identity(pid: u32) -> Option<String> {
     }
 }
 
+/// Raw default values of the two Windows `App Paths` roots for one exe name:
+/// `%VAR%` references stay unexpanded (`RRF_NOEXPAND`), matching the previous
+/// PowerShell reader (`DoNotExpandEnvironmentNames`). A missing key/value,
+/// wrong value type or access denial yields `null` for that root; the function
+/// never throws.
+#[napi(object)]
+pub struct AppPathValues {
+    pub hkcu: Option<String>,
+    pub hklm: Option<String>,
+}
+
+const APP_PATHS_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\App Paths";
+
+#[cfg(windows)]
+fn read_app_path_value(hive: HKEY, exe_name: &str) -> Option<String> {
+    unsafe {
+        let subkey = format!("{APP_PATHS_SUBKEY}\\{exe_name}");
+        let subkey_wide: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+        let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+        // The default value name is an empty string, not null: RegGetValueW
+        // treats a null lpValue like an omitted argument, which happens to be
+        // the same default value, but the empty string is the documented form.
+        let value_wide: [u16; 1] = [0];
+        let mut size: u32 = 0;
+        let status = RegGetValueW(
+            hive,
+            subkey_wide.as_ptr(),
+            value_wide.as_ptr(),
+            flags,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        );
+        if status != windows_sys::Win32::Foundation::ERROR_SUCCESS || size == 0 {
+            return None;
+        }
+        let mut buf: Vec<u16> = vec![0u16; (size as usize + 1) / 2 + 1];
+        let mut size2: u32 = (buf.len() * std::mem::size_of::<u16>()) as u32;
+        let status = RegGetValueW(
+            hive,
+            subkey_wide.as_ptr(),
+            value_wide.as_ptr(),
+            flags,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr() as *mut core::ffi::c_void,
+            &mut size2,
+        );
+        if status != windows_sys::Win32::Foundation::ERROR_SUCCESS {
+            return None;
+        }
+        let len = (size2 as usize / std::mem::size_of::<u16>()).min(buf.len());
+        decode_registry_utf16(&buf[..len])
+    }
+}
+
+/// Trim at the first NUL and decode UTF-16 (lossy only for unpaired
+/// surrogates, which registry paths cannot legitimately contain). Empty values
+/// are treated as absent.
+fn decode_registry_utf16(units: &[u16]) -> Option<String> {
+    let end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
+    if end == 0 {
+        return None;
+    }
+    let value = String::from_utf16_lossy(&units[..end]);
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+#[napi]
+pub fn read_app_path_values(exe_name: String) -> AppPathValues {
+    #[cfg(windows)]
+    {
+        // A NUL would truncate the wide key path; an empty name cannot name a
+        // registered executable.
+        if exe_name.is_empty() || exe_name.contains('\0') {
+            return AppPathValues {
+                hkcu: None,
+                hklm: None,
+            };
+        }
+        AppPathValues {
+            hkcu: read_app_path_value(HKEY_CURRENT_USER, &exe_name),
+            hklm: read_app_path_value(HKEY_LOCAL_MACHINE, &exe_name),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = exe_name;
+        AppPathValues {
+            hkcu: None,
+            hklm: None,
+        }
+    }
+}
+
 enum LockInner {
     #[cfg(windows)]
     Semaphore(isize),
@@ -325,5 +428,25 @@ fn try_acquire_posix_flock(lock_path: String) -> KernelLock {
         KernelLock {
             inner: Mutex::new(LockInner::Unavailable),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_registry_utf16;
+
+    #[test]
+    fn decodes_utf16_until_nul() {
+        let units: Vec<u16> = "D:\\软件\\Kiro.exe"
+            .encode_utf16()
+            .chain([0u16, b'X' as u16])
+            .collect();
+        assert_eq!(decode_registry_utf16(&units).as_deref(), Some("D:\\软件\\Kiro.exe"));
+    }
+
+    #[test]
+    fn empty_or_nul_first_values_are_absent() {
+        assert_eq!(decode_registry_utf16(&[]), None);
+        assert_eq!(decode_registry_utf16(&[0u16]), None);
     }
 }

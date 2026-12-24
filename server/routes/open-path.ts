@@ -54,7 +54,12 @@ import {
   type OpenPathTarget,
 } from '../../shared/open-path.js'
 import { extractTargetIcon, hostIconDeps, type ExtractedIcon, type OpenPathGlyphTarget } from '../open-path-icons.js'
-import { readAppPathsTarget, hostAppPathsRun, hostAppPathsFileExists } from '../app-paths.js'
+import {
+  readAppPathsTarget,
+  hostAppPathsReadRegistry,
+  hostAppPathsRun,
+  hostAppPathsFileExists,
+} from '../app-paths.js'
 import { expandEnvReferences } from '../env-expand.js'
 
 const log = createLogger('open-path')
@@ -547,7 +552,12 @@ export function buildOpenPathRouter(): Hono {
   // The App Paths registry fact shared by the /apps probe and the POST launch
   // resolution — one reader, so both surfaces agree on what is installed.
   const appPathsTarget: AvailabilityDeps['appPathsTarget'] = (exeName) =>
-    readAppPathsTarget(exeName, { run: hostAppPathsRun, fileExists: hostAppPathsFileExists, env: process.env })
+    readAppPathsTarget(exeName, {
+      readRegistryValues: hostAppPathsReadRegistry,
+      run: hostAppPathsRun,
+      fileExists: hostAppPathsFileExists,
+      env: process.env,
+    })
 
   // Capability probe for the client UI: show the Reveal/Open buttons only
   // when THIS request comes from the server machine. Same gate as the POST.

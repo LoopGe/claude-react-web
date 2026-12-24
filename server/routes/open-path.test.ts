@@ -26,6 +26,10 @@ const { execFileMock, spawnMock, platformMock, extractIconMock } = vi.hoisted(()
 
 vi.mock('node:child_process', () => ({ execFile: execFileMock, spawn: spawnMock }))
 vi.mock('node:os', () => ({ platform: platformMock, homedir: () => '/home/test-user', hostname: () => 'test-host' }))
+// Route tests exercise the PowerShell App Paths fallback through the
+// execFile mock; pretend the native registry export is absent so the real
+// host registry can never shadow the stub (same on Windows and Linux CI).
+vi.mock('../win32-native.js', () => ({ nativeWin32: null }))
 // The extractors run real subprocesses on the host; the route tests mock the
 // module boundary and exercise cache/404/gating behavior instead.
 vi.mock('../open-path-icons.js', () => ({

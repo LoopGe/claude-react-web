@@ -9,7 +9,8 @@
 // quote-strip / %VAR%-expand / verify chain stays here over injected facts.
 
 import { describe, it, expect } from 'vitest'
-import { readAppPathsTarget } from './app-paths.js'
+import { hostAppPathsReadRegistry, readAppPathsTarget } from './app-paths.js'
+import { nativeWin32 } from './win32-native.js'
 
 const HKCU_ROOT = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths'
 const HKLM_ROOT = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths'
@@ -113,5 +114,100 @@ describe('readAppPathsTarget', () => {
     expect(script).toContain('Code.exe')
     // Raw values: %VAR% expansion belongs to the TS-side chain, not the script.
     expect(script).toContain('DoNotExpandEnvironmentNames')
+  })
+})
+
+describe('readAppPathsTarget — native registry boundary', () => {
+  function deps(values: { hkcu: string | null; hklm: string | null } | null, files: readonly string[] = [], env: NodeJS.ProcessEnv = {}) {
+    const runCalls: string[] = []
+    return {
+      runCalls,
+      deps: {
+        readRegistryValues: () => values,
+        run: async (_file: string, args: readonly string[]) => {
+          runCalls.push(args.join(' '))
+          return lines('D:\\from\\powershell.exe')
+        },
+        fileExists: async (p: string) => files.includes(p),
+        env,
+      },
+    }
+  }
+
+  it('resolves from native values without invoking PowerShell', async () => {
+    const target = 'D:\\software\\Microsoft VS Code\\Code.exe'
+    const { deps: d, runCalls } = deps({ hkcu: target, hklm: null }, [target])
+    expect(await readAppPathsTarget('Code.exe', d)).toBe(target)
+    expect(runCalls).toHaveLength(0)
+  })
+
+  it('prefers HKCU and falls through to HKLM, then rejects missing files', async () => {
+    const stale = 'D:\\gone\\Code.exe'
+    const live = 'C:\\Program Files\\X\\X.exe'
+    const { deps: d } = deps({ hkcu: stale, hklm: live }, [live])
+    expect(await readAppPathsTarget('Code.exe', d)).toBe(live)
+  })
+
+  it('keeps quote stripping, %VAR% expansion and unset-variable null on native values', async () => {
+    const target = 'C:\\Users\\u\\AppData\\Local\\Programs\\Kiro\\Kiro.exe'
+    const { deps: d } = deps(
+      { hkcu: '"%LOCALAPPDATA%\\Programs\\Kiro\\Kiro.exe"', hklm: null },
+      [target],
+      { LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local' },
+    )
+    expect(await readAppPathsTarget('Kiro.exe', d)).toBe(target)
+
+    const { deps: unset } = deps({ hkcu: '%MISSING%\\Kiro.exe', hklm: null }, [target])
+    expect(await readAppPathsTarget('Kiro.exe', unset)).toBeNull()
+  })
+
+  it('does not fall back to PowerShell when native authoritatively reports both keys absent', async () => {
+    const { deps: d, runCalls } = deps({ hkcu: null, hklm: null }, [])
+    expect(await readAppPathsTarget('Code.exe', d)).toBeNull()
+    expect(runCalls).toHaveLength(0)
+  })
+
+  it('falls back to PowerShell when the native boundary is unavailable or throws', async () => {
+    const { deps: d, runCalls } = deps(null, ['D:\\from\\powershell.exe'])
+    expect(await readAppPathsTarget('Code.exe', d)).toBe('D:\\from\\powershell.exe')
+    expect(runCalls).toHaveLength(1)
+
+    const target = 'D:\\from\\powershell.exe'
+    const throwing = {
+      readRegistryValues: (): never => {
+        throw new Error('addon call failed')
+      },
+      run: async () => lines(target),
+      fileExists: async (p: string) => p === target,
+      env: {},
+    }
+    expect(await readAppPathsTarget('Code.exe', throwing)).toBe(target)
+  })
+})
+
+describe('hostAppPathsReadRegistry', () => {
+  it('returns null when the addon or its registry export is absent', () => {
+    expect(hostAppPathsReadRegistry('Code.exe', null)).toBeNull()
+    expect(hostAppPathsReadRegistry('Code.exe', {})).toBeNull()
+  })
+
+  it('normalizes the native object and returns null on throw', () => {
+    const addon = { readAppPathValues: () => ({ hkcu: 'D:\\Code.exe', hklm: null as string | null }) }
+    expect(hostAppPathsReadRegistry('Code.exe', addon)).toEqual({ hkcu: 'D:\\Code.exe', hklm: null })
+    const throwing = {
+      readAppPathValues: (): never => {
+        throw new Error('boom')
+      },
+    }
+    expect(hostAppPathsReadRegistry('Code.exe', throwing)).toBeNull()
+  })
+
+  it('reads a missing App Paths key as no value through the real prebuild on win32', () => {
+    if (process.platform !== 'win32') return
+    expect(typeof nativeWin32?.readAppPathValues).toBe('function')
+    const values = nativeWin32!.readAppPathValues!('crw-no-such-exe-9f3c1d.exe')
+    expect(values.hkcu ?? null).toBeNull()
+    expect(values.hklm ?? null).toBeNull()
+    expect(hostAppPathsReadRegistry('crw-no-such-exe-9f3c1d.exe')).toEqual({ hkcu: null, hklm: null })
   })
 })
