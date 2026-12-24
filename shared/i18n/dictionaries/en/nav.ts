@@ -82,7 +82,7 @@ export const en = {
   'menu.delete': 'Delete session',
   'menu.delete.title': 'Delete session?',
   'menu.delete.message': 'Delete “{name}”?',
-  'menu.delete.hint': 'This permanently removes the conversation from disk.',
+  'menu.delete.hint': 'The session is removed from the list; its transcript stays on disk and can be restored via “Resume session” (/resume). To erase it completely, use “Delete permanently”.',
   'menu.delete.confirm': 'Delete',
 
   // ── New session dialog ──

@@ -296,7 +296,7 @@ export const en = {
   'menu.delete': 'Delete session',
   'menu.deleteTitle': 'Delete session?',
   'menu.deleteMessage': 'Delete “{name}”?',
-  'menu.deleteDetail': 'This permanently removes the conversation from disk.',
+  'menu.deleteDetail': 'The session is removed from the list; its transcript stays on disk and can be restored via “Resume session” (/resume). To erase it completely, use “Delete permanently”.',
   'handoff.handingOff': 'Handing off…',
   'handoff.clearing': 'Clearing…',
   'handoff.cancel': 'Cancel handoff',

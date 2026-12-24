@@ -78,7 +78,7 @@ export const zh = {
   'menu.delete': '删除会话',
   'menu.delete.title': '删除会话？',
   'menu.delete.message': '删除“{name}”？',
-  'menu.delete.hint': '这会从磁盘永久移除该对话。',
+  'menu.delete.hint': '会话会从列表移除；对话日志仍保留在磁盘上，可通过“恢复会话”（/resume）找回。要彻底删除，请使用“永久删除”。',
   'menu.delete.confirm': '删除',
 
   'newSession.aria': '新建会话',
