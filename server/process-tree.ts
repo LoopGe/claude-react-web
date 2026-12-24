@@ -13,7 +13,9 @@
 // an intermediate launcher has already exited. That was the 2026-12-22 gap:
 // `taskkill /PID <bash pid> /T /F` killed only the outer bash and left vite
 // listening. Closing the job handle — on dispose, or when the host crashes —
-// kills whatever remains.
+// kills whatever remains. When job assignment fails, the native
+// terminateProcessTree fallback (Toolhelp32) takes over behind the same
+// identity guard; no external taskkill process is spawned.
 //
 // POSIX: the child leads its own process group (`detached: true`) and the tree
 // kill signals the group (-pid), reaching grandchildren. A process-exit hook
@@ -115,13 +117,13 @@ export function spawnTracked(
   // tick as spawn, long before a shell can launch anything (Node cannot spawn
   // a process suspended; a suspended-create rewrite would, but that is out
   // of scope). Assignment failure (e.g. an outer job that refuses members)
-  // falls back to the existing birth-time taskkill path.
+  // falls back to the identity-guarded native process-tree termination.
   let job: Win32Job | null = null
   let birthTime: string | null = null
   if (isWin && pid !== undefined) {
     job = createWin32Job()
     if (job !== null && !job.assign(pid)) {
-      log.warn(`pid ${pid}: AssignProcessToJobObject failed — falling back to taskkill /T`)
+      log.warn(`pid ${pid}: AssignProcessToJobObject failed — falling back to native process-tree termination`)
       job.close()
       job = null
     }
@@ -144,7 +146,7 @@ export function spawnTracked(
       if (job !== null) {
         job.terminate()
       } else if (pid !== undefined) {
-        // Taskkill fallback needs a LIVE root to verify its creation-time
+        // Native tree termination needs a LIVE root to verify its creation-time
         // guard. After normal exit the root is dead, so strict leftover
         // cleanup is unavailable on this degraded path (timeout/abort still
         // kill while the root is alive).

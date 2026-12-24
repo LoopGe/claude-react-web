@@ -516,8 +516,8 @@ export class TerminalSession {
     if (!running || !pty) return
     if (process.platform === 'win32') {
       // Guarded tree kill first (while the pid is still identity-verifiable),
-      // then release the ConPTY handles. taskkill /T reaps descendants the
-      // pseudoconsole close alone would leave behind. A pid of 0 means the
+      // then release the ConPTY handles. Native process-tree termination reaps
+      // descendants the pseudoconsole close alone would leave behind. A pid of 0 means the
       // pseudoconsole never became ready (close raced the first output): there
       // is no tree to enumerate yet, and pty.kill() terminates the shell once
       // ready — so skip the tree kill rather than refuse on an unreadable pid.

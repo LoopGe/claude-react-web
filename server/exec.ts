@@ -136,7 +136,7 @@ export function execCommand(cwd: string, command: string, opts: ExecOptions = {}
     // Spawn-time creation identity: the win32 tree kill refuses a PID whose
     // live creation time no longer matches (PID reuse fence). Only the abort
     // path consumes it, so capture it only when a signal is wired — otherwise
-    // an addon-less host would pay a ~200 ms PowerShell query it can never use.
+    // an addon-less host has no native identity and no shell fallback.
     const birthTime = opts.signal !== undefined && process.platform === 'win32' && child.pid !== undefined
       ? captureBirthTime(child.pid)
       : null

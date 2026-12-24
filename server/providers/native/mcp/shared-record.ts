@@ -38,8 +38,8 @@
 //     The identity source is capability-gated: a sticky self-PID probe decides
 //     once per process whether the native win32 addon FFI works — available reads go through
 //     `processIdentity` directly (microsecond death confirmation, no
-//     PowerShell on the teardown path), and only native win32 addon-absent hosts fall back
-//     to `captureBirthTime`'s PowerShell leg. The confirmation cadence follows
+//     on the teardown path), and native win32 addon-absent hosts get a null
+//     `captureBirthTime` (no child-process fallback). The confirmation cadence follows
 //     the same capability: cheap reads poll at `EXIT_POLL_MS`, while blocking
 //     reads (the PowerShell leg, or an injected probe of unknown cost) take
 //     one immediate read, an async sleep to the deadline, and one final read —
@@ -122,7 +122,7 @@ function ffiIdentityAvailable(): boolean {
 
 /** Whether the DEFAULT identity probe reads cheaply: microsecond FFI on win32
  *  with native win32 addon, `kill(pid, 0)` on POSIX. Only the native win32 addon-absent win32 leg blocks
- *  the event loop (`captureBirthTime`'s synchronous PowerShell spawn,
+ *  the event loop (`captureBirthTime`'s synchronous native call,
  *  ~0.5-0.9s per read), and the exit confirmation gives blocking reads a
  *  coarse two-read cadence instead of the `EXIT_POLL_MS` poll. */
 function defaultIdentityReadIsCheap(): boolean {
@@ -134,7 +134,7 @@ function defaultIdentityReadIsCheap(): boolean {
  *  the sticky self-PID probe confirms the native win32 addon FFI, reads go through
  *  `processIdentity(pid)` directly — null means dead, microsecond reads, no
  *  PowerShell on the teardown path. Only when native win32 addon is ABSENT does the probe
- *  fall back to `captureBirthTime`'s PowerShell StartTime.ToFileTime() leg
+ *  fall back to `captureBirthTime` (which then returns null — no shell-out)
  *  (same UTC 100ns ticks), the rescue for hosts without the optional native
  *  addon. FFI-direct loses no safety: an access-denied FFI read is
  *  access-denied to Get-Process too (same-or-stronger access rights), so the
@@ -227,7 +227,7 @@ export class SharedRecord {
   private readonly policy: ReconnectPolicy
   private readonly identityProbe: (pid: number) => string | null
   /** Whether exit-confirmation reads are microsecond-cheap (the default probe
-   *  on the FFI / POSIX leg). Blocking reads — the native win32 addon-absent PowerShell
+   *  on the FFI / POSIX leg). Blocking reads — the native win32 addon-absent
    *  fallback, or an injected probe of unknown cost — get the coarse two-read
    *  cadence so a hung close cannot freeze the event loop with a poll of
    *  synchronous spawns. */
@@ -833,7 +833,7 @@ export class SharedRecord {
    *  a retained record stays blocked even if the child dies later.
    *
    *  Cadence follows the read cost: cheap reads (FFI / `kill(pid, 0)`) poll at
-   *  EXIT_POLL_MS; blocking reads (the native win32 addon-absent PowerShell leg, or an
+   *  EXIT_POLL_MS; blocking reads (the native win32 addon-absent captureBirthTime leg, or an
    *  injected probe of unknown cost) take ONE immediate read, an ASYNC sleep
    *  to the deadline, and ONE final read — a healthy close confirms in the
    *  first read, and a hung close costs two blocking reads instead of a full
