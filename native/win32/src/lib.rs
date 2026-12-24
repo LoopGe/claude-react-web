@@ -17,22 +17,31 @@
 //   - extractFileIconPng(path): associated icon of an executable rendered as
 //     RGBA PNG bytes (ExtractIconExW/SHGetFileInfoW + GetDIBits, no GDI+
 //     PowerShell child).
+//   - getConsoleOutputCodePage()/getOemCodePage(): console/OEM codepage for
+//     shell-output decoding without spawning chcp.com/reg.exe.
+//   - read/write/deleteHkcuRunValue(name[,...]): HKCU Run registry values for
+//     the daemon autostart entry without reg.exe.
+//   - terminateProcessTree(pid): Toolhelp32-based process-tree termination as
+//     the guarded fallback when no Job Object exists (no taskkill child).
 //
 // The TS wrappers keep all logging, gate-file state-machine behavior, path
-// expansion, caching and the guarded PowerShell/taskkill fallbacks. This addon
-// is optional: a missing prebuild keeps those fallback paths.
+// expansion, caching and guards. This addon is optional: job/lock callers
+// still degrade without it, while the zero-shell-out readers return no value
+// instead of spawning an external tool.
 
 #![allow(non_snake_case)]
 
 mod png;
 
+use std::collections::HashSet;
 use std::sync::Mutex;
 
 use napi_derive::napi;
 
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, FILETIME, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, GetLastError, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, FILETIME, HANDLE,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 #[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::{
@@ -40,9 +49,11 @@ use windows_sys::Win32::Graphics::Gdi::{
     DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
 };
 #[cfg(windows)]
-use windows_sys::Win32::UI::Shell::{ExtractIconExW, SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
+use windows_sys::Win32::System::Console::GetConsoleOutputCP;
 #[cfg(windows)]
-use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 #[cfg(windows)]
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject, TerminateJobObject,
@@ -50,14 +61,18 @@ use windows_sys::Win32::System::JobObjects::{
 };
 #[cfg(windows)]
 use windows_sys::Win32::System::Registry::{
-    RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_NOEXPAND,
-    RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER,
+    HKEY_LOCAL_MACHINE, REG_SZ, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
 };
 #[cfg(windows)]
 use windows_sys::Win32::System::Threading::{
-    CreateSemaphoreW, GetProcessTimes, OpenProcess, ReleaseSemaphore, WaitForSingleObject,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+    CreateSemaphoreW, GetProcessTimes, OpenProcess, ReleaseSemaphore, TerminateProcess,
+    WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
 };
+#[cfg(windows)]
+use windows_sys::Win32::UI::Shell::{ExtractIconExW, SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
+#[cfg(windows)]
+use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 
 /// PROCESS_SET_QUOTA | PROCESS_TERMINATE: the access the target process handle
 /// needs for AssignProcessToJobObject. Matches the previous koffi constant.
@@ -304,6 +319,305 @@ pub fn read_app_path_values(exe_name: String) -> AppPathValues {
             hkcu: None,
             hklm: None,
         }
+    }
+}
+
+// --- Code page / Run registry / process-tree helpers ------------------------
+
+#[cfg(windows)]
+const HKCR_RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
+const HKLM_CODEPAGE_SUBKEY: &str = r"SYSTEM\CurrentControlSet\Control\Nls\CodePage";
+
+#[cfg(windows)]
+fn wide_z(value: &str) -> Option<Vec<u16>> {
+    if value.contains('\0') {
+        return None;
+    }
+    Some(value.encode_utf16().chain(std::iter::once(0)).collect())
+}
+
+/// Read one registry string value. `Ok(None)` means value/key absent,
+/// `Err(code)` is any other Win32 error. Empty string values are preserved
+/// (the caller decides whether an empty value counts as present).
+#[cfg(windows)]
+fn read_registry_string(
+    hive: HKEY,
+    subkey: &str,
+    value_name: &str,
+    flags: u32,
+) -> Result<Option<String>, u32> {
+    let Some(subkey_w) = wide_z(subkey) else {
+        return Err(87); // ERROR_INVALID_PARAMETER
+    };
+    let Some(value_w) = wide_z(value_name) else {
+        return Err(87);
+    };
+    unsafe {
+        let mut size: u32 = 0;
+        let status = RegGetValueW(
+            hive,
+            subkey_w.as_ptr(),
+            value_w.as_ptr(),
+            flags,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        );
+        if status == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        if status != ERROR_SUCCESS {
+            return Err(status);
+        }
+        if size == 0 {
+            return Ok(Some(String::new()));
+        }
+        let units = ((size as usize) + 1) / 2;
+        let mut buf: Vec<u16> = vec![0u16; units + 1];
+        let mut size2: u32 = (buf.len() * std::mem::size_of::<u16>()) as u32;
+        let status = RegGetValueW(
+            hive,
+            subkey_w.as_ptr(),
+            value_w.as_ptr(),
+            flags,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr() as *mut core::ffi::c_void,
+            &mut size2,
+        );
+        if status == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        if status != ERROR_SUCCESS {
+            return Err(status);
+        }
+        let len = (size2 as usize / std::mem::size_of::<u16>()).min(buf.len());
+        let end = buf[..len].iter().position(|&c| c == 0).unwrap_or(len);
+        Ok(Some(String::from_utf16_lossy(&buf[..end])))
+    }
+}
+
+fn parse_code_page(raw: &str) -> Option<u32> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    trimmed.parse::<u32>().ok().filter(|&cp| cp > 0)
+}
+
+/// Active console output code page, or null when no console is attached.
+#[napi]
+pub fn get_console_output_code_page() -> Option<u32> {
+    #[cfg(windows)]
+    {
+        let cp = unsafe { GetConsoleOutputCP() };
+        if cp == 0 {
+            None
+        } else {
+            Some(cp)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// System OEM code page from `HKLM\SYSTEM\CurrentControlSet\Control\Nls\CodePage\OEMCP`.
+#[napi]
+pub fn get_oem_code_page() -> Option<u32> {
+    #[cfg(windows)]
+    {
+        match read_registry_string(HKEY_LOCAL_MACHINE, HKLM_CODEPAGE_SUBKEY, "OEMCP", RRF_RT_REG_SZ) {
+            Ok(Some(raw)) => parse_code_page(&raw),
+            _ => None,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Read one HKCU Run value as a raw string; null when absent/unreadable.
+#[napi]
+pub fn read_hkcu_run_value(name: String) -> Option<String> {
+    #[cfg(windows)]
+    {
+        if name.is_empty() {
+            return None;
+        }
+        let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+        match read_registry_string(HKEY_CURRENT_USER, HKCR_RUN_SUBKEY, &name, flags) {
+            Ok(value) => value,
+            Err(_) => None,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+        None
+    }
+}
+
+/// Write one REG_SZ HKCU Run value; throws on failure with the Win32 code.
+#[napi]
+pub fn write_hkcu_run_value(name: String, value: String) -> napi::Result<()> {
+    #[cfg(windows)]
+    {
+        let Some(subkey_w) = wide_z(HKCR_RUN_SUBKEY) else {
+            return Err(napi::Error::from_reason(
+                "writeHkcuRunValue: invalid subkey",
+            ));
+        };
+        let Some(name_w) = wide_z(&name) else {
+            return Err(napi::Error::from_reason(
+                "writeHkcuRunValue: name contains NUL",
+            ));
+        };
+        let Some(value_w) = wide_z(&value) else {
+            return Err(napi::Error::from_reason(
+                "writeHkcuRunValue: value contains NUL",
+            ));
+        };
+        let bytes = (value_w.len() * std::mem::size_of::<u16>()) as u32;
+        let status = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                subkey_w.as_ptr(),
+                name_w.as_ptr(),
+                REG_SZ,
+                value_w.as_ptr() as *const core::ffi::c_void,
+                bytes,
+            )
+        };
+        if status == ERROR_SUCCESS {
+            Ok(())
+        } else {
+            Err(napi::Error::from_reason(format!(
+                "RegSetKeyValueW failed (Win32 {status})"
+            )))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (name, value);
+        Err(napi::Error::from_reason(
+            "writeHkcuRunValue is only available on Windows",
+        ))
+    }
+}
+
+/// Delete one HKCU Run value. Returns true when removed, false when already
+/// absent; throws on any other Win32 error.
+#[napi]
+pub fn delete_hkcu_run_value(name: String) -> napi::Result<bool> {
+    #[cfg(windows)]
+    {
+        if name.is_empty() {
+            return Ok(false);
+        }
+        let Some(subkey_w) = wide_z(HKCR_RUN_SUBKEY) else {
+            return Err(napi::Error::from_reason(
+                "deleteHkcuRunValue: invalid subkey",
+            ));
+        };
+        let Some(name_w) = wide_z(&name) else {
+            return Err(napi::Error::from_reason(
+                "deleteHkcuRunValue: name contains NUL",
+            ));
+        };
+        let status =
+            unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, subkey_w.as_ptr(), name_w.as_ptr()) };
+        match status {
+            ERROR_SUCCESS => Ok(true),
+            ERROR_FILE_NOT_FOUND => Ok(false),
+            other => Err(napi::Error::from_reason(format!(
+                "RegDeleteKeyValueW failed (Win32 {other})"
+            ))),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+        Ok(false)
+    }
+}
+
+/// Collect transitive child PIDs of `root` from `(pid, parent_pid)` pairs.
+/// Root/system IDs are never returned; cycles and duplicate pairs are handled.
+fn collect_descendants(pairs: &[(u32, u32)], root: u32) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut seen: HashSet<u32> = HashSet::new();
+    let mut frontier = vec![root];
+    while let Some(parent) = frontier.pop() {
+        for &(pid, ppid) in pairs {
+            if ppid == parent && pid != root && pid > 4 && seen.insert(pid) {
+                out.push(pid);
+                frontier.push(pid);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(windows)]
+fn terminate_pid(pid: u32) -> bool {
+    unsafe {
+        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let ok = TerminateProcess(handle, 1);
+        CloseHandle(handle);
+        ok != 0
+    }
+}
+
+/// Terminate `pid` and its descendants using a Toolhelp32 process snapshot.
+/// This is the non-Job fallback (Task Manager / taskkill equivalent); callers
+/// still guard PID reuse via processIdentity before calling. Returns true when
+/// at least one process was terminated.
+#[napi]
+pub fn terminate_process_tree(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        if pid <= 4 {
+            return false;
+        }
+        let pairs = unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot.is_null() {
+                return false;
+            }
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut pairs: Vec<(u32, u32)> = Vec::new();
+            let mut ok = Process32FirstW(snapshot, &mut entry);
+            while ok != 0 {
+                pairs.push((entry.th32ProcessID, entry.th32ParentProcessID));
+                ok = Process32NextW(snapshot, &mut entry);
+            }
+            CloseHandle(snapshot);
+            pairs
+        };
+        let descendants = collect_descendants(&pairs, pid);
+        let mut terminated = false;
+        // Deepest descendants first so a parent cannot re-spawn while we walk.
+        for child in descendants.iter().rev() {
+            if terminate_pid(*child) {
+                terminated = true;
+            }
+        }
+        if terminate_pid(pid) {
+            terminated = true;
+        }
+        terminated
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        false
     }
 }
 
@@ -650,7 +964,7 @@ fn try_acquire_posix_flock(lock_path: String) -> KernelLock {
 
 #[cfg(test)]
 mod tests {
-    use super::decode_registry_utf16;
+    use super::{collect_descendants, decode_registry_utf16, parse_code_page};
 
     #[test]
     fn decodes_utf16_until_nul() {
@@ -665,5 +979,32 @@ mod tests {
     fn empty_or_nul_first_values_are_absent() {
         assert_eq!(decode_registry_utf16(&[]), None);
         assert_eq!(decode_registry_utf16(&[0u16]), None);
+    }
+
+    #[test]
+    fn parses_oem_codepage_strings() {
+        assert_eq!(parse_code_page("936"), Some(936));
+        assert_eq!(parse_code_page(" 65001 "), Some(65001));
+        assert_eq!(parse_code_page(""), None);
+        assert_eq!(parse_code_page("not-a-number"), None);
+        assert_eq!(parse_code_page("0"), None);
+    }
+
+    #[test]
+    fn collects_transitive_descendants_without_cycles() {
+        let pairs = [
+            (10, 1),
+            (20, 10),
+            (30, 20),
+            (40, 10),
+            (50, 30),
+            (60, 60), // self cycle ignored
+            (4, 20),  // system pid ignored
+            (70, 99),
+        ];
+        let mut found = collect_descendants(&pairs, 10);
+        found.sort_unstable();
+        assert_eq!(found, vec![20, 30, 40, 50]);
+        assert!(collect_descendants(&pairs, 70).is_empty());
     }
 }

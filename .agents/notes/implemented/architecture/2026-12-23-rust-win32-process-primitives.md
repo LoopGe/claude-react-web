@@ -18,6 +18,10 @@ Status: implemented
 
 All synchronous contracts stay synchronous (exit hooks, `dispose()`, gate state machine). `server/win32-job.ts` and `server/file-lease.ts` delegate to the addon; when it is unavailable they degrade to the taskkill/PowerShell and pidfile-only paths (koffi was removed from the dependency tree in the cleanup phase). Logging, gate tombstones/staleness reclamation, process-tree spawn/drain policy, and all error wording remain in TS. The Windows ACL sandbox runner moved to its own native executable in [Rust Windows ACL sandbox runner](2026-12-23-rust-windows-acl-sandbox-runner.md).
 
+- `getConsoleOutputCodePage()` / `getOemCodePage()` ? active console output codepage (`GetConsoleOutputCP`) or the `HKLM\SYSTEM\CurrentControlSet\Control\Nls\CodePage\OEMCP` value via `RegGetValueW`; `null` when unavailable. `server/shell-encoding.ts` uses these instead of spawning `chcp.com` / `reg query`.
+- `readHkcuRunValue(name)` / `writeHkcuRunValue(name, value)` / `deleteHkcuRunValue(name)` ? HKCU `Software\Microsoft\Windows\CurrentVersion\Run` REG_SZ read/write/delete (`RegGetValueW` / `RegSetKeyValueW` / `RegDeleteKeyValueW`); delete returns true when removed, false when absent, and non-absent errors throw with the Win32 code. Used by the Windows daemon autostart registration instead of `reg.exe`.
+- `terminateProcessTree(pid)` ? Toolhelp32 snapshot (`CreateToolhelp32Snapshot` + `Process32FirstW/NextW`) builds the parent?child map and terminates descendants then the root (`OpenProcess(PROCESS_TERMINATE)` + `TerminateProcess`), returning true when at least one process was terminated; the TS guard (`processIdentity`) fences PID reuse before calling.
+
 ## Alternatives considered
 
 - **Keep koffi and only move the ACL runner.** Smaller change, but leaves host FFI + koffi packaging in the tree; process identity/job/lock are small enough to move in one addon and the addon is needed anyway for the planned sandbox/PTY work.
