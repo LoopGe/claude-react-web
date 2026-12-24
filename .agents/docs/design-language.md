@@ -8,6 +8,7 @@ The app chrome speaks one material language on the default skin. The rules below
 | --- | --- | --- |
 | Glass | `--v2-glass-fill` (the skin's `--bg-elev` at 64% dark / 72% light) + `blur(10px) saturate(2)` + rim / inner line / caustic insets + sheen + grain | controls, floating surfaces, tab lenses |
 | Paper | the same edge grammar without frost: `--v2-glass-border` + `inset 0 1px 0 var(--v2-glass-rim-top)` | chrome cards, transcript cards |
+| Material | `material.css` maps M3 colour roles generated from the accent seed (`--md-sys-color-*`, written inline on `<html>`) onto the semantic tokens and neutralizes the `--v2-*` family into flat tonal surfaces | `material` skin only |
 | Ink | text, code, semantic tints | content |
 
 ### Rules
@@ -19,7 +20,7 @@ The app chrome speaks one material language on the default skin. The rules below
 5. Controls disable at one opacity (`--v2-disabled-opacity`, 0.5). Semantic dimming (dormant rows, ghost states) keeps its own values.
 6. Text entries sit in the recessed well (`--v2-field-fill` + `--v2-field-inset`); page-local focus halos layer on top of the inset.
 7. Tab rows use the sliding lens (`useSlidingLens`; `data-ready` gates the first placement). No filled active tabs, no underlines.
-8. V2 rules carry no skin exclusions: the default LiquidGlass skin is their only scope. The `material` skin gets its own token layer and material sheet when it lands; transparency (`data-transparency`) only changes the material's frost, never its rims or lenses.
+8. V2 rules carry no skin exclusions and paint the default LiquidGlass skin. The `material` skin neutralizes the `--v2-*` token family in `material.css` (flat tonal surfaces, no blur); transparency (`data-transparency`) only changes the material's frost, never its rims or lenses.
 9. Empty states share one muted small-text note (no italic, context-owned padding, identical panel-level breathing room).
 10. System preferences win: `prefers-reduced-transparency: reduce` drops the frost exactly like the no-frost state; `prefers-reduced-motion: reduce` turns the lens/halo travel into a jump (the opacity fade stays).
 
@@ -56,7 +57,7 @@ The registry is the machine-checked list. A new surface is added there first, th
 ### Change process
 
 - Add the class to `design-language.registry.ts`.
-- Add the V2 rule without skin exclusions (no `!important`; sheet order does the cascade work).
+- Add the V2 rule without skin exclusions (no `!important`; sheet order does the cascade work). Material overrides live in `material.css`, scoped under `[data-skin="material"]`.
 - Name it in this document — the contract test checks CSS ↔ registry ↔ doc.
 - Floating surfaces also extend the no-`backdrop-filter` fallback.
 - Changes to the material itself (a new layer, a new token family, a new flavour of selection) update the decision record in `.agents/notes/implemented/architecture/2026-12-10-liquid-glass-v2-material.md` in the same change.

@@ -502,7 +502,8 @@ The toolbar `Theme` button opens the appearance popover:
 - **Theme (skin)**: `Default` (LiquidGlass) and `Material` (Material 3);
 - **Mode**: `Light` / `Dark` / `System`;
 - **Display**: `Transcript spacing`, `Message text density`, `Font size`, `Animation speed` — each saves immediately (global, no Save button). `Animation speed` offers `Slow`, `Standard`, `Fast` and `Off`; `Off` suppresses decorative motion app-wide (including dialogs and popovers) while progress indicators such as spinners and working dots keep moving;
-- **Accent**: the swatch grid (both skins use the chosen accent);
+- **Contrast** (Material skin): `Standard` / `Medium` / `High` — raises colour separation and strengthens borders and selection rings for accessibility;
+- **Accent**: the swatch grid (both skins use the chosen accent; Material derives its colour roles and containers from it);
 - **Background**: available on both skins — `None`/`Image`/`Video`, by URL or local upload, with `Opacity` / `Blur` / `Content` sliders.
 
 ![Dark theme](screenshots/manual/ch9-dark-theme.png)

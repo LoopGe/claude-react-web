@@ -9,13 +9,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocalStorage } from './useLocalStorage'
 import { useTransparencyMode } from './useTransparencyMode'
+import { ACCENT_COLORS, ACCENT_COLOR_KEY } from '../theme'
 import {
-  ACCENT_COLORS,
-  ACCENT_COLOR_KEY,
-  accentStrongFor,
-  onAccentFor,
-} from '../theme'
-import { applySkin, applyTheme, applyTransparency, getStoredSkin, getStoredTheme, onSystemThemeChange, toggleTheme, type Skin, type Theme, type TransparencyMode } from '../utils/theme'
+  applyContrast,
+  applySkin,
+  applyTheme,
+  applyTransparency,
+  getStoredContrast,
+  getStoredSkin,
+  getStoredTheme,
+  onSystemThemeChange,
+  resolveSystemTheme,
+  toggleTheme,
+  type ContrastLevel,
+  type Skin,
+  type Theme,
+  type TransparencyMode,
+} from '../utils/theme'
+import { applyThemeColors } from '../utils/apply-theme-colors'
 
 export interface UseThemeResult {
   theme: Theme
@@ -31,6 +42,9 @@ export interface UseThemeResult {
   /** Global transparency: glass, floating-glass-only no-frost, or fully opaque. */
   transparency: TransparencyMode
   setTransparency: (v: TransparencyMode) => void
+  /** Material skin contrast level (standard / medium / high). */
+  contrast: ContrastLevel
+  setContrast: (v: ContrastLevel) => void
 }
 
 export function useTheme(): UseThemeResult {
@@ -64,16 +78,20 @@ export function useTheme(): UseThemeResult {
       root.classList.remove('theme-transitioning')
     }
   }, [theme])
+  // Bumped when the OS colour scheme changes while theme === 'system', so the
+  // resolved theme below re-renders and the material token generator picks up
+  // the new polarity.
+  const [, bumpSystemTheme] = useState(0)
   // Subscribe to OS theme changes so 'system' mode stays in sync when the
   // user switches their OS preference.
   useEffect(() => {
     if (theme !== 'system') return
     return onSystemThemeChange(() => {
       applyTheme('system')
-      // Force a re-render so children pick up the resolved value.
-      setTheme('system')
+      bumpSystemTheme((n) => n + 1)
     })
   }, [theme])
+  const resolvedTheme = theme === 'system' ? resolveSystemTheme() : theme
   const toggleThemeNext = useCallback(() => {
     setTheme((prev) => toggleTheme(prev))
   }, [])
@@ -96,19 +114,28 @@ export function useTheme(): UseThemeResult {
     ACCENT_COLORS[0].accent,
   )
 
-  // Sync the chosen accent colour into :root CSS custom properties so the
-  // entire stylesheet picks up the change without any further wiring.
+  // --- Contrast level (material skin) -------------------------------------
+  const [contrast, setContrastState] = useState<ContrastLevel>(getStoredContrast)
   useEffect(() => {
-    const root = document.documentElement.style
-    // Both skins honour the global accent picker: the default skin tints its
-    // glass with it and the material skin derives its tonal roles from it.
-    root.setProperty('--accent', accentColor)
-    root.setProperty('--accent-strong', accentStrongFor(accentColor))
-    // Adapt the on-accent foreground to the chosen accent's luminance so
-    // text/icons sitting on an accent fill stay legible for any accent
-    // (e.g. a near-black accent picked under the light theme).
-    root.setProperty('--on-accent', onAccentFor(accentColor))
-  }, [accentColor])
+    applyContrast(contrast)
+  }, [contrast])
+  const setContrast = useCallback((next: ContrastLevel) => {
+    setContrastState(next)
+  }, [])
+
+  // Sync the accent / skin colour tokens into :root CSS custom properties so
+  // the entire stylesheet picks up changes without any further wiring. The
+  // material skin derives its M3 tonal roles from the accent seed and the
+  // resolved theme polarity + contrast level; the default skin writes the raw
+  // accent and its derived helpers.
+  useEffect(() => {
+    applyThemeColors({
+      skin,
+      accent: accentColor,
+      dark: resolvedTheme === 'dark',
+      contrast,
+    })
+  }, [accentColor, skin, resolvedTheme, contrast])
 
   // --- Global transparency modes ------------------------------------------
   const [transparency, setTransparency] = useTransparencyMode()
@@ -126,5 +153,7 @@ export function useTheme(): UseThemeResult {
     setAccentColor,
     transparency,
     setTransparency,
+    contrast,
+    setContrast,
   }
 }

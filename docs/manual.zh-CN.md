@@ -502,7 +502,8 @@ Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `F
 - **Theme（皮肤）**：`Default`（LiquidGlass）与 `Material`（Material 3）；
 - **Mode**：`Light` / `Dark` / `System`；
 - **Display**：`Transcript spacing`、`Message text density`、`Font size`、`Animation speed`，改动即时保存（全局生效，无 Save 按钮）。`Animation speed` 提供 `Slow`、`Standard`、`Fast`、`Off` 四档；`Off` 会关闭全站的装饰性动效（含弹窗和 popover），但 spinner、working 圆点等进度指示仍会继续运动；
-- **Accent**：强调色色板（两种皮肤都使用所选强调色）；
+- **Contrast**（Material 皮肤）：`Standard` / `Medium` / `High`，提高颜色区分度并加强边框与选中描边，用于无障碍；
+- **Accent**：强调色色板（两种皮肤都使用所选强调色；Material 会据此生成整套色彩角色与容器色）；
 - **Background**：两种皮肤都可用，支持 `None`/`Image`/`Video`、URL 或本地上传，并带 `Opacity` / `Blur` / `Content` 三个滑杆。
 
 ![深色主题](screenshots/manual/ch9-dark-theme.png)

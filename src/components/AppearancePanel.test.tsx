@@ -236,6 +236,41 @@ describe('AppearancePanel transparency modes', () => {
     expect(screen.getByRole('radio', { name: 'Opaque' })).toBeTruthy()
   })
 
+  it('shows the contrast control only on the material skin', async () => {
+    renderPanel('default')
+    await openPanel()
+    expect(screen.queryByRole('radiogroup', { name: 'Contrast' })).toBeNull()
+    cleanup()
+    renderPanel('material')
+    await openPanel()
+    expect(screen.getByRole('radiogroup', { name: 'Contrast' })).toBeTruthy()
+  })
+
+  it('emits a contrast level change on the material skin', async () => {
+    const onContrast = vi.fn()
+    render(
+      <AppearancePanel
+        skin="material"
+        mode="dark"
+        accentColor="#7b8cde"
+        onSkin={() => {}}
+        onMode={() => {}}
+        onAccent={() => {}}
+        background={noBg}
+        onBackgroundChange={() => {}}
+        contrast="standard"
+        onContrast={onContrast}
+        displayPrefs={DISPLAY_PREFS}
+        onDisplayPrefChange={() => {}}
+      />,
+    )
+    await openPanel()
+    fireEvent.click(
+      within(screen.getByRole('radiogroup', { name: 'Contrast' })).getByRole('radio', { name: 'High' }),
+    )
+    expect(onContrast).toHaveBeenCalledWith('high')
+  })
+
   it('reports opaque when the new mode is selected', async () => {
     const onTransparency = vi.fn()
     render(

@@ -169,6 +169,7 @@ const LOAD_ORDER = [
   'titlebar.css',
   'glass.css',
   'glass-v2.css',
+  'material.css',
   'overlay-scrollbar.css',
   'primitives.css',
 ]

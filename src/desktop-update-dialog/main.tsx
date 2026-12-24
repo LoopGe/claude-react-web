@@ -7,11 +7,13 @@
 // plain-browser harness (no preload bridge) pins a zh LocaleContext for
 // review.
 import ReactDOM from 'react-dom/client'
-import { ACCENT_COLOR_KEY, accentStrongFor, isHexColor, onAccentFor } from '../theme'
+import { ACCENT_COLOR_KEY, isHexColor } from '../theme'
 import {
+  applyContrast,
   applySkin,
   applyTheme,
   applyTransparency,
+  getStoredContrast,
   getStoredSkin,
   getStoredTheme,
   isTransparencyMode,
@@ -19,6 +21,7 @@ import {
   TRANSPARENCY_KEY,
   type TransparencyMode,
 } from '../utils/theme'
+import { applyThemeColors } from '../utils/apply-theme-colors'
 import '../styles.css'
 import '../styles/desktop-update-dialog.css'
 import { LocaleContext } from '../i18n/useT'
@@ -50,20 +53,29 @@ function storedTransparency(): TransparencyMode {
   }
 }
 
+function syncThemeColors(): void {
+  const skin = getStoredSkin()
+  const accent = readStored(ACCENT_COLOR_KEY, (v): v is string => typeof v === 'string' && isHexColor(v))
+  if (accent === null) return
+  applyThemeColors({
+    skin,
+    accent,
+    dark: document.documentElement.getAttribute('data-theme') !== 'light',
+    contrast: getStoredContrast(),
+  })
+}
+
 function boot(): void {
   applyTheme(getStoredTheme())
   onSystemThemeChange(() => {
-    if (getStoredTheme() === 'system') applyTheme('system')
+    if (getStoredTheme() === 'system') {
+      applyTheme('system')
+      syncThemeColors()
+    }
   })
-  const skin = getStoredSkin()
-  applySkin(skin)
-  const accent = readStored(ACCENT_COLOR_KEY, (v): v is string => typeof v === 'string' && isHexColor(v))
-  if (accent !== null) {
-    const root = document.documentElement.style
-    root.setProperty('--accent', accent)
-    root.setProperty('--accent-strong', accentStrongFor(accent))
-    root.setProperty('--on-accent', onAccentFor(accent))
-  }
+  applySkin(getStoredSkin())
+  syncThemeColors()
+  applyContrast(getStoredContrast())
   applyTransparency(storedTransparency())
 }
 

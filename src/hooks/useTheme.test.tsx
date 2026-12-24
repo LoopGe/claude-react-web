@@ -32,12 +32,63 @@ describe('useTheme — skin is orthogonal to the accent', () => {
     act(() => result.current.setAccentColor('#ff0000'))
     expect(document.documentElement.style.getPropertyValue('--accent')).toBe('#ff0000')
   })
-  it('keeps the user accent when switching to material', () => {
+  it('derives material roles from the user accent when switching to material', () => {
     const { result } = renderHook(() => useTheme())
     act(() => result.current.setAccentColor('#ff0000'))
     act(() => result.current.setSkin('material'))
     expect(document.documentElement.getAttribute('data-skin')).toBe('material')
-    expect(document.documentElement.style.getPropertyValue('--accent')).toBe('#ff0000')
+    const style = document.documentElement.style
+    const primary = style.getPropertyValue('--md-sys-color-primary').trim()
+    expect(primary).toMatch(/^#[0-9a-f]{6}$/)
+    expect(style.getPropertyValue('--accent').trim()).toBe(primary)
+  })
+})
+
+describe('useTheme — material skin tokens', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    document.documentElement.removeAttribute('data-skin')
+    document.documentElement.removeAttribute('data-contrast')
+  })
+  afterEach(() => {
+    window.localStorage.clear()
+    document.documentElement.removeAttribute('data-skin')
+    document.documentElement.removeAttribute('data-contrast')
+    const root = document.documentElement.style
+    root.removeProperty('--accent')
+    root.removeProperty('--accent-strong')
+    root.removeProperty('--on-accent')
+    root.removeProperty('--md-sys-color-primary')
+    root.removeProperty('--md-sys-color-surface-container')
+  })
+
+  it('writes generated M3 roles and points accent aliases at primary', () => {
+    const { result } = renderHook(() => useTheme())
+    act(() => result.current.setAccentColor('#0b6e4f'))
+    act(() => result.current.setSkin('material'))
+    const root = document.documentElement.style
+    const primary = root.getPropertyValue('--md-sys-color-primary').trim()
+    expect(primary).toMatch(/^#[0-9a-f]{6}$/)
+    expect(root.getPropertyValue('--accent').trim()).toBe(primary)
+    expect(root.getPropertyValue('--md-sys-color-surface-container').trim()).toMatch(/^#[0-9a-f]{6}$/)
+  })
+
+  it('clears M3 roles and restores the raw accent when switching back to default', () => {
+    const { result } = renderHook(() => useTheme())
+    act(() => result.current.setAccentColor('#ff0000'))
+    act(() => result.current.setSkin('material'))
+    act(() => result.current.setSkin('default'))
+    const root = document.documentElement.style
+    expect(root.getPropertyValue('--md-sys-color-primary')).toBe('')
+    expect(root.getPropertyValue('--accent')).toBe('#ff0000')
+  })
+
+  it('applies the contrast attribute', () => {
+    const { result } = renderHook(() => useTheme())
+    act(() => result.current.setContrast('high'))
+    expect(document.documentElement.getAttribute('data-contrast')).toBe('high')
+    act(() => result.current.setContrast('standard'))
+    expect(document.documentElement.hasAttribute('data-contrast')).toBe(false)
   })
 })
 

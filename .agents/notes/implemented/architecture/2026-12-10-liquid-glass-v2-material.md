@@ -53,5 +53,6 @@ The language is fixed as a contract: `.agents/docs/design-language.md` carries t
 ## Related
 
 - [Skin consolidation](../simplification/2026-12-24-skin-consolidation.md) — retired the other skins and their V2 exclusions.
+- [Material 3 skin](../feature/2026-12-25-material3-skin.md) — neutralizes the V2 token family for the `material` skin.
 - [Three-mode transparency](../feature/2026-11-16-three-mode-transparency.md) — the V1 transparency contract this sheet layers on top of.
 - [CSS cascade layer base](../../implemented/architecture/2026-12-01-css-cascade-layer-base.md) — the base-anatomy layering the sheet relies on.

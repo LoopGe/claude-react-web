@@ -533,6 +533,8 @@ export function App() {
     setAccentColor,
     transparency,
     setTransparency,
+    contrast,
+    setContrast,
   } = useTheme()
   // Global background. An image rides the CSS background; a video comes back
   // as `activeVideoSrc` and is rendered as its own element below.
@@ -5349,6 +5351,8 @@ export function App() {
               onBackgroundChange={setBackgroundSetting}
               transparency={transparency}
               onTransparency={setTransparency}
+              contrast={contrast}
+              onContrast={setContrast}
               displayPrefs={globalPrefs}
               onDisplayPrefChange={handleDisplayPrefChange}
               className="btn btn-icon"

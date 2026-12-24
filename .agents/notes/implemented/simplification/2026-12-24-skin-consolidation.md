@@ -8,7 +8,7 @@ The appearance system offered six skins — `default`, `glow`, `anthropic`, `hc`
 
 ## Decision
 
-The skin set is now exactly two: `default` (the LiquidGlass look) and `material` (Material Design 3 — its token layer lands in a follow-up, so for now it inherits the default tokens). `Skin` is `'default' | 'material'`; `getStoredSkin()` accepts only those two and falls back to `default` for unknown or retired values (no migration table).
+The skin set is now exactly two: `default` (the LiquidGlass look) and `material` (Material Design 3 — its token layer, generated tones and contrast setting shipped in the [Material 3 skin note](../feature/2026-12-25-material3-skin.md)). `Skin` is `'default' | 'material'`; `getStoredSkin()` accepts only those two and falls back to `default` for unknown or retired values (no migration table).
 
 Retired with no replacement skin:
 
@@ -19,12 +19,12 @@ Retired with no replacement skin:
 - Unused effect tokens (`--accent-glow`, `--dot-glow`, `--focus-glow`) were dropped; `--surface-gradient` stays because `layout.css` and `setup-page.css` still consume it.
 - Contract tests were narrowed, not deleted where they still guard live code: `theme.test.ts` pins the two-skin union and fallback, `design-language.test.ts`/`glass-v2.test.ts` pin the unscoped V2 sheet, `status-ink-contrast.test.ts` names only `:root` and `[data-theme="light"]`, and `focus-indicator.test.ts` tracks the current stylesheet load order.
 
-High contrast remains a requirement, but as a setting rather than a skin: the Material skin's contrast level (standard / medium / high) will cover the accessibility role `hc` and `soft-hc` played, alongside the existing `prefers-reduced-transparency` / `prefers-reduced-motion` handling. That setting does not exist yet; until it lands, the high-contrast skin is unavailable.
+High contrast remains a requirement, but as a setting rather than a skin: the Material skin's contrast level (standard / medium / high) covers the accessibility role `hc` and `soft-hc` played, alongside the existing `prefers-reduced-transparency` / `prefers-reduced-motion` handling. The setting is implemented in the [Material 3 skin note](../feature/2026-12-25-material3-skin.md).
 
 ## Deferred
 
-- Material token layer, material sheet, contrast setting and `data-skin="material"` styling (follow-up to this simplification). Until then `material` resolves to the default tokens and renders identically to `default`.
 - Any accent/background lock semantics are gone; if a future skin needs brand-locked colours, reintroduce the gate deliberately rather than as a list of retired skin names.
+- Material-specific interaction vocabulary beyond the token sheet (ripple / state layers, full M3 component set) is future work; the skin keeps the existing widgets.
 
 ## Alternatives considered
 
@@ -41,7 +41,7 @@ High contrast remains a requirement, but as a setting rather than a skin: the Ma
 ## Consequences
 
 - `claude-react-web:skin` values other than `default`/`material` now resolve to `default`; existing users on a retired skin silently get the default look on next load. Accent and background preferences are untouched and now apply on every skin.
-- High-contrast rendering is temporarily unavailable until the Material contrast setting ships; this is a deliberate trade-off, recorded here so it is not lost.
+- High-contrast rendering moved from dedicated skins to the material contrast setting; the intervening gap is closed by the [Material 3 skin](../feature/2026-12-25-material3-skin.md).
 - The V2 sheet is simpler to read and extend, and the registry/doc contract no longer has to repeat three exclusions. The material skin must be loaded after `glass-v2.css` and own its own scope; `design-language.registry.ts` still lists `appearance-skin-card` as the skin-choice paper surface.
 - Older notes that describe the retired skins are partially superseded by this one: [LiquidGlass V2](../architecture/2026-12-10-liquid-glass-v2-material.md), [message-card bands](../bug-fix/2026-11-29-message-card-bands.md) and [three-mode transparency](../feature/2026-11-16-three-mode-transparency.md). Their mechanisms remain current; the per-skin details no longer apply.
 

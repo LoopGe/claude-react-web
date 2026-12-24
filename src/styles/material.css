@@ -1,0 +1,220 @@
+/* ════════════════════════════════════════════════════════════════════
+   MATERIAL DESIGN 3 SKIN  ([data-skin="material"])
+
+   Token layer + material sheet for the Material skin. Colour roles
+   (--md-sys-color-*) are generated at runtime from the accent seed by
+   src/utils/material-color.ts and written inline on <html>; the blocks
+   below carry the baseline fallback (seed #7b8cde) for first paint.
+
+   The existing semantic tokens (--bg, --bg-elev*, --fg, --accent, ...)
+   map onto the M3 roles here, so every component sheet reads Material
+   colours without touching its rules. The LiquidGlass V2 token family is
+   neutralized into flat tonal surfaces, and a few overrides below add
+   the M3 shape / elevation vocabulary. Transparency modes still apply
+   through the V2 token overrides (no-frost/opaque keep their semantics).
+   ════════════════════════════════════════════════════════════════════ */
+
+:root[data-skin="material"] {
+  /* ── M3 baseline dark fallback roles (seed #7b8cde, standard) ──── */
+  --md-sys-color-primary: #b5c3fc;
+  --md-sys-color-on-primary: #20256d;
+  --md-sys-color-primary-container: #343d88;
+  --md-sys-color-on-primary-container: #dae1fd;
+  --md-sys-color-secondary: #bec5e1;
+  --md-sys-color-on-secondary: #2a2f45;
+  --md-sys-color-secondary-container: #40455c;
+  --md-sys-color-on-secondary-container: #dae1fe;
+  --md-sys-color-tertiary: #ebb0e7;
+  --md-sys-color-on-tertiary: #4a1949;
+  --md-sys-color-tertiary-container: #633161;
+  --md-sys-color-on-tertiary-container: #fed2fa;
+  --md-sys-color-error: #fcb0a7;
+  --md-sys-color-on-error: #610106;
+  --md-sys-color-error-container: #89010b;
+  --md-sys-color-on-error-container: #fed9d4;
+  --md-sys-color-surface: #11131a;
+  --md-sys-color-on-surface: #dfe2ed;
+  --md-sys-color-surface-variant: #424656;
+  --md-sys-color-on-surface-variant: #c1c6d9;
+  --md-sys-color-surface-dim: #11131a;
+  --md-sys-color-surface-bright: #373941;
+  --md-sys-color-surface-container-lowest: #0e1017;
+  --md-sys-color-surface-container-low: #191b23;
+  --md-sys-color-surface-container: #1d1f27;
+  --md-sys-color-surface-container-high: #272a32;
+  --md-sys-color-surface-container-highest: #32343d;
+  --md-sys-color-outline: #8b90a2;
+  --md-sys-color-outline-variant: #424656;
+  --md-sys-color-inverse-surface: #dfe2ed;
+  --md-sys-color-inverse-on-surface: #2e3038;
+  --md-sys-color-inverse-primary: #4956a3;
+
+  /* ── Semantic token mapping onto M3 roles ──────────────────────── */
+  --bg: var(--md-sys-color-surface);
+  --bg-elev: var(--md-sys-color-surface-container-low);
+  --bg-elev-1: var(--md-sys-color-surface-container);
+  --bg-elev-2: var(--md-sys-color-surface-container-high);
+  --bg-elev-3: var(--md-sys-color-surface-container-highest);
+  --border: var(--md-sys-color-outline-variant);
+  --fg: var(--md-sys-color-on-surface);
+  --fg-muted: var(--md-sys-color-on-surface-variant);
+  --accent: var(--md-sys-color-primary);
+  --accent-strong: var(--md-sys-color-primary);
+  --accent-text: var(--md-sys-color-primary);
+  --on-accent: var(--md-sys-color-on-primary);
+  --danger: var(--md-sys-color-error);
+  --on-danger: var(--md-sys-color-on-error);
+  --danger-text: var(--md-sys-color-error);
+  --btn-hover-bg: var(--md-sys-color-surface-container-highest);
+  --btn-hover-border: var(--md-sys-color-outline);
+  --code-bg: var(--md-sys-color-surface-container-lowest);
+  --code-bar-bg: var(--md-sys-color-surface-container);
+  --code-block-border: var(--md-sys-color-outline-variant);
+
+  /* Message surfaces: tonal containers and the primary-container "you" bubble. */
+  --msg-tool-bg: var(--md-sys-color-surface-container-low);
+  --msg-tool-result-bg: var(--md-sys-color-surface-container-high);
+  --msg-tool-result-border: var(--md-sys-color-outline-variant);
+  --msg-system-border: var(--md-sys-color-outline-variant);
+  --msg-notice-bg: var(--md-sys-color-surface-container);
+  --msg-error-bg: var(--md-sys-color-error-container);
+  --msg-error-border: var(--md-sys-color-error);
+  --msg-error-fg: var(--md-sys-color-on-error-container);
+  --msg-user-bg: var(--md-sys-color-primary-container);
+  --msg-user-border: var(--md-sys-color-primary-container);
+  --msg-user-fg: var(--md-sys-color-on-primary-container);
+  --msg-user-header-fg: color-mix(in srgb, var(--md-sys-color-on-primary-container) 80%, transparent);
+  --msg-user-link-fg: var(--md-sys-color-on-primary-container);
+  --msg-user-code-bg: color-mix(in srgb, var(--md-sys-color-on-primary-container) 12%, transparent);
+  --msg-user-pre-bg: color-mix(in srgb, var(--md-sys-color-on-primary-container) 6%, var(--md-sys-color-primary-container));
+  --msg-user-pre-border: color-mix(in srgb, var(--md-sys-color-on-primary-container) 20%, transparent);
+  --drag-over-bg: color-mix(in srgb, var(--md-sys-color-primary) 16%, var(--md-sys-color-surface-container));
+
+  /* ── LiquidGlass V2 token family -> flat M3 tonal surfaces ─────── */
+  --v2-glass-fill: var(--md-sys-color-surface-container);
+  --v2-glass-blur: none;
+  --v2-glass-border: var(--md-sys-color-outline-variant);
+  --v2-glass-rim: transparent;
+  --v2-glass-rim-top: transparent;
+  --v2-glass-inner: transparent;
+  --v2-glass-shade: transparent;
+  --v2-glass-caustic: transparent;
+  --v2-glass-sheen: none;
+  --v2-glass-grain: none;
+  --v2-glass-shadow: var(--md-elevation-1);
+  --v2-control-hover-fill: var(--md-sys-color-surface-container-highest);
+  --v2-control-shadow: none;
+  --v2-control-hover-shadow: none;
+  --v2-selected-fill: var(--md-sys-color-secondary-container);
+  --v2-selected-ring: inset 0 0 0 1px color-mix(in srgb, var(--md-sys-color-primary) 24%, transparent);
+  --v2-disabled-opacity: 0.38;
+  --v2-field-fill: var(--md-sys-color-surface-container-highest);
+  --v2-field-inset: none;
+  --v2-surface-insets: none;
+  --v2-surface-insets-medium: none;
+  --v2-surface-insets-small: none;
+  --v2-btn-top: var(--md-sys-color-primary);
+  --v2-btn-bottom: var(--md-sys-color-primary);
+  --v2-btn-border: transparent;
+  --v2-btn-shadow: none;
+  --v2-danger-top: var(--md-sys-color-error);
+  --v2-danger-bottom: var(--md-sys-color-error);
+  --v2-danger-shadow: none;
+
+  /* ── M3 shape scale ────────────────────────────────────────────── */
+  --radius-3xs: 3px;
+  --radius-2xs: 4px;
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-2xl: 28px;
+
+  /* ── M3 elevation ──────────────────────────────────────────────── */
+  --md-elevation-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 3px 1px rgba(0, 0, 0, 0.15);
+  --md-elevation-2: 0 1px 2px rgba(0, 0, 0, 0.3), 0 2px 6px 2px rgba(0, 0, 0, 0.15);
+  --md-elevation-3: 0 4px 8px 3px rgba(0, 0, 0, 0.15), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --card-shadow: var(--md-elevation-1);
+  --modal-shadow: var(--md-elevation-3);
+  --overlay-shadow: var(--md-elevation-2);
+  --drawer-shadow: var(--md-elevation-1);
+  --toast-shadow: var(--md-elevation-2);
+  --tooltip-shadow: var(--md-elevation-1);
+  --schedule-picker-shadow: var(--md-elevation-2);
+
+  /* ── Type ──────────────────────────────────────────────────────── */
+  --sans: 'Roboto', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  --focus-ring: 2px solid var(--md-sys-color-primary);
+}
+
+:root[data-skin="material"][data-theme="light"] {
+  /* ── M3 baseline light fallback roles (seed #7b8cde, standard) ─── */
+  --md-sys-color-primary: #4956a3;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: #dae1fd;
+  --md-sys-color-on-primary-container: #100953;
+  --md-sys-color-secondary: #575d75;
+  --md-sys-color-on-secondary: #ffffff;
+  --md-sys-color-secondary-container: #dae1fe;
+  --md-sys-color-on-secondary-container: #161a2e;
+  --md-sys-color-tertiary: #7c497a;
+  --md-sys-color-on-tertiary: #ffffff;
+  --md-sys-color-tertiary-container: #fed2fa;
+  --md-sys-color-on-tertiary-container: #320231;
+  --md-sys-color-error: #b10e16;
+  --md-sys-color-on-error: #ffffff;
+  --md-sys-color-error-container: #fed9d4;
+  --md-sys-color-on-error-container: #3e0000;
+  --md-sys-color-surface: #f8f9ff;
+  --md-sys-color-on-surface: #191b23;
+  --md-sys-color-surface-variant: #dce2f5;
+  --md-sys-color-on-surface-variant: #424656;
+  --md-sys-color-surface-dim: #d7dae4;
+  --md-sys-color-surface-bright: #f8f9ff;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #f0f3fe;
+  --md-sys-color-surface-container: #eaedf8;
+  --md-sys-color-surface-container-high: #e5e8f2;
+  --md-sys-color-surface-container-highest: #dfe2ed;
+  --md-sys-color-outline: #727688;
+  --md-sys-color-outline-variant: #c1c6d9;
+  --md-sys-color-inverse-surface: #2e3038;
+  --md-sys-color-inverse-on-surface: #edf0fb;
+  --md-sys-color-inverse-primary: #b5c3fc;
+
+  --md-elevation-1: 0 1px 2px rgba(0, 0, 0, 0.1), 0 1px 3px 1px rgba(0, 0, 0, 0.06);
+  --md-elevation-2: 0 1px 2px rgba(0, 0, 0, 0.1), 0 2px 6px 2px rgba(0, 0, 0, 0.08);
+  --md-elevation-3: 0 4px 8px 3px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+/* Contrast levels: medium strengthens borders; high makes them full outline
+ * and thickens the selection ring. The colour roles themselves are adjusted
+ * by the generator (src/utils/material-color.ts). */
+:root[data-skin="material"][data-contrast="medium"] {
+  --border: var(--md-sys-color-outline);
+  --v2-glass-border: var(--md-sys-color-outline);
+}
+
+:root[data-skin="material"][data-contrast="high"] {
+  --border: var(--md-sys-color-outline);
+  --v2-glass-border: var(--md-sys-color-outline);
+  --v2-selected-ring: inset 0 0 0 2px var(--md-sys-color-primary);
+}
+
+/* ── M3 component vocabulary ───────────────────────────────────────── */
+
+/* Buttons are full pills in M3; the shared .btn base sets the size/state. */
+:root[data-skin="material"] .btn,
+:root[data-skin="material"] .btn-sm {
+  border-radius: var(--radius-pill);
+}
+
+/* Dialogs and sheets take the M3 extra-large corner. */
+:root[data-skin="material"] .modal,
+:root[data-skin="material"] .global-settings-modal,
+:root[data-skin="material"] .appearance-panel,
+:root[data-skin="material"] .palette {
+  border-radius: var(--radius-2xl);
+}
+

@@ -6,7 +6,7 @@ import { sessionStoreRegistry } from '../session-store/registry'
 import { removeLocalStorageKey } from './useLocalStorage'
 import { DRAFT_KEY_PREFIX, SIDEBAR_WIDTH_KEY, SIDEBAR_MIN_KEY, SIDEBAR_MAX_KEY, PANEL_RATIOS_KEY, PANEL_MIN_RATIO_KEY, LAST_SEEN_TURN_KEY, TEAM_LAST_READ_SEQ_KEY } from '../constants/storageKeys'
 import { RECENT_MODELS_KEY, RECENT_CWDS_KEY } from '../constants/recentKeys'
-import { THEME_KEY, SKIN_KEY } from '../utils/theme'
+import { CONTRAST_KEY, THEME_KEY, SKIN_KEY } from '../utils/theme'
 import { ACCENT_COLOR_KEY, RECENT_COLORS_KEY } from '../theme'
 import { NAG_DISMISS_STORAGE_KEY } from './useUpdateNag'
 import type { ServerResetItem, BrowserDataItem, ResetResponse } from '../../shared/reset'
@@ -22,7 +22,7 @@ import type { ServerResetItem, BrowserDataItem, ResetResponse } from '../../shar
  *  set blocks the reset echo from writing [] back. Every other key here has
  *  no reactive mounted reader, so a plain `removeItem` is sufficient. */
 const APPEARANCE_KEYS = [
-  THEME_KEY, SKIN_KEY, ACCENT_COLOR_KEY, RECENT_COLORS_KEY,
+  THEME_KEY, SKIN_KEY, CONTRAST_KEY, ACCENT_COLOR_KEY, RECENT_COLORS_KEY,
   SIDEBAR_WIDTH_KEY, SIDEBAR_MIN_KEY, SIDEBAR_MAX_KEY,
   PANEL_RATIOS_KEY, PANEL_MIN_RATIO_KEY,
   NAG_DISMISS_STORAGE_KEY, LAST_SEEN_TURN_KEY, TEAM_LAST_READ_SEQ_KEY,

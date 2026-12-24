@@ -4,12 +4,16 @@
 // Supports three modes: 'dark', 'light', and 'system' (follow OS preference).
 // The `data-theme` attribute is always set to 'dark' or 'light' — never 'system'.
 
+import { isContrastLevel, type ContrastLevel } from './material-color'
+
 export const THEME_KEY = 'claude-react-web:theme'
 export const SKIN_KEY = 'claude-react-web:skin'
 export const TRANSPARENCY_KEY = 'claude-react-web:transparency'
+export const CONTRAST_KEY = 'claude-react-web:contrast'
 
 export type Theme = 'dark' | 'light' | 'system'
 export type TransparencyMode = 'glass' | 'no-frost' | 'opaque'
+export type { ContrastLevel }
 
 export function isTransparencyMode(value: unknown): value is TransparencyMode {
   return value === 'glass' || value === 'no-frost' || value === 'opaque'
@@ -18,7 +22,7 @@ export function isTransparencyMode(value: unknown): value is TransparencyMode {
 /** A "skin" is orthogonal to the light/dark mode: it changes the visual
  *  language while inheriting the colour tokens of whichever mode is active.
  *  'default' is the original LiquidGlass look; 'material' is the Material
- *  Design 3 skin (its token layer lands with the material sheet). */
+ *  Design 3 skin with generated tonal roles and contrast levels. */
 export type Skin = 'default' | 'material'
 
 export function getStoredTheme(): Theme {
@@ -37,6 +41,27 @@ export function getStoredSkin(): Skin {
   } catch { /* ignored */ }
   // Unknown or retired skin values fall back to the default look.
   return 'default'
+}
+
+export function getStoredContrast(): ContrastLevel {
+  try {
+    const v = window.localStorage.getItem(CONTRAST_KEY)
+    if (isContrastLevel(v)) return v
+  } catch { /* ignored */ }
+  return 'standard'
+}
+
+/** Apply the material contrast level through <html>. Standard removes the
+ *  attribute so the default stylesheet values apply untouched. */
+export function applyContrast(contrast: ContrastLevel): void {
+  if (contrast === 'standard') {
+    document.documentElement.removeAttribute('data-contrast')
+  } else {
+    document.documentElement.setAttribute('data-contrast', contrast)
+  }
+  try {
+    window.localStorage.setItem(CONTRAST_KEY, contrast)
+  } catch { /* ignored */ }
 }
 
 /** Apply a skin by toggling the `data-skin` attribute on <html>. The

@@ -6,16 +6,20 @@
 
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
 import {
+  applyContrast,
   applyTheme,
   applySkin,
+  getStoredContrast,
   getStoredTheme,
   getStoredSkin,
   toggleTheme,
+  type ContrastLevel,
   type Skin,
 } from './theme'
 
 const THEME_KEY = 'claude-react-web:theme'
 const SKIN_KEY = 'claude-react-web:skin'
+const CONTRAST_KEY = 'claude-react-web:contrast'
 
 /** Install a matchMedia mock that reports the given OS light preference. */
 function mockOS(prefersLight: boolean) {
@@ -146,5 +150,36 @@ describe('applySkin', () => {
         v === 'default' ? null : v,
       )
     }
+  })
+})
+
+describe('contrast level preference', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    document.documentElement.removeAttribute('data-contrast')
+  })
+
+  it('defaults to standard when unset or invalid', () => {
+    expect(getStoredContrast()).toBe('standard')
+    window.localStorage.setItem(CONTRAST_KEY, 'ultra')
+    expect(getStoredContrast()).toBe('standard')
+  })
+
+  it('accepts the three levels', () => {
+    for (const v of ['standard', 'medium', 'high'] as const) {
+      window.localStorage.setItem(CONTRAST_KEY, v)
+      expect(getStoredContrast()).toBe(v)
+    }
+  })
+
+  it('writes the data-contrast attribute and persists the choice', () => {
+    applyContrast('high')
+    expect(document.documentElement.getAttribute('data-contrast')).toBe('high')
+    expect(window.localStorage.getItem(CONTRAST_KEY)).toBe('high')
+    applyContrast('medium')
+    expect(document.documentElement.getAttribute('data-contrast')).toBe('medium')
+    applyContrast('standard' as ContrastLevel)
+    expect(document.documentElement.hasAttribute('data-contrast')).toBe(false)
+    expect(window.localStorage.getItem(CONTRAST_KEY)).toBe('standard')
   })
 })

@@ -140,6 +140,7 @@ const NATIVE_ACCEPTED: Record<string, string> = {
   '.settings-skill-picker-list': 'legacy native settings sub-panel',
   '.settings-skill-preview-content': 'legacy native settings preview',
   '.snippet-save-preview': 'small preview block in the save-snippet dialog',
+  '.team-approval-plan-body': 'small plan preview inside the team approvals card',
   '.todo-detail-pop': 'anchored detail popover: native body',
   '.update-dialog-body': 'legacy native dialog body',
 }

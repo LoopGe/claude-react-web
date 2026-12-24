@@ -19,7 +19,7 @@ import type { ReactNode } from 'react'
 import type { RefObject } from 'react'
 import { FloatingSurfaceProvider, useFloatingSurface } from '../hooks/useFloatingSurface'
 import type { FloatingDismissReason } from '../hooks/floating-surface-registry'
-import type { Skin, Theme, TransparencyMode } from '../utils/theme'
+import type { ContrastLevel, Skin, Theme, TransparencyMode } from '../utils/theme'
 import { ACCENT_COLORS, markPortaledSurface } from '../theme'
 import { useOutsideMouseDown } from '../hooks/useOutsideMouseDown'
 import type { BackgroundSetting } from '../theme'
@@ -48,6 +48,9 @@ interface Props {
   onBackgroundChange?: (next: BackgroundSetting) => void
   transparency?: TransparencyMode
   onTransparency?: (mode: TransparencyMode) => void
+  /** Material skin contrast level; hidden on the default skin. */
+  contrast?: ContrastLevel
+  onContrast?: (level: ContrastLevel) => void
   /** The four global display presets this popover now owns (moved here from
    *  Global Settings → Appearance). Saved immediately by the parent. */
   displayPrefs: DisplayPresetPrefs
@@ -81,6 +84,13 @@ const TRANSPARENCY_LABEL_KEYS: Record<TransparencyMode, SettingsKey> = {
   glass: 'appearance.transparency.glass',
   'no-frost': 'appearance.transparency.noFrost',
   opaque: 'appearance.transparency.opaque',
+}
+
+const CONTRAST_LEVELS: readonly ContrastLevel[] = ['standard', 'medium', 'high']
+const CONTRAST_LABEL_KEYS: Record<ContrastLevel, SettingsKey> = {
+  standard: 'appearance.contrast.standard',
+  medium: 'appearance.contrast.medium',
+  high: 'appearance.contrast.high',
 }
 
 /** One Display row: title + its grid-variant Segmented. `title` drives both
@@ -125,6 +135,8 @@ function AppearancePopover({
   onBackgroundChange = () => {},
   transparency = 'glass',
   onTransparency = () => {},
+  contrast = 'standard',
+  onContrast = () => {},
   displayPrefs,
   onDisplayPrefChange,
   anchor,
@@ -141,6 +153,8 @@ function AppearancePopover({
   onBackgroundChange?: (next: BackgroundSetting) => void
   transparency?: TransparencyMode
   onTransparency?: (mode: TransparencyMode) => void
+  contrast?: ContrastLevel
+  onContrast?: (level: ContrastLevel) => void
   displayPrefs: DisplayPresetPrefs
   onDisplayPrefChange: (patch: Partial<DisplayPresetPrefs>) => void
   anchor: { x: number; y: number }
@@ -325,6 +339,18 @@ function AppearancePopover({
         />
       </div>
 
+      {skin === 'material' && (
+        <div className="appearance-section">
+          <PresetRow
+            title={t('appearance.contrast')}
+            value={contrast}
+            options={CONTRAST_LEVELS}
+            labelKeys={CONTRAST_LABEL_KEYS}
+            onChange={onContrast}
+          />
+        </div>
+      )}
+
       {/* Accent */}
       <div className="appearance-section">
         <div className="appearance-heading">{t('appearance.accent')}</div>
@@ -358,6 +384,8 @@ export function AppearancePanel({
   onBackgroundChange = () => {},
   transparency = 'glass',
   onTransparency = () => {},
+  contrast = 'standard',
+  onContrast = () => {},
   displayPrefs,
   onDisplayPrefChange,
   className,
@@ -404,6 +432,8 @@ export function AppearancePanel({
           onBackgroundChange={onBackgroundChange}
           transparency={transparency}
           onTransparency={onTransparency}
+          contrast={contrast}
+          onContrast={onContrast}
           displayPrefs={displayPrefs}
           onDisplayPrefChange={onDisplayPrefChange}
           anchor={anchor}
