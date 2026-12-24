@@ -126,7 +126,7 @@ export function AddSkillCard({
   /** Open the "Pick a project" directory picker for the footer target. */
   onBrowseTarget: () => void
 }) {
-  const t = useT('settings')
+  const t = useT('pluginCenter')
   const [tab, setTab] = useState<SourceTab>('search')
   const [replaceExisting, setReplaceExisting] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -457,8 +457,8 @@ export function AddSkillCard({
   const finishImport = (result: SkillImportResponse) => {
     const level = isProjectSkillScope(result.skill.scope) ? 'project' : 'user'
     setNotice(
-      t.plural('global.skills.imported', result.importedFiles, {
-        level: t(level === 'project' ? 'global.skills.statProject' : 'global.skills.statUser'),
+      t.plural('skills.imported', result.importedFiles, {
+        level: t(level === 'project' ? 'skills.statProject' : 'skills.statUser'),
         name: result.skill.name,
       }),
     )

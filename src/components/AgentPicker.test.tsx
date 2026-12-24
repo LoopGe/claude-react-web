@@ -59,7 +59,7 @@ describe('AgentPicker', () => {
     const props = makeProps({ agents: [], onCreateAgent })
     render(<AgentPicker {...props} />)
 
-    fireEvent.click(screen.getByText('Create one in Global Settings → Agents'))
+    fireEvent.click(screen.getByText('Create one in Extensions → Agents'))
 
     expect(props.onClose).toHaveBeenCalledOnce()
     expect(onCreateAgent).toHaveBeenCalledOnce()

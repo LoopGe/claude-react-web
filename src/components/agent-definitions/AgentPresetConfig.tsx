@@ -128,7 +128,7 @@ function MultiCheck({
   addPlaceholder?: string
   emptyText: string
 }) {
-  const t = useT('settingsPanel')
+  const t = useT('pluginCenter')
   const [query, setQuery] = useState('')
   const [draft, setDraft] = useState('')
   const selectedSet = useMemo(() => new Set(selected), [selected])
@@ -177,7 +177,7 @@ function MultiCheck({
       )}
       <div className="preset-check-list" role="group">
         {filtered.length === 0 ? (
-          <span className="hint">{allOptions.length === 0 ? emptyText : t('panel.agents.noMatches')}</span>
+          <span className="hint">{allOptions.length === 0 ? emptyText : t('agents.noMatches')}</span>
         ) : (
           filtered.map((option) => (
             <label key={option.value} className="preset-check-item">
@@ -210,7 +210,7 @@ function MultiCheck({
             }}
           />
           <button type="button" className="btn btn-sm" onClick={addCustom} disabled={!draft.trim()}>
-            {t('panel.agents.add')}
+            {t('agents.add')}
           </button>
         </div>
       )}
@@ -238,7 +238,7 @@ export function AgentPresetConfig({
   onChange,
   onCompositionChange,
 }: AgentPresetConfigProps) {
-  const t = useT('settingsPanel')
+  const t = useT('pluginCenter')
   const tCommon = useT('common')
   const effortListId = useId()
   const locale = useLocale()
@@ -350,44 +350,44 @@ export function AgentPresetConfig({
     <div className="preset-config">
       {catalogError && (
         <div className="settings-note preset-catalog-error">
-          {t('panel.agents.catalogFailed', { error: catalogError })}
+          {t('agents.catalogFailed', { error: catalogError })}
         </div>
       )}
 
-      <ConfigSection title={t('panel.agents.basicSection')}>
-        <SettingsRow title={t('panel.agents.name')} hint={t('panel.agents.nameImmutable')} stack>
-          <Input type="text" value={doc.name} readOnly aria-label={t('panel.agents.name')} />
+      <ConfigSection title={t('agents.basicSection')}>
+        <SettingsRow title={t('agents.name')} hint={t('agents.nameImmutable')} stack>
+          <Input type="text" value={doc.name} readOnly aria-label={t('agents.name')} />
         </SettingsRow>
-        <SettingsRow title={t('panel.agents.description')} stack>
+        <SettingsRow title={t('agents.description')} stack>
           <Input
             type="text"
             value={doc.description}
             readOnly={readOnly}
-            aria-label={t('panel.agents.description')}
+            aria-label={t('agents.description')}
             onChange={(event) => onChange({ description: event.target.value })}
           />
         </SettingsRow>
-        <SettingsRow title={t('panel.agents.prompt')} stack>
+        <SettingsRow title={t('agents.prompt')} stack>
           <Textarea
             className="preset-prompt"
             rows={8}
             value={doc.prompt}
             readOnly={readOnly}
-            aria-label={t('panel.agents.prompt')}
+            aria-label={t('agents.prompt')}
             onChange={(event) => onChange({ prompt: event.target.value })}
           />
         </SettingsRow>
       </ConfigSection>
 
-      <ConfigSection title={t('panel.agents.modelSection')}>
-        <SettingsRow title={t('panel.agents.model')} stack>
+      <ConfigSection title={t('agents.modelSection')}>
+        <SettingsRow title={t('agents.model')} stack>
           <Select
             value={doc.model ?? ''}
             disabled={readOnly}
-            aria-label={t('panel.agents.model')}
+            aria-label={t('agents.model')}
             onChange={(event) => onChange({ model: event.target.value || undefined })}
           >
-            <option value="">{t('panel.agents.inheritDefault')}</option>
+            <option value="">{t('agents.inheritDefault')}</option>
             {modelOptions.map((model) => (
               <option key={model.id} value={model.id}>
                 {model.displayName ? `${model.displayName} (${model.id})` : model.id}
@@ -395,7 +395,7 @@ export function AgentPresetConfig({
             ))}
           </Select>
         </SettingsRow>
-        <SettingsRow title={t('panel.agents.effort')} stack>
+        <SettingsRow title={t('agents.effort')} stack>
           {typeof doc.effort === 'number' ? (
             <div className="preset-inline-row">
               <Input
@@ -403,7 +403,7 @@ export function AgentPresetConfig({
                 step="any"
                 value={doc.effort}
                 disabled={readOnly}
-                aria-label={t('panel.agents.effort')}
+                aria-label={t('agents.effort')}
                 onChange={(event) =>
                   onChange({
                     effort: event.target.value === '' ? undefined : Number(event.target.value),
@@ -416,7 +416,7 @@ export function AgentPresetConfig({
                 disabled={readOnly}
                 onClick={() => onChange({ effort: undefined })}
               >
-                {t('panel.agents.usePresetLevels')}
+                {t('agents.usePresetLevels')}
               </button>
             </div>
           ) : (
@@ -426,8 +426,8 @@ export function AgentPresetConfig({
                 list={effortListId}
                 value={doc.effort ?? ''}
                 disabled={readOnly}
-                aria-label={t('panel.agents.effort')}
-                placeholder={t('panel.agents.effortPlaceholder')}
+                aria-label={t('agents.effort')}
+                placeholder={t('agents.effortPlaceholder')}
                 onChange={(event) =>
                   onChange({
                     effort: event.target.value || undefined,
@@ -442,11 +442,11 @@ export function AgentPresetConfig({
             </>
           )}
         </SettingsRow>
-        <SettingsRow title={t('panel.agents.permissionMode')} hint={permissionHint} stack>
+        <SettingsRow title={t('agents.permissionMode')} hint={permissionHint} stack>
           <Select
             value={permissionPreset}
             disabled={readOnly}
-            aria-label={t('panel.agents.permissionMode')}
+            aria-label={t('agents.permissionMode')}
             onChange={(event) =>
               onChange({
                 permissionMode: event.target.value
@@ -455,7 +455,7 @@ export function AgentPresetConfig({
               })
             }
           >
-            <option value="">{t('panel.agents.inheritDefault')}</option>
+            <option value="">{t('agents.inheritDefault')}</option>
             {PERMISSION_PRESETS.map((preset) => (
               <option key={preset.id} value={preset.id}>
                 {tCommon(preset.labelKey)}
@@ -463,13 +463,13 @@ export function AgentPresetConfig({
             ))}
           </Select>
         </SettingsRow>
-        <SettingsRow title={t('panel.agents.maxTurns')} hint={t('panel.agents.maxTurnsHint')} stack>
+        <SettingsRow title={t('agents.maxTurns')} hint={t('agents.maxTurnsHint')} stack>
           <Input
             type="number"
             min={1}
             value={doc.maxTurns ?? ''}
             disabled={readOnly}
-            aria-label={t('panel.agents.maxTurns')}
+            aria-label={t('agents.maxTurns')}
             onChange={(event) => {
               const raw = event.target.value
               const value = raw === '' ? undefined : Number(raw)
@@ -481,23 +481,23 @@ export function AgentPresetConfig({
         </SettingsRow>
       </ConfigSection>
 
-      <ConfigSection title={t('panel.agents.capabilitiesSection')}>
-        <SettingsRow title={t('panel.agents.tools')} stack>
+      <ConfigSection title={t('agents.capabilitiesSection')}>
+        <SettingsRow title={t('agents.tools')} stack>
           {readOnly ? (
             toolsAll ? (
-              <span className="hint">{t('panel.agents.allTools')}</span>
+              <span className="hint">{t('agents.allTools')}</span>
             ) : (
-              <SummaryChips items={toolsSelected} fallback={t('panel.agents.previewNone')} />
+              <SummaryChips items={toolsSelected} fallback={t('agents.previewNone')} />
             )
           ) : (
             <>
               <AllToggle
                 checked={toolsAll}
                 onChange={(checked) => onChange({ tools: checked ? undefined : [] })}
-                label={t('panel.agents.allTools')}
-                hint={t('panel.agents.allToolsHint')}
+                label={t('agents.allTools')}
+                hint={t('agents.allToolsHint')}
                 disabled={readOnly}
-                ariaLabel={t('panel.agents.allTools')}
+                ariaLabel={t('agents.allTools')}
               />
               {!toolsAll && (
                 <MultiCheck
@@ -505,9 +505,9 @@ export function AgentPresetConfig({
                   selected={toolsSelected}
                   onChange={(next) => onChange({ tools: next })}
                   readOnly={readOnly}
-                  searchPlaceholder={t('panel.agents.searchTools')}
-                  addPlaceholder={t('panel.agents.addCustomTool')}
-                  emptyText={t('panel.agents.noToolCatalog')}
+                  searchPlaceholder={t('agents.searchTools')}
+                  addPlaceholder={t('agents.addCustomTool')}
+                  emptyText={t('agents.noToolCatalog')}
                 />
               )}
             </>
@@ -515,18 +515,18 @@ export function AgentPresetConfig({
         </SettingsRow>
         {readOnly ? (
           (doc.disallowedTools?.length ?? 0) > 0 && (
-            <SettingsRow title={t('panel.agents.disallowedTools')} stack>
+            <SettingsRow title={t('agents.disallowedTools')} stack>
               <SummaryChips
                 items={doc.disallowedTools ?? []}
-                fallback={t('panel.agents.previewNone')}
+                fallback={t('agents.previewNone')}
               />
             </SettingsRow>
           )
         ) : (
-          <Disclosure className="preset-details" summary={t('panel.agents.disallowedTools')}>
+          <Disclosure className="preset-details" summary={t('agents.disallowedTools')}>
             <SettingsRow
-              title={t('panel.agents.disallowedTools')}
-              hint={t('panel.agents.disallowedToolsHint')}
+              title={t('agents.disallowedTools')}
+              hint={t('agents.disallowedToolsHint')}
               stack
             >
               <MultiCheck
@@ -534,29 +534,29 @@ export function AgentPresetConfig({
                 selected={doc.disallowedTools ?? []}
                 onChange={(next) => onChange({ disallowedTools: next.length > 0 ? next : undefined })}
                 readOnly={readOnly}
-                searchPlaceholder={t('panel.agents.searchTools')}
-                addPlaceholder={t('panel.agents.addCustomTool')}
-                emptyText={t('panel.agents.noToolCatalog')}
+                searchPlaceholder={t('agents.searchTools')}
+                addPlaceholder={t('agents.addCustomTool')}
+                emptyText={t('agents.noToolCatalog')}
               />
             </SettingsRow>
           </Disclosure>
         )}
-        <SettingsRow title={t('panel.agents.skills')} stack>
+        <SettingsRow title={t('agents.skills')} stack>
           {readOnly ? (
             skillsAll ? (
-              <span className="hint">{t('panel.agents.allSkills')}</span>
+              <span className="hint">{t('agents.allSkills')}</span>
             ) : (
-              <SummaryChips items={skillsSelected} fallback={t('panel.agents.previewNone')} />
+              <SummaryChips items={skillsSelected} fallback={t('agents.previewNone')} />
             )
           ) : (
             <>
               <AllToggle
                 checked={skillsAll}
                 onChange={(checked) => onChange({ skills: checked ? undefined : [] })}
-                label={t('panel.agents.allSkills')}
-                hint={t('panel.agents.allSkillsHint')}
+                label={t('agents.allSkills')}
+                hint={t('agents.allSkillsHint')}
                 disabled={readOnly}
-                ariaLabel={t('panel.agents.allSkills')}
+                ariaLabel={t('agents.allSkills')}
               />
               {!skillsAll && (
                 <MultiCheck
@@ -564,31 +564,31 @@ export function AgentPresetConfig({
                   selected={skillsSelected}
                   onChange={(next) => onChange({ skills: next })}
                   readOnly={readOnly}
-                  searchPlaceholder={t('panel.agents.searchSkills')}
-                  emptyText={t('panel.agents.noSkillCatalog')}
+                  searchPlaceholder={t('agents.searchSkills')}
+                  emptyText={t('agents.noSkillCatalog')}
                 />
               )}
             </>
           )}
         </SettingsRow>
-        <SettingsRow title={t('panel.agents.mcpServers')} stack>
+        <SettingsRow title={t('agents.mcpServers')} stack>
           {hasInlineMcp ? (
-            <div className="settings-note">{t('panel.agents.mcpInlineNote')}</div>
+            <div className="settings-note">{t('agents.mcpInlineNote')}</div>
           ) : readOnly ? (
             mcpAll ? (
-              <span className="hint">{t('panel.agents.allMcp')}</span>
+              <span className="hint">{t('agents.allMcp')}</span>
             ) : (
-              <SummaryChips items={mcpSelected} fallback={t('panel.agents.previewNone')} />
+              <SummaryChips items={mcpSelected} fallback={t('agents.previewNone')} />
             )
           ) : (
             <>
               <AllToggle
                 checked={mcpAll}
                 onChange={(checked) => onChange({ mcpServers: checked ? undefined : [] })}
-                label={t('panel.agents.allMcp')}
-                hint={t('panel.agents.allMcpHint')}
+                label={t('agents.allMcp')}
+                hint={t('agents.allMcpHint')}
                 disabled={readOnly}
-                ariaLabel={t('panel.agents.allMcp')}
+                ariaLabel={t('agents.allMcp')}
               />
               {!mcpAll && (
                 <MultiCheck
@@ -596,8 +596,8 @@ export function AgentPresetConfig({
                   selected={mcpSelected}
                   onChange={(next) => onChange({ mcpServers: next })}
                   readOnly={readOnly}
-                  searchPlaceholder={t('panel.agents.searchTools')}
-                  emptyText={t('panel.agents.noMcpServers')}
+                  searchPlaceholder={t('agents.searchTools')}
+                  emptyText={t('agents.noMcpServers')}
                 />
               )}
             </>
@@ -605,10 +605,10 @@ export function AgentPresetConfig({
         </SettingsRow>
       </ConfigSection>
 
-      <ConfigSection title={t('panel.agents.compositionSection')}>
-        <SettingsRow title={t('panel.agents.toolServers')} hint={t('panel.agents.toolServersHint')} stack>
+      <ConfigSection title={t('agents.compositionSection')}>
+        <SettingsRow title={t('agents.toolServers')} hint={t('agents.toolServersHint')} stack>
           {toolServers.length === 0 ? (
-            <span className="hint">{t('panel.agents.noToolServers')}</span>
+            <span className="hint">{t('agents.noToolServers')}</span>
           ) : (
             <div className="preset-inline-list">
               {toolServers.map((server) => {
@@ -616,8 +616,8 @@ export function AgentPresetConfig({
                 const value = override === true ? 'on' : override === false ? 'off' : 'inherit'
                 const defaultState =
                   server.defaultEnabled === false
-                    ? t('panel.agents.defaultOff')
-                    : t('panel.agents.defaultOn')
+                    ? t('agents.defaultOff')
+                    : t('agents.defaultOn')
                 return (
                   <div key={server.id} className="preset-inline-row">
                     <div className="preset-inline-row-text">
@@ -630,7 +630,7 @@ export function AgentPresetConfig({
                     <Select
                       value={value}
                       disabled={readOnly}
-                      aria-label={`${t('panel.agents.toolServers')}: ${localized(server.title) || server.id}`}
+                      aria-label={`${t('agents.toolServers')}: ${localized(server.title) || server.id}`}
                       onChange={(event) =>
                         setToolServer(
                           server.id,
@@ -638,9 +638,9 @@ export function AgentPresetConfig({
                         )
                       }
                     >
-                      <option value="inherit">{t('panel.agents.inherit')}</option>
-                      <option value="on">{t('panel.agents.on')}</option>
-                      <option value="off">{t('panel.agents.off')}</option>
+                      <option value="inherit">{t('agents.inherit')}</option>
+                      <option value="on">{t('agents.on')}</option>
+                      <option value="off">{t('agents.off')}</option>
                     </Select>
                   </div>
                 )
@@ -649,14 +649,14 @@ export function AgentPresetConfig({
           )}
         </SettingsRow>
         <SettingsRow
-          title={t('panel.agents.compositionMcpServers')}
-          hint={t('panel.agents.sessionMcpHint')}
+          title={t('agents.compositionMcpServers')}
+          hint={t('agents.sessionMcpHint')}
           stack
         >
           <Select
             value={sessionMcpMode}
             disabled={readOnly}
-            aria-label={t('panel.agents.compositionMcpServers')}
+            aria-label={t('agents.compositionMcpServers')}
             onChange={(event) => {
               const next = event.target.value
               if (next === 'inherit') onCompositionChange({ mcpServers: undefined })
@@ -664,9 +664,9 @@ export function AgentPresetConfig({
               else onCompositionChange({ mcpServers: sessionMcpSelected })
             }}
           >
-            <option value="inherit">{t('panel.agents.modeInherit')}</option>
-            <option value="none">{t('panel.agents.modeNone')}</option>
-            <option value="only">{t('panel.agents.modeOnly')}</option>
+            <option value="inherit">{t('agents.modeInherit')}</option>
+            <option value="none">{t('agents.modeNone')}</option>
+            <option value="only">{t('agents.modeOnly')}</option>
           </Select>
           {sessionMcpMode === 'only' && (
             <MultiCheck
@@ -674,16 +674,16 @@ export function AgentPresetConfig({
               selected={sessionMcpSelected}
               onChange={(next) => onCompositionChange({ mcpServers: next })}
               readOnly={readOnly}
-              searchPlaceholder={t('panel.agents.searchTools')}
-              emptyText={t('panel.agents.noMcpServers')}
+              searchPlaceholder={t('agents.searchTools')}
+              emptyText={t('agents.noMcpServers')}
             />
           )}
         </SettingsRow>
-        <SettingsRow title={t('panel.agents.thinking')} stack>
+        <SettingsRow title={t('agents.thinking')} stack>
           <Select
             value={thinkMode}
             disabled={readOnly}
-            aria-label={t('panel.agents.thinking')}
+            aria-label={t('agents.thinking')}
             onChange={(event) => {
               const next = event.target.value
               if (next === 'inherit') onCompositionChange({ thinking: undefined })
@@ -698,10 +698,10 @@ export function AgentPresetConfig({
                 })
             }}
           >
-            <option value="inherit">{t('panel.agents.thinkingInherit')}</option>
-            <option value="adaptive">{t('panel.agents.thinkingAdaptive')}</option>
-            <option value="disabled">{t('panel.agents.thinkingDisabled')}</option>
-            <option value="enabled">{t('panel.agents.thinkingEnabled')}</option>
+            <option value="inherit">{t('agents.thinkingInherit')}</option>
+            <option value="adaptive">{t('agents.thinkingAdaptive')}</option>
+            <option value="disabled">{t('agents.thinkingDisabled')}</option>
+            <option value="enabled">{t('agents.thinkingEnabled')}</option>
           </Select>
           {thinkMode === 'enabled' && (
             <Input
@@ -709,8 +709,8 @@ export function AgentPresetConfig({
               min={1}
               value={thinkBudget ?? ''}
               disabled={readOnly}
-              aria-label={t('panel.agents.thinkingBudget')}
-              placeholder={t('panel.agents.thinkingBudget')}
+              aria-label={t('agents.thinkingBudget')}
+              placeholder={t('agents.thinkingBudget')}
               onChange={(event) => {
                 const raw = event.target.value
                 const budget = raw === '' ? undefined : Number(raw)

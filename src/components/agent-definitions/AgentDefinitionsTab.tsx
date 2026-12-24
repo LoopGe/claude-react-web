@@ -1,7 +1,7 @@
-// Global settings "Agents" leaf. YAML presets are app-wide (one catalog
-// shared by every session), so the list lives in GlobalSettingsModal, not in
-// a session's settings. The hook fetches on mount, so the request fires only
-// while this leaf is open.
+// Extensions "Agents" pane. YAML presets are app-wide (one catalog shared by
+// every session), so the list lives in the Extensions page, not in a session's
+// settings. The hook fetches on mount, so the request fires only while this
+// pane is open.
 
 import { usePresets } from '../../hooks/usePresets'
 import { AgentPresetsSection } from './AgentPresetsSection'

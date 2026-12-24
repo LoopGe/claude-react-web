@@ -227,7 +227,7 @@ export const en = {
   'panel.persona.noneOption': 'Default',
   'panel.persona.defaultDesc': 'No custom agent — built-in prompt and all tools',
   'panel.persona.empty': 'No custom agents yet',
-  'panel.persona.emptyHint': 'Create one in Global Settings → Agents',
+  'panel.persona.emptyHint': 'Create one in Extensions → Agents',
   'panel.persona.pickerAria': 'Switch agent',
   'panel.persona.search': 'Search agents',
   'panel.persona.searchPlaceholder': 'Search agents…',

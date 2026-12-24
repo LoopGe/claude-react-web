@@ -70,7 +70,7 @@ describe('PluginCenterPage', () => {
   it('opens on Installed and switches to Discover', () => {
     render(<PluginCenterPage />)
 
-    expect(screen.getByRole('heading', { name: 'Plugins' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Extensions' })).toBeTruthy()
     expect(screen.getByRole('tab', { name: 'Installed' }).getAttribute('aria-selected')).toBe('true')
     expect(screen.getByText('Installed', { selector: 'h4' })).toBeTruthy()
 
@@ -97,6 +97,26 @@ describe('PluginCenterPage', () => {
 
     fireEvent.keyDown(discover, { key: 'ArrowRight' })
     expect(screen.getByRole('tab', { name: 'MCP servers' }).getAttribute('aria-selected')).toBe('true')
+
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'MCP servers' }), { key: 'ArrowRight' })
+    expect(screen.getByRole('tab', { name: 'Skills' }).getAttribute('aria-selected')).toBe('true')
+
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Skills' }), { key: 'ArrowRight' })
+    expect(screen.getByRole('tab', { name: 'Agents' }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('applies a pane deep-link request (e.g. openAgents from the picker)', async () => {
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => {
+      if (url === '/presets') return { presets: [] }
+      if (url === '/tool-servers') return { servers: [] }
+      if (url === '/config') return {}
+      return {}
+    })
+    render(<PluginCenterPage paneRequest={{ pane: 'agents', nonce: 1 }} />)
+
+    const agents = screen.getByRole('tab', { name: 'Agents' })
+    expect(agents.getAttribute('aria-selected')).toBe('true')
+    expect(await screen.findByRole('heading', { name: 'Agent presets' })).toBeTruthy()
   })
 
   it('manages configured MCP servers from the MCP servers tab', async () => {

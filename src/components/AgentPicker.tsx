@@ -34,8 +34,8 @@ interface Props {
   disabled?: boolean
   onSelect: (name: string | null) => void
   onClose: () => void
-  /** Opens the global Agents settings tab from the empty state. Absent in
-   *  hosts that cannot reach global settings (tests, embedded surfaces). */
+  /** Opens the Extensions Agents pane from the empty state. Absent in hosts
+   *  that cannot reach the Extensions page (tests, embedded surfaces). */
   onCreateAgent?: () => void
 }
 

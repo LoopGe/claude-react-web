@@ -6,7 +6,7 @@ Status: implemented
 
 Custom agents are YAML presets under `<stateDir>/presets/` ([declarative agent
 presets](../architecture/2026-12-14-declarative-agent-presets.md)). Users edit
-them in Global Settings → Agents or through `/api/presets`, while the model can
+them in Extensions → Agents or through `/api/presets`, while the model can
 already configure its own skill catalog and global MCP servers through the
 in-process `skills-tools` and `mcp-tools` servers ([first-party config
 tools](../architecture/2026-11-06-first-party-config-tools.md)). Without an

@@ -99,7 +99,7 @@ describe('SessionList new-session dialog per-open remount', () => {
     const onOpenPluginCenter = vi.fn()
     const { container } = render(listElement(false, undefined, onOpenPluginCenter))
 
-    const pluginButton = screen.getByRole('button', { name: 'Plugins' })
+    const pluginButton = screen.getByRole('button', { name: 'Extensions' })
     const newButton = container.querySelector('.new-session-btn') as HTMLElement
     expect(
       newButton.compareDocumentPosition(pluginButton) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -113,7 +113,7 @@ describe('SessionList new-session dialog per-open remount', () => {
   it('marks the Plugin Center entry as the current page while it is active', () => {
     render(listElement(false, undefined, () => {}, true))
 
-    const pluginButton = screen.getByRole('button', { name: 'Plugins' })
+    const pluginButton = screen.getByRole('button', { name: 'Extensions' })
     expect(pluginButton.getAttribute('aria-current')).toBe('page')
     expect(pluginButton.className).toContain('active')
   })

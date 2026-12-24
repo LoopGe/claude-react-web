@@ -1,13 +1,11 @@
 // Global application settings modal. Edits config.json fields.
 // All changes are persisted server-side on Save.
 
-import { cloneElement, isValidElement, lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { cloneElement, isValidElement, lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { api } from '../hooks/useApi'
-import { useRecentCwds } from '../hooks/useRecentItems'
 import { getHostCapabilities } from '../host-capabilities'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
-import { IconX, IconCheck, IconChevronDown, IconRefresh, IconSparkles } from './icons/ToolIcons'
-import { EmptyState } from './EmptyState'
+import { IconX, IconCheck, IconChevronDown, IconRefresh } from './icons/ToolIcons'
 import { ErrorBoundary } from './ErrorBoundary'
 import { Skeleton } from './Skeleton'
 import { HoverHint } from './HoverHint'
@@ -17,25 +15,17 @@ import type { SandboxMode } from '../../shared/sandbox'
 import { AUTO_LOCALE_PREFERENCE, LOCALE_DEFINITIONS, isLocalePreference } from '../../shared/i18n/locales'
 import { useT } from '../i18n/useT'
 import { ProfilesSettingsTab } from './ProfilesSettingsTab'
-import { AddSkillCard, type SkillInstallScope } from './settings/AddSkillCard'
-import { SkillPreviewModal } from './settings/SkillPreviewModal'
-import { useSkillPreview } from '../hooks/useSkillPreview'
-import { isProjectSkillScope, isUserSkillScope, projectRootOfSkill, WRITABLE_SKILL_SCOPES } from '../../shared/skills'
-import { basenameOf } from '../utils/paths'
-import type { SkillLoadMode, SkillRecord, SkillUpdateStatus, SkillsListResponse } from '../../shared/skills'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../utils/mergedRef'
 import { useToast } from '../hooks/useToast'
-import { useExitPresence, usePresenceValue } from '../hooks/useExitPresence'
+import { useExitPresence } from '../hooks/useExitPresence'
 import { TRANSCRIPT_DETAIL_MODES } from '../../shared/transcript-detail'
 import { TRANSCRIPT_DETAIL_LABEL_KEYS } from './transcript-detail-labels'
 import { Segmented } from './Segmented'
-import { DirectoryPicker } from './DirectoryPicker'
 import { Switch } from './Switch'
 import { SettingsRow } from './SettingsRow'
 import { DaemonSection } from './settings/DaemonSection'
 import { Overlay } from './Overlay'
-import { AgentDefinitionsTab } from './agent-definitions/AgentDefinitionsTab'
 import { PerformancePanel } from './PerformancePanel'
 import type { PublishedVersions, UpdateActionResult, UpdateInfo } from '../../shared/update-info'
 import { isStableVersion, isUpdateNagNeeded, isVersionNewer } from '../../shared/update-info'
@@ -44,8 +34,7 @@ import { formatError } from '../utils/format-error'
 import { formatRelativeFromMs } from '../utils/format'
 import { SettingsTabNav } from './SettingsTabNav'
 import type { SettingsNavGroup } from './SettingsTabNav'
-import { CLAUDE_REACT_WEB_NAME, CONFIG_FILE_NAME, LOG_LEVEL_ENV, LOG_SCOPES_ENV, NPM_REGISTRY_URL, PROJECT_SKILL_DIR } from './settings/settings-copy'
-import { Checkbox, Radio } from './ui/FormControls'
+import { CLAUDE_REACT_WEB_NAME, CONFIG_FILE_NAME, LOG_LEVEL_ENV, LOG_SCOPES_ENV, NPM_REGISTRY_URL } from './settings/settings-copy'
 
 // ResetConfigDialog is only opened on demand from inside the settings dialog,
 // so load it lazily so the global-settings chunk isn't carrying its weight on
@@ -59,7 +48,7 @@ const ShareTab = lazy(() =>
   import('./ShareTab').then((m) => ({ default: m.ShareTab })),
 )
 
-type Tab = 'profiles' | 'server' | 'appearance' | 'skills' | 'agents' | 'share' | 'logs' | 'about' | 'performance'
+type Tab = 'profiles' | 'server' | 'appearance' | 'share' | 'logs' | 'about' | 'performance'
 
 type LogLevel = 'error' | 'warn' | 'info' | 'debug' | 'trace'
 
@@ -72,10 +61,6 @@ interface LogConfig {
 interface Props {
   open?: boolean
   onClose: () => void
-  /** One-shot request to land on a specific tab (the agent picker's empty
-   *  state opens Global Settings → Agents). The nonce distinguishes repeated
-   *  requests for the same tab. */
-  tabRequest?: { tab: 'agents'; nonce: number } | null
   /** Called after config is saved so the parent can refresh its state. */
   onSaved?: () => void
   /** Update-info shared from <App>. Lets the About tab show the same
@@ -106,7 +91,6 @@ interface Props {
 export function GlobalSettingsModal({
   open = true,
   onClose,
-  tabRequest,
   onSaved,
   updateInfo,
   updateRefreshing,
@@ -122,9 +106,6 @@ export function GlobalSettingsModal({
 }: Props) {
   const t = useT('settings')
   const [tab, setTab] = useState<Tab>('profiles')
-  // The Agents leaf replaces its catalog with a create/edit sub-view that owns
-  // its own Save/Close; hide the global config footer while it is open.
-  const [agentsSubview, setAgentsSubview] = useState(false)
   const settingsBodyRef = useRef<HTMLDivElement | null>(null)
   const setSettingsBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
   const settingsBodyRefMerged = useMergedRef(settingsBodyRef, setSettingsBodyOs)
@@ -141,7 +122,6 @@ export function GlobalSettingsModal({
   const [historyCap, setHistoryCap] = useState(500)
   const [maxGroupPanels, setMaxGroupPanels] = useState(3)
   const [workingStuckMs, setWorkingStuckMs] = useState(0)
-  const [defaultCwd, setDefaultCwd] = useState('')
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>('workspace-write')
 
   // — Appearance tab state ?
@@ -160,10 +140,6 @@ export function GlobalSettingsModal({
   const patchAppearance = useCallback((patch: Partial<ModalAppearancePrefs>) => {
     setAppearance((prev) => ({ ...prev, ...patch }))
   }, [])
-
-  // Skills tab state
-  const [skillLoadMode, setSkillLoadMode] = useState<SkillLoadMode>('default')
-  const [enabledSkills, setEnabledSkills] = useState<string[]>([])
 
   // — About tab state ?
   // The registry URL is editable from the About tab. Empty string =
@@ -186,10 +162,7 @@ export function GlobalSettingsModal({
         setMaxGroupPanels(cfg.maxGroupPanels ?? 3)
         setWorkingStuckMs(cfg.workingStuckMs ?? 0)
         setUpdateCheckRegistry(cfg.updateCheckRegistry ?? '')
-        setDefaultCwd(cfg.defaults?.cwd ?? '')
         setSandboxMode(cfg.sandbox?.mode ?? 'workspace-write')
-        setSkillLoadMode(cfg.skillLoadMode ?? 'default')
-        setEnabledSkills(cfg.enabledSkills ?? [])
         setAppearance(appearanceFromFullConfig(cfg))
       } catch (e) {
         if ((e as Error).name !== 'AbortError') setErr((e as Error).message)
@@ -219,8 +192,6 @@ export function GlobalSettingsModal({
         // delete, so the next reload reverts to the default empty
         // string.
         updateCheckRegistry: updateCheckRegistry.trim() || null,
-        skillLoadMode,
-        enabledSkills: enabledSkills.length > 0 ? enabledSkills : null,
         // The staged appearance slice — exhaustive by construction: its type
         // (ModalAppearancePrefs) and loader only ever contain the six fields
         // this modal owns (four behaviour defaults + interface language).
@@ -255,14 +226,6 @@ export function GlobalSettingsModal({
       ],
     },
     {
-      key: 'extensions',
-      label: t('tab.extensions'),
-      tabs: [
-        { key: 'skills', label: t('tab.skills') },
-        { key: 'agents', label: t('tab.agents') },
-      ],
-    },
-    {
       key: 'system',
       label: t('tab.system'),
       tabs: [
@@ -286,8 +249,6 @@ export function GlobalSettingsModal({
     tab,
     loading,
     err ?? '',
-    skillLoadMode,
-    enabledSkills.join(','),
     updateInfo?.latest ?? '',
     updateError ?? '',
   ].join('|')
@@ -313,12 +274,6 @@ export function GlobalSettingsModal({
     captureSettingsBodyHeight()
     setTab(nextTab)
   }, [captureSettingsBodyHeight, tab])
-  const handledTabRequestRef = useRef(0)
-  useEffect(() => {
-    if (!open || !tabRequest || tabRequest.nonce === handledTabRequestRef.current) return
-    handledTabRequestRef.current = tabRequest.nonce
-    switchTab(tabRequest.tab)
-  }, [open, tabRequest, switchTab])
 
   return (
     <Overlay
@@ -371,21 +326,11 @@ export function GlobalSettingsModal({
                   onPatch={patchAppearance}
                 />
               )}
-              {tab === 'skills' && (
-                <SkillsTab
-                  cwd={defaultCwd}
-                  skillLoadMode={skillLoadMode}
-                  enabledSkills={enabledSkills}
-                  onSkillLoadModeChange={setSkillLoadMode}
-                  onEnabledSkillsChange={setEnabledSkills}
-                />
-              )}
               {tab === 'share' && (
                 <Suspense fallback={<Skeleton className="lazy-tab-loading" />}>
                   <ShareTab />
                 </Suspense>
               )}
-              {tab === 'agents' && <AgentDefinitionsTab onSubviewChange={setAgentsSubview} cwd={defaultCwd} />}
               {tab === 'logs' && <LogsTab />}
               {tab === 'performance' && <PerformancePanel />}
               {tab === 'about' && (
@@ -413,7 +358,6 @@ export function GlobalSettingsModal({
           </div>
         </div>
 
-        {!(tab === 'agents' && agentsSubview) && (
         <div className="modal-footer">
           <span className="hint">{t('global.footer.saved', { file: CONFIG_FILE_NAME })}</span>
           <div className="u-flex u-gap-2">
@@ -423,7 +367,6 @@ export function GlobalSettingsModal({
             </button>
           </div>
         </div>
-        )}
 
         {resetConfigPresence.shouldRender && (
           <Suspense fallback={null}>
@@ -718,312 +661,6 @@ function Stepper({
         disabled={max !== undefined && value >= max}
         onClick={() => commit(curValue + step)}
       >+</button>
-    </div>
-  )
-}
-
-function SkillsTab({
-  cwd: defaultCwd,
-  skillLoadMode,
-  enabledSkills,
-  onSkillLoadModeChange,
-  onEnabledSkillsChange,
-}: {
-  cwd: string
-  skillLoadMode: SkillLoadMode
-  enabledSkills: string[]
-  onSkillLoadModeChange: (mode: SkillLoadMode) => void
-  onEnabledSkillsChange: (skills: string[]) => void
-}) {
-  const t = useT('settings')
-  const [skills, setSkills] = useState<SkillRecord[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  // Installs default to the cross-client shared roots (.agents/skills); the
-  // Project/User toggle picks the level, not the root family.
-  const [importScope, setImportScope] = useState<SkillInstallScope>('agents-project')
-  // Target project for project-scope installs. `defaultCwd` is the server
-  // default (config `defaults.cwd`); the override is what the user picked
-  // here. Null until an explicit pick, so a config reload still wins until
-  // then.
-  const [cwdOverride, setCwdOverride] = useState<string | null>(null)
-  const cwd = cwdOverride ?? defaultCwd
-  const { preview: previewSkill, open: openPreviewRecord, close: closePreview } = useSkillPreview(cwd)
-  // The row highlight must outlive the close click for the modal's exit
-  // fade — hold the record the way SkillPreviewModal holds its content.
-  const previewPresence = usePresenceValue(previewSkill)
-  // Recent projects — the SAME MRU list the New Session dialog offers, so a
-  // project used there is pickable here and vice versa. Threaded through the
-  // shared `useRecentCwds` adapter so every call site (New Session, ChatPanel
-  // relocation, Skills tab) converges on one list.
-  const { recents: recentCwds, remember: rememberCwd, forget: forgetCwd } = useRecentCwds()
-  // Browse dialog for choosing an arbitrary project directory as target.
-  const [showTargetPicker, setShowTargetPicker] = useState(false)
-
-  const refresh = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      const query = cwd ? `?cwd=${encodeURIComponent(cwd)}` : ''
-      const res = await api.get<SkillsListResponse>(`/skills${query}`)
-      setSkills(res.skills ?? [])
-    } catch (e) {
-      setError((e as Error).message)
-    } finally {
-      setLoading(false)
-    }
-  }, [cwd])
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => void refresh(), 0)
-    return () => window.clearTimeout(timer)
-  }, [refresh])
-
-  // Every install path funnels success here: refresh the installed list AND
-  // remember the project it landed in (project scope only — user scope has
-  // no cwd to remember).
-  const handleInstalled = useCallback(() => {
-    if (isProjectSkillScope(importScope) && cwd) rememberCwd(cwd)
-    void refresh()
-  }, [importScope, cwd, rememberCwd, refresh])
-
-  const skillNames = useMemo(() => Array.from(new Set(skills.map((s) => s.name))).sort((a, b) => a.localeCompare(b)), [skills])
-  const userSkills = skills.filter((skill) => isUserSkillScope(skill.scope))
-  const projectSkills = skills.filter((skill) => isProjectSkillScope(skill.scope))
-  const invalidCount = skills.filter((skill) => !skill.valid).length
-
-  const toggleEnabled = (name: string) => {
-    const exists = enabledSkills.includes(name)
-    onEnabledSkillsChange(exists ? enabledSkills.filter((s) => s !== name) : [...enabledSkills, name].sort((a, b) => a.localeCompare(b)))
-  }
-
-  const openSkill = (skill: SkillRecord) => {
-    setError(null)
-    // useSkillPreview is last-click-wins; only the current request's failure
-    // reaches this catch (a superseded one is dropped inside the hook).
-    openPreviewRecord(skill).catch((e: unknown) => setError((e as Error).message))
-  }
-
-  // Update-check results for GitHub-installed skills, keyed `${scope}:${name}`
-  // so a same-named skill in project and user scope never crosses state.
-  const [updateStatus, setUpdateStatus] = useState<Record<string, SkillUpdateStatus>>({})
-  const [checkingUpdates, setCheckingUpdates] = useState(false)
-  const [updatingSkills, setUpdatingSkills] = useState<ReadonlySet<string>>(() => new Set())
-
-  const checkUpdates = async () => {
-    setCheckingUpdates(true)
-    // The Installed Skills list shows every scope, so one click covers all
-    // four roots in parallel; a scope whose request fails only marks its own
-    // rows (functional setState keeps the concurrent merges safe).
-    await Promise.all(WRITABLE_SKILL_SCOPES.map(async (scope) => {
-      try {
-        const res = await api.post<{ updates: SkillUpdateStatus[] }>('/skills/check-updates', {
-          scope,
-          cwd: isProjectSkillScope(scope) ? cwd : undefined,
-        })
-        setUpdateStatus((prev) => {
-          const next = { ...prev }
-          for (const u of res.updates) next[`${u.scope}:${u.name}`] = u
-          return next
-        })
-      } catch (e) {
-        const message = (e as Error).message
-        setUpdateStatus((prev) => {
-          const next = { ...prev }
-          for (const s of skills) {
-            if (s.scope === scope && s.source) {
-              next[`${s.scope}:${s.name}`] = { scope, name: s.name, hasUpdate: false, error: message }
-            }
-          }
-          return next
-        })
-      }
-    }))
-    setCheckingUpdates(false)
-  }
-
-  const updateSkill = async (skill: SkillRecord) => {
-    const key = `${skill.scope}:${skill.name}`
-    setUpdatingSkills((prev) => new Set(prev).add(key))
-    try {
-      await api.post('/skills/remote/update', {
-        scope: skill.scope,
-        cwd: isProjectSkillScope(skill.scope) ? cwd : undefined,
-        name: skill.name,
-      })
-      setUpdateStatus((prev) => {
-        const next = { ...prev }
-        delete next[key]
-        return next
-      })
-      handleInstalled()
-    } catch (e) {
-      setUpdateStatus((prev) => ({
-        ...prev,
-        [key]: { scope: skill.scope, name: skill.name, hasUpdate: false, error: (e as Error).message },
-      }))
-    } finally {
-      setUpdatingSkills((prev) => {
-        const next = new Set(prev)
-        next.delete(key)
-        return next
-      })
-    }
-  }
-
-  const loadModeOptions: Array<{ mode: SkillLoadMode; title: string; desc: string }> = [
-    { mode: 'default', title: t('global.skills.modeDefault'), desc: t('global.skills.modeDefaultDesc') },
-    { mode: 'all', title: t('global.skills.modeAll'), desc: t('global.skills.modeAllDesc') },
-    { mode: 'allowlist', title: t('global.skills.modeAllowlist'), desc: t('global.skills.modeAllowlistDesc') },
-  ]
-
-  return (
-    <div className="settings-stack">
-      <div className="settings-tab-head">
-        <h4>{t('tab.skills')}</h4>
-        <div className="settings-skill-stats">
-          <span><strong>{skills.length}</strong> {t('global.skills.statTotal')}</span>
-          <span><strong>{projectSkills.length}</strong> {t('global.skills.statProject')}</span>
-          <span><strong>{userSkills.length}</strong> {t('global.skills.statUser')}</span>
-          {invalidCount > 0 && <span className="warn"><strong>{invalidCount}</strong> {t('skill.invalid')}</span>}
-        </div>
-      </div>
-
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <h4>{t('global.skills.sessionLoading')}</h4>
-          <span className="settings-group-desc">{t('global.skills.sessionLoadingDesc')}</span>
-        </div>
-        <div className="settings-group-body">
-          <div className="settings-skill-mode-grid">
-            {loadModeOptions.map((option) => (
-              <label key={option.mode} className={`settings-skill-mode-card${skillLoadMode === option.mode ? ' active' : ''}`}>
-                <Radio checked={skillLoadMode === option.mode} onChange={() => onSkillLoadModeChange(option.mode)} />
-                <span>
-                  <strong>{option.title}</strong>
-                  <small>{option.desc}</small>
-                </span>
-              </label>
-            ))}
-          </div>
-          {skillLoadMode === 'allowlist' && (
-            <div className="settings-skill-allowlist">
-              {skillNames.length === 0 && <EmptyState icon={<IconSparkles size={16} />} title={t('global.skills.noneYet')} />}
-              {skillNames.map((name) => (
-                <label key={name} className={`settings-skill-check${enabledSkills.includes(name) ? ' active' : ''}`}>
-                  <Checkbox checked={enabledSkills.includes(name)} onChange={() => toggleEnabled(name)} />
-                  <span>{name}</span>
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
-
-      <AddSkillCard
-        skills={skills}
-        cwd={cwd}
-        recentCwds={recentCwds}
-        importScope={importScope}
-        onScopeChange={setImportScope}
-        onPickTarget={setCwdOverride}
-        onForgetTarget={forgetCwd}
-        onInstalled={handleInstalled}
-        onRefresh={() => void refresh()}
-        onImported={(skill) => void openSkill(skill)}
-        onBrowseTarget={() => setShowTargetPicker(true)}
-      />
-
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <div className="settings-group-head-row">
-            <h4>{t('global.skills.installed')}</h4>
-            <div className="settings-skill-head-actions">
-              <button className="btn" onClick={() => void checkUpdates()} disabled={checkingUpdates}>
-                {checkingUpdates ? t('global.skills.checkingUpdates') : t('global.skills.checkUpdates')}
-              </button>
-              <button className="btn" onClick={() => void refresh()} disabled={loading}><IconRefresh size={14} /> {loading ? t('global.skills.refreshing') : t('global.skills.refresh')}</button>
-            </div>
-          </div>
-          <span className="settings-group-desc">
-            {skills.length} {t.plural('global.skills.fsSkillSuffix', skills.length)}
-            {t('global.skills.installedSuffix')}
-          </span>
-        </div>
-        <div className="settings-group-body">
-          {error && <div className="settings-error">{error}</div>}
-          <div className="settings-skill-grid">
-            <div className="settings-skill-list">
-              {skills.length === 0 && <EmptyState icon={<IconSparkles size={16} />} title={t('global.skills.emptyInstalled')} />}
-              {skills.map((skill) => {
-                const key = `${skill.scope}:${skill.name}`
-                const status = updateStatus[key]
-                const projectRoot = projectRootOfSkill(skill)
-                const projectName = projectRoot ? basenameOf(projectRoot) : null
-                return (
-                  <div key={key} className="settings-skill-item">
-                    <button
-                      className={`settings-skill-row${previewPresence.value?.scope === skill.scope && previewPresence.value?.name === skill.name ? ' active' : ''}${!skill.valid ? ' invalid' : ''}`}
-                      onClick={() => void openSkill(skill)}
-                    >
-                      <span className="settings-skill-name">{skill.name}</span>
-                      <span className="settings-card-badge">{skill.scope}</span>
-                      {projectName && (
-                        <HoverHint label={projectRoot} side="top" disabled={!projectRoot}>
-                          <span className="settings-card-badge settings-skill-project-badge">
-                            {projectName}
-                          </span>
-                        </HoverHint>
-                      )}
-                      {!skill.valid && <span className="settings-card-badge warn">{t('skill.invalid')}</span>}
-                      <span className="settings-skill-desc">{skill.description || skill.errors[0] || t('global.skills.noDescription')}</span>
-                      <span className="settings-skill-path-mini">{skill.relativePath || skill.path}</span>
-                    </button>
-                    {skill.source && (
-                      <div className="settings-skill-update-row">
-                        <HoverHint label={skill.source.source} side="top">
-                          <span className="settings-skill-source">{skill.source.source}</span>
-                        </HoverHint>
-                        {status?.hasUpdate && (
-                          <>
-                            <span className="settings-card-badge warn">{t('global.skills.updateAvailable')}</span>
-                            <button
-                              type="button"
-                              className="btn"
-                              disabled={updatingSkills.has(key)}
-                              onClick={() => void updateSkill(skill)}
-                            >
-                              {updatingSkills.has(key) ? t('global.skills.updating') : t('global.skills.update')}
-                            </button>
-                          </>
-                        )}
-                        {status?.error && <span className="settings-skill-row-error">{status.error}</span>}
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <SkillPreviewModal skill={previewSkill} onClose={closePreview} />
-
-      {showTargetPicker && (
-        <DirectoryPicker
-          title={t('global.skills.pickProject')}
-          selectLabel={t('global.skills.installHere')}
-          footerHint={t('global.skills.installHereHint', { path: PROJECT_SKILL_DIR })}
-          initialPath={cwd}
-          onPick={(path) => {
-            setCwdOverride(path)
-            rememberCwd(path)
-            setShowTargetPicker(false)
-          }}
-          onClose={() => setShowTargetPicker(false)}
-        />
-      )}
     </div>
   )
 }

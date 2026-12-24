@@ -20,8 +20,8 @@ export const zh = {
   'createMenu.promptMessage': '为分组命名。',
   'createMenu.promptPlaceholder': '分组名称',
 
-  'plugins.open': '插件中心',
-  'plugins.hint': '安装、启用和配置应用插件',
+  'plugins.open': '扩展',
+  'plugins.hint': '管理插件、连接器、MCP 服务器、技能与智能体',
   'automations.open': '自动任务',
   'automations.hint': '按计划运行的代理任务',
   'automations.palette': '打开自动任务',

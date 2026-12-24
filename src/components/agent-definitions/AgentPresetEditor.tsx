@@ -77,7 +77,7 @@ export function AgentPresetEditor({
   onDuplicated,
   cwd,
 }: AgentPresetEditorProps) {
-  const t = useT('settingsPanel')
+  const t = useT('pluginCenter')
   const [tab, setTab] = useState<Tab>('configure')
   const [yaml, setYaml] = useState<string | null>(null)
   const [savedYaml, setSavedYaml] = useState<string | null>(null)
@@ -134,7 +134,7 @@ export function AgentPresetEditor({
         setValidatedYaml(null)
         setDiagnostics([])
         setLoadFailed(true)
-        setError(tRef.current('panel.agents.loadYamlFailed', { error: formatError(cause) }))
+        setError(tRef.current('agents.loadYamlFailed', { error: formatError(cause) }))
       })
     return () => {
       cancelled = true
@@ -183,7 +183,7 @@ export function AgentPresetEditor({
       setDiagnostics(result.diagnostics ?? [])
       setValidatedYaml(yaml)
     } catch (cause) {
-      setError(t('panel.agents.validateFailed', { error: formatError(cause) }))
+      setError(t('agents.validateFailed', { error: formatError(cause) }))
     } finally {
       setValidating(false)
     }
@@ -200,7 +200,7 @@ export function AgentPresetEditor({
     } catch (cause) {
       const bodyDiagnostics = diagnosticsFromError(cause)
       if (bodyDiagnostics.length > 0) setDiagnostics(bodyDiagnostics)
-      setError(t('panel.agents.saveYamlFailed', { error: formatError(cause) }))
+      setError(t('agents.saveYamlFailed', { error: formatError(cause) }))
     } finally {
       setSaving(false)
     }
@@ -229,7 +229,7 @@ export function AgentPresetEditor({
 
   const duplicate = async () => {
     if (!doc || !copyName.trim()) {
-      setCopyError(t('panel.agents.copyNameRequired'))
+      setCopyError(t('agents.copyNameRequired'))
       return
     }
     setCopying(true)
@@ -240,15 +240,15 @@ export function AgentPresetEditor({
       await api.post('/presets', { yaml: copyYaml })
       await (onDuplicated ?? onSaved)(nextName)
     } catch (cause) {
-      setCopyError(t('panel.agents.copyFailed', { error: formatError(cause) }))
+      setCopyError(t('agents.copyFailed', { error: formatError(cause) }))
     } finally {
       setCopying(false)
     }
   }
 
   const title = readOnly
-    ? t('panel.agents.viewTitle', { name })
-    : t('panel.agents.editTitle', { name })
+    ? t('agents.viewTitle', { name })
+    : t('agents.editTitle', { name })
   const saveDisabled = saving || validating || !saveAllowed || !dirty
 
   return (
@@ -257,7 +257,7 @@ export function AgentPresetEditor({
         <h4>
           {title}
           {readOnly && (
-            <span className="settings-card-badge built-in">{t('panel.agents.builtin')}</span>
+            <span className="settings-card-badge built-in">{t('agents.builtin')}</span>
           )}
         </h4>
         <div className="settings-section-head-actions">
@@ -270,7 +270,7 @@ export function AgentPresetEditor({
               onClick={() => void validate()}
               disabled={validating || saving || yaml === null}
             >
-              {validating ? t('panel.agents.validating') : t('panel.agents.validate')}
+              {validating ? t('agents.validating') : t('agents.validate')}
             </button>
           )}
           {!readOnly && tab !== 'preview' && (
@@ -279,7 +279,7 @@ export function AgentPresetEditor({
               onClick={() => void save()}
               disabled={saveDisabled}
             >
-              {t('panel.agents.save')}
+              {t('agents.save')}
             </button>
           )}
         </div>
@@ -294,7 +294,7 @@ export function AgentPresetEditor({
           className={`global-settings-tab${tab === 'configure' ? ' active' : ''}`}
           onClick={() => setTab('configure')}
         >
-          {t('panel.agents.configureTab')}
+          {t('agents.configureTab')}
         </button>
         <button
           role="tab"
@@ -302,7 +302,7 @@ export function AgentPresetEditor({
           className={`global-settings-tab${tab === 'preview' ? ' active' : ''}`}
           onClick={() => setTab('preview')}
         >
-          {t('panel.agents.previewTab')}
+          {t('agents.previewTab')}
         </button>
         <button
           role="tab"
@@ -310,25 +310,25 @@ export function AgentPresetEditor({
           className={`global-settings-tab${tab === 'yaml' ? ' active' : ''}`}
           onClick={() => setTab('yaml')}
         >
-          {t('panel.agents.yamlTab')}
+          {t('agents.yamlTab')}
         </button>
       </div>
 
       {tab === 'configure' ? (
-        <div role="tabpanel" aria-label={t('panel.agents.configureTab')} className="preset-tabpanel">
+        <div role="tabpanel" aria-label={t('agents.configureTab')} className="preset-tabpanel">
           {yaml === null ? (
-            <div className="settings-note">{t('panel.agents.loadingYaml')}</div>
+            <div className="settings-note">{t('agents.loadingYaml')}</div>
           ) : doc === undefined ? (
             <div className="preset-config-broken">
-              <div className="settings-card-error">{t('panel.agents.yamlBrokenConfigure')}</div>
+              <div className="settings-card-error">{t('agents.yamlBrokenConfigure')}</div>
               <button className="btn btn-sm" onClick={() => setTab('yaml')}>
-                {t('panel.agents.fixInYaml')}
+                {t('agents.fixInYaml')}
               </button>
             </div>
           ) : (
             <>
               <div className="settings-note preset-config-hint">
-                {readOnly ? t('panel.agents.builtinReadOnly') : t('panel.agents.configHint')}
+                {readOnly ? t('agents.builtinReadOnly') : t('agents.configHint')}
               </div>
               <AgentPresetConfig
                 doc={doc}
@@ -340,16 +340,16 @@ export function AgentPresetEditor({
               />
               {readOnly && (
                 <section className="preset-config-group">
-                  <h4>{t('panel.agents.copyToCustom')}</h4>
+                  <h4>{t('agents.copyToCustom')}</h4>
                   <SettingsRow
-                    title={t('panel.agents.copyName')}
-                    hint={t('panel.agents.copyToCustomHint')}
+                    title={t('agents.copyName')}
+                    hint={t('agents.copyToCustomHint')}
                     stack
                   >
                     <Input
                       type="text"
                       value={copyName}
-                      aria-label={t('panel.agents.copyName')}
+                      aria-label={t('agents.copyName')}
                       onChange={(e) => setCopyName(e.target.value)}
                     />
                     <button
@@ -357,7 +357,7 @@ export function AgentPresetEditor({
                       onClick={() => void duplicate()}
                       disabled={copying || !copyName.trim()}
                     >
-                      {copying ? t('panel.agents.copying') : t('panel.agents.copyToCustomAction')}
+                      {copying ? t('agents.copying') : t('agents.copyToCustomAction')}
                     </button>
                     {copyError && <div className="settings-card-error">{copyError}</div>}
                   </SettingsRow>
@@ -367,16 +367,16 @@ export function AgentPresetEditor({
           )}
         </div>
       ) : tab === 'preview' ? (
-        <div role="tabpanel" aria-label={t('panel.agents.previewTab')} className="preset-tabpanel">
+        <div role="tabpanel" aria-label={t('agents.previewTab')} className="preset-tabpanel">
           {dirty && !readOnly && (
-            <div className="settings-note">{t('panel.agents.previewDirty')}</div>
+            <div className="settings-note">{t('agents.previewDirty')}</div>
           )}
           {previewError !== null ? (
             <div className="settings-card-error">
-              {t('panel.agents.previewFailed', { error: previewError })}
+              {t('agents.previewFailed', { error: previewError })}
             </div>
           ) : preview === null ? (
-            <div className="settings-note">{t('panel.agents.previewLoading')}</div>
+            <div className="settings-note">{t('agents.previewLoading')}</div>
           ) : (
             <ResolvedPreview preset={preview} />
           )}
@@ -385,17 +385,17 @@ export function AgentPresetEditor({
           )}
         </div>
       ) : (
-        <div role="tabpanel" aria-label={t('panel.agents.yamlTab')} className="preset-tabpanel">
+        <div role="tabpanel" aria-label={t('agents.yamlTab')} className="preset-tabpanel">
           <section className="settings-section">
             <div className="settings-note">
-              {readOnly ? t('panel.agents.builtinReadOnly') : t('panel.agents.yamlHint')}
+              {readOnly ? t('agents.builtinReadOnly') : t('agents.yamlHint')}
             </div>
             {yaml === null ? (
-              <div className="settings-note">{t('panel.agents.loadingYaml')}</div>
+              <div className="settings-note">{t('agents.loadingYaml')}</div>
             ) : (
               <Textarea
                 className="preset-yaml"
-                aria-label={t('panel.agents.yamlEditor')}
+                aria-label={t('agents.yamlEditor')}
                 rows={18}
                 spellCheck={false}
                 readOnly={readOnly}
@@ -417,18 +417,18 @@ export function AgentPresetEditor({
 
 function diagnosticText(
   diagnostic: AgentPresetDiagnostic,
-  t: TFunction<'settingsPanel'>,
+  t: TFunction<'pluginCenter'>,
 ): string {
   const parts: string[] = []
-  if (diagnostic.severity === 'warning') parts.push(t('panel.agents.warning'))
+  if (diagnostic.severity === 'warning') parts.push(t('agents.warning'))
   if (diagnostic.line !== undefined) {
     parts.push(
       diagnostic.column !== undefined
-        ? t('panel.agents.diagnosticLineColumn', {
+        ? t('agents.diagnosticLineColumn', {
             line: diagnostic.line,
             column: diagnostic.column,
           })
-        : t('panel.agents.diagnosticLine', { line: diagnostic.line }),
+        : t('agents.diagnosticLine', { line: diagnostic.line }),
     )
   }
   parts.push(
@@ -438,11 +438,11 @@ function diagnosticText(
 }
 
 function DiagnosticList({ diagnostics }: { diagnostics: AgentPresetDiagnostic[] }) {
-  const t = useT('settingsPanel')
+  const t = useT('pluginCenter')
   const errors = hasErrors(diagnostics)
   return (
     <div className={errors ? 'settings-card-error' : 'settings-note'} role="status">
-      <div>{t('panel.agents.diagnostic')}</div>
+      <div>{t('agents.diagnostic')}</div>
       {diagnostics.map((diagnostic, index) => (
         <div key={`${diagnostic.path}:${diagnostic.message}:${index}`}>
           {diagnosticText(diagnostic, t)}
@@ -489,19 +489,19 @@ function SelectionChips({
 }
 
 function ToolServers({ servers }: { servers?: Record<string, boolean> }) {
-  const t = useT('settingsPanel')
+  const t = useT('pluginCenter')
   if (servers === undefined) {
-    return <span className="hint">{t('panel.agents.previewInherit')}</span>
+    return <span className="hint">{t('agents.previewInherit')}</span>
   }
   const entries = Object.entries(servers)
   if (entries.length === 0) {
-    return <span className="hint">{t('panel.agents.previewNone')}</span>
+    return <span className="hint">{t('agents.previewNone')}</span>
   }
   return (
     <span className="preset-chips">
       {entries.map(([server, enabled]) => (
         <span key={server} className="settings-card-badge">
-          <code>{server}</code> {enabled ? t('panel.agents.previewOn') : t('panel.agents.previewOff')}
+          <code>{server}</code> {enabled ? t('agents.previewOn') : t('agents.previewOff')}
         </span>
       ))}
     </span>
@@ -513,72 +513,72 @@ function mcpServerName(spec: AgentMcpServerSpec): string {
 }
 
 function ResolvedPreview({ preset }: { preset: ResolvedPreset }) {
-  const t = useT('settingsPanel')
+  const t = useT('pluginCenter')
   const { definition, session } = preset
   return (
     <>
       <section className="preset-preview-group">
-        <h4>{t('panel.agents.previewPersona')}</h4>
-        <PreviewRow label={t('panel.agents.description')}>
-          {definition.description || <span className="hint">{t('panel.agents.previewNone')}</span>}
+        <h4>{t('agents.previewPersona')}</h4>
+        <PreviewRow label={t('agents.description')}>
+          {definition.description || <span className="hint">{t('agents.previewNone')}</span>}
         </PreviewRow>
-        <PreviewRow label={t('panel.agents.prompt')}>
+        <PreviewRow label={t('agents.prompt')}>
           {definition.prompt ? (
             <pre className="diag-stderr">{definition.prompt}</pre>
           ) : (
-            <span className="hint">{t('panel.agents.previewNone')}</span>
+            <span className="hint">{t('agents.previewNone')}</span>
           )}
         </PreviewRow>
       </section>
 
       <section className="preset-preview-group">
-        <h4>{t('panel.agents.previewCapabilities')}</h4>
-        <PreviewRow label={t('panel.agents.tools')}>
-          <Chips items={definition.tools} fallback={t('panel.agents.default')} />
+        <h4>{t('agents.previewCapabilities')}</h4>
+        <PreviewRow label={t('agents.tools')}>
+          <Chips items={definition.tools} fallback={t('agents.default')} />
         </PreviewRow>
         {definition.disallowedTools !== undefined && definition.disallowedTools.length > 0 && (
-          <PreviewRow label={t('panel.agents.disallowedTools')}>
-            <Chips items={definition.disallowedTools} fallback={t('panel.agents.previewNone')} />
+          <PreviewRow label={t('agents.disallowedTools')}>
+            <Chips items={definition.disallowedTools} fallback={t('agents.previewNone')} />
           </PreviewRow>
         )}
-        <PreviewRow label={t('panel.agents.skills')}>
-          <Chips items={definition.skills} fallback={t('panel.agents.previewNone')} />
+        <PreviewRow label={t('agents.skills')}>
+          <Chips items={definition.skills} fallback={t('agents.previewNone')} />
         </PreviewRow>
-        <PreviewRow label={t('panel.agents.mcpServers')}>
+        <PreviewRow label={t('agents.mcpServers')}>
           <Chips
             items={definition.mcpServers?.map(mcpServerName)}
-            fallback={t('panel.agents.previewNone')}
+            fallback={t('agents.previewNone')}
           />
         </PreviewRow>
-        <PreviewRow label={t('panel.agents.model')}>
-          {definition.model ?? <span className="hint">{t('panel.agents.default')}</span>}
+        <PreviewRow label={t('agents.model')}>
+          {definition.model ?? <span className="hint">{t('agents.default')}</span>}
         </PreviewRow>
-        <PreviewRow label={t('panel.agents.effort')}>
+        <PreviewRow label={t('agents.effort')}>
           {definition.effort === undefined ? (
-            <span className="hint">{t('panel.agents.default')}</span>
+            <span className="hint">{t('agents.default')}</span>
           ) : typeof definition.effort === 'number' ? (
             String(definition.effort)
           ) : (
             reasoningEffortName(definition.effort)
           )}
         </PreviewRow>
-        <PreviewRow label={t('panel.agents.permissionMode')}>
+        <PreviewRow label={t('agents.permissionMode')}>
           {definition.permissionMode ?? (
-            <span className="hint">{t('panel.agents.permissionInherit')}</span>
+            <span className="hint">{t('agents.permissionInherit')}</span>
           )}
         </PreviewRow>
       </section>
 
       <section className="preset-preview-group">
-        <h4>{t('panel.agents.previewComposition')}</h4>
-        <PreviewRow label={t('panel.agents.toolServers')}>
+        <h4>{t('agents.previewComposition')}</h4>
+        <PreviewRow label={t('agents.toolServers')}>
           <ToolServers servers={session.firstPartyTools} />
         </PreviewRow>
-        <PreviewRow label={t('panel.agents.compositionMcpServers')}>
+        <PreviewRow label={t('agents.compositionMcpServers')}>
           <SelectionChips
             items={session.enabledMcpServers}
-            inherit={t('panel.agents.previewInherit')}
-            none={t('panel.agents.previewNone')}
+            inherit={t('agents.previewInherit')}
+            none={t('agents.previewNone')}
           />
         </PreviewRow>
       </section>

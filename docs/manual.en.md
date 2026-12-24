@@ -392,7 +392,7 @@ Two different things live in this chapter — keep them straight:
 
 ![Global MCP config](screenshots/manual/ch8-global-mcp.png)
 
-**Global config** lives in Plugin Center → `MCP servers`: `Import` / `Export` / `+ Add Server`. Each server card offers:
+**Global config** lives in Extensions → `MCP servers`: `Import` / `Export` / `+ Add Server`. Each server card offers:
 
 | Button | Effect |
 | --- | --- |
@@ -408,13 +408,13 @@ Watch the `Include secret values (env/headers)` checkbox on export: ticked, secr
 
 ### 8.2 Claude plugin marketplace
 
-Global Settings → `Marketplace`: paste a public https git repository (e.g. `https://github.com/owner/repo`) plus an optional ref and press `Add` to clone the catalog. Each plugin has an `ON`/`OFF` toggle; marketplace cards support `Refresh`, `Update all`, and `Del`.
+Extensions → `Discover`: paste a public https git repository (e.g. `https://github.com/owner/repo`) plus an optional ref and press `Add` to clone the catalog. Each plugin has an `ON`/`OFF` toggle; marketplace cards support `Refresh`, `Update all`, and `Del`.
 
 ### 8.3 App plugins (Mods)
 
 ![App plugins](screenshots/manual/ch8-app-plugins.png)
 
-Global Settings → `App Plugins`. Two install paths:
+Extensions → `Installed` (use `Add plugin` in the page header). Two install paths:
 
 - **Marketplace**: enter a GitHub repo URL (+ optional subdirectory) → `Add` → expand the marketplace row → `Install` per plugin;
 - **Local directory**: paste a path into `Local plugin directory path…` → `Install` (or `Browse` to pick a folder).
@@ -435,11 +435,11 @@ Once installed, each row has `Disable`/`Enable` and `Uninstall`, and expands int
 
 ![Custom agents](screenshots/manual/ch8-agents.png)
 
-Global Settings → `Agents`: `New` creates a custom agent with `Name`, `Description`, `Prompt`, `Tools`/`Disallowed tools`/`MCP servers`/`Skills`, `Model`, `Effort`, `Permission mode`, `Max turns`, `Background`, `Memory`, `Initial message`, plus the advanced `Observer` fields. Afterwards, pick it as the main thread via the new-session `Agent` field, or switch anytime with the `Persona` chip at the bottom of the composer, left of the project name; the menu's search box filters agents by name or description.
+Extensions → `Agents`: `New` creates a custom agent with `Name`, `Description`, `Prompt`, `Tools`/`Disallowed tools`/`MCP servers`/`Skills`, `Model`, `Effort`, `Permission mode`, `Max turns`, `Background`, `Memory`, `Initial message`, plus the advanced `Observer` fields. Afterwards, pick it as the main thread via the new-session `Agent` field, or switch anytime with the `Persona` chip at the bottom of the composer, left of the project name; the menu's search box filters agents by name or description.
 
 ### 8.5 Skills
 
-Global Settings → `Skills` controls how skills load (`Session Skill Loading`: `SDK default` / `Enable all discovered skills` / `Enable selected skills only`), installs skills from a folder (`Install from folder`, scoped `Project` or `User`), and previews each skill. The **per-session** policy lives in Session settings → `Context`, in the `Session skill policy` card.
+Extensions → `Skills` controls how skills load (`Session Skill Loading`: `SDK default` / `Enable all discovered skills` / `Enable selected skills only`), installs skills from a folder (`Install from folder`, scoped `Project` or `User`), and previews each skill. The **per-session** policy lives in Session settings → `Context`, in the `Session skill policy` card.
 
 ### 8.6 Hooks
 
@@ -462,7 +462,7 @@ Session settings → `Hooks`: pick events from `Available Events` (grouped Tool 
 
 ![Session settings General](screenshots/manual/ch9-session-general.png)
 
-Tabs in order: `General` · `Appearance` · `Context` · `Hooks` · `Plugins` · `MCP Servers` · `Tools` · `Usage` · `Diagnostics`. App-wide pages (`Agents`, `Performance`) live in Global Settings.
+Tabs in order: `General` · `Appearance` · `Context` · `Hooks` · `Plugins` · `MCP Servers` · `Tools` · `Usage` · `Diagnostics`. Performance lives in Global Settings; the global Agents catalog (and the other extension surfaces) live on the Extensions page.
 
 - **General**: read-only `Session ID` / `CWD` / `Created`; editable `Title`, `Profile`, `Model`, `Permission mode`, `Apply settings` (FlagSettings, see 5.4); the `Memory` group (`Auto-memory`, `Memory directory`, `Background memory consolidation`); and the `Sandbox` group.
 - **Appearance**: per-session overrides of three switches (`Show pinned "current question" header`, `Auto-generate session recap`, `Use collapsible tool-group cards`), each with `Reset (inherit global)`.
@@ -479,7 +479,7 @@ Tabs in order: `General` · `Appearance` · `Context` · `Hooks` · `Plugins` ·
 
 ![Global Settings](screenshots/manual/ch9-global-server.png)
 
-Tabs: `Profiles` · `Server` · `Appearance` · `Skills` · `Agents` · `Marketplace` · `App Plugins` · `Open on phone` · `Logs` · `About` · `Performance`. The footer notes `Changes are saved to config.json`; press `Save` to persist.
+Tabs: `Profiles` · `Server` · `Appearance` · `Logs` · `About` · `Performance` · `Open on phone`. Plugins, connectors, MCP servers, skills, agents and tool servers live on the main-column Extensions page. The footer notes `Changes are saved to config.json`; press `Save` to persist.
 
 - **Server**: `Max upload size`, `History cap`, and `Working-stuck timeout`.
 - **Appearance**: the defaults (pinned current question, auto recap, tool-group cards). `Transcript spacing`, `Message text density`, `Font size`, and `Animation speed` now live in the header's Theme menu and save immediately. Message cards are headerless — hover a card to see its full date and time.

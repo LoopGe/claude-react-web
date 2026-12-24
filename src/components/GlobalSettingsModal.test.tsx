@@ -33,14 +33,15 @@ describe('GlobalSettingsModal Profiles tab', () => {
 })
 
 describe('GlobalSettingsModal app-wide leaves', () => {
-  it('hosts Agents under Extensions and Performance under System', async () => {
+  it('hosts Performance under System and omits the retired Extensions group', async () => {
     mockGet({})
     render(<GlobalSettingsModal open onClose={() => {}} onSaved={() => {}} />)
-    await waitFor(() => expect(screen.getByText('Extensions')).toBeTruthy())
-    fireEvent.click(screen.getByText('Extensions'))
-    await waitFor(() => expect(screen.getByText('Agents')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('General')).toBeTruthy())
+    expect(screen.queryByText('Extensions')).toBeNull()
     fireEvent.click(screen.getByText('System'))
     await waitFor(() => expect(screen.getByText('Performance')).toBeTruthy())
+    expect(screen.queryByText('Agents')).toBeNull()
+    expect(screen.queryByText('Skills')).toBeNull()
   })
 })
 
@@ -415,11 +416,11 @@ describe('GlobalSettingsModal grouped tab nav', () => {
   const groupBtns = () => [...document.querySelectorAll('.settings-tab-groups button')]
   const leafBtns = () => [...document.querySelectorAll('.settings-tab-leaves button')]
 
-  it('renders three group pills and only the active group’s leaves', async () => {
+  it('renders two group pills and only the active group’s leaves', async () => {
     mockGet({})
     render(<GlobalSettingsModal open onClose={() => {}} onSaved={() => {}} />)
     await waitFor(() => expect(screen.getByText('Profiles')).toBeTruthy())
-    expect(groupBtns().map((b) => b.textContent)).toEqual(['General', 'Extensions', 'System'])
+    expect(groupBtns().map((b) => b.textContent)).toEqual(['General', 'System'])
     expect(leafBtns().map((b) => b.textContent)).toEqual(['Profiles', 'Server', 'Appearance'])
   })
 
@@ -431,94 +432,18 @@ describe('GlobalSettingsModal grouped tab nav', () => {
       </ToastProvider>,
     )
     await waitFor(() => expect(screen.getByText('Profiles')).toBeTruthy())
-    fireEvent.click(groupBtns().find((b) => b.textContent === 'Extensions')!)
-    await waitFor(() => expect(screen.getByText('Agents')).toBeTruthy())
+    fireEvent.click(groupBtns().find((b) => b.textContent === 'System')!)
+    await waitFor(() => expect(screen.getByText('About')).toBeTruthy())
     expect(leafBtns().map((b) => b.textContent)).toEqual([
-      'Skills', 'Agents',
+      'Logs', 'About', 'Performance', 'Open on phone',
     ])
-    // MCP server management moved to the Plugin Center; Settings must not
-    // keep a second entry.
-    expect(screen.queryByText('MCP Servers')).toBeNull()
-    // Plugin management is a top-level surface; Settings must not link to it.
+    // Extensions moved to the main-column Extensions page; Settings must not
+    // keep a second entry for Skills or Agents.
+    expect(screen.queryByText('Skills')).toBeNull()
+    expect(screen.queryByText('Agents')).toBeNull()
     expect(screen.queryByText('App Plugins')).toBeNull()
-    // The group click must land on the group's FIRST leaf (Skills), not
+    // The group click must land on the group's FIRST leaf (Logs), not
     // merely render the row.
-    expect(document.querySelector('.settings-tab-leaves .active')?.textContent).toBe('Skills')
-  })
-})
-
-describe('GlobalSettingsModal Skills preview modal', () => {
-  beforeEach(() => {
-    vi.mocked(api.put).mockResolvedValue({})
-    vi.mocked(api.post).mockReset()
-    vi.mocked(api.get).mockClear()
-  })
-
-  /** A project skill whose body exercises the markdown pipeline: a heading,
-   *  bold text, and a list. */
-  const previewSkill = {
-    scope: 'project',
-    name: 'find-skills',
-    description: 'Helps users discover and install agent skills',
-    path: '/work/proj/.claude/skills/find-skills/SKILL.md',
-    relativePath: '.claude/skills/find-skills/SKILL.md',
-    readOnly: false,
-    valid: true,
-    errors: [],
-    content: [
-      '---',
-      'name: find-skills',
-      'description: Helps users discover and install agent skills',
-      '---',
-      '',
-      '# Find Skills',
-      '',
-      'This skill helps you discover **agent skills** quickly.',
-      '',
-      '- one',
-      '- two',
-    ].join('\n'),
-  }
-
-  const openPreview = async () => {
-    vi.mocked(api.get).mockImplementation((url: string) => {
-      if (url === '/mcp-config') return Promise.resolve({ servers: [] })
-      if (url === '/log') return Promise.resolve({ level: 'info', availableLevels: ['error', 'warn', 'info', 'debug', 'trace'] })
-      if (url === '/log/file') return Promise.resolve({ enabled: false, path: null })
-      if (url.startsWith('/skills/search')) return Promise.resolve({ skills: [] })
-      if (url.includes('/skills/project/find-skills')) return Promise.resolve({ skill: previewSkill })
-      if (url.startsWith('/skills')) return Promise.resolve({ skills: [previewSkill] })
-      return Promise.resolve({ defaults: { cwd: '/work/proj' } })
-    })
-    render(
-      <ToastProvider>
-        <GlobalSettingsModal open onClose={() => {}} onSaved={() => {}} />
-      </ToastProvider>,
-    )
-    await waitFor(() => expect(screen.getByText('Extensions')).toBeTruthy())
-    fireEvent.click(screen.getByText('Extensions'))
-    await waitFor(() => expect(screen.getAllByText('find-skills').length).toBeGreaterThan(0))
-    fireEvent.click(screen.getAllByText('find-skills')[0]!)
-    await waitFor(() => expect(screen.getByText('Frontmatter')).toBeTruthy())
-  }
-
-  it('renders the body through the shared markdown pipeline, not raw text', async () => {
-    await openPreview()
-
-    // `**agent skills**` must arrive as a <strong>, not literal asterisks.
-    const strong = document.querySelector('.settings-skill-preview-content strong')
-    expect(strong, 'bold run rendered as <strong>').toBeTruthy()
-    expect(strong!.textContent).toBe('agent skills')
-    // Headings render as headings — the shared pipeline remaps `#` to <h3>
-    // (h1/h2 are reserved for the app shell).
-    expect(document.querySelector('.settings-skill-preview-content h3')?.textContent).toBe('Find Skills')
-  })
-
-  it('still shows the frontmatter key-value table', async () => {
-    await openPreview()
-
-    const rows = document.querySelectorAll('.settings-skill-frontmatter-table tbody tr')
-    expect(rows.length).toBe(2)
-    expect(rows[0]!.textContent).toContain('find-skills')
+    expect(document.querySelector('.settings-tab-leaves .active')?.textContent).toBe('Logs')
   })
 })

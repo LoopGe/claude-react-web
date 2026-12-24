@@ -1,11 +1,12 @@
-// Plugin Center — the single entry for app plugins.
+// Extensions (formerly Plugin Center) — the single entry for workspace
+// capabilities and extensions.
 //
 // Main-column page (selected from the sidebar, like DSH's Plugins panel):
-// Installed (one plugin grid and per-plugin detail), Discover (marketplace
-// catalog), Connectors, MCP servers and Tool servers. Mutations stay here so
-// the list and detail share one busy/error/uninstall flow; each detail section
-// saves itself, with no page-level save footer. Dialog flows (install, remove)
-// remain overlays.
+// Installed (one plugin grid and per-plugin detail), Connectors, Discover
+// (marketplace catalog), MCP servers, Skills, Agents and Tool servers.
+// Mutations stay here so the list and detail share one busy/error/uninstall
+// flow; each detail section saves itself, with no page-level save footer.
+// Dialog flows (install, remove) remain overlays.
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { IconPlus, IconRefresh } from '../icons/ToolIcons'
 import { AppPluginMarketplaceSection } from '../AppPluginMarketplaceSection'
@@ -23,34 +24,66 @@ import { PluginDetail } from './PluginDetail'
 import { PluginInstallDialog } from './PluginInstallDialog'
 import { PluginErrorNotice } from './PluginErrorNotice'
 import { McpServersPane } from './McpServersPane'
+import { SkillsPane } from './SkillsPane'
+import { AgentsPane } from './AgentsPane'
 import { ToolServersPane } from './ToolServersPane'
 import { ConnectorPane } from './ConnectorPane'
 import { useToolServerDiagnostics } from './tool-server-diagnostics'
 
-type Pane = 'installed' | 'connectors' | 'discover' | 'mcpServers' | 'toolServers'
+export type PluginCenterPane =
+  | 'installed'
+  | 'connectors'
+  | 'discover'
+  | 'mcpServers'
+  | 'skills'
+  | 'agents'
+  | 'toolServers'
 
-const PANE_ORDER: Pane[] = ['installed', 'connectors', 'discover', 'mcpServers', 'toolServers']
+type Pane = PluginCenterPane
+
+const PANE_ORDER: Pane[] = [
+  'installed',
+  'connectors',
+  'discover',
+  'mcpServers',
+  'skills',
+  'agents',
+  'toolServers',
+]
 const PANE_LABEL: Record<
   Pane,
-  'page.installed' | 'page.connectors' | 'page.discover' | 'page.mcpServers' | 'page.toolServers'
+  | 'page.installed'
+  | 'page.connectors'
+  | 'page.discover'
+  | 'page.mcpServers'
+  | 'page.skills'
+  | 'page.agents'
+  | 'page.toolServers'
 > = {
   installed: 'page.installed',
   connectors: 'page.connectors',
   discover: 'page.discover',
   mcpServers: 'page.mcpServers',
+  skills: 'page.skills',
+  agents: 'page.agents',
   toolServers: 'page.toolServers',
 }
 
-export function PluginCenterPage({ onConfigChanged }: {
+export function PluginCenterPage({ onConfigChanged, paneRequest }: {
   /** Called after a global-default write so host-level caches (App's
    *  `globalPrefs`, read by the new-session dialog) refetch `/config`. */
   onConfigChanged?: () => void
+  /** One-shot request to land on a specific pane (the agent picker's empty
+   *  state opens Extensions → Agents). The nonce distinguishes repeated
+   *  requests for the same pane. */
+  paneRequest?: { pane: PluginCenterPane; nonce: number } | null
 }) {
   const t = useT('pluginCenter')
   const { plugins, refresh } = usePluginRegistry()
   const text = useLocalizedText()
   const { state: toolServers, reload: reloadToolServers } = useToolServerDiagnostics()
-  const [pane, setPane] = useState<Pane>('installed')
+  const [pane, setPane] = useState<Pane>(() => paneRequest?.pane ?? 'installed')
+  const [appliedPaneNonce, setAppliedPaneNonce] = useState<number | null>(() => paneRequest?.nonce ?? null)
   const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -75,6 +108,8 @@ export function PluginCenterPage({ onConfigChanged }: {
     connectors: null,
     discover: null,
     mcpServers: null,
+    skills: null,
+    agents: null,
     toolServers: null,
   })
   const tabsRef = useRef<HTMLDivElement>(null)
@@ -86,6 +121,23 @@ export function PluginCenterPage({ onConfigChanged }: {
   )
 
   const contentAnimationKey = `${pane}|${selectedPluginId ?? ''}|${plugins.length}|${error ? 'error' : ''}`
+
+  // Apply an external pane deep-link during render (SettingsPanel's
+  // adjust-state-when-a-prop-changes pattern): a fresh nonce re-applies even
+  // when the page is already mounted on another pane. Ref/scroll resets stay
+  // in the effect below — refs are not touched during render.
+  if (paneRequest && paneRequest.nonce !== appliedPaneNonce) {
+    setAppliedPaneNonce(paneRequest.nonce)
+    setPane(paneRequest.pane)
+    setSelectedPluginId(null)
+    setError(null)
+    setHighlightId(null)
+  }
+  useEffect(() => {
+    if (appliedPaneNonce === null) return
+    restoreListScroll.current = false
+    if (bodyRef.current) bodyRef.current.scrollTop = 0
+  }, [appliedPaneNonce])
 
   useEffect(() => {
     pageRef.current?.focus({ preventScroll: true })
@@ -380,6 +432,10 @@ export function PluginCenterPage({ onConfigChanged }: {
                 ? <AppPluginMarketplaceSection />
                 : pane === 'mcpServers'
                 ? <McpServersPane />
+                : pane === 'skills'
+                ? <SkillsPane onConfigChanged={onConfigChanged} />
+                : pane === 'agents'
+                ? <AgentsPane />
                 : (
                     <ToolServersPane
                       state={toolServers}

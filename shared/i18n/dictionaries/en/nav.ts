@@ -21,8 +21,8 @@ export const en = {
   'createMenu.promptMessage': 'Name the new group.',
   'createMenu.promptPlaceholder': 'Group name',
 
-  'plugins.open': 'Plugins',
-  'plugins.hint': 'Install, enable and configure app plugins',
+  'plugins.open': 'Extensions',
+  'plugins.hint': 'Manage plugins, connectors, MCP servers, skills and agents',
   'automations.open': 'Automations',
   'automations.hint': 'Scheduled agent tasks',
   'automations.palette': 'Open automations',

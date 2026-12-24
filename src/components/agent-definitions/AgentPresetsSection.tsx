@@ -1,4 +1,4 @@
-// Settings "Agents" tab: the YAML preset catalog.
+// Extensions "Agents" pane: the YAML preset catalog.
 //
 // Built-in presets are read-only (view only, no edit/delete); custom presets
 // expose the editor and delete. Both sources can open the editor — built-in
@@ -49,7 +49,7 @@ export function AgentPresetsSection({
   onSubviewChange,
   cwd,
 }: AgentPresetsSectionProps) {
-  const t = useT('settingsPanel')
+  const t = useT('pluginCenter')
   const [view, setView] = useState<View>({ kind: 'list' })
 
   useEffect(() => {
@@ -97,28 +97,28 @@ export function AgentPresetsSection({
       <section className="settings-group">
         <div className="settings-group-head">
           <div className="settings-group-head-row">
-            <h4>{t('panel.agents.presetsTitle')}</h4>
+            <h4>{t('agents.presetsTitle')}</h4>
             <div className="settings-section-head-actions">
               <button
                 className="btn btn-sm btn-primary"
                 disabled={disabled}
                 onClick={() => setView({ kind: 'create' })}
               >
-                {t('panel.agents.newPreset')}
+                {t('agents.newPreset')}
               </button>
             </div>
           </div>
-          <span className="settings-group-desc">{t('panel.agents.presetsDesc')}</span>
+          <span className="settings-group-desc">{t('agents.presetsDesc')}</span>
         </div>
         <div className="settings-group-body settings-carded-group-body">
           {error && (
             <div className="settings-card-error">
-              {t('panel.agents.presetsLoadFailed', { error })}
+              {t('agents.presetsLoadFailed', { error })}
             </div>
           )}
 
           {presets.length === 0 && !error && (
-            <div className="settings-note">{t('panel.agents.emptyPresets')}</div>
+            <div className="settings-note">{t('agents.emptyPresets')}</div>
           )}
 
           {presets.map((preset) => {
@@ -136,16 +136,16 @@ export function AgentPresetsSection({
                     <span className="settings-card-meta">{preset.description}</span>
                   </div>
                   <span className={builtin ? 'settings-card-badge built-in' : 'settings-card-badge'}>
-                    {builtin ? t('panel.agents.builtin') : t('panel.agents.custom')}
+                    {builtin ? t('agents.builtin') : t('agents.custom')}
                   </span>
                   {hasErrors && (
                     <span className="settings-card-badge warn">
-                      {t('panel.agents.brokenBadge')}
+                      {t('agents.brokenBadge')}
                     </span>
                   )}
                   {hasWarnings && (
                     <span className="settings-card-badge">
-                      {t('panel.agents.warningsBadge')}
+                      {t('agents.warningsBadge')}
                     </span>
                   )}
                   {builtin ? (
@@ -154,7 +154,7 @@ export function AgentPresetsSection({
                       disabled={disabled}
                       onClick={() => setView({ kind: 'edit', name: preset.name })}
                     >
-                      {t('panel.agents.view')}
+                      {t('agents.view')}
                     </button>
                   ) : (
                     <>
@@ -163,21 +163,21 @@ export function AgentPresetsSection({
                         disabled={disabled}
                         onClick={() => setView({ kind: 'edit', name: preset.name })}
                       >
-                        {t('panel.agents.edit')}
+                        {t('agents.edit')}
                       </button>
                       <button
                         className="btn btn-sm btn-danger"
                         disabled={disabled}
                         onClick={() => remove(preset.name)}
                       >
-                        {t('panel.agents.delete')}
+                        {t('agents.delete')}
                       </button>
                     </>
                   )}
                 </div>
                 {preset.diagnostics.length > 0 && (
                   <div className={hasErrors ? 'settings-card-error' : 'settings-note'}>
-                    <div>{t('panel.agents.diagnostic')}</div>
+                    <div>{t('agents.diagnostic')}</div>
                     {preset.diagnostics.map((diagnostic, index) => (
                       <div key={`${diagnostic.path}:${index}`}>
                         {diagnostic.path
@@ -209,7 +209,7 @@ function PresetCreateForm({
   onCreated: (created: PresetSummary) => void
   onCancel: () => void
 }) {
-  const t = useT('settingsPanel')
+  const t = useT('pluginCenter')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [prompt, setPrompt] = useState('')
@@ -249,14 +249,14 @@ function PresetCreateForm({
       )
       if (errors.length > 0) {
         setBaseName('')
-        setBaseError(t('panel.agents.createFromFailed', { error: errors[0].message }))
+        setBaseError(t('agents.createFromFailed', { error: errors[0].message }))
         return
       }
       const parsed = parseAgentPresetYaml(detail.yaml)
       if (!parsed.doc) {
         setBaseName('')
         setBaseError(
-          t('panel.agents.createFromFailed', {
+          t('agents.createFromFailed', {
             error: parsed.diagnostics[0]?.message ?? '',
           }),
         )
@@ -269,7 +269,7 @@ function PresetCreateForm({
     } catch (cause) {
       if (requestId !== baseRequestRef.current) return
       setBaseName('')
-      setBaseError(t('panel.agents.createFromFailed', { error: formatError(cause) }))
+      setBaseError(t('agents.createFromFailed', { error: formatError(cause) }))
     } finally {
       if (requestId === baseRequestRef.current) setLoadingBase(false)
     }
@@ -278,7 +278,7 @@ function PresetCreateForm({
   const submit = async () => {
     if (!name.trim() || !description.trim() || (baseDoc && !prompt.trim())) {
       setError(
-        t(baseDoc ? 'panel.agents.createRequiredPrompt' : 'panel.agents.createRequired'),
+        t(baseDoc ? 'agents.createRequiredPrompt' : 'agents.createRequired'),
       )
       return
     }
@@ -301,15 +301,15 @@ function PresetCreateForm({
           })
       onCreated(created)
     } catch (e) {
-      setError(t('panel.agents.createFailed', { error: formatError(e) }))
+      setError(t('agents.createFailed', { error: formatError(e) }))
       setSaving(false)
     }
   }
 
   return (
-    <div className="agent-def-form" role="dialog" aria-label={t('panel.agents.newPresetTitle')}>
+    <div className="agent-def-form" role="dialog" aria-label={t('agents.newPresetTitle')}>
       <div className="settings-section-head">
-        <h4>{t('panel.agents.newPresetTitle')}</h4>
+        <h4>{t('agents.newPresetTitle')}</h4>
         <div className="settings-section-head-actions">
           <button className="btn btn-sm" onClick={onCancel} disabled={saving}>
             {t('action.cancel')}
@@ -319,26 +319,26 @@ function PresetCreateForm({
             onClick={() => void submit()}
             disabled={saving || loadingBase || (baseName !== '' && !baseDoc)}
           >
-            {t('panel.agents.createMinimal')}
+            {t('agents.createMinimal')}
           </button>
         </div>
       </div>
 
       {error && <div className="settings-card-error">{error}</div>}
 
-      <div className="settings-note">{t('panel.agents.createHint')}</div>
+      <div className="settings-note">{t('agents.createHint')}</div>
 
       <fieldset className="settings-section">
-        <legend>{t('panel.agents.basic')}</legend>
+        <legend>{t('agents.basic')}</legend>
         <label className="settings-field">
-          <span>{t('panel.agents.createFrom')}</span>
+          <span>{t('agents.createFrom')}</span>
           <Select
             value={baseName}
             disabled={saving || loadingBase}
-            aria-label={t('panel.agents.createFrom')}
+            aria-label={t('agents.createFrom')}
             onChange={(e) => void selectBase(e.target.value)}
           >
-            <option value="">{t('panel.agents.createFromBlank')}</option>
+            <option value="">{t('agents.createFromBlank')}</option>
             {presets.map((preset) => (
               <option key={preset.name} value={preset.name}>
                 {preset.name}
@@ -347,13 +347,13 @@ function PresetCreateForm({
           </Select>
           <span className="hint">
             {loadingBase
-              ? t('panel.agents.loadingYaml')
-              : t('panel.agents.createFromHint')}
+              ? t('agents.loadingYaml')
+              : t('agents.createFromHint')}
           </span>
           {baseError && <div className="settings-card-error">{baseError}</div>}
         </label>
         <label className="settings-field">
-          <span>{t('panel.agents.name')}</span>
+          <span>{t('agents.name')}</span>
           <Input
             type="text"
             value={name}
@@ -362,7 +362,7 @@ function PresetCreateForm({
           />
         </label>
         <label className="settings-field">
-          <span>{t('panel.agents.description')}</span>
+          <span>{t('agents.description')}</span>
           <Input
             type="text"
             value={description}
@@ -371,14 +371,14 @@ function PresetCreateForm({
           />
         </label>
         <label className="settings-field">
-          <span>{baseDoc ? t('panel.agents.prompt') : t('panel.agents.promptOptional')}</span>
+          <span>{baseDoc ? t('agents.prompt') : t('agents.promptOptional')}</span>
           <Textarea
             rows={4}
             value={prompt}
             disabled={loadingBase || saving}
             onChange={(e) => setPrompt(e.target.value)}
           />
-          {!baseDoc && <span className="hint">{t('panel.agents.promptHint')}</span>}
+          {!baseDoc && <span className="hint">{t('agents.promptHint')}</span>}
         </label>
       </fieldset>
     </div>

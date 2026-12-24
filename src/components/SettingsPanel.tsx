@@ -1850,7 +1850,7 @@ function LoadedSkillsRows({ rows, cwd }: { rows: SkillFrontmatter[]; cwd?: strin
 // ── Session skill policy card ─────────────────────────────────────
 //
 // Per-session override of the global skill loading policy. Mirrors the
-// global Settings → Skills card visually so both pages feel like one
+// Extensions → Skills pane visually so both pages feel like one
 // system, but adds two extra options that only make sense at the session
 // scope:
 //   - Inherit  : follow the server-wide config (the implicit default).

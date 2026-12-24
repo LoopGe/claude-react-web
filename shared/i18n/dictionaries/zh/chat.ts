@@ -199,7 +199,7 @@ export const zh = {
   'panel.persona.noneOption': '默认',
   'panel.persona.defaultDesc': '不套用自定义智能体，使用内置提示词和全部工具',
   'panel.persona.empty': '还没有自定义智能体',
-  'panel.persona.emptyHint': '在全局设置 → 智能体 中新建一个',
+  'panel.persona.emptyHint': '在扩展 → 智能体 中新建一个',
   'panel.persona.pickerAria': '切换智能体',
   'panel.persona.search': '搜索智能体',
   'panel.persona.searchPlaceholder': '搜索智能体…',

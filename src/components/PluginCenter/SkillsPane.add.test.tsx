@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { ToastProvider } from './ToastProvider'
-import { GlobalSettingsModal } from './GlobalSettingsModal'
-import { api } from '../hooks/useApi'
-import { mockGet } from '../test-utils/settings-fixtures'
-import type { RemoteSearchHit } from '../../shared/skills'
+import { ToastProvider } from '../ToastProvider'
+import { SkillsPane } from './SkillsPane'
+import { api } from '../../hooks/useApi'
+import { mockGet } from '../../test-utils/settings-fixtures'
+import type { RemoteSearchHit } from '../../../shared/skills'
 
-vi.mock('../hooks/useApi', () => ({ api: { get: vi.fn(), put: vi.fn(), post: vi.fn() } }))
+vi.mock('../../hooks/useApi', () => ({ api: { get: vi.fn(), put: vi.fn(), post: vi.fn() } }))
 
 // jsdom doesn't implement matchMedia; the modal's height-transition and
 // exit-presence hooks probe it. Same stub as SettingsPanel/NewSessionDialog.
@@ -45,7 +45,7 @@ const stubTwoSkillPreview = (install?: (path: string) => unknown) => {
   })
 }
 
-describe('GlobalSettingsModal Skills unified add card', () => {
+describe('SkillsPane unified add card', () => {
   beforeEach(() => {
     vi.mocked(api.put).mockResolvedValue({})
     vi.mocked(api.put).mockClear()
@@ -53,8 +53,8 @@ describe('GlobalSettingsModal Skills unified add card', () => {
     vi.mocked(api.get).mockClear()
   })
 
-  /** Land on the Skills tab (the Extensions group's first leaf) with the
-   *  unified add card on screen, and return the catalog search input. */
+  /** Render the Skills pane with the unified add card on screen, and return
+   *  the catalog search input. */
   const openSkillsTab = async (
     config: Record<string, unknown>,
     searchSkills: RemoteSearchHit[] = [],
@@ -67,11 +67,9 @@ describe('GlobalSettingsModal Skills unified add card', () => {
     }
     const view = render(
       <ToastProvider>
-        <GlobalSettingsModal open onClose={() => {}} onSaved={() => {}} />
+        <SkillsPane />
       </ToastProvider>,
     )
-    await waitFor(() => expect(screen.getByText('Extensions')).toBeTruthy())
-    fireEvent.click(screen.getByText('Extensions'))
     await waitFor(() => expect(screen.getByLabelText('Search skills')).toBeTruthy())
     return { input: screen.getByLabelText('Search skills') as HTMLInputElement, view }
   }

@@ -489,17 +489,22 @@ export function App() {
   const [historyPanelOpen, setHistoryPanelOpen] = useState(false)
   const [messageJumpTarget, setMessageJumpTarget] = useState<MessageJumpTarget | null>(null)
   const [globalSettingsOpen, setGlobalSettingsOpen] = useState(false)
-  const [globalSettingsTabRequest, setGlobalSettingsTabRequest] = useState<{ tab: 'agents'; nonce: number } | null>(null)
-  const openAgentSettings = useCallback(() => {
-    setGlobalSettingsTabRequest({ tab: 'agents', nonce: Date.now() })
-    setGlobalSettingsOpen(true)
-  }, [])
-  // Main-column page (DSH-style global panel): 'plugins' replaces the chat
+  // Main-column Extensions page (formerly Plugin Center): replaces the chat
   // workspace in <main>; selecting or creating a session returns to it.
   // Deliberately not persisted (no URL/localStorage): refresh lands on chat.
   const [activePage, setActivePage] = useState<'plugins' | null>(null)
+  // One-shot request to open the Extensions page on a specific pane (the
+  // agent picker's empty state opens Extensions → Agents). Cleared when the
+  // sidebar entry opens the page normally.
+  const [pluginCenterPaneRequest, setPluginCenterPaneRequest] = useState<{ pane: 'agents'; nonce: number } | null>(null)
   const openPluginCenter = useCallback(() => {
+    setPluginCenterPaneRequest(null)
     setDrawerOpen(false)
+    setActivePage('plugins')
+  }, [])
+  const openAgentSettings = useCallback(() => {
+    setDrawerOpen(false)
+    setPluginCenterPaneRequest({ pane: 'agents', nonce: Date.now() })
     setActivePage('plugins')
   }, [])
   const [automationsOpen, setAutomationsOpen] = useState(false)
@@ -5669,6 +5674,7 @@ export function App() {
                   console.error('Post-tool-server-default /config refresh failed:', err)
                 })
               }}
+              paneRequest={pluginCenterPaneRequest}
             />
           </Suspense>
         )}
@@ -5762,7 +5768,6 @@ export function App() {
           <GlobalSettingsModal
             open={globalSettingsOpen}
             onClose={() => setGlobalSettingsOpen(false)}
-            tabRequest={globalSettingsTabRequest}
             onSaved={handleGlobalSettingsSaved}
             updateInfo={updateInfo.info}
             updateRefreshing={updateInfo.refreshing}

@@ -392,7 +392,7 @@ Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `F
 
 ![全局 MCP 配置](screenshots/manual/ch8-global-mcp.png)
 
-**全局配置**在 插件中心 → `MCP 服务器`：`Import` / `Export` / `+ Add Server`。每个服务器卡片可以：
+**全局配置**在 扩展 → `MCP 服务器`：`Import` / `Export` / `+ Add Server`。每个服务器卡片可以：
 
 | 按钮 | 作用 |
 | --- | --- |
@@ -408,13 +408,13 @@ Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `F
 
 ### 8.2 Claude 插件市场
 
-全局设置 → `Marketplace`：粘贴一个公开 https 的 git 仓库地址（如 `https://github.com/owner/repo`）和可选 ref，`Add` 拉取目录；每个插件有 `ON`/`OFF` 开关，市场卡片支持 `Refresh`、`Update all`、`Del`。
+扩展 → `发现`：粘贴一个公开 https 的 git 仓库地址（如 `https://github.com/owner/repo`）和可选 ref，`Add` 拉取目录；每个插件有 `ON`/`OFF` 开关，市场卡片支持 `Refresh`、`Update all`、`Del`。
 
 ### 8.3 App 插件（Mods）
 
 ![App 插件](screenshots/manual/ch8-app-plugins.png)
 
-全局设置 → `App Plugins`。安装有两条路：
+扩展 → `已安装`（通过页头的 `添加插件`）。安装有两条路：
 
 - **市场**：填 GitHub 仓库地址（+ 可选子目录）→ `Add` → 展开市场行 → 逐插件 `Install`；
 - **本地目录**：直接把路径粘到 `Local plugin directory path…` → `Install`（或 `Browse` 选目录）。
@@ -435,11 +435,11 @@ Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `F
 
 ![自定义 Agent](screenshots/manual/ch8-agents.png)
 
-全局设置 → `Agents`：`New` 新建一个自定义代理，字段包括 `Name`、`Description`、`Prompt`、`Tools`/`Disallowed tools`/`MCP servers`/`Skills`、`Model`、`Effort`、`Permission mode`、`Max turns`、`Background`、`Memory`、`Initial message`，以及高级的 `Observer` 相关项。建好后可以在新建会话的 `Agent` 字段里选它当主线程，或在输入框底部、项目名左侧的 `Persona`（角色）胶囊里随时切换；点开菜单后可在顶部搜索框里按名称或描述筛选智能体。
+扩展 → `智能体`：`New` 新建一个自定义代理，字段包括 `Name`、`Description`、`Prompt`、`Tools`/`Disallowed tools`/`MCP servers`/`Skills`、`Model`、`Effort`、`Permission mode`、`Max turns`、`Background`、`Memory`、`Initial message`，以及高级的 `Observer` 相关项。建好后可以在新建会话的 `Agent` 字段里选它当主线程，或在输入框底部、项目名左侧的 `Persona`（角色）胶囊里随时切换；点开菜单后可在顶部搜索框里按名称或描述筛选智能体。
 
 ### 8.5 技能（Skills）
 
-全局设置 → `Skills` 管理技能的加载方式（`Session Skill Loading`：`SDK default` / `Enable all discovered skills` / `Enable selected skills only`），可以从文件夹安装技能（`Install from folder`，选 `Project` 或 `User` 作用域），也能预览每个技能的内容。**会话级**策略在 会话设置 → `Context` 的 `Session skill policy` 卡片里。
+扩展 → `技能` 管理技能的加载方式（`Session Skill Loading`：`SDK default` / `Enable all discovered skills` / `Enable selected skills only`），可以从文件夹安装技能（`Install from folder`，选 `Project` 或 `User` 作用域），也能预览每个技能的内容。**会话级**策略在 会话设置 → `Context` 的 `Session skill policy` 卡片里。
 
 ### 8.6 Hooks
 
@@ -462,7 +462,7 @@ Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `F
 
 ![会话设置 General](screenshots/manual/ch9-session-general.png)
 
-标签页依次是：`General` · `Appearance` · `Context` · `Hooks` · `Plugins` · `MCP Servers` · `Tools` · `Usage` · `Diagnostics`。全应用共用的 `Agents`、`Performance` 在全局设置里。
+标签页依次是：`General` · `Appearance` · `Context` · `Hooks` · `Plugins` · `MCP Servers` · `Tools` · `Usage` · `Diagnostics`。`Performance` 在全局设置里；全局的智能体目录（以及其他扩展管理界面）在 `扩展` 页面。
 
 - **General**：只读的 `Session ID` / `CWD` / `Created`；可改的 `Title`、`Profile`、`Model`、`Permission mode`、`Apply settings`（FlagSettings，见 5.4）；`Memory` 组（`Auto-memory`、`Memory directory`、`Background memory consolidation`）；`Sandbox` 组。
 - **Appearance**：三个开关的**本会话覆盖**（`Show pinned "current question" header`、`Auto-generate session recap`、`Use collapsible tool-group cards`），旁边有 `Reset (inherit global)`。
@@ -479,7 +479,7 @@ Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `F
 
 ![全局设置](screenshots/manual/ch9-global-server.png)
 
-标签页：`Profiles` · `Server` · `Appearance` · `Skills` · `Agents` · `Marketplace` · `App Plugins` · `Open on phone` · `Logs` · `About` · `Performance`。底部提示 `Changes are saved to config.json`，点 `Save` 落盘。
+标签页：`Profiles` · `Server` · `Appearance` · `Logs` · `About` · `Performance` · `Open on phone`。插件、连接器、MCP 服务器、技能、智能体与工具服务器都在主栏的 `扩展` 页面。底部提示 `Changes are saved to config.json`，点 `Save` 落盘。
 
 - **Server**：`Max upload size`、`History cap`、`Working-stuck timeout`。
 - **Appearance**：默认值（置顶当前问题、自动 recap、工具组卡片）。`Transcript spacing`、`Message text density`、`Font size`、`Animation speed` 已移到顶栏的 Theme 菜单，改动即时保存。消息卡片无卡头——悬停卡片即可查看完整日期时间。

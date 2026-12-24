@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { ToastProvider } from './ToastProvider'
-import { GlobalSettingsModal } from './GlobalSettingsModal'
-import { api } from '../hooks/useApi'
-import { mockGet } from '../test-utils/settings-fixtures'
-import type { SkillRecord, SkillScope } from '../../shared/skills'
+import { ToastProvider } from '../ToastProvider'
+import { SkillsPane } from './SkillsPane'
+import { api } from '../../hooks/useApi'
+import { mockGet } from '../../test-utils/settings-fixtures'
+import type { SkillRecord, SkillScope } from '../../../shared/skills'
 
-vi.mock('../hooks/useApi', () => ({ api: { get: vi.fn(), put: vi.fn(), post: vi.fn() } }))
+vi.mock('../../hooks/useApi', () => ({ api: { get: vi.fn(), put: vi.fn(), post: vi.fn() } }))
 
 vi.stubGlobal('matchMedia', () => ({
   matches: false,
@@ -56,14 +56,13 @@ async function openSkillsWithInstalled(
     return baseGet(url)
   })
   if (postImpl) vi.mocked(api.post).mockImplementation(postImpl)
-  render(
+  const view = render(
     <ToastProvider>
-      <GlobalSettingsModal open onClose={() => {}} onSaved={() => {}} />
+      <SkillsPane />
     </ToastProvider>,
   )
-  await waitFor(() => expect(screen.getByText('Extensions')).toBeTruthy())
-  fireEvent.click(screen.getByText('Extensions'))
   await waitFor(() => expect(screen.getByLabelText('Search skills')).toBeTruthy())
+  return view
 }
 
 const rowOf = (name: string, scope: SkillScope) => {
@@ -77,7 +76,7 @@ const rowOf = (name: string, scope: SkillScope) => {
 const checkUpdatesBody = (scope: SkillScope, updates: unknown) =>
   scope === 'project' ? { updates } : { updates: [] }
 
-describe('GlobalSettingsModal Skills update checks', () => {
+describe('SkillsPane update checks', () => {
   beforeEach(() => {
     vi.mocked(api.put).mockResolvedValue({})
     vi.mocked(api.post).mockReset()

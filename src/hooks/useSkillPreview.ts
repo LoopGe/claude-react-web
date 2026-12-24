@@ -1,5 +1,5 @@
 // Skill preview data access: the SKILL.md fetch plus one-at-a-time preview
-// state shared by every preview entry point (global Settings → Skills rows,
+// state shared by every preview entry point (Extensions → Skills rows,
 // session Settings → Loaded skills rows).
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
