@@ -32,6 +32,9 @@ jobs:
       - name: Native search Rust tests
         run: cargo test --locked --manifest-path native/search/Cargo.toml
 
+      - name: System-stats helper Rust tests
+        run: cargo test --locked --manifest-path plugins/system-stats/native/Cargo.toml
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -69,10 +72,14 @@ jobs:
       - name: Build native search addon
         run: npm run build:native
 
+      - name: Build system-stats helper
+        run: node plugins/system-stats/native/build.mjs
+
       - name: Native crate tests
         run: |
           cargo test --locked --manifest-path native/win32/Cargo.toml
           cargo test --locked --manifest-path native/sandbox-runner/Cargo.toml
+          cargo test --locked --manifest-path plugins/system-stats/native/Cargo.toml
 
       - name: Lint
         run: npm run lint
@@ -104,6 +111,8 @@ jobs:
           server/providers/native/tools/grep.test.ts
           server/providers/native/tools/glob-ls.test.ts
           server/file-search.test.ts
+          plugins/system-stats/src/native-si.test.ts
+          plugins/system-stats/src/hardware.test.ts
 
   # POSIX PTY backend (macOS posix_spawn + crw-pty-spawn-helper). Linux is
   # covered by the ubuntu verify job (build:native builds pty.node there).

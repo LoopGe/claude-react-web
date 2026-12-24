@@ -31,9 +31,9 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
-// ../../node_modules/systeminformation/package.json
+// node_modules/systeminformation/package.json
 var require_package = __commonJS({
-  "../../node_modules/systeminformation/package.json"(exports, module) {
+  "node_modules/systeminformation/package.json"(exports, module) {
     module.exports = {
       name: "systeminformation",
       version: "5.33.4",
@@ -139,14 +139,14 @@ var require_package = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/util.js
+// node_modules/systeminformation/lib/util.js
 var require_util = __commonJS({
-  "../../node_modules/systeminformation/lib/util.js"(exports) {
+  "node_modules/systeminformation/lib/util.js"(exports) {
     "use strict";
     var os = __require("os");
     var fs = __require("fs");
     var path = __require("path");
-    var spawn = __require("child_process").spawn;
+    var spawn2 = __require("child_process").spawn;
     var exec = __require("child_process").exec;
     var execSync = __require("child_process").execSync;
     var util = __require("util");
@@ -480,7 +480,7 @@ var require_util = __commonJS({
     }
     function powerShellStart() {
       if (!_psChild) {
-        _psChild = spawn(_powerShell, ["-NoProfile", "-NoLogo", "-InputFormat", "Text", "-NoExit", "-Command", "-"], {
+        _psChild = spawn2(_powerShell, ["-NoProfile", "-NoLogo", "-InputFormat", "Text", "-NoExit", "-Command", "-"], {
           stdio: "pipe",
           windowsHide: true,
           maxBuffer: 1024 * 102400,
@@ -557,7 +557,7 @@ var require_util = __commonJS({
             try {
               const osVersion = os.release().split(".").map(Number);
               const spanOptions = osVersion[0] < 10 ? ["-NoProfile", "-NoLogo", "-InputFormat", "Text", "-NoExit", "-ExecutionPolicy", "Unrestricted", "-Command", "-"] : ["-NoProfile", "-NoLogo", "-InputFormat", "Text", "-ExecutionPolicy", "Unrestricted", "-Command", _psToUTF8 + cmd];
-              const child = spawn(_powerShell, spanOptions, {
+              const child = spawn2(_powerShell, spanOptions, {
                 stdio: "pipe",
                 windowsHide: true,
                 maxBuffer: 1024 * 102400,
@@ -611,7 +611,7 @@ var require_util = __commonJS({
       return new Promise((resolve) => {
         process.nextTick(() => {
           try {
-            const child = spawn(cmd, args, options);
+            const child = spawn2(cmd, args, options);
             if (child && !child.pid) {
               child.on("error", () => {
                 resolve(result);
@@ -2781,9 +2781,9 @@ var require_util = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/system.js
+// node_modules/systeminformation/lib/system.js
 var require_system = __commonJS({
-  "../../node_modules/systeminformation/lib/system.js"(exports) {
+  "node_modules/systeminformation/lib/system.js"(exports) {
     "use strict";
     var fs = __require("fs");
     var os = __require("os");
@@ -3557,9 +3557,9 @@ var require_system = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/osinfo.js
+// node_modules/systeminformation/lib/osinfo.js
 var require_osinfo = __commonJS({
-  "../../node_modules/systeminformation/lib/osinfo.js"(exports) {
+  "node_modules/systeminformation/lib/osinfo.js"(exports) {
     "use strict";
     var os = __require("os");
     var fs = __require("fs");
@@ -4810,9 +4810,9 @@ echo -n "hardware: "; cat /sys/class/dmi/id/product_uuid 2> /dev/null; echo;`;
   }
 });
 
-// ../../node_modules/systeminformation/lib/cpu.js
+// node_modules/systeminformation/lib/cpu.js
 var require_cpu = __commonJS({
-  "../../node_modules/systeminformation/lib/cpu.js"(exports) {
+  "node_modules/systeminformation/lib/cpu.js"(exports) {
     "use strict";
     var os = __require("os");
     var exec = __require("child_process").exec;
@@ -6931,9 +6931,9 @@ var require_cpu = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/memory.js
+// node_modules/systeminformation/lib/memory.js
 var require_memory = __commonJS({
-  "../../node_modules/systeminformation/lib/memory.js"(exports) {
+  "node_modules/systeminformation/lib/memory.js"(exports) {
     "use strict";
     var os = __require("os");
     var exec = __require("child_process").exec;
@@ -7433,9 +7433,9 @@ var require_memory = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/battery.js
+// node_modules/systeminformation/lib/battery.js
 var require_battery = __commonJS({
-  "../../node_modules/systeminformation/lib/battery.js"(exports, module) {
+  "node_modules/systeminformation/lib/battery.js"(exports, module) {
     "use strict";
     var exec = __require("child_process").exec;
     var fs = __require("fs");
@@ -7729,9 +7729,9 @@ var require_battery = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/graphics.js
+// node_modules/systeminformation/lib/graphics.js
 var require_graphics = __commonJS({
-  "../../node_modules/systeminformation/lib/graphics.js"(exports) {
+  "node_modules/systeminformation/lib/graphics.js"(exports) {
     "use strict";
     var fs = __require("fs");
     var path = __require("path");
@@ -8883,9 +8883,9 @@ var require_graphics = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/filesystem.js
+// node_modules/systeminformation/lib/filesystem.js
 var require_filesystem = __commonJS({
-  "../../node_modules/systeminformation/lib/filesystem.js"(exports) {
+  "node_modules/systeminformation/lib/filesystem.js"(exports) {
     "use strict";
     var util = require_util();
     var fs = __require("fs");
@@ -10413,7 +10413,7 @@ ${BSDName}|"; diskutil info /dev/${BSDName} | grep SMART;`;
           if (_windows) {
             try {
               let hasControlCharacters = function(str) {
-                return /\p{Cc}/u.test(str);
+                return new RegExp("\\p{Cc}", "u").test(str);
               };
               const workload = [];
               workload.push(
@@ -10547,9 +10547,9 @@ ${BSDName}|"; diskutil info /dev/${BSDName} | grep SMART;`;
   }
 });
 
-// ../../node_modules/systeminformation/lib/network.js
+// node_modules/systeminformation/lib/network.js
 var require_network = __commonJS({
-  "../../node_modules/systeminformation/lib/network.js"(exports) {
+  "node_modules/systeminformation/lib/network.js"(exports) {
     "use strict";
     var os = __require("os");
     var exec = __require("child_process").exec;
@@ -12323,9 +12323,9 @@ var require_network = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/wifi.js
+// node_modules/systeminformation/lib/wifi.js
 var require_wifi = __commonJS({
-  "../../node_modules/systeminformation/lib/wifi.js"(exports) {
+  "node_modules/systeminformation/lib/wifi.js"(exports) {
     "use strict";
     var os = __require("os");
     var exec = __require("child_process").exec;
@@ -13096,9 +13096,9 @@ var require_wifi = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/processes.js
+// node_modules/systeminformation/lib/processes.js
 var require_processes = __commonJS({
-  "../../node_modules/systeminformation/lib/processes.js"(exports) {
+  "node_modules/systeminformation/lib/processes.js"(exports) {
     "use strict";
     var os = __require("os");
     var fs = __require("fs");
@@ -14363,9 +14363,9 @@ var require_processes = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/users.js
+// node_modules/systeminformation/lib/users.js
 var require_users = __commonJS({
-  "../../node_modules/systeminformation/lib/users.js"(exports) {
+  "node_modules/systeminformation/lib/users.js"(exports) {
     "use strict";
     var exec = __require("child_process").exec;
     var util = require_util();
@@ -14725,9 +14725,9 @@ var require_users = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/internet.js
+// node_modules/systeminformation/lib/internet.js
 var require_internet = __commonJS({
-  "../../node_modules/systeminformation/lib/internet.js"(exports) {
+  "node_modules/systeminformation/lib/internet.js"(exports) {
     "use strict";
     var util = require_util();
     var _platform = process.platform;
@@ -14935,9 +14935,9 @@ var require_internet = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/dockerSocket.js
+// node_modules/systeminformation/lib/dockerSocket.js
 var require_dockerSocket = __commonJS({
-  "../../node_modules/systeminformation/lib/dockerSocket.js"(exports, module) {
+  "node_modules/systeminformation/lib/dockerSocket.js"(exports, module) {
     "use strict";
     var net = __require("net");
     var isWin = __require("os").type() === "Windows_NT";
@@ -15031,9 +15031,9 @@ var require_dockerSocket = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/docker.js
+// node_modules/systeminformation/lib/docker.js
 var require_docker = __commonJS({
-  "../../node_modules/systeminformation/lib/docker.js"(exports) {
+  "node_modules/systeminformation/lib/docker.js"(exports) {
     "use strict";
     var util = require_util();
     var DockerSocket = require_dockerSocket();
@@ -15702,9 +15702,9 @@ var require_docker = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/virtualbox.js
+// node_modules/systeminformation/lib/virtualbox.js
 var require_virtualbox = __commonJS({
-  "../../node_modules/systeminformation/lib/virtualbox.js"(exports) {
+  "node_modules/systeminformation/lib/virtualbox.js"(exports) {
     "use strict";
     var os = __require("os");
     var exec = __require("child_process").exec;
@@ -15806,9 +15806,9 @@ var require_virtualbox = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/printer.js
+// node_modules/systeminformation/lib/printer.js
 var require_printer = __commonJS({
-  "../../node_modules/systeminformation/lib/printer.js"(exports) {
+  "node_modules/systeminformation/lib/printer.js"(exports) {
     "use strict";
     var exec = __require("child_process").exec;
     var util = require_util();
@@ -15990,9 +15990,9 @@ var require_printer = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/usb.js
+// node_modules/systeminformation/lib/usb.js
 var require_usb = __commonJS({
-  "../../node_modules/systeminformation/lib/usb.js"(exports) {
+  "node_modules/systeminformation/lib/usb.js"(exports) {
     "use strict";
     var exec = __require("child_process").exec;
     var util = require_util();
@@ -16263,9 +16263,9 @@ var require_usb = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/audio.js
+// node_modules/systeminformation/lib/audio.js
 var require_audio = __commonJS({
-  "../../node_modules/systeminformation/lib/audio.js"(exports) {
+  "node_modules/systeminformation/lib/audio.js"(exports) {
     "use strict";
     var exec = __require("child_process").exec;
     var execSync = __require("child_process").execSync;
@@ -16509,9 +16509,9 @@ var require_audio = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/bluetoothVendors.js
+// node_modules/systeminformation/lib/bluetoothVendors.js
 var require_bluetoothVendors = __commonJS({
-  "../../node_modules/systeminformation/lib/bluetoothVendors.js"(exports, module) {
+  "node_modules/systeminformation/lib/bluetoothVendors.js"(exports, module) {
     "use strict";
     module.exports = {
       0: "Ericsson Technology Licensing",
@@ -17652,9 +17652,9 @@ var require_bluetoothVendors = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/bluetooth.js
+// node_modules/systeminformation/lib/bluetooth.js
 var require_bluetooth = __commonJS({
-  "../../node_modules/systeminformation/lib/bluetooth.js"(exports) {
+  "node_modules/systeminformation/lib/bluetooth.js"(exports) {
     "use strict";
     var exec = __require("child_process").exec;
     var execSync = __require("child_process").execSync;
@@ -17908,9 +17908,9 @@ var require_bluetooth = __commonJS({
   }
 });
 
-// ../../node_modules/systeminformation/lib/index.js
+// node_modules/systeminformation/lib/index.js
 var require_lib = __commonJS({
-  "../../node_modules/systeminformation/lib/index.js"(exports) {
+  "node_modules/systeminformation/lib/index.js"(exports) {
     "use strict";
     var lib_version = require_package().version;
     var util = require_util();
@@ -18308,10 +18308,11 @@ var require_lib = __commonJS({
   }
 });
 
-// src/service.ts
+// plugins/system-stats/src/hardware.ts
 var import_systeminformation = __toESM(require_lib());
+import { existsSync } from "node:fs";
 
-// src/collect.ts
+// plugins/system-stats/src/collect.ts
 var THRESHOLDS = { warn: 75, danger: 90 };
 var PROBE_MAX_MS = 5e3;
 function withTimeout(p, ms, fallback, onTimeout) {
@@ -18343,14 +18344,14 @@ function withTimeout(p, ms, fallback, onTimeout) {
   });
 }
 async function collectSnapshot(opts) {
-  const { si: si2, disks, gpuUtil, cpuTempProbe: cpuTempProbe2, cpuBrandProbe: cpuBrandProbe2 } = opts;
+  const { si: si2, disks, gpuUtil, cpuTempProbe, cpuBrandProbe } = opts;
   const [cpu, mem, fs, graphics, cpuTemp, cpuBrand] = await Promise.all([
     si2.currentLoad().catch(() => void 0),
     si2.mem().catch(() => void 0),
     si2.fsSize().catch(() => void 0),
     si2.graphics().catch(() => void 0),
-    cpuTempProbe2 ? withTimeout(cpuTempProbe2().catch(() => void 0), PROBE_MAX_MS, void 0) : si2.cpuTemperature().then((t) => t && typeof t.main === "number" && Number.isFinite(t.main) ? t.main : void 0, () => void 0),
-    cpuBrandProbe2 ? withTimeout(cpuBrandProbe2().catch(() => void 0), PROBE_MAX_MS, void 0) : Promise.resolve(void 0)
+    cpuTempProbe ? withTimeout(cpuTempProbe().catch(() => void 0), PROBE_MAX_MS, void 0) : si2.cpuTemperature().then((t) => t && typeof t.main === "number" && Number.isFinite(t.main) ? t.main : void 0, () => void 0),
+    cpuBrandProbe ? withTimeout(cpuBrandProbe().catch(() => void 0), PROBE_MAX_MS, void 0) : Promise.resolve(void 0)
   ]);
   const result = {};
   if (cpu) result.cpu = { currentLoad: cpu.currentLoad, brand: cpuBrand };
@@ -18367,8 +18368,8 @@ async function collectSnapshot(opts) {
     if (gpuUtil && missing.length === 1) {
       const empty = [];
       const gpuController = new AbortController();
-      const pdh2 = await withTimeout(gpuUtil(gpuController.signal).catch(() => []), PROBE_MAX_MS, empty, () => gpuController.abort());
-      const values = pdh2.map((g) => g.utilizationGpu).filter((n) => n != null);
+      const pdh = await withTimeout(gpuUtil(gpuController.signal).catch(() => []), PROBE_MAX_MS, empty, () => gpuController.abort());
+      const values = pdh.map((g) => g.utilizationGpu).filter((n) => n != null);
       if (values.length > 0) {
         const busiest = clampPct(Math.max(...values));
         controllers = controllers.map((c) => c.utilizationGpu == null ? { ...c, utilizationGpu: busiest } : c);
@@ -18461,60 +18462,345 @@ function buildStatGrid(s, opts) {
   return { values };
 }
 
-// src/sampler.ts
-var MIN_INTERVAL_MS = 200;
-var MAX_INTERVAL_MS = 36e5;
-var DEFAULT_INTERVAL_MS = 2e3;
-function createSampler(deps) {
-  let timer = null;
-  let active = false;
-  let generation = 0;
-  let intervalMs = DEFAULT_INTERVAL_MS;
-  let rows;
-  function schedule() {
-    if (!active) return;
-    timer = setTimeout(push, intervalMs);
+// plugins/system-stats/src/helper-client.ts
+import { spawn } from "node:child_process";
+import { sep } from "node:path";
+import { fileURLToPath } from "node:url";
+var HELPER_RELATIVE_PATH = "../dist/win-x64/crw-system-stats-helper.exe";
+var DEFAULT_REQUEST_TIMEOUT_MS = 3e3;
+var DEFAULT_SHUTDOWN_GRACE_MS = 250;
+var MAX_RESPONSE_LINE_CHARS = 256 * 1024;
+function redirectAsarPath(filePath, separator = sep) {
+  const marker = `${separator}app.asar${separator}`;
+  const index = filePath.lastIndexOf(marker);
+  if (index < 0) return filePath;
+  return `${filePath.slice(0, index)}${separator}app.asar.unpacked${separator}${filePath.slice(index + marker.length)}`;
+}
+function resolveHelperPath(moduleUrl, separator = sep) {
+  return redirectAsarPath(fileURLToPath(new URL(HELPER_RELATIVE_PATH, moduleUrl)), separator);
+}
+var StatsHelperError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "StatsHelperError";
   }
-  function push() {
-    const gen = generation;
-    void deps.collect().then((snapshot) => {
-      const payload = buildStatGrid(snapshot, { rows });
-      if (payload.values.length > 0) deps.emitPayload(payload);
-    }).catch(() => {
-    }).finally(() => {
-      if (active && gen === generation) schedule();
+};
+var StatsHelperClient = class {
+  helperPath;
+  args;
+  env;
+  requestTimeoutMs;
+  shutdownGraceMs;
+  child = null;
+  pending = /* @__PURE__ */ new Map();
+  nextId = 1;
+  buffer = "";
+  lastStderr = "";
+  disposed = false;
+  constructor(options) {
+    this.helperPath = options.helperPath;
+    this.args = options.args ?? [];
+    this.env = options.env;
+    this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.shutdownGraceMs = options.shutdownGraceMs ?? DEFAULT_SHUTDOWN_GRACE_MS;
+  }
+  sample() {
+    if (this.disposed) return Promise.reject(new StatsHelperError("stats helper disposed"));
+    let child;
+    try {
+      child = this.ensureChild();
+    } catch (err) {
+      return Promise.reject(err instanceof Error ? err : new StatsHelperError(String(err)));
+    }
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const error = new StatsHelperError(`stats helper sample timed out after ${this.requestTimeoutMs}ms`);
+        if (this.child === child) {
+          this.killChild(child, error);
+        } else {
+          const pending = this.pending.get(id);
+          if (pending) {
+            this.pending.delete(id);
+            clearTimeout(pending.timer);
+            pending.reject(error);
+          }
+        }
+      }, this.requestTimeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        child.stdin.write(`${JSON.stringify({ cmd: "sample", id })}
+`);
+      } catch (err) {
+        const pending = this.pending.get(id);
+        if (pending) {
+          this.pending.delete(id);
+          clearTimeout(pending.timer);
+          pending.reject(err instanceof Error ? err : new StatsHelperError(String(err)));
+        }
+      }
     });
   }
-  return {
-    activate(configuration) {
-      const c = configuration;
-      if (c && typeof c === "object") {
-        const iv = Number(c["system-stats.claude-react-web.intervalMs"]);
-        if (Number.isFinite(iv) && iv > 0) {
-          intervalMs = Math.min(MAX_INTERVAL_MS, Math.max(MIN_INTERVAL_MS, iv));
+  /** Stop the helper: ask it to quit, then force-kill after the grace window
+   *  if it is still alive. Pending requests reject immediately. The process
+   *  exits on stdin EOF as well, so a crashed host cannot orphan it. */
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    const child = this.child;
+    this.child = null;
+    this.buffer = "";
+    this.failAll(new StatsHelperError("stats helper disposed"));
+    if (!child || child.exitCode !== null || child.killed) return;
+    try {
+      child.stdin.write('{"cmd":"quit"}\n');
+    } catch {
+    }
+    const timer = setTimeout(() => {
+      if (child.exitCode === null) {
+        try {
+          child.kill();
+        } catch {
         }
-        const r = c["system-stats.claude-react-web.rows"];
-        rows = Array.isArray(r) ? r.filter((x) => typeof x === "string") : void 0;
       }
-      active = true;
-      generation += 1;
-      if (timer) clearTimeout(timer);
-      timer = null;
-      schedule();
+    }, this.shutdownGraceMs);
+    timer.unref?.();
+  }
+  ensureChild() {
+    if (this.child && this.child.exitCode === null && !this.child.killed) return this.child;
+    const child = spawn(this.helperPath, this.args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+      env: this.env ?? process.env
+    });
+    this.child = child;
+    this.buffer = "";
+    this.lastStderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      if (this.child !== child) return;
+      this.buffer += chunk;
+      if (this.buffer.length > MAX_RESPONSE_LINE_CHARS) {
+        this.killChild(child, new StatsHelperError("stats helper response exceeded the line limit"));
+        return;
+      }
+      let newline = this.buffer.indexOf("\n");
+      while (newline >= 0) {
+        const line = this.buffer.slice(0, newline).trim();
+        this.buffer = this.buffer.slice(newline + 1);
+        if (line !== "" && !this.handleLine(line)) return;
+        newline = this.buffer.indexOf("\n");
+      }
+    });
+    child.stderr.on("data", (chunk) => {
+      if (this.child !== child) return;
+      this.lastStderr = (this.lastStderr + chunk).slice(-2048);
+    });
+    child.stdin.on("error", (err) => {
+      if (this.child !== child) return;
+      this.killChild(child, new StatsHelperError(`stats helper stdin error: ${err.message}`));
+    });
+    child.on("error", (err) => {
+      if (this.child !== child) return;
+      this.killChild(child, new StatsHelperError(`stats helper failed to start: ${err.message}`));
+    });
+    child.on("exit", (code, signal) => {
+      if (this.child !== child) return;
+      this.child = null;
+      this.buffer = "";
+      const detail = this.lastStderr.trim();
+      this.failAll(
+        new StatsHelperError(
+          `stats helper exited (${signal ?? (code !== null ? `code ${code}` : "unknown")})${detail ? `: ${detail}` : ""}`
+        )
+      );
+    });
+    return child;
+  }
+  /** Returns false when the helper was killed and the data listener should
+   *  stop processing the current chunk. */
+  handleLine(line) {
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      this.killCurrent(new StatsHelperError("stats helper sent invalid JSON"));
+      return false;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      this.killCurrent(new StatsHelperError("stats helper sent a non-object response"));
+      return false;
+    }
+    const response = parsed;
+    const id = typeof response.id === "number" && Number.isInteger(response.id) ? response.id : -1;
+    const pending = this.pending.get(id);
+    if (!pending) return true;
+    this.pending.delete(id);
+    clearTimeout(pending.timer);
+    if (response.ok === true) {
+      pending.resolve(response.snapshot);
+    } else {
+      const message = typeof response.error === "string" && response.error !== "" ? response.error : "stats helper error";
+      pending.reject(new StatsHelperError(message));
+    }
+    return true;
+  }
+  killCurrent(error) {
+    const child = this.child;
+    if (!child) {
+      this.failAll(error);
+      return;
+    }
+    this.killChild(child, error);
+  }
+  killChild(child, error) {
+    if (this.child !== child) return;
+    this.child = null;
+    this.buffer = "";
+    try {
+      child.kill();
+    } catch {
+    }
+    this.failAll(error);
+  }
+  failAll(error) {
+    const pending = [...this.pending.values()];
+    this.pending.clear();
+    for (const request of pending) {
+      clearTimeout(request.timer);
+      request.reject(error);
+    }
+  }
+};
+
+// plugins/system-stats/src/native-si.ts
+var DEFAULT_SAMPLE_TTL_MS = 50;
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function finite(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : void 0;
+}
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+function normalizeSnapshot(raw) {
+  if (!isRecord(raw)) throw new Error("stats helper returned a non-object snapshot");
+  const hasKnown = "cpu" in raw || "mem" in raw || "disks" in raw || "gpus" in raw || "cpuTemp" in raw;
+  if (!hasKnown) throw new Error("stats helper snapshot contains no metrics");
+  const out = {};
+  if (isRecord(raw.cpu)) {
+    const load = finite(raw.cpu.currentLoad);
+    if (load !== void 0) {
+      const brand = typeof raw.cpu.brand === "string" && raw.cpu.brand.trim() !== "" ? raw.cpu.brand.trim() : void 0;
+      out.cpu = { currentLoad: clamp(load, 0, 100), ...brand !== void 0 ? { brand } : {} };
+    }
+  }
+  if (isRecord(raw.mem)) {
+    const total = finite(raw.mem.total);
+    const used = finite(raw.mem.used);
+    if (total !== void 0 && used !== void 0 && total > 0 && total >= 0 && used >= 0) {
+      out.mem = { total, used: clamp(used, 0, total) };
+    }
+  }
+  if (Array.isArray(raw.disks)) {
+    const disks = [];
+    for (const item of raw.disks) {
+      if (!isRecord(item)) continue;
+      const size = finite(item.size);
+      const used = finite(item.used);
+      if (typeof item.fs !== "string" || typeof item.mount !== "string" || size === void 0 || used === void 0) {
+        continue;
+      }
+      if (size < 0 || used < 0) continue;
+      disks.push({ fs: item.fs, mount: item.mount, size, used: clamp(used, 0, size) });
+    }
+    out.disks = disks;
+  }
+  if (Array.isArray(raw.gpus)) {
+    const gpus = [];
+    for (const item of raw.gpus) {
+      if (!isRecord(item)) continue;
+      const utilization = finite(item.utilizationGpu);
+      const temperature = finite(item.temperatureGpu);
+      const model = typeof item.model === "string" && item.model.trim() !== "" ? item.model.trim() : void 0;
+      gpus.push({
+        ...model !== void 0 ? { model } : {},
+        ...utilization !== void 0 ? { utilizationGpu: clamp(utilization, 0, 100) } : {},
+        ...temperature !== void 0 ? { temperatureGpu: temperature } : {}
+      });
+    }
+    out.gpus = gpus;
+  }
+  const cpuTemp = finite(raw.cpuTemp);
+  if (cpuTemp !== void 0) out.cpuTemp = cpuTemp;
+  return out;
+}
+function createNativeSi(client, options = {}) {
+  const ttlMs = options.ttlMs ?? DEFAULT_SAMPLE_TTL_MS;
+  let cached = null;
+  let inflight = null;
+  let lastFailed = false;
+  const load = () => {
+    if (cached && Date.now() - cached.at <= ttlMs) return Promise.resolve(cached.snapshot);
+    if (inflight) return inflight;
+    inflight = client.sample().then(
+      (raw) => {
+        const snapshot = normalizeSnapshot(raw);
+        cached = { at: Date.now(), snapshot };
+        return snapshot;
+      },
+      (err) => {
+        lastFailed = true;
+        cached = null;
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+    ).finally(() => {
+      inflight = null;
+    });
+    return inflight;
+  };
+  const requireSnapshot = async () => load();
+  return {
+    async currentLoad() {
+      const snapshot = await requireSnapshot();
+      if (!snapshot.cpu) throw new Error("cpu metrics unavailable");
+      return { currentLoad: snapshot.cpu.currentLoad };
     },
-    deactivate() {
-      active = false;
-      generation += 1;
-      if (timer) clearTimeout(timer);
-      timer = null;
+    async mem() {
+      const snapshot = await requireSnapshot();
+      if (!snapshot.mem) throw new Error("memory metrics unavailable");
+      return { total: snapshot.mem.total, used: snapshot.mem.used };
+    },
+    async fsSize() {
+      const snapshot = await requireSnapshot();
+      return snapshot.disks ?? [];
+    },
+    async graphics() {
+      const snapshot = await requireSnapshot();
+      return { controllers: snapshot.gpus ?? [] };
+    },
+    async cpuTemperature() {
+      const snapshot = await requireSnapshot();
+      return { main: snapshot.cpuTemp ?? null };
+    },
+    async cpu() {
+      const snapshot = await requireSnapshot();
+      return { brand: snapshot.cpu?.brand };
+    },
+    consumeFailure() {
+      const failed = lastFailed;
+      lastFailed = false;
+      return failed;
     }
   };
 }
 
-// src/pdh.ts
+// plugins/system-stats/src/pdh.ts
 import { execFile } from "node:child_process";
 
-// src/abort.ts
+// plugins/system-stats/src/abort.ts
 function abortError() {
   return new DOMException("The operation was aborted", "AbortError");
 }
@@ -18522,7 +18808,7 @@ function isAbortError(err) {
   return err instanceof DOMException && err.name === "AbortError";
 }
 
-// src/pdh.ts
+// plugins/system-stats/src/pdh.ts
 var POWERSHELL_SCRIPT = `
 $e = Get-CimInstance -Query "SELECT Name, UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine" -ErrorAction Stop | Where-Object { $null -ne $_.UtilizationPercentage }
 $e | Group-Object { if ($_.Name -match '_luid_([^_]+_[^_]+)_phys_') { $matches[1] } else { 'unknown' } } | ForEach-Object { [pscustomobject]@{ luid = $_.Name; utilization = [math]::Round((($_.Group | Measure-Object UtilizationPercentage -Sum).Sum), 1) } } | ConvertTo-Json -Compress
@@ -18575,7 +18861,7 @@ function createPdhGpuUtilProbe(query = queryViaPowershell) {
   };
 }
 
-// src/sensor-cache.ts
+// plugins/system-stats/src/sensor-cache.ts
 function withSensorCache(probe, ttlMs) {
   let lastRun = 0;
   let cached;
@@ -18603,30 +18889,156 @@ function withSensorCache(probe, ttlMs) {
   };
 }
 
-// src/service.ts
+// plugins/system-stats/src/hardware.ts
+function createLegacyCollector() {
+  const pdh = process.platform === "win32" ? createPdhGpuUtilProbe() : null;
+  const cpuTempProbe = withSensorCache(
+    () => import_systeminformation.default.cpuTemperature().then(
+      (t) => t && typeof t.main === "number" && Number.isFinite(t.main) ? t.main : void 0,
+      () => void 0
+    ),
+    1e4
+  );
+  const cpuBrandProbe = withSensorCache(
+    () => import_systeminformation.default.cpu().then(
+      (c) => c && typeof c.brand === "string" && c.brand.trim() ? c.brand.trim() : void 0,
+      () => void 0
+    ),
+    36e5
+  );
+  return {
+    collect: (disks) => collectSnapshot({
+      si: import_systeminformation.default,
+      disks,
+      gpuUtil: pdh ? (signal) => pdh.probe(signal) : void 0,
+      cpuTempProbe,
+      cpuBrandProbe
+    }),
+    dispose: () => {
+    }
+  };
+}
+function createNativeCollector(options = {}) {
+  const platform = options.platform ?? process.platform;
+  if (platform !== "win32") return null;
+  const helperPath = options.helperPath ?? resolveHelperPath(import.meta.url);
+  const exists = options.exists ?? existsSync;
+  if (!exists(helperPath)) return null;
+  const client = (options.createClient ?? ((path) => new StatsHelperClient({ helperPath: path })))(helperPath);
+  const nativeSi = createNativeSi(client);
+  const cpuTempProbe = withSensorCache(
+    () => nativeSi.cpuTemperature().then(
+      (t) => t && typeof t.main === "number" && Number.isFinite(t.main) ? t.main : void 0,
+      () => void 0
+    ),
+    1e4
+  );
+  const cpuBrandProbe = withSensorCache(
+    () => nativeSi.cpu().then(
+      (c) => c && typeof c.brand === "string" && c.brand.trim() ? c.brand.trim() : void 0,
+      () => void 0
+    ),
+    36e5
+  );
+  let disabled = false;
+  let legacy = null;
+  const legacyFactory = options.legacy ?? createLegacyCollector;
+  const getLegacy = () => {
+    legacy ??= legacyFactory();
+    return legacy;
+  };
+  return {
+    async collect(disks) {
+      if (disabled) return getLegacy().collect(disks);
+      const snapshot = await collectSnapshot({ si: nativeSi, disks, cpuTempProbe, cpuBrandProbe });
+      if (!nativeSi.consumeFailure()) return snapshot;
+      disabled = true;
+      client.dispose();
+      options.onFallback?.();
+      return getLegacy().collect(disks);
+    },
+    dispose() {
+      client.dispose();
+      legacy?.dispose();
+    }
+  };
+}
+
+// plugins/system-stats/src/sampler.ts
+var MIN_INTERVAL_MS = 200;
+var MAX_INTERVAL_MS = 36e5;
+var DEFAULT_INTERVAL_MS = 2e3;
+function createSampler(deps) {
+  let timer = null;
+  let active = false;
+  let generation = 0;
+  let intervalMs = DEFAULT_INTERVAL_MS;
+  let rows;
+  function schedule() {
+    if (!active) return;
+    timer = setTimeout(push, intervalMs);
+  }
+  function push() {
+    const gen = generation;
+    void deps.collect().then((snapshot) => {
+      const payload = buildStatGrid(snapshot, { rows });
+      if (payload.values.length > 0) deps.emitPayload(payload);
+    }).catch(() => {
+    }).finally(() => {
+      if (active && gen === generation) schedule();
+    });
+  }
+  return {
+    activate(configuration) {
+      const c = configuration;
+      if (c && typeof c === "object") {
+        const iv = Number(c["system-stats.claude-react-web.intervalMs"]);
+        if (Number.isFinite(iv) && iv > 0) {
+          intervalMs = Math.min(MAX_INTERVAL_MS, Math.max(MIN_INTERVAL_MS, iv));
+        }
+        const r = c["system-stats.claude-react-web.rows"];
+        rows = Array.isArray(r) ? r.filter((x) => typeof x === "string") : void 0;
+      }
+      active = true;
+      generation += 1;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      schedule();
+    },
+    deactivate() {
+      active = false;
+      generation += 1;
+      if (timer) clearTimeout(timer);
+      timer = null;
+    }
+  };
+}
+
+// plugins/system-stats/src/service.ts
 var WIDGET_ID = "system-stats.claude-react-web.overview";
-var pdh = process.platform === "win32" ? createPdhGpuUtilProbe() : null;
-var cpuTempProbe = withSensorCache(
-  () => import_systeminformation.default.cpuTemperature().then((t) => t && typeof t.main === "number" && Number.isFinite(t.main) ? t.main : void 0, () => void 0),
-  1e4
-);
-var cpuBrandProbe = withSensorCache(
-  () => import_systeminformation.default.cpu().then((c) => c && typeof c.brand === "string" && c.brand.trim() ? c.brand.trim() : void 0, () => void 0),
-  36e5
-);
 var ctx = null;
 var config = {
   "system-stats.claude-react-web.disks": []
 };
 function createSystemStatsService(collectOverride) {
+  let collector = null;
+  const getCollector = () => {
+    if (collector) return collector;
+    if (process.platform === "win32") {
+      const native = createNativeCollector({
+        helperPath: resolveHelperPath(import.meta.url),
+        onFallback: () => ctx?.log?.warn("system-stats native helper failed; falling back to systeminformation")
+      });
+      if (native) {
+        collector = native;
+        return collector;
+      }
+    }
+    collector = createLegacyCollector();
+    return collector;
+  };
   const sampler = createSampler({
-    collect: collectOverride ?? (() => collectSnapshot({
-      si: import_systeminformation.default,
-      disks: config["system-stats.claude-react-web.disks"],
-      gpuUtil: pdh ? (signal) => pdh.probe(signal) : void 0,
-      cpuTempProbe,
-      cpuBrandProbe
-    })),
+    collect: collectOverride ?? (() => getCollector().collect(config["system-stats.claude-react-web.disks"])),
     emitPayload: (payload) => {
       ctx?.widgets.update(WIDGET_ID, payload);
     }
@@ -18643,6 +19055,8 @@ function createSystemStatsService(collectOverride) {
     },
     deactivate() {
       sampler.deactivate();
+      collector?.dispose();
+      collector = null;
       ctx = null;
     }
   };

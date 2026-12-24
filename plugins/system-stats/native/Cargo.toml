@@ -1,0 +1,28 @@
+[package]
+name = "crw-system-stats-helper"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Windows system metrics helper for the system-stats app plugin"
+
+[[bin]]
+name = "crw-system-stats-helper"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = [
+  "Win32_Foundation",
+  "Win32_Storage_FileSystem",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Performance",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+] }
+
+[profile.release]
+lto = true
+strip = true
+panic = "abort"
+codegen-units = 1
