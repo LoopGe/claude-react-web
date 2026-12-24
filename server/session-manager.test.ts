@@ -12,13 +12,12 @@ import * as nodeFs from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
-import { liveSessionOf, liveSessionsOf, liveSessionMaybeOf, transcriptOf, turnOf, usageCompactionOf } from './__test-utils__/session.js'
+import { liveSessionOf, liveSessionsOf, liveSessionMaybeOf, taskWorkOf, transcriptOf, turnOf, usageCompactionOf } from './__test-utils__/session.js'
 import { SUBSCRIBER_QUEUE_CAP } from './async-subscription.js'
 import { encodeCwd, subagentTranscriptPath } from './subagent-watcher.js'
 import { hasNativeSessionLog } from './providers/native/session-log/log.js'
 import { claudeCliTranscriptHandler } from '../plugins/claude-plugins/src/adoption.js'
 import { createPluginTranscriptAdapter } from './transcript-importers/plugin-adapter.js'
-import type { TaskOutputStore } from './task-output-store.js'
 import type { AgentProvider, ProviderCapabilities, ProviderSessionHandle } from './providers/types.js'
 import { ProviderRegistry } from './providers/registry.js'
 import { MemoryProviderRegistry } from './memory-providers/registry.js'
@@ -14205,7 +14204,7 @@ describe('SessionManager', () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
       const s1 = liveSessionOf(sm, info.id)
       ;liveSessionsOf(sm).set('sess-known', s1)
-      ;(sm as unknown as { hydrateTasks: (id: string, s: unknown) => void }).hydrateTasks('sess-known', s1)
+      taskWorkOf(sm).hydrate('sess-known', s1)
       await vi.waitFor(() => {
         expect(s1.runtime.tasks.tasks.get('t1')?.result).toBe('FROM-DISK')
         // vi.waitFor's 1s default is tight under parallel-suite load (disk
@@ -14230,7 +14229,7 @@ describe('SessionManager', () => {
         { taskId: 't2', toolUseId: 'tu2', description: 'STALE', status: 'completed',
           result: 'STALE-RESULT', updatedAt: 99, endedAt: 100 },
       ])
-      ;(sm as unknown as { hydrateTasks: (id: string, s: unknown) => void }).hydrateTasks('sess-known', s1)
+      taskWorkOf(sm).hydrate('sess-known', s1)
       await new Promise((r) => setTimeout(r, 20))
       expect(s1.runtime.tasks.tasks.get('t2')?.result).toBe('LIVE-ONE') // unchanged — hydrate only fills holes
       expect(s1.runtime.tasks.tasks.get('t2')?.description).not.toBe('STALE')
@@ -14399,7 +14398,7 @@ describe('SessionManager', () => {
     // dormant reads, and the first-touch orphan sweep.
 
     const spoolStore = (manager: SessionManager) =>
-      (manager as unknown as { taskOutputStore: TaskOutputStore }).taskOutputStore
+      taskWorkOf(manager).taskOutputStore
 
     const seedRun = async (
       manager: SessionManager,

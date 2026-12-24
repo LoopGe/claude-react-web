@@ -6,6 +6,7 @@ import type { SessionManager } from '../session-manager.js'
 import type { ProviderSessionHandle } from '../providers/types.js'
 import type { AuxUsageTracker } from '../aux-usage.js'
 import type { SendLifecycleState } from '../session-turn.js'
+import type { TaskOutputStore } from '../task-output-store.js'
 import type { SDKMessage } from '../../shared/sdk-shapes/index.js'
 import type { TranscriptHolder } from '../transcript-sidecar.js'
 import type { TranscriptWriter } from '../transcript-writer.js'
@@ -172,6 +173,19 @@ export interface TurnTestView {
   cancelPendingSend(id: string, reason: 'interrupt' | 'clear' | 'delete'): void
   drainAndRequeueSteered(s: Session, settlesTurn: boolean): void
   onInputConsumed(id: string, msg: unknown): void
+}
+
+/** Test-side view of the private task-work service behind the manager facade. */
+export interface TaskWorkTestView {
+  taskOutputStore: TaskOutputStore
+  hydrate(id: string, session: Session): void
+  persist(session: Session): void
+  recordSnapshot(sessionId: string): void
+}
+
+/** Narrow access to SessionManager's task-work service (tests only). */
+export function taskWorkOf(sm: SessionManager): TaskWorkTestView {
+  return (sm as unknown as { taskWork: TaskWorkTestView }).taskWork
 }
 
 /** Narrow access to SessionManager's turn controller (tests only). */
