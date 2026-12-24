@@ -2,6 +2,7 @@
 // folder the runtime loaders look at:
 //   native/prebuilds/<platform>-<arch>/<name>.node        (N-API addons)
 //   native/prebuilds/win32-<arch>/crw-sandbox-runner.exe  (Windows runner)
+//   native/prebuilds/darwin-<arch>/crw-pty-spawn-helper   (macOS PTY helper)
 //
 // Usage: npm run build:native
 // Requires a Rust toolchain (cargo) with the platform's linker (MSVC on
@@ -17,7 +18,14 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const ARTIFACTS = [
   { name: 'search', crate: 'search', manifest: 'native/search/Cargo.toml', kind: 'addon' },
   { name: 'win32', crate: 'win32', manifest: 'native/win32/Cargo.toml', kind: 'addon' },
-  { name: 'pty', crate: 'pty', manifest: 'native/pty/Cargo.toml', kind: 'addon', platform: 'win32' },
+  { name: 'pty', crate: 'pty', manifest: 'native/pty/Cargo.toml', kind: 'addon' },
+  {
+    name: 'crw-pty-spawn-helper',
+    crate: 'crw-pty-spawn-helper',
+    manifest: 'native/pty-helper/Cargo.toml',
+    kind: 'bin',
+    platform: 'darwin',
+  },
   {
     name: 'crw-sandbox-runner',
     crate: 'crw-sandbox-runner',

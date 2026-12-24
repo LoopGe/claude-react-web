@@ -30,7 +30,7 @@ import { createLogger } from './log.js'
 import { HttpError } from './errors.js'
 import { terminalCapability } from './terminal-capability.js'
 import { captureBirthTime, killTreeWin32 } from './win32-job.js'
-import { nativePty } from './pty-native.js'
+import { nativePty, nativePtyHelperPath } from './pty-native.js'
 import type { TerminalScreenStore } from './terminal-store.js'
 import {
   TERMINAL_DIVIDER_TEXT,
@@ -95,6 +95,7 @@ function loadPty(): PtyModule {
             cols: opts.cols,
             rows: opts.rows,
             name: opts.name,
+            ...(nativePtyHelperPath ? { helperPath: nativePtyHelperPath } : {}),
           },
           (error: unknown, data: string) => {
             if (error != null) return

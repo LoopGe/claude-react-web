@@ -1,16 +1,20 @@
-// Optional loader for the native Windows ConPTY addon (native/pty).
+// Optional loader for the native PTY addon (native/pty).
 //
 // The TS terminal layer keeps the xterm screen/persistence/state machine and
-// only swaps the PTY handle behind the existing PtyHandle interface. When the
-// addon is absent (non-Windows, missing prebuild, unsupported host) the
-// terminal falls back to node-pty.
+// only swaps the PTY handle behind the existing PtyHandle interface. The addon
+// provides Windows ConPTY and POSIX pseudo-terminals; when it is absent
+// (unsupported host, missing prebuild, loader failure) the terminal falls back
+// to node-pty.
 
+import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createLogger } from './log.js'
 
 const log = createLogger('pty-native')
+
+export const PTY_HELPER_FILENAME = 'crw-pty-spawn-helper'
 
 export interface NativePtySession {
   readonly pid: number
@@ -25,6 +29,7 @@ export interface NativePtySpawnOptions {
   cols: number
   rows: number
   name: string
+  helperPath?: string
 }
 
 export interface NativePtyAddon {
@@ -38,7 +43,6 @@ export interface NativePtyAddon {
 }
 
 function candidatePaths(): string[] {
-  if (process.platform !== 'win32') return []
   const here = dirname(fileURLToPath(import.meta.url))
   const key = `${process.platform}-${process.arch}`
   // tsx dev: server/pty-native.ts → ../native/prebuilds
@@ -55,14 +59,24 @@ function candidatePaths(): string[] {
   return out
 }
 
-function loadAddon(): NativePtyAddon | null {
+function loadAddon(): { addon: NativePtyAddon; helperPath: string | null } | null {
   let firstError: unknown = null
   for (const file of candidatePaths()) {
     try {
       const require = createRequire(import.meta.url)
       const mod = require(file) as NativePtyAddon
-      if (typeof mod?.spawnPty === 'function') return mod
-      firstError = new Error(`unexpected native pty exports in ${file}`)
+      if (typeof mod?.spawnPty !== 'function') {
+        firstError = new Error(`unexpected native pty exports in ${file}`)
+        continue
+      }
+      const helperPath = process.platform === 'darwin'
+        ? join(dirname(file), PTY_HELPER_FILENAME)
+        : null
+      if (helperPath !== null && !existsSync(helperPath)) {
+        firstError = new Error(`native pty helper is missing next to ${file}: ${helperPath}`)
+        continue
+      }
+      return { addon: mod, helperPath }
     } catch (err) {
       if (firstError === null) firstError = err
     }
@@ -73,4 +87,8 @@ function loadAddon(): NativePtyAddon | null {
   return null
 }
 
-export const nativePty: NativePtyAddon | null = loadAddon()
+const loaded = loadAddon()
+
+export const nativePty: NativePtyAddon | null = loaded?.addon ?? null
+/** macOS only: controlling-tty/chdir/exec helper next to pty.node. */
+export const nativePtyHelperPath: string | null = loaded?.helperPath ?? null

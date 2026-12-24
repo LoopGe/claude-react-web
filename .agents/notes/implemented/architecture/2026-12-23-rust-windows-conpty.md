@@ -30,3 +30,7 @@ Native addon surface:
 - Tests that spy on node-pty's `spawn` now wrap both backends (native `spawnPty` when present, node-pty otherwise) so the same cases exercise the native path on Windows.
 - Known difference: shell pid is available immediately (no node-pty Windows pid=0 readiness lag); `terminal.ts` still captures birth time on first output, so kill fence behavior is unchanged. Kill termination mirrors Job terminate + ConPTY close and reports the resulting exit code.
 - Packaging: `npm run build:native` builds `pty.node` on win32 only; release artifact upload ships all files under `native/prebuilds/<key>/`; Windows CI runs the terminal suites. `patches/node-pty+*.patch`, `scripts/postinstall.mjs`, `patch-package` and the postinstall script are removed; node-pty remains an optional POSIX/fallback dependency (its asarUnpack entry stays) until a POSIX Rust PTY backend lands. koffi and the legacy TS sandbox runner/patch-package cleanup are complete.
+
+## Related
+
+The POSIX implementation (Linux forkpty, macOS posix_spawn + helper) is recorded in [Rust POSIX PTY backend](2026-12-24-rust-posix-pty-backend.md).

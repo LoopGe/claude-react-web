@@ -1,18 +1,17 @@
-// Native Windows ConPTY backend for claude-react-web.
+#![allow(non_snake_case)]
+
+// Native PTY backend for claude-react-web: Windows ConPTY (lib.rs + win) and
+// POSIX pseudo-terminals (unix.rs: Linux forkpty, macOS posix_spawn + helper).
 //
-// Replaces node-pty on Windows with a direct CreatePseudoConsole +
-// STARTUPINFOEX(PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE) spawn. The TS wrapper
-// keeps the terminal state machine, xterm headless screen, persistence and
-// the screen == seq invariant; this addon only owns the PTY and process:
-//   - spawnPty(file, args, { cwd, env, cols, rows, name }, onData, onExit)
+// The TS wrapper keeps the terminal state machine, xterm headless screen,
+// persistence and the screen == seq invariant; this addon only owns the PTY
+// and process:
+//   - spawnPty(file, args, { cwd, env, cols, rows, name, helperPath? }, onData, onExit)
 //   - PtySession { pid, write, resize, kill }
 //
 // Threadsafe functions follow napi-rs's CalleeHandled convention: the JS
 // callbacks receive (error, value). onData delivers UTF-8 decoded chunks in
-// order; onExit fires after output has drained and carries the 32-bit exit code.
-//
-// Non-Windows builds export an unavailable stub so `npm run build:native` can
-// stay cross-platform while the TS layer falls back to node-pty.
+// order; onExit fires after output has drained and carries the exit code.
 
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,7 +28,13 @@ use napi::threadsafe_function::{
 };
 #[cfg(windows)]
 use napi::{Env, JsFunction, JsString};
+#[cfg(windows)]
+use crate::utf8::Utf8Stream;
 use napi_derive::napi;
+
+mod utf8;
+#[cfg(unix)]
+mod unix;
 
 #[napi(object)]
 pub struct PtySpawnOptions {
@@ -38,39 +43,7 @@ pub struct PtySpawnOptions {
     pub cols: u32,
     pub rows: u32,
     pub name: String,
-}
-
-#[cfg(not(windows))]
-#[napi]
-pub struct PtySession {
-    pid: u32,
-}
-
-#[cfg(not(windows))]
-#[napi]
-impl PtySession {
-    #[napi(getter)]
-    pub fn pid(&self) -> u32 {
-        self.pid
-    }
-    #[napi]
-    pub fn write(&self, _data: String) {}
-    #[napi]
-    pub fn resize(&self, _cols: u32, _rows: u32) {}
-    #[napi]
-    pub fn kill(&self) {}
-}
-
-#[cfg(not(windows))]
-#[napi(js_name = "spawnPty")]
-pub fn spawn_pty(
-    _file: String,
-    _args: Vec<String>,
-    _options: PtySpawnOptions,
-    _on_data: JsFunction,
-    _on_exit: JsFunction,
-) -> napi::Result<PtySession> {
-    Err(napi::Error::from_reason("native ConPTY is only available on Windows"))
+    pub helperPath: Option<String>,
 }
 
 #[cfg(windows)]
@@ -409,57 +382,6 @@ use win::{
     assign_job, create_kill_on_close_job, create_pipe, create_process_in_console, read_chunk,
     terminate_job, wait_process, write_bytes, OwnedHandle,
 };
-
-/// Incremental UTF-8 decoder preserving multibyte sequences split across reads.
-#[cfg(windows)]
-struct Utf8Stream {
-    pending: Vec<u8>,
-}
-
-#[cfg(windows)]
-impl Utf8Stream {
-    fn new() -> Self {
-        Self { pending: Vec::new() }
-    }
-
-    fn push(&mut self, bytes: &[u8]) -> String {
-        self.pending.extend_from_slice(bytes);
-        let mut out = String::new();
-        loop {
-            match std::str::from_utf8(&self.pending) {
-                Ok(text) => {
-                    out.push_str(text);
-                    self.pending.clear();
-                    break;
-                }
-                Err(err) => {
-                    let valid = err.valid_up_to();
-                    if valid > 0 {
-                        out.push_str(std::str::from_utf8(&self.pending[..valid]).unwrap_or(""));
-                    }
-                    match err.error_len() {
-                        Some(invalid) => {
-                            out.push('\u{FFFD}');
-                            self.pending.drain(..valid + invalid);
-                        }
-                        None => {
-                            // Incomplete trailing sequence: keep it for the next read.
-                            self.pending.drain(..valid);
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    fn finish(&mut self) -> String {
-        let text = String::from_utf8_lossy(&self.pending).into_owned();
-        self.pending.clear();
-        text
-    }
-}
 
 #[cfg(windows)]
 struct Shared {

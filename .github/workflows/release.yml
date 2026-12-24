@@ -47,9 +47,6 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build native search addon
-        run: node scripts/build-native.mjs
-
       - name: Build native artifacts
         run: node scripts/build-native.mjs
 
@@ -57,6 +54,7 @@ jobs:
         run: |
           cargo test --manifest-path native/win32/Cargo.toml
           cargo test --manifest-path native/sandbox-runner/Cargo.toml
+          cargo test --manifest-path native/pty/Cargo.toml
 
       - uses: actions/upload-artifact@v4
         with:

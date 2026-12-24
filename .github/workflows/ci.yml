@@ -105,6 +105,40 @@ jobs:
           server/providers/native/tools/glob-ls.test.ts
           server/file-search.test.ts
 
+  # POSIX PTY backend (macOS posix_spawn + crw-pty-spawn-helper). Linux is
+  # covered by the ubuntu verify job (build:native builds pty.node there).
+  macos-platform:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build native artifacts
+        run: npm run build:native
+
+      - name: Native PTY crate tests
+        run: cargo test --manifest-path native/pty/Cargo.toml
+
+      - name: Test macOS terminal behavior
+        run: >-
+          npx vitest run
+          server/terminal.test.ts
+          server/terminal-restart.test.ts
+          server/terminal-capability.test.ts
+          server/session-manager.terminal.test.ts
+          server/frame-bridge.terminal.test.ts
+
   commitlint:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
