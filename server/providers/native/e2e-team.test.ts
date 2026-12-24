@@ -52,11 +52,12 @@ const TEAM_TOOL_NAMES = [
   'team_spawn', 'team_member_update', 'team_remove_member', 'team_list_agents', 'team_send_message',
   'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'team_report',
   'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard',
-  'team_shutdown_response', 'team_disband', 'team_wait',
+  'team_shutdown_response', 'team_disband', 'team_wait', 'team_permission_request',
 ]
 const TEAM_LEAD_ONLY_TOOL_NAMES = [
   'team_spawn', 'team_member_update', 'team_remove_member',
-  'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard', 'team_disband', 'team_wait',
+  'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard',
+  'team_disband', 'team_wait', 'team_permission_request',
 ]
 
 const managers: SessionManager[] = []
@@ -184,6 +185,8 @@ describe('native Agent Team e2e', () => {
     expect(req.system).not.toContain('team_worktree_merge')
     expect(req.system).not.toContain('team_worktree_discard')
     expect(req.system).not.toContain('team_wait')
+    expect(req.system).not.toContain('team_permission_request')
+    expect(req.system).toContain('members cannot request permissions themselves')
     expect(req.system).not.toContain('Auto-claim is ON')
     expect(req.system).not.toContain('Stale reminders are ON')
     await vi.waitFor(() => expect(fx.sm.get(sessionId).phase).toBe('idle'))

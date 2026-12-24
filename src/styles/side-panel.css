@@ -1609,7 +1609,10 @@ body.resizing-col .side-panel {
   background: color-mix(in srgb, var(--ok) 14%, transparent);
 }
 
-.team-member-shutdown-form {
+/* Recessed inline member panels (graceful shutdown request, permission-mode
+   switch) share one geometry. */
+.team-member-shutdown-form,
+.team-permission-form {
   display: flex;
   flex-direction: column;
   gap: var(--space-1-5);
@@ -1620,8 +1623,31 @@ body.resizing-col .side-panel {
   background: var(--bg-elev-2);
 }
 
-.team-member-shutdown-form .side-card-empty {
+.team-member-shutdown-form .side-card-empty,
+.team-permission-form .side-card-empty {
   margin: 0;
+}
+
+/* Permission collaboration (Phase C-2): pending permission-request rows in
+   the approvals card and the member permission-mode inline panel. */
+.team-permission-requests {
+  margin-bottom: var(--space-1-5);
+}
+
+.team-permission-requests-title {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  color: var(--fg-muted);
+}
+
+.team-permission-reason {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
 }
 
 /* Team mode card: pause/archive hint and the destructive disband zone. */

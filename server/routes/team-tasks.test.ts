@@ -18,6 +18,18 @@ function makeApp() {
       rootId: 'lead', rev: 1, enabled: true, writeScopesMode: 'advisory',
       autoClaim: false, staleReminders: false, tasks: [], messages: [],
     })),
+    setTeamMemberPermissionModeAsUser: vi.fn(async (_id: string, memberId: string, mode: unknown) => ({
+      session: { id: memberId, permissionMode: mode },
+      team: { rootId: 'lead', rev: 2, enabled: true, writeScopesMode: 'advisory', autoClaim: false, staleReminders: false, tasks: [], messages: [] },
+    })),
+    approveTeamPermissionRequestAsUser: vi.fn(async (_id: string, requestId: string) => ({
+      request: { id: requestId, state: 'approved' },
+      team: { rootId: 'lead', rev: 2, enabled: true, writeScopesMode: 'advisory', autoClaim: false, staleReminders: false, tasks: [], messages: [] },
+    })),
+    rejectTeamPermissionRequestAsUser: vi.fn(async (_id: string, requestId: string, input: { reason?: string }) => ({
+      request: { id: requestId, state: 'rejected', ...(input.reason !== undefined ? { responseReason: input.reason } : {}) },
+      team: { rootId: 'lead', rev: 2, enabled: true, writeScopesMode: 'advisory', autoClaim: false, staleReminders: false, tasks: [], messages: [] },
+    })),
   }
   const app = new Hono()
   app.onError(createErrorHandler('[team-tasks-test]'))
@@ -119,5 +131,61 @@ describe('team settings route partial patch', () => {
       code: 'TEAM_SETTINGS_INVALID',
       error: 'autoClaim must be a boolean',
     })
+  })
+})
+
+describe('team permission collaboration routes', () => {
+  it('forwards direct permission-mode switches and rejects invalid modes', async () => {
+    const { app, sm } = makeApp()
+    const ok = await post(app, '/sessions/lead/team/members/member-1/permission-mode', { mode: 'auto' })
+    expect(ok.status).toBe(200)
+    expect(sm.setTeamMemberPermissionModeAsUser).toHaveBeenCalledWith('lead', 'member-1', 'auto')
+    expect(await ok.json()).toMatchObject({
+      session: { id: 'member-1', permissionMode: 'auto' }, team: { rootId: 'lead' },
+    })
+    for (const body of [{}, { mode: 'bogus' }, { mode: 'acceptEdits' }, { mode: 5 }]) {
+      const res = await post(app, '/sessions/lead/team/members/member-1/permission-mode', body)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toMatchObject({ code: 'TEAM_PERMISSION_INVALID' })
+    }
+    expect(sm.setTeamMemberPermissionModeAsUser).toHaveBeenCalledTimes(1)
+  })
+
+  it('approves a permission request without a body and surfaces service errors', async () => {
+    const { app, sm } = makeApp()
+    const ok = await app.request('/sessions/lead/team/permission-requests/perm-aa11bb22/approve', { method: 'POST' })
+    expect(ok.status).toBe(200)
+    expect(sm.approveTeamPermissionRequestAsUser).toHaveBeenCalledWith('lead', 'perm-aa11bb22')
+    expect(await ok.json()).toMatchObject({
+      request: { id: 'perm-aa11bb22', state: 'approved' }, team: { rootId: 'lead' },
+    })
+
+    sm.approveTeamPermissionRequestAsUser.mockRejectedValueOnce(
+      new TeamError('TEAM_PERMISSION_NOT_FOUND', 'not found', 409),
+    )
+    const missing = await app.request('/sessions/lead/team/permission-requests/perm-missing/approve', { method: 'POST' })
+    expect(missing.status).toBe(409)
+    expect(await missing.json()).toMatchObject({ code: 'TEAM_PERMISSION_NOT_FOUND' })
+  })
+
+  it('rejects a permission request with an optional bounded reason', async () => {
+    const { app, sm } = makeApp()
+    const withReason = await post(app, '/sessions/lead/team/permission-requests/perm-aa11bb22/reject', { reason: ' not now ' })
+    expect(withReason.status).toBe(200)
+    expect(sm.rejectTeamPermissionRequestAsUser).toHaveBeenCalledWith('lead', 'perm-aa11bb22', { reason: ' not now ' })
+    expect(await withReason.json()).toMatchObject({
+      request: { id: 'perm-aa11bb22', state: 'rejected', responseReason: ' not now ' },
+    })
+
+    const noReason = await post(app, '/sessions/lead/team/permission-requests/perm-aa11bb22/reject', {})
+    expect(noReason.status).toBe(200)
+    expect(sm.rejectTeamPermissionRequestAsUser).toHaveBeenLastCalledWith('lead', 'perm-aa11bb22', {})
+
+    for (const body of [{ reason: 5 }, { reason: 'x'.repeat(501) }]) {
+      const bad = await post(app, '/sessions/lead/team/permission-requests/perm-aa11bb22/reject', body)
+      expect(bad.status).toBe(400)
+      expect(await bad.json()).toMatchObject({ code: 'TEAM_PERMISSION_INVALID' })
+    }
+    expect(sm.rejectTeamPermissionRequestAsUser).toHaveBeenCalledTimes(2)
   })
 })

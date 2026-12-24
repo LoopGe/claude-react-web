@@ -407,6 +407,92 @@ describe('TeamStore', () => {
     await expect(write([good])).resolves.toMatchObject({ shutdownRequests: [good] })
   })
 
+  it('round-trips optional permissionRequests, drops an empty array and defaults old files to absent', async () => {
+    const rootId = 'root-permission'
+    await store.ensure(rootId)
+    expect((await store.read(rootId))!.permissionRequests).toBeUndefined()
+
+    const requests = [
+      {
+        id: 'perm-aa11bb22', kind: 'permission_mode' as const, memberId: 'm-1', memberName: 'worker',
+        permissionMode: 'auto' as const, reason: 'needs auto', state: 'pending' as const, requestedAt: 10,
+      },
+      {
+        id: 'perm-cc33dd44', kind: 'allowed_path' as const, memberId: 'm-2', memberName: 'worker2',
+        allowedPath: '/tmp/extra', state: 'approved' as const, responseReason: 'ok', requestedAt: 11, respondedAt: 12,
+      },
+      {
+        id: 'perm-ee55ff66', kind: 'permission_mode' as const, memberId: 'm-1', memberName: 'worker',
+        permissionMode: 'bypassPermissions' as const, state: 'rejected' as const, responseReason: 'too broad',
+        requestedAt: 13, respondedAt: 14,
+      },
+    ]
+    await store.mutate(rootId, (draft) => { draft.permissionRequests = requests })
+    expect((await store.read(rootId))!.permissionRequests).toEqual(requests)
+
+    // An explicit empty array loads as absent (old files without the field
+    // keep loading normally too).
+    await fs.writeFile(join(dir, 'teams', `${rootId}.json`), JSON.stringify({
+      schema: 1, rootId, createdAt: 1, updatedAt: 1, rev: 0, nextTaskNumber: 1, nextMessageSeq: 1,
+      tasks: [], messages: [], permissionRequests: [],
+    }), 'utf8')
+    const fresh = new TeamStore({ stateDir: dir })
+    expect((await fresh.read(rootId))!.permissionRequests).toBeUndefined()
+
+    await fs.writeFile(join(dir, 'teams', `${rootId}.json`), JSON.stringify({
+      schema: 1, rootId, createdAt: 1, updatedAt: 1, rev: 0, nextTaskNumber: 1, nextMessageSeq: 1,
+      tasks: [], messages: [],
+    }), 'utf8')
+    expect((await new TeamStore({ stateDir: dir }).read(rootId))!.permissionRequests).toBeUndefined()
+  })
+
+  it('treats malformed permissionRequests as corrupt', async () => {
+    const rootId = 'root-bad-permission'
+    await fs.mkdir(join(dir, 'teams'), { recursive: true })
+    const file = join(dir, 'teams', `${rootId}.json`)
+    const modeReq = {
+      id: 'perm-aa11bb22', kind: 'permission_mode', memberId: 'm-1', memberName: 'worker',
+      permissionMode: 'auto', state: 'pending', requestedAt: 1,
+    }
+    const pathReq = {
+      id: 'perm-cc33dd44', kind: 'allowed_path', memberId: 'm-1', memberName: 'worker',
+      allowedPath: '/tmp/extra', state: 'pending', requestedAt: 1,
+    }
+    const write = async (permissionRequests: unknown) => {
+      await fs.writeFile(file, JSON.stringify({
+        schema: 1, rootId, createdAt: 1, updatedAt: 1, rev: 0, nextTaskNumber: 1, nextMessageSeq: 1,
+        tasks: [], messages: [], permissionRequests,
+      }), 'utf8')
+      return new TeamStore({ stateDir: dir }).read(rootId)
+    }
+    const bad: unknown[] = [
+      'nope',
+      {},
+      [null],
+      [{ ...modeReq, extra: true }],
+      [{ ...modeReq, id: '' }],
+      [{ ...modeReq, memberId: '' }],
+      [{ ...modeReq, memberName: '' }],
+      [{ ...modeReq, kind: 'other' }],
+      [{ ...modeReq, state: 'done' }],
+      [{ ...modeReq, permissionMode: 'acceptEdits' }],
+      [{ ...modeReq, permissionMode: undefined }],
+      [{ ...modeReq, allowedPath: '/tmp/extra' }],
+      [{ ...pathReq, allowedPath: '' }],
+      [{ ...pathReq, allowedPath: 'x'.repeat(1025) }],
+      [{ ...pathReq, allowedPath: undefined }],
+      [{ ...pathReq, permissionMode: 'auto' }],
+      [{ ...modeReq, reason: 5 }],
+      [{ ...modeReq, reason: 'x'.repeat(501) }],
+      [{ ...modeReq, responseReason: 'x'.repeat(501) }],
+      [{ ...modeReq, requestedAt: '1' }],
+      [{ ...modeReq, respondedAt: '1' }],
+      Array.from({ length: 17 }, (_, i) => ({ ...modeReq, id: `perm-${String(i).padStart(8, '0')}` })),
+    ]
+    for (const value of bad) await expect(write(value)).rejects.toBeInstanceOf(TeamStoreCorruptError)
+    await expect(write([modeReq, pathReq])).resolves.toMatchObject({ permissionRequests: [modeReq, pathReq] })
+  })
+
   it('transferRoot moves the file, preserves rev, and moves both caches to the new root id', async () => {
     const oldId = 'root-old'
     const newId = 'root-new'
@@ -419,6 +505,10 @@ describe('TeamStore', () => {
       })
       draft.messages.push({ seq: 1, kind: 'message', from: 'lead', to: 'worker', text: 'hi', createdAt: 1, delivered: true })
       draft.shutdownRequests = [{ id: 'shutdown-aa11bb22', memberId: 'm-1', memberName: 'worker', state: 'pending', requestedAt: 2 }]
+      draft.permissionRequests = [{
+        id: 'perm-aa11bb22', kind: 'permission_mode', memberId: 'm-1', memberName: 'worker',
+        permissionMode: 'auto', state: 'pending', requestedAt: 2,
+      }]
     })
     const before = (await store.read(oldId))!
     // Prime both cache slots before the transfer.
@@ -436,6 +526,7 @@ describe('TeamStore', () => {
     expect(moved.messages).toEqual(before.messages)
     expect(moved.writeScopesMode).toBe('enforced')
     expect(moved.shutdownRequests).toEqual(before.shutdownRequests)
+    expect(moved.permissionRequests).toEqual(before.permissionRequests)
 
     // The moved file stays the live file for the new root, readable elsewhere.
     await store.mutate(newId, (draft) => { draft.nextTaskNumber = 9 })

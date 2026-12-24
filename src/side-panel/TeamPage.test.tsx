@@ -1937,4 +1937,201 @@ describe('TeamPage', () => {
     expect(screen.getByText('Dropped task')).toBeTruthy()
     expect(screen.queryByText(/^stale:/)).toBeNull()
   })
+
+  it('opens the change-permission-mode panel from the member menu, maps legacy modes and posts the chosen mode', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      permissionMode: 'acceptEdits',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1 }
+    const msg = {
+      seq: 1, kind: 'message' as const, from: 'worker', to: 'lead', text: 'Mode updated', createdAt: 1, delivered: true,
+    }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.post.mockResolvedValue({ session: worker, team: { ...initial, rev: 2, messages: [msg] } })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change permission mode' }))
+    const select = await screen.findByLabelText('Permission mode for worker') as HTMLSelectElement
+    // Legacy acceptEdits maps to the nearest canonical preset (auto).
+    expect(select.value).toBe('auto')
+    expect([...select.options].map((option) => option.value)).toEqual(['default', 'auto', 'bypassPermissions'])
+    expect(screen.getByText('Current: Ask when needed. The change applies to the teammate immediately.')).toBeTruthy()
+
+    // Cancel closes the panel without a POST.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByLabelText('Permission mode for worker')).toBeNull()
+    expect(mocks.api.post).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change permission mode' }))
+    fireEvent.change(await screen.findByLabelText('Permission mode for worker'), { target: { value: 'bypassPermissions' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply mode' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/members/member-1/permission-mode',
+      { mode: 'bypassPermissions' },
+    ))
+    // Returned team snapshot is merged and the panel closes.
+    expect(await screen.findByText('Mode updated')).toBeTruthy()
+    expect(screen.queryByLabelText('Permission mode for worker')).toBeNull()
+  })
+
+  it('defaults the permission-mode select to ask and disables the action for terminated members or the member view', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const gone = session({
+      id: 'member-2',
+      title: 'gone',
+      running: false,
+      terminated: true,
+      phase: 'terminated',
+      team: { rootId: 'lead-1', name: 'gone', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    const leadView = renderPage(<TeamPage session={lead} sessions={[lead, worker, gone]} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change permission mode' }))
+    expect((await screen.findByLabelText('Permission mode for worker') as HTMLSelectElement).value).toBe('default')
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for gone' }))
+    const goneItem = await screen.findByRole('menuitem', { name: 'Change permission mode' }) as HTMLButtonElement
+    expect(goneItem.disabled).toBe(true)
+    leadView.unmount()
+
+    mocks.api.get.mockReset()
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 2 })
+    renderPage(<TeamPage session={worker} sessions={[lead, worker]} />)
+    expect(await screen.findByText('Viewing as teammate “worker”.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    const memberItem = await screen.findByRole('menuitem', { name: 'Change permission mode' }) as HTMLButtonElement
+    expect(memberItem.disabled).toBe(true)
+  })
+
+  it('shows localized errors when changing a member permission mode fails', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    mocks.api.post.mockRejectedValueOnce(Object.assign(new Error('pinned'), {
+      code: 'TEAM_PERMISSION_PINNED',
+      status: 409,
+    }))
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change permission mode' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply mode' }))
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      'This teammate’s permission mode is pinned by its agent preset; change or clear the agent first.',
+    )
+    expect(screen.getByLabelText('Permission mode for worker')).toBeTruthy()
+
+    mocks.api.post.mockRejectedValueOnce(Object.assign(new Error('bad'), {
+      code: 'TEAM_PERMISSION_INVALID',
+      status: 400,
+    }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply mode' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('The permission request was invalid.'))
+    expect(screen.getByLabelText('Permission mode for worker')).toBeTruthy()
+  })
+
+  it('keeps the permission-mode panel mutually exclusive with the shutdown and rename panels', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change permission mode' }))
+    expect(await screen.findByLabelText('Permission mode for worker')).toBeTruthy()
+
+    // Opening the member menu closes the inline panel.
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    expect(screen.queryByLabelText('Permission mode for worker')).toBeNull()
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Request shutdown' }))
+    expect(await screen.findByLabelText('Reason (optional)')).toBeTruthy()
+
+    // Switching to the permission panel closes the shutdown panel.
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change permission mode' }))
+    expect(await screen.findByLabelText('Permission mode for worker')).toBeTruthy()
+    expect(screen.queryByLabelText('Reason (optional)')).toBeNull()
+
+    // Switching to rename closes the permission panel too.
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+    expect(await screen.findByLabelText('Teammate name')).toBeTruthy()
+    expect(screen.queryByLabelText('Permission mode for worker')).toBeNull()
+  })
+
+  it('passes snapshot permission requests to the approvals card for inline decisions', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({
+      ...EMPTY,
+      enabled: true,
+      rev: 1,
+      permissionRequests: [{
+        id: 'perm-aaaaaaaa',
+        kind: 'permission_mode',
+        memberId: 'member-1',
+        memberName: 'worker',
+        permissionMode: 'auto',
+        reason: 'Run tests unattended',
+        state: 'pending',
+        requestedAt: 1,
+      }],
+    } satisfies TeamSnapshot)
+    mocks.api.post.mockResolvedValue({ ok: true })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    expect(await screen.findByText('Set permission mode to Ask when needed')).toBeTruthy()
+    expect(screen.getByText('Run tests unattended')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/permission-requests/perm-aaaaaaaa/approve',
+      {},
+    ))
+    await waitFor(() => expect(screen.queryByText('Set permission mode to Ask when needed')).toBeNull())
+  })
 })

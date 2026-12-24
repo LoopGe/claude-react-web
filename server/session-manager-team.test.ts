@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
@@ -32,7 +32,7 @@ import { SessionStore } from './persistence.js'
 import { McpConfigStore } from './mcp-config.js'
 import { buildSessionRouter } from './routes/sessions.js'
 import { createErrorHandler } from './errors.js'
-import { TeamError } from './team-service.js'
+import { TeamError, type TeamHost } from './team-service.js'
 import type { TeamToolPort } from './providers/team-port.js'
 import {
   parseTeamDeliveryBatch,
@@ -1376,6 +1376,252 @@ describe('SessionManager Agent Team lifecycle', () => {
     expect(replay.status).toBe('event')
     expect(replay.events.some((event) => event.kind === 'task' && event.summary.includes('ring task'))).toBe(true)
     expect(service.waitStates.has(lead.id)).toBe(false)
+  }, 40_000)
+
+  it('switches a teammate permission mode live and dormant through the REST route', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'worker', permissionMode: 'default' })
+    const leadModeBefore = sm.get(lead.id).permissionMode ?? 'default'
+
+    const live = await app.request(`/sessions/${lead.id}/team/members/${sessionId}/permission-mode`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'auto' }),
+    })
+    expect(live.status).toBe(200)
+    expect(await live.json()).toMatchObject({
+      session: { id: sessionId, permissionMode: 'auto' },
+      team: { rootId: lead.id, enabled: true },
+    })
+    expect(sm.get(sessionId).permissionMode).toBe('auto')
+    // The lead's own mode is untouched by a member switch.
+    expect(sm.get(lead.id).permissionMode ?? 'default').toBe(leadModeBefore)
+    expect(await waitFor(() => historyText(sm, lead.id).includes('permission mode was changed to auto by the user'))).toBe(true)
+
+    // Validation: missing/invalid/legacy modes and unknown members.
+    for (const body of [{}, { mode: 'bogus' }, { mode: 'acceptEdits' }, { mode: 5 }]) {
+      const bad = await app.request(`/sessions/${lead.id}/team/members/${sessionId}/permission-mode`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      expect(bad.status).toBe(400)
+      expect(await bad.json()).toMatchObject({ code: 'TEAM_PERMISSION_INVALID' })
+    }
+    const missing = await app.request(`/sessions/${lead.id}/team/members/unknown-member/permission-mode`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'auto' }),
+    })
+    expect(missing.status).toBe(404)
+    expect(await missing.json()).toMatchObject({ code: 'TEAM_MEMBER_NOT_FOUND' })
+
+    // Dormant: the user switch patches the stored meta (still not capped by
+    // the lead's default mode).
+    await sm.unload(sessionId)
+    expect(liveSessionsOf(sm).has(sessionId)).toBe(false)
+    const dormant = await app.request(`/sessions/${lead.id}/team/members/${sessionId}/permission-mode`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'bypassPermissions' }),
+    })
+    expect(dormant.status).toBe(200)
+    expect(await dormant.json()).toMatchObject({ session: { id: sessionId, permissionMode: 'bypassPermissions' } })
+    expect(store.get(sessionId)?.permissionMode).toBe('bypassPermissions')
+    // The lead may already be mid-turn from the first notice, so the second
+    // notice is recorded (and accepted) even if it queues in the inbox.
+    const afterDormant = await sm.getTeamSnapshot(lead.id)
+    expect(afterDormant.messages.at(-1)).toMatchObject({ kind: 'notice', from: 'worker', delivered: true })
+    expect(afterDormant.messages.at(-1)?.text).toContain(
+      'permission mode was changed to bypassPermissions by the user',
+    )
+  }, 40_000)
+
+  it('drops a preset permission pin once the agent preset is disabled', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'rev', agent: 'reviewer' })
+    const post = (mode: string) =>
+      app.request(`/sessions/${lead.id}/team/members/${sessionId}/permission-mode`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode }),
+      })
+
+    // The enabled preset pins the mode: a direct switch is refused.
+    const pinned = await post('bypassPermissions')
+    expect(pinned.status).toBe(409)
+    expect(await pinned.json()).toMatchObject({ code: 'TEAM_PERMISSION_PINNED' })
+
+    // A disabled preset no longer starts as that agent (effectiveStartAsAgent),
+    // so its stale pin must not keep blocking the mode change either.
+    agentDefs.get('reviewer')!.enabled = false
+    const applied = await post('bypassPermissions')
+    expect(applied.status).toBe(200)
+    expect(await applied.json()).toMatchObject({ session: { id: sessionId, permissionMode: 'bypassPermissions' } })
+    expect(sm.get(sessionId).permissionMode).toBe('bypassPermissions')
+  }, 40_000)
+
+  it('lists pending permission requests and approves or rejects them through REST', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker', permissionMode: 'default' })
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+    await sm.setPermissionMode(lead.id, 'auto')
+
+    // Only the lead model may propose; a member tool call is refused.
+    await expect(port.requestPermission(memberId, { member: 'worker', permissionMode: 'auto' }))
+      .rejects.toMatchObject({ code: 'TEAM_LEAD_REQUIRED' })
+
+    const modeReq = await port.requestPermission(lead.id, { member: 'worker', permissionMode: 'auto' })
+    expect((await sm.getTeamSnapshot(lead.id)).permissionRequests).toEqual([modeReq])
+
+    const approved = await app.request(`/sessions/${lead.id}/team/permission-requests/${modeReq.id}/approve`, {
+      method: 'POST',
+    })
+    expect(approved.status).toBe(200)
+    expect(await approved.json()).toMatchObject({
+      request: { id: modeReq.id, state: 'approved' },
+      team: { rootId: lead.id, permissionRequests: [{ id: modeReq.id, state: 'approved' }] },
+    })
+    expect(sm.get(memberId).permissionMode).toBe('auto')
+    expect(await waitFor(() => historyText(sm, lead.id).includes(
+      `permission request ${modeReq.id} (permission mode auto) approved by the user`,
+    ))).toBe(true)
+    const again = await app.request(`/sessions/${lead.id}/team/permission-requests/${modeReq.id}/approve`, {
+      method: 'POST',
+    })
+    expect(again.status).toBe(409)
+    expect(await again.json()).toMatchObject({ code: 'TEAM_PERMISSION_NOT_FOUND' })
+
+    // Allowed-path proposal rejected with a reason.
+    const extraDir = join(dir, 'extra')
+    mkdirSync(extraDir, { recursive: true })
+    const pathReq = await port.requestPermission(lead.id, { member: 'worker', allowedPath: extraDir })
+    const rejected = await app.request(`/sessions/${lead.id}/team/permission-requests/${pathReq.id}/reject`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reason: ' not needed ' }),
+    })
+    expect(rejected.status).toBe(200)
+    const rejectedBody = await rejected.json() as {
+      request: { id: string; state: string; responseReason?: string }
+      team: { rootId: string; permissionRequests?: Array<{ id: string; state: string }> }
+    }
+    expect(rejectedBody.request).toMatchObject({
+      id: pathReq.id, state: 'rejected', responseReason: 'not needed',
+    })
+    expect(rejectedBody.team.rootId).toBe(lead.id)
+    expect(rejectedBody.team.permissionRequests).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: modeReq.id, state: 'approved' }),
+      expect.objectContaining({ id: pathReq.id, state: 'rejected' }),
+    ]))
+    expect(sm.get(memberId).additionalDirectories ?? []).toEqual([])
+    const afterReject = await sm.getTeamSnapshot(lead.id)
+    expect(afterReject.messages.at(-1)).toMatchObject({ kind: 'notice', from: 'worker', delivered: true })
+    expect(afterReject.messages.at(-1)?.text).toContain(`permission request ${pathReq.id} (allowed path`)
+
+    // Unknown request → 409; invalid reason → 400.
+    const unknown = await app.request(`/sessions/${lead.id}/team/permission-requests/perm-missing/reject`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    expect(unknown.status).toBe(409)
+    expect(await unknown.json()).toMatchObject({ code: 'TEAM_PERMISSION_NOT_FOUND' })
+    const badReason = await app.request(`/sessions/${lead.id}/team/permission-requests/${pathReq.id}/reject`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reason: 5 }),
+    })
+    expect(badReason.status).toBe(400)
+    expect(await badReason.json()).toMatchObject({ code: 'TEAM_PERMISSION_INVALID' })
+  }, 40_000)
+
+  it('applies approved allowed paths to live and dormant teammates and refuses unsafe targets', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+    const host = (sm as unknown as { teamService: { host: TeamHost } }).teamService.host
+
+    const extraDir = join(dir, 'extra')
+    const extraDir2 = join(dir, 'extra2')
+    mkdirSync(extraDir, { recursive: true })
+    mkdirSync(extraDir2, { recursive: true })
+    // Approvals store/apply the canonical realpath (Windows expands short temp names).
+    const realExtraDir = realpathSync.native(extraDir)
+    const realExtraDir2 = realpathSync.native(extraDir2)
+    const filePath = join(dir, 'plain-file.txt')
+    writeFileSync(filePath, 'not a directory', 'utf8')
+
+    const setDirs = vi.fn(async () => {})
+    ;(liveSessionOf(sm, sessionId).services.handle as unknown as { setAdditionalDirectories?: typeof setDirs })
+      .setAdditionalDirectories = setDirs
+
+    // Live teammate: the host handle receives the new roots and meta updates.
+    const liveReq = await port.requestPermission(lead.id, { member: 'worker', allowedPath: extraDir })
+    const liveApprove = await app.request(`/sessions/${lead.id}/team/permission-requests/${liveReq.id}/approve`, {
+      method: 'POST',
+    })
+    expect(liveApprove.status).toBe(200)
+    expect(setDirs).toHaveBeenCalledWith([realExtraDir])
+    expect(sm.get(sessionId).additionalDirectories).toContain(realExtraDir)
+    // The session state now exposes additionalDirectories: the same path is refused.
+    await expect(port.requestPermission(lead.id, { member: 'worker', allowedPath: extraDir }))
+      .rejects.toMatchObject({ code: 'TEAM_PERMISSION_INVALID' })
+
+    // Dormant teammate: the stored meta is patched.
+    await sm.unload(sessionId)
+    const dormantReq = await port.requestPermission(lead.id, { member: 'worker', allowedPath: extraDir2 })
+    const dormantApprove = await app.request(`/sessions/${lead.id}/team/permission-requests/${dormantReq.id}/approve`, {
+      method: 'POST',
+    })
+    expect(dormantApprove.status).toBe(200)
+    expect(store.get(sessionId)?.additionalDirectories ?? []).toEqual(
+      expect.arrayContaining([realExtraDir, realExtraDir2]),
+    )
+
+    // A non-directory path is refused by the host action.
+    await expect(host.addMemberAllowedPath(sessionId, filePath))
+      .rejects.toMatchObject({ code: 'TEAM_PERMISSION_APPLY_FAILED' })
+
+    // A live mid-turn member cannot take new roots: wrapped as APPLY_FAILED.
+    const busy = await sm.spawnTeamMember(lead.id, { name: 'busy', prompt: 'Start' })
+    ;(liveSessionOf(sm, busy.sessionId).services.handle as unknown as { setAdditionalDirectories?: typeof setDirs })
+      .setAdditionalDirectories = setDirs
+    await expect(host.addMemberAllowedPath(busy.sessionId, extraDir))
+      .rejects.toMatchObject({ code: 'TEAM_PERMISSION_APPLY_FAILED' })
+  }, 40_000)
+
+  it('exposes the agent permission pin and blocks pinned members from mode changes', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+
+    // 'reviewer' pins permissionMode 'default' in its preset.
+    const pinned = await sm.spawnTeamMember(lead.id, { name: 'rev', agent: 'reviewer' })
+    await expect(port.requestPermission(lead.id, { member: 'rev', permissionMode: 'auto' }))
+      .rejects.toMatchObject({ code: 'TEAM_PERMISSION_PINNED' })
+    const directPinned = await app.request(`/sessions/${lead.id}/team/members/${pinned.sessionId}/permission-mode`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'auto' }),
+    })
+    expect(directPinned.status).toBe(409)
+    expect(await directPinned.json()).toMatchObject({ code: 'TEAM_PERMISSION_PINNED' })
+
+    // 'scribe' has no permissionMode pin, so a proposal is allowed.
+    await sm.setPermissionMode(lead.id, 'auto')
+    await sm.spawnTeamMember(lead.id, { name: 'writer', agent: 'scribe', permissionMode: 'default' })
+    const proposed = await port.requestPermission(lead.id, { member: 'writer', permissionMode: 'auto' })
+    expect(proposed).toMatchObject({ permissionMode: 'auto', state: 'pending' })
   }, 40_000)
 
   it('refuses delivery to a dormant team target held by another host', async () => {

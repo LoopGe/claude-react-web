@@ -413,8 +413,6 @@ function teamContext(over: Partial<TeamToolContext> = {}): TeamToolContext {
   }
 }
 
-/** Minimal TeamToolPort: only context() is exercised (tool hooks are covered
- *  by the tools' own tests); any other call fails loudly. */
 /** Minimal TeamToolPort: context() plus any overrides a test supplies; every
  *  other call fails loudly. */
 function fakeTeamPort(context: TeamToolContext | null, over: Partial<TeamToolPort> = {}): TeamToolPort {
@@ -440,6 +438,7 @@ function fakeTeamPort(context: TeamToolContext | null, over: Partial<TeamToolPor
     respondShutdown: unexpected('respondShutdown'),
     disbandTeam: unexpected('disbandTeam'),
     waitForTeam: unexpected('waitForTeam'),
+    requestPermission: unexpected('requestPermission'),
     ...over,
   }
 }

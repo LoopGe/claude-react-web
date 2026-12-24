@@ -11,7 +11,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent 
 import type { SessionInfo } from '../types'
 import {
   TEAM_LEAD_NAME,
+  TEAM_MEMBER_PERMISSION_MODES,
+  isTeamMemberPermissionMode,
   isValidTeamMemberName,
+  type TeamMemberPermissionMode,
   type TeamMessage,
   type TeamReportOutcome,
   type TeamSettingsPatch,
@@ -32,12 +35,13 @@ import { useToast } from '../hooks/useToast'
 import { shortenModel, statusLabel, teamMemberDotModifier, type SessionDotStatus } from '../utils/session-status'
 import { permissionModeLabel } from '../components/permission-mode-display'
 import { reasoningEffortName } from '../../shared/model-capability'
-import { presetForMode } from '../../shared/permission-modes'
+import { canonicalModeForPreset, presetForMode } from '../../shared/permission-modes'
 import { TEAM_SHUTDOWN_REASON_MAX } from '../../shared/team'
 import { deriveTeamTaskStale, isTeamMemberActiveForStale, teamTaskOpenBlockers } from '../../shared/team'
 import { SideCard } from './SideCard'
 import { TeamApprovalsCard } from './TeamApprovalsCard'
 import { TeamWorktreesCard } from './TeamWorktreesCard'
+import { teamPermissionErrorText } from './team-permission-errors'
 import { useTeamStats } from './useTeamStats'
 import { aggregateTeamStats, formatMemberStats, formatTeamTotals } from './team-stats'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
@@ -90,6 +94,13 @@ function verificationDecisionLabel(t: TFunction<'chat'>, decision: TeamTaskVerif
   return decision === 'accepted'
     ? t('team.verificationAccepted')
     : t('team.verificationChangesRequested')
+}
+
+/** Canonical mode for a member's persisted permissionMode (legacy SDK modes
+ *  project onto the nearest canonical preset), defaulting to Ask. */
+function canonicalMemberMode(mode: SessionInfo['permissionMode']): TeamMemberPermissionMode {
+  const canonical = canonicalModeForPreset(presetForMode(mode))
+  return isTeamMemberPermissionMode(canonical) ? canonical : 'default'
 }
 
 function staleReasonLabel(t: TFunction<'chat'>, reason: TeamTaskStaleReason): string {
@@ -246,6 +257,8 @@ function toggleDep(list: readonly string[], id: string): string[] {
 }
 
 function writeErrorMessage(t: TFunction<'chat'>, err: unknown): string {
+  const permissionError = teamPermissionErrorText(t, err)
+  if (permissionError !== null) return permissionError
   const code = (err as { code?: string }).code
   const detail = err instanceof Error ? err.message : String(err)
   switch (code) {
@@ -463,6 +476,9 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   const [disbandConfirmOpen, setDisbandConfirmOpen] = useState(false)
   const [disbandBusy, setDisbandBusy] = useState(false)
   const [disbandError, setDisbandError] = useState<string | null>(null)
+  const [permModeTargetId, setPermModeTargetId] = useState<string | null>(null)
+  const [permModeDraft, setPermModeDraft] = useState<TeamMemberPermissionMode>('default')
+  const [permModeError, setPermModeError] = useState<string | null>(null)
   // Wall clock for stale-badge ages, ticked once a minute while mounted.
   const [now, setNow] = useState(() => Date.now())
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -526,6 +542,8 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
         setShutdownError(null)
         setDisbandConfirmOpen(false)
         setDisbandError(null)
+        setPermModeTargetId(null)
+        setPermModeError(null)
       }
     })
     const release = hub.subscribeTeam(rootId)
@@ -579,6 +597,8 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
         setShutdownError(null)
         setDisbandConfirmOpen(false)
         setDisbandError(null)
+        setPermModeTargetId(null)
+        setPermModeError(null)
       }
     } catch (err) {
       setError(t('team.toggleFailed', { error: err instanceof Error ? err.message : String(err) }))
@@ -1014,6 +1034,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   }
 
   const startShutdownRequest = (member: SessionInfo) => {
+    closePermissionMode()
     setShutdownTargetId(member.id)
     setShutdownReason('')
     setShutdownError(null)
@@ -1065,7 +1086,49 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     }
   }
 
+  /* ── member permission mode ──────────────────────────────────────── */
+
+  const closePermissionMode = () => {
+    setPermModeTargetId(null)
+    setPermModeError(null)
+  }
+
+  const startPermissionMode = (member: SessionInfo) => {
+    closeShutdownRequest()
+    setRenamingId(null)
+    setRenameError(null)
+    setPermModeTargetId(member.id)
+    setPermModeDraft(canonicalMemberMode(member.permissionMode))
+    setPermModeError(null)
+    setMemberError(null)
+  }
+
+  const commitPermissionMode = async (member: SessionInfo) => {
+    if (memberBusyId !== null) return
+    setMemberBusyId(member.id)
+    setPermModeError(null)
+    try {
+      const res = await api.post<{ session?: SessionInfo; team?: TeamSnapshot }>(
+        `/sessions/${encodeURIComponent(rootId)}/team/members/${encodeURIComponent(member.id)}/permission-mode`,
+        { mode: permModeDraft },
+      )
+      if (res?.team) mergeTeam(res.team)
+      closePermissionMode()
+      toast.success(t('team.permission.modeChangedToast', {
+        name: teamMemberDisplayName(member),
+        mode: permissionModeLabel(permModeDraft, tCommon),
+      }))
+    } catch (err) {
+      const message = writeErrorMessage(t, err)
+      setPermModeError(message)
+      toast.error(message)
+    } finally {
+      setMemberBusyId(null)
+    }
+  }
+
   const startRename = (member: SessionInfo) => {
+    closePermissionMode()
     closeShutdownRequest()
     setRenamingId(member.id)
     setRenameDraft(member.team?.name ?? member.title ?? '')
@@ -1127,6 +1190,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     setRenamingId(null)
     setRenameError(null)
     closeShutdownRequest()
+    closePermissionMode()
     setMemberMenu({ sessionId: member.id, x: rect.right, y: rect.bottom + 4 })
   }
 
@@ -1165,6 +1229,12 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       label: t('team.memberRename'),
       disabled: !canWrite,
       onClick: canWrite ? () => { close(); startRename(member) } : undefined,
+    })
+    const permModeDisabled = !canWrite || isMember || member.terminated
+    items.push({
+      label: t('team.permission.menuItem'),
+      disabled: permModeDisabled,
+      onClick: permModeDisabled ? undefined : () => { close(); startPermissionMode(member) },
     })
     const shutdownDisabled = !canWrite || isMember || member.terminated
     items.push({
@@ -1804,7 +1874,12 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
         )}
       </section>
 
-      <TeamApprovalsCard rootId={rootId} sessions={sessions} onSelectSession={onSelectSession} />
+      <TeamApprovalsCard
+        rootId={rootId}
+        sessions={sessions}
+        onSelectSession={onSelectSession}
+        permissionRequests={snapshot?.permissionRequests}
+      />
 
       <SideCard title={t('team.members')} aside={String(roster.length)} count>
         {memberError && <p className="side-card-empty team-error" role="alert">{memberError}</p>}
@@ -2014,6 +2089,51 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                           className="btn btn-sm"
                           disabled={busy}
                           onClick={closeShutdownRequest}
+                        >
+                          {t('team.cancel')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {isMemberRow && permModeTargetId === s.id && (
+                    <div className="team-permission-form">
+                      <label className="team-field">
+                        <span>{t('team.permission.panelLabel', { name })}</span>
+                        <select
+                          className="input"
+                          value={permModeDraft}
+                          disabled={busy}
+                          onChange={(e) => setPermModeDraft(e.target.value as TeamMemberPermissionMode)}
+                        >
+                          {TEAM_MEMBER_PERMISSION_MODES.map((mode) => (
+                            <option key={mode} value={mode}>{permissionModeLabel(mode, tCommon)}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <p className="side-card-empty">
+                        {t('team.permission.panelHint', {
+                          mode: permissionModeLabel(canonicalMemberMode(s.permissionMode), tCommon),
+                        })}
+                      </p>
+                      {permModeError && (
+                        <p className="side-card-empty team-error team-member-error" role="alert">
+                          {permModeError}
+                        </p>
+                      )}
+                      <div className="team-form-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={busy}
+                          onClick={() => void commitPermissionMode(s)}
+                        >
+                          {t('team.permission.confirm')}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={busy}
+                          onClick={closePermissionMode}
                         >
                           {t('team.cancel')}
                         </button>

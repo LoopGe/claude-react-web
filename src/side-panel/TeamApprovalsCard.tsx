@@ -6,11 +6,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PermissionRequest, SessionInfo } from '../types'
+import type { TeamPermissionRequest } from '../../shared/team'
 import { useWsHub } from '../hooks/useWsHub'
 import { api } from '../hooks/useApi'
-import { useT } from '../i18n/useT'
+import { useT, type TFunction } from '../i18n/useT'
+import { permissionModeLabel } from '../components/permission-mode-display'
 import { SideCard } from './SideCard'
 import { TeamApprovalRow, type PermissionDecisionBody } from './TeamApprovalRow'
+import { teamPermissionErrorText } from './team-permission-errors'
 import type { PlanReviewAction } from '../components/PlanReviewDialog'
 import type { QuestionAnswer } from '../utils/question-draft'
 
@@ -18,14 +21,40 @@ export interface TeamApprovalsCardProps {
   rootId: string
   sessions: SessionInfo[]
   onSelectSession?: (id: string) => void
+  /** Pending permission-collaboration requests from the team snapshot (lead
+   *  proposals awaiting the user's decision). Optional: omitted when empty. */
+  permissionRequests?: TeamPermissionRequest[]
 }
 
 function memberSessionPath(memberId: string, suffix: string): string {
   return `/sessions/${encodeURIComponent(memberId)}/${suffix}`
 }
 
-export function TeamApprovalsCard({ rootId, sessions, onSelectSession }: TeamApprovalsCardProps) {
+/** Localized error for a permission-request decision (shared TEAM_PERMISSION_*
+ *  mapping first, then the card's own fallbacks). */
+function approvalErrorText(t: TFunction<'chat'>, err: unknown): string {
+  const permissionError = teamPermissionErrorText(t, err)
+  if (permissionError !== null) return permissionError
+  const code = (err as { code?: string }).code
+  const detail = err instanceof Error ? err.message : String(err)
+  switch (code) {
+    case 'TEAM_TARGET_UNAVAILABLE':
+      return t('team.error.targetUnavailable', { error: detail })
+    case 'TEAM_DISABLED':
+      return t('team.error.disabled')
+    default:
+      return t('team.approvalFailed', { error: detail })
+  }
+}
+
+export function TeamApprovalsCard({
+  rootId,
+  sessions,
+  onSelectSession,
+  permissionRequests,
+}: TeamApprovalsCardProps) {
   const t = useT('chat')
+  const tCommon = useT('common')
   const hub = useWsHub()
   const [byMember, setByMember] = useState<Record<string, PermissionRequest[]>>({})
   const [busyKey, setBusyKey] = useState<string | null>(null)
@@ -33,6 +62,19 @@ export function TeamApprovalsCard({ rootId, sessions, onSelectSession }: TeamApp
   // Synchronous guard so a rapid double-click cannot slip a second POST in
   // before React commits the busy state.
   const busyRef = useRef(false)
+  // Permission-request decisions succeed locally before the snapshot
+  // broadcast arrives; hide those ids immediately so a stale snapshot still
+  // carrying the request cannot resurrect it.
+  const [decidedIds, setDecidedIds] = useState<Set<string>>(() => new Set())
+  // One open reject-reason input at a time; the draft belongs strictly to
+  // `rejectingId`'s row so row A's text can never be sent with row B's Reject.
+  const [rejectingId, setRejectingId] = useState<string | null>(null)
+  const [rejectReason, setRejectReason] = useState('')
+
+  const pendingPermissions = useMemo(
+    () => (permissionRequests ?? []).filter((request) => request.state === 'pending' && !decidedIds.has(request.id)),
+    [permissionRequests, decidedIds],
+  )
 
   const members = useMemo(
     () => sessions.filter((s) => s.team?.role === 'member' && s.team.rootId === rootId),
@@ -230,27 +272,132 @@ export function TeamApprovalsCard({ rootId, sessions, onSelectSession }: TeamApp
     )
   }
 
-  if (rows.length === 0 && !error) return null
+  const decidePermissionRequest = async (
+    request: TeamPermissionRequest,
+    decision: 'approve' | 'reject',
+  ) => {
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusyKey(`perm:${request.id}`)
+    setError(null)
+    try {
+      // Only the row whose reject-reason input is open contributes a draft.
+      const reason = decision === 'reject' && rejectingId === request.id ? rejectReason.trim() : ''
+      const path = `/sessions/${encodeURIComponent(rootId)}/team/permission-requests/${encodeURIComponent(request.id)}/${decision}`
+      await api.post(path, reason ? { reason } : {})
+      setDecidedIds((prev) => {
+        const next = new Set(prev)
+        next.add(request.id)
+        return next
+      })
+      // Settling any row clears the shared reject-reason UI (closing an open
+      // input on another row and dropping its stale draft).
+      setRejectingId(null)
+      setRejectReason('')
+    } catch (err) {
+      setError(approvalErrorText(t, err))
+    } finally {
+      busyRef.current = false
+      setBusyKey(null)
+    }
+  }
+
+  if (rows.length === 0 && pendingPermissions.length === 0 && !error) return null
+
+  const approvalCount = rows.length + pendingPermissions.length
 
   return (
-    <SideCard title={t('team.approvals')} aside={String(rows.length)} count>
+    <SideCard title={t('team.approvals')} aside={String(approvalCount)} count>
       {error && <p className="side-card-empty team-error" role="alert">{error}</p>}
-      <ul className="side-list">
-        {rows.map(({ memberId, memberName, request }) => (
-          <TeamApprovalRow
-            key={`${memberId}:${request.id}`}
-            memberId={memberId}
-            memberName={memberName}
-            request={request}
-            disabled={busyKey !== null}
-            onDecide={decidePermission}
-            onAnswerQuestion={answerQuestion}
-            onClarifyQuestion={clarifyQuestion}
-            onReviewPlan={reviewPlan}
-            onSelectSession={onSelectSession}
-          />
-        ))}
-      </ul>
+      {pendingPermissions.length > 0 && (
+        <div className="team-permission-requests">
+          <span className="team-permission-requests-title">{t('team.permission.requestsTitle')}</span>
+          <ul className="side-list">
+            {pendingPermissions.map((request) => {
+              const busy = busyKey !== null
+              const rejectOpen = rejectingId === request.id
+              const label = request.kind === 'permission_mode'
+                ? t('team.permission.modeChange', {
+                  mode: permissionModeLabel(request.permissionMode, tCommon),
+                })
+                : t('team.permission.pathAdd', { path: request.allowedPath ?? '' })
+              return (
+                <li key={request.id} className="side-list-row team-approval-row team-permission-row">
+                  <div className="team-approval-main">
+                    <span className="team-approval-member">{request.memberName}</span>
+                    <span className="team-approval-label" title={label}>{label}</span>
+                  </div>
+                  {request.reason && <p className="team-permission-reason">{request.reason}</p>}
+                  {rejectOpen && (
+                    <input
+                      type="text"
+                      className="input team-approval-feedback-input"
+                      value={rejectReason}
+                      onChange={(e) => setRejectReason(e.target.value)}
+                      placeholder={t('team.permission.rejectReasonPlaceholder')}
+                      aria-label={t('team.permission.rejectReasonPlaceholder')}
+                      disabled={busy}
+                      // Enter must not accidentally reject — the explicit Reject button does.
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') e.preventDefault()
+                      }}
+                    />
+                  )}
+                  <div className="team-approval-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={busy}
+                      onClick={() => void decidePermissionRequest(request, 'approve')}
+                    >
+                      {t('team.permission.approve')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={busy}
+                      onClick={() => void decidePermissionRequest(request, 'reject')}
+                    >
+                      {t('team.permission.reject')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={busy}
+                      aria-expanded={rejectOpen}
+                      onClick={() => {
+                        // Switching rows (or closing) always starts from an empty draft.
+                        setRejectingId(rejectOpen ? null : request.id)
+                        setRejectReason('')
+                      }}
+                    >
+                      {t('team.permission.rejectReasonToggle')}
+                    </button>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
+      {rows.length > 0 && (
+        <ul className="side-list">
+          {rows.map(({ memberId, memberName, request }) => (
+            <TeamApprovalRow
+              key={`${memberId}:${request.id}`}
+              memberId={memberId}
+              memberName={memberName}
+              request={request}
+              disabled={busyKey !== null}
+              onDecide={decidePermission}
+              onAnswerQuestion={answerQuestion}
+              onClarifyQuestion={clarifyQuestion}
+              onReviewPlan={reviewPlan}
+              onSelectSession={onSelectSession}
+            />
+          ))}
+        </ul>
+      )}
     </SideCard>
   )
 }

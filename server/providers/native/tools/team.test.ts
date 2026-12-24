@@ -12,6 +12,8 @@ import type { HookDecision } from '../../../../shared/hooks.js'
 import type {
   TeamAgent,
   TeamMessage,
+  TeamPermissionRequest,
+  TeamPermissionRequestInput,
   TeamShutdownRequest,
   TeamShutdownResponseInput,
   TeamTask,
@@ -94,6 +96,17 @@ function fakePort(overrides: Partial<TeamToolPort> = {}) {
     waitForTeam: vi.fn(async (): Promise<TeamWaitResult> => ({
       status: 'timeout', elapsedMs: 5, seq: 3, events: [], truncated: false,
     })),
+    requestPermission: vi.fn(async (_sessionId: string, input: TeamPermissionRequestInput): Promise<TeamPermissionRequest> => ({
+      id: 'perm-1a2b3c4d',
+      kind: input.permissionMode !== undefined ? 'permission_mode' : 'allowed_path',
+      memberId: 'member-1',
+      memberName: input.member,
+      ...(input.permissionMode !== undefined ? { permissionMode: input.permissionMode } : {}),
+      ...(input.allowedPath !== undefined ? { allowedPath: input.allowedPath } : {}),
+      ...(input.reason !== undefined ? { reason: input.reason } : {}),
+      state: 'pending',
+      requestedAt: 1,
+    })),
     ...overrides,
   }
   return port
@@ -106,21 +119,21 @@ function toolOf(port: TeamToolPort, name: string, hooks?: ToolHookPort) {
 }
 
 describe('createTeamTools', () => {
-  it('exposes the sixteen team tools with stable schemas', () => {
+  it('exposes the seventeen team tools with stable schemas', () => {
     const port = fakePort()
     const tools = createTeamTools(port, 'lead-1')
     expect(tools.map((t) => t.name)).toEqual([
       'team_spawn', 'team_member_update', 'team_remove_member', 'team_list_agents', 'team_send_message',
       'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'team_report',
       'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard',
-      'team_shutdown_response', 'team_disband', 'team_wait',
+      'team_shutdown_response', 'team_disband', 'team_wait', 'team_permission_request',
     ])
     expect(new Set(tools.map((t) => t.name))).toEqual(new Set(TEAM_TOOL_NAMES))
     expect(new Set(TEAM_LEAD_ONLY_TOOL_NAMES)).toEqual(
       new Set([
         'team_spawn', 'team_member_update', 'team_remove_member',
         'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard',
-        'team_disband', 'team_wait',
+        'team_disband', 'team_wait', 'team_permission_request',
       ]),
     )
     const readOnlyNames = new Set([
@@ -137,6 +150,20 @@ describe('createTeamTools', () => {
     expect(TEAM_LEAD_ONLY_TOOL_NAMES.has('team_shutdown_response')).toBe(false)
     expect(TEAM_LEAD_ONLY_TOOL_NAMES.has('team_disband')).toBe(true)
     expect(TEAM_LEAD_ONLY_TOOL_NAMES.has('team_wait')).toBe(true)
+    expect(TEAM_LEAD_ONLY_TOOL_NAMES.has('team_permission_request')).toBe(true)
+    expect(toolOf(port, 'team_permission_request').schema).toMatchObject({
+      required: ['member'],
+      properties: {
+        member: { type: 'string' },
+        permissionMode: { type: 'string', enum: ['default', 'auto', 'bypassPermissions'] },
+        allowedPath: { type: 'string' },
+        reason: { type: 'string' },
+      },
+      additionalProperties: false,
+    })
+    expect(toolOf(port, 'team_permission_request').readOnlyHint).toBeUndefined()
+    expect(toolOf(port, 'team_permission_request').description).toContain('USER')
+    expect(toolOf(port, 'team_permission_request').description).toContain('exactly one')
     expect(toolOf(port, 'team_wait').schema).toMatchObject({
       properties: {
         timeoutMs: { type: 'number' },
@@ -994,6 +1021,76 @@ describe('createTeamTools', () => {
     })
   })
 
+  it('team_permission_request forwards a mode or path proposal and returns { request }', async () => {
+    const port = fakePort()
+    const tool = toolOf(port, 'team_permission_request')
+    const modeOut = await tool.run({ member: 'worker', permissionMode: 'auto', reason: 'needs to run tests' }, CTX)
+    expect(port.requestPermission).toHaveBeenCalledWith('lead-1', {
+      member: 'worker', permissionMode: 'auto', reason: 'needs to run tests',
+    })
+    expect(modeOut.isError).toBeUndefined()
+    expect(JSON.parse(modeOut.text)).toEqual({
+      request: {
+        id: 'perm-1a2b3c4d', kind: 'permission_mode', memberId: 'member-1', memberName: 'worker',
+        permissionMode: 'auto', reason: 'needs to run tests', state: 'pending', requestedAt: 1,
+      },
+    })
+
+    const pathOut = await tool.run({ member: 'worker', allowedPath: '/repo/shared' }, CTX)
+    expect(port.requestPermission).toHaveBeenLastCalledWith('lead-1', {
+      member: 'worker', allowedPath: '/repo/shared',
+    })
+    expect(JSON.parse(pathOut.text)).toMatchObject({
+      request: { kind: 'allowed_path', allowedPath: '/repo/shared', state: 'pending' },
+    })
+  })
+
+  it('team_permission_request rejects malformed input and maps TeamToolError codes', async () => {
+    const port = fakePort({
+      requestPermission: vi.fn(async () => {
+        throw new TeamToolError('TEAM_PERMISSION_PINNED', 'permissionMode is pinned by the agent preset')
+      }),
+    })
+    const tool = toolOf(port, 'team_permission_request')
+    await expect(tool.run({}, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    await expect(tool.run({ member: 42, permissionMode: 'auto' }, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    await expect(tool.run({ member: 'worker' }, CTX)).rejects.toThrow('provide exactly one of permissionMode or allowedPath')
+    await expect(tool.run({ member: 'worker', permissionMode: 'auto', allowedPath: '/repo' }, CTX))
+      .rejects.toThrow('provide exactly one of permissionMode or allowedPath')
+    await expect(tool.run({ member: 'worker', permissionMode: 'acceptEdits' }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(tool.run({ member: 'worker', permissionMode: 'bogus' }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    await expect(tool.run({ member: 'worker', permissionMode: 1 }, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    await expect(tool.run({ member: 'worker', allowedPath: 7 }, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    await expect(tool.run({ member: 'worker', permissionMode: 'auto', reason: 5 }, CTX))
+      .rejects.toBeInstanceOf(ToolInputError)
+    expect(port.requestPermission).not.toHaveBeenCalled()
+
+    const out = await tool.run({ member: 'worker', permissionMode: 'auto' }, CTX)
+    expect(out).toEqual({
+      text: JSON.stringify({
+        error: { code: 'TEAM_PERMISSION_PINNED', message: 'permissionMode is pinned by the agent preset' },
+      }),
+      isError: true,
+    })
+  })
+
+  it('maps TEAM_PERMISSION_INVALID to compact JSON with isError', async () => {
+    const port = fakePort({
+      requestPermission: vi.fn(async () => {
+        throw new TeamToolError('TEAM_PERMISSION_INVALID', 'mode is broader than the lead\'s own')
+      }),
+    })
+    const out = await toolOf(port, 'team_permission_request').run({
+      member: 'worker', permissionMode: 'bypassPermissions',
+    }, CTX)
+    expect(out.isError).toBe(true)
+    expect(JSON.parse(out.text)).toEqual({
+      error: { code: 'TEAM_PERMISSION_INVALID', message: 'mode is broader than the lead\'s own' },
+    })
+  })
+
   it('rejects malformed worktree tool input with ToolInputError', async () => {
     const port = fakePort()
     await expect(toolOf(port, 'team_worktree_status').run({ member: 42 }, CTX))
@@ -1091,6 +1188,11 @@ describe('renderTeamPolicy', () => {
     expect(leadText).toContain('keeps your lead session')
     expect(leadText).toContain('team_wait')
     expect(leadText).toContain('sinceSeq')
+    expect(leadText).toContain('team_permission_request')
+    expect(leadText).toContain('ask the USER')
+    expect(leadText).toContain('must not be broader than your own')
+    expect(leadText).toContain('pins permissionMode')
+    expect(leadText).toContain('approves or rejects on the Team page')
     expect(leadText).not.toContain('Auto-claim is ON')
     expect(leadText).not.toContain('Stale reminders are ON')
 
@@ -1104,10 +1206,13 @@ describe('renderTeamPolicy', () => {
     expect(memberText).toContain('team_shutdown_response')
     expect(memberText).toContain('Graceful shutdown')
     expect(memberText).toContain('requires a `reason`')
+    expect(memberText).toContain('explain the need to the lead')
+    expect(memberText).toContain('members cannot request permissions themselves')
     expect(memberText).not.toContain('team_member_update')
     expect(memberText).not.toContain('team_remove_member')
     expect(memberText).not.toContain('team_disband')
     expect(memberText).not.toContain('team_wait')
+    expect(memberText).not.toContain('team_permission_request')
     expect(memberText).not.toContain('Per-member composition')
     expect(memberText).not.toContain('team_worktree_status')
     expect(memberText).not.toContain('team_worktree_merge')

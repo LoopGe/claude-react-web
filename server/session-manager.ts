@@ -205,11 +205,14 @@ import {
   TEAM_LEAD_NAME,
   type TeamAgent,
   type TeamMemberComposition,
+  type TeamMemberPermissionMode,
   type TeamMemberSpawnInput,
   type TeamMemberUpdateInput,
   type TeamMessage,
   type TeamMessageOrigin,
   type TeamIsolationMode,
+  type TeamPermissionDecisionInput,
+  type TeamPermissionRequest,
   type TeamShutdownRequest,
   type TeamSnapshot,
   type TeamTask,
@@ -913,6 +916,8 @@ export class SessionManager {
         discardMemberWorktree: (input) => this.discardTeamMemberWorktreeHost(input),
         clearTeamBinding: (rootId) => this.clearTeamBinding(rootId),
         rehomeTeamMembers: (oldRoot, newRoot) => this.rehomeTeamMembers(oldRoot, newRoot),
+        setMemberPermissionMode: (memberId, mode) => this.setTeamMemberPermissionModeHost(memberId, mode),
+        addMemberAllowedPath: (memberId, path) => this.addTeamMemberAllowedPathHost(memberId, path),
       },
     })
     const teamToolCall = <T>(fn: () => Promise<T>): Promise<T> =>
@@ -942,6 +947,8 @@ export class SessionManager {
         teamToolCall(() => this.opLock.run(sessionId, () => this.teamService.disbandTeam(sessionId, input))),
       waitForTeam: (sessionId, input, signal) =>
         teamToolCall(() => this.teamService.waitForTeam(sessionId, input, signal)),
+      requestPermission: (sessionId, input) =>
+        teamToolCall(() => this.teamService.requestPermission(sessionId, input)),
       checkWriteScope: (sessionId, targetPath) =>
         teamToolCall(() => this.teamService.checkWriteScope(sessionId, targetPath)),
     }
@@ -6523,6 +6530,18 @@ export class SessionManager {
     }
   }
 
+  /** Permission-mode pin carried by a session's active agent preset (Phase
+   *  C-2): a preset pin wins at runtime, so permission-mode changes are
+   *  refused until the agent is changed/cleared. */
+  private teamAgentPermissionPin(agent: string | undefined): SdkAgentPermissionMode | undefined {
+    if (!agent) return undefined
+    const def = this.agentStore?.get(agent)
+    // Mirror effectiveStartAsAgent: a missing/disabled agent does not start
+    // as that agent, so its stale pin must not apply either.
+    if (def?.enabled !== true) return undefined
+    return typeof def.permissionMode === 'string' ? def.permissionMode : undefined
+  }
+
   private teamSessionState(id: string): TeamHostSessionState | undefined {
     const live = this.sessions.get(id)
     if (live) {
@@ -6530,6 +6549,8 @@ export class SessionManager {
       const active = live.meta.activeWorktree
       const worktreeBranch = wt?.branch ?? active?.branch ?? undefined
       const worktreePath = wt ? (wt.path ?? live.meta.cwd) : active?.path
+      const addDirs = live.meta.additionalDirectories
+      const agentPin = this.teamAgentPermissionPin(live.meta.agent)
       return {
         id,
         teamRootId: live.meta.teamRootId,
@@ -6554,6 +6575,8 @@ export class SessionManager {
         ...(live.meta.permissionMode !== undefined ? { permissionMode: live.meta.permissionMode } : {}),
         ...(live.meta.agent !== undefined ? { agent: live.meta.agent } : {}),
         ...(live.meta.cwd !== undefined ? { baseCwd: live.meta.cwd } : {}),
+        ...(addDirs && addDirs.length > 0 ? { additionalDirectories: addDirs } : {}),
+        ...(agentPin !== undefined ? { agentPermissionPin: agentPin } : {}),
         ...(worktreeBranch !== undefined ? { worktreeBranch } : {}),
         ...(worktreePath !== undefined ? { worktreePath } : {}),
       }
@@ -6564,6 +6587,8 @@ export class SessionManager {
     const active = meta.activeWorktree
     const worktreeBranch = wt?.branch ?? active?.branch ?? undefined
     const worktreePath = wt ? (wt.path ?? meta.cwd) : active?.path
+    const addDirs = meta.additionalDirectories
+    const agentPin = this.teamAgentPermissionPin(meta.agent)
     return {
       id,
       teamRootId: meta.teamRootId,
@@ -6581,6 +6606,8 @@ export class SessionManager {
       ...(meta.permissionMode !== undefined ? { permissionMode: meta.permissionMode } : {}),
       ...(meta.agent !== undefined ? { agent: meta.agent } : {}),
       ...(meta.cwd !== undefined ? { baseCwd: meta.cwd } : {}),
+      ...(addDirs && addDirs.length > 0 ? { additionalDirectories: addDirs } : {}),
+      ...(agentPin !== undefined ? { agentPermissionPin: agentPin } : {}),
       ...(worktreeBranch !== undefined ? { worktreeBranch } : {}),
       ...(worktreePath !== undefined ? { worktreePath } : {}),
     }
@@ -6742,6 +6769,56 @@ export class SessionManager {
       }
       throw err
     }
+  }
+
+  /** Apply a user-approved permission-mode change to a teammate (Phase C-2):
+   *  live sessions go through setPermissionMode (provider switch + persist +
+   *  broadcast); dormant sessions patch stored meta and broadcast the update. */
+  private async setTeamMemberPermissionModeHost(memberId: string, mode: TeamMemberPermissionMode): Promise<void> {
+    await this.opLock.run(memberId, async () => {
+      const live = this.sessions.get(memberId)
+      if (live && !live.meta.terminated) {
+        await this.setPermissionMode(memberId, mode)
+        return
+      }
+      if (!this.store) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member ${memberId} not found`, 404)
+      const meta = this.store.get(memberId)
+      if (!meta) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member ${memberId} not found`, 404)
+      const next = this.store.patch(memberId, { permissionMode: mode, lastActivityAt: Date.now() })
+      if (!next) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member ${memberId} not found`, 404)
+      this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(next) })
+    })
+  }
+
+  /** Apply a user-approved extra allowed directory to a teammate (Phase C-2):
+   *  refuse a missing/non-directory path, then delegate to
+   *  setAdditionalDirectories (live idle or dormant; mid-turn/busy 409). */
+  private async addTeamMemberAllowedPathHost(memberId: string, path: string): Promise<void> {
+    await this.opLock.run(memberId, async () => {
+      const live = this.sessions.get(memberId)
+      const meta = live ? live.meta : this.store?.get(memberId)
+      if (!meta) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member ${memberId} not found`, 404)
+      const current = meta.additionalDirectories ?? []
+      if (current.includes(path)) return
+      let info: Awaited<ReturnType<typeof stat>>
+      try {
+        info = await stat(path)
+      } catch {
+        throw new TeamError('TEAM_PERMISSION_APPLY_FAILED', `allowed path "${path}" does not exist`, 409)
+      }
+      if (!info.isDirectory()) {
+        throw new TeamError('TEAM_PERMISSION_APPLY_FAILED', `allowed path "${path}" is not a directory`, 409)
+      }
+      try {
+        await this.setAdditionalDirectories(memberId, [...current, path])
+      } catch (err) {
+        throw new TeamError(
+          'TEAM_PERMISSION_APPLY_FAILED',
+          `failed to add allowed path: ${err instanceof Error ? err.message : String(err)}`,
+          409,
+        )
+      }
+    })
   }
 
   // ── team worktree delivery loop (host side) ───────────────────────
@@ -7451,6 +7528,42 @@ export class SessionManager {
     // clearTeamBinding inside the service can re-take opLock(root).
     await this.opLock.run(rootId, () => this.teamService.disbandTeam(rootId, { confirm: true }))
     return { session: this.get(rootId), team: await this.getTeamSnapshot(rootId) }
+  }
+
+  /** Change one teammate's permission mode as the user (Team page member
+   *  menu): `:id` resolves to the team root. Returns the member session
+   *  projection + fresh snapshot. */
+  async setTeamMemberPermissionModeAsUser(
+    id: string,
+    memberId: string,
+    mode: unknown,
+  ): Promise<{ session: SessionInfo; team: TeamSnapshot }> {
+    const rootId = this.teamRootOfSession(id)
+    const team = await this.teamService.setMemberPermissionMode(rootId, memberId, mode)
+    return { session: this.get(memberId), team }
+  }
+
+  /** Approve a pending permission-collaboration request as the user (Team
+   *  page Approvals card). User-only: no model tool can decide. */
+  async approveTeamPermissionRequestAsUser(
+    id: string,
+    requestId: string,
+  ): Promise<{ request: TeamPermissionRequest; team: TeamSnapshot }> {
+    const rootId = this.teamRootOfSession(id)
+    const { request } = await this.teamService.approvePermissionRequest(rootId, requestId)
+    return { request, team: await this.getTeamSnapshot(rootId) }
+  }
+
+  /** Reject a pending permission-collaboration request as the user (optional
+   *  bounded reason). */
+  async rejectTeamPermissionRequestAsUser(
+    id: string,
+    requestId: string,
+    input: TeamPermissionDecisionInput = {},
+  ): Promise<{ request: TeamPermissionRequest; team: TeamSnapshot }> {
+    const rootId = this.teamRootOfSession(id)
+    const { request } = await this.teamService.rejectPermissionRequest(rootId, requestId, input)
+    return { request, team: await this.getTeamSnapshot(rootId) }
   }
 
   /** Worktree delivery status for the Team page (any member id resolves to the

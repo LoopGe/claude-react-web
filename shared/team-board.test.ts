@@ -4,17 +4,27 @@ import {
   formatTaskAutoClaimText,
   formatTeamDeliveryBatch,
   formatTeamDeliveryBlockText,
+  formatTeamPermissionDecisionText,
+  formatTeamPermissionModeChangeText,
   formatTeamStaleTasksNoticeText,
   isTeamMemberActiveForStale,
+  isTeamMemberPermissionMode,
+  isTeamPermissionRequestKind,
+  isTeamPermissionRequestState,
   isTeamWaitEventKind,
   parseTeamDeliveryBatch,
   TEAM_BOARD_NAME,
   TEAM_BOARD_NOTICE_PREFIX,
+  TEAM_PERMISSION_PATH_MAX,
+  TEAM_PERMISSION_REASON_MAX,
+  TEAM_PERMISSION_REQUESTS_MAX,
   TEAM_STALE_AFTER_MS,
   TEAM_STALE_NOTICE_MAX,
   TEAM_WAIT_TIMEOUT_DEFAULT_MS,
   TEAM_WAIT_TIMEOUT_MAX_MS,
+  teamPermissionModeRank,
   teamTaskOpenBlockers,
+  type TeamPermissionRequest,
   type TeamTask,
 } from './team'
 
@@ -171,5 +181,78 @@ describe('team_wait contract helpers', () => {
     expect(isTeamWaitEventKind('nope')).toBe(false)
     expect(isTeamWaitEventKind(1)).toBe(false)
     expect(TEAM_WAIT_TIMEOUT_DEFAULT_MS).toBeLessThanOrEqual(TEAM_WAIT_TIMEOUT_MAX_MS)
+  })
+})
+
+describe('permission collaboration contract helpers', () => {
+  const modeRequest: TeamPermissionRequest = {
+    id: 'perm-aa11bb22', kind: 'permission_mode', memberId: 'm-1', memberName: 'worker',
+    permissionMode: 'auto', state: 'pending', requestedAt: 1,
+  }
+  const pathRequest: TeamPermissionRequest = {
+    id: 'perm-cc33dd44', kind: 'allowed_path', memberId: 'm-1', memberName: 'worker',
+    allowedPath: '/tmp/extra', state: 'pending', requestedAt: 2,
+  }
+
+  it('exports bounded request constants and guards', () => {
+    expect(TEAM_PERMISSION_REQUESTS_MAX).toBe(16)
+    expect(TEAM_PERMISSION_REASON_MAX).toBe(500)
+    expect(TEAM_PERMISSION_PATH_MAX).toBe(1024)
+    expect(isTeamPermissionRequestKind('permission_mode')).toBe(true)
+    expect(isTeamPermissionRequestKind('allowed_path')).toBe(true)
+    expect(isTeamPermissionRequestKind('other')).toBe(false)
+    expect(isTeamPermissionRequestState('pending')).toBe(true)
+    expect(isTeamPermissionRequestState('approved')).toBe(true)
+    expect(isTeamPermissionRequestState('rejected')).toBe(true)
+    expect(isTeamPermissionRequestState('done')).toBe(false)
+    expect(isTeamMemberPermissionMode('default')).toBe(true)
+    expect(isTeamMemberPermissionMode('auto')).toBe(true)
+    expect(isTeamMemberPermissionMode('bypassPermissions')).toBe(true)
+    expect(isTeamMemberPermissionMode('acceptEdits')).toBe(false)
+  })
+
+  it('ranks permission modes ask < auto < bypass by their nearest preset', () => {
+    expect(teamPermissionModeRank('default')).toBe(0)
+    expect(teamPermissionModeRank('acceptEdits')).toBe(1)
+    expect(teamPermissionModeRank('auto')).toBe(1)
+    expect(teamPermissionModeRank('bypassPermissions')).toBe(2)
+    expect(teamPermissionModeRank(undefined)).toBe(0)
+  })
+
+  it('formats decision notices for both kinds, decisions and optional reasons', () => {
+    expect(formatTeamPermissionDecisionText('worker', modeRequest, 'approved'))
+      .toBe('Team notice: teammate "worker" had permission request perm-aa11bb22 (permission mode auto) approved by the user.')
+    expect(formatTeamPermissionDecisionText('worker', modeRequest, 'rejected', ' too broad '))
+      .toBe('Team notice: teammate "worker" had permission request perm-aa11bb22 (permission mode auto) rejected by the user — too broad.')
+    expect(formatTeamPermissionDecisionText('worker', pathRequest, 'approved', 'ok'))
+      .toBe('Team notice: teammate "worker" had permission request perm-cc33dd44 (allowed path /tmp/extra) approved by the user — ok.')
+    expect(formatTeamPermissionDecisionText('worker', pathRequest, 'rejected'))
+      .toBe('Team notice: teammate "worker" had permission request perm-cc33dd44 (allowed path /tmp/extra) rejected by the user.')
+  })
+
+  it('formats the direct mode-change notice', () => {
+    expect(formatTeamPermissionModeChangeText('worker', 'bypassPermissions'))
+      .toBe('Team notice: teammate "worker" permission mode was changed to bypassPermissions by the user; any pending permission-mode request for this teammate was superseded.')
+  })
+
+  it('round-trips permission decision and mode-change notices through the batch parser', () => {
+    const approved = formatTeamPermissionDecisionText('worker', modeRequest, 'approved', 'looks good')
+    const rejected = formatTeamPermissionDecisionText('worker', pathRequest, 'rejected')
+    const changed = formatTeamPermissionModeChangeText('worker', 'auto')
+    const batch = formatTeamDeliveryBatch([
+      { kind: 'notice', from: 'worker', text: approved },
+      { kind: 'notice', from: 'worker', text: rejected },
+      { kind: 'notice', from: 'worker', text: changed },
+      { kind: 'message', from: 'lead', text: 'noted' },
+    ], 'ab12cd34')
+    const parsed = parseTeamDeliveryBatch(batch)
+    expect(parsed).toEqual([
+      { kind: 'notice', from: 'worker', body: approved.slice('Team notice: '.length) },
+      { kind: 'notice', from: 'worker', body: rejected.slice('Team notice: '.length) },
+      { kind: 'notice', from: 'worker', body: changed.slice('Team notice: '.length) },
+      { kind: 'message', from: 'lead', body: 'noted' },
+    ])
+    expect(formatTeamDeliveryBlockText(parsed![0]!)).toBe(approved)
+    expect(formatTeamDeliveryBlockText(parsed![2]!)).toBe(changed)
   })
 })

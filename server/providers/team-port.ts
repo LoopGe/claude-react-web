@@ -9,6 +9,8 @@ import type {
   TeamMemberSpawnInput,
   TeamMemberUpdateInput,
   TeamMessage,
+  TeamPermissionRequest,
+  TeamPermissionRequestInput,
   TeamReportInput,
   TeamRole,
   TeamShutdownRequest,
@@ -122,4 +124,9 @@ export interface TeamToolPort {
    *  settings) or timeout. Never holds a session/store lock while waiting;
    *  `signal` aborts the wait (turn interrupted). */
   waitForTeam(sessionId: string, input: TeamWaitInput, signal?: AbortSignal): Promise<TeamWaitResult>
+  /** Lead-only: propose a member permission-mode change or an extra allowed
+   *  path to the USER, who approves or rejects it on the Team page. Never
+   *  grants anything by itself (no model tool can approve or reject); the
+   *  requested mode may not be broader than the lead's own. */
+  requestPermission(sessionId: string, input: TeamPermissionRequestInput): Promise<TeamPermissionRequest>
 }

@@ -23,15 +23,22 @@ import { jsonFileRevision, withJsonFileLock } from './json-file-lock.js'
 import { runKeyed } from './keyed-queue.js'
 import { isSafeSessionId } from '../shared/transcript-format.js'
 import {
+  isTeamMemberPermissionMode,
+  isTeamPermissionRequestKind,
+  isTeamPermissionRequestState,
   isTeamReportOutcome,
   isTeamShutdownRequestState,
   isTeamTaskStatus,
   isTeamWriteScopesMode,
   TEAM_MAX_MESSAGES,
+  TEAM_PERMISSION_PATH_MAX,
+  TEAM_PERMISSION_REASON_MAX,
+  TEAM_PERMISSION_REQUESTS_MAX,
   TEAM_SHUTDOWN_REASON_MAX,
   TEAM_SHUTDOWN_REQUESTS_MAX,
   type TeamMessage,
   type TeamMessageKind,
+  type TeamPermissionRequest,
   type TeamReportEvidence,
   type TeamReportTest,
   type TeamShutdownRequest,
@@ -80,6 +87,9 @@ export interface TeamRecord {
   /** Bounded graceful-shutdown requests (Phase B-4). Optional additive
    *  schema-1 field: absent on old files; dropped when empty. */
   shutdownRequests?: TeamShutdownRequest[]
+  /** Bounded permission-collaboration requests (Phase C-2). Optional additive
+   *  schema-1 field: absent on old files; dropped when empty. */
+  permissionRequests?: TeamPermissionRequest[]
   tasks: TeamTask[]
   messages: TeamMessage[]
 }
@@ -249,6 +259,60 @@ function coerceShutdownRequest(raw: unknown): TeamShutdownRequest | null {
   }
 }
 
+const PERMISSION_REQUEST_KEYS: ReadonlySet<string> = new Set([
+  'id', 'memberId', 'memberName', 'kind', 'state', 'permissionMode', 'allowedPath',
+  'reason', 'responseReason', 'requestedAt', 'respondedAt',
+])
+
+/** Strict coercion for one persisted permission-collaboration request: exact
+ *  keys, kind/payload mutual exclusion, canonical mode, bounded path/reasons,
+ *  finite times. */
+function coercePermissionRequest(raw: unknown): TeamPermissionRequest | null {
+  if (!isPlainObject(raw)) return null
+  for (const key of Object.keys(raw)) {
+    if (!PERMISSION_REQUEST_KEYS.has(key)) return null
+  }
+  if (typeof raw.id !== 'string' || !raw.id) return null
+  if (typeof raw.memberId !== 'string' || !raw.memberId) return null
+  if (typeof raw.memberName !== 'string' || !raw.memberName) return null
+  if (!isTeamPermissionRequestKind(raw.kind)) return null
+  if (!isTeamPermissionRequestState(raw.state)) return null
+  let permissionMode: TeamPermissionRequest['permissionMode']
+  let allowedPath: string | undefined
+  if (raw.kind === 'permission_mode') {
+    if (!isTeamMemberPermissionMode(raw.permissionMode)) return null
+    if (raw.allowedPath !== undefined) return null
+    permissionMode = raw.permissionMode
+  } else {
+    if (typeof raw.allowedPath !== 'string' || !raw.allowedPath || raw.allowedPath.length > TEAM_PERMISSION_PATH_MAX) {
+      return null
+    }
+    if (raw.permissionMode !== undefined) return null
+    allowedPath = raw.allowedPath
+  }
+  if (raw.reason !== undefined) {
+    if (typeof raw.reason !== 'string' || raw.reason.length > TEAM_PERMISSION_REASON_MAX) return null
+  }
+  if (raw.responseReason !== undefined) {
+    if (typeof raw.responseReason !== 'string' || raw.responseReason.length > TEAM_PERMISSION_REASON_MAX) return null
+  }
+  if (!isFiniteNumber(raw.requestedAt)) return null
+  if (raw.respondedAt !== undefined && !isFiniteNumber(raw.respondedAt)) return null
+  return {
+    id: raw.id,
+    kind: raw.kind,
+    memberId: raw.memberId,
+    memberName: raw.memberName,
+    ...(permissionMode !== undefined ? { permissionMode } : {}),
+    ...(allowedPath !== undefined ? { allowedPath } : {}),
+    ...(raw.reason !== undefined ? { reason: raw.reason } : {}),
+    state: raw.state,
+    ...(raw.responseReason !== undefined ? { responseReason: raw.responseReason } : {}),
+    requestedAt: raw.requestedAt,
+    ...(raw.respondedAt !== undefined ? { respondedAt: raw.respondedAt } : {}),
+  }
+}
+
 function coerceTask(raw: unknown): TeamTask | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
@@ -355,6 +419,19 @@ function coerceRecord(raw: unknown, rootId: string): TeamRecord | null {
     }
     if (coerced.length > 0) shutdownRequests = coerced
   }
+  // Optional additive permission-collaboration requests: same rules as
+  // shutdown requests (absent loads, malformed/corrupt cap refused, empty drops).
+  let permissionRequests: TeamPermissionRequest[] | undefined
+  if (r.permissionRequests !== undefined) {
+    if (!Array.isArray(r.permissionRequests) || r.permissionRequests.length > TEAM_PERMISSION_REQUESTS_MAX) return null
+    const coerced: TeamPermissionRequest[] = []
+    for (const item of r.permissionRequests) {
+      const request = coercePermissionRequest(item)
+      if (!request) return null
+      coerced.push(request)
+    }
+    if (coerced.length > 0) permissionRequests = coerced
+  }
   return {
     schema: SCHEMA,
     rootId,
@@ -367,6 +444,7 @@ function coerceRecord(raw: unknown, rootId: string): TeamRecord | null {
     ...(r.autoClaim !== undefined ? { autoClaim: r.autoClaim as boolean } : {}),
     ...(r.staleReminders !== undefined ? { staleReminders: r.staleReminders as boolean } : {}),
     ...(shutdownRequests !== undefined ? { shutdownRequests } : {}),
+    ...(permissionRequests !== undefined ? { permissionRequests } : {}),
     tasks,
     messages: messages.slice(-TEAM_MAX_MESSAGES),
   }

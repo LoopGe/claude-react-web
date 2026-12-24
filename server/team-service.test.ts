@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, promises as fs } from 'node:fs'
-import { join } from 'node:path'
+import { join, parse, resolve } from 'node:path'
 import { rmRf } from './__test-utils__/index.js'
 import { HttpError } from './errors.js'
 import { TeamStore } from './team-store.js'
@@ -19,6 +19,7 @@ import {
   TEAM_MAX_MEMBERS,
   TEAM_MAX_MESSAGES,
   TEAM_MAX_TASKS,
+  TEAM_PERMISSION_REQUESTS_MAX,
   TEAM_REPORT_EVIDENCE_FILES_MAX,
   TEAM_REPORT_EVIDENCE_TESTS_MAX,
   TEAM_REPORT_FEEDBACK_MAX,
@@ -33,6 +34,8 @@ import {
   formatTeamApprovalNoticeText,
   formatTeamMessageText,
   formatTeamNoticeText,
+  formatTeamPermissionDecisionText,
+  formatTeamPermissionModeChangeText,
   formatTeamReportNoticeText,
   formatTeamShutdownCompletedText,
   formatTeamShutdownRequestText,
@@ -40,6 +43,8 @@ import {
   parseTeamDeliveryBatch,
   type TeamErrorCode,
   type TeamMemberComposition,
+  type TeamMemberPermissionMode,
+  type TeamPermissionRequest,
   type TeamShutdownRequest,
   type TeamWorktreeDiscardResult,
   type TeamWorktreeMergeResult,
@@ -251,6 +256,29 @@ class FakeTeamHost implements TeamHost {
       state.teamParentId = newRoot
     }
   }
+
+  // Permission collaboration stubs (Phase C-2).
+  readonly permissionModeSets: Array<{ memberId: string; mode: TeamMemberPermissionMode }> = []
+  readonly allowedPathsAdded: Array<{ memberId: string; path: string }> = []
+  setPermissionModeError?: Error
+  addAllowedPathError?: Error
+
+  async setMemberPermissionMode(memberId: string, mode: TeamMemberPermissionMode): Promise<void> {
+    if (this.setPermissionModeError) throw this.setPermissionModeError
+    this.permissionModeSets.push({ memberId, mode })
+    const state = this.sessions.get(memberId)
+    if (state) state.permissionMode = mode
+  }
+
+  async addMemberAllowedPath(memberId: string, path: string): Promise<void> {
+    if (this.addAllowedPathError) throw this.addAllowedPathError
+    this.allowedPathsAdded.push({ memberId, path })
+    const state = this.sessions.get(memberId)
+    if (state) {
+      const current = state.additionalDirectories ?? []
+      if (!current.includes(path)) state.additionalDirectories = [...current, path]
+    }
+  }
 }
 
 function tmpDir(): string {
@@ -308,6 +336,9 @@ describe('TeamService', () => {
   beforeEach(async () => {
     dir = tmpDir()
     await fs.mkdir(dir, { recursive: true })
+    // Canonical base (Windows 8.3 short names expand under realpath), so
+    // allowed-path assertions compare against the realpath the service stores.
+    dir = await fs.realpath(dir)
     store = new TeamStore({ stateDir: dir })
     host = new FakeTeamHost()
     host.addSession({
@@ -3504,6 +3535,630 @@ describe('TeamService', () => {
       )
       expect(notices).toHaveLength(1)
       expect(notices[0]!.text).toContain('Task "migrated stale" (task-1)')
+    })
+  })
+
+  describe('permission collaboration (C-2)', () => {
+    let workDir: string
+    let extraDir: string
+    let extraDir2: string
+    let filePath: string
+
+    beforeEach(async () => {
+      workDir = join(dir, 'work')
+      extraDir = join(dir, 'extra')
+      extraDir2 = join(dir, 'extra2')
+      filePath = join(dir, 'a-file.txt')
+      await fs.mkdir(workDir, { recursive: true })
+      await fs.mkdir(extraDir, { recursive: true })
+      await fs.mkdir(extraDir2, { recursive: true })
+      await fs.writeFile(filePath, 'x', 'utf8')
+      const worker = host.sessions.get(WORKER)!
+      worker.baseCwd = workDir
+      worker.permissionMode = 'default'
+      worker.additionalDirectories = []
+    })
+
+    const leadNotices = async (svc = service) =>
+      (await svc.snapshotForSession(LEAD)).messages.filter((message) => message.kind === 'notice')
+
+    it('validates lead proposals and rejects invalid/unknown/unsafe targets without writing the store', async () => {
+      const before = (await store.read(ROOT))!.rev
+      await expectCode(service.requestPermission(WORKER, { member: 'worker2', permissionMode: 'auto' }), 'TEAM_LEAD_REQUIRED', 403)
+      await expectCode(service.requestPermission(LEAD, { member: 'nobody', permissionMode: 'auto' }), 'TEAM_MEMBER_NOT_FOUND', 404)
+      await expectCode(service.requestPermission(LEAD, { member: 'lead', permissionMode: 'auto' }), 'TEAM_NAME_INVALID', 400)
+      await expectCode(service.requestPermission(LEAD, { member: 'worker' }), 'TEAM_PERMISSION_INVALID', 400)
+      await expectCode(service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto', allowedPath: extraDir }), 'TEAM_PERMISSION_INVALID', 400)
+      await expectCode(service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto', reason: 5 as never }), 'TEAM_PERMISSION_INVALID', 400)
+      await expectCode(service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto', reason: 'x'.repeat(501) }), 'TEAM_PERMISSION_INVALID', 400)
+      await expectCode(service.requestPermission(LEAD, { member: 'worker', permissionMode: 'acceptEdits' as never }), 'TEAM_PERMISSION_INVALID', 400)
+      // Already in that mode.
+      await expectCode(service.requestPermission(LEAD, { member: 'worker', permissionMode: 'default' }), 'TEAM_PERMISSION_INVALID', 400)
+      // Lead cap: lead defaults to ask, so a member cannot be proposed auto.
+      await expectCode(service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto' }), 'TEAM_PERMISSION_INVALID', 400)
+      // Preset pin wins.
+      host.sessions.get(WORKER)!.agentPermissionPin = 'default'
+      await expectCode(service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto' }), 'TEAM_PERMISSION_PINNED', 409)
+      host.sessions.get(WORKER)!.agentPermissionPin = undefined
+      // Terminated / hosted elsewhere.
+      host.sessions.get(WORKER)!.terminated = true
+      await expectCode(service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto' }), 'TEAM_TARGET_UNAVAILABLE', 409)
+      host.sessions.get(WORKER)!.terminated = false
+      host.sessions.get(WORKER)!.hostedElsewhere = true
+      await expectCode(service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto' }), 'TEAM_TARGET_UNAVAILABLE', 409)
+      host.sessions.get(WORKER)!.hostedElsewhere = false
+
+      expect((await store.read(ROOT))!.rev).toBe(before)
+      expect((await service.snapshotForSession(LEAD)).permissionRequests).toBeUndefined()
+    })
+
+    it('creates a mode proposal when capped by the lead mode, persists it to the snapshot, and sends no message', async () => {
+      host.sessions.get(LEAD)!.permissionMode = 'auto'
+      const req = await service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto', reason: ' speed ' })
+      expect(req.id).toMatch(/^perm-[0-9a-f]{8}$/)
+      expect(req).toMatchObject({
+        kind: 'permission_mode', memberId: WORKER, memberName: 'worker', permissionMode: 'auto',
+        reason: 'speed', state: 'pending',
+      })
+      expect(req.allowedPath).toBeUndefined()
+      expect(req.requestedAt).toBeTypeOf('number')
+
+      const snap = await service.snapshotForSession(LEAD)
+      expect(snap.permissionRequests).toEqual([req])
+      expect(snap.messages).toEqual([])
+      expect(host.deliveries).toEqual([])
+      expect((await store.read(ROOT))!.permissionRequests).toEqual([req])
+
+      // A wider lead permits a wider proposal; bypass on the lead caps nothing.
+      host.sessions.get(LEAD)!.permissionMode = 'default'
+      await expectCode(service.requestPermission(LEAD, { member: 'worker2', permissionMode: 'auto' }), 'TEAM_PERMISSION_INVALID', 400)
+      host.sessions.get(LEAD)!.permissionMode = 'bypassPermissions'
+      const bypass = await service.requestPermission(LEAD, { member: 'worker2', permissionMode: 'bypassPermissions' })
+      expect(bypass).toMatchObject({ permissionMode: 'bypassPermissions', state: 'pending' })
+    })
+
+    it('validates allowed-path proposals against the member workspace', async () => {
+      const before = (await store.read(ROOT))!.rev
+      for (const input of [
+        { member: 'worker', allowedPath: '' },
+        { member: 'worker', allowedPath: 5 as never },
+        { member: 'worker', allowedPath: join(dir, 'missing') },
+        { member: 'worker', allowedPath: filePath },
+        { member: 'worker', allowedPath: workDir },
+        { member: 'worker', allowedPath: resolve('/') },
+        { member: 'worker', allowedPath: 'x'.repeat(1030) },
+      ]) {
+        await expectCode(service.requestPermission(LEAD, input as never), 'TEAM_PERMISSION_INVALID', 400)
+      }
+      host.sessions.get(WORKER)!.additionalDirectories = [extraDir]
+      await expectCode(service.requestPermission(LEAD, { member: 'worker', allowedPath: extraDir }), 'TEAM_PERMISSION_INVALID', 400)
+      host.sessions.get(WORKER)!.additionalDirectories = []
+      expect((await store.read(ROOT))!.rev).toBe(before)
+
+      // Relative paths resolve against the member's base cwd and normalize.
+      const relativeDir = join(workDir, 'rel-extra')
+      await fs.mkdir(relativeDir, { recursive: true })
+      const req = await service.requestPermission(LEAD, { member: 'worker', allowedPath: 'rel-extra', reason: ' extra data ' })
+      expect(req).toMatchObject({
+        kind: 'allowed_path', memberId: WORKER, memberName: 'worker', allowedPath: relativeDir,
+        reason: 'extra data', state: 'pending',
+      })
+      expect(req.permissionMode).toBeUndefined()
+      expect((await service.snapshotForSession(LEAD)).permissionRequests).toEqual([req])
+    })
+
+    it('canonicalizes allowed paths: links to a root, the member cwd, or an already-allowed dir are refused', async () => {
+      const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+      const root = parse(dir).root
+      const linkRoot = join(dir, 'link-root')
+      const linkCwd = join(dir, 'link-cwd')
+      const linkAllowed = join(dir, 'link-allowed')
+      await fs.symlink(root, linkRoot, linkType)
+      await fs.symlink(workDir, linkCwd, linkType)
+      await fs.symlink(extraDir, linkAllowed, linkType)
+      try {
+        // Lexically these are ordinary subdirectories of the temp dir, but
+        // the realpath is a filesystem root / the member cwd / an allowed dir.
+        await expectCode(
+          service.requestPermission(LEAD, { member: 'worker', allowedPath: linkRoot }),
+          'TEAM_PERMISSION_INVALID',
+          400,
+        )
+        await expectCode(
+          service.requestPermission(LEAD, { member: 'worker', allowedPath: linkCwd }),
+          'TEAM_PERMISSION_INVALID',
+          400,
+        )
+        host.sessions.get(WORKER)!.additionalDirectories = [extraDir]
+        await expectCode(
+          service.requestPermission(LEAD, { member: 'worker', allowedPath: linkAllowed }),
+          'TEAM_PERMISSION_INVALID',
+          400,
+        )
+        host.sessions.get(WORKER)!.additionalDirectories = []
+
+        // A link to a fresh directory stores the canonical target, so the
+        // user approves (and the member receives) the real directory.
+        const linkExtra = join(workDir, 'link-extra')
+        await fs.symlink(extraDir2, linkExtra, linkType)
+        const req = await service.requestPermission(LEAD, { member: 'worker', allowedPath: linkExtra })
+        expect(req).toMatchObject({ kind: 'allowed_path', allowedPath: extraDir2 })
+        const approved = await service.approvePermissionRequest(LEAD, req.id)
+        expect(approved.request.state).toBe('approved')
+        expect(host.allowedPathsAdded).toEqual([{ memberId: WORKER, path: extraDir2 }])
+      } finally {
+        await fs.unlink(linkRoot).catch(() => {})
+        await fs.unlink(linkCwd).catch(() => {})
+        await fs.unlink(linkAllowed).catch(() => {})
+      }
+    })
+
+    it('re-runs the canonical path checks at approval time (swapped link, hand-edited root link)', async () => {
+      const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+      const linkRoot = join(dir, 'link-root')
+      await fs.symlink(parse(dir).root, linkRoot, linkType)
+      try {
+        // The proposed directory is swapped for a link to another directory.
+        const req1 = await service.requestPermission(LEAD, { member: 'worker', allowedPath: extraDir })
+        await fs.rm(extraDir, { recursive: true })
+        await fs.symlink(extraDir2, extraDir, linkType)
+        await expectCode(service.approvePermissionRequest(LEAD, req1.id), 'TEAM_PERMISSION_APPLY_FAILED', 409)
+        expect(host.allowedPathsAdded).toEqual([])
+
+        // A record hand-edited to a link that resolves to a filesystem root.
+        const req2 = await service.requestPermission(LEAD, { member: 'worker', allowedPath: extraDir2 })
+        await store.mutate(ROOT, (draft) => {
+          draft.permissionRequests = (draft.permissionRequests ?? []).map((r) =>
+            r.id === req2.id ? { ...r, allowedPath: linkRoot } : r,
+          )
+        })
+        await expectCode(service.approvePermissionRequest(LEAD, req2.id), 'TEAM_PERMISSION_APPLY_FAILED', 409)
+        expect(host.allowedPathsAdded).toEqual([])
+        const snap = await service.snapshotForSession(LEAD)
+        expect(snap.permissionRequests?.find((r) => r.id === req1.id)?.state).toBe('pending')
+        expect(snap.permissionRequests?.find((r) => r.id === req2.id)?.state).toBe('pending')
+      } finally {
+        await fs.unlink(linkRoot).catch(() => {})
+      }
+    })
+
+    it("caps proposals and approvals by the lead's effective mode (a preset pin beats stale meta)", async () => {
+      const lead = host.sessions.get(LEAD)!
+      // Stale meta is wide, but the lead's preset pins it to default.
+      lead.permissionMode = 'bypassPermissions'
+      lead.agentPermissionPin = 'default'
+      await expectCode(
+        service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto' }),
+        'TEAM_PERMISSION_INVALID',
+        400,
+      )
+
+      // Pin wider than stale meta: auto is allowed, bypass is not.
+      lead.agentPermissionPin = 'auto'
+      lead.permissionMode = 'default'
+      const req = await service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto' })
+      await expectCode(
+        service.requestPermission(LEAD, { member: 'worker2', permissionMode: 'bypassPermissions' }),
+        'TEAM_PERMISSION_INVALID',
+        400,
+      )
+
+      // Approval re-checks the lead's effective mode: the pin narrows before
+      // the user decides, so the stale proposal is refused and stays pending.
+      lead.agentPermissionPin = 'default'
+      await expectCode(service.approvePermissionRequest(LEAD, req.id), 'TEAM_PERMISSION_INVALID', 400)
+      expect(host.permissionModeSets).toEqual([])
+      const snap = await service.snapshotForSession(LEAD)
+      expect(snap.permissionRequests?.find((r) => r.id === req.id)?.state).toBe('pending')
+    })
+
+    it('closes a pending proposal on retry after the host mode change applied but the record write failed', async () => {
+      host.sessions.get(LEAD)!.permissionMode = 'auto'
+      const req = await service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto' })
+      const originalMutate = store.mutate.bind(store)
+      let failed = false
+      const spy = vi.spyOn(store, 'mutate').mockImplementation((rootId, mutator) => {
+        if (!failed) {
+          failed = true
+          return Promise.reject(new Error('store busy'))
+        }
+        return originalMutate(rootId, mutator)
+      })
+      try {
+        await expect(service.setMemberPermissionMode(LEAD, WORKER, 'auto')).rejects.toThrow()
+      } finally {
+        spy.mockRestore()
+      }
+      // The host change landed, but the record still holds the pending proposal.
+      expect(host.sessions.get(WORKER)!.permissionMode).toBe('auto')
+      expect((await service.snapshotForSession(LEAD)).permissionRequests?.find((r) => r.id === req.id)?.state).toBe(
+        'pending',
+      )
+
+      // Retry: the mode is already applied (host not touched again), but the
+      // stale proposal is superseded and the lead is notified.
+      const snap = await service.setMemberPermissionMode(LEAD, WORKER, 'auto')
+      expect(host.permissionModeSets).toEqual([{ memberId: WORKER, mode: 'auto' }])
+      expect(snap.permissionRequests?.find((r) => r.id === req.id)).toMatchObject({
+        state: 'rejected',
+        responseReason: 'superseded by a direct permission-mode change',
+      })
+      expect(host.deliveries.at(-1)?.text).toBe(formatTeamPermissionModeChangeText('worker', 'auto'))
+    })
+
+    it('supersedes pending requests for the same member/target and caps the list at TEAM_PERMISSION_REQUESTS_MAX', async () => {
+      host.sessions.get(LEAD)!.permissionMode = 'bypassPermissions'
+      await service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto' })
+      const second = await service.requestPermission(LEAD, { member: 'worker', permissionMode: 'bypassPermissions' })
+      let snap = await service.snapshotForSession(LEAD)
+      expect(snap.permissionRequests?.map((r) => r.id)).toEqual([second.id])
+
+      // Different allowed paths stay alongside; the same path supersedes.
+      const pathA = await service.requestPermission(LEAD, { member: 'worker', allowedPath: extraDir })
+      const pathB = await service.requestPermission(LEAD, { member: 'worker', allowedPath: extraDir2 })
+      const pathA2 = await service.requestPermission(LEAD, { member: 'worker', allowedPath: extraDir })
+      snap = await service.snapshotForSession(LEAD)
+      expect(snap.permissionRequests?.map((r) => r.id).sort()).toEqual([pathA2.id, pathB.id, second.id].sort())
+      expect(snap.permissionRequests?.some((r) => r.id === pathA.id)).toBe(false)
+
+      // Another member's proposal is untouched.
+      const w2 = await service.requestPermission(LEAD, { member: 'worker2', permissionMode: 'auto' })
+      snap = await service.snapshotForSession(LEAD)
+      expect(snap.permissionRequests?.some((r) => r.id === w2.id)).toBe(true)
+      expect(snap.permissionRequests?.some((r) => r.id === second.id)).toBe(true)
+
+      // Fill the record with pending records, then add one: the oldest is evicted.
+      await store.mutate(ROOT, (draft) => {
+        const filler: TeamPermissionRequest[] = Array.from({ length: TEAM_PERMISSION_REQUESTS_MAX }, (_, i) => ({
+          id: `perm-f${String(i).padStart(8, '0')}`,
+          kind: 'permission_mode' as const,
+          memberId: `gone-${i}`,
+          memberName: `gone${i}`,
+          permissionMode: 'auto' as const,
+          state: 'pending' as const,
+          requestedAt: 100 + i,
+        }))
+        draft.permissionRequests = filler
+      })
+      const newest = await service.requestPermission(LEAD, { member: 'worker', permissionMode: 'bypassPermissions' })
+      snap = await service.snapshotForSession(LEAD)
+      expect(snap.permissionRequests).toHaveLength(TEAM_PERMISSION_REQUESTS_MAX)
+      expect(snap.permissionRequests?.some((r) => r.id === 'perm-f00000000')).toBe(false)
+      expect(snap.permissionRequests?.at(-1)?.id).toBe(newest.id)
+
+      // A rejected entry is evicted before still-pending older ones.
+      await store.mutate(ROOT, (draft) => {
+        const target = draft.permissionRequests?.find((r) => r.id === 'perm-f00000015')
+        if (target) {
+          target.state = 'rejected'
+          target.respondedAt = 200
+        }
+      })
+      const newest2 = await service.requestPermission(LEAD, { member: 'worker2', permissionMode: 'auto' })
+      snap = await service.snapshotForSession(LEAD)
+      expect(snap.permissionRequests).toHaveLength(TEAM_PERMISSION_REQUESTS_MAX)
+      expect(snap.permissionRequests?.some((r) => r.id === 'perm-f00000015')).toBe(false)
+      expect(snap.permissionRequests?.some((r) => r.id === 'perm-f00000001')).toBe(true)
+      expect(snap.permissionRequests?.at(-1)?.id).toBe(newest2.id)
+    })
+
+    it('syncs member names on rename and prunes requests when a member is removed', async () => {
+      host.sessions.get(LEAD)!.permissionMode = 'bypassPermissions'
+      const modeReq = await service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto' })
+      const pathReq = await service.requestPermission(LEAD, { member: 'worker', allowedPath: extraDir })
+      const w2Req = await service.requestPermission(LEAD, { member: 'worker2', permissionMode: 'auto' })
+
+      await service.updateMember(LEAD, { member: 'worker', action: 'rename', name: 'dev' })
+      let snap = await service.snapshotForSession(LEAD)
+      expect(snap.permissionRequests?.map((r) => r.memberName)).toEqual(['dev', 'dev', 'worker2'])
+      expect(snap.permissionRequests?.map((r) => r.id)).toEqual([modeReq.id, pathReq.id, w2Req.id])
+
+      await service.handleMemberRemoved(ROOT, 'dev', WORKER)
+      snap = await service.snapshotForSession(LEAD)
+      expect(snap.permissionRequests?.map((r) => r.id)).toEqual([w2Req.id])
+
+      // Rename again to exercise the name-only fallback when no id is passed.
+      await service.updateMember(LEAD, { member: 'worker2', action: 'rename', name: 'ops' })
+      await service.handleMemberRemoved(ROOT, 'ops')
+      snap = await service.snapshotForSession(LEAD)
+      expect(snap.permissionRequests).toBeUndefined()
+    })
+
+    it('validates direct permission-mode changes and is idempotent when the mode is unchanged', async () => {
+      await expectCode(service.setMemberPermissionMode(LEAD, WORKER, 'bogus'), 'TEAM_PERMISSION_INVALID', 400)
+      await expectCode(service.setMemberPermissionMode(WORKER, WORKER, 'auto'), 'TEAM_LEAD_REQUIRED', 403)
+      await expectCode(service.setMemberPermissionMode(LEAD, 'missing-member', 'auto'), 'TEAM_MEMBER_NOT_FOUND', 404)
+      host.sessions.get(WORKER)!.agentPermissionPin = 'default'
+      await expectCode(service.setMemberPermissionMode(LEAD, WORKER, 'auto'), 'TEAM_PERMISSION_PINNED', 409)
+      host.sessions.get(WORKER)!.agentPermissionPin = undefined
+      host.sessions.get(WORKER)!.terminated = true
+      await expectCode(service.setMemberPermissionMode(LEAD, WORKER, 'auto'), 'TEAM_TARGET_UNAVAILABLE', 409)
+      host.sessions.get(WORKER)!.terminated = false
+      host.sessions.get(WORKER)!.hostedElsewhere = true
+      await expectCode(service.setMemberPermissionMode(LEAD, WORKER, 'auto'), 'TEAM_TARGET_UNAVAILABLE', 409)
+      host.sessions.get(WORKER)!.hostedElsewhere = false
+
+      host.sessions.get(WORKER)!.permissionMode = 'auto'
+      const revBefore = (await store.read(ROOT))!.rev
+      const snap = await service.setMemberPermissionMode(LEAD, WORKER, 'auto')
+      expect(snap.permissionRequests).toBeUndefined()
+      expect(host.permissionModeSets).toEqual([])
+      expect((await store.read(ROOT))!.rev).toBe(revBefore)
+      expect(host.deliveries).toEqual([])
+    })
+
+    it('applies a direct mode change, supersedes pending mode proposals and notifies the lead after the lock', async () => {
+      host.sessions.get(LEAD)!.permissionMode = 'bypassPermissions'
+      const modeReq = await service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto' })
+      const pathReq = await service.requestPermission(LEAD, { member: 'worker', allowedPath: extraDir })
+      const w2Req = await service.requestPermission(LEAD, { member: 'worker2', permissionMode: 'auto' })
+
+      // The user's direct switch is NOT capped by the lead's current mode.
+      host.sessions.get(LEAD)!.permissionMode = 'default'
+      const originalRunExclusive = service.runExclusive.bind(service)
+      let depth = 0
+      let hostApplyDepth: number | undefined
+      let deliveryDepth: number | undefined
+      const runSpy = vi.spyOn(service, 'runExclusive').mockImplementation((rootId, fn) =>
+        originalRunExclusive(rootId, async () => {
+          depth += 1
+          try {
+            return await fn()
+          } finally {
+            depth -= 1
+          }
+        }),
+      )
+      const originalHostSet = host.setMemberPermissionMode.bind(host)
+      const hostSpy = vi.spyOn(host, 'setMemberPermissionMode').mockImplementation(async (memberId, mode) => {
+        hostApplyDepth = depth
+        await originalHostSet(memberId, mode)
+      })
+      host.deliverHook = async (input) => {
+        if (input.sessionId === LEAD && input.origin.kind === 'team-notice' && input.origin.from === 'worker') {
+          deliveryDepth = depth
+        }
+      }
+      let snap
+      try {
+        snap = await service.setMemberPermissionMode(LEAD, WORKER, 'bypassPermissions')
+      } finally {
+        runSpy.mockRestore()
+        hostSpy.mockRestore()
+        host.deliverHook = undefined
+      }
+
+      expect(hostApplyDepth).toBe(1)
+      expect(deliveryDepth).toBe(0)
+      expect(host.permissionModeSets).toEqual([{ memberId: WORKER, mode: 'bypassPermissions' }])
+      expect(host.sessions.get(WORKER)!.permissionMode).toBe('bypassPermissions')
+      expect(snap.permissionRequests?.find((r) => r.id === modeReq.id)).toMatchObject({
+        state: 'rejected', responseReason: 'superseded by a direct permission-mode change',
+      })
+      expect(snap.permissionRequests?.find((r) => r.id === modeReq.id)?.respondedAt).toBeTypeOf('number')
+      expect(snap.permissionRequests?.find((r) => r.id === pathReq.id)?.state).toBe('pending')
+      expect(snap.permissionRequests?.find((r) => r.id === w2Req.id)?.state).toBe('pending')
+
+      const text = formatTeamPermissionModeChangeText('worker', 'bypassPermissions')
+      expect(host.deliveries).toEqual([expect.objectContaining({
+        sessionId: LEAD, text, origin: { kind: 'team-notice', from: 'worker' },
+      })])
+      const notices = await leadNotices()
+      expect(notices.at(-1)).toMatchObject({ from: 'worker', kind: 'notice', text, delivered: true })
+    })
+
+    it('reports host apply failures on a direct mode change without notifying', async () => {
+      host.setPermissionModeError = new Error('boom')
+      await expectCode(service.setMemberPermissionMode(LEAD, WORKER, 'auto'), 'TEAM_PERMISSION_APPLY_FAILED', 409)
+      expect(host.permissionModeSets).toEqual([])
+      expect(host.deliveries).toEqual([])
+      host.setPermissionModeError = new TeamError('TEAM_MEMBER_NOT_FOUND', 'gone', 404)
+      await expectCode(service.setMemberPermissionMode(LEAD, WORKER, 'auto'), 'TEAM_MEMBER_NOT_FOUND', 404)
+      expect(host.deliveries).toEqual([])
+    })
+
+    it('approves a pending mode request by applying it through the host and notifying the lead', async () => {
+      host.sessions.get(LEAD)!.permissionMode = 'auto'
+      const req = await service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto' })
+      const res = await service.approvePermissionRequest(ROOT, req.id)
+      expect(res.request).toMatchObject({ id: req.id, state: 'approved' })
+      expect(res.request.respondedAt).toBeTypeOf('number')
+      expect(host.permissionModeSets).toEqual([{ memberId: WORKER, mode: 'auto' }])
+      expect(host.sessions.get(WORKER)!.permissionMode).toBe('auto')
+
+      const snap = await service.snapshotForSession(LEAD)
+      expect(snap.permissionRequests?.[0]).toMatchObject({ id: req.id, state: 'approved' })
+      const text = formatTeamPermissionDecisionText('worker', res.request, 'approved')
+      expect(host.deliveries.at(-1)).toMatchObject({
+        sessionId: ROOT, origin: { kind: 'team-notice', from: 'worker' }, text,
+      })
+      expect(snap.messages.at(-1)).toMatchObject({
+        kind: 'notice', from: 'worker', to: TEAM_LEAD_NAME, text, delivered: true,
+      })
+
+      // A second decision on the same request is refused with no extra apply.
+      await expectCode(service.approvePermissionRequest(ROOT, req.id), 'TEAM_PERMISSION_NOT_FOUND', 409)
+      expect(host.permissionModeSets).toHaveLength(1)
+      expect(host.deliveries).toHaveLength(1)
+    })
+
+    it('validates approval preconditions and leaves the request pending on apply failure', async () => {
+      await expectCode(service.approvePermissionRequest(ROOT, ''), 'TEAM_PERMISSION_INVALID', 400)
+      host.sessions.get(LEAD)!.teamMode = false
+      await expectCode(service.approvePermissionRequest(ROOT, 'perm-whatever'), 'TEAM_DISABLED', 409)
+      host.sessions.get(LEAD)!.teamMode = true
+      await expectCode(service.approvePermissionRequest(ROOT, 'perm-unknown'), 'TEAM_PERMISSION_NOT_FOUND', 409)
+
+      host.sessions.get(LEAD)!.permissionMode = 'auto'
+      const modeReq = await service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto' })
+
+      host.setPermissionModeError = new Error('mid-turn')
+      await expectCode(service.approvePermissionRequest(ROOT, modeReq.id), 'TEAM_PERMISSION_APPLY_FAILED', 409)
+      expect((await service.snapshotForSession(LEAD)).permissionRequests?.[0]).toMatchObject({
+        id: modeReq.id, state: 'pending',
+      })
+      expect(host.deliveries).toEqual([])
+      host.setPermissionModeError = undefined
+
+      // A TeamError from the host propagates unchanged.
+      host.setPermissionModeError = new TeamError('TEAM_PERMISSION_PINNED', 'pinned', 409)
+      await expectCode(service.approvePermissionRequest(ROOT, modeReq.id), 'TEAM_PERMISSION_PINNED', 409)
+      host.setPermissionModeError = undefined
+
+      // Pin at approval time.
+      host.sessions.get(WORKER)!.agentPermissionPin = 'default'
+      await expectCode(service.approvePermissionRequest(ROOT, modeReq.id), 'TEAM_PERMISSION_PINNED', 409)
+      host.sessions.get(WORKER)!.agentPermissionPin = undefined
+
+      // The lead cap is re-checked at approval time.
+      host.sessions.get(LEAD)!.permissionMode = 'default'
+      await expectCode(service.approvePermissionRequest(ROOT, modeReq.id), 'TEAM_PERMISSION_INVALID', 400)
+      expect((await service.snapshotForSession(LEAD)).permissionRequests?.[0]).toMatchObject({ state: 'pending' })
+      host.sessions.get(LEAD)!.permissionMode = 'auto'
+
+      // Terminated / hosted elsewhere.
+      host.sessions.get(WORKER)!.terminated = true
+      await expectCode(service.approvePermissionRequest(ROOT, modeReq.id), 'TEAM_TARGET_UNAVAILABLE', 409)
+      host.sessions.get(WORKER)!.terminated = false
+      host.sessions.get(WORKER)!.hostedElsewhere = true
+      await expectCode(service.approvePermissionRequest(ROOT, modeReq.id), 'TEAM_TARGET_UNAVAILABLE', 409)
+      host.sessions.get(WORKER)!.hostedElsewhere = false
+
+      // Member gone → NOT_FOUND; re-adding the session lets the approval land.
+      host.sessions.delete(WORKER)
+      await expectCode(service.approvePermissionRequest(ROOT, modeReq.id), 'TEAM_PERMISSION_NOT_FOUND', 409)
+      host.sessions.set(WORKER, {
+        id: WORKER, teamRootId: ROOT, teamName: 'worker', teamParentId: ROOT,
+        running: true, terminated: false, phase: 'idle', permissionMode: 'default', baseCwd: workDir,
+      })
+      const approved = await service.approvePermissionRequest(ROOT, modeReq.id)
+      expect(approved.request.state).toBe('approved')
+      expect(host.permissionModeSets).toEqual([{ memberId: WORKER, mode: 'auto' }])
+      expect(host.deliveries).toHaveLength(1)
+    })
+
+    it('approves an allowed-path request, re-checking the directory at decision time', async () => {
+      const req = await service.requestPermission(LEAD, { member: 'worker', allowedPath: extraDir })
+      await fs.rm(extraDir, { recursive: true })
+      await expectCode(service.approvePermissionRequest(ROOT, req.id), 'TEAM_PERMISSION_APPLY_FAILED', 409)
+      expect(host.allowedPathsAdded).toEqual([])
+      expect((await service.snapshotForSession(LEAD)).permissionRequests?.[0]).toMatchObject({ state: 'pending' })
+
+      // Replaced by a regular file → APPLY_FAILED.
+      await fs.writeFile(extraDir, 'not a dir', 'utf8')
+      await expectCode(service.approvePermissionRequest(ROOT, req.id), 'TEAM_PERMISSION_APPLY_FAILED', 409)
+
+      // A host failure is wrapped as APPLY_FAILED and leaves the request pending.
+      await fs.rm(extraDir)
+      await fs.mkdir(extraDir, { recursive: true })
+      host.addAllowedPathError = new Error('busy')
+      await expectCode(service.approvePermissionRequest(ROOT, req.id), 'TEAM_PERMISSION_APPLY_FAILED', 409)
+      host.addAllowedPathError = undefined
+
+      const res = await service.approvePermissionRequest(ROOT, req.id)
+      expect(res.request).toMatchObject({ state: 'approved', allowedPath: extraDir })
+      expect(host.allowedPathsAdded).toEqual([{ memberId: WORKER, path: extraDir }])
+      expect(host.sessions.get(WORKER)!.additionalDirectories).toContain(extraDir)
+      expect(host.deliveries.at(-1)?.text).toBe(formatTeamPermissionDecisionText('worker', res.request, 'approved'))
+    })
+
+    it('refuses an allowed-path approval when the path became allowed out-of-band', async () => {
+      const req = await service.requestPermission(LEAD, { member: 'worker', allowedPath: extraDir })
+      // Added out-of-band between proposal and approval (e.g. from the member session settings).
+      host.sessions.get(WORKER)!.additionalDirectories = [extraDir]
+      await expectCode(service.approvePermissionRequest(ROOT, req.id), 'TEAM_PERMISSION_APPLY_FAILED', 409)
+      expect(host.allowedPathsAdded).toEqual([])
+      expect((await service.snapshotForSession(LEAD)).permissionRequests?.[0]).toMatchObject({ state: 'pending' })
+    })
+
+    it('requires a lead actor for approve/reject', async () => {
+      const req = await service.requestPermission(LEAD, { member: 'worker', allowedPath: extraDir })
+      await expectCode(service.approvePermissionRequest(WORKER, req.id), 'TEAM_LEAD_REQUIRED', 403)
+      await expectCode(service.rejectPermissionRequest(WORKER, req.id), 'TEAM_LEAD_REQUIRED', 403)
+      expect((await service.snapshotForSession(LEAD)).permissionRequests?.[0]).toMatchObject({ state: 'pending' })
+    })
+
+    it('refuses approval when a request was superseded mid-apply; notice failure never fails approval', async () => {
+      host.sessions.get(LEAD)!.permissionMode = 'bypassPermissions'
+      const req = await service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto' })
+      const originalSet = host.setMemberPermissionMode.bind(host)
+      const spy = vi.spyOn(host, 'setMemberPermissionMode').mockImplementation(async (memberId, mode) => {
+        await originalSet(memberId, mode)
+        // A concurrent direct mode change / replacement supersedes the request.
+        await store.mutate(ROOT, (draft) => {
+          const target = draft.permissionRequests?.find((r) => r.id === req.id)
+          if (target) {
+            target.state = 'rejected'
+            target.respondedAt = Date.now()
+          }
+        })
+      })
+      try {
+        await expectCode(service.approvePermissionRequest(ROOT, req.id), 'TEAM_PERMISSION_NOT_FOUND', 409)
+      } finally {
+        spy.mockRestore()
+      }
+      expect(host.deliveries).toEqual([])
+
+      const req2 = await service.requestPermission(LEAD, { member: 'worker2', permissionMode: 'auto' })
+      host.deliveryResult = { ok: false, error: 'lead offline' }
+      try {
+        const res = await service.approvePermissionRequest(ROOT, req2.id)
+        expect(res.request.state).toBe('approved')
+      } finally {
+        host.deliveryResult = { ok: true }
+      }
+      const snap = await service.snapshotForSession(LEAD)
+      expect(snap.messages.at(-1)).toMatchObject({
+        from: 'worker2', kind: 'notice', delivered: false, error: 'lead offline',
+      })
+    })
+
+    it('rejects pending requests with an optional bounded reason and notifies the lead', async () => {
+      host.sessions.get(LEAD)!.permissionMode = 'auto'
+      await expectCode(service.rejectPermissionRequest(ROOT, ''), 'TEAM_PERMISSION_INVALID', 400)
+      await expectCode(service.rejectPermissionRequest(ROOT, 'perm-unknown'), 'TEAM_PERMISSION_NOT_FOUND', 409)
+      host.sessions.get(LEAD)!.teamMode = false
+      await expectCode(service.rejectPermissionRequest(ROOT, 'perm-unknown'), 'TEAM_DISABLED', 409)
+      host.sessions.get(LEAD)!.teamMode = true
+
+      const req = await service.requestPermission(LEAD, { member: 'worker', permissionMode: 'auto' })
+      await expectCode(service.rejectPermissionRequest(ROOT, req.id, { reason: 'x'.repeat(501) }), 'TEAM_PERMISSION_INVALID', 400)
+      await expectCode(service.rejectPermissionRequest(ROOT, req.id, { reason: 5 as never }), 'TEAM_PERMISSION_INVALID', 400)
+      expect((await service.snapshotForSession(LEAD)).permissionRequests?.[0]?.state).toBe('pending')
+
+      const rejected = await service.rejectPermissionRequest(ROOT, req.id, { reason: ' not needed ' })
+      expect(rejected.request).toMatchObject({ id: req.id, state: 'rejected', responseReason: 'not needed' })
+      expect(rejected.request.respondedAt).toBeTypeOf('number')
+      expect(host.permissionModeSets).toEqual([])
+      expect(host.deliveries.at(-1)).toMatchObject({
+        sessionId: ROOT,
+        origin: { kind: 'team-notice', from: 'worker' },
+        text: formatTeamPermissionDecisionText('worker', rejected.request, 'rejected', 'not needed'),
+      })
+      await expectCode(service.rejectPermissionRequest(ROOT, req.id), 'TEAM_PERMISSION_NOT_FOUND', 409)
+
+      // No reason supplied: no responseReason, notice without a note.
+      const req2 = await service.requestPermission(LEAD, { member: 'worker2', permissionMode: 'auto' })
+      const rejected2 = await service.rejectPermissionRequest(ROOT, req2.id)
+      expect(rejected2.request.state).toBe('rejected')
+      expect(rejected2.request.responseReason).toBeUndefined()
+      expect(host.deliveries.at(-1)?.text).toBe(
+        formatTeamPermissionDecisionText('worker2', rejected2.request, 'rejected'),
+      )
+
+      // Delivery failure is recorded without failing the rejection.
+      const req3 = await service.requestPermission(LEAD, { member: 'worker2', permissionMode: 'auto' })
+      host.deliveryResult = { ok: false, error: 'offline' }
+      try {
+        const rejected3 = await service.rejectPermissionRequest(ROOT, req3.id, { reason: 'later' })
+        expect(rejected3.request.state).toBe('rejected')
+      } finally {
+        host.deliveryResult = { ok: true }
+      }
+      expect((await service.snapshotForSession(LEAD)).messages.at(-1)).toMatchObject({
+        delivered: false, error: 'offline',
+      })
     })
   })
 

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { PermissionRequest, SessionInfo } from '../types'
+import type { TeamPermissionRequest } from '../../shared/team'
 
 const mocks = vi.hoisted(() => {
   type Listener = (frame: unknown) => void
@@ -105,6 +106,20 @@ function worker(pendingPermissionCount = 0): SessionInfo {
 function renderWithPending(pending: PermissionRequest[]) {
   mocks.api.get.mockResolvedValue({ pending })
   return render(<TeamApprovalsCard rootId="lead-1" sessions={[lead, worker(1)]} />)
+}
+
+function permissionRequest(overrides: Partial<TeamPermissionRequest> = {}): TeamPermissionRequest {
+  return {
+    id: 'perm-aaaaaaaa',
+    kind: 'permission_mode',
+    memberId: 'member-1',
+    memberName: 'worker',
+    permissionMode: 'auto',
+    reason: 'Needs to run tests unattended',
+    state: 'pending',
+    requestedAt: 1,
+    ...overrides,
+  }
 }
 
 beforeEach(() => {
@@ -432,5 +447,180 @@ describe('TeamApprovalsCard', () => {
       { action: 'approve' },
     )
     await waitFor(() => expect(mocks.api.get.mock.calls.length).toBeGreaterThan(1))
+  })
+
+  it('renders pending permission requests only and counts them with member approvals', async () => {
+    mocks.api.get.mockResolvedValue({ pending: [permission()] })
+    const requests = [
+      permissionRequest(),
+      permissionRequest({
+        id: 'perm-bbbbbbbb',
+        kind: 'allowed_path',
+        allowedPath: '/extra/dir',
+        permissionMode: undefined,
+        reason: undefined,
+      }),
+      permissionRequest({ id: 'perm-cccccccc', state: 'approved', permissionMode: 'bypassPermissions' }),
+      permissionRequest({ id: 'perm-dddddddd', state: 'rejected', kind: 'allowed_path', allowedPath: '/rejected/path', permissionMode: undefined }),
+    ]
+    const { container } = render(
+      <TeamApprovalsCard rootId="lead-1" sessions={[lead, worker(1)]} permissionRequests={requests} />,
+    )
+
+    expect(await screen.findByText('Run ls')).toBeTruthy()
+    expect(screen.getByText('Permission requests')).toBeTruthy()
+    expect(screen.getByText('Set permission mode to Ask when needed')).toBeTruthy()
+    expect(screen.getByText('Needs to run tests unattended')).toBeTruthy()
+    expect(screen.getByText('Allow extra path: /extra/dir')).toBeTruthy()
+    // Decided (approved / rejected) requests are not listed.
+    expect(screen.queryByText('Set permission mode to Allow everything')).toBeNull()
+    expect(screen.queryByText('Allow extra path: /rejected/path')).toBeNull()
+    expect(container.querySelectorAll('.team-permission-row')).toHaveLength(2)
+    // Count covers member approvals + pending permission requests.
+    expect(container.querySelector('.side-card-count')?.textContent).toBe('3')
+  })
+
+  it('renders the card with only pending permission requests and hides it when none are pending', () => {
+    const { unmount } = render(
+      <TeamApprovalsCard
+        rootId="lead-1"
+        sessions={[lead, worker(0)]}
+        permissionRequests={[permissionRequest()]}
+      />,
+    )
+    expect(screen.getByText('Set permission mode to Ask when needed')).toBeTruthy()
+    const count = document.querySelector('.side-card-count')?.textContent
+    expect(count).toBe('1')
+    unmount()
+
+    const hidden = render(
+      <TeamApprovalsCard
+        rootId="lead-1"
+        sessions={[lead, worker(0)]}
+        permissionRequests={[
+          permissionRequest({ id: 'perm-cccccccc', state: 'approved' }),
+          permissionRequest({ id: 'perm-dddddddd', state: 'rejected' }),
+        ]}
+      />,
+    )
+    expect(hidden.container.textContent).toBe('')
+  })
+
+  it('approves a permission request, removes it immediately and disables while in flight', async () => {
+    let resolvePost!: (value: unknown) => void
+    mocks.api.post.mockReturnValue(new Promise((resolve) => { resolvePost = resolve }))
+    render(
+      <TeamApprovalsCard
+        rootId="lead-1"
+        sessions={[lead, worker(0)]}
+        permissionRequests={[permissionRequest()]}
+      />,
+    )
+
+    const approve = screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement
+    fireEvent.click(approve)
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/permission-requests/perm-aaaaaaaa/approve',
+      {},
+    ))
+    expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Reject' }) as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => {
+      resolvePost({ request: permissionRequest({ state: 'approved' }), team: {} })
+    })
+    // The card hides immediately even though the prop still carries the request.
+    await waitFor(() => expect(screen.queryByText('Set permission mode to Ask when needed')).toBeNull())
+  })
+
+  it('rejects a permission request without a reason and with a trimmed reason', async () => {
+    mocks.api.post.mockResolvedValue({ ok: true })
+    const first = render(
+      <TeamApprovalsCard
+        rootId="lead-1"
+        sessions={[lead, worker(0)]}
+        permissionRequests={[permissionRequest()]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/permission-requests/perm-aaaaaaaa/reject',
+      {},
+    ))
+    await waitFor(() => expect(screen.queryByText('Set permission mode to Ask when needed')).toBeNull())
+    first.unmount()
+
+    mocks.api.post.mockReset()
+    mocks.api.post.mockResolvedValue({ ok: true })
+    render(
+      <TeamApprovalsCard
+        rootId="lead-1"
+        sessions={[lead, worker(0)]}
+        permissionRequests={[permissionRequest({ id: 'perm-bbbbbbbb' })]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Add reason' }))
+    const reason = screen.getByRole('textbox', { name: 'Reason for rejecting (optional)' })
+    fireEvent.change(reason, { target: { value: '  too broad  ' } })
+    // Enter must not accidentally reject.
+    fireEvent.keyDown(reason, { key: 'Enter' })
+    expect(mocks.api.post).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/permission-requests/perm-bbbbbbbb/reject',
+      { reason: 'too broad' },
+    ))
+  })
+
+  it('never sends one row’s reject draft with another row’s Reject and resets the draft on row switch', async () => {
+    mocks.api.post.mockResolvedValue({ ok: true })
+    render(
+      <TeamApprovalsCard
+        rootId="lead-1"
+        sessions={[lead, worker(0)]}
+        permissionRequests={[
+          permissionRequest({ id: 'perm-aaaaaaaa', permissionMode: 'auto' }),
+          permissionRequest({ id: 'perm-bbbbbbbb', permissionMode: 'bypassPermissions', reason: undefined }),
+        ]}
+      />,
+    )
+    const rowA = screen.getByText('Set permission mode to Ask when needed').closest('li')!
+    const rowB = screen.getByText('Set permission mode to Allow everything').closest('li')!
+
+    // Type a reject reason in row A, then reject row B without opening its input.
+    fireEvent.click(within(rowA).getByRole('button', { name: 'Add reason' }))
+    fireEvent.change(within(rowA).getByRole('textbox', { name: 'Reason for rejecting (optional)' }), {
+      target: { value: 'row A draft' },
+    })
+    fireEvent.click(within(rowB).getByRole('button', { name: 'Reject' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/permission-requests/perm-bbbbbbbb/reject',
+      {},
+    ))
+    // Settling row B cleared the shared reject UI; row A reopens with an empty draft.
+    await waitFor(() => expect(screen.queryByText('Set permission mode to Allow everything')).toBeNull())
+    expect(within(rowA).queryByRole('textbox')).toBeNull()
+    fireEvent.click(within(rowA).getByRole('button', { name: 'Add reason' }))
+    expect((within(rowA).getByRole('textbox', { name: 'Reason for rejecting (optional)' }) as HTMLInputElement).value).toBe('')
+  })
+
+  it('shows a localized error and keeps the request when a permission decision fails', async () => {
+    mocks.api.post.mockRejectedValueOnce(Object.assign(new Error('mid-turn'), {
+      code: 'TEAM_PERMISSION_APPLY_FAILED',
+      status: 409,
+    }))
+    render(
+      <TeamApprovalsCard
+        rootId="lead-1"
+        sessions={[lead, worker(0)]}
+        permissionRequests={[permissionRequest()]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      'Could not apply the permission change: mid-turn',
+    )
+    expect(screen.getByText('Set permission mode to Ask when needed')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(false)
   })
 })

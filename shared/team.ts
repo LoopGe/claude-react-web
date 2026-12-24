@@ -8,7 +8,7 @@
 // `teamName` and `teamParentId`).
 
 import type { ReasoningEffortId } from './model-capability.js'
-import type { SdkAgentPermissionMode } from './permission-modes.js'
+import { presetForMode, type SdkAgentPermissionMode } from './permission-modes.js'
 import type { GitRangeFile } from './git-types.js'
 
 export const TEAM_LEAD_NAME = 'lead'
@@ -263,6 +263,9 @@ export interface TeamSnapshot {
   messages: TeamMessage[]
   /** Bounded shutdown requests (pending/approved/rejected); omitted when empty. */
   shutdownRequests?: TeamShutdownRequest[]
+  /** Bounded permission-collaboration requests from the lead model awaiting
+   *  user approval / recently decided; omitted when empty (Phase C-2). */
+  permissionRequests?: TeamPermissionRequest[]
   /** Present when the on-disk team file is corrupt. Reads stay visible; every
    *  task/message mutation refuses until an operator repairs or deletes it. */
   failure?: string
@@ -602,6 +605,78 @@ export interface TeamDisbandResult {
   removedNames: string[]
 }
 
+/** Permission collaboration (Phase C-2): the lead MODEL may only PROPOSE a
+ *  member permission-mode change or an extra allowed path; the USER alone
+ *  approves or rejects it on the Team page (no model tool can decide), and the
+ *  user can also change a member's mode directly. Requests are persisted on
+ *  the team record (bounded) so a restart does not lose pending proposals. */
+export const TEAM_PERMISSION_REQUEST_KINDS = ['permission_mode', 'allowed_path'] as const
+export type TeamPermissionRequestKind = (typeof TEAM_PERMISSION_REQUEST_KINDS)[number]
+
+export function isTeamPermissionRequestKind(value: unknown): value is TeamPermissionRequestKind {
+  return typeof value === 'string' && (TEAM_PERMISSION_REQUEST_KINDS as readonly string[]).includes(value)
+}
+
+export const TEAM_PERMISSION_REQUEST_STATES = ['pending', 'approved', 'rejected'] as const
+export type TeamPermissionRequestState = (typeof TEAM_PERMISSION_REQUEST_STATES)[number]
+
+export function isTeamPermissionRequestState(value: unknown): value is TeamPermissionRequestState {
+  return typeof value === 'string' && (TEAM_PERMISSION_REQUEST_STATES as readonly string[]).includes(value)
+}
+
+export const TEAM_PERMISSION_REQUESTS_MAX = 16
+export const TEAM_PERMISSION_REASON_MAX = 500
+export const TEAM_PERMISSION_PATH_MAX = 1024
+
+export interface TeamPermissionRequest {
+  /** `perm-<8 hex>` — stable id the user decision routes address. */
+  id: string
+  kind: TeamPermissionRequestKind
+  memberId: string
+  /** Snapshot of the member name (kept in sync across renames). */
+  memberName: string
+  /** Canonical mode for `permission_mode` requests; absent otherwise. */
+  permissionMode?: TeamMemberPermissionMode
+  /** Normalized absolute directory for `allowed_path` requests; absent otherwise. */
+  allowedPath?: string
+  /** Lead's reason, when supplied. */
+  reason?: string
+  state: TeamPermissionRequestState
+  /** User's response note (optional for reject/approve). */
+  responseReason?: string
+  requestedAt: number
+  respondedAt?: number
+}
+
+/** Lead-only proposal input (`team_permission_request`): exactly one of
+ *  `permissionMode` / `allowedPath`. */
+export interface TeamPermissionRequestInput {
+  /** Teammate name as shown by team_list_agents (never `lead`). */
+  member: string
+  permissionMode?: TeamMemberPermissionMode
+  allowedPath?: string
+  reason?: string
+}
+
+/** User reject input (optional reason). */
+export interface TeamPermissionDecisionInput {
+  reason?: string
+}
+
+/** Rank of a permission mode's nearest user-facing preset (ask < auto <
+ *  bypass). Used to cap lead-initiated permission-mode proposals at the
+ *  lead's own effective mode; the user's direct choice is not capped. */
+export function teamPermissionModeRank(mode: SdkAgentPermissionMode | string | undefined): number {
+  switch (presetForMode(mode)) {
+    case 'ask':
+      return 0
+    case 'auto':
+      return 1
+    case 'bypass':
+      return 2
+  }
+}
+
 export const TEAM_ISOLATION_MODES = ['shared', 'worktree'] as const
 export type TeamIsolationMode = (typeof TEAM_ISOLATION_MODES)[number]
 
@@ -800,6 +875,10 @@ export type TeamErrorCode =
   | 'TEAM_SHUTDOWN_UNAUTHORIZED'
   | 'TEAM_DISBAND_CONFIRM_REQUIRED'
   | 'TEAM_DISBAND_FAILED'
+  | 'TEAM_PERMISSION_INVALID'
+  | 'TEAM_PERMISSION_PINNED'
+  | 'TEAM_PERMISSION_NOT_FOUND'
+  | 'TEAM_PERMISSION_APPLY_FAILED'
   | 'TEAM_WAIT_INVALID'
 
 /** Model-facing text used when assigning a task to a teammate (the native
@@ -887,6 +966,32 @@ export function formatTeamShutdownResponseText(
 /** Model-facing notice sent to the lead after an approved shutdown slept the member. */
 export function formatTeamShutdownCompletedText(memberName: string, requestId: string): string {
   return `${TEAM_NOTICE_PREFIX}teammate "${memberName}" shut down and is now asleep (request ${requestId}).`
+}
+
+/** Model-facing notice sent to the lead when the user approves or rejects a
+ *  permission-collaboration request (starts with `teammate "<name>"` so the
+ *  coalesced-batch notice parser recognizes it). */
+export function formatTeamPermissionDecisionText(
+  memberName: string,
+  request: Pick<TeamPermissionRequest, 'id' | 'kind' | 'permissionMode' | 'allowedPath'>,
+  decision: 'approved' | 'rejected',
+  reason?: string,
+): string {
+  const what = request.kind === 'permission_mode'
+    ? `permission mode ${request.permissionMode}`
+    : `allowed path ${request.allowedPath}`
+  const trimmed = reason?.trim()
+  const note = trimmed ? ` — ${trimmed}` : ''
+  return decision === 'approved'
+    ? `${TEAM_NOTICE_PREFIX}teammate "${memberName}" had permission request ${request.id} (${what}) approved by the user${note}.`
+    : `${TEAM_NOTICE_PREFIX}teammate "${memberName}" had permission request ${request.id} (${what}) rejected by the user${note}.`
+}
+
+/** Model-facing notice sent to the lead when the user changes a member's
+ *  permission mode directly from the Team page (and supersedes any pending
+ *  mode proposal for that member). */
+export function formatTeamPermissionModeChangeText(memberName: string, mode: TeamMemberPermissionMode): string {
+  return `${TEAM_NOTICE_PREFIX}teammate "${memberName}" permission mode was changed to ${mode} by the user; any pending permission-mode request for this teammate was superseded.`
 }
 
 /** A queued team delivery held in the TeamService inbox while its target is

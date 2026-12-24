@@ -42,8 +42,10 @@ import { fetchMentionCandidates, type PluginMentionHost } from '../plugin-mentio
 import type { PresetResolver } from '../preset-resolver.js'
 import type { PresetStore } from '../preset-store.js'
 import {
+  TEAM_PERMISSION_REASON_MAX,
   TEAM_SHUTDOWN_REASON_MAX,
   TEAM_TASK_UPDATE_ACTIONS,
+  isTeamMemberPermissionMode,
   type TeamTaskCreateInput,
   type TeamTaskUpdateAction,
   type TeamTaskUpdateInput,
@@ -1690,6 +1692,48 @@ export function buildSessionRouter(
       )
     }
     return c.json(await sm.disbandTeamAsUser(id))
+  })
+
+  // Phase C-2 permission collaboration: the user is the only decider. Direct
+  // mode switch for one teammate (not capped by the lead's mode), plus
+  // approve/reject for a lead proposal. No model tool can approve or reject.
+  app.post('/sessions/:id/team/members/:memberId/permission-mode', async (c) => {
+    const id = c.req.param('id')
+    const memberId = c.req.param('memberId')
+    const body = await safeJson<{ mode?: unknown }>(c.req)
+    if (!isTeamMemberPermissionMode(body.mode)) {
+      return c.json(
+        { error: 'mode must be "default", "auto" or "bypassPermissions"', code: 'TEAM_PERMISSION_INVALID' },
+        400,
+      )
+    }
+    return c.json(await sm.setTeamMemberPermissionModeAsUser(id, memberId, body.mode))
+  })
+
+  app.post('/sessions/:id/team/permission-requests/:requestId/approve', async (c) => {
+    const id = c.req.param('id')
+    const requestId = c.req.param('requestId')
+    return c.json(await sm.approveTeamPermissionRequestAsUser(id, requestId))
+  })
+
+  app.post('/sessions/:id/team/permission-requests/:requestId/reject', async (c) => {
+    const id = c.req.param('id')
+    const requestId = c.req.param('requestId')
+    const body = await safeJson<{ reason?: unknown }>(c.req)
+    if (body.reason !== undefined) {
+      if (typeof body.reason !== 'string' || body.reason.trim().length > TEAM_PERMISSION_REASON_MAX) {
+        return c.json(
+          {
+            error: `reason must be a string of at most ${TEAM_PERMISSION_REASON_MAX} characters`,
+            code: 'TEAM_PERMISSION_INVALID',
+          },
+          400,
+        )
+      }
+    }
+    return c.json(await sm.rejectTeamPermissionRequestAsUser(id, requestId, {
+      ...(body.reason !== undefined ? { reason: body.reason as string } : {}),
+    }))
   })
 
   // Structured diff from a snapshot anchor to the current capture.

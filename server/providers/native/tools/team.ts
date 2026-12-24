@@ -1,19 +1,19 @@
 // Agent Team tools + dynamic Team policy (neutral core side).
 //
-// The sixteen team_* tools delegate every action through the host's
+// The seventeen team_* tools delegate every action through the host's
 // TeamToolPort. The coordination tools (spawn / member / task / message /
-// report / wait) never touch files or the network; the worktree delivery
-// tools (team_worktree_status / merge / discard) act on git branches,
-// worktrees and the lead's workspace through the host on the lead's behalf.
-// NativeSession mounts them on the MAIN thread only while the live Team mode
-// is enabled (the lead-only tools — team_spawn, team_member_update,
+// report / wait / permission request) never touch files or the network; the
+// worktree delivery tools (team_worktree_status / merge / discard) act on git
+// branches, worktrees and the lead's workspace through the host on the lead's
+// behalf. NativeSession mounts them on the MAIN thread only while the live
+// Team mode is enabled (the lead-only tools — team_spawn, team_member_update,
 // team_remove_member, team_worktree_status, team_worktree_merge,
-// team_worktree_discard, team_wait, team_disband — are hidden from members)
-// and strips them from nested Agent/Task runs. The matching policy is
-// rendered per turn so a Team mode toggle lands on the next turn without a
-// respawn. `team_task_create` / `team_task_update` also dispatch the
-// task-board TaskCreated / TaskCompleted hooks through the session's
-// ToolHookPort.
+// team_worktree_discard, team_wait, team_permission_request, team_disband —
+// are hidden from members) and strips them from nested Agent/Task runs. The
+// matching policy is rendered per turn so a Team mode toggle lands on the next
+// turn without a respawn. `team_task_create` / `team_task_update` also
+// dispatch the task-board TaskCreated / TaskCompleted hooks through the
+// session's ToolHookPort.
 
 import {
   formatTaskAssignmentText,
@@ -35,6 +35,7 @@ import {
   type TeamMemberSpawnInput,
   type TeamMemberUpdateInput,
   type TeamMessage,
+  type TeamPermissionRequestInput,
   type TeamReportEvidence,
   type TeamReportInput,
   type TeamShutdownResponseInput,
@@ -72,11 +73,13 @@ export const TEAM_TOOL_NAMES: ReadonlySet<string> = new Set([
   'team_shutdown_response',
   'team_disband',
   'team_wait',
+  'team_permission_request',
 ])
 
 /** Team tools mounted for the lead only; NativeSession filters these out for
  *  teammate sessions (members cannot spawn or manage members, manage isolated
- *  worktrees, wait on the board, or disband the team). */
+ *  worktrees, wait on the board, request permission changes, or disband the
+ *  team). */
 export const TEAM_LEAD_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   'team_spawn',
   'team_member_update',
@@ -86,6 +89,7 @@ export const TEAM_LEAD_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   'team_worktree_discard',
   'team_disband',
   'team_wait',
+  'team_permission_request',
 ])
 
 export const TEAM_SPAWN_GUIDANCE = 'Spawn a named standalone teammate session that works asynchronously and can be messaged later; optionally compose per-member model, effort, agent preset and permission mode.'
@@ -104,6 +108,7 @@ export const TEAM_WORKTREE_DISCARD_GUIDANCE = 'Lead-only, destructive: remove an
 export const TEAM_SHUTDOWN_RESPONSE_GUIDANCE = 'Respond to a lead shutdown request (only the targeted member): approve ends your turn and sleeps you after it settles; reject keeps you working and requires a reason.'
 export const TEAM_DISBAND_GUIDANCE = 'Lead-only, destructive: disband the team (confirm:true) — deletes every teammate session, removes worktree dirs (keeps branches), clears the task board, messages and team store, keeps the lead session; goes through the normal permission gate; prefer graceful shutdowns first.'
 export const TEAM_WAIT_GUIDANCE = 'Lead-only, read-only: wait for the next team event (task, message, shutdown, member, approval, stale, settings) or a bounded timeout instead of polling; pass the previous seq as sinceSeq.'
+export const TEAM_PERMISSION_REQUEST_GUIDANCE = 'Lead-only: ask the USER to approve a teammate permission-mode change or an extra allowed path (exactly one of permissionMode or allowedPath); the lead cannot change permissions itself and the user decides on the Team page.'
 
 function asString(value: unknown, field: string): string {
   if (typeof value !== 'string') throw new ToolInputError(`${field} must be a string`)
@@ -984,6 +989,54 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
     },
   }
 
+  const teamPermissionRequest: ToolDef<Record<string, unknown>> = {
+    name: 'team_permission_request',
+    description:
+      'Ask the USER to approve a permission change for a teammate. Only the lead can call this: the lead cannot change permissions itself and requests are never auto-approved. Pass exactly one of `permissionMode` (canonical "default" | "auto" | "bypassPermissions"; may not be broader than your own mode; refused when the teammate\'s agent preset pins permissionMode) or `allowedPath` (an existing directory to add to the teammate\'s additional allowed directories). Optional `reason` explains the need. The user approves or rejects the request on the Team page and a Team notice reports the decision; the lead receives the created pending request.',
+    guidance: TEAM_PERMISSION_REQUEST_GUIDANCE,
+    promptOrder: TEAM_PROMPT_ORDER,
+    schema: {
+      type: 'object',
+      properties: {
+        member: { type: 'string', description: 'Teammate name as shown by team_list_agents; cannot be "lead".' },
+        permissionMode: {
+          type: 'string',
+          enum: [...TEAM_MEMBER_PERMISSION_MODES],
+          description: 'Ask the user to set this permission mode ("default" = Ask, "auto", "bypassPermissions"); may not be broader than your own mode.',
+        },
+        allowedPath: {
+          type: 'string',
+          description: 'Ask the user to add this existing directory to the teammate\'s additional allowed directories.',
+        },
+        reason: { type: 'string', description: 'Optional reason shown to the user with the request.' },
+      },
+      required: ['member'],
+      additionalProperties: false,
+    },
+    async run(input) {
+      const member = asString(input.member, 'member')
+      const permissionMode = asOptionalString(input.permissionMode, 'permissionMode')
+      if (permissionMode !== undefined && !isTeamMemberPermissionMode(permissionMode)) {
+        throw new ToolInputError(`permissionMode must be one of ${TEAM_MEMBER_PERMISSION_MODES.join(', ')}`)
+      }
+      const allowedPath = asOptionalString(input.allowedPath, 'allowedPath')
+      const reason = asOptionalString(input.reason, 'reason')
+      if ((permissionMode === undefined) === (allowedPath === undefined)) {
+        throw new ToolInputError('provide exactly one of permissionMode or allowedPath')
+      }
+      const request: TeamPermissionRequestInput = {
+        member,
+        ...(permissionMode !== undefined ? { permissionMode } : {}),
+        ...(allowedPath !== undefined ? { allowedPath } : {}),
+        ...(reason !== undefined ? { reason } : {}),
+      }
+      return invoke(async () => {
+        const created = await port.requestPermission(sessionId, request)
+        return { request: created }
+      })
+    },
+  }
+
   return [
     teamSpawn,
     teamMemberUpdate,
@@ -1001,6 +1054,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
     teamShutdownResponse,
     teamDisband,
     teamWait,
+    teamPermissionRequest,
   ]
 }
 
@@ -1047,6 +1101,7 @@ export function renderTeamPolicy(ctx: TeamToolContext): string {
         '- Worktree-isolated teammates deliver through git: `team_worktree_status` shows the derived delivery state (ahead/behind, merged, dirty, diff, conflict preview; read-only), then review or `team_worktree_merge` with `--no-ff` into your current workspace (busy members, dirty or detached targets, and uncommitted member changes without `commitUncommitted:true` are refused; conflicts abort and leave your workspace unchanged), then `team_worktree_discard` (`confirm:true`) to remove the worktree and branch and return the member to the shared workspace. Worktree failures and conflicts are returned as errors with a stable TEAM_WORKTREE_* code.',
         '- `team_disband` (`confirm:true`) is the destructive team teardown: it deletes every teammate session (worktree directories removed, branches kept), clears the task board, message log and team store, and keeps your lead session and transcript. It goes through the normal permission gate (not auto-approved). Prefer graceful `shutdown_request`s and reviewing reported work before disbanding.',
         '- `team_wait` waits for the next team event (task, message, shutdown, member, approval, stale, settings) instead of polling `team_task_list`/`team_list_agents`: pass the previous `seq` as `sinceSeq`, narrow with `kinds`/`taskId`, keep waits short (default 30s, max 60s), and summarize to the user when a wait times out with nothing changed. Do not poll in a tight loop.',
+        '- You cannot change a teammate\'s permission mode or allowed paths yourself — use `team_permission_request` to ask the USER (exactly one of `permissionMode` or `allowedPath`). A requested mode must not be broader than your own; a teammate whose agent preset pins permissionMode cannot be changed until the agent is changed; allowed paths must be existing directories. The user approves or rejects on the Team page and you receive a Team notice with the decision; the user may also change a mode directly, which supersedes a pending request. Do not repeat pending requests.',
         ...(ctx.autoClaim ? ['- Auto-claim is ON: when a teammate finishes a turn it automatically claims the next ready unowned pending task, and a newly-ready task is auto-claimed for an idle teammate (they receive a team message). Keep the board\'s unowned pending tasks ready and ordered.'] : []),
         ...(ctx.staleReminders ? ['- Stale reminders are ON: you receive a `Team notice: task board: ...` notice when tasks stop progressing or wait for review; review, reassign, request changes, or remind the owner.'] : []),
       ]
@@ -1055,6 +1110,7 @@ export function renderTeamPolicy(ctx: TeamToolContext): string {
         '- Work on tasks from the shared team task board: claim a task before editing, keep its status current, and complete it when done.',
         '- Report progress with `team_report` (outcome `done` / `blocked` / `question`, a summary, and optional evidence files/tests/commit/branch, blocker or question). `done` moves your task to `pending_review`; `blocked`/`question` keep it `in_progress`. Only the lead can accept it or request changes — fix and report again when changes are requested.',
         '- Graceful shutdown: when the lead requests shutdown (a Team notice with a requestId), finish your current work and submit any final reports, then call `team_shutdown_response` with that requestId — `approve` ends your current turn and puts you to sleep; `reject` keeps you working and requires a `reason`.',
+        '- If you need a broader permission mode or access to another directory, explain the need to the lead in a message (members cannot request permissions themselves).',
         ...(ctx.autoClaim ? ['- Auto-claim is ON: while you are idle the board may auto-claim the next ready unowned pending task for you and send you a Team message — start working and report with `team_report`.'] : []),
       ]
   return [
