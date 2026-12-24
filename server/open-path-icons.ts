@@ -3,8 +3,7 @@
 // DSH validated, sized to our closed target set:
 //   • darwin: bundle .icns via `plutil` (Info.plist JSON) + `sips` → 128px PNG
 //   • win32: native addon `extractFileIconPng` (ExtractIconExW/SHGetFileInfoW
-//     + GDI → PNG); generated PowerShell System.Drawing ExtractAssociatedIcon
-//     script remains the fallback when the addon export is absent
+//     + GDI → PNG); absent addon/export resolves null (no child process)
 //   • linux: XDG desktop entry `Icon=` → hicolor theme → pixmaps (PNG/SVG,
 //     zero subprocesses)
 // A linux `finder` resolves null by design (DSH parity: there is no single
@@ -31,7 +30,6 @@ export type { OpenPathGlyphTarget }
 const execFileAsync = promisify(execFile)
 
 const RUN_TIMEOUT_MS = 10_000
-const PS_TIMEOUT_MS = 15_000
 
 export interface ExtractedIcon {
   bytes: Buffer
@@ -47,9 +45,9 @@ export interface IconDeps {
   resolveExecutable: (path: string) => Promise<string>
   listDir: (path: string) => Promise<string[]>
   /** Windows-only native icon extraction; absent when the addon export is
-   *  unavailable, in which case the PowerShell script fallback runs. */
+   *  unavailable (Windows icons then resolve null). */
   extractIconPng?: (path: string) => Buffer | null
-  /** Temp scratchpad for converter outputs and generated scripts. */
+  /** Temp scratchpad for converter outputs. */
   temp: {
     dir: () => Promise<string>
     writeFile: (dir: string, name: string, content: string) => Promise<string>
@@ -61,9 +59,9 @@ export interface IconDeps {
 }
 
 /** Native icon extractor for the host addon, or undefined when the addon or
- *  its export is absent (the caller then uses the PowerShell fallback). The
- *  addon is synchronous; a thrown call or empty PNG is an authoritative
- *  "no icon" (null) rather than a crash. */
+ *  its export is absent (Windows icons then resolve null). The addon is
+ *  synchronous; a thrown call or empty PNG is an authoritative "no icon"
+ *  (null) rather than a crash. */
 export function makeHostExtractIconPng(
   addon: Pick<NativeWin32Addon, 'extractFileIconPng'> | null = nativeWin32,
 ): ((path: string) => Buffer | null) | undefined {
@@ -155,15 +153,6 @@ async function extractDarwin(target: OpenPathGlyphTarget, deps: IconDeps): Promi
   }
 }
 
-/** PowerShell fallback for win32 — System.Drawing's ExtractAssociatedIcon
- *  when the native addon export is unavailable (DSH's original finding). */
-const PS_SCRIPT = [
-  'Add-Type -AssemblyName System.Drawing',
-  '$icon = [System.Drawing.Icon]::ExtractAssociatedIcon($args[0])',
-  '$icon.ToBitmap().Save($args[1], [System.Drawing.Imaging.ImageFormat]::Png)',
-  '',
-].join('\r\n')
-
 function expandTemplate(template: string, env: NodeJS.ProcessEnv): string | null {
   return expandEnvReferences(template, env, /\$\{([^}]+)\}/g)
 }
@@ -187,23 +176,9 @@ async function extractWin32(target: OpenPathGlyphTarget, deps: IconDeps): Promis
   // can fail with EACCES before resolving it).
   const iconExe = await deps.resolveExecutable(exe)
   if (!(await deps.fileExists(iconExe))) return null
-  if (deps.extractIconPng) {
-    const bytes = deps.extractIconPng(iconExe)
-    return bytes !== null && bytes.length > 0 ? { bytes, contentType: 'image/png' } : null
-  }
-  const dir = await deps.temp.dir()
-  try {
-    const script = await deps.temp.writeFile(dir, 'extract-icon.ps1', PS_SCRIPT)
-    const out = joinForPlatform('win32', dir, 'icon.png')
-    await deps.run(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, iconExe, out],
-      PS_TIMEOUT_MS,
-    )
-    return { bytes: await deps.temp.readFile(out), contentType: 'image/png' }
-  } finally {
-    await deps.temp.remove(dir)
-  }
+  if (!deps.extractIconPng) return null
+  const bytes = deps.extractIconPng(iconExe)
+  return bytes !== null && bytes.length > 0 ? { bytes, contentType: 'image/png' } : null
 }
 
 /** Terminal desktop-entry ids in DE launch-candidate order (mirrors the

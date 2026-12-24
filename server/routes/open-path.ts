@@ -57,7 +57,6 @@ import { extractTargetIcon, hostIconDeps, type ExtractedIcon, type OpenPathGlyph
 import {
   readAppPathsTarget,
   hostAppPathsReadRegistry,
-  hostAppPathsRun,
   hostAppPathsFileExists,
 } from '../app-paths.js'
 import { expandEnvReferences } from '../env-expand.js'
@@ -554,7 +553,6 @@ export function buildOpenPathRouter(): Hono {
   const appPathsTarget: AvailabilityDeps['appPathsTarget'] = (exeName) =>
     readAppPathsTarget(exeName, {
       readRegistryValues: hostAppPathsReadRegistry,
-      run: hostAppPathsRun,
       fileExists: hostAppPathsFileExists,
       env: process.env,
     })

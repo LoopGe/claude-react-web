@@ -4,7 +4,8 @@
 // cross-process kernel lock (Windows named semaphore / POSIX flock), raw
 // Windows `App Paths` registry reads and executable icon extraction. When the
 // addon is absent (unsupported platform, missing prebuild, broken binary) the
-// callers keep their PowerShell / taskkill / pidfile fallbacks.
+// job/lock callers keep their PowerShell / taskkill / pidfile fallbacks; the
+// App Paths/icon readers have no PowerShell path and return no value/null.
 
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'

@@ -17,19 +17,19 @@ import { join, resolve, win32 } from 'node:path'
 
 type SpawnChild = EventEmitter & { unref: () => void }
 
-const { execFileMock, spawnMock, platformMock, extractIconMock } = vi.hoisted(() => ({
+const { execFileMock, spawnMock, platformMock, extractIconMock, readAppPathValuesMock } = vi.hoisted(() => ({
   execFileMock: vi.fn<(file: string, args: string[], opts: unknown, cb: (err: Error | null, stdout?: string, stderr?: string) => void) => void>(),
   spawnMock: vi.fn<(file: string, args: string[], opts: unknown) => SpawnChild>(),
   platformMock: vi.fn<() => string>(),
   extractIconMock: vi.fn<(target: string, platform: string) => Promise<{ bytes: Buffer; contentType: string } | null>>(),
+  readAppPathValuesMock: vi.fn<(exeName: string) => { hkcu: string | null; hklm: string | null }>(),
 }))
 
 vi.mock('node:child_process', () => ({ execFile: execFileMock, spawn: spawnMock }))
 vi.mock('node:os', () => ({ platform: platformMock, homedir: () => '/home/test-user', hostname: () => 'test-host' }))
-// Route tests exercise the PowerShell App Paths fallback through the
-// execFile mock; pretend the native registry export is absent so the real
-// host registry can never shadow the stub (same on Windows and Linux CI).
-vi.mock('../win32-native.js', () => ({ nativeWin32: null }))
+// The App Paths locator reads the native addon; stub its registry export so
+// the real host registry can never shadow the route fixtures.
+vi.mock('../win32-native.js', () => ({ nativeWin32: { readAppPathValues: readAppPathValuesMock } }))
 // The extractors run real subprocesses on the host; the route tests mock the
 // module boundary and exercise cache/404/gating behavior instead.
 vi.mock('../open-path-icons.js', () => ({
@@ -149,6 +149,8 @@ beforeEach(async () => {
   spawnMock.mockReset()
   extractIconMock.mockReset()
   platformMock.mockReset()
+  readAppPathValuesMock.mockReset()
+  readAppPathValuesMock.mockReturnValue({ hkcu: null, hklm: null })
   platformMock.mockReturnValue('darwin')
   execFileMock.mockImplementation((_file, _args, _opts, cb) => cb(null, '', ''))
   stubSpawnEvent('spawn')
@@ -922,17 +924,13 @@ describe('brand targets', () => {
 
   // A custom-directory install: the registry is the ONLY proof, and the
   // launch must use the registry-resolved exe (real fs verifies it exists).
-  // The stub answers ONLY the query whose script names the given exe — a
-  // query for a different app gets an empty answer, so one app's registry
-  // fact can never incidentally prove another.
+  // The stub answers ONLY the named exe; a lookup for a different app gets
+  // both hives absent, so one app's registry fact can never incidentally prove
+  // another.
   function stubAppPaths(exeName: string, exePath: string): void {
-    execFileMock.mockImplementation((file, args, _opts, cb) => {
-      if (file === 'powershell.exe' && (args as string[]).some((a) => a.includes(`\\${exeName}`))) {
-        cb(null, `${exePath}\r\n\r\n`, '')
-      } else {
-        cb(null, '', '')
-      }
-    })
+    readAppPathValuesMock.mockImplementation((name) =>
+      name === exeName ? { hkcu: exePath, hklm: null } : { hkcu: null, hklm: null },
+    )
   }
 
   it('POST launches the registry-resolved VS Code exe for a custom-directory install', async () => {

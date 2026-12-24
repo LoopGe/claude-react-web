@@ -1,7 +1,7 @@
 // Tests for the open-path icon extractors — one strategy per server platform,
 // serving the REAL OS icons for the two system targets (Finder / Terminal):
-// darwin reads the bundle's .icns via plutil + converts with sips; win32 runs
-// a generated PowerShell script (System.Drawing ExtractAssociatedIcon);
+// darwin reads the bundle's .icns via plutil + converts with sips; win32
+// calls the native addon ExtractFileIconPng (no child process);
 // linux follows XDG desktop entries into the hicolor theme. Every failure
 // resolves null — the /icons route answers 404 and the client falls back to
 // its generic glyph (the documented contract, not a degraded state).
@@ -118,71 +118,45 @@ describe('extractTargetIcon — darwin', () => {
 })
 
 describe('extractTargetIcon — win32', () => {
-  it('runs the generated PowerShell script against the expanded exe and returns the png', async () => {
-    const { temp, scriptBodies } = fixtureTemp({ '/tmp/icon-tmp/icon.png': PNG })
-    let psArgs: readonly string[] = []
-    const deps: IconDeps = {
-      ...fixtureFs({ 'C:/Windows/explorer.exe': 'MZ' }),
-      temp,
-      env: { SystemRoot: 'C:/Windows' },
-      home: 'C:/Users/u',
-      run: async (file, args) => {
-        expect(file).toBe('powershell.exe')
-        psArgs = args
-        return { stdout: '' }
-      },
-    }
-    const icon = await extractTargetIcon('finder', 'win32', deps)
-    expect(icon?.contentType).toBe('image/png')
-    expect(psArgs).toContain('-File')
-    expect(psArgs).toContain('C:/Windows/explorer.exe')
-    expect(psArgs).toContain('/tmp/icon-tmp/icon.png')
-    expect(scriptBodies[0]).toContain('ExtractAssociatedIcon')
-  })
-
   it('uses the OS home for the terminal alias when LOCALAPPDATA is unavailable', async () => {
     const wt = 'C:/Users/u/AppData/Local/Microsoft/WindowsApps/wt.exe'
-    const { temp } = fixtureTemp({ '/tmp/icon-tmp/icon.png': PNG })
-    let psArgs: readonly string[] = []
+    const calls: string[] = []
     const deps: IconDeps = {
       ...fixtureFs({ [wt]: 'MZ' }),
-      temp,
+      ...fixtureTemp(),
       env: {},
       home: 'C:/Users/u',
-      run: async (_file, args) => {
-        psArgs = args
-        return { stdout: '' }
+      run: async () => ({ stdout: '' }),
+      extractIconPng: (path) => {
+        calls.push(path)
+        return PNG
       },
     }
     const icon = await extractTargetIcon('terminal', 'win32', deps)
     expect(icon?.contentType).toBe('image/png')
-    expect(psArgs).toContain(wt)
-  })
-
-  it('extracts the terminal icon from the app execution alias target', async () => {
-    const wt = 'C:/Users/u/AppData/Local/Microsoft/WindowsApps/wt.exe'
-    const packagedWt = 'C:/Program Files/WindowsApps/Microsoft.WindowsTerminal_test/wt.exe'
-    const { temp } = fixtureTemp({ '/tmp/icon-tmp/icon.png': PNG })
-    let psArgs: readonly string[] = []
-    const deps: IconDeps = {
-      ...fixtureFs({ [packagedWt]: 'MZ' }),
-      resolveExecutable: async (path: string) => path === wt ? packagedWt : path,
-      temp,
-      env: {},
-      home: 'C:/Users/u',
-      run: async (_file, args) => {
-        psArgs = args
-        return { stdout: '' }
-      },
-    }
-    const icon = await extractTargetIcon('terminal', 'win32', deps)
-    expect(icon?.contentType).toBe('image/png')
-    expect(psArgs).toContain(packagedWt)
+    expect(calls).toEqual([wt])
   })
 
   it('resolves null when the exe path does not exist', async () => {
+    let extracted = false
     const deps: IconDeps = {
       ...fixtureFs({}),
+      ...fixtureTemp(),
+      env: { SystemRoot: 'C:/Windows' },
+      home: 'C:/Users/u',
+      run: async () => ({ stdout: '' }),
+      extractIconPng: () => {
+        extracted = true
+        return PNG
+      },
+    }
+    expect(await extractTargetIcon('finder', 'win32', deps)).toBeNull()
+    expect(extracted).toBe(false)
+  })
+
+  it('resolves null when the native extractor is unavailable', async () => {
+    const deps: IconDeps = {
+      ...fixtureFs({ 'C:/Windows/explorer.exe': 'MZ' }),
       ...fixtureTemp(),
       env: { SystemRoot: 'C:/Windows' },
       home: 'C:/Users/u',
@@ -191,7 +165,7 @@ describe('extractTargetIcon — win32', () => {
     expect(await extractTargetIcon('finder', 'win32', deps)).toBeNull()
   })
 
-  it('uses the native extractor without PowerShell or temp files when available', async () => {
+  it('uses the native extractor without spawning or temp files when available', async () => {
     const calls: string[] = []
     let ran = false
     const deps: IconDeps = {
@@ -243,7 +217,7 @@ describe('extractTargetIcon — win32', () => {
     expect(calls).toEqual([packagedWt])
   })
 
-  it('treats a null native result as no icon without falling back to PowerShell', async () => {
+  it('treats a null native result as no icon without spawning a fallback', async () => {
     let ran = false
     const deps: IconDeps = {
       ...fixtureFs({ 'C:/Windows/explorer.exe': 'MZ' }),
