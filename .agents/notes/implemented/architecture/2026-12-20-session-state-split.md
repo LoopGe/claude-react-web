@@ -176,6 +176,20 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   `onTaskNotification`, `onTaskListChanged`, `onBackgroundTaskSettled`), and
   re-exports the moved helpers for compatibility. `session-manager.ts` imports
   the Stop-hook/process-exit helpers directly from the new module.
+- **Spawn/resume Options and session settings live in
+  `SessionSpawnOptions` + `SessionControlService`.** `server/session-spawn-options.ts`
+  owns `base()` option assembly, MCP-selection application
+  (`applySessionMcpServers`/`applyGlobalMcpServers`), `buildResumeOptions`,
+  SDK-only option sanitization and the shared Side Chat/thinking helpers.
+  `server/session-control.ts` owns effective-settings sync, capability/model
+  derived projection, flag-setting persistence, session settings (agent,
+  model, effort, fast mode, thinking, task budget, prefs, permission mode,
+  hooks), plugin session settings/lookups, contribution selection, profile
+  pin/restart and workspace relocation (`setCwd`/`setAdditionalDirectories`).
+  Both take explicit host callbacks or narrow deps and never import
+  `SessionManager` or the pump. `server/working-dir.ts` holds the shared
+  cwd-missing helpers (re-exported by the manager for existing route imports).
+  No wire, persisted-meta or provider control-call semantics changed.
 - **Task persistence, reads/control and background watchers live in
   `SessionTaskWorkService`.** The service (`server/session-task-work.ts`) owns
   `TaskResultStore`, `TaskOutputStore` (shared with the native provider through
@@ -319,6 +333,16 @@ also aligns the property name with the bucket it now lives in.
   moved from the pump suite; `reconcileTasksFromStopHook` /
   `settleTasksOnProcessExit` / `applyTaskToolResults` / `taskNotificationWithOutput`
   retain the pump loop's existing callback ordering at the call sites.
+- `server/session-spawn-options.ts` / `server/session-spawn-options.test.ts`:
+  `SessionSpawnOptions` owning base/resume option assembly, MCP selection
+  application, app-only key sanitization and Side Chat/thinking helpers.
+- `server/session-control.ts` / `server/session-control.test.ts`:
+  `SessionControlService` owning settings/projections/plugin settings/
+  contribution selection/profile-restart/workspace relocation; focused tests
+  cover model/effort/thinking/permission modes, plugin settings, profile/
+  restart buckets, live-in-place and dormant workspace updates.
+- `server/working-dir.ts`: shared `cwdMissing` / `workingDirMissingMsg`
+  helpers re-exported from `session-manager.ts` for route compatibility.
 - `server/session-task-work.ts` / `server/session-task-work.test.ts`:
   `SessionTaskWorkService` owning task-result/output stores, hydration/revive/
   fork/delete persistence, task read/control APIs, watcher orchestration,
@@ -416,6 +440,11 @@ Given up / known edges:
   `SessionTaskWorkService`; new task features should extend the service with
   host callbacks rather than growing manager task fields. Tests that need the
   private service use `taskWorkOf(sm)` from `server/__test-utils__/session.ts`.
+- Spawn/resume Options construction and session setting/control flows belong
+  in `SessionSpawnOptions` / `SessionControlService` with explicit host
+  callbacks; tests that need the private spawn builder use `spawnOptionsOf(sm)`.
+  MCP/Skill forwarding proxies and the provider tasklist read intentionally
+  remain in the manager.
 
 ## Testing
 
@@ -429,6 +458,7 @@ Given up / known edges:
   assignments outside `session-meta.ts`.
 - `server/session-usage-compaction.test.ts`, `server/session-turn.test.ts`,
   `server/session-task-events.test.ts`, `server/session-task-work.test.ts`,
+  `server/session-spawn-options.test.ts`, `server/session-control.test.ts`,
   `server/session-terminal.test.ts` and
   `server/session-coordinator-boundaries.test.ts`: focused coordinator/service
   tests plus the structural import-direction guard; `session-pump.test.ts`

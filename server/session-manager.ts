@@ -16,7 +16,6 @@
 import type { Options, SDKMessage, SDKUserMessage } from '../shared/sdk-shapes/index.js'
 import type { AuxLlmTarget } from './anthropic-api.js'
 import { sameCwd, canonicalCwd } from './cwd-equality.js'
-import { normalizeAdditionalDirectories } from './additional-directories.js'
 import { isEmptyResultFrame } from '../shared/results.js'
 import type { TranscriptDetailMode } from '../shared/transcript-detail.js'
 import { sanitizeGeneratedTitle } from '../shared/auto-title.js'
@@ -26,7 +25,7 @@ import type { AgentUserMessage, AnyAgentUserMessage, ProviderContentBlock, Provi
 import { UploadStore } from './upload-store.js'
 import { FILE_REFERENCE_GUIDANCE, withFileReferenceGuidance } from './file-reference-guidance.js'
 import { randomUUID } from 'node:crypto'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { SessionStore } from './persistence.js'
@@ -126,7 +125,6 @@ import { permissionRequestLabel } from '../shared/permission-request.js'
 import {
   isValidEffortId,
   resolveModelCapabilities,
-  sameCapabilities,
   type ReasoningEffortId,
 } from '../shared/model-capability.js'
 import { profileProtocol, type ProviderProfile } from '../shared/profile.js'
@@ -284,30 +282,8 @@ export { backfillSubagentCompletions, mergeResultFrames, projectSeedImageRefs, s
  *  reinstall a perfectly good binary when the project directory had been
  *  moved or deleted. Shared so the resume pre-check, the spawn-error
  *  classifier, and the PATCH /cwd route all speak with one voice. */
-export function workingDirMissingMsg(cwd: string): string {
-  return (
-    `Working directory not found: ${cwd}. ` +
-    `The project may have been moved — update the session's cwd ` +
-    `or restore the directory, then resume.`
-  )
-}
-
-/** True when `p` is absent or not a directory. An unset cwd is not a
- *  failure (the SDK would fall back to the process cwd). Requires a real
- *  directory — `existsSync` alone accepts regular files, which would let
- *  PATCH /cwd store a file path and fail later with ENOTDIR. */
-export function cwdMissing(p: string | undefined): boolean {
-  // `undefined` = no cwd configured (SDK falls back to process cwd) — not a
-  // failure. Empty string IS a failure: it would be stored as the workspace
-  // and then rejected by spawn with a confusing ERR_INVALID_ARG_VALUE.
-  if (p == null) return false
-  if (p.length === 0) return true
-  try {
-    return !statSync(p).isDirectory()
-  } catch {
-    return true
-  }
-}
+import { workingDirMissingMsg, cwdMissing } from './working-dir.js'
+export { workingDirMissingMsg, cwdMissing }
 
 /** Extract the model name from the first assistant frame in a history seed.
  *  Used by resume() when the session's persisted meta has no model (e.g. a
@@ -1007,6 +983,7 @@ export class SessionManager {
       opLock: this.opLock,
       agentStore: this.agentStore,
       contributionRegistry: this.contributionRegistry,
+      spawnOptions: this.spawnOptions,
       validateMemoryProviderSettings: async (session, pluginId, settings) => {
         const loop = this.memoryLoops.get(session)
         if (loop && this.memoryLoopHost.activePluginId() === pluginId) {
@@ -1030,6 +1007,12 @@ export class SessionManager {
         assertRebuildAdmission: (id) => this.assertRebuildAdmission(id),
         supportedCommands: (id) => this.supportedCommands(id),
         broadcastCommandsChanged: (id, commands) => this.broadcastCommandsChanged(id, commands),
+        allSessions: () => this.sessions.values(),
+        isDeleteTombstoned: (id) => this.isSessionDeleteTombstoned(id),
+        respawnInPlace: (s, resumeOpts, reason) => this.respawnInPlace(s, resumeOpts, reason),
+        unload: (id, opts) => this.unload(id, opts),
+        removeSnapshotStore: (id) => { void this.snapshotStore.remove(id) },
+        captureGitHead: (s) => this.captureGitHead(s),
       },
     })
 
@@ -4095,7 +4078,7 @@ export class SessionManager {
    *  prerequisite. Deliberately NOT
    *  gated on `supportsAgents`, whose meaning is "can enumerate agents", not
    *  "can switch the main-thread one". */
-    async setAgent(id: string, name: string | null): Promise<SessionInfo> {
+  async setAgent(id: string, name: string | null): Promise<SessionInfo> {
     return this.control.setAgent(id, name)
   }
 
@@ -4106,7 +4089,7 @@ export class SessionManager {
    *  explicit level (the target model's default then applies); `undefined`
    *  keeps the existing clear-on-switch rule (a route change drops the old
    *  model's explicit effort). */
-    async setModel(id: string, model?: string, effort?: ReasoningEffortId | null): Promise<SessionInfo> {
+  async setModel(id: string, model?: string, effort?: ReasoningEffortId | null): Promise<SessionInfo> {
     return this.control.setModel(id, model, effort)
   }
 
@@ -4131,43 +4114,7 @@ export class SessionManager {
    *
    *  Pure read: no projection, no persist, no broadcast, no lock. */
   pendingSessionsOnProfile(profileId: string, next: ProviderProfile): string[] {
-    const ids: string[] = []
-    for (const s of this.sessions.values()) {
-      if (this.isSessionDeleteTombstoned(s.meta.id)) continue
-      if (s.meta.terminatedReason === 'deleted') continue
-      if (s.runtime.capabilities.spawnProfile.id !== profileId) continue
-      // A wire-protocol change alters the dialect of every request this session
-      // sends: it must respawn to pick up the new adapter.
-      if (profileProtocol(s.runtime.capabilities.spawnProfile) !== profileProtocol(next)) {
-        ids.push(s.meta.id)
-        continue
-      }
-      if (
-        s.meta.model !== undefined &&
-        s.runtime.capabilities.spawnProfile.modelContextWindows?.[s.meta.model] !== next.modelContextWindows?.[s.meta.model]
-      ) {
-        ids.push(s.meta.id)
-        continue
-      }
-      // Output caps follow the same spawn-snapshot rule: the profile ceiling
-      // or the running model's exact-id cap changed → this session needs a
-      // respawn to pick it up (the global value is live and lands without one).
-      if (s.runtime.capabilities.spawnProfile.maxOutputTokens !== next.maxOutputTokens) {
-        ids.push(s.meta.id)
-        continue
-      }
-      if (
-        s.meta.model !== undefined &&
-        s.runtime.capabilities.spawnProfile.modelMaxOutputTokens?.[s.meta.model] !== next.modelMaxOutputTokens?.[s.meta.model]
-      ) {
-        ids.push(s.meta.id)
-        continue
-      }
-      const held = resolveModelCapabilities(s.runtime.capabilities.spawnProfile, s.meta.model)
-      const wanted = resolveModelCapabilities(next, s.meta.model)
-      if (!sameCapabilities(held, wanted)) ids.push(s.meta.id)
-    }
-    return ids
+    return this.control.pendingSessionsOnProfile(profileId, next)
   }
 
   /** Apply saved model settings by respawning the sessions that are behind.
@@ -4181,30 +4128,7 @@ export class SessionManager {
     busy: string[]
     skipped: string[]
   }> {
-    const restarted: string[] = []
-    const busy: string[] = []
-    const skipped: string[] = []
-    for (const id of ids) {
-      const s = this.sessions.get(id)
-      if (!s || s.meta.terminatedReason === 'deleted' || this.isSessionDeleteTombstoned(id)) {
-        skipped.push(id)
-        continue
-      }
-      // The same pre-condition `restart()` checks under the op lock. A session
-      // that becomes busy in between is caught there and changes nothing, so
-      // the worst case is a stale "restarted" label, not a lost turn.
-      if (s.runtime.turn.pendingTurns > 0 || s.services.handle.queueDepth > 0 || s.runtime.turn.clearing) {
-        busy.push(id)
-        continue
-      }
-      try {
-        await this.restart(id)
-        restarted.push(id)
-      } catch {
-        skipped.push(id)
-      }
-    }
-    return { restarted, busy, skipped }
+    return this.control.restartSessions(ids)
   }
 
   /** Pin a session to a provider profile. The pin and the profile's default
@@ -4223,43 +4147,14 @@ export class SessionManager {
    *  `profile: effectiveProfileFor(s.profileId)` + `model: s.model` to
    *  createSession, so the respawn applies both without the old process. */
   async setProfile(id: string, profileId: string, apply: 'now' | 'deferred' = 'now'): Promise<SessionInfo> {
-    return this.opLock.run(id, async () => {
-      const s = this.requireLive(id)
-      if (s.meta.profileId === profileId) return this.info(s)
-      const profile = findProfile(defaultConfig.profiles, profileId)
-      if (!profile) throw new HttpError(400, `profile ${profileId} not found`)
-      this.patchMeta(s, { profileId })
-      // The pin carries the profile's default model: model ids are
-      // provider-specific, so the old model is unservable under the new
-      // endpoint. Same derived-field refresh setModel does after a successful
-      // switch — minus syncEffectiveSettings, which would read the OLD
-      // handle's effective settings back over the new model.
-      this.patchMeta(s, { model: profileDefaultModel(profile) })
-      this.control.applyModelDerivedState(s)
-      this.updateMeta(s, {})
-      if (apply === 'now') {
-        await this.restart(id)
-      }
-      return this.info(s)
-    })
+    return this.control.setProfile(id, profileId, apply)
   }
 
   /** Restart a live session's Query in-place, preserving the transcript
    *  (same id, `resume: id`). No-op (deferred) while a turn is in flight or a
    *  clear is already driving its own respawn. */
   async restart(id: string): Promise<SessionInfo> {
-    return this.opLock.run(id, async () => {
-      const s = this.requireLive(id)
-      if (s.runtime.turn.pendingTurns > 0 || s.services.handle.queueDepth > 0 || s.runtime.turn.clearing) {
-        return this.info(s)
-      }
-      const resumeOpts = await this.spawnOptions.buildResumeOptions(s)
-      if (this.isSessionDeleteTombstoned(id) || this.sessions.get(id) !== s || s.meta.terminatedReason === 'deleted') {
-        throw new HttpError(410, `session ${id} was deleted and cannot be restarted`)
-      }
-      await this.respawnInPlace(s, resumeOpts, 'restart')
-      return this.info(s)
-    })
+    return this.control.restart(id)
   }
 
   /** Relocate a session's workspace (e.g. the project directory was moved).
@@ -4275,101 +4170,7 @@ export class SessionManager {
    *  re-point invalidates everything anchored to the OLD tree; the
    *  `crw/<id>` branch itself is left behind. */
   async setCwd(id: string, cwd: string): Promise<SessionInfo> {
-    // Under the op lock: a PATCH cwd that lands during a resume waits for the
-    // resume to finish (and then hits the "running — sleep it first" 409
-    // below, since the session is live by then) instead of racing spawn's
-    // wholesale writeStore.
-    return this.opLock.run(id, async () => {
-      if (cwdMissing(cwd)) {
-        throw new HttpError(400, workingDirMissingMsg(cwd))
-      }
-      const live = this.sessions.get(id)
-      // Live relocation: a provider that can re-point its own cwd (native)
-      // switches in place between turns, so the session keeps its context and
-      // no sleep/resume round trip is needed. A turn in flight is refused (the
-      // tools of that turn already read the old directory).
-      if (live && live.runtime.turn.running && !live.meta.terminated && live.services.handle.setWorkingDirectory) {
-        if (live.runtime.turn.pendingTurns > 0 || live.runtime.turn.turnActive === true) {
-          throw new HttpError(409, `session ${id} is mid-turn — wait for it to finish, then change the workspace`)
-        }
-        // Expose the new cwd to host-wired callbacks BEFORE the provider
-        // re-seeds its cwd-derived state inside setWorkingDirectory (the
-        // memory loop's host adapter resolves roots from session meta cwd).
-        // Rolled back if the provider refuses the switch.
-        const prevCwd = live.meta.cwd
-        this.patchMeta(live, { cwd })
-        try {
-          await live.services.handle.setWorkingDirectory(cwd)
-        } catch (err) {
-          this.patchMeta(live, { cwd: prevCwd })
-          throw new HttpError(409, `cannot change the workspace: ${err instanceof Error ? err.message : String(err)}`)
-        }
-        // Git anchors and the worktree isolation belong to the OLD tree.
-        this.patchMeta(live, {
-          cwd,
-          repoRoot: undefined,
-          gitStartSha: undefined,
-          worktree: undefined,
-        })
-        this.touchMeta(live)
-        this.persist(live)
-        this.store?.patch(id, { repoRoot: undefined, gitStartSha: undefined, worktree: undefined })
-        void this.snapshotStore.remove(id)
-        this.captureGitHead(live)
-        const liveInfo = this.info(live)
-        this.broadcastGlobal({ kind: 'update', session: liveInfo })
-        return liveInfo
-      }
-      // The "sleep it first" 409 exists only because a live provider keeps the
-      // cwd it was spawned with.
-      if (live && live.runtime.turn.running) {
-        throw new HttpError(
-          409,
-          `session ${id} is running — sleep it first, then change the workspace ` +
-          `(a live CLI keeps the cwd it was spawned with)`,
-        )
-      }
-      if (live) {
-        // Terminated zombie lingering in the live map: drop it and relocate
-        // through the dormant path below — one code path owns the un-kill /
-        // re-arm-resume semantics (doResume re-spawns map-absent sessions;
-        // an un-killed zombie left in the map would be returned as-is).
-        void this.unload(id)
-      }
-      if (!this.store) throw new HttpError(404, `session ${id} not found`)
-      const meta = this.store.get(id)
-      if (!meta) throw new HttpError(404, `session ${id} not found`)
-      // Both reasons mean "the old path was wrong/missing". transcript_missing
-      // is how the pre-id-scoped hasTranscript false-negative used to
-      // permanently kill relocated sessions — a PATCH cwd is the user saying
-      // "here is where the project lives now", so re-arm resume. The id-scoped
-      // probe will authoritatively accept or refuse the transcript.
-      const cleared =
-        meta.terminatedReason === 'spawn_failed' ||
-        meta.terminatedReason === 'transcript_missing'
-      // Field-scoped patch (not a wholesale upsert of the snapshot above).
-      const nextMeta = this.store.patch(id, {
-        cwd,
-        lastActivityAt: Date.now(),
-        // Git anchors were captured against the OLD tree.
-        repoRoot: undefined,
-        gitStartSha: undefined,
-        // The user re-pointed the session by hand — worktree isolation no
-        // longer applies (and the recreate chain must not resurrect a
-        // worktree at the new cwd's expense).
-        worktree: undefined,
-        ...(cleared
-          ? { terminated: false, terminatedReason: undefined, error: undefined }
-          : {}),
-      })!
-      // Stale shadow-repo meta points at the OLD cwd (resolveRepo reuses it
-      // blindly) — drop it so the next capture re-resolves against the new
-      // dir. This also drops the session's snapshot anchors deliberately.
-      void this.snapshotStore.remove(id)
-      const info = this.infoFromMeta(nextMeta)
-      this.broadcastGlobal({ kind: 'update', session: info })
-      return info
-    })
+    return this.control.setCwd(id, cwd)
   }
 
   /** Replace a session's additional working directories (SDK
@@ -4383,45 +4184,7 @@ export class SessionManager {
    *  place between turns; a turn in flight, or a provider without the
    *  capability, answers 409. Under the op lock like setCwd. */
   async setAdditionalDirectories(id: string, value: unknown): Promise<SessionInfo> {
-    return this.opLock.run(id, async () => {
-      const live = this.sessions.get(id)
-      const baseCwd = live?.meta.cwd ?? this.store?.get(id)?.cwd
-      const dirs = normalizeAdditionalDirectories(baseCwd, value)
-      if (live && live.runtime.turn.running && !live.meta.terminated) {
-        if (!live.services.handle.setAdditionalDirectories) {
-          throw new HttpError(
-            409,
-            `session ${id} is running — sleep it first, then change the additional directories ` +
-            `(a live CLI keeps the directories it was spawned with)`,
-          )
-        }
-        if (live.runtime.turn.pendingTurns > 0 || live.runtime.turn.turnActive === true) {
-          throw new HttpError(409, `session ${id} is mid-turn — wait for it to finish, then change the additional directories`)
-        }
-        try {
-          await live.services.handle.setAdditionalDirectories(dirs ?? [])
-        } catch (err) {
-          throw new HttpError(409, `cannot change the additional directories: ${err instanceof Error ? err.message : String(err)}`)
-        }
-        this.patchMeta(live, { additionalDirectories: dirs })
-        this.touchMeta(live)
-        this.persist(live)
-        const liveInfo = this.info(live)
-        this.broadcastGlobal({ kind: 'update', session: liveInfo })
-        return liveInfo
-      }
-      if (live) void this.unload(id)
-      if (!this.store) throw new HttpError(404, `session ${id} not found`)
-      const meta = this.store.get(id)
-      if (!meta) throw new HttpError(404, `session ${id} not found`)
-      const nextMeta = this.store.patch(id, {
-        additionalDirectories: dirs,
-        lastActivityAt: Date.now(),
-      })!
-      const info = this.infoFromMeta(nextMeta)
-      this.broadcastGlobal({ kind: 'update', session: info })
-      return info
-    })
+    return this.control.setAdditionalDirectories(id, value)
   }
 
   /** Rename a session. Accepts both live and dormant sessions (title is
@@ -4513,16 +4276,16 @@ export class SessionManager {
     }
   }
 
-    async setPermissionMode(id: string, mode: SdkAgentPermissionMode): Promise<SessionInfo> {
+  async setPermissionMode(id: string, mode: SdkAgentPermissionMode): Promise<SessionInfo> {
     return this.control.setPermissionMode(id, mode)
   }
 
 
-    getHooks(id: string): { hooks: SessionHooksConfig; runs: HookRunRecord[] } {
+  getHooks(id: string): { hooks: SessionHooksConfig; runs: HookRunRecord[] } {
     return this.control.getHooks(id)
   }
 
-    async applyHooks(id: string, hooks: SessionHooksConfig): Promise<{ session: SessionInfo; hooks: SessionHooksConfig }> {
+  async applyHooks(id: string, hooks: SessionHooksConfig): Promise<{ session: SessionInfo; hooks: SessionHooksConfig }> {
     return this.control.applyHooks(id, hooks)
   }
 
@@ -4655,13 +4418,13 @@ export class SessionManager {
    *  runtime state (off/cooldown/on) back through messages, which the pump
    *  parses into s.fastModeState — so we do NOT optimistically set the
    *  runtime state here. */
-    async setFastMode(id: string, enabled: boolean): Promise<SessionInfo> {
+  async setFastMode(id: string, enabled: boolean): Promise<SessionInfo> {
     return this.control.setFastMode(id, enabled)
   }
 
   /** Host wiring: the manifest-declared session-settings schema lookup by
    *  plugin id (supplied by AppPluginManager in bootstrap). */
-    setPluginSessionSettingsLookup(
+  setPluginSessionSettingsLookup(
     lookup: (pluginId: string) => readonly PluginSessionSettingsContribution[] | null | undefined,
   ): void {
     this.control.setPluginSessionSettingsLookup(lookup)
@@ -4670,7 +4433,7 @@ export class SessionManager {
   /** Host wiring: plugin configuration reader for the memory-provider turn-end
    *  input (`contributes.configuration` effective values). Supplied by
    *  AppPluginManager in bootstrap. */
-    setMemoryProviderConfigLookup(
+  setMemoryProviderConfigLookup(
     lookup: (pluginId: string) => Promise<Record<string, unknown>>,
   ): void {
     this.control.setMemoryProviderConfigLookup(lookup)
@@ -4678,12 +4441,12 @@ export class SessionManager {
 
   /** Effective per-session settings for one plugin (schema defaults overlaid
    *  with the session's explicit values). Host memory-loop adapter input. */
-    getEffectivePluginSessionSettings(id: string, pluginId: string): Record<string, unknown> {
+  getEffectivePluginSessionSettings(id: string, pluginId: string): Record<string, unknown> {
     return this.control.getEffectivePluginSessionSettings(id, pluginId)
   }
 
   /** Raw explicit per-session plugin settings for live or dormant sessions. */
-    getPluginSettings(id: string): PluginSessionSettingsMap | undefined {
+  getPluginSettings(id: string): PluginSessionSettingsMap | undefined {
     return this.control.getPluginSettings(id)
   }
 
@@ -4691,7 +4454,7 @@ export class SessionManager {
    *  present in the patch are touched; `null` clears a key back to the schema
    *  default. Validated against the plugin's declared `sessionSettings`
    *  sections. */
-    async setPluginSessionSettings(id: string, pluginId: string, patch: unknown): Promise<SessionInfo> {
+  async setPluginSessionSettings(id: string, pluginId: string, patch: unknown): Promise<SessionInfo> {
     return this.control.setPluginSessionSettings(id, pluginId, patch)
   }
 
@@ -4700,7 +4463,7 @@ export class SessionManager {
    *  applyFlagSettings round-trip to the SDK. A value of `undefined` clears
    *  the override so the session re-inherits the global default; a boolean
    *  pins it. Persisted so it survives resume / fork / reload. */
-    async setPrefs(
+  async setPrefs(
     id: string,
     partial: {
       showPinnedUserMessage?: boolean | undefined
@@ -4724,7 +4487,7 @@ export class SessionManager {
    *  model's resolved reasoning levels; forwards to the provider through
    *  applyFlagSettings({ effortLevel }) and records it locally so it survives
    *  resume/restart. */
-    async setEffortLevel(id: string, level: ReasoningEffortId | null): Promise<SessionInfo> {
+  async setEffortLevel(id: string, level: ReasoningEffortId | null): Promise<SessionInfo> {
     return this.control.setEffortLevel(id, level)
   }
 
@@ -4762,7 +4525,7 @@ export class SessionManager {
    *  divergence self-heals on the user's next thinking change or respawn
    *  (spawn re-applies from meta); reconciling it automatically would require
    *  distinguishing display rejections from other errors by message text. */
-    async setThinking(id: string, setting: ThinkingSetting, opts?: { clearDisplay?: boolean }): Promise<SessionInfo> {
+  async setThinking(id: string, setting: ThinkingSetting, opts?: { clearDisplay?: boolean }): Promise<SessionInfo> {
     return this.control.setThinking(id, setting, opts)
   }
 
@@ -4774,7 +4537,7 @@ export class SessionManager {
    *  Dormant sessions are first-class targets (their next spawn is exactly
    *  the one the edit is for — same two-tier semantics as rename(): live
    *  session write, else a field-scoped store patch). */
-    async setTaskBudget(id: string, value: { total: number } | undefined): Promise<SessionInfo> {
+  async setTaskBudget(id: string, value: { total: number } | undefined): Promise<SessionInfo> {
     return this.control.setTaskBudget(id, value)
   }
 
@@ -4787,7 +4550,7 @@ export class SessionManager {
    *     an explicit array = the pinned subset. A content no-op never pins.
    *  The registry only contains globally enabled sources, so a per-session
    *  enable cannot resurrect one the user disabled globally. */
-    async togglePlugin(id: string, pluginName: string, enabled: boolean, opts?: { materialize?: boolean }): Promise<SessionInfo> {
+  async togglePlugin(id: string, pluginName: string, enabled: boolean, opts?: { materialize?: boolean }): Promise<SessionInfo> {
     return this.control.togglePlugin(id, pluginName, enabled, opts)
   }
 
@@ -4855,7 +4618,7 @@ export class SessionManager {
    *  live provider flag is driven by a diff against the current effective set,
    *  so the native session's own `enabledPlugins` field stays in lockstep.
    *  Dormant sessions persist the field directly. */
-    async setContributionSelection(id: string, tokens: string[] | undefined): Promise<SessionInfo> {
+  async setContributionSelection(id: string, tokens: string[] | undefined): Promise<SessionInfo> {
     return this.control.setContributionSelection(id, tokens)
   }
 

@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
+import { join } from 'node:path'
 import { HttpError } from './errors.js'
 import { SessionOpLock } from './session-op-lock.js'
 import { SessionControlService, type SessionControlHost } from './session-control.js'
 import { makeTestHandle, makeTestSession, TEST_SPAWN_PROFILE } from './__test-utils__/session.js'
+import { config as defaultConfig, __setConfigForTest } from './config.js'
+import type { Options } from '../shared/sdk-shapes/index.js'
 import type { ContributionRegistry } from './session-contributions/registry.js'
 import type { PluginSessionSettingsContribution } from '../shared/app-plugins/contributions.js'
 import type { AgentStoreReadSurface } from '../shared/agent-definitions.js'
@@ -57,16 +60,28 @@ function makeControl(opts: {
     assertRebuildAdmission: vi.fn(),
     supportedCommands: vi.fn(async () => ['/cmd']),
     broadcastCommandsChanged: vi.fn(),
+    allSessions: () => sessions.values(),
+    isDeleteTombstoned: vi.fn(() => false),
+    respawnInPlace: vi.fn(async () => {}),
+    unload: vi.fn(async () => {}),
+    removeSnapshotStore: vi.fn(),
+    captureGitHead: vi.fn(),
+  }
+  const spawnOptions = {
+    buildResumeOptions: vi.fn(async (): Promise<Options> => ({})),
   }
   const control = new SessionControlService({
     opLock: new SessionOpLock(),
     agentStore: opts.agentStore,
     contributionRegistry,
+    spawnOptions,
     validateMemoryProviderSettings: opts.validateMemory,
     host,
   })
-  return { control, host, sessions, stored, contributionRegistry }
+  return { control, host, sessions, stored, contributionRegistry, spawnOptions }
 }
+
+// Phase B tests exercise library methods on the fake host.
 
 function profileSession(overrides: Partial<Session['meta']> = {}) {
   const profile = {
@@ -275,5 +290,126 @@ describe('SessionControlService settings', () => {
     expect(session.runtime.capabilities.effortOptions).toEqual([])
     expect(session.runtime.capabilities.thinkingSupported).toBe(false)
     expect(session.runtime.capabilities.fastModeSupported).toBe(false)
+  })
+})
+
+describe('SessionControlService profile, restart and workspace controls', () => {
+  const profile = (id: string) => ({
+    id,
+    name: id,
+    authToken: 'sk-' + id,
+    baseUrl: 'https://gw-' + id,
+    modelList: ['vendor/model-' + id],
+    recapModel: '',
+  })
+
+  it('finds sessions whose spawn-time profile settings are stale', () => {
+    const session = profileSession({ id: 's1', profileId: 'A', model: 'vendor/a' })
+    const { control } = makeControl({ sessions: [session] })
+    session.runtime.capabilities.spawnProfile = {
+      ...TEST_SPAWN_PROFILE,
+      id: 'A',
+      modelContextWindows: { 'vendor/a': 1000 },
+      maxOutputTokens: 100,
+      modelMaxOutputTokens: { 'vendor/a': 50 },
+    } as never
+    const next = {
+      ...profile('A'),
+      modelContextWindows: { 'vendor/a': 1000 },
+      maxOutputTokens: 100,
+      modelMaxOutputTokens: { 'vendor/a': 50 },
+    }
+    expect(control.pendingSessionsOnProfile('A', next as never)).toEqual([])
+    expect(control.pendingSessionsOnProfile('A', { ...next, maxOutputTokens: 200 } as never)).toEqual(['s1'])
+    expect(control.pendingSessionsOnProfile('A', { ...next, modelContextWindows: { 'vendor/a': 2000 } } as never)).toEqual(['s1'])
+    expect(control.pendingSessionsOnProfile('B', next as never)).toEqual([])
+  })
+
+  it('restartSessions buckets busy and omitted sessions and delegates restarts', async () => {
+    const live = profileSession({ id: 'live' })
+    const busy = profileSession({ id: 'busy' })
+    busy.runtime.turn.pendingTurns = 1
+    const { control, host } = makeControl({ sessions: [live, busy] })
+    const result = await control.restartSessions(['live', 'busy', 'missing'])
+    expect(result).toEqual({ restarted: ['live'], busy: ['busy'], skipped: ['missing'] })
+    expect(host.respawnInPlace).toHaveBeenCalledWith(live, expect.any(Object), 'restart')
+  })
+
+  it('restart refuses tombstoned, replaced or deleted sessions after building options', async () => {
+    const session = profileSession({ id: 's1' })
+    const { control, host, spawnOptions } = makeControl({ sessions: [session] })
+    let release!: (opts: Options) => void
+    spawnOptions.buildResumeOptions.mockImplementation(() => new Promise<Options>((resolve) => { release = resolve }))
+    const restarting = control.restart('s1')
+    host.isDeleteTombstoned = vi.fn(() => true)
+    release({} as Options)
+    await expect(restarting).rejects.toMatchObject({ status: 410 })
+    expect(host.respawnInPlace).not.toHaveBeenCalled()
+  })
+
+  it('setProfile pins the default model and defers or applies restart', async () => {
+    const before = { profiles: defaultConfig.profiles, activeProfileId: defaultConfig.activeProfileId }
+    try {
+      __setConfigForTest({ profiles: [profile('A'), profile('B')], activeProfileId: 'A' })
+      const session = profileSession({ id: 's1', profileId: 'A' })
+      const { control, host } = makeControl({ sessions: [session] })
+      const deferred = await control.setProfile('s1', 'B', 'deferred')
+      expect(deferred).toMatchObject({ profileId: 'B', model: 'vendor/model-B' })
+      expect(host.respawnInPlace).not.toHaveBeenCalled()
+
+      vi.mocked(host.respawnInPlace).mockClear()
+      const now = await control.setProfile('s1', 'A', 'now')
+      expect(now).toMatchObject({ profileId: 'A', model: 'vendor/model-A' })
+      expect(host.respawnInPlace).toHaveBeenCalledTimes(1)
+      await expect(control.setProfile('s1', 'missing', 'deferred')).rejects.toMatchObject({ status: 400 })
+    } finally {
+      __setConfigForTest({ ...before })
+    }
+  })
+
+  it('setCwd relocates a live provider in place and rolls back on refusal', async () => {
+    const session = profileSession({ id: 's1' })
+    const setWorkingDirectory = vi.fn(async () => {})
+    session.services.handle = makeTestHandle({ setWorkingDirectory })
+    const { control, host } = makeControl({ sessions: [session] })
+    const out = await control.setCwd('s1', process.cwd())
+    expect(out.cwd).toBe(process.cwd())
+    expect(setWorkingDirectory).toHaveBeenCalledWith(process.cwd())
+    expect(host.removeSnapshotStore).toHaveBeenCalledWith('s1')
+    expect(host.captureGitHead).toHaveBeenCalledWith(session)
+
+    const refusing = vi.fn(async () => { throw new Error('locked') })
+    session.services.handle = makeTestHandle({ setWorkingDirectory: refusing })
+    await expect(control.setCwd('s1', process.cwd())).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('setCwd patches dormant metadata and rejects invalid paths', async () => {
+    const { control, stored } = makeControl()
+    stored.set('dormant', { id: 'dormant', provider: 'test', createdAt: 0, lastActivityAt: 0, messageCount: 0, terminated: true, terminatedReason: 'spawn_failed' })
+    const out = await control.setCwd('dormant', process.cwd())
+    expect(out).toMatchObject({ cwd: process.cwd(), terminated: false })
+    expect(stored.get('dormant')?.cwd).toBe(process.cwd())
+    expect(stored.get('dormant')?.terminated).toBe(false)
+    await expect(control.setCwd('dormant', join(process.cwd(), 'does-not-exist-xyz'))).rejects.toMatchObject({ status: 400 })
+    await expect(control.setCwd('missing', process.cwd())).rejects.toMatchObject({ status: 404 })
+  })
+
+  it('setAdditionalDirectories switches live roots and patches dormant state', async () => {
+    const session = profileSession({ id: 's1' })
+    const setAdditionalDirectories = vi.fn(async () => {})
+    session.services.handle = makeTestHandle({ setAdditionalDirectories })
+    const { control, stored, host } = makeControl({ sessions: [session] })
+    const extra = join(process.cwd(), 'extra-root')
+    const updated = await control.setAdditionalDirectories('s1', ['extra-root', extra])
+    expect(setAdditionalDirectories).toHaveBeenCalledWith([extra])
+    expect(updated.additionalDirectories).toEqual([extra])
+    await control.setAdditionalDirectories('s1', [])
+    expect(setAdditionalDirectories).toHaveBeenLastCalledWith([])
+    expect(host.broadcastGlobal).toHaveBeenCalled()
+
+    stored.set('dormant', { id: 'dormant', provider: 'test', createdAt: 0, lastActivityAt: 0, messageCount: 0, terminated: false })
+    const shared = join(process.cwd(), 'shared')
+    const dormant = await control.setAdditionalDirectories('dormant', ['shared'])
+    expect(dormant.additionalDirectories).toEqual([shared])
   })
 })
