@@ -42,9 +42,6 @@ import {
 } from './session-meta.js'
 import { isTransientTerminatedReason, projectSessionInfo, teamInfoOf, type SessionInfoProjectionContext, type SessionLiveOverlay } from './session-info-projection.js'
 import {
-  applyPluginSessionSettingsPatch,
-  effectivePluginSessionSettings,
-  validatePluginSessionSettingsPatch,
   type PluginSessionSettingsMap,
 } from '../shared/app-plugins/session-settings.js'
 import type { PluginSessionSettingsContribution } from '../shared/app-plugins/contributions.js'
@@ -59,7 +56,6 @@ import { SnapshotStore } from './snapshot/snapshot-store.js'
 import { SnapshotService, type RewindPreview } from './snapshot/snapshot-service.js'
 import { McpConfigStore } from './mcp-config.js'
 import type { ManagedMcpRegistry } from './mcp/managed-registry.js'
-import { agentUnusableReason } from './agent-definition-store.js'
 import type { AgentStoreReadSurface } from '../shared/agent-definitions.js'
 import { RecapManager } from './recap.js'
 import type { UsageAuxCaller, UsageAuxReading } from '../shared/usage.js'
@@ -83,6 +79,7 @@ import { execCommand, escapeXml } from './exec.js'
 import { SessionTerminalService, type TerminalChannelFrame } from './session-terminal.js'
 import { SessionTaskWorkService } from './session-task-work.js'
 import { SessionSpawnOptions } from './session-spawn-options.js'
+import { SessionControlService } from './session-control.js'
 import type { TerminalSnapshot } from '../shared/terminal.js'
 import { config as defaultConfig, effectiveDefaultProvider, effectiveProfileFor } from './config.js'
 import { findProfile, profileDefaultModel } from './profiles.js'
@@ -130,7 +127,6 @@ import {
   isValidEffortId,
   resolveModelCapabilities,
   sameCapabilities,
-  type EffortOption,
   type ReasoningEffortId,
 } from '../shared/model-capability.js'
 import { profileProtocol, type ProviderProfile } from '../shared/profile.js'
@@ -252,8 +248,6 @@ import type { MessageSearchHit } from '../shared/search-results.js'
 import type { ProviderRegistry } from './providers/registry.js'
 import { canAdoptToNative } from './providers/native-availability.js'
 import {
-  emptyHooksConfig,
-  toSdkHooksSettings,
   type HookRunRecord,
   type HookRuntimeEvent,
   type SessionHooksConfig,
@@ -578,12 +572,6 @@ type ForkOpts = {
 
 export class SessionManager {
   private sessions = new Map<string, Session>()
-  /** Host-supplied lookup of manifest-declared session settings (`contributes.sessionSettings`). */
-  private pluginSessionSettingsLookup:
-    | ((pluginId: string) => readonly PluginSessionSettingsContribution[] | null | undefined)
-    | null = null
-  /** Host-supplied plugin configuration reader (for memory-provider turnEnd). */
-  private pluginConfigLookup: ((pluginId: string) => Promise<Record<string, unknown>>) | null = null
   /** Host memory-loop adapter instance (built in the constructor). */
   private readonly memoryLoopHost: MemoryLoopHost
   /** Per-spawn memory loop (host-held state + live roots). */
@@ -739,6 +727,8 @@ export class SessionManager {
   private readonly teamStopSuppressed = new Set<string>()
   /** Spawn/resume Options builders and MCP-selection application. */
   private spawnOptions: SessionSpawnOptions
+  /** Per-session settings, capability projection and plugin/session settings. */
+  private control: SessionControlService
   /** Owns skill-policy + tool-profile management (reload, per-session
    *  override pin/clear, dynamic flag-layer re-application, global-policy
    *  fan-out). See session-manager-skills.ts for the full list. */
@@ -827,8 +817,8 @@ export class SessionManager {
       registry: opts.memoryProviders ?? memoryProviderRegistry,
       stores: opts.memoryStores ?? memoryStoreRegistry,
       stateDir: this.store.getDir(),
-      effectiveSettings: (sessionId, pluginId) => this.getEffectivePluginSessionSettings(sessionId, pluginId),
-      pluginConfig: async (pluginId) => (this.pluginConfigLookup ? this.pluginConfigLookup(pluginId) : {}),
+      effectiveSettings: (sessionId, pluginId) => this.control.getEffectivePluginSessionSettings(sessionId, pluginId),
+      pluginConfig: async (pluginId) => this.control.readPluginConfig(pluginId),
       auxTargetFor: (sessionId) => this.auxTargetFor(sessionId, 'recap'),
       recordAuxUsage: (sessionId, usage, model) => this.usageCompaction.recordAuxUsage(sessionId, 'memoryRecall', usage, model),
       launchAgent: (sessionId, req) => {
@@ -1012,6 +1002,35 @@ export class SessionManager {
       mergeMcpServersAsync: (names) => this.mcp.mergeMcpServersAsync(names, undefined),
       getGlobalMcpConfig: () => this.mcpStore?.toSdkConfig(),
       refreshGlobalMcpOAuthTokens: (names) => this.mcpStore?.refreshOAuthTokens(names) ?? Promise.resolve(),
+    })
+    this.control = new SessionControlService({
+      opLock: this.opLock,
+      agentStore: this.agentStore,
+      contributionRegistry: this.contributionRegistry,
+      validateMemoryProviderSettings: async (session, pluginId, settings) => {
+        const loop = this.memoryLoops.get(session)
+        if (loop && this.memoryLoopHost.activePluginId() === pluginId) {
+          await loop.validateSettings(settings)
+        }
+      },
+      host: {
+        getSession: (id) => this.sessions.get(id),
+        requireLive: (id) => this.requireLive(id),
+        getStoredMeta: (id) => this.store?.get(id),
+        patchStoredMeta: (id, patch) => this.store?.patch(id, patch),
+        requireHandleMethod: (s, method, action, capability, opts) =>
+          this.requireHandleMethod(s, method, action, capability, opts),
+        patchMeta: (s, patch) => this.patchMeta(s, patch),
+        touchMeta: (s) => this.touchMeta(s),
+        updateMeta: (s, patch, opts) => this.updateMeta(s, patch, opts),
+        persist: (s) => this.persist(s),
+        info: (s) => this.info(s),
+        infoFromMeta: (meta) => this.infoFromMeta(meta),
+        broadcastGlobal: (ev) => this.broadcastGlobal(ev),
+        assertRebuildAdmission: (id) => this.assertRebuildAdmission(id),
+        supportedCommands: (id) => this.supportedCommands(id),
+        broadcastCommandsChanged: (id, commands) => this.broadcastCommandsChanged(id, commands),
+      },
     })
 
     // Sessions map is passed by reference — the broadcaster reads/mutates
@@ -2919,20 +2938,6 @@ export class SessionManager {
     }
   }
 
-  /** Mirror the provider's next-turn values into the one Session object read
-   *  by SessionInfo, persistence, auxiliary calls, and the permission broker. */
-  private syncEffectiveSettings(session: Session): void {
-    const settings = session.services.handle.getEffectiveSettings?.()
-    if (!settings) return
-    this.patchMeta(session, {
-      model: settings.model,
-      ...(settings.permissionMode !== undefined
-        ? { permissionMode: settings.permissionMode as Session['meta']['permissionMode'] }
-        : {}),
-      effortLevel: settings.effortLevel as Session['meta']['effortLevel'],
-      agent: settings.agent ?? undefined,
-    })
-  }
 
   /** Shared spawn path for create(), resume(), and fork(). */
   private spawn(
@@ -3129,11 +3134,7 @@ export class SessionManager {
     const memoryLoop = this.memoryLoopHost.createSessionLoop({
       sessionId: id,
       cwd: () => this.sessions.get(id)?.meta.cwd ?? session.meta.cwd ?? fullOpts.cwd ?? '',
-      settingsFor: (pluginId) => {
-        const sections = this.pluginSessionSettingsLookup?.(pluginId)
-        if (!sections || sections.length === 0) return {}
-        return effectivePluginSessionSettings(sections, session.meta.pluginSettings?.[pluginId])
-      },
+      settingsFor: (pluginId) => this.control.effectivePluginSessionSettingsForSession(session, pluginId),
     })
     this.memoryLoops.set(session, memoryLoop)
     session.memoryAccess = () => memoryLoop.accessRoots()
@@ -3244,7 +3245,7 @@ export class SessionManager {
       providerExtras: { sdkOptions },
     })
     bindSessionHandle(session, handle)
-    this.syncEffectiveSettings(session)
+    this.control.syncEffectiveSettings(session)
 
     // Same-id replacement (resume()/respawnFresh() spawn with an existing
     // id): if a live handle already sits in the map under this id, destroy it
@@ -3295,7 +3296,7 @@ export class SessionManager {
     // carries the correct visible/levels state — no follow-up update needed.
     // One resolved fact, shared with the wire gate: capability is never
     // re-derived from the model id at request time.
-    this.applyCapabilityProjection(session)
+    this.control.applyCapabilityProjection(session)
     // Brand-new session (or a resume, which also "creates" as far as the
     // UI list is concerned): persist to disk, then broadcast `created`
     // instead of `update`. The frontend `created` handler is the one
@@ -4094,17 +4095,8 @@ export class SessionManager {
    *  prerequisite. Deliberately NOT
    *  gated on `supportsAgents`, whose meaning is "can enumerate agents", not
    *  "can switch the main-thread one". */
-  async setAgent(id: string, name: string | null): Promise<SessionInfo> {
-    if (name != null) {
-      const reason = agentUnusableReason(this.agentStore, name)
-      if (reason) throw new HttpError(400, reason)
-    }
-    return this.applyFlagSettingAndPersist(
-      id,
-      { agent: name ?? null },
-      'agent',
-      { agent: name ?? undefined },
-    )
+    async setAgent(id: string, name: string | null): Promise<SessionInfo> {
+    return this.control.setAgent(id, name)
   }
 
   /** Switch the session's model. `effort` is the optional reasoning level to
@@ -4114,89 +4106,11 @@ export class SessionManager {
    *  explicit level (the target model's default then applies); `undefined`
    *  keeps the existing clear-on-switch rule (a route change drops the old
    *  model's explicit effort). */
-  async setModel(id: string, model?: string, effort?: ReasoningEffortId | null): Promise<SessionInfo> {
-    return this.opLock.run(id, async () => {
-      const s = this.requireLive(id)
-      // Resolve the control method OUTSIDE the retry: a provider without
-      // model-switch support must 501 immediately, not after two attempts.
-      const pickModel = this.requireHandleMethod<(model?: string) => Promise<void>>(
-        s,
-        'setModel',
-        'model switching',
-        'supportsModelSwitch',
-      )
-      if (effort !== undefined && effort !== null) {
-        if (!isValidEffortId(effort)) {
-          throw new HttpError(400, `invalid reasoning level id ${effort}`)
-        }
-        const target = resolveModelCapabilities(s.runtime.capabilities.spawnProfile, model ?? s.meta.model)
-        if (!target.reasoning.efforts.some(option => option.id === effort)) {
-          throw new HttpError(400, `model ${model ?? s.meta.model ?? '(default)'} does not offer reasoning level ${effort}`)
-        }
-      }
-      await pickModel(model)
-      this.patchMeta(s, { model })
-      this.syncEffectiveSettings(s)
-      this.applyModelDerivedState(s)
-      // Land the picked effort AFTER the switch: the provider's setModel has
-      // already dropped the old model's explicit level, and this replay
-      // records the picker's choice (null = back to the model default).
-      if (effort !== undefined) {
-        await this.requireHandleMethod<(settings: Record<string, unknown>) => Promise<void>>(
-          s,
-          'applyFlagSettings',
-          'effort level',
-          'supportsEffortLevel',
-        )({ effortLevel: effort })
-        this.patchMeta(s, { effortLevel: effort ?? undefined })
-        this.syncEffectiveSettings(s)
-      }
-      return this.updateMeta(s, {})
-    })
+    async setModel(id: string, model?: string, effort?: ReasoningEffortId | null): Promise<SessionInfo> {
+    return this.control.setModel(id, model, effort)
   }
 
-  /** Project the session's resolved capability facts onto the SessionInfo
-   *  fields the client chips read. The single writer: spawn, model switch and
-   *  profile pin all call it.
-   *
-   *  Resolves against the SPAWN profile OBJECT, not a fresh config lookup: the
-   *  provider holds that same object for the life of the handle
-   *  (`NativeSession.profile` is a readonly snapshot), so this is the only way
-   *  the chip and the wire gate cannot disagree. A config edit or a deferred
-   *  profile pin replaces the config's profile objects — resolving those would
-   *  advertise capabilities the running process does not have. Both land on
-   *  the next respawn, which re-stamps `spawnProfile` (same rule as
-   *  `auxTargetFor`: mirror the PROCESS, not the pin). */
-  private applyCapabilityProjection(s: Session): void {
-    const capabilities = resolveModelCapabilities(s.runtime.capabilities.spawnProfile, s.meta.model)
-    // Fresh arrays: SessionInfo's list is rewritten in place on switch and must
-    // never alias the shared catalog/default array.
-    s.runtime.capabilities.effortOptions = capabilities.reasoning.efforts.map(({ id, name }): EffortOption => ({ id, name }))
-    s.runtime.capabilities.effortDefault = capabilities.reasoning.defaultEffort
-    if (s.meta.effortLevel !== undefined && !capabilities.reasoning.efforts.some(effort => effort.id === s.meta.effortLevel)) {
-      this.patchMeta(s, { effortLevel: undefined })
-    }
-    s.runtime.capabilities.thinkingSupported = capabilities.thinking
-    s.runtime.capabilities.fastModeSupported = capabilities.fastMode
-  }
 
-  /** Refresh the state derived from `s.model` after it changes — the single
-   *  writer shared by setModel (live switch) and setProfile (spawn-boundary
-   *  pin) so the two refresh sets can't drift. Callers set `s.model` first;
-   *  setModel additionally runs syncEffectiveSettings BEFORE this, which may
-   *  resolve the model the CLI actually landed on. */
-  private applyModelDerivedState(s: Session): void {
-    // The route changed — re-resolve its declared capabilities against the
-    // SPAWN profile. A switch between routes changes what the chip offers; a
-    // declaration EDIT lands only on the next respawn (the spawn profile object
-    // is stale until then, deliberately — see applyCapabilityProjection).
-    this.applyCapabilityProjection(s)
-    // The CLI's cached auto-compact threshold was computed for the OLD model's
-    // window. resolveAutoCompactThreshold gates on the model name so a stale
-    // entry can't leak into the bar, but drop it eagerly so the next turn
-    // doesn't carry a dead object around.
-    s.runtime.usage.lastSdkAutoCompact = undefined
-  }
 
   /** Sessions whose spawn-time model settings DIFFER from the ones `next`
    *  produces — the honest "not applied yet" set.
@@ -4321,7 +4235,7 @@ export class SessionManager {
       // switch — minus syncEffectiveSettings, which would read the OLD
       // handle's effective settings back over the new model.
       this.patchMeta(s, { model: profileDefaultModel(profile) })
-      this.applyModelDerivedState(s)
+      this.control.applyModelDerivedState(s)
       this.updateMeta(s, {})
       if (apply === 'now') {
         await this.restart(id)
@@ -4599,64 +4513,17 @@ export class SessionManager {
     }
   }
 
-  async setPermissionMode(id: string, mode: SdkAgentPermissionMode): Promise<SessionInfo> {
-    return this.opLock.run(id, () => this.doSetPermissionMode(id, mode))
+    async setPermissionMode(id: string, mode: SdkAgentPermissionMode): Promise<SessionInfo> {
+    return this.control.setPermissionMode(id, mode)
   }
 
-  private async doSetPermissionMode(id: string, mode: SdkAgentPermissionMode): Promise<SessionInfo> {
-    const s = this.requireLive(id)
-    // Local state is updated FIRST and unconditionally — it is the source of
-    // truth for canUseTool and the UI, and guarantees the switch never fails
-    // (including — bypassPermissions, which the SDK refuses mid-session).
-    this.patchMeta(s, { permissionMode: mode })
-    this.touchMeta(s)
-    // The provider owns the actual base mode in its handle (incl.
-    // acceptEdits/bypassPermissions), so it receives the mode as-is.
-    // Any provider error is swallowed: local state already took effect, so
-    // the switch never fails.
-    // Lazy resolution keeps the sync 501/capability throw inside the awaited
-    // try below, so a provider without this method still can't fail the switch.
-    const setProviderMode = () =>
-      this.requireHandleMethod<(mode: string) => Promise<void>>(
-        s,
-        'setPermissionMode',
-        'permission mode switching',
-        'supportsFineGrainedPermissions',
-      )
-    try {
-      await setProviderMode()(mode)
-    } catch (err) {
-      // A previously-held 'auto' is left alone: the broker pipeline enforces
-      // it locally, and releasing on an ambiguous error could strip a mode
-      // that actually engaged.
-      log.warn(
-        `[session ${id}] provider setPermissionMode(${mode}) failed; ` +
-        `mode kept locally and enforced via canUseTool:`,
-        err,
-      )
-    }
-    this.syncEffectiveSettings(s)
-    this.persist(s)
-    return this.info(s)
+
+    getHooks(id: string): { hooks: SessionHooksConfig; runs: HookRunRecord[] } {
+    return this.control.getHooks(id)
   }
 
-  getHooks(id: string): { hooks: SessionHooksConfig; runs: HookRunRecord[] } {
-    const s = this.sessions.get(id)
-    if (s) return { hooks: s.meta.hooks ?? {}, runs: s.runtime.transcript.hookRuns.slice() }
-    const meta = this.store?.get(id)
-    if (!meta) throw new HttpError(404, `session ${id} not found`)
-    return { hooks: meta.hooks ?? {}, runs: [] }
-  }
-
-  async applyHooks(id: string, hooks: SessionHooksConfig): Promise<{ session: SessionInfo; hooks: SessionHooksConfig }> {
-    const normalized = emptyHooksConfig(hooks) ? {} : hooks
-    const session = await this.applyFlagSettingAndPersist(
-      id,
-      { hooks: toSdkHooksSettings(normalized) },
-      'hooks',
-      { hooks: normalized },
-    )
-    return { session, hooks: normalized }
+    async applyHooks(id: string, hooks: SessionHooksConfig): Promise<{ session: SessionInfo; hooks: SessionHooksConfig }> {
+    return this.control.applyHooks(id, hooks)
   }
 
   async getDiagnostics(id: string): Promise<SessionCliDiagnostics> {
@@ -4781,43 +4648,6 @@ export class SessionManager {
     }
   }
 
-  /** Shared implementation for the "forward a flag to the SDK via
-   *  applyFlagSettings, then record the intent locally" pattern shared by
-   *  ~10 session setters (setFastMode, setEffortLevel,
-   *  togglePlugin, applyHooks).
-   *  Each setter differs only in: which flags to send, the action label
-   *  (for capability gating + error messages), an optional capability, and
-   *  the meta patch (or meta-mutating callback) recorded once the SDK call
-   *  succeeds. Centralizing this collapsed ~10 near-identical 15-25 line
-   *  methods to a few lines each and removes the risk of one of them drifting
-   *  (e.g. forgetting `lastActivityAt` or `persist`). */
-  private async applyFlagSettingAndPersist(
-    id: string,
-    flags: Record<string, unknown>,
-    action: string,
-    mutate: SessionMetaPatch | ((s: Session) => SessionMetaPatch | void),
-    capability?: keyof ProviderCapabilities,
-    validate?: (s: Session) => void,
-  ): Promise<SessionInfo> {
-    // The op lock is taken HERE (not in each caller): this helper is the sole
-    // persist path of every setter that delegates to it — see opLock.
-    return this.opLock.run(id, async () => {
-      const s = this.requireLive(id)
-      validate?.(s)
-      await this.requireHandleMethod<(settings: Record<string, unknown>) => Promise<void>>(
-        s,
-        'applyFlagSettings',
-        action,
-        capability,
-      )(flags)
-      const patch = typeof mutate === 'function' ? mutate(s) : mutate
-      if (patch) this.patchMeta(s, patch)
-      this.syncEffectiveSettings(s)
-      this.touchMeta(s)
-      this.persist(s)
-      return this.info(s)
-    })
-  }
 
   /** Toggle fast mode for a session. Forwards the intent to the SDK via
    *  applyFlagSettings({ fastMode }) and records it locally so it survives
@@ -4825,83 +4655,44 @@ export class SessionManager {
    *  runtime state (off/cooldown/on) back through messages, which the pump
    *  parses into s.fastModeState — so we do NOT optimistically set the
    *  runtime state here. */
-  async setFastMode(id: string, enabled: boolean): Promise<SessionInfo> {
-    return this.applyFlagSettingAndPersist(
-      id,
-      { fastMode: enabled },
-      'fast mode',
-      { fastMode: enabled },
-      'supportsFastMode',
-    )
+    async setFastMode(id: string, enabled: boolean): Promise<SessionInfo> {
+    return this.control.setFastMode(id, enabled)
   }
 
   /** Host wiring: the manifest-declared session-settings schema lookup by
    *  plugin id (supplied by AppPluginManager in bootstrap). */
-  setPluginSessionSettingsLookup(
+    setPluginSessionSettingsLookup(
     lookup: (pluginId: string) => readonly PluginSessionSettingsContribution[] | null | undefined,
   ): void {
-    this.pluginSessionSettingsLookup = lookup
+    this.control.setPluginSessionSettingsLookup(lookup)
   }
 
   /** Host wiring: plugin configuration reader for the memory-provider turn-end
    *  input (`contributes.configuration` effective values). Supplied by
    *  AppPluginManager in bootstrap. */
-  setMemoryProviderConfigLookup(
+    setMemoryProviderConfigLookup(
     lookup: (pluginId: string) => Promise<Record<string, unknown>>,
   ): void {
-    this.pluginConfigLookup = lookup
+    this.control.setMemoryProviderConfigLookup(lookup)
   }
 
   /** Effective per-session settings for one plugin (schema defaults overlaid
    *  with the session's explicit values). Host memory-loop adapter input. */
-  getEffectivePluginSessionSettings(id: string, pluginId: string): Record<string, unknown> {
-    const sections = this.pluginSessionSettingsLookup?.(pluginId)
-    if (!sections || sections.length === 0) return {}
-    const explicit = this.getPluginSettings(id)?.[pluginId]
-    return effectivePluginSessionSettings(sections, explicit)
+    getEffectivePluginSessionSettings(id: string, pluginId: string): Record<string, unknown> {
+    return this.control.getEffectivePluginSessionSettings(id, pluginId)
   }
 
   /** Raw explicit per-session plugin settings for live or dormant sessions. */
-  getPluginSettings(id: string): PluginSessionSettingsMap | undefined {
-    const live = this.sessions.get(id)
-    if (live) return live.meta.pluginSettings
-    return this.store?.get(id)?.pluginSettings
+    getPluginSettings(id: string): PluginSessionSettingsMap | undefined {
+    return this.control.getPluginSettings(id)
   }
 
   /** Apply a partial patch to one plugin's per-session settings. Only the keys
    *  present in the patch are touched; `null` clears a key back to the schema
    *  default. Validated against the plugin's declared `sessionSettings`
    *  sections. */
-  async setPluginSessionSettings(id: string, pluginId: string, patch: unknown): Promise<SessionInfo> {
-    const sections = this.pluginSessionSettingsLookup?.(pluginId)
-    if (!sections || sections.length === 0) {
-      throw new HttpError(404, `plugin '${pluginId}' declares no session settings`)
-    }
-    const validated = validatePluginSessionSettingsPatch(sections, patch)
-    if (!validated.ok) throw new HttpError(400, validated.error)
-    return this.opLock.run(id, async () => {
-      const s = this.requireLive(id)
-      const current = s.meta.pluginSettings
-      const nextInner = applyPluginSessionSettingsPatch(current?.[pluginId], validated.patch)
-      // Memory-provider settings are validated by the active provider's
-      // resolve() BEFORE they persist; a throwing resolve is a 400 and leaves
-      // the session record untouched. On success the loop caches the freshly
-      // resolved roots (broker + tool containment update immediately).
-      const loop = this.memoryLoops.get(s)
-      if (loop && this.memoryLoopHost.activePluginId() === pluginId) {
-        const candidate = effectivePluginSessionSettings(sections, nextInner)
-        try {
-          await loop.validateSettings(candidate)
-        } catch (err) {
-          throw new HttpError(400, `invalid session settings: ${err instanceof Error ? err.message : String(err)}`)
-        }
-      }
-      const nextMap: PluginSessionSettingsMap = { ...(current ?? {}) }
-      if (nextInner) nextMap[pluginId] = nextInner
-      else delete nextMap[pluginId]
-      const nextSettings = Object.keys(nextMap).length > 0 ? nextMap : undefined
-      return this.updateMeta(s, { pluginSettings: nextSettings })
-    })
+    async setPluginSessionSettings(id: string, pluginId: string, patch: unknown): Promise<SessionInfo> {
+    return this.control.setPluginSessionSettings(id, pluginId, patch)
   }
 
   /** Set per-session UI prefs (pinned-header + auto-recap overrides). Unlike
@@ -4909,7 +4700,7 @@ export class SessionManager {
    *  applyFlagSettings round-trip to the SDK. A value of `undefined` clears
    *  the override so the session re-inherits the global default; a boolean
    *  pins it. Persisted so it survives resume / fork / reload. */
-  async setPrefs(
+    async setPrefs(
     id: string,
     partial: {
       showPinnedUserMessage?: boolean | undefined
@@ -4917,20 +4708,7 @@ export class SessionManager {
       transcriptDetail?: TranscriptDetailMode | undefined
     },
   ): Promise<SessionInfo> {
-    return this.opLock.run(id, () => {
-      const s = this.requireLive(id)
-      const patch: SessionMetaPatch = {}
-      if ('showPinnedUserMessage' in partial) {
-        patch.showPinnedUserMessage = partial.showPinnedUserMessage
-      }
-      if ('autoRecap' in partial) {
-        patch.autoRecap = partial.autoRecap
-      }
-      if ('transcriptDetail' in partial) {
-        patch.transcriptDetail = partial.transcriptDetail
-      }
-      return this.updateMeta(s, patch)
-    })
+    return this.control.setPrefs(id, partial)
   }
 
   /** Per-session override for the first-party `git-tools` git MCP server
@@ -4946,24 +4724,8 @@ export class SessionManager {
    *  model's resolved reasoning levels; forwards to the provider through
    *  applyFlagSettings({ effortLevel }) and records it locally so it survives
    *  resume/restart. */
-  async setEffortLevel(id: string, level: ReasoningEffortId | null): Promise<SessionInfo> {
-    return this.applyFlagSettingAndPersist(
-      id,
-      { effortLevel: level ?? null },
-      'effort level',
-      { effortLevel: level ?? undefined },
-      'supportsEffortLevel',
-      (s) => {
-        if (level === null) return
-        if (!isValidEffortId(level)) {
-          throw new HttpError(400, `invalid reasoning level id ${level}`)
-        }
-        const caps = resolveModelCapabilities(s.runtime.capabilities.spawnProfile, s.meta.model)
-        if (!caps.reasoning.efforts.some(effort => effort.id === level)) {
-          throw new HttpError(400, `model ${s.meta.model ?? '(default)'} does not offer reasoning level ${level}`)
-        }
-      },
-    )
+    async setEffortLevel(id: string, level: ReasoningEffortId | null): Promise<SessionInfo> {
+    return this.control.setEffortLevel(id, level)
   }
 
   /** Change extended thinking on a LIVE session. Unlike effort (a Settings
@@ -5000,26 +4762,8 @@ export class SessionManager {
    *  divergence self-heals on the user's next thinking change or respawn
    *  (spawn re-applies from meta); reconciling it automatically would require
    *  distinguishing display rejections from other errors by message text. */
-  async setThinking(id: string, setting: ThinkingSetting, opts?: { clearDisplay?: boolean }): Promise<SessionInfo> {
-    return this.opLock.run(id, async () => {
-      const s = this.requireLive(id)
-      if (setting.type === 'enabled' && (setting.budgetTokens == null || setting.budgetTokens <= 0)) {
-        throw new HttpError(400, "thinking 'enabled' requires a positive budgetTokens for a live switch")
-      }
-      const tokens = setting.type === 'adaptive' ? null
-        : setting.type === 'disabled' ? 0
-        : (setting.budgetTokens as number)
-      const display = setting.type === 'disabled'
-        ? undefined
-        : opts?.clearDisplay ? null : setting.display
-      await this.requireHandleMethod<(tokens: number | null, display?: 'summarized' | 'omitted' | 'highlights' | null) => Promise<void>>(
-        s,
-        'setMaxThinkingTokens',
-        'thinking config',
-        'supportsThinkingControl',
-      )(tokens, display)
-      return this.updateMeta(s, { thinking: setting })
-    })
+    async setThinking(id: string, setting: ThinkingSetting, opts?: { clearDisplay?: boolean }): Promise<SessionInfo> {
+    return this.control.setThinking(id, setting, opts)
   }
 
   /** Set or clear the per-session task budget (Options.taskBudget). Pure
@@ -5030,19 +4774,8 @@ export class SessionManager {
    *  Dormant sessions are first-class targets (their next spawn is exactly
    *  the one the edit is for — same two-tier semantics as rename(): live
    *  session write, else a field-scoped store patch). */
-  async setTaskBudget(id: string, value: { total: number } | undefined): Promise<SessionInfo> {
-    return this.opLock.run(id, async () => {
-      const live = this.sessions.get(id)
-      if (live) {
-        return this.updateMeta(live, { taskBudget: value })
-      }
-      if (!this.store) throw new HttpError(404, `session ${id} not found`)
-      const nextMeta = this.store.patch(id, { taskBudget: value, lastActivityAt: Date.now() })
-      if (!nextMeta) throw new HttpError(404, `session ${id} not found`)
-      const info = this.infoFromMeta(nextMeta)
-      this.broadcastGlobal({ kind: 'update', session: info })
-      return info
-    })
+    async setTaskBudget(id: string, value: { total: number } | undefined): Promise<SessionInfo> {
+    return this.control.setTaskBudget(id, value)
   }
 
   /** Toggle one opaque contribution token for a session.
@@ -5054,36 +4787,8 @@ export class SessionManager {
    *     an explicit array = the pinned subset. A content no-op never pins.
    *  The registry only contains globally enabled sources, so a per-session
    *  enable cannot resurrect one the user disabled globally. */
-  async togglePlugin(id: string, pluginName: string, enabled: boolean, opts?: { materialize?: boolean }): Promise<SessionInfo> {
-    this.assertRebuildAdmission(id)
-    if (opts?.materialize) {
-      const s = this.requireLive(id)
-      const base = s.meta.enabledPlugins !== undefined
-        ? [...s.meta.enabledPlugins]
-        : this.contributionRegistry.selectionTokens()
-      // A content no-op must not pin: an unpinned session follows the global
-      // list, and freezing it to the toggle-time set would cut it off from
-      // future global changes.
-      if (base.includes(pluginName) !== enabled) {
-        const next = enabled ? [...base, pluginName] : base.filter((key) => key !== pluginName)
-        return this.setContributionSelection(id, next)
-      }
-    }
-    const info = await this.applyFlagSettingAndPersist(
-      id,
-      { enabledPlugins: { [pluginName]: enabled } },
-      'plugins',
-      () => {},
-      'supportsPlugins',
-    )
-    // A plugin toggle mutates the slash surface; native commits the catalog
-    // but does not broadcast it, so re-read and broadcast best-effort.
-    try {
-      this.broadcastCommandsChanged(id, (await this.supportedCommands(id)) as unknown[])
-    } catch (err) {
-      log.warn(`[session ${id}] plugin toggle applied; commands-changed broadcast failed:`, err)
-    }
-    return info
+    async togglePlugin(id: string, pluginName: string, enabled: boolean, opts?: { materialize?: boolean }): Promise<SessionInfo> {
+    return this.control.togglePlugin(id, pluginName, enabled, opts)
   }
 
   /** A contribution source was registered/disposed (or its payload changed).
@@ -5150,44 +4855,8 @@ export class SessionManager {
    *  live provider flag is driven by a diff against the current effective set,
    *  so the native session's own `enabledPlugins` field stays in lockstep.
    *  Dormant sessions persist the field directly. */
-  async setContributionSelection(id: string, tokens: string[] | undefined): Promise<SessionInfo> {
-    this.assertRebuildAdmission(id)
-    const all = new Set(this.contributionRegistry.selectionTokens())
-    const deduped = tokens === undefined
-      ? undefined
-      : [...new Set(tokens.filter((token): token is string => typeof token === 'string' && token.length > 0))].sort()
-    const normalised = deduped !== undefined &&
-      deduped.length === all.size &&
-      deduped.every((token) => all.has(token))
-      ? undefined
-      : deduped
-    const live = this.sessions.get(id)
-    if (!live) {
-      if (!this.store) throw new HttpError(404, `session ${id} not found`)
-      const nextMeta = this.store.patch(id, { enabledPlugins: normalised, lastActivityAt: Date.now() })
-      if (!nextMeta) throw new HttpError(404, `session ${id} not found`)
-      const info = this.infoFromMeta(nextMeta)
-      this.broadcastGlobal({ kind: 'update', session: info })
-      return info
-    }
-    const effectiveNext = normalised ?? [...all]
-    const nextSet = new Set(effectiveNext)
-    const currentSet = new Set(live.meta.enabledPlugins ?? [...all])
-    const flags: Record<string, boolean> = {}
-    for (const key of new Set([...all, ...currentSet, ...nextSet])) flags[key] = nextSet.has(key)
-    const info = await this.applyFlagSettingAndPersist(
-      id,
-      { enabledPlugins: flags },
-      'plugins',
-      { enabledPlugins: normalised },
-      'supportsPlugins',
-    )
-    try {
-      this.broadcastCommandsChanged(id, (await this.supportedCommands(id)) as unknown[])
-    } catch (err) {
-      log.warn(`[session ${id}] contribution selection applied; commands-changed broadcast failed:`, err)
-    }
-    return info
+    async setContributionSelection(id: string, tokens: string[] | undefined): Promise<SessionInfo> {
+    return this.control.setContributionSelection(id, tokens)
   }
 
   /** Run a delegated SDK control request and log how long it took.
@@ -9918,7 +9587,7 @@ export class SessionManager {
     // The spawn profile changed, so the capability chips must be re-resolved
     // against it: the wire gate now reads the NEW profile's declarations, and
     // leaving the old projection would be the same chip/wire split in reverse.
-    this.applyCapabilityProjection(session)
+    this.control.applyCapabilityProjection(session)
     session.runtime.turn.running = true
     this.patchMeta(session, { error: undefined, terminatedReason: undefined })
     session.runtime.turn.autoInterruptedAt = undefined

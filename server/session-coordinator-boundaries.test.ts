@@ -38,6 +38,12 @@ describe('session coordinator module boundaries', () => {
     expect(spawnOptions).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
   })
 
+  it('keeps the control service independent of the manager and pump loop', () => {
+    const control = sourceOf('session-control.ts')
+    expect(control).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(control).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+  })
+
   it('keeps the task-work service independent of the manager and pump loop', () => {
     const taskWork = sourceOf('session-task-work.ts')
     expect(taskWork).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
