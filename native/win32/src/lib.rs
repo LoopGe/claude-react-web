@@ -1,4 +1,4 @@
-// Native process/local-lock primitives for claude-react-web.
+// Native process/local-lock/registry/icon primitives for claude-react-web.
 //
 // Replaces the host-process koffi FFI in server/win32-job.ts and
 // server/file-lease.ts with an in-process N-API addon:
@@ -12,12 +12,19 @@
 //     semaphore name/creation/release match the previous koffi implementation;
 //     POSIX opens the gate file and issues flock(LOCK_EX | LOCK_NB), closing
 //     the fd on release.
+//   - readAppPathValues(exeName): raw HKCU/HKLM Windows App Paths default
+//     values via RegGetValueW (no PowerShell child).
+//   - extractFileIconPng(path): associated icon of an executable rendered as
+//     RGBA PNG bytes (ExtractIconExW/SHGetFileInfoW + GetDIBits, no GDI+
+//     PowerShell child).
 //
-// The TS wrappers keep all logging, gate-file state-machine behavior, the
-// guarded taskkill fallback and child_process spawning. This addon is optional:
-// a missing prebuild falls back to the legacy koffi/pidfile implementation.
+// The TS wrappers keep all logging, gate-file state-machine behavior, path
+// expansion, caching and the guarded PowerShell/taskkill fallbacks. This addon
+// is optional: a missing prebuild keeps those fallback paths.
 
 #![allow(non_snake_case)]
+
+mod png;
 
 use std::sync::Mutex;
 
@@ -27,6 +34,15 @@ use napi_derive::napi;
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, FILETIME, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
+#[cfg(windows)]
+use windows_sys::Win32::Graphics::Gdi::{
+    DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
+    DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
+};
+#[cfg(windows)]
+use windows_sys::Win32::UI::Shell::{ExtractIconExW, SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
+#[cfg(windows)]
+use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 #[cfg(windows)]
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject, TerminateJobObject,
@@ -288,6 +304,207 @@ pub fn read_app_path_values(exe_name: String) -> AppPathValues {
             hkcu: None,
             hklm: None,
         }
+    }
+}
+
+/// Owned Win32 icon handle (DestroyIcon on drop).
+#[cfg(windows)]
+struct OwnedIcon(HICON);
+
+#[cfg(windows)]
+impl Drop for OwnedIcon {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                DestroyIcon(self.0);
+            }
+        }
+    }
+}
+
+/// Owned GDI bitmap handle (DeleteObject on drop).
+#[cfg(windows)]
+struct OwnedBitmap(HBITMAP);
+
+#[cfg(windows)]
+impl Drop for OwnedBitmap {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                DeleteObject(self.0 as HGDIOBJ);
+            }
+        }
+    }
+}
+
+/// Owned screen device context (ReleaseDC on drop).
+#[cfg(windows)]
+struct OwnedDc(HDC);
+
+#[cfg(windows)]
+impl Drop for OwnedDc {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                ReleaseDC(std::ptr::null_mut(), self.0);
+            }
+        }
+    }
+}
+
+/// Read one bitmap through GetDIBits as top-down packed rows.
+#[cfg(windows)]
+unsafe fn dib_rows(hdc: HDC, bitmap: HBITMAP, width: i32, height: i32, bpp: u16) -> Option<Vec<u8>> {
+    if bitmap.is_null() || width <= 0 || height <= 0 {
+        return None;
+    }
+    let row_bits = width as usize * bpp as usize;
+    let stride = row_bits.div_ceil(32) * 4;
+    let size = stride.checked_mul(height as usize)?;
+    let mut bits = vec![0u8; size];
+    let mut info: BITMAPINFO = std::mem::zeroed();
+    info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height; // top-down rows
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = bpp;
+    info.bmiHeader.biCompression = 0; // BI_RGB
+    let rows = GetDIBits(
+        hdc,
+        bitmap,
+        0,
+        height as u32,
+        bits.as_mut_ptr() as *mut core::ffi::c_void,
+        &mut info,
+        DIB_RGB_COLORS,
+    );
+    if rows == 0 {
+        None
+    } else {
+        Some(bits)
+    }
+}
+
+/// Extract the associated large icon of `path` as RGBA bytes; None on any
+/// failure (no icon resource, unsupported bitmap, GDI failure).
+#[cfg(windows)]
+fn extract_icon_rgba(path: &str) -> Option<(u32, u32, Vec<u8>)> {
+    if path.is_empty() {
+        return None;
+    }
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let mut large: HICON = std::ptr::null_mut();
+        let extracted = ExtractIconExW(wide.as_ptr(), 0, &mut large, std::ptr::null_mut(), 1);
+        let icon = if extracted > 0 && !large.is_null() {
+            OwnedIcon(large)
+        } else {
+            if !large.is_null() {
+                DestroyIcon(large);
+            }
+            let mut info: SHFILEINFOW = std::mem::zeroed();
+            let ok = SHGetFileInfoW(
+                wide.as_ptr(),
+                0,
+                &mut info,
+                std::mem::size_of::<SHFILEINFOW>() as u32,
+                SHGFI_ICON | SHGFI_LARGEICON,
+            );
+            if ok == 0 || info.hIcon.is_null() {
+                return None;
+            }
+            OwnedIcon(info.hIcon)
+        };
+
+        let mut icon_info: ICONINFO = std::mem::zeroed();
+        if GetIconInfo(icon.0, &mut icon_info) == 0 {
+            return None;
+        }
+        // GetIconInfo creates fresh bitmaps we own; the mask is always
+        // present, the color bitmap is NULL only for monochrome icons.
+        let color = OwnedBitmap(icon_info.hbmColor);
+        let mask = OwnedBitmap(icon_info.hbmMask);
+        if color.0.is_null() {
+            return None;
+        }
+
+        let mut bmp: BITMAP = std::mem::zeroed();
+        if GetObjectW(
+            color.0 as HGDIOBJ,
+            std::mem::size_of::<BITMAP>() as i32,
+            &mut bmp as *mut BITMAP as *mut core::ffi::c_void,
+        ) == 0
+        {
+            return None;
+        }
+        let width = bmp.bmWidth;
+        let height = bmp.bmHeight;
+        // Defensive cap: real shell icons are ≤256px; a bogus bitmap must not
+        // allocate unbounded memory.
+        if !(1..=1024).contains(&width) || !(1..=1024).contains(&height) {
+            return None;
+        }
+
+        let screen = OwnedDc(GetDC(std::ptr::null_mut()));
+        if screen.0.is_null() {
+            return None;
+        }
+        let bgra = dib_rows(screen.0, color.0, width, height, 32)?;
+        let has_alpha = bgra.chunks_exact(4).any(|px| px[3] != 0);
+        let mask_bits = if has_alpha {
+            None
+        } else {
+            dib_rows(screen.0, mask.0, width, height, 1)
+        };
+        let mask_stride = ((width as usize).div_ceil(32)) * 4;
+
+        let count = width as usize * height as usize;
+        let mut rgba = Vec::with_capacity(count * 4);
+        for (i, px) in bgra.chunks_exact(4).enumerate() {
+            let alpha = if has_alpha {
+                px[3]
+            } else {
+                let transparent = match &mask_bits {
+                    Some(bits) => {
+                        let x = i % width as usize;
+                        let y = i / width as usize;
+                        let byte = bits.get(y * mask_stride + x / 8).copied().unwrap_or(0);
+                        (byte >> (7 - (x % 8))) & 1 == 1
+                    }
+                    // No readable mask: keep the color bitmap opaque.
+                    None => false,
+                };
+                if transparent {
+                    0
+                } else {
+                    255
+                }
+            };
+            rgba.extend_from_slice(&[px[2], px[1], px[0], alpha]);
+        }
+        Some((width as u32, height as u32, rgba))
+    }
+}
+
+/// Associated icon of an executable as PNG bytes (RGBA, 8-bit, non-interlaced),
+/// or null for a missing file / icon / failed GDI call. Synchronous; the TS
+/// caller caches per target and never passes untrusted huge inputs.
+#[napi]
+pub fn extract_file_icon_png(path: String) -> Option<napi::bindgen_prelude::Buffer> {
+    #[cfg(windows)]
+    {
+        if path.contains('\0') {
+            return None;
+        }
+        let (width, height, rgba) = extract_icon_rgba(&path)?;
+        Some(napi::bindgen_prelude::Buffer::from(png::encode_rgba(
+            width, height, &rgba,
+        )))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
     }
 }
 

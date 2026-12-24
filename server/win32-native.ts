@@ -1,10 +1,10 @@
 // Optional loader for the Rust Win32 primitives addon (native/win32).
 //
 // Exposes process creation-time identity, kill-on-close Job Objects, the
-// cross-process kernel lock (Windows named semaphore / POSIX flock) and raw
-// Windows `App Paths` registry reads. When the addon is absent (unsupported
-// platform, missing prebuild, broken binary) the callers keep their PowerShell
-// / taskkill / pidfile fallbacks.
+// cross-process kernel lock (Windows named semaphore / POSIX flock), raw
+// Windows `App Paths` registry reads and executable icon extraction. When the
+// addon is absent (unsupported platform, missing prebuild, broken binary) the
+// callers keep their PowerShell / taskkill / pidfile fallbacks.
 
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -38,6 +38,9 @@ export interface NativeWin32Addon {
    *  an older prebuild without the registry export still loads for the
    *  process/job/lock primitives. */
   readAppPathValues?(exeName: string): NativeAppPathValues
+  /** Associated executable icon as PNG bytes, or null when no icon/extraction
+   *  fails. Optional for prebuilds predating the export (PowerShell fallback). */
+  extractFileIconPng?(path: string): Buffer | null
 }
 
 function candidatePaths(): string[] {

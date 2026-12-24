@@ -10,7 +10,7 @@
 // in-memory fs, and a temp scratchpad — no real subprocess or disk here.
 
 import { describe, it, expect } from 'vitest'
-import { extractTargetIcon, type IconDeps } from './open-path-icons.js'
+import { extractTargetIcon, makeHostExtractIconPng, type IconDeps } from './open-path-icons.js'
 
 /** In-memory fs fixture: paths → bytes (text files stored as utf8). */
 function fixtureFs(files: Record<string, string | Buffer>): Pick<
@@ -189,6 +189,97 @@ describe('extractTargetIcon — win32', () => {
       run: async () => ({ stdout: '' }),
     }
     expect(await extractTargetIcon('finder', 'win32', deps)).toBeNull()
+  })
+
+  it('uses the native extractor without PowerShell or temp files when available', async () => {
+    const calls: string[] = []
+    let ran = false
+    const deps: IconDeps = {
+      ...fixtureFs({ 'C:/Windows/explorer.exe': 'MZ' }),
+      temp: {
+        dir: async () => {
+          throw new Error('native path must not touch temp')
+        },
+        writeFile: async () => '',
+        readFile: async () => PNG,
+        remove: async () => {},
+      },
+      env: { SystemRoot: 'C:/Windows' },
+      home: 'C:/Users/u',
+      run: async () => {
+        ran = true
+        return { stdout: '' }
+      },
+      extractIconPng: (path) => {
+        calls.push(path)
+        return PNG
+      },
+    }
+    const icon = await extractTargetIcon('finder', 'win32', deps)
+    expect(icon?.contentType).toBe('image/png')
+    expect(icon!.bytes.equals(PNG)).toBe(true)
+    expect(calls).toEqual(['C:/Windows/explorer.exe'])
+    expect(ran).toBe(false)
+  })
+
+  it('passes the resolved app-execution-alias target to the native extractor', async () => {
+    const wt = 'C:/Users/u/AppData/Local/Microsoft/WindowsApps/wt.exe'
+    const packagedWt = 'C:/Program Files/WindowsApps/Microsoft.WindowsTerminal_test/wt.exe'
+    const calls: string[] = []
+    const deps: IconDeps = {
+      ...fixtureFs({ [packagedWt]: 'MZ' }),
+      resolveExecutable: async (path) => path === wt ? packagedWt : path,
+      temp: fixtureTemp().temp,
+      env: {},
+      home: 'C:/Users/u',
+      run: async () => ({ stdout: '' }),
+      extractIconPng: (path) => {
+        calls.push(path)
+        return PNG
+      },
+    }
+    const icon = await extractTargetIcon('terminal', 'win32', deps)
+    expect(icon?.contentType).toBe('image/png')
+    expect(calls).toEqual([packagedWt])
+  })
+
+  it('treats a null native result as no icon without falling back to PowerShell', async () => {
+    let ran = false
+    const deps: IconDeps = {
+      ...fixtureFs({ 'C:/Windows/explorer.exe': 'MZ' }),
+      ...fixtureTemp(),
+      env: { SystemRoot: 'C:/Windows' },
+      home: 'C:/Users/u',
+      run: async () => {
+        ran = true
+        return { stdout: '' }
+      },
+      extractIconPng: () => null,
+    }
+    expect(await extractTargetIcon('finder', 'win32', deps)).toBeNull()
+    expect(ran).toBe(false)
+  })
+})
+
+describe('makeHostExtractIconPng', () => {
+  it('returns undefined when the addon or export is absent', () => {
+    expect(makeHostExtractIconPng(null)).toBeUndefined()
+    expect(makeHostExtractIconPng({})).toBeUndefined()
+  })
+
+  it('forwards to the addon and normalizes empty/throwing results to null', () => {
+    const extract = makeHostExtractIconPng({ extractFileIconPng: () => PNG })!
+    expect(extract('C:/Windows/explorer.exe')?.equals(PNG)).toBe(true)
+
+    const empty = makeHostExtractIconPng({ extractFileIconPng: () => Buffer.alloc(0) })!
+    expect(empty('x')).toBeNull()
+
+    const throwing = makeHostExtractIconPng({
+      extractFileIconPng: () => {
+        throw new Error('boom')
+      },
+    })!
+    expect(throwing('x')).toBeNull()
   })
 })
 
